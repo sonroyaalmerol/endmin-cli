@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 
 	//lint:ignore SA1019 restic authenticates with Poly1305-AES, and a repository must stay readable by it.
 	"golang.org/x/crypto/poly1305"
@@ -34,6 +35,21 @@ var errAuth = errors.New("the data does not match its authentication code: a wro
 type key struct {
 	MAC     macKey `json:"mac"`
 	Encrypt []byte `json:"encrypt"`
+
+	// The ciphers, made once.
+	once      sync.Once
+	encrypt   cipher.Block
+	authorise cipher.Block
+	cipherErr error
+}
+
+func (k *key) ciphers() (cipher.Block, cipher.Block, error) {
+	k.once.Do(func() {
+		if k.encrypt, k.cipherErr = aes.NewCipher(k.Encrypt); k.cipherErr == nil {
+			k.authorise, k.cipherErr = aes.NewCipher(k.MAC.K)
+		}
+	})
+	return k.encrypt, k.authorise, k.cipherErr
 }
 
 type macKey struct {
@@ -67,16 +83,20 @@ func derive(password string, salt []byte, n, r, p int) (*key, error) {
 	return keyFrom(raw), nil
 }
 
+// oneTimeKeys hold the key of one MAC; it would escape to the heap for each.
+var oneTimeKeys = sync.Pool{New: func() any { return new([32]byte) }}
+
 func (k *key) mac(nonce, data []byte) [16]byte {
-	var one [32]byte
-	block, err := aes.NewCipher(k.MAC.K)
+	one := oneTimeKeys.Get().(*[32]byte)
+	defer oneTimeKeys.Put(one)
+	_, block, err := k.ciphers()
 	if err != nil {
-		panic(err) // the length was checked
+		panic(err) // the lengths were checked
 	}
 	block.Encrypt(one[16:], nonce)
 	copy(one[:16], k.MAC.R)
 	var tag [16]byte
-	poly1305.Sum(&tag, data, &one)
+	poly1305.Sum(&tag, data, one)
 	return tag
 }
 
@@ -88,7 +108,7 @@ func (k *key) seal(dst, plaintext []byte) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	block, err := aes.NewCipher(k.Encrypt)
+	block, _, err := k.ciphers()
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +129,7 @@ func (k *key) openInPlace(sealed []byte) ([]byte, error) {
 	if !hmacEqual(want[:], tag) {
 		return nil, errAuth
 	}
-	block, err := aes.NewCipher(k.Encrypt)
+	block, _, err := k.ciphers()
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +147,7 @@ func (k *key) open(sealed []byte) ([]byte, error) {
 	if !hmacEqual(want[:], tag) {
 		return nil, errAuth
 	}
-	block, err := aes.NewCipher(k.Encrypt)
+	block, _, err := k.ciphers()
 	if err != nil {
 		return nil, err
 	}

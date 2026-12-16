@@ -26,6 +26,9 @@ type FS interface {
 	Owner(info fs.FileInfo) Owner
 	// Host names the machine, for snapshots.
 	Host() string
+	// Windows says whether the machine is Windows: names start with a drive
+	// as C:/, and owners are no numbers.
+	Windows() bool
 }
 
 // File is an open file that may be read at any place.

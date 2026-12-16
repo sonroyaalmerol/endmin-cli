@@ -2,12 +2,12 @@ package backup
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // Node is an entry of a tree, as restic writes it.
@@ -42,17 +42,7 @@ const (
 // mask is what restic keeps of a mode.
 const mask = fs.ModePerm | fs.ModeType | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
 
-func (n Node) MarshalJSON() ([]byte, error) {
-	type plain Node
-	out := plain(n)
-	quoted := strconv.Quote(n.Name)
-	out.Name = quoted[1 : len(quoted)-1]
-	out.ModTime, out.AccessTime, out.ChangeTime = fixTime(n.ModTime), fixTime(n.AccessTime), fixTime(n.ChangeTime)
-	if !utf8.ValidString(n.LinkTarget) {
-		out.LinkTargetRaw = []byte(n.LinkTarget)
-	}
-	return json.Marshal(out)
-}
+func (n Node) MarshalJSON() ([]byte, error) { return appendNode(nil, &n), nil }
 
 func (n *Node) UnmarshalJSON(data []byte) error {
 	type plain Node
@@ -81,36 +71,39 @@ func fixTime(t time.Time) time.Time {
 	return t
 }
 
-// encodeTree writes nodes sorted by name, byte for byte as restic does, so
-// that the same folder is the same blob.
-func encodeTree(nodes []Node) ([]byte, error) {
+// encodeTree writes nodes sorted by name into dst, byte for byte as restic
+// does, so that the same folder is the same blob.
+func encodeTree(dst []byte, nodes []Node) []byte {
 	slices.SortFunc(nodes, func(a, b Node) int { return strings.Compare(a.Name, b.Name) })
-	out := []byte(`{"nodes":[`)
-	for i, node := range nodes {
+	dst = append(dst, `{"nodes":[`...)
+	for i := range nodes {
 		if i > 0 {
-			out = append(out, ',')
+			dst = append(dst, ',')
 		}
-		data, err := json.Marshal(node)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, data...)
+		dst = appendNode(dst, &nodes[i])
 	}
-	return append(out, "]}\n"...), nil
+	return append(dst, "]}\n"...)
 }
 
 type tree struct {
 	Nodes []Node `json:"nodes"`
 }
 
+// loadTree reads a tree through the repository's own reader, and decodes it
+// where it was read: decoding copies what it keeps.
 func (r *Repository) loadTree(id ID) ([]Node, error) {
-	data, err := r.loadBlob(id)
+	r.reading.Lock()
+	defer r.reading.Unlock()
+	if r.trees.repo == nil {
+		r.trees.repo = r
+	}
+	data, err := r.trees.load(id)
 	if err != nil {
 		return nil, err
 	}
 	var t tree
 	if err := json.Unmarshal(data, &t); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("tree %s: %w", id.Short(), err)
 	}
 	return t.Nodes, nil
 }

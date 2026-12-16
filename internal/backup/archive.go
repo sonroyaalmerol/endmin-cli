@@ -43,8 +43,10 @@ type archiver struct {
 	summary Summary
 	skipped []string
 	buf     []byte
-	chunks  *chunker.Chunker
-	last    time.Time
+	tree    []byte // the encoding of a tree, kept for the next
+	// fresh is a chunker as it starts a file, copied into base for each.
+	fresh, base chunker.BaseChunker
+	last        time.Time
 }
 
 // Backup reads paths on src into a new snapshot. Files unchanged since the
@@ -71,7 +73,8 @@ func (r *Repository) Backup(ctx context.Context, src FS, opts Options) (Result, 
 	if err := r.loadIndex(ctx); err != nil {
 		return Result{}, err
 	}
-	a := &archiver{repo: r, src: src, opts: opts, buf: make([]byte, chunker.MaxSize), summary: Summary{BackupStart: time.Now()}}
+	a := &archiver{repo: r, src: src, opts: opts, buf: make([]byte, chunker.MaxSize+readSize), summary: Summary{BackupStart: time.Now()}}
+	a.fresh = *chunker.NewBase(r.cfg.Polynomial)
 	parent, parentNodes := a.parent(ctx, paths)
 	top := &entry{children: map[string]*entry{}}
 	for _, p := range paths {
@@ -115,9 +118,10 @@ func (e *entry) add(parts []string, full, at string) {
 	}
 	child := e.children[parts[0]]
 	if child == nil {
-		child = &entry{children: map[string]*entry{}, at: at + "/" + parts[0]}
+		child = &entry{children: map[string]*entry{}, at: strings.TrimSuffix(at, "/") + "/" + parts[0]}
 		if at == "" && drive(full) {
-			child.at = parts[0] + ":"
+			// C: alone is the folder Windows is in on that drive.
+			child.at = parts[0] + ":/"
 		}
 		e.children[parts[0]] = child
 	}
@@ -193,11 +197,8 @@ func (a *archiver) below(node *Node) []Node {
 }
 
 func (a *archiver) saveTree(ctx context.Context, nodes []Node) (ID, error) {
-	data, err := encodeTree(nodes)
-	if err != nil {
-		return ID{}, err
-	}
-	id, added, err := a.repo.saveBlob(ctx, TreeBlob, data)
+	a.tree = encodeTree(a.tree[:0], nodes)
+	id, added, err := a.repo.saveBlob(ctx, TreeBlob, a.tree)
 	if added {
 		a.summary.TreeBlobs++
 	}
@@ -211,7 +212,7 @@ func (a *archiver) saveVirtual(ctx context.Context, e *entry, parent []Node) (ID
 	for name, child := range e.children {
 		previous := find(parent, name)
 		if child.path != "" {
-			node, ok, err := a.save(ctx, child.path, name, previous)
+			node, ok, err := a.save(ctx, child.path, name, nil, previous)
 			if err != nil {
 				return ID{}, err
 			}
@@ -272,15 +273,18 @@ func matches(pattern, name string) bool {
 	return err == nil && matched
 }
 
-// save backs up what is at full. False means it was left out.
-func (a *archiver) save(ctx context.Context, full, name string, previous *Node) (Node, bool, error) {
+// save backs up what is at full; info is what its folder's listing said of
+// it, nil for a path that was named. False means it was left out.
+func (a *archiver) save(ctx context.Context, full, name string, info fs.FileInfo, previous *Node) (Node, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return Node{}, false, err
 	}
-	info, err := a.src.Lstat(full)
-	if err != nil {
-		a.skip(full, err)
-		return Node{}, false, nil
+	var err error
+	if info == nil {
+		if info, err = a.src.Lstat(full); err != nil {
+			a.skip(full, err)
+			return Node{}, false, nil
+		}
 	}
 	node := a.nodeOf(name, info)
 	switch node.Type {
@@ -297,7 +301,7 @@ func (a *archiver) save(ctx context.Context, full, name string, previous *Node) 
 			if a.excluded(childPath, child.Name()) {
 				continue
 			}
-			saved, ok, err := a.save(ctx, childPath, child.Name(), find(children, child.Name()))
+			saved, ok, err := a.save(ctx, childPath, child.Name(), child, find(children, child.Name()))
 			if err != nil {
 				return Node{}, false, err
 			}
@@ -377,30 +381,60 @@ func (a *archiver) read(ctx context.Context, full string) ([]ID, error) {
 	return content, errors.Join(err, file.Close())
 }
 
+// readSize is how much is read at once while chunking.
+const readSize = 512 << 10
+
+// chunk cuts a file where restic's chunker cuts it, in one buffer kept for
+// all files: a chunk is saved from where it lies, and only the bytes read past
+// its end move to the front.
 func (a *archiver) chunk(ctx context.Context, file io.Reader) ([]ID, error) {
-	if a.chunks == nil {
-		a.chunks = chunker.New(file, a.repo.cfg.Polynomial)
-	} else {
-		a.chunks.Reset(file, a.repo.cfg.Polynomial)
-	}
-	chunks := a.chunks
+	a.base = a.fresh
 	content := []ID{}
+	buf := a.buf
+	filled, scanned := 0, 0
 	for {
-		chunk, err := chunks.Next(a.buf)
-		if err == io.EOF {
-			return content, nil
-		}
-		if err != nil {
+		n, err := io.ReadFull(file, buf[filled:min(filled+readSize, len(buf))])
+		filled += n
+		done := err == io.EOF || err == io.ErrUnexpectedEOF
+		if err != nil && !done {
 			return nil, err
 		}
-		id, added, err := a.repo.saveBlob(ctx, DataBlob, chunk.Data)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errRepository, err)
+		for scanned < filled {
+			split := a.base.NextSplitPoint(buf[scanned:filled])
+			if split < 0 {
+				scanned = filled
+				break
+			}
+			end := scanned + split
+			id, err := a.saveChunk(ctx, buf[:end])
+			if err != nil {
+				return nil, err
+			}
+			content = append(content, id)
+			filled = copy(buf, buf[end:filled])
+			scanned = 0
 		}
-		if added {
-			a.summary.DataBlobs++
-			a.summary.DataAdded += uint64(len(chunk.Data))
+		if done {
+			if filled > 0 {
+				id, err := a.saveChunk(ctx, buf[:filled])
+				if err != nil {
+					return nil, err
+				}
+				content = append(content, id)
+			}
+			return content, nil
 		}
-		content = append(content, id)
 	}
+}
+
+func (a *archiver) saveChunk(ctx context.Context, data []byte) (ID, error) {
+	id, added, err := a.repo.saveBlob(ctx, DataBlob, data)
+	if err != nil {
+		return id, fmt.Errorf("%w: %w", errRepository, err)
+	}
+	if added {
+		a.summary.DataBlobs++
+		a.summary.DataAdded += uint64(len(data))
+	}
+	return id, nil
 }

@@ -201,16 +201,20 @@ func (k *Keeper) connect(ctx context.Context, target remote.Target, elevated boo
 	if err != nil {
 		return nil, nil, errors.Join(fmt.Errorf("%s offers no SFTP: %w", target, err), stream.Close())
 	}
-	name := target.Host
-	if name == "" {
-		name = (&backup.Local{}).Host()
+	local := &backup.Local{}
+	files := &backup.SFTP{Client: client, Name: target.Host, OnWindows: local.Windows()}
+	if target.Host == "" {
+		files.Name = local.Host()
+	} else if profile, err := k.deps.Exec.Profile(ctx, target); err == nil {
+		files.OnWindows = profile.Dialect == remote.PowerShell
 	}
-	return &backup.SFTP{Client: client, Name: name}, func() error { return errors.Join(client.Close(), stream.Close()) }, nil
+	return files, func() error { return errors.Join(client.Close(), stream.Close()) }, nil
 }
 
 // files reaches the files of a target as its user, or as root.
 func (k *Keeper) files(ctx context.Context, target remote.Target, elevated bool) (place, error) {
-	if target.Host == "" && !elevated {
+	// Windows has no sudo, and this machine's files need no SFTP there.
+	if target.Host == "" && (!elevated || (&backup.Local{}).Windows()) {
 		return place{fs: &backup.Local{}, name: "this machine", close: func() error { return nil }}, nil
 	}
 	fsys, closer, err := k.connect(ctx, target, elevated)
@@ -312,9 +316,6 @@ func (k *Keeper) Keep(ctx context.Context, target remote.Target, dialect remote.
 	if len(changes) == 0 {
 		return kept, nil
 	}
-	if dialect == remote.PowerShell {
-		return kept, errors.New("files of Windows targets cannot be kept yet")
-	}
 	for _, change := range changes {
 		kept.Elevated = kept.Elevated || change.Elevated
 	}
@@ -376,7 +377,7 @@ func (k *Keeper) Restore(ctx context.Context, kept Kept) (err error) {
 		if err != nil {
 			return err
 		}
-		if _, err := repo.Restore(ctx, snap, on.fs, backup.RestoreOptions{Target: "/", Overwrite: true}); err != nil {
+		if _, err := repo.Restore(ctx, snap, on.fs, backup.RestoreOptions{InPlace: true, Overwrite: true}); err != nil {
 			return err
 		}
 	}

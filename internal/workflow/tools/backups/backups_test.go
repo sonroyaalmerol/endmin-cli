@@ -70,7 +70,8 @@ func TestTheHarnessKeepsFilesWithoutAPasswordAndPutsThemBack(t *testing.T) {
 	repoDir := filepath.Join(t.TempDir(), "backups")
 	keeper := backups.NewKeeper(backups.Deps{Vault: keys, Approver: asker, Default: repoDir})
 
-	command := "sed -i s/80/81/ " + conf + " && echo x > " + filepath.Join(src, "new.txt")
+	// Paths go into sh as forward slashes, which every system reads.
+	command := "sed -i s/80/81/ '" + filepath.ToSlash(conf) + "' && echo x > '" + filepath.ToSlash(filepath.Join(src, "new.txt")) + "'"
 	kept, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, command, "test")
 	if err != nil || kept.Snapshot == "" || len(kept.Paths) != 1 || len(kept.Absent) != 1 {
 		t.Fatalf("kept %+v, %v", kept, err)
@@ -128,7 +129,7 @@ func TestTheToolRestoresWithTheUsersConsent(t *testing.T) {
 	if text, failed := call(t, keeper, map[string]any{"action": "restore", "into": into}); failed {
 		t.Fatal(text)
 	}
-	if got, err := os.ReadFile(filepath.Join(into, src, "app.conf")); err != nil || string(got) != "port=80\n" {
+	if got, err := os.ReadFile(filepath.Join(into, strings.Replace(src, ":", "", 1), "app.conf")); err != nil || string(got) != "port=80\n" {
 		t.Fatalf("restored %q, %v", got, err)
 	}
 	if err := os.WriteFile(filepath.Join(src, "app.conf"), []byte("broken\n"), 0o600); err != nil {
@@ -181,7 +182,7 @@ func TestKeepingFilesNeverLetsTheBackupsGrowWithoutEnd(t *testing.T) {
 		if err := os.WriteFile(conf, []byte(strings.Repeat("x", i+1)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "echo y > "+conf, "test"); err != nil {
+		if _, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "echo y > '"+filepath.ToSlash(conf)+"'", "test"); err != nil {
 			t.Fatal(err)
 		}
 	}

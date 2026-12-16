@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -55,6 +56,8 @@ func (*Local) Chtimes(name string, atime, mtime time.Time) error {
 	return os.Chtimes(local(name), atime, mtime)
 }
 func (*Local) Lchown(name string, uid, gid int) error { return os.Lchown(local(name), uid, gid) }
+
+func (*Local) Windows() bool { return runtime.GOOS == "windows" }
 
 func (*Local) Host() string {
 	host, err := os.Hostname()

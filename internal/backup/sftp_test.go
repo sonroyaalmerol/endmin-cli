@@ -3,6 +3,7 @@ package backup_test
 import (
 	"io"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ func sftpFS(t *testing.T) *backup.SFTP {
 		}
 		served.Wait()
 	})
-	return &backup.SFTP{Client: client, Name: "remote"}
+	return &backup.SFTP{Client: client, Name: "remote", OnWindows: runtime.GOOS == "windows"}
 }
 
 func TestBackupsWorkOverSFTP(t *testing.T) {
@@ -54,24 +55,20 @@ func TestBackupsWorkOverSFTP(t *testing.T) {
 	src, repoDir := tree(t), filepath.ToSlash(t.TempDir())+"/repo"
 	remote := sftpFS(t)
 	repo, err := backup.Init(ctx, remote, repoDir, password)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo = opened(t, repo, err)
 	result, err := repo.Backup(ctx, remote, backup.Options{Paths: []string{filepath.ToSlash(src)}})
 	if err != nil || len(result.Skipped) > 0 || result.Snapshot.Hostname != "remote" {
 		t.Fatalf("backup: %v %v %q", err, result.Skipped, result.Snapshot.Hostname)
 	}
 	again, err := repo.Backup(ctx, remote, backup.Options{Paths: []string{filepath.ToSlash(src)}})
-	if err != nil || again.Snapshot.Summary.DataBlobs != 0 || again.Snapshot.Summary.FilesUnmodified != 5 {
+	if err != nil || again.Snapshot.Summary.DataBlobs != 0 || again.Snapshot.Summary.FilesUnmodified != files() {
 		t.Fatalf("the second backup over SFTP read files again: %v %+v", err, again.Snapshot.Summary)
 	}
 	local, err := backup.Open(ctx, &backup.Local{}, repoDir, password)
-	if err != nil {
-		t.Fatal(err)
-	}
+	local = opened(t, local, err)
 	target := filepath.ToSlash(t.TempDir())
 	if _, err := local.Restore(ctx, again.Snapshot, remote, backup.RestoreOptions{Target: target}); err != nil {
 		t.Fatal(err)
 	}
-	sameTo(t, src, filepath.Join(filepath.FromSlash(target), src), time.Second)
+	sameTo(t, src, under(target, src), time.Second)
 }

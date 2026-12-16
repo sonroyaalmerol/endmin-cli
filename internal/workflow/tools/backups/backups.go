@@ -55,7 +55,7 @@ func Tool(keeper *Keeper) toolkit.Tool {
 			Description: "The harness keeps the files a change_plan step changes before it runs, and offers them back if the plan fails. Use this tool to back up more on your own before a risky change, to see what was kept, and to restore it. " +
 				"target is this machine or an ssh host. Actions: backup keeps paths of target; snapshots lists what was kept; ls shows what a snapshot holds below path; " +
 				"restore writes a snapshot, or only path of it, back where it was, or under the folder into, on target; check looks for damage, and with readData reads all data. " +
-				"restore asks the user first. A backup reads only what the ssh user may read; restoring in place needs write access, so use into for files of root.",
+				"restore asks the user first. Linux, BSD, macOS and Windows targets are all served; on Windows, paths are such as C:/ProgramData/app.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 				`"action":{"type":"string","enum":["backup","snapshots","ls","restore","check"]},` +
 				`"repository":{"type":"string","description":"A folder on this machine, or sftp:HOST:/folder; default the configured repository"},` +
@@ -219,10 +219,10 @@ func (t *tool) restore(ctx context.Context, p params, repo *backup.Repository, u
 		what = p.Path + " from snapshot " + snap.ID.Short()
 	}
 	when := snap.Time.Local().Format("2006-01-02 15:04")
-	into, inPlace := path.Clean(p.Into), strings.TrimSpace(p.Into) == ""
+	into, inPlace := path.Clean(strings.ReplaceAll(p.Into, `\`, "/")), strings.TrimSpace(p.Into) == ""
 	question := fmt.Sprintf("Restore %s (%s, %s) into %s on %s? Files that are there stop it, and nothing is written.", what, when, snap.Hostname, into, target)
 	if inPlace {
-		into = "/"
+		into = "where it was"
 		question = fmt.Sprintf("Put back %s (%s, %s) where it was on %s, replacing what is there now?", what, when, snap.Hostname, target)
 	}
 	if err := t.ask(ctx, risk.High, question); err != nil {
@@ -238,7 +238,7 @@ func (t *tool) restore(ctx context.Context, p params, repo *backup.Repository, u
 		return adapter.ToolResult{}, err
 	}
 	defer closing(&err, dst.close)
-	done, err := repo.Restore(ctx, snap, dst.fs, backup.RestoreOptions{Target: into, Include: p.Path, Overwrite: inPlace, Progress: progress(update)})
+	done, err := repo.Restore(ctx, snap, dst.fs, backup.RestoreOptions{Target: into, InPlace: inPlace, Include: p.Path, Overwrite: inPlace, Progress: progress(update)})
 	if err != nil {
 		return adapter.ToolResult{}, err
 	}

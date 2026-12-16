@@ -42,3 +42,17 @@ func BenchmarkChanges(b *testing.B) {
 		}
 	}
 }
+
+func TestChangesReadWindowsPaths(t *testing.T) {
+	for command, want := range map[string][]shell.Change{
+		`Set-Content -Path C:\ProgramData\app\app.conf -Value 1`: {{Path: "C:/ProgramData/app/app.conf"}},
+		`Remove-Item -Recurse -Force 'C:\inetpub\old'`:           {{Path: "C:/inetpub/old"}},
+		`Get-Content C:\app\app.conf | Out-File C:\app\copy.txt`: {{Path: "C:/app/copy.txt"}},
+		`Get-Service W3SVC`: nil,
+	} {
+		got, unknown, err := shell.Changes(shell.PowerShell, command, shell.Where{})
+		if err != nil || len(unknown) > 0 || !slices.Equal(got, want) {
+			t.Errorf("%q changes %v (unknown %v, %v), want %v", command, got, unknown, err, want)
+		}
+	}
+}

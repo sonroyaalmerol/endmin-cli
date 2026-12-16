@@ -1,10 +1,8 @@
 package backup
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
-	"errors"
 
 	"fmt"
 	"slices"
@@ -77,16 +75,11 @@ type indexBlob struct {
 func (r *Repository) has(id ID) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, ok := r.index[id]
-	if ok {
+	if _, ok := r.index[id]; ok {
 		return true
 	}
-	for _, p := range r.packing {
-		if p != nil && slices.ContainsFunc(p.blobs, func(b indexBlob) bool { return b.ID == id }) {
-			return true
-		}
-	}
-	return false
+	_, ok := r.pending[id]
+	return ok
 }
 
 // saveBlob stores a blob unless the repository has it, and says whether it
@@ -124,6 +117,7 @@ func (r *Repository) saveBlob(ctx context.Context, kind BlobType, plain []byte) 
 	}
 	p.data = sealed
 	p.blobs = append(p.blobs, indexBlob{ID: id, Type: kind, Offset: uint32(start), Length: uint32(len(sealed) - start), Uncompressed: uncompressed})
+	r.pending[id] = struct{}{}
 	full := len(p.data) >= targetPackSize
 	if full {
 		r.packing[kind] = nil
@@ -188,6 +182,7 @@ func (r *Repository) writePack(ctx context.Context, kind BlobType, p *packer) er
 	r.spare[kind] = p.data[:0]
 	for _, blob := range p.blobs {
 		r.index[blob.ID] = blobAt{pack: id, kind: blob.Type, offset: blob.Offset, length: blob.Length, uncompressed: blob.Uncompressed}
+		delete(r.pending, blob.ID)
 	}
 	r.written = append(r.written, packedBlobs{ID: id, Blobs: p.blobs})
 	return nil
@@ -256,14 +251,6 @@ func (r *Repository) loadIndex(ctx context.Context) error {
 	r.index = index
 	r.mu.Unlock()
 	return nil
-}
-
-// loadBlob reads, checks and returns a blob.
-func (r *Repository) loadBlob(id ID) ([]byte, error) {
-	reader := blobReader{repo: r}
-	plain, err := reader.load(id)
-	// The reader's buffers are its own; a caller keeps the blob.
-	return bytes.Clone(plain), errors.Join(err, reader.close())
 }
 
 // blobReader reads blobs one after the other into buffers it keeps, with the

@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -65,8 +66,9 @@ func (r *Repository) Tidy(ctx context.Context, policy Policy, now time.Time) (Ti
 		}
 	}
 	reach := map[ID][]ID{}
+	known := map[ID]refs{}
 	for _, s := range snapshots {
-		if reach[s.ID], err = r.reachable(s); err != nil {
+		if reach[s.ID], err = r.reachable(s, known); err != nil {
 			return done, err
 		}
 	}
@@ -171,8 +173,12 @@ func dropOrder(snapshots []Snapshot) []Snapshot {
 	return append(plain, firsts...)
 }
 
-// reachable are the blobs a snapshot needs.
-func (r *Repository) reachable(s Snapshot) ([]ID, error) {
+// refs are what a tree points to.
+type refs struct{ data, trees []ID }
+
+// reachable are the blobs a snapshot needs. Trees are read once for all
+// snapshots, and only for their IDs.
+func (r *Repository) reachable(s Snapshot, known map[ID]refs) ([]ID, error) {
 	if s.Tree == nil {
 		return nil, nil
 	}
@@ -185,26 +191,80 @@ func (r *Repository) reachable(s Snapshot) ([]ID, error) {
 		}
 		seen[tree] = true
 		out = append(out, tree)
-		nodes, err := r.loadTree(tree)
-		if err != nil {
-			return err
-		}
-		for _, node := range nodes {
-			for _, id := range node.Content {
-				if !seen[id] {
-					seen[id] = true
-					out = append(out, id)
-				}
+		points, ok := known[tree]
+		if !ok {
+			var err error
+			if points, err = r.treeRefs(tree); err != nil {
+				return err
 			}
-			if node.Subtree != nil {
-				if err := walk(*node.Subtree); err != nil {
-					return err
-				}
+			known[tree] = points
+		}
+		for _, id := range points.data {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+		for _, sub := range points.trees {
+			if err := walk(sub); err != nil {
+				return err
 			}
 		}
 		return nil
 	}
 	return out, walk(*s.Tree)
+}
+
+// treeRefs reads the IDs a tree points to without decoding its nodes. In
+// JSON a quote within a string is escaped, so "content": and "subtree": can
+// only be keys.
+func (r *Repository) treeRefs(tree ID) (refs, error) {
+	r.reading.Lock()
+	defer r.reading.Unlock()
+	if r.trees.repo == nil {
+		r.trees.repo = r
+	}
+	data, err := r.trees.load(tree)
+	if err != nil {
+		return refs{}, err
+	}
+	var points refs
+	const content, subtree = `"content":[`, `"subtree":`
+	for rest := data; ; {
+		i := bytes.Index(rest, []byte(`"`+"content"))
+		j := bytes.Index(rest, []byte(subtree))
+		switch {
+		case i < 0 && j < 0:
+			return points, nil
+		case j >= 0 && (i < 0 || j < i):
+			rest = rest[j+len(subtree):]
+			var id ID
+			if len(rest) < 66 || id.UnmarshalJSON(rest[:66]) != nil {
+				return refs{}, fmt.Errorf("tree %s has a subtree that is not an ID", tree.Short())
+			}
+			points.trees = append(points.trees, id)
+			rest = rest[66:]
+		default:
+			rest = rest[i:]
+			if !bytes.HasPrefix(rest, []byte(content)) {
+				// "content":null
+				rest = rest[len(`"content"`):]
+				continue
+			}
+			rest = rest[len(content):]
+			for len(rest) >= 66 && rest[0] == '"' {
+				var id ID
+				if id.UnmarshalJSON(rest[:66]) != nil {
+					return refs{}, fmt.Errorf("tree %s has content that is not an ID", tree.Short())
+				}
+				points.data = append(points.data, id)
+				rest = rest[66:]
+				if len(rest) > 0 && rest[0] == ',' {
+					rest = rest[1:]
+				}
+			}
+		}
+	}
 }
 
 // loadPacks reads every index file into the blobs of each pack, and loads the
@@ -277,6 +337,13 @@ func (r *Repository) prune(ctx context.Context, packs map[ID][]indexBlob, indexe
 	r.mu.Unlock()
 	if _, err := r.saveJSON(ctx, indexDir, indexFile{Supersedes: indexes, Packs: append(whole, written...)}); err != nil {
 		return err
+	}
+	// Windows removes no file that is open.
+	r.reading.Lock()
+	closeErr := r.trees.close()
+	r.reading.Unlock()
+	if closeErr != nil {
+		return closeErr
 	}
 	for _, id := range indexes {
 		if err := r.fs.Remove(r.fileName(indexDir, id)); err != nil {

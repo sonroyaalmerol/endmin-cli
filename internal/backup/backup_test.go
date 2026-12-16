@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +31,10 @@ func tree(t *testing.T) string {
 		"sub/b.txt":        bytes.Repeat([]byte("compress me "), 10000),
 		"sub/deep/big.bin": big,
 		"sub/empty":        nil,
-		"quote\"name.txt":  []byte("odd name\n"),
+	}
+	if runtime.GOOS != "windows" {
+		// Windows allows no quote in a name.
+		files["quote\"name.txt"] = []byte("odd name\n")
 	}
 	for name, data := range files {
 		full := filepath.Join(dir, filepath.FromSlash(name))
@@ -45,6 +49,35 @@ func tree(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// under is where a restore into target puts path: below a folder for its
+// drive on Windows, as restic does.
+func under(target, path string) string {
+	return filepath.Join(filepath.FromSlash(target), strings.Replace(filepath.FromSlash(path), ":", "", 1))
+}
+
+// files is how many files tree makes.
+func files() uint {
+	if runtime.GOOS == "windows" {
+		return 4
+	}
+	return 5
+}
+
+// opened closes a repository when the test ends: Windows removes no folder
+// with a file that is open.
+func opened(t *testing.T, repo *backup.Repository, err error) *backup.Repository {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := repo.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return repo
 }
 
 func same(t *testing.T, want, got string) { sameTo(t, want, got, time.Nanosecond) }
@@ -95,9 +128,7 @@ func TestABackupComesBackAsItWas(t *testing.T) {
 	src, repoDir := tree(t), filepath.ToSlash(t.TempDir())+"/repo"
 	fsys := &backup.Local{}
 	repo, err := backup.Init(ctx, fsys, repoDir, password)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo = opened(t, repo, err)
 	first, err := repo.Backup(ctx, fsys, backup.Options{Paths: []string{filepath.ToSlash(src)}, Tags: []string{"test"}})
 	if err != nil || len(first.Skipped) > 0 {
 		t.Fatalf("backup: %v %v", err, first.Skipped)
@@ -106,16 +137,14 @@ func TestABackupComesBackAsItWas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := again.Snapshot.Summary; s.FilesUnmodified != 5 || s.DataBlobs != 0 || again.Snapshot.Parent == nil || *again.Snapshot.Parent != first.Snapshot.ID {
+	if s := again.Snapshot.Summary; s.FilesUnmodified != files() || s.DataBlobs != 0 || again.Snapshot.Parent == nil || *again.Snapshot.Parent != first.Snapshot.ID {
 		t.Fatalf("the second backup read again what had not changed: %+v", s)
 	}
 	if _, err := backup.Open(ctx, fsys, repoDir, "wrong"); err != backup.ErrPassword {
 		t.Fatalf("a wrong password opened the repository: %v", err)
 	}
 	reopened, err := backup.Open(ctx, fsys, repoDir, password)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reopened = opened(t, reopened, err)
 	snap, err := reopened.FindSnapshot(ctx, "latest", "")
 	if err != nil || snap.ID != again.Snapshot.ID {
 		t.Fatalf("latest = %v, %v", snap.ID, err)
@@ -124,7 +153,7 @@ func TestABackupComesBackAsItWas(t *testing.T) {
 	if _, err := reopened.Restore(ctx, snap, fsys, backup.RestoreOptions{Target: target}); err != nil {
 		t.Fatal(err)
 	}
-	same(t, src, filepath.Join(filepath.FromSlash(target), filepath.FromSlash(src)))
+	same(t, src, under(target, src))
 	if _, err := reopened.Restore(ctx, snap, fsys, backup.RestoreOptions{Target: target}); err == nil || !strings.Contains(err.Error(), "already there") {
 		t.Fatalf("a restore over existing files went ahead: %v", err)
 	}
@@ -177,9 +206,7 @@ func TestResticReadsWhatThisWrites(t *testing.T) {
 	src, repoDir := tree(t), filepath.ToSlash(t.TempDir())+"/repo"
 	fsys := &backup.Local{}
 	repo, err := backup.Init(ctx, fsys, repoDir, password)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo = opened(t, repo, err)
 	result, err := repo.Backup(ctx, fsys, backup.Options{Paths: []string{filepath.ToSlash(src)}})
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +214,7 @@ func TestResticReadsWhatThisWrites(t *testing.T) {
 	run("-r", repoDir, "check", "--read-data")
 	target := t.TempDir()
 	run("-r", repoDir, "restore", result.Snapshot.ID.String(), "--target", target)
-	same(t, src, filepath.Join(target, src))
+	same(t, src, under(target, src))
 	// restic finds nothing new in what was backed up here.
 	var summary struct {
 		FilesUnmodified int `json:"files_unmodified"`
@@ -211,9 +238,7 @@ func TestThisReadsWhatResticWrites(t *testing.T) {
 	run("-r", repoDir, "backup", src)
 	fsys := &backup.Local{}
 	repo, err := backup.Open(ctx, fsys, repoDir, password)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo = opened(t, repo, err)
 	snap, err := repo.FindSnapshot(ctx, "latest", "")
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +247,7 @@ func TestThisReadsWhatResticWrites(t *testing.T) {
 	if _, err := repo.Restore(ctx, snap, fsys, backup.RestoreOptions{Target: target}); err != nil {
 		t.Fatal(err)
 	}
-	same(t, src, filepath.Join(filepath.FromSlash(target), src))
+	same(t, src, under(target, src))
 	if problems, err := repo.Check(ctx, true); err != nil || len(problems) > 0 {
 		t.Fatalf("check: %v %v", problems, err)
 	}

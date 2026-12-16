@@ -43,7 +43,8 @@ func (e *Executor) SFTP(ctx context.Context, target Target, elevated bool) (*Str
 	if err != nil {
 		return nil, err
 	}
-	if !elevated || profile.Sudo == SudoRoot {
+	// Windows has no sudo: an administrator's login reaches everything.
+	if !elevated || profile.Sudo == SudoRoot || profile.Dialect == PowerShell {
 		if target.Host == "" {
 			return nil, errors.New("remote: this machine's files need no SFTP unless they are root's")
 		}

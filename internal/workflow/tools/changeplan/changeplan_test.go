@@ -293,10 +293,10 @@ func TestAFailedStepGetsItsFilesBackFromTheBackup(t *testing.T) {
 	ui := &approver{choices: []string{apply, rollback}}
 	keeper := backups.NewKeeper(backups.Deps{Exec: exec, Vault: vault, Approver: ui, Default: filepath.Join(t.TempDir(), "backups")})
 	plan := changeplan.Plan{Title: "Move the app to port 81", Steps: []changeplan.Step{
-		{Why: "set the port", Run: "sed -i s/80/81/ " + conf, Check: "grep -q 81 " + conf},
+		{Why: "set the port", Run: "sed -i s/80/81/ '" + filepath.ToSlash(conf) + "'", Check: "grep -q 81 '" + filepath.ToSlash(conf) + "'"},
 	}}
 	result := run(t, changeplan.Deps{Exec: exec, Approver: ui, Keeper: keeper}, plan)
-	if !result.IsError || !strings.Contains(result.Text, "files put back from the backup") || !strings.Contains(result.Text, "keeps "+conf) {
+	if !result.IsError || !strings.Contains(result.Text, "files put back from the backup") || !strings.Contains(result.Text, "keeps "+filepath.ToSlash(conf)) {
 		t.Fatalf("result = %s", result.Text)
 	}
 	if !strings.Contains(ui.questions[1], "put back the files as they were") {

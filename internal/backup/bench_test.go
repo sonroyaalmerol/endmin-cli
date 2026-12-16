@@ -4,7 +4,9 @@ import (
 	"crypto/rand"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/backup"
 )
@@ -67,6 +69,98 @@ func BenchmarkRestore(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := repo.Restore(b.Context(), result.Snapshot, fsys, backup.RestoreOptions{Target: filepath.ToSlash(b.TempDir())}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// manyFiles writes 4000 small files in 80 folders, the shape of /etc or a
+// web root.
+func manyFiles(b *testing.B) string {
+	b.Helper()
+	dir := b.TempDir()
+	data := make([]byte, 2048)
+	for d := range 80 {
+		folder := filepath.Join(dir, "d"+strconv.Itoa(d))
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			b.Fatal(err)
+		}
+		for f := range 50 {
+			if _, err := rand.Read(data[:64]); err != nil {
+				b.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(folder, "f"+strconv.Itoa(f)+".conf"), data, 0o644); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	return filepath.ToSlash(dir)
+}
+
+func filledRepository(b *testing.B, src string, times int) (*backup.Repository, string) {
+	b.Helper()
+	fsys := &backup.Local{}
+	root := filepath.ToSlash(b.TempDir()) + "/repo"
+	repo, err := backup.Init(b.Context(), fsys, root, "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	for range times {
+		if _, err := repo.Backup(b.Context(), fsys, backup.Options{Paths: []string{src}}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	return repo, root
+}
+
+func BenchmarkBackupUnchanged(b *testing.B) {
+	src := manyFiles(b)
+	repo, _ := filledRepository(b, src, 1)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := repo.Backup(b.Context(), &backup.Local{}, backup.Options{Paths: []string{src}}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkBackupManyFiles(b *testing.B) {
+	src := manyFiles(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		repo, err := backup.Init(b.Context(), &backup.Local{}, filepath.ToSlash(b.TempDir())+"/repo", "")
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		if _, err := repo.Backup(b.Context(), &backup.Local{}, backup.Options{Paths: []string{src}}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkRestoreManyFiles(b *testing.B) {
+	src := manyFiles(b)
+	repo, _ := filledRepository(b, src, 1)
+	snap, err := repo.FindSnapshot(b.Context(), "latest", "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := repo.Restore(b.Context(), snap, &backup.Local{}, backup.RestoreOptions{Target: filepath.ToSlash(b.TempDir())}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkTidy(b *testing.B) {
+	src := manyFiles(b)
+	repo, _ := filledRepository(b, src, 20)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := repo.Tidy(b.Context(), backup.Policy{KeepAll: time.Hour}, time.Now()); err != nil {
 			b.Fatal(err)
 		}
 	}

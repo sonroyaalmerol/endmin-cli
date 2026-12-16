@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -15,6 +16,8 @@ type RestoreOptions struct {
 	Target string
 	// Include is a path in the snapshot; empty restores all of it.
 	Include string
+	// InPlace puts the files back where they were, and Target is not used.
+	InPlace bool
 	// Overwrite replaces files that are there; without it, they stop the
 	// restore before anything is written.
 	Overwrite bool
@@ -30,12 +33,15 @@ type Restored struct {
 }
 
 type restorer struct {
-	blobs blobReader
-	repo  *Repository
-	dst   FS
-	opts  RestoreOptions
-	done  Restored
-	clash []string
+	// drives is set for a snapshot of Windows paths, whose first folder is a
+	// drive.
+	drives bool
+	blobs  blobReader
+	repo   *Repository
+	dst    FS
+	opts   RestoreOptions
+	done   Restored
+	clash  []string
 }
 
 // Restore writes a snapshot, or a part of it, onto dst.
@@ -43,15 +49,18 @@ func (r *Repository) Restore(ctx context.Context, snap Snapshot, dst FS, opts Re
 	if snap.Tree == nil {
 		return Restored{}, errors.New("the snapshot has no tree")
 	}
-	if strings.TrimSpace(opts.Target) == "" {
+	if strings.TrimSpace(opts.Target) == "" && !opts.InPlace {
 		return Restored{}, errors.New("name the folder to restore into")
 	}
-	opts.Target = path.Clean(strings.ReplaceAll(opts.Target, `\`, "/"))
+	opts.Target = strings.TrimSuffix(path.Clean(strings.ReplaceAll(opts.Target, `\`, "/")), "/")
 	opts.Include = strings.TrimSuffix(path.Clean("/"+strings.ReplaceAll(strings.Replace(opts.Include, ":", "", 1), `\`, "/")), "/")
 	if err := r.loadIndex(ctx); err != nil {
 		return Restored{}, err
 	}
-	rs := &restorer{repo: r, dst: dst, opts: opts, blobs: blobReader{repo: r}}
+	rs := &restorer{repo: r, dst: dst, opts: opts, blobs: blobReader{repo: r}, drives: slices.ContainsFunc(snap.Paths, drive)}
+	if opts.InPlace {
+		rs.opts.Target = ""
+	}
 	defer func() {
 		if err := rs.blobs.close(); err != nil {
 			rs.done.Problems = append(rs.done.Problems, err.Error())
@@ -65,11 +74,23 @@ func (r *Repository) Restore(ctx context.Context, snap Snapshot, dst FS, opts Re
 			return Restored{}, fmt.Errorf("%d files are already there, such as %s; nothing was written. Restore into an empty folder, or overwrite them", len(rs.clash), strings.Join(rs.clash[:min(3, len(rs.clash))], ", "))
 		}
 	}
-	if err := dst.MkdirAll(opts.Target); err != nil {
-		return Restored{}, err
+	if !opts.InPlace {
+		if err := dst.MkdirAll(rs.opts.Target); err != nil {
+			return Restored{}, err
+		}
 	}
 	err := rs.walk(ctx, *snap.Tree, "", false)
 	return rs.done, err
+}
+
+// place is where a path of the snapshot goes. In place, the first folder of
+// a snapshot of Windows paths is its drive again: /C/x is C:/x.
+func (rs *restorer) place(inside string) string {
+	letter := len(inside) == 2 || len(inside) > 2 && inside[2] == '/'
+	if rs.opts.InPlace && rs.drives && letter {
+		return inside[1:2] + ":" + inside[2:]
+	}
+	return rs.opts.Target + inside
 }
 
 // wanted says whether a path is, or leads to, what is to be restored.
@@ -94,7 +115,7 @@ func (rs *restorer) walk(ctx context.Context, tree ID, at string, dry bool) erro
 		if !rs.wanted(inside) {
 			continue
 		}
-		target := path.Join(rs.opts.Target, inside)
+		target := rs.place(inside)
 		if dry {
 			if node.Type != nodeDir {
 				if _, err := rs.dst.Lstat(target); err == nil {
@@ -134,13 +155,24 @@ func (rs *restorer) restore(ctx context.Context, node Node, inside, target strin
 			}
 		}
 		if err := rs.dst.Symlink(node.LinkTarget, target); err != nil {
-			return err
+			// Windows lets only some users make links.
+			if !rs.dst.Windows() {
+				return err
+			}
+			rs.note(fmt.Errorf("%s: %w", target, err))
+			return nil
 		}
 		rs.done.Links++
 		return nil
 	case nodeFile:
-		if err := rs.file(node, target); err != nil {
+		set, err := rs.file(node, target)
+		if err != nil {
 			return err
+		}
+		if set {
+			rs.times(node, target)
+			rs.done.Files++
+			return nil
 		}
 		rs.done.Files++
 		if rs.opts.Progress != nil && rs.done.Files%200 == 0 {
@@ -153,38 +185,70 @@ func (rs *restorer) restore(ctx context.Context, node Node, inside, target strin
 	return nil
 }
 
-func (rs *restorer) file(node Node, target string) error {
+// handle is an open file whose owner and mode can be set through it, as
+// os.File and sftp.File allow, without finding the path again.
+type handle interface {
+	Chmod(fs.FileMode) error
+	Chown(uid, gid int) error
+}
+
+// file writes a file, and sets its owner and mode through its handle when it
+// can; set says whether it did.
+func (rs *restorer) file(node Node, target string) (set bool, err error) {
 	if err := rs.dst.MkdirAll(path.Dir(target)); err != nil {
-		return err
+		return false, err
 	}
 	out, err := rs.dst.Create(target)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, id := range node.Content {
 		data, err := rs.blobs.load(id)
 		if err != nil {
-			return errors.Join(fmt.Errorf("%s: %w", target, err), out.Close())
+			return false, errors.Join(fmt.Errorf("%s: %w", target, err), out.Close())
 		}
 		if _, err := out.Write(data); err != nil {
-			return errors.Join(err, out.Close())
+			return false, errors.Join(err, out.Close())
 		}
 		rs.done.Bytes += uint64(len(data))
 	}
-	return out.Close()
+	if h, ok := out.(handle); ok {
+		rs.owner(node, func() error { return h.Chown(int(node.UID), int(node.GID)) })
+		rs.note(h.Chmod(node.Mode & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)))
+		set = true
+	}
+	return set, out.Close()
+}
+
+func (rs *restorer) note(err error) {
+	if err != nil && len(rs.done.Problems) < maxSkipped {
+		rs.done.Problems = append(rs.done.Problems, err.Error())
+	}
+}
+
+// owner gives a file back to its owner; a user who is not root cannot, and
+// Windows has no such owners, which is no problem.
+func (rs *restorer) owner(node Node, chown func() error) {
+	if rs.dst.Windows() {
+		return
+	}
+	if err := chown(); err != nil && !errors.Is(err, fs.ErrPermission) {
+		rs.note(err)
+	}
+}
+
+func (rs *restorer) times(node Node, target string) {
+	rs.note(rs.dst.Chtimes(target, node.AccessTime, node.ModTime))
 }
 
 // attributes puts back mode, owner and times; what fails is noted, as a user
 // who is not root cannot give files away.
 func (rs *restorer) attributes(node Node, target string) {
-	note := func(err error) {
-		if err != nil && len(rs.done.Problems) < maxSkipped {
-			rs.done.Problems = append(rs.done.Problems, err.Error())
-		}
+	if len(target) == 2 && target[1] == ':' {
+		// A drive is no folder of the snapshot's to change.
+		return
 	}
-	if err := rs.dst.Lchown(target, int(node.UID), int(node.GID)); err != nil && !errors.Is(err, fs.ErrPermission) {
-		note(err)
-	}
-	note(rs.dst.Chmod(target, node.Mode&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky)))
-	note(rs.dst.Chtimes(target, node.AccessTime, node.ModTime))
+	rs.owner(node, func() error { return rs.dst.Lchown(target, int(node.UID), int(node.GID)) })
+	rs.note(rs.dst.Chmod(target, node.Mode&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky)))
+	rs.times(node, target)
 }

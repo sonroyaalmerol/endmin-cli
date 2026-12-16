@@ -15,9 +15,7 @@ func TestTidyingFreesWhatNothingNeeds(t *testing.T) {
 	src, repoDir := t.TempDir(), filepath.ToSlash(t.TempDir())+"/repo"
 	fsys := &backup.Local{}
 	repo, err := backup.Init(ctx, fsys, repoDir, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo = opened(t, repo, err)
 	var ids []backup.ID
 	for range 4 {
 		data := make([]byte, 3<<20)

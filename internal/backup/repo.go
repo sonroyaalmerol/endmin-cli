@@ -28,18 +28,6 @@ func (id ID) String() string { return hex.EncodeToString(id[:]) }
 // Short is how people see an ID.
 func (id ID) Short() string { return id.String()[:8] }
 
-func (id ID) MarshalJSON() ([]byte, error) { return json.Marshal(id.String()) }
-
-func (id *ID) UnmarshalJSON(data []byte) error {
-	var text string
-	if err := json.Unmarshal(data, &text); err != nil {
-		return err
-	}
-	parsed, err := ParseID(text)
-	*id = parsed
-	return err
-}
-
 func ParseID(text string) (ID, error) {
 	var id ID
 	raw, err := hex.DecodeString(text)
@@ -103,6 +91,12 @@ type Repository struct {
 	spare   [2][]byte
 	scratch []byte
 	written []packedBlobs
+	// pending are the blobs in packs not yet written.
+	pending map[ID]struct{}
+
+	// reading guards trees, the reader of tree blobs.
+	reading sync.Mutex
+	trees   blobReader
 }
 
 // ErrNoRepository says that there is none at a place.
@@ -123,15 +117,15 @@ func (r *Repository) fileName(dir string, id ID) string {
 }
 
 func newRepository(fsys FS, root string) (*Repository, error) {
-	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderCRC(false), zstd.WithWindowSize(512*1024))
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderCRC(false), zstd.WithWindowSize(512*1024), zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		return nil, err
 	}
-	decoder, err := zstd.NewReader(nil, zstd.WithDecoderMaxMemory(64<<20))
+	decoder, err := zstd.NewReader(nil, zstd.WithDecoderMaxMemory(64<<20), zstd.WithDecoderConcurrency(1))
 	if err != nil {
 		return nil, err
 	}
-	return &Repository{fs: fsys, root: path.Clean(root), encoder: encoder, decoder: decoder, index: map[ID]blobAt{}}, nil
+	return &Repository{fs: fsys, root: path.Clean(root), encoder: encoder, decoder: decoder, index: map[ID]blobAt{}, pending: map[ID]struct{}{}}, nil
 }
 
 // Exists says whether a repository is at root.
@@ -407,6 +401,9 @@ func (r *Repository) loadJSON(dir string, id ID, document any) error {
 
 // Close frees what the repository holds.
 func (r *Repository) Close() error {
+	r.reading.Lock()
+	readerErr := r.trees.close()
+	r.reading.Unlock()
 	r.decoder.Close()
-	return r.encoder.Close()
+	return errors.Join(readerErr, r.encoder.Close())
 }
