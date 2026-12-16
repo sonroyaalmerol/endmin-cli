@@ -196,7 +196,11 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolWorkflowGrep:
 		return e.workflowGrep(ctx, params)
 	case ToolWorkflowCheck:
-		return e.workflowCheck(ctx, params)
+		result, err := e.workflowCheck(ctx, params)
+		if marker, ok := e.liveMarker(); ok && err == nil && marker.Stage == workflow.StageExecute {
+			result.Text += openRules(rulesCheckFmt, e.impl.deps.rules.findings(ctx, marker.ID))
+		}
+		return result, err
 	case ToolWorkflowEvidence:
 		return e.workflowEvidence(ctx, params)
 	case design.Name:

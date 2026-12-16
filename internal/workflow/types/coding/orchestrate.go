@@ -76,6 +76,8 @@ type Deps struct {
 	// Memory is the persistent memory store. Workers only ever read it: a
 	// delegated pass must never curate memory on its own.
 	Memory *memory.Store
+
+	rules *ruleBook
 }
 
 type DiscoverParams struct {
@@ -104,6 +106,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.Agy == nil {
 		d.Agy = NewAgyCatalog(d.Runner)
+	}
+	if d.rules == nil {
+		d.rules = newRuleBook(d.Runner)
 	}
 	if d.Loop == nil {
 		d.Loop = NewReviewLoop()

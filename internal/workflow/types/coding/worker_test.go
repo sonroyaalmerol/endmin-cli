@@ -356,14 +356,12 @@ func TestImplementWorker(t *testing.T) {
 	if !store.HasWorkerReceipt(e.fake, "run-impl1", "implement") {
 		t.Fatalf("implement receipt missing")
 	}
-	last, _ := e.runner.Last()
+	calls := e.runner.Calls()
+	last := calls[slices.IndexFunc(calls, func(call Call) bool { return len(call.Args) > 0 && call.Args[0] == "status" })]
 	if !slices.Equal(last.Args, []string{"status", "--short"}) || last.Opts.Timeout != 5*time.Second || last.Opts.MaxBuffer != 64*1024 || last.Opts.Cwd != e.repo {
 		t.Fatalf("status call = %+v", last)
 	}
-	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "git"}) {
-		t.Fatalf("commands = %v", names)
-	}
-	agyCall := e.runner.Calls()[0]
+	agyCall := calls[slices.IndexFunc(calls, func(call Call) bool { return call.Name == "agy" })]
 	if !slices.Equal(agyCall.Args[:2], []string{"--model", "gemini-4-carbon-medium"}) {
 		t.Fatalf("agy argv = %q", agyCall.Args)
 	}

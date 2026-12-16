@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -287,13 +288,17 @@ func writeTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
+			before, err := os.ReadFile(resolved)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return "", err
+			}
 			if err := os.MkdirAll(filepath.Dir(resolved), 0o755); err != nil {
 				return "", err
 			}
 			if err := os.WriteFile(resolved, []byte(parsed.Content), 0o644); err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("wrote %s (%d bytes)", parsed.Path, len(parsed.Content)), nil
+			return fmt.Sprintf("wrote %s (%d bytes)", parsed.Path, len(parsed.Content)) + codecheck.Note(parsed.Path, string(before), parsed.Content), nil
 		},
 	}
 }

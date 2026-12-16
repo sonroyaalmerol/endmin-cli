@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -44,7 +45,7 @@ func Type() adapter.Type {
 		Name:        Name,
 		Title:       "Coding",
 		Description: "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops.",
-		Prompt:      prompt,
+		Prompt:      prompt + "\n" + codecheck.Rules,
 		Contracts:   Contracts(),
 		Describe:    Describe,
 		Tools:       ExposedToolNames(),

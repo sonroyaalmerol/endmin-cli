@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
@@ -66,6 +67,9 @@ type ImplementInput struct {
 	// Memory is the read-only persistent memory a delegated pass may consult. A
 	// nil store gives the pass no memory tool and no memory slice.
 	Memory *memory.Store
+
+	// rules knows the project as it was before the pass.
+	rules *codecheck.Tracker
 }
 
 func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client *llm.Client, in ImplementInput) (ImplementResult, error) {
@@ -232,8 +236,12 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 			}
 		},
 	}
-	if cfg.Browser != nil {
-		loop.Review = func(spec.StageOutput) error { return own.Check() }
+	keepsRules := reviewRules(ctx, in.rules)
+	loop.Review = func(spec.StageOutput) error {
+		if err := keepsRules(); err != nil || cfg.Browser == nil {
+			return err
+		}
+		return own.Check()
 	}
 	output, err := worker.RunLoop(ctx, cfg.AgentLoop, in.Feed, loop)
 	if err != nil {
@@ -355,10 +363,11 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		result     ImplementResult
 		lastRunErr error
 	)
+	pass := w.deps.rules.begin(ctx, params.RunID, cwd)
 	try := func(candidate string) error {
 		feed = w.deps.Monitor.Start(spec.Implementer, candidate, onUpdate, notes...)
 		model = candidate
-		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory})
+		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory, rules: pass})
 		feed.Finish(implementFeedSummary(result, lastRunErr))
 		if lastRunErr != nil {
 			failures = append(failures, implementerFailure{model: candidate, err: lastRunErr.Error()})
@@ -460,7 +469,7 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		"model":    model,
 	})
 	return ToolResult{
-		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed, next),
+		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed, openRules(rulesOpenFmt, pass.Findings(ctx))+next),
 		Details: details,
 	}, nil
 }
@@ -479,6 +488,7 @@ func ImplementerPrompt(task, plan, instructions string) string {
 	parts := []string{
 		implementerPromptRole,
 		implementerPromptRules,
+		strings.TrimSpace(codecheck.Rules),
 		fmt.Sprintf(implementerPromptTaskFmt, strings.TrimSpace(task)),
 		fmt.Sprintf(implementerPromptPlanFmt, strings.TrimSpace(plan)),
 		fmt.Sprintf(implementerPromptInstructionsFmt, strings.TrimSpace(instructions)),

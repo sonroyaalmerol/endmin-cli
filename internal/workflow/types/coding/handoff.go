@@ -132,6 +132,7 @@ func (e *Engine) acceptHandoff(ctx context.Context, marker spec.Marker, outcome 
 		if err != nil {
 			return "", nil, err
 		}
+		violations = append(violations, e.rulesGate(ctx, marker, markdown)...)
 		if len(violations) > 0 {
 			if e.evidenceGateMode() == spec.GateStrict {
 				return "", violations, nil

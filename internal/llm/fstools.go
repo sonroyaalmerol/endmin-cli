@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
 	"io"
 	"io/fs"
 	"os"
@@ -121,7 +122,7 @@ func editFileTool(w workspace) Tool {
 			if err := os.WriteFile(resolved, []byte(out), info.Mode().Perm()); err != nil {
 				return "", err
 			}
-			return diff + fmt.Sprintf("\nreplaced %d occurrence(s)", len(selected)), nil
+			return diff + fmt.Sprintf("\nreplaced %d occurrence(s)", len(selected)) + codecheck.Note(parsed.Path, content, updated), nil
 		},
 	}
 }
