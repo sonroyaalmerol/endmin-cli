@@ -2,7 +2,7 @@
 
 A coding and operations agent for your terminal. It works with Antigravity's `agy`, any ACP agent, and OpenAI-compatible APIs, and lets you mix them: a strong model decides, cheaper ones do the legwork.
 
-There is also a web UI (`endmin-web`), a JSON-RPC mode and a Go library.
+![endmin explaining a bug and showing the fix](docs/images/terminal.png)
 
 ## Install
 
@@ -22,29 +22,58 @@ Or build it yourself with Go:
 
 ```sh
 go build ./cmd/endmin-cli
-go build ./cmd/endmin-web
 ```
 
 The installers check the release checksums. Set `ENDMIN_VERSION` to pick a version and `ENDMIN_INSTALL_DIR` to pick a folder.
 
-## Start
+## Getting started
+
+**1. Start it in your project.**
 
 ```sh
 cd your-project
 endmin-cli
 ```
 
-Then say what you want. The first time, use `/login` to sign in or store an API key, and `/scoped-models` to choose which models do what.
+**2. Give it a model.** Type `/login` and pick one:
+
+- Sign in with your Google account to use the models of Antigravity's `agy`. If `agy` is missing, endmin installs it, or you can run `/update-agy`.
+- Store an API key for OpenAI, Z.ai, Ollama Cloud, OpenCode, DeepSeek, OpenRouter or another provider.
+
+One is enough. `/model` changes the model you talk to, `/effort` how hard it thinks.
+
+**3. Say what you want.**
+
+> Orders of 5 loaves already get a discount, it should start at 6. Find out why and fix it, with a test.
+
+> nginx on web-1 returns 502 since the last reboot. Find out why.
+
+endmin works out whether that is coding or ops. `/switch-workflow` changes it by hand.
+
+**4. Use cheaper models for the legwork, if you like.** `/scoped-models` lists the jobs below. Pick one and add one or more models to it. They are tried in order, so the second takes over when the first runs out of quota.
+
+| Job | What it does | When empty |
+|---|---|---|
+| Primary | Talks to you, plans and decides | the model you picked |
+| Scout | Reads the code and finds what matters | Primary |
+| Implementer | Writes the code | Primary |
+| Reviewer | Reviews changes | Primary |
+| Technician | Works on servers, networks and clusters | Implementer, then Primary |
+| Linux, Windows, Network, Kubernetes technician | The same, for one platform | Technician |
+| Classifier | Picks the workflow and watches that work stays on topic, with as little thinking as the model allows | Reviewer, then Primary |
+| Compactor | Summarizes when a conversation gets too long | Primary |
+| Vision | Describes images to models that cannot see | images need a model that can see |
+
+A good start is a strong Primary, and one cheap, fast model for Scout, Implementer and Classifier.
+
+Other commands worth knowing:
 
 | Command | What it does |
 |---|---|
-| `/model`, `/effort` | Change the model or how hard it thinks |
-| `/scoped-models` | Choose models for research, coding, review and ops |
-| `/switch-workflow` | Move between coding and ops |
 | `/instructions` | Give standing instructions to every model, or to some |
 | `/secrets` | See what is hidden from the models, and change it |
-| `/update-agy` | Install or update the agy CLI |
 | `/resume` | Open an earlier session |
+| `/settings` | Change settings |
 | `/hotkeys` | Show every command and shortcut |
 
 `endmin-cli --help` lists the flags.
@@ -88,5 +117,4 @@ API keys can also come from the environment, for example `OPENAI_API_KEY` or `OP
 ## More
 
 - [JSON-RPC mode and Go library](docs/rpc.md)
-- [Web server for several users](docs/multi-user.md)
 - [How it is built, and how to work on it](docs/development.md)
