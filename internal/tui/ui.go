@@ -396,6 +396,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.ui.statusPolled()
+	case agyUpdateMsg:
+		return m, m.ui.agyUpdated(msg)
+	case agyPackageMsg:
+		return m, m.ui.updateAgyCommand(true)
 	case clipboardMsg:
 		switch {
 		case msg.err != nil:
@@ -502,6 +506,8 @@ func (a *ui) local(name, arg string) tea.Cmd {
 		return a.loginCommand(arg)
 	case "/logout":
 		return a.logoutCommand(arg)
+	case "/update-agy":
+		return a.updateAgyCommand(false)
 	case "/reload":
 		return a.reloadCommand()
 	case "/name":

@@ -493,6 +493,7 @@ type Config interface {
 	AgyConnected() bool
 	AgyIdentity() string
 	AgyLogout() error
+	AgyUpdateNow(ctx context.Context) (settings.AgyUpdate, error)
 }
 
 const maxFiles = 20000

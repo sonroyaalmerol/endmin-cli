@@ -363,6 +363,29 @@ func (v *Keeper) screen(ctx context.Context, source, text string, ask bool) stri
 	if ask {
 		v.settleKnown(ctx, source, text)
 	}
+	out := v.hide(ctx, source, text, ask)
+	// Another caller can flag a string after it was settled above; it is
+	// hidden until the user answers, so wait for that answer too.
+	for range 4 {
+		if !ask || out == text || !v.settleKnown(ctx, source, text) {
+			break
+		}
+		out = v.hide(ctx, source, text, ask)
+	}
+	if out == text {
+		v.mu.Lock()
+		if len(v.clean) > 4096 {
+			clear(v.clean)
+		}
+		v.clean[key] = struct{}{}
+		v.mu.Unlock()
+	}
+	return out
+}
+
+// hide puts placeholders over the secrets in text, after asking about the
+// findings that are new.
+func (v *Keeper) hide(ctx context.Context, source, text string, ask bool) string {
 	out := v.Redact(text)
 	// Hiding one finding can uncover another that overlapped it.
 	for range 4 {
@@ -377,21 +400,13 @@ func (v *Keeper) screen(ctx context.Context, source, text string, ask bool) stri
 		}
 		out = v.Redact(hidden)
 	}
-	if out == text {
-		v.mu.Lock()
-		if len(v.clean) > 4096 {
-			clear(v.clean)
-		}
-		v.clean[key] = struct{}{}
-		v.mu.Unlock()
-	}
 	return out
 }
 
 // settleKnown gets an answer about the strings in text that were flagged
 // before and have none yet: another caller is asking right now, or there was no
-// time to ask when they first came up.
-func (v *Keeper) settleKnown(ctx context.Context, source, text string) {
+// time to ask when they first came up. It reports whether there were any.
+func (v *Keeper) settleKnown(ctx context.Context, source, text string) bool {
 	var findings []scan.Finding
 	var entries []*secretEntry
 	v.mu.RLock()
@@ -405,9 +420,11 @@ func (v *Keeper) settleKnown(ctx context.Context, source, text string) {
 		}
 	}
 	v.mu.RUnlock()
-	if len(entries) > 0 {
-		v.settle(ctx, source, text, findings, entries)
+	if len(entries) == 0 {
+		return false
 	}
+	v.settle(ctx, source, text, findings, entries)
+	return true
 }
 
 // textKey identifies a text without copying it. What counts as code depends

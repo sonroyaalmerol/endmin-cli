@@ -1374,6 +1374,7 @@ var _ Backend = (*fakeBackend)(nil)
 var _ Runner = (*fakeRun)(nil)
 
 type fakeConfig struct {
+	agyUpdate  settings.AgyUpdate
 	mu         sync.Mutex
 	entries    map[string]settings.Entry
 	chains     []settings.ConfigSlot
@@ -1595,6 +1596,10 @@ func (f *fakeConfig) AgyConnected() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.connected
+}
+
+func (f *fakeConfig) AgyUpdateNow(context.Context) (settings.AgyUpdate, error) {
+	return f.agyUpdate, nil
 }
 
 func (f *fakeConfig) AgyIdentity() string {
