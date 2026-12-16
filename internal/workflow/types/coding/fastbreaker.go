@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -444,7 +445,11 @@ func (e *Engine) fastBaselinePath(id string) string {
 
 func (e *Engine) captureFastBaseline(ctx context.Context, id string) {
 	cwd := e.host.Cwd()
-	ref, err := e.fastGit(ctx, cwd, "stash", "create")
+	ref := ""
+	env, err := e.sideEnv(ctx)
+	if err == nil {
+		ref, err = e.fastGitWith(ctx, cwd, env, "stash", "create")
+	}
 	if err != nil || strings.TrimSpace(ref) == "" {
 		ref, err = e.fastGit(ctx, cwd, "rev-parse", "HEAD")
 	}
@@ -473,11 +478,24 @@ func (e *Engine) captureFastBaseline(ctx context.Context, id string) {
 	e.fastWindowInit(ctx, id, cwd)
 }
 
+// sideEnv has git keep the objects it makes out of the project's repository.
+func (e *Engine) sideEnv(ctx context.Context) ([]string, error) {
+	repo, err := snapshots.Open(ctx, e.agentDir, e.host.Cwd(), e.cfg.Env)
+	if err != nil {
+		return nil, err
+	}
+	return repo.SideEnv(ctx, "baseline")
+}
+
 func (e *Engine) fastGit(ctx context.Context, cwd string, args ...string) (string, error) {
+	return e.fastGitWith(ctx, cwd, nil, args...)
+}
+
+func (e *Engine) fastGitWith(ctx context.Context, cwd string, env []string, args ...string) (string, error) {
 	full := make([]string, 0, len(args)+2)
 	full = append(full, "-c", "core.quotePath=false")
 	full = append(full, args...)
-	result, err := e.runner.Run(ctx, "git", full, RunOpts{Cwd: cwd, Timeout: fastGitTimeout, MaxBuffer: fastGitBuffer}, nil)
+	result, err := e.runner.Run(ctx, "git", full, RunOpts{Env: env, Cwd: cwd, Timeout: fastGitTimeout, MaxBuffer: fastGitBuffer}, nil)
 	if err != nil {
 		return "", err
 	}
@@ -1188,7 +1206,12 @@ func (e *Engine) fastChanges(ctx context.Context, id string) string {
 		return b.String()
 	}
 	b.addf("Baseline: %s\n", baseline.Ref)
-	if stat, err := e.fastGit(ctx, cwd, "diff", "--stat", baseline.Ref); err != nil {
+	env, err := e.sideEnv(ctx)
+	if err != nil {
+		b.addf("Changes since the baseline are unavailable: %v\n", err)
+		return b.String()
+	}
+	if stat, err := e.fastGitWith(ctx, cwd, env, "diff", "--stat", baseline.Ref); err != nil {
 		b.addf("Diff stat unavailable: %v\n", err)
 	} else {
 		trimmed := strings.TrimSpace(stat)
@@ -1198,7 +1221,7 @@ func (e *Engine) fastChanges(ctx context.Context, id string) string {
 			b.addf("Diff stat:\n%s\n", clipFastText(trimmed, fastExcerptBytes))
 		}
 	}
-	if names, err := e.fastGit(ctx, cwd, "diff", "--name-status", "-z", baseline.Ref); err != nil {
+	if names, err := e.fastGitWith(ctx, cwd, env, "diff", "--name-status", "-z", baseline.Ref); err != nil {
 		b.addf("Changed paths unavailable: %v\n", err)
 	} else if changed := fastParseNameStatusZ(names); len(changed) == 0 {
 		b.add("Changed paths: none since the baseline\n")

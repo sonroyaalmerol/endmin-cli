@@ -23,6 +23,12 @@ const (
 	secretsDesc         = "review what is hidden from the models and change it"
 	instructionsSlash   = "/" + core.CmdInstructions
 	instructionsDesc    = "edit your standing instructions, or whether this repository's own are followed"
+	undoSlash           = "/" + core.CmdUndo
+	undoDesc            = "undo the file changes made for your last message"
+	redoSlash           = "/" + core.CmdRedo
+	redoDesc            = "bring back what /undo undid"
+	changesSlash        = "/" + core.CmdChanges
+	changesDesc         = "show the file changes made for your last message"
 	opsWorkflow         = "ops"
 )
 

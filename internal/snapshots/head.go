@@ -1,0 +1,69 @@
+package snapshots
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+)
+
+// ErrNoHead says the project has no commit yet.
+var ErrNoHead = errors.New("snapshots: the repository has no commit")
+
+// WithHead checks the project's HEAD commit out into a directory of its own
+// for the time of fn. The directory is a worktree of a repository in the agent
+// directory, so the project's .git does not learn of it.
+func WithHead(ctx context.Context, agentDir, cwd string, env []string, fn func(dir string) error) (err error) {
+	p, err := find(ctx, cwd, env)
+	if err != nil {
+		return err
+	}
+	head, err := command{dir: p.root, env: p.env}.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return fmt.Errorf("%w: %s", ErrNoHead, p.root)
+	}
+	dir := projectDir(agentDir, p.root)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	repo := filepath.Join(dir, headName)
+	unlock, err := base.LockFile(repo + ".lock")
+	if err != nil {
+		return err
+	}
+	// The project's settings decide how files are checked out.
+	config := fmt.Sprintf("[include]\n\tpath = %q\n[core]\n\tbare = true\n\tlongpaths = true\n[lfs]\n\tstorage = %q\n[gc]\n\tauto = 0\n",
+		filepath.ToSlash(filepath.Join(p.common, "config")), filepath.ToSlash(filepath.Join(p.common, "lfs")))
+	err = p.create(ctx, repo, config)
+	if err == nil {
+		err = p.follow(filepath.Join("info", "attributes"), filepath.Join(repo, "info", "attributes"))
+	}
+	if err == nil {
+		err = p.follow("shallow", filepath.Join(repo, "shallow"))
+	}
+	if err := errors.Join(err, unlock()); err != nil {
+		return err
+	}
+	// What a crash leaves behind is swept when the next one is made.
+	scratch, err := base.NewScratchDir(filepath.Join(dir, "head"))
+	if err != nil {
+		return err
+	}
+	defer base.JoinErr(&err, scratch.Close)
+	tree := filepath.Join(scratch.Path(), filepath.Base(p.root))
+	git := command{dir: repo, env: append(p.env[:len(p.env):len(p.env)], "GIT_DIR="+repo)}
+	if _, err := git.git(ctx, "worktree", "prune"); err != nil {
+		return err
+	}
+	if _, err := git.git(ctx, "worktree", "add", "--quiet", "--detach", tree, text(head)); err != nil {
+		return err
+	}
+	defer base.JoinErr(&err, func() error {
+		_, err := git.git(context.WithoutCancel(ctx), "worktree", "remove", "--force", "--force", tree)
+		return err
+	})
+	return fn(tree)
+}

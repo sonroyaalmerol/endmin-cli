@@ -70,7 +70,7 @@ func (h *Host) typeHasCommand(name string) bool {
 // without asking and says why. A type with a run command starts a run; one
 // without answers the message directly.
 func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) error {
-	h.lastRequest.Store(&text)
+	h.setRequest(text)
 	h.emitUserImages(images)
 	// The first session started before anyone could be asked; it has said
 	// nothing yet, so starting again costs nothing.
@@ -223,7 +223,7 @@ func (h *Host) askSwitch(ctx context.Context, name string) error {
 			return nil
 		}
 		if request := h.lastRequest.Load(); answer == carry && request != nil {
-			item.text = *request
+			item.text = request.text
 		}
 		if err := h.Abort(ctx); err != nil {
 			return err

@@ -15,7 +15,6 @@ import (
 	"testing/fstest"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
@@ -368,18 +367,6 @@ func (s synthFS) List(dir string) []fs.DirEntry {
 		return nil
 	}
 	return entries
-}
-
-func TestWorktreeBaselineNeedsGit(t *testing.T) {
-	testkit.RequireGit(t)
-	root := t.TempDir()
-	err := workflow.WithBaseline(context.Background(), root, t.TempDir(), nil, func(string) error {
-		t.Fatal("the callback must not run without a repository")
-		return nil
-	})
-	if err == nil {
-		t.Fatal("a non-git directory must be refused")
-	}
 }
 
 func TestImpactedNarrowsGoTests(t *testing.T) {

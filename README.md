@@ -50,6 +50,8 @@ One is enough. `/model` changes the model you talk to, `/effort` how hard it thi
 
 endmin works out whether that is coding or ops. `/switch-workflow` changes it by hand.
 
+`/changes` shows what was changed for your last message, `/undo` takes it back and `/redo` brings it back again. Files you edited since are left alone. This works from snapshots in endmin's own folder, so your Git history, index and stash stay as they are.
+
 **4. Use cheaper models for the legwork, if you like.** `/scoped-models` lists the jobs below. Pick one and add one or more models to it. They are tried in order, so the second takes over when the first runs out of quota.
 
 | Job | What it does | When empty |

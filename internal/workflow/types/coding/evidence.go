@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"io/fs"
@@ -489,7 +490,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 		} else if ok && !wantCoverage {
 			report = cached
 		} else {
-			runErr := workflow.WithBaseline(ctx, cwd, e.agentDir, e.cfg.Env, func(dir string) error {
+			runErr := snapshots.WithHead(ctx, e.agentDir, cwd, e.cfg.Env, func(dir string) error {
 				report = workflow.RunChecks(ctx, dir, list, opts)
 				workflow.ConsumeCoverage(&report)
 				return nil
@@ -506,7 +507,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 		baseline, ok := e.lookupBaseline(marker.ID, cwd, head, commandKey)
 		if !ok && strings.TrimSpace(head) != "" {
 			var gathered workflow.CheckReport
-			runErr := workflow.WithBaseline(ctx, cwd, e.agentDir, e.cfg.Env, func(dir string) error {
+			runErr := snapshots.WithHead(ctx, e.agentDir, cwd, e.cfg.Env, func(dir string) error {
 				gathered = workflow.RunChecks(ctx, dir, list, opts)
 				workflow.ConsumeCoverage(&gathered)
 				return nil

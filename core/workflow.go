@@ -70,6 +70,9 @@ var commandNames = map[string]bool{
 	CmdSwitchWorkflow:          true,
 	CmdSecrets:                 true,
 	CmdInstructions:            true,
+	CmdUndo:                    true,
+	CmdRedo:                    true,
+	CmdChanges:                 true,
 	worker.LogsCommand:         true,
 }
 
@@ -178,6 +181,8 @@ type HostState struct {
 }
 
 type queueItem struct {
+	// do is work that has to wait until no turn runs.
+	do func(context.Context) error
 	// route is a typed prompt to check against the other workflow types
 	// before it is delivered as deliverAs.
 	route bool
@@ -281,7 +286,8 @@ type Host struct {
 	routeFailed sync.Once
 	// lastRequest is what the user last asked for, to carry into another
 	// workflow type.
-	lastRequest atomic.Pointer[string]
+	lastRequest atomic.Pointer[request]
+	changes     changeLog
 	// said is the conversation so far, and carried what of it the current
 	// session started with after a workflow switch.
 	said        conversation
@@ -520,6 +526,11 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 	if strings.TrimSpace(text) == "" && with.empty() {
 		return nil
 	}
+	if name, _, ok := parseCommand(text); ok && (name == CmdUndo || name == CmdRedo || name == CmdChanges) {
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
+		h.requestChange(name)
+		return nil
+	}
 	// These two open questions of their own and work during a turn, so they do
 	// not wait in the queue.
 	if name, args, ok := parseCommand(text); ok && (name == CmdSwitchWorkflow || name == CmdSecrets || name == CmdInstructions) {
@@ -554,7 +565,7 @@ func (h *Host) deliverInput(ctx context.Context, text, deliverAs string) {
 }
 
 func (h *Host) deliverInputWith(ctx context.Context, text string, images []llm.Image, deliverAs string) {
-	h.lastRequest.Store(&text)
+	h.setRequest(text)
 	if prompt, ok := h.skillPrompt(text); ok {
 		h.queue.recordSent(prompt)
 		if h.queue.push(queueItem{text: prompt, shown: text, images: images, user: true, followUp: deliverAs != coding.DeliverAsSteer, steer: deliverAs == coding.DeliverAsSteer}) {
@@ -846,6 +857,9 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 	if item.start {
 		return h.startTask(ctx, item.text, item.images)
 	}
+	if item.do != nil {
+		return item.do(ctx)
+	}
 	if item.switchTo != "" {
 		return h.finishSwitch(ctx, item.switchTo, item.text)
 	}
@@ -915,6 +929,12 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	original := text
 	h.said.asked(original)
 	defer h.said.answered()
+	text = h.takeUndoNote() + text
+	h.beginChanges(ctx)
+	defer h.finishChanges(ctx)
+	if h.nativeTools() {
+		h.beforeChange(ctx)
+	}
 	h.beginPrompt(session)
 	if h.queue.takeAborted() {
 		h.endPrompt()

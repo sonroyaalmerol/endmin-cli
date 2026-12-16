@@ -549,7 +549,7 @@ var defs = []Def{
 	},
 	{
 		Key:            "storage.keep_logs",
-		Doc:            "How long worker logs, agy logs and browser screenshots are kept, 0s for ever. Worker logs are compressed after a day.",
+		Doc:            "How long worker logs, agy logs, browser screenshots and what /undo needs are kept, 0s for ever. Worker logs are compressed after a day.",
 		Kind:           KindDuration,
 		Default:        "720h",
 		Apply:          ApplyLive,

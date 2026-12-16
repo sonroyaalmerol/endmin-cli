@@ -274,6 +274,9 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 	if block != nil && block.Block {
 		return coding.MCPResult{IsError: true, Text: block.Reason}, nil
 	}
+	if mayChangeFiles(name) {
+		b.host.beforeChange(ctx)
+	}
 	params := args
 	if rewritten != nil {
 		encoded, err := json.Marshal(rewritten)

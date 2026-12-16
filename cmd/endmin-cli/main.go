@@ -50,6 +50,10 @@ func main() {
 		}
 		return
 	}
+	// Without it, even git status writes to the index of the project.
+	if err := os.Setenv("GIT_OPTIONAL_LOCKS", "0"); err != nil {
+		os.Exit(1)
+	}
 	if err := run(os.Args[1:]); err != nil {
 		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
 			os.Exit(2)

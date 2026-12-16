@@ -1,0 +1,136 @@
+package snapshots
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+)
+
+const gitTimeout = 2 * time.Minute
+
+// ErrNoRepository says the project is not in a Git repository.
+var ErrNoRepository = errors.New("snapshots: the project is not in a Git repository")
+
+// cleanEnv is env without what would point git at some other repository.
+func cleanEnv(env []string) []string {
+	if env == nil {
+		env = os.Environ()
+	}
+	out := make([]string, 0, len(env)+8)
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(name) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_OPTIONAL_LOCKS":
+			continue
+		}
+		out = append(out, entry)
+	}
+	// Without it, even git status writes to the index.
+	return append(out, "GIT_OPTIONAL_LOCKS=0")
+}
+
+type command struct {
+	dir   string
+	env   []string
+	stdin []byte
+}
+
+func (c command) git(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	// Neither hooks nor a monitor the user configured for their own work.
+	argv := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"}, args...)
+	cmd := exec.CommandContext(ctx, "git", argv...)
+	cmd.Dir, cmd.Env = c.dir, c.env
+	if c.stdin != nil {
+		cmd.Stdin = bytes.NewReader(c.stdin)
+	}
+	var out, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	base.PrepareCmd(cmd)
+	cmd.Cancel = func() error { return base.KillCmdGroup(cmd) }
+	cmd.WaitDelay = base.KillGrace
+	if err := cmd.Run(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return out.Bytes(), nil
+}
+
+// project is the user's repository, which is only ever read.
+type project struct {
+	root   string // of the working tree
+	common string // its .git, shared by all its worktrees
+	format string // of object names, such as sha1
+	env    []string
+}
+
+func find(ctx context.Context, dir string, env []string) (project, error) {
+	env = cleanEnv(env)
+	out, err := command{dir: dir, env: env}.git(ctx, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--show-object-format")
+	if err != nil {
+		if ctx.Err() != nil {
+			return project{}, ctx.Err()
+		}
+		return project{}, fmt.Errorf("%w: %w", ErrNoRepository, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
+	if len(lines) != 3 || lines[0] == "" {
+		return project{}, ErrNoRepository
+	}
+	return project{root: filepath.FromSlash(strings.TrimSpace(lines[0])), common: filepath.FromSlash(strings.TrimSpace(lines[1])), format: strings.TrimSpace(lines[2]), env: env}, nil
+}
+
+// create makes a bare repository at dir, unless it is there, that finds the
+// objects of p without copying them. config are more settings for it.
+func (p project) create(ctx context.Context, dir string, config string) error {
+	if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
+		return nil
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if _, err := (command{dir: dir, env: p.env}).git(ctx, "init", "--quiet", "--bare", "--template=", "--object-format="+p.format, "."); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(filepath.Join(dir, "config"), os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(config)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "info"), 0o700); err != nil {
+		return err
+	}
+	alternates := filepath.ToSlash(filepath.Join(p.common, "objects")) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), []byte(alternates), 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "ready"), []byte(p.root+"\n"), 0o600)
+}
+
+// follow copies a file of the project's .git, which may not be there.
+func (p project) follow(from, to string) error {
+	data, err := os.ReadFile(filepath.Join(p.common, from))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.WriteFile(to, data, 0o600)
+}

@@ -290,6 +290,7 @@ type fastGitState struct {
 }
 
 func useFastGit(e *env, state *fastGitState) {
+	testkit.InitGit(e.t, e.project)
 	e.runner.Handler = func(call Call) (coding.Result, error) {
 		if call.Name != "git" || len(call.Args) == 0 {
 			return e.route(call)

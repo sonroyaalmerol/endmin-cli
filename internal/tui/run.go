@@ -128,8 +128,12 @@ func (a *ui) submit(text string, followUp bool) tea.Cmd {
 	if name, ok := workflowCommand(text); ok && name == switchWorkflowSlash && a.run == nil && !a.startPend {
 		return a.pickWorkflow(strings.ToLower(strings.TrimSpace(strings.TrimPrefix(text, name))))
 	}
-	if _, ok := workflowCommand(text); ok && a.run == nil {
-		a.notice("warning", "start a task first")
+	if name, ok := workflowCommand(text); ok && a.run == nil {
+		hint := "start a task first"
+		if name == undoSlash || name == redoSlash || name == changesSlash {
+			hint = "open the session the changes were made in first, with /resume, or start a task"
+		}
+		a.notice("warning", hint)
 		return a.commitCmd()
 	}
 	if a.journal == nil && a.run == nil {

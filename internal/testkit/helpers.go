@@ -42,9 +42,16 @@ func Close(t *testing.T, conns ...*acp.Conn) {
 func GitRepo(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
+	InitGit(t, dir)
+	return dir
+}
+
+// InitGit makes dir a Git repository with an empty commit.
+func InitGit(t testing.TB, dir string) {
+	t.Helper()
+	RequireGit(t)
 	git(t, dir, "init", "-q")
 	git(t, dir, "-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "init")
-	return dir
 }
 
 // quietGit keeps a commit from starting git's maintenance in the background,
@@ -248,7 +255,7 @@ func RunWithoutAgy(m *testing.M) int {
 }
 
 // RequireGit skips the test when git is not on PATH.
-func RequireGit(t *testing.T) {
+func RequireGit(t testing.TB) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")

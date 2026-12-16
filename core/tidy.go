@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -121,9 +122,10 @@ func (c *Core) tidy(ctx context.Context, now time.Time) (housekeep.Freed, error)
 	freed.Add(tidied)
 	runs, runsErr := tidyRuns(dir, now, keepHistory)
 	freed.Removed += runs
+	snapshotsErr := snapshots.Tidy(ctx, dir, c.env(), now, keepLogs)
 	unused, unusedErr := c.removeUnusedSessions(ctx)
 	freed.Removed += unused
-	return freed, errors.Join(err, sessionsErr, runsErr, unusedErr)
+	return freed, errors.Join(err, sessionsErr, runsErr, snapshotsErr, unusedErr)
 }
 
 func tidyRuns(agentDir string, now time.Time, keep time.Duration) (removed int, err error) {
