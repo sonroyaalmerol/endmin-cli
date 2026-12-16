@@ -164,17 +164,21 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	if a.deps.Approver == nil || !a.deps.Approver.HasUI() {
 		return toolkit.Fail("Applying a plan needs a person to approve it, and this session has none."), nil
 	}
-	options := []string{optionStepByStep, optionApply, optionReject}
+	options := []string{optionStepByStep, optionApply, optionReject, risk.Safer}
 	if a.deps.Approval == ApprovePlan || len(plan.Steps) == 1 {
 		// Approving a one-step plan already approves its only step.
-		options = []string{optionApply, optionReject}
+		options = []string{optionApply, optionReject, risk.Safer}
 	}
 	if len(plan.Steps) == 1 {
 		options[0] = optionApplyOne
 	}
 	asking := risk.With(ctx, Level(plan))
 	choice, ok := a.deps.Approver.Select(asking, describe(plan, targets), options)
-	if !ok || choice == optionReject {
+	if ok && choice == risk.Safer {
+		a.audit(plan, -1, "safer way wanted", "", remote.Result{}, nil)
+		return toolkit.Text("Nothing was changed. " + risk.SaferWay), nil
+	}
+	if !ok || choice == optionReject || !slices.Contains(options, choice) {
 		a.audit(plan, -1, "rejected", "", remote.Result{}, nil)
 		return toolkit.Text("The user did not approve the plan; nothing was changed. Ask what they want different."), nil
 	}
@@ -182,21 +186,24 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	askEach := choice == optionStepByStep
 
 	var done []outcome
-	stoppedAt := -1
+	stoppedAt, stopped := -1, risk.Refused
 	for i, step := range plan.Steps {
 		if askEach {
-			choice, ok := a.deps.Approver.Select(asking, describeStep(plan, i, targets[i]), []string{optionRunStep, optionRunRest, optionStop})
-			if !ok || choice == optionStop {
+			choice, ok := a.deps.Approver.Select(asking, describeStep(plan, i, targets[i]), []string{optionRunStep, optionRunRest, optionStop, risk.Safer})
+			if !ok || choice != optionRunStep && choice != optionRunRest {
 				a.audit(plan, i, "stopped", "", remote.Result{}, nil)
 				stoppedAt = i
+				if ok && choice == risk.Safer {
+					stopped = risk.SaferWanted
+				}
 				break
 			}
 			askEach = choice == optionRunStep
 		}
 		update(fmt.Sprintf("step %d of %d: %s", i+1, len(plan.Steps), step.Why))
-		kept, keep := a.keep(ctx, asking, plan, i, targets[i])
-		if !keep {
-			stoppedAt = i
+		kept, verdict := a.keep(ctx, asking, plan, i, targets[i])
+		if verdict != risk.Approved {
+			stoppedAt, stopped = i, verdict
 			break
 		}
 		o := a.runStep(ctx, plan, i, targets[i])
@@ -214,6 +221,9 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	switch {
 	case stoppedAt >= 0:
 		note = fmt.Sprintf("The user stopped the plan before step %d; the steps after it did not run and nothing was rolled back.", stoppedAt+1)
+		if told := stopped.Told(""); told != "" {
+			note += "\n" + told
+		}
 	case failed.ok:
 	case ctx.Err() != nil:
 		note = "Stopped: the session was cancelled; nothing was rolled back."
@@ -279,9 +289,9 @@ func (a *applier) validate(ctx context.Context, plan Plan) ([]remote.Target, err
 
 // keep backs up what step i is about to change. When that fails, the user
 // decides whether the step runs without it.
-func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target remote.Target) (backups.Kept, bool) {
+func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target remote.Target) (backups.Kept, risk.Verdict) {
 	if a.deps.Keeper == nil {
-		return backups.Kept{}, true
+		return backups.Kept{}, risk.Approved
 	}
 	step := plan.Steps[i]
 	profile, err := a.deps.Exec.Profile(ctx, target)
@@ -293,16 +303,15 @@ func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target rem
 		if kept.Something() || len(kept.Unknown) > 0 {
 			a.audit(plan, i, "kept", kept.String(), remote.Result{}, nil)
 		}
-		return kept, true
+		return kept, risk.Approved
 	}
 	a.audit(plan, i, "kept", "", remote.Result{}, err)
 	question := fmt.Sprintf("The files that step %d (%s) changes could not be backed up first: %v\nRun it anyway, without a way back?", i+1, step.Why, err)
-	choice, ok := a.deps.Approver.Select(asking, question, []string{optionRunStep, optionStop})
-	if !ok || choice != optionRunStep {
+	verdict := risk.Ask(asking, a.deps.Approver, risk.Of(asking), question, optionRunStep, optionStop)
+	if verdict != risk.Approved {
 		a.audit(plan, i, "stopped", "", remote.Result{}, nil)
-		return kept, false
 	}
-	return kept, true
+	return kept, verdict
 }
 
 func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.Target) outcome {

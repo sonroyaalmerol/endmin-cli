@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"log/slog"
 	"os/exec"
@@ -545,6 +546,19 @@ func selectOption(req PermissionRequest, decision Decision) (acp.PermissionOptio
 	return acp.PermissionOption{}, fmt.Errorf("%w: no reject option offered", ErrNoOption)
 }
 
+// SaferOptionID is the option this package adds to an agent's permission
+// prompt: the agent hears its own refusal, and whoever runs it is to tell it
+// to find a safer way.
+const SaferOptionID = "endmin-safer-way"
+
+// withSafer adds that option to a prompt that can be refused.
+func withSafer(req acp.PermissionRequest) []acp.PermissionOption {
+	if _, ok := req.RejectOption(); !ok {
+		return req.Options
+	}
+	return append(slices.Clone(req.Options), acp.PermissionOption{OptionID: SaferOptionID, Name: risk.Safer, Kind: acp.PermissionRejectOnce})
+}
+
 type pendingPermission struct {
 	id        string
 	sessionID string
@@ -585,7 +599,7 @@ func (b *permissionBroker) ask(ctx context.Context, requestID string, req Permis
 	pending := &pendingPermission{
 		id:        requestID,
 		sessionID: req.SessionID,
-		options:   req.Request.Options,
+		options:   withSafer(req.Request),
 		ch:        make(chan acp.PermissionOutcome, 1),
 	}
 	b.mu.Lock()
@@ -602,13 +616,16 @@ func (b *permissionBroker) ask(ctx context.Context, requestID string, req Permis
 			RequestID: requestID,
 			SessionID: req.SessionID,
 			ToolCall:  req.Request.ToolCall,
-			Options:   req.Request.Options,
+			Options:   pending.options,
 		},
 	})
 	timer := time.NewTimer(b.timeout)
 	defer timer.Stop()
 	select {
 	case outcome := <-pending.ch:
+		if option, ok := req.Request.RejectOption(); ok && outcome.OptionID == SaferOptionID {
+			outcome = acp.Selected(option.OptionID)
+		}
 		return outcome, nil
 	case <-timer.C:
 		b.forget(requestID)

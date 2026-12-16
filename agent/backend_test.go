@@ -711,7 +711,7 @@ func TestRespondPermissionFlow(t *testing.T) {
 	if !ok {
 		t.Fatalf("permission prompt = %+v", event.Data)
 	}
-	if prompt.RequestID == "" || prompt.ToolCall.ToolCallID != "tc1" || len(prompt.Options) != 2 {
+	if prompt.RequestID == "" || prompt.ToolCall.ToolCallID != "tc1" || len(prompt.Options) != 3 {
 		t.Fatalf("permission prompt = %+v", prompt)
 	}
 	if err := rt.RespondPermission(prompt.RequestID, "bogus"); !errors.Is(err, agent.ErrInvalidOption) {

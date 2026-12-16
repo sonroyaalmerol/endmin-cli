@@ -105,9 +105,8 @@ func (t *tool) ask(ctx context.Context, level risk.Level, question string) error
 	if approver == nil || !approver.HasUI() {
 		return errors.New("this needs a person to approve it, and this session has none")
 	}
-	answer, ok := approver.Select(risk.With(ctx, level), question, []string{optionYes, optionNo})
-	if !ok || answer != optionYes {
-		return errors.New("the user did not approve it; nothing was done. Ask what they want instead")
+	if verdict := risk.Ask(ctx, approver, level, question, optionYes, optionNo); verdict != risk.Approved {
+		return errors.New(verdict.Told("the user did not approve it; nothing was done. Ask what they want instead"))
 	}
 	return nil
 }

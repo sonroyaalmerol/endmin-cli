@@ -12,6 +12,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote/remotetest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
@@ -196,7 +197,7 @@ func TestTheAuditLogKeepsPlaceholdersNotSecrets(t *testing.T) {
 	vault := remotetest.NewVault(map[string]string{"api": "hunter2-xyz"})
 	plan := changeplan.Plan{Title: "rotate", Steps: []changeplan.Step{{Why: "set token", Run: "set-token {{secret:api}}", Check: "check-token"}}}
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	run(t, changeplan.Deps{Exec: remotetest.Executor(host, vault), Approver: &approver{choices: []string{apply}}, AuditDir: dir, Now: func() time.Time { return now }}, plan)
+	run(t, changeplan.Deps{Exec: remotetest.Executor(host, vault), Approver: &approver{choices: []string{"Apply it"}}, AuditDir: dir, Now: func() time.Time { return now }}, plan)
 	log, err := os.ReadFile(filepath.Join(dir, "2026-12-15.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +224,7 @@ func TestByDefaultTheUserApprovesEveryStepBeforeItRuns(t *testing.T) {
 	if result.IsError || !strings.Contains(result.Text, "Applied 3 of 3") {
 		t.Fatalf("result:\n%s", result.Text)
 	}
-	if !slices.Equal(ui.options[0], []string{stepByStep, apply, reject}) {
+	if !slices.Equal(ui.options[0], []string{stepByStep, apply, reject, risk.Safer}) {
 		t.Fatalf("the plan offered %v", ui.options[0])
 	}
 	// The plan, step 1, and step 2, whose answer approved the rest.
@@ -250,11 +251,21 @@ func TestTheUserCanStopAPlanBetweenSteps(t *testing.T) {
 	}
 }
 
+func TestASaferWayStopsThePlanAndKeepsTheModelLooking(t *testing.T) {
+	for _, choices := range [][]string{{risk.Safer}, {stepByStep, risk.Safer}} {
+		host := &remotetest.Host{Respond: failing()}
+		result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: &approver{choices: choices}}, threeSteps())
+		if len(host.Commands()) != 0 || !strings.Contains(result.Text, risk.SaferWay) {
+			t.Errorf("%q ran %v and said:\n%s", choices, host.Commands(), result.Text)
+		}
+	}
+}
+
 func TestWholePlanApprovalAsksOnce(t *testing.T) {
 	host := &remotetest.Host{Respond: failing()}
 	ui := &approver{choices: []string{apply}}
 	run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: ui, Approval: changeplan.ApprovePlan}, threeSteps())
-	if len(ui.questions) != 1 || !slices.Equal(ui.options[0], []string{apply, reject}) {
+	if len(ui.questions) != 1 || !slices.Equal(ui.options[0], []string{apply, reject, risk.Safer}) {
 		t.Fatalf("asked %d times with %v", len(ui.questions), ui.options)
 	}
 }
@@ -290,7 +301,7 @@ func TestAFailedStepGetsItsFilesBackFromTheBackup(t *testing.T) {
 	}}
 	vault := remotetest.NewVault(nil)
 	exec := remotetest.Executor(host, vault)
-	ui := &approver{choices: []string{apply, rollback}}
+	ui := &approver{choices: []string{"Apply it", rollback}}
 	keeper := backups.NewKeeper(backups.Deps{Exec: exec, Vault: vault, Approver: ui, Default: filepath.Join(t.TempDir(), "backups")})
 	plan := changeplan.Plan{Title: "Move the app to port 81", Steps: []changeplan.Step{
 		{Why: "set the port", Run: "sed -i s/80/81/ '" + filepath.ToSlash(conf) + "'", Check: "grep -q 81 '" + filepath.ToSlash(conf) + "'"},

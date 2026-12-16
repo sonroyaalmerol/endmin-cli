@@ -705,12 +705,11 @@ func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.
 		// What a controller no longer finds in Git, it may delete.
 		level = risk.Extreme
 	}
-	answer, ok := g.deps.Approver.Select(risk.With(ctx, level), title, []string{optionPush, optionDontPush})
-	if !ok || answer != optionPush {
+	if verdict := risk.Ask(ctx, g.deps.Approver, level, title, optionPush, optionDontPush); verdict != risk.Approved {
 		if ctx.Err() != nil {
 			return adapter.ToolResult{}, push{}, ctx.Err()
 		}
-		return toolkit.Fail("the user did not approve the push; nothing was committed or pushed. Report the change under Next and do not try another way"), push{}, nil
+		return toolkit.Fail("nothing was committed or pushed. %s", verdict.Told("The user did not approve the push. Report the change under Next and do not try another way")), push{}, nil
 	}
 	if _, fail, err := step("git commit", "git", "commit", "--message", message); fail != nil || err != nil {
 		return deref(fail), push{}, err

@@ -13,14 +13,13 @@ import (
 type ShellApproval func(ctx context.Context, command string, assessed shell.Assessment) error
 
 // Asker is a user interface that offers a choice.
-type Asker interface {
-	Select(ctx context.Context, title string, options []string) (string, bool)
-}
+type Asker = risk.Asker
 
 const (
 	discardRefusal = "[discard-guard] `%s` discards uncommitted changes, which may be the user's own work: refused. Undo your own edits with edit_file, and leave changes you did not make alone."
 	riskRefusal    = "[risk] this command is %s risk and needs the user's approval, which this worker cannot ask for:\n%s\nDo it another way, or leave it out and say in your report what should be run and why."
 	riskDenied     = "[risk] the user did not approve this %s risk command:\n%s\nDo not try it another way; ask them what they want instead."
+	riskSafer      = "[risk] this command is %s risk:\n%s\n%s"
 	riskQuestion   = "Run this command? It is %s risk.\n\n%s\n\n%s"
 	optionRun      = "Run it"
 	optionDontRun  = "Don't run it"
@@ -48,13 +47,15 @@ func (w workspace) allowShell(ctx context.Context, command string) error {
 func AskShell(ui Asker) ShellApproval {
 	return func(ctx context.Context, command string, assessed shell.Assessment) error {
 		question := fmt.Sprintf(riskQuestion, assessed.Level, "```\n"+command+"\n```", assessed.Reasons())
-		answer, ok := ui.Select(risk.With(ctx, assessed.Level), question, []string{optionRun, optionDontRun})
-		if ctx.Err() != nil {
+		verdict := risk.Ask(ctx, ui, assessed.Level, question, optionRun, optionDontRun)
+		switch {
+		case ctx.Err() != nil:
 			return ctx.Err()
+		case verdict == risk.Approved:
+			return nil
+		case verdict == risk.SaferWanted:
+			return fmt.Errorf(riskSafer, assessed.Level, assessed.Reasons(), risk.SaferWay)
 		}
-		if !ok || answer != optionRun {
-			return fmt.Errorf(riskDenied, assessed.Level, assessed.Reasons())
-		}
-		return nil
+		return fmt.Errorf(riskDenied, assessed.Level, assessed.Reasons())
 	}
 }

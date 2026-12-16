@@ -29,6 +29,7 @@ const (
 	awayStatusFmt = "away (up to %s risk): the model answers for you, /" + CmdAway + " when you are back"
 	awayOnFmt     = "The model answers for you until you run /" + CmdAway + " again. It may agree to %s risk: %s. Anything riskier, and whatever needs a password or another secret, is declined and left for you. Change the limit with /" + CmdAway + " low, medium, high or extreme, or for good with the afk.risk setting."
 	awayUsage     = "/" + CmdAway + " takes on, off or the risk to accept: low, medium, high or extreme"
+	saferTool     = "About the tool call you were just refused (%s): %s"
 	awayRisky     = "“%s” was declined for the user, who is away: it is of %s risk, and they accept up to %s. Do not do the same another way. Go on with what is left and name it in your report."
 	awayPrompt    = "\n\n## The user is away\n\nNobody reads your questions or answers them. Decide everything yourself, as the user would from what they asked for, and say in your report what you decided. Never end your turn with a question or an offer to go on: if there is work left that the request covers, do it. A password, token or key cannot be had: do not ask for one, do what works without, and name what is left. The user accepts up to %s risk, which covers %s; leave anything riskier undone and name it."
 	awayNote      = "[The user went away and cannot answer anything now. Decide everything yourself, do not end with a question, and do not ask for passwords or keys: do what works without and name what is left.]\n\n"
@@ -393,6 +394,13 @@ func (h *Host) allowsTool(ctx context.Context, call acp.ToolCallUpdate) bool {
 
 // notePermission keeps track of the permission prompts on screen.
 func (h *Host) notePermission(event agent.Event) {
+	if data, ok := event.Data.(agent.PermissionResolved); ok && data.OptionID == agent.SaferOptionID {
+		h.away.mu.Lock()
+		title := h.away.permissions[data.RequestID].ToolCall.Title
+		h.away.mu.Unlock()
+		// The agent only hears that it was refused.
+		defer h.tellModel(fmt.Sprintf(saferTool, title, risk.SaferWay))
+	}
 	h.away.mu.Lock()
 	defer h.away.mu.Unlock()
 	switch data := event.Data.(type) {

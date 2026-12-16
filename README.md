@@ -101,7 +101,7 @@ Ask about a server, a network device or a Kubernetes cluster and endmin works on
 - It looks up current image tags and chart versions, with release notes, before it suggests an upgrade.
 - It reads the manual on the target before it uses a flag.
 - Before each step of a plan runs, it backs up the files that step changes, also root's, and offers to put them back if the plan fails. Backups go to `~/.endmin-cli/backups` unless the `backup.repository` setting names another folder or `sftp:host:/folder`. They stay small on their own: every backup of the last week stays, then one a day for a month, and the first backup of each set of files, the state before any change, stays until the size limit (2 GiB by default) needs its room. Settings `backup.keep_all`, `backup.keep_daily` and `backup.max_mb` change that. The format is restic's, without a password, so `restic --insecure-no-password` can read them in an emergency; restic itself is not needed.
-- Every command a model runs is read in full, including what runs inside `bash -c`, `$(...)` or a pipe into `sh`, and judged by its riskiest part. Changes outside the project, to live systems, or that cannot be read beforehand wait for your approval.
+- Every command a model runs is read in full, including what runs inside `bash -c`, `$(...)` or a pipe into `sh`, and judged by its riskiest part. Changes outside the project, to live systems, or that cannot be read beforehand wait for your approval. Besides yes and no, you can answer "find a safer way": the command doesn't run, and the model goes on to look for a less risky way to the same goal instead of stopping.
 
 ## RFCs
 

@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -218,6 +219,31 @@ func TestPermissionRoundTrip(t *testing.T) {
 		}
 		return false
 	}, "the allow-once outcome")
+}
+
+func TestAskingForASaferWayRefusesTheToolAndTellsTheModel(t *testing.T) {
+	run, fake, _ := executeRun(t, testkit.NewACPHost())
+	event := waitEvent(t, run, 10*time.Second, "permission_request", eventType("permission_request"))
+	prompt, ok := event.Data.(agent.PermissionPrompt)
+	if !ok {
+		t.Fatalf("permission data = %T", event.Data)
+	}
+	if err := run.RespondPermission(prompt.RequestID, agent.SaferOptionID); err != nil {
+		t.Fatal(err)
+	}
+	// The agent knows only its own options.
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		outcomes := fake.Outcomes()
+		return len(outcomes) > 0 && outcomes[0].OptionID == "reject-once"
+	}, "the agent's own refusal")
+	testkit.WaitFor(t, 10*time.Second, func() bool {
+		for _, sent := range fake.Prompts() {
+			if text := testkit.PromptText(sent); strings.Contains(text, risk.SaferWay) && strings.Contains(text, prompt.ToolCall.Title) {
+				return true
+			}
+		}
+		return false
+	}, "the model to be sent looking for a safer way")
 }
 
 type recordingExtension struct {
