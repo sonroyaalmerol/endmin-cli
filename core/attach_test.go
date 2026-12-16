@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 		t.Fatalf("no path for the paste in:\n%s", sent)
 	}
 	info, err := os.Stat(match[1])
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("the paste's file: %v, %v", info, err)
 	}
 	for _, path := range []string{match[1], own} {

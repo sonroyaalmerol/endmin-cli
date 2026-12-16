@@ -22,8 +22,6 @@ import (
 	"time"
 )
 
-const bridgeDirPattern = "endmin-cli-bridge-"
-
 // closeListener releases the listener and, on Unix, the private directory that
 // held the socket inode. Loopback TCP bridges have no directory of their own.
 func (b *bridge) closeListener() error {

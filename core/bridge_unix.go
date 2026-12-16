@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 )
 
+const bridgeDirPattern = "endmin-cli-bridge-"
+
 // listenBridge creates a Unix domain socket inside a private temporary
 // directory. Filesystem permissions (0o700 dir) are the only access control
 // needed, so the token is generated but the path check is authoritative.

@@ -122,7 +122,7 @@ func isComments(doc []byte) bool {
 
 // Files parses the YAML files of path, a file or a directory, and with
 // recurse those of its subdirectories, as they are, without building
-// anything. Paths in sources are relative to root.
+// anything. Paths in sources are relative to root, with forward slashes.
 func Files(root, path string, recurse bool) ([]Object, []Problem, error) {
 	var objects []Object
 	var problems []Problem
@@ -147,7 +147,7 @@ func Files(root, path string, recurse bool) ([]Object, []Problem, error) {
 		if err != nil {
 			rel = file
 		}
-		found, wrong := Parse(data, rel)
+		found, wrong := Parse(data, filepath.ToSlash(rel))
 		objects = append(objects, found...)
 		problems = append(problems, wrong...)
 		return nil

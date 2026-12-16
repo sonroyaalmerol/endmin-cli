@@ -76,13 +76,18 @@ func (t attachment) marker() string {
 	return fmt.Sprintf("[Image #%d]", t.n)
 }
 
-// label says what the marker stands for.
-func (t attachment) label() string {
+// label says what the marker stands for, with at most room characters of a
+// path: its end, which says what it is. 0 is all of it.
+func (t attachment) label(room int) string {
+	path := t.path
+	if runes := []rune(path); room > 0 && len(runes) > room {
+		path = "…" + string(runes[len(runes)-room+1:])
+	}
 	switch t.kind {
 	case attachedFile:
-		return fmt.Sprintf("file %d: %s, %s", t.n, t.path, byteText(t.size))
+		return fmt.Sprintf("file %d: %s, %s", t.n, path, byteText(t.size))
 	case attachedFolder:
-		return fmt.Sprintf("folder %d: %s", t.n, t.path)
+		return fmt.Sprintf("folder %d: %s", t.n, path)
 	case attachedText:
 		return fmt.Sprintf("pasted text %d: %s, %s, starts “%s”", t.n, lineCount(t.text), byteText(t.size), firstWords(t.text))
 	}
@@ -270,7 +275,7 @@ func fullPath(text string) (string, bool) {
 			text = filepath.FromSlash(strings.TrimPrefix(text, "/"))
 		}
 	}
-	if strings.HasPrefix(text, "~/") {
+	if strings.HasPrefix(text, "~/") || runtime.GOOS == "windows" && strings.HasPrefix(text, `~\`) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", false
@@ -318,20 +323,24 @@ func (a *ui) attachmentView() string {
 		return ""
 	}
 	last := shown[len(shown)-1]
-	line := "⎘ " + last.label()
+	content := a.lay.Content()
+	what := last.label(max(content-70, 24)) // room for its size and a hint
+	line := "⎘ " + what
 	if len(shown) > 1 {
-		line = fmt.Sprintf("⎘ %d attached · %s", len(shown), last.label())
+		line = fmt.Sprintf("⎘ %d attached · %s", len(shown), what)
 	}
 	// What cannot be found out by trying comes first when space is short.
 	var hints []string
-	if last.pasted != "" {
-		hints = append(hints, "paste again for the text itself")
-	}
-	if last.kind != attachedImage {
+	switch {
+	case last.kind == attachedText:
+		hints = append(hints, "paste again for the text itself", "sent as a reference")
+	case last.kind != attachedImage:
 		hints = append(hints, "sent as a reference")
 	}
+	if last.kind != attachedText && last.pasted != "" {
+		hints = append(hints, "paste again for the path itself")
+	}
 	hints = append(hints, "backspace removes it")
-	content := a.lay.Content()
 	for _, hint := range hints {
 		if ansi.StringWidth(line)+ansi.StringWidth(hint)+3 > content {
 			break
@@ -396,7 +405,7 @@ func (a *ui) keepSent(text string, list []attachment) {
 func (a *ui) showAttached(list []attachment) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, t := range list {
-		plain := "[" + t.label() + "]"
+		plain := "[" + t.label(0) + "]"
 		if t.kind != attachedImage || !kittyPlaceholders() || t.w == 0 || t.h == 0 {
 			a.tr.PushNote(plain, "")
 			continue

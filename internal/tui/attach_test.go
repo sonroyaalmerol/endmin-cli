@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -24,11 +25,15 @@ func TestOnlyAListOfFullPathsIsADrop(t *testing.T) {
 	dir := t.TempDir()
 	spaced := putFile(t, filepath.Join(dir, "my notes.txt"), "x")
 	plain := putFile(t, filepath.Join(dir, "b.pdf"), "x")
-	for _, paste := range []string{
-		"'" + spaced + "' " + plain,
-		strings.ReplaceAll(spaced, " ", `\ `) + "\n" + plain,
-		"file://" + strings.ReplaceAll(spaced, " ", "%20") + "\nfile://" + plain,
-	} {
+	link := func(path string) string {
+		path = strings.ReplaceAll(filepath.ToSlash(path), " ", "%20")
+		return "file://" + strings.Repeat("/", 1-strings.Count(path[:1], "/")) + path
+	}
+	pastes := []string{`"` + spaced + `" ` + plain, link(spaced) + "\n" + link(plain)}
+	if runtime.GOOS != "windows" { // where a backslash separates, not escapes
+		pastes = append(pastes, "'"+spaced+"' "+plain, strings.ReplaceAll(spaced, " ", `\ `)+"\n"+plain)
+	}
+	for _, paste := range pastes {
 		if got := pastedPaths(paste); len(got) != 2 || got[0] != spaced || got[1] != plain {
 			t.Errorf("pastedPaths(%q) = %q", paste, got)
 		}
@@ -53,7 +58,7 @@ func TestADroppedFileIsSentAsAReference(t *testing.T) {
 	if got := m.ed.value(); got != "summarize [File #1: report (v2).pdf]" {
 		t.Fatalf("input = %q", got)
 	}
-	if view := stripped(m.ui.view()); !strings.Contains(view, report) || !strings.Contains(view, "2 KB") {
+	if view := stripped(m.ui.view()); !strings.Contains(view, filepath.Base(report)+", 2 KB · sent as a reference") {
 		t.Fatalf("the input does not say what was dropped:\n%s", view)
 	}
 	m = step(t, m, enterKey())
@@ -61,7 +66,7 @@ func TestADroppedFileIsSentAsAReference(t *testing.T) {
 	if len(sent.Files) != 1 || sent.Files[0].Path != report || sent.Files[0].Label != "[File #1: report (v2).pdf]" || strings.Contains(sent.Text, "xxx") {
 		t.Fatalf("sent %+v", sent)
 	}
-	if view := stripped(m.ui.view()); !strings.Contains(view, "[file 1: "+report) {
+	if view := strings.Join(strings.Fields(stripped(m.ui.view())), ""); !strings.Contains(view, "[file1:"+strings.ReplaceAll(report, " ", "")) {
 		t.Fatalf("the transcript does not name the file:\n%s", view)
 	}
 }

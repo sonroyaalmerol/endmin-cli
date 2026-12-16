@@ -83,14 +83,17 @@ close access f`)
 		})
 		text = base.Own(run("pbpaste"))
 	case "windows":
-		ps := func(script string) []byte { return run("powershell", "-NoProfile", "-Command", script) }
+		// What it prints is in an old code page unless told otherwise.
+		ps := func(script string) []byte {
+			return run("powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "+script)
+		}
 		if files := ps(`Get-Clipboard -Format FileDropList | ForEach-Object { '"' + $_.FullName + '"' }`); len(bytes.TrimSpace(files)) > 0 {
 			return nil, strings.TrimSpace(base.View(files)), nil
 		}
 		picture = saved(func(file string) []byte {
-			return ps(`Add-Type -AssemblyName System.Windows.Forms; $i = [Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('` + file + `') } else { exit 1 }`)
+			return ps(`Add-Type -AssemblyName System.Windows.Forms; $i = [Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('` + strings.ReplaceAll(file, "'", "''") + `') } else { exit 1 }`)
 		})
-		text = base.Own(ps(`Get-Clipboard -Raw`))
+		text = strings.TrimSuffix(base.Own(ps(`Get-Clipboard -Raw`)), "\r\n")
 	default:
 		return linuxClipboard(run)
 	}
