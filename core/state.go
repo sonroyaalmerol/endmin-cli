@@ -21,13 +21,15 @@ type runQueue struct {
 	wake  chan struct{}
 	// steered signals a user steer message, so a bridge call waiting on a
 	// job can hand it to an agent that cannot pull steering itself.
-	steered    chan struct{}
-	prompting  bool
-	idle       chan struct{}
-	closed     bool
-	aborted    bool
-	terminate  bool
-	violation  bool
+	steered   chan struct{}
+	prompting bool
+	idle      chan struct{}
+	closed    bool
+	aborted   bool
+	terminate bool
+	violation bool
+	// afterEnd counts the calls made after the turn was told to end.
+	afterEnd   int
 	active     *agent.Session
 	lastStop   string
 	sent       []string
@@ -376,7 +378,20 @@ func (q *runQueue) setViolation() {
 func (q *runQueue) setTerminate() {
 	q.mu.Lock()
 	q.terminate = true
+	q.afterEnd = 0
 	q.mu.Unlock()
+}
+
+// pastEnd counts a call made in a turn that was told to end; it says
+// whether the turn has ended at all, and how many such calls there were.
+func (q *runQueue) pastEnd() (ended bool, calls int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.terminate {
+		return false, 0
+	}
+	q.afterEnd++
+	return true, q.afterEnd
 }
 
 func (q *runQueue) setLastStop(reason string) {

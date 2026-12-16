@@ -71,6 +71,9 @@ func (c *ScopeChecker) Judge(ctx context.Context, task string, o spec.StageOutpu
 	return spec.Verdict(answers[0].Choice), answers[0].Reason, nil
 }
 
+// driftSure is how unlikely staying in scope has to be for a drift.
+const driftSure = 0.2
+
 // Turn says whether an agent still works inside its stage. It does when
 // nobody can tell.
 func (c *ScopeChecker) Turn(ctx context.Context, stage, contract, summary string) (bool, string, error) {
@@ -87,7 +90,8 @@ func (c *ScopeChecker) Turn(ctx context.Context, stage, contract, summary string
 		c.warn()
 		return true, ScopeVerdictReasonUnavailable, nil
 	}
-	return answers[0].Yes >= 0.5, answers[0].Reason, nil
+	// A warning steers the agent, so only a plain drift counts.
+	return answers[0].Yes > driftSure, answers[0].Reason, nil
 }
 
 // list are the models to ask, in order. The one the session runs on comes

@@ -26,10 +26,12 @@ error to retry.
 
 ## Inside a stage
 
-- The `workflow_start`, `workflow_handoff` and `workflow_control` results carry the stage contract
-  (goal, allowed tools, required output). Follow it in this conversation, use
-  `discover_worker` and `implement_worker` only as it allows, and write the stage's output
-  to the run directory the result names.
+- The first message of each stage holds what it starts from, whole: its contract (goal,
+  allowed tools, required output), the task, and the handoff of the stage before. Work from
+  it without reading those again. Use `discover_worker` and `implement_worker` only as the
+  contract allows.
+- After `workflow_handoff` saves your output, end your turn: the harness opens the next stage.
+- A long tool result may come in parts; its end says how to read the next with `read_more`.
 - In Execute, once `implement_worker` has finished every plan step, call `refine_worker` once
   to review the complete body of work: apply missed opportunities for simplicity, reuse code
   that makes sense to share, remove code that is now dead, find leftovers from previous

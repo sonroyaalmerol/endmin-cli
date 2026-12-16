@@ -291,6 +291,26 @@ func (b *bridgeHandler) withSteering(result coding.MCPResult) coding.MCPResult {
 	return result
 }
 
+const (
+	// endedTurnCalls is how many calls a turn that was told to end may still
+	// make before it is cancelled.
+	endedTurnCalls = 3
+	endedTurnText  = "Your handoff is saved and this stage is over. End your turn now with a short reply: nothing else runs in this stage."
+)
+
+// pastEnd refuses a call in a turn that handed off. A model that does not
+// stop is cancelled in the end.
+func (h *Host) pastEnd() (string, bool) {
+	ended, calls := h.queue.pastEnd()
+	if !ended {
+		return "", false
+	}
+	if calls >= endedTurnCalls {
+		h.spawn(h.cancelTurn)
+	}
+	return endedTurnText, true
+}
+
 func (b *bridgeHandler) deliver(ctx context.Context, out jobOutcome) (coding.MCPResult, error) {
 	if out.err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -299,8 +319,9 @@ func (b *bridgeHandler) deliver(ctx context.Context, out jobOutcome) (coding.MCP
 		return coding.MCPResult{IsError: true, Text: out.err.Error()}, nil
 	}
 	if out.terminate {
+		// The turn ends by itself: a cancel would reach the agent before the
+		// result, which it would then show as failed.
 		b.host.queue.setTerminate()
-		b.host.spawn(b.host.cancelTurn)
 	}
 	return coding.MCPResult{Text: out.text, IsError: out.isError, Images: out.images}, nil
 }

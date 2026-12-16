@@ -72,8 +72,13 @@ func TestGuardrails_WorkflowStart(t *testing.T) {
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Research")
 	e.expectActive("read", "discover_worker", "workflow_handoff", "workflow_control")
-	kickoff := fmt.Sprintf("Endmin Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(root, "task.md"), fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+fmt.Sprintf(workflow.KickoffOutcomesFmt, "advance, fast, done, blocked")+" "+workflow.KickoffTail)
-	e.expectMessage(kickoff+" "+strings.Join(testkit.TestPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " "), false)
+	kickoff := fmt.Sprintf("Endmin Research (%s). What the stage starts from is below, whole: %s. Work from it, and do not read it again with a tool. %s", id, workflow.KickoffFirstFmt, fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+fmt.Sprintf(workflow.KickoffOutcomesFmt, "advance, fast, done, blocked")+" "+workflow.KickoffTail)
+	if got := kickoffText(e.lastMessage().Text); got != kickoff+" "+strings.Join(testkit.TestPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " ") {
+		t.Fatalf("kickoff = %q", got)
+	}
+	if !strings.Contains(e.lastMessage().Text, "<task path=") {
+		t.Fatalf("the task is not in the kickoff: %q", e.lastMessage().Text)
+	}
 	started := e.fake.CustomEntries(workflow.StageStartedType)
 	if len(started) != 1 || string(started[0]) != fmt.Sprintf(`{"id":%q,"stage":0}`, id) {
 		t.Fatalf("workflow-stage-started entries = %s", started)
@@ -117,8 +122,8 @@ func TestGuardrails_WorkflowStartEntryStageAndUsage(t *testing.T) {
 	e.expectStatus("Endmin " + id + ": Design")
 	e.expectActive("read", "workflow_handoff", "workflow_control")
 	last := e.lastMessage()
-	kickoff := fmt.Sprintf("Endmin Design (%s). Read this stage contract: %s. Task: %s; previous handoff: %s. %s", id, e.store.ContractPath(1), filepath.Join(e.store.RunDir(id), "task.md"), e.store.ArtifactPath(id, 0), fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+fmt.Sprintf(workflow.KickoffOutcomesFmt, "advance, blocked")+" "+workflow.KickoffTail)
-	if last.Text != kickoff {
+	kickoff := fmt.Sprintf("Endmin Design (%s). What the stage starts from is below, whole: %s. Work from it, and do not read it again with a tool. %s", id, workflow.KickoffPriorHandoffFmt, fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+fmt.Sprintf(workflow.KickoffOutcomesFmt, "advance, blocked")+" "+workflow.KickoffTail)
+	if kickoffText(last.Text) != kickoff || !strings.Contains(last.Text, fmt.Sprintf("<handoff-research path=%q>", e.store.ArtifactPath(id, 0))) {
 		t.Fatalf("kickoff = %q\nwant %q", last.Text, kickoff)
 	}
 
@@ -622,7 +627,7 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	}
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Research")
-	if kickoff := e.lastMessage().Text; !strings.Contains(kickoff, "Recovery pass: earlier attempts were blocked. Read ") || !strings.Contains(kickoff, "recovery-3.md") || !strings.Contains(kickoff, "Operator overrides take precedence over contract defaults: read ") {
+	if kickoff := e.lastMessage().Text; !strings.Contains(kickoff, workflow.KickoffRecoveryFmt) || !strings.Contains(kickoff, "recovery-3.md") || !strings.Contains(kickoff, workflow.KickoffOverridesFmt) {
 		t.Fatalf("recovery kickoff = %q", kickoff)
 	}
 }
@@ -1081,7 +1086,9 @@ func TestGuardrails_WorkflowBeginInherit(t *testing.T) {
 	if got := e.lastMarkerEntry(); got != fmt.Sprintf(`{"id":%q,"stage":0,"primary":{"provider":"zai","id":"glm-5.4","thinking":"high"}}`, id) {
 		t.Fatalf("stage marker entry = %s", got)
 	}
-	e.expectMessage(fmt.Sprintf("Endmin Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(e.store.RunDir(id), "task.md"), fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+fmt.Sprintf(workflow.KickoffOutcomesFmt, "advance, fast, done, blocked")+" "+workflow.KickoffTail+" "+strings.Join(testkit.TestPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " ")), false)
+	if got, want := kickoffText(e.lastMessage().Text), fmt.Sprintf("Endmin Research (%s). What the stage starts from is below, whole: %s. Work from it, and do not read it again with a tool. %s", id, workflow.KickoffFirstFmt, fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+fmt.Sprintf(workflow.KickoffOutcomesFmt, "advance, fast, done, blocked")+" "+workflow.KickoffTail+" "+strings.Join(testkit.TestPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " ")); got != want {
+		t.Fatalf("kickoff = %q\nwant %q", got, want)
+	}
 
 	must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
 	if len(e.fake.SetModels) != 1 {
@@ -1681,4 +1688,10 @@ func TestWhatAStageOffersItsGateAllows(t *testing.T) {
 			t.Errorf("Design refuses %s: %s", call.tool, block.Reason)
 		}
 	}
+}
+
+// kickoffText is a kickoff without the files it carries.
+func kickoffText(message string) string {
+	text, _, _ := strings.Cut(message, "\n\n<stage-contract")
+	return text
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 // slowScope is a checker that only has agent processes to ask.
@@ -28,6 +29,7 @@ func TestASlowScopeCheckRunsBesideTheWork(t *testing.T) {
 	scope := &slowScope{}
 	e.scopeTurnEnv(scope, spec.ScopeEnforce, 1)
 	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
 	started := time.Now()
 	for n := range 16 {
 		if block := e.scopeCheck(n); block != nil {

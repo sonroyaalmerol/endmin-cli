@@ -64,7 +64,7 @@ const (
 	TodoToolName    = workflow.TodoTool
 )
 
-var PassthroughToolNames = []string{AskUserToolName, llm.WebFetchToolName, TodoToolName, llm.WebSearchToolName, guidance.ReadSkillName}
+var PassthroughToolNames = []string{AskUserToolName, llm.WebFetchToolName, TodoToolName, llm.WebSearchToolName, guidance.ReadSkillName, workflow.ReadMoreTool}
 
 type askUserArgs struct {
 	Question string   `json:"question"`
@@ -87,6 +87,7 @@ func newPassthrough(h *Host, client *llm.WebClient) map[string]llm.Tool {
 	}
 	tools[AskUserToolName] = askUserTool(h)
 	tools[TodoToolName] = todoTool(h)
+	tools[workflow.ReadMoreTool] = readMoreTool(h)
 	tools[guidance.ReadSkillName] = h.guide.Tool()
 	return tools
 }

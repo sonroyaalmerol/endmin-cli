@@ -154,15 +154,19 @@ const (
 	NextExecuteWrites   = "writes happen in Execute; record the intended change in your handoff"
 	NextRunFilesFmt     = "read this run's files with workflow_read runs/%s/01_research/output/"
 
-	KickoffHeadFmt         = "Endmin %s (%s). Read this stage contract: %s. Task: %s%s."
-	KickoffPriorHandoffFmt = "; previous handoff: %s"
-	KickoffRecoveryFmt     = "Recovery pass: earlier attempts were blocked. Read %s and find a different safe approach that resolves those blockers; do not repeat a rejected approach."
-	KickoffFastStopFmt     = "The fast Execute path was stopped before finishing; read %s first: it records why, what was already changed in the working tree, and what remains."
-	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults: read %s."
-	KickoffStoreFmt        = "Run files under %s live in the workflow store; read them with workflow_read / workflow_ls / workflow_grep."
-	KickoffOutcomesFmt     = "Allowed workflow_handoff outcomes for this stage: %s."
-	KickoffMemoryFmt       = "Persistent memory already lists %d rules for this repository (%s); read a topic with memory_read before working in its area."
-	KickoffTail            = "Work autonomously; never wait for the operator. Answer operator questions directly and keep going. If the operator asks to change course (skip ahead, go back, redo a stage, pause, resume, or stop the workflow), call workflow_control. Complete only this stage, then call workflow_handoff with its outcome and stop."
+	KickoffHeadFmt         = "Endmin %s (%s). What the stage starts from is below, whole: %s. Work from it, and do not read it again with a tool."
+	KickoffFirstFmt        = "its contract and the task"
+	KickoffPriorHandoffFmt = "its contract, the task and the previous handoff"
+	KickoffRecoveryFmt     = "Recovery pass: earlier attempts were blocked. Their notes are below: find a different safe approach that resolves those blockers; do not repeat a rejected approach."
+	KickoffFastStopFmt     = "The fast Execute path was stopped before finishing; its note below records why, what was already changed in the working tree, and what remains."
+	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults; they are below."
+	// KickoffFileFmt holds a file the stage starts from: what it is, where it
+	// is kept, and what it says.
+	KickoffFileFmt     = "\n\n<%s path=%q>\n%s\n</%s>"
+	KickoffStoreFmt    = "Run files under %s live in the workflow store; read them with workflow_read / workflow_ls / workflow_grep."
+	KickoffOutcomesFmt = "Allowed workflow_handoff outcomes for this stage: %s."
+	KickoffMemoryFmt   = "Persistent memory already lists %d rules for this repository (%s); read a topic with memory_read before working in its area."
+	KickoffTail        = "Work autonomously; never wait for the operator. Answer operator questions directly and keep going. If the operator asks to change course (skip ahead, go back, redo a stage, pause, resume, or stop the workflow), call workflow_control. Complete only this stage, then call workflow_handoff with its outcome and stop."
 )
 
 var ErrStageClosed = errors.New(ErrStageSessionClosed)

@@ -69,6 +69,10 @@ func TestADecisionModelAnswersWithAReasonToo(t *testing.T) {
 	if err != nil || pick != "ops" || reason != "Operating servers and services, 90% sure" || !strings.Contains(d.asked.State, "restart nginx") {
 		t.Fatalf("%q %q %v, asked %+v", pick, reason, err, d.asked)
 	}
+	d.answer = llm.DecideAnswer{Name: "in_scope", Yes: 0.35}
+	if in, _, _ := llm.NewScopeChecker(scopeConfig("ollama-cloud/clef"), d).Turn(t.Context(), "plan", turnContract, turnSummary); !in {
+		t.Fatal("a drift that is not plain steers the agent")
+	}
 	d.answer = llm.DecideAnswer{Name: "in_scope", Yes: 0.2}
 	in, reason, err := llm.NewScopeChecker(scopeConfig("ollama-cloud/clef"), d).Turn(t.Context(), "plan", turnContract, turnSummary)
 	if err != nil || in || !strings.HasSuffix(reason, ", 80% sure") {

@@ -248,10 +248,13 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	if memory := b.host.memoryReminder(b.host.agentSession(), name, args); memory != "" {
 		result.Text += "\n\n" + memory
 	}
-	return b.withSteering(result), nil
+	return b.host.fit(b.withSteering(result)), nil
 }
 
 func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (coding.MCPResult, error) {
+	if text, ended := b.host.pastEnd(); ended {
+		return coding.MCPResult{IsError: true, Text: text}, nil
+	}
 	if res, busy := b.busy(name); busy {
 		return res, nil
 	}

@@ -878,13 +878,13 @@ func (e *env) scopeTurnEnv(turn coding.ScopeTurn, mode string, every int) {
 
 func (e *env) scopeCall(path string) *workflow.Block {
 	e.t.Helper()
-	block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: coding.ToolWorkflowLs, Input: map[string]any{"path": path}})
+	block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "bash", Input: map[string]any{"path": path}})
 	return block
 }
 
 func (e *env) scopeCallID(path, id string) *workflow.Block {
 	e.t.Helper()
-	block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ID: id, ToolName: coding.ToolWorkflowLs, Input: map[string]any{"path": path}})
+	block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ID: id, ToolName: "bash", Input: map[string]any{"path": path}})
 	return block
 }
 
@@ -905,6 +905,7 @@ func TestScopeTurnCountsCallsWithTheSameIDOnce(t *testing.T) {
 	turn := &fakeScopeTurn{}
 	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
 	e.scopeCallID("./a", "x1")
 	e.scopeCallID("./a", "x1")
 	e.scopeUsage()
@@ -922,6 +923,7 @@ func TestScopeTurnCountsCallsWithoutIDsOnce(t *testing.T) {
 	turn := &fakeScopeTurn{}
 	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
 	e.scopeCall("./a")
 	e.scopeCall("./a")
 	e.scopeUsage()
@@ -939,6 +941,7 @@ func TestScopeTurnCountsToolUsingTurns(t *testing.T) {
 	turn := &fakeScopeTurn{}
 	e.scopeTurnEnv(turn, spec.ScopeWarn, 2)
 	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
 	e.scopeUsage()
 	e.scopeUsage()
 	if turn.count() != 0 {
@@ -960,10 +963,10 @@ func TestScopeTurnCountsToolUsingTurns(t *testing.T) {
 		t.Fatalf("checks = %d, want 1", turn.count())
 	}
 	call := turn.lastCall()
-	if call.stage != "research" {
-		t.Fatalf("stage = %q, want research", call.stage)
+	if call.stage != "execute" {
+		t.Fatalf("stage = %q, want execute", call.stage)
 	}
-	if !strings.Contains(call.contract, workflow.Stages[workflow.StageResearch].Label) {
+	if !strings.Contains(call.contract, workflow.Stages[workflow.StageExecute].Label) {
 		t.Fatalf("contract = %q, want the research contract", call.contract)
 	}
 	for _, want := range []string{`"path":"./a"`, `"path":"./b"`, `"path":"./c"`} {
@@ -978,6 +981,7 @@ func TestScopeTurnFallsBackToToolCalls(t *testing.T) {
 	turn := &fakeScopeTurn{}
 	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
 	for i := range 3 {
 		e.scopeCall(fmt.Sprintf("./p%d", i))
 	}
@@ -995,6 +999,7 @@ func TestScopeTurnResetsDriftOnInScopeVerdict(t *testing.T) {
 	turn := &fakeScopeTurn{drift: true, reason: "advances the stage early"}
 	e.scopeTurnEnv(turn, spec.ScopeEnforce, 1)
 	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
 	if block := e.scopeCheck(1); block != nil {
 		t.Fatalf("the first drift must steer: %+v", block)
 	}
@@ -1025,6 +1030,7 @@ func TestScopeTurnErrorsLeaveTheAgentAlone(t *testing.T) {
 	turn := &fakeScopeTurn{err: context.DeadlineExceeded}
 	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
 	before := len(e.messages())
 	if block := e.scopeCheck(1); block != nil {
 		t.Fatalf("a failed check must not steer: %+v", block)
@@ -1063,7 +1069,7 @@ func TestStagePreset(t *testing.T) {
 			e.beginStage()
 			run := e.runID()
 			tail := strings.Join(append([]string{workflow.KickoffTail}, p.KickoffExtra...), " ")
-			if !strings.HasSuffix(e.lastMessage().Text, tail) {
+			if !strings.HasSuffix(kickoffText(e.lastMessage().Text), tail) {
 				t.Fatal(e.lastMessage())
 			}
 			base := len(e.messages())
@@ -1101,5 +1107,20 @@ func TestStagePreset(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Looking never leaves a stage, so a stretch of reads is not checked at all.
+func TestOnlyChangesAreCheckedForDrift(t *testing.T) {
+	e := newEnv(t)
+	turn := &fakeScopeTurn{drift: true, reason: "reads the plan"}
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
+	e.startResearch(startPrompt)
+	for n := range 12 {
+		e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: coding.ToolWorkflowRead, Input: map[string]any{"path": fmt.Sprintf("./r%d", n)}})
+		e.scopeUsage()
+	}
+	if turn.count() != 0 {
+		t.Fatalf("reads were checked %d times", turn.count())
 	}
 }

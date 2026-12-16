@@ -31,26 +31,32 @@ var (
 
 // EveryStage are tools no stage turns off: the user's skills, asking the user,
 // and the list of steps the user sees.
-var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool}
+var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool}
 
-var stageAccess = access.Must(access.Rule[gate]{In: executing},
+var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.Always},
 	// Reading is checked against what the stage may see.
 	access.Rule[gate]{In: access.Every, Tools: []string{"read", "read_file"}, Check: checkRead},
 	access.Rule[gate]{In: research | executing, Tools: []string{ToolDiscoverWorkerName}, Check: checkScout, Elsewhere: workflow.ErrWorkerResearchOnly},
 	access.Rule[gate]{In: access.Every, Tools: ResearchListTools, Check: checkList},
 	access.Rule[gate]{In: research | executing, Tools: ResearchWebTools},
 	access.Rule[gate]{In: access.Every &^ research, Tools: []string{llm.GitInspectToolName}},
-	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage},
+	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always},
 	// The primary model only writes the run's own files; workers write code.
-	access.Rule[gate]{In: executing, Tools: []string{"edit", "write"}, Check: checkWrite},
-	access.Rule[gate]{In: executing, Tools: []string{"bash", llm.GoCheckToolName}},
+	access.Rule[gate]{In: executing, Tools: []string{"edit", "write"}, Check: checkWrite, Changes: access.Always},
+	access.Rule[gate]{In: executing, Tools: []string{"bash"}, Changes: access.Always},
+	access.Rule[gate]{In: executing, Tools: []string{llm.GoCheckToolName}},
 	// Looking and drawing change nothing in the project; saving does.
-	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked)},
-	access.Rule[gate]{In: access.Every, Tools: []string{glossaries.Name}, Check: onlyExecuteChanges(glossaries.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there")},
+	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign},
+	access.Rule[gate]{In: access.Every, Tools: []string{glossaries.Name}, Check: onlyExecuteChanges(glossaries.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossaries.Changes},
 	access.Rule[gate]{In: access.Every, Tools: append(append([]string{
 		ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolMemoryRead, ToolMemoryWrite, browser.Name,
 	}, codeTools...), append(EveryStage, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowHandoff, ToolWorkflowControl)...)},
 )
+
+// changes says whether a call changes something, rather than only looks.
+func changes(ev ToolCallEvent) bool {
+	return stageAccess.Changes(access.Call{Tool: ev.ToolName, Input: ev.Input})
+}
 
 // StageTools are the tools a stage offers, of those the table names.
 func StageTools(stage int) []string { return stageAccess.Offers(stage) }

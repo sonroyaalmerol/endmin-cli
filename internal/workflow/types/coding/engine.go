@@ -883,8 +883,10 @@ const (
 )
 
 type scopeTurnState struct {
-	stage    int
-	calls    []string
+	stage int
+	calls []string
+	// changed are the calls that change something, of those in calls.
+	changed  []bool
 	ids      []string
 	last     string
 	turns    int
@@ -988,8 +990,10 @@ func (e *Engine) recordScopeCall(marker spec.Marker, ev ToolCallEvent, every int
 	}
 	st.last = entry
 	st.calls = append(st.calls, entry)
+	st.changed = append(st.changed, changes(ev))
 	if len(st.calls) > scopeCalls {
 		st.calls = append([]string(nil), st.calls[len(st.calls)-scopeCalls:]...)
+		st.changed = append([]bool(nil), st.changed[len(st.changed)-scopeCalls:]...)
 	}
 	st.pending++
 	if !st.seen {
@@ -1003,6 +1007,11 @@ func (e *Engine) recordScopeCall(marker spec.Marker, ev ToolCallEvent, every int
 		return "", false
 	}
 	st.due = false
+	// Only a change can belong to another stage: what only looks never does,
+	// and the stage's gate refuses the tools it may not use.
+	if !slices.Contains(st.changed, true) {
+		return "", false
+	}
 	return strings.Join(st.calls, "\n"), true
 }
 

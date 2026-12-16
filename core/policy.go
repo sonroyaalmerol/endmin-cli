@@ -41,6 +41,11 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 	}
 	name, input := canonicalCall(call)
 	match, bridge := matchBridgeCall(call)
+	if !bridge {
+		if text, ended := p.host.pastEnd(); ended {
+			return rejectDecision(text)
+		}
+	}
 	if bridge {
 		if !match.bare {
 			return agent.Decision{Verdict: agent.VerdictAllow, Reason: name}

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -472,8 +473,8 @@ func kickoffFiles(t *testing.T, store workflow.Store, marker spec.Marker) []stri
 	}
 	seen := map[string]bool{}
 	var out []string
-	for field := range strings.FieldsSeq(kickoff) {
-		candidate := strings.Trim(strings.TrimPrefix(field, "@"), ".,;:()")
+	for _, match := range regexp.MustCompile(`path="([^"]+)"`).FindAllStringSubmatch(kickoff, -1) {
+		candidate := match[1]
 		if !store.FS.Contains(candidate) || seen[candidate] {
 			continue
 		}

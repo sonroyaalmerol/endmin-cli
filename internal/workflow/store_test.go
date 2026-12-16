@@ -24,75 +24,61 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if _, err := store.WriteNote(id, "state.json", "{}\n"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.WriteNote(id, "task.md", "Speed up the parser\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteFile(store.ArtifactPath(id, 1), []byte("## Approach\nStream the tokens.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	plain, err := store.Kickoff(id, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(plain, "previous handoff: "+filepath.Join(kickRun, "02_design", "output", "design.md")) {
-		t.Fatalf("missing previous handoff in kickoff: %q", plain)
+	// What the stage starts from is in the message itself, not behind a path.
+	for _, want := range []string{
+		"Endmin Plan (run-kick01). What the stage starts from is below, whole: its contract, the task and the previous handoff.",
+		fmt.Sprintf(KickoffStoreFmt, store.Workspace()), fmt.Sprintf(KickoffOutcomesFmt, "advance, blocked"), KickoffTail,
+		fmt.Sprintf("<task path=%q>\nSpeed up the parser\n</task>", filepath.Join(kickRun, "task.md")),
+		fmt.Sprintf("<handoff-design path=%q>\n## Approach\nStream the tokens.\n</handoff-design>", store.ArtifactPath(id, 1)),
+		"<stage-contract path=",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("no %q in the kickoff:\n%s", want, plain)
+		}
 	}
 	extra, err := store.Kickoff(id, 2, []string{" first ", "  ", "second"})
-	if err != nil || extra != plain+" first second" {
+	if err != nil || !strings.Contains(extra, KickoffTail+" first second\n\n<stage-contract") {
 		t.Fatal(extra, err)
 	}
-	if !strings.Contains(plain, "never wait for the operator") {
-		t.Fatalf("missing autonomous tail in kickoff: %q", plain)
-	}
-	if !strings.Contains(plain, fmt.Sprintf(KickoffStoreFmt, store.Workspace())) {
-		t.Fatalf("missing the store sentence in kickoff: %q", plain)
-	}
-	if strings.Contains(plain, "Recovery pass") || strings.Contains(plain, "overrides") {
+	if strings.Contains(plain, "Recovery pass") || strings.Contains(plain, "<overrides") {
 		t.Fatalf("unexpected recovery or overrides in plain kickoff: %q", plain)
 	}
-	wantPlain := "Endmin Plan (run-kick01). Read this stage contract: " +
-		filepath.Join(agentDir, "workflows", "workflow", "stages", "03_plan", "CONTEXT.md") +
-		". Task: " + filepath.Join(kickRun, "task.md") +
-		"; previous handoff: " + filepath.Join(kickRun, "02_design", "output", "design.md") +
-		". " + fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + fmt.Sprintf(KickoffOutcomesFmt, "advance, blocked") + " " + KickoffTail
-	if plain != wantPlain {
-		t.Fatalf("plain kickoff mismatch:\ngot:  %q\nwant: %q", plain, wantPlain)
-	}
 
-	if _, err := store.WriteNote(id, "recovery-1.md", "blocked\n"); err != nil {
+	if _, err := store.WriteNote(id, "recovery-1.md", "blocked on the model\n"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.WriteNote(id, "overrides.md", "- prefer X\n"); err != nil {
+		t.Fatal(err)
+	}
+	// A leftover prior.md from an older run is inert: carry-forward is
+	// persistent memory, not a run file.
+	if _, err := store.WriteNote(id, "prior.md", "an old prior run\n"); err != nil {
 		t.Fatal(err)
 	}
 	recovering, err := store.Kickoff(id, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(recovering, "Recovery pass: earlier attempts were blocked. Read "+filepath.Join(kickRun, "recovery-1.md")) {
-		t.Fatalf("missing recovery pass in kickoff: %q", recovering)
+	for _, want := range []string{
+		"Endmin Research (run-kick01). What the stage starts from is below, whole: its contract and the task.",
+		KickoffRecoveryFmt, KickoffOverridesFmt, "blocked on the model", "- prefer X",
+	} {
+		if !strings.Contains(recovering, want) {
+			t.Fatalf("no %q in the recovery kickoff:\n%s", want, recovering)
+		}
 	}
-	if !strings.Contains(recovering, "overrides take precedence over contract defaults: read "+filepath.Join(kickRun, "overrides.md")) {
-		t.Fatalf("missing overrides in kickoff: %q", recovering)
-	}
-	if strings.Contains(recovering, "previous handoff") {
-		t.Fatalf("unexpected previous handoff in stage 0 kickoff: %q", recovering)
-	}
-	if strings.Contains(recovering, "continues an earlier run") {
-		t.Fatalf("unexpected prior run in kickoff: %q", recovering)
-	}
-
-	// A leftover prior.md from an older run must be inert: carry-forward is now
-	// persistent memory, not a run file.
-	if _, err := store.WriteNote(id, "prior.md", "audit\n"); err != nil {
-		t.Fatal(err)
-	}
-	withPrior, err := store.Kickoff(id, 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantFull := "Endmin Research (run-kick01). Read this stage contract: " +
-		filepath.Join(agentDir, "workflows", "workflow", "stages", "01_research", "CONTEXT.md") +
-		". Task: " + filepath.Join(kickRun, "task.md") + ". " +
-		"Recovery pass: earlier attempts were blocked. Read " + filepath.Join(kickRun, "recovery-1.md") + " and find a different safe approach that resolves those blockers; do not repeat a rejected approach. " +
-		"Operator overrides take precedence over contract defaults: read " + filepath.Join(kickRun, "overrides.md") + ". " +
-		fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + fmt.Sprintf(KickoffOutcomesFmt, "advance, fast, done, blocked") + " " + KickoffTail
-	if withPrior != wantFull {
-		t.Fatalf("full kickoff mismatch:\ngot:  %q\nwant: %q", withPrior, wantFull)
+	if strings.Contains(recovering, "<handoff-") || strings.Contains(recovering, "an old prior run") {
+		t.Fatalf("unexpected handoff or prior run in stage 0 kickoff: %q", recovering)
 	}
 }
 

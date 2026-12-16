@@ -325,20 +325,23 @@ func ImpactedChecks(graph *CodeGraph, diff string, list []Check) []Check {
 	return out
 }
 
+// Kickoff is the first message of a stage. It holds what the stage starts
+// from, the contract, the task and the handoff before it, instead of naming
+// files to read: an agent may give the model only a link to a long result of
+// a tool, and a model may not open it.
 func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	if !ValidStage(stage) {
 		return "", fmt.Errorf("invalid stage %d", stage)
 	}
-	prior := ""
+	prior := KickoffFirstFmt
 	if stage > 0 {
-		prior = fmt.Sprintf(KickoffPriorHandoffFmt, s.ArtifactPath(id, stage-1))
+		prior = KickoffPriorHandoffFmt
 	}
 	notes, err := s.stageNotes(id)
 	if err != nil {
 		return "", err
 	}
-	var recoveries []string
-	var overrides []string
+	var recoveries, overrides []string
 	var fastStop string
 	for _, p := range notes {
 		base := filepath.Base(p)
@@ -351,24 +354,15 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 			fastStop = p
 		}
 	}
-	parts := []string{
-		fmt.Sprintf(
-			KickoffHeadFmt,
-			Stages[stage].Label,
-			id,
-			s.ContractPath(stage),
-			filepath.Join(s.RunDir(id), "task.md"),
-			prior,
-		),
-	}
+	parts := []string{fmt.Sprintf(KickoffHeadFmt, Stages[stage].Label, id, prior)}
 	if len(recoveries) > 0 {
-		parts = append(parts, fmt.Sprintf(KickoffRecoveryFmt, strings.Join(recoveries, ", ")))
+		parts = append(parts, KickoffRecoveryFmt)
 	}
 	if fastStop != "" {
-		parts = append(parts, fmt.Sprintf(KickoffFastStopFmt, fastStop))
+		parts = append(parts, KickoffFastStopFmt)
 	}
 	if len(overrides) > 0 {
-		parts = append(parts, fmt.Sprintf(KickoffOverridesFmt, overrides[0]))
+		parts = append(parts, KickoffOverridesFmt)
 	}
 	parts = append(parts, fmt.Sprintf(KickoffStoreFmt, s.Workspace()))
 	if stageSchema, ok := spec.LookupSchema(spec.StageID(Stages[stage].Name)); ok {
@@ -380,7 +374,31 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 			parts = append(parts, trimmed)
 		}
 	}
-	return strings.Join(parts, " "), nil
+	text := strings.Join(parts, " ")
+	files := []struct{ tag, path string }{{"stage-contract", s.ContractPath(stage)}, {"task", filepath.Join(s.RunDir(id), "task.md")}}
+	if stage > 0 {
+		files = append(files, struct{ tag, path string }{"handoff-" + Stages[stage-1].Name, s.ArtifactPath(id, stage-1)})
+	}
+	for _, p := range recoveries {
+		files = append(files, struct{ tag, path string }{"recovery", p})
+	}
+	if fastStop != "" {
+		files = append(files, struct{ tag, path string }{"fast-stop", fastStop})
+	}
+	if len(overrides) > 0 {
+		files = append(files, struct{ tag, path string }{"overrides", overrides[0]})
+	}
+	for _, f := range files {
+		data, err := s.ReadFile(f.path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("the stage cannot start without %s: %w", f.path, err)
+		}
+		text += fmt.Sprintf(KickoffFileFmt, f.tag, f.path, strings.TrimSpace(string(data)), f.tag)
+	}
+	return text, nil
 }
 
 const ToolDiscoverWorker = "discover_worker"
@@ -433,6 +451,9 @@ const AskUserTool = "ask_user"
 
 // TodoTool is the tool that keeps the list of steps the user sees.
 const TodoTool = "todo"
+
+// ReadMoreTool reads the next part of a tool result that came in parts.
+const ReadMoreTool = "read_more"
 
 // designQuestions is how many questions the Design stage may ask the user in
 // one pass: enough for the choices that shape a design, too few to make the

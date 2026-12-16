@@ -48,7 +48,13 @@ type Rule[E any] struct {
 	// Elsewhere is why a stage the rule does not have refuses the tools;
 	// empty for the workflow's own words.
 	Elsewhere string
+	// Changes says whether a call changes something, rather than only looks;
+	// nil for never.
+	Changes func(input map[string]any) bool
 }
+
+// Always is Changes for tools that change something whatever they are asked.
+func Always(map[string]any) bool { return true }
 
 // Table is the rules of a workflow.
 type Table[E any] struct {
@@ -126,6 +132,15 @@ func (t *Table[E]) Decide(ctx context.Context, env E, call Call) Decision {
 		d.Refused, d.Input = rule.Check(ctx, env, call)
 	}
 	return d
+}
+
+// Changes says whether a call changes something.
+func (t *Table[E]) Changes(call Call) bool {
+	rule, ok := t.rules[call.Tool]
+	if !ok {
+		rule = t.otherwise
+	}
+	return rule.Changes != nil && rule.Changes(call.Input)
 }
 
 // Stages are where a tool may be used.
