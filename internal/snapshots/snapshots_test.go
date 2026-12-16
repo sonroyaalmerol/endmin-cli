@@ -124,10 +124,11 @@ func contents(t testing.TB, root string, skip func(string) bool) map[string]stri
 // dotGit tells any write to the project's .git, even of a file's time. Only
 // the time of an object may change: git renews it when the object is used
 // again, which keeps it from being cleaned up.
-func (f *fixture) dotGit() string {
+func (f *fixture) dotGit() map[string]string {
 	f.t.Helper()
-	sum := sha256.New()
-	err := filepath.WalkDir(filepath.Join(f.root, ".git"), func(path string, entry fs.DirEntry, err error) error {
+	dotGit := filepath.Join(f.root, ".git")
+	out := map[string]string{}
+	err := filepath.WalkDir(dotGit, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -135,21 +136,53 @@ func (f *fixture) dotGit() string {
 		if err != nil {
 			return err
 		}
-		sum.Write([]byte(path + info.Mode().String()))
-		if !strings.Contains(filepath.ToSlash(path), "/.git/objects/") {
-			sum.Write([]byte(info.ModTime().String()))
+		rel, err := filepath.Rel(dotGit, path)
+		if err != nil {
+			return err
 		}
-		if entry.IsDir() {
-			return nil
+		rel = filepath.ToSlash(rel)
+		stamp := info.Mode().String()
+		if !strings.HasPrefix(rel, "objects/") {
+			stamp += " " + info.ModTime().UTC().Format(time.RFC3339Nano)
 		}
-		data, err := os.ReadFile(path)
-		sum.Write(data)
-		return err
+		if !entry.IsDir() {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(data)
+			stamp += " " + hex.EncodeToString(sum[:6])
+		}
+		out[rel] = stamp
+		return nil
 	})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return hex.EncodeToString(sum.Sum(nil))
+	return out
+}
+
+// sameGit fails the test with each entry of .git that differs from before.
+func (f *fixture) sameGit(before map[string]string) {
+	f.t.Helper()
+	after := f.dotGit()
+	var changed []string
+	for name, was := range before {
+		if now, ok := after[name]; !ok {
+			changed = append(changed, name+": removed")
+		} else if now != was {
+			changed = append(changed, name+": "+was+" -> "+now)
+		}
+	}
+	for name, now := range after {
+		if _, ok := before[name]; !ok {
+			changed = append(changed, name+": added "+now)
+		}
+	}
+	if len(changed) > 0 {
+		slices.Sort(changed)
+		f.t.Fatalf("the project's .git was written to:\n%s", strings.Join(changed, "\n"))
+	}
 }
 
 // turn records what change does as a tool call for request.
@@ -260,9 +293,7 @@ func TestUndoAndRedoPutBackEveryKindOfChange(t *testing.T) {
 	f.want(after)
 	f.undo()
 	f.want(before)
-	if f.dotGit() != dotGit {
-		t.Fatal("the project's .git was written to")
-	}
+	f.sameGit(dotGit)
 }
 
 func TestUndoTakesBackAWholeRequestAndThenTheOneBefore(t *testing.T) {
@@ -597,9 +628,7 @@ func TestWithHeadChecksOutTheCommitWithoutTouchingGit(t *testing.T) {
 	if _, err := os.Stat(dir); err == nil {
 		t.Error("the checkout stayed behind")
 	}
-	if f.dotGit() != dotGit {
-		t.Fatal("the project's .git was written to")
-	}
+	f.sameGit(dotGit)
 }
 
 func TestWithHeadNeedsACommit(t *testing.T) {
@@ -638,9 +667,7 @@ func TestSideEnvKeepsNewObjectsOutOfTheProject(t *testing.T) {
 	if diff := run("diff", ref); !strings.Contains(diff, "-changed\n+changed again") {
 		t.Fatalf("diff = %s", diff)
 	}
-	if f.dotGit() != dotGit {
-		t.Fatal("the project's .git was written to")
-	}
+	f.sameGit(dotGit)
 }
 
 func TestTidyForgetsOldEditsAndGoneProjects(t *testing.T) {

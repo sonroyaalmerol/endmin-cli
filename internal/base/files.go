@@ -115,9 +115,13 @@ func ResolveUnder(root, path string, lenient bool) (string, error) {
 	return path, nil
 }
 
+// maxLinks bounds the links a path may pass through, as the kernel does.
+const maxLinks = 40
+
 func resolve(path string, lenient bool) (string, error) {
 	suffix := ""
 	current := path
+	links := 0
 	for {
 		resolved, err := filepath.EvalSymlinks(current)
 		if err == nil {
@@ -135,13 +139,45 @@ func resolve(path string, lenient bool) (string, error) {
 		if !lenient && !errors.Is(err, fs.ErrNotExist) {
 			return "", err
 		}
+		// A link to a place that is not there still leads there: what is
+		// written through it lands at its target.
+		if target, ok := linkTarget(current); ok && links < maxLinks {
+			links++
+			current = target
+			continue
+		}
 		parent := filepath.Dir(current)
 		if parent == current {
-			return path, nil
+			if links == 0 {
+				return path, nil
+			}
+			return filepath.Join(current, suffix), nil
 		}
 		suffix = filepath.Join(filepath.Base(current), suffix)
 		current = parent
 	}
+}
+
+// linkTarget is where the link at path points, as an absolute path.
+func linkTarget(path string) (string, bool) {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return "", false
+	}
+	target, err := os.Readlink(path)
+	if err != nil || target == "" {
+		return "", false
+	}
+	target = filepath.FromSlash(target)
+	switch {
+	case filepath.IsAbs(target):
+	case filepath.VolumeName(target) == "" && os.IsPathSeparator(target[0]):
+		// On Windows, \etc is on the drive of the link.
+		target = filepath.VolumeName(path) + target
+	default:
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	return filepath.Clean(target), true
 }
 
 // Within reports whether path is root or lives below it. The comparison honours

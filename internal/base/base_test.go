@@ -681,6 +681,30 @@ func TestResolveLenientWalksUpOnNonNotExistErrors(t *testing.T) {
 	}
 }
 
+func TestALinkToAMissingPlaceLeadsThere(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "root")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(dir, "gone")
+	symlink(t, gone, filepath.Join(root, "far"))
+	symlink(t, filepath.Join("..", "gone"), filepath.Join(root, "near"))
+	symlink(t, "loop", filepath.Join(root, "loop"))
+	want := filepath.Join(base.ResolveLenient(dir), "gone", "cron.d", "x")
+	for _, link := range []string{"far", "near"} {
+		got := base.ResolveLenient(filepath.Join(root, link, "cron.d", "x"))
+		if got != want {
+			t.Errorf("through %s: %q, want %q", link, got, want)
+		}
+		if base.Within(base.ResolveLenient(root), got) {
+			t.Errorf("a write through %s counts as inside the project", link)
+		}
+	}
+	// A link to itself ends, wherever it is taken to lead.
+	base.ResolveLenient(filepath.Join(root, "loop", "x"))
+}
+
 func TestWithinRejectsSymlinkEscape(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "root")

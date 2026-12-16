@@ -9,7 +9,11 @@ import (
 )
 
 func TestChangesNameWhatAScriptWouldAlter(t *testing.T) {
-	root := t.TempDir()
+	// The long name of a folder, which Windows may hand out short.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for command, want := range map[string][]shell.Change{
 		"cat /etc/nginx/nginx.conf":                         nil,
 		"echo x > /etc/motd":                                {{Path: "/etc/motd"}},
