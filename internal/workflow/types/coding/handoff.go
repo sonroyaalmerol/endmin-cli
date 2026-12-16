@@ -139,6 +139,9 @@ func (e *Engine) acceptHandoff(ctx context.Context, marker spec.Marker, outcome 
 			e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: violationDetails(violations)})
 		}
 	}
+	if violations := e.frontendGate(marker, outcome, markdown); len(violations) > 0 {
+		return "", violations, nil
+	}
 	violations, path, err := run.Accept(output)
 	if err == nil && len(violations) == 0 {
 		e.verifyCitations(ctx, marker, markdown)

@@ -140,7 +140,10 @@ type Loop struct {
 	OnEvent func(LoopEvent)
 	// OnAlive is called while the model answers, between events, so that a
 	// slow answer can be told from none. It must be quick.
-	OnAlive   func()
+	OnAlive func()
+	// Review may send a valid submission back, with an error the model reads
+	// and acts on. It must accept in the end.
+	Review    func(spec.StageOutput) error
 	MaxTurns  int
 	MaxTokens int
 	Deadline  time.Duration
@@ -454,6 +457,11 @@ func (l *Loop) submit(schema spec.Schema, call ToolCall, repairs *int) (spec.Sta
 		if violations := schema.Validate(output); len(violations) > 0 {
 			err = &ViolationError{Violations: violations}
 		} else {
+			if l.Review != nil {
+				if err := l.Review(output); err != nil {
+					return spec.StageOutput{}, false, toolText(err), nil
+				}
+			}
 			return output, true, "", nil
 		}
 	}

@@ -11,6 +11,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"path/filepath"
 	"regexp"
@@ -193,6 +195,7 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 	if cfg.Browser != nil {
 		tools = append(tools, cfg.Browser.Tool())
 	}
+	own := &frontend.Look{}
 	loop := &llm.Loop{
 		Client:       client,
 		Model:        ref,
@@ -211,8 +214,18 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 		OnEvent: func(event llm.LoopEvent) {
 			if event.Kind == llm.LoopToolStart && (event.Name == llm.WriteToolName || event.Name == llm.EditToolName || event.Name == llm.EditFileToolName) {
 				edits++
+				own.Edited(event.Text)
+				if cfg.Look != nil {
+					cfg.Look.Edited(event.Text)
+				}
+			}
+			if event.Kind == llm.LoopToolStart && event.Name == browser.Name {
+				own.Browsed(event.Text)
 			}
 		},
+	}
+	if cfg.Browser != nil {
+		loop.Review = func(spec.StageOutput) error { return own.Check() }
 	}
 	output, err := worker.RunLoop(ctx, cfg.AgentLoop, in.Feed, loop)
 	if err != nil {
@@ -314,6 +327,9 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		plan = string(planBytes)
 	}
 	prompt := ImplementerPrompt(string(taskBytes), plan, params.Prompt)
+	if advice := frontend.Scan(cwd).Guidance(string(taskBytes) + "\n" + params.Prompt); advice != "" {
+		prompt += "\n\n" + advice
+	}
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
 	// The implementer gets the read-only memory slice for the paths the step
 	// names, so a durable rule reaches the pass that writes the code.

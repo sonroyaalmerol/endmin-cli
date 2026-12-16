@@ -67,6 +67,14 @@ error to retry.
   `discover_worker`; Execute edits only inside the run directory). Change course instead of
   retrying.
 
+## Frontend work
+
+Also outside a run, whenever you build or change UI: reuse the components and libraries the
+project has before you write any; build a missing component before the page that needs it;
+for a new UI or a redesign, build the theme and the whole component library before any page;
+and judge the result yourself in `browser` screenshots, at a desktop and a phone width, fixing
+what looks wrong, before you say it is done. Code that compiles says nothing about its looks.
+
 ## Persistent memory
 
 - Durable lessons live outside the repository in `<ENDMIN_DIR>/memory.db` and are injected

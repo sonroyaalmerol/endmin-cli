@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -63,7 +64,10 @@ type Engine struct {
 	host spec.Host
 	// browser is the session's web browser, for the primary model and the
 	// implementer.
-	browser  *browser.Browser
+	browser *browser.Browser
+	// look is whether the primary model has looked at the UI the implementer
+	// changed.
+	look     *frontend.Look
 	runner   Runner
 	cfg      Config
 	agentDir string
@@ -78,6 +82,7 @@ type Engine struct {
 	queued         *queuedTask
 	handoffReady   string
 	handoffRejects map[string]int
+	plansChecked   map[string]bool // by run, see frontendGate
 	baseTools      []string
 	adhoc          map[string]struct{}
 	baselines      map[string]workflow.CheckReport
@@ -96,12 +101,13 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		doer = llm.DefaultDoer()
 	}
 	web := browser.New(browser.Deps{Approver: browserApprover(host), Dir: filepath.Join(agentDir, "playwright")})
+	look := &frontend.Look{}
 	deps := Deps{
 		Host:     host,
 		Runner:   runner,
 		Doer:     doer,
 		Store:    workflow.New(agentDir, Contracts()),
-		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Browser: web, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
+		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Browser: web, Look: look, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
 		Agy:      NewAgyCatalog(runner),
 		Loop:     NewReviewLoop(),
 		Monitor:  worker.NewMonitor(host, agentDir).Guided(cfg.Guide, Name),
@@ -111,6 +117,7 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 	return &Engine{
 		host:           host,
 		browser:        web,
+		look:           look,
 		runner:         runner,
 		cfg:            cfg,
 		agentDir:       agentDir,
@@ -175,6 +182,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			}
 			return ToolResult{Text: err.Error(), IsError: true}, nil
 		}
+		e.look.Browsed(string(params))
 		return ToolResult{Text: text, Images: images}, nil
 	case ToolMemoryRead:
 		return e.memoryRead(params)

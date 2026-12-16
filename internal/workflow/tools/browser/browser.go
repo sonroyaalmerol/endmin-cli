@@ -85,14 +85,16 @@ func (b *Browser) Tool() llm.Tool {
 			Description: "Use a headless web browser. open loads a URL (http or https, such as the app you are building on localhost) and returns the page " +
 				"as an accessibility snapshot, in which each element you can act on has a ref such as e12. click, fill, select and press act on a ref and " +
 				"return only what changed on the page; snapshot returns the whole page, or with ref only that element's part. wait waits for text to " +
-				"appear. console returns the page's console messages and errors, screenshot shows you the visible page as an image and saves it, back goes back, close " +
-				"closes the browser. Prefer snapshots: a screenshot costs far more, so take one only for what a snapshot cannot tell, such as layout or color.",
+				"appear. console returns the page's console messages and errors, screenshot shows you the visible page, or with ref one element, as an image and saves it; width and theme set how wide the page is and whether it is light or dark, and stay set, back goes back, close " +
+				"closes the browser. To read or use a page, snapshots are enough and far cheaper. To judge how a page looks, only a screenshot will do: whenever you build or change UI, take them, at a desktop and a phone width.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 				`"action":{"type":"string","enum":["open","snapshot","click","fill","select","press","wait","back","console","screenshot","close"]},` +
 				`"url":{"type":"string","description":"open: the URL"},` +
-				`"ref":{"type":"string","description":"click, fill, select, press: the element's ref from the last snapshot; snapshot: only this element's part"},` +
+				`"ref":{"type":"string","description":"click, fill, select, press: the element's ref from the last snapshot; snapshot, screenshot: only this element's part"},` +
 				`"text":{"type":"string","description":"fill: the text to type; wait: the text to wait for"},` +
 				`"values":{"type":"array","items":{"type":"string"},"description":"select: the options to choose"},` +
+				`"width":{"type":"integer","minimum":320,"maximum":2560,"description":"open, screenshot: the page's width in pixels, such as 1280 for a desktop or 390 for a phone"},` +
+				`"theme":{"type":"string","enum":["light","dark"],"description":"open, screenshot: the color scheme the page is asked for"},` +
 				`"key":{"type":"string","description":"press: a key such as Enter or Control+A"},` +
 				`"submit":{"type":"boolean","description":"fill: press Enter after typing"}}}`),
 		},
@@ -110,6 +112,8 @@ func (b *Browser) run(ctx context.Context, raw json.RawMessage) (string, []llm.I
 		Action, URL, Ref, Text, Key string
 		Values                      []string
 		Submit                      bool
+		Width                       int
+		Theme                       string
 	}
 	if err := llm.DecodeArgs(raw, &args); err != nil {
 		return "", nil, err
@@ -122,11 +126,40 @@ func (b *Browser) run(ctx context.Context, raw json.RawMessage) (string, []llm.I
 	if err := b.start(ctx); err != nil {
 		return "", nil, err
 	}
+	if err := b.show(args.Width, args.Theme); err != nil {
+		return "", nil, err
+	}
 	if args.Action == "screenshot" {
-		return b.screenshot()
+		return b.screenshot(args.Ref)
 	}
 	text, err := b.act(ctx, args.Action, args.URL, args.Ref, args.Text, args.Key, args.Values, args.Submit)
 	return text, nil, err
+}
+
+// phoneWidth is the widest page shown as tall as a phone's screen.
+const phoneWidth = 600
+
+// show sets the width and the color scheme of the page, when given.
+func (b *Browser) show(width int, theme string) error {
+	if width > 0 {
+		height := 800
+		if width <= phoneWidth {
+			height = 844
+		}
+		if err := b.page.SetViewportSize(width, height); err != nil {
+			return fmt.Errorf("browser: set the width: %w", err)
+		}
+	}
+	if theme != "" {
+		scheme := playwright.ColorSchemeLight
+		if theme == "dark" {
+			scheme = playwright.ColorSchemeDark
+		}
+		if err := b.page.EmulateMedia(playwright.PageEmulateMediaOptions{ColorScheme: scheme}); err != nil {
+			return fmt.Errorf("browser: set the theme: %w", err)
+		}
+	}
+	return nil
 }
 
 // Close stops the browser and the driver.
@@ -384,17 +417,23 @@ func clip(tree string) string {
 	return tree[:cut] + "\n[the rest is cut; snapshot a ref for one part of the page]"
 }
 
-// screenshot is the visible page as an image for a model that can see, kept
+// screenshot is the visible page, or the element ref, as an image for a model that can see, kept
 // as a file too. The viewport, not the whole page: a tall page would come
 // back too small to read.
-func (b *Browser) screenshot() (string, []llm.Image, error) {
+func (b *Browser) screenshot(ref string) (string, []llm.Image, error) {
 	dir := filepath.Join(b.deps.Dir, "screenshots")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, err
 	}
 	b.shots++
 	path := filepath.Join(dir, fmt.Sprintf("%s-%d.png", time.Now().UTC().Format("20060102T150405"), b.shots))
-	data, err := b.page.Screenshot(playwright.PageScreenshotOptions{Path: playwright.String(path)})
+	var data []byte
+	var err error
+	if ref != "" {
+		data, err = b.locate(ref).Screenshot(playwright.LocatorScreenshotOptions{Path: playwright.String(path)})
+	} else {
+		data, err = b.page.Screenshot(playwright.PageScreenshotOptions{Path: playwright.String(path)})
+	}
 	if err != nil {
 		return "", nil, fmt.Errorf("browser: screenshot: %w", err)
 	}

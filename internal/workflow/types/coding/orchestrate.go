@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"io/fs"
@@ -51,6 +52,8 @@ type WorkerConfig struct {
 	Browser  *browser.Browser
 	Env      []string
 	Registry *agent.BackendRegistry
+	// Look notes the UI files the implementer changes, for the review.
+	Look *frontend.Look
 	// Memory is readable persistent memory. The zero value is fine: a worker
 	// then gets no memory tools and no memory slice.
 	Memory *memory.Store

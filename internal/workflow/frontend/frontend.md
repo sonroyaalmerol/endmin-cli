@@ -1,0 +1,10 @@
+## Frontend work
+
+These rules apply to this task. They are checked, so work that skips them comes back.
+
+1. **Use the components that exist.** Before you write any element, look for it in the list below and in the project. If a component or an installed library has it, import it. If it is almost right, extend it or add a variant to it. Never write a second button, input, dialog or card next to an existing one, not even a "small" or "temporary" one, and never hand-roll what an installed library provides. "It was faster to write inline" is not a reason.
+2. **Components before pages.** A page is put together from components. If it needs one that does not exist, build that component first, in the place and style the project keeps its components, then use it.
+3. **Style through the theme.** Colors, spacing, radii, shadows and type sizes come from the project's tokens or theme. No one-off hex values or pixel sizes in a page. If there is no theme yet, make one first.
+4. **Every state counts.** Give interactive components hover, focus-visible, active, disabled, loading and error states, keyboard use and the right roles and labels, in light and dark where the project has both. Give data views loading, empty and error states.
+5. **Look at it.** Code that compiles says nothing about how it looks. Start the dev server in the background, open the page with the browser tool, and take screenshots: at a desktop width (1280) and a phone width (390), in each theme, and of each state you changed. Study every screenshot as a critical designer would: alignment, spacing, overflow, clipped or wrapped text, contrast, hierarchy, consistency with the rest of the app. Then click, type and tab through it, and read the console. Fix what you see and take the screenshot again; the first version is almost never right. Screenshots are worth their cost here.
+6. **Say what you saw.** Report which pages, widths and themes you looked at and what you fixed because of it. If the app cannot run or the browser is not available, say exactly why. Never claim to have looked when you did not.

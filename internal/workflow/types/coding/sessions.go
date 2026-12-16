@@ -740,7 +740,7 @@ func (e *Engine) cmdWorkflowBegin(ctx context.Context, args string) error {
 			return nil
 		}
 		host.AppendEntry(workflow.StageStartedType, map[string]any{"id": marker.ID, "stage": marker.Stage})
-		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, e.kickoffExtra(current))
+		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, append(e.kickoffExtra(current), e.frontendAdvice(marker)...))
 		if err != nil {
 			return err
 		}

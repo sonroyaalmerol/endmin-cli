@@ -1,8 +1,11 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	_ "image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -80,6 +83,16 @@ func TestTheBrowserReadsAndUsesAPage(t *testing.T) {
 	}
 	if console := run(map[string]any{"action": "console"}); !strings.Contains(console, "clicked 1") {
 		t.Fatalf("console = %s", console)
+	}
+	_, narrow, err := tool.Call(t.Context(), json.RawMessage(`{"action":"screenshot","width":390,"theme":"dark"}`))
+	if err != nil || len(narrow) != 1 {
+		t.Fatalf("phone screenshot: %d images, %v", len(narrow), err)
+	}
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(narrow[0].Data)); err != nil || cfg.Width != 390 {
+		t.Fatalf("phone screenshot is %d wide, %v", cfg.Width, err)
+	}
+	if _, _, err := tool.Call(t.Context(), json.RawMessage(`{"action":"screenshot","ref":"`+ref(whole, "button")+`"}`)); err != nil {
+		t.Fatal(err)
 	}
 	shot, images, err := tool.Call(t.Context(), json.RawMessage(`{"action":"screenshot"}`))
 	if err != nil || !strings.Contains(shot, ".png") || len(images) != 1 || images[0].MediaType != "image/png" {
