@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // BenchmarkLongSession streams 15 replies of 12 KiB each, 48 bytes a token,
@@ -67,4 +68,34 @@ func TestDrawingStaysCheap(t *testing.T) {
 			t.Errorf("%s costs %d allocations and %d bytes, more than %d and %d", limit.name, got.AllocsPerOp(), got.AllocedBytesPerOp(), limit.allocs, limit.bytes)
 		}
 	}
+}
+
+// BenchmarkLongWorker draws a worker that made 2,000 tool calls, as each tick
+// of its spinner does.
+func BenchmarkLongWorker(b *testing.B) {
+	for _, expanded := range []bool{false, true} {
+		b.Run(fmt.Sprintf("expanded=%v", expanded), func(b *testing.B) {
+			worker := longWorker(expanded)
+			at := time.Unix(2000, 0)
+			worker.Render(120)
+			b.ReportAllocs()
+			for b.Loop() {
+				at = at.Add(time.Second)
+				worker.Advance(at)
+				worker.Render(120)
+			}
+		})
+	}
+}
+
+func longWorker(expanded bool) *WorkerItem {
+	c := NewChat(testCommon())
+	at := time.Unix(1000, 0)
+	c.SetOptions(expanded, false)
+	for n := range 2000 {
+		id := fmt.Sprint(n)
+		c.ApplyWorker(workerActivityData{Worker: "w", Label: "implementer", Kind: "tool", ID: id, Name: "read_file", Text: `{"path":"main.go"}`}, at)
+		c.ApplyWorker(workerActivityData{Worker: "w", Kind: "result", ID: id, Text: strings.Repeat("a line of the file that was read\n", 20)}, at)
+	}
+	return c.Items()[0].(*WorkerItem)
 }

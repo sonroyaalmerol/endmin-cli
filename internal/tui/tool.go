@@ -755,6 +755,10 @@ func syntaxStyle(t chroma.TokenType) (lipgloss.Style, bool) {
 // block shows: enough to follow along without pushing the rest off screen.
 const workerTailRows = 12
 
+// workerMaxRows is how much of it an expanded block shows. A long run makes
+// thousands of rows, and laying those out on every frame stalls the screen.
+const workerMaxRows = 200
+
 // WorkerItem is one worker run shown live: its reasoning, text and tool calls
 // rendered by a nested transcript with the same blocks as the main one.
 type WorkerItem struct {
@@ -880,18 +884,19 @@ func (i *WorkerItem) Render(width int) string {
 		body := toolBodyWidth(w)
 		pad := strings.Repeat(" ", ansi.StringWidth(toolConnector))
 		var rows []string
-		if transcript := i.inner.Render(body + Gutter); transcript != "" && (i.expanded || !i.done) {
-			for _, row := range strings.Split(transcript, "\n") {
+		if i.expanded || !i.done {
+			limit, note := workerTailRows, "… earlier lines (click or ctrl+o)"
+			if i.expanded {
+				limit, note = workerMaxRows, fmt.Sprintf("… only the last %d lines are shown; the worker's log in workflow-logs has all", workerMaxRows)
+			}
+			tail, more := i.inner.TailRows(body+Gutter, limit)
+			rows = make([]string, 0, len(tail)+3)
+			if more {
+				rows = append(rows, st.Base.Dim.Render(Fit(note, body)))
+			}
+			for _, row := range tail {
 				rows = append(rows, strings.TrimPrefix(row, strings.Repeat(" ", Gutter)))
 			}
-		}
-		hidden := 0
-		if !i.expanded && len(rows) > workerTailRows {
-			hidden = len(rows) - workerTailRows
-			rows = rows[hidden:]
-		}
-		if hidden > 0 {
-			rows = append([]string{st.Base.Dim.Render(Fit(fmt.Sprintf("… %d earlier lines (click or ctrl+o)", hidden), body))}, rows...)
 		}
 		if i.done {
 			summary := st.Tool.Preview

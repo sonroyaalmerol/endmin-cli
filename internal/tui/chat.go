@@ -645,6 +645,54 @@ func (c *Chat) rowSpans(width int) ([]string, []Span, int) {
 	return rows, spans, len(rows)
 }
 
+// TailRows are the last rows of the transcript, at most limit, and whether
+// there are earlier ones. Only the blocks they come from are laid out, so it
+// costs the same however long the transcript is.
+func (c *Chat) TailRows(width, limit int) (rows []string, more bool) {
+	inner := ContentWidth(width)
+	items := c.l.items
+	var blocks [][]string
+	have := 0
+	for n := len(items) - 1; n >= 0; n-- {
+		if have >= limit {
+			more = true
+			break
+		}
+		block := c.blockRows(items[n], width, inner, "")
+		if len(block) == 0 {
+			continue
+		}
+		if len(blocks) > 0 {
+			have += c.gap
+		}
+		have += len(block)
+		blocks = append(blocks, block)
+	}
+	if len(blocks) == 0 {
+		return nil, false
+	}
+	// The first block may have more rows than there is room for.
+	skip := max(have-limit, 0)
+	rows = make([]string, 0, have-skip)
+	for n := len(blocks) - 1; n >= 0; n-- {
+		block := blocks[n]
+		cut := min(skip, len(block))
+		rows = append(rows, block[cut:]...)
+		skip -= cut
+		for range c.gap {
+			if n == 0 {
+				break
+			}
+			if skip > 0 {
+				skip--
+				continue
+			}
+			rows = append(rows, "")
+		}
+	}
+	return rows, more || have > limit
+}
+
 func (c *Chat) transcriptGen() uint64 {
 	h := uint64(c.l.Len())*0x9e3779b97f4a7c15 + 1469598103934665603
 	for _, item := range c.l.Items() {

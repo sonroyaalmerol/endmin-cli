@@ -236,3 +236,20 @@ func TestWorkerActivityRoutesEachRunToItsOwnBlock(t *testing.T) {
 		t.Fatalf("items = %d, a step after the run ended must open a new block", c.Len())
 	}
 }
+
+func TestALongWorkerShowsOnlyItsEnd(t *testing.T) {
+	for expanded, limit := range map[bool]int{false: workerTailRows, true: workerMaxRows} {
+		worker := longWorker(expanded)
+		all := strings.Split(worker.inner.Render(100), "\n")
+		tail, more := worker.inner.TailRows(100, limit)
+		if !more || !slices.Equal(tail, all[len(all)-limit:]) {
+			t.Errorf("expanded=%v: the last %d of %d rows are not what is shown (%d rows, more %v)", expanded, limit, len(all), len(tail), more)
+		}
+		if rows := strings.Count(worker.Render(100), "\n") + 1; rows > limit+3 {
+			t.Errorf("expanded=%v: the block takes %d rows", expanded, rows)
+		}
+		if rest, more := worker.inner.TailRows(100, len(all)); more || !slices.Equal(rest, all) {
+			t.Errorf("expanded=%v: a transcript that fits is not shown whole", expanded)
+		}
+	}
+}
