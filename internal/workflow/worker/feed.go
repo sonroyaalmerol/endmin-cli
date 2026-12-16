@@ -172,6 +172,7 @@ type Feed struct {
 	path       string
 	started    time.Time
 	recent     []string
+	doing      string
 	count      int
 	flushed    time.Time
 	trailing   *time.Timer
@@ -291,6 +292,19 @@ func (f *Feed) Event(event llm.LoopEvent) {
 		event.Text = event.Text[:max(cut, 0)] + "\n" + "…"
 	}
 	f.send(Activity{LoopEvent: event})
+}
+
+// progress records what a running tool says it is doing, when that is new, and
+// that it is still at it.
+func (f *Feed) progress(text string) {
+	f.mu.Lock()
+	same := text == f.doing
+	f.doing = text
+	f.mu.Unlock()
+	if !same {
+		f.Add("… " + text)
+	}
+	f.alive()
 }
 
 func (f *Feed) alive() {

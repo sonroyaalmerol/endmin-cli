@@ -1,6 +1,6 @@
 // Package opstools are read-only tools for operating systems: run a
 // read-only command, read Kubernetes state, check an HTTP endpoint or a
-// network path, and list the targets there are. Each takes a target, this
+// network path, wait for something, and list the targets there are. Each takes a target, this
 // machine or an ssh host, and runs through a remote.Executor, so it works
 // the same on any target and its output never carries a secret. Any
 // workflow can offer them by adding Tools to its list.
@@ -42,7 +42,7 @@ func (k Kit) Again() Kit {
 
 // Tools are the read-only ops tools, in the order the model sees them.
 func (k Kit) Tools() []toolkit.Tool {
-	return []toolkit.Tool{k.targets(), k.manual(), k.exec(), k.kubectl(), k.httpCheck(), k.netCheck()}
+	return []toolkit.Tool{k.targets(), k.manual(), k.exec(), k.kubectl(), k.httpCheck(), k.netCheck(), k.wait()}
 }
 
 // kit holds what the tools share in a session.
@@ -78,6 +78,15 @@ func (k *kit) target(ctx context.Context, name string) (remote.Target, remote.Pr
 	}
 	k.introduced[target.String()] = true
 	return target, profile, "Target " + profile.Summary() + "\n\n", nil
+}
+
+// checkCommand accepts a command the model wrote when it only reads and does
+// not wait.
+func checkCommand(dialect remote.Dialect, command string) error {
+	if err := refuseSleep(command); err != nil {
+		return err
+	}
+	return checkReadOnly(dialect, command)
 }
 
 // checkReadOnly applies the read-only rules of the target's dialect.

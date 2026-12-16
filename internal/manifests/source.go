@@ -26,6 +26,12 @@ type Source struct {
 	// Owner names the object that says so, such as "Argo CD Application
 	// argocd/comet".
 	Owner string
+	// OwnerNamespace and OwnerName find that object, of kind.
+	OwnerNamespace, OwnerName string
+	kind                      schema.GroupVersionKind
+	// Revision is the branch, tag or commit of this repository it follows;
+	// empty for the default branch.
+	Revision string
 	// Build is BuildFiles, BuildKustomize or BuildHelm; empty lets the
 	// files decide.
 	Build string
@@ -165,10 +171,13 @@ func argoSources(app unstructured.Unstructured, repo string) []Source {
 	}
 	// A source with a ref lends its repository to the $ref/ paths of the
 	// values files of the others.
-	refs := map[string]string{}
+	refs, revision := map[string]string{}, ""
 	for _, s := range sources {
 		if ref := str(s, "ref"); ref != "" {
 			refs[ref] = str(s, "repoURL")
+		}
+		if SameRepo(str(s, "repoURL"), repo) {
+			revision = str(s, "targetRevision")
 		}
 	}
 	owner := "Argo CD Application " + app.GetNamespace() + "/" + app.GetName()
@@ -180,8 +189,13 @@ func argoSources(app unstructured.Unstructured, repo string) []Source {
 		if !inRepo && chart == "" {
 			continue
 		}
-		source := Source{Owner: owner, Dir: path.Clean(dir), Namespace: namespace, Release: app.GetName()}
-		if !inRepo {
+		source := Source{
+			Owner: owner, OwnerNamespace: app.GetNamespace(), OwnerName: app.GetName(), kind: argoApplications,
+			Revision: revision, Dir: path.Clean(dir), Namespace: namespace, Release: app.GetName(),
+		}
+		if inRepo {
+			source.Revision = str(s, "targetRevision")
+		} else {
 			source.Dir = ""
 			source.Chart = &RemoteChart{Repo: url, Name: chart, Version: str(s, "targetRevision")}
 		}
@@ -229,20 +243,25 @@ func (c *Cluster) fluxSource(ctx context.Context, k unstructured.Unstructured, r
 	if str(spec, "sourceRef", "kind") != "GitRepository" {
 		return Source{}, false
 	}
-	namespace := str(spec, "sourceRef", "namespace")
-	if namespace == "" {
-		namespace = k.GetNamespace()
-	}
-	resource, err := c.resource(fluxGitRepository, namespace)
-	if err != nil {
-		return Source{}, false
-	}
-	git, err := resource.Get(ctx, str(spec, "sourceRef", "name"), metav1.GetOptions{})
+	git, err := c.gitRepository(ctx, k)
 	if err != nil || !SameRepo(str(git.Object, "spec", "url"), repo) {
 		return Source{}, false
+	}
+	// Anything but a branch is a fixed version, which a push does not move.
+	revision := str(git.Object, "spec", "ref", "branch")
+	for _, fixed := range []string{"name", "semver", "tag", "commit"} {
+		if at := str(git.Object, "spec", "ref", fixed); at != "" {
+			revision = at
+		}
+	}
+	if revision == "" {
+		revision = "master" // what Flux takes when nothing is set
 	}
 	dir := path.Clean(strings.TrimPrefix(str(spec, "path"), "./"))
 	// Flux builds a directory without a kustomization as if it had one
 	// listing every manifest below it.
-	return Source{Owner: "Flux Kustomization " + k.GetNamespace() + "/" + k.GetName(), Dir: dir, Recurse: true, Namespace: str(spec, "targetNamespace")}, true
+	return Source{
+		Owner: "Flux Kustomization " + k.GetNamespace() + "/" + k.GetName(), OwnerNamespace: k.GetNamespace(), OwnerName: k.GetName(), kind: fluxKustomization,
+		Revision: revision, Dir: dir, Recurse: true, Namespace: str(spec, "targetNamespace"),
+	}, true
 }

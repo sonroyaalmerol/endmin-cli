@@ -105,7 +105,7 @@ func Run(ctx context.Context, cfg Config, task string, update adapter.Update) (o
 		Ledger: cfg.Ledger,
 		Try: func(key string) (err error) {
 			feed := monitor.Start(cfg.Role, key, update, skipped...)
-			output, err = RunLoop(ctx, cfg.AgentLoop, feed, loopFor(cfg, key, task))
+			output, err = RunLoop(ctx, cfg.AgentLoop, feed, loopFor(cfg, key, task, feed.progress))
 			feed.Finish(Outcome(err))
 			return err
 		},
@@ -118,7 +118,7 @@ func Run(ctx context.Context, cfg Config, task string, update adapter.Update) (o
 	return output, model, err
 }
 
-func loopFor(cfg Config, key, task string) *llm.Loop {
+func loopFor(cfg Config, key, task string, update adapter.Update) *llm.Loop {
 	provider, id, _ := strings.Cut(key, "/")
 	return &llm.Loop{
 		Client:       cfg.Client,
@@ -127,7 +127,7 @@ func loopFor(cfg Config, key, task string) *llm.Loop {
 		SystemPrompt: cfg.SystemPrompt,
 		Prompt:       task,
 		Workspace:    cfg.Workspace,
-		Tools:        loopTools(cfg.Tools),
+		Tools:        loopTools(cfg.Tools, update),
 		Builtins:     []string{},
 		MaxTurns:     cfg.MaxTurns,
 		Deadline:     cfg.Deadline,
@@ -179,14 +179,15 @@ func Report(model string, output spec.StageOutput) adapter.ToolResult {
 }
 
 // loopTools adapts toolkit tools to the worker loop: a failed result is an
-// error the worker reads and can correct.
-func loopTools(tools []toolkit.Tool) []llm.Tool {
+// error the worker reads and can correct. update is told what a tool is doing
+// while it runs.
+func loopTools(tools []toolkit.Tool, update adapter.Update) []llm.Tool {
 	out := make([]llm.Tool, 0, len(tools))
 	for _, tool := range tools {
 		out = append(out, llm.Tool{
 			ToolSpec: llm.ToolSpec{Name: tool.Spec.Name, Description: tool.Spec.Description, Parameters: tool.Spec.Parameters},
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				result, err := tool.Run(ctx, args, nil)
+				result, err := tool.Run(ctx, args, update)
 				if err != nil {
 					return "", err
 				}

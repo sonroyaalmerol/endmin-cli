@@ -88,7 +88,8 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 }
 
 // build puts the primary model's tools together. With a worker model it keeps
-// only what judgement needs: delegation, targets, manuals, plans and secrets.
+// only what judgement needs: delegation, targets, manuals, waiting, plans and
+// secrets.
 // The workers get every read tool and a change_plan that refuses extremely
 // risky plans. Where some platform has no worker, the primary model has the
 // read tools as well.
@@ -117,7 +118,7 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		})
 		if all {
 			tools = slices.DeleteFunc(tools, func(tool toolkit.Tool) bool {
-				return tool.Spec.Name != opstools.TargetsName && tool.Spec.Name != opstools.ManualName
+				return !slices.Contains([]string{opstools.TargetsName, opstools.ManualName, opstools.WaitName}, tool.Spec.Name)
 			})
 		}
 		tools = slices.Insert(tools, 0, handOver)

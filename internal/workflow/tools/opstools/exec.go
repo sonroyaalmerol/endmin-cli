@@ -22,7 +22,7 @@ func (k *kit) exec() toolkit.Tool {
 			Description: "Run a read-only command on a target and get its exit status and compacted output. " +
 				"Write it in the target's dialect: POSIX sh on Unix-like hosts whatever the login shell, PowerShell on Windows; " +
 				"the first call on a target reports which. A strict check refuses anything that could change the system, " +
-				"wait forever or hide what it runs; changes go through change_plan. Join independent reads with && or ; to save calls. " +
+				"wait forever or hide what it runs; changes go through change_plan, waiting through ops_wait. Join independent reads with && or ; to save calls. " +
 				"Prefix with sudo when root is needed; the harness handles the password.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{` + targetProperty + `,` +
 				`"command":{"type":"string"},` +
@@ -50,7 +50,7 @@ func (k *kit) runChecked(ctx context.Context, targetName, command string, timeou
 	if err != nil {
 		return toolkit.Fail("%v", err), nil
 	}
-	if err := checkReadOnly(profile.Dialect, command); err != nil {
+	if err := checkCommand(profile.Dialect, command); err != nil {
 		return toolkit.Fail("%sNot run: %v", intro, err), nil
 	}
 	result, err := k.deps.Exec.Run(ctx, target, command, timeout)

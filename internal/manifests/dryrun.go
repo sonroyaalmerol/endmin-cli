@@ -49,7 +49,7 @@ const (
 
 // Cluster is a live cluster, reached through a kubeconfig context.
 type Cluster struct {
-	client    *dynamic.DynamicClient
+	client    dynamic.Interface
 	mapper    meta.RESTMapper
 	namespace string
 	warnings  *warnings
@@ -99,7 +99,8 @@ func Connect(kubeContext string) (*Cluster, error) {
 	if err != nil {
 		return nil, err
 	}
-	mapper := restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(disco))
+	cached := memory.NewMemCacheClient(disco)
+	mapper := restmapper.NewShortcutExpander(restmapper.NewDeferredDiscoveryRESTMapper(cached), cached, nil)
 	return &Cluster{client: client, mapper: mapper, namespace: namespace, warnings: seen}, nil
 }
 

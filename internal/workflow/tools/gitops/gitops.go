@@ -37,11 +37,12 @@ const (
 	GitName      = "gitops_git"
 	EvaluateName = "gitops_evaluate"
 	PublishName  = "gitops_publish"
+	SyncName     = "gitops_sync"
 )
 
 const (
 	gitTimeout   = 5 * time.Minute
-	shownLines   = 150
+	shownLines   = 2000 // the question scrolls
 	shownObjects = 60
 	outputCap    = 4 << 20
 
@@ -68,6 +69,9 @@ type Deps struct {
 	// Approver is asked before anything is pushed; without someone to ask,
 	// nothing is.
 	Approver remote.Approver
+	// connect reaches what syncs a repository on a kubeconfig context; nil
+	// connects to the cluster.
+	connect func(kubeContext string) (controller, error)
 	// Env is the environment git runs with; nil inherits
 	// this process's.
 	Env []string
@@ -78,7 +82,7 @@ func Tools(deps Deps) []toolkit.Tool {
 	g := gitops{deps: deps}
 	tools := []toolkit.Tool{g.checkout()}
 	tools = append(tools, g.files()...)
-	return append(tools, g.git(), g.evaluate(), g.publish())
+	return append(tools, g.git(), g.evaluate(), g.publish(), g.sync())
 }
 
 // Names are the names of Tools, in order.
@@ -601,14 +605,16 @@ func (g gitops) publish() toolkit.Tool {
 			Name:  PublishName,
 			Label: "Commit and push a GitOps change",
 			Description: "Commit every change in a checkout and push it, which is what makes the GitOps controller apply it. The user sees the diff first and decides; " +
-				"if they decline, nothing is committed or pushed and you must not try another way. Evaluate the change with gitops_evaluate, with a context to dry-run it, before you publish it.",
+				"if they decline, nothing is committed or pushed and you must not try another way. Evaluate the change with gitops_evaluate, with a context to dry-run it, before you publish it. " +
+				"With context, the Argo CD Applications and Flux Kustomizations of that cluster that use the changed files are found after the push, and the user is asked whether to sync them at once.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["checkout","message"],"properties":{` +
 				`"checkout":{"type":"string","description":"The checkout's name"},` +
 				`"message":{"type":"string","description":"The commit message: what changes and why"},` +
-				`"branch":{"type":"string","description":"Branch to push to; default the checked-out branch. A new branch name pushes for review instead of applying"}}}`),
+				`"branch":{"type":"string","description":"Branch to push to; default the checked-out branch. A new branch name pushes for review instead of applying"},` +
+				`"context":{"type":"string","description":"kubeconfig context of the cluster that syncs the repository; always give it when you know it"}}}`),
 		},
 		Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
-			var args struct{ Checkout, Message, Branch string }
+			var args struct{ Checkout, Message, Branch, Context string }
 			if err := toolkit.Decode(params, &args); err != nil {
 				return toolkit.Fail("%v", err), nil
 			}
@@ -622,12 +628,19 @@ func (g gitops) publish() toolkit.Tool {
 			if err != nil {
 				return toolkit.Fail("%v", err), nil
 			}
-			return g.push(ctx, dir, args.Message, strings.TrimSpace(args.Branch))
+			result, pushed, err := g.push(ctx, dir, args.Message, strings.TrimSpace(args.Branch))
+			if err != nil || pushed.commit == "" {
+				return result, err
+			}
+			result.Text += "\n" + g.afterPush(ctx, dir, strings.TrimSpace(args.Context), pushed, update)
+			return result, ctx.Err()
 		},
 	}
 }
 
-func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.ToolResult, error) {
+// push commits and pushes what the user agreed to; the push is empty when
+// nothing was pushed.
+func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.ToolResult, push, error) {
 	step := func(what string, argv ...string) (string, *adapter.ToolResult, error) {
 		out, err := g.run(ctx, dir, gitTimeout, argv...)
 		if err != nil {
@@ -642,30 +655,34 @@ func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.
 	if branch == "" {
 		current, fail, err := step("git rev-parse", "git", "rev-parse", "--abbrev-ref", "HEAD")
 		if fail != nil || err != nil {
-			return deref(fail), err
+			return deref(fail), push{}, err
 		}
 		branch = current
 	}
 	if _, fail, err := step("check the branch name", "git", "check-ref-format", "--branch", branch); fail != nil || err != nil {
-		return deref(fail), err
+		return deref(fail), push{}, err
 	}
 	if _, fail, err := step("git add", "git", "add", "--all"); fail != nil || err != nil {
-		return deref(fail), err
+		return deref(fail), push{}, err
 	}
 	stat, fail, err := step("git diff", "git", "diff", "--cached", "--stat")
 	if fail != nil || err != nil {
-		return deref(fail), err
+		return deref(fail), push{}, err
 	}
 	if stat == "" {
-		return toolkit.Fail("the checkout has no changes to publish"), nil
+		return toolkit.Fail("the checkout has no changes to publish"), push{}, nil
+	}
+	files, fail, err := step("git diff", "git", "diff", "--cached", "--name-only", "--no-renames", "-z")
+	if fail != nil || err != nil {
+		return deref(fail), push{}, err
 	}
 	diff, fail, err := step("git diff", "git", "diff", "--cached")
 	if fail != nil || err != nil {
-		return deref(fail), err
+		return deref(fail), push{}, err
 	}
 	origin, fail, err := step("git remote", "git", "remote", "get-url", "origin")
 	if err != nil {
-		return adapter.ToolResult{}, err
+		return adapter.ToolResult{}, push{}, err
 	}
 	if fail != nil {
 		origin = "origin"
@@ -675,27 +692,27 @@ func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.
 	answer, ok := g.deps.Approver.Select(ctx, title, []string{optionPush, optionDontPush})
 	if !ok || answer != optionPush {
 		if ctx.Err() != nil {
-			return adapter.ToolResult{}, ctx.Err()
+			return adapter.ToolResult{}, push{}, ctx.Err()
 		}
-		return toolkit.Fail("the user did not approve the push; nothing was committed or pushed. Report the change under Next and do not try another way"), nil
+		return toolkit.Fail("the user did not approve the push; nothing was committed or pushed. Report the change under Next and do not try another way"), push{}, nil
 	}
 	if _, fail, err := step("git commit", "git", "commit", "--message", message); fail != nil || err != nil {
-		return deref(fail), err
+		return deref(fail), push{}, err
 	}
-	commit, fail, err := step("git rev-parse", "git", "rev-parse", "--short", "HEAD")
+	commit, fail, err := step("git rev-parse", "git", "rev-parse", "HEAD")
 	if err != nil {
-		return adapter.ToolResult{}, err
+		return adapter.ToolResult{}, push{}, err
 	}
 	if fail != nil {
-		commit = "the new commit"
+		commit = "HEAD"
 	}
 	if _, fail, err := step("git push", "git", "push", "origin", "HEAD:refs/heads/"+branch); fail != nil || err != nil {
 		if fail != nil {
 			fail.Text += fmt.Sprintf("\nThe commit %s stays in the checkout, not pushed.", commit)
 		}
-		return deref(fail), err
+		return deref(fail), push{}, err
 	}
-	return toolkit.Text(fmt.Sprintf("Pushed %s to %s on %s:\n%s", commit, branch, origin, stat)), nil
+	return toolkit.Text(fmt.Sprintf("Pushed %s to %s on %s:\n%s", commit, branch, origin, stat)), push{commit: commit, branch: branch, files: strings.Split(files, "\x00")}, nil
 }
 
 func deref(result *adapter.ToolResult) adapter.ToolResult {
