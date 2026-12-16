@@ -190,6 +190,9 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 	}
 	edits := 0
 	tools := implementerTools(in.Cwd, in.Memory, cfg.Env)
+	if cfg.Browser != nil {
+		tools = append(tools, cfg.Browser.Tool())
+	}
 	loop := &llm.Loop{
 		Client:       client,
 		Model:        ref,

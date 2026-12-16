@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"io/fs"
 	"maps"
@@ -45,8 +46,11 @@ type WorkerConfig struct {
 	ToModel *modelio.Gate
 	// AgentLoop runs workers on models that come as an agent process.
 	AgentLoop adapter.AgentLoop
-	Env       []string
-	Registry  *agent.BackendRegistry
+	// Browser is the session's web browser, which the implementer may use;
+	// nil gives it none.
+	Browser  *browser.Browser
+	Env      []string
+	Registry *agent.BackendRegistry
 	// Memory is readable persistent memory. The zero value is fine: a worker
 	// then gets no memory tools and no memory slice.
 	Memory *memory.Store

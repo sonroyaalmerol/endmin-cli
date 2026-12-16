@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -58,7 +60,10 @@ type queuedTask struct {
 }
 
 type Engine struct {
-	host     spec.Host
+	host spec.Host
+	// browser is the session's web browser, for the primary model and the
+	// implementer.
+	browser  *browser.Browser
 	runner   Runner
 	cfg      Config
 	agentDir string
@@ -90,12 +95,13 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 	if doer == nil {
 		doer = llm.DefaultDoer()
 	}
+	web := browser.New(browser.Deps{Approver: browserApprover(host), Dir: filepath.Join(agentDir, "playwright")})
 	deps := Deps{
 		Host:     host,
 		Runner:   runner,
 		Doer:     doer,
 		Store:    workflow.New(agentDir, Contracts()),
-		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
+		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Browser: web, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
 		Agy:      NewAgyCatalog(runner),
 		Loop:     NewReviewLoop(),
 		Monitor:  worker.NewMonitor(host, agentDir).Guided(cfg.Guide, Name),
@@ -104,6 +110,7 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 	}
 	return &Engine{
 		host:           host,
+		browser:        web,
 		runner:         runner,
 		cfg:            cfg,
 		agentDir:       agentDir,
@@ -160,6 +167,15 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return e.workflowCheck(ctx, params)
 	case ToolWorkflowEvidence:
 		return e.workflowEvidence(ctx, params)
+	case browser.Name:
+		text, err := e.browser.Tool().Run(ctx, params)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ToolResult{}, ctx.Err()
+			}
+			return ToolResult{Text: err.Error(), IsError: true}, nil
+		}
+		return ToolResult{Text: text}, nil
 	case ToolMemoryRead:
 		return e.memoryRead(params)
 	case ToolMemoryWrite:
@@ -478,22 +494,22 @@ func StageTools(stage int) []string {
 		wanted := []string{"read", "read_file", ToolMemoryRead, ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 		wanted = append(wanted, ResearchListTools...)
 		wanted = append(wanted, ResearchWebTools...)
-		return wanted
+		return append(wanted, browser.Name)
 	case workflow.StageDesign, workflow.StagePlan:
 		wanted := []string{"read", "read_file", ToolMemoryRead, llm.GitInspectToolName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 		wanted = append(wanted, ResearchListTools...)
-		return wanted
+		return append(wanted, browser.Name)
 	case workflow.StageExecute:
 		// memory_write is Execute-only: earlier stages must not curate memory, so
 		// research and planning can never rewrite a durable lesson by accident.
-		return []string{"bash", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, llm.GoCheckToolName, "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
+		return []string{"bash", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, llm.GoCheckToolName, "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, browser.Name}
 	}
 	return nil
 }
 
-var exposedToolNames = []string{ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
+var exposedToolNames = []string{browser.Name, ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
 
-var ownToolNames = []string{ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
+var ownToolNames = []string{browser.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
 
 func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
@@ -600,8 +616,26 @@ func inactive() *bool {
 	return &value
 }
 
+// browserSpec is the browser tool as the primary model sees it.
+var browserSpec = browser.New(browser.Deps{}).Tool().ToolSpec
+
+// browserApprover is who agrees to download the browser; nobody without a
+// host.
+func browserApprover(host spec.Host) browser.Approver {
+	if host == nil {
+		return nil
+	}
+	return host
+}
+
 func toolSpecs(models spec.ModelConfig) []ToolSpec {
 	return []ToolSpec{
+		{
+			Name:        browser.Name,
+			Label:       "Use a web browser",
+			Description: browserSpec.Description,
+			Parameters:  browserSpec.Parameters,
+		},
 		{
 			Name:        ToolWorkflowStart,
 			Label:       workflow.ToolWorkflowStartLabel,

@@ -329,7 +329,7 @@ func (e *Engine) ReadVirtual(path string) ([]byte, error) {
 }
 
 func (e *Engine) Close() error {
-	return e.store.Close()
+	return errors.Join(e.store.Close(), e.browser.Close())
 }
 
 const (
