@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -72,6 +73,9 @@ type changeLog struct {
 	open      sync.Once
 	workspace *snapshots.Workspace // nil when it cannot be recorded
 	prepare   sync.Once
+	// prepared is closed once the first snapshot is taken; nil before it is
+	// begun.
+	prepared atomic.Pointer[chan struct{}]
 
 	// asking is held while a question about changes is on screen.
 	asking sync.Mutex
@@ -99,7 +103,10 @@ func (h *Host) prepareChanges(ctx context.Context) {
 		return
 	}
 	h.changes.prepare.Do(func() {
+		prepared := make(chan struct{})
+		h.changes.prepared.Store(&prepared)
 		h.spawn(func() {
+			defer close(prepared)
 			if workspace := h.recorded(ctx); workspace != nil {
 				if _, err := workspace.Begin(ctx); err != nil && ctx.Err() == nil {
 					h.log.Warn("undo: record the project", "error", err)
@@ -131,6 +138,13 @@ func (h *Host) watchChanges(ctx context.Context, tool string, args json.RawMessa
 		h.Notify(LevelInfo, "Recording the project's files for /"+CmdUndo+"; only the first time takes this long.")
 	})
 	defer notice.Stop()
+	// A change before the first snapshot would count as part of the start.
+	if prepared := h.changes.prepared.Load(); prepared != nil {
+		select {
+		case <-*prepared:
+		case <-ctx.Done():
+		}
+	}
 	workspace := h.recorded(ctx)
 	if workspace == nil {
 		return func() {}
