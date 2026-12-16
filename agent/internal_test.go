@@ -670,3 +670,21 @@ func TestWhatASessionHandsItsModelPassesTheGate(t *testing.T) {
 		t.Errorf("prompt = %q; the caller's blocks = %q", got[0].Text, blocks[0].Text)
 	}
 }
+
+// BenchmarkMessageChunk is what one streamed token costs the agent's
+// runtime: the update decoded, the reply kept and the event published to a
+// subscriber.
+func BenchmarkMessageChunk(b *testing.B) {
+	rt, session := newBenchRuntime(b)
+	sub := rt.Subscribe()
+	defer sub.Unsubscribe()
+	var update acp.SessionUpdate
+	if err := json.Unmarshal([]byte(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a token "}}`), &update); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		session.applyUpdate(update)
+		<-sub.Events()
+	}
+}

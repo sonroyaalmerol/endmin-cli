@@ -52,8 +52,15 @@ func (h *Host) WaitForIdle(ctx context.Context) error {
 	}
 }
 
+// CustomEntries are the data of the session's entries of one type. They are
+// shared, not copied, and must not be changed.
 func (h *Host) CustomEntries(customType string) []json.RawMessage {
-	return entrySet(h.sess.entriesCopy()).CustomEntries(customType)
+	return h.sess.customEntries(customType)
+}
+
+// StageMarker is the session's stage marker; see workflow.MarkerSource.
+func (h *Host) StageMarker() (spec.Marker, bool) {
+	return h.sess.stageMarker()
 }
 
 func (h *Host) LastAssistantStop() string {

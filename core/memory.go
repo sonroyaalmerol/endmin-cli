@@ -127,8 +127,13 @@ func (h *Host) memoryReminder(session *agent.Session, toolName string, args json
 	if !injected {
 		return ""
 	}
-	paths := memoryPaths(toolName, args)
 	rules := h.memoryRules()
+	// Paths matter only to rules that match on paths: without one, the
+	// arguments are not decoded.
+	var paths []string
+	if slices.ContainsFunc(rules, func(r scopedRule) bool { return len(r.rule.Globs) > 0 }) {
+		paths = memoryPaths(toolName, args)
+	}
 	version := h.mem.Version()
 	var compaction uint64
 	if session != nil {

@@ -22,12 +22,12 @@ type hostFixture struct {
 	errs *testkit.Errors
 }
 
-func newFixture(t *testing.T, mutate func(*Options)) *hostFixture {
+func newFixture(t testing.TB, mutate func(*Options)) *hostFixture {
 	t.Helper()
 	return newFixtureWith(t, testkit.NewACPHost(), mutate)
 }
 
-func newFixtureWith(t *testing.T, fakeHost *testkit.ACPHost, mutate func(*Options)) *hostFixture {
+func newFixtureWith(t testing.TB, fakeHost *testkit.ACPHost, mutate func(*Options)) *hostFixture {
 	t.Helper()
 	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
 	if err != nil {

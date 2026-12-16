@@ -362,3 +362,36 @@ func TestRepoTrustIsAskedOnce(t *testing.T) {
 		t.Fatalf("after yes = %v %v", trusted, err)
 	}
 }
+
+// The snapshot is kept while the file is as it was; a write by another
+// process, here another handle on the same file, is seen at once.
+func TestSnapshotSeesWritesOfOtherProcesses(t *testing.T) {
+	dir := t.TempDir()
+	repo := RepoIdentity{ID: "snapshotrepo0001"}
+	a, err := Open(dir, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close() }()
+	b, err := Open(dir, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	if err := a.SetRule(ScopeRepo, Rule{Name: "one", Content: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := a.Snapshot()
+	if err != nil || len(first.RepoRules) != 1 {
+		t.Fatalf("first = %+v, %v", first.RepoRules, err)
+	}
+	if again, err := a.Snapshot(); err != nil || &again.RepoRules[0] != &first.RepoRules[0] {
+		t.Fatalf("an unchanged file was read again: %v", err)
+	}
+	if err := b.SetRule(ScopeRepo, Rule{Name: "two", Content: "2"}); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := a.Snapshot(); err != nil || len(after.RepoRules) != 2 {
+		t.Fatalf("after another handle wrote = %+v, %v", after.RepoRules, err)
+	}
+}

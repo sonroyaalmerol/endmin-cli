@@ -72,6 +72,11 @@ type Store struct {
 	// consolMu serializes consolidation passes inside this process; the
 	// RepoMeta lease covers the same guarantee across processes.
 	consolMu sync.Mutex
+	// snap is the last snapshot and the file it was read from: a tool call
+	// asks for the rules every time, and they rarely change.
+	snapMu   sync.Mutex
+	snap     Snapshot
+	snapFile os.FileInfo
 }
 
 // Open opens (and creates on first use) <agentDir>/memory.db. repo is the
@@ -815,11 +820,30 @@ func (s *Store) SetJournal(entries []Observation) error {
 	})
 }
 
-// Snapshot reads everything the renderer needs in one transaction.
+// Snapshot reads everything the renderer needs in one transaction. While the
+// file is as it was, written by no process since, the last one is returned:
+// its slices are shared and must not be changed.
 func (s *Store) Snapshot() (Snapshot, error) {
 	if s == nil {
 		return Snapshot{}, errors.New("memory: no store")
 	}
+	info, statErr := os.Stat(s.path)
+	s.snapMu.Lock()
+	cached, file := s.snap, s.snapFile
+	s.snapMu.Unlock()
+	if statErr == nil && file != nil && os.SameFile(info, file) && info.Size() == file.Size() && info.ModTime().Equal(file.ModTime()) {
+		return cached, nil
+	}
+	snap, err := s.readSnapshot()
+	if err == nil && statErr == nil {
+		s.snapMu.Lock()
+		s.snap, s.snapFile = snap, info
+		s.snapMu.Unlock()
+	}
+	return snap, err
+}
+
+func (s *Store) readSnapshot() (Snapshot, error) {
 	var snap Snapshot
 	err := s.db.View(func(tx *base.Tx) error {
 		if err := scanRules(tx, userKey, &snap.UserRules); err != nil {

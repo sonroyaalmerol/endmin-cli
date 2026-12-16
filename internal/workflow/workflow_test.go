@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os/exec"
@@ -940,5 +941,35 @@ func TestNextStepOutsideARunNamesNoRunTool(t *testing.T) {
 	}
 	if got := NextStep("workflow_ls", -1, []string{"bash"}); got != NextUseAllowed {
 		t.Fatalf("NextStep = %q, want %q", got, NextUseAllowed)
+	}
+}
+
+// Run states are kept decoded while the store's file is unchanged; a save,
+// here and through another handle, is seen at once, as is a run that had none.
+func TestReadStateSeesEveryWrite(t *testing.T) {
+	dir := t.TempDir()
+	a := New(dir, nil)
+	b := New(dir, nil)
+	id := "run-cache-0001"
+	if _, err := a.ReadState(id); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("before = %v", err)
+	}
+	if err := b.SaveState(id, State{Stage: 1, SessionID: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := a.ReadState(id); err != nil || st.Stage != 1 {
+		t.Fatalf("after another handle saved = %+v, %v", st, err)
+	}
+	jump := 3
+	if err := a.SaveState(id, State{Stage: 2, SessionID: "s", Jump: &jump}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := a.ReadState(id)
+	if err != nil || st.Stage != 2 || st.Jump == nil || *st.Jump != 3 {
+		t.Fatalf("after a save = %+v, %v", st, err)
+	}
+	*st.Jump = 9
+	if again, err := a.ReadState(id); err != nil || *again.Jump != 3 {
+		t.Fatalf("a caller changed the cached state: %+v, %v", again, err)
 	}
 }

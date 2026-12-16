@@ -128,6 +128,14 @@ func resolve(path string, lenient bool) (string, error) {
 func Within(root, path string) bool {
 	root = pathKey(root)
 	path = pathKey(path)
+	// Two clean absolute paths need no Rel, which allocates: one is in the
+	// other exactly when it has the other as a prefix ending at a separator.
+	if filepath.IsAbs(root) && filepath.IsAbs(path) {
+		if !strings.HasPrefix(path, root) {
+			return false
+		}
+		return len(path) == len(root) || os.IsPathSeparator(path[len(root)]) || os.IsPathSeparator(root[len(root)-1])
+	}
 	relative, err := filepath.Rel(root, path)
 	if err != nil {
 		return false

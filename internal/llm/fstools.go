@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -792,8 +793,17 @@ func readTextTool(w workspace) Tool {
 	}
 }
 
+// readers are the buffered readers read_file reads through, kept between
+// calls: each is 64 KiB, which a call would otherwise allocate anew.
+var readers = sync.Pool{New: func() any { return bufio.NewReaderSize(nil, 64<<10) }}
+
 func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, error) {
-	buffered := bufio.NewReaderSize(reader, 64<<10)
+	buffered := readers.Get().(*bufio.Reader)
+	buffered.Reset(reader)
+	defer func() {
+		buffered.Reset(nil)
+		readers.Put(buffered)
+	}()
 	head, err := buffered.Peek(8 << 10)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
 		return "", err
@@ -801,7 +811,7 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	if isBinary(head) {
 		return "", errors.New("the file is binary")
 	}
-	budget := newByteBudget(maxReadFileOutputBytes)
+	budget := newByteBudget(maxReadFileOutputBytes, readOutputHint(size))
 	lineNo := 0
 	bytesRead := int64(0)
 	shown := 0
@@ -816,15 +826,12 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	lineOpen := false
 	flush := func() {
 		lineNo++
-		display := line
 		if lineLong {
 			widthClipped = true
 		}
 		if lineNo >= args.Offset && shown < args.Limit && !outputTruncated {
-			text := strings.TrimSuffix(string(display), "\n")
-			text = strings.TrimSuffix(text, "\r")
-			prefix := fmt.Sprintf("%6d\t", lineNo)
-			if budget.Write(prefix + text + "\n") {
+			text := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+			if budget.WriteLine(lineNo, text) {
 				shown++
 				if firstShown == 0 {
 					firstShown = lineNo
@@ -883,7 +890,6 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 			break
 		}
 	}
-	body := strings.TrimSuffix(budget.String(), "\n")
 	reason := "none"
 	switch {
 	case budget.Reason() == "bytes":
@@ -911,11 +917,19 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	if lastShown < lineStart {
 		span = "0"
 	}
-	footer := fmt.Sprintf("[lines %s of %s | bytes shown %d of %d | truncated: %s]", span, total, shownBytes, sizeShown, reason)
-	if body == "" {
-		return footer, nil
+	// The footer goes after the last line, which ends in a newline, in the
+	// same buffer: the output is copied nowhere.
+	out := fmt.Appendf(budget.buffer, "[lines %s of %s | bytes shown %d of %d | truncated: %s]", span, total, shownBytes, sizeShown, reason)
+	return base.Own(out), nil
+}
+
+// readOutputHint is about how much read_file writes for a file of size
+// bytes: the file and a line number for every 32 bytes of it.
+func readOutputHint(size int64) int {
+	if size <= 0 {
+		return 4 << 10
 	}
-	return body + "\n" + footer, nil
+	return int(min(size+size/4+128, maxReadFileOutputBytes+256))
 }
 
 const maxWalkEntries = 100_000

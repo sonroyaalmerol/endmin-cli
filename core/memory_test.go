@@ -16,7 +16,7 @@ import (
 
 // memoryFixture is a host whose agent directory already holds curated memory,
 // so the injection and policy paths run against a non-empty store.
-func memoryFixture(t *testing.T) *hostFixture {
+func memoryFixture(t testing.TB) *hostFixture {
 	t.Helper()
 	agentDir := t.TempDir()
 	repo := testkit.GitRepo(t)

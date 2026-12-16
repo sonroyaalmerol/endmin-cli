@@ -286,8 +286,21 @@ func trimDirPrefix(path, dir string) (string, bool) {
 	return rel, true
 }
 
+// MarkerSource is a session that keeps its stage marker decoded, so that
+// asking for it, as every tool call does, decodes nothing.
+type MarkerSource interface {
+	StageMarker() (spec.Marker, bool)
+}
+
 func StageMarker(sess EntryReader) (spec.Marker, bool) {
-	entries := sess.CustomEntries(MarkerType)
+	if source, ok := sess.(MarkerSource); ok {
+		return source.StageMarker()
+	}
+	return MarkerOf(sess.CustomEntries(MarkerType))
+}
+
+// MarkerOf is the newest valid stage marker of the marker entries.
+func MarkerOf(entries []json.RawMessage) (spec.Marker, bool) {
 	type rawMarker struct {
 		ID      *string       `json:"id"`
 		Stage   *int          `json:"stage"`

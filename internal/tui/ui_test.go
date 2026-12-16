@@ -47,12 +47,12 @@ func shiftTabKey() tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 }
 
-func newTestApp(t *testing.T) (Model, *fakeBackend, *fakeRun) {
+func newTestApp(t testing.TB) (Model, *fakeBackend, *fakeRun) {
 	t.Helper()
 	return newTestAppWithContext(t, t.Context())
 }
 
-func newTestAppWithContext(t *testing.T, ctx context.Context) (Model, *fakeBackend, *fakeRun) {
+func newTestAppWithContext(t testing.TB, ctx context.Context) (Model, *fakeBackend, *fakeRun) {
 	t.Helper()
 	run := newFakeRun()
 	backend := &fakeBackend{

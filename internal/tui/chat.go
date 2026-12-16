@@ -8,10 +8,8 @@ import (
 )
 
 const (
-	liveRenderBytes = 8 * 1024
-	liveTailBytes   = 4 * 1024
-	minRevealRunes  = 3
-	revealDivisor   = 6
+	minRevealRunes = 3
+	revealDivisor  = 6
 )
 
 type labelState struct {
@@ -40,10 +38,30 @@ type rowView struct {
 	gen     uint64
 	rows    []string
 	spans   []Span
-	valid   bool
+	// blocks are the rows of each span's block, as blockRows gave them:
+	// a block given again unchanged keeps its rows where they are.
+	blocks [][]string
+	valid  bool
+}
+
+// keptPrefix is the view cut after its first n spans, sharing its arrays:
+// what is appended after overwrites the rest, which is not used again.
+func (v rowView) keptPrefix(n int) ([]string, []Span, [][]string) {
+	end := 0
+	if n > 0 {
+		end = v.spans[n-1].End
+	}
+	return v.rows[:end], v.spans[:n], v.blocks[:n]
+}
+
+// sameRows says whether a and b are the same rows, not only equal ones.
+func sameRows(a, b []string) bool {
+	return len(a) == len(b) && len(a) > 0 && &a[0] == &b[0]
 }
 
 type Chat struct {
+	// seen is rowSpans's set of the items it laid out, kept to reuse.
+	seen         map[ListItem]bool
 	l            *List
 	common       *Common
 	md           *Markdown
@@ -538,6 +556,19 @@ func (c *Chat) RenderItems(items []ListItem, width int) string {
 	return text
 }
 
+// ViewRows are the rows from top, at most height of them, shared with the
+// transcript's own: they must not be changed, and are good until the next
+// call.
+func (c *Chat) ViewRows(width, top, height int) []string {
+	rows, _, total := c.rowSpans(width)
+	top = max(top, 0)
+	end := min(top+max(height, 0), total)
+	if top >= end {
+		return nil
+	}
+	return rows[top:end]
+}
+
 func (c *Chat) RenderView(width, top, height int) (string, []Span, int) {
 	rows, spans, total := c.rowSpans(width)
 	if height <= 0 {
@@ -559,9 +590,20 @@ func (c *Chat) rowSpans(width int) ([]string, []Span, int) {
 		return c.view.rows, c.view.spans, len(c.view.rows)
 	}
 	inner := ContentWidth(width)
-	rows := make([]string, 0, 16)
-	spans := make([]Span, 0, c.l.Len())
-	seen := make(map[ListItem]bool, c.l.Len())
+	// The rows of the blocks before the first that changed are kept where
+	// they are: a frame while a reply streams lays out and copies only the
+	// reply, however long the transcript is.
+	prev := c.view
+	keep := prev.valid && prev.width == width && prev.primary == c.primary && prev.gap == c.gap
+	matched := 0
+	var rows []string
+	var spans []Span
+	var blocks [][]string
+	if c.seen == nil {
+		c.seen = make(map[ListItem]bool, c.l.Len())
+	}
+	seen := c.seen
+	clear(seen)
 	state := labelState{}
 	for index, item := range c.l.Items() {
 		if blockCacheable(item) {
@@ -573,6 +615,14 @@ func (c *Chat) rowSpans(width int) ([]string, []Span, int) {
 		if len(block) == 0 {
 			continue
 		}
+		if keep {
+			if matched < len(prev.spans) && prev.spans[matched].Index == index && sameRows(prev.blocks[matched], block) {
+				matched++
+				continue
+			}
+			keep = false
+			rows, spans, blocks = prev.keptPrefix(matched)
+		}
 		if len(rows) > 0 {
 			for i := 0; i < c.gap; i++ {
 				rows = append(rows, "")
@@ -581,13 +631,17 @@ func (c *Chat) rowSpans(width int) ([]string, []Span, int) {
 		start := len(rows)
 		rows = append(rows, block...)
 		spans = append(spans, Span{Index: index, Start: start, End: len(rows)})
+		blocks = append(blocks, block)
+	}
+	if keep {
+		rows, spans, blocks = prev.keptPrefix(matched)
 	}
 	for item := range c.blocks {
 		if !seen[item] {
 			delete(c.blocks, item)
 		}
 	}
-	c.view = rowView{width: width, primary: c.primary, gap: c.gap, gen: gen, rows: rows, spans: spans, valid: true}
+	c.view = rowView{width: width, primary: c.primary, gap: c.gap, gen: gen, rows: rows, spans: spans, blocks: blocks, valid: true}
 	return rows, spans, len(rows)
 }
 
@@ -609,6 +663,17 @@ func (c *Chat) blockRows(item ListItem, width, inner int, label string) []string
 	if ok && cached.width == width && cached.version == version && cached.label == label {
 		return cached.rows
 	}
+	if live, ok := item.(liveRower); ok {
+		finish := func(block string) []string {
+			return WrapRows(FitBlock(c.frameBlock(block, item, width), width), width)
+		}
+		if rows, ok := live.LiveRows(width, inner, finish); ok {
+			if label != "" {
+				rows = append(finish(Fit(label, inner)), rows...)
+			}
+			return rows
+		}
+	}
 	text := c.l.RenderItem(inner, item)
 	if text == "" {
 		return nil
@@ -622,6 +687,12 @@ func (c *Chat) blockRows(item ListItem, width, inner int, label string) []string
 		c.blocks[item] = cachedBlock{width: width, version: version, label: label, rows: rows}
 	}
 	return rows
+}
+
+// liveRower is an item that lays out its rows itself while it streams, so
+// that a frame does not lay out what has not changed.
+type liveRower interface {
+	LiveRows(width, inner int, finish func(block string) []string) ([]string, bool)
 }
 
 func blockCacheable(item ListItem) bool {

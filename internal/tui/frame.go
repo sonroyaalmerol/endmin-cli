@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"math"
 	"path/filepath"
 	"slices"
@@ -103,20 +104,36 @@ func (a *ui) commitCmd() tea.Cmd {
 	return nil
 }
 
+// view is the whole screen, written once into one buffer: the rows of the
+// transcript in view, then the chrome.
 func (a *ui) view() string {
-	rows, _, _ := a.tr.RenderView(a.width, a.viewportTop(), a.viewH)
-	lines := WrapRows(rows, a.width)
-	for len(lines) < a.viewH {
-		lines = append(lines, "")
-	}
-	if len(lines) > a.viewH {
-		lines = lines[:a.viewH]
-	}
+	lines := a.tr.ViewRows(a.width, a.viewportTop(), a.viewH)
 	if a.selecting && a.dragged {
 		lines = a.highlightSelection(lines, a.viewportTop())
 	}
-	parts := append([]string{strings.Join(lines, "\n"), ""}, a.chrome(a.level)...)
-	return strings.Join(parts, "\n")
+	chrome := a.chrome(a.level)
+	size := a.viewH + len(chrome) + 1
+	for _, line := range lines {
+		size += len(line)
+	}
+	for _, part := range chrome {
+		size += len(part)
+	}
+	out := make([]byte, 0, size)
+	for i := range a.viewH {
+		if i > 0 {
+			out = append(out, '\n')
+		}
+		if i < len(lines) {
+			out = append(out, lines[i]...)
+		}
+	}
+	out = append(out, '\n')
+	for _, part := range chrome {
+		out = append(out, '\n')
+		out = append(out, part...)
+	}
+	return base.Own(out)
 }
 
 func (a *ui) content() string {
@@ -812,22 +829,46 @@ func InnerWidth(total int, st lipgloss.Style) int {
 	return max(1, total-st.GetHorizontalFrameSize())
 }
 
+// Fit cuts line to width cells with an ellipsis; a line that fits comes
+// back as it is.
 func Fit(line string, width int) string {
 	if width < 0 {
 		width = 0
 	}
+	if ansi.StringWidth(line) <= width {
+		return line
+	}
 	return ansi.Truncate(line, width, Ellipsis)
 }
 
+// FitBlock fits every line of block to width. A block whose lines all fit,
+// the usual case, comes back as it is.
 func FitBlock(block string, width int) string {
 	if block == "" {
 		return ""
 	}
-	lines := strings.Split(block, "\n")
-	for i := range lines {
-		lines[i] = Fit(lines[i], width)
+	var out []byte
+	start := 0
+	for rest := block; ; {
+		line, more, found := strings.Cut(rest, "\n")
+		if ansi.StringWidth(line) > max(width, 0) {
+			if out == nil {
+				out = make([]byte, 0, len(block))
+			}
+			offset := len(block) - len(rest)
+			out = append(out, block[start:offset]...)
+			out = append(out, Fit(line, width)...)
+			start = offset + len(line)
+		}
+		if !found {
+			break
+		}
+		rest = more
 	}
-	return strings.Join(lines, "\n")
+	if out == nil {
+		return block
+	}
+	return base.Own(append(out, block[start:]...))
 }
 
 func Clip(line string, width int) string {
@@ -841,15 +882,23 @@ func Indent(block string, n int) string {
 	if n <= 0 || block == "" {
 		return block
 	}
-	pad := strings.Repeat(" ", n)
-	lines := strings.Split(block, "\n")
-	for i, line := range lines {
-		if line == "" {
-			continue
+	// One allocation: every line that is not empty gets n spaces.
+	lines := strings.Count(block, "\n") + 1
+	out := make([]byte, 0, len(block)+lines*n)
+	for rest := block; ; {
+		line, more, found := strings.Cut(rest, "\n")
+		if line != "" {
+			for range n {
+				out = append(out, ' ')
+			}
+			out = append(out, line...)
 		}
-		lines[i] = pad + line
+		if !found {
+			return base.Own(out)
+		}
+		out = append(out, '\n')
+		rest = more
 	}
-	return strings.Join(lines, "\n")
 }
 
 func Hang(prefix, text string, width int) string {

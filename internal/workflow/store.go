@@ -34,6 +34,58 @@ type Store struct {
 	db      *base.DB
 	dbPath  string
 	openErr error
+	// states keeps decoded run states while the database file is unchanged:
+	// every tool call reads the run's state.
+	states *stateCache
+}
+
+// maxCachedStates bounds the run states kept decoded.
+const maxCachedStates = 64
+
+type runState struct {
+	file  os.FileInfo
+	state State
+	// missing says the run has no state.
+	missing bool
+}
+
+type stateCache struct {
+	mu   sync.Mutex
+	runs map[string]runState
+}
+
+// get is the run's state if it was decoded from the file as it is now, or
+// fs.ErrNotExist when there was none.
+func (c *stateCache) get(id string, file os.FileInfo) (State, error, bool) {
+	c.mu.Lock()
+	cached, ok := c.runs[id]
+	c.mu.Unlock()
+	if !ok || !os.SameFile(file, cached.file) || file.Size() != cached.file.Size() || !file.ModTime().Equal(cached.file.ModTime()) {
+		return State{}, nil, false
+	}
+	if cached.missing {
+		return State{}, fs.ErrNotExist, true
+	}
+	return cached.state.clone(), nil, true
+}
+
+func (c *stateCache) put(id string, file os.FileInfo, state State, missing bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.runs) >= maxCachedStates {
+		clear(c.runs)
+	}
+	c.runs[id] = runState{file: file, state: state.clone(), missing: missing}
+}
+
+// clone is st with nothing shared with it.
+func (st State) clone() State {
+	if st.Jump != nil {
+		jump := *st.Jump
+		st.Jump = &jump
+	}
+	st.FastTouched = slices.Clone(st.FastTouched)
+	return st
 }
 
 // New opens the run store like Open, but keeps the error inside the returned
@@ -68,7 +120,7 @@ func Open(agentDir string, contracts fs.FS) (Store, error) {
 	if err != nil {
 		return Store{}, errors.Join(err, releaseDB(dbPath))
 	}
-	store := Store{AgentDir: abs, FS: fsys, db: db, dbPath: dbPath}
+	store := Store{AgentDir: abs, FS: fsys, db: db, dbPath: dbPath, states: &stateCache{runs: map[string]runState{}}}
 	if err := store.seed(contracts); err != nil {
 		return Store{}, errors.Join(err, store.Close())
 	}
@@ -296,13 +348,30 @@ type State struct {
 }
 
 func (s Store) ReadState(id string) (State, error) {
+	// The file is looked at before it is read: a write in between costs a
+	// read more, never a stale state.
+	var file os.FileInfo
+	if s.states != nil {
+		if info, err := os.Stat(s.dbPath); err == nil {
+			if st, err, ok := s.states.get(id, info); ok {
+				return st, err
+			}
+			file = info
+		}
+	}
 	data, err := s.ReadFile(filepath.Join(s.RunDir(id), "state.json"))
 	if err != nil {
+		if file != nil && errors.Is(err, fs.ErrNotExist) {
+			s.states.put(id, file, State{}, true)
+		}
 		return State{}, err
 	}
 	var st State
 	if err := json.Unmarshal(data, &st); err != nil {
 		return State{}, err
+	}
+	if file != nil {
+		s.states.put(id, file, st, false)
 	}
 	return st, nil
 }

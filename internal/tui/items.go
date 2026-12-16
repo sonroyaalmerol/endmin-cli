@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -121,6 +122,11 @@ type streamItem struct {
 	chatBase
 	text  string
 	shown int
+	// buf holds text, which is a view of it: a chunk is appended to buf in
+	// amortized constant time instead of copying all the text so far. Bytes
+	// are only ever written past the end of text, so every string text was
+	// before stays as it was.
+	buf []byte
 }
 
 func (s *streamItem) Text() string { return s.text }
@@ -138,7 +144,11 @@ func (s *streamItem) Append(text string) {
 	if text == "" {
 		return
 	}
-	s.text += text
+	if len(s.buf) != len(s.text) {
+		s.buf = append(make([]byte, 0, 2*(len(s.text)+len(text))), s.text...)
+	}
+	s.buf = append(s.buf, text...)
+	s.text = base.Own(s.buf)
 	s.Bump()
 }
 
@@ -177,10 +187,12 @@ func (s *streamItem) visible() string { return s.text[:min(s.shown, len(s.text))
 
 type AssistantItem struct {
 	streamItem
+	// live renders the message while it streams, a paragraph at a time.
+	live liveMarkdown
 }
 
 func NewAssistantItem(c *Common, md *Markdown, model string) *AssistantItem {
-	return &AssistantItem{streamItem{chatBase: newBase(c, md, model)}}
+	return &AssistantItem{streamItem: streamItem{chatBase: newBase(c, md, model)}}
 }
 
 func (i *AssistantItem) GroupRole() GroupRole {
@@ -203,12 +215,137 @@ func (i *AssistantItem) Render(width int) string {
 	}
 	return i.render(width, func(w int) string {
 		inner := max(w-markerCols, 1)
-		body := i.md.Render(text, inner)
-		if !i.final && len(text) > liveRenderBytes {
-			body = i.md.Render(liveTail(text), inner)
+		var body string
+		if i.final {
+			body = i.md.Render(text, inner)
+			i.live = liveMarkdown{}
+		} else {
+			body = i.live.render(i.md, text, inner)
 		}
 		return hang(i.common.Styles.Base.Text.Render(assistantMarker), body)
 	})
+}
+
+// liveMarkdown renders markdown that grows at its end, as a message does
+// while it streams: each paragraph that is complete is rendered once and
+// kept, so a frame renders only the paragraph still growing, whatever the
+// length of the message. The whole message is rendered again, once, when it
+// is final, as paragraphs rendered apart can differ slightly at their joins.
+type liveMarkdown struct {
+	width int
+	// end is how much of the text the kept paragraphs cover; it is always
+	// at the start of a paragraph outside a code fence.
+	end   int
+	parts []string
+	// ends are where each part ends in the text.
+	ends []int
+	// rows are the screen rows of the parts, laid out by the last finish
+	// the transcript gave, for the width it gave it.
+	rows      [][]string
+	rowsWidth int
+}
+
+// LiveRows are the screen rows of a message that is still streaming: the
+// rows of each finished paragraph are made once and kept, and only the
+// paragraph still growing is laid out again. finish lays a block out in
+// rows, line by line, as the transcript does with every block. False when
+// the message is final, which the transcript lays out whole, once.
+func (i *AssistantItem) LiveRows(width, inner int, finish func(block string) []string) ([]string, bool) {
+	text := i.visible()
+	if i.final || text == "" {
+		return nil, false
+	}
+	l := &i.live
+	l.sync(i.md, text, max(inner-markerCols, 1))
+	if l.rowsWidth != width || len(l.rows) > len(l.parts) {
+		l.rows, l.rowsWidth = nil, width
+	}
+	marker := i.common.Styles.Base.Text.Render(assistantMarker)
+	block := func(n int, part string) string {
+		if n == 0 {
+			return hang(marker, part)
+		}
+		return Indent(part, markerCols)
+	}
+	for n := len(l.rows); n < len(l.parts); n++ {
+		l.rows = append(l.rows, finish(block(n, l.parts[n])))
+	}
+	var tail []string
+	if rendered := i.md.Render(text[l.end:], max(inner-markerCols, 1)); rendered != "" {
+		tail = finish(block(len(l.parts), rendered))
+	}
+	size := len(tail)
+	for _, rows := range l.rows {
+		size += len(rows)
+	}
+	out := make([]string, 0, size)
+	for _, rows := range l.rows {
+		out = append(out, rows...)
+	}
+	return append(out, tail...), true
+}
+
+// sync renders the paragraphs of text that are complete and not kept yet.
+func (l *liveMarkdown) sync(md *Markdown, text string, width int) {
+	if l.width != width {
+		*l = liveMarkdown{width: width}
+	}
+	for len(l.ends) > 0 && l.ends[len(l.ends)-1] > len(text) {
+		l.parts, l.ends = l.parts[:len(l.parts)-1], l.ends[:len(l.ends)-1]
+		if len(l.rows) > len(l.parts) {
+			l.rows = l.rows[:len(l.parts)]
+		}
+		l.end = 0
+		if n := len(l.ends); n > 0 {
+			l.end = l.ends[n-1]
+		}
+	}
+	for {
+		next := paragraphBoundary(text[l.end:], 1)
+		if next < 0 || l.end+next >= len(text) {
+			return
+		}
+		l.end += next
+		if part := md.Render(text[l.end-next:l.end], width); part != "" {
+			l.parts = append(l.parts, part)
+			l.ends = append(l.ends, l.end)
+		}
+	}
+}
+
+func (l *liveMarkdown) render(md *Markdown, text string, width int) string {
+	if l.width != width {
+		*l = liveMarkdown{width: width}
+	}
+	// A shorter text drops only the parts past its end.
+	for len(l.ends) > 0 && l.ends[len(l.ends)-1] > len(text) {
+		l.parts, l.ends = l.parts[:len(l.parts)-1], l.ends[:len(l.ends)-1]
+		l.end = 0
+		if n := len(l.ends); n > 0 {
+			l.end = l.ends[n-1]
+		}
+	}
+	for {
+		next := paragraphBoundary(text[l.end:], 1)
+		if next < 0 || l.end+next >= len(text) {
+			break
+		}
+		l.end += next
+		if part := md.Render(text[l.end-next:l.end], width); part != "" {
+			l.parts = append(l.parts, part)
+			l.ends = append(l.ends, l.end)
+		}
+	}
+	tail := md.Render(text[l.end:], width)
+	if len(l.parts) == 0 {
+		return tail
+	}
+	if tail == "" {
+		return strings.Join(l.parts, "\n")
+	}
+	// The tail takes the spare slot after the kept parts, if there is one:
+	// the parts themselves do not change.
+	return strings.Join(append(l.parts, tail), "\n")
 }
 
 const (
@@ -235,17 +372,6 @@ func hang(marker, block string) string {
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-func liveTail(text string) string {
-	if len(text) <= liveRenderBytes {
-		return text
-	}
-	start := len(text) - liveTailBytes
-	if boundary := paragraphBoundary(text, start); boundary >= 0 {
-		start = boundary
-	}
-	return text[start:]
 }
 
 func paragraphBoundary(text string, start int) int {

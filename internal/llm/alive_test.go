@@ -2,9 +2,11 @@ package llm_test
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,5 +49,60 @@ func TestALoopNoticesAProviderThatGoesSilent(t *testing.T) {
 	}
 	if time.Since(started) > 30*time.Second || requests.Load() < 2 || signs.Load() < 2 {
 		t.Fatalf("%d requests, %d signs of life in %s", requests.Load(), signs.Load(), time.Since(started))
+	}
+}
+
+// BenchmarkStreamDeltas is a streamed answer of 1000 deltas, read and handed
+// to the caller one by one; divide by 1000 for one delta.
+func BenchmarkStreamDeltas(b *testing.B) {
+	var body strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&body, "data: {\"choices\":[{\"delta\":{\"content\":\"token %d \"}}]}\n\n", i)
+	}
+	body.WriteString("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	payload := body.String()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if _, err := io.WriteString(w, payload); err != nil {
+			return
+		}
+	}))
+	defer srv.Close()
+	client := &llm.Client{Providers: map[string]spec.Provider{"p": {BaseURL: srv.URL}}, Keys: keys{"p": "k"}}
+	req := llm.ChatRequest{Provider: "p", Model: "m", Messages: []llm.Message{{Role: "user", Content: "hi"}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := client.Stream(b.Context(), req, func(llm.Delta) {}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkLongConversationTurn is one turn of a long conversation: 120
+// messages, about 200 KiB, gated and encoded for the provider.
+func BenchmarkLongConversationTurn(b *testing.B) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			return
+		}
+		if _, err := io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`); err != nil {
+			return
+		}
+	}))
+	defer srv.Close()
+	messages := []llm.Message{{Role: "system", Content: strings.Repeat("You are a careful engineer. ", 200)}}
+	for i := range 40 {
+		messages = append(messages,
+			llm.Message{Role: "user", Content: fmt.Sprintf("step %d: read the parser", i)},
+			llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: fmt.Sprint(i), Name: "read_file", Arguments: `{"path":"parser.go"}`}}},
+			llm.Message{Role: "tool", ToolCallID: fmt.Sprint(i), Content: strings.Repeat("func parse(input string) (Node, error) { return nil, nil }\n", 80)})
+	}
+	client := &llm.Client{Providers: map[string]spec.Provider{"p": {BaseURL: srv.URL}}, Keys: keys{"p": "k"}}
+	req := llm.ChatRequest{Provider: "p", Model: "m", Messages: messages}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := client.Complete(b.Context(), req); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

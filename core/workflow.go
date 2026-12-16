@@ -263,6 +263,11 @@ type Host struct {
 	instructing atomic.Bool
 	// guide is the user's guidance for every model of the session.
 	guide *guidance.Guide
+	// agyCache, cwdOnce and cwdResolved keep paths that tool calls check
+	// against, resolved once.
+	agyCache    atomic.Pointer[agyReadDirs]
+	cwdOnce     sync.Once
+	cwdResolved string
 	// switching is set while a /switch-workflow question is on screen.
 	switching atomic.Bool
 	// routeFailed shows a failing classifier once, not on every prompt.

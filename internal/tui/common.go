@@ -31,19 +31,25 @@ func (c *Common) spinner(now time.Time) string {
 	return SpinnerFrame(now)
 }
 
+// WrapRows splits text into rows no wider than width. Rows are substrings of
+// text, not copies, unless a line had to be wrapped.
 func WrapRows(text string, width int) []string {
 	if width < 1 {
 		width = 1
 	}
-	lines := make([]string, 0, 16)
-	for _, line := range strings.Split(text, "\n") {
-		if line == "" {
-			lines = append(lines, "")
-			continue
+	lines := make([]string, 0, strings.Count(text, "\n")+1)
+	for rest := text; ; {
+		line, more, found := strings.Cut(rest, "\n")
+		if line == "" || ansi.StringWidth(line) <= width {
+			lines = append(lines, line)
+		} else {
+			lines = append(lines, strings.Split(ansi.Wrap(line, width, ""), "\n")...)
 		}
-		lines = append(lines, strings.Split(ansi.Wrap(line, width, ""), "\n")...)
+		if !found {
+			return lines
+		}
+		rest = more
 	}
-	return lines
 }
 
 func VisualRows(text string, width int) int {

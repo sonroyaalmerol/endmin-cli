@@ -39,7 +39,7 @@ func Close(t *testing.T, conns ...*acp.Conn) {
 	}
 }
 
-func GitRepo(t *testing.T) string {
+func GitRepo(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
@@ -53,7 +53,7 @@ func quietGit() []string {
 	return []string{"-c", "maintenance.auto=false", "-c", "gc.auto=0"}
 }
 
-func git(t *testing.T, dir string, args ...string) {
+func git(t testing.TB, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append(quietGit(), args...)...)
 	cmd.Dir = dir

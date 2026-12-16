@@ -689,3 +689,105 @@ func TestTranscriptDoesNotCommitUnrevealedText(t *testing.T) {
 		t.Fatalf("committed = %q, ok = %v", stripped(committed), ok)
 	}
 }
+
+// A message rendered a paragraph at a time while it streams reads the same
+// as the whole message rendered once at the end.
+func TestLiveRenderMatchesTheFinalRender(t *testing.T) {
+	text := "# Plan\n\nFirst we **read** the code.\n\n- one\n- two\n\n```go\nfunc main() {\n\n\tprintln(1)\n}\n```\n\nThen `test` it.\n\n## Done\n\nAll good."
+	live := newTestTranscript()
+	live.setSize(80)
+	live.apply(messageChunk(text))
+	live.revealAll()
+	whole := newTestTranscript()
+	whole.setSize(80)
+	whole.apply(messageChunk(text))
+	whole.revealAll()
+	whole.finishTurn()
+	norm := func(s string) string {
+		var lines []string
+		for _, line := range strings.Split(stripped(s), "\n") {
+			if line = strings.TrimRight(line, " "); line != "" {
+				lines = append(lines, line)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	if got, want := norm(live.render()), norm(whole.render()); got != want {
+		t.Fatalf("live:\n%s\n\nfinal:\n%s", got, want)
+	}
+}
+
+// BenchmarkStream8K is a message streaming in: each frame the text grows by
+// a chunk, as it does from a model, up to 8 KiB, then starts over.
+func BenchmarkStream8K(b *testing.B) {
+	var builder strings.Builder
+	for i := 0; builder.Len() < 8<<10; i++ {
+		fmt.Fprintf(&builder, "## Section %d\n\nSome markdown body with **bold** and `code` in paragraph %d.\n\n", i, i)
+	}
+	text := builder.String()
+	const chunk = 48
+	frames := len(text) / chunk
+	b.ReportAllocs()
+	b.ResetTimer()
+	var tr *testChat
+	var item ListItem
+	for i := 0; i < b.N; i++ {
+		frame := i % frames
+		if frame == 0 {
+			b.StopTimer()
+			tr = newTestTranscript()
+			tr.setSize(120)
+			tr.apply(messageChunk(text[:chunk]))
+			tr.revealAll()
+			item = tr.items()[0]
+			setFinal(item, false)
+			b.StartTimer()
+			continue
+		}
+		tr.apply(messageChunk(text[frame*chunk : (frame+1)*chunk]))
+		tr.revealAll()
+		tr.render()
+	}
+}
+
+// BenchmarkChunkEvent is the work one streamed token costs the UI before it
+// is drawn: the event's decoding and its application to the transcript.
+func BenchmarkChunkEvent(b *testing.B) {
+	m, _, _ := newTestApp(b)
+	ev := messageChunk("token ")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.ui.handleEvent(ev)
+	}
+}
+
+// BenchmarkFrame is one whole frame of the UI while a message streams in:
+// the token arrives and the screen is drawn.
+func BenchmarkFrame(b *testing.B) {
+	var builder strings.Builder
+	for i := 0; builder.Len() < 8<<10; i++ {
+		fmt.Fprintf(&builder, "## Section %d\n\nSome markdown body with **bold** and `code` in paragraph %d.\n\n", i, i)
+	}
+	text := builder.String()
+	const chunk = 48
+	frames := len(text) / chunk
+	m, _, _ := newTestApp(b)
+	m.ui.resize(120)
+	m.ui.height = 40
+	m.ui.relayout()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		frame := i % frames
+		if frame == 0 {
+			b.StopTimer()
+			m.ui.tr.FinishTurn()
+			m.ui.commitCmd()
+			b.StartTimer()
+		}
+		m.ui.handleEvent(messageChunk(text[frame*chunk : (frame+1)*chunk]))
+		m.ui.tr.RevealAll()
+		_ = m.View()
+	}
+}

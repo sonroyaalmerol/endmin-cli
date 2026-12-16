@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"strconv"
 	"strings"
@@ -268,17 +269,27 @@ type streamState struct {
 	content   []byte
 	reasoning []byte
 	calls     []ToolCall
-	finish    string
+	// args are the calls' arguments, built in place: they come in many
+	// small deltas, and adding each to a string would copy all before it.
+	args   [][]byte
+	finish string
 	// usage merges every usage chunk cumulatively: a provider may send the
 	// prompt counts early and the completion counts in the final chunk.
 	usage     map[string]json.RawMessage
 	sawChoice bool
+	// chunk is decoded into again for every event, so that its choices are
+	// allocated once per stream, not once per delta.
+	chunk wireStreamChunk
 }
 
+// response is the answer, handed over: the state is not used after it.
 func (s *streamState) response() ChatResponse {
+	for i := range s.calls {
+		s.calls[i].Arguments = base.Own(s.args[i])
+	}
 	return ChatResponse{
-		Content:      string(s.content),
-		Reasoning:    string(s.reasoning),
+		Content:      base.Own(s.content),
+		Reasoning:    base.Own(s.reasoning),
 		ToolCalls:    s.namedCalls(),
 		FinishReason: s.finish,
 		Usage:        mergeUsage(s.usage),
@@ -355,8 +366,13 @@ func mergeUsage(fields map[string]json.RawMessage) json.RawMessage {
 }
 
 func (s *streamState) apply(payload []byte, onDelta func(Delta)) error {
-	var chunk wireStreamChunk
-	if err := json.Unmarshal(payload, &chunk); err != nil {
+	// Elements are cleared too: the decoder reuses them and keeps a field
+	// the next event leaves out.
+	choices := s.chunk.Choices[:cap(s.chunk.Choices)]
+	clear(choices)
+	s.chunk = wireStreamChunk{Choices: choices[:0]}
+	chunk := &s.chunk
+	if err := json.Unmarshal(payload, chunk); err != nil {
 		return fmt.Errorf("llm: decode the response: %w", err)
 	}
 	if chunk.Error != nil {
@@ -429,6 +445,7 @@ func (s *streamState) mergeCalls(deltas []wireToolCallDelta) {
 		}
 		for len(s.calls) <= delta.Index {
 			s.calls = append(s.calls, ToolCall{})
+			s.args = append(s.args, nil)
 		}
 		call := &s.calls[delta.Index]
 		if delta.ID != "" {
@@ -437,7 +454,7 @@ func (s *streamState) mergeCalls(deltas []wireToolCallDelta) {
 		if delta.Function.Name != "" {
 			call.Name = delta.Function.Name
 		}
-		call.Arguments += delta.Function.Arguments
+		s.args[delta.Index] = append(s.args[delta.Index], delta.Function.Arguments...)
 	}
 }
 
@@ -456,39 +473,69 @@ func (s *streamState) namedCalls() []ToolCall {
 	return out
 }
 
-func readEventStream(body io.Reader, onDelta func(Delta)) (ChatResponse, error) {
-	reader := bufio.NewReaderSize(body, 64<<10)
-	state := &streamState{}
-	var raw []byte
+// readEvents reads an event stream and hands data each data payload, in
+// place in the reader's buffer, until data says it is done. raw is the body
+// read before the first data line: all of it when the provider answered with
+// plain JSON instead of a stream.
+func readEvents(body io.Reader, data func(payload []byte) (done bool, err error)) (raw []byte, sawData, done bool, err error) {
+	reader := readers.Get().(*bufio.Reader)
+	reader.Reset(body)
+	defer func() {
+		reader.Reset(nil)
+		readers.Put(reader)
+	}()
+	var long []byte
 	total := 0
-	sawData := false
 	for {
-		line, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return ChatResponse{}, fmt.Errorf("llm: read the response: %w", err)
+		// A line is read in place; only one longer than the buffer is put
+		// together in long.
+		line, readErr := reader.ReadSlice('\n')
+		if errors.Is(readErr, bufio.ErrBufferFull) {
+			long = append(long, line...)
+			continue
 		}
-		if line != "" {
+		if len(long) > 0 {
+			long = append(long, line...)
+			line = long
+		}
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return raw, sawData, false, fmt.Errorf("llm: read the response: %w", readErr)
+		}
+		if len(line) > 0 {
 			total += len(line)
 			if total > maxResponseBytes {
-				return ChatResponse{}, ErrResponseTooLarge
+				return raw, sawData, false, ErrResponseTooLarge
 			}
 			if !sawData {
 				raw = append(raw, line...)
 			}
-			text := strings.TrimRight(line, "\r\n")
-			if payload, ok := eventStreamPayload(text); ok {
+			if payload, ok := eventStreamData(bytes.TrimRight(line, "\r\n")); ok {
 				sawData = true
-				if payload == "[DONE]" {
-					return state.response(), nil
-				}
-				if err := state.apply([]byte(payload), onDelta); err != nil {
-					return ChatResponse{}, err
+				if done, err := data(payload); done || err != nil {
+					return raw, true, done, err
 				}
 			}
 		}
-		if err != nil {
-			break
+		long = long[:0]
+		if readErr != nil {
+			return raw, sawData, false, nil
 		}
+	}
+}
+
+func readEventStream(body io.Reader, onDelta func(Delta)) (ChatResponse, error) {
+	state := &streamState{}
+	raw, sawData, done, err := readEvents(body, func(payload []byte) (bool, error) {
+		if string(payload) == "[DONE]" {
+			return true, nil
+		}
+		return false, state.apply(payload, onDelta)
+	})
+	switch {
+	case err != nil:
+		return ChatResponse{}, err
+	case done:
+		return state.response(), nil
 	}
 	if !sawData {
 		response, err := decodeResponse(raw)
@@ -510,9 +557,11 @@ func readEventStream(body io.Reader, onDelta func(Delta)) (ChatResponse, error) 
 	return state.response(), nil
 }
 
-func eventStreamPayload(line string) (string, bool) {
-	if !strings.HasPrefix(line, "data:") {
-		return "", false
+// eventStreamData is the data of an event stream line, in place.
+func eventStreamData(line []byte) ([]byte, bool) {
+	rest, ok := bytes.CutPrefix(line, []byte("data:"))
+	if !ok {
+		return nil, false
 	}
-	return strings.TrimSpace(strings.TrimPrefix(line, "data:")), true
+	return bytes.TrimSpace(rest), true
 }

@@ -1,11 +1,10 @@
 package llm
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"strings"
 )
@@ -444,7 +443,8 @@ func (s *anthropicStreamState) call(index int) *anthropicStreamBlock {
 }
 
 func (s *anthropicStreamState) response() ChatResponse {
-	out := ChatResponse{Content: string(s.content), Reasoning: string(s.reasoning), FinishReason: anthropicStopReason(s.finish)}
+	// Handed over: the state is not used after it.
+	out := ChatResponse{Content: base.Own(s.content), Reasoning: base.Own(s.reasoning), FinishReason: anthropicStopReason(s.finish)}
 	if len(s.usage) > 0 {
 		if data, err := json.Marshal(s.usage); err == nil {
 			out.Usage = data
@@ -458,7 +458,7 @@ func (s *anthropicStreamState) response() ChatResponse {
 		var arguments string
 		switch {
 		case len(block.arguments) > 0:
-			arguments = string(block.arguments)
+			arguments = base.Own(block.arguments)
 		case len(bytes.TrimSpace(block.input)) > 0:
 			arguments = string(bytes.TrimSpace(block.input))
 		default:
@@ -549,44 +549,21 @@ func (s *anthropicStreamState) apply(payload []byte, onDelta func(Delta)) error 
 // readAnthropicEventStream reads Anthropic's SSE framing, which carries the
 // event name on its own line and the payload on the data line.
 func readAnthropicEventStream(body io.Reader, onDelta func(Delta)) (ChatResponse, error) {
-	reader := bufio.NewReaderSize(body, 64<<10)
 	state := &anthropicStreamState{}
-	total := 0
-	sawData := false
-	var raw []byte
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return ChatResponse{}, fmt.Errorf("llm: read the response: %w", err)
+	raw, sawData, done, err := readEvents(body, func(payload []byte) (bool, error) {
+		if string(payload) == "[DONE]" {
+			// Anthropic closes a stream with message_stop, not [DONE];
+			// accept it as a terminator only once the message really
+			// finished.
+			return state.stopped, nil
 		}
-		if line != "" {
-			total += len(line)
-			if total > maxResponseBytes {
-				return ChatResponse{}, ErrResponseTooLarge
-			}
-			if !sawData {
-				raw = append(raw, line...)
-			}
-			text := strings.TrimRight(line, "\r\n")
-			if payload, ok := eventStreamPayload(text); ok {
-				sawData = true
-				if payload == "[DONE]" {
-					// Anthropic closes a stream with message_stop, not
-					// [DONE]; accept it as a terminator only once the
-					// message really finished.
-					if state.stopped {
-						return state.response(), nil
-					}
-					continue
-				}
-				if err := state.apply([]byte(payload), onDelta); err != nil {
-					return ChatResponse{}, err
-				}
-			}
-		}
-		if err != nil {
-			break
-		}
+		return false, state.apply(payload, onDelta)
+	})
+	switch {
+	case err != nil:
+		return ChatResponse{}, err
+	case done:
+		return state.response(), nil
 	}
 	if !sawData {
 		response, err := decodeAnthropicResponse(raw)

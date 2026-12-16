@@ -7,11 +7,16 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 func applyEvent(c *Chat, ev core.Event) bool {
-	data := decode(ev)
+	return applyDecoded(c, ev, decode(ev))
+}
+
+// applyDecoded applies an event whose data is decoded already.
+func applyDecoded(c *Chat, ev core.Event, data any) bool {
 	switch ev.Type {
 	case eventMessageChunk:
 		chunk, ok := data.(textChunkData)
@@ -200,7 +205,7 @@ func (a *ui) events(evs []core.Event) tea.Cmd {
 func (a *ui) handleEvent(ev core.Event) {
 	data := decode(ev)
 	a.tr.SetModelContext(a.modelFor(ev.SessionID), a.primary)
-	if applyEvent(a.tr, ev) {
+	if applyDecoded(a.tr, ev, data) {
 		a.exitArmed = false
 	}
 	if value, ok := data.(core.ToolImagesData); ok && ev.Type == eventToolImages {
@@ -645,6 +650,11 @@ type rawEventData struct {
 func decode(ev core.Event) any {
 	if ev.Data == nil {
 		return nil
+	}
+	// In-process events carry Go values: the ones that come with every token
+	// are converted as they are, not through JSON.
+	if chunk, ok := ev.Data.(agent.TextChunk); ok && (ev.Type == eventMessageChunk || ev.Type == eventThoughtChunk) {
+		return textChunkData{Content: ContentBlock{Type: chunk.Content.Type, Text: chunk.Content.Text}}
 	}
 	raw, err := json.Marshal(ev.Data)
 	if err != nil {

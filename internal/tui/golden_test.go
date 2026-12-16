@@ -138,9 +138,9 @@ func TestGoldenLiveThinkingHidden(t *testing.T) {
 	}
 }
 
-func TestGoldenLiveTail(t *testing.T) {
+func TestGoldenLiveLong(t *testing.T) {
 	for _, width := range goldenWidths {
-		t.Run(goldenName("live-tail", width), func(t *testing.T) {
+		t.Run(goldenName("live-long", width), func(t *testing.T) {
 			tr := newGoldenTranscript(width)
 			var builder strings.Builder
 			builder.WriteString("# First paragraph\n\n")
@@ -149,7 +149,7 @@ func TestGoldenLiveTail(t *testing.T) {
 			}
 			tr.apply(messageChunk(builder.String()))
 			tr.revealAll()
-			checkGolden(t, goldenName("live-tail", width), tr.render())
+			checkGolden(t, goldenName("live-long", width), tr.render())
 		})
 	}
 }

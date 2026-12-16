@@ -1211,3 +1211,26 @@ func deadPID(t *testing.T) int {
 	}
 	return pid
 }
+
+func TestWithinOnAbsolutePaths(t *testing.T) {
+	for _, tc := range []struct {
+		root, path string
+		want       bool
+	}{
+		{"/a", "/a", true},
+		{"/a", "/a/b", true},
+		{"/a", "/ab", false},
+		{"/a/b", "/a", false},
+		{"/", "/etc/passwd", true},
+		{"/a/", "/a/b", true},
+		{"/a", "/a/../b", false},
+		{"/a/./b", "/a/b/c", true},
+	} {
+		if got := base.Within(tc.root, tc.path); got != tc.want {
+			t.Errorf("Within(%q, %q) = %v, want %v", tc.root, tc.path, got, tc.want)
+		}
+	}
+	if n := testing.AllocsPerRun(100, func() { base.Within("/home/me/repo", "/home/me/repo/main.go") }); n != 0 {
+		t.Fatalf("Within allocates %v times", n)
+	}
+}

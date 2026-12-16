@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,8 @@ import (
 	"sync/atomic"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -431,16 +434,23 @@ type sessionState struct {
 
 	current *agent.Session
 	runtime *hostRuntime
-	entries []coding.Entry
-	stage   int
-	live    bool
-	mode    string
-	model   string
-	effort  string
-	pin     string
-	kickoff string
-	pending string
-	first   string
+	// entries are never changed in place, only replaced or appended to: what
+	// customEntries hands out is shared, not copied. gen counts their
+	// changes, and marker is the stage marker decoded at markerGen.
+	entries   []coding.Entry
+	gen       uint64
+	marker    spec.Marker
+	hasMarker bool
+	markerGen uint64
+	stage     int
+	live      bool
+	mode      string
+	model     string
+	effort    string
+	pin       string
+	kickoff   string
+	pending   string
+	first     string
 }
 
 func (s *sessionState) snapshot() Snapshot {
@@ -503,12 +513,46 @@ func (s *sessionState) entriesCopy() []coding.Entry {
 func (s *sessionState) appendEntry(entry coding.Entry) {
 	s.mu.Lock()
 	s.entries = append(s.entries, entry)
+	s.gen++
 	s.mu.Unlock()
+}
+
+// customEntries are the data of the entries of one type, shared: they are
+// never changed in place.
+func (s *sessionState) customEntries(customType string) []json.RawMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []json.RawMessage
+	for _, entry := range s.entries {
+		if entry.Type == customType {
+			out = append(out, entry.Data)
+		}
+	}
+	return out
+}
+
+// stageMarker is the session's stage marker, decoded once per change of the
+// entries.
+func (s *sessionState) stageMarker() (spec.Marker, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.markerGen != s.gen+1 {
+		var markers []json.RawMessage
+		for _, entry := range s.entries {
+			if entry.Type == workflow.MarkerType {
+				markers = append(markers, entry.Data)
+			}
+		}
+		s.marker, s.hasMarker = workflow.MarkerOf(markers)
+		s.markerGen = s.gen + 1
+	}
+	return s.marker, s.hasMarker
 }
 
 func (s *sessionState) store(entries []coding.Entry, stage int, live bool) {
 	s.mu.Lock()
 	s.entries = slices.Clone(entries)
+	s.gen++
 	s.stage = stage
 	s.live = live
 	s.mode = modeForStage(stage, live)

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
@@ -245,7 +247,7 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 		if err != nil {
 			return preparedRequest{}, err
 		}
-		body, err = json.Marshal(prepared)
+		body, err = encodeRequest(prepared, req)
 		if err != nil {
 			return preparedRequest{}, fmt.Errorf("llm: encode the request: %w", err)
 		}
@@ -264,7 +266,7 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 				wire.StreamOptions = &wireStreamOptions{IncludeUsage: true}
 			}
 		}
-		body, err = json.Marshal(wire)
+		body, err = encodeRequest(wire, req)
 		if err != nil {
 			return preparedRequest{}, fmt.Errorf("llm: encode the request: %w", err)
 		}
@@ -1146,28 +1148,72 @@ type byteBudget struct {
 	reason string
 }
 
-func newByteBudget(limit int) *byteBudget {
-	return &byteBudget{limit: limit}
+// appendWriter appends what is written to buf.
+type appendWriter struct{ buf []byte }
+
+func (w *appendWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+	return len(p), nil
 }
 
-// Write appends one whole line and reports whether it fit. A line that does not
-// fit is not written at all: a half-written line reads as if the file ended
-// mid-line, which misleads the model more than a clean cut does.
-func (b *byteBudget) Write(text string) bool {
+// encodeRequest is v as the JSON of a request, encoded into one buffer sized
+// from the conversation: json.Marshal would grow its buffer step by step and
+// then copy the result, which for a long conversation is most of a turn's
+// cost.
+func encodeRequest(v any, req ChatRequest) ([]byte, error) {
+	size := 1024
+	for _, message := range req.Messages {
+		size += len(message.Content) + 64
+		for _, call := range message.ToolCalls {
+			size += len(call.Name) + len(call.Arguments) + 64
+		}
+		for _, img := range message.Images {
+			size += len(img.Data)*4/3 + 64
+		}
+	}
+	for _, tool := range req.Tools {
+		size += len(tool.Name) + len(tool.Description) + len(tool.Parameters) + 64
+	}
+	// Escapes make text longer than its bytes; an eighth covers most.
+	// The encoder writes through its own pooled buffer into this one, sized
+	// once: given a bytes.Buffer it would grow it for the worst-case escaping
+	// of every long string. The v1 options keep the output byte for byte what
+	// json.Marshal makes.
+	out := &appendWriter{buf: make([]byte, 0, size+size/8)}
+	options := json.DefaultOptionsV1()
+	if err := jsonv2.MarshalEncode(jsontext.NewEncoder(out, options), v, options); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(out.buf, "\n"), nil
+}
+
+func newByteBudget(limit, hint int) *byteBudget {
+	return &byteBudget{limit: limit, buffer: make([]byte, 0, hint)}
+}
+
+// WriteLine appends line n, numbered as cat -n does, and reports whether it
+// fit; see Write.
+func (b *byteBudget) WriteLine(n int, text []byte) bool {
 	if b.reason != "" {
 		return false
 	}
-	remaining := b.limit - len(b.buffer)
-	if remaining <= 0 || len(text) > remaining {
+	digits := 1
+	for v := n; v >= 10; v /= 10 {
+		digits++
+	}
+	need := max(digits, 6) + 1 + len(text) + 1
+	if remaining := b.limit - len(b.buffer); remaining <= 0 || need > remaining {
 		b.SetReason("bytes")
 		return false
 	}
+	for range 6 - digits {
+		b.buffer = append(b.buffer, ' ')
+	}
+	b.buffer = strconv.AppendInt(b.buffer, int64(n), 10)
+	b.buffer = append(b.buffer, '\t')
 	b.buffer = append(b.buffer, text...)
+	b.buffer = append(b.buffer, '\n')
 	return true
-}
-
-func (b *byteBudget) String() string {
-	return string(b.buffer)
 }
 
 func (b *byteBudget) Len() int {

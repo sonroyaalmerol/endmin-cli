@@ -313,7 +313,7 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, 
 }
 
 func (h *Host) cwdWorkspace() (workspaceSet, bool) {
-	root := basepkg.ResolveLenient(h.opts.Cwd)
+	root := h.cwdRoot()
 	for _, set := range h.workspaces {
 		if set.root == root {
 			return set, true
@@ -328,17 +328,43 @@ func (h *Host) cwdWorkspace() (workspaceSet, bool) {
 // in a file when it is long. Refusing those reads leaves the model guessing
 // arguments or blind to a result. Only read tools get here, and the files
 // hold only what the gate already let through.
+// agyReadDirs are agy's folders for the model, resolved, for one session.
+type agyReadDirs struct {
+	session string
+	list    [2]string
+}
+
+// agyDirs are agy's folders for the session, resolved once per session: a
+// tool call checks its path against them, and resolving them walks every
+// link of their path.
+func (h *Host) agyDirs() *agyReadDirs {
+	id := h.SessionID()
+	if dirs := h.agyCache.Load(); dirs != nil && dirs.session == id {
+		return dirs
+	}
+	dirs := &agyReadDirs{session: id}
+	dirs.list[0] = basepkg.ResolveLenient(agent.AgyToolSchemaDir(h.agentRoot))
+	if id != "" {
+		dirs.list[1] = basepkg.ResolveLenient(agent.AgyStepDir(h.agentRoot, id))
+	}
+	h.agyCache.Store(dirs)
+	return dirs
+}
+
+// cwdRoot is the working directory resolved, once: it does not change.
+func (h *Host) cwdRoot() string {
+	h.cwdOnce.Do(func() { h.cwdResolved = basepkg.ResolveLenient(h.opts.Cwd) })
+	return h.cwdResolved
+}
+
 func (h *Host) agyRead(name, resolved string) (workspaceSet, bool) {
 	if h.agentRoot == "" || workspaceCanonical(name) != llm.ReadToolName {
 		return workspaceSet{}, false
 	}
-	dirs := []string{agent.AgyToolSchemaDir(h.agentRoot)}
-	if id := h.SessionID(); id != "" {
-		dirs = append(dirs, agent.AgyStepDir(h.agentRoot, id))
-	}
+	dirs := h.agyDirs()
 	root := ""
-	for _, dir := range dirs {
-		if dir = basepkg.ResolveLenient(dir); basepkg.Within(dir, resolved) {
+	for _, dir := range dirs.list {
+		if dir != "" && basepkg.Within(dir, resolved) {
 			root = dir
 		}
 	}
