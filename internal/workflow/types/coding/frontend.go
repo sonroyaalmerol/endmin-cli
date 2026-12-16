@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"path/filepath"
 	"strings"
 
@@ -31,10 +32,13 @@ func (e *Engine) frontendAdvice(marker spec.Marker) []string {
 		e.look.Seen() // what an earlier run left unseen is not this one's
 	}
 	project, task := e.frontendProject(marker)
-	if advice := project.Guidance(task); advice != "" {
-		return []string{advice}
+	var advice []string
+	for _, text := range []string{project.Guidance(task), design.Guidance(task)} {
+		if text != "" {
+			advice = append(advice, text)
+		}
 	}
-	return nil
+	return advice
 }
 
 // frontendGate sends a handoff back when new UI would skip its design, once

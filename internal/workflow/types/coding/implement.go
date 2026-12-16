@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"path/filepath"
 	"regexp"
@@ -195,9 +196,12 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 	}
 	edits := 0
 	tools := implementerTools(in.Cwd, in.Memory, cfg.Env)
+	studio := design.Deps{Root: in.Cwd, Watch: cfg.Watch}
 	if cfg.Browser != nil {
 		tools = append(tools, cfg.Browser.Tool())
+		studio.Renderer = cfg.Browser
 	}
+	tools = append(tools, design.New(studio).Tool())
 	own := &frontend.Look{}
 	loop := &llm.Loop{
 		Client:       client,
@@ -332,6 +336,9 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 	}
 	prompt := ImplementerPrompt(string(taskBytes), plan, params.Prompt)
 	if advice := frontend.Scan(cwd).Guidance(string(taskBytes) + "\n" + params.Prompt); advice != "" {
+		prompt += "\n\n" + advice
+	}
+	if advice := design.Guidance(string(taskBytes) + "\n" + params.Prompt); advice != "" {
 		prompt += "\n\n" + advice
 	}
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)

@@ -418,6 +418,39 @@ func clip(tree string) string {
 	return tree[:cut] + "\n[the rest is cut; snapshot a ref for one part of the page]"
 }
 
+// Render draws HTML that a tool made, width by height pixels on a transparent
+// page, and returns the PNG. It has a page of its own in which nothing runs
+// and nothing loads, so that a drawing from anywhere can be shown.
+func (b *Browser) Render(ctx context.Context, html string, width, height int) (data []byte, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.start(ctx); err != nil {
+		return nil, err
+	}
+	isolated, err := b.browser.NewContext(playwright.BrowserNewContextOptions{
+		JavaScriptEnabled: playwright.Bool(false),
+		Offline:           playwright.Bool(true),
+		AcceptDownloads:   playwright.Bool(false),
+		Viewport:          &playwright.Size{Width: width, Height: height},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("browser: open a page: %w", err)
+	}
+	defer func() { err = errors.Join(err, isolated.Close()) }()
+	page, err := isolated.NewPage()
+	if err != nil {
+		return nil, fmt.Errorf("browser: open a page: %w", err)
+	}
+	if err := page.SetContent(html, playwright.PageSetContentOptions{WaitUntil: playwright.WaitUntilStateLoad}); err != nil {
+		return nil, fmt.Errorf("browser: draw: %w", err)
+	}
+	data, err = page.Screenshot(playwright.PageScreenshotOptions{OmitBackground: playwright.Bool(true)})
+	if err != nil {
+		return nil, fmt.Errorf("browser: draw: %w", err)
+	}
+	return data, nil
+}
+
 // ScreenshotDir is where a browser with dir as its Deps.Dir saves screenshots.
 func ScreenshotDir(dir string) string { return filepath.Join(dir, "screenshots") }
 

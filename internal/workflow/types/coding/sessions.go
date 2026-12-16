@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"maps"
 	"os"
 	"slices"
@@ -119,6 +121,10 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 		ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact:
 		return nil, nil
 	}
+	// Looking at pages and drawing changes nothing in the project.
+	if ev.ToolName == browser.Name || ev.ToolName == design.Name && !writesDesign(ev.Input) {
+		return nil, nil
+	}
 	switch ev.ToolName {
 	case ToolDiscoverWorkerName:
 		block, input := bindStageWorker(marker, ev.Input)
@@ -190,6 +196,11 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 		}
 	}
 	return e.preExecuteBlock(marker, ev.ToolName), nil
+}
+
+func writesDesign(input map[string]any) bool {
+	action, ok := input["action"].(string)
+	return !ok || design.Writes(action)
 }
 
 func (e *Engine) adhocGate(ev ToolCallEvent) *workflow.Block {
