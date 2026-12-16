@@ -399,7 +399,10 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	if err != nil {
 		return workspaceSet{}, fmt.Errorf("%w: %s", llm.ErrPathEscape, path)
 	}
-	resolved := basepkg.ResolveLenient(absolute)
+	resolved, err := basepkg.ResolveUnder(set.root, absolute, true)
+	if err != nil {
+		resolved = absolute
+	}
 	if agyFiles, ok := h.agyRead(name, resolved); ok {
 		return agyFiles, nil
 	}
@@ -445,6 +448,17 @@ func (h *Host) outsideReadable(resolved string) bool {
 		}
 	}
 	return basepkg.OutsideReadable(resolved)
+}
+
+// hasRelativePath says whether input has a relative path workspaceParams
+// would change.
+func hasRelativePath(input map[string]any) bool {
+	for _, key := range inputPathKeys {
+		if value, ok := input[key].(string); ok && value != "" && !filepath.IsAbs(value) {
+			return true
+		}
+	}
+	return false
 }
 
 func workspaceParams(input map[string]any, root string) map[string]any {
@@ -517,9 +531,14 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if !ok {
 		return coding.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
-	params, err := json.Marshal(workspaceParams(input, base.root))
-	if err != nil {
-		return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+	// The arguments go to the tool as the model sent them unless they had
+	// to change: rewritten by the workflow, or a relative path that has to
+	// name the working directory for a tool rooted elsewhere.
+	params := args
+	if rewritten != nil || set.root != base.root && hasRelativePath(input) {
+		if params, err = json.Marshal(workspaceParams(input, base.root)); err != nil {
+			return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		}
 	}
 	// Placeholders in what it writes become values again here.
 	params, err = llm.RestoreArgs(host.toModel, set.root, name, params)

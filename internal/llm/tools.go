@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -150,7 +151,7 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 		target = filepath.Join(w.root, target)
 	}
 	if mustExist {
-		resolved, err := base.ResolveExisting(target)
+		resolved, err := base.ResolveUnder(w.root, target, false)
 		if err != nil {
 			return "", err
 		}
@@ -159,7 +160,10 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 		}
 		return resolved, nil
 	}
-	resolved := base.ResolveLenient(target)
+	resolved, err := base.ResolveUnder(w.root, target, true)
+	if err != nil {
+		resolved = target
+	}
 	if !base.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
 		return "", fmt.Errorf("%w: %s; the allowed root is %s", ErrPathEscape, arg, w.root)
 	}
@@ -293,14 +297,16 @@ func writeTool(w workspace) Tool {
 	}
 }
 
+// argOptions decode tool arguments as encoding/json does, refusing fields
+// the tool does not have. They are joined once: joining allocates.
+var argOptions = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(true))
+
 func DecodeArgs(args json.RawMessage, target any) error {
-	trimmed := strings.TrimSpace(string(args))
-	if trimmed == "" {
-		trimmed = "{}"
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 {
+		trimmed = []byte("{}")
 	}
-	dec := json.NewDecoder(strings.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(target); err != nil {
+	if err := jsonv2.Unmarshal(trimmed, target, argOptions); err != nil {
 		return fmt.Errorf("the tool arguments are not valid: %w", err)
 	}
 	return nil

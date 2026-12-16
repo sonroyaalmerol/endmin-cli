@@ -1234,3 +1234,33 @@ func TestWithinOnAbsolutePaths(t *testing.T) {
 		t.Fatalf("Within allocates %v times", n)
 	}
 }
+
+func TestResolveUnderMatchesAFullResolve(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "a", "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a", "b", "f.go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "a", "out")); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"a/b/f.go", "a/b", "a/out/x", "a/out", "a/missing/z", "a/b/../b/f.go", "."} {
+		path := filepath.Join(root, rel)
+		for _, lenient := range []bool{true, false} {
+			want, wantErr := base.ResolveExisting(path)
+			if lenient {
+				want, wantErr = base.ResolveLenient(path), nil
+			}
+			got, err := base.ResolveUnder(root, path, lenient)
+			if got != want || (err == nil) != (wantErr == nil) {
+				t.Errorf("ResolveUnder(%s, lenient %v) = %q, %v; want %q, %v", rel, lenient, got, err, want, wantErr)
+			}
+		}
+	}
+}

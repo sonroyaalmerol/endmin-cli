@@ -93,6 +93,28 @@ func ResolveLenient(path string) string {
 	return resolved
 }
 
+// ResolveUnder resolves path as ResolveExisting does, or ResolveLenient with
+// lenient, when root is already resolved: a path below root is looked at only
+// from root on, one Lstat per part of it below root instead of a walk from
+// "/". When a part below root is a link or is missing, it resolves path in
+// full, as those do.
+func ResolveUnder(root, path string, lenient bool) (string, error) {
+	path = filepath.Clean(path)
+	if root == "" || !filepath.IsAbs(path) || runtime.GOOS == "windows" || !Within(root, path) {
+		return resolve(path, lenient)
+	}
+	for i := len(root) + 1; i <= len(path); i++ {
+		if i < len(path) && !os.IsPathSeparator(path[i]) {
+			continue
+		}
+		info, err := os.Lstat(path[:i])
+		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
+			return resolve(path, lenient)
+		}
+	}
+	return path, nil
+}
+
 func resolve(path string, lenient bool) (string, error) {
 	suffix := ""
 	current := path

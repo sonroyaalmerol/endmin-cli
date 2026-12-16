@@ -899,10 +899,6 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	case widthClipped:
 		reason = "line-width"
 	}
-	total := strconv.Itoa(lineNo)
-	if scanTruncated {
-		total = "≥" + total
-	}
 	sizeShown := size
 	if sizeShown < 0 {
 		sizeShown = bytesRead
@@ -911,15 +907,29 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	if lineStart == 0 {
 		lineStart = args.Offset
 	}
-	// An empty body has no line range to report; printing "5-0" would look like
-	// a real, inverted range.
-	span := strconv.Itoa(lineStart) + "-" + strconv.Itoa(lastShown)
-	if lastShown < lineStart {
-		span = "0"
-	}
 	// The footer goes after the last line, which ends in a newline, in the
-	// same buffer: the output is copied nowhere.
-	out := fmt.Appendf(budget.buffer, "[lines %s of %s | bytes shown %d of %d | truncated: %s]", span, total, shownBytes, sizeShown, reason)
+	// same buffer, number by number: the output is copied nowhere.
+	out := append(budget.buffer, "[lines "...)
+	if lastShown < lineStart {
+		// An empty body has no line range; "5-0" would read as a real one.
+		out = append(out, '0')
+	} else {
+		out = strconv.AppendInt(out, int64(lineStart), 10)
+		out = append(out, '-')
+		out = strconv.AppendInt(out, int64(lastShown), 10)
+	}
+	out = append(out, " of "...)
+	if scanTruncated {
+		out = append(out, "≥"...)
+	}
+	out = strconv.AppendInt(out, int64(lineNo), 10)
+	out = append(out, " | bytes shown "...)
+	out = strconv.AppendInt(out, int64(shownBytes), 10)
+	out = append(out, " of "...)
+	out = strconv.AppendInt(out, sizeShown, 10)
+	out = append(out, " | truncated: "...)
+	out = append(out, reason...)
+	out = append(out, ']')
 	return base.Own(out), nil
 }
 
