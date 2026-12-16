@@ -399,6 +399,9 @@ func (a *ui) cycleModels() []string {
 	all := make([]string, 0, len(a.models))
 	known := make(map[string]bool, len(a.models))
 	for _, model := range a.models {
+		if !writes(model.ID) {
+			continue
+		}
 		all = append(all, model.ID)
 		known[model.ID] = true
 	}

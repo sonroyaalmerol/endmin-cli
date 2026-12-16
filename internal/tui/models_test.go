@@ -146,7 +146,7 @@ func TestModelSelectorRows(t *testing.T) {
 	m.ui.opts.Config = newFakeConfig().seedChain("primary", "openai/gpt")
 	m.ui.openModelSelector()
 	view := stripped(m.ui.topSelector().Render(80))
-	for _, want := range []string{autoModelLabel, "→ ✓ glm", "[zai]", "default", "Model Name: GLM", "fast", "(2/3)", modelSelectorHint} {
+	for _, want := range []string{autoModelLabel, "→ ✓ glm", "[zai]", "default", "GLM", "fast", "(2/3)", modelSelectorHint} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view = %q, want %q", view, want)
 		}

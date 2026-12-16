@@ -118,6 +118,30 @@ func modelLabel(row modelRow) string {
 	return row.ID
 }
 
+// The kinds of model, beside those that chat.
+const (
+	kindDecision = "decision"
+	kindAgent    = "agent"
+
+	decisionDoc = "Decision model: answers the classifier's questions with probabilities and writes no text, so it can only be the classifier."
+	agentDoc    = "Agent: runs its own tools and requests, through its own login."
+)
+
+// modelKind says what a model is when it is not one that chats.
+func modelKind(id string) string {
+	switch {
+	case spec.IsDecisionModel(id):
+		return kindDecision
+	case spec.IsAntigravity(id):
+		return kindAgent
+	}
+	return ""
+}
+
+// writes says whether a model can hold a conversation, which every role but
+// the classifier needs.
+func writes(id string) bool { return !spec.IsDecisionModel(id) }
+
 func modelTag(row modelRow) string {
 	if row.Unavailable {
 		return "[unavailable]"
@@ -125,19 +149,28 @@ func modelTag(row modelRow) string {
 	if row.Provider == "" {
 		return ""
 	}
+	if kind := modelKind(row.ID); kind != "" {
+		return "[" + row.Provider + " · " + kind + "]"
+	}
 	return "[" + row.Provider + "]"
 }
 
 func modelDoc(row modelRow) string {
-	parts := make([]string, 0, 3)
+	parts := make([]string, 0, 4)
 	if row.Unavailable {
-		parts = append(parts, "not in the current model list")
+		parts = append(parts, "Not in the current model list.")
 	}
 	if row.Name != "" {
-		parts = append(parts, "Model Name: "+row.Name)
+		parts = append(parts, row.Name+".")
 	}
-	if row.Description != "" {
-		parts = append(parts, row.Description)
+	if row.Description != "" && row.Description != row.Name {
+		parts = append(parts, strings.TrimSuffix(row.Description, ".")+".")
+	}
+	switch modelKind(row.ID) {
+	case kindDecision:
+		parts = append(parts, decisionDoc)
+	case kindAgent:
+		parts = append(parts, agentDoc)
 	}
 	return strings.Join(parts, " ")
 }
@@ -183,6 +216,10 @@ func (a *ui) modelSelectorItems() []DialogItem {
 		})
 	}
 	for _, row := range rows {
+		// The main thread needs a model that writes.
+		if !writes(row.ID) {
+			continue
+		}
 		item := DialogItem{
 			ID:      row.ID,
 			Label:   modelLabel(row),
@@ -294,7 +331,8 @@ func (a *ui) refreshOpenModelLists() {
 		return
 	}
 	if sel := a.selectorByID(dialogScopedAdd); sel != nil {
-		sel.SetItemsKeep(scopedAddItems(a.scopedCandidates(r)))
+		slot, _ := slotByRole(a.scopedSlots(), r)
+		sel.SetItemsKeep(scopedAddItems(a.scopedCandidates(r), r, slot.List))
 	}
 }
 

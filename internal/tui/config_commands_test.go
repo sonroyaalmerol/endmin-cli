@@ -679,3 +679,40 @@ func TestCycleModelSkipsUnknownScopedModels(t *testing.T) {
 func spaceKey() tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: tea.KeySpace}
 }
+
+func decisionRows() []modelRow {
+	return []modelRow{
+		{ID: "test/one", Provider: "test"},
+		{ID: "ollama-cloud/clef", Provider: "ollama-cloud"},
+		{ID: "antigravity/g1", Provider: "antigravity"},
+	}
+}
+
+func TestDecisionModelsAreOfferedOnlyWhereTheyWork(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m.ui.rows = decisionRows()
+	m.ui.models = rowsToModels(m.ui.rows)
+	if ids := itemIDs(m.ui.modelSelectorItems()); slices.Contains(ids, "ollama-cloud/clef") {
+		t.Fatalf("the main model can be a decision model: %v", ids)
+	}
+	if ring := m.ui.cycleModels(); slices.Contains(ring, "ollama-cloud/clef") {
+		t.Fatalf("Ctrl+P cycles onto a decision model: %v", ring)
+	}
+	implementer := scopedAddItems(m.ui.scopedCandidates(spec.Implementer), spec.Implementer, nil)
+	if slices.Contains(itemIDs(implementer), "ollama-cloud/clef") {
+		t.Fatalf("the implementer is offered a decision model: %v", itemIDs(implementer))
+	}
+	classifier := scopedAddItems(m.ui.scopedCandidates(spec.Classifier), spec.Classifier, []string{"test/one"})
+	if classifier[0].ID != "ollama-cloud/clef" || classifier[0].Value != "recommended" || !strings.Contains(classifier[0].Tag, "decision") {
+		t.Fatalf("the classifier's first offer is %+v, want the decision model, recommended", classifier[0])
+	}
+	if one := classifier[slices.IndexFunc(classifier, func(item DialogItem) bool { return item.ID == "test/one" })]; !one.Current || one.Value != "in pool" {
+		t.Fatalf("a model in the pool is not marked: %+v", one)
+	}
+	if !strings.Contains(scopedKeyError(spec.Implementer, "ollama-cloud/clef"), "only the classifier") {
+		t.Fatalf("typing a decision model for the implementer says %q", scopedKeyError(spec.Implementer, "ollama-cloud/clef"))
+	}
+	if got := appendModel([]string{"a/b"}, "a/b"); len(got) != 1 {
+		t.Fatalf("a model was added to a pool twice: %v", got)
+	}
+}

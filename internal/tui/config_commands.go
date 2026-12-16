@@ -786,7 +786,6 @@ func scopedItems(slots []settings.ConfigSlot, session string) []DialogItem {
 		items = append(items, DialogItem{
 			ID:     r.String(),
 			Label:  r.Spec().Label,
-			Tag:    "[" + r.String() + "]",
 			Value:  scopedEffective(r, slots, session),
 			Doc:    scopedHintFor(r),
 			Search: r.String() + " " + r.Spec().Label,
@@ -884,15 +883,30 @@ func (a *ui) scopedCandidates(r spec.Role) []modelRow {
 	return out
 }
 
-func scopedAddItems(rows []modelRow) []DialogItem {
+// scopedAddItems lists the models a pool may take. Those in it already are
+// marked, and for the classifier the decision models, which suit it best,
+// come first.
+func scopedAddItems(rows []modelRow, r spec.Role, pool []string) []DialogItem {
 	items := make([]DialogItem, 0, len(rows)+1)
 	for _, row := range rows {
-		items = append(items, DialogItem{
+		item := DialogItem{
 			ID:     row.ID,
 			Label:  modelLabel(row),
 			Tag:    modelTag(row),
 			Doc:    modelDoc(row),
-			Search: row.ID + " " + row.Name + " " + row.Description,
+			Search: row.ID + " " + row.Name + " " + row.Description + " " + modelKind(row.ID),
+		}
+		switch {
+		case slices.Contains(pool, row.ID):
+			item.Current, item.Value = true, "in pool"
+		case r == spec.Classifier && !writes(row.ID):
+			item.Value = "recommended"
+		}
+		items = append(items, item)
+	}
+	if r == spec.Classifier {
+		slices.SortStableFunc(items, func(a, b DialogItem) int {
+			return boolOrder(!writes(b.ID), !writes(a.ID))
 		})
 	}
 	items = append(items, DialogItem{ID: scopedCustom, Label: "custom…", Doc: "type a provider/id"})
@@ -900,27 +914,35 @@ func scopedAddItems(rows []modelRow) []DialogItem {
 }
 
 // scopedAllows says whether the role may use the model.
+// scopedAllows matches spec.ModelConfig.Validate: agy models only where the
+// role allows them, decision models only for the classifier.
 func scopedAllows(r spec.Role, key string) bool {
+	if !writes(key) && r != spec.Classifier {
+		return false
+	}
 	return r.Spec().Antigravity || !spec.IsAntigravity(key)
 }
 
-func scopedKeyError(r spec.Role) string {
-	if r.Spec().Antigravity {
-		return "model must be " + scopedKeyFormat
+func scopedKeyError(r spec.Role, key string) string {
+	switch {
+	case !writes(key) && r != spec.Classifier:
+		return key + " is a decision model, which writes no text: only the classifier can use it"
+	case !r.Spec().Antigravity && spec.IsAntigravity(key):
+		return "the " + r.String() + " cannot use antigravity models"
 	}
-	return "model must be " + scopedKeyFormat + " and must not be an antigravity model"
+	return "model must be " + scopedKeyFormat
 }
 
 func (a *ui) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) tea.Cmd {
 	a.scopedName = r.String()
-	items := scopedAddItems(a.scopedCandidates(r))
+	items := scopedAddItems(a.scopedCandidates(r), r, slot.List)
 	a.chooseKeepID(dialogScopedAdd, "Add to "+r.Spec().Label, items, true, func(item DialogItem) tea.Cmd {
 		if item.ID == scopedCustom {
 			a.ask("model "+scopedKeyFormat, false, "", func(value string) tea.Cmd {
 				value = strings.TrimSpace(value)
 				if !validScopedKey(value) || !scopedAllows(r, value) {
 					return func() tea.Msg {
-						return configResultMsg{level: "error", text: scopedKeyError(r), next: func() tea.Cmd {
+						return configResultMsg{level: "error", text: scopedKeyError(r, value), next: func() tea.Cmd {
 							return a.openScopedMenu(r)
 						}}
 					}
@@ -1012,8 +1034,23 @@ func (a *ui) resetAllChains() tea.Cmd {
 	}
 }
 
+// appendModel adds id to a pool, once.
 func appendModel(list []string, id string) []string {
+	if slices.Contains(list, id) {
+		return list
+	}
 	return append(append([]string(nil), list...), id)
+}
+
+// boolOrder sorts true before false.
+func boolOrder(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
 }
 
 func validScopedKey(key string) bool {
