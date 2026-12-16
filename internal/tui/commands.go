@@ -6,7 +6,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"errors"
 	"fmt"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"os"
 	"path/filepath"
@@ -263,7 +262,7 @@ func (a *ui) exportCommand(arg string) tea.Cmd {
 	if defaultPath {
 		path = filepath.Join(a.opts.Cwd, "endmin-session-"+a.exportID()+".md")
 	}
-	text := ansi.Strip(strings.Join(a.committed, "\n\n"))
+	text := strings.Join(a.committed, "\n\n")
 	if defaultPath {
 		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {

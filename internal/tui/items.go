@@ -84,6 +84,10 @@ type chatBase struct {
 	cache  cachedRender
 }
 
+// releaseRender drops the kept render: the transcript keeps the rows made
+// from it, and a new width renders again.
+func (b *chatBase) releaseRender() { b.cache = cachedRender{} }
+
 func newBase(c *Common, md *Markdown, model string) chatBase {
 	return chatBase{Versioned: &Versioned{}, common: c, md: md, id: newID(), model: model}
 }
@@ -150,6 +154,15 @@ func (s *streamItem) Append(text string) {
 	s.buf = append(s.buf, text...)
 	s.text = base.Own(s.buf)
 	s.Bump()
+}
+
+// SetFinal marks the text finished, and then keeps it at its size: the
+// room the buffer kept to grow in is not needed any more.
+func (s *streamItem) SetFinal(value bool) {
+	if value && cap(s.buf) > len(s.text)+len(s.text)/8 {
+		s.text, s.buf = strings.Clone(s.text), nil
+	}
+	s.chatBase.SetFinal(value)
 }
 
 // restore fills the item with finished text that needs no reveal.

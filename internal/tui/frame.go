@@ -98,7 +98,8 @@ func (a *ui) commitCmd() tea.Cmd {
 	}
 	a.persistBlocks(persisted)
 	if text := a.tr.RenderSettled(a.width); text != "" {
-		a.committed = append(a.committed, text)
+		// Only /export reads it, without the styling: kept plain.
+		a.committed = append(a.committed, plainBlock(text))
 	}
 	a.trimTranscript()
 	return nil

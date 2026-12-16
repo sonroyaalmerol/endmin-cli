@@ -105,7 +105,7 @@ func TestSessionInfoShowsNameDriverAndSettings(t *testing.T) {
 
 func TestExportCommandWritesAFile(t *testing.T) {
 	m, _ := newDialogApp(t)
-	m.committed = []string{"\x1b[31mred\x1b[0m block", "second block"}
+	m.committed = []string{"red block", "second block"}
 	path := filepath.Join(t.TempDir(), "out.md")
 	m = runCommand(t, m, "/export "+path)
 	data, err := os.ReadFile(path)

@@ -685,9 +685,17 @@ func (c *Chat) blockRows(item ListItem, width, inner int, label string) []string
 	rows := WrapRows(text, width)
 	if cacheable {
 		c.blocks[item] = cachedBlock{width: width, version: version, label: label, rows: rows}
+		// A finished item is held once, as these rows, not also as its
+		// rendered text.
+		if releaser, ok := item.(renderReleaser); ok && ready(item) {
+			releaser.releaseRender()
+		}
 	}
 	return rows
 }
+
+// renderReleaser is an item that can drop the render it keeps.
+type renderReleaser interface{ releaseRender() }
 
 // liveRower is an item that lays out its rows itself while it streams, so
 // that a frame does not lay out what has not changed.

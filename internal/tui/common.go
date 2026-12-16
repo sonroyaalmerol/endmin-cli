@@ -260,7 +260,7 @@ func (m *Markdown) Render(text string, width int) string {
 	if err != nil {
 		return strings.TrimRight(text, "\n")
 	}
-	return strings.TrimRight(out, "\n")
+	return strings.TrimRight(compactANSI(out), "\n")
 }
 
 const animTickDelay = 33 * time.Millisecond

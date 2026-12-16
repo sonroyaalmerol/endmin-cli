@@ -253,7 +253,7 @@ func (a *ui) settleTranscript() []ListItem {
 	}
 	a.persistBlocks(persisted)
 	if text := a.tr.RenderSettled(a.width); text != "" {
-		a.committed = append(a.committed, text)
+		a.committed = append(a.committed, plainBlock(text))
 	}
 	a.trimTranscript()
 	return items
