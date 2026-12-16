@@ -304,7 +304,7 @@ func (r *agyRunner) RunCommand(ctx context.Context, name string, args []string) 
 	if err := ctx.Err(); err != nil {
 		return CommandOutput{}, err
 	}
-	if name != "agy" || !slices.Equal(args, []string{"models"}) {
+	if name != "agy" || !slices.Equal(args, AgyArgs("models")) {
 		return CommandOutput{}, errors.New("unexpected command " + name)
 	}
 	return r.out, r.err

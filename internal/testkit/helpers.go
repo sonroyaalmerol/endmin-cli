@@ -222,6 +222,31 @@ func WriteAgyStub(t *testing.T) string {
 	return dir
 }
 
+// RunWithoutAgy runs a package's tests with an agy that only fails in front of
+// the real one, which would use the developer's account and fill its folders.
+func RunWithoutAgy(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "endmin-no-agy-")
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			panic(err)
+		}
+	}()
+	name, body := "agy", "#!/bin/sh\nexit 1\n"
+	if runtime.GOOS == "windows" {
+		name, body = "agy.cmd", "@exit /b 1\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
+		panic(err)
+	}
+	return m.Run()
+}
+
 // RequireGit skips the test when git is not on PATH.
 func RequireGit(t *testing.T) {
 	t.Helper()

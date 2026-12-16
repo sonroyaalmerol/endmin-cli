@@ -417,11 +417,14 @@ func clip(tree string) string {
 	return tree[:cut] + "\n[the rest is cut; snapshot a ref for one part of the page]"
 }
 
+// ScreenshotDir is where a browser with dir as its Deps.Dir saves screenshots.
+func ScreenshotDir(dir string) string { return filepath.Join(dir, "screenshots") }
+
 // screenshot is the visible page, or the element ref, as an image for a model that can see, kept
 // as a file too. The viewport, not the whole page: a tall page would come
 // back too small to read.
 func (b *Browser) screenshot(ref string) (string, []llm.Image, error) {
-	dir := filepath.Join(b.deps.Dir, "screenshots")
+	dir := ScreenshotDir(b.deps.Dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, err
 	}

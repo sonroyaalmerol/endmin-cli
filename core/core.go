@@ -88,6 +88,7 @@ type Core struct {
 	// cached `agy models` result, so listing models must reuse this instance
 	// instead of building a new catalog — and a new subprocess — per request.
 	agyCatalogOnce sync.Once
+	tidier         tidier
 	agyCatalog     *spec.AgyCatalog
 
 	// quota caches each provider's quota report, so a footer refreshing
@@ -272,6 +273,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		c.mu.Unlock()
 		return nil, ErrClosed
 	}
+	c.startTidying(ctx)
 	c.mu.Unlock()
 	cwd, err := base.Cwd(task.Cwd)
 	if err != nil {
@@ -784,6 +786,7 @@ func (c *Core) Close(ctx context.Context) error {
 		return nil
 	}
 	c.closed = true
+	c.tidier.stop()
 	runs := make([]*Run, 0, len(c.runs))
 	for _, run := range c.runs {
 		runs = append(runs, run)
@@ -795,6 +798,7 @@ func (c *Core) Close(ctx context.Context) error {
 	for _, run := range runs {
 		err = errors.Join(err, run.Close(ctx))
 	}
+	c.tidier.wg.Wait()
 	return err
 }
 

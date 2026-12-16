@@ -644,3 +644,33 @@ func TestCancelKeepsTheReadThatFinished(t *testing.T) {
 		t.Fatalf("results = %q", got)
 	}
 }
+
+func TestOnlySessionsWithoutAPromptAreReportedUnused(t *testing.T) {
+	var unused []string
+	rt, err := agent.New(t.Context(), agent.Options{
+		Starter: agent.APIStarter(agent.APIOptions{Client: &fakeCompleter{}, Models: []string{"openai/gpt-5"}, Default: "openai/gpt-5"}),
+		Unused:  func(ids []string) { unused = ids },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for range 2 {
+		session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ids) == 0 {
+			if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("hello")}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ids = append(ids, session.ID())
+	}
+	if err := rt.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(unused, ids[1:]) {
+		t.Fatalf("unused = %v, want %v", unused, ids[1:])
+	}
+}

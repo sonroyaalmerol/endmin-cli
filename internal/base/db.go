@@ -362,6 +362,36 @@ func (db *DB) Compact() (err error) {
 	return db.compactLocked()
 }
 
+// DropBuckets deletes whole buckets and the space they take.
+func (db *DB) DropBuckets(names ...string) (err error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.closed {
+		return ErrDBClosed
+	}
+	unlock, err := LockFile(db.path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, unlock())
+	}()
+	if err := db.refresh(true); err != nil {
+		return err
+	}
+	found := false
+	for _, name := range names {
+		if _, ok := db.index[name]; ok {
+			delete(db.index, name)
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return db.compactLocked()
+}
+
 func (db *DB) compactLocked() error {
 	tmp := db.path + ".tmp"
 	file, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)

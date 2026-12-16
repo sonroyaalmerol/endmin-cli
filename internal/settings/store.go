@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io/fs"
@@ -647,7 +648,7 @@ func (s *SessionStore) List(cwd string, all bool) ([]SessionInfo, error) {
 				continue
 			}
 			name := entry.Name()
-			if strings.HasSuffix(name, lockSuffix) || !strings.HasSuffix(name, journalSuffix) {
+			if !isJournal(name) {
 				continue
 			}
 			path := filepath.Join(dir, name)
@@ -702,16 +703,22 @@ func readInfo(path string, entry fs.DirEntry) (SessionInfo, error) {
 		Created:  header.Created,
 		Modified: stat.ModTime(),
 		Size:     stat.Size(),
-		InUse:    journalInUse(path),
+		InUse:    journalInUse(strings.TrimSuffix(path, housekeep.Suffix)),
 	}, nil
 }
 
 var nameMarker = []byte(`"` + recordName + `"`)
 
 func readTitle(path, fallback string) string {
-	file, err := os.Open(path)
+	file, err := housekeep.Open(path)
 	if err != nil {
 		return fallback
+	}
+	if len(file.Note) > 0 {
+		if err := file.Close(); err != nil {
+			return fallback
+		}
+		return string(file.Note)
 	}
 	reader := bufio.NewReaderSize(file, 8192)
 	title := fallback
@@ -742,7 +749,7 @@ func readTitle(path, fallback string) string {
 }
 
 func readHeader(path string) (SessionHeader, error) {
-	file, err := os.Open(path)
+	file, err := housekeep.Open(path)
 	if err != nil {
 		return SessionHeader{}, err
 	}

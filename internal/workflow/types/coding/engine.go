@@ -107,7 +107,7 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 	if doer == nil {
 		doer = llm.DefaultDoer()
 	}
-	web := browser.New(browser.Deps{Approver: browserApprover(host), Dir: filepath.Join(agentDir, "playwright")})
+	web := browser.New(browser.Deps{Approver: browserApprover(host), Dir: browserDir(agentDir)})
 	look := &frontend.Look{}
 	deps := Deps{
 		Host:     host,
@@ -136,6 +136,11 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		baselines:      map[string]workflow.CheckReport{},
 	}
 }
+
+func browserDir(agentDir string) string { return filepath.Join(agentDir, "playwright") }
+
+// ScreenshotDir is where the browser tool saves what it showed the model.
+func ScreenshotDir(agentDir string) string { return browser.ScreenshotDir(browserDir(agentDir)) }
 
 func Describe(models spec.ModelConfig) Description {
 	return Description{Tools: toolSpecs(models), Commands: commandSpecs()}

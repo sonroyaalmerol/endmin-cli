@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
+	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -442,7 +443,7 @@ func RecentLogs(agentDir string, limit int) ([]LogFile, error) {
 			return nil
 		}
 		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".log") {
+			if entry.IsDir() || !strings.HasSuffix(strings.TrimSuffix(entry.Name(), housekeep.Suffix), ".log") {
 				continue
 			}
 			path := filepath.Join(dir, entry.Name())
@@ -506,7 +507,7 @@ func (m *Monitor) BrowseLogs(ctx context.Context) error {
 	labels := make([]string, 0, len(logs))
 	paths := make(map[string]string, len(logs))
 	for _, log := range logs {
-		content, err := os.ReadFile(log.Path)
+		content, err := housekeep.ReadFile(log.Path)
 		if err != nil {
 			return err
 		}
@@ -525,7 +526,7 @@ func (m *Monitor) BrowseLogs(ctx context.Context) error {
 	if path == "" {
 		return nil
 	}
-	content, err := os.ReadFile(path)
+	content, err := housekeep.ReadFile(path)
 	if err != nil {
 		return err
 	}

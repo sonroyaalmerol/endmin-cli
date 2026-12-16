@@ -155,6 +155,9 @@ func (r *Runtime) registerSession(ctx context.Context, cwd string, opts SessionO
 		return nil, ErrClosed
 	}
 	r.sessions[session.id] = session
+	if opts.ResumeID == "" {
+		r.blank[session.id] = struct{}{}
+	}
 	r.mu.Unlock()
 	if opts.Mode != "" {
 		if err := session.SetMode(ctx, opts.Mode); err != nil {
@@ -301,6 +304,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.St
 	mode := s.mode
 	model := s.model
 	s.mu.Unlock()
+	s.rt.used(s.id)
 	s.rt.emit(Event{
 		Type:      EventTurnStart,
 		SessionID: s.id,
@@ -623,6 +627,12 @@ func (s *Session) release() {
 	s.mu.Unlock()
 	s.markDead()
 	s.rt.releaseSession(s.id)
+}
+
+func (r *Runtime) used(id string) {
+	r.mu.Lock()
+	delete(r.blank, id)
+	r.mu.Unlock()
 }
 
 func (r *Runtime) releaseSession(id string) {

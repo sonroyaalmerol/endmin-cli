@@ -401,7 +401,12 @@ func (c *Core) newRuntimeFromSpec(ctx context.Context, spec agent.RuntimeSpec, c
 	if c.opts.withoutScratch {
 		scratchDir = ""
 	}
+	var unused func([]string)
+	if spec.GeminiDir != "" {
+		unused = c.noteUnusedSessions
+	}
 	return agent.New(ctx, agent.Options{
+		Unused:            unused,
 		Path:              spec.Path,
 		Args:              spec.Args,
 		RawArgs:           spec.RawArgs,

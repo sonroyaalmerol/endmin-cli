@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/tui"
@@ -158,11 +159,22 @@ func isTTY(file *os.File) bool {
 	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
 }
 
+// maxLogSize is how large endmin-cli.log gets before the next start sets it
+// aside; old ones are compressed and then deleted.
+const maxLogSize = 5 << 20
+
 func openTUILog(agentDir string) (*os.File, error) {
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		return nil, err
 	}
-	return os.OpenFile(filepath.Join(agentDir, "endmin-cli.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	path := filepath.Join(agentDir, "endmin-cli.log")
+	// On Windows another endmin-cli may hold it open; a later start rotates it.
+	rotateErr := housekeep.Rotate(path, maxLogSize, time.Now())
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, errors.Join(err, rotateErr)
+	}
+	return file, nil
 }
 
 // acpProvider turns --acp-command and --acp-arg into one ephemeral acp provider.

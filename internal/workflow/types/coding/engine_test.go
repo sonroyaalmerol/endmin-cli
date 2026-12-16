@@ -572,7 +572,7 @@ func TestGuardrails_DiscoverWorkerExplore(t *testing.T) {
 		t.Fatalf("explored = %+v", explored)
 	}
 	for _, call := range e.runner.Calls() {
-		if call.Name == "agy" && call.Args[0] != "usage" && call.Args[0] != "models" {
+		if call.Name == "agy" && !slices.Contains(call.Args, "usage") && !slices.Contains(call.Args, "models") {
 			t.Fatalf("exploration without review intent must not go to Antigravity: %q", call.Args)
 		}
 	}

@@ -164,7 +164,7 @@ func InstallAgyAgent(agentDir, home string, spec AgyAgentSpec, runID string) (pr
 	}()
 	geminiDir := filepath.Join(base, "agy", "gemini")
 	agentsDir := filepath.Join(geminiDir, "config", "agents", spec.Name)
-	logsDir := filepath.Join(base, "agy", "logs")
+	logsDir := AgyLogDir(base)
 	for _, dir := range []string{agentsDir, logsDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return AgyProfile{}, fmt.Errorf("agyagent: create %s: %w", dir, err)
@@ -562,8 +562,9 @@ func (b *antigravityBackend) ExecuteWorker(ctx context.Context, req WorkerReques
 // workerArgs renders the agy argv for one worker turn. The model leads so the
 // remaining flags can grow without changing how a model is addressed.
 func (b *antigravityBackend) workerArgs(req WorkerRequest, model, prompt string) []string {
-	args := make([]string, 0, 12+2*len(req.AddDirs)+len(b.provider.Args))
+	args := make([]string, 0, 14+2*len(req.AddDirs)+len(b.provider.Args))
 	args = append(args, agyModelFlag, model)
+	args = append(args, specpkg.AgyArgs()...)
 	args = append(args, b.provider.Args...)
 	if req.Timeout > 0 {
 		args = append(args, agyPrintTimeout, fmt.Sprintf(agyPrintTimeoutSf, int(req.Timeout/time.Second)))
@@ -666,7 +667,7 @@ func (b *antigravityBackend) Quota(ctx context.Context) ([]QuotaGroup, error) {
 	if ok, why := b.allowed(); !ok {
 		return nil, fmt.Errorf("backend: %s: %s", b.name, why)
 	}
-	out, err := agyCatalogRunner{backend: b}.RunCommand(ctx, "", []string{"usage", "--json"})
+	out, err := agyCatalogRunner{backend: b}.RunCommand(ctx, "", specpkg.AgyArgs("usage", "--json"))
 	if err != nil {
 		return nil, fmt.Errorf("backend: %s: agy usage: %w", b.name, err)
 	}
@@ -734,4 +735,25 @@ func quotaSlug(name string) string {
 	return strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	}), "-")
+}
+
+// AgyLogDir is where the agy processes of sessions write their logs.
+func AgyLogDir(agentDir string) string { return filepath.Join(agentDir, "agy", "logs") }
+
+var agySessionID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// AgyConversationUnchanged says whether agy has a conversation for the session
+// and wrote nothing to it after the given time.
+func AgyConversationUnchanged(agentDir, sessionID string, after time.Time) bool {
+	if !agySessionID.MatchString(sessionID) {
+		return false
+	}
+	path := filepath.Join(agentDir, "agy", "gemini", "antigravity-cli", "conversations", sessionID+".db")
+	info, err := os.Stat(path)
+	if err != nil || info.ModTime().After(after) {
+		return false
+	}
+	// What is still in the write-ahead log is not in the file yet.
+	wal, err := os.Stat(path + "-wal")
+	return err != nil || wal.Size() == 0
 }

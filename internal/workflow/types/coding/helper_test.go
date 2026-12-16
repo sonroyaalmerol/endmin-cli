@@ -148,7 +148,7 @@ func (e *env) exec(call Call) (coding.Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch {
-	case call.Name == "agy" && call.Args[0] == "models":
+	case call.Name == "agy" && slices.Contains(call.Args, "models"):
 		return OK(agyModelsListing), nil
 	case call.Name == "agy":
 		if e.onAgy != nil {
@@ -751,7 +751,7 @@ func (e *workerEnv) exec(call Call) (coding.Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch {
-	case call.Name == "agy" && call.Args[0] == "models":
+	case call.Name == "agy" && slices.Contains(call.Args, "models"):
 		return OK(e.agyListing), nil
 	case call.Name == "agy":
 		if e.onAgy != nil {

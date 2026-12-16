@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 )
 
 type headerRecord struct {
@@ -127,9 +129,13 @@ func (s *SessionStore) Create(cwd string, addDirs []string, title string) (*Sess
 }
 
 func OpenSessionStore(path string) (*SessionJournal, SessionLog, error) {
+	path = strings.TrimSuffix(path, housekeep.Suffix)
 	unlock, err := lockJournal(path)
 	if err != nil {
 		return nil, SessionLog{}, err
+	}
+	if err := unpackJournal(path); err != nil {
+		return nil, SessionLog{}, errors.Join(err, unlock())
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -155,7 +161,10 @@ func OpenSessionStore(path string) (*SessionJournal, SessionLog, error) {
 }
 
 func ReadSession(path string) (SessionLog, error) {
-	data, err := os.ReadFile(path)
+	data, err := housekeep.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) && !housekeep.Compressed(path) {
+		data, err = housekeep.ReadFile(path + housekeep.Suffix)
+	}
 	if err != nil {
 		return SessionLog{}, err
 	}

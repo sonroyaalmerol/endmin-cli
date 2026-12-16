@@ -957,6 +957,12 @@ func (c *AgyCatalog) ttl(err error) time.Duration {
 	return AgyCatalogTTL
 }
 
+// AgyArgs are the arguments of an agy command that answers and exits. Without
+// the flag, agy leaves a log file behind for each.
+func AgyArgs(args ...string) []string {
+	return append([]string{"--log-file", os.DevNull}, args...)
+}
+
 func AgyModels(ctx context.Context, runner CommandRunner) ([]Model, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -966,7 +972,7 @@ func AgyModels(ctx context.Context, runner CommandRunner) ([]Model, error) {
 	}
 	runCtx, cancel := context.WithTimeout(ctx, AgyModelsTimeout)
 	defer cancel()
-	out, err := runner.RunCommand(runCtx, "agy", []string{agyModelsArgs})
+	out, err := runner.RunCommand(runCtx, "agy", AgyArgs(agyModelsArgs))
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr

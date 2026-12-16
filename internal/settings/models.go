@@ -548,6 +548,22 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "storage.keep_logs",
+		Doc:            "How long worker logs, agy logs and browser screenshots are kept, 0s for ever. Worker logs are compressed after a day.",
+		Kind:           KindDuration,
+		Default:        "720h",
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "storage.keep_history",
+		Doc:            "How long saved sessions and workflow runs are kept after their last change, 0s for ever. Sessions are compressed after a week.",
+		Kind:           KindDuration,
+		Default:        "0s",
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
 		Key:            "fs.advertise",
 		Doc:            "Advertise filesystem tools to the agent.",
 		Kind:           KindBool,

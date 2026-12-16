@@ -9,6 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,6 +70,9 @@ type Options struct {
 	InitTimeout       time.Duration
 	ExpectVersion     string
 	Logger            *slog.Logger
+	// Unused is told, once the agent has exited, of the sessions it created
+	// that were never prompted.
+	Unused func(sessions []string)
 }
 
 type Runtime struct {
@@ -89,6 +93,8 @@ type Runtime struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
 	closed   bool
+	unused   func([]string)
+	blank    map[string]struct{} // sessions made here and not prompted yet
 
 	virtualMu sync.RWMutex
 	virtual   VirtualFS
@@ -202,6 +208,8 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		cancel:      cancel,
 		done:        make(chan struct{}),
 		sessions:    make(map[string]*Session),
+		unused:      opts.Unused,
+		blank:       make(map[string]struct{}),
 	}
 	r.perms = newPermissionBroker(opts.PermissionTimeout, ctx.Done(), r.emit)
 	r.SetPolicy(opts.Policy)
@@ -360,6 +368,12 @@ func (r *Runtime) Close(ctx context.Context) error {
 	case <-r.done:
 	case <-ctx.Done():
 		err = errors.Join(err, ctx.Err())
+	}
+	r.mu.Lock()
+	blank := slices.Collect(maps.Keys(r.blank))
+	r.mu.Unlock()
+	if r.unused != nil && len(blank) > 0 {
+		r.unused(blank)
 	}
 	return errors.Join(err, r.closeScratch())
 }
