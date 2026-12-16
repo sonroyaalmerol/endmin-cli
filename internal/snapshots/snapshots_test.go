@@ -132,7 +132,9 @@ func (f *fixture) dotGit() map[string]string {
 		if err != nil {
 			return err
 		}
-		info, err := entry.Info()
+		// Not entry.Info: on Windows that is the parent folder's listing,
+		// whose times NTFS brings up to date only lazily.
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
