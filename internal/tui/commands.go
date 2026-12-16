@@ -315,7 +315,7 @@ func (a *ui) copyCommand() tea.Cmd {
 		return a.commitCmd()
 	}
 	a.notice("info", "copied the last assistant message")
-	return tea.Batch(tea.SetClipboard(text), a.commitCmd())
+	return tea.Batch(a.copyText(text), a.commitCmd())
 }
 
 func lastAssistantText(items []ListItem) string {

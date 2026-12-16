@@ -295,7 +295,7 @@ func TestLoginMethodChooserOnlyWhenAgyAvailable(t *testing.T) {
 		t.Fatal("expected the provider list")
 	}
 	for _, item := range m.ui.topSelector().Visible() {
-		if item.ID == loginAccount || item.ID == loginAPIKey {
+		if item.ID == loginAPIKey {
 			t.Fatalf("the method chooser appeared without agy: %#v", m.ui.topSelector().Visible())
 		}
 	}
@@ -306,7 +306,7 @@ func TestLoginMethodChooserOnlyWhenAgyAvailable(t *testing.T) {
 	if m.ui.topSelector() == nil || len(m.ui.topSelector().Visible()) != 2 {
 		t.Fatalf("items = %#v", m.ui.topSelector())
 	}
-	if m.ui.topSelector().Visible()[0].ID != loginAccount || m.ui.topSelector().Visible()[1].ID != loginAPIKey {
+	if m.ui.topSelector().Visible()[0].ID != "antigravity" || m.ui.topSelector().Visible()[1].ID != loginAPIKey {
 		t.Fatalf("items = %#v", m.ui.topSelector().Visible())
 	}
 	m = pickItem(t, m, loginAPIKey)
@@ -333,8 +333,8 @@ func TestAgyLoginFlow(t *testing.T) {
 	cfg.agyURL = "https://example.test/auth"
 	cfg.agyEmail = "me@example.com"
 	m = runCommand(t, m, "/login antigravity")
-	if !hasCommitted(m, "https://example.test/auth") {
-		t.Fatalf("committed = %v", m.committed)
+	if !strings.Contains(stripped(m.view()), "https://example.test/auth") {
+		t.Fatalf("view = %s", stripped(m.view()))
 	}
 	if askTop(m) == nil {
 		t.Fatal("expected the code prompt")

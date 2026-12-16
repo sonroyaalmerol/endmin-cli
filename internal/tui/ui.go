@@ -39,6 +39,11 @@ type Options struct {
 	Resume   bool
 	AgentDir string
 	Config   Config
+	// OpenURL shows a web page in the user's browser; nil opens none.
+	OpenURL func(ctx context.Context, link string) error
+	// Copy writes to the system's clipboard, beside the terminal's own way;
+	// nil leaves it at that.
+	Copy func(ctx context.Context, text string) error
 }
 
 type pendingKind int
@@ -439,6 +444,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, cmd)
 		}
 		return m, tea.Batch(cmds...)
+	case browserMsg:
+		m.ui.browserFailed(msg)
+		return m, nil
 	case configResultMsg:
 		if msg.text != "" {
 			m.ui.notice(msg.level, msg.text)

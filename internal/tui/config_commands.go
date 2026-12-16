@@ -357,9 +357,8 @@ func (a *ui) reloadCommand() tea.Cmd {
 }
 
 const (
-	agyProvider  = "antigravity"
-	loginAccount = "account"
-	loginAPIKey  = "api-key"
+	agyProvider = "antigravity"
+	loginAPIKey = "api-key"
 )
 
 func providerLabel(status settings.ProviderStatus) string {
@@ -460,14 +459,15 @@ func (a *ui) loginCommand(arg string) tea.Cmd {
 		a.notice("error", "providers: "+err.Error())
 		return a.commitCmd()
 	}
-	if svc.AgyLoginAvailable() {
-		items := []DialogItem{
-			{ID: loginAccount, Label: "Sign in with an account (antigravity)"},
-			{ID: loginAPIKey, Label: "Use an API key"},
+	if logins := svc.OAuthLogins(); len(logins) > 0 {
+		items := make([]DialogItem, 0, len(logins)+1)
+		for _, login := range logins {
+			items = append(items, DialogItem{ID: login.Name(), Label: "Sign in: " + login.Label()})
 		}
+		items = append(items, DialogItem{ID: loginAPIKey, Label: "Use an API key"})
 		a.choose("Login", items, false, func(item DialogItem) tea.Cmd {
-			if item.ID == loginAccount {
-				return a.agyLogin()
+			if item.ID != loginAPIKey {
+				return a.loginProvider(item.ID)
 			}
 			a.openLoginProviders(statuses)
 			return nil
@@ -515,8 +515,13 @@ func (a *ui) loginProvider(name string) tea.Cmd {
 	if svc == nil {
 		return a.configUnavailable()
 	}
+	for _, login := range svc.OAuthLogins() {
+		if login.Name() == name {
+			return a.signIn(login)
+		}
+	}
 	if name == agyProvider {
-		return a.agyLogin()
+		return a.agyToken()
 	}
 	label := name
 	env := ""
@@ -546,38 +551,18 @@ func (a *ui) loginProvider(name string) tea.Cmd {
 	return a.openAsk(state, "")
 }
 
-func (a *ui) agyLogin() tea.Cmd {
+// agyToken takes agy's own token where signing in does not work.
+func (a *ui) agyToken() tea.Cmd {
 	svc := a.opts.Config
-	if svc == nil {
-		return a.configUnavailable()
-	}
-	if !svc.AgyLoginAvailable() {
-		a.ask("paste the "+agyProvider+" token", true, "", func(raw string) tea.Cmd {
-			return func() tea.Msg {
-				if err := svc.AgySaveToken(raw); err != nil {
-					return configResultMsg{level: "error", text: settings.AgyErrorMessage(err)}
-				}
-				return configResultMsg{level: "success", text: "saved the " + agyProvider + " token", next: a.loadModels}
-			}
-		})
-		return nil
-	}
-	url, err := svc.AgyStart()
-	if err != nil {
-		a.notice("error", settings.AgyErrorMessage(err))
-		return a.commitCmd()
-	}
-	a.notice("info", "open this URL, then paste the code:\n"+url)
-	a.ask("code", false, "", func(code string) tea.Cmd {
+	a.ask("paste the "+agyProvider+" token", true, "", func(raw string) tea.Cmd {
 		return func() tea.Msg {
-			email, err := svc.AgyComplete(a.ctx, code)
-			if err != nil {
+			if err := svc.AgySaveToken(raw); err != nil {
 				return configResultMsg{level: "error", text: settings.AgyErrorMessage(err)}
 			}
-			return configResultMsg{level: "success", text: "Connected as " + email, next: a.loadModels}
+			return configResultMsg{level: "success", text: "saved the " + agyProvider + " token", next: a.loadModels}
 		}
 	})
-	return a.commitCmd()
+	return nil
 }
 
 func (a *ui) logoutCommand(arg string) tea.Cmd {

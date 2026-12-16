@@ -255,7 +255,7 @@ func (a *ui) mouseRelease(tea.Mouse) tea.Cmd {
 		return a.toggleRow(done.anchor.row)
 	}
 	if text := done.text(); text != "" {
-		return tea.SetClipboard(text)
+		return a.copyText(text)
 	}
 	return nil
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -404,6 +405,8 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		Resume:   res,
 		AgentDir: agentDir,
 		Config:   service,
+		OpenURL:  desktop.OpenURL,
+		Copy:     desktop.Copy,
 	}, os.Stdin, os.Stdout)
 }
 

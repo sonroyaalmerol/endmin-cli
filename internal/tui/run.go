@@ -510,9 +510,7 @@ type Config interface {
 	StoredProviders() ([]string, error)
 	Login(provider, key string) error
 	Logout(provider string) error
-	AgyLoginAvailable() bool
-	AgyStart() (string, error)
-	AgyComplete(ctx context.Context, code string) (string, error)
+	OAuthLogins() []settings.OAuthLogin
 	AgySaveToken(raw string) error
 	AgyConnected() bool
 	AgyIdentity() string

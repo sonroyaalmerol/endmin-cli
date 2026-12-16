@@ -33,6 +33,7 @@ type askState struct {
 	secret   bool
 	doc      string
 	hint     string
+	link     string // a web page to open, with keys to copy and open it
 	onSubmit func(string) tea.Cmd
 	onCancel func() tea.Cmd
 	validate func(string) error
@@ -115,6 +116,7 @@ func (a *ui) openAsk(state askState, initial string) tea.Cmd {
 	d := NewAsk(&a.st, dialogAsk, state.prompt, state.secret)
 	d.Doc = state.doc
 	d.Hint = state.hint
+	d.Link, d.OpenLink, d.CopyLink = state.link, a.openLink, a.copyLink
 	d.Validate = state.validate
 	d.Value = a.ed.value
 	a.overlay.Push(d)
@@ -972,8 +974,11 @@ type Ask struct {
 	Secret   bool
 	Validate func(string) error
 	Value    func() string
-	err      string
-	text     pager
+	// Link is a web page the answer comes from, with what its keys do.
+	Link               string
+	OpenLink, CopyLink func(link string) tea.Cmd
+	err                string
+	text               pager
 }
 
 func NewAsk(st *Styles, id, prompt string, secret bool) *Ask {
@@ -999,6 +1004,10 @@ func (a *Ask) HandleMsg(msg tea.Msg) DialogAction {
 	}
 	km := DefaultDialogKeyMap()
 	switch {
+	case a.Link != "" && press.String() == "ctrl+y":
+		return ActionCmd{Cmd: a.CopyLink(a.Link)}
+	case a.Link != "" && press.String() == "ctrl+o":
+		return ActionCmd{Cmd: a.OpenLink(a.Link)}
 	case key.Matches(press, km.Select):
 		value := ""
 		if a.Value != nil {
@@ -1028,6 +1037,9 @@ func (a *Ask) RenderIn(width, height int) string {
 		text := titleRows(st, more)
 		if a.Doc != "" {
 			text = append(text, splitRows(FitBlock(st.Base.Dim.Width(inner).Render(shownText(a.Doc)), inner))...)
+		}
+		if a.Link != "" {
+			text = append(text, linkRows(st, a.Link, inner)...)
 		}
 		var problem []string
 		if a.err != "" {

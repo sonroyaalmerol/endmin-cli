@@ -1557,24 +1557,34 @@ func (f *fakeConfig) Logout(provider string) error {
 	return nil
 }
 
-func (f *fakeConfig) AgyLoginAvailable() bool {
+func (f *fakeConfig) OAuthLogins() []settings.OAuthLogin {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.agyReady
+	if !f.agyReady {
+		return nil
+	}
+	return []settings.OAuthLogin{fakeLogin{f}}
 }
 
-func (f *fakeConfig) AgyStart() (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.record("agystart")
-	return f.agyURL, nil
+// fakeLogin is a sign-in of any provider.
+type fakeLogin struct{ f *fakeConfig }
+
+func (fakeLogin) Name() string             { return "antigravity" }
+func (fakeLogin) Label() string            { return "Example account" }
+func (fakeLogin) Explain(err error) string { return err.Error() }
+
+func (l fakeLogin) Start() (string, error) {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	l.f.record("agystart")
+	return l.f.agyURL, nil
 }
 
-func (f *fakeConfig) AgyComplete(ctx context.Context, code string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.record("agycomplete " + code)
-	return f.agyEmail, nil
+func (l fakeLogin) Complete(_ context.Context, code string) (string, error) {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	l.f.record("agycomplete " + code)
+	return l.f.agyEmail, nil
 }
 
 func (f *fakeConfig) AgySaveToken(raw string) error {
