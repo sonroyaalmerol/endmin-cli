@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
@@ -87,6 +89,11 @@ type Engine struct {
 	adhoc          map[string]struct{}
 	baselines      map[string]workflow.CheckReport
 	scopeTurns     map[string]*scopeTurnState
+	// scopeChecks is the check that runs beside the work, if one does, and
+	// stopScope ends it.
+	scopeChecks sync.WaitGroup
+	scopeBusy   atomic.Bool
+	stopScope   atomic.Pointer[context.CancelFunc]
 }
 
 func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
@@ -814,7 +821,9 @@ const (
 	scopeDriftLimit  = 2
 	scopeTurnTimeout = 60 * time.Second
 	scopeFallback    = 4
-	scopeCallIDs     = 32
+	// slowScopeFactor is how much rarer a check by a slow model is.
+	slowScopeFactor = 4
+	scopeCallIDs    = 32
 )
 
 type scopeTurnState struct {
@@ -835,7 +844,15 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev Tool
 	if e.cfg.ScopeTurn == nil || cfg.Mode == spec.ScopeOff || fastBreakerAllowed(ev.ToolName) {
 		return nil
 	}
-	calls, due := e.recordScopeCall(marker, ev, cfg.EveryTurns)
+	slow := false
+	if checker, ok := e.cfg.ScopeTurn.(interface{ Slow() bool }); ok {
+		slow = checker.Slow()
+	}
+	every := cfg.EveryTurns
+	if slow {
+		every = max(every, 1) * slowScopeFactor
+	}
+	calls, due := e.recordScopeCall(marker, ev, every)
 	if !due {
 		return nil
 	}
@@ -843,9 +860,13 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev Tool
 	if err != nil || strings.TrimSpace(string(contract)) == "" {
 		return nil
 	}
+	label := workflow.Stages[marker.Stage].Label
+	if slow {
+		e.checkScopeLater(ctx, label, workflow.Stages[marker.Stage].Name, string(contract), calls)
+		return nil
+	}
 	checkCtx, cancel := context.WithTimeout(ctx, scopeTurnTimeout)
 	defer cancel()
-	label := workflow.Stages[marker.Stage].Label
 	inScope, reason, err := e.cfg.ScopeTurn.Turn(checkCtx, workflow.Stages[marker.Stage].Name, string(contract), calls)
 	if err != nil || inScope {
 		e.resetScopeDrift(marker)
@@ -865,6 +886,32 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev Tool
 		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
 	}
 	return &workflow.Block{Block: true, Reason: steer}
+}
+
+// checkScopeLater checks the recent work beside it, one check at a time, and
+// tells the agent when it drifted. It is for models too slow to wait for.
+func (e *Engine) checkScopeLater(ctx context.Context, label, stage, contract, calls string) {
+	if !e.scopeBusy.CompareAndSwap(false, true) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*scopeTurnTimeout)
+	e.stopScope.Store(&cancel)
+	e.scopeChecks.Go(func() {
+		defer e.scopeBusy.Store(false)
+		defer cancel()
+		inScope, reason, err := e.cfg.ScopeTurn.Turn(ctx, stage, contract, calls)
+		if err != nil || inScope || ctx.Err() != nil {
+			return
+		}
+		// The stage may be over by now; what was said about it is then moot.
+		marker, live := e.liveMarker()
+		if !live || workflow.Stages[marker.Stage].Name != stage {
+			return
+		}
+		reason = cmp.Or(strings.TrimSpace(reason), "the agent left the stage work")
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
+		e.host.SendUserMessage(fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason), spec.SendOpts{DeliverAs: DeliverAsSteer})
+	})
 }
 
 func (e *Engine) recordScopeCall(marker spec.Marker, ev ToolCallEvent, every int) (string, bool) {

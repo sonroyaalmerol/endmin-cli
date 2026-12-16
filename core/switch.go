@@ -275,9 +275,14 @@ func (h *Host) canRoute(text string) bool {
 }
 
 // shouldRoute is canRoute for a later prompt, which also needs enough words
-// to be a request of its own.
+// to be a request of its own. A classifier that takes long is not worth
+// holding up every prompt for: the user can still switch by hand.
 func (h *Host) shouldRoute(text string) bool {
-	return h.canRoute(text) && len(strings.Fields(text)) >= routeMinimumWords
+	if !h.canRoute(text) || len(strings.Fields(text)) < routeMinimumWords {
+		return false
+	}
+	slow, ok := h.workflowRouter().(interface{ Slow() bool })
+	return !ok || !slow.Slow()
 }
 
 // route asks the classifier which type fits text, showing that it is being

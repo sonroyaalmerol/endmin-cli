@@ -329,6 +329,10 @@ func (e *Engine) ReadVirtual(path string) ([]byte, error) {
 }
 
 func (e *Engine) Close() error {
+	if stop := e.stopScope.Load(); stop != nil {
+		(*stop)()
+	}
+	e.scopeChecks.Wait()
 	return errors.Join(e.store.Close(), e.browser.Close())
 }
 

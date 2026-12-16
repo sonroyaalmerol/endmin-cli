@@ -275,7 +275,7 @@ func NewImplementWorker(deps Deps) *ImplementWorker {
 func (w *ImplementWorker) walk(ctx context.Context, ledger *llm.FailoverLedger, notes *[]string, try func(string) error) (string, error) {
 	return llm.FailoverWalk(ctx, llm.FailoverWalkOptions{
 		Slot:     string(spec.Implementer),
-		List:     w.deps.Config.Models.Chain(spec.Implementer),
+		List:     w.deps.Config.Models.ChainFor(spec.Implementer, w.deps.Host.Current()),
 		Runnable: w.deps.runnable(ctx),
 		Ledger:   ledger,
 		Try:      try,

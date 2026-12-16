@@ -884,3 +884,27 @@ func TestParseAgyModelsFoldsEffortVariantsIntoOneModel(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEmptyPoolUsesTheOneItInheritsFrom(t *testing.T) {
+	current := &Current{Provider: DriverProvider, ID: "zai/glm"}
+	for name, tc := range map[string]struct {
+		roles map[Role][]string
+		role  Role
+		want  string
+	}{
+		"its own":                  {map[Role][]string{Scout: {"a/b"}, Primary: {"c/d"}}, Scout, "a/b"},
+		"the primary's":            {map[Role][]string{Primary: {"c/d"}}, Implementer, "c/d"},
+		"two steps up":             {map[Role][]string{Implementer: {"e/f"}}, LinuxTechnician, "e/f"},
+		"what the session runs on": {nil, Reviewer, "zai/glm"},
+	} {
+		if got := (ModelConfig{Roles: tc.roles}).ChainFor(tc.role, current); len(got) != 1 || got[0] != tc.want {
+			t.Errorf("%s = %v, want %s", name, got, tc.want)
+		}
+	}
+	if got := (ModelConfig{}).ChainFor(Scout, nil); got != nil {
+		t.Errorf("with no model at all = %v", got)
+	}
+	if got := (&Current{Provider: DriverProvider, ID: "gemini-x"}).ModelKey(); got != DriverProvider+"/gemini-x" {
+		t.Errorf("a bare id = %s", got)
+	}
+}

@@ -402,6 +402,11 @@ func (b *acpBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 			return result, err
 		}
 	}
+	if req.Effort != "" {
+		if err := session.SetEffort(ctx, req.Effort); err != nil && b.logger != nil {
+			b.logger.Warn("backend: set the effort", "provider", b.name, "effort", req.Effort, "error", err)
+		}
+	}
 	if _, err := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}); err != nil {
 		result.Text = session.LastAssistantText()
 		result.Stdout = result.Text

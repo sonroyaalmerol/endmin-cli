@@ -148,6 +148,9 @@ type WorkerRequest struct {
 	// what scout and discover workers need.
 	ReadOnly bool
 	Policy   PermissionPolicy
+	// Effort is how hard the model thinks, where the agent has a setting for
+	// it; empty leaves it.
+	Effort string
 	// Gate is what the prompt passes on its way to the worker's model.
 	Gate *modelio.Gate
 }

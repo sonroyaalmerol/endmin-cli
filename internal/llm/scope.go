@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,12 +74,12 @@ func (c *ScopeChecker) Judge(ctx context.Context, task string, o spec.StageOutpu
 	if ctx == nil {
 		return "", "", ErrScopeNilContext
 	}
-	list := c.Cfg.ScopeList()
+	list := c.list()
 	if len(list) == 0 {
 		c.warn()
 		return spec.VerdictAccept, ScopeVerdictReasonUnavailable, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout())
+	ctx, cancel := context.WithTimeout(ctx, c.timeout()*2)
 	defer cancel()
 	var verdict spec.Verdict
 	var reason string
@@ -88,12 +89,13 @@ func (c *ScopeChecker) Judge(ctx context.Context, task string, o spec.StageOutpu
 		Runnable: c.Runnable,
 		Ledger:   c.ledger(),
 		Try: func(model string) error {
-			got, gotReason, err := c.judge(ctx, model, task, o)
-			if err != nil {
+			return c.ask(ctx, func(ctx context.Context) error {
+				got, gotReason, err := c.judge(ctx, model, task, o)
+				if err == nil {
+					verdict, reason = got, gotReason
+				}
 				return err
-			}
-			verdict, reason = got, gotReason
-			return nil
+			})
 		},
 	})
 	if err != nil {
@@ -110,12 +112,12 @@ func (c *ScopeChecker) Turn(ctx context.Context, stage, contract, summary string
 	if ctx == nil {
 		return false, "", ErrScopeNilContext
 	}
-	list := c.Cfg.ScopeList()
+	list := c.list()
 	if len(list) == 0 {
 		c.warn()
 		return true, ScopeVerdictReasonUnavailable, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout())
+	ctx, cancel := context.WithTimeout(ctx, c.timeout()*2)
 	defer cancel()
 	inScope := true
 	reason := ""
@@ -125,12 +127,13 @@ func (c *ScopeChecker) Turn(ctx context.Context, stage, contract, summary string
 		Runnable: c.Runnable,
 		Ledger:   c.ledger(),
 		Try: func(model string) error {
-			got, gotReason, err := c.check(ctx, model, stage, contract, summary)
-			if err != nil {
+			return c.ask(ctx, func(ctx context.Context) error {
+				got, gotReason, err := c.check(ctx, model, stage, contract, summary)
+				if err == nil {
+					inScope, reason = got, gotReason
+				}
 				return err
-			}
-			inScope, reason = got, gotReason
-			return nil
+			})
 		},
 	})
 	if err != nil {
@@ -138,6 +141,42 @@ func (c *ScopeChecker) Turn(ctx context.Context, stage, contract, summary string
 		return true, ScopeVerdictReasonUnavailable, nil
 	}
 	return inScope, reason, nil
+}
+
+// list are the models to ask, in order. The one the session runs on comes
+// last: it works, so there is always someone to ask.
+func (c *ScopeChecker) list() []string {
+	list := slices.DeleteFunc(c.Cfg.ScopeList(), spec.IsPattern)
+	if key := c.Models.Current().ModelKey(); key != "" {
+		list = append(list, key)
+	}
+	return list
+}
+
+// Slow says that only models that come as agent processes can be asked, which
+// takes too long to wait for in the middle of a turn.
+func (c *ScopeChecker) Slow() bool {
+	if c == nil || c.Models == nil {
+		return false
+	}
+	list := c.list()
+	return len(list) > 0 && !slices.ContainsFunc(list, func(key string) bool {
+		name, _, _ := strings.Cut(key, "/")
+		provider, known := c.Cfg.Provider(name)
+		return !spec.IsAntigravity(key) && known && provider.TransportKind() != spec.ProviderKindACP
+	})
+}
+
+// ask has one model answer within its share of the time, so that one that
+// hangs leaves some for the next. Whatever goes wrong, the next is tried.
+func (c *ScopeChecker) ask(ctx context.Context, try func(ctx context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout()*2/3)
+	defer cancel()
+	err := try(ctx)
+	if err != nil && FailoverClassify(err) == FailoverNone {
+		return FailoverWith(FailoverUnavailable, err)
+	}
+	return err
 }
 
 func (c *ScopeChecker) timeout() time.Duration {
@@ -181,6 +220,8 @@ func (c *ScopeChecker) request(model, system, content, schemaName, schema string
 		Messages:       []spec.Message{{Role: "user", Content: content, Timestamp: c.millis()}},
 		MaxTokens:      spec.CapMaxTokens(c.Models, ref, judgeMaxTokens),
 		CacheRetention: judgeRetention,
+		// A label takes no thought, and nobody reads it.
+		Reasoning: spec.LeastEffort,
 		ResponseFormat: &spec.ResponseFormat{
 			Type:   "json_schema",
 			Name:   schemaName,

@@ -534,7 +534,26 @@ func (s *Session) SetConfig(ctx context.Context, id, value string) error {
 	return nil
 }
 
+// least is the lowest effort the agent offers; empty when it offers none.
+func (s *Session) least() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, effort := range append([]string{"none", "minimal"}, spec.AgyEfforts...) {
+		if configOffers(s.configs, "thought_level", effort) {
+			return effort
+		}
+	}
+	return ""
+}
+
+// SetEffort sets how hard the model thinks; spec.LeastEffort is the lowest
+// level there is, or nothing to set when there are none.
 func (s *Session) SetEffort(ctx context.Context, effort string) error {
+	if effort == spec.LeastEffort {
+		if effort = s.least(); effort == "" {
+			return nil
+		}
+	}
 	result, err := s.rt.proc.Agent.SetConfigOption(ctx, s.id, "thought_level", effort)
 	if err != nil {
 		return err

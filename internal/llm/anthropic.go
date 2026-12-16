@@ -20,21 +20,22 @@ const (
 )
 
 type anthropicRequest struct {
-	Model      string             `json:"model"`
-	MaxTokens  int                `json:"max_tokens"`
-	System     []anthropicBlock   `json:"system,omitempty"`
-	Messages   []anthropicMessage `json:"messages"`
-	Tools      []anthropicTool    `json:"tools,omitempty"`
-	ToolChoice *anthropicChoice   `json:"tool_choice,omitempty"`
-	Stream     bool               `json:"stream,omitempty"`
-	Thinking   *anthropicThinking `json:"thinking,omitempty"`
+	Model        string             `json:"model"`
+	MaxTokens    int                `json:"max_tokens"`
+	System       []anthropicBlock   `json:"system,omitempty"`
+	Messages     []anthropicMessage `json:"messages"`
+	Tools        []anthropicTool    `json:"tools,omitempty"`
+	ToolChoice   *anthropicChoice   `json:"tool_choice,omitempty"`
+	Stream       bool               `json:"stream,omitempty"`
+	Thinking     *anthropicThinking `json:"thinking,omitempty"`
+	OutputConfig *anthropicOutput   `json:"output_config,omitempty"`
 }
 
 // anthropicThinking turns on Anthropic's extended thinking. budget_tokens is
 // the cap on the reasoning the model may spend before it answers.
 type anthropicThinking struct {
 	Type         string `json:"type"`
-	BudgetTokens int    `json:"budget_tokens"`
+	BudgetTokens int    `json:"budget_tokens,omitempty"`
 }
 
 type anthropicMessage struct {
@@ -161,6 +162,7 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool) (
 		}
 		out.Thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
 	}
+	req.least.applyAnthropic(&out)
 	if compat.supportsAnthropicCache {
 		switch retention := cacheRetention(req.CacheRetention); retention {
 		case "none":

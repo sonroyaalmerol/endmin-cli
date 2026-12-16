@@ -401,14 +401,25 @@ func (c ModelConfig) Chain(r Role) []string {
 	return c.Roles[r]
 }
 
+// ChainFor is the pool of a role, or of the nearest role it inherits from that
+// has one. When none has, it is the model the session runs on, which is the
+// one model sure to work.
+func (c ModelConfig) ChainFor(r Role, current *Current) []string {
+	for ; r != ""; r = r.Spec().Inherits {
+		if list := c.Chain(r); len(list) > 0 {
+			return list
+		}
+	}
+	if key := current.ModelKey(); key != "" {
+		return []string{key}
+	}
+	return nil
+}
+
+// ScopeList are the models that may classify, the ones meant for it first:
+// when none of those can, the reviewers do, and then the primary models.
 func (c ModelConfig) ScopeList() []string {
-	if list := c.Chain(Classifier); len(list) > 0 {
-		return list
-	}
-	if list := c.Chain(Reviewer); len(list) > 0 {
-		return list
-	}
-	return c.Chain(Primary)
+	return slices.Concat(c.Chain(Classifier), c.Chain(Reviewer), c.Chain(Primary))
 }
 
 func (c ModelConfig) ScopeConfig() ScopeConfig {
@@ -767,7 +778,7 @@ var roleSpecs = []RoleSpec{
 	{Role: NetworkTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Network technician", Hint: "Does ops work on firewalls and routers."},
 	{Role: KubernetesTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Kubernetes technician", Hint: "Does ops work on clusters, plain or run with Helm, Argo CD or Flux."},
 	{Role: Compactor, Replaceable: true, Inherits: Primary, Label: "Compactor", Hint: "Summarizes long runs when the context fills up."},
-	{Role: Classifier, Replaceable: true, Inherits: Reviewer, Label: "Classifier", Hint: "Checks that a turn stays in scope."},
+	{Role: Classifier, Replaceable: true, Inherits: Reviewer, Label: "Classifier", Hint: "Picks the workflow for a request and checks that a turn stays in scope."},
 	{Role: Vision, Replaceable: true, Label: "Vision", Hint: "Describes images, with what the conversation needs from each, for models that cannot see them."},
 }
 
@@ -824,6 +835,9 @@ var (
 	ErrNoAgyModels         = errors.New("agy lists no models")
 	ErrAntigravityDisabled = errors.New("agycatalog: " + DetailAntigravityDisabled)
 )
+
+// LeastEffort asks for as little thinking as a model allows, none if it can.
+const LeastEffort = "least"
 
 // AgyEfforts are agy's effort levels, lowest first.
 var AgyEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}

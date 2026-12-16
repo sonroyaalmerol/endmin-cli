@@ -162,3 +162,26 @@ func TestAnAgentWorkersPolicyAllowsItsServerOnly(t *testing.T) {
 		}
 	}
 }
+
+// With nothing but agy configured, the primary model picks the workflow.
+func TestThePrimaryModelClassifiesWhenNothingElseCan(t *testing.T) {
+	var f *workerFixture
+	var asked string
+	f = newWorkerFixture(t, testkit.Script{PromptHook: func(ctx context.Context, p acp.PromptParams) {
+		asked = p.Prompt[0].Text
+		f.call(ctx, t, llm.SubmitToolName, map[string]any{"markdown": `{"workflow":"ops","confident":true,"reason":"It is about a server."}`, "outcome": "advance"})
+	}})
+	f.host.opts.Models.Roles = nil
+	f.host.sess.setModel("antigravity/gemini-x")
+	pick, reason := f.host.route(t.Context(), "restart nginx on web-1")
+	if pick != "ops" || reason != "It is about a server." {
+		t.Fatalf("picked %q because %q; the model was asked:\n%s", pick, reason, asked)
+	}
+	f.host.opts.HasUI = true
+	if later := "now have a look at the disk usage on web-1 as well please"; !f.host.canRoute(later) || f.host.shouldRoute(later) {
+		t.Fatal("a later prompt waits for a slow classifier")
+	}
+	if !strings.Contains(asked, "restart nginx") || !strings.Contains(asked, `"workflow"`) {
+		t.Fatalf("asked:\n%s", asked)
+	}
+}

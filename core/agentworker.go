@@ -121,6 +121,7 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *llm.Loop) (
 		Cwd:          loop.Workspace,
 		SystemPrompt: loop.SystemPrompt,
 		Model:        wire,
+		Effort:       loop.Effort,
 		McpServers:   []acp.McpServer{socket.server()},
 	})
 	if err != nil {

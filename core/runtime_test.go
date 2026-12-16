@@ -429,8 +429,8 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 	if choice["type"] != "function" {
 		t.Fatalf("tool_choice = %v", request["tool_choice"])
 	}
-	if _, err := fx.host.Complete(context.Background(), coding.CompleteRequest{Model: coding.ModelRef{Provider: coding.DriverProvider, ID: "x"}}); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("driver completion err = %v, want ErrUnsupported", err)
+	if _, err := fx.host.Complete(context.Background(), coding.CompleteRequest{Model: coding.ModelRef{Provider: coding.DriverProvider, ID: "x"}}); !errors.Is(err, ErrNoRuntime) {
+		t.Fatalf("driver completion without agent processes = %v, want ErrNoRuntime", err)
 	}
 }
 

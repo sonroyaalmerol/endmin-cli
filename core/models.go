@@ -218,8 +218,8 @@ func (h *Host) APIKey(ctx context.Context, provider string) (string, error) {
 }
 
 func (h *Host) Complete(ctx context.Context, req coding.CompleteRequest) (coding.CompleteResponse, error) {
-	if req.Model.Provider == coding.DriverProvider {
-		return coding.CompleteResponse{}, ErrUnsupported
+	if key, ok := h.agentModel(req.Model); ok {
+		return h.completeWithAgent(ctx, key, req)
 	}
 	chat := llm.ChatRequest{
 		Provider:  req.Model.Provider,

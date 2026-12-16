@@ -2,6 +2,8 @@ package llm_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -65,5 +67,26 @@ func TestRouteSkipsTheClassifierWithOneType(t *testing.T) {
 	pick, _, err := checker.Route(t.Context(), "restart nginx", "coding", routeChoices[:1])
 	if err != nil || pick != "coding" {
 		t.Fatalf("Route = %q, %v", pick, err)
+	}
+}
+
+// A classifier that is down is replaced by the reviewer, then by the primary
+// model, then by what the session runs on.
+func TestClassifyingFallsBackToThePrimaryModel(t *testing.T) {
+	models := testkit.NewFakePorts("", "")
+	var asked []string
+	models.CompleteFn = func(_ context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
+		asked = append(asked, req.Model.Key())
+		if req.Model.ID != "primary" {
+			return spec.CompleteResponse{}, errors.New("connection refused")
+		}
+		return spec.CompleteResponse{StopReason: "stop", Content: []spec.ContentBlock{{Type: "text", Text: `{"workflow":"ops","confident":true,"reason":"a service"}`}}}, nil
+	}
+	cfg := scopeConfig("zai/classifier")
+	cfg.Roles[spec.Reviewer] = []string{"zai/reviewer"}
+	cfg.Roles[spec.Primary] = []string{"zai/*", "zai/primary"}
+	pick, _, err := llm.NewScopeChecker(cfg, models).Route(t.Context(), "restart nginx", "coding", routeChoices)
+	if err != nil || pick != "ops" || strings.Join(asked, " ") != "zai/classifier zai/reviewer zai/primary" {
+		t.Fatalf("pick %q, %v, asked %q", pick, err, asked)
 	}
 }

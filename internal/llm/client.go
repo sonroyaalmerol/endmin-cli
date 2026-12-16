@@ -151,6 +151,8 @@ type ChatRequest struct {
 	ResponseFormat  *ResponseFormat
 	MaxTokens       int
 	ReasoningEffort string
+	// least is how Complete asks for the least thinking; see completeLeast.
+	least *leastSetting
 	// CacheRetention selects the prompt cache lifetime: "" and "short" keep
 	// the provider default, "long" asks for the extended window and "none"
 	// disables caching altogether.
@@ -301,6 +303,9 @@ func joinEndpoint(base, path string) (string, error) {
 // is given descriptions of them instead, also when its provider refuses
 // them only now.
 func (c *Client) Complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	if req.ReasoningEffort == spec.LeastEffort {
+		return c.completeLeast(ctx, req)
+	}
 	resp, err := c.complete(ctx, c.withSight(ctx, req))
 	if c.refusedImages(req, err) {
 		return c.complete(ctx, c.withSight(ctx, req))
@@ -577,6 +582,8 @@ type wireRequest struct {
 	MaxTokens            int                 `json:"max_tokens,omitempty"`
 	MaxCompletionTokens  int                 `json:"max_completion_tokens,omitempty"`
 	ReasoningEffort      string              `json:"reasoning_effort,omitempty"`
+	Reasoning            *wireReasoning      `json:"reasoning,omitempty"`
+	Thinking             *wireThinking       `json:"thinking,omitempty"`
 	PromptCacheKey       string              `json:"prompt_cache_key,omitempty"`
 	PromptCacheRetention string              `json:"prompt_cache_retention,omitempty"`
 	CacheControl         *wireCacheControl   `json:"cache_control,omitempty"`
@@ -620,6 +627,7 @@ func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
 	if compat.supportsReasoningEffort {
 		out.ReasoningEffort = req.ReasoningEffort
 	}
+	req.least.apply(&out, compat.openRouter)
 	if req.MaxTokens > 0 {
 		if compat.useMaxCompletionTokens {
 			out.MaxCompletionTokens = req.MaxTokens
@@ -825,6 +833,7 @@ type providerCompat struct {
 	// that does not document it rejects the request instead of ignoring it.
 	supportsReasoningEffort bool
 	useMaxCompletionTokens  bool
+	openRouter              bool
 }
 
 // isAnthropic reports whether the resolved profile speaks Anthropic's native
@@ -856,6 +865,7 @@ func resolveCompat(providerName string, provider spec.Provider, model string) pr
 	case name == spec.ProviderOpenRouter || host == "openrouter.ai":
 		// OpenRouter only accepts cache_control content parts on Claude
 		// models; other models reject the marked content parts.
+		compat.openRouter = true
 		compat.supportsCacheControl = isAnthropicModel(model)
 		compat.supportsAutomaticCache = compat.supportsCacheControl
 		compat.supportsReasoningEffort = true

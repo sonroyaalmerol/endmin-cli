@@ -3,11 +3,13 @@ package testkit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -519,6 +521,18 @@ func (h *ACPHost) SetScript(s Script) {
 	h.mu.Unlock()
 	if fake != nil {
 		fake.SetScript(s)
+	}
+}
+
+// SessionStarter is Starter for tests about sessions alone: it starts no
+// processes for workers, so the fake is always the session's.
+func (h *ACPHost) SessionStarter() acp.Starter {
+	start := h.Starter()
+	return func(ctx context.Context, cfg acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+		if strings.HasPrefix(cfg.Agent, "endmin-") {
+			return nil, nil, nil, errors.New("testkit: no worker processes here")
+		}
+		return start(ctx, cfg, args)
 	}
 }
 

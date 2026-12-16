@@ -256,7 +256,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		return ToolResult{}, errors.New(ErrWaitForUser)
 	}
 
-	chain := cfg.Chain(workerRole)
+	chain := cfg.ChainFor(workerRole, host.Current())
 	if requested != "" {
 		chain = lead(requested, chain)
 	}
@@ -370,7 +370,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		}
 		feed = w.deps.Monitor.Start(workerRole, candidate, onUpdate, notes...)
 		handoff = nil
-		if workerRole == spec.Scout || useReviewer {
+		if workerRole == spec.Scout && kind != agent.KindACP || useReviewer {
 			ref, refErr := modelRef(candidate)
 			if refErr != nil {
 				feed.Finish(feedSummary(refErr, result))

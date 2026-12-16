@@ -51,11 +51,11 @@ func (c *ScopeChecker) Route(ctx context.Context, task, current string, choices 
 	if ctx == nil {
 		return "", "", ErrScopeNilContext
 	}
-	list := c.Cfg.ScopeList()
+	list := c.list()
 	if len(list) == 0 {
 		return current, "", nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout())
+	ctx, cancel := context.WithTimeout(ctx, c.timeout()*2)
 	defer cancel()
 	names := make([]string, 0, len(choices))
 	for _, choice := range choices {
@@ -71,14 +71,13 @@ func (c *ScopeChecker) Route(ctx context.Context, task, current string, choices 
 		Ledger:   c.ledger(),
 		Try: func(model string) error {
 			req := c.request(model, RouteSystemPrompt, content, routeSchemaName, schema)
-			got, gotReason, err := exchange(c, ctx, req, routeTool, routeToolDescription, routeRepairFmt, parseRoute(names))
-			if err != nil {
+			return c.ask(ctx, func(ctx context.Context) error {
+				got, gotReason, err := exchange(c, ctx, req, routeTool, routeToolDescription, routeRepairFmt, parseRoute(names))
+				if err == nil && got.confident {
+					pick, reason = got.name, gotReason
+				}
 				return err
-			}
-			if got.confident {
-				pick, reason = got.name, gotReason
-			}
-			return nil
+			})
 		},
 	})
 	if err != nil {

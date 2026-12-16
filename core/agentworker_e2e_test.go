@@ -98,3 +98,21 @@ func TestAgyTechnicianWorksThroughTheOpsTools(t *testing.T) {
 		t.Fatalf("%v, %v, want kernel %s", err, unameErr, kernel)
 	}
 }
+
+// TestAgyClassifiesARequest has a real agy model pick the workflow, as it
+// must when no other model is configured.
+func TestAgyClassifiesARequest(t *testing.T) {
+	h := liveHost(t, testkit.GitRepo(t), spec.ModelConfig{})
+	h.sess.setModel("antigravity/gemini-4-neon-medium")
+	started := time.Now()
+	for request, want := range map[string]string{
+		"nginx on web-1 returns 502 since the last reboot, find out why and fix it": ops.Name,
+		"add a unit test for the date parser in this repository":                    "coding",
+	} {
+		pick, reason, err := h.workflowRouter().Route(t.Context(), request, "coding", routeChoices())
+		t.Logf("%s: %s (%s), %v, after %s", request, pick, reason, err, time.Since(started).Round(time.Second))
+		if err != nil || pick != want {
+			t.Errorf("%s: picked %q, %v", request, pick, err)
+		}
+	}
+}

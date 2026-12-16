@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -73,6 +74,18 @@ func (c Current) Ref() ModelRef {
 
 func (c Current) Key() string {
 	return c.Ref().Key()
+}
+
+// ModelKey is the key of the model in use, such as zai/glm-5.4. What a session
+// runs on is filed under the driver's provider, with the whole key as its id.
+func (c *Current) ModelKey() string {
+	switch {
+	case c == nil || c.ID == "":
+		return ""
+	case strings.Contains(c.ID, "/"):
+		return c.ID
+	}
+	return c.Key()
 }
 
 type Marker struct {

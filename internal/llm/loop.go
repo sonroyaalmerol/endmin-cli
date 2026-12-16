@@ -147,6 +147,9 @@ type Loop struct {
 	MaxTurns  int
 	MaxTokens int
 	Deadline  time.Duration
+	// Effort is how hard a model that comes as an agent process thinks;
+	// empty leaves it at its own.
+	Effort string
 	// CacheRetention selects the prompt cache lifetime for every turn of the
 	// run. A zero value keeps the short-lived default.
 	CacheRetention string

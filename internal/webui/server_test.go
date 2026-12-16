@@ -55,7 +55,7 @@ func newLiveEnvWithStarter(t *testing.T, starter *testkit.ACPHost) *liveEnv {
 	logger := slog.New(slog.DiscardHandler)
 	c, err := core.New(
 		core.WithAgentDir(dir),
-		core.WithStarter(starter.Starter()),
+		core.WithStarter(starter.SessionStarter()),
 		core.WithLogger(logger),
 		core.WithCancelGrace(500*time.Millisecond),
 	)
@@ -1221,7 +1221,7 @@ func TestDemoServer(t *testing.T) {
 	starter := testkit.NewACPHost()
 	c, err := core.New(
 		core.WithAgentDir(dir),
-		core.WithStarter(starter.Starter()),
+		core.WithStarter(starter.SessionStarter()),
 		core.WithLogger(logger),
 		core.WithCancelGrace(500*time.Millisecond),
 		core.WithPermissionTimeout(30*time.Minute),
