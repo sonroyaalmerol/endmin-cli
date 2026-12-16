@@ -620,7 +620,8 @@ func TestScopedModelsAntigravityFiltering(t *testing.T) {
 	if !slices.Contains(ids, "antigravity/g1") {
 		t.Fatalf("implementer candidates = %v", ids)
 	}
-	if slices.Contains(ids, "test/one") {
+	// An implementer may use agy models as well as every other model.
+	if !slices.Contains(ids, "test/one") {
 		t.Fatalf("implementer candidates = %v", ids)
 	}
 

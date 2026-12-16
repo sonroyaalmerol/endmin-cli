@@ -874,7 +874,9 @@ func (a *ui) scopedCandidates(r spec.Role) []modelRow {
 	rows := a.modelRows()
 	out := make([]modelRow, 0, len(rows))
 	for _, row := range rows {
-		if spec.IsAntigravity(row.ID) != r.Spec().Antigravity {
+		// A role that may use agy models takes every model; one that may not
+		// takes every other.
+		if !scopedAllows(r, row.ID) {
 			continue
 		}
 		out = append(out, row)
@@ -897,9 +899,14 @@ func scopedAddItems(rows []modelRow) []DialogItem {
 	return items
 }
 
+// scopedAllows says whether the role may use the model.
+func scopedAllows(r spec.Role, key string) bool {
+	return r.Spec().Antigravity || !spec.IsAntigravity(key)
+}
+
 func scopedKeyError(r spec.Role) string {
 	if r.Spec().Antigravity {
-		return "model must be " + scopedKeyFormat + " and served by antigravity"
+		return "model must be " + scopedKeyFormat
 	}
 	return "model must be " + scopedKeyFormat + " and must not be an antigravity model"
 }
@@ -911,7 +918,7 @@ func (a *ui) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) tea.Cmd {
 		if item.ID == scopedCustom {
 			a.ask("model "+scopedKeyFormat, false, "", func(value string) tea.Cmd {
 				value = strings.TrimSpace(value)
-				if !validScopedKey(value) || spec.IsAntigravity(value) != r.Spec().Antigravity {
+				if !validScopedKey(value) || !scopedAllows(r, value) {
 					return func() tea.Msg {
 						return configResultMsg{level: "error", text: scopedKeyError(r), next: func() tea.Cmd {
 							return a.openScopedMenu(r)
