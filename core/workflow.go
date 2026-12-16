@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
@@ -68,6 +69,7 @@ var commandNames = map[string]bool{
 	coding.CmdWorkflowOverride: true,
 	CmdSwitchWorkflow:          true,
 	CmdSecrets:                 true,
+	CmdInstructions:            true,
 	worker.LogsCommand:         true,
 }
 
@@ -119,7 +121,7 @@ type Options struct {
 	Models       coding.ModelConfig
 	ModelConfig  func() (coding.ModelConfig, error)
 	Secrets      llm.SecretSource
-	Skills       coding.SkillSource
+	Skills       SkillSettings
 	Web          *llm.WebClient
 	Runnable     llm.FailoverRunnable
 	// Memory overrides the persistent memory store opened by the host. Tests and
@@ -190,6 +192,9 @@ type queueItem struct {
 	resume     bool
 	user       bool
 	followUp   bool
+	// shown is what the user typed, when text is what it became, such as
+	// the prompt of a skill they ran.
+	shown string
 }
 
 type uiAnswer struct {
@@ -252,6 +257,10 @@ type Host struct {
 	jobs   jobTable
 	// reviewing is set while /secrets is open.
 	reviewing atomic.Bool
+	// instructing is set while /instructions is open.
+	instructing atomic.Bool
+	// guide is the user's guidance for every model of the session.
+	guide *guidance.Guide
 	// switching is set while a /switch-workflow question is on screen.
 	switching atomic.Bool
 	// routeFailed shows a failing classifier once, not on every prompt.
@@ -371,6 +380,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if err := host.openMemory(); err != nil {
 		return nil, err
 	}
+	host.guide = newGuide(host)
 	if opts.AgentProfile != nil {
 		if _, ok := host.cwdWorkspace(); !ok {
 			return nil, ErrNoWorkspace
@@ -482,11 +492,14 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 	}
 	// These two open questions of their own and work during a turn, so they do
 	// not wait in the queue.
-	if name, args, ok := parseCommand(text); ok && (name == CmdSwitchWorkflow || name == CmdSecrets) {
+	if name, args, ok := parseCommand(text); ok && (name == CmdSwitchWorkflow || name == CmdSecrets || name == CmdInstructions) {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
-		if name == CmdSecrets {
+		switch name {
+		case CmdSecrets:
 			h.requestSecrets()
-		} else {
+		case CmdInstructions:
+			h.requestInstructions()
+		default:
 			h.requestSwitch(args)
 		}
 		return nil
@@ -503,6 +516,13 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 // asks for.
 func (h *Host) deliverInput(ctx context.Context, text, deliverAs string) {
 	h.lastRequest.Store(&text)
+	if prompt, ok := h.skillPrompt(text); ok {
+		h.queue.recordSent(prompt)
+		if h.queue.push(queueItem{text: prompt, shown: text, user: true, followUp: deliverAs != coding.DeliverAsSteer, steer: deliverAs == coding.DeliverAsSteer}) {
+			h.emitQueue()
+		}
+		return
+	}
 	res := h.driver.OnInput(ctx, coding.InputEvent{Text: text, Source: "rpc"})
 	switch res.Action {
 	case coding.InputHandled:
@@ -790,7 +810,11 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 		return nil
 	}
 	if item.user {
-		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: item.text, Kind: itemKind(item)})
+		shown := item.text
+		if item.shown != "" {
+			shown = item.shown
+		}
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: shown, Kind: itemKind(item)})
 		h.emitQueue()
 	}
 	if item.command == "" {

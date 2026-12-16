@@ -22,18 +22,16 @@ func TestRenderEmptyStoreIsEmpty(t *testing.T) {
 // input must produce byte-identical output, twice.
 func TestRenderOrderAndDeterminism(t *testing.T) {
 	snap := Snapshot{
-		UserInstructions: "keep diffs small",
-		RepoInstructions: "run go test ./...",
-		UserRules:        []Rule{{Name: "user-rule", Content: "user content"}},
-		RepoRules:        []Rule{{Name: "zeta", Globs: []string{"internal/**"}, Content: "zeta content"}},
-		RepoIndex:        []IndexEntry{{Slug: "alpha", Title: "Alpha", Hook: "first"}},
+		UserRules: []Rule{{Name: "user-rule", Content: "user content"}},
+		RepoRules: []Rule{{Name: "zeta", Globs: []string{"internal/**"}, Content: "zeta content"}},
+		RepoIndex: []IndexEntry{{Slug: "alpha", Title: "Alpha", Hook: "first"}},
 	}
 	first := Render(snap, []string{"internal/memory/render.go"}, ModeMain)
 	second := Render(snap, []string{"internal/memory/render.go"}, ModeMain)
 	if first != second {
 		t.Fatalf("render is not deterministic:\n%s\n---\n%s", first, second)
 	}
-	for _, want := range []string{blockOpen, blockClose, "### User instructions", "### Repo instructions", "- [repo] zeta", "- alpha"} {
+	for _, want := range []string{blockOpen, blockClose, "- [repo] zeta", "- alpha"} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("rendered block is missing %q:\n%s", want, first)
 		}
@@ -47,12 +45,10 @@ func TestRenderOrderAndDeterminism(t *testing.T) {
 // ceilings, which is what keeps one injection from crowding out the prompt.
 func TestRenderHardCaps(t *testing.T) {
 	big := Snapshot{
-		UserInstructions: strings.Repeat("u", MaxInstructionsBytes),
-		RepoInstructions: strings.Repeat("r", MaxInstructionsBytes),
-		UserRules:        manyRules(ScopeUser),
-		RepoRules:        manyRules(ScopeRepo),
-		UserIndex:        manyIndex(),
-		RepoIndex:        manyIndex(),
+		UserRules: manyRules(ScopeUser),
+		RepoRules: manyRules(ScopeRepo),
+		UserIndex: manyIndex(),
+		RepoIndex: manyIndex(),
 	}
 	for _, tc := range []struct {
 		mode string
@@ -82,16 +78,14 @@ func TestRenderHardCaps(t *testing.T) {
 // curated repository memory, never the user-level preferences.
 func TestRenderWorkerOmitsUserScope(t *testing.T) {
 	snap := Snapshot{
-		UserInstructions: "user secret",
-		RepoInstructions: "repo rule",
-		UserIndex:        []IndexEntry{{Slug: "user-topic"}},
-		RepoIndex:        []IndexEntry{{Slug: "repo-topic"}},
+		UserIndex: []IndexEntry{{Slug: "user-topic"}},
+		RepoIndex: []IndexEntry{{Slug: "repo-topic"}},
 	}
 	block := Render(snap, nil, ModeWorker)
-	if strings.Contains(block, "user secret") || strings.Contains(block, "user-topic") {
+	if strings.Contains(block, "user-topic") {
 		t.Fatalf("worker block leaked user scope:\n%s", block)
 	}
-	if !strings.Contains(block, "repo rule") || !strings.Contains(block, "repo-topic") {
+	if !strings.Contains(block, "repo-topic") {
 		t.Fatalf("worker block is missing repo scope:\n%s", block)
 	}
 	if mainBlock := Render(snap, nil, ModeMain); !strings.Contains(mainBlock, "user-topic") {

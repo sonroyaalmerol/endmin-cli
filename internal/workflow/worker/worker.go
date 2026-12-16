@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -138,8 +139,8 @@ var ErrNoAgentLoop = errors.New("worker: this session cannot run workers on agen
 
 // RunLoop runs a worker's loop on the model feed was started for: in this
 // process for a model with an API, in a process of its own for agy. Either way
-// the worker has the same tools, behind the same gate, and every step goes to
-// feed. The caller finishes the feed, as it may run the loop again.
+// the worker has the same tools, behind the same gate, the user's guidance
+// for its role, and every step goes to feed. The caller finishes the feed, as it may run the loop again.
 func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *llm.Loop) (spec.StageOutput, error) {
 	own := loop.OnEvent
 	loop.OnEvent = func(event llm.LoopEvent) {
@@ -149,6 +150,10 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *ll
 		feed.Event(event)
 	}
 	loop.OnAlive = feed.alive
+	if guide := feed.monitor.guide; guide != nil {
+		loop.SystemPrompt += guide.Text(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role})
+		loop.Tools = append(loop.Tools, guide.Tool())
+	}
 	if !spec.IsAntigravity(feed.model) {
 		return loop.Run(ctx)
 	}
@@ -156,6 +161,15 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *ll
 		return spec.StageOutput{}, llm.FailoverWith(llm.FailoverUnavailable, ErrNoAgentLoop)
 	}
 	return agents(ctx, feed.model, loop)
+}
+
+// AgentGuidance is the user's guidance for a worker that runs in an agent
+// with tools of its own, which RunLoop does not run: its prompt gets this.
+func AgentGuidance(feed *Feed) string {
+	if feed == nil || feed.monitor.guide == nil {
+		return ""
+	}
+	return feed.monitor.guide.AgentText(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role})
 }
 
 // Report is the worker's submitted report as the primary model reads it.

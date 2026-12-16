@@ -35,6 +35,9 @@ func memoryFixture(t *testing.T) *hostFixture {
 	if err := store.SetRule(memory.ScopeUser, memory.Rule{Name: "tests", Globs: []string{"**/*_test.go"}, Content: "table tests only"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.SetTopic(memory.ScopeRepo, memory.Topic{Slug: "retries", Title: "Retries", Content: "Back off exponentially."}); err != nil {
+		t.Fatal(err)
+	}
 	return newFixture(t, func(opts *Options) {
 		opts.AgentDir = agentDir
 		opts.Cwd = repo

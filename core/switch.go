@@ -71,11 +71,22 @@ func (h *Host) typeHasCommand(name string) bool {
 // without answers the message directly.
 func (h *Host) startTask(ctx context.Context, text string) error {
 	h.lastRequest.Store(&text)
+	// The first session started before anyone could be asked; it has said
+	// nothing yet, so starting again costs nothing.
+	if h.settleTrust(ctx) {
+		if _, err := h.NewSession(ctx, coding.NewSessionSpec{}); err != nil {
+			return err
+		}
+	}
+	skill := false
+	if prompt, ok := h.skillPrompt(text); ok {
+		text, skill = prompt, true
+	}
 	// Settled before the classifier and the run store get the text, while the
 	// source can still be named.
 	text = h.toModel.ToModel(ctx, modelio.Input{Source: "your message", Text: text})
 	current := h.driver.typeName()
-	if !h.opts.TypeChosen && h.canRoute(text) {
+	if !h.opts.TypeChosen && !skill && h.canRoute(text) {
 		if pick, reason := h.route(ctx, text); pick != current {
 			if err := h.switchWorkflow(ctx, pick, false); err != nil {
 				h.Notify(LevelWarning, err.Error())

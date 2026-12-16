@@ -51,14 +51,12 @@ type IndexEntry struct {
 // in a single View transaction so a concurrent consolidation can never make the
 // injected block mix two versions of the store.
 type Snapshot struct {
-	UserInstructions string
-	RepoInstructions string
-	UserRules        []Rule
-	RepoRules        []Rule
-	UserIndex        []IndexEntry
-	RepoIndex        []IndexEntry
-	JournalBytes     int
-	Version          uint64
+	UserRules    []Rule
+	RepoRules    []Rule
+	UserIndex    []IndexEntry
+	RepoIndex    []IndexEntry
+	JournalBytes int
+	Version      uint64
 }
 
 // Store is the persistent memory of one agent directory, viewed through one
@@ -228,15 +226,40 @@ func indexKey(prefix string) string {
 	return prefix + indexSuffix
 }
 
-// Instructions returns the curated instructions of one scope.
+// Instructions are standing instructions the user wrote. Those of the empty
+// audience are for every model; an audience such as "workflow:ops" or
+// "role:technician" narrows them to the sessions of one workflow type or the
+// workers of one role.
+
+// Audience prefixes.
+const (
+	AudienceWorkflow = "workflow:"
+	AudienceRole     = "role:"
+	audienceSep      = "#"
+)
+
+func audienceKey(key, audience string) string {
+	if audience == "" {
+		return key
+	}
+	return key + audienceSep + audience
+}
+
+// Instructions returns the curated instructions of one scope for every model.
 func (s *Store) Instructions(scope string) (string, error) {
+	return s.InstructionsFor(scope, "")
+}
+
+// InstructionsFor returns the curated instructions of one scope for one
+// audience.
+func (s *Store) InstructionsFor(scope, audience string) (string, error) {
 	key, err := s.scopeKey(scope)
 	if err != nil {
 		return "", err
 	}
 	var text string
 	err = s.db.View(func(tx *base.Tx) error {
-		raw, ok := tx.Get(bucketInstructions, key)
+		raw, ok := tx.Get(bucketInstructions, audienceKey(key, audience))
 		if ok {
 			text = string(raw)
 		}
@@ -245,22 +268,93 @@ func (s *Store) Instructions(scope string) (string, error) {
 	return text, err
 }
 
-// SetInstructions replaces the curated instructions of one scope. An empty text
-// deletes them.
+// AllInstructions are the instructions of one scope by audience.
+func (s *Store) AllInstructions(scope string) (map[string]string, error) {
+	key, err := s.scopeKey(scope)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	err = s.db.View(func(tx *base.Tx) error {
+		if raw, ok := tx.Get(bucketInstructions, key); ok {
+			out[""] = string(raw)
+		}
+		return tx.Scan(bucketInstructions, key+audienceSep, func(found string, value []byte) error {
+			out[strings.TrimPrefix(found, key+audienceSep)] = string(value)
+			return nil
+		})
+	})
+	return out, err
+}
+
+// SetInstructions replaces the curated instructions of one scope for every
+// model. An empty text deletes them.
 func (s *Store) SetInstructions(scope, text string) error {
+	return s.SetInstructionsFor(scope, "", text)
+}
+
+// SetInstructionsFor replaces the curated instructions of one scope for one
+// audience. An empty text deletes them.
+func (s *Store) SetInstructionsFor(scope, audience, text string) error {
 	key, err := s.scopeKey(scope)
 	if err != nil {
 		return err
 	}
+	if strings.Contains(audience, audienceSep) {
+		return fmt.Errorf("%w: audience %q", ErrInvalid, audience)
+	}
 	if len(text) > MaxInstructionsBytes {
 		return fmt.Errorf("%w: instructions are larger than %d bytes", ErrTooLarge, MaxInstructionsBytes)
 	}
+	key = audienceKey(key, audience)
 	return s.db.Update(func(tx *base.Tx) error {
 		if strings.TrimSpace(text) == "" {
 			if err := tx.Delete(bucketInstructions, key); err != nil {
 				return err
 			}
 		} else if err := tx.Put(bucketInstructions, key, []byte(text)); err != nil {
+			return err
+		}
+		return s.bumpVersion(tx)
+	})
+}
+
+// trustKey is where the user's answer about the repository's own guidance is
+// kept.
+func (s *Store) trustKey() (string, error) {
+	if s == nil || s.repo.ID == "" {
+		return "", ErrNoRepoID
+	}
+	return "trust/" + s.repo.ID, nil
+}
+
+// RepoTrust says whether the user let the instructions and skills the
+// repository itself holds reach the models, and whether they were asked.
+func (s *Store) RepoTrust() (trusted, decided bool, err error) {
+	key, err := s.trustKey()
+	if err != nil {
+		return false, false, err
+	}
+	err = s.db.View(func(tx *base.Tx) error {
+		raw, ok := tx.Get(bucketMeta, key)
+		decided, trusted = ok, ok && string(raw) == "yes"
+		return nil
+	})
+	return trusted, decided, err
+}
+
+// SetRepoTrust keeps the user's answer about the repository's own guidance.
+func (s *Store) SetRepoTrust(trusted bool) error {
+	key, err := s.trustKey()
+	if err != nil {
+		return err
+	}
+	answer := "no"
+	if trusted {
+		answer = "yes"
+	}
+	return s.db.Update(func(tx *base.Tx) error {
+		if err := tx.Put(bucketMeta, key, []byte(answer)); err != nil {
 			return err
 		}
 		return s.bumpVersion(tx)
@@ -728,14 +822,6 @@ func (s *Store) Snapshot() (Snapshot, error) {
 	}
 	var snap Snapshot
 	err := s.db.View(func(tx *base.Tx) error {
-		if raw, ok := tx.Get(bucketInstructions, userKey); ok {
-			snap.UserInstructions = string(raw)
-		}
-		if s.repo.ID != "" {
-			if raw, ok := tx.Get(bucketInstructions, ScopeRepo+scopeSep+s.repo.ID); ok {
-				snap.RepoInstructions = string(raw)
-			}
-		}
 		if err := scanRules(tx, userKey, &snap.UserRules); err != nil {
 			return err
 		}
@@ -792,6 +878,17 @@ func (s *Store) Clear(scope string) error {
 			return err
 		}
 		var keys []string
+		if err := tx.Scan(bucketInstructions, key+audienceSep, func(found string, _ []byte) error {
+			keys = append(keys, found)
+			return nil
+		}); err != nil {
+			return err
+		}
+		for _, found := range keys {
+			if err := tx.Delete(bucketInstructions, found); err != nil {
+				return err
+			}
+		}
 		for _, scan := range []struct {
 			bucket string
 			prefix string

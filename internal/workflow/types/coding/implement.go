@@ -93,7 +93,7 @@ func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client
 func runACPImplementer(ctx context.Context, b agent.Backend, ref spec.ModelRef, gate *modelio.Gate, in ImplementInput) (ImplementResult, error) {
 	res, err := b.ExecuteWorker(ctx, agent.WorkerRequest{
 		Model:    ref.ID,
-		Prompt:   in.Prompt,
+		Prompt:   in.Prompt + worker.AgentGuidance(in.Feed),
 		RunID:    in.RunID,
 		Cwd:      in.Cwd,
 		ReadOnly: false,
@@ -312,8 +312,6 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 	}
 	prompt := ImplementerPrompt(string(taskBytes), plan, params.Prompt)
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
-	skillSel, _ := w.deps.selectSkills(brief, cwd)
-	prompt += skillText(skillSel, spec.SkillAccessRead)
 	// The implementer gets the read-only memory slice for the paths the step
 	// names, so a durable rule reaches the pass that writes the code.
 	if block := workerMemoryBlock(w.deps.Memory, handoffPaths(brief)); block != "" {
@@ -328,7 +326,7 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		lastRunErr error
 	)
 	try := func(candidate string) error {
-		feed = w.deps.Monitor.Start(spec.Implementer, candidate, onUpdate, append(skillNotes(skillSel), notes...)...)
+		feed = w.deps.Monitor.Start(spec.Implementer, candidate, onUpdate, notes...)
 		model = candidate
 		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory})
 		feed.Finish(implementFeedSummary(result, lastRunErr))

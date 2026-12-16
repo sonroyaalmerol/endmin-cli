@@ -22,7 +22,6 @@ type (
 	RunOpts       = adapter.RunOpts
 	Result        = adapter.Result
 	Runner        = adapter.Runner
-	SkillSource   = adapter.SkillSource
 	Update        = adapter.Update
 )
 

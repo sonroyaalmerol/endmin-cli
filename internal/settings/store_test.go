@@ -794,16 +794,10 @@ func TestEnvFuncPrefersTheBraveSecret(t *testing.T) {
 	}
 }
 
-func TestSkillRootsFallBackToTheDefaults(t *testing.T) {
-	dir := t.TempDir()
-	skillsDir := filepath.Join(dir, "skills")
-	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	store := open(t, dir)
-	roots := store.SkillRoots()
-	if len(roots) == 0 || roots[0] != skillsDir {
-		t.Fatalf("roots = %v, want %s first", roots, skillsDir)
+func TestSkillRootsAreOnlyTheOnesSet(t *testing.T) {
+	store := open(t, t.TempDir())
+	if roots := store.SkillRoots(); roots != nil {
+		t.Fatalf("roots = %v, want none so that the defaults apply", roots)
 	}
 	extra := t.TempDir()
 	if err := store.Set("skills.roots", extra); err != nil {

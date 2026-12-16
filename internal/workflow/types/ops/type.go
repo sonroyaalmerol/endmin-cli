@@ -73,7 +73,7 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	if deps.AgentDir != "" {
 		executor.ControlDir = filepath.Join(deps.AgentDir, "ssh")
 	}
-	monitor := worker.NewMonitor(deps.Host, deps.AgentDir)
+	monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
 	options := toolkit.Options{Blocked: blocked, Commands: []toolkit.Command{{
 		Spec: worker.LogsCommandSpec,
 		Run:  func(ctx context.Context, _ string) error { return monitor.BrowseLogs(ctx) },

@@ -208,74 +208,6 @@ func TestDepsMountIsScopedToTheRun(t *testing.T) {
 	}
 }
 
-func TestReadSkillFileIsBounded(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "SKILL.md")
-	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := file.Truncate(4 * skillFileLimit); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := file.WriteAt([]byte("---\nname: big\ndescription: big skill\n---\n"), 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	data, err := readSkillFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(data) != skillFileLimit {
-		t.Fatalf("read %d bytes, want the %d byte cap", len(data), skillFileLimit)
-	}
-}
-
-type stubSkillSource struct {
-	roots     []string
-	allowlist []string
-}
-
-func (s stubSkillSource) SkillRoots() []string { return s.roots }
-
-func (s stubSkillSource) SkillAllowlist() []string { return s.allowlist }
-
-func writeSkill(t *testing.T, root, name, body string) {
-	t.Helper()
-	dir := filepath.Join(root, name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestScoutSkillWithUsesTheSource(t *testing.T) {
-	root := t.TempDir()
-	writeSkill(t, root, "golang", "---\nname: golang\ndescription: Go style\n---\n# Go\n")
-	other := t.TempDir()
-	writeSkill(t, other, "react", "---\nname: react\ndescription: React\n---\n")
-	t.Setenv(skillRootsEnv, other)
-	t.Setenv(skillAllowlistEnv, "react")
-
-	source := stubSkillSource{roots: []string{root}, allowlist: []string{"golang"}}
-	got, err := ScoutSkillWith(source, "golang", "", 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(got, "golang/SKILL.md:1: ---") {
-		t.Fatalf("skill = %q", got)
-	}
-	if _, err := ScoutSkillWith(source, "react", "", 0, 0); err == nil || err.Error() != ErrScoutSkillName {
-		t.Fatalf("err = %v, want the source allowlist rejection", err)
-	}
-	if _, err := ScoutSkillWith(stubSkillSource{roots: []string{other}}, "golang", "", 0, 0); err == nil || err.Error() != ErrScoutSkillName {
-		t.Fatalf("err = %v, want the source roots to be used", err)
-	}
-}
-
 // TestWindowWorkflowLinesStripsCRLF pins the Windows line-ending handling: a file
 // checked out with CRLF must read back as LF terminated tool output, otherwise
 // every line carries a trailing `\r` that breaks anchored patterns and makes
@@ -423,8 +355,8 @@ func TestWorkerToolsReadMemoryButNeverWriteIt(t *testing.T) {
 	}
 
 	block := workerMemoryBlock(store, []string{"internal/endmin/store_test.go"})
-	if !strings.Contains(block, "Always run gofmt.") || !strings.Contains(block, "table tests only") {
-		t.Fatalf("worker block = %q, want the instructions and the matching rule", block)
+	if !strings.Contains(block, "table tests only") {
+		t.Fatalf("worker block = %q, want the matching rule", block)
 	}
 	if !strings.Contains(block, "<persistent-memory>") || len(block) > memory.BudgetWorker {
 		t.Fatalf("worker block = %d bytes, want a bounded <persistent-memory> block", len(block))

@@ -118,7 +118,7 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 		AgentDir:  h.opts.AgentDir,
 		Models:    h.opts.Models,
 		Secrets:   h.opts.Secrets,
-		Skills:    h.opts.Skills,
+		Guide:     h.guide,
 		Env:       h.opts.Env,
 		Registry:  h.opts.Registry,
 		Memory:    h.memoryStore(),

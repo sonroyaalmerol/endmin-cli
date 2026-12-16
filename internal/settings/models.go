@@ -606,14 +606,14 @@ var defs = []Def{
 	},
 	{
 		Key:            "skills.roots",
-		Doc:            "Directories scanned for skills.",
+		Doc:            "The only folders skills are looked for in; empty for the repository's .agents/skills and .claude/skills, <agent-dir>/skills, ~/.agents/skills and ~/.claude/skills.",
 		Kind:           KindList,
 		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
 		Key:            "skills.enabled",
-		Doc:            "Skills allowed to run, empty for every discovered skill.",
+		Doc:            "The only skills the models and slash commands may use; empty for every skill found.",
 		Kind:           KindList,
 		Apply:          ApplyLive,
 		RemoteWritable: true,

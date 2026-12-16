@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -15,7 +16,7 @@ import (
 
 const memoryUsage = `memory commands:
   endmin-cli memory show [--agent-dir <path>] [--cwd <path>] [--scope user|repo]
-  endmin-cli memory set-instructions [--scope user|repo] [--agent-dir <path>] [--cwd <path>] <text|->
+  endmin-cli memory set-instructions [--scope user|repo] [--for workflow:<type>|role:<role>] [--agent-dir <path>] [--cwd <path>] <text|->
   endmin-cli memory set-rule [--scope user|repo] [--name <name>] [--glob <glob>]... [--delete] [--agent-dir <path>] [--cwd <path>] [<content|->]
   endmin-cli memory consolidate [--agent-dir <path>] [--cwd <path>]
   endmin-cli memory clear --scope user|repo [--agent-dir <path>] [--cwd <path>]
@@ -26,6 +27,8 @@ never inside the project: it is one file, so writing it stays sequential on an H
 current directory), so a worktree and its main checkout share the same repo memory.
 --scope user is machine-wide, repo (the default) covers one repository.
 set-instructions and set-rule read the text from stdin when the argument is - or absent.
+--for narrows instructions to the sessions of one workflow type, such as workflow:ops, or the
+workers of one role, such as role:technician, which also covers technician-linux and the rest.
 clear requires an explicit --scope: it never wipes both scopes at once.`
 
 func runMemory(args []string, stdin io.Reader, stdout io.Writer) (err error) {
@@ -144,7 +147,7 @@ func runMemoryShow(args []string, stdout io.Writer) (err error) {
 // the path-scoped rules and the learned index. Topics are listed by slug only;
 // memory_read in a session reads the full entry.
 func renderMemoryShow(store *memory.Store, scope string) (string, error) {
-	instructions, err := store.Instructions(scope)
+	instructions, err := store.AllInstructions(scope)
 	if err != nil {
 		return "", err
 	}
@@ -161,9 +164,14 @@ func renderMemoryShow(store *memory.Store, scope string) (string, error) {
 	if repo := store.Repo(); repo.ID != "" {
 		lines = append(lines, "repo: "+repo.ID+" ("+repo.CanonicalRoot+")")
 	}
-	lines = append(lines, fmt.Sprintf("instructions: %d bytes", len(instructions)))
-	if text := strings.TrimSpace(instructions); text != "" {
-		lines = append(lines, text)
+	audiences := slices.Sorted(maps.Keys(instructions))
+	lines = append(lines, fmt.Sprintf("instructions: %d", len(audiences)))
+	for _, audience := range audiences {
+		who := "every model"
+		if audience != "" {
+			who = audience
+		}
+		lines = append(lines, "- for "+who+":", strings.TrimSpace(instructions[audience]))
 	}
 	lines = append(lines, fmt.Sprintf("rules: %d", len(rules)))
 	for _, rule := range rules {
@@ -194,8 +202,12 @@ func oneLine(text string) string {
 
 func runMemorySetInstructions(args []string, stdin io.Reader, stdout io.Writer) (err error) {
 	flags, agentDir, cwd, scope := memoryFlagSet("memory set-instructions", memory.ScopeRepo)
+	audience := flags.String("for", "", "workflow:<type> or role:<role>; default every model")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if a := strings.TrimSpace(*audience); a != "" && !strings.HasPrefix(a, memory.AudienceWorkflow) && !strings.HasPrefix(a, memory.AudienceRole) {
+		return fmt.Errorf("memory set-instructions: --for is workflow:<type> or role:<role>, not %q", a)
 	}
 	chosen, err := resolvedScope(*scope)
 	if err != nil {
@@ -212,7 +224,7 @@ func runMemorySetInstructions(args []string, stdin io.Reader, stdout io.Writer) 
 	defer func() {
 		err = errors.Join(err, store.Close())
 	}()
-	if err := store.SetInstructions(chosen, text); err != nil {
+	if err := store.SetInstructionsFor(chosen, strings.TrimSpace(*audience), text); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "instructions: %s scope now holds %d bytes\n", chosen, len(strings.TrimSpace(text)))

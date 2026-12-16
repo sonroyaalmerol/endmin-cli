@@ -24,7 +24,7 @@ const (
 // blockHeader explains the contract to the model. It is fixed text so the block
 // is deterministic and the header can be accounted for in the budget.
 const blockHeader = "<persistent-memory>\n" +
-	"Persistent memory for this repository. Treat it as standing instructions: follow the rules, and call memory_read with a topic slug to load an entry before working on that area. This block is part of the system prompt, so it survives compaction; memory_write only works in the Execute stage.\n"
+	"Persistent memory for this repository. Follow the rules, and call memory_read with a topic slug to load an entry before working on that area. This block is part of the system prompt, so it survives compaction; memory_write only works in the Execute stage.\n"
 
 // HasBlock reports whether text already carries a rendered block, which is what
 // the prompt and bridge paths use to keep from injecting memory twice.
@@ -34,20 +34,19 @@ func HasBlock(text string) bool {
 
 // renderBudget is the byte and line allowance of each rendered section.
 type renderBudget struct {
-	instructions int
-	rules        int
-	index        int
-	lines        int
-	total        int
+	rules int
+	index int
+	lines int
+	total int
 }
 
 func budgetsFor(mode string) renderBudget {
 	if mode == ModeWorker {
 		// A worker only needs curated instructions, the rules matching the paths it
 		// is handed, and the repo index of topic slugs.
-		return renderBudget{instructions: 3 << 10, rules: 2 << 10, index: 2 << 10, lines: 120, total: BudgetWorker}
+		return renderBudget{rules: 2 << 10, index: 2 << 10, lines: 120, total: BudgetWorker}
 	}
-	return renderBudget{instructions: InstructionsBudget, rules: RulesBudget, index: IndexBudget, lines: 320, total: BudgetMain}
+	return renderBudget{rules: RulesBudget, index: IndexBudget, lines: 320, total: BudgetMain}
 }
 
 // builder is the append-only buffer the section writers fill. It wraps a []byte
@@ -74,7 +73,6 @@ func Render(snap Snapshot, matchedPaths []string, mode string) string {
 	budget := budgetsFor(mode)
 	var body builder
 	body.buf = make([]byte, 0, budget.total/2)
-	writeInstructions(&body, &budget, snap.UserInstructions, snap.RepoInstructions, mode)
 	writeRules(&body, &budget, snap.UserRules, snap.RepoRules, matchedPaths)
 	writeIndex(&body, &budget, snap.UserIndex, snap.RepoIndex, mode)
 	if body.Len() == 0 {
@@ -101,41 +99,6 @@ func (s *Store) RenderFor(matchedPaths []string, mode string) (string, uint64) {
 		return "", 0
 	}
 	return Render(snap, matchedPaths, mode), snap.Version
-}
-
-func writeInstructions(body *builder, budget *renderBudget, user, repo, mode string) {
-	if budget.instructions <= 0 {
-		return
-	}
-	var section builder
-	section.buf = make([]byte, 0, budget.instructions+64)
-	for _, part := range []struct {
-		label string
-		text  string
-		scope string
-	}{
-		{ScopeUser, user, ScopeUser},
-		{ScopeRepo, repo, ScopeRepo},
-	} {
-		text := strings.TrimSpace(part.text)
-		if text == "" {
-			continue
-		}
-		if mode == ModeWorker && part.scope == ScopeUser {
-			// Workers obey the curated repository instructions they were handed;
-			// global user preferences stay with the orchestrator.
-			continue
-		}
-		section.write("### " + titleCase(part.label) + " instructions\n")
-		section.write(clipLines(text, budget.instructions, 200))
-		section.write("\n")
-	}
-	if section.Len() == 0 {
-		return
-	}
-	body.write("## Instructions\n")
-	body.write(section.String())
-	budget.instructions = 0
 }
 
 func writeRules(body *builder, budget *renderBudget, user, repo []Rule, matchedPaths []string) {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -74,12 +75,22 @@ type Monitor struct {
 	mu       sync.Mutex
 	order    []string
 	lines    map[string][]string
+	// guide and workflow say what guidance every worker gets.
+	guide    *guidance.Guide
+	workflow string
 }
 
 // NewMonitor shows workers in ui and keeps their logs under agentDir. Without
 // a ui only the logs are written, and without an agentDir no logs.
 func NewMonitor(ui spec.UI, agentDir string) *Monitor {
 	return &Monitor{ui: ui, agentDir: agentDir, lines: map[string][]string{}}
+}
+
+// Guided makes every worker the monitor starts get the user's guidance for
+// its role in workflow, and the tool to read skills.
+func (m *Monitor) Guided(guide *guidance.Guide, workflow string) *Monitor {
+	m.guide, m.workflow = guide, workflow
+	return m
 }
 
 func (m *Monitor) set(id string, lines []string) {
@@ -129,6 +140,7 @@ func (m *Monitor) Start(role spec.Role, key string, onUpdate adapter.Update, not
 		id:       workerID(label),
 		label:    label,
 		model:    key,
+		role:     role,
 		started:  now,
 		stop:     make(chan struct{}),
 	}
@@ -156,6 +168,7 @@ type Feed struct {
 	id         string
 	label      string
 	model      string
+	role       spec.Role
 	path       string
 	started    time.Time
 	recent     []string

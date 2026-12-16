@@ -1039,8 +1039,6 @@ type ConfigModelForm struct {
 	Builtins         []ConfigProviderRef
 	MaxTokens        []ConfigLimitRow
 	ContextWindows   []ConfigLimitRow
-	SkillsMode       string
-	SkillsMax        string
 	EvidenceEnabled  string
 	EvidenceGate     string
 	EvidenceCoverage bool
@@ -1233,10 +1231,6 @@ func ConfigTextOptions(current, emptyLabel string, values [][2]string) []ui.Sele
 		options = append(options, ui.SelectOption{Value: current, Label: current + " (stored)", Selected: true})
 	}
 	return options
-}
-
-func ConfigSkillsModeOptions(current string) []ui.SelectOption {
-	return ConfigTextOptions(current, "default (auto)", [][2]string{{"auto", "Auto"}, {"lexical", "Lexical"}, {"off", "Off"}})
 }
 
 func ConfigGateOptions(current, emptyLabel string) []ui.SelectOption {

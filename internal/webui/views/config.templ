@@ -621,11 +621,7 @@ templ configModelLimits(form ConfigModelForm) {
 }
 
 templ configModelBehavior(form ConfigModelForm) {
-	@configModelBlock("model-config-behavior", "Behavior", "Skills, evidence, shell guard and the fast breaker.", false) {
-		<div class="grid min-w-0 grid-cols-1 gap-gutter-md md:grid-cols-2">
-			@ui.Select(ui.SelectProps{ID: "model-skills-mode", Name: "skills.mode", Label: "Skills mode", Options: ConfigSkillsModeOptions(form.SkillsMode), Attributes: ConfigModelSelectAttrs(form.Writable)})
-			@ui.Input(ui.InputProps{ID: "model-skills-max", Name: "skills.max", Label: "Skills max", Type: "number", Value: form.SkillsMax, Placeholder: "5", Disabled: !form.Writable, Attributes: templ.Attributes{"min": "1", "max": "10", "step": "1"}})
-		</div>
+	@configModelBlock("model-config-behavior", "Behavior", "Evidence, shell guard and the fast breaker.", false) {
 		<div class="grid min-w-0 grid-cols-1 gap-gutter-md md:grid-cols-2">
 			@ui.Select(ui.SelectProps{ID: "model-evidence-enabled", Name: "evidence.enabled", Label: "Evidence", Options: ConfigTriStateOptions(form.EvidenceEnabled, "default (on)"), Attributes: ConfigModelSelectAttrs(form.Writable)})
 			@ui.Select(ui.SelectProps{ID: "model-evidence-gate", Name: "evidence.gate", Label: "Evidence gate", Options: ConfigGateOptions(form.EvidenceGate, "default (warn)"), Attributes: ConfigModelSelectAttrs(form.Writable)})

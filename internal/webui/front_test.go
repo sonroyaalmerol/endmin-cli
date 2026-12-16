@@ -242,7 +242,6 @@ func TestTenantModelConfigRestrictions(t *testing.T) {
 		"provider.p0.apiKeyEnv":     {"PROXY_KEY"},
 		"provider.p0.jsonSchema":    {"true"},
 		"provider.p0.tools":         {"true"},
-		"skills.mode":               {""},
 		"evidence.enabled":          {""},
 		"evidence.preExecuteChecks": {""},
 	}, loopbackAddr)

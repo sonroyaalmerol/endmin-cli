@@ -36,9 +36,8 @@ const (
 	BudgetMain   = 24 << 10
 	BudgetWorker = 8 << 10
 
-	InstructionsBudget = 16 << 10 // curated instructions
-	RulesBudget        = 4 << 10  // matching rules inside the block
-	IndexBudget        = 8 << 10  // auto-learned index lines inside the block
+	RulesBudget = 4 << 10 // matching rules inside the block
+	IndexBudget = 8 << 10 // auto-learned index lines inside the block
 
 	MaxInstructionsBytes = 16 << 10 // 16 KiB instructions per scope
 	MaxRulesBytes        = 16 << 10 // 16 KiB rule content per scope
@@ -148,26 +147,6 @@ func clipRunes(text string, limit int) string {
 		cut--
 	}
 	return text[:cut]
-}
-
-// clipLines keeps at most byteCap bytes and lineCap lines of text, cutting on a
-// line boundary so the rendered block never ends mid-list.
-func clipLines(text string, byteCap, lineCap int) string {
-	text = clipRunes(text, byteCap)
-	if lineCap <= 0 {
-		return text
-	}
-	lines := 0
-	for i := range len(text) {
-		if text[i] != '\n' {
-			continue
-		}
-		lines++
-		if lines >= lineCap {
-			return text[:i]
-		}
-	}
-	return text
 }
 
 // normalizeRule fills defaults and validates one rule against the caps.

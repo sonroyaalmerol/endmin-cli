@@ -45,7 +45,6 @@ type WorkerConfig struct {
 	ToModel *modelio.Gate
 	// AgentLoop runs workers on models that come as an agent process.
 	AgentLoop adapter.AgentLoop
-	Skills    SkillSource
 	Env       []string
 	Registry  *agent.BackendRegistry
 	// Memory is readable persistent memory. The zero value is fine: a worker
@@ -255,8 +254,6 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		chain = lead(requested, chain)
 	}
 
-	skillSel, _ := w.deps.selectSkills(params.Prompt, cwd)
-
 	workspace := store.Workspace()
 	run := ""
 	if runID != "" {
@@ -317,11 +314,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		handoff       *spec.StageOutput
 	)
 	buildTask := func() (string, error) {
-		skillAccess := spec.SkillAccessRead
-		if workerRole == spec.Scout || useReviewer {
-			skillAccess = spec.SkillAccessScoutTool
-		}
-		built := base + skillText(skillSel, skillAccess)
+		built := base
 		// A delegated pass gets the read-only memory slice: the curated
 		// repository instructions, the rules matching the paths it is handed and
 		// the topic index it can pull with memory_read.
@@ -368,7 +361,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		if err != nil {
 			return err
 		}
-		feed = w.deps.Monitor.Start(workerRole, candidate, onUpdate, append(skillNotes(skillSel), notes...)...)
+		feed = w.deps.Monitor.Start(workerRole, candidate, onUpdate, notes...)
 		handoff = nil
 		if workerRole == spec.Scout || useReviewer {
 			ref, refErr := modelRef(candidate)
@@ -396,7 +389,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			if kind == agent.KindACP {
 				workerResult, workerErr := b.ExecuteWorker(ctx, agent.WorkerRequest{
 					Model:    ref.ID,
-					Prompt:   task,
+					Prompt:   task + worker.AgentGuidance(feed),
 					RunID:    runID,
 					Cwd:      cwd,
 					Stdin:    "",
@@ -825,7 +818,6 @@ const (
 	scoutFilesTool  = "scout_files"
 	scoutSearchTool = "scout_search"
 	scoutReadTool   = "scout_read"
-	scoutSkillTool  = "scout_skill"
 )
 
 type ScoutParams struct {
@@ -854,7 +846,7 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 		maps.Copy(evidence, DiffCitations(params.Diff))
 	}
 	// A scout reads curated repository memory but never writes it.
-	tools := scoutTools(cwd, evidence, cfg.Skills, cfg.Env)
+	tools := scoutTools(cwd, evidence, cfg.Env)
 	if cfg.Memory != nil {
 		tools = append(tools, memoryReadTool(cfg.Memory))
 	}
@@ -893,7 +885,7 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 	return result, &output, nil
 }
 
-func scoutTools(cwd string, evidence map[string]bool, source SkillSource, env []string) []llm.Tool {
+func scoutTools(cwd string, evidence map[string]bool, env []string) []llm.Tool {
 	tools := []llm.Tool{
 		{
 			Name:        scoutFilesTool,
@@ -942,23 +934,6 @@ func scoutTools(cwd string, evidence map[string]bool, source SkillSource, env []
 				text, err := ScoutRead(ctx, cwd, parsed.Path, parsed.Line, parsed.Limit)
 				collectEvidence(text, evidence)
 				return text, err
-			},
-		},
-		{
-			Name:        scoutSkillTool,
-			Description: ScoutSkillDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
-			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				var parsed struct {
-					Name  string `json:"name"`
-					Path  string `json:"path"`
-					Line  int    `json:"line"`
-					Limit int    `json:"limit"`
-				}
-				if err := json.Unmarshal(args, &parsed); err != nil {
-					return "", err
-				}
-				return ScoutSkillWith(source, parsed.Name, parsed.Path, parsed.Line, parsed.Limit)
 			},
 		},
 	}

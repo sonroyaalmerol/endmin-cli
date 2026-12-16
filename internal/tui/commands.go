@@ -46,6 +46,8 @@ var localCommands = []commandDef{
 var hotkeyCommandRows = [][2]string{
 	{switchWorkflowSlash, switchWorkflowDesc},
 	{secretsSlash, secretsDesc},
+	{instructionsSlash, instructionsDesc},
+	{"/<skill>", "run a skill"},
 	{"/model", "choose the model"},
 	{"/thinking, /effort", "choose the effort"},
 	{"/scoped-models", "configure primary and scoped task model pools"},
@@ -161,8 +163,25 @@ func commandList() []compItem {
 			item.desc = switchWorkflowDesc
 		case secretsSlash:
 			item.desc = secretsDesc
+		case instructionsSlash:
+			item.desc = instructionsDesc
 		}
 		commands = append(commands, item)
+	}
+	return commands
+}
+
+// skillDescRunes bounds how much of a skill's description the list shows.
+const skillDescRunes = 80
+
+// withSkills adds the skills the user can run to commands.
+func withSkills(commands []compItem, skills []core.SkillCommand) []compItem {
+	for _, s := range skills {
+		desc := "skill: " + s.Description
+		if runes := []rune(desc); len(runes) > skillDescRunes {
+			desc = string(runes[:skillDescRunes-1]) + "…"
+		}
+		commands = append(commands, compItem{name: "/" + s.Name, desc: desc})
 	}
 	return commands
 }

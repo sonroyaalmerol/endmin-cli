@@ -579,3 +579,9 @@ func TestAvailableNamesTheConfiguredProvider(t *testing.T) {
 		t.Fatalf("default provider name = %+v, want %s", models, ProviderName)
 	}
 }
+
+func (l *eventLog) all() []HostEvent {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]HostEvent(nil), l.events...)
+}

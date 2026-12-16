@@ -231,7 +231,7 @@ func New(ctx context.Context, opts Options) Model {
 	a.tr.SetOptions(a.expandTools, a.hideThink)
 	a.tr.SetModelContext(a.model, a.primary)
 	a.ed = newEditor(a.width, a.st)
-	a.comp = newCompleter(commandList())
+	a.comp = newCompleter(withSkills(commandList(), core.SkillCommands(a.opts.AgentDir, a.opts.Cwd, nil)))
 	a.listenHook = func(sub *core.Subscription) tea.Cmd {
 		return listen(sub, a.ctx.Done())
 	}

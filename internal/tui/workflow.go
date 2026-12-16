@@ -21,6 +21,8 @@ const (
 	switchWorkflowDesc  = "switch between workflows, such as coding and ops"
 	secretsSlash        = "/" + core.CmdSecrets
 	secretsDesc         = "review what is hidden from the models and change it"
+	instructionsSlash   = "/" + core.CmdInstructions
+	instructionsDesc    = "edit your standing instructions, or whether this repository's own are followed"
 	opsWorkflow         = "ops"
 )
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
@@ -28,7 +29,8 @@ type Config struct {
 	ToModel *modelio.Gate
 	// AgentLoop runs workers on models that come as an agent process.
 	AgentLoop adapter.AgentLoop
-	Skills    SkillSource
+	// Guide is the user's guidance, which every worker gets.
+	Guide     *guidance.Guide
 	Events    func(kind string, data any)
 	Scope     ScopeJudge
 	ScopeTurn ScopeTurn
@@ -93,10 +95,10 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		Runner:   runner,
 		Doer:     doer,
 		Store:    workflow.New(agentDir, Contracts()),
-		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Skills: cfg.Skills, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
+		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
 		Agy:      NewAgyCatalog(runner),
 		Loop:     NewReviewLoop(),
-		Monitor:  worker.NewMonitor(host, agentDir),
+		Monitor:  worker.NewMonitor(host, agentDir).Guided(cfg.Guide, Name),
 		Registry: cfg.Registry,
 		Memory:   cfg.Memory,
 	}

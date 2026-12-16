@@ -16,9 +16,10 @@ var (
 	// retiredValueKeys picked the backend before every model named its own
 	// provider, and listed the models to cycle through before role chains.
 	retiredValueKeys = []string{"driver", "driver.command", "models.cycle"}
-	// retiredModelKeys are the model config's transport switch and the
-	// per-stage model pools that scoped role pools replaced.
-	retiredModelKeys = []string{"driver", "stages"}
+	// retiredModelKeys are the model config's transport switch, the
+	// per-stage model pools that scoped role pools replaced, and the skill
+	// selection that the models' own choice from the skills list replaced.
+	retiredModelKeys = []string{"driver", "stages", "skills"}
 )
 
 // dropRetiredModelKeys removes the retired top-level keys from a model config

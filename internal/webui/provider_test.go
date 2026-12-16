@@ -300,7 +300,7 @@ func TestProviderQuickSaveTenantRejectsInternalBaseURL(t *testing.T) {
 
 func TestProviderQuickSavePreservesUnknownKeys(t *testing.T) {
 	s := quickTestOperatorServer(t)
-	if err := s.opts.Settings.SetModelConfig([]byte(`{"preferences":["zai/glm-5"],"skills":{"mode":"auto"}}`)); err != nil {
+	if err := s.opts.Settings.SetModelConfig([]byte(`{"preferences":["zai/glm-5"],"evidence":{"gate":"strict"}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	form := url.Values{"preset": {"custom"}, "name": {"extra"}, "baseURL": {"https://api.example.com/v1"}, "key": {quickTestKey}, "model": {"m2"}, "default": {"true"}}
@@ -312,7 +312,7 @@ func TestProviderQuickSavePreservesUnknownKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfigDoc: %v", err)
 	}
-	if !strings.Contains(string(doc), `"skills"`) {
+	if !strings.Contains(string(doc), `"evidence"`) {
 		t.Fatalf("the save dropped an unrelated key: %s", doc)
 	}
 	cfg := quickTestModelConfig(t, s)

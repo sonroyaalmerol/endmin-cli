@@ -14,6 +14,7 @@ import (
 	"io/fs"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
@@ -59,7 +60,8 @@ type Deps struct {
 	AgentDir string
 	Models   spec.ModelConfig
 	Secrets  llm.SecretSource
-	Skills   SkillSource
+	// Guide is the user's guidance: instructions and skills for every model.
+	Guide    *guidance.Guide
 	Env      []string
 	Registry *agent.BackendRegistry
 	// Memory is the persistent user and repo memory; nil when it could not be
@@ -101,12 +103,6 @@ type Driver interface {
 
 // Block stops a tool call, with the reason the model is told.
 type Block = workflow.Block
-
-// SkillSource is where the host keeps the skills a session may read.
-type SkillSource interface {
-	SkillRoots() []string
-	SkillAllowlist() []string
-}
 
 // Update reports progress text while a tool runs.
 type Update func(text string)

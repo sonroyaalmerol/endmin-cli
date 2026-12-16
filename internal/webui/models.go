@@ -78,12 +78,6 @@ func modelFormFromDoc(doc []byte) views.ConfigModelForm {
 	form.Providers = providerRows(cfg.Providers)
 	form.MaxTokens = limitRows(cfg.MaxTokens)
 	form.ContextWindows = limitRows(cfg.ContextWindows)
-	if cfg.Skills != nil {
-		form.SkillsMode = cfg.Skills.Mode
-		if cfg.Skills.Max != 0 {
-			form.SkillsMax = strconv.Itoa(cfg.Skills.Max)
-		}
-	}
 	if cfg.Evidence != nil {
 		form.EvidenceEnabled = boolText(cfg.Evidence.Enabled)
 		form.EvidenceGate = cfg.Evidence.Gate
@@ -131,8 +125,6 @@ func modelFormFromValues(form url.Values) views.ConfigModelForm {
 	out.Exclude = providerToggles(providerNames, excluded)
 	out.MaxTokens = formLimitRows(form, modelFormMaxTokensPrefix)
 	out.ContextWindows = formLimitRows(form, modelFormContextPrefix)
-	out.SkillsMode = strings.TrimSpace(form.Get("skills.mode"))
-	out.SkillsMax = strings.TrimSpace(form.Get("skills.max"))
 	out.EvidenceEnabled = strings.TrimSpace(form.Get("evidence.enabled"))
 	out.EvidenceGate = strings.TrimSpace(form.Get("evidence.gate"))
 	out.EvidenceCoverage = form.Get("evidence.coverage") == "true"
@@ -316,9 +308,6 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 	if err := setModelValue(doc, "contextWindows", contextWindows); err != nil {
 		return err
 	}
-	if err := applyModelSkills(doc, form); err != nil {
-		return err
-	}
 	if err := applyModelEvidence(doc, form); err != nil {
 		return err
 	}
@@ -329,18 +318,6 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 		return err
 	}
 	return setModelJSONField(doc, "presets", form.PresetsJSON)
-}
-
-func applyModelSkills(doc map[string]json.RawMessage, form views.ConfigModelForm) error {
-	skills := spec.SkillsConfig{Mode: strings.TrimSpace(form.SkillsMode)}
-	if raw := strings.TrimSpace(form.SkillsMax); raw != "" {
-		value, err := strconv.Atoi(raw)
-		if err != nil {
-			return modelFormError{field: "skills.max", detail: "must be an integer"}
-		}
-		skills.Max = value
-	}
-	return setModelValue(doc, "skills", skills)
 }
 
 func applyModelEvidence(doc map[string]json.RawMessage, form views.ConfigModelForm) error {

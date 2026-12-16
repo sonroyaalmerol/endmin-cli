@@ -24,14 +24,6 @@ const (
 
 	DriverProvider = "antigravity"
 
-	SkillsAuto    = "auto"
-	SkillsLexical = "lexical"
-	SkillsOff     = "off"
-
-	defaultSkillsMax = 5
-	minSkillsMax     = 1
-	maxSkillsMax     = 10
-
 	GateStrict = "strict"
 	GateWarn   = "warn"
 	GateOff    = "off"
@@ -65,7 +57,6 @@ type ModelConfig struct {
 	ExcludeProviders []string            `json:"excludeProviders,omitempty"`
 	Providers        map[string]Provider `json:"providers,omitempty"`
 	Scope            *ScopeConfig        `json:"scope,omitempty"`
-	Skills           *SkillsConfig       `json:"skills,omitempty"`
 	Evidence         *EvidenceConfig     `json:"evidence,omitempty"`
 	ShellGuard       *ShellGuard         `json:"shellGuard,omitempty"`
 	FastBreaker      *FastBreaker        `json:"fastBreaker,omitempty"`
@@ -111,15 +102,9 @@ type layer struct {
 	Router           json.RawMessage      `json:"router"`
 	Decider          json.RawMessage      `json:"decider"`
 	Scope            *ScopeConfig         `json:"scope"`
-	Skills           *SkillsConfig        `json:"skills"`
 	Evidence         *EvidenceConfig      `json:"evidence"`
 	ShellGuard       *ShellGuard          `json:"shellGuard"`
 	FastBreaker      *FastBreaker         `json:"fastBreaker"`
-}
-
-type SkillsConfig struct {
-	Mode string `json:"mode,omitempty"`
-	Max  int    `json:"max,omitempty"`
 }
 
 func (c ModelConfig) EvidenceConfig() EvidenceConfig {
@@ -205,20 +190,6 @@ func (c ModelConfig) FastBreakerOverrides() FastBreaker {
 		return FastBreaker{}
 	}
 	return *c.FastBreaker
-}
-
-func (c ModelConfig) SkillsConfig() SkillsConfig {
-	out := SkillsConfig{Mode: SkillsAuto, Max: defaultSkillsMax}
-	if c.Skills != nil {
-		if c.Skills.Mode != "" {
-			out.Mode = c.Skills.Mode
-		}
-		if c.Skills.Max != 0 {
-			out.Max = c.Skills.Max
-		}
-	}
-	out.Max = min(max(out.Max, minSkillsMax), maxSkillsMax)
-	return out
 }
 
 func ModelConfigPath(agentDir string) string {
@@ -318,9 +289,6 @@ func (c *ModelConfig) apply(raw []byte, subject string) error {
 	}
 	if l.Scope != nil {
 		c.Scope = l.Scope
-	}
-	if l.Skills != nil {
-		c.Skills = l.Skills
 	}
 	if l.Evidence != nil {
 		c.Evidence = l.Evidence
@@ -616,13 +584,6 @@ func (c ModelConfig) Validate() error {
 	if err := validateProviders(c.Providers); err != nil {
 		return err
 	}
-	if c.Skills != nil {
-		switch c.Skills.Mode {
-		case "", SkillsAuto, SkillsLexical, SkillsOff:
-		default:
-			return fmt.Errorf("skills: %q is not %q, %q or %q", c.Skills.Mode, SkillsAuto, SkillsLexical, SkillsOff)
-		}
-	}
 	if c.Evidence != nil {
 		switch c.Evidence.Gate {
 		case "", GateStrict, GateWarn, GateOff:
@@ -755,36 +716,6 @@ func CapMaxTokens(models Models, ref ModelRef, limit int) int {
 		capped = min(capped, info.ContextWindow)
 	}
 	return capped
-}
-
-const (
-	selectCandidates    = 12
-	SkillSourceFallback = "fallback"
-	SkillSourceOff      = "off"
-)
-
-type SkillSelection struct {
-	Skills []Skill
-	Full   bool
-	Source string
-}
-
-func SkillSelect(prompt string, all []Skill, sc SkillsConfig) SkillSelection {
-	if sc.Mode == SkillsOff || len(all) == 0 {
-		return SkillSelection{Source: SkillSourceOff}
-	}
-	cands := SkillLexical(prompt, all, selectCandidates)
-	if len(cands) > 0 {
-		return SkillSelection{Skills: limitSkills(cands, sc.Max), Source: SkillSourceFallback}
-	}
-	return SkillSelection{Skills: all, Full: true, Source: SkillSourceFallback}
-}
-
-func limitSkills(list []Skill, max int) []Skill {
-	if max <= 0 || max > len(list) {
-		return list
-	}
-	return list[:max]
 }
 
 type Role string

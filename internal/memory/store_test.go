@@ -282,9 +282,6 @@ func TestStoreSnapshotIsConsistent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
-	if snap.UserInstructions != "u" || snap.RepoInstructions != "r" {
-		t.Fatalf("instructions = %q/%q", snap.UserInstructions, snap.RepoInstructions)
-	}
 	if len(snap.RepoIndex) != 1 || snap.RepoIndex[0].Slug != "alpha" {
 		t.Fatalf("repo index = %+v", snap.RepoIndex)
 	}
@@ -301,5 +298,67 @@ func TestStoreSnapshotIsConsistent(t *testing.T) {
 func TestOpenRequiresAgentDir(t *testing.T) {
 	if _, err := Open("  ", RepoIdentity{}); err == nil {
 		t.Fatal("Open accepted an empty agent directory")
+	}
+}
+
+// Instructions can be narrowed to one workflow or role, and clearing a scope
+// takes those too.
+func TestInstructionsByAudience(t *testing.T) {
+	store, err := Open(t.TempDir(), RepoIdentity{ID: "audiencerepo0001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for audience, text := range map[string]string{"": "all", AudienceWorkflow + "ops": "ops only", AudienceRole + "technician": "technicians"} {
+		if err := store.SetInstructionsFor(ScopeUser, audience, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := store.AllInstructions(ScopeUser)
+	if err != nil || len(all) != 3 || all[""] != "all" || all["workflow:ops"] != "ops only" || all["role:technician"] != "technicians" {
+		t.Fatalf("instructions = %v, %v", all, err)
+	}
+	if repo, err := store.AllInstructions(ScopeRepo); err != nil || len(repo) != 0 {
+		t.Fatalf("repo instructions = %v, %v", repo, err)
+	}
+	if err := store.SetInstructionsFor(ScopeUser, "bad#audience", "x"); err == nil {
+		t.Fatal("an audience with the separator was stored")
+	}
+	if err := store.Clear(ScopeUser); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := store.AllInstructions(ScopeUser); err != nil || len(all) != 0 {
+		t.Fatalf("after clear = %v, %v", all, err)
+	}
+}
+
+func TestRepoTrustIsAskedOnce(t *testing.T) {
+	store, err := Open(t.TempDir(), RepoIdentity{ID: "trustrepo0000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if trusted, decided, err := store.RepoTrust(); err != nil || trusted || decided {
+		t.Fatalf("before = %v %v %v", trusted, decided, err)
+	}
+	if err := store.SetRepoTrust(false); err != nil {
+		t.Fatal(err)
+	}
+	if trusted, decided, err := store.RepoTrust(); err != nil || trusted || !decided {
+		t.Fatalf("after no = %v %v %v", trusted, decided, err)
+	}
+	if err := store.SetRepoTrust(true); err != nil {
+		t.Fatal(err)
+	}
+	if trusted, _, err := store.RepoTrust(); err != nil || !trusted {
+		t.Fatalf("after yes = %v %v", trusted, err)
 	}
 }
