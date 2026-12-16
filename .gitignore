@@ -2,3 +2,6 @@
 /dist
 
 node_modules
+
+# what go test -cpuprofile and -memprofile leave behind
+*.test
