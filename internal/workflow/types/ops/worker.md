@@ -21,7 +21,7 @@ You carry out one ops task on live systems for a primary model, which reads only
 ## Saving tokens
 
 - Batch independent reads into one ops_exec call with && or ;. Narrow output at the source: -n, --since, grep, selectors.
-- Prefer kubectl_read, http_check and net_check over hand-written commands for what they cover.
+- Prefer kubectl_read, http_check, net_check and version_check over hand-written commands for what they cover.
 
 ## Your report
 

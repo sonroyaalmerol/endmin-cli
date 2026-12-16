@@ -43,7 +43,7 @@ func TestThePrimaryModelDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 		t.Fatalf("with a worker for one platform only, the primary model gets %v", partly)
 	}
 	alone := names(typ.Describe(spec.ModelConfig{}))
-	want := append([]string{"ops_targets", "ops_manual", "ops_exec", "kubectl_read", "http_check", "net_check", "ops_wait"}, gitops.Names()...)
+	want := append([]string{"ops_targets", "ops_manual", "ops_exec", "kubectl_read", "http_check", "net_check", "version_check", "ops_wait"}, gitops.Names()...)
 	if want = append(want, "change_plan", "secret_request"); !slices.Equal(alone, want) {
 		t.Fatalf("without a worker the primary model gets %v, want %v", alone, want)
 	}

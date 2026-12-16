@@ -98,7 +98,7 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 	if home, err := os.UserHomeDir(); err == nil {
 		sshConfig = filepath.Join(home, ".ssh", "config")
 	}
-	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig})
+	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
 	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted}
 	if deps.AgentDir != "" {
 		plans.AuditDir = filepath.Join(deps.AgentDir, "ops-logs")

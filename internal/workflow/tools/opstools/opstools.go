@@ -23,6 +23,8 @@ type Deps struct {
 	// SSHConfig is the ssh client configuration ops_targets reads hosts
 	// from, such as ~/.ssh/config.
 	SSHConfig string
+	// Cache is where charts are kept between calls.
+	Cache string
 }
 
 // Kit is one session's set of ops tools. They share what they learn: which
@@ -42,7 +44,7 @@ func (k Kit) Again() Kit {
 
 // Tools are the read-only ops tools, in the order the model sees them.
 func (k Kit) Tools() []toolkit.Tool {
-	return []toolkit.Tool{k.targets(), k.manual(), k.exec(), k.kubectl(), k.httpCheck(), k.netCheck(), k.wait()}
+	return []toolkit.Tool{k.targets(), k.manual(), k.exec(), k.kubectl(), k.httpCheck(), k.netCheck(), k.versions(), k.wait()}
 }
 
 // kit holds what the tools share in a session.

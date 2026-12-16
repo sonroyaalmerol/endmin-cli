@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"helm.sh/helm/v3/pkg/chart"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 )
@@ -190,5 +191,24 @@ func TestArgoApplicationsSayHowTheirPathsAreBuilt(t *testing.T) {
 	}
 	if other := argoSources(app("x", "  source: {repoURL: 'https://example.com/other.git', path: x}\n"), repo); len(other) != 0 {
 		t.Fatalf("an application of another repository = %+v", other)
+	}
+}
+
+func TestCompareChartsNamesTheValuesThatChanged(t *testing.T) {
+	version := func(app string, values map[string]any) *chart.Chart {
+		return &chart.Chart{Metadata: &chart.Metadata{Name: "x", AppVersion: app}, Values: values}
+	}
+	long := strings.Repeat("the same start ", 8)
+	change := compareCharts(
+		version("1", map[string]any{"image": map[string]any{"tag": "1"}, "old": true, "selector": map[string]any{"os": "linux"}, "text": long + "a"}),
+		version("2", map[string]any{"image": map[string]any{"tag": "2"}, "fresh": 1, "selector": map[string]any{}, "text": long + "b"}))
+	text := change.String()
+	for _, want := range []string{"App version: 1 → 2", "- old\n", `- image.tag: "1" → "2"`, "- fresh: 1", "- selector: {}", `a" → …`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "selector.os") {
+		t.Errorf("a value that became a map is called gone:\n%s", text)
 	}
 }

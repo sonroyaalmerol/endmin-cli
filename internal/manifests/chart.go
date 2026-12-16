@@ -7,13 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/registry"
 	"helm.sh/helm/v3/pkg/chart"
 	"sigs.k8s.io/yaml"
 )
@@ -28,8 +27,56 @@ func (c RemoteChart) String() string {
 	return fmt.Sprintf("%s %s from %s", c.Name, c.Version, c.Repo)
 }
 
-// maxChartBytes bounds a downloaded chart or repository index.
-const maxChartBytes = 64 << 20
+// ChartVersion is one version of a chart, as a repository lists it.
+type ChartVersion struct {
+	Version    string   `json:"version"`
+	AppVersion string   `json:"appVersion"`
+	Home       string   `json:"home"`
+	Sources    []string `json:"sources"`
+	Deprecated bool     `json:"deprecated"`
+	URLs       []string `json:"urls"`
+}
+
+// onRegistry says whether repo is an OCI registry, which Argo CD names
+// without a scheme, and returns it without one.
+func onRegistry(repo string) (string, bool) {
+	rest, ok := strings.CutPrefix(repo, "oci://")
+	return rest, ok || !strings.Contains(repo, "://")
+}
+
+// Versions lists the versions of a chart in a Helm repository or a public
+// OCI registry, which says no more than the version of each.
+func Versions(ctx context.Context, repo, name string) ([]ChartVersion, error) {
+	if rest, ok := onRegistry(repo); ok {
+		from, err := registry.Open(strings.TrimRight(rest, "/") + "/" + name)
+		if err != nil {
+			return nil, err
+		}
+		tags, _, err := from.Tags(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]ChartVersion, 0, len(tags))
+		for _, tag := range tags {
+			out = append(out, ChartVersion{Version: strings.ReplaceAll(tag, "_", "+")})
+		}
+		return out, nil
+	}
+	raw, err := registry.Fetch(ctx, strings.TrimRight(repo, "/")+"/index.yaml", nil)
+	if err != nil {
+		return nil, err
+	}
+	var index struct {
+		Entries map[string][]ChartVersion `json:"entries"`
+	}
+	if err := yaml.Unmarshal(raw, &index); err != nil {
+		return nil, fmt.Errorf("read the repository index: %w", err)
+	}
+	if len(index.Entries[name]) == 0 {
+		return nil, fmt.Errorf("the repository has no chart %s", name)
+	}
+	return index.Entries[name], nil
+}
 
 // Pull fetches the chart into cache, as helm pull does, and returns the path
 // of its archive. A version pulled before is not fetched again. Helm
@@ -46,11 +93,7 @@ func Pull(ctx context.Context, cache string, c RemoteChart) (string, error) {
 	}
 	var data []byte
 	var err error
-	// Argo CD names OCI repositories without a scheme.
-	if rest, ok := strings.CutPrefix(c.Repo, "oci://"); ok || !strings.Contains(c.Repo, "://") {
-		if !ok {
-			rest = c.Repo
-		}
+	if rest, ok := onRegistry(c.Repo); ok {
 		data, err = pullOCI(ctx, rest, c)
 	} else {
 		data, err = pullHTTP(ctx, c)
@@ -67,54 +110,14 @@ func Pull(ctx context.Context, cache string, c RemoteChart) (string, error) {
 	return file, nil
 }
 
-func get(ctx context.Context, url string, header http.Header) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range header {
-		req.Header[k] = v
-	}
-	return http.DefaultClient.Do(req)
-}
-
-func body(resp *http.Response) ([]byte, error) {
-	defer func() {
-		if err := resp.Body.Close(); err != nil {
-			return
-		}
-	}()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", resp.Request.URL, resp.Status)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxChartBytes+1))
-	if err == nil && len(data) > maxChartBytes {
-		err = fmt.Errorf("%s is larger than %d bytes", resp.Request.URL, maxChartBytes)
-	}
-	return data, err
-}
-
 // pullHTTP reads the repository's index and downloads the version's archive.
 func pullHTTP(ctx context.Context, c RemoteChart) ([]byte, error) {
 	base := strings.TrimRight(c.Repo, "/") + "/"
-	resp, err := get(ctx, base+"index.yaml", nil)
+	entries, err := Versions(ctx, c.Repo, c.Name)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := body(resp)
-	if err != nil {
-		return nil, err
-	}
-	var index struct {
-		Entries map[string][]struct {
-			Version string   `json:"version"`
-			URLs    []string `json:"urls"`
-		} `json:"entries"`
-	}
-	if err := yaml.Unmarshal(raw, &index); err != nil {
-		return nil, fmt.Errorf("read the repository index: %w", err)
-	}
-	for _, entry := range index.Entries[c.Name] {
+	for _, entry := range entries {
 		if strings.TrimPrefix(entry.Version, "v") != strings.TrimPrefix(c.Version, "v") || len(entry.URLs) == 0 {
 			continue
 		}
@@ -126,47 +129,21 @@ func pullHTTP(ctx context.Context, c RemoteChart) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		resp, err := get(ctx, root.ResolveReference(ref).String(), nil)
-		if err != nil {
-			return nil, err
-		}
-		return body(resp)
+		return registry.Fetch(ctx, root.ResolveReference(ref).String(), nil)
 	}
 	return nil, fmt.Errorf("the repository has no version %s of %s", c.Version, c.Name)
 }
 
 const helmLayer = "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
 
-// pullOCI downloads the chart layer from a registry, with the anonymous
-// token a public registry hands out.
+// pullOCI downloads the chart layer from a public registry.
 func pullOCI(ctx context.Context, repo string, c RemoteChart) ([]byte, error) {
-	host, path, _ := strings.Cut(strings.TrimRight(repo, "/")+"/"+c.Name, "/")
-	if host == "docker.io" {
-		host = "registry-1.docker.io"
+	from, err := registry.Open(strings.TrimRight(repo, "/") + "/" + c.Name)
+	if err != nil {
+		return nil, err
 	}
-	header := http.Header{"Accept": {"application/vnd.oci.image.manifest.v1+json"}}
-	fetch := func(url string) ([]byte, error) {
-		resp, err := get(ctx, url, header)
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode == http.StatusUnauthorized && header.Get("Authorization") == "" {
-			challenge := resp.Header.Get("WWW-Authenticate")
-			if err := resp.Body.Close(); err != nil {
-				return nil, err
-			}
-			token, err := anonymousToken(ctx, challenge)
-			if err != nil {
-				return nil, err
-			}
-			header.Set("Authorization", "Bearer "+token)
-			if resp, err = get(ctx, url, header); err != nil {
-				return nil, err
-			}
-		}
-		return body(resp)
-	}
-	raw, err := fetch("https://" + host + "/v2/" + path + "/manifests/" + c.Version)
+	// A tag cannot hold the + of a version, which Helm writes as _.
+	raw, _, err := from.Manifest(ctx, strings.ReplaceAll(c.Version, "+", "_"), "application/vnd.oci.image.manifest.v1+json")
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +160,7 @@ func pullOCI(ctx context.Context, repo string, c RemoteChart) ([]byte, error) {
 		if layer.MediaType != helmLayer {
 			continue
 		}
-		data, err := fetch("https://" + host + "/v2/" + path + "/blobs/" + layer.Digest)
+		data, err := from.Blob(ctx, layer.Digest)
 		if err != nil {
 			return nil, err
 		}
@@ -193,54 +170,6 @@ func pullOCI(ctx context.Context, repo string, c RemoteChart) ([]byte, error) {
 		return data, nil
 	}
 	return nil, errors.New("the artifact holds no Helm chart")
-}
-
-// anonymousToken asks the realm of a Bearer challenge for a token without
-// credentials, which public registries give for pulls.
-func anonymousToken(ctx context.Context, challenge string) (string, error) {
-	scheme, params, ok := strings.Cut(challenge, " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		return "", errors.New("the registry wants credentials; only public registries are supported")
-	}
-	fields := map[string]string{}
-	for _, part := range strings.Split(params, ",") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(part), "="); ok {
-			fields[k] = strings.Trim(v, `"`)
-		}
-	}
-	realm, err := url.Parse(fields["realm"])
-	if err != nil || realm.Scheme != "https" {
-		return "", errors.New("the registry's token service is not https")
-	}
-	query := realm.Query()
-	for _, k := range []string{"service", "scope"} {
-		if fields[k] != "" {
-			query.Set(k, fields[k])
-		}
-	}
-	realm.RawQuery = query.Encode()
-	resp, err := get(ctx, realm.String(), nil)
-	if err != nil {
-		return "", err
-	}
-	raw, err := body(resp)
-	if err != nil {
-		return "", err
-	}
-	var token struct {
-		Token       string `json:"token"`
-		AccessToken string `json:"access_token"`
-	}
-	if err := json.Unmarshal(raw, &token); err != nil {
-		return "", err
-	}
-	if token.Token == "" {
-		token.Token = token.AccessToken
-	}
-	if token.Token == "" {
-		return "", errors.New("the registry gave no token")
-	}
-	return token.Token, nil
 }
 
 func nameClean(text string) string {
