@@ -871,16 +871,18 @@ func TestAnthropicImagesGoInTheirBlocks(t *testing.T) {
 	}
 }
 
-// Other agents ask for lines as start_line and end_line.
+// Other agents ask for lines as start_line and end_line, or startLine and endLine.
 func TestReadFileTakesALineRange(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\ntwo\nthree\nfour\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	w := workspace{root: root}
-	out := mustRun(t, w, ReadFileToolName, `{"path":"a.txt","start_line":2,"end_line":3}`)
-	if !strings.Contains(out, "two") || !strings.Contains(out, "three") || strings.Contains(out, "one") || strings.Contains(out, "four") {
-		t.Fatalf("read:\n%s", out)
+	for _, args := range []string{`{"path":"a.txt","start_line":2,"end_line":3}`, `{"path":"a.txt","startLine":2,"endLine":3}`} {
+		out := mustRun(t, w, ReadFileToolName, args)
+		if !strings.Contains(out, "two") || !strings.Contains(out, "three") || strings.Contains(out, "one") || strings.Contains(out, "four") {
+			t.Fatalf("read %s:\n%s", args, out)
+		}
 	}
 }
 
