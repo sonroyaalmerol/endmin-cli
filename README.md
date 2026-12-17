@@ -26,6 +26,8 @@ go build ./cmd/endmin-cli
 
 The installers check the release checksums. Set `ENDMIN_VERSION` to pick a version and `ENDMIN_INSTALL_DIR` to pick a folder.
 
+You don't need Git installed. endmin uses it when it's there, and otherwise does the same work itself: showing what changed, `/undo`, commits, and cloning and pushing GitOps repositories.
+
 ## Getting started
 
 **1. Start it in your project.**
