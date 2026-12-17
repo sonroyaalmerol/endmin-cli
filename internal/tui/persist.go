@@ -401,7 +401,7 @@ func (a *ui) applySessionHeader(header settings.SessionHeader) {
 		a.opts.Cwd = header.Cwd
 	}
 	a.opts.AddDirs = append([]string(nil), header.AddDirs...)
-	a.branch = a.branchFn(a.opts.Cwd)
+	a.branch = a.branchFn(a.parent, a.opts.Cwd)
 	a.sessionName = header.Title
 }
 

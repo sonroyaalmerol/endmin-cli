@@ -72,7 +72,7 @@ func newTestAppWithContext(t testing.TB, ctx context.Context) (Model, *fakeBacke
 		Files: func(context.Context, string) ([]string, error) {
 			return []string{"internal/tui/app.go", "parser.go"}, nil
 		},
-		Branch: func(string) string { return "main" },
+		Branch: func(context.Context, string) string { return "main" },
 	})
 	m.listenHook = nil
 	m.models = backend.models
@@ -683,7 +683,7 @@ func TestInitSubmitsPrompt(t *testing.T) {
 		Files: func(context.Context, string) ([]string, error) {
 			return nil, nil
 		},
-		Branch: func(string) string { return "" },
+		Branch: func(context.Context, string) string { return "" },
 	})
 	m.listenHook = nil
 	t.Cleanup(func() { run.sendClosed() })
@@ -1678,7 +1678,7 @@ func TestIntegrationRealCoreRun(t *testing.T) {
 		Files: func(context.Context, string) ([]string, error) {
 			return []string{"main.go"}, nil
 		},
-		Branch: func(string) string { return "main" },
+		Branch: func(context.Context, string) string { return "main" },
 	})
 	m.ed.focus()
 

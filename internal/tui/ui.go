@@ -32,7 +32,7 @@ type Options struct {
 	Prompt   string
 	Version  string
 	Files    func(ctx context.Context, cwd string) ([]string, error)
-	Branch   func(cwd string) string
+	Branch   func(ctx context.Context, cwd string) string
 	Home     string
 	Sessions *settings.SessionStore
 	Continue bool
@@ -159,7 +159,7 @@ type ui struct {
 	// awayNext starts the next session with /afk on, or the risk to accept.
 	awayNext   string
 	filesFn    func(ctx context.Context, cwd string) ([]string, error)
-	branchFn   func(cwd string) string
+	branchFn   func(ctx context.Context, cwd string) string
 	listenHook func(sub *core.Subscription) tea.Cmd
 	parent     context.Context
 	cancel     context.CancelFunc
@@ -237,7 +237,7 @@ func New(ctx context.Context, opts Options) Model {
 	if a.branchFn == nil {
 		a.branchFn = defaultBranch
 	}
-	a.branch = a.branchFn(a.opts.Cwd)
+	a.branch = a.branchFn(a.parent, a.opts.Cwd)
 	a.mouse = a.settingValue("tui.mouse") != "off"
 	a.resetWorkflow()
 	a.common = &Common{Styles: &a.st, Cwd: a.opts.Cwd, Home: a.opts.Home}

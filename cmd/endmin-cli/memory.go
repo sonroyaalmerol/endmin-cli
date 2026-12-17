@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -77,7 +78,7 @@ func openMemory(agentDir, cwd string) (*memory.Store, error) {
 			return nil, err
 		}
 	}
-	repo, err := memory.ResolveRepoID(workDir)
+	repo, err := memory.ResolveRepoID(context.Background(), workDir)
 	if err != nil {
 		return nil, err
 	}

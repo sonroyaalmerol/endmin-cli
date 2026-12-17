@@ -39,9 +39,9 @@ func initRepo(t *testing.T) string {
 
 func mustResolve(t *testing.T, dir string) RepoIdentity {
 	t.Helper()
-	identity, err := ResolveRepoID(dir)
+	identity, err := ResolveRepoID(t.Context(), dir)
 	if err != nil {
-		t.Fatalf("ResolveRepoID(%q): %v", dir, err)
+		t.Fatalf("ResolveRepoID(t.Context(), %q): %v", dir, err)
 	}
 	return identity
 }

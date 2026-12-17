@@ -42,7 +42,7 @@ func newPersistApp(t *testing.T, opts Options) (Model, *fakeBackend, *fakeRun) {
 		Model:    "test/one",
 		Effort:   "medium",
 		Files:    func(context.Context, string) ([]string, error) { return []string{"main.go"}, nil },
-		Branch:   func(string) string { return "main" },
+		Branch:   func(context.Context, string) string { return "main" },
 		Sessions: opts.Sessions,
 		Continue: opts.Continue,
 		Resume:   opts.Resume,
@@ -555,7 +555,7 @@ func TestIntegrationContinueReattachesTheSession(t *testing.T) {
 		Files: func(context.Context, string) ([]string, error) {
 			return []string{"main.go"}, nil
 		},
-		Branch: func(string) string { return "main" },
+		Branch: func(context.Context, string) string { return "main" },
 	}
 
 	m := New(t.Context(), options)

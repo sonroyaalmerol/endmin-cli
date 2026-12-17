@@ -14,7 +14,7 @@ import (
 func openStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	agentDir := t.TempDir()
-	repo, err := ResolveRepoID(t.TempDir())
+	repo, err := ResolveRepoID(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatalf("resolve repo: %v", err)
 	}

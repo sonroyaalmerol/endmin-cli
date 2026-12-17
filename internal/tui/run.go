@@ -638,8 +638,8 @@ func walkFiles(ctx context.Context, cwd string) ([]string, error) {
 	return files, nil
 }
 
-func defaultBranch(cwd string) string {
-	branch, err := gitx.Open(cwd).Branch(context.Background())
+func defaultBranch(ctx context.Context, cwd string) string {
+	branch, err := gitx.Open(cwd).Branch(ctx)
 	if err != nil || branch == "HEAD" {
 		return ""
 	}

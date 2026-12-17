@@ -430,7 +430,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		host.runtimeOrder = append(host.runtimeOrder, primaryRuntimeKey)
 	}
 	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideReadable, llm.AskShell(host))
-	if err := host.openMemory(); err != nil {
+	if err := host.openMemory(ctx); err != nil {
 		return nil, err
 	}
 	host.guide = newGuide(host)
@@ -862,7 +862,7 @@ func (h *Host) Metrics() *metrics.Collector {
 // directory. Memory never lives inside the project: the only file it owns is
 // <agentDir>/memory.db, and an unreadable working tree degrades to a
 // directory-based identity instead of failing the session.
-func (h *Host) openMemory() error {
+func (h *Host) openMemory(ctx context.Context) error {
 	if h.opts.Memory != nil {
 		// A caller-provided store stays owned by the caller: the host must not
 		// close a handle it did not open.
@@ -870,7 +870,7 @@ func (h *Host) openMemory() error {
 		h.memRepo = h.mem.Repo()
 		return nil
 	}
-	identity, err := memory.ResolveRepoID(h.opts.Cwd)
+	identity, err := memory.ResolveRepoID(ctx, h.opts.Cwd)
 	if err != nil {
 		h.log.Warn("workflow: resolve the repository identity; repo memory is unavailable", "error", err)
 	} else {

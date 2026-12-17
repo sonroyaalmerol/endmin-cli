@@ -23,12 +23,12 @@ const RepoIDLen = 16
 // Inside a git work tree the identity is the git common directory, which means
 // every worktree and subdirectory of a repository shares one memory; outside git
 // it falls back to the cleaned absolute directory.
-func ResolveRepoID(cwd string) (RepoIdentity, error) {
+func ResolveRepoID(ctx context.Context, cwd string) (RepoIdentity, error) {
 	abs, err := canonicalDir(cwd)
 	if err != nil {
 		return RepoIdentity{}, err
 	}
-	common, err := gitx.Open(abs).CommonDir(context.Background())
+	common, err := gitx.Open(abs).CommonDir(ctx)
 	if err != nil {
 		return RepoIdentity{ID: identityID("dir:" + abs), CanonicalRoot: abs}, nil
 	}
