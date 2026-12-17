@@ -191,3 +191,78 @@ func TestCommonDirOnOldGit(t *testing.T) {
 		t.Fatalf("CommonDir = %q, %v after %d calls", got, err, calls)
 	}
 }
+
+// Clone, commit, push and fetch work the same with git and go-git, against a
+// remote on disk.
+func TestRemoteWorkAsGitDoes(t *testing.T) {
+	if !Installed() {
+		t.Skip("comparing with git needs git")
+	}
+	for _, useCLI := range []bool{true, false} {
+		remote := t.TempDir()
+		seed := fixture(t)
+		run := func(dir string, args ...string) {
+			t.Helper()
+			cmd := exec.Command("git", args...)
+			cmd.Dir, cmd.Env = dir, append(os.Environ(), identity...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v %s", args, err, out)
+			}
+		}
+		run(remote, "init", "-q", "--bare", "-b", "main")
+		run(seed, "push", "-q", remote, "main")
+		run(seed, "push", "-q", remote, "main:feature")
+		ctx := context.Background()
+		dir := filepath.Join(t.TempDir(), "clone")
+		var opts []Option
+		if useCLI {
+			opts = append(opts, WithExec(runGit))
+		}
+		if err := Clone(ctx, remote, dir, "", opts...); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		g := Open(dir, append(opts, WithEnv(append(os.Environ(), identity...)))...)
+		g.cli = useCLI
+		if head := g.RemoteHead(ctx); head != "origin/main" {
+			t.Errorf("cli=%v remote head = %q", useCLI, head)
+		}
+		if err := g.Checkout(ctx, "feature"); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		if branch, err := g.Branch(ctx); err != nil || branch != "feature" {
+			t.Fatalf("cli=%v branch = %q, %v", useCLI, branch, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pushed.txt"), []byte("pushed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.AddAll(ctx); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		commit, err := g.CommitStaged(ctx, "feat: push it")
+		if err != nil {
+			t.Fatal(useCLI, err)
+		}
+		if files, err := g.CommitFiles(ctx, commit); err != nil || !slices.Equal(files, []string{"pushed.txt"}) {
+			t.Errorf("cli=%v commit files = %v, %v", useCLI, files, err)
+		}
+		if on, err := g.OnRemote(ctx, commit); err != nil || len(on) != 0 {
+			t.Errorf("cli=%v an unpushed commit is on %v, %v", useCLI, on, err)
+		}
+		if err := g.Push(ctx, "origin", "HEAD:refs/heads/feature"); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		if err := g.Fetch(ctx, "origin"); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		if on, err := g.OnRemote(ctx, commit); err != nil || !slices.Contains(on, "origin/feature") {
+			t.Errorf("cli=%v a pushed commit is on %v, %v", useCLI, on, err)
+		}
+		cmd := exec.Command("git", "--git-dir", remote, "log", "-1", "--format=%s", "feature")
+		if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != "feat: push it" {
+			t.Errorf("cli=%v the remote has %q, %v", useCLI, out, err)
+		}
+	}
+	if !ValidBranch("feature/x") || ValidBranch("not a branch..") || ValidBranch("-x") {
+		t.Error("ValidBranch")
+	}
+}
