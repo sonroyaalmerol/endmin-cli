@@ -47,6 +47,11 @@ const (
 	ProviderOpenRouter  = "openrouter"
 	ProviderMoonshot    = "moonshot"
 	ProviderCloudflare  = "cloudflare"
+	ProviderAnthropic   = "anthropic"
+	ProviderGemini      = "gemini"
+	ProviderXAI         = "xai"
+	ProviderMistral     = "mistral"
+	ProviderGroq        = "groq"
 
 	apiKeySuffix = "_API_KEY"
 
@@ -143,18 +148,50 @@ func (p Provider) TransportKind() string {
 func BuiltinProviders() map[string]Provider {
 	builtinProviders.once.Do(func() {
 		builtinProviders.byName = map[string]Provider{
-			ProviderAntigravity: {Kind: ProviderKindAntigravity, Command: antigravityCommand},
-			ProviderZAI:         {BaseURL: "https://api.z.ai/api/paas/v4", APIKeyEnv: "ZAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
-			ProviderOllamaCloud: {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), CacheTTL: "30m"},
-			ProviderOpenCodeGo:  {BaseURL: "https://opencode.ai/inference/go/v1", APIKeyEnv: "OPENCODE_GO_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
-			ProviderOpenAI:      {BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), JSONSchema: BoolPtr(true)},
-			ProviderDeepSeek:    {BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
-			ProviderOpenRouter:  {BaseURL: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			ProviderAntigravity:     {Kind: ProviderKindAntigravity, Command: antigravityCommand},
+			ProviderZAI:             {BaseURL: "https://api.z.ai/api/paas/v4", APIKeyEnv: "ZAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			ProviderOllamaCloud:     {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), CacheTTL: "30m"},
+			ProviderOpenCodeGo:      {BaseURL: "https://opencode.ai/inference/go/v1", APIKeyEnv: "OPENCODE_GO_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			ProviderOpenAI:          {BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), JSONSchema: BoolPtr(true)},
+			ProviderDeepSeek:        {BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			ProviderOpenRouter:      {BaseURL: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			ProviderMoonshot:        openAICompatible("https://api.moonshot.ai/v1", "MOONSHOT_API_KEY"),
+			"moonshot-cn":           openAICompatible("https://api.moonshot.cn/v1", "MOONSHOT_API_KEY"),
+			ProviderAnthropic:       {BaseURL: "https://api.anthropic.com/v1", APIKeyEnv: "ANTHROPIC_API_KEY", API: DialectAnthropicMessages, Tools: BoolPtr(true)},
+			ProviderGemini:          openAICompatible("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
+			ProviderXAI:             openAICompatible("https://api.x.ai/v1", "XAI_API_KEY"),
+			ProviderMistral:         openAICompatible("https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
+			ProviderGroq:            openAICompatible("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+			"cerebras":              openAICompatible("https://api.cerebras.ai/v1", "CEREBRAS_API_KEY"),
+			"together":              openAICompatible("https://api.together.ai/v1", "TOGETHER_API_KEY"),
+			"fireworks":             openAICompatible("https://api.fireworks.ai/inference/v1", "FIREWORKS_API_KEY"),
+			"huggingface":           openAICompatible("https://router.huggingface.co/v1", "HF_TOKEN"),
+			"nvidia":                openAICompatible("https://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY"),
+			"baseten":               openAICompatible("https://inference.baseten.co/v1", "BASETEN_API_KEY"),
+			"vercel-ai-gateway":     openAICompatible("https://ai-gateway.vercel.sh/v1", "AI_GATEWAY_API_KEY"),
+			"opencode":              openAICompatible("https://opencode.ai/inference/openai/v1", "OPENCODE_API_KEY"),
+			"zai-coding":            openAICompatible("https://api.z.ai/api/coding/paas/v4", "ZAI_API_KEY"),
+			"zai-coding-cn":         openAICompatible("https://open.bigmodel.cn/api/coding/paas/v4", "ZAI_CODING_CN_API_KEY"),
+			"kimi-coding":           openAICompatible("https://api.kimi.ai/coding/v1", "KIMI_API_KEY"),
+			"kimi-coding-cn":        openAICompatible("https://api.kimi.com/coding/v1", "KIMI_API_KEY"),
+			"minimax":               {BaseURL: "https://api.minimax.io/anthropic/v1", APIKeyEnv: "MINIMAX_API_KEY", API: DialectAnthropicMessages, Tools: BoolPtr(true)},
+			"minimax-cn":            {BaseURL: "https://api.minimaxi.com/anthropic/v1", APIKeyEnv: "MINIMAX_CN_API_KEY", API: DialectAnthropicMessages, Tools: BoolPtr(true)},
+			"xiaomi":                openAICompatible("https://api.xiaomimimo.com/v1", "XIAOMI_API_KEY"),
+			"xiaomi-token-plan-cn":  openAICompatible("https://token-plan-cn.xiaomimimo.com/v1", "XIAOMI_TOKEN_PLAN_CN_API_KEY"),
+			"xiaomi-token-plan-ams": openAICompatible("https://token-plan-ams.xiaomimimo.com/v1", "XIAOMI_TOKEN_PLAN_AMS_API_KEY"),
+			"xiaomi-token-plan-sgp": openAICompatible("https://token-plan-sgp.xiaomimimo.com/v1", "XIAOMI_TOKEN_PLAN_SGP_API_KEY"),
+			"qwen-token-plan":       openAICompatible("https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", "QWEN_TOKEN_PLAN_API_KEY"),
+			"qwen-token-plan-cn":    openAICompatible("https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", "QWEN_TOKEN_PLAN_CN_API_KEY"),
+			"ant-ling":              openAICompatible("https://api.ant-ling.com/v1", "ANT_LING_API_KEY"),
 			// Its address has the account in it, which signing in finds out.
 			ProviderCloudflare: {APIKeyEnv: "CLOUDFLARE_API_TOKEN", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
 		}
 	})
 	return maps.Clone(builtinProviders.byName)
+}
+
+func openAICompatible(baseURL, keyEnv string) Provider {
+	return Provider{BaseURL: baseURL, APIKeyEnv: keyEnv, API: DialectOpenAICompletions, Tools: BoolPtr(true)}
 }
 
 // builtinProvider reads the shared table without cloning it. Callers must not

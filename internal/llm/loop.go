@@ -1048,7 +1048,14 @@ func (l *ProviderLister) list(ctx context.Context, doer Doer, cfg spec.ModelConf
 	call := &listingCall{done: make(chan struct{})}
 	l.inflight[cacheKey] = call
 	l.mu.Unlock()
-	models, errText := l.fetch(ctx, doer, base, key)
+	auth := func(h http.Header) { h.Set("Authorization", "Bearer "+key) }
+	if providerConfig.API == spec.DialectAnthropicMessages {
+		auth = func(h http.Header) {
+			h.Set("x-api-key", key)
+			h.Set("anthropic-version", anthropicVersion)
+		}
+	}
+	models, errText := l.fetch(ctx, doer, base, auth)
 	fetched := l.Now()
 	entry := listingEntry{models: slices.Clone(models), err: errText, fetched: fetched}
 	if errText == "" {
@@ -1065,7 +1072,7 @@ func (l *ProviderLister) list(ctx context.Context, doer Doer, cfg spec.ModelConf
 	return ProviderListing{Provider: provider, Models: slices.Clone(models), Err: errText, Fetched: fetched}
 }
 
-func (l *ProviderLister) fetch(ctx context.Context, doer Doer, base, key string) ([]string, string) {
+func (l *ProviderLister) fetch(ctx context.Context, doer Doer, base string, key func(http.Header)) ([]string, string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.Timeout)
 	defer cancel()
 	target := strings.TrimRight(base, "/")
@@ -1104,12 +1111,12 @@ func (l *ProviderLister) fetch(ctx context.Context, doer Doer, base, key string)
 	return models, ""
 }
 
-func fetchModelList(ctx context.Context, doer Doer, target, key string) (models []string, status int, err error) {
+func fetchModelList(ctx context.Context, doer Doer, target string, auth func(http.Header)) (models []string, status int, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	auth(req.Header)
 	req.Header.Set("Accept", "application/json")
 	resp, err := doer.Do(req)
 	if err != nil {
