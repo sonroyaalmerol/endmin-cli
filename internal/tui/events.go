@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/fxamacker/cbor/v2"
+	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
@@ -643,89 +646,98 @@ func decode(ev core.Event) any {
 	if chunk, ok := ev.Data.(agent.TextChunk); ok && (ev.Type == eventMessageChunk || ev.Type == eventThoughtChunk) {
 		return textChunkData{Content: ContentBlock{Type: chunk.Content.Type, Text: chunk.Content.Text}}
 	}
-	raw, err := json.Marshal(ev.Data)
-	if err != nil {
-		return rawEventData{Type: ev.Type, Raw: err.Error()}
+	// Events from a daemon carry their data as CBOR, decoded here straight
+	// into the types below.
+	raw, unmarshal := []byte(nil), json.Unmarshal
+	fallback := rawEventData{Type: ev.Type}
+	if encoded, ok := ev.Data.(wire.Raw); ok {
+		raw, unmarshal = encoded, wire.Unmarshal
+		fallback.Raw, _ = cbor.Diagnose(encoded)
+	} else {
+		var err error
+		if raw, err = json.Marshal(ev.Data); err != nil {
+			return rawEventData{Type: ev.Type, Raw: err.Error()}
+		}
+		fallback.Raw = string(raw)
 	}
-	fallback := rawEventData{Type: ev.Type, Raw: string(raw)}
 	switch ev.Type {
 	case eventTurnStart:
-		return decodeInto[turnStartData](raw, fallback)
+		return decodeInto[turnStartData](raw, unmarshal, fallback)
 	case eventTurnEnd:
-		return decodeInto[turnEndData](raw, fallback)
+		return decodeInto[turnEndData](raw, unmarshal, fallback)
 	case eventQueueUpdate, eventQueueRestored:
-		return decodeInto[queueData](raw, fallback)
+		return decodeInto[queueData](raw, unmarshal, fallback)
 	case eventUserMessage:
-		return decodeInto[userMessageData](raw, fallback)
+		return decodeInto[userMessageData](raw, unmarshal, fallback)
 	case eventToolImages:
-		return decodeInto[core.ToolImagesData](raw, fallback)
+		return decodeInto[core.ToolImagesData](raw, unmarshal, fallback)
 	case eventMessageChunk, eventThoughtChunk:
-		return decodeInto[textChunkData](raw, fallback)
+		return decodeInto[textChunkData](raw, unmarshal, fallback)
 	case eventToolCall, eventToolCallUpdate:
-		return decodeInto[toolCallData](raw, fallback)
+		return decodeInto[toolCallData](raw, unmarshal, fallback)
 	case eventPermissionRequest:
-		return decodeInto[permissionPromptData](raw, fallback)
+		return decodeInto[permissionPromptData](raw, unmarshal, fallback)
 	case eventPermissionResolved:
-		return decodeInto[permissionResolvedData](raw, fallback)
+		return decodeInto[permissionResolvedData](raw, unmarshal, fallback)
 	case eventError:
-		return decodeInto[errorData](raw, fallback)
+		return decodeInto[errorData](raw, unmarshal, fallback)
 	case eventPlan:
-		return decodeInto[planData](raw, fallback)
+		return decodeInto[planData](raw, unmarshal, fallback)
 	case eventModeUpdate:
-		return decodeInto[modeUpdateData](raw, fallback)
+		return decodeInto[modeUpdateData](raw, unmarshal, fallback)
 	case eventStageUpdate:
-		return decodeInto[stageUpdateData](raw, fallback)
+		return decodeInto[stageUpdateData](raw, unmarshal, fallback)
 	case eventWorkflowUpdate:
-		return decodeInto[workflowUpdateData](raw, fallback)
+		return decodeInto[workflowUpdateData](raw, unmarshal, fallback)
 	case eventSessionStart:
-		return decodeInto[sessionStartData](raw, fallback)
+		return decodeInto[sessionStartData](raw, unmarshal, fallback)
 	case eventSessionUpdate:
-		return decodeInto[sessionUpdateData](raw, fallback)
+		return decodeInto[sessionUpdateData](raw, unmarshal, fallback)
 	case eventModelUpdate:
-		return decodeInto[modelUpdateData](raw, fallback)
+		return decodeInto[modelUpdateData](raw, unmarshal, fallback)
 	case eventEffortUpdate:
-		return decodeInto[effortUpdateData](raw, fallback)
+		return decodeInto[effortUpdateData](raw, unmarshal, fallback)
 	case eventToolsUpdate:
-		return decodeInto[toolsUpdateData](raw, fallback)
+		return decodeInto[toolsUpdateData](raw, unmarshal, fallback)
 	case eventPolicyViolation:
-		return decodeInto[policyViolationData](raw, fallback)
+		return decodeInto[policyViolationData](raw, unmarshal, fallback)
 	case eventAgentFallback, eventAgentUnverified:
-		return decodeInto[agentFallbackData](raw, fallback)
+		return decodeInto[agentFallbackData](raw, unmarshal, fallback)
 	case eventBridgeReject:
-		return decodeInto[bridgeRejectData](raw, fallback)
+		return decodeInto[bridgeRejectData](raw, unmarshal, fallback)
 	case eventUINotify:
-		return decodeInto[notifyData](raw, fallback)
+		return decodeInto[notifyData](raw, unmarshal, fallback)
 	case eventUIStatus:
-		return decodeInto[statusData](raw, fallback)
+		return decodeInto[statusData](raw, unmarshal, fallback)
 	case eventUIWidget:
-		return decodeInto[widgetData](raw, fallback)
+		return decodeInto[widgetData](raw, unmarshal, fallback)
 	case eventWorkerActivity:
-		return decodeInto[workerActivityData](raw, fallback)
+		return decodeInto[workerActivityData](raw, unmarshal, fallback)
 	case eventUIResolved:
-		return decodeInto[uiResolvedData](raw, fallback)
+		return decodeInto[uiResolvedData](raw, unmarshal, fallback)
 	case eventUIRequest:
-		return decodeInto[uiRequestData](raw, fallback)
+		return decodeInto[uiRequestData](raw, unmarshal, fallback)
 	case eventCheckStarted:
-		return decodeInto[checkStartedData](raw, fallback)
+		return decodeInto[checkStartedData](raw, unmarshal, fallback)
 	case eventCheckFinished:
-		return decodeInto[checkFinishedData](raw, fallback)
+		return decodeInto[checkFinishedData](raw, unmarshal, fallback)
 	case eventVerdict:
-		return decodeInto[verdictData](raw, fallback)
+		return decodeInto[verdictData](raw, unmarshal, fallback)
 	case eventOutputRejected:
-		return decodeInto[outputRejectedData](raw, fallback)
+		return decodeInto[outputRejectedData](raw, unmarshal, fallback)
 	case eventOutputAccepted:
-		return decodeInto[outputAcceptedData](raw, fallback)
+		return decodeInto[outputAcceptedData](raw, unmarshal, fallback)
 	case eventEvidenceReport:
-		return decodeInto[evidenceReportData](raw, fallback)
+		return decodeInto[evidenceReportData](raw, unmarshal, fallback)
 	case eventTransition:
-		return decodeInto[transitionData](raw, fallback)
+		return decodeInto[transitionData](raw, unmarshal, fallback)
 	}
 	return fallback
 }
 
-func decodeInto[T any](raw json.RawMessage, fallback rawEventData) any {
+func decodeInto[T any](raw []byte, unmarshal func([]byte, any) error, fallback rawEventData) any {
 	var out T
-	if err := json.Unmarshal(raw, &out); err != nil {
+	if err := unmarshal(raw, &out); err != nil {
 		return fallback
 	}
 	return out
