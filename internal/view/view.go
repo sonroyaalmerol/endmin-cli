@@ -77,7 +77,8 @@ type State string
 const (
 	Still   State = ""
 	Running State = "running"
-	Quiet   State = "quiet" // running without a sign of life
+	Quiet   State = "quiet"   // running without a sign of life
+	Waiting State = "waiting" // running, held up by a question to the user
 	Done    State = "done"
 	Failed  State = "failed"
 )
@@ -283,6 +284,8 @@ const (
 	Draft = "draft"
 	// Title names the window.
 	Title = "title"
+	// Notify tells the user, who may be looking elsewhere, Text.
+	Notify = "notify"
 	// Save gives the user a file named ID with Text in it.
 	Save = "save"
 	// Mouse has a terminal take the mouse for itself, with Text "on", or
