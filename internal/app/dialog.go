@@ -21,8 +21,10 @@ const (
 
 type pickState struct {
 	onPick func(DialogItem) Cmd
-	keep   bool
-	keys   []pickKey
+	// onClose runs when the list is closed without a pick, to go back.
+	onClose func() Cmd
+	keep    bool
+	keys    []pickKey
 }
 
 // pickKey is something else to do with an option.
@@ -162,8 +164,12 @@ func (a *App) closedDialog(closed Dialog) Cmd {
 		}
 		return nil
 	default:
+		back := a.pick.onClose
 		a.pick = pickState{}
 		a.removeDialog(id)
+		if back != nil {
+			return back()
+		}
 		return nil
 	}
 }

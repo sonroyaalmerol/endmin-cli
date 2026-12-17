@@ -84,7 +84,7 @@ Other commands worth knowing:
 | `/secrets` | See what is hidden from the models, and change it |
 | `/resume` | Attach to a run going on, or open an earlier session |
 | `/setup` | Set up models, GitHub, other devices and more |
-| `/settings` | Change settings |
+| `/settings` | Change settings, by section: models, sign-in, workflow, remote access, storage and more |
 | `/hotkeys` | Show every command and shortcut |
 
 `endmin-cli --help` lists the flags.
@@ -131,7 +131,7 @@ Both workflows can read any RFC from the RFC Editor's own copies instead of quot
 
 What you say that should last is kept for later sessions: how you want things done, what you changed or rejected in something it made, decisions, and facts about your systems. You don't have to ask for it, and you are told each time. Plain tasks and questions leave nothing behind.
 
-Each memory is a sentence or two, filed under this project or every project, and under code, design, ways of working, systems or decisions. Saying something again adds nothing, and changing your mind replaces what was there. `/memory` shows it all and removes what you don't want, and `/settings` has `memory.learn` to turn it off. It is kept in `~/.endmin-cli`, never in your repository. A decision model such as Clef as the classifier makes it noticeably more accurate, but any model will do.
+Each memory is a sentence or two, filed under this project or every project, and under code, design, ways of working, systems or decisions. Saying something again adds nothing, and changing your mind replaces what was there. `/memory` shows it all and removes what you don't want, and "Remember lasting instructions" in `/settings` (`memory.learn`) turns it off. It is kept in `~/.endmin-cli`, never in your repository. A decision model such as Clef as the classifier makes it noticeably more accurate, but any model will do.
 
 ## Secrets
 

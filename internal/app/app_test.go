@@ -303,10 +303,11 @@ func TestEffortsAreCycledAndKept(t *testing.T) {
 
 func TestSettingsAreChangedInPlace(t *testing.T) {
 	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
-		cfg.seed("fs.advertise", "false").seed("default.effort", "medium").seed("add_dirs", `["/a","/b"]`).seedFlag("log.level", "info", "--log-level")
+		cfg.seed("fs.advertise", "false").seed("default.effort", "medium").seed("add_dirs", `["/a","/b"]`).
+			seedDefault("default.workflow").seedFlag("log.level", "info", "--log-level")
 	})
 	h.do("/settings", "")
-	h.press("space", "fs.advertise")
+	h.do(h.dialog().Do, "fs.advertise")
 	if h.cfg.value("fs.advertise") != "true" || h.dialog().Cursor != "fs.advertise" {
 		t.Errorf("fs.advertise = %q, cursor at %q", h.cfg.value("fs.advertise"), h.dialog().Cursor)
 	}
@@ -314,13 +315,54 @@ func TestSettingsAreChangedInPlace(t *testing.T) {
 	if calls := h.cfg.callsMade(); !slices.Contains(calls, "unset default.effort") {
 		t.Errorf("calls = %v", calls)
 	}
-	h.do(h.dialog().Do, "add_dirs")
-	if h.dialog().Value != "/a,/b" {
-		t.Errorf("a list is edited as %q", h.dialog().Value)
+
+	h.do(h.dialog().Do, "default.workflow")
+	if d := h.dialog(); d.Label != "Default workflow" || d.Cursor != "coding" {
+		t.Fatalf("a choice opens its options: %+v", d)
 	}
-	h.do(h.dialog().Do, "/c")
+	h.pick("ops")
+	if h.cfg.value("default.workflow") != "ops" || h.dialog().Cursor != "default.workflow" {
+		t.Errorf("default.workflow = %q, cursor at %q", h.cfg.value("default.workflow"), h.dialog().Cursor)
+	}
+
+	h.do(h.dialog().Do, "add_dirs")
+	h.pick("/a")
+	if got := h.cfg.value("add_dirs"); got != `["/b"]` {
+		t.Errorf("add_dirs after removing /a = %s", got)
+	}
+	h.pick("add")
+	h.do(h.dialog().Do, "/c, /d")
+	if got := h.cfg.value("add_dirs"); got != `["/b","/c","/d"]` {
+		t.Errorf("add_dirs after adding = %s", got)
+	}
+	h.press("esc", "")
+	if d := h.dialog(); d.Label != "Settings" || d.Cursor != "add_dirs" {
+		t.Fatalf("esc goes back to the settings: %+v", d)
+	}
+
 	h.do(h.dialog().Do, "log.level")
+	h.pick("debug")
 	h.sees("for this process; the saved value applies next start")
+}
+
+func TestSettingsListsByOwnSection(t *testing.T) {
+	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
+		cfg.seedDefault("tui.mouse").seedDefault("default.effort").seedDefault("storage.keep_logs")
+	})
+	h.do("/settings", "")
+	var groups, labels []string
+	for _, option := range h.dialog().Options {
+		if option.Group != "" {
+			groups = append(groups, option.Group)
+		}
+		labels = append(labels, option.Label+"="+option.Detail)
+	}
+	if want := []string{"Models", "Storage and backups", "Interface"}; !slices.Equal(groups, want) {
+		t.Errorf("groups = %q, want %q", groups, want)
+	}
+	if !slices.Contains(labels, "Keep logs for=30 days") || !slices.Contains(labels, "Model=auto") {
+		t.Errorf("rows = %q", labels)
+	}
 }
 
 func TestKeysAreStoredAndNeverShown(t *testing.T) {
@@ -550,5 +592,25 @@ func TestNamesAndCommands(t *testing.T) {
 	}
 	if h.run.closeCalls != 0 {
 		t.Error("quitting ends the run")
+	}
+}
+
+func TestSettingsOpenTheModelDialogsAndComeBack(t *testing.T) {
+	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
+		cfg.seedDefault("tui.mouse")
+		cfg.providers = []settings.ProviderStatus{{Name: "openai", Label: "OpenAI", Kind: "api", Configured: true}}
+	})
+	h.do("/settings", "")
+	h.do(h.dialog().Do, linkLogin)
+	if d := h.dialog(); d.Label == "Settings" {
+		t.Fatalf("sign in did not open: %+v", d)
+	}
+	h.press("esc", "")
+	if d := h.dialog(); d.Label != "Settings" || d.Cursor != linkLogin {
+		t.Fatalf("esc goes back to the settings: %+v", d)
+	}
+	h.press("esc", "")
+	if d := h.dialog(); d.Label != "" {
+		t.Fatalf("esc on the settings closes them: %+v", d)
 	}
 }

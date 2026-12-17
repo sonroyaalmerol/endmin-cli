@@ -645,10 +645,10 @@ func (s *Selector) blocks(inner int) [][]string {
 		}
 		block := []string{renderSelectorItem(item, i == s.cursor, labelWidth, reserveCurrent, inner, s.st)}
 		if item.Group != "" && s.query == "" {
+			block = append([]string{Fit(s.st.Dialog.Accent.Bold(true).Render(item.Group), inner)}, block...)
 			if i > 0 {
 				block = append([]string{""}, block...)
 			}
-			block = append([]string{Fit(s.st.Dialog.Accent.Bold(true).Render(item.Group), inner)}, block...)
 		}
 		blocks = append(blocks, block)
 	}
