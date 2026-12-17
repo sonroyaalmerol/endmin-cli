@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/manifests"
@@ -65,22 +66,16 @@ func (g gitops) afterPush(ctx context.Context, dir, kube string, p push, update 
 
 // owners are what builds the pushed files from the pushed branch, each once.
 func (g gitops) owners(ctx context.Context, cluster controller, dir string, p push) ([]manifests.Source, error) {
-	origin, err := g.run(ctx, dir, gitTimeout, "git", "remote", "get-url", "origin")
-	if err != nil {
-		return nil, err
-	}
-	main, err := g.run(ctx, dir, gitTimeout, "git", "rev-parse", "--abbrev-ref", "origin/HEAD")
-	if err != nil {
-		return nil, err
-	}
-	sources, err := cluster.Sources(ctx, strings.TrimSpace(origin.Stdout))
+	repo := g.repoAt(dir)
+	main := repo.RemoteHead(ctx)
+	sources, err := cluster.Sources(ctx, repo.Remote(ctx, "origin"))
 	if err != nil {
 		return nil, err
 	}
 	var out []manifests.Source
 	seen := map[string]bool{}
 	for _, s := range sources {
-		if seen[s.Owner] || !s.Follows(p.branch, strings.TrimPrefix(strings.TrimSpace(main.Stdout), "origin/")) {
+		if seen[s.Owner] || !s.Follows(p.branch, strings.TrimPrefix(main, "origin/")) {
 			continue
 		}
 		for _, file := range p.files {
@@ -145,28 +140,26 @@ func (g gitops) sync() toolkit.Tool {
 			if err != nil {
 				return toolkit.Fail("%v", err), nil
 			}
-			var read [3]string
-			for i, argv := range [][]string{
-				{"git", "rev-parse", "HEAD"},
-				{"git", "rev-parse", "--abbrev-ref", "HEAD"},
-				{"git", "show", "--format=", "--name-only", "--no-renames", "-z", "HEAD"},
-			} {
-				result, err := g.run(ctx, dir, gitTimeout, argv...)
-				if err != nil {
-					return adapter.ToolResult{}, err
-				}
-				if result.Code != 0 {
-					return failed(strings.Join(argv[:2], " "), result), nil
-				}
-				read[i] = strings.TrimSpace(result.Stdout)
+			repo := g.repoAt(dir)
+			commit, err := repo.Head(ctx)
+			if err != nil {
+				return failed("git rev-parse", err), ctx.Err()
+			}
+			branch, err := repo.Branch(ctx)
+			if err != nil {
+				return failed("git rev-parse", err), ctx.Err()
+			}
+			files, err := repo.CommitFiles(ctx, commit)
+			if err != nil {
+				return failed("git show", err), ctx.Err()
 			}
 			// A commit that is only here cannot be synced.
-			if result, err := g.run(ctx, dir, gitTimeout, "git", "branch", "--remotes", "--contains", "HEAD"); err != nil {
-				return adapter.ToolResult{}, err
-			} else if strings.TrimSpace(result.Stdout) == "" {
+			if on, err := repo.OnRemote(ctx, commit); err != nil {
+				return failed("git branch", err), ctx.Err()
+			} else if len(on) == 0 {
 				return toolkit.Fail("the last commit of %s is not pushed; publish it with gitops_publish first", args.Checkout), nil
 			}
-			text := g.afterPush(ctx, dir, strings.TrimSpace(args.Context), push{commit: read[0], branch: read[1], files: strings.Split(read[2], "\x00")}, update)
+			text := g.afterPush(ctx, dir, strings.TrimSpace(args.Context), push{commit: commit, branch: branch, files: files}, update)
 			return toolkit.Text(text), ctx.Err()
 		},
 	}

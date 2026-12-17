@@ -11,17 +11,20 @@
 package gitops
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
@@ -45,7 +48,6 @@ const (
 	gitTimeout   = 5 * time.Minute
 	shownLines   = 2000 // the question scrolls
 	shownObjects = 60
-	outputCap    = 4 << 20
 
 	optionPush     = "Commit and push"
 	optionDontPush = "Don't push"
@@ -104,22 +106,13 @@ func (g gitops) root() (string, error) {
 
 // run runs a program in dir and returns its result; a failure to start is an
 // error, a failing exit code is not.
-func (g gitops) run(ctx context.Context, dir string, timeout time.Duration, argv ...string) (base.RunResult, error) {
-	env := g.deps.Env
-	if env == nil {
-		env = os.Environ()
-	}
-	// Never wait on a password prompt nobody sees.
-	env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false")
-	return base.RunCommand(ctx, dir, argv, env, timeout, outputCap)
+// repoAt is the Git of a checkout.
+func (g gitops) repoAt(dir string) *gitx.Git {
+	return gitx.Open(dir, gitx.WithEnv(g.deps.Env))
 }
 
-func failed(what string, result base.RunResult) adapter.ToolResult {
-	text := strings.TrimSpace(result.Stderr + "\n" + result.Stdout)
-	if result.TimedOut {
-		text = "timed out. " + text
-	}
-	return toolkit.Fail("%s failed (exit %d): %s", what, result.Code, llm.ClipToolText(text))
+func failed(what string, err error) adapter.ToolResult {
+	return toolkit.Fail("%s failed: %s", what, llm.ClipToolText(err.Error()))
 }
 
 // checkoutDir is the directory of the checkout named name, which must exist.
@@ -187,39 +180,31 @@ func (g gitops) checkout() toolkit.Tool {
 			}
 			name := repoName(url)
 			dir := filepath.Join(root, name)
+			ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+			defer cancel()
+			repo := g.repoAt(dir)
 			if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-				if result, err := g.run(ctx, dir, gitTimeout, "git", "fetch", "--prune", "origin"); err != nil {
-					return adapter.ToolResult{}, err
-				} else if result.Code != 0 {
-					return failed("git fetch", result), nil
+				if err := repo.Fetch(ctx, "origin"); err != nil {
+					return failed("git fetch", err), ctx.Err()
 				}
 				if ref != "" {
-					if result, err := g.run(ctx, dir, gitTimeout, "git", "checkout", ref); err != nil {
-						return adapter.ToolResult{}, err
-					} else if result.Code != 0 {
-						return failed("git checkout", result), nil
+					if err := repo.Checkout(ctx, ref); err != nil {
+						return failed("git checkout", err), ctx.Err()
 					}
 				}
-			} else {
-				argv := []string{"git", "clone"}
-				if ref != "" {
-					argv = append(argv, "--branch", ref)
-				}
-				argv = append(argv, "--", url, dir)
-				result, err := g.run(ctx, root, gitTimeout, argv...)
-				if err != nil {
-					return adapter.ToolResult{}, err
-				}
-				if result.Code != 0 {
-					return failed("git clone", result), nil
-				}
+			} else if err := gitx.Clone(ctx, url, dir, ref, gitx.WithEnv(g.deps.Env)); err != nil {
+				return failed("git clone", err), ctx.Err()
 			}
-			status, err := g.run(ctx, dir, gitTimeout, "git", "status", "--short", "--branch")
+			branch, err := repo.Branch(ctx)
 			if err != nil {
-				return adapter.ToolResult{}, err
+				return failed("git status", err), ctx.Err()
+			}
+			entries, err := repo.Status(ctx)
+			if err != nil {
+				return failed("git status", err), ctx.Err()
 			}
 			return toolkit.Text(fmt.Sprintf("Checkout %s of %s is ready; paths for the gitops file tools start with %s/.\n%s",
-				name, url, name, llm.ClipToolText(strings.TrimSpace(status.Stdout)))), nil
+				name, url, name, llm.ClipToolText(strings.TrimSpace(gitx.StatusText(branch, entries))))), nil
 		},
 	}
 }
@@ -242,12 +227,8 @@ func (g gitops) originOf(ctx context.Context, repo string) (string, error) {
 	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
 		return path, nil // a bare repository, cloned as it is
 	}
-	result, err := g.run(ctx, path, gitTimeout, "git", "remote", "get-url", "origin")
-	if err != nil {
-		return "", err
-	}
-	url := strings.TrimSpace(result.Stdout)
-	if result.Code != 0 || url == "" {
+	url := g.repoAt(path).Remote(ctx, "origin")
+	if url == "" {
 		return "", fmt.Errorf("the clone at %s has no origin to check out from", repo)
 	}
 	return url, nil
@@ -468,11 +449,7 @@ const maxSources = 5
 
 // sourcesOf are the controller sources that build rel in the checkout dir.
 func (g gitops) sourcesOf(ctx context.Context, cluster *manifests.Cluster, dir, rel string) ([]*manifests.Source, error) {
-	origin, err := g.run(ctx, dir, gitTimeout, "git", "remote", "get-url", "origin")
-	if err != nil {
-		return nil, err
-	}
-	all, err := cluster.Sources(ctx, strings.TrimSpace(origin.Stdout))
+	all, err := cluster.Sources(ctx, g.repoAt(dir).Remote(ctx, "origin"))
 	if err != nil {
 		return nil, err
 	}
@@ -648,60 +625,50 @@ func (g gitops) publish() toolkit.Tool {
 // push commits and pushes what the user agreed to; the push is empty when
 // nothing was pushed.
 func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.ToolResult, push, error) {
-	step := func(what string, argv ...string) (string, *adapter.ToolResult, error) {
-		out, err := g.run(ctx, dir, gitTimeout, argv...)
-		if err != nil {
-			return "", nil, err
+	repo := g.repoAt(dir)
+	fail := func(what string, err error) (adapter.ToolResult, push, error) {
+		if ctx.Err() != nil {
+			return adapter.ToolResult{}, push{}, ctx.Err()
 		}
-		if out.Code != 0 {
-			fail := failed(what, out)
-			return "", &fail, nil
-		}
-		return strings.TrimSpace(out.Stdout), nil, nil
+		return toolkit.Fail("%s failed: %s", what, llm.ClipToolText(err.Error())), push{}, nil
 	}
 	if branch == "" {
-		current, fail, err := step("git rev-parse", "git", "rev-parse", "--abbrev-ref", "HEAD")
-		if fail != nil || err != nil {
-			return deref(fail), push{}, err
+		current, err := repo.Branch(ctx)
+		if err != nil {
+			return fail("git rev-parse", err)
 		}
 		branch = current
 	}
-	if _, fail, err := step("check the branch name", "git", "check-ref-format", "--branch", branch); fail != nil || err != nil {
-		return deref(fail), push{}, err
+	if !gitx.ValidBranch(branch) {
+		return toolkit.Fail("%q is not a valid branch name", branch), push{}, nil
 	}
-	if _, fail, err := step("git add", "git", "add", "--all"); fail != nil || err != nil {
-		return deref(fail), push{}, err
+	if err := repo.AddAll(ctx); err != nil {
+		return fail("git add", err)
 	}
-	stat, fail, err := step("git diff", "git", "diff", "--cached", "--stat")
-	if fail != nil || err != nil {
-		return deref(fail), push{}, err
+	stats, err := repo.DiffStat(ctx, gitx.DiffOptions{Cached: true})
+	if err != nil {
+		return fail("git diff", err)
 	}
-	if stat == "" {
+	if len(stats) == 0 {
 		return toolkit.Fail("the checkout has no changes to publish"), push{}, nil
 	}
-	files, fail, err := step("git diff", "git", "diff", "--cached", "--name-only", "--no-renames", "-z")
-	if fail != nil || err != nil {
-		return deref(fail), push{}, err
+	files := make([]string, len(stats))
+	for i, st := range stats {
+		files[i] = st.Path
 	}
-	diff, fail, err := step("git diff", "git", "diff", "--cached")
-	if fail != nil || err != nil {
-		return deref(fail), push{}, err
-	}
-	origin, fail, err := step("git remote", "git", "remote", "get-url", "origin")
+	diff, err := repo.Diff(ctx, gitx.DiffOptions{Cached: true})
 	if err != nil {
-		return adapter.ToolResult{}, push{}, err
+		return fail("git diff", err)
 	}
-	if fail != nil {
-		origin = "origin"
-	}
+	origin := cmp.Or(repo.Remote(ctx, "origin"), "origin")
 	title := fmt.Sprintf("Commit and push this change to %s on %s?\n\n%s\n\n%s\n\n%s",
-		branch, origin, message, stat, head(strings.Split(diff, "\n")))
-	gone, fail, err := step("git diff", "git", "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D")
-	if fail != nil || err != nil {
-		return deref(fail), push{}, err
+		branch, origin, message, strings.TrimRight(gitx.StatText(stats), "\n"), head(strings.Split(diff, "\n")))
+	entries, err := repo.Status(ctx)
+	if err != nil {
+		return fail("git status", err)
 	}
 	level := risk.High
-	if strings.TrimSpace(gone) != "" {
+	if slices.ContainsFunc(entries, func(e gitx.Entry) bool { return e.X == 'D' }) {
 		// What a controller no longer finds in Git, it may delete.
 		level = risk.Extreme
 	}
@@ -711,28 +678,14 @@ func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.
 		}
 		return toolkit.Fail("nothing was committed or pushed. %s", verdict.Told("The user did not approve the push. Report the change under Next and do not try another way")), push{}, nil
 	}
-	if _, fail, err := step("git commit", "git", "commit", "--message", message); fail != nil || err != nil {
-		return deref(fail), push{}, err
-	}
-	commit, fail, err := step("git rev-parse", "git", "rev-parse", "HEAD")
+	commit, err := repo.CommitStaged(ctx, message)
 	if err != nil {
-		return adapter.ToolResult{}, push{}, err
+		return fail("git commit", err)
 	}
-	if fail != nil {
-		commit = "HEAD"
+	if err := repo.Push(ctx, "origin", "HEAD:refs/heads/"+branch); err != nil {
+		result, _, err := fail("git push", err)
+		result.Text += fmt.Sprintf("\nThe commit %s stays in the checkout, not pushed.", commit)
+		return result, push{}, err
 	}
-	if _, fail, err := step("git push", "git", "push", "origin", "HEAD:refs/heads/"+branch); fail != nil || err != nil {
-		if fail != nil {
-			fail.Text += fmt.Sprintf("\nThe commit %s stays in the checkout, not pushed.", commit)
-		}
-		return deref(fail), push{}, err
-	}
-	return toolkit.Text(fmt.Sprintf("Pushed %s to %s on %s:\n%s", commit, branch, origin, stat)), push{commit: commit, branch: branch, files: strings.Split(files, "\x00")}, nil
-}
-
-func deref(result *adapter.ToolResult) adapter.ToolResult {
-	if result == nil {
-		return adapter.ToolResult{}
-	}
-	return *result
+	return toolkit.Text(fmt.Sprintf("Pushed %s to %s on %s:\n%s", commit, branch, origin, gitx.StatText(stats))), push{commit: commit, branch: branch, files: files}, nil
 }
