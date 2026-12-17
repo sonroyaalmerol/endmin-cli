@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,14 +22,17 @@ const (
 	jobAbandonWait      = 10 * time.Second
 	waitToolDescription = "Keep waiting for a bridge tool call that is still running in the background, such as implement_worker or discover_worker, and return its result once it finishes. Pass the job id from the pending notice."
 	waitToolSchema      = `{"type":"object","additionalProperties":false,"required":["job"],"properties":{"job":{"type":"string","description":"The job id from the still-running notice."}}}`
-	jobPendingFmt       = "%s is still running in the background as job %s after %s (wait %d of %d). Call %s with {\"job\":%q} to keep waiting for its result. %s"
-	jobBlocksAll        = "Other tools are unavailable until it finishes."
-	jobBlocksChanges    = "Until it finishes, only tools that read are available."
-	jobAbandonedFmt     = "%s exceeded the wait limit (%d waits of %s) and was cancelled. Edits it made remain in the working tree; inspect them with read-only tools before dispatching again with a narrower prompt."
-	jobBusyFmt          = "%s is still running as job %s. Call %s with {\"job\":%q} first."
-	jobUnknownFmt       = "no running job %q; it already finished or was cancelled"
-	jobSteeredFmt       = "The user sent a message while %s keeps running in the background as job %s:\n\n%s\n\nAnswer it briefly, then call %s with {\"job\":%q} to keep waiting. Ending your turn cancels the job, so only do that if the user asked to stop."
-	steeringNoteFmt     = "\n\n[The user sent a message while you were working. Address it before continuing.]\n%s"
+	// busyWaits is how many times the waits a job at work is given before it
+	// is given up all the same.
+	busyWaits        = 4
+	jobPendingFmt    = "%s is still running in the background as job %s after %s (%d of %d waits without progress). Call %s with {\"job\":%q} to keep waiting for its result. %s"
+	jobBlocksAll     = "Other tools are unavailable until it finishes."
+	jobBlocksChanges = "Until it finishes, only tools that read are available."
+	jobAbandonedFmt  = "%s showed no progress for %d waits of %s and was cancelled. Edits it made remain in the working tree; inspect them with read-only tools before dispatching again with a narrower prompt."
+	jobBusyFmt       = "%s is still running as job %s. Call %s with {\"job\":%q} first."
+	jobUnknownFmt    = "no running job %q; it already finished or was cancelled"
+	jobSteeredFmt    = "The user sent a message while %s keeps running in the background as job %s:\n\n%s\n\nAnswer it briefly, then call %s with {\"job\":%q} to keep waiting. Ending your turn cancels the job, so only do that if the user asked to stop."
+	steeringNoteFmt  = "\n\n[The user sent a message while you were working. Address it before continuing.]\n%s"
 )
 
 type jobOutcome struct {
@@ -50,7 +54,20 @@ type bridgeJob struct {
 
 	sinkMu sync.Mutex
 	sink   func(string)
-	waits  int
+	// waits counts the waits in a row in which the job showed no progress,
+	// and moves its progress, so a job at work is not given up.
+	waits int
+	moves atomic.Int64
+	seen  int64
+	total int
+}
+
+// idle says whether the job showed no progress since it was last asked.
+func (j *bridgeJob) idle() bool {
+	moves := j.moves.Load()
+	idle := moves == j.seen
+	j.seen = moves
+	return idle
 }
 
 func (j *bridgeJob) blocks() string {
@@ -61,6 +78,7 @@ func (j *bridgeJob) blocks() string {
 }
 
 func (j *bridgeJob) progress(message string) {
+	j.moves.Add(1)
 	j.sinkMu.Lock()
 	sink := j.sink
 	j.sinkMu.Unlock()
@@ -266,8 +284,13 @@ func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (coding.MCPRe
 			return coding.MCPResult{Text: fmt.Sprintf(jobSteeredFmt, job.tool, job.id, strings.Join(texts, "\n\n"), WaitToolName, job.id)}, nil
 		case <-timer.C:
 			job.setSink(nil)
-			job.waits++
-			if job.waits >= max {
+			job.total++
+			if job.idle() {
+				job.waits++
+			} else {
+				job.waits = 0
+			}
+			if job.waits >= max || job.total >= max*busyWaits {
 				b.host.jobs.remove(job.id)
 				job.cancel()
 				waitTimer := time.NewTimer(jobAbandonWait)
