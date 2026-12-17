@@ -44,11 +44,39 @@ func (c *Client) Attach(ctx context.Context, runID string) (*Run, error) {
 	if r := c.run(runID); r != nil {
 		return r, nil
 	}
-	var got attached
-	if err := c.Call(ctx, wire.RunAttach, wire.AttachParams{RunID: runID}, &got); err != nil {
+	return c.attachCall(ctx, wire.RunAttach, wire.AttachParams{RunID: runID}, c.adopt)
+}
+
+// attachCall asks for a run's events and applies the answer as it is read,
+// before the events the daemon pushes after it: applied later, they would
+// come after events that followed them.
+func (c *Client) attachCall(ctx context.Context, method string, params any, apply func(attached) *Run) (*Run, error) {
+	type outcome struct {
+		run *Run
+		err error
+	}
+	done := make(chan outcome, 1)
+	id, err := c.send(ctx, method, params, func(f wire.Frame) {
+		var got attached
+		var out outcome
+		if out.err = result(f, &got); out.err == nil {
+			out.run = apply(got)
+		}
+		select {
+		case done <- out:
+		default:
+		}
+	})
+	if err != nil {
 		return nil, err
 	}
-	return c.adopt(got), nil
+	select {
+	case out := <-done:
+		return out.run, out.err
+	case <-ctx.Done():
+		c.Go(wire.Cancel, wire.CancelParams{ID: id}, func(error) {})
+		return nil, ctx.Err()
+	}
 }
 
 // Start starts a run and attaches to it at once.
@@ -58,11 +86,7 @@ func (c *Client) Start(ctx context.Context, task core.Task) (*Run, error) {
 		return nil, err
 	}
 	task.Files = files
-	var got attached
-	if err := c.Call(ctx, wire.RunStart, wire.NewTask(task), &got); err != nil {
-		return nil, err
-	}
-	return c.adopt(got), nil
+	return c.attachCall(ctx, wire.RunStart, wire.NewTask(task), c.adopt)
 }
 
 func (c *Client) adopt(got attached) *Run {
@@ -85,18 +109,18 @@ func (r *Run) reattach(ctx context.Context) {
 	r.mu.Lock()
 	params := wire.AttachParams{RunID: r.id, Since: r.last, Stretch: r.stretch}
 	r.mu.Unlock()
-	var got attached
-	err := r.c.Call(ctx, wire.RunAttach, params, &got)
+	_, err := r.c.attachCall(ctx, wire.RunAttach, params, func(got attached) *Run {
+		r.setState(got.State)
+		r.deliver(got.Events)
+		return r
+	})
 	if errors.Is(err, core.ErrNotFound) {
 		r.end()
 		return
 	}
 	if err != nil {
 		r.c.log.Debug("daemon client: attach again", "run", r.id, "error", err)
-		return
 	}
-	r.setState(got.State)
-	r.deliver(got.Events)
 }
 
 func (r *Run) deliver(events []wire.Event) {
@@ -315,7 +339,7 @@ type Stream struct {
 
 func newStream(r *Run) *Stream {
 	s := &Stream{run: r, ch: make(chan core.Event, 64), stop: make(chan struct{}), wake: make(chan struct{}, 1)}
-	go s.pump()
+	r.c.wg.Go(s.pump)
 	return s
 }
 

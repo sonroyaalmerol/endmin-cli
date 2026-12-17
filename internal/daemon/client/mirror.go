@@ -107,13 +107,31 @@ func (c *Client) watch(ctx context.Context, params wire.TopicParams) (*mirror, e
 	return m, nil
 }
 
+// subscribe sets the first value as the answer is read, so a value the
+// daemon pushes after it is never overwritten by it.
 func (c *Client) subscribe(ctx context.Context, m *mirror) error {
-	var raw wire.Raw
-	if err := c.Call(ctx, wire.Subscribe, m.params, &raw); err != nil {
+	done := make(chan error, 1)
+	id, err := c.send(ctx, wire.Subscribe, m.params, func(f wire.Frame) {
+		var raw wire.Raw
+		err := result(f, &raw)
+		if err == nil {
+			m.set(raw)
+		}
+		select {
+		case done <- err:
+		default:
+		}
+	})
+	if err != nil {
 		return err
 	}
-	m.set(raw)
-	return nil
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		c.Go(wire.Cancel, wire.CancelParams{ID: id}, func(error) {})
+		return ctx.Err()
+	}
 }
 
 func decoderFor(topic string) func(wire.Raw) (any, error) {
