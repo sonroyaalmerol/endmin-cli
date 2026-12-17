@@ -75,15 +75,16 @@ func TestNobodyInstallsOnASharedServer(t *testing.T) {
 	}
 }
 
-// Without git a coding session still works, and says what is missing.
-func TestACodingSessionGoesOnWithoutGit(t *testing.T) {
+// A coding session needs no git: go-git does its work, and nobody is asked
+// to install it.
+func TestACodingSessionNeedsNoGit(t *testing.T) {
 	f, o := screened(t, nil, optionWithout)
 	onlyBrew(t, `exit 1`)
 	if err := f.host.StartWith("what does this project do?", Attached{}); err != nil {
 		t.Fatal(err)
 	}
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the first turn")
-	if asked := o.asked(); len(asked) != 1 || !strings.Contains(asked[0], "git is not installed") || !strings.Contains(asked[0], "brew install git") {
+	if asked := o.asked(); len(asked) != 0 {
 		t.Fatalf("asked %q", asked)
 	}
 }

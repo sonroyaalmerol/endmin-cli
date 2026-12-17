@@ -98,7 +98,6 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 			}
 		}
 	}
-	h.needPrograms(ctx)
 	// A run starts from text alone; a message with images is answered as one,
 	// and the model starts a run itself when it takes one.
 	if h.typeHasCommand(coding.CmdWorkflow) && len(images) == 0 {
