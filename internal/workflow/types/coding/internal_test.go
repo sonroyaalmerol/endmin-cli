@@ -23,36 +23,17 @@ var ImplementerOverloadBackoff = &implementerOverloadBackoff
 
 var WalkImplementer = (*ImplementWorker).walk
 
-func TestFastParseStatusZ(t *testing.T) {
-	out := " M a.txt\x00R  new\tname.txt\x00old\nname.txt\x00A  café \"quoted\".txt\x00?? quote\"file.txt\x00"
-	entries := fastParseStatusZ(out)
-	want := []fastStatusEntry{
+func TestFastUntrackedEntries(t *testing.T) {
+	entries := []fastStatusEntry{
 		{code: " M", path: "a.txt"},
 		{code: "R ", path: "new\tname.txt", orig: "old\nname.txt"},
-		{code: "A ", path: "café \"quoted\".txt"},
 		{code: "??", path: "quote\"file.txt"},
-	}
-	if !slices.Equal(entries, want) {
-		t.Fatalf("fastParseStatusZ = %#v, want %#v", entries, want)
 	}
 	if got := fastUntrackedPaths(entries); !slices.Equal(got, []string{"quote\"file.txt"}) {
 		t.Fatalf("fastUntrackedPaths = %v", got)
 	}
 	if got := fastNewUntracked(entries, []string{"quote\"file.txt"}); len(got) != 0 {
 		t.Fatalf("fastNewUntracked = %v, want none", got)
-	}
-}
-
-func TestFastParseNameStatusZ(t *testing.T) {
-	out := "M\x00a.txt\x00R100\x00old\tname.txt\x00new\nname.txt\x00A\x00café \"quoted\".txt\x00"
-	entries := fastParseNameStatusZ(out)
-	want := []fastStatusEntry{
-		{code: "M", path: "a.txt"},
-		{code: "R100", path: "new\nname.txt", orig: "old\tname.txt"},
-		{code: "A", path: "café \"quoted\".txt"},
-	}
-	if !slices.Equal(entries, want) {
-		t.Fatalf("fastParseNameStatusZ = %#v, want %#v", entries, want)
 	}
 }
 

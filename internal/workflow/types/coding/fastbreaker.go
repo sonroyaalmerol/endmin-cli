@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -445,21 +446,17 @@ func (e *Engine) fastBaselinePath(id string) string {
 
 func (e *Engine) captureFastBaseline(ctx context.Context, id string) {
 	cwd := e.host.Cwd()
-	ref := ""
-	env, err := e.sideEnv(ctx)
-	if err == nil {
-		ref, err = e.fastGitWith(ctx, cwd, env, "stash", "create")
+	repo, err := snapshots.Open(ctx, e.agentDir, cwd, e.cfg.Env)
+	if err != nil {
+		return
 	}
-	if err != nil || strings.TrimSpace(ref) == "" {
-		ref, err = e.fastGit(ctx, cwd, "rev-parse", "HEAD")
-	}
-	ref = strings.TrimSpace(ref)
+	ref, err := repo.Mark(ctx)
 	if err != nil || ref == "" {
 		return
 	}
 	baseline := fastBaseline{Ref: ref, HashAlgo: fastHashAlgo, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	if status, err := e.fastGit(ctx, cwd, fastStatusArgs...); err == nil {
-		baseline.Untracked = fastUntrackedPaths(fastParseStatusZ(status))
+	if status, err := e.fastStatus(ctx, cwd); err == nil {
+		baseline.Untracked = fastUntrackedPaths(status)
 	}
 	if paths := baseline.Untracked; len(paths) > 0 {
 		if len(paths) > fastBaselineFiles {
@@ -478,80 +475,17 @@ func (e *Engine) captureFastBaseline(ctx context.Context, id string) {
 	e.fastWindowInit(ctx, id, cwd)
 }
 
-// sideEnv has git keep the objects it makes out of the project's repository.
-func (e *Engine) sideEnv(ctx context.Context) ([]string, error) {
-	repo, err := snapshots.Open(ctx, e.agentDir, e.host.Cwd(), e.cfg.Env)
+// fastStatus is git status of the project, as fast entries.
+func (e *Engine) fastStatus(ctx context.Context, cwd string) ([]fastStatusEntry, error) {
+	status, err := gitx.Open(cwd, gitx.WithEnv(e.cfg.Env)).Status(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return repo.SideEnv("baseline")
-}
-
-func (e *Engine) fastGit(ctx context.Context, cwd string, args ...string) (string, error) {
-	return e.fastGitWith(ctx, cwd, nil, args...)
-}
-
-func (e *Engine) fastGitWith(ctx context.Context, cwd string, env []string, args ...string) (string, error) {
-	full := make([]string, 0, len(args)+2)
-	full = append(full, "-c", "core.quotePath=false")
-	full = append(full, args...)
-	result, err := e.runner.Run(ctx, "git", full, RunOpts{Env: env, Cwd: cwd, Timeout: fastGitTimeout, MaxBuffer: fastGitBuffer}, nil)
-	if err != nil {
-		return "", err
+	entries := make([]fastStatusEntry, len(status))
+	for i, entry := range status {
+		entries[i] = fastStatusEntry{code: string([]byte{entry.X, entry.Y}), path: entry.Path, orig: entry.From}
 	}
-	if result.Code != 0 {
-		if msg := strings.TrimSpace(result.Stderr); msg != "" {
-			return "", errors.New(msg)
-		}
-		return "", fmt.Errorf("git %s exited with code %d", strings.Join(full, " "), result.Code)
-	}
-	return result.Stdout, nil
-}
-
-var fastStatusArgs = []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}
-
-func fastParseStatusZ(out string) []fastStatusEntry {
-	fields := strings.Split(out, "\x00")
-	entries := make([]fastStatusEntry, 0, len(fields))
-	for i := 0; i < len(fields); i++ {
-		field := fields[i]
-		if len(field) < 4 || field[2] != ' ' {
-			continue
-		}
-		entry := fastStatusEntry{code: field[:2], path: field[3:]}
-		if strings.ContainsAny(entry.code, "RC") && i+1 < len(fields) {
-			i++
-			entry.orig = fields[i]
-		}
-		entries = append(entries, entry)
-	}
-	return entries
-}
-
-func fastParseNameStatusZ(out string) []fastStatusEntry {
-	fields := strings.Split(out, "\x00")
-	entries := make([]fastStatusEntry, 0, len(fields))
-	for i := 0; i < len(fields); i++ {
-		code := fields[i]
-		if code == "" {
-			continue
-		}
-		if i+1 >= len(fields) {
-			break
-		}
-		i++
-		entry := fastStatusEntry{code: code, path: fields[i]}
-		if code[0] == 'R' || code[0] == 'C' {
-			if i+1 >= len(fields) {
-				break
-			}
-			entry.orig = entry.path
-			i++
-			entry.path = fields[i]
-		}
-		entries = append(entries, entry)
-	}
-	return entries
+	return entries, nil
 }
 
 func fastUntrackedPaths(entries []fastStatusEntry) []string {
@@ -700,11 +634,10 @@ func (e *Engine) fastWindowSettle(ctx context.Context) {
 }
 
 func (e *Engine) fastSnapshot(ctx context.Context, cwd string, previous fastWindows) (fastSnapshotData, error) {
-	status, err := e.fastGit(ctx, cwd, fastStatusArgs...)
+	entries, err := e.fastStatus(ctx, cwd)
 	if err != nil {
 		return fastSnapshotData{}, err
 	}
-	entries := fastParseStatusZ(status)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].path < entries[j].path })
 	snapshot := fastSnapshotData{Fingerprints: map[string]string{}, Stats: map[string]string{}}
 	if len(entries) > fastSnapshotFiles {
@@ -880,7 +813,7 @@ func (e *Engine) fastBaseline(id string) (*fastBaseline, error) {
 		return nil, err
 	}
 	if strings.TrimSpace(baseline.Ref) == "" {
-		return nil, errors.New("the baseline has no git ref")
+		return nil, errors.New("the baseline has no snapshot")
 	}
 	return &baseline, nil
 }
@@ -1188,12 +1121,12 @@ func (e *Engine) fastChanges(ctx context.Context, id string) string {
 	var b textBuffer
 	baseline, err := e.fastBaseline(id)
 	if err != nil {
-		status, statusErr := e.fastGit(ctx, cwd, fastStatusArgs...)
+		status, statusErr := e.fastStatus(ctx, cwd)
 		if statusErr != nil {
 			b.addf("No baseline was recorded and the working tree is unavailable: %v\n", statusErr)
 			return b.String()
 		}
-		lines := fastRenderEntries(fastParseStatusZ(status))
+		lines := fastRenderEntries(status)
 		if len(lines) == 0 {
 			lines = []string{"none"}
 		}
@@ -1201,38 +1134,31 @@ func (e *Engine) fastChanges(ctx context.Context, id string) string {
 		return b.String()
 	}
 	b.addf("Baseline: %s\n", baseline.Ref)
-	env, err := e.sideEnv(ctx)
+	var changes []snapshots.Change
+	repo, err := snapshots.Open(ctx, e.agentDir, cwd, e.cfg.Env)
+	if err == nil {
+		changes, err = repo.Since(ctx, baseline.Ref)
+	}
 	if err != nil {
 		b.addf("Changes since the baseline are unavailable: %v\n", err)
-		return b.String()
-	}
-	if stat, err := e.fastGitWith(ctx, cwd, env, "diff", "--stat", baseline.Ref); err != nil {
-		b.addf("Diff stat unavailable: %v\n", err)
+	} else if len(changes) == 0 {
+		b.add("Diff stat: no changes since the baseline\nChanged paths: none since the baseline\n")
 	} else {
-		trimmed := strings.TrimSpace(stat)
-		if trimmed == "" {
-			b.add("Diff stat: no tracked changes since the baseline\n")
-		} else {
-			b.addf("Diff stat:\n%s\n", clipFastText(trimmed, fastExcerptBytes))
+		stats := make([]gitx.FileStat, len(changes))
+		lines := make([]string, len(changes))
+		for i, change := range changes {
+			stats[i] = gitx.FileStat{Path: change.Path, Added: change.Added, Deleted: change.Removed, Binary: change.Binary}
+			lines[i] = fastRenderEntry(fastStatusEntry{code: string(change.Status), path: change.Path}) + attrib.label(change.Path)
 		}
-	}
-	if names, err := e.fastGitWith(ctx, cwd, env, "diff", "--name-status", "-z", baseline.Ref); err != nil {
-		b.addf("Changed paths unavailable: %v\n", err)
-	} else if changed := fastParseNameStatusZ(names); len(changed) == 0 {
-		b.add("Changed paths: none since the baseline\n")
-	} else {
-		lines := make([]string, len(changed))
-		for i, entry := range changed {
-			lines[i] = fastRenderEntry(entry) + attrib.label(entry.path)
-		}
+		b.addf("Diff stat:\n%s\n", clipFastText(strings.TrimSpace(gitx.StatText(stats)), fastExcerptBytes))
 		b.addf("Changed paths:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
 	}
-	status, err := e.fastGit(ctx, cwd, fastStatusArgs...)
+	status, err := e.fastStatus(ctx, cwd)
 	if err != nil {
 		b.addf("Untracked files unavailable: %v\n", err)
 		return b.String()
 	}
-	untracked := fastNewUntracked(fastParseStatusZ(status), baseline.Untracked)
+	untracked := fastNewUntracked(status, baseline.Untracked)
 	if len(untracked) == 0 {
 		b.add("New untracked files since the baseline: none\n")
 	} else {

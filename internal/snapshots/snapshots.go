@@ -362,16 +362,6 @@ func (r *Repo) since() time.Time {
 
 func text(out []byte) string { return strings.TrimSpace(string(out)) }
 
-// SideEnv is env for git commands in the project that create objects: those go
-// to the snapshots, and the index they use is a copy.
-func (r *Repo) SideEnv(name string) ([]string, error) {
-	copied, err := r.copyIndex(name)
-	if err != nil {
-		return nil, err
-	}
-	return append(r.project.env[:len(r.project.env):len(r.project.env)], r.side(copied)...), nil
-}
-
 func (r *Repo) side(index string) []string {
 	return []string{
 		"GIT_INDEX_FILE=" + index,
