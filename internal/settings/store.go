@@ -797,3 +797,25 @@ func journalInUse(path string) bool {
 	}
 	return locked
 }
+
+// Normalize is the value Set stores for raw, or why it would refuse it.
+func Normalize(key, raw string) (string, error) {
+	def, ok := Lookup(key)
+	if !ok {
+		return "", fmt.Errorf("settings: unknown key %q", key)
+	}
+	value, err := parse(def, raw)
+	if err != nil {
+		return "", fmt.Errorf("settings: %w", err)
+	}
+	return value, nil
+}
+
+// DefaultValue is the value key has when nothing sets it.
+func DefaultValue(key string) (string, error) {
+	def, ok := Lookup(key)
+	if !ok {
+		return "", fmt.Errorf("settings: unknown key %q", key)
+	}
+	return normalizeDefault(def)
+}
