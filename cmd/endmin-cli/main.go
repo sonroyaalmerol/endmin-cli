@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/client"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
@@ -231,9 +232,9 @@ func runServe(args []string) (err error) {
 	flags.String("agy", "", "path to the agy binary (default: the settings db)")
 	agentDir := flags.String("agent-dir", "", "agent state directory")
 	modelFlag := flags.String("model", "", "default model as <provider>/<id> (default: the settings db)")
-	acpCommand := flags.String("acp-command", "", "register an ephemeral acp provider that runs this command")
-	var acpArgs stringList
-	flags.Var(&acpArgs, "acp-arg", "argument for --acp-command, repeatable")
+	// Flags that change the daemon are known only to say they belong to it.
+	flags.String("acp-command", "", "register an ephemeral acp provider that runs this command (endmin-cli daemon only)")
+	flags.Var(&stringList{}, "acp-arg", "argument for --acp-command, repeatable (endmin-cli daemon only)")
 	flags.String("effort", "", "default effort level (default: the settings db)")
 	flags.Duration("permission-timeout", 0, "permission response timeout (default: the settings db)")
 	flags.Duration("cancel-grace", 0, "cancel grace period (default: the settings db)")
@@ -259,80 +260,31 @@ func runServe(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	if mode == serveTUI {
-		if err := checkFrontendFlags(flags); err != nil {
-			return err
-		}
-		return runFrontend(flags, agentDirPath, *cwd, spec.NormalizeModelKey(*modelFlag), strings.Join(flags.Args(), " "), continueSession, resumeSession)
-	}
-	var logOut io.Writer = os.Stderr
-	store, err := openSettings(agentDirPath, flags, logOut)
-	if err != nil {
+	if err := checkFrontendFlags(flags); err != nil {
 		return err
-	}
-	defer func() {
-		err = errors.Join(err, store.Close())
-	}()
-	logLevel, err := store.String("log.level")
-	if err != nil {
-		return err
-	}
-	logger, err := newLogger(logLevel, logOut)
-	if err != nil {
-		return err
-	}
-	// The signal context is installed before the agy lifecycle runs, so Ctrl+C or
-	// SIGTERM cancels an in-flight download, installer or update subprocess.
-	ctx, stop := signal.NotifyContext(context.Background(), serveSignals()...)
-	defer stop()
-	agyPath, err := store.String("agy.path")
-	if err != nil {
-		return err
-	}
-	acpTarget := strings.TrimSpace(*acpCommand)
-	if acpTarget == "" {
-		agyPath, err = settings.EnsureAgy(ctx, agentDirPath, store, logger)
-		if err != nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			return nil
-		}
-	}
-	fileSystem, err := store.Bool("fs.advertise")
-	if err != nil {
-		return err
-	}
-	options := []core.Option{
-		core.WithLogger(logger),
-		core.WithSettings(store),
-		core.WithAgentDir(agentDirPath),
-		core.WithAgyPath(agyPath),
 	}
 	flagModel := spec.NormalizeModelKey(*modelFlag)
-	if acpTarget != "" {
-		option, err := acpOption(acpTarget, acpArgs)
-		if err != nil {
-			return err
-		}
-		options = append(options, option)
-		if flagModel == "" {
-			flagModel = defaultModelKey()
-		}
+	if mode == serveTUI {
+		return runFrontend(flags, agentDirPath, *cwd, flagModel, strings.Join(flags.Args(), " "), continueSession, resumeSession)
 	}
-	if flagModel != "" {
-		options = append(options, core.WithModel(flagModel))
-	}
-	if fileSystem {
-		options = append(options, core.WithFileSystem(true))
-	}
-	c, err := core.New(options...)
+	// JSON-RPC on stdin and stdout is one more frontend of the daemon.
+	ctx, stop := signal.NotifyContext(context.Background(), serveSignals()...)
+	defer stop()
+	connectCtx, cancel := context.WithTimeout(ctx, startWait+5*time.Second)
+	defer cancel()
+	c, err := connect(connectCtx, agentDirPath, "rpc")
 	if err != nil {
 		return err
+	}
+	defer basepkg.JoinErr(&err, c.Close)
+	for _, topic := range []string{wire.TopicConfig, wire.TopicRuns} {
+		if err := c.Watch(connectCtx, topic, ""); err != nil {
+			return err
+		}
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- core.ServeRPC(ctx, os.Stdin, os.Stdout, c, core.RPCOptions{Settings: store, Model: flagModel})
+		done <- core.ServeRPCOn(ctx, os.Stdin, os.Stdout, c.RPC(), core.RPCOptions{Config: c.RPCSettings(), Model: flagModel, Encode: client.PlainEvent})
 	}()
 	select {
 	case err = <-done:
@@ -344,11 +296,6 @@ func runServe(args []string) (err error) {
 		case <-timer.C:
 		}
 	}
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer shutdownCancel()
-	defer basepkg.JoinErr(&err, func() error {
-		return c.Close(shutdownCtx)
-	})
 	return err
 }
 
