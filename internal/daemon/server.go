@@ -134,7 +134,7 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 	wg.Wait()
 	c.wg.Wait()
 	c.cleanup()
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+	if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 		s.log.Debug("daemon: connection ended", "error", err)
 	}
 }

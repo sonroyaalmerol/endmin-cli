@@ -422,5 +422,3 @@ func (a *assets) handler() http.Handler {
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(file.data))
 	})
 }
-
-var defaultAssets = sync.OnceValues(newAssets)
