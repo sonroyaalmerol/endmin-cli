@@ -643,51 +643,6 @@ func TestConfigModelsRawSaveRejectsInvalidDoc(t *testing.T) {
 	}
 }
 
-// TestConfigModelsTenantRejectsACPProvider pins the SaaS escape hatch: a
-// tenant account must not be able to register an acp provider, because an acp
-// provider names a local command to spawn. The raw JSON editor is the only
-// surface that can express kind/command, so that is the path exercised here.
-// The same document is accepted for the operator running the server.
-func TestConfigModelsTenantRejectsACPProvider(t *testing.T) {
-	acpDoc := `{"providers":{"acp-proxy":{"kind":"acp","command":"my-agent"}},"roles":{"primary":["acp-proxy/default"]}}`
-
-	tenantServer, tenantStore, _ := newTenantServer(t, nil)
-	rejected := configFormHeaders(t, tenantServer, "/config/models", url.Values{"doc": {acpDoc}}, loopbackAddr, map[string]string{"HX-Request": "true"})
-	if rejected.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("tenant acp save status = %d, want 422: %s", rejected.Code, rejected.Body.String())
-	}
-	body := rejected.Body.String()
-	for _, want := range []string{"providers.acp-proxy", "acp providers are disabled in multi-tenant mode"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("tenant acp rejection is missing %q", want)
-		}
-	}
-	doc, err := tenantStore.ModelConfigDoc()
-	if err != nil {
-		t.Fatalf("ModelConfigDoc: %v", err)
-	}
-	if len(doc) != 0 {
-		t.Fatalf("tenant acp provider was persisted: %s", doc)
-	}
-
-	operator, operatorStore := newSettingsServer(t)
-	accepted := configFormHeaders(t, operator, "/config/models", url.Values{"doc": {acpDoc}}, loopbackAddr, map[string]string{"HX-Request": "true"})
-	if accepted.Code != http.StatusOK {
-		t.Fatalf("operator acp save status = %d, want 200: %s", accepted.Code, accepted.Body.String())
-	}
-	cfg, err := operatorStore.ModelConfig()
-	if err != nil {
-		t.Fatalf("ModelConfig: %v", err)
-	}
-	provider, ok := cfg.Providers["acp-proxy"]
-	if !ok {
-		t.Fatalf("operator acp provider missing: %+v", cfg.Providers)
-	}
-	if provider.TransportKind() != spec.ProviderKindACP || provider.Command != "my-agent" {
-		t.Fatalf("operator acp provider = %+v, want kind acp with command my-agent", provider)
-	}
-}
-
 const assignmentLegacyDoc = `{"preferences":["zai/glm-5"],"router":{"mode":"on"},"decider":"legacy","roles":{"reviewer":["zai/glm-5"]}}`
 
 func assignmentServer(t *testing.T) (*Server, *settings.Store) {

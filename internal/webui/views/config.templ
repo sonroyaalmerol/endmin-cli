@@ -166,7 +166,7 @@ templ ConfigRestartBanner(restart ConfigRestart, oob bool) {
 	}
 }
 
-templ ConfigRestarting(addr string, tenant bool) {
+templ ConfigRestarting(addr string) {
 	<div
 		id="restart-banner"
 		data-restart-wait="true"
@@ -176,11 +176,7 @@ templ ConfigRestarting(addr string, tenant bool) {
 		class="sticky top-0 z-30 flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-primary-container px-gutter-lg py-gutter-md shadow-md"
 	>
 		<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-primary-container dark:text-dark-on-primary-container">Restarting…</span>
-		if tenant {
-			<span class="font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">Your workspace is restarting and its live runs were stopped. This page reloads once it answers again.</span>
-		} else {
-			<span class="font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">The server is shutting down. This page reloads once it answers again.</span>
-		}
+		<span class="font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">The server is shutting down. This page reloads once it answers again.</span>
 	</div>
 }
 
@@ -489,17 +485,13 @@ templ configModelRouting(form ConfigModelForm) {
 	}
 }
 
-templ configModelProviderRow(row ConfigProviderRow, writable bool, hideAPIKeyEnv bool) {
+templ configModelProviderRow(row ConfigProviderRow, writable bool) {
 	<div data-ui-list-row="true" class="flex min-w-0 flex-col gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md">
 		<input type="hidden" name="provider.row" value={ row.Token } disabled?={ !writable }/>
 		<div class="grid min-w-0 grid-cols-1 gap-gutter-sm md:grid-cols-3">
 			@ui.Input(ui.InputProps{ID: "provider-" + row.Token + "-name", Name: "provider." + row.Token + ".name", Label: "Name", Value: row.Name, Placeholder: "my-provider", Disabled: !writable})
 			@ui.Input(ui.InputProps{ID: "provider-" + row.Token + "-base-url", Name: "provider." + row.Token + ".baseURL", Label: "Base URL", Value: row.BaseURL, Placeholder: "https://api.example.com/v1", Disabled: !writable})
-			if hideAPIKeyEnv {
-				<input type="hidden" name={ "provider." + row.Token + ".apiKeyEnv" } value={ row.APIKeyEnv }/>
-			} else {
-				@ui.Input(ui.InputProps{ID: "provider-" + row.Token + "-api-key-env", Name: "provider." + row.Token + ".apiKeyEnv", Label: "API key env", Value: row.APIKeyEnv, Placeholder: "EXAMPLE_API_KEY", Disabled: !writable})
-			}
+			@ui.Input(ui.InputProps{ID: "provider-" + row.Token + "-api-key-env", Name: "provider." + row.Token + ".apiKeyEnv", Label: "API key env", Value: row.APIKeyEnv, Placeholder: "EXAMPLE_API_KEY", Disabled: !writable})
 		</div>
 		<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
 			<div class="flex min-w-0 flex-wrap items-center gap-gutter-lg">
@@ -521,12 +513,12 @@ templ configModelProviders(form ConfigModelForm) {
 			<div data-ui-list-editor="true" class="flex min-w-0 flex-col gap-gutter-sm">
 				<div data-ui-list-rows="true" class="flex min-w-0 flex-col gap-gutter-sm">
 					for _, row := range form.Providers {
-						@configModelProviderRow(row, form.Writable, form.HideAPIKeyEnv)
+						@configModelProviderRow(row, form.Writable)
 					}
 				</div>
 				if form.Writable {
 					<template data-ui-list-template="true">
-						@configModelProviderRow(form.ProviderTemplate, true, form.HideAPIKeyEnv)
+						@configModelProviderRow(form.ProviderTemplate, true)
 					</template>
 					<div class="flex flex-wrap items-center gap-gutter-sm">
 						@ui.Button(ui.ButtonProps{Label: "Add provider", Icon: "add", Variant: ui.ButtonSecondary, Attributes: templ.Attributes{"data-ui-list-add": "true"}})

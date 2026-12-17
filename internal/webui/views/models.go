@@ -28,9 +28,6 @@ type Page struct {
 	RunID        string
 	HasRun       bool
 	Status       StatusView
-	Tenant       bool
-	Username     string
-	Admin        bool
 	Scripts      []string
 	Styles       []string
 }
@@ -969,7 +966,6 @@ type ConfigRestart struct {
 	Keys      []string
 	CanSubmit bool
 	Supported bool
-	Tenant    bool
 }
 
 type ConfigAntigravity struct {
@@ -1030,7 +1026,6 @@ type ConfigSecret struct {
 
 type ConfigModelForm struct {
 	Writable         bool
-	HideAPIKeyEnv    bool
 	Error            string
 	Saved            bool
 	RawMode          bool
@@ -1417,23 +1412,14 @@ func ConfigSwitchAttrs(entry ConfigEntry) templ.Attributes {
 }
 
 func (r ConfigRestart) ConfirmText() string {
-	if r.Tenant {
-		return "Restart your workspace? Every live run in it will be stopped."
-	}
 	return "Restart endmin-web? Every live run will be stopped."
 }
 
 func (r ConfigRestart) ConfirmLabel() string {
-	if r.Tenant {
-		return "Restart workspace"
-	}
 	return "Restart endmin-web"
 }
 
 func (r ConfigRestart) ApplyHint() string {
-	if r.Tenant {
-		return "Restart your workspace to apply."
-	}
 	return "Restart endmin-web to apply."
 }
 

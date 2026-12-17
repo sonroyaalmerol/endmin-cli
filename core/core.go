@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -577,61 +576,6 @@ func (c *Core) settingEnv() func(string) string {
 		return nil
 	}
 	return func(string) string { return "" }
-}
-
-// MinimalEnv returns the slice of the current environment that may leak into a
-// subprocess the agent did not ask for: just enough for a shell, a locale and a
-// terminal to work. Everything else (tokens, credentials, proxy settings) is
-// dropped. Windows keeps the variables a process needs to start at all, such as
-// SYSTEMROOT and COMSPEC, because dropping them makes exec fail outright.
-func MinimalEnv() []string {
-	return minimalEnv(os.Environ(), runtime.GOOS == "windows")
-}
-
-// minimalEnv is MinimalEnv with the OS injected so the Windows allowlist can be
-// exercised on any host.
-func minimalEnv(environ []string, windows bool) []string {
-	out := make([]string, 0, 8)
-	for _, entry := range environ {
-		key, _, ok := strings.Cut(entry, "=")
-		if !ok {
-			continue
-		}
-		if allowedEnvKey(key, windows) {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
-// allowedEnvKey reports whether key survives the scrub. Windows environment
-// variable names are case-insensitive, so the allowlisted names are folded to
-// their canonical upper-case spelling before the comparison.
-func allowedEnvKey(key string, windows bool) bool {
-	upper := key
-	if windows {
-		upper = strings.ToUpper(key)
-	}
-	switch upper {
-	case "PATH", "LANG", "TZ", "TERM":
-		return true
-	}
-	if strings.HasPrefix(upper, "LC_") {
-		return true
-	}
-	if !windows {
-		return false
-	}
-	switch upper {
-	case "HOME", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "USERPROFILE",
-		"HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
-		"PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES",
-		"COMMONPROGRAMFILES(X86)", "PROGRAMW6432", "TEMP", "TMP", "OS",
-		"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "SYSTEMDRIVE",
-		"ALLUSERSPROFILE", "PUBLIC", "USERNAME", "USERDOMAIN":
-		return true
-	}
-	return strings.HasPrefix(upper, "XDG_")
 }
 
 func withHomeEnv(base []string, home string) []string {
@@ -1363,8 +1307,7 @@ func WithoutAntigravity() Option {
 }
 
 // WithoutACP hides and refuses every acp provider, including the ones registered
-// from the command line. It exists so a deployment can keep tenants away from
-// arbitrary agent subprocesses.
+// from the command line, so a Core never spawns an arbitrary agent subprocess.
 func WithoutACP() Option {
 	return func(o *options) { o.withoutACP = true }
 }

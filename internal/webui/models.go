@@ -3,10 +3,6 @@ package webui
 import (
 	"context"
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,6 +10,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
 const (
@@ -142,83 +143,6 @@ func modelFormFromValues(form url.Values) views.ConfigModelForm {
 	out.FastSpendBudget = strings.TrimSpace(form.Get("fastBreaker.spendBudget"))
 	out.PresetsJSON = strings.TrimSpace(form.Get("presets"))
 	return out
-}
-
-func (s *Server) tenantModelDoc(ctx context.Context, doc []byte) ([]byte, error) {
-	cfg, err := spec.ParseModelConfig(doc, nil)
-	if err != nil {
-		return nil, modelFormError{detail: err.Error()}
-	}
-	if err := s.tenantModelProviders(cfg.Providers); err != nil {
-		return nil, err
-	}
-	if err := s.tenantProviderEgress(ctx, cfg.Providers); err != nil {
-		return nil, err
-	}
-	if s.opts.Tenant.AntigravityOff {
-		for _, r := range spec.AllRoles {
-			for _, key := range cfg.Chain(r) {
-				if spec.IsAntigravity(key) {
-					return nil, modelFormError{field: "roles." + r.String(), detail: "antigravity models are not available on this server"}
-				}
-			}
-		}
-	}
-	top := map[string]json.RawMessage{}
-	if !blankModelDoc(doc) {
-		if err := json.Unmarshal(doc, &top); err != nil {
-			return nil, modelFormError{detail: "the model config is not a JSON object"}
-		}
-		if top == nil {
-			top = map[string]json.RawMessage{}
-		}
-	}
-	out, err := json.MarshalIndent(top, "", "  ")
-	if err != nil {
-		return nil, modelFormError{detail: err.Error()}
-	}
-	return out, nil
-}
-
-// tenantModelProviders rejects providers a tenant account must never configure.
-// ACP providers describe a local command to spawn, so they are only available
-// to the operator running the server itself.
-func (s *Server) tenantModelProviders(providers map[string]spec.Provider) error {
-	if s.opts.Tenant == nil {
-		return nil
-	}
-	names := make([]string, 0, len(providers))
-	for name := range providers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		if providers[name].TransportKind() == spec.ProviderKindACP {
-			return modelFormError{field: "providers." + name, detail: "acp providers are disabled in multi-tenant mode"}
-		}
-	}
-	return nil
-}
-
-func (s *Server) tenantProviderEgress(ctx context.Context, providers map[string]spec.Provider) error {
-	if s.opts.Tenant == nil || s.opts.Tenant.Egress == nil {
-		return nil
-	}
-	names := make([]string, 0, len(providers))
-	for name := range providers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		baseURL := strings.TrimSpace(providers[name].BaseURL)
-		if baseURL == "" {
-			continue
-		}
-		if err := s.opts.Tenant.Egress.CheckURL(ctx, baseURL, nil); err != nil {
-			return modelFormError{field: "providers." + name, detail: "the base URL points to a private or internal address; ask the operator to allow it"}
-		}
-	}
-	return nil
 }
 
 func modelDocFromForm(base []byte, form url.Values) ([]byte, error) {
@@ -974,14 +898,6 @@ func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
 		return
-	}
-	if s.opts.Tenant != nil {
-		sanitized, err := s.tenantModelDoc(r.Context(), out)
-		if err != nil {
-			s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
-			return
-		}
-		out = sanitized
 	}
 	if err := s.opts.Settings.SetModelConfig(out); err != nil {
 		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")

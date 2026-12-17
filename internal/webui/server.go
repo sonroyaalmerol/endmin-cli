@@ -6,11 +6,6 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
-	corepkg "github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -22,6 +17,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	corepkg "github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
 const maxRequestBody = 1 << 20
@@ -38,10 +39,11 @@ type Options struct {
 	MaxRuns           int
 	Settings          *settings.Store
 	Restart           func() error
-	Tenant            *Tenant
-	AntigravityOAuth  *settings.AgySource
-	ProviderModels    *llm.ProviderLister
-	AgyModels         interface {
+	// Home holds the Antigravity login the config page signs in and out.
+	Home             string
+	AntigravityOAuth *settings.AgySource
+	ProviderModels   *llm.ProviderLister
+	AgyModels        interface {
 		Models(context.Context) ([]spec.Model, error)
 	}
 }
@@ -54,8 +56,6 @@ type Server struct {
 	assets  *assets
 	mux     *http.ServeMux
 	handler http.Handler
-
-	tenantRoot string
 
 	agyMu          sync.Mutex
 	agyPending     *settings.AgyPending
@@ -80,16 +80,6 @@ func New(c *corepkg.Core, o Options) *Server {
 	if o.MaxRuns <= 0 {
 		o.MaxRuns = defaultMaxRuns
 	}
-	if o.Tenant != nil {
-		tenant := *o.Tenant
-		root, err := tenantRootDir(tenant.Root)
-		if err != nil {
-			panic(err)
-		}
-		tenant.Root = root
-		o.Tenant = &tenant
-		o.DefaultCwd = root
-	}
 	if o.DefaultCwd == "" {
 		if cwd, err := os.Getwd(); err == nil {
 			o.DefaultCwd = cwd
@@ -108,10 +98,7 @@ func New(c *corepkg.Core, o Options) *Server {
 		mux:             http.NewServeMux(),
 		now:             time.Now,
 		done:            make(chan struct{}),
-		restartSnapshot: snapshotRestart(o.Settings, o.Logger, o.Tenant != nil),
-	}
-	if o.Tenant != nil {
-		s.tenantRoot = o.Tenant.Root
+		restartSnapshot: snapshotRestart(o.Settings, o.Logger),
 	}
 	s.routes()
 	var h http.Handler = s.mux
@@ -294,25 +281,6 @@ func (w *statusRecorder) statusCode() int {
 	return w.status
 }
 
-type identityKey struct{}
-
-type requestIdentity struct {
-	username string
-	admin    bool
-}
-
-func WithIdentity(ctx context.Context, username string, admin bool) context.Context {
-	return context.WithValue(ctx, identityKey{}, requestIdentity{username: username, admin: admin})
-}
-
-func identityFrom(ctx context.Context) (requestIdentity, bool) {
-	if ctx == nil {
-		return requestIdentity{}, false
-	}
-	value, ok := ctx.Value(identityKey{}).(requestIdentity)
-	return value, ok
-}
-
 //go:embed static
 var embeddedStatic embed.FS
 
@@ -452,19 +420,3 @@ func (a *assets) handler() http.Handler {
 }
 
 var defaultAssets = sync.OnceValues(newAssets)
-
-func StaticHandler() http.Handler {
-	a, err := defaultAssets()
-	if err != nil {
-		panic(err)
-	}
-	return http.StripPrefix("/static/", a.handler())
-}
-
-func AssetVersion() string {
-	a, err := defaultAssets()
-	if err != nil {
-		panic(err)
-	}
-	return a.version
-}

@@ -12,9 +12,6 @@ type Props struct {
 	Repo         string
 	AssetVersion string
 	StreamURL    string
-	Username     string
-	Admin        bool
-	SignedIn     bool
 	Nav          []NavLink
 	Scripts      []string
 	Styles       []string
@@ -77,17 +74,6 @@ templ Base(p Props) {
 						@ThemeToggle()
 						@p.Status
 					</div>
-					if p.SignedIn {
-						<div class="flex shrink-0 flex-wrap items-center gap-gutter-sm md:gap-gutter-md">
-							<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ p.Username }</span>
-							if p.Admin {
-								<a href="/admin/users" class="px-gutter-sm py-gutter-xs font-label text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-endfield-volt dark:hover:text-endfield-volt">Admin</a>
-							}
-							<form method="post" action="/logout">
-								<button type="submit" class="px-gutter-sm py-gutter-xs font-label text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-endfield-volt dark:hover:text-endfield-volt">Sign out</button>
-							</form>
-						</div>
-					}
 					<nav aria-label="Primary workspace navigation" class="flex w-full items-center gap-gutter-xs border-t border-light-outline-variant pt-gutter-xs dark:border-dark-outline-variant md:hidden">
 						@NavLinks(p.Nav)
 					</nav>

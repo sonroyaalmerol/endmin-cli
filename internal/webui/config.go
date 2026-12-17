@@ -6,12 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/a-h/templ"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -19,149 +13,25 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
+
+	"github.com/a-h/templ"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
-
-const (
-	OIDCClientAuthBasic = "client_secret_basic"
-	OIDCClientAuthPost  = "client_secret_post"
-
-	OIDCDefaultSessionCookie = "endmin_session"
-	OIDCDefaultSessionTTL    = 168 * time.Hour
-	OIDCDefaultUsernameClaim = "preferred_username"
-	OIDCDefaultSignedOutPath = "/signed-out"
-	flowTTL                  = 10 * time.Minute
-	refreshCooldown          = 30 * time.Second
-	backchannelFreshness     = 5 * time.Minute
-	replayTTL                = 10 * time.Minute
-)
-
-var (
-	ErrOIDCInvalidConfig   = errors.New("oidcauth: the configuration is invalid")
-	ErrOIDCInvalidState    = errors.New("oidcauth: the state does not match")
-	ErrOIDCInvalidNonce    = errors.New("oidcauth: the nonce does not match")
-	ErrOIDCDenied          = errors.New("oidcauth: the identity provider denied the login")
-	ErrOIDCDisallowed      = errors.New("oidcauth: the account is not allowed")
-	ErrOIDCDisabled        = errors.New("oidcauth: the account is disabled")
-	ErrOIDCNoIDToken       = errors.New("oidcauth: the token response has no id_token")
-	ErrOIDCSubjectMismatch = errors.New("oidcauth: the userinfo subject does not match the id token")
-	ErrOIDCStaleLogin      = errors.New("oidcauth: the authentication is too old")
-)
-
-type OIDCConfig struct {
-	Issuer                string
-	ClientID              string
-	ClientSecret          string
-	RedirectURL           string
-	Scopes                []string
-	ClientAuth            string
-	UsernameClaim         string
-	AdminClaim            string
-	AdminValues           []string
-	AllowedClaim          string
-	AllowedValues         []string
-	Prompt                string
-	MaxAge                time.Duration
-	ACRValues             []string
-	PostLogoutRedirectURL string
-	ProviderName          string
-	SessionCookie         string
-	SessionTTL            time.Duration
-	SecureCookies         bool
-	SignedOutPath         string
-	CookieKeyPath         string
-}
-
-func (c OIDCConfig) validate() (OIDCConfig, error) {
-	c.Issuer = strings.TrimSpace(c.Issuer)
-	c.ClientID = strings.TrimSpace(c.ClientID)
-	c.RedirectURL = strings.TrimSpace(c.RedirectURL)
-	c.ClientAuth = strings.ToLower(strings.TrimSpace(c.ClientAuth))
-	c.UsernameClaim = strings.TrimSpace(c.UsernameClaim)
-	c.AdminClaim = strings.TrimSpace(c.AdminClaim)
-	c.AllowedClaim = strings.TrimSpace(c.AllowedClaim)
-	c.SessionCookie = strings.TrimSpace(c.SessionCookie)
-	c.SignedOutPath = strings.TrimSpace(c.SignedOutPath)
-	if c.Issuer == "" || c.ClientID == "" || c.RedirectURL == "" {
-		return c, ErrOIDCInvalidConfig
-	}
-	if c.ClientAuth == "" {
-		c.ClientAuth = OIDCClientAuthBasic
-	}
-	switch c.ClientAuth {
-	case OIDCClientAuthBasic, OIDCClientAuthPost:
-	default:
-		return c, ErrOIDCInvalidConfig
-	}
-	c.Scopes = normalizeScopes(c.Scopes)
-	if c.UsernameClaim == "" {
-		c.UsernameClaim = OIDCDefaultUsernameClaim
-	}
-	if c.SessionCookie == "" {
-		c.SessionCookie = OIDCDefaultSessionCookie
-	}
-	if c.SessionTTL <= 0 {
-		c.SessionTTL = OIDCDefaultSessionTTL
-	}
-	if c.SignedOutPath == "" {
-		c.SignedOutPath = OIDCDefaultSignedOutPath
-	}
-	if !strings.HasPrefix(c.SignedOutPath, "/") || strings.HasPrefix(c.SignedOutPath, "//") {
-		return c, ErrOIDCInvalidConfig
-	}
-	if c.MaxAge < 0 {
-		return c, ErrOIDCInvalidConfig
-	}
-	c.ProviderName = strings.TrimSpace(c.ProviderName)
-	if c.ProviderName == "" {
-		c.ProviderName = c.Issuer
-	}
-	c.AdminValues = normalizeValues(c.AdminValues)
-	c.AllowedValues = normalizeValues(c.AllowedValues)
-	c.ACRValues = normalizeValues(c.ACRValues)
-	return c, nil
-}
-
-func normalizeScopes(scopes []string) []string {
-	out := make([]string, 0, len(scopes)+3)
-	for _, scope := range scopes {
-		scope = strings.TrimSpace(scope)
-		if scope == "" || slices.Contains(out, scope) {
-			continue
-		}
-		out = append(out, scope)
-	}
-	if len(out) == 0 {
-		return []string{"openid", "profile", "email"}
-	}
-	if !slices.Contains(out, "openid") {
-		out = append([]string{"openid"}, out...)
-	}
-	return out
-}
-
-func normalizeValues(values []string) []string {
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" || slices.Contains(out, value) {
-			continue
-		}
-		out = append(out, value)
-	}
-	return out
-}
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	defaults := s.liveDefaults()
 	page := views.ConfigPage{
 		Page:           s.page(r.Context(), "Endmin // Config", "config"),
-		AgentDir:       s.tenantLabel(s.opts.AgentDir),
+		AgentDir:       s.opts.AgentDir,
 		DefaultModel:   defaults.Model,
 		DefaultEffort:  defaults.Effort,
-		DefaultCwd:     s.tenantLabel(s.opts.DefaultCwd),
+		DefaultCwd:     s.opts.DefaultCwd,
 		AddDirs:        append([]string(nil), defaults.AddDirs...),
 		PermissionWait: durationSetting(defaults.PermissionTimeout),
 		CancelGrace:    durationSetting(defaults.CancelGrace),
@@ -250,9 +120,6 @@ func (s *Server) configGroups(r *http.Request) ([]views.ConfigGroup, []views.Con
 	byKey := make(map[string]views.ConfigEntry, len(entries))
 	skills := []views.ConfigEntry{}
 	for _, entry := range entries {
-		if s.opts.Tenant != nil && !tenantSettingWritable(entry.Key) {
-			continue
-		}
 		if strings.HasPrefix(entry.Key, "skills.") {
 			skills = append(skills, configEntry(entry, s.configEntryWritable(r, entry.Key)))
 			continue
@@ -280,9 +147,6 @@ func (s *Server) configGroups(r *http.Request) ([]views.ConfigGroup, []views.Con
 	other := views.ConfigGroup{ID: "other", Title: "Other", Description: "Settings without a dedicated group."}
 	for _, entry := range entries {
 		if used[entry.Key] || hidden[entry.Key] || strings.HasPrefix(entry.Key, "skills.") {
-			continue
-		}
-		if s.opts.Tenant != nil && !tenantSettingWritable(entry.Key) {
 			continue
 		}
 		other.Entries = append(other.Entries, byKey[entry.Key])
@@ -342,7 +206,7 @@ func (s *Server) handleConfigRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	address := s.restartAddress(s.pendingRestart())
-	s.renderAt(w, r, http.StatusAccepted, views.ConfigRestarting(address, s.opts.Tenant != nil))
+	s.renderAt(w, r, http.StatusAccepted, views.ConfigRestarting(address))
 	if flusher, ok := w.(http.Flusher); ok {
 		flusher.Flush()
 	}
@@ -392,17 +256,6 @@ const (
 	settingsRemoteWrites = "web.remote_config_writes"
 )
 
-var tenantSettingKeys = []string{
-	"default.effort",
-	"permission.timeout",
-	"cancel.grace",
-	"skills.enabled",
-}
-
-func tenantSettingWritable(key string) bool {
-	return slices.Contains(tenantSettingKeys, key)
-}
-
 type liveDefaults struct {
 	Model             string
 	Effort            string
@@ -435,7 +288,7 @@ func (s *Server) liveDefaults() liveDefaults {
 	}
 	if value, err := store.List("add_dirs"); err != nil {
 		s.log.Warn("settings: read the add dirs", "error", err)
-	} else if s.opts.Tenant == nil {
+	} else {
 		out.AddDirs = value
 	}
 	if value, err := store.Duration("permission.timeout"); err != nil {
@@ -464,9 +317,6 @@ func (s *Server) remoteConfigWritable(r *http.Request) bool {
 	if s.opts.Settings == nil {
 		return false
 	}
-	if s.opts.Tenant != nil {
-		return true
-	}
 	if loopbackRemote(r.RemoteAddr) {
 		return true
 	}
@@ -485,9 +335,6 @@ func (s *Server) configWritable(r *http.Request, key string) bool {
 	def, ok := settings.Lookup(key)
 	if !ok {
 		return false
-	}
-	if s.opts.Tenant != nil {
-		return tenantSettingWritable(key)
 	}
 	if loopbackRemote(r.RemoteAddr) {
 		return true
@@ -513,7 +360,7 @@ func configEntry(entry settings.Entry, writable bool) views.ConfigEntry {
 	}
 }
 
-func snapshotRestart(store *settings.Store, logger *slog.Logger, _ bool) map[string]string {
+func snapshotRestart(store *settings.Store, logger *slog.Logger) map[string]string {
 	snapshot := map[string]string{}
 	if store == nil {
 		return snapshot
@@ -560,7 +407,6 @@ func (s *Server) configRestart(r *http.Request) views.ConfigRestart {
 		Keys:      keys,
 		CanSubmit: len(keys) > 0 && s.opts.Restart != nil && s.remoteConfigWritable(r),
 		Supported: s.opts.Restart != nil,
-		Tenant:    s.opts.Tenant != nil,
 	}
 }
 
@@ -577,9 +423,6 @@ func (s *Server) restartAddress(keys []string) string {
 }
 
 func (s *Server) configEntryWritable(r *http.Request, key string) bool {
-	if s.opts.Tenant != nil {
-		return tenantSettingWritable(key)
-	}
 	if !s.remoteConfigWritable(r) {
 		return false
 	}
@@ -721,15 +564,6 @@ func (s *Server) handleConfigModels(w http.ResponseWriter, r *http.Request) {
 			doc = raw[0]
 		}
 		form = modelFormFromDoc([]byte(doc))
-		if s.opts.Tenant != nil {
-			sanitized, err := s.tenantModelDoc(r.Context(), []byte(doc))
-			if err != nil {
-				form.Error = err.Error()
-				s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
-				return
-			}
-			doc = string(sanitized)
-		}
 		if err := s.opts.Settings.SetModelConfig([]byte(doc)); err != nil {
 			form.Error = err.Error()
 			s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
@@ -748,15 +582,6 @@ func (s *Server) handleConfigModels(w http.ResponseWriter, r *http.Request) {
 			form.Error = err.Error()
 			s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
 			return
-		}
-		if s.opts.Tenant != nil {
-			sanitized, err := s.tenantModelDoc(r.Context(), doc)
-			if err != nil {
-				form.Error = err.Error()
-				s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
-				return
-			}
-			doc = sanitized
 		}
 		if err := s.opts.Settings.SetModelConfig(doc); err != nil {
 			form.Error = err.Error()
@@ -796,21 +621,12 @@ func (s *Server) configModelForm(r *http.Request) views.ConfigModelForm {
 	}
 	form.Models = s.modelOptions(r.Context())
 	form.Writable = s.remoteConfigWritable(r)
-	s.applyTenantModelForm(&form)
 	return form
-}
-
-func (s *Server) applyTenantModelForm(form *views.ConfigModelForm) {
-	if s.opts.Tenant == nil {
-		return
-	}
-	form.HideAPIKeyEnv = true
 }
 
 func (s *Server) renderModelSection(w http.ResponseWriter, r *http.Request, status int, form views.ConfigModelForm) {
 	form.Models = s.modelOptions(r.Context())
 	form.Writable = s.remoteConfigWritable(r)
-	s.applyTenantModelForm(&form)
 	s.renderAt(w, r, status, views.ConfigModelSection(form), views.ConfigRestartBanner(s.configRestart(r), true))
 }
 
@@ -825,22 +641,6 @@ func (s *Server) configSecretRow(r *http.Request, name string) views.ConfigSecre
 func (s *Server) configSecretNames() ([]string, error) {
 	names := []string{settings.SecretBrave}
 	seen := map[string]bool{settings.SecretBrave: true}
-	if s.opts.Tenant != nil {
-		builtins := spec.BuiltinProviders()
-		providers := make([]string, 0, len(builtins))
-		for provider := range builtins {
-			providers = append(providers, provider)
-		}
-		sort.Strings(providers)
-		for _, provider := range providers {
-			name := settings.ProviderSecretName(provider)
-			if seen[name] {
-				continue
-			}
-			seen[name] = true
-			names = append(names, name)
-		}
-	}
 	if cfg, err := s.opts.Settings.ModelConfig(); err == nil {
 		providers := make([]string, 0, len(cfg.Providers))
 		for provider := range cfg.Providers {

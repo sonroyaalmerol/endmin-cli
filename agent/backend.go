@@ -59,7 +59,7 @@ type BackendPolicy struct {
 	// DisableAntigravity hides and refuses every antigravity provider.
 	DisableAntigravity bool
 	// DisableACP hides and refuses every acp provider, including ephemeral
-	// providers registered from the CLI. Tenants must set this.
+	// providers registered from the CLI.
 	DisableACP bool
 	// AllowedProviders, when non-empty, is an allowlist of provider names. A
 	// provider absent from the map is refused.

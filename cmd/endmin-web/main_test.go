@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -56,89 +55,6 @@ func TestEnsureAgyBypassesLifecycleWhenConfigured(t *testing.T) {
 	}
 }
 
-func TestParseFlagsSecureCookiesFromExternalURL(t *testing.T) {
-	cfg, _, err := parseFlags([]string{
-		"--oidc-issuer", "https://id.example.test",
-		"--oidc-client-id", "endmin-web",
-		"--external-url", "https://agents.example.test",
-	})
-	if err != nil {
-		t.Fatalf("parseFlags: %v", err)
-	}
-	if !cfg.secureCookies {
-		t.Fatal("cookies are not Secure with an https external URL")
-	}
-	disabled, _, err := parseFlags([]string{
-		"--oidc-issuer", "https://id.example.test",
-		"--oidc-client-id", "endmin-web",
-		"--external-url", "https://agents.example.test",
-		"--secure-cookies=false",
-	})
-	if err != nil {
-		t.Fatalf("parseFlags: %v", err)
-	}
-	if disabled.secureCookies {
-		t.Fatal("--secure-cookies=false was ignored")
-	}
-	plain, _, err := parseFlags([]string{
-		"--oidc-issuer", "https://id.example.test",
-		"--oidc-client-id", "endmin-web",
-		"--external-url", "http://localhost:7878",
-	})
-	if err != nil {
-		t.Fatalf("parseFlags: %v", err)
-	}
-	if plain.secureCookies {
-		t.Fatal("cookies are Secure with an http external URL")
-	}
-}
-
-func TestParseFlagsValidatesMultiUserConfig(t *testing.T) {
-	cases := [][]string{
-		{"--oidc-issuer", "https://id.example.test"},
-		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web"},
-		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "not-a-url"},
-		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "https://agents.example.test", "--antigravity", "bogus"},
-		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "https://agents.example.test", "--session-ttl", "0s"},
-	}
-	for _, args := range cases {
-		if _, _, err := parseFlags(args); err == nil {
-			t.Errorf("parseFlags(%v) succeeded, want an error", args)
-		}
-	}
-}
-
-func TestParseFlagsReadsClientSecret(t *testing.T) {
-	t.Setenv(clientSecretEnv, "")
-	path := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(path, []byte("  file-secret\n"), 0o600); err != nil {
-		t.Fatalf("write secret: %v", err)
-	}
-	base := []string{
-		"--oidc-issuer", "https://id.example.test",
-		"--oidc-client-id", "endmin-web",
-		"--external-url", "https://agents.example.test",
-	}
-	cfg, _, err := parseFlags(append(base, "--oidc-client-secret-file", path))
-	if err != nil {
-		t.Fatalf("parseFlags: %v", err)
-	}
-	if cfg.oidcSecret != "file-secret" {
-		t.Fatalf("secret = %q", cfg.oidcSecret)
-	}
-	t.Setenv(clientSecretEnv, "env-secret")
-	fromEnv, _, err := parseFlags(base)
-	if err != nil {
-		t.Fatalf("parseFlags: %v", err)
-	}
-	if fromEnv.oidcSecret != "env-secret" {
-		t.Fatalf("secret = %q", fromEnv.oidcSecret)
-	}
-	if _, _, err := parseFlags(append(base, "--oidc-client-secret-file", filepath.Join(t.TempDir(), "missing"))); err == nil {
-		t.Fatal("parseFlags accepted a missing secret file")
-	}
-}
-
 func TestParseFlagsAntigravityOAuth(t *testing.T) {
 	t.Setenv(antigravityClientIDEnv, "")
 	t.Setenv(antigravitySecretEnv, "")
@@ -178,54 +94,5 @@ func TestParseFlagsAntigravityOAuth(t *testing.T) {
 	}
 	if _, _, err := parseFlags([]string{"--antigravity-client-secret-file", filepath.Join(t.TempDir(), "missing")}); err == nil {
 		t.Fatal("parseFlags accepted a missing antigravity secret file")
-	}
-}
-
-func TestParseFlagsProviderAllow(t *testing.T) {
-	t.Setenv("ENDMIN_PROVIDER_ALLOW_CIDR", "")
-	base := []string{
-		"--oidc-issuer", "https://id.example.test",
-		"--oidc-client-id", "endmin-web",
-		"--external-url", "https://agents.example.test",
-	}
-	args := append(slices.Clone(base), "--provider-allow-cidr", "10.0.0.5", "--provider-allow-cidr", "fd00::/8")
-	cfg, _, err := parseFlags(args)
-	if err != nil {
-		t.Fatalf("parseFlags: %v", err)
-	}
-	prefixes, err := parseAllow(cfg.providerAllow)
-	if err != nil {
-		t.Fatalf("parseAllow: %v", err)
-	}
-	if len(prefixes) != 2 {
-		t.Fatalf("prefixes = %v, want 2", prefixes)
-	}
-	if prefixes[0].String() != "10.0.0.5/32" || prefixes[1].String() != "fd00::/8" {
-		t.Fatalf("prefixes = %v", prefixes)
-	}
-	if _, _, err := parseFlags(append(slices.Clone(base), "--provider-allow-cidr", "nope")); err == nil {
-		t.Fatal("parseFlags accepted an invalid --provider-allow-cidr")
-	}
-	if _, _, err := parseFlags([]string{"--provider-allow-cidr", "nope"}); err != nil {
-		t.Fatalf("single-user parseFlags rejected an invalid --provider-allow-cidr: %v", err)
-	}
-}
-
-func TestParseFlagsProviderAllowFromEnv(t *testing.T) {
-	t.Setenv("ENDMIN_PROVIDER_ALLOW_CIDR", "10.0.0.5, fd00::/8 ,")
-	cfg, _, err := parseFlags([]string{
-		"--oidc-issuer", "https://id.example.test",
-		"--oidc-client-id", "endmin-web",
-		"--external-url", "https://agents.example.test",
-	})
-	if err != nil {
-		t.Fatalf("parseFlags: %v", err)
-	}
-	prefixes, err := parseAllow(cfg.providerAllow)
-	if err != nil {
-		t.Fatalf("parseAllow: %v", err)
-	}
-	if len(prefixes) != 2 {
-		t.Fatalf("prefixes = %v, want 2", prefixes)
 	}
 }

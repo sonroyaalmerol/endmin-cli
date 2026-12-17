@@ -3,18 +3,14 @@ package webui
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -23,10 +19,7 @@ const quickTestKey = "sk-TESTSECRET123"
 
 func quickTestOperatorServer(t *testing.T) *Server {
 	t.Helper()
-	s, _, _ := newTenantServer(t, func(o *Options) {
-		o.Tenant.Egress = &base.NetPolicy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
-	})
-	s.opts.Tenant = nil
+	s, _ := newSettingsServer(t)
 	return s
 }
 
@@ -42,33 +35,6 @@ func quickTestGet(t *testing.T, s *Server, target string) *httptest.ResponseReco
 func quickTestForm(t *testing.T, s *Server, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	return configFormHeaders(t, s, "/config/providers/test", form, loopbackAddr, map[string]string{"HX-Request": "true"})
-}
-
-func TestProviderTestTenantEgressBlocksCustomEndpoint(t *testing.T) {
-	var hits int32
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hits, 1)
-		_, _ = w.Write([]byte(`{"data":[]}`))
-	}))
-	t.Cleanup(fake.Close)
-	s, _, _ := newTenantServer(t, func(o *Options) {
-		o.Tenant.Egress = &base.NetPolicy{}
-	})
-	form := url.Values{"preset": {"custom"}, "name": {"private"}, "baseURL": {fake.URL}, "key": {quickTestKey}}
-	rec := quickTestForm(t, s, form)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "private or internal address") {
-		t.Fatalf("response is missing the egress refusal: %s", body)
-	}
-	if got := atomic.LoadInt32(&hits); got != 0 {
-		t.Fatalf("the fake provider received %d requests, want 0", got)
-	}
-	if strings.Contains(body, quickTestKey) {
-		t.Fatalf("the response leaks the key: %s", body)
-	}
 }
 
 func TestProviderTestListsModels(t *testing.T) {
@@ -158,22 +124,6 @@ func TestProviderTestFallsBackToChatCompletions(t *testing.T) {
 	}
 	if strings.Contains(result.Message, quickTestKey) {
 		t.Fatalf("the result leaks the key: %s", result.Message)
-	}
-}
-
-func TestProviderQuickHidesOperatorOnlyPresetsForTenants(t *testing.T) {
-	tenant, _, _ := newTenantServer(t, nil)
-	body := get(t, tenant, "/config", nil).Body.String()
-	if !strings.Contains(body, `value="openai"`) {
-		t.Fatalf("the tenant quick card is missing the openai preset: %s", body)
-	}
-	if strings.Contains(body, `value="ollama-local"`) {
-		t.Fatalf("the tenant quick card exposes the operator-only preset: %s", body)
-	}
-	operator := quickTestOperatorServer(t)
-	operatorBody := quickTestGet(t, operator, "/config").Body.String()
-	if !strings.Contains(operatorBody, `value="ollama-local"`) {
-		t.Fatalf("the operator quick card is missing the local ollama preset: %s", operatorBody)
 	}
 }
 
@@ -273,31 +223,6 @@ func TestProviderQuickSaveCustomKeepsExistingFlags(t *testing.T) {
 	}
 }
 
-func TestProviderQuickSaveTenantRejectsInternalBaseURL(t *testing.T) {
-	s, store, _ := newTenantServer(t, func(o *Options) {
-		o.Tenant.Egress = &base.NetPolicy{}
-	})
-	form := url.Values{"preset": {"custom"}, "name": {"private"}, "baseURL": {"http://127.0.0.1:9"}, "key": {quickTestKey}, "model": {"model-x"}, "default": {"true"}}
-	rec := quickTestSave(t, s, form)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "private or internal address") {
-		t.Fatalf("response is missing the egress refusal: %s", body)
-	}
-	if strings.Contains(body, quickTestKey) {
-		t.Fatalf("the response leaks the key: %s", body)
-	}
-	if _, ok, err := store.Secret(settings.ProviderSecretName("private")); err != nil || ok {
-		t.Fatalf("the rejected save wrote a secret: ok = %v, err = %v", ok, err)
-	}
-	cfg := quickTestModelConfig(t, s)
-	if _, ok := cfg.Providers["private"]; ok {
-		t.Fatalf("the rejected save wrote a provider: %+v", cfg.Providers)
-	}
-}
-
 func TestProviderQuickSavePreservesUnknownKeys(t *testing.T) {
 	s := quickTestOperatorServer(t)
 	if err := s.opts.Settings.SetModelConfig([]byte(`{"preferences":["zai/glm-5"],"evidence":{"gate":"strict"}}`)); err != nil {
@@ -345,63 +270,5 @@ func TestProviderQuickSaveRequiresAKey(t *testing.T) {
 	}
 	if _, ok, err := s.opts.Settings.Secret(settings.ProviderSecretName("openai")); err != nil || ok {
 		t.Fatalf("the rejected save wrote a secret: ok = %v, err = %v", ok, err)
-	}
-}
-
-func TestProviderQuickSaveTenantAllowsGuardedEndpoint(t *testing.T) {
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"data":[]}`))
-	}))
-	t.Cleanup(fake.Close)
-	s, store, _ := newTenantServer(t, func(o *Options) {
-		o.Tenant.Egress = &base.NetPolicy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
-	})
-	form := url.Values{"preset": {"custom"}, "name": {"local"}, "baseURL": {fake.URL}, "key": {quickTestKey}, "model": {"model-x"}, "default": {"true"}}
-	rec := quickTestSave(t, s, form)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-	}
-	if strings.Contains(rec.Body.String(), quickTestKey) {
-		t.Fatalf("the response leaks the key: %s", rec.Body.String())
-	}
-	cfg := quickTestModelConfig(t, s)
-	if provider, ok := cfg.Providers["local"]; !ok || provider.BaseURL != fake.URL {
-		t.Fatalf("providers = %+v, want the tenant provider", cfg.Providers)
-	}
-	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"local/model-x"}) {
-		t.Fatalf("primary = %v, want [local/model-x]", got)
-	}
-	if secret, ok, err := store.Secret(settings.ProviderSecretName("local")); err != nil || !ok || secret != quickTestKey {
-		t.Fatalf("stored secret = (%q, %v, %v), want the posted key", secret, ok, err)
-	}
-}
-
-func TestMarkRefreshPrunesStaleTokens(t *testing.T) {
-	p := &OIDCProvider{refreshes: make(map[string]time.Time)}
-	now := time.Unix(1_000_000, 0)
-	for i := range 100 {
-		if !p.markRefresh(fmt.Sprintf("token-%d", i), now) {
-			t.Fatalf("markRefresh rejected a fresh token %d", i)
-		}
-		now = now.Add(refreshCooldown)
-	}
-	if len(p.refreshes) != 1 {
-		t.Fatalf("refreshes = %d, want 1", len(p.refreshes))
-	}
-	if _, ok := p.refreshes["token-99"]; !ok {
-		t.Fatal("the newest refresh was pruned")
-	}
-	if p.markRefresh("token-99", now.Add(-time.Second)) {
-		t.Fatal("markRefresh accepted a token inside the cooldown")
-	}
-}
-
-func TestValidateKeepsIssuerTrailingSlash(t *testing.T) {
-	cfg, err := OIDCConfig{Issuer: " https://idp.example/app/ ", ClientID: "id", RedirectURL: "https://rp.example/auth/callback"}.validate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Issuer != "https://idp.example/app/" {
-		t.Fatalf("issuer = %q", cfg.Issuer)
 	}
 }

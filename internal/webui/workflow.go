@@ -6,9 +6,6 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"io"
 	"io/fs"
 	"mime"
@@ -18,6 +15,10 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 var errWorkflowNoAgentDir = errors.New("no agent directory configured")
@@ -309,7 +310,7 @@ func (s *Server) closeWorkflowStore(store workflow.Store) {
 }
 
 func (s *Server) handleWorkflow(w http.ResponseWriter, r *http.Request) {
-	page := views.WorkflowPage{Page: s.page(r.Context(), "Endmin // Workflow", "workflow"), AgentDir: s.tenantLabel(s.opts.AgentDir)}
+	page := views.WorkflowPage{Page: s.page(r.Context(), "Endmin // Workflow", "workflow"), AgentDir: s.opts.AgentDir}
 	store, err := openWorkflowStore(s.opts.AgentDir)
 	if err != nil {
 		page.Error = workflowStoreMessage(err)
