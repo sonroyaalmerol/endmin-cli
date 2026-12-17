@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -252,14 +253,11 @@ func (e *Engine) codeImpact(ctx context.Context, raw json.RawMessage) (ToolResul
 }
 
 func (e *Engine) pendingDiff(ctx context.Context, cwd string) (string, error) {
-	result, err := e.runner.Run(ctx, "git", []string{"--no-pager", "diff", "--no-color", "--no-ext-diff", "HEAD"}, RunOpts{Cwd: cwd, Timeout: codeDiffTimeout, MaxBuffer: codeDiffBuffer}, nil)
-	if err != nil {
-		return "", err
-	}
-	if result.Code != 0 || result.Truncated {
+	diff, err := gitx.Open(cwd).Diff(ctx, gitx.DiffOptions{From: "HEAD"})
+	if err != nil || len(diff) > codeDiffBuffer {
 		return "", errors.New(ErrCodeDiff)
 	}
-	return result.Stdout, nil
+	return diff, nil
 }
 
 const (

@@ -24,6 +24,10 @@ import (
 
 // repo opens the repository that holds Dir, and its root.
 func (g *Git) repo() (*git.Repository, string, error) {
+	// git cannot start in a directory that is not there.
+	if info, err := os.Stat(g.Dir); err != nil || !info.IsDir() {
+		return nil, "", fmt.Errorf("%w: %s is no directory", ErrNoRepository, g.Dir)
+	}
 	repo, err := git.PlainOpenWithOptions(g.Dir, &git.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
 	if err != nil {
 		if errors.Is(err, git.ErrRepositoryNotExists) {
@@ -394,7 +398,28 @@ func (g *Git) goPatches(opts DiffOptions) ([]filePatch, error) {
 	if err != nil {
 		return nil, err
 	}
-	return diffSides(from, to, paths)
+	patches, err := diffSides(from, to, paths)
+	if err != nil || !opts.Relative {
+		return patches, err
+	}
+	_, root, err := g.repo()
+	if err != nil {
+		return nil, err
+	}
+	kept := patches[:0]
+	for _, fp := range patches {
+		inside := true
+		for _, f := range []*patchFile{fp.from, fp.to} {
+			if f != nil {
+				f.name = g.fromDir(root, f.name)
+				inside = inside && !strings.HasPrefix(f.name, "../")
+			}
+		}
+		if inside {
+			kept = append(kept, fp)
+		}
+	}
+	return kept, nil
 }
 
 func (g *Git) goDiff(opts DiffOptions) (string, error) {
@@ -507,6 +532,23 @@ func (g *Git) goShow(ref string, stat bool, paths []string) (string, error) {
 	text, err := encode(patches)
 	b.Add(text)
 	return b.String(), err
+}
+
+func (g *Git) goFileAt(rev, name string) ([]byte, error) {
+	repo, root, err := g.repo()
+	if err != nil {
+		return nil, err
+	}
+	tree, err := revisionTree(repo, rev)
+	if err != nil {
+		return nil, err
+	}
+	file, err := tree.File(g.rooted(root, []string{name})[0])
+	if err != nil {
+		return nil, err
+	}
+	content, err := file.Contents()
+	return []byte(content), err
 }
 
 func (g *Git) goAdd(paths []string) error {

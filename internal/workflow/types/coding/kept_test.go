@@ -13,13 +13,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
-// gitStatus answers git status with what changed.
-type gitStatus string
-
-func (s gitStatus) Run(context.Context, string, []string, RunOpts, func(string)) (Result, error) {
-	return Result{Stdout: string(s)}, nil
-}
-
 // striker strikes out the files it is told of.
 type striker struct{ byProducts, planned []string }
 
@@ -39,12 +32,18 @@ func marks(files, struck []string) []bool {
 	return out
 }
 
-// inExecute is an engine with a run in Execute.
-func inExecute(t *testing.T, status string, strike Striker) (*Engine, Marker) {
+// inExecute is an engine with a run in Execute, in a repository that has
+// committed internal/cache.go.
+func inExecute(t *testing.T, strike Striker) (*Engine, Marker) {
 	t.Helper()
-	agent := t.TempDir()
-	host := testkit.NewFakePorts(agent, t.TempDir())
-	e := New(host, gitStatus(status), nil, Config{AgentDir: agent, Strike: strike})
+	agent, cwd := t.TempDir(), t.TempDir()
+	testkit.RequireGit(t)
+	testkit.Git(t, cwd, "init", "-q")
+	writeIn(t, cwd, "internal/cache.go", "package internal\n")
+	testkit.Git(t, cwd, "add", ".")
+	testkit.Git(t, cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first")
+	host := testkit.NewFakePorts(agent, cwd)
+	e := New(host, ExecRunner{}, nil, Config{AgentDir: agent, Strike: strike})
 	id, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: "speed it up"})
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +66,7 @@ func inExecute(t *testing.T, status string, strike Striker) (*Engine, Marker) {
 // What the model of Execute changes goes back, whatever command it used;
 // what running a check left behind stays when the classifier says so.
 func TestTheModelOfExecuteChangesNothingItself(t *testing.T) {
-	e, _ := inExecute(t, "", striker{byProducts: []string{"cover.out"}})
+	e, _ := inExecute(t, striker{byProducts: []string{"cover.out"}})
 	code, cover := filepath.Join(e.host.Cwd(), "cache.go"), filepath.Join(e.host.Cwd(), "cover.out")
 	back, note := e.Changed(t.Context(), ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "go test -cover ./... && sed -i s/a/b/ cache.go"}}, []string{code, cover})
 	if !slices.Equal(back, []string{code}) || !strings.Contains(note, "cache.go") || !strings.Contains(note, "implement_worker") {
@@ -86,8 +85,14 @@ func TestTheModelOfExecuteChangesNothingItself(t *testing.T) {
 // What the implementer changes beyond the plan is said, and Execute cannot
 // hand off without explaining it.
 func TestChangesOutsideThePlanAreExplained(t *testing.T) {
-	status := " M internal/cache.go\x00?? internal/cache_test.go\x00?? internal/other.go\x00"
-	e, marker := inExecute(t, status, striker{planned: []string{"cache_test.go"}})
+	e, marker := inExecute(t, striker{planned: []string{"cache_test.go"}})
+	if err := e.recordBaseline(t.Context(), marker.ID); err != nil {
+		t.Fatal(err)
+	}
+	cwd := e.host.Cwd()
+	writeIn(t, cwd, "internal/cache.go", "package internal\n\nvar x = 1\n")
+	writeIn(t, cwd, "internal/cache_test.go", "package internal\n")
+	writeIn(t, cwd, "internal/other.go", "package internal\n")
 	note := e.checkPlanned(t.Context(), marker.ID)
 	if !strings.Contains(note, "internal/other.go") || strings.Contains(note, "cache_test.go") || strings.Contains(note, "cache.go,") {
 		t.Fatalf("note = %q", note)
@@ -125,8 +130,7 @@ func TestTheTableNamesEveryToolOfTheWorkflow(t *testing.T) {
 // Files that differed from the last commit before the implementer first ran
 // are not its changes, unless it changed them again.
 func TestChangesFromBeforeTheRunAreNotTheImplementers(t *testing.T) {
-	status := "?? internal/stale.go\x00?? internal/touched.go\x00"
-	e, marker := inExecute(t, status, striker{})
+	e, marker := inExecute(t, striker{})
 	dir := filepath.Join(e.host.Cwd(), "internal")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -148,5 +152,16 @@ func TestChangesFromBeforeTheRunAreNotTheImplementers(t *testing.T) {
 	note := e.checkPlanned(t.Context(), marker.ID)
 	if !strings.Contains(note, "internal/touched.go") || strings.Contains(note, "stale.go") {
 		t.Fatalf("note = %q", note)
+	}
+}
+
+func writeIn(t *testing.T, dir, name, text string) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

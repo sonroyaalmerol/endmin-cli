@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
@@ -217,20 +219,12 @@ func clipText(text string, limit int) string {
 	return text[:limit] + "\n[truncated]"
 }
 
-func (e *Engine) gitOut(ctx context.Context, cwd string, args ...string) (string, bool) {
-	result, err := e.runner.Run(ctx, "git", args, RunOpts{Cwd: cwd, Timeout: evidenceGitTimeout, MaxBuffer: evidenceTreeBuffer}, nil)
-	if err != nil || result.Code != 0 {
-		return "", false
-	}
-	return result.Stdout, true
-}
-
 func (e *Engine) gitHead(ctx context.Context, cwd string) string {
-	head, ok := e.gitOut(ctx, cwd, "rev-parse", "HEAD")
-	if !ok {
+	head, err := gitx.Open(cwd).Head(ctx)
+	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(head)
+	return head
 }
 
 func (e *Engine) treeState(ctx context.Context, cwd string) (string, string) {
@@ -238,9 +232,18 @@ func (e *Engine) treeState(ctx context.Context, cwd string) (string, string) {
 	if head == "" {
 		return "", ""
 	}
-	status, _ := e.gitOut(ctx, cwd, "status", "--porcelain", "-z")
-	status = e.withoutAgentDir(cwd, status)
-	diff, _ := e.gitOut(ctx, cwd, "--no-pager", "diff", "--no-color", "--no-ext-diff", "HEAD")
+	g := gitx.Open(cwd)
+	var listed base.TextBuffer
+	if entries, err := g.Status(ctx); err == nil {
+		for _, entry := range entries {
+			listed.Addf("%c%c %s\x00", entry.X, entry.Y, entry.Path)
+		}
+	}
+	status := e.withoutAgentDir(cwd, listed.String())
+	diff, err := g.Diff(ctx, gitx.DiffOptions{From: "HEAD"})
+	if err != nil {
+		diff = ""
+	}
 	sum := sha256.Sum256([]byte(status + "\x00" + diff))
 	return head + "-" + hex.EncodeToString(sum[:])[:12], head
 }
@@ -707,30 +710,26 @@ func ReviewDiff(ctx context.Context, runner Runner, cwd string, paths []string) 
 	if len(paths) == 0 || len(paths) > reviewMaxPaths || slices.ContainsFunc(paths, func(path string) bool { return !SourcePath(path) }) {
 		return "", errors.New(ErrReviewPaths)
 	}
-	opts := RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: reviewDiffMaxBuffer}
-	root, err := runner.Run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, opts, nil)
-	if err != nil {
-		return "", err
-	}
-	if root.Code != 0 || strings.TrimSpace(root.Stdout) == "" {
+	root, err := gitx.Open(cwd).Toplevel(ctx)
+	if err != nil || root == "" {
 		return "", errors.New(ErrReviewWorktree)
 	}
-	opts.Cwd = strings.TrimSpace(root.Stdout)
-	untracked, err := runner.Run(ctx, "git", append([]string{"--literal-pathspecs", "ls-files", "--others", "-z", "--"}, paths...), opts, nil)
+	g := gitx.Open(root)
+	untracked, err := g.Untracked(ctx, paths...)
 	if err != nil {
 		return "", err
 	}
-	if untracked.Code != 0 || untracked.Stdout != "" {
+	if len(untracked) > 0 {
 		return "", errors.New(ErrReviewUntracked)
 	}
-	diff, err := runner.Run(ctx, "git", append([]string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--"}, paths...), opts, nil)
+	diff, err := g.Diff(ctx, gitx.DiffOptions{From: "HEAD", Paths: paths})
 	if err != nil {
 		return "", err
 	}
-	if diff.Code != 0 || diff.Truncated || strings.TrimSpace(diff.Stdout) == "" {
+	if strings.TrimSpace(diff) == "" || len(diff) > reviewDiffMaxBuffer {
 		return "", errors.New(ErrReviewDiff)
 	}
-	return diff.Stdout, nil
+	return diff, nil
 }
 
 func ReadChangeNote(store workflow.Store, path string) (string, error) {

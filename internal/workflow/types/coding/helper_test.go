@@ -531,6 +531,7 @@ const workerForbiddenBinary = "p" + "i"
 const (
 	runID            = "run-abc123"
 	workerReviewDiff = "diff --git a/retry.go b/retry.go\n--- a/retry.go\n+++ b/retry.go\n@@ -4 +4 @@\n-old\n+new\n"
+	reviewHunk       = "-old\n+new\n"
 	reviewTask       = "Review retry change"
 	deadlineErr      = `AGY_ERROR: {"short_error":"print timeout after 1m30s while the agent was waiting on 1 background task(s)","status":"DEADLINE_EXCEEDED","reason":"print_timeout"}`
 )
@@ -597,6 +598,7 @@ func workerNewEnv(t *testing.T) *workerEnv {
 	agentDir := t.TempDir()
 	t.Setenv("ENDMIN_DIR", agentDir)
 	repo := t.TempDir()
+	reviewRepo(t, repo)
 	e := &workerEnv{
 		t:           t,
 		agentDir:    agentDir,
@@ -924,4 +926,16 @@ func (r *Runner) Reset() {
 // quietFeed is a feed nobody watches.
 func quietFeed(key string) *worker.Feed {
 	return worker.NewMonitor(nil, "").Start(spec.Implementer, key, nil)
+}
+
+// reviewRepo makes dir a repository whose retry.go has one changed line, the
+// change a scoped review reads.
+func reviewRepo(t *testing.T, dir string) {
+	t.Helper()
+	testkit.RequireGit(t)
+	testkit.Git(t, dir, "init", "-q")
+	must(t, os.WriteFile(filepath.Join(dir, "retry.go"), []byte("package retry\n\n// retry\nold\n"), 0o600))
+	testkit.Git(t, dir, "add", "retry.go")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first")
+	must(t, os.WriteFile(filepath.Join(dir, "retry.go"), []byte("package retry\n\n// retry\nnew\n"), 0o600))
 }

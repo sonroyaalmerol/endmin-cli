@@ -357,10 +357,6 @@ func TestImplementWorker(t *testing.T) {
 		t.Fatalf("implement receipt missing")
 	}
 	calls := e.runner.Calls()
-	last := calls[slices.IndexFunc(calls, func(call Call) bool { return len(call.Args) > 0 && call.Args[0] == "status" })]
-	if !slices.Equal(last.Args, []string{"status", "--short"}) || last.Opts.Timeout != 5*time.Second || last.Opts.MaxBuffer != 64*1024 || last.Opts.Cwd != e.repo {
-		t.Fatalf("status call = %+v", last)
-	}
 	agyCall := calls[slices.IndexFunc(calls, func(call Call) bool { return call.Name == "agy" })]
 	if !slices.Equal(agyCall.Args[:2], []string{"--model", "gemini-4-carbon-medium"}) {
 		t.Fatalf("agy argv = %q", agyCall.Args)

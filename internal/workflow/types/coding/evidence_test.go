@@ -77,6 +77,12 @@ func TestWorkflowCheckStoresCoverage(t *testing.T) {
 	testkit.RequireGit(t)
 	e := newEnv(t)
 	initGoProject(t, e.project)
+	// Coverage is of the lines the change touches.
+	retry := filepath.Join(e.project, "retry.go")
+	must(t, os.WriteFile(retry, []byte("package retry\n\nfunc F() int {\n\treturn 1\n}\n"), 0o600))
+	testkit.Git(t, e.project, "add", "retry.go")
+	testkit.Git(t, e.project, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "retry")
+	must(t, os.WriteFile(retry, []byte("package retry\n\nfunc F() int {\n\treturn 2\n}\n"), 0o600))
 	e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
 	res, err := e.execute("workflow_check", `{"scope":"all","coverage":true}`)

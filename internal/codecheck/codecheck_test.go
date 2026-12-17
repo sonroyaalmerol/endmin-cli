@@ -109,7 +109,7 @@ func TestTrackerLeavesTheUsersWorkAlone(t *testing.T) {
 		}
 	}
 	run("init", "-q")
-	if Track(t.Context(), dir, git).Findings(t.Context()) != nil {
+	if Track(t.Context(), dir).Findings(t.Context()) != nil {
 		t.Fatal("a project without a commit has findings")
 	}
 	write("a.go", "package a\n")
@@ -118,7 +118,7 @@ func TestTrackerLeavesTheUsersWorkAlone(t *testing.T) {
 	run("commit", "-qm", "start")
 	write("a.go", "package a\n\n// TODO: the user's\nvar x = 1\n")
 
-	tracker := Track(t.Context(), dir, git)
+	tracker := Track(t.Context(), dir)
 	if found := tracker.Findings(t.Context()); len(found) != 0 {
 		t.Fatalf("the user's own work is found: %v", found)
 	}

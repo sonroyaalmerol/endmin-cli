@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -31,6 +32,8 @@ type DiffOptions struct {
 	From   string
 	Cached bool
 	Paths  []string
+	// Relative names files from Dir and leaves out those outside it.
+	Relative bool
 }
 
 // Commit is one commit of a log.
@@ -149,6 +152,9 @@ func diffArgs(opts DiffOptions, extra ...string) []string {
 	if opts.Cached {
 		args = append(args, "--cached")
 	}
+	if opts.Relative {
+		args = append(args, "--relative")
+	}
 	if opts.From != "" {
 		args = append(args, opts.From)
 	}
@@ -196,6 +202,17 @@ func (g *Git) Show(ctx context.Context, ref string, stat bool, paths ...string) 
 	}
 	out, err := g.run(ctx, append(append(args, ref, "--"), paths...)...)
 	return string(out), err
+}
+
+// FileAt is a file, by its path from Dir, as the commit rev has it.
+func (g *Git) FileAt(ctx context.Context, rev, name string) ([]byte, error) {
+	if strings.HasPrefix(rev, "-") {
+		return nil, fmt.Errorf("gitx: %q is not a revision", rev)
+	}
+	if !g.cli {
+		return g.goFileAt(rev, name)
+	}
+	return g.run(ctx, "show", rev+":./"+filepath.ToSlash(name))
 }
 
 // Add stages paths as they are in the working tree, gone ones included.

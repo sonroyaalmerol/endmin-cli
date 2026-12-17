@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
 )
@@ -203,22 +203,13 @@ func section(markdown, heading string) string {
 // changedFiles are the files of the project that differ from its last commit,
 // by their path in it.
 func (e *Engine) changedFiles(ctx context.Context) ([]string, error) {
-	status, err := e.runner.Run(ctx, "git", []string{"status", "--porcelain", "-z", "--untracked-files=all"}, RunOpts{Cwd: e.host.Cwd(), Timeout: 10 * time.Second, MaxBuffer: 1 << 20}, nil)
-	if err != nil || status.Code != 0 {
-		return nil, fmt.Errorf("git status: %v %s", err, status.Stderr)
+	entries, err := gitx.Open(e.host.Cwd()).Status(ctx)
+	if err != nil {
+		return nil, err
 	}
-	var files []string
-	records := strings.Split(status.Stdout, "\x00")
-	for i := 0; i < len(records); i++ {
-		record := records[i]
-		if len(record) < 4 {
-			continue
-		}
-		files = append(files, record[3:])
-		// A rename names the file it was, too.
-		if record[0] == 'R' || record[0] == 'C' {
-			i++
-		}
+	files := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		files = append(files, entry.Path)
 	}
 	return files, nil
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -361,8 +362,8 @@ func reviewWorkerCall(p DiscoverParams) bool {
 }
 
 func (e *Engine) inGit(ctx context.Context, cwd string) bool {
-	result, err := e.runner.Run(ctx, "git", []string{"rev-parse", "--verify", "HEAD"}, RunOpts{Cwd: cwd, Timeout: gitProbeTimeout, MaxBuffer: gitProbeBuffer}, nil)
-	return err == nil && result.Code == 0
+	_, err := gitx.Open(cwd).Head(ctx)
+	return err == nil
 }
 
 func (e *Engine) queuedFor(sessionID string) *queuedTask {

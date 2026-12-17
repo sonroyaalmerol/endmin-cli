@@ -20,6 +20,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -564,9 +565,8 @@ type gitInspectArgs struct {
 }
 
 // gitInspectTool answers the read-only git questions workers otherwise ask
-// through bash: status, diff, log and show. It runs git directly, never
-// through a shell, and disables external diff, textconv and fsmonitor
-// programs so inspecting a repository cannot execute anything it configures.
+// through bash: status, diff, log and show, through gitx, which never runs a
+// shell or a program the repository configures.
 func gitInspectTool(w workspace) Tool {
 	return Tool{
 		ToolSpec: ToolSpec{
@@ -580,18 +580,11 @@ func gitInspectTool(w workspace) Tool {
 			if err := DecodeArgs(raw, &args); err != nil {
 				return "", err
 			}
-			argv, err := gitInspectArgv(args)
+			out, err := gitInspect(ctx, gitx.Open(w.root, gitx.WithEnv(w.env)), args)
 			if err != nil {
 				return "", err
 			}
-			result, err := base.RunCommand(ctx, w.root, argv, w.env, defaultBashTimeout, maxToolTextBytes)
-			if err != nil {
-				return "", err
-			}
-			if result.Code != 0 {
-				return bashReport(result), nil
-			}
-			out := strings.TrimRight(result.Stdout, "\n")
+			out = strings.TrimRight(out, "\n")
 			if out == "" {
 				return "(no output)", nil
 			}
@@ -600,49 +593,45 @@ func gitInspectTool(w workspace) Tool {
 	}
 }
 
-func gitInspectArgv(args gitInspectArgs) ([]string, error) {
+func gitInspect(ctx context.Context, g *gitx.Git, args gitInspectArgs) (string, error) {
 	ref := strings.TrimSpace(args.Ref)
 	if strings.HasPrefix(ref, "-") {
-		return nil, errors.New("ref must name a commit, not an option")
+		return "", errors.New("ref must name a commit, not an option")
 	}
-	argv := []string{"git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "color.ui=never"}
 	switch args.Action {
 	case "status":
-		argv = append(argv, "status", "--short", "--branch")
+		branch, err := g.Branch(ctx)
+		if err != nil {
+			branch = "HEAD (no commits yet)"
+		}
+		entries, err := g.Status(ctx, args.Paths...)
+		return gitx.StatusText(branch, entries), err
 	case "diff":
-		argv = append(argv, "diff", "--no-ext-diff", "--no-textconv")
-		if args.Staged {
-			argv = append(argv, "--cached")
-		}
+		opts := gitx.DiffOptions{From: ref, Cached: args.Staged, Paths: args.Paths}
 		if args.Stat {
-			argv = append(argv, "--stat")
+			stats, err := g.DiffStat(ctx, opts)
+			return gitx.StatText(stats), err
 		}
-		if ref != "" {
-			argv = append(argv, ref)
-		}
+		return g.Diff(ctx, opts)
 	case "log":
 		limit := args.Limit
 		if limit <= 0 {
 			limit = defaultGitLogLimit
 		}
-		argv = append(argv, "log", "--oneline", "--decorate=short", "-n", strconv.Itoa(min(limit, maxGitLogLimit)))
-		if ref != "" {
-			argv = append(argv, ref)
+		commits, err := g.Log(ctx, ref, min(limit, maxGitLogLimit))
+		var b base.TextBuffer
+		for _, c := range commits {
+			if len(c.Refs) > 0 {
+				b.Addf("%s (%s) %s\n", c.Hash[:min(len(c.Hash), 7)], strings.Join(c.Refs, ", "), c.Subject)
+				continue
+			}
+			b.Addf("%s %s\n", c.Hash[:min(len(c.Hash), 7)], c.Subject)
 		}
+		return b.String(), err
 	case "show":
-		argv = append(argv, "show", "--no-ext-diff", "--no-textconv")
-		if args.Stat || len(args.Paths) == 0 {
-			argv = append(argv, "--stat")
-		}
-		argv = append(argv, cmp.Or(ref, "HEAD"))
-	default:
-		return nil, fmt.Errorf("unknown action %q: use status, diff, log or show", args.Action)
+		return g.Show(ctx, cmp.Or(ref, "HEAD"), args.Stat || len(args.Paths) == 0, args.Paths...)
 	}
-	if len(args.Paths) > 0 {
-		argv = append(argv, "--")
-		argv = append(argv, args.Paths...)
-	}
-	return argv, nil
+	return "", fmt.Errorf("unknown action %q: use status, diff, log or show", args.Action)
 }
 
 type goCheckArgs struct {

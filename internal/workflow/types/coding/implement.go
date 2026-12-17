@@ -7,6 +7,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
@@ -447,15 +448,12 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 			return ToolResult{}, lastRunErr
 		}
 	}
-	status, err := runner.Run(ctx, "git", []string{"status", "--short"}, RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 64 * 1024}, nil)
-	if err != nil {
-		return ToolResult{}, err
-	}
-	changed := strings.TrimSpace(status.Stdout)
+	entries, statusErr := gitx.Open(cwd).Status(ctx)
+	changed := strings.TrimSpace(gitx.StatusText("", entries))
 	switch {
-	case status.Code != 0:
+	case statusErr != nil:
 		// Saying there are no changes would be wrong: nobody knows.
-		changed = "unknown, as git status failed: " + tailRunes(strings.TrimSpace(status.Stderr), errorTailRunes)
+		changed = "unknown, as git status failed: " + tailRunes(statusErr.Error(), errorTailRunes)
 	case changed == "":
 		changed = NoWorkingTreeChanges
 	}

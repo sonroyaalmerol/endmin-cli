@@ -95,14 +95,11 @@ func TestADoneRunIsCommittedInTheCommitsItLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.commitRun(ctx, marker)
-	log, err := e.git(ctx, "log", "--format=%s", "--name-only", "-2")
-	if err != nil {
-		t.Fatal(err)
-	}
+	log := gitIn(t, e.host.Cwd(), "log", "--format=%s", "--name-only", "-2")
 	if want := "docs: describe the cache\n\ndocs/cache.md\nfeat(cache): add a cache\n\ncache/cache.go\ncache/cache_test.go\n"; log != want {
 		t.Fatalf("log =\n%s\nwant\n%s", log, want)
 	}
-	if status, _ := e.git(ctx, "status", "--porcelain"); strings.TrimSpace(status) != "?? mine.txt" {
+	if status := gitIn(t, e.host.Cwd(), "status", "--porcelain"); strings.TrimSpace(status) != "?? mine.txt" {
 		t.Fatalf("left %q", status)
 	}
 }
@@ -117,4 +114,15 @@ func TestACommitTooLargeToReadIsSplit(t *testing.T) {
 	if got := e.commitProblem(t.Context(), marker, workflow.OutcomeDone, "## Commits\n- feat: add a | a.go\n- feat: add b | b.go\n"); got != "" {
 		t.Fatal(got)
 	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return string(out)
 }

@@ -129,6 +129,10 @@ func TestGoGitAnswersAsGitDoes(t *testing.T) {
 	l2, errB := gogit.Log(ctx, "", 5)
 	same(t, "log", l1, l2, errA, errB)
 
+	c1, errA := cli.FileAt(ctx, "HEAD", "dir/b.txt")
+	c2, errB := gogit.FileAt(ctx, "HEAD", "dir/b.txt")
+	same(t, "file at HEAD", string(c1), string(c2), errA, errB)
+
 	show, err := gogit.Show(ctx, "HEAD", true)
 	if err != nil || !strings.Contains(show, "feat: first") || !strings.Contains(show, "a.txt") {
 		t.Errorf("show = %q, %v", show, err)

@@ -7,10 +7,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -138,22 +137,10 @@ func (e *Engine) commitProblem(ctx context.Context, marker Marker, outcome workf
 // new file counts all its lines.
 func (e *Engine) changedLines(ctx context.Context, files []string) map[string]int {
 	sizes := map[string]int{}
-	if out, err := e.git(ctx, append([]string{"diff", "HEAD", "--numstat", "--"}, files...)...); err == nil {
-		for line := range strings.SplitSeq(out, "\n") {
-			fields := strings.SplitN(line, "\t", 3)
-			if len(fields) != 3 {
-				continue
-			}
-			// A binary file has "-" for both: it counts as one line.
-			added, err := strconv.Atoi(fields[0])
-			if err != nil {
-				added = 1
-			}
-			deleted, err := strconv.Atoi(fields[1])
-			if err != nil {
-				deleted = 0
-			}
-			sizes[fields[2]] = added + deleted
+	if stats, err := gitx.Open(e.host.Cwd()).DiffStat(ctx, gitx.DiffOptions{From: "HEAD", Paths: files}); err == nil {
+		for _, st := range stats {
+			// A binary file counts as one line.
+			sizes[st.Path] = max(st.Added+st.Deleted, 1)
 		}
 	}
 	for _, file := range files {
@@ -171,43 +158,28 @@ func (e *Engine) commits() bool {
 	return e.cfg.Setting == nil || e.cfg.Setting(CommitSetting) != "false"
 }
 
-func (e *Engine) git(ctx context.Context, args ...string) (string, error) {
-	res, err := e.runner.Run(ctx, "git", args, RunOpts{Cwd: e.host.Cwd(), Timeout: 30 * time.Second, MaxBuffer: 1 << 20}, nil)
-	if err != nil {
-		return "", err
-	}
-	if res.Code != 0 {
-		return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(res.Stderr))
-	}
-	return res.Stdout, nil
-}
-
 func (e *Engine) inRepository(ctx context.Context) bool {
-	out, err := e.git(ctx, "rev-parse", "--is-inside-work-tree")
-	return err == nil && strings.TrimSpace(out) == "true"
+	_, err := gitx.Open(e.host.Cwd()).Toplevel(ctx)
+	return err == nil
 }
 
 // conventionalStyle says whether most recent commits start with a type and a
 // colon, with one of them.
 func (e *Engine) conventionalStyle(ctx context.Context) (string, bool) {
-	out, err := e.git(ctx, "log", "-20", "--format=%s")
-	if err != nil {
-		return "", false
-	}
-	subjects := strings.Split(strings.TrimSpace(out), "\n")
-	if subjects[0] == "" {
+	commits, err := gitx.Open(e.host.Cwd()).Log(ctx, "", 20)
+	if err != nil || len(commits) == 0 {
 		return "", false
 	}
 	matched, example := 0, ""
-	for _, subject := range subjects {
-		if conventional.MatchString(subject) {
+	for _, c := range commits {
+		if subject := c.Subject; conventional.MatchString(subject) {
 			matched++
 			if example == "" {
 				example = subject
 			}
 		}
 	}
-	return example, len(subjects) > 0 && matched*2 > len(subjects)
+	return example, matched*2 > len(commits)
 }
 
 // runFiles are the files the run changed: those that differ from the last
@@ -242,21 +214,15 @@ func (e *Engine) commitRun(ctx context.Context, marker Marker) {
 		return
 	}
 	commits, _ := commitsOf(markdown)
+	g := gitx.Open(e.host.Cwd())
 	var made []string
 	for _, c := range commits {
-		if _, err := e.git(ctx, append([]string{"add", "--all", "--"}, c.files...)...); err != nil {
-			e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(commitFailedFmt, err))
-			return
-		}
-		if _, err := e.git(ctx, append([]string{"commit", "--quiet", "--message", c.message, "--"}, c.files...)...); err != nil {
-			e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(commitFailedFmt, err))
-			return
-		}
-		head, err := e.git(ctx, "rev-parse", "--short", "HEAD")
+		hash, err := g.Commit(ctx, c.message, c.files...)
 		if err != nil {
-			head = "HEAD"
+			e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(commitFailedFmt, err))
+			return
 		}
-		made = append(made, strings.TrimSpace(head)+" "+c.message)
+		made = append(made, hash[:min(len(hash), 7)]+" "+c.message)
 	}
 	if len(made) > 0 {
 		e.host.Notify(specpkg.LevelInfo, fmt.Sprintf(committedFmt, strings.Join(made, "; ")))
