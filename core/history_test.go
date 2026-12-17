@@ -24,7 +24,12 @@ func TestAttachReplaysWhatALateFrontendMissed(t *testing.T) {
 	history, sub := run.Attach()
 	defer sub.Unsubscribe()
 	seen := map[string]bool{}
+	var last uint64
 	for _, event := range history {
+		if event.Seq <= last {
+			t.Fatalf("history seq %d after %d", event.Seq, last)
+		}
+		last = event.Seq
 		if event.RunID != run.ID() {
 			t.Fatalf("history event run id = %q, want %q", event.RunID, run.ID())
 		}

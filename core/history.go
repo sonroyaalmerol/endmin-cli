@@ -60,6 +60,7 @@ func (r *Run) record(event Event) {
 		last := r.history[n-1]
 		if last.Type == event.Type && last.SessionID == event.SessionID {
 			r.stretch.WriteString(text)
+			r.history[n-1].Seq = event.Seq
 			return
 		}
 	}

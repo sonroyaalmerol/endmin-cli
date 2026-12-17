@@ -197,6 +197,7 @@ type Run struct {
 	histMu  sync.Mutex
 	history []Event
 	stretch strings.Builder
+	seq     uint64
 
 	wg sync.WaitGroup
 
@@ -1124,6 +1125,8 @@ func (r *Run) publish(event Event) {
 		ext.OnEvent(event)
 	}
 	r.histMu.Lock()
+	r.seq++
+	event.Seq = r.seq
 	r.record(event)
 	r.bus.Publish(event)
 	r.histMu.Unlock()
@@ -1187,6 +1190,9 @@ type Event struct {
 	SessionID string    `json:"sessionId,omitempty"`
 	Time      time.Time `json:"time"`
 	Data      any       `json:"data,omitempty"`
+	// Seq counts the run's events from 1. A gap tells a subscriber it lost
+	// events, which it gets back by attaching again.
+	Seq uint64 `json:"seq,omitempty"`
 }
 
 type Extension interface {
