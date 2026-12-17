@@ -60,7 +60,7 @@ const (
 	flushEvery = 250 * time.Millisecond
 )
 
-var errNoRunStore = errors.New("core: runs are not kept; see WithRunStore")
+var errNoRunStore = fmt.Errorf("%w: runs are not kept; see WithRunStore", ErrNotFound)
 
 func (c *Core) runsRoot() string { return filepath.Join(c.opts.agentDir, runsDir) }
 
@@ -306,6 +306,9 @@ func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
 	if !c.opts.runStore {
 		return nil, errNoRunStore
 	}
+	// One restore at a time, so two asking for one run start it once.
+	c.restoreMu.Lock()
+	defer c.restoreMu.Unlock()
 	if run, err := c.Run(id); err == nil {
 		return run, nil
 	}

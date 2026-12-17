@@ -22,10 +22,13 @@ import (
 )
 
 type env struct {
-	server *daemon.Server
-	core   *core.Core
-	store  *settings.Store
-	ctx    context.Context
+	server  *daemon.Server
+	core    *core.Core
+	store   *settings.Store
+	ctx     context.Context
+	cancel  context.CancelFunc
+	dir     string
+	starter *testkit.ACPHost
 
 	mu    sync.Mutex
 	conns []net.Conn
@@ -44,29 +47,46 @@ func newEnv(t *testing.T, script testkit.Script) *env {
 	t.Cleanup(func() { _ = store.Close() })
 	starter := testkit.NewACPHost()
 	starter.SetScript(script)
-	c, err := core.New(core.WithAgentDir(agentDir), core.WithStarter(starter.Starter()), core.WithSettings(store), core.WithRunStore(),
+	e := &env{store: store, dir: agentDir, starter: starter}
+	e.boot(t)
+	t.Cleanup(e.shutdown)
+	return e
+}
+
+// boot starts a daemon on the env's agent directory, as a process does.
+func (e *env) boot(t *testing.T) {
+	t.Helper()
+	c, err := core.New(core.WithAgentDir(e.dir), core.WithStarter(e.starter.Starter()), core.WithSettings(e.store), core.WithRunStore(),
 		core.WithLogger(slog.New(slog.DiscardHandler)), core.WithCancelGrace(500*time.Millisecond))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &env{core: c, store: store, ctx: ctx}
-	e.server = daemon.New(daemon.Options{
+	server := daemon.New(daemon.Options{
 		Core:      c,
-		Settings:  store,
-		Config:    settings.NewConfigService(store, agentDir, t.TempDir(), nil),
-		Sessions:  &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
-		AgentDir:  agentDir,
+		Settings:  e.store,
+		Config:    settings.NewConfigService(e.store, e.dir, t.TempDir(), nil),
+		Sessions:  &settings.SessionStore{Dir: filepath.Join(e.dir, "sessions")},
+		AgentDir:  e.dir,
 		Poll:      50 * time.Millisecond,
 		ReapEvery: 50 * time.Millisecond,
 		Stop:      func() { e.stopped.Store(true) },
 	})
-	t.Cleanup(func() {
-		cancel()
-		e.server.Wait()
-		_ = c.Close(context.Background())
-	})
-	return e
+	e.mu.Lock()
+	e.core, e.server, e.ctx, e.cancel = c, server, ctx, cancel
+	e.mu.Unlock()
+}
+
+// shutdown ends the daemon as its process ending does: links first, then
+// the runs.
+func (e *env) shutdown() {
+	e.mu.Lock()
+	cancel, server, c := e.cancel, e.server, e.core
+	e.mu.Unlock()
+	cancel()
+	e.drop()
+	server.Wait()
+	_ = c.Close(context.Background())
 }
 
 // dial links a frontend to the daemon over a pipe, slowed by e.delay.
@@ -79,7 +99,10 @@ func (e *env) dial(ctx context.Context) (net.Conn, error) {
 	if delay > 0 {
 		near = slow(near, delay)
 	}
-	go e.server.ServeConn(e.ctx, far, true)
+	e.mu.Lock()
+	server, ctx := e.server, e.ctx
+	e.mu.Unlock()
+	go server.ServeConn(ctx, far, true)
 	return near, nil
 }
 
@@ -423,5 +446,35 @@ func TestIdleRunsWithNobodyAttachedCloseAndStaySaved(t *testing.T) {
 	}
 	if restored.State().Info.Text != "Alone" {
 		t.Fatalf("restored run = %+v", restored.State())
+	}
+}
+
+func TestAFrontendFollowsItsRunAcrossADaemonRestart(t *testing.T) {
+	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"done"}})
+	c := e.client(t)
+	ctx := context.Background()
+	run, err := c.Start(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := run.Subscribe()
+	first := collect(t, stream, "turn_end", 10*time.Second)
+	e.shutdown()
+	e.boot(t)
+	var before uint64
+	if n := len(first); n > 0 {
+		before = first[n-1].Seq
+	}
+	testkit.WaitFor(t, 15*time.Second, func() bool {
+		_, err := e.core.Run(run.ID())
+		return err == nil
+	}, "the run to go on in the new daemon")
+	if err := run.FollowUp(ctx, "and the tests"); err != nil {
+		t.Fatal(err)
+	}
+	after := collect(t, stream, "turn_end", 15*time.Second)
+	checkSequence(t, append(first, after...))
+	if after[0].Seq <= before {
+		t.Fatalf("events after the restart start at %d, after %d", after[0].Seq, before)
 	}
 }

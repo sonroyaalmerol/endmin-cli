@@ -91,6 +91,8 @@ type Core struct {
 	closed  bool
 	notices *base.Bus[RunNotice]
 
+	restoreMu sync.Mutex
+
 	// agyCatalog is the single agy model catalog of this Core. It owns the
 	// cached `agy models` result, so listing models must reuse this instance
 	// instead of building a new catalog — and a new subprocess — per request.

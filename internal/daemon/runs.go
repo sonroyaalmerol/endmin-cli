@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"errors"
 	"sync"
 	"time"
 
@@ -46,6 +47,11 @@ func (a *attachment) stop() {
 // what the frontend misses; follow then pushes the rest.
 func (c *conn) attach(params wire.AttachParams) (wire.Attached, error) {
 	run, err := c.s.opts.Core.Run(params.RunID)
+	if errors.Is(err, core.ErrNotFound) {
+		// A saved run starts again for whoever attaches, as a frontend that
+		// followed it does after the daemon restarted.
+		run, err = c.s.opts.Core.Restore(c.ctx, params.RunID)
+	}
 	if err != nil {
 		return wire.Attached{}, err
 	}
