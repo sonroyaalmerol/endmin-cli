@@ -27,3 +27,15 @@ func TestOnlyAgySessionsGetToolSignatures(t *testing.T) {
 		t.Fatalf("an API model got signatures: %q", got)
 	}
 }
+
+func TestAStageSessionDoesNotHearTheConversationBeforeASwitch(t *testing.T) {
+	f := newFixture(t, nil)
+	carried := "what the ops workflow did"
+	f.host.carried.Store(&carried)
+	if got := f.host.carriedFor(true); got != "" {
+		t.Fatalf("a stage session got %q", got)
+	}
+	if got := f.host.carriedFor(false); got != carried {
+		t.Fatalf("the chat session got %q, want what was carried", got)
+	}
+}

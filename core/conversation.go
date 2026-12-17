@@ -108,6 +108,16 @@ func clipBytes(text string, size int) string {
 
 // carriedText is the conversation the session started with after a workflow
 // switch; empty before the first one.
+// carriedFor is what a new session hears of the workflow before a switch. A
+// stage session starts from its own task and handoffs, which already hold
+// what the run needs, so it hears nothing of it.
+func (h *Host) carriedFor(staged bool) string {
+	if staged {
+		return ""
+	}
+	return h.carriedText()
+}
+
 func (h *Host) carriedText() string {
 	if carried := h.carried.Load(); carried != nil {
 		return *carried
