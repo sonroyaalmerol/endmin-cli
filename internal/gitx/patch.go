@@ -19,11 +19,11 @@ const binarySniff = 8000
 
 type patchFile struct {
 	name string
-	v    version
+	v    Blob
 }
 
-func (f patchFile) Hash() plumbing.Hash     { return f.v.hash }
-func (f patchFile) Mode() filemode.FileMode { return f.v.mode }
+func (f patchFile) Hash() plumbing.Hash     { return f.v.Hash }
+func (f patchFile) Mode() filemode.FileMode { return f.v.Mode }
 func (f patchFile) Path() string            { return f.name }
 
 type chunk struct {
@@ -124,12 +124,28 @@ func diffSides(from, to side, paths []string) ([]filePatch, error) {
 }
 
 func encode(patches []filePatch) (string, error) {
+	return encodeWith(patches, "a/", "b/")
+}
+
+func encodeWith(patches []filePatch, src, dst string) (string, error) {
 	if len(patches) == 0 {
 		return "", nil
 	}
 	var b bytes.Buffer
-	err := fdiff.NewUnifiedEncoder(&b, fdiff.DefaultContextLines).Encode(patch(patches))
+	err := fdiff.NewUnifiedEncoder(&b, fdiff.DefaultContextLines).SetSrcPrefix(src).SetDstPrefix(dst).Encode(patch(patches))
 	return b.String(), err
+}
+
+// Patch is the unified diff, with the prefixes given, and the line counts of
+// what turns the files from into the files to; read gives a blob's content.
+func Patch(from, to map[string]Blob, read func(Blob) ([]byte, error), src, dst string) (string, []FileStat, error) {
+	reader := func(_ string, b Blob) ([]byte, error) { return read(b) }
+	patches, err := diffSides(side{files: from, read: reader}, side{files: to, read: reader}, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	text, err := encodeWith(patches, src, dst)
+	return text, stats(patches), err
 }
 
 func lines(s string) int {

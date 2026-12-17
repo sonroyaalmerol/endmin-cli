@@ -224,21 +224,22 @@ func (g *Git) goFiles() ([]string, error) {
 
 // side is one end of a diff: the version of each file, and how to read it.
 type side struct {
-	files map[string]version
-	read  func(name string, v version) ([]byte, error)
+	files map[string]Blob
+	read  func(name string, v Blob) ([]byte, error)
 }
 
-// version is a file in a tree, the index or the working tree.
-type version struct {
-	hash plumbing.Hash
-	mode filemode.FileMode
+// Blob is a file in a tree, the index or the working tree: its content and
+// mode.
+type Blob struct {
+	Hash plumbing.Hash
+	Mode filemode.FileMode
 }
 
 func treeSide(repo *git.Repository, tree *object.Tree) (side, error) {
-	files := map[string]version{}
+	files := map[string]Blob{}
 	if tree != nil {
 		err := tree.Files().ForEach(func(f *object.File) error {
-			files[f.Name] = version{f.Hash, f.Mode}
+			files[f.Name] = Blob{f.Hash, f.Mode}
 			return nil
 		})
 		if err != nil {
@@ -248,9 +249,9 @@ func treeSide(repo *git.Repository, tree *object.Tree) (side, error) {
 	return side{files: files, read: blobReader(repo)}, nil
 }
 
-func blobReader(repo *git.Repository) func(string, version) ([]byte, error) {
-	return func(_ string, v version) ([]byte, error) {
-		blob, err := repo.BlobObject(v.hash)
+func blobReader(repo *git.Repository) func(string, Blob) ([]byte, error) {
+	return func(_ string, v Blob) ([]byte, error) {
+		blob, err := repo.BlobObject(v.Hash)
 		if err != nil {
 			return nil, err
 		}
@@ -268,22 +269,22 @@ func indexSide(repo *git.Repository) (side, *index.Index, error) {
 	if err != nil {
 		return side{}, nil, err
 	}
-	files := make(map[string]version, len(idx.Entries))
+	files := make(map[string]Blob, len(idx.Entries))
 	for _, e := range idx.Entries {
-		files[e.Name] = version{e.Hash, e.Mode}
+		files[e.Name] = Blob{e.Hash, e.Mode}
 	}
 	return side{files: files, read: blobReader(repo)}, idx, nil
 }
 
 // worktreeSide is the working tree's version of names, read from disk.
 func worktreeSide(root string, names []string) side {
-	files := map[string]version{}
+	files := map[string]Blob{}
 	for _, name := range names {
 		if v, ok := diskVersion(root, name); ok {
 			files[name] = v
 		}
 	}
-	return side{files: files, read: func(name string, _ version) ([]byte, error) {
+	return side{files: files, read: func(name string, _ Blob) ([]byte, error) {
 		return readDisk(root, name)
 	}}
 }
@@ -301,15 +302,15 @@ func readDisk(root, name string) ([]byte, error) {
 	return os.ReadFile(full)
 }
 
-func diskVersion(root, name string) (version, bool) {
+func diskVersion(root, name string) (Blob, bool) {
 	full := filepath.Join(root, filepath.FromSlash(name))
 	info, err := os.Lstat(full)
 	if err != nil || info.IsDir() {
-		return version{}, false
+		return Blob{}, false
 	}
 	data, err := readDisk(root, name)
 	if err != nil {
-		return version{}, false
+		return Blob{}, false
 	}
 	mode := filemode.Regular
 	switch {
@@ -318,7 +319,7 @@ func diskVersion(root, name string) (version, bool) {
 	case info.Mode()&0o111 != 0:
 		mode = filemode.Executable
 	}
-	return version{plumbing.ComputeHash(plumbing.BlobObject, data), mode}, true
+	return Blob{plumbing.ComputeHash(plumbing.BlobObject, data), mode}, true
 }
 
 func headTree(repo *git.Repository) (*object.Tree, error) {
@@ -413,7 +414,7 @@ func (g *Git) sides(opts DiffOptions) (*git.Repository, side, side, []string, er
 	names = slices.Compact(names)
 	to := worktreeSide(root, names)
 	// Only the names that may differ are compared.
-	limited := map[string]version{}
+	limited := map[string]Blob{}
 	for _, name := range names {
 		if v, ok := from.files[name]; ok {
 			limited[name] = v
@@ -654,10 +655,10 @@ func (g *Git) goCommit(message string, paths []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	files := map[string]version{}
+	files := map[string]Blob{}
 	if tree != nil {
 		if err := tree.Files().ForEach(func(f *object.File) error {
-			files[f.Name] = version{f.Hash, f.Mode}
+			files[f.Name] = Blob{f.Hash, f.Mode}
 			return nil
 		}); err != nil {
 			return "", err
@@ -674,7 +675,7 @@ func (g *Git) goCommit(message string, paths []string) (string, error) {
 			return "", err
 		}
 		v, _ := diskVersion(root, name)
-		if _, err := writeBlob(repo.Storer, data); err != nil {
+		if _, err := WriteBlob(repo.Storer, data); err != nil {
 			return "", err
 		}
 		files[name] = v
@@ -711,7 +712,7 @@ func (g *Git) goCommit(message string, paths []string) (string, error) {
 }
 
 // restage makes the index agree with what was just committed for names.
-func (g *Git) restage(repo *git.Repository, root string, names []string, files map[string]version) error {
+func (g *Git) restage(repo *git.Repository, root string, names []string, files map[string]Blob) error {
 	idx, err := repo.Storer.Index()
 	if err != nil {
 		return err
@@ -728,7 +729,7 @@ func (g *Git) restage(repo *git.Repository, root string, names []string, files m
 		if err != nil {
 			entry = idx.Add(name)
 		}
-		entry.Hash, entry.Mode = v.hash, v.mode
+		entry.Hash, entry.Mode = v.Hash, v.Mode
 		if info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name))); err == nil {
 			entry.ModifiedAt, entry.Size = info.ModTime(), uint32(info.Size())
 		}
@@ -737,7 +738,8 @@ func (g *Git) restage(repo *git.Repository, root string, names []string, files m
 	return repo.Storer.SetIndex(idx)
 }
 
-func writeBlob(s storer.EncodedObjectStorer, data []byte) (plumbing.Hash, error) {
+// WriteBlob stores data as a blob.
+func WriteBlob(s storer.EncodedObjectStorer, data []byte) (plumbing.Hash, error) {
 	obj := s.NewEncodedObject()
 	obj.SetType(plumbing.BlobObject)
 	obj.SetSize(int64(len(data)))
@@ -756,7 +758,7 @@ func writeBlob(s storer.EncodedObjectStorer, data []byte) (plumbing.Hash, error)
 
 // WriteTree stores the trees that hold files, by their paths from the root,
 // and returns the top one.
-func WriteTree(s storer.EncodedObjectStorer, files map[string]version) (plumbing.Hash, error) {
+func WriteTree(s storer.EncodedObjectStorer, files map[string]Blob) (plumbing.Hash, error) {
 	type dir struct {
 		entries []object.TreeEntry
 		subdirs map[string]*dir
@@ -779,7 +781,7 @@ func WriteTree(s storer.EncodedObjectStorer, files map[string]version) (plumbing
 			d = next
 		}
 		v := files[name]
-		d.entries = append(d.entries, object.TreeEntry{Name: parts[len(parts)-1], Mode: v.mode, Hash: v.hash})
+		d.entries = append(d.entries, object.TreeEntry{Name: parts[len(parts)-1], Mode: v.Mode, Hash: v.Hash})
 	}
 	var write func(d *dir) (plumbing.Hash, error)
 	write = func(d *dir) (plumbing.Hash, error) {
