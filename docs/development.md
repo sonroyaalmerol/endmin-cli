@@ -36,7 +36,7 @@
 - `internal/settings`: settings store, provider catalog and the agy install lifecycle.
 - `internal/base`: shared OS utilities: atomic files, locks, process trees, the embedded append-only store, scratch dirs, path and network guards.
 - `internal/tui`, `internal/webui`: the terminal and web frontends.
-- `cmd/endmin-cli`, `cmd/endmin-web`: the two binaries.
+- `cmd/endmin-cli`: the one binary: the terminal UI, and with `daemon` the daemon that serves it and the web UI.
 
 `internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports the workflow types, through the one registry line in `core/core.go`. `internal/command`, `internal/secrets` and `internal/modelio` know nothing of workflows, and `workflow/tools` nothing of the types that use it. `internal/lint` fails the tests when a package points the wrong way or lacks a description.
 

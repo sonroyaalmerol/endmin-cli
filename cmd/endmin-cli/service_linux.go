@@ -22,7 +22,8 @@ Description=endmin daemon
 
 [Service]
 ExecStart=%s
-Restart=on-failure
+Restart=always
+RestartSec=1
 Environment=GIT_OPTIONAL_LOCKS=0
 
 [Install]

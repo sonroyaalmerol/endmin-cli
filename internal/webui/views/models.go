@@ -1412,15 +1412,15 @@ func ConfigSwitchAttrs(entry ConfigEntry) templ.Attributes {
 }
 
 func (r ConfigRestart) ConfirmText() string {
-	return "Restart endmin-web? Every live run will be stopped."
+	return "Restart the daemon? Every live run will be stopped."
 }
 
 func (r ConfigRestart) ConfirmLabel() string {
-	return "Restart endmin-web"
+	return "Restart daemon"
 }
 
 func (r ConfigRestart) ApplyHint() string {
-	return "Restart endmin-web to apply."
+	return "Restart the daemon to apply."
 }
 
 func (r ConfigRestart) Summary() string {

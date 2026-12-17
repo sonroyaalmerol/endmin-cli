@@ -53,10 +53,6 @@ jobs:
               -ldflags "-s -w -X main.version=${VERSION}" \
               -o "${stage}/endmin-cli${ext}" ./cmd/endmin-cli
 
-            GOOS="$goos" GOARCH="$goarch" go build -trimpath -tags kustomize_disable_go_plugin_support \
-              -ldflags "-s -w" \
-              -o "${stage}/endmin-web${ext}" ./cmd/endmin-web
-
             cp README.md "${stage}/"
 
             if [ "$goos" = "windows" ]; then
