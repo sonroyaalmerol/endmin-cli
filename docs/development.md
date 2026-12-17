@@ -35,8 +35,16 @@
 - `internal/llm`: in-process OpenAI-compatible and Anthropic clients, worker tools, failover and the MCP server.
 - `internal/settings`: settings store, provider catalog and the agy install lifecycle.
 - `internal/base`: shared OS utilities: atomic files, locks, process trees, the embedded append-only store, scratch dirs, path and network guards.
-- `internal/daemon`: the daemon that serves one Core's runs to every frontend; `wire` is its CBOR protocol, `client` a frontend's side of it with the adapters the terminal UI runs on. See [the daemon](daemon.md).
-- `internal/tui`, `internal/webui`: the terminal and web frontends. The terminal reaches everything through interfaces (`Backend`, `Runner`, `Config`, `Sessions`, `MetricsSource`), so it runs the same on a daemon of this machine or another.
+- `internal/view`: the components, actions and patches a screen is made of, which is all the daemon and its frontends have in common.
+- `internal/app`: what every frontend shows and what happens there, one `App` for each, with no drawing in it. A new feature of the UI goes here.
+- `internal/daemon`: the daemon that serves screens to frontends; `wire` is its CBOR protocol, `client` a frontend's side of it. See [the daemon](daemon.md).
+- `internal/setup`: taking the user through what is missing, one question at a time; `steps` are the steps, and how git is signed in.
+- `internal/github`: signing in to GitHub and its API.
+- `internal/tailnet`: the daemon's own place on the user's tailnet, and who gets in there.
+- `internal/preview`: showing what is being built wherever its viewer is.
+- `internal/comeback`: catching a sign-in's redirect on the machine of the browser.
+- `internal/cborx`: the one CBOR codec, for the protocol and saved runs.
+- `internal/tui`, `internal/web`: the terminal and the browser, which draw components and know nothing of what they are about. Lint keeps them from importing anything that does.
 - `cmd/endmin-cli`: the one binary: the terminal UI, and with `daemon` the daemon that serves it and the web UI.
 
 `internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports the workflow types, through the one registry line in `core/core.go`. `internal/command`, `internal/secrets` and `internal/modelio` know nothing of workflows, and `workflow/tools` nothing of the types that use it. `internal/lint` fails the tests when a package points the wrong way or lacks a description.

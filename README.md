@@ -39,13 +39,13 @@ cd your-project
 endmin-cli
 ```
 
-**2. Give it a model.** Type `/login` and pick one:
+**2. Go through what it asks.** The first time, endmin looks at what is there already, sets up what it can and asks for the rest, one question at a time: models, GitHub, your name on commits, your other devices, web search, and starting with the machine. Only a model is needed. One of these is enough:
 
-- Sign in with your Google account to use the models of Antigravity's `agy`. If `agy` is missing, endmin installs it, or you can run `/update-agy`.
-- Sign in to Cloudflare to use the models of Workers AI and, if you like, let ops work on your account. The token page opens with the permissions filled in; you create the token and paste it. With an OAuth client of your own account in the `cloudflare.client_id` setting, you sign in in the browser instead.
-- Store an API key for OpenAI, Z.ai, Ollama Cloud, OpenCode, DeepSeek, OpenRouter or another provider.
+- Sign in with your Google account to use the models of Antigravity's `agy`, which endmin installs when it is missing.
+- Sign in to Cloudflare to use the models of Workers AI and, if you like, let ops work on your account.
+- Give it an API key for OpenAI, Z.ai, Ollama Cloud, OpenCode, DeepSeek, OpenRouter or another provider. The key is tried at once.
 
-One is enough. `/model` changes the model you talk to, `/effort` how hard it thinks.
+`/setup` brings the steps back any time. What you skip is asked for when something needs it: a `git push` that has to sign in asks you there and then, and goes on. `/model` changes the model you talk to, `/effort` how hard it thinks.
 
 **3. Say what you want.**
 
@@ -83,12 +83,15 @@ Other commands worth knowing:
 | `/memory` | See what is remembered between sessions, and remove it |
 | `/secrets` | See what is hidden from the models, and change it |
 | `/resume` | Attach to a run going on, or open an earlier session |
+| `/setup` | Set up models, GitHub, other devices and more |
 | `/settings` | Change settings |
 | `/hotkeys` | Show every command and shortcut |
 
 `endmin-cli --help` lists the flags.
 
-**5. Close the terminal whenever you like.** Your runs live in a background daemon that `endmin-cli` starts by itself, and go on without the terminal. `endmin-cli -c` attaches to the run going on in your folder again, and `endmin-cli web` opens the same runs in the browser: whatever you start or answer in one shows in the other. `endmin-cli daemon install` starts the daemon at login. See [the daemon](docs/daemon.md).
+**5. Close the terminal whenever you like.** Your runs live in a background daemon that `endmin-cli` starts by itself, and go on without the terminal, also when the daemon restarts. `endmin-cli -c` goes on with the run of your folder, and `endmin-cli web` opens the browser instead, which can do everything the terminal can. Each terminal and each tab is a place of its own; open the same run in two and both follow it.
+
+**6. Use it from anywhere.** Take the step "Your other devices" of `/setup` to put the daemon on your [Tailscale](https://tailscale.com) network. Then the web UI is at its name there, and `endmin-cli --remote <name>` is the terminal on another machine. Ask to see what is being built and endmin gives you a link that works from where you are: nobody forwards a port. Only your own Tailscale user gets in. See [the daemon](docs/daemon.md).
 
 ## Coding
 
