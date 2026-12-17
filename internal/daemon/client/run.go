@@ -47,6 +47,19 @@ func (c *Client) Attach(ctx context.Context, runID string) (*Run, error) {
 	return c.attachCall(ctx, wire.RunAttach, wire.AttachParams{RunID: runID}, c.adopt)
 }
 
+// Restore starts a saved run again in the daemon and attaches to it.
+func (c *Client) Restore(ctx context.Context, runID string) (*Run, error) {
+	if r := c.run(runID); r != nil {
+		return r, nil
+	}
+	return c.attachCall(ctx, wire.RunRestore, wire.RunID{RunID: runID}, c.adopt)
+}
+
+// Forget removes a saved run that is not going on.
+func (c *Client) Forget(ctx context.Context, runID string) error {
+	return c.Call(ctx, wire.RunForget, wire.RunID{RunID: runID}, nil)
+}
+
 // attachCall asks for a run's events and applies the answer as it is read,
 // before the events the daemon pushes after it: applied later, they would
 // come after events that followed them.
@@ -174,6 +187,19 @@ func (r *Run) end() {
 	r.c.mu.Unlock()
 }
 
+// drop stops every stream at once, delivered or not, as the frontend is
+// leaving.
+func (r *Run) drop() {
+	r.mu.Lock()
+	streams := r.streams
+	r.streams = nil
+	r.ended = true
+	r.mu.Unlock()
+	for _, s := range streams {
+		s.once.Do(func() { close(s.stop) })
+	}
+}
+
 func (r *Run) ID() string { return r.id }
 
 // Subscribe streams the run's events; the first stream starts with the ones
@@ -289,10 +315,20 @@ func (r *Run) Close(ctx context.Context) error {
 	return err
 }
 
+// Rename names the run for every frontend, without waiting.
+func (r *Run) Rename(title string) {
+	r.c.Go(wire.RunRename, wire.ValueParams{RunID: r.id, Value: title}, nil)
+}
+
 // Detach stops following the run; it goes on in the daemon.
 func (r *Run) Detach() {
 	r.c.Go(wire.RunDetach, wire.RunID{RunID: r.id}, func(error) {})
-	r.end()
+	r.drop()
+	r.c.mu.Lock()
+	if r.c.runs[r.id] == r {
+		delete(r.c.runs, r.id)
+	}
+	r.c.mu.Unlock()
 }
 
 // portable makes files that go by path go by content when the daemon cannot

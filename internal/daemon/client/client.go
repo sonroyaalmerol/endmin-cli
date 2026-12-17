@@ -115,7 +115,7 @@ func (c *Client) Close() error {
 	}
 	c.mu.Unlock()
 	for _, r := range runs {
-		r.end()
+		r.drop()
 	}
 	c.cancel()
 	c.mu.Lock()
