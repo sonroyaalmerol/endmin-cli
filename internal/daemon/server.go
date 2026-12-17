@@ -29,6 +29,8 @@ type Options struct {
 	Logger   *slog.Logger
 	// Poll is how often a topic is looked at for changes; zero is a second.
 	Poll time.Duration
+	// Stop ends the daemon when a frontend asks it to; nil refuses.
+	Stop func()
 }
 
 type Server struct {
@@ -109,6 +111,8 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 	var wg sync.WaitGroup
 	wg.Go(c.write)
 	wg.Go(c.inOrder)
+	stop := context.AfterFunc(ctx, func() { _ = nc.SetReadDeadline(time.Now()) })
+	defer stop()
 	err := c.read()
 	cancel()
 	_ = nc.Close()
@@ -179,6 +183,24 @@ func (c *conn) write() {
 				return
 			}
 		case <-c.ctx.Done():
+			c.drainOut(w)
+			return
+		}
+	}
+}
+
+// drainOut sends what is still queued when the connection ends, such as the
+// answer to the request that stopped the daemon.
+func (c *conn) drainOut(w *bufio.Writer) {
+	_ = c.nc.SetWriteDeadline(time.Now().Add(time.Second))
+	for {
+		select {
+		case line := <-c.out:
+			if _, err := w.Write(line); err != nil {
+				return
+			}
+		default:
+			_ = w.Flush()
 			return
 		}
 	}
@@ -281,6 +303,9 @@ func (c *conn) dispatch(frame wire.Frame) {
 			c.reply(frame, result, err)
 			if attached, ok := result.(wire.Attached); ok && err == nil {
 				c.follow(attached.RunID)
+			}
+			if frame.Method == wire.Stop && err == nil {
+				c.s.opts.Stop()
 			}
 		})
 	}

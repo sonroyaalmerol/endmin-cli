@@ -18,7 +18,7 @@ import (
 
 var (
 	// ErrDisconnected answers a request the link dropped before its answer.
-	ErrDisconnected = errors.New("the link to the daemon dropped")
+	ErrDisconnected = wire.ErrDisconnected
 	ErrClosed       = errors.New("the client is closed")
 )
 
@@ -256,7 +256,7 @@ func (c *Client) failPending() {
 	c.pending = map[uint64]func(wire.Frame){}
 	c.mu.Unlock()
 	for _, reply := range pending {
-		reply(wire.Frame{Error: &wire.Error{Message: ErrDisconnected.Error()}})
+		reply(wire.Frame{Error: wire.Fail(ErrDisconnected)})
 	}
 }
 

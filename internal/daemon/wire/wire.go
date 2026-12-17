@@ -68,6 +68,8 @@ const (
 	Hello  = "hello"
 	Ping   = "ping"
 	Cancel = "cancel"
+	// Stop ends the daemon, and every run with it.
+	Stop = "stop"
 
 	// Subscribe starts the pushes of a topic; the result is its first value.
 	Subscribe   = "subscribe"
@@ -413,6 +415,8 @@ var (
 	ErrGone = errors.New("gone")
 	// ErrCanceled answers a request the frontend took back.
 	ErrCanceled = errors.New("canceled")
+	// ErrDisconnected answers a request the link dropped before its answer.
+	ErrDisconnected = errors.New("the link to the daemon dropped")
 )
 
 var codes = map[string]error{
@@ -423,6 +427,7 @@ var codes = map[string]error{
 	"session_in_use":   settings.ErrSessionInUse,
 	"gone":             ErrGone,
 	"canceled":         ErrCanceled,
+	"disconnected":     ErrDisconnected,
 }
 
 // Fail turns err into an Error that keeps what the frontend tells apart.

@@ -40,6 +40,12 @@ func (c *conn) handle(ctx context.Context, frame wire.Frame) (any, error) {
 		return wire.HelloResult{Version: wire.Version, AgentDir: s.opts.AgentDir, Home: s.opts.Home, Local: c.local}, nil
 	case wire.Ping:
 		return struct{}{}, nil
+	case wire.Stop:
+		if s.opts.Stop == nil {
+			return nil, errors.New("this daemon is not stopped from a frontend")
+		}
+		// dispatch stops the daemon once the answer is on its way.
+		return struct{}{}, nil
 	case wire.Cancel:
 		p, err := decode[wire.CancelParams](frame)
 		if err != nil {
