@@ -1514,3 +1514,33 @@ func TestPromptDiscardsPartialReplyOnFailover(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityWorkerPassesAnEffortTheModelLists(t *testing.T) {
+	catalog := func(context.Context) ([]specpkg.Model, error) {
+		return []specpkg.Model{{ID: "gemini-4-carbon", Efforts: []string{"low", "medium", "high"}}, {ID: "orchestrator"}}, nil
+	}
+	cases := []struct {
+		model, effort string
+		want          []string
+	}{
+		{"antigravity/gemini-4-carbon", "xhigh", []string{"--model", "gemini-4-carbon", "--effort", "high"}},
+		{"antigravity/gemini-4-carbon", specpkg.LeastEffort, []string{"--model", "gemini-4-carbon", "--effort", "low"}},
+		{"antigravity/gemini-4-carbon-medium", "high", []string{"--model", "gemini-4-carbon-medium", "--log-file"}},
+		{"antigravity/orchestrator", "high", []string{"--model", "orchestrator", "--log-file"}},
+	}
+	for _, tc := range cases {
+		agy := &runner{}
+		registry := agent.NewBackendRegistry(agent.BackendDeps{Runner: agy, LookPath: lookupFound, AgyCatalog: catalog})
+		b, ok := registry.Backend("antigravity")
+		if !ok {
+			t.Fatal("Backend(antigravity) is missing")
+		}
+		if _, err := b.ExecuteWorker(context.Background(), agent.WorkerRequest{Model: tc.model, Effort: tc.effort, Prompt: "hi"}); err != nil {
+			t.Fatal(err)
+		}
+		calls := agy.Calls()
+		if len(calls) != 1 || !slices.Equal(calls[0].Args[:len(tc.want)], tc.want) {
+			t.Errorf("%s at %s: args = %q, want them to start %q", tc.model, tc.effort, calls, tc.want)
+		}
+	}
+}
