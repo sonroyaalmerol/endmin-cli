@@ -253,10 +253,16 @@ func (a *App) update(msg Msg) Cmd {
 		a.turns = 0
 		a.clearTransition()
 		a.syncWork()
+		if step := a.modelStep(); step != "" && msg.task != nil && noModel(msg.err) {
+			a.notice("info", "endmin needs an AI model before it can answer. Connect one below and your message goes out by itself.")
+			return a.awaitModel(step, *msg.task)
+		}
 		a.notice("error", msg.err.Error())
 		if a.needsSetup() {
 			return a.openSetup()
 		}
+	case modelReadyMsg:
+		return a.modelReady(msg)
 	case quotaMsg:
 		a.applyQuota(msg)
 	case modelsMsg:

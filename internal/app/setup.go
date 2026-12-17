@@ -5,7 +5,10 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/setup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/setup/steps"
+	"github.com/sonroyaalmerol/endmin-cli/internal/view"
 )
 
 const (
@@ -162,7 +165,11 @@ func (a *App) listSetup(status setup.Status) {
 		}
 		items = append(items, DialogItem{ID: step.ID, Label: mark + " " + title, Detail: step.Detail, Doc: step.Why})
 	}
-	items = append(items, DialogItem{ID: setupDone, Label: "Start using endmin", Doc: "/setup brings this back any time."})
+	done := DialogItem{ID: setupDone, Label: "Start using endmin", Doc: "/setup brings this back any time."}
+	if !status.Ready {
+		done.Label, done.Doc = "Not now", "endmin cannot answer until it has an AI model. /setup brings this back any time."
+	}
+	items = append(items, done)
 	if next < 0 {
 		next = len(items) - 1
 	}
@@ -193,10 +200,17 @@ func (a *App) listSetup(status setup.Status) {
 		return a.toSetup(func(e *setup.Engine) error { return e.Start(item.ID) })
 	})
 	if sel, ok := a.overlay.Top().(*Selector); ok {
-		sel.SetSubtitle("endmin looked around and set up what it could. The rest takes a few clicks.")
+		sel.SetSubtitle(setupIntro(status))
 		sel.SetCursorID(cursor)
 	}
 	a.setup.kept = true
+}
+
+func setupIntro(status setup.Status) string {
+	if status.Ready {
+		return "endmin can answer you now. What is left is optional: take what you like, or start."
+	}
+	return "endmin needs an AI model to work, and that is the only step you must take. The rest is optional and can wait."
 }
 
 func sameItems(a, b []DialogItem) bool {
@@ -267,7 +281,7 @@ func (a *App) askSetup(step setup.Step) Cmd {
 	if q.Kind == setup.Choice {
 		items := make([]DialogItem, len(q.Options))
 		for i, option := range q.Options {
-			items[i] = DialogItem{ID: option.ID, Label: option.Label, Detail: option.Note}
+			items[i] = DialogItem{ID: option.ID, Label: option.Label, Detail: option.Note, Doc: option.Doc, Group: option.Group}
 		}
 		a.chooseDialog(dialogSetup, q.Prompt, items, len(items) > 10, true, func(item DialogItem) Cmd { return answer(item.ID) })
 		if sel, ok := a.overlay.Top().(*Selector); ok {
@@ -325,4 +339,50 @@ func (a *App) needsSetup() bool {
 	}
 	status := a.opts.Setup.Status()
 	return len(status.Steps) > 0 && !status.Ready
+}
+
+// modelStep is the step that would give a run a model, while one is left.
+func (a *App) modelStep() string {
+	if a.opts.Setup == nil {
+		return ""
+	}
+	for _, step := range a.opts.Setup.Status().Steps {
+		if (step.ID == steps.Models || step.ID == steps.Primary) && step.State != setup.Done {
+			return step.ID
+		}
+	}
+	return ""
+}
+
+func noModel(err error) bool {
+	var none *core.ErrPrimaryModel
+	return errors.As(err, &none) || errors.Is(err, core.ErrNoPrimaryModel)
+}
+
+// modelReadyMsg says that the step a task waited on is over, well or not.
+type modelReadyMsg struct {
+	task core.Task
+	err  error
+}
+
+// awaitModel has the user take the step, and then starts task.
+func (a *App) awaitModel(step string, task core.Task) Cmd {
+	engine, ctx := a.opts.Setup, a.ctx
+	return func() Msg {
+		return modelReadyMsg{task: task, err: engine.Need(ctx, step, "to answer your message")}
+	}
+}
+
+func (a *App) modelReady(msg modelReadyMsg) Cmd {
+	if msg.err != nil || a.run != nil || a.startPend {
+		if msg.err != nil {
+			a.effect(view.Draft, "before", msg.task.Text)
+			a.notice("info", "Not sent: endmin has no AI model yet. What you wrote is back in the box, and /setup connects a model when you are ready.")
+		}
+		return nil
+	}
+	// What the user wrote shows already, from when it did not start.
+	msg.task.Model, msg.task.Pin = a.primary, a.pinned
+	a.startPend = true
+	return a.startTask(msg.task)
 }

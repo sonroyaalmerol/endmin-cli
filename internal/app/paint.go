@@ -108,7 +108,15 @@ func text(tone view.Tone, words string) view.Node {
 }
 
 func (a *App) headNodes() []view.Node {
-	return []view.Node{text(view.Accent, strings.TrimSpace("endmin "+a.opts.Version)), text(view.Dim, "/ for commands · @ for files · /hotkeys for keys · /setup to set things up")}
+	out := []view.Node{
+		text(view.Accent, strings.TrimSpace("endmin "+a.opts.Version)),
+		text(view.Plain, "An assistant for your code and your servers. Say what you want done, in your own words, and press enter."),
+		text(view.Muted, `For example: "what does this project do?" · "the tests fail, find out why and fix it" · "why is web-1 slow?"`),
+	}
+	if a.modelStep() != "" {
+		out = append(out, text(view.Warning, "First, connect an AI model: type /setup and press enter. It takes a minute."))
+	}
+	return append(out, text(view.Dim, "/ for commands · @ to point at a file · /hotkeys for keys · /setup to set things up"))
 }
 
 func (a *App) screenKeys() []view.Action {
@@ -199,7 +207,7 @@ func (a *App) doingNodes() []view.Node {
 }
 
 func (a *App) composer() view.Node {
-	node := view.Node{ID: "composer", Kind: view.Composer, Hint: "Type a message…", Do: view.Send}
+	node := view.Node{ID: "composer", Kind: view.Composer, Hint: "Say what you want done…", Do: view.Send}
 	for _, command := range a.commands() {
 		node.Options = append(node.Options, view.Option{ID: command.name, Label: command.name, Detail: command.desc})
 	}
@@ -267,7 +275,11 @@ func (a *App) footNodes() []view.Node {
 	if a.effort != "" {
 		model += " • " + a.effort
 	}
-	used.Children = append(used.Children, view.Node{Kind: view.Text, Text: model, Tone: view.Dim, End: true, Do: "/model"})
+	if a.model == "" && a.modelStep() != "" {
+		used.Children = append(used.Children, view.Node{Kind: view.Text, Text: "no AI model yet · /setup", Tone: view.Warning, End: true, Do: "/setup"})
+	} else {
+		used.Children = append(used.Children, view.Node{Kind: view.Text, Text: model, Tone: view.Dim, End: true, Do: "/model"})
+	}
 	out := []view.Node{place, used}
 
 	var statuses []string

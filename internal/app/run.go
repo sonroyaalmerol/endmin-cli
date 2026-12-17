@@ -190,7 +190,7 @@ func (a *App) startTask(task core.Task) Cmd {
 	start := func() Msg {
 		run, err := backend.StartRun(ctx, task)
 		if err != nil {
-			return runErrMsg{err: err, gen: gen}
+			return runErrMsg{err: err, gen: gen, task: &task}
 		}
 		return started(run, gen)
 	}
@@ -407,6 +407,8 @@ func started(run Runner, gen int) runStartedMsg {
 type runErrMsg struct {
 	err error
 	gen int
+	// task is what could not start; nil when a run was being attached to.
+	task *core.Task
 }
 
 type actionErrMsg struct {

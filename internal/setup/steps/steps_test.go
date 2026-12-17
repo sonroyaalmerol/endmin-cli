@@ -127,7 +127,7 @@ func TestModelsAreSetUpInOneGo(t *testing.T) {
 	if err := h.engine.Start(Models); err != nil {
 		t.Fatal(err)
 	}
-	q := h.answer(t, Models, "Where do your models come from", "", "key:openai")
+	q := h.answer(t, Models, "How should endmin reach an AI model", "", "key:openai")
 	if !slices.ContainsFunc(q.Options, func(o setup.Option) bool { return o.ID == "key:openrouter" }) {
 		t.Errorf("options = %+v", q.Options)
 	}

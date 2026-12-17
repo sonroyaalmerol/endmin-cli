@@ -225,7 +225,7 @@ check_bottom() {
 	if [[ "$rows" -ne "$H" ]]; then
 		fail "the frame is $rows rows, want $H"
 	fi
-	editor_row=$(printf '%s\n' "$cap" | grep -n 'Type a message' | tail -1 | cut -d: -f1)
+	editor_row=$(printf '%s\n' "$cap" | grep -n 'Say what you want done' | tail -1 | cut -d: -f1)
 	if [[ -z "$editor_row" ]]; then
 		fail "the editor is not on screen"
 	fi
@@ -271,7 +271,7 @@ scenario_startup() {
 
 scenario_many() {
 	scenario=many
-	expect 'Type a message'
+	expect 'Say what you want done'
 	for _ in $(seq 1 8); do
 		send '/hotkeys'
 		send Enter
@@ -286,7 +286,7 @@ scenario_many() {
 
 scenario_completion() {
 	scenario=completion
-	expect 'Type a message'
+	expect 'Say what you want done'
 	send '/mo'
 	if ! wait_for 'choose the model'; then
 		fail "the /mo completion popup did not show its description"
@@ -303,14 +303,14 @@ scenario_completion() {
 		fail "esc did not close the completion popup"
 	fi
 	send C-c
-	if ! wait_for 'Type a message'; then
+	if ! wait_for 'Say what you want done'; then
 		fail "ctrl+c did not clear the editor"
 	fi
 }
 
 scenario_model_enter() {
 	scenario=model-enter
-	expect 'Type a message'
+	expect 'Say what you want done'
 	send '/model'
 	if ! wait_for '→ /model'; then
 		fail "typing /model did not open the completion popup"
@@ -326,7 +326,7 @@ scenario_model_enter() {
 
 scenario_model_list() {
 	scenario=model-list
-	expect 'Type a message'
+	expect 'Say what you want done'
 	send '/model'
 	if ! wait_for '→ /model'; then
 		fail "typing /model did not open the completion popup"
@@ -350,7 +350,7 @@ scenario_model_list() {
 
 scenario_settings_cycle() {
 	scenario=settings-cycle
-	expect 'Type a message'
+	expect 'Say what you want done'
 	send '/settings'
 	send Enter
 	expect 'type to search'
@@ -378,7 +378,7 @@ scenario_settings_cycle() {
 
 scenario_settings_invalid() {
 	scenario=settings-invalid
-	expect 'Type a message'
+	expect 'Say what you want done'
 	send '/settings'
 	send Enter
 	expect 'type to search'
@@ -397,7 +397,7 @@ scenario_settings_invalid() {
 		fail "the invalid default.effort did not show a validation error"
 	fi
 	snap settings-invalid
-	if capture | grep -Fq 'Type a message'; then
+	if capture | grep -Fq 'Say what you want done'; then
 		fail "the ask kept the editor placeholder"
 	fi
 	if ! capture | grep -Eq '^ foo$'; then
@@ -415,7 +415,7 @@ scenario_settings_invalid() {
 
 scenario_scoped_models() {
 	scenario=scoped-models
-	expect 'Type a message'
+	expect 'Say what you want done'
 	send '/scoped-models'
 	send Enter
 	if ! wait_for '^ ?Scoped models'; then
@@ -464,7 +464,7 @@ scenario_scoped_models() {
 
 scenario_completion_esc() {
 	scenario=completion-esc
-	expect 'Type a message'
+	expect 'Say what you want done'
 	send '/mo'
 	if ! wait_for 'choose the model'; then
 		fail "the completion popup did not open"
@@ -497,14 +497,14 @@ scenario_completion_esc() {
 		fail "esc did not close the reopened completion popup"
 	fi
 	send C-c
-	if ! wait_for 'Type a message'; then
+	if ! wait_for 'Say what you want done'; then
 		fail "ctrl+c did not clear the editor after the completion popup"
 	fi
 }
 
 scenario_login() {
 	scenario=login
-	expect 'Type a message'
+	expect 'Say what you want done'
 	send '/login'
 	send Enter
 	if wait_for 'Use an API key'; then
@@ -529,7 +529,7 @@ scenario_login() {
 
 scenario_providers() {
 	scenario=providers
-	expect 'Type a message'
+	expect 'Say what you want done'
 	send '/providers'
 	send Enter
 	if ! wait_for '^ ?Providers$'; then
@@ -547,7 +547,7 @@ scenario_providers() {
 
 scenario_hotkeys() {
 	scenario=hotkeys
-	expect 'Type a message'
+	expect 'Say what you want done'
 	send '/hotkeys'
 	send Enter
 	if ! wait_for '/model' 10; then
@@ -563,7 +563,7 @@ scenario_hotkeys() {
 
 scenario_stream() {
 	start_fake stream
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! wait_for 'STREAM-ALPHA|quick brown fox' 25; then
 		fail "the assistant text did not start streaming"
@@ -581,7 +581,7 @@ scenario_stream() {
 
 scenario_thinking() {
 	start_fake thinking
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! wait_for 'THINK-ALPHA' 25; then
 		fail "the thought did not start streaming"
@@ -613,7 +613,7 @@ scenario_thinking() {
 
 scenario_busy() {
 	start_fake busy
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	expect 'Working… [0-9]+s'
 	if ! wait_for 'Working… [0-9]+s · esc to interrupt' 25; then
@@ -649,7 +649,7 @@ scenario_busy() {
 
 scenario_tools() {
 	start_fake tools
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! wait_for '[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] workflow_read' 20; then
 		fail "the running tool header did not appear"
@@ -691,7 +691,7 @@ scenario_tools() {
 
 scenario_long_output() {
 	start_fake long-output
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	expect 'Working… [0-9]+s'
 	check_bottom
@@ -710,7 +710,7 @@ scenario_long_output() {
 
 scenario_banner() {
 	start_fake banner
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! expect_scrolled '── Stage: research' 12; then
 		fail "the stage banner is not reachable by scrolling"
@@ -727,7 +727,7 @@ scenario_banner() {
 
 scenario_agy_footer() {
 	start_fake agy-footer
-	expect 'Type a message'
+	expect 'Say what you want done'
 	snap agy-footer
 	expect '\(antigravity\) gemini-4-neon-medium'
 	expect_row "$H" 'gemini-4-neon-medium'
@@ -736,7 +736,7 @@ scenario_agy_footer() {
 
 scenario_stage_model() {
 	start_fake stage-model "$dir/stage-models.json" 1
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! expect_scrolled '◆ gemini-4-neon-high' 12; then
 		fail "the non-primary model label did not appear"
@@ -758,7 +758,7 @@ scenario_stage_model() {
 
 scenario_expand() {
 	start_fake expand "" "" "$dir/fake-expand-script.jsonl"
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! wait_for 'EXPAND-DEMO' 20; then
 		fail "the expand demo message did not appear"
@@ -789,7 +789,7 @@ scenario_expand() {
 
 scenario_gap() {
 	start_fake gap "" "" "$dir/fake-expand-script.jsonl"
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! wait_for 'EXPAND-DEMO' 20; then
 		fail "the gap demo message did not appear"
@@ -805,7 +805,7 @@ scenario_gap() {
 	if [[ -n "$(capture | sed -n "$((tool_row - 1))p")" ]]; then
 		fail "the tool block is not separated from the previous block by a blank row"
 	fi
-	editor_row=$(capture | grep -n 'Type a message' | tail -1 | cut -d: -f1)
+	editor_row=$(capture | grep -n 'Say what you want done' | tail -1 | cut -d: -f1)
 	if [[ -z "$editor_row" ]]; then
 		fail "the editor is not on screen"
 	fi
@@ -819,7 +819,7 @@ scenario_gap() {
 
 scenario_click() {
 	start_fake click "" "" "$dir/fake-expand-script.jsonl"
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! wait_for 'EXPAND-DEMO' 20; then
 		fail "the click demo message did not appear"
@@ -850,7 +850,7 @@ scenario_click() {
 
 scenario_thinking_toggle() {
 	start_fake thinking-toggle "" "" "$dir/fake-think-script.jsonl"
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! wait_for 'THINKTOGGLE-ALPHA' 20; then
 		fail "the live thought did not appear"
@@ -875,7 +875,7 @@ scenario_thinking_toggle() {
 
 scenario_interrupt() {
 	start_fake interrupt "" "" "$dir/fake-idle-script.jsonl"
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! wait_for 'INTERRUPT-ALPHA' 20; then
 		fail "the run did not start its turn"
@@ -906,7 +906,7 @@ scroll_tail() {
 
 scenario_quit() {
 	scenario=quit
-	expect 'Type a message'
+	expect 'Say what you want done'
 	scroll_tail
 	send C-c
 	expect 'press ctrl\+c again to exit'
@@ -920,7 +920,7 @@ scenario_quit() {
 # a new terminal, also after the daemon itself started again.
 scenario_attach() {
 	start_fake attach
-	expect 'Type a message'
+	expect 'Say what you want done'
 	ask
 	if ! wait_for 'STREAM-ALPHA|quick brown fox' 25; then
 		fail "the assistant text did not start streaming"
@@ -963,7 +963,7 @@ scenario_attach() {
 scenario_resize() {
 	scenario=resize
 	start_fake resize
-	expect 'Type a message'
+	expect 'Say what you want done'
 	local size_w=$W
 	local size_h=$H
 	W=40
@@ -971,7 +971,7 @@ scenario_resize() {
 	tmux resize-window -t "$session" -x "$W" -y "$H"
 	sleep 0.5
 	tmux clear-history -t "$session" >/dev/null 2>&1 || true
-	expect 'Type a message'
+	expect 'Say what you want done'
 	check_width
 	check_height
 	snap resize
@@ -980,7 +980,7 @@ scenario_resize() {
 	tmux resize-window -t "$session" -x "$W" -y "$H"
 	sleep 0.5
 	tmux clear-history -t "$session" >/dev/null 2>&1 || true
-	expect 'Type a message'
+	expect 'Say what you want done'
 	check_width
 	check_height
 	snap resize-wide

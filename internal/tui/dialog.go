@@ -556,7 +556,7 @@ func (s *Selector) RenderIn(width, height int) string {
 		}
 		var subtitle, gap, count, doc, status []string
 		if s.subtitle != "" {
-			subtitle = extra([]string{Fit(st.Dialog.Dim.Render(s.subtitle), inner)})
+			subtitle = extra(splitRows(FitBlock(st.Dialog.Dim.Width(inner).Render(s.subtitle), inner)))
 		}
 		if len(s.visible) > 0 && (len(list) < want || len(s.visible) > s.rows() || s.filter) {
 			count = extra([]string{Fit(st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", s.cursor+1, len(s.visible))), inner)})

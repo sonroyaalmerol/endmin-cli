@@ -414,3 +414,66 @@ func TestALongConversationStaysBounded(t *testing.T) {
 		t.Fatalf("the last is %q", last)
 	}
 }
+
+// modelless fails to start a run until it has a model.
+type modelless struct {
+	app.Backend
+	ready <-chan struct{}
+}
+
+func (b modelless) StartRun(ctx context.Context, task core.Task) (app.Runner, error) {
+	select {
+	case <-b.ready:
+		return b.Backend.StartRun(ctx, task)
+	default:
+		return nil, &core.ErrPrimaryModel{}
+	}
+}
+
+func TestAMessageBeforeAModelGoesOutOnceOneIsConnected(t *testing.T) {
+	m := newMachine(t, testkit.Script{MessageChunks: []string{"hello there"}})
+	var session atomic.Pointer[app.Session]
+	ready := make(chan struct{})
+	engine := setup.New(t.Context(), t.TempDir(), []setup.Task{{
+		ID: "models", Title: "Connect an AI model", Required: true,
+		Check: func(context.Context) (bool, string) {
+			select {
+			case <-ready:
+				return true, "Example"
+			default:
+				return false, ""
+			}
+		},
+		Run: func(_ context.Context, talk *setup.Talk) error {
+			if _, err := talk.Choose("How should endmin reach an AI model?", "", []setup.Option{{ID: "a", Label: "Account", Doc: "The easy way."}}); err != nil {
+				return err
+			}
+			close(ready)
+			return nil
+		},
+	}}, func() {
+		if s := session.Load(); s != nil {
+			s.Send(app.Moved{})
+		}
+	}, nil)
+	t.Cleanup(func() { _ = engine.Close() })
+	f := m.open(t, func(o *app.Options) {
+		o.Setup = engine
+		o.Backend = modelless{Backend: o.Backend, ready: ready}
+	})
+	session.Store(f.session)
+	if err := engine.Seen(); err != nil {
+		t.Fatal(err)
+	}
+	f.do(view.Send, "say hello")
+	f.until("the step it waits for", func() bool { return f.dialog().Label == "How should endmin reach an AI model?" })
+	if f.dialog().Options[0].Doc != "The easy way." {
+		t.Errorf("the option is not explained: %+v", f.dialog().Options[0])
+	}
+	f.until("why it is asked", f.shows("endmin needs an AI model before it can answer"))
+	f.pick("Account")
+	f.until("the answer", func() bool { return f.last(view.Markdown).Text == "hello there" })
+	if strings.Count(f.text(), "say hello") != 1 {
+		t.Errorf("what was said shows %d times", strings.Count(f.text(), "say hello"))
+	}
+}

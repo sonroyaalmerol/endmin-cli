@@ -301,6 +301,9 @@ func (a *ui) apply(patches []view.Patch) tea.Cmd {
 		case p.Op == view.Put && p.Slot == view.Dialog:
 			cmds = append(cmds, a.showDialog())
 		case p.Op == view.Put && p.Slot == view.Write:
+			if a.dialog == nil {
+				a.ed.setPlaceholder(a.composerHint())
+			}
 			a.refreshCompletion()
 		case p.Op == view.Put && p.Slot == view.Doing:
 			if len(p.Nodes) == 0 {
@@ -540,11 +543,19 @@ func (a *ui) closeDialog() {
 	if _, ok := a.dialog.(*Ask); ok {
 		a.ed.mask = false
 		a.ed.kill = ""
-		a.ed.setPlaceholder(editorPlaceholder)
+		a.ed.setPlaceholder(a.composerHint())
 		a.ed.setValue(a.draft)
 	}
 	a.dialog, a.node, a.draft = nil, view.Node{}, ""
 	a.refreshCompletion()
+}
+
+// composerHint is what the empty composer says, as the daemon words it.
+func (a *ui) composerHint() string {
+	if nodes := a.scr.Slots[view.Write]; len(nodes) > 0 && nodes[0].Hint != "" {
+		return nodes[0].Hint
+	}
+	return editorPlaceholder
 }
 
 // act sends an action, or does it when it is this frontend's own.

@@ -32,20 +32,30 @@ You don't need Git installed. endmin uses it when it's there, and otherwise does
 
 ## Getting started
 
-**1. Start it in your project.**
+New to AI coding tools? A few words first:
+
+- **A model** is the AI that reads what you write and answers. endmin has none of its own: it uses the models of an account you have, so you connect one before anything else.
+- **A provider** is the company whose models you use, such as Google, Anthropic or OpenAI. You either **sign in** with your account, or paste an **API key**, a password the provider gives you for programs like endmin, and pay for what the models do.
+- **A run** is endmin working on something you asked for. It goes on in the background, so you can close the terminal and come back to it.
+
+**1. Start it in your project folder.**
 
 ```sh
 cd your-project
 endmin-cli
 ```
 
-**2. Go through what it asks.** The first time, endmin looks at what is there already, sets up what it can and asks for the rest, one question at a time: models, GitHub, your name on commits, your other devices, web search, and starting with the machine. Only a model is needed. One of these is enough:
+**2. Connect a model.** The first time, endmin opens a short setup. Only the first step is needed: how endmin reaches an AI model. Not sure what to pick? Take the one marked *recommended*: you sign in with a Google account, with no key and no card. Each choice says what it is and what it costs while the cursor is on it. If you write to endmin before you have connected one, the setup opens by itself, and your message goes out as soon as a model is there.
 
-- Sign in with your Google account to use the models of Antigravity's `agy`, which endmin installs when it is missing.
-- Sign in to Cloudflare to use the models of Workers AI and, if you like, let ops work on your account.
-- Give it an API key for OpenAI, Z.ai, Ollama Cloud, OpenCode, DeepSeek, OpenRouter or another provider. The key is tried at once.
+Everything else in the setup is optional and can wait: GitHub, your name on commits, your other devices, web search, and starting with the machine. `/setup` brings it back any time, and what you skip is asked for when something needs it: a `git push` that has to sign in asks you there and then, and goes on. `/model` changes the model you talk to, `/effort` how hard it thinks.
 
-`/setup` brings the steps back any time. What you skip is asked for when something needs it: a `git push` that has to sign in asks you there and then, and goes on. `/model` changes the model you talk to, `/effort` how hard it thinks.
+Models can come from:
+
+- **A sign-in:** your Google account (Antigravity's models, through the `agy` program endmin installs), OpenRouter (the sign-in makes an API key you can revoke there), or Cloudflare (Workers AI).
+- **An API key** for Anthropic, OpenAI, Google Gemini, xAI, Mistral, DeepSeek, Groq, Cerebras, Together AI, Fireworks AI, Hugging Face, NVIDIA, Baseten, OpenRouter, Vercel AI Gateway, OpenCode Zen and Go, Ollama Cloud, Moonshot, MiniMax, Xiaomi MiMo, Ant Ling, and the coding subscriptions of Z.ai, Zhipu, Kimi, Qwen and Xiaomi.
+- **Any other** OpenAI- or Anthropic-compatible API, or an ACP agent, with `endmin-cli config`.
+
+What endmin knows about each model, such as its name, how much it can read at once and what it costs, comes from [models.dev](https://models.dev). A copy is built in, and the daemon fetches a fresh one once a day.
 
 **3. Say what you want.**
 

@@ -61,6 +61,10 @@ type Option struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	Note  string `json:"note,omitempty"`
+	// Doc explains the option while it is the one picked.
+	Doc string `json:"doc,omitempty"`
+	// Group heads the options from this one to the next that names one.
+	Group string `json:"group,omitempty"`
 }
 
 // Question is what a step wants to know.

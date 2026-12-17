@@ -85,8 +85,8 @@ func (d Deps) ready() []string {
 
 func (d Deps) models() setup.Task {
 	return setup.Task{
-		ID: Models, Title: "Models", Required: true,
-		Why: "endmin thinks with models you have access to. One is enough to start; more can be added any time.",
+		ID: Models, Title: "Connect an AI model", Required: true,
+		Why: "endmin has no AI of its own: it uses the AI models of an account you have, by signing in or with an API key. One is enough; more can be added any time.",
 		Check: func(context.Context) (bool, string) {
 			ready := d.ready()
 			return len(ready) > 0, strings.Join(ready, ", ")
@@ -108,6 +108,32 @@ const (
 	keyPrefix    = "key:"
 )
 
+// loginDocs explain each sign-in to someone who has not heard of it.
+var loginDocs = map[string]string{
+	spec.ProviderAntigravity:            "Uses Gemini and the other models of Google's Antigravity, with your Google account. The easiest start: no API key and no card, only a sign-in in the browser. endmin installs the agy program it needs.",
+	spec.ProviderCloudflare + "-models": "Uses Workers AI, the models on your Cloudflare account. Cloudflare's page opens with the permissions filled in: create the token there and paste it here.",
+	spec.ProviderCloudflare + "-ops":    "The same models, and endmin may also work on your Cloudflare account when you ask: DNS, tunnels, Workers and the rest. Every change waits for your yes.",
+	spec.ProviderCloudflare:             "Uses Workers AI, the models on your Cloudflare account, with a sign-in in the browser instead of a token.",
+	spec.ProviderOpenRouter:             "One account for the models of many companies, some of them free. Signing in makes an API key for endmin, which you can see and revoke on OpenRouter; you pay OpenRouter for what the models do.",
+}
+
+// keyDocs say what each provider is, before what all of them have in common.
+var keyDocs = map[string]string{
+	spec.ProviderOpenAI:     "The models of OpenAI, who make ChatGPT.",
+	spec.ProviderOpenRouter: "One key for the models of many companies, some of them free.",
+	spec.ProviderDeepSeek:   "The models of DeepSeek.",
+	spec.ProviderZAI:        "The GLM models of Z.ai.",
+	spec.ProviderAnthropic:  "The Claude models of Anthropic.",
+	spec.ProviderGemini:     "Google's Gemini models, with a key from Google AI Studio; it has a free tier.",
+	spec.ProviderXAI:        "The Grok models of xAI.",
+	spec.ProviderMistral:    "The models of Mistral.",
+	spec.ProviderGroq:       "Open models on Groq's fast chips; it has a free tier.",
+	"huggingface":           "Open models from many hosts, with a Hugging Face token.",
+	"vercel-ai-gateway":     "One key for the models of many companies, through Vercel.",
+	"zai-coding":            "Z.ai's GLM Coding Plan: a subscription, not pay for use.",
+	"kimi-coding":           "Kimi's coding subscription.",
+}
+
 // keyPages are where each provider gives out keys.
 var keyPages = map[string]string{
 	spec.ProviderOpenAI:      "https://platform.openai.com/api-keys",
@@ -116,6 +142,21 @@ var keyPages = map[string]string{
 	spec.ProviderZAI:         "https://z.ai/manage-apikey/apikey-list",
 	spec.ProviderOllamaCloud: "https://ollama.com/settings/keys",
 	spec.ProviderOpenCodeGo:  "https://opencode.ai/auth",
+	"opencode":               "https://opencode.ai/auth",
+	spec.ProviderAnthropic:   "https://console.anthropic.com/settings/keys",
+	spec.ProviderGemini:      "https://aistudio.google.com/apikey",
+	spec.ProviderXAI:         "https://console.x.ai",
+	spec.ProviderMistral:     "https://console.mistral.ai/api-keys",
+	spec.ProviderGroq:        "https://console.groq.com/keys",
+	spec.ProviderMoonshot:    "https://platform.moonshot.ai/console/api-keys",
+	"moonshot-cn":            "https://platform.moonshot.cn/console/api-keys",
+	"cerebras":               "https://cloud.cerebras.ai",
+	"together":               "https://api.together.ai/settings/api-keys",
+	"fireworks":              "https://fireworks.ai/account/api-keys",
+	"huggingface":            "https://huggingface.co/settings/tokens",
+	"nvidia":                 "https://build.nvidia.com",
+	"zai-coding":             "https://z.ai/manage-apikey/apikey-list",
+	"zai-coding-cn":          "https://open.bigmodel.cn/usercenter/apikeys",
 }
 
 func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
@@ -126,22 +167,32 @@ func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
 	logins := d.Config.OAuthLogins()
 	var options []setup.Option
 	for _, login := range logins {
-		options = append(options, setup.Option{ID: signInPrefix + login.Name(), Label: login.Label(), Note: "sign in"})
+		option := setup.Option{ID: signInPrefix + login.Name(), Label: login.Label(), Note: "sign in", Doc: loginDocs[login.Name()]}
+		if login.Name() == spec.ProviderAntigravity {
+			option.Note = "sign in, no key needed · recommended"
+		}
+		options = append(options, option)
 	}
 	for _, status := range statuses {
-		if status.Kind != spec.ProviderKindAPI || slices.ContainsFunc(logins, func(l settings.OAuthLogin) bool {
+		// OpenRouter's sign-in only makes a key, so one at hand can be pasted.
+		if status.Kind != spec.ProviderKindAPI || status.Name != spec.ProviderOpenRouter && slices.ContainsFunc(logins, func(l settings.OAuthLogin) bool {
 			provider, _, _ := strings.Cut(l.Name(), "-")
 			return provider == status.Name
 		}) {
 			continue
 		}
-		note := "API key"
+		note, paying := "API key · pay for use", " You pay "+status.Label+" for what its models do."
+		if strings.Contains(status.Name, "coding") || strings.Contains(status.Name, "token-plan") {
+			note, paying = "API key · subscription", " It is a subscription of "+status.Label+"."
+		}
 		if status.Configured {
 			note = "API key, set already"
 		}
-		options = append(options, setup.Option{ID: keyPrefix + status.Name, Label: status.Label, Note: note})
+		doc := strings.TrimSpace(keyDocs[status.Name] + paying + " Make a key on its site and paste it: endmin tries it at once and keeps it from the models.")
+		options = append(options, setup.Option{ID: keyPrefix + status.Name, Label: status.Label, Note: note, Doc: doc})
 	}
-	picked, err := talk.Choose("Where do your models come from?", "Sign in to an account you have, or use an API key.", options)
+	options = grouped(options, len(logins))
+	picked, err := talk.Choose("How should endmin reach an AI model?", "endmin uses the AI of an account of yours. Not sure? Take the recommended one.", options)
 	if err != nil {
 		return err
 	}
@@ -162,6 +213,35 @@ func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
 		return d.tryKey(ctx, name, strings.TrimSpace(key))
 	})
 	return err
+}
+
+// wellKnown are the providers with an API key that most people have heard of,
+// in the order they are offered.
+var wellKnown = []string{spec.ProviderAnthropic, spec.ProviderOpenAI, spec.ProviderGemini, spec.ProviderOpenRouter, spec.ProviderXAI, spec.ProviderMistral, spec.ProviderDeepSeek}
+
+// grouped puts the sign-ins first, then the API keys of wellKnown, then the
+// rest, each under a heading.
+func grouped(options []setup.Option, logins int) []setup.Option {
+	keys := slices.Clone(options[logins:])
+	rank := func(o setup.Option) int {
+		if i := slices.Index(wellKnown, strings.TrimPrefix(o.ID, keyPrefix)); i >= 0 {
+			return i
+		}
+		return len(wellKnown)
+	}
+	slices.SortStableFunc(keys, func(a, b setup.Option) int { return rank(a) - rank(b) })
+	if logins > 0 {
+		options[0].Group = "Sign in"
+	}
+	for i := range keys {
+		switch {
+		case i == 0 && rank(keys[i]) < len(wellKnown):
+			keys[i].Group = "With an API key"
+		case rank(keys[i]) == len(wellKnown) && (i == 0 || rank(keys[i-1]) < len(wellKnown)):
+			keys[i].Group = "More with an API key"
+		}
+	}
+	return append(options[:logins], keys...)
 }
 
 // tryKey keeps the key of a provider, and takes it back when the provider
@@ -268,8 +348,8 @@ func (d Deps) lead() string {
 
 func (d Deps) primary() setup.Task {
 	return setup.Task{
-		ID: Primary, Title: "Main model", Required: true,
-		Why:   "The model that talks to you, plans and decides. Pick your strongest; cheaper ones can do the legwork later.",
+		ID: Primary, Title: "Choose the main model", Required: true,
+		Why:   "The model you talk to: it plans and decides. Pick the strongest you have. Cheaper ones can do the legwork later, with /scoped-models.",
 		Check: func(context.Context) (bool, string) { lead := d.lead(); return lead != "", lead },
 		Run: func(ctx context.Context, talk *setup.Talk) error {
 			if len(d.ready()) == 0 {
@@ -309,7 +389,7 @@ func (d Deps) pickPrimary(ctx context.Context, talk *setup.Talk) error {
 func (d Deps) gitHub() setup.Task {
 	return setup.Task{
 		ID: GitHub, Title: "GitHub",
-		Why: "To clone your private repositories, push, and open pull requests.",
+		Why: "Optional. Lets endmin clone your private repositories, push your changes, and open pull requests for you.",
 		Check: func(ctx context.Context) (bool, string) {
 			token, ok := d.GitHub.Token(ctx)
 			if !ok {
@@ -378,7 +458,7 @@ func setGitConfig(ctx context.Context, name, value string) error {
 func (d Deps) identity() setup.Task {
 	return setup.Task{
 		ID: Identity, Title: "Your name on commits",
-		Why: "Git puts a name and an address on every commit.",
+		Why: "Optional. Git, which records the changes to your code, writes a name and an email address on every change endmin saves for you.",
 		Check: func(ctx context.Context) (bool, string) {
 			name, email := gitConfig(ctx, "user.name"), gitConfig(ctx, "user.email")
 			if name == "" || email == "" {
@@ -429,7 +509,7 @@ func notEmpty(answer string) error {
 func (d Deps) tailscale() setup.Task {
 	return setup.Task{
 		ID: Tailscale, Title: "Your other devices",
-		Why: "With Tailscale you use endmin, and open what it builds, from your phone or laptop anywhere, and nobody else can.",
+		Why: "Optional. Use endmin, and open what it builds, from your phone or another computer, anywhere. Tailscale, a free private network, keeps everyone else out.",
 		Check: func(context.Context) (bool, string) {
 			up, name, _ := d.Tailnet.Status()
 			if !up {
@@ -486,7 +566,7 @@ func until(ctx context.Context, limit time.Duration, ok func() bool) error {
 func (d Deps) search() setup.Task {
 	return setup.Task{
 		ID: Search, Title: "Web search",
-		Why: "Lets every model look things up with Brave Search, whatever its provider offers.",
+		Why: "Optional. Lets the models look things up on the web, with a Brave Search API key.",
 		Check: func(context.Context) (bool, string) {
 			_, ok, err := d.Config.Store.Secret(settings.SecretBrave)
 			return err == nil && ok, ""
@@ -509,7 +589,7 @@ func (d Deps) search() setup.Task {
 func (d Deps) startup() setup.Task {
 	return setup.Task{
 		ID: Startup, Title: "Always on",
-		Why:   "Starts endmin with this machine, so your runs go on and your devices reach it without opening a terminal here first.",
+		Why:   "Optional. Starts endmin when this computer starts, so long tasks go on and your other devices reach it without opening a terminal here first.",
 		Check: func(context.Context) (bool, string) { return d.Startup(), "" },
 		Run: func(ctx context.Context, talk *setup.Talk) error {
 			talk.Doing("Setting it up")
