@@ -1744,6 +1744,7 @@ func TestCompleteRecordsWastedTokensAndErrorOnFailure(t *testing.T) {
 func TestStreamRecordsFailedCallWithTTFTAfterADelta(t *testing.T) {
 	srv, hts := newServer(t)
 	srv.handler = func(w http.ResponseWriter, _ *http.Request) bool {
+		time.Sleep(20 * time.Millisecond)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		if _, err := io.WriteString(w, `data: {"choices":[{"delta":{"content":"half"}}]}`+"\n\n"); err != nil {
@@ -1818,10 +1819,15 @@ func TestStreamRecordsStreamIdleRetry(t *testing.T) {
 
 func TestStreamRecordsSuccessfulCallWithTTFT(t *testing.T) {
 	srv, hts := newServer(t)
-	srv.handler = sseReply(t,
+	reply := sseReply(t,
 		`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`,
 		`{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9}}`,
 	)
+	// Windows clocks may not tell apart times closer than a few milliseconds.
+	srv.handler = func(w http.ResponseWriter, r *http.Request) bool {
+		time.Sleep(20 * time.Millisecond)
+		return reply(w, r)
+	}
 	rec := &recordingMetrics{}
 	client, _ := testClient(t, hts.URL, nil)
 	client.Metrics = rec
