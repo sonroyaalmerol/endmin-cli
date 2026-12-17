@@ -137,7 +137,7 @@ func (e *Engine) commitProblem(ctx context.Context, marker Marker, outcome workf
 // new file counts all its lines.
 func (e *Engine) changedLines(ctx context.Context, files []string) map[string]int {
 	sizes := map[string]int{}
-	if stats, err := gitx.Open(e.host.Cwd()).DiffStat(ctx, gitx.DiffOptions{From: "HEAD", Paths: files}); err == nil {
+	if stats, err := gitx.Open(e.host.Cwd(), gitx.WithEnv(e.cfg.Env)).DiffStat(ctx, gitx.DiffOptions{From: "HEAD", Paths: files}); err == nil {
 		for _, st := range stats {
 			// A binary file counts as one line.
 			sizes[st.Path] = max(st.Added+st.Deleted, 1)
@@ -159,14 +159,14 @@ func (e *Engine) commits() bool {
 }
 
 func (e *Engine) inRepository(ctx context.Context) bool {
-	_, err := gitx.Open(e.host.Cwd()).Toplevel(ctx)
+	_, err := gitx.Open(e.host.Cwd(), gitx.WithEnv(e.cfg.Env)).Toplevel(ctx)
 	return err == nil
 }
 
 // conventionalStyle says whether most recent commits start with a type and a
 // colon, with one of them.
 func (e *Engine) conventionalStyle(ctx context.Context) (string, bool) {
-	commits, err := gitx.Open(e.host.Cwd()).Log(ctx, "", 20)
+	commits, err := gitx.Open(e.host.Cwd(), gitx.WithEnv(e.cfg.Env)).Log(ctx, "", 20)
 	if err != nil || len(commits) == 0 {
 		return "", false
 	}
@@ -214,7 +214,7 @@ func (e *Engine) commitRun(ctx context.Context, marker Marker) {
 		return
 	}
 	commits, _ := commitsOf(markdown)
-	g := gitx.Open(e.host.Cwd())
+	g := gitx.Open(e.host.Cwd(), gitx.WithEnv(e.cfg.Env))
 	var made []string
 	for _, c := range commits {
 		hash, err := g.Commit(ctx, c.message, c.files...)
