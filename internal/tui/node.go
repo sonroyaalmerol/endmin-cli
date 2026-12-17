@@ -323,7 +323,7 @@ func (i *NodeItem) mark(node view.Node) string {
 	switch node.State {
 	case view.Running:
 		return st.Accent.Render(i.common.spinner(i.clock()))
-	case view.Quiet:
+	case view.Quiet, view.Waiting:
 		return st.Accent.Render(quietFrame)
 	case view.Done:
 		return st.Success.Render("●")

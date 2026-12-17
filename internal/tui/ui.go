@@ -96,6 +96,12 @@ type ui struct {
 	// sending is what was sent and does not show yet.
 	sending []string
 
+	term terminal
+	// focused says the terminal told it is in front of the user.
+	focused bool
+	// finished says the work ended since the user last pressed a key.
+	finished bool
+
 	note      string // of this frontend's own, such as that a copy failed
 	animArmed bool
 	exitArmed bool
@@ -111,6 +117,7 @@ func New(ctx context.Context, opts Options) Model {
 	a := &ui{
 		ctx: ctx, opts: opts, st: NewStyles(), scr: view.NewScreen(), width: DefaultWidth, height: DefaultHeight,
 		follow: true, folds: map[string]bool{}, items: map[string]ListItem{}, mouse: true,
+		term: envTerminal,
 	}
 	a.lay = NewLayout(a.width, a.height)
 	a.common = &Common{Styles: &a.st}
@@ -180,8 +187,12 @@ func (a *ui) update(msg tea.Msg) tea.Cmd {
 			a.lay = NewLayout(msg.Width, msg.Height)
 		}
 		a.sel = selection{}
+	case tea.FocusMsg:
+		a.focused = true
+	case tea.BlurMsg:
+		a.focused = false
 	case tea.KeyPressMsg:
-		a.note = ""
+		a.note, a.finished = "", false
 		return a.handleKey(msg)
 	case tea.MouseClickMsg:
 		a.mousePress(msg.Mouse())
@@ -224,7 +235,8 @@ func (a *ui) update(msg tea.Msg) tea.Cmd {
 		a.paste(msg.Content)
 	case animTickMsg:
 		a.animArmed = false
-		a.tr.SetQuiet(a.doing().State == view.Quiet)
+		state := a.doing().State
+		a.tr.SetQuiet(state == view.Quiet || state == view.Waiting)
 		a.tr.Tick()
 		a.tr.Advance(time.Now())
 	default:
@@ -241,7 +253,9 @@ func (m Model) View() tea.View {
 	if m.mouse {
 		v.MouseMode = tea.MouseModeCellMotion
 	}
-	v.WindowTitle = m.scr.Title
+	v.WindowTitle = m.windowTitle()
+	v.ReportFocus = true
+	v.ProgressBar, v.ProgramStatus = m.status()
 	v.KeyboardEnhancements = tea.KeyboardEnhancements{ReportEventTypes: true}
 	return v
 }
@@ -258,6 +272,7 @@ func (a *ui) ensureAnim() tea.Cmd {
 func (a *ui) apply(patches []view.Patch) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, p := range patches {
+		wasDoing := len(a.scr.Slots[view.Doing]) > 0
 		a.scr.Apply(p)
 		switch p.Op {
 		case view.Effect:
@@ -290,6 +305,7 @@ func (a *ui) apply(patches []view.Patch) tea.Cmd {
 		case p.Op == view.Put && p.Slot == view.Doing:
 			if len(p.Nodes) == 0 {
 				a.tr.FinishTurn()
+				a.finished = a.finished || wasDoing
 			}
 		case p.Op == view.Put:
 		default:
@@ -359,6 +375,8 @@ func (a *ui) effect(p view.Patch) tea.Cmd {
 		a.refreshCompletion()
 	case view.Save:
 		a.note = a.save(p.ID, p.Text)
+	case view.Notify:
+		return a.notify(p.Text)
 	case view.Mouse:
 		a.mouse = p.Text == "on"
 	case view.Quit:
