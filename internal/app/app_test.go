@@ -614,3 +614,34 @@ func TestSettingsOpenTheModelDialogsAndComeBack(t *testing.T) {
 		t.Fatalf("esc on the settings closes them: %+v", d)
 	}
 }
+
+func TestTheUserIsToldWhenTheWorkWaitsOrStops(t *testing.T) {
+	h := newHands(t, nil)
+	notes := func() []string {
+		var out []string
+		for _, p := range h.effects {
+			if p.Do == view.Notify {
+				out = append(out, p.Text)
+			}
+		}
+		h.effects = nil
+		return out
+	}
+	h.write("fix the parser")
+	h.run.setActivity(core.Activity{Busy: true})
+	h.settle(nil)
+	if got := notes(); len(got) != 0 {
+		t.Errorf("told %q when the work started", got)
+	}
+	h.run.setActivity(core.Activity{Busy: true, WaitingForUser: true})
+	h.settle(nil)
+	h.settle(nil)
+	if got := notes(); !slices.Equal(got, []string{"Waiting for your answer"}) {
+		t.Errorf("told %q while waiting", got)
+	}
+	h.run.setActivity(core.Activity{})
+	h.settle(nil)
+	if got := notes(); !slices.Equal(got, []string{"Done"}) {
+		t.Errorf("told %q when it stopped", got)
+	}
+}

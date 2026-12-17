@@ -23,6 +23,7 @@ type screen struct {
 	suggestions []view.Option
 	suggested   string
 	title       string
+	doingState  view.State
 }
 
 func (s *screen) init() { s.scr = view.NewScreen() }
@@ -58,7 +59,8 @@ func (s *screen) take() []view.Patch {
 func (a *App) paint() {
 	a.put(view.Top, a.headNodes()...)
 	a.put(view.Aside, a.asideNodes()...)
-	a.put(view.Doing, a.doingNodes()...)
+	doing := a.doingNodes()
+	a.put(view.Doing, doing...)
 	a.put(view.Write, a.composer())
 	a.put(view.Foot, a.footNodes()...)
 	var dialog []view.Node
@@ -81,6 +83,23 @@ func (a *App) paint() {
 	if title != a.title {
 		a.title = title
 		a.effect(view.Title, "", title)
+	}
+	a.notifyChange(doing)
+}
+
+// notifyChange tells the user when the work stops or waits for them.
+func (a *App) notifyChange(doing []view.Node) {
+	state := view.Still
+	if len(doing) > 0 {
+		state = doing[0].State
+	}
+	was := a.doingState
+	a.doingState = state
+	switch {
+	case state == view.Waiting && was != view.Waiting:
+		a.effect(view.Notify, "", "Waiting for your answer")
+	case state == view.Still && was != view.Still:
+		a.effect(view.Notify, "", "Done")
 	}
 }
 
@@ -168,7 +187,7 @@ func (a *App) doingNodes() []view.Node {
 	// The spinner turns only while there are signs of life.
 	switch quiet := activity.Quiet(now); {
 	case activity.WaitingForUser:
-		node.State, node.Label = view.Quiet, "Waiting for your answer"
+		node.State, node.Label = view.Waiting, "Waiting for your answer"
 	case quiet >= quietAfter:
 		node.State, node.Label, node.Since = view.Quiet, "Quiet for", view.Millis(now.Add(-quiet).Truncate(time.Second))
 		node.Detail = cmp.Or(activity.Doing, "waiting for the model")
