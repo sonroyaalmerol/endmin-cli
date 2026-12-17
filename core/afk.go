@@ -172,11 +172,27 @@ func (h *Host) setAway(on bool, limit risk.Level) {
 	for _, prompt := range open {
 		h.spawn(func() { h.answerPermission(h.driverCtx, prompt) })
 	}
-	note := backNote
-	if on {
-		note = awayNote
+	if on && !h.queue.isIdle() {
+		// Mid-turn, the model hears at once that nobody will answer.
+		h.notesMu.Lock()
+		h.awayNote, h.awayTold = "", true
+		h.notesMu.Unlock()
+		h.tellModel(strings.TrimSpace(awayNote))
+		return
 	}
-	h.tellModel(strings.TrimSpace(note))
+	h.noteAwayChange(on)
+}
+
+// noteAwayChange has the model hear that the user left or came back before
+// its next prompt, never as a turn of its own: a note sent after a turn ended
+// would start one. A change undone before the model heard of it says nothing.
+func (h *Host) noteAwayChange(on bool) {
+	h.notesMu.Lock()
+	defer h.notesMu.Unlock()
+	h.awayNote = ""
+	if on != h.awayTold {
+		h.awayNote = strings.TrimSpace(map[bool]string{true: awayNote, false: backNote}[on]) + "\n\n"
+	}
 }
 
 // tellModel has the model read text between two steps when it is at work, and
@@ -467,7 +483,10 @@ func (h *Host) addNote(text string) {
 func (h *Host) takeNotes() string {
 	h.notesMu.Lock()
 	defer h.notesMu.Unlock()
-	notes := h.notes
-	h.notes = ""
+	notes := h.awayNote + h.notes
+	if h.awayNote != "" {
+		h.awayTold = !h.awayTold
+	}
+	h.notes, h.awayNote = "", ""
 	return notes
 }

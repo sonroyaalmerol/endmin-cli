@@ -328,6 +328,10 @@ type Host struct {
 	// notes are for the model to read before its next prompt.
 	notesMu sync.Mutex
 	notes   string
+	// awayNote says the user left or came back; awayTold is whether the
+	// model was last told the user is away.
+	awayNote string
+	awayTold bool
 	// said is the conversation so far, and carried what of it the current
 	// session started with after a workflow switch.
 	said        conversation
