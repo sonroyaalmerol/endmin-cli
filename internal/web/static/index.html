@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark light">
+<title>endmin</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/icon.svg">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<main id="scroll" tabindex="-1">
+<header id="slot-top"></header>
+<div id="slot-log" role="log" aria-live="polite" aria-label="Conversation"></div>
+<div id="sending"></div>
+</main>
+<button id="newer" type="button" hidden>↓ Newer</button>
+<footer>
+<div id="slot-aside"></div>
+<div id="slot-doing"></div>
+<p id="note" role="status"></p>
+<form id="composer">
+<ul id="complete" role="listbox" hidden></ul>
+<div id="files"></div>
+<div class="write">
+<label class="attach" title="Attach files"><input id="file" type="file" multiple><span aria-hidden="true">+</span><span class="sr">Attach files</span></label>
+<textarea id="text" rows="1" aria-label="Message" autocomplete="off" autofocus></textarea>
+<button class="primary">Send</button>
+</div>
+</form>
+<nav id="keys" aria-label="Actions"></nav>
+<div id="slot-foot"></div>
+<div id="slot-write" hidden></div>
+</footer>
+<div id="slot-page"></div>
+<div id="slot-dialog" role="dialog" aria-modal="true"></div>
+<noscript>endmin draws its screen with a small script, which this browser does not run.</noscript>
+</body>
+</html>
