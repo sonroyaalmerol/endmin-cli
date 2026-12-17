@@ -191,6 +191,8 @@ type Config struct {
 	// Secrets are the secrets set, each with a hint of its value that does
 	// not give it away.
 	Secrets map[string]string `json:"secrets,omitempty"`
+	// Tailnet is where the daemon is on the tailnet; nil when it is not to be.
+	Tailnet *Tailnet `json:"tailnet,omitempty"`
 	// Errors are what could not be read, by part.
 	Errors map[string]string `json:"errors,omitempty"`
 }
@@ -204,6 +206,19 @@ type OAuthLogin struct {
 	// Returns says the provider's page can come back to the daemon by itself.
 	Returns bool `json:"returns"`
 }
+
+// Tailnet is the daemon's place on the user's tailnet.
+type Tailnet struct {
+	Up bool `json:"up"`
+	// Name is its full name there, and URL its web UI.
+	Name string `json:"name,omitempty"`
+	URL  string `json:"url,omitempty"`
+	// LoginURL is where to sign it in while it is not up.
+	LoginURL string `json:"loginUrl,omitempty"`
+}
+
+// Port is where a daemon answers frontends of other machines.
+const Port = 7879
 
 type AgyStatus struct {
 	Connected bool   `json:"connected"`

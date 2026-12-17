@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon"
+	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -191,6 +192,20 @@ func serveOnce(args []string) (err error) {
 		restarted.Store(true)
 		cancel()
 	}
+	node, err := startTailnet(serveCtx, store, agentDir, logger)
+	if err != nil {
+		return err
+	}
+	var place *onTailnet
+	var tailnetPlace func() wire.Tailnet
+	if node != nil {
+		defer base.JoinErr(&err, func() error {
+			cancel()
+			return node.Close()
+		})
+		place = &onTailnet{node: node, log: logger}
+		tailnetPlace = place.place
+	}
 	server := daemon.New(daemon.Options{
 		Core:     c,
 		Settings: store,
@@ -201,6 +216,7 @@ func serveOnce(args []string) (err error) {
 		Logger:   logger,
 		Stop:     cancel,
 		Build:    version,
+		Tailnet:  tailnetPlace,
 	})
 	sock := socketPath(agentDir)
 	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -228,14 +244,18 @@ func serveOnce(args []string) (err error) {
 			logger.Info("restored the runs that were going on", "runs", len(restored))
 		}
 	})
+	var web *webServer
 	if !cfg.noWeb {
-		web, err := startWeb(serveCtx, c, store, agentDir, home, agySource, logger, ask)
+		web, err = startWeb(c, store, agentDir, home, agySource, logger, ask)
 		if err != nil {
 			cancel()
 			wg.Wait()
 			return err
 		}
-		wg.Go(func() { serveErr <- web() })
+		wg.Go(func() { serveErr <- web.serve(serveCtx, web.ln, web.handler()) })
+	}
+	if place != nil {
+		wg.Go(func() { place.serve(serveCtx, server, web) })
 	}
 	select {
 	case err = <-serveErr:
@@ -244,6 +264,9 @@ func serveOnce(args []string) (err error) {
 	}
 	wg.Wait()
 	server.Wait()
+	if web != nil {
+		web.ui.Close()
+	}
 	if removeErr := os.Remove(sock); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		logger.Warn("remove the socket", "socket", sock, "error", removeErr)
 	}
@@ -260,8 +283,8 @@ func agyClientID() string {
 	return settings.AgyConsumerClientID
 }
 
-// startWeb listens for the web UI and returns what serves it until ctx ends.
-func startWeb(ctx context.Context, c *core.Core, store *settings.Store, agentDir, home string, agy *settings.AgySource, logger *slog.Logger, restart func()) (func() error, error) {
+// startWeb makes the web UI and listens for it on this machine.
+func startWeb(c *core.Core, store *settings.Store, agentDir, home string, agy *settings.AgySource, logger *slog.Logger, restart func()) (*webServer, error) {
 	modelCfg, err := store.ModelConfig()
 	if err != nil {
 		return nil, err
@@ -321,27 +344,29 @@ func startWeb(ctx context.Context, c *core.Core, store *settings.Store, agentDir
 		return nil, fmt.Errorf("listen for the web UI on %s: %w", addr, err)
 	}
 	logger.Info("endmin web UI listening", "addr", ln.Addr().String())
-	httpServer := &http.Server{Handler: web.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	httpServer.RegisterOnShutdown(web.Shutdown)
-	return func() error {
-		done := make(chan error, 1)
-		var wg sync.WaitGroup
-		wg.Go(func() { done <- httpServer.Serve(ln) })
-		var err error
-		select {
-		case err = <-done:
-		case <-ctx.Done():
-			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			err = httpServer.Shutdown(shutdownCtx)
-			cancel()
-			wg.Wait()
-		}
-		web.Close()
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	}, nil
+	return &webServer{ui: web, ln: ln}, nil
+}
+
+// serve answers ln with handler until ctx ends.
+func (w *webServer) serve(ctx context.Context, ln net.Listener, handler http.Handler) error {
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	server.RegisterOnShutdown(w.ui.Shutdown)
+	done := make(chan error, 1)
+	var wg sync.WaitGroup
+	wg.Go(func() { done <- server.Serve(ln) })
+	var err error
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		err = server.Shutdown(shutdownCtx)
+		cancel()
+		wg.Wait()
+	}
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 func warnAddress(logger *slog.Logger, addr string) {

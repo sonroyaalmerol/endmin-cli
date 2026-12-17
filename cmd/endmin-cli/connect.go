@@ -6,9 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +18,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
 )
+
+const remoteUsage = "use the daemon of another machine: its name on your tailnet, or host:port"
 
 // startWait is how long a frontend waits for a daemon it started to answer.
 const startWait = 30 * time.Second
@@ -28,9 +32,43 @@ func dialer(agentDir string) func(context.Context) (net.Conn, error) {
 	}
 }
 
-// connect links to the daemon of agentDir, starting one when none answers.
-func connect(ctx context.Context, agentDir, name string) (*client.Client, error) {
-	opts := client.Options{Dial: dialer(agentDir), Name: name}
+// where is the daemon a frontend goes to: that of an agent directory of this
+// machine, or one on another machine.
+type where struct {
+	agentDir string
+	remote   string
+}
+
+// connectRemote links to the daemon of another machine, which this one
+// reaches over its own Tailscale or any other network.
+func connectRemote(ctx context.Context, host, name string, logger *slog.Logger) (*client.Client, error) {
+	addr := host
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		addr = net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(wire.Port))
+	}
+	c, err := client.Dial(ctx, client.Options{Name: name, Compress: true, Logger: logger, Dial: func(ctx context.Context) (net.Conn, error) {
+		d := net.Dialer{Timeout: 15 * time.Second}
+		return d.DialContext(ctx, "tcp", addr)
+	}})
+	switch {
+	case err == nil:
+		return c, nil
+	case errors.Is(err, wire.ErrVersion):
+		return nil, fmt.Errorf("%w; update endmin-cli here or on %s", err, host)
+	case errors.Is(err, wire.ErrDisconnected):
+		return nil, fmt.Errorf("%s hung up: your tailnet login may not be allowed in; see tailscale.allow there", host)
+	}
+	return nil, fmt.Errorf("reach the daemon on %s: %w", addr, err)
+}
+
+// connect links to the daemon at to, starting one when none answers on this
+// machine.
+func connect(ctx context.Context, to where, name string, logger *slog.Logger) (*client.Client, error) {
+	if to.remote != "" {
+		return connectRemote(ctx, to.remote, name, logger)
+	}
+	agentDir := to.agentDir
+	opts := client.Options{Dial: dialer(agentDir), Name: name, Logger: logger}
 	c, err := client.Dial(ctx, opts)
 	if err == nil {
 		return c, nil
@@ -122,6 +160,20 @@ func daemonStatus(args []string, out io.Writer) (err error) {
 		return err
 	}
 	hello := c.Hello()
+	place := c.Config().Tailnet
+	defer func() {
+		if err != nil || place == nil {
+			return
+		}
+		switch {
+		case place.Up:
+			_, err = fmt.Fprintf(out, "tailnet: %s\n  web UI: %s\n  terminal: endmin-cli --remote %s\n", place.Name, place.URL, place.Name)
+		case place.LoginURL != "":
+			_, err = fmt.Fprintf(out, "tailnet: sign in at %s\n", place.LoginURL)
+		default:
+			_, err = fmt.Fprintln(out, "tailnet: connecting")
+		}
+	}()
 	_, err = fmt.Fprintf(out, "running for %s\nrelease: %s\nweb UI: %s\nruns: %d\n", hello.AgentDir, hello.Build, webURL(c), len(c.Runs()))
 	return err
 }
@@ -148,6 +200,7 @@ func runWeb(args []string) (err error) {
 	flags := flag.NewFlagSet("endmin-cli web", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	dir := flags.String("agent-dir", "", "agent state directory")
+	remote := flags.String("remote", "", remoteUsage)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -157,7 +210,7 @@ func runWeb(args []string) (err error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), startWait+5*time.Second)
 	defer cancel()
-	c, err := connect(ctx, agentDir, "web")
+	c, err := connect(ctx, where{agentDir: agentDir, remote: *remote}, "web", nil)
 	if err != nil {
 		return err
 	}
@@ -173,6 +226,9 @@ func runWeb(args []string) (err error) {
 }
 
 func webURL(c *client.Client) string {
+	if place := c.Config().Tailnet; !c.Local() && place != nil && place.URL != "" {
+		return place.URL
+	}
 	addr := "127.0.0.1:7878"
 	for _, entry := range c.Config().Settings {
 		if entry.Key == "web.addr" && entry.Value != "" {

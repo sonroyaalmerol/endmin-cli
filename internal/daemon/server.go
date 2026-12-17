@@ -30,6 +30,8 @@ type Options struct {
 	Logger   *slog.Logger
 	// Poll is how often a topic is looked at for changes; zero is a second.
 	Poll time.Duration
+	// Tailnet tells where the daemon is on the tailnet; nil when it is not to be.
+	Tailnet func() wire.Tailnet
 	// Stop ends the daemon when a frontend asks it to; nil refuses.
 	Stop func()
 	// Build is the daemon's release, told to frontends.

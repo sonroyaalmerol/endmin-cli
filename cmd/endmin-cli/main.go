@@ -98,7 +98,7 @@ func printVersion() error {
 func usage() error {
 	_, err := fmt.Fprintln(os.Stderr, `usage: endmin-cli [flags] [prompt]
        endmin-cli daemon [run|install|uninstall|status|stop] [--agent-dir <path>]
-       endmin-cli web [--agent-dir <path>]
+       endmin-cli web [--agent-dir <path>] [--remote <host>]
        endmin-cli mcp-bridge --socket <path>
        endmin-cli workflow export [--all] [--agent-dir <path>] <run-id> <dir>
        endmin-cli workflow ls [--agent-dir <path>] <vpath>
@@ -122,10 +122,10 @@ flags:
   --tui                    force the interactive terminal UI
   -c, --continue           resume the most recent terminal session in the working directory
   -r, --resume             pick a past terminal session to resume
-  --cwd <path>             working directory for the terminal UI (default: the current directory)
+  --remote <host>          use the daemon of another machine: its name on your tailnet, or host:port
+  --cwd <path>             working directory for the terminal UI, on the daemon's machine
+                           (default: the current directory, or with --remote the home folder)
   --model <name>           default model, named <provider>/<id> (default: the settings db)
-  --acp-command <cmd>      register an ephemeral acp provider that runs cmd
-  --acp-arg <arg>          argument for --acp-command, repeatable
   --effort <name>          default effort level (default: the settings db)
   --add-dir <path>         additional working directory, repeatable (default: the settings db)`)
 	return err
@@ -244,6 +244,7 @@ func runServe(args []string) (err error) {
 	rpcMode := flags.Bool("rpc", false, "force the JSON-RPC protocol over stdin and stdout")
 	tuiMode := flags.Bool("tui", false, "force the interactive terminal UI")
 	cwd := flags.String("cwd", "", "working directory for the terminal UI (default: the current directory)")
+	remote := flags.String("remote", "", remoteUsage)
 	var continueSession, resumeSession bool
 	registerResumeFlags(flags, &continueSession, &resumeSession)
 	if err := flags.Parse(args); err != nil {
@@ -264,15 +265,16 @@ func runServe(args []string) (err error) {
 		return err
 	}
 	flagModel := spec.NormalizeModelKey(*modelFlag)
+	to := where{agentDir: agentDirPath, remote: strings.TrimSpace(*remote)}
 	if mode == serveTUI {
-		return runFrontend(flags, agentDirPath, *cwd, flagModel, strings.Join(flags.Args(), " "), continueSession, resumeSession)
+		return runFrontend(flags, to, *cwd, flagModel, strings.Join(flags.Args(), " "), continueSession, resumeSession)
 	}
 	// JSON-RPC on stdin and stdout is one more frontend of the daemon.
 	ctx, stop := signal.NotifyContext(context.Background(), serveSignals()...)
 	defer stop()
 	connectCtx, cancel := context.WithTimeout(ctx, startWait+5*time.Second)
 	defer cancel()
-	c, err := connect(connectCtx, agentDirPath, "rpc")
+	c, err := connect(connectCtx, to, "rpc", nil)
 	if err != nil {
 		return err
 	}
@@ -312,27 +314,32 @@ func checkFrontendFlags(flags *flag.FlagSet) error {
 	return err
 }
 
-// runFrontend runs the terminal UI on the daemon of agentDir.
-func runFrontend(flags *flag.FlagSet, agentDir, cwd, pin, prompt string, cont, res bool) (err error) {
-	logFile, err := openTUILog(agentDir)
+// runFrontend runs the terminal UI on the daemon at to.
+func runFrontend(flags *flag.FlagSet, to where, cwd, pin, prompt string, cont, res bool) (err error) {
+	logFile, err := openTUILog(to.agentDir)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, logFile.Close()) }()
 	ctx, stop := signal.NotifyContext(context.Background(), tuiSignals()...)
 	defer stop()
-	if cwd == "" {
-		if cwd, err = os.Getwd(); err != nil {
-			return err
-		}
+	here, err := os.Getwd()
+	if err != nil {
+		return err
 	}
 	connectCtx, cancel := context.WithTimeout(ctx, startWait+5*time.Second)
 	defer cancel()
-	c, err := connect(connectCtx, agentDir, "tui")
+	c, err := connect(connectCtx, to, "tui", slog.New(slog.NewTextHandler(logFile, nil)))
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, c.Close()) }()
+	if cwd == "" {
+		// The folder is one of the daemon's machine, which has none of ours.
+		if cwd = here; to.remote != "" {
+			cwd = c.Hello().Home
+		}
+	}
 	// The terminal reads all of these from the copy the daemon keeps current.
 	for _, topic := range []struct{ name, key string }{
 		{wire.TopicConfig, ""}, {wire.TopicSessions, ""}, {wire.TopicRuns, ""}, {wire.TopicWorkspace, cwd},
@@ -379,6 +386,8 @@ func runFrontend(flags *flag.FlagSet, agentDir, cwd, pin, prompt string, cont, r
 		Continue: cont,
 		Resume:   res,
 		AgentDir: c.Hello().AgentDir,
+		LocalDir: here,
+		Notices:  c.Notices(),
 		Config:   c.ConfigService(),
 		OpenURL:  desktop.OpenURL,
 		Copy:     desktop.Copy,

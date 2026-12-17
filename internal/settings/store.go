@@ -21,10 +21,12 @@ import (
 )
 
 const (
-	DBName       = "settings.db"
-	SecretBrave  = "brave"
-	secretPrefix = "provider/"
-	filePerm     = 0o600
+	DBName      = "settings.db"
+	SecretBrave = "brave"
+	// SecretTailscale joins the daemon to a tailnet.
+	SecretTailscale = "tailscale.authkey"
+	secretPrefix    = "provider/"
+	filePerm        = 0o600
 
 	nsMeta                 = "meta"
 	nsValues               = "values"
@@ -395,7 +397,7 @@ func blankDoc(raw []byte) bool {
 }
 
 func checkSecretName(name string) error {
-	if name == SecretBrave {
+	if name == SecretBrave || name == SecretTailscale {
 		return nil
 	}
 	rest, ok := strings.CutPrefix(name, secretPrefix)

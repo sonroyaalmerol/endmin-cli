@@ -367,6 +367,10 @@ func (c *conn) login(name string) settings.OAuthLogin {
 func (s *Server) config(_ context.Context) wire.Config {
 	svc := s.opts.Config
 	out := wire.Config{Errors: map[string]string{}}
+	if s.opts.Tailnet != nil {
+		place := s.opts.Tailnet()
+		out.Tailnet = &place
+	}
 	if svc == nil {
 		out.Errors["settings"] = errNoConfig.Error()
 		return out

@@ -24,6 +24,8 @@ type Options struct {
 	// AuthKey joins the node without a login in the browser; empty logs the
 	// link to sign in with instead.
 	AuthKey string
+	// ControlURL is the server that runs the tailnet; empty is Tailscale's.
+	ControlURL string
 	// Allow are the logins let in; empty lets in the login that owns the node.
 	Allow  []string
 	Logger *slog.Logger
@@ -54,11 +56,12 @@ func Start(ctx context.Context, opts Options) (*Node, error) {
 	}
 	n := &Node{allow: opts.Allow, log: opts.Logger, ctx: ctx, ready: make(chan struct{})}
 	n.srv = &tsnet.Server{
-		Dir:      opts.Dir,
-		Hostname: opts.Hostname,
-		AuthKey:  opts.AuthKey,
-		Logf:     func(string, ...any) {},
-		UserLogf: n.userLog,
+		Dir:        opts.Dir,
+		Hostname:   opts.Hostname,
+		AuthKey:    opts.AuthKey,
+		ControlURL: opts.ControlURL,
+		Logf:       func(string, ...any) {},
+		UserLogf:   n.userLog,
 	}
 	if err := n.srv.Start(); err != nil {
 		return nil, err
@@ -75,8 +78,9 @@ func Start(ctx context.Context, opts Options) (*Node, error) {
 // userLog keeps the sign-in link tsnet tells the user about.
 func (n *Node) userLog(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
-	if i := strings.Index(line, "https://login.tailscale.com/"); i >= 0 {
-		link := strings.Fields(line[i:])[0]
+	// "To start this tsnet server, restart with TS_AUTHKEY set, or go to: URL"
+	if _, link, ok := strings.Cut(line, "go to: "); ok {
+		link = strings.TrimSpace(link)
 		n.mu.Lock()
 		n.loginURL = link
 		n.mu.Unlock()
@@ -123,6 +127,9 @@ func (n *Node) Status() (up bool, name, loginURL string) {
 	defer n.mu.Unlock()
 	return n.up, n.dnsName, n.loginURL
 }
+
+// HasCertificate says whether the tailnet offers the node HTTPS.
+func (n *Node) HasCertificate() bool { return len(n.srv.CertDomains()) > 0 }
 
 // Listen accepts on the tailnet only the connections of allowed logins.
 func (n *Node) Listen(addr string) (net.Listener, error) {

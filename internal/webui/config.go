@@ -101,6 +101,12 @@ var configGroupSpecs = []configGroupSpec{
 		Keys:        []string{"web.addr", "web.max_runs", "fs.advertise", "web.remote_config_writes"},
 	},
 	{
+		ID:          "tailscale",
+		Title:       "Tailscale",
+		Description: "Reach this daemon from your other devices.",
+		Keys:        []string{"tailscale.enabled", "tailscale.hostname", "tailscale.allow", "tailscale.control_url"},
+	},
+	{
 		ID:          "logging",
 		Title:       "Logging",
 		Description: "Server log verbosity.",
@@ -304,6 +310,22 @@ func (s *Server) liveDefaults() liveDefaults {
 	return out
 }
 
+type trustedKey struct{}
+
+// Trusted serves h to clients known to be the user, though on another
+// machine, such as those a tailnet let in: they may do what a client on this
+// machine may.
+func Trusted(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), trustedKey{}, true)))
+	})
+}
+
+func trusted(r *http.Request) bool {
+	known, ok := r.Context().Value(trustedKey{}).(bool)
+	return ok && known || loopbackRemote(r.RemoteAddr)
+}
+
 func loopbackRemote(addr string) bool {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil {
@@ -317,7 +339,7 @@ func (s *Server) remoteConfigWritable(r *http.Request) bool {
 	if s.opts.Settings == nil {
 		return false
 	}
-	if loopbackRemote(r.RemoteAddr) {
+	if trusted(r) {
 		return true
 	}
 	allow, err := s.opts.Settings.Bool(settingsRemoteWrites)
@@ -336,7 +358,7 @@ func (s *Server) configWritable(r *http.Request, key string) bool {
 	if !ok {
 		return false
 	}
-	if loopbackRemote(r.RemoteAddr) {
+	if trusted(r) {
 		return true
 	}
 	if !def.RemoteWritable {
@@ -426,7 +448,7 @@ func (s *Server) configEntryWritable(r *http.Request, key string) bool {
 	if !s.remoteConfigWritable(r) {
 		return false
 	}
-	if loopbackRemote(r.RemoteAddr) {
+	if trusted(r) {
 		return s.configWritable(r, key)
 	}
 	def, ok := settings.Lookup(key)
@@ -639,8 +661,8 @@ func (s *Server) configSecretRow(r *http.Request, name string) views.ConfigSecre
 }
 
 func (s *Server) configSecretNames() ([]string, error) {
-	names := []string{settings.SecretBrave}
-	seen := map[string]bool{settings.SecretBrave: true}
+	names := []string{settings.SecretBrave, settings.SecretTailscale}
+	seen := map[string]bool{settings.SecretBrave: true, settings.SecretTailscale: true}
 	if cfg, err := s.opts.Settings.ModelConfig(); err == nil {
 		providers := make([]string, 0, len(cfg.Providers))
 		for provider := range cfg.Providers {
