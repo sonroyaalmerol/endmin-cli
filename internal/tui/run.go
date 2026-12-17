@@ -2,8 +2,6 @@ package tui
 
 import (
 	"context"
-	"io/fs"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -591,59 +589,11 @@ type Config interface {
 const maxFiles = 20000
 
 func defaultFiles(ctx context.Context, cwd string) ([]string, error) {
-	files, err := gitFiles(ctx, cwd)
-	if err == nil && len(files) > 0 {
-		return files, nil
-	}
-	return walkFiles(ctx, cwd)
-}
-
-func gitFiles(ctx context.Context, cwd string) ([]string, error) {
-	files, err := gitx.Open(cwd).Files(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return files[:min(len(files), maxFiles)], nil
-}
-
-func walkFiles(ctx context.Context, cwd string) ([]string, error) {
-	files := make([]string, 0, 512)
-	err := filepath.WalkDir(cwd, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if d.IsDir() {
-			name := d.Name()
-			if path != cwd && (name == ".git" || name == "node_modules") {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		rel, err := filepath.Rel(cwd, path)
-		if err != nil {
-			return nil
-		}
-		files = append(files, filepath.ToSlash(rel))
-		if len(files) >= maxFiles {
-			return fs.SkipAll
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return files, nil
+	return gitx.ListFiles(ctx, cwd, maxFiles)
 }
 
 func defaultBranch(ctx context.Context, cwd string) string {
-	branch, err := gitx.Open(cwd).Branch(ctx)
-	if err != nil || branch == "HEAD" {
-		return ""
-	}
-	return branch
+	return gitx.BranchName(ctx, cwd)
 }
 
 type filesMsg struct {
