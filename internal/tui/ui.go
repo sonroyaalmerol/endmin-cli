@@ -12,7 +12,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const (
@@ -23,18 +22,22 @@ const (
 var effortLevels = []string{"low", "medium", "high"}
 
 type Options struct {
-	Backend  Backend
-	Cwd      string
-	AddDirs  []string
-	Model    string
-	Pin      string
-	Effort   string
-	Prompt   string
-	Version  string
-	Files    func(ctx context.Context, cwd string) ([]string, error)
-	Branch   func(ctx context.Context, cwd string) string
+	Backend Backend
+	Cwd     string
+	AddDirs []string
+	Model   string
+	Pin     string
+	Effort  string
+	Prompt  string
+	Version string
+	Files   func(ctx context.Context, cwd string) ([]string, error)
+	Branch  func(ctx context.Context, cwd string) string
+	// IsDir says whether a folder exists where the runs are.
+	IsDir func(path string) bool
+	// Skills lists the skills that become slash commands in cwd.
+	Skills   func(cwd string) []core.SkillCommand
 	Home     string
-	Sessions *settings.SessionStore
+	Sessions Sessions
 	Continue bool
 	Resume   bool
 	AgentDir string
@@ -118,7 +121,7 @@ type modelState struct {
 
 type sessionState struct {
 	committed     []string
-	journal       *settings.SessionJournal
+	journal       Journal
 	lastCP        []byte
 	journalErr    bool
 	blockCount    int
@@ -160,6 +163,7 @@ type ui struct {
 	awayNext   string
 	filesFn    func(ctx context.Context, cwd string) ([]string, error)
 	branchFn   func(ctx context.Context, cwd string) string
+	isDir      func(path string) bool
 	listenHook func(sub *core.Subscription) tea.Cmd
 	parent     context.Context
 	cancel     context.CancelFunc
@@ -237,6 +241,14 @@ func New(ctx context.Context, opts Options) Model {
 	if a.branchFn == nil {
 		a.branchFn = defaultBranch
 	}
+	a.isDir = opts.IsDir
+	if a.isDir == nil {
+		a.isDir = localIsDir
+	}
+	if a.opts.Skills == nil {
+		agentDir := a.opts.AgentDir
+		a.opts.Skills = func(cwd string) []core.SkillCommand { return core.SkillCommands(agentDir, cwd, nil) }
+	}
 	a.branch = a.branchFn(a.parent, a.opts.Cwd)
 	a.mouse = a.settingValue("tui.mouse") != "off"
 	a.resetWorkflow()
@@ -246,7 +258,7 @@ func New(ctx context.Context, opts Options) Model {
 	a.tr.SetOptions(a.expandTools, a.hideThink)
 	a.tr.SetModelContext(a.model, a.primary)
 	a.ed = newEditor(a.width, a.st)
-	a.comp = newCompleter(withSkills(commandList(), core.SkillCommands(a.opts.AgentDir, a.opts.Cwd, nil)))
+	a.comp = newCompleter(withSkills(commandList(), a.opts.Skills(a.opts.Cwd)))
 	a.listenHook = func(sub *core.Subscription) tea.Cmd {
 		return listen(sub, a.ctx.Done())
 	}

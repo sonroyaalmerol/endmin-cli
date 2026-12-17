@@ -482,7 +482,7 @@ func TestGoldenJournalFixture(t *testing.T) {
 			if err := os.WriteFile(path, raw, 0o600); err != nil {
 				t.Fatalf("write fixture: %v", err)
 			}
-			m, _, _ := newPersistApp(t, Options{Sessions: &settings.SessionStore{Dir: t.TempDir()}})
+			m, _, _ := newPersistApp(t, Options{Sessions: LocalSessions(&settings.SessionStore{Dir: t.TempDir()})})
 			m.resize(width)
 			m.now = func() time.Time { return fixedNow() }
 			m.resumeFrom(path)

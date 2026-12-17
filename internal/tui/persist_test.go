@@ -137,7 +137,7 @@ func TestContinueReplaysAndResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Continue: true})
+	m, backend, _ := newPersistApp(t, Options{Sessions: LocalSessions(store), Cwd: cwd, Continue: true})
 	cmd := m.initialResume()
 	if cmd == nil {
 		t.Fatal("continue should return a command")
@@ -209,7 +209,7 @@ func TestResumeSelectorAndScope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwdA})
+	m, backend, _ := newPersistApp(t, Options{Sessions: LocalSessions(store), Cwd: cwdA})
 	m.ed.setValue("/resume")
 	m = step(t, m, enterKey())
 	if m.ui.topSelector() == nil || m.ui.topSelector().ID() != dialogResume {
@@ -272,7 +272,7 @@ func TestContinueTOCTOUOpenRaceNotices(t *testing.T) {
 		}
 	})
 
-	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Continue: true})
+	m, backend, _ := newPersistApp(t, Options{Sessions: LocalSessions(store), Cwd: cwd, Continue: true})
 	for _, msg := range execCmds(m.resumeFrom(latest.Path)) {
 		m = step(t, m, msg)
 	}
@@ -289,7 +289,7 @@ func TestContinueTOCTOUOpenRaceNotices(t *testing.T) {
 
 func TestResumeSelectorEmpty(t *testing.T) {
 	store := &settings.SessionStore{Dir: t.TempDir()}
-	m, _, _ := newPersistApp(t, Options{Sessions: store})
+	m, _, _ := newPersistApp(t, Options{Sessions: LocalSessions(store)})
 	m.ed.setValue("/resume")
 	m = step(t, m, enterKey())
 	if m.ui.topSelector() != nil {
@@ -302,7 +302,7 @@ func TestResumeSelectorEmpty(t *testing.T) {
 
 func TestShutdownDuringTurnKeepsInterrupted(t *testing.T) {
 	store := &settings.SessionStore{Dir: t.TempDir()}
-	m, _, _ := newPersistApp(t, Options{Sessions: store})
+	m, _, _ := newPersistApp(t, Options{Sessions: LocalSessions(store)})
 	m.ed.setValue("long task")
 	m = step(t, m, enterKey())
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
@@ -325,7 +325,7 @@ func TestShutdownDuringTurnKeepsInterrupted(t *testing.T) {
 func TestResumeInUseKeepsCurrentSession(t *testing.T) {
 	store := &settings.SessionStore{Dir: t.TempDir()}
 	cwd := t.TempDir()
-	m, backend, run := newPersistApp(t, Options{Sessions: store, Cwd: cwd})
+	m, backend, run := newPersistApp(t, Options{Sessions: LocalSessions(store), Cwd: cwd})
 	m.ed.setValue("current task")
 	m = step(t, m, enterKey())
 	if m.journal == nil || m.run == nil {
@@ -389,7 +389,7 @@ func TestResumeInUseKeepsCurrentSession(t *testing.T) {
 
 func TestNestedTurnsKeepJournalInterrupted(t *testing.T) {
 	store := &settings.SessionStore{Dir: t.TempDir()}
-	m, _, _ := newPersistApp(t, Options{Sessions: store})
+	m, _, _ := newPersistApp(t, Options{Sessions: LocalSessions(store)})
 	m.ed.setValue("nested turns")
 	m = step(t, m, enterKey())
 	path := m.journal.Path()
@@ -418,7 +418,7 @@ func TestResumePromptWaitsForPicker(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m, backend, run := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Resume: true, Prompt: "do it now"})
+	m, backend, run := newPersistApp(t, Options{Sessions: LocalSessions(store), Cwd: cwd, Resume: true, Prompt: "do it now"})
 	m = drain(t, m, m.Init())
 	if m.ui.topSelector() == nil || m.ui.topSelector().ID() != dialogResume {
 		t.Fatal("the picker should stay open")
@@ -458,7 +458,7 @@ func TestResumePromptSubmitsWhenPickerCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Resume: true, Prompt: "fresh start"})
+	m, backend, _ := newPersistApp(t, Options{Sessions: LocalSessions(store), Cwd: cwd, Resume: true, Prompt: "fresh start"})
 	m = drain(t, m, m.Init())
 	if m.ui.topSelector() == nil || m.ui.topSelector().ID() != dialogResume {
 		t.Fatal("the picker should stay open")
@@ -485,7 +485,7 @@ func TestSessionInfoCommand(t *testing.T) {
 	}
 
 	store := &settings.SessionStore{Dir: t.TempDir()}
-	m, _, _ = newPersistApp(t, Options{Sessions: store})
+	m, _, _ = newPersistApp(t, Options{Sessions: LocalSessions(store)})
 	m.ed.setValue("hello")
 	m = step(t, m, enterKey())
 	id := m.journal.ID()
@@ -507,7 +507,7 @@ func TestJournalCreateFailureNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &settings.SessionStore{Dir: blocked}
-	m, backend, _ := newPersistApp(t, Options{Sessions: store})
+	m, backend, _ := newPersistApp(t, Options{Sessions: LocalSessions(store)})
 	m.ed.setValue("hello")
 	m = step(t, m, enterKey())
 	if m.journal != nil {
@@ -551,7 +551,7 @@ func TestIntegrationContinueReattachesTheSession(t *testing.T) {
 		Backend:  CoreBackend(c),
 		Cwd:      cwd,
 		Home:     t.TempDir(),
-		Sessions: store,
+		Sessions: LocalSessions(store),
 		Files: func(context.Context, string) ([]string, error) {
 			return []string{"main.go"}, nil
 		},

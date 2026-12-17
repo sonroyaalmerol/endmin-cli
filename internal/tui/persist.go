@@ -2,17 +2,17 @@ package tui
 
 import (
 	"bytes"
-	tea "charm.land/bubbletea/v2"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const (
@@ -316,8 +316,7 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 	}
 	cwd := log.Header.Cwd
 	if cwd != "" {
-		info, statErr := os.Stat(cwd)
-		if statErr != nil || !info.IsDir() {
+		if !a.isDir(cwd) {
 			a.notice("error", "session directory is gone: "+cwd)
 			a.journalFailed(journal.Close(false))
 			return a.commitCmd()

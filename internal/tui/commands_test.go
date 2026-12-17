@@ -41,7 +41,7 @@ func TestLocalCommand(t *testing.T) {
 
 func TestNameCommandPersists(t *testing.T) {
 	store := &settings.SessionStore{Dir: t.TempDir()}
-	m, _, _ := newPersistApp(t, Options{Sessions: store})
+	m, _, _ := newPersistApp(t, Options{Sessions: LocalSessions(store)})
 	m = runCommand(t, m, "/name First name")
 	if m.ui.pendingName != "First name" {
 		t.Fatalf("pending name = %q", m.ui.pendingName)
@@ -90,7 +90,7 @@ func TestNameCommandNeedsATitle(t *testing.T) {
 
 func TestSessionInfoShowsNameDriverAndSettings(t *testing.T) {
 	store := &settings.SessionStore{Dir: t.TempDir()}
-	m, _, _ := newPersistApp(t, Options{Sessions: store, AgentDir: t.TempDir()})
+	m, _, _ := newPersistApp(t, Options{Sessions: LocalSessions(store), AgentDir: t.TempDir()})
 	m = runCommand(t, m, "/name Named session")
 	m = runCommand(t, m, "/session")
 	text := strings.Join(m.committed, "\n")
@@ -140,7 +140,7 @@ func TestExportDefaultPathRefusesOverwrite(t *testing.T) {
 		t.Fatalf("create journal: %v", err)
 	}
 	t.Cleanup(func() { _ = journal.Close(false) })
-	m, _, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd})
+	m, _, _ := newPersistApp(t, Options{Sessions: LocalSessions(store), Cwd: cwd})
 	m.ui.journal = journal
 	m.committed = []string{"hello"}
 	m = runCommand(t, m, "/export")
