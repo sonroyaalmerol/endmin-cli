@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 )
 
 const (
@@ -79,14 +79,23 @@ func storeState(key string, st *state) {
 // worktreeSignature fingerprints the files a graph build would read, so a stale
 // cache entry is dropped instead of answering from an older tree.
 func worktreeSignature(ctx context.Context, root string, env []string) (string, string) {
-	head := gitOutput(ctx, root, env, "rev-parse", "HEAD")
-	if head == "" {
+	g := gitx.Open(root, gitx.WithEnv(env))
+	head, err := g.Head(ctx)
+	if err != nil {
 		return "walk:" + walkSignature(root), ""
 	}
-	status := gitOutput(ctx, root, env, "status", "--porcelain", "-z")
+	entries, err := g.Status(ctx)
+	if err != nil {
+		entries = nil
+	}
 	var fingerprint []byte
-	fingerprint = append(fingerprint, status...)
-	for _, path := range porcelainPaths(status) {
+	var paths []string
+	for _, entry := range entries {
+		fingerprint = fmt.Appendf(fingerprint, "%c%c %s\x00", entry.X, entry.Y, entry.Path)
+		paths = append(paths, entry.Path)
+	}
+	sort.Strings(paths)
+	for _, path := range paths {
 		abs := filepath.Join(root, path)
 		info, err := os.Stat(abs)
 		if err != nil {
@@ -96,33 +105,6 @@ func worktreeSignature(ctx context.Context, root string, env []string) (string, 
 	}
 	sum := sha256.Sum256(fingerprint)
 	return head + ":" + hex.EncodeToString(sum[:]), head
-}
-
-func porcelainPaths(status string) []string {
-	var out []string
-	for field := range strings.SplitSeq(status, "\x00") {
-		if len(field) <= 3 {
-			continue
-		}
-		path := field[3:]
-		if path == "" || strings.HasSuffix(path, "/") {
-			continue
-		}
-		out = append(out, path)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func gitOutput(ctx context.Context, root string, env []string, args ...string) string {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = root
-	cmd.Env = env
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }
 
 func walkSignature(root string) string {

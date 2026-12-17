@@ -4,13 +4,13 @@ import (
 	"context"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -56,12 +56,19 @@ func projectFacts(ctx context.Context, cwd string, env []string) string {
 	}
 	var b base.TextBuffer
 	b.Addf("Project: %s\n", cwd)
-	if branch := git(ctx, cwd, env, "rev-parse", "--abbrev-ref", "HEAD"); branch != "" {
-		b.Addf("Git: branch %s at %s", branch, git(ctx, cwd, env, "log", "-1", "--format=%h %s"))
-		if changed := git(ctx, cwd, env, "status", "--porcelain"); changed != "" {
-			b.Addf(", %d files changed and not committed", strings.Count(changed, "\n")+1)
+	ctx, cancel := context.WithTimeout(ctx, gitFacts)
+	defer cancel()
+	g := gitx.Open(cwd, gitx.WithEnv(append(os.Environ(), env...)))
+	if branch, err := g.Branch(ctx); err == nil && branch != "" {
+		at := ""
+		if commits, err := g.Log(ctx, "", 1); err == nil && len(commits) == 1 {
+			at = commits[0].Hash[:min(len(commits[0].Hash), 7)] + " " + commits[0].Subject
 		}
-		if remote := git(ctx, cwd, env, "remote", "get-url", "origin"); remote != "" {
+		b.Addf("Git: branch %s at %s", branch, at)
+		if changed, err := g.Status(ctx); err == nil && len(changed) > 0 {
+			b.Addf(", %d files changed and not committed", len(changed))
+		}
+		if remote := g.Remote(ctx, "origin"); remote != "" {
 			b.Addf(", origin %s", remote)
 		}
 		b.Add("\n")
@@ -70,18 +77,6 @@ func projectFacts(ctx context.Context, cwd string, env []string) string {
 		b.Addf("Files that say how it is built and deployed: %s\n", strings.Join(found, ", "))
 	}
 	return strings.TrimSpace(b.String())
-}
-
-func git(ctx context.Context, cwd string, env []string, args ...string) string {
-	ctx, cancel := context.WithTimeout(ctx, gitFacts)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
-	cmd.Dir, cmd.Env = cwd, append(os.Environ(), env...)
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }
 
 // shippingFiles finds the shipping files and Kubernetes manifests near the top

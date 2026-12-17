@@ -87,6 +87,43 @@ func (g *Git) goToplevel() (string, error) {
 	return root, err
 }
 
+// goCommonDir reads where the Git directory is from the .git of the root: a
+// directory, or a file that names one, which may name a common one.
+func (g *Git) goCommonDir() (string, error) {
+	_, root, err := g.repo()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(root, ".git")
+	if data, err := os.ReadFile(dir); err == nil {
+		target := strings.TrimSpace(strings.TrimPrefix(string(data), "gitdir:"))
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(root, target)
+		}
+		dir = target
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "commondir")); err == nil {
+		common := strings.TrimSpace(string(data))
+		if !filepath.IsAbs(common) {
+			common = filepath.Join(dir, common)
+		}
+		dir = common
+	}
+	return filepath.Clean(dir), nil
+}
+
+func (g *Git) goRemote(name string) string {
+	repo, _, err := g.repo()
+	if err != nil {
+		return ""
+	}
+	remote, err := repo.Remote(name)
+	if err != nil || len(remote.Config().URLs) == 0 {
+		return ""
+	}
+	return remote.Config().URLs[0]
+}
+
 func (g *Git) goHead() (string, error) {
 	repo, _, err := g.repo()
 	if err != nil {

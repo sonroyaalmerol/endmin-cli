@@ -87,6 +87,12 @@ func TestGoGitAnswersAsGitDoes(t *testing.T) {
 	other, _ := filepath.EvalSymlinks(b)
 	same(t, "toplevel", resolved, other, errA, errB)
 
+	cd1, errA := cli.CommonDir(ctx)
+	cd2, errB := gogit.CommonDir(ctx)
+	r1, _ := filepath.EvalSymlinks(cd1)
+	r2, _ := filepath.EvalSymlinks(cd2)
+	same(t, "common dir", r1, r2, errA, errB)
+
 	h1, errA := cli.Head(ctx)
 	h2, errB := gogit.Head(ctx)
 	same(t, "head", h1, h2, errA, errB)
@@ -165,5 +171,23 @@ func TestCommitTakesOnlyTheFilesItNames(t *testing.T) {
 		if !reflect.DeepEqual(status, want) {
 			t.Errorf("cli=%v status after commit: %+v", useCLI, status)
 		}
+	}
+}
+
+// git before 2.31 rejects --path-format and answers relative to the
+// directory it ran in.
+func TestCommonDirOnOldGit(t *testing.T) {
+	dir := t.TempDir()
+	calls := 0
+	g := Open(filepath.Join(dir, "sub"), WithExec(func(_ context.Context, _ string, _ []string, _ []byte, args ...string) ([]byte, error) {
+		calls++
+		if slices.Contains(args, "--path-format=absolute") {
+			return nil, os.ErrInvalid
+		}
+		return []byte("../.git\n"), nil
+	}))
+	got, err := g.CommonDir(context.Background())
+	if err != nil || got != filepath.Join(dir, ".git") || calls != 2 {
+		t.Fatalf("CommonDir = %q, %v after %d calls", got, err, calls)
 	}
 }

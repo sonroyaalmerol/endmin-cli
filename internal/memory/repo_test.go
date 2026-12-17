@@ -112,59 +112,5 @@ func TestResolveRepoIDNonGitIsDeterministic(t *testing.T) {
 
 // TestResolveRepoIDRelativeGitFallback exercises the code path used by git older
 // than 2.31, which rejects --path-format and prints a path relative to the work
-// tree instead of an absolute common directory.
-func TestResolveRepoIDRelativeGitFallback(t *testing.T) {
-	repo := resolveLinks(t.TempDir())
-	sub := filepath.Join(repo, "sub")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	absolute, err := filepath.Abs(filepath.Join(repo, ".git"))
-	if err != nil {
-		t.Fatalf("abs: %v", err)
-	}
-	oldGit := func(dir string, args ...string) (string, error) {
-		if len(args) > 0 && args[0] == "--path-format=absolute" {
-			t.Fatalf("old git fallback still used --path-format: %v", args)
-		}
-		if len(args) == 3 && args[0] == "rev-parse" && args[1] == "--path-format=absolute" {
-			return "", os.ErrInvalid
-		}
-		// A relative common dir, exactly what old git prints from a subdirectory.
-		return "../.git\n", nil
-	}
-	identity, err := resolveRepoID(sub, oldGit)
-	if err != nil {
-		t.Fatalf("resolveRepoID: %v", err)
-	}
-	if !identity.IsGit {
-		t.Fatalf("identity = %+v, want git", identity)
-	}
-	if want := identityID("git:" + resolveLinks(absolute)); identity.ID != want {
-		t.Fatalf("id = %q, want %q", identity.ID, want)
-	}
-}
 
 // TestResolveRepoIDAbsoluteGitPreferred proves the modern invocation is tried
-// first so the relative fallback only runs on old git.
-func TestResolveRepoIDAbsoluteGitPreferred(t *testing.T) {
-	common := filepath.Join(t.TempDir(), "common.git")
-	calls := 0
-	runner := func(_ string, args ...string) (string, error) {
-		calls++
-		if len(args) == 3 && args[1] == "--path-format=absolute" {
-			return common + "\n", nil
-		}
-		return "", os.ErrInvalid
-	}
-	identity, err := resolveRepoID(t.TempDir(), runner)
-	if err != nil {
-		t.Fatalf("resolveRepoID: %v", err)
-	}
-	if calls != 1 {
-		t.Fatalf("git calls = %d, want only the absolute form", calls)
-	}
-	if want := identityID("git:" + common); identity.ID != want {
-		t.Fatalf("id = %q, want %q", identity.ID, want)
-	}
-}

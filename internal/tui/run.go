@@ -1,17 +1,18 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"io/fs"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func (a *ui) working() bool {
@@ -598,23 +599,11 @@ func defaultFiles(ctx context.Context, cwd string) ([]string, error) {
 }
 
 func gitFiles(ctx context.Context, cwd string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "ls-files", "--cached", "--others", "--exclude-standard")
-	cmd.Dir = cwd
-	out, err := cmd.Output()
+	files, err := gitx.Open(cwd).Files(ctx)
 	if err != nil {
 		return nil, err
 	}
-	files := make([]string, 0, 256)
-	for _, line := range strings.Split(string(out), "\n") {
-		if line == "" {
-			continue
-		}
-		files = append(files, line)
-		if len(files) >= maxFiles {
-			break
-		}
-	}
-	return files, nil
+	return files[:min(len(files), maxFiles)], nil
 }
 
 func walkFiles(ctx context.Context, cwd string) ([]string, error) {
@@ -650,14 +639,8 @@ func walkFiles(ctx context.Context, cwd string) ([]string, error) {
 }
 
 func defaultBranch(cwd string) string {
-	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
-	cmd.Dir = cwd
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	branch := strings.TrimSpace(string(out))
-	if branch == "HEAD" {
+	branch, err := gitx.Open(cwd).Branch(context.Background())
+	if err != nil || branch == "HEAD" {
 		return ""
 	}
 	return branch

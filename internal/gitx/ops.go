@@ -55,6 +55,47 @@ func (g *Git) Toplevel(ctx context.Context) (string, error) {
 	return out, nil
 }
 
+// CommonDir is the Git directory the working tree holding Dir shares with
+// its other worktrees, absolute.
+func (g *Git) CommonDir(ctx context.Context) (string, error) {
+	if !g.cli {
+		return g.goCommonDir()
+	}
+	if out, err := g.text(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil && filepath.IsAbs(firstLine(out)) {
+		return filepath.Clean(firstLine(out)), nil
+	}
+	// git before 2.31 knows no --path-format and answers from Dir.
+	out, err := g.text(ctx, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNoRepository, err)
+	}
+	dir := firstLine(out)
+	if dir == "" {
+		return "", ErrNoRepository
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(g.Dir, dir)
+	}
+	return filepath.Clean(dir), nil
+}
+
+// Remote is the URL of a remote, or empty when there is none.
+func (g *Git) Remote(ctx context.Context, name string) string {
+	if !g.cli {
+		return g.goRemote(name)
+	}
+	out, err := g.text(ctx, "remote", "get-url", "--", name)
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(line)
+}
+
 // Head is the commit HEAD names.
 func (g *Git) Head(ctx context.Context) (string, error) {
 	if !g.cli {
