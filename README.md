@@ -82,11 +82,13 @@ Other commands worth knowing:
 | `/instructions` | Give standing instructions to every model, or to some |
 | `/memory` | See what is remembered between sessions, and remove it |
 | `/secrets` | See what is hidden from the models, and change it |
-| `/resume` | Open an earlier session |
+| `/resume` | Attach to a run going on, or open an earlier session |
 | `/settings` | Change settings |
 | `/hotkeys` | Show every command and shortcut |
 
 `endmin-cli --help` lists the flags.
+
+**5. Close the terminal whenever you like.** Your runs live in a background daemon that `endmin-cli` starts by itself, and go on without the terminal. `endmin-cli -c` attaches to the run going on in your folder again, and `endmin-cli web` opens the same runs in the browser: whatever you start or answer in one shows in the other. `endmin-cli daemon install` starts the daemon at login. See [the daemon](docs/daemon.md).
 
 ## Coding
 
@@ -147,5 +149,6 @@ API keys can also come from the environment, for example `OPENAI_API_KEY` or `OP
 
 ## More
 
+- [The daemon, its frontends and their protocol](docs/daemon.md)
 - [JSON-RPC mode and Go library](docs/rpc.md)
 - [How it is built, and how to work on it](docs/development.md)
