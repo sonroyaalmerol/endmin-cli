@@ -185,6 +185,12 @@ func (c *conn) handleRun(ctx context.Context, frame wire.Frame) (any, error) {
 		return nil, err
 	}
 	run, err := s.opts.Core.Run(p.RunID)
+	if errors.Is(err, core.ErrNotFound) {
+		// A daemon that just started may not have this run going again yet.
+		if kept, restoreErr := s.opts.Core.Restore(context.WithoutCancel(ctx), p.RunID); restoreErr == nil {
+			run, err = kept, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

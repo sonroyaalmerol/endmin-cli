@@ -471,10 +471,7 @@ func TestAFrontendFollowsItsRunAcrossADaemonRestart(t *testing.T) {
 	if n := len(first); n > 0 {
 		before = first[n-1].Seq
 	}
-	testkit.WaitFor(t, 15*time.Second, func() bool {
-		_, err := e.core.Run(run.ID())
-		return err == nil
-	}, "the run to go on in the new daemon")
+	// At once, before the new daemon has the run going again.
 	if err := run.FollowUp(ctx, "and the tests"); err != nil {
 		t.Fatal(err)
 	}
