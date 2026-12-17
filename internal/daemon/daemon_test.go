@@ -3,6 +3,8 @@ package daemon_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"log/slog"
 	"net"
 	"path/filepath"
@@ -345,5 +347,32 @@ func TestADaemonOfAnotherReleaseSaysSoAndStillStops(t *testing.T) {
 	}
 	if !e.stopped.Load() {
 		t.Fatal("stop without a hello did not stop the daemon")
+	}
+}
+
+func TestAFloodOverASlowLinkArrivesWhole(t *testing.T) {
+	chunks := make([]string, 1500)
+	var want strings.Builder
+	for i := range chunks {
+		chunks[i] = fmt.Sprintf("w%d ", i)
+		want.WriteString(chunks[i])
+	}
+	e := newEnv(t, testkit.Script{MessageChunks: chunks})
+	e.delay = 20 * time.Millisecond
+	c := e.client(t)
+	run, err := c.Start(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := collect(t, run.Subscribe(), "turn_end", 60*time.Second)
+	checkSequence(t, got)
+	var text strings.Builder
+	for _, event := range got {
+		if piece, ok := wire.ChunkText(event); ok && event.Type == "message_chunk" {
+			text.WriteString(piece)
+		}
+	}
+	if text.String() != want.String() {
+		t.Fatalf("text over a slow link has %d bytes, want %d", text.Len(), want.Len())
 	}
 }
