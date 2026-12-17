@@ -20,6 +20,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
+// Credentials, when set, is how to sign in to a host where git itself is not
+// there to ask its helpers.
+var Credentials func(host string) (user, password string, ok bool)
+
 // noPrompt keeps git from waiting on a password prompt nobody sees.
 var noPrompt = []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=" + os.DevNull, "SSH_ASKPASS=" + os.DevNull}
 
@@ -366,6 +370,11 @@ func authFor(rawURL string) transport.AuthMethod {
 	case "http", "https":
 		if endpoint.User != "" && endpoint.Password != "" {
 			return &transporthttp.BasicAuth{Username: endpoint.User, Password: endpoint.Password}
+		}
+		if Credentials != nil {
+			if user, password, ok := Credentials(endpoint.Host); ok {
+				return &transporthttp.BasicAuth{Username: user, Password: password}
+			}
 		}
 		return storedCredentials(endpoint.Host)
 	}
