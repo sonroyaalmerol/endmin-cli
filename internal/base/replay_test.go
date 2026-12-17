@@ -1,16 +1,19 @@
 package base
 
-import "testing"
+import (
+	"sync"
+	"testing"
+)
 
 func TestReplayKeepsEverythingInOrder(t *testing.T) {
-	live := make(chan int)
-	out := Replay([]int{1, 2}, live, nil)
-	go func() {
-		for i := 3; i <= 1000; i++ {
-			live <- i
-		}
-		close(live)
-	}()
+	live := make(chan int, 1000)
+	for i := 3; i <= 1000; i++ {
+		live <- i
+	}
+	close(live)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	out := Replay(&wg, []int{1, 2}, live, nil)
 	want := 1
 	for got := range out {
 		if got != want {

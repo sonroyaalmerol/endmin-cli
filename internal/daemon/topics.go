@@ -53,7 +53,8 @@ func (h *hub) join(c *conn, params wire.TopicParams) (wire.Raw, error) {
 	h.mu.Lock()
 	t := h.topics[id]
 	if t == nil {
-		ctx, stop := context.WithCancel(context.Background())
+		// A topic outlives the connection that asked for it first.
+		ctx, stop := context.WithCancel(context.WithoutCancel(c.ctx))
 		t = &topic{hub: h, id: id, push: push, key: params.Key, every: every, read: read, kick: make(chan struct{}, 1), stop: stop, sent: map[*conn][]byte{}}
 		h.topics[id] = t
 		h.wg.Go(func() { t.watch(ctx) })

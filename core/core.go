@@ -196,7 +196,7 @@ type Run struct {
 	// histMu orders recording and publishing, so Attach misses nothing.
 	histMu  sync.Mutex
 	history []Event
-	stretch strings.Builder
+	stretch []byte
 	seq     uint64
 
 	wg sync.WaitGroup

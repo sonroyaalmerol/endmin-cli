@@ -1,7 +1,6 @@
 package core
 
 import (
-	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -45,8 +44,8 @@ func (r *Run) Attach() ([]Event, *Subscription) {
 	r.histMu.Lock()
 	defer r.histMu.Unlock()
 	events := append([]Event(nil), r.history...)
-	if r.stretch.Len() > 0 {
-		events[len(events)-1].Data = agent.TextChunk{Content: acp.TextBlock(r.stretch.String())}
+	if len(r.stretch) > 0 {
+		events[len(events)-1].Data = agent.TextChunk{Content: acp.TextBlock(string(r.stretch))}
 	}
 	return events, r.bus.Subscribe()
 }
@@ -56,10 +55,10 @@ func (r *Run) Attach() ([]Event, *Subscription) {
 // r.stretch, so adding a piece copies only the piece.
 func (r *Run) record(event Event) {
 	text, streamed := streamedText(event)
-	if n := len(r.history); n > 0 && streamed && r.stretch.Len() > 0 {
+	if n := len(r.history); n > 0 && streamed && len(r.stretch) > 0 {
 		last := r.history[n-1]
 		if last.Type == event.Type && last.SessionID == event.SessionID {
-			r.stretch.WriteString(text)
+			r.stretch = append(r.stretch, text...)
 			r.history[n-1].Seq = event.Seq
 			return
 		}
@@ -67,16 +66,16 @@ func (r *Run) record(event Event) {
 	r.closeStretch()
 	r.history = append(r.history, event)
 	if streamed {
-		r.stretch.WriteString(text)
+		r.stretch = append(r.stretch, text...)
 	}
 }
 
 func (r *Run) closeStretch() {
-	if r.stretch.Len() == 0 {
+	if len(r.stretch) == 0 {
 		return
 	}
-	r.history[len(r.history)-1].Data = agent.TextChunk{Content: acp.TextBlock(r.stretch.String())}
-	r.stretch = strings.Builder{}
+	r.history[len(r.history)-1].Data = agent.TextChunk{Content: acp.TextBlock(string(r.stretch))}
+	r.stretch = r.stretch[:0]
 }
 
 func streamedText(event Event) (string, bool) {

@@ -652,7 +652,9 @@ func decode(ev core.Event) any {
 	fallback := rawEventData{Type: ev.Type}
 	if encoded, ok := ev.Data.(wire.Raw); ok {
 		raw, unmarshal = encoded, wire.Unmarshal
-		fallback.Raw, _ = cbor.Diagnose(encoded)
+		if text, err := cbor.Diagnose(encoded); err == nil {
+			fallback.Raw = text
+		}
 	} else {
 		var err error
 		if raw, err = json.Marshal(ev.Data); err != nil {

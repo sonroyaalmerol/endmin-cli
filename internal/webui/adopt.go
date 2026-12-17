@@ -25,7 +25,7 @@ func (s *Server) adopt(run *core.Run, task core.Task, started time.Time) *record
 		case <-stop:
 		}
 	})
-	rec := newRecord(base.Replay(history, sub.Events(), stop), run, run.ID(), task, started)
+	rec := newRecord(base.Replay(&s.wg, history, sub.Events(), stop), run, run.ID(), task, started)
 	s.store.add(rec)
 	return rec
 }

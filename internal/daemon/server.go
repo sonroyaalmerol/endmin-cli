@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
@@ -56,7 +57,11 @@ func New(opts Options) *Server {
 // Serve answers every connection ln accepts until ctx ends. local says the
 // connections come from this machine.
 func (s *Server) Serve(ctx context.Context, ln net.Listener, local bool) error {
-	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	stop := context.AfterFunc(ctx, func() {
+		if err := base.IgnoreClosed(ln.Close()); err != nil {
+			s.log.Warn("daemon: close the listener", "error", err)
+		}
+	})
 	defer stop()
 	s.watched.Do(func() { s.wg.Go(func() { s.watchRuns(ctx) }) })
 	for {
@@ -67,7 +72,11 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, local bool) error {
 			}
 			var temporary interface{ Temporary() bool }
 			if errors.As(err, &temporary) && temporary.Temporary() {
-				time.Sleep(50 * time.Millisecond)
+				select {
+				case <-time.After(50 * time.Millisecond):
+				case <-ctx.Done():
+					return nil
+				}
 				continue
 			}
 			return err
@@ -111,11 +120,17 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 	var wg sync.WaitGroup
 	wg.Go(c.write)
 	wg.Go(c.inOrder)
-	stop := context.AfterFunc(ctx, func() { _ = nc.SetReadDeadline(time.Now()) })
+	stop := context.AfterFunc(ctx, func() {
+		if err := nc.SetReadDeadline(time.Now()); err != nil {
+			s.log.Debug("daemon: end a connection", "error", err)
+		}
+	})
 	defer stop()
 	err := c.read()
 	cancel()
-	_ = nc.Close()
+	if closeErr := base.IgnoreClosed(nc.Close()); closeErr != nil {
+		s.log.Debug("daemon: close a connection", "error", closeErr)
+	}
 	wg.Wait()
 	c.wg.Wait()
 	c.cleanup()
@@ -192,7 +207,9 @@ func (c *conn) write() {
 // drainOut sends what is still queued when the connection ends, such as the
 // answer to the request that stopped the daemon.
 func (c *conn) drainOut(w *bufio.Writer) {
-	_ = c.nc.SetWriteDeadline(time.Now().Add(time.Second))
+	if err := c.nc.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		return
+	}
 	for {
 		select {
 		case line := <-c.out:
@@ -200,7 +217,9 @@ func (c *conn) drainOut(w *bufio.Writer) {
 				return
 			}
 		default:
-			_ = w.Flush()
+			if err := w.Flush(); err != nil {
+				c.s.log.Debug("daemon: send the last answers", "error", err)
+			}
 			return
 		}
 	}

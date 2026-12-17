@@ -56,7 +56,7 @@ func connect(ctx context.Context, agentDir, name string) (*client.Client, error)
 }
 
 // startDaemon starts a daemon that outlives this process.
-func startDaemon(agentDir string) error {
+func startDaemon(agentDir string) (err error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -68,7 +68,7 @@ func startDaemon(agentDir string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = logFile.Close() }()
+	defer func() { err = errors.Join(err, logFile.Close()) }()
 	cmd := exec.Command(exe, "daemon", "--agent-dir", agentDir)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.Dir = agentDir
@@ -100,12 +100,12 @@ func reach(args []string, name string) (*client.Client, error) {
 	return c, nil
 }
 
-func daemonStatus(args []string, out io.Writer) error {
+func daemonStatus(args []string, out io.Writer) (err error) {
 	c, err := reach(args, "status")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = c.Close() }()
+	defer func() { err = errors.Join(err, c.Close()) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := c.Watch(ctx, wire.TopicRuns, ""); err != nil {
@@ -119,12 +119,12 @@ func daemonStatus(args []string, out io.Writer) error {
 	return err
 }
 
-func stopDaemon(args []string) error {
+func stopDaemon(args []string) (err error) {
 	c, err := reach(args, "stop")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = c.Close() }()
+	defer func() { err = errors.Join(err, c.Close()) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	err = c.Call(ctx, wire.Stop, nil, nil)
@@ -136,7 +136,7 @@ func stopDaemon(args []string) error {
 
 // runWeb opens the daemon's web UI in the browser, starting the daemon
 // when none runs.
-func runWeb(args []string) error {
+func runWeb(args []string) (err error) {
 	flags := flag.NewFlagSet("endmin-cli web", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	dir := flags.String("agent-dir", "", "agent state directory")
@@ -153,7 +153,7 @@ func runWeb(args []string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = c.Close() }()
+	defer func() { err = errors.Join(err, c.Close()) }()
 	if err := c.Watch(ctx, wire.TopicConfig, ""); err != nil {
 		return err
 	}

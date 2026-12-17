@@ -231,7 +231,9 @@ func serveOnce(args []string) (err error) {
 	}
 	wg.Wait()
 	server.Wait()
-	_ = os.Remove(sock)
+	if removeErr := os.Remove(sock); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+		logger.Warn("remove the socket", "socket", sock, "error", removeErr)
+	}
 	if restarted.Load() && err == nil {
 		return errRestart
 	}
@@ -310,15 +312,16 @@ func startWeb(ctx context.Context, c *core.Core, store *settings.Store, agentDir
 	httpServer.RegisterOnShutdown(web.Shutdown)
 	return func() error {
 		done := make(chan error, 1)
-		go func() { done <- httpServer.Serve(ln) }()
+		var wg sync.WaitGroup
+		wg.Go(func() { done <- httpServer.Serve(ln) })
 		var err error
 		select {
 		case err = <-done:
 		case <-ctx.Done():
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			err = httpServer.Shutdown(shutdownCtx)
 			cancel()
-			<-done
+			wg.Wait()
 		}
 		web.Close()
 		if errors.Is(err, http.ErrServerClosed) {

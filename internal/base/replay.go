@@ -3,71 +3,39 @@ package base
 import "sync"
 
 // Replay is history and then what live carries, on one channel that closes
-// after live does. live is read as fast as it fills, however slowly the
-// channel is read, so nothing it carries waits there to be dropped.
-func Replay[T any](history []T, live <-chan T, stop <-chan struct{}) <-chan T {
+// after live does or stop ends it. live is read as fast as it fills, however
+// slowly the channel is read, so nothing waits in live to be dropped. wg
+// tracks the goroutine that does it.
+func Replay[T any](wg *sync.WaitGroup, history []T, live <-chan T, stop <-chan struct{}) <-chan T {
 	out := make(chan T)
-	var (
-		mu     sync.Mutex
-		queue  = append([]T(nil), history...)
-		closed bool
-		wake   = make(chan struct{}, 1)
-	)
-	signal := func() {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-	}
-	go func() {
-		defer func() {
-			mu.Lock()
-			closed = true
-			mu.Unlock()
-			signal()
-		}()
-		for {
-			select {
-			case value, ok := <-live:
-				if !ok {
-					return
-				}
-				mu.Lock()
-				queue = append(queue, value)
-				mu.Unlock()
-				signal()
-			case <-stop:
-				return
-			}
-		}
-	}()
-	go func() {
+	queue := append([]T(nil), history...)
+	wg.Go(func() {
 		defer close(out)
+		in := live
 		for {
-			mu.Lock()
-			if len(queue) == 0 {
-				done := closed
-				queue = nil
-				mu.Unlock()
-				if done {
-					return
-				}
-				select {
-				case <-wake:
-				case <-stop:
-					return
-				}
-				continue
+			var send chan<- T
+			var next T
+			if len(queue) > 0 {
+				send, next = out, queue[0]
+			} else if in == nil {
+				return
 			}
-			value := queue[0]
-			queue = queue[1:]
-			mu.Unlock()
 			select {
-			case out <- value:
+			case value, ok := <-in:
+				if !ok {
+					in = nil
+					continue
+				}
+				queue = append(queue, value)
+			case send <- next:
+				queue = queue[1:]
+				if len(queue) == 0 {
+					queue = nil
+				}
 			case <-stop:
 				return
 			}
 		}
-	}()
+	})
 	return out
 }

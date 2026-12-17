@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 )
 
@@ -62,16 +63,20 @@ type link struct {
 	out  chan []byte
 	done chan struct{}
 	once sync.Once
+	log  *slog.Logger
 }
 
 func (l *link) close() {
 	l.once.Do(func() {
 		close(l.done)
-		_ = l.nc.Close()
+		if err := base.IgnoreClosed(l.nc.Close()); err != nil {
+			l.log.Debug("daemon client: close the link", "error", err)
+		}
 	})
 }
 
-// Dial links to the daemon and keeps the link up until Close.
+// Dial links to the daemon and keeps the link up until Close; ctx bounds
+// only the first link.
 func Dial(ctx context.Context, opts Options) (*Client, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
@@ -79,7 +84,7 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 	if opts.Name == "" {
 		opts.Name = "frontend"
 	}
-	cctx, cancel := context.WithCancel(context.Background())
+	cctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	c := &Client{
 		opts:    opts,
 		log:     opts.Logger,
@@ -100,8 +105,18 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 	return c, nil
 }
 
-// Close ends the link; runs go on in the daemon.
+// Close ends the link and the streams of every run; the runs go on in the
+// daemon.
 func (c *Client) Close() error {
+	c.mu.Lock()
+	runs := make([]*Run, 0, len(c.runs))
+	for _, r := range c.runs {
+		runs = append(runs, r)
+	}
+	c.mu.Unlock()
+	for _, r := range runs {
+		r.end()
+	}
 	c.cancel()
 	c.mu.Lock()
 	l := c.link
@@ -116,9 +131,18 @@ func (c *Client) Close() error {
 
 // flush gives what is queued a moment to leave.
 func (c *Client) flush(l *link) {
-	deadline := time.Now().Add(2 * time.Second)
-	for len(l.out) > 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), 2*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for len(l.out) > 0 {
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return
+		case <-l.done:
+			return
+		}
 	}
 }
 
@@ -159,11 +183,11 @@ func (c *Client) connect(ctx context.Context) (*link, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &link{nc: nc, out: make(chan []byte, outQueue), done: make(chan struct{})}
+	l := &link{nc: nc, out: make(chan []byte, outQueue), done: make(chan struct{}), log: c.log}
 	c.wg.Go(func() { c.write(l) })
 	c.wg.Go(func() { c.read(l) })
 	reply := make(chan wire.Frame, 1)
-	if _, err := c.sendOn(l, wire.Hello, wire.HelloParams{Version: wire.Version, Client: c.opts.Name}, func(f wire.Frame) { reply <- f }); err != nil {
+	if _, err := c.sendOn(l, wire.Hello, wire.HelloParams{Version: wire.Version, Client: c.opts.Name}, answer(reply)); err != nil {
 		l.close()
 		return nil, err
 	}
@@ -386,7 +410,7 @@ func (c *Client) sendOn(l *link, method string, params any, reply func(wire.Fram
 // ends first, the daemon is told to stop.
 func (c *Client) Call(ctx context.Context, method string, params, out any) error {
 	reply := make(chan wire.Frame, 1)
-	id, err := c.send(ctx, method, params, func(f wire.Frame) { reply <- f })
+	id, err := c.send(ctx, method, params, answer(reply))
 	if err != nil {
 		return err
 	}
@@ -397,7 +421,7 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
-		_, _ = c.send(context.Background(), wire.Cancel, wire.CancelParams{ID: id}, nil)
+		c.Go(wire.Cancel, wire.CancelParams{ID: id}, func(error) {})
 		return ctx.Err()
 	}
 }
@@ -415,6 +439,16 @@ func (c *Client) Go(method string, params any, failed func(error)) {
 	})
 	if err != nil && !errors.Is(err, ErrClosed) {
 		failed(err)
+	}
+}
+
+// answer hands the one answer to a request to reply, which has room for it.
+func answer(reply chan<- wire.Frame) func(wire.Frame) {
+	return func(f wire.Frame) {
+		select {
+		case reply <- f:
+		default:
+		}
 	}
 }
 
