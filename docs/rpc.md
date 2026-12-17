@@ -1,6 +1,6 @@
 # JSON-RPC over stdio
 
-`endmin-cli --rpc` reads and writes JSONL on stdio: one complete JSON object per `\n`-terminated line. It runs its own runs in its own process, which the daemon and its frontends do not see; frontends of the daemon speak [its protocol](daemon.md) instead. stdout carries only protocol records, logs go to stderr, and every command accepts an optional `id` that the response repeats.
+`endmin-cli --rpc` reads and writes JSONL on stdio: one complete JSON object per `\n`-terminated line. It is a frontend of the [daemon](daemon.md), like the terminal and web UIs, and starts one when none runs: its runs show in every frontend. When stdin ends, the runs it started close and stay saved, so any frontend can resume them. stdout carries only protocol records, logs go to stderr, and every command accepts an optional `id` that the response repeats.
 
 | Command | Fields | Data |
 |---|---|---|
