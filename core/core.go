@@ -79,15 +79,17 @@ type State struct {
 	Status   string    `json:"status"`
 	Workflow HostState `json:"workflow"`
 	Activity Activity  `json:"activity"`
+	Info     RunInfo   `json:"info"`
 }
 
 type Core struct {
 	opts options
 
-	mu     sync.Mutex
-	runs   map[string]*Run
-	order  []string
-	closed bool
+	mu      sync.Mutex
+	runs    map[string]*Run
+	order   []string
+	closed  bool
+	notices *base.Bus[RunNotice]
 
 	// agyCatalog is the single agy model catalog of this Core. It owns the
 	// cached `agy models` result, so listing models must reuse this instance
@@ -189,6 +191,12 @@ type Run struct {
 	stop         context.CancelFunc
 	model        string
 	effort       string
+	info         RunInfo
+
+	// histMu orders recording and publishing, so Attach misses nothing.
+	histMu  sync.Mutex
+	history []Event
+	stretch strings.Builder
 
 	wg sync.WaitGroup
 
@@ -251,8 +259,9 @@ func New(opts ...Option) (*Core, error) {
 		}
 	}
 	c := &Core{
-		opts: cfg,
-		runs: make(map[string]*Run),
+		opts:    cfg,
+		runs:    make(map[string]*Run),
+		notices: base.NewBus[RunNotice](0),
 	}
 	if cfg.metrics != nil {
 		c.metrics = cfg.metrics
@@ -333,6 +342,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, err
 	}
 	run.stop = runCancel
+	run.info = RunInfo{Text: text, Cwd: cwd, AddDirs: slices.Clone(addDirs), Started: time.Now()}
 	cleanup := func(cause error) error {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer cancel()
@@ -449,6 +459,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	c.runs[run.id] = run
 	c.order = append(c.order, run.id)
 	c.mu.Unlock()
+	c.notices.Publish(RunNotice{Type: RunStarted, RunID: run.id})
 	if task.Resume != nil {
 		if err := host.Resume(); err != nil {
 			return nil, cleanup(err)
@@ -807,6 +818,7 @@ func (c *Core) Close(ctx context.Context) error {
 	for _, run := range runs {
 		err = errors.Join(err, run.Close(ctx))
 	}
+	c.notices.Close()
 	c.tidier.wg.Wait()
 	if c.metricsOpened {
 		err = errors.Join(err, c.metricsStore.Close())
@@ -817,13 +829,17 @@ func (c *Core) Close(ctx context.Context) error {
 
 func (c *Core) remove(id string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	_, known := c.runs[id]
 	delete(c.runs, id)
 	for i, existing := range c.order {
 		if existing == id {
 			c.order = append(c.order[:i], c.order[i+1:]...)
 			break
 		}
+	}
+	c.mu.Unlock()
+	if known {
+		c.notices.Publish(RunNotice{Type: RunClosed, RunID: id})
 	}
 }
 
@@ -999,7 +1015,7 @@ func (r *Run) State() State {
 	case !activity.Busy:
 		status = StatusIdle
 	}
-	return State{RunID: r.id, Status: status, Workflow: workflowState, Activity: activity}
+	return State{RunID: r.id, Status: status, Workflow: workflowState, Activity: activity, Info: r.info}
 }
 
 func (r *Run) Close(ctx context.Context) error {
@@ -1107,7 +1123,10 @@ func (r *Run) publish(event Event) {
 	for _, ext := range r.core.opts.extensions {
 		ext.OnEvent(event)
 	}
+	r.histMu.Lock()
+	r.record(event)
 	r.bus.Publish(event)
+	r.histMu.Unlock()
 }
 
 func (r *Run) markFailed() {
