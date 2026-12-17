@@ -1,0 +1,360 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/daemon"
+	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
+)
+
+// errRestart asks the daemon to start again, as the web config page does to
+// apply settings read only at start.
+var errRestart = errors.New("restart requested")
+
+func socketPath(agentDir string) string {
+	return filepath.Join(agentDir, "daemon.sock")
+}
+
+func runDaemon(args []string) error {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "run":
+			return serveDaemon(args[1:])
+		case "install":
+			return installDaemon(args[1:])
+		case "uninstall":
+			return uninstallDaemon(args[1:])
+		case "status":
+			return daemonStatus(args[1:], os.Stdout)
+		case "stop":
+			return stopDaemon(args[1:])
+		}
+		return fmt.Errorf("unknown daemon command %q: use run, install, uninstall, status or stop", args[0])
+	}
+	return serveDaemon(args)
+}
+
+// serveDaemon serves until a signal or a frontend stops it, starting again
+// in place when the web config page asks for a restart.
+func serveDaemon(args []string) error {
+	for {
+		err := serveOnce(args)
+		if !errors.Is(err, errRestart) {
+			return err
+		}
+	}
+}
+
+func daemonFlags() (*flag.FlagSet, *daemonConfig) {
+	cfg := &daemonConfig{}
+	flags := flag.NewFlagSet("endmin-cli daemon", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	flags.StringVar(&cfg.agentDir, "agent-dir", "", "agent state directory")
+	flags.StringVar(&cfg.model, "model", "", "default model as <provider>/<id> (default: the settings db)")
+	flags.StringVar(&cfg.acpCommand, "acp-command", "", "register an ephemeral acp provider that runs this command")
+	flags.Var(&cfg.acpArgs, "acp-arg", "argument for --acp-command, repeatable")
+	flags.String("addr", "", "web UI listen address (default: the settings db, then 127.0.0.1:7878)")
+	flags.String("agy", "", "path to the agy binary (default: the settings db)")
+	flags.String("effort", "", "default effort level (default: the settings db)")
+	flags.Duration("permission-timeout", 0, "permission response timeout (default: the settings db)")
+	flags.Duration("cancel-grace", 0, "cancel grace period (default: the settings db)")
+	flags.Bool("fs", false, "advertise ACP file system capabilities (default: the settings db)")
+	flags.String("log-level", "", "log level: debug, info, warn or error (default: the settings db)")
+	flags.Var(&stringList{}, "add-dir", "additional working directory, repeatable (default: the settings db)")
+	flags.BoolVar(&cfg.noWeb, "no-web", false, "serve no web UI")
+	return flags, cfg
+}
+
+type daemonConfig struct {
+	agentDir   string
+	model      string
+	acpCommand string
+	acpArgs    stringList
+	noWeb      bool
+}
+
+func serveOnce(args []string) (err error) {
+	flags, cfg := daemonFlags()
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	agentDir, err := resolveAgentDir(cfg.agentDir)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(agentDir, 0o700); err != nil {
+		return err
+	}
+	unlock, err := base.TryLockFile(filepath.Join(agentDir, "daemon.lock"))
+	if errors.Is(err, base.ErrLocked) {
+		return fmt.Errorf("a daemon already runs for %s", agentDir)
+	}
+	if err != nil {
+		return err
+	}
+	defer base.JoinErr(&err, unlock)
+	store, err := openSettings(agentDir, flags, os.Stderr)
+	if err != nil {
+		return err
+	}
+	defer base.JoinErr(&err, store.Close)
+	logLevel, err := store.String("log.level")
+	if err != nil {
+		return err
+	}
+	logger, err := newLogger(logLevel, os.Stderr)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), serveSignals()...)
+	defer stop()
+	agyPath, err := store.String("agy.path")
+	if err != nil {
+		return err
+	}
+	acpTarget := strings.TrimSpace(cfg.acpCommand)
+	if acpTarget == "" {
+		if agyPath, err = settings.EnsureAgy(ctx, agentDir, store, logger); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
+	options := []core.Option{
+		core.WithLogger(logger),
+		core.WithSettings(store),
+		core.WithAgentDir(agentDir),
+		core.WithAgyPath(agyPath),
+	}
+	model := spec.NormalizeModelKey(cfg.model)
+	if acpTarget != "" {
+		option, err := acpOption(acpTarget, cfg.acpArgs)
+		if err != nil {
+			return err
+		}
+		options = append(options, option)
+		if model == "" {
+			model = defaultModelKey()
+		}
+	}
+	if model != "" {
+		options = append(options, core.WithModel(model))
+	}
+	if advertise, err := store.Bool("fs.advertise"); err != nil {
+		return err
+	} else if advertise {
+		options = append(options, core.WithFileSystem(true))
+	}
+	c, err := core.New(options...)
+	if err != nil {
+		return err
+	}
+	shutdown := func() error {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return c.Close(closeCtx)
+	}
+	defer base.JoinErr(&err, shutdown)
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	agySource := settings.NewAgySource(agyClientID(), strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET")), agyPath)
+	serveCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var restarted atomic.Bool
+	ask := func() {
+		restarted.Store(true)
+		cancel()
+	}
+	server := daemon.New(daemon.Options{
+		Core:     c,
+		Settings: store,
+		Config:   settings.NewConfigService(store, agentDir, home, agySource),
+		Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
+		AgentDir: agentDir,
+		Home:     home,
+		Logger:   logger,
+		Stop:     cancel,
+	})
+	sock := socketPath(agentDir)
+	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", sock, err)
+	}
+	if err := os.Chmod(sock, 0o600); err != nil {
+		return errors.Join(err, ln.Close())
+	}
+	logger.Info("endmin daemon listening", "socket", sock)
+	var wg sync.WaitGroup
+	serveErr := make(chan error, 2)
+	wg.Go(func() { serveErr <- server.Serve(serveCtx, ln, true) })
+	if !cfg.noWeb {
+		web, err := startWeb(serveCtx, c, store, agentDir, home, agySource, logger, ask)
+		if err != nil {
+			cancel()
+			wg.Wait()
+			return err
+		}
+		wg.Go(func() { serveErr <- web() })
+	}
+	select {
+	case err = <-serveErr:
+		cancel()
+	case <-serveCtx.Done():
+	}
+	wg.Wait()
+	server.Wait()
+	_ = os.Remove(sock)
+	if restarted.Load() && err == nil {
+		return errRestart
+	}
+	return err
+}
+
+func agyClientID() string {
+	if id := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_ID")); id != "" {
+		return id
+	}
+	return settings.AgyConsumerClientID
+}
+
+// startWeb listens for the web UI and returns what serves it until ctx ends.
+func startWeb(ctx context.Context, c *core.Core, store *settings.Store, agentDir, home string, agy *settings.AgySource, logger *slog.Logger, restart func()) (func() error, error) {
+	modelCfg, err := store.ModelConfig()
+	if err != nil {
+		return nil, err
+	}
+	defaultModel := ""
+	if primary := modelCfg.Chain(spec.Primary); len(primary) > 0 {
+		defaultModel = primary[0]
+	}
+	defaultEffort, err := store.String("default.effort")
+	if err != nil {
+		return nil, err
+	}
+	addDirs, err := store.List("add_dirs")
+	if err != nil {
+		return nil, err
+	}
+	permissionTimeout, err := store.Duration("permission.timeout")
+	if err != nil {
+		return nil, err
+	}
+	cancelGrace, err := store.Duration("cancel.grace")
+	if err != nil {
+		return nil, err
+	}
+	maxRuns, err := store.Int("web.max_runs")
+	if err != nil {
+		return nil, err
+	}
+	addr, err := store.String("web.addr")
+	if err != nil {
+		return nil, err
+	}
+	web := webui.New(c, webui.Options{
+		Logger:            logger,
+		AgentDir:          agentDir,
+		DefaultModel:      defaultModel,
+		DefaultEffort:     defaultEffort,
+		DefaultCwd:        home,
+		AddDirs:           addDirs,
+		PermissionTimeout: permissionTimeout,
+		CancelGrace:       cancelGrace,
+		MaxRuns:           maxRuns,
+		Settings:          store,
+		ProviderModels:    llm.NewProviderLister(),
+		AgyModels:         c.AgyCatalog(),
+		AntigravityOAuth:  agy,
+		Home:              home,
+		Restart: func() error {
+			restart()
+			return nil
+		},
+	})
+	warnAddress(logger, addr)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		web.Close()
+		return nil, fmt.Errorf("listen for the web UI on %s: %w", addr, err)
+	}
+	logger.Info("endmin web UI listening", "addr", ln.Addr().String())
+	httpServer := &http.Server{Handler: web.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	httpServer.RegisterOnShutdown(web.Shutdown)
+	return func() error {
+		done := make(chan error, 1)
+		go func() { done <- httpServer.Serve(ln) }()
+		var err error
+		select {
+		case err = <-done:
+		case <-ctx.Done():
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err = httpServer.Shutdown(shutdownCtx)
+			cancel()
+			<-done
+		}
+		web.Close()
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}, nil
+}
+
+func warnAddress(logger *slog.Logger, addr string) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		logger.Warn("cannot parse listen address", "addr", addr, "error", err)
+		return
+	}
+	if host == "" {
+		logger.Warn("listening on all interfaces", "addr", addr)
+		return
+	}
+	if strings.EqualFold(host, "localhost") {
+		return
+	}
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil && ip.IsLoopback() {
+		return
+	}
+	logger.Warn("listening on a non-loopback address", "addr", addr)
+}
+
+// daemonLog is where a daemon a frontend started writes what it logs.
+func daemonLog(agentDir string) (io.WriteCloser, error) {
+	path := filepath.Join(agentDir, "daemon.log")
+	// On Windows the daemon may still hold it; a later start rotates it.
+	rotateErr := housekeep.Rotate(path, maxLogSize, time.Now())
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, errors.Join(err, rotateErr)
+	}
+	return file, nil
+}

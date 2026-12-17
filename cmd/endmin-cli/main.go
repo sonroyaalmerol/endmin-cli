@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -68,6 +70,10 @@ func run(args []string) error {
 		switch args[0] {
 		case "mcp-bridge":
 			return runBridge(args[1:])
+		case "daemon":
+			return runDaemon(args[1:])
+		case "web":
+			return runWeb(args[1:])
 		case "workflow":
 			return runWorkflow(args[1:])
 		case "config":
@@ -90,6 +96,8 @@ func printVersion() error {
 
 func usage() error {
 	_, err := fmt.Fprintln(os.Stderr, `usage: endmin-cli [flags] [prompt]
+       endmin-cli daemon [run|install|uninstall|status|stop] [--agent-dir <path>]
+       endmin-cli web [--agent-dir <path>]
        endmin-cli mcp-bridge --socket <path>
        endmin-cli workflow export [--all] [--agent-dir <path>] <run-id> <dir>
        endmin-cli workflow ls [--agent-dir <path>] <vpath>
@@ -104,6 +112,9 @@ The config subcommand reads and writes those settings; run endmin-cli config hel
 The memory subcommand reads and curates the persistent user and repo memory in
 <agent-dir>/memory.db, which never lives inside a project repository.
 The interactive UI starts when stdin and stdout are both terminals; otherwise endmin-cli speaks JSON-RPC.
+The terminal UI and the web UI are frontends of one daemon, which keeps the runs going when they
+close; the terminal UI starts the daemon when none runs. daemon install starts it at login instead,
+and web opens its web UI. Flags that change the daemon itself, such as --acp-command, go to daemon.
 
 flags:
   --rpc                    force the JSON-RPC protocol over stdin and stdout
@@ -244,25 +255,17 @@ func runServe(args []string) (err error) {
 	if err := checkResumeFlags(mode, continueSession, resumeSession); err != nil {
 		return err
 	}
-	agentDirPath := strings.TrimSpace(*agentDir)
-	if agentDirPath == "" {
-		agentDirPath, err = core.DefaultAgentDir()
-		if err != nil {
+	agentDirPath, err := resolveAgentDir(*agentDir)
+	if err != nil {
+		return err
+	}
+	if mode == serveTUI {
+		if err := checkFrontendFlags(flags); err != nil {
 			return err
 		}
+		return runFrontend(flags, agentDirPath, *cwd, spec.NormalizeModelKey(*modelFlag), strings.Join(flags.Args(), " "), continueSession, resumeSession)
 	}
 	var logOut io.Writer = os.Stderr
-	var logFile *os.File
-	if mode == serveTUI {
-		logFile, err = openTUILog(agentDirPath)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			err = errors.Join(err, logFile.Close())
-		}()
-		logOut = logFile
-	}
 	store, err := openSettings(agentDirPath, flags, logOut)
 	if err != nil {
 		return err
@@ -280,11 +283,7 @@ func runServe(args []string) (err error) {
 	}
 	// The signal context is installed before the agy lifecycle runs, so Ctrl+C or
 	// SIGTERM cancels an in-flight download, installer or update subprocess.
-	signals := serveSignals()
-	if mode == serveTUI {
-		signals = tuiSignals()
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	ctx, stop := signal.NotifyContext(context.Background(), serveSignals()...)
 	defer stop()
 	agyPath, err := store.String("agy.path")
 	if err != nil {
@@ -331,22 +330,18 @@ func runServe(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	if mode == serveTUI {
-		err = runTUI(ctx, c, store, agentDirPath, *cwd, flagModel, agyPath, strings.Join(flags.Args(), " "), continueSession, resumeSession)
-	} else {
-		done := make(chan error, 1)
-		go func() {
-			done <- core.ServeRPC(ctx, os.Stdin, os.Stdout, c, core.RPCOptions{Settings: store, Model: flagModel})
-		}()
+	done := make(chan error, 1)
+	go func() {
+		done <- core.ServeRPC(ctx, os.Stdin, os.Stdout, c, core.RPCOptions{Settings: store, Model: flagModel})
+	}()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
 		select {
 		case err = <-done:
-		case <-ctx.Done():
-			timer := time.NewTimer(2 * time.Second)
-			defer timer.Stop()
-			select {
-			case err = <-done:
-			case <-timer.C:
-			}
+		case <-timer.C:
 		}
 	}
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -357,42 +352,71 @@ func runServe(args []string) (err error) {
 	return err
 }
 
-func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, cwd, pin, agyPath, prompt string, cont, res bool) error {
+// daemonOnly are the flags that change the daemon, which a frontend cannot.
+var daemonOnly = []string{"acp-command", "acp-arg", "agy", "permission-timeout", "cancel-grace", "fs", "log-level"}
+
+func checkFrontendFlags(flags *flag.FlagSet) error {
+	var err error
+	flags.Visit(func(f *flag.Flag) {
+		if slices.Contains(daemonOnly, f.Name) && err == nil {
+			err = fmt.Errorf("--%s changes the daemon: pass it to endmin-cli daemon", f.Name)
+		}
+	})
+	return err
+}
+
+// runFrontend runs the terminal UI on the daemon of agentDir.
+func runFrontend(flags *flag.FlagSet, agentDir, cwd, pin, prompt string, cont, res bool) (err error) {
+	logFile, err := openTUILog(agentDir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, logFile.Close()) }()
+	ctx, stop := signal.NotifyContext(context.Background(), tuiSignals()...)
+	defer stop()
 	if cwd == "" {
-		value, err := os.Getwd()
-		if err != nil {
+		if cwd, err = os.Getwd(); err != nil {
 			return err
 		}
-		cwd = value
 	}
-	cfg, err := store.ModelConfig()
+	connectCtx, cancel := context.WithTimeout(ctx, startWait+5*time.Second)
+	defer cancel()
+	c, err := connect(connectCtx, agentDir, "tui")
 	if err != nil {
 		return err
 	}
+	defer func() { err = errors.Join(err, c.Close()) }()
+	// The terminal reads all of these from the copy the daemon keeps current.
+	for _, topic := range []struct{ name, key string }{
+		{wire.TopicConfig, ""}, {wire.TopicSessions, ""}, {wire.TopicRuns, ""}, {wire.TopicWorkspace, cwd},
+	} {
+		if err := c.Watch(connectCtx, topic.name, topic.key); err != nil {
+			return err
+		}
+	}
+	cfg := c.Config()
 	model := ""
-	if primary := cfg.Chain(spec.Primary); len(primary) > 0 {
-		model = primary[0]
+	for _, slot := range cfg.Chains {
+		if slot.Name == spec.Primary.String() && len(slot.List) > 0 {
+			model = slot.List[0]
+		}
 	}
-	effort, err := store.String("default.effort")
-	if err != nil {
-		return err
+	effort, addDirs := settingOf(cfg, "default.effort"), []string(nil)
+	if raw := settingOf(cfg, "add_dirs"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &addDirs); err != nil {
+			return fmt.Errorf("settings: add_dirs: %w", err)
+		}
 	}
-	addDirs, err := store.List("add_dirs")
-	if err != nil {
-		return err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = ""
-	}
-	clientID := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_ID"))
-	if clientID == "" {
-		clientID = settings.AgyConsumerClientID
-	}
-	secret := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET"))
-	service := settings.NewConfigService(store, agentDir, home, settings.NewAgySource(clientID, secret, agyPath))
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "effort":
+			effort = f.Value.String()
+		case "add-dir":
+			addDirs = []string(*f.Value.(*stringList))
+		}
+	})
 	return tuipkg.Run(ctx, tuipkg.Options{
-		Backend:  tuipkg.CoreBackend(c),
+		Backend:  c.Backend(),
 		Cwd:      cwd,
 		AddDirs:  addDirs,
 		Model:    model,
@@ -400,15 +424,28 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		Effort:   effort,
 		Prompt:   prompt,
 		Version:  version,
-		Sessions: tuipkg.LocalSessions(&settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")}),
+		Files:    c.Files,
+		Branch:   c.Branch,
+		IsDir:    func(string) bool { return true },
+		Skills:   c.Skills,
+		Sessions: c.SessionStore(),
 		Continue: cont,
 		Resume:   res,
-		AgentDir: agentDir,
-		Config:   service,
+		AgentDir: c.Hello().AgentDir,
+		Config:   c.ConfigService(),
 		OpenURL:  desktop.OpenURL,
 		Copy:     desktop.Copy,
-		Metrics:  tuipkg.CoreMetrics(c),
+		Metrics:  c.MetricsSource(),
 	}, os.Stdin, os.Stdout)
+}
+
+func settingOf(cfg wire.Config, key string) string {
+	for _, entry := range cfg.Settings {
+		if entry.Key == key {
+			return entry.Value
+		}
+	}
+	return ""
 }
 
 func openSettings(agentDir string, flags *flag.FlagSet, logOut io.Writer) (*settings.Store, error) {
