@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,11 +22,13 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon"
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/setup"
+	setupsteps "github.com/sonroyaalmerol/endmin-cli/internal/setup/steps"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 )
@@ -137,34 +140,57 @@ func serveOnce(args []string) (err error) {
 	}
 	acpTarget := strings.TrimSpace(cfg.acpCommand)
 	if acpTarget == "" {
-		if agyPath, err = settings.EnsureAgy(ctx, agentDir, store, logger); err != nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			return nil
-		}
+		agyPath = settings.FindAgy(agyPath)
 	}
 	serveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	node, err := startTailnet(serveCtx, store, agentDir, logger)
-	if err != nil {
+	place := &tailnetPlace{ctx: serveCtx, store: store, agentDir: agentDir, log: logger}
+	defer base.JoinErr(&err, func() error {
+		cancel()
+		return place.Close()
+	})
+	if err := place.begin(); err != nil {
 		return err
 	}
-	var place *onTailnet
-	var tailnetPlace func() wire.Tailnet
-	var previewNode preview.Node
-	if node != nil {
-		defer base.JoinErr(&err, func() error {
-			cancel()
-			return node.Close()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	agySource := settings.NewAgySource(agyClientID(), strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET")), agyPath)
+	var moved func()
+	gh := &github.GitHub{Store: store}
+	config := settings.NewConfigService(store, agentDir, home, agySource)
+	steps := setupsteps.Deps{Config: config, GitHub: gh, Tailnet: place}
+	if service := (service{agentDir: agentDir}); service.possible() {
+		steps.Startup, steps.Install = service.installed, service.startByItself
+	}
+	tasks := setupsteps.All(steps)
+	if acpTarget != "" {
+		// The agent that was named brings its own models.
+		tasks = slices.DeleteFunc(tasks, func(task setup.Task) bool {
+			return task.ID == setupsteps.Models || task.ID == setupsteps.Primary
 		})
-		place = &onTailnet{node: node, log: logger}
-		tailnetPlace, previewNode = place.place, node
+	}
+	ready := make(chan struct{})
+	engine := setup.New(serveCtx, agentDir, tasks, func() {
+		select {
+		case <-ready:
+			moved()
+		default:
+		}
+	}, logger)
+	defer base.JoinErr(&err, func() error {
+		cancel()
+		return engine.Close()
+	})
+	credentials := &setupsteps.Credentials{Engine: engine, GitHub: gh, Store: store}
+	if err := signInGit(serveCtx, agentDir, credentials); err != nil {
+		return err
 	}
 	var c *core.Core
 	viewers := preview.NewViewers()
 	previews := preview.New(serveCtx, preview.Options{
-		Node:    previewNode,
+		Node:    place,
 		Viewers: viewers,
 		Logger:  logger,
 		Announce: func(runID, target string, link preview.Link) {
@@ -176,6 +202,7 @@ func serveOnce(args []string) (err error) {
 	defer base.JoinErr(&err, previews.Close)
 	options := []core.Option{
 		core.WithPreviews(previews),
+		core.WithGitHub(credentials),
 		core.WithLogger(logger),
 		core.WithSettings(store),
 		core.WithAgentDir(agentDir),
@@ -212,11 +239,6 @@ func serveOnce(args []string) (err error) {
 	}
 	defer base.JoinErr(&err, shutdown)
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = ""
-	}
-	agySource := settings.NewAgySource(agyClientID(), strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET")), agyPath)
 	var restarted atomic.Bool
 	ask := func() {
 		restarted.Store(true)
@@ -225,17 +247,21 @@ func serveOnce(args []string) (err error) {
 	server := daemon.New(daemon.Options{
 		Core:     c,
 		Settings: store,
-		Config:   settings.NewConfigService(store, agentDir, home, agySource),
+		Config:   config,
 		Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
 		AgentDir: agentDir,
 		Home:     home,
 		Logger:   logger,
 		Stop:     cancel,
 		Build:    version,
-		Tailnet:  tailnetPlace,
+		Tailnet:  place.place,
+		Setup:    engine,
+		Git:      credentials,
 		Viewers:  viewers,
 		Previews: previews,
 	})
+	moved = server.SetupChanged
+	close(ready)
 	sock := socketPath(agentDir)
 	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -262,6 +288,22 @@ func serveOnce(args []string) (err error) {
 			logger.Info("restored the runs that were going on", "runs", len(restored))
 		}
 	})
+	if acpTarget == "" {
+		// agy installs and updates while frontends are in already. One that
+		// was not there before is picked up by starting again in place, which
+		// the runs outlast.
+		wg.Go(func() {
+			path, err := settings.EnsureAgy(serveCtx, agentDir, store, logger)
+			if err != nil {
+				logger.Warn("install or update agy", "error", err)
+				return
+			}
+			if serveCtx.Err() == nil && path != agyPath && settings.FindAgy(agyPath) != agyPath {
+				logger.Info("agy was installed; starting again with it", "path", path)
+				ask()
+			}
+		})
+	}
 	var web *webServer
 	if !cfg.noWeb {
 		web, err = startWeb(c, store, agentDir, home, agySource, viewers, logger, ask)
@@ -272,9 +314,7 @@ func serveOnce(args []string) (err error) {
 		}
 		wg.Go(func() { serveErr <- web.serve(serveCtx, web.ln, web.handler()) })
 	}
-	if place != nil {
-		wg.Go(func() { place.serve(serveCtx, server, web) })
-	}
+	place.serve(server, web)
 	select {
 	case err = <-serveErr:
 		cancel()

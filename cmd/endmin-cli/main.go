@@ -75,6 +75,10 @@ func run(args []string) error {
 			return runDaemon(args[1:])
 		case "web":
 			return runWeb(args[1:])
+		case "setup":
+			return runSetup(args[1:], os.Stdin, os.Stdout)
+		case gitCredentialCommand:
+			return gitCredential(args[1:], os.Stdin, os.Stdout)
 		case "workflow":
 			return runWorkflow(args[1:])
 		case "config":
@@ -98,6 +102,7 @@ func printVersion() error {
 func usage() error {
 	_, err := fmt.Fprintln(os.Stderr, `usage: endmin-cli [flags] [prompt]
        endmin-cli daemon [run|install|uninstall|status|stop] [--agent-dir <path>]
+       endmin-cli setup [--agent-dir <path>] [--remote <host>]
        endmin-cli web [--agent-dir <path>] [--remote <host>]
        endmin-cli mcp-bridge --socket <path>
        endmin-cli workflow export [--all] [--agent-dir <path>] <run-id> <dir>
@@ -342,7 +347,7 @@ func runFrontend(flags *flag.FlagSet, to where, cwd, pin, prompt string, cont, r
 	}
 	// The terminal reads all of these from the copy the daemon keeps current.
 	for _, topic := range []struct{ name, key string }{
-		{wire.TopicConfig, ""}, {wire.TopicSessions, ""}, {wire.TopicRuns, ""}, {wire.TopicWorkspace, cwd},
+		{wire.TopicConfig, ""}, {wire.TopicSessions, ""}, {wire.TopicRuns, ""}, {wire.TopicSetup, ""}, {wire.TopicWorkspace, cwd},
 	} {
 		if err := c.Watch(connectCtx, topic.name, topic.key); err != nil {
 			return err
@@ -388,6 +393,7 @@ func runFrontend(flags *flag.FlagSet, to where, cwd, pin, prompt string, cont, r
 		AgentDir: c.Hello().AgentDir,
 		LocalDir: here,
 		Notices:  c.Notices(),
+		Setup:    c.Setup(),
 		Config:   c.ConfigService(),
 		OpenURL:  desktop.OpenURL,
 		Copy:     desktop.Copy,

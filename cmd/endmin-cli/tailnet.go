@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -19,60 +20,161 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 )
 
-// startTailnet puts the daemon on the tailnet when the settings say so. A
-// daemon that cannot join goes on without: this machine's frontends still
-// reach it.
-func startTailnet(ctx context.Context, store *settings.Store, agentDir string, logger *slog.Logger) (*tailnet.Node, error) {
-	enabled, err := store.Bool("tailscale.enabled")
+// tailnetPlace is the daemon's place on the tailnet, which the user can turn
+// on while it runs. Until then it is nowhere.
+type tailnetPlace struct {
+	ctx      context.Context
+	store    *settings.Store
+	agentDir string
+	log      *slog.Logger
+	wg       sync.WaitGroup
+	// tls says the web UI has a certificate there.
+	tls atomic.Bool
+
+	mu   sync.Mutex
+	node *tailnet.Node
+	// server and web are what is served there, once they are.
+	server *daemon.Server
+	web    *webServer
+}
+
+var errNoTailnet = errors.New("the daemon is on no tailnet")
+
+func (t *tailnetPlace) get() *tailnet.Node {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.node
+}
+
+// begin joins the tailnet when the settings say so. A daemon that cannot
+// goes on without: this machine's frontends still reach it.
+func (t *tailnetPlace) begin() error {
+	enabled, err := t.store.Bool("tailscale.enabled")
 	if err != nil || !enabled {
-		return nil, err
+		return err
 	}
-	hostname, err := store.String("tailscale.hostname")
-	if err != nil {
-		return nil, err
+	if err := t.join(); err != nil {
+		t.log.Error("the daemon is not on the tailnet", "error", err)
 	}
-	allow, err := store.List("tailscale.allow")
-	if err != nil {
-		return nil, err
+	return nil
+}
+
+// Enable joins the tailnet now and whenever the daemon starts.
+func (t *tailnetPlace) Enable() error {
+	if err := t.store.Set("tailscale.enabled", "true"); err != nil {
+		return err
 	}
-	control, err := store.String("tailscale.control_url")
+	return t.join()
+}
+
+func (t *tailnetPlace) join() error {
+	hostname, err := t.store.String("tailscale.hostname")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	key, ok, err := store.Secret(settings.SecretTailscale)
+	allow, err := t.store.List("tailscale.allow")
 	if err != nil {
-		return nil, err
+		return err
+	}
+	control, err := t.store.String("tailscale.control_url")
+	if err != nil {
+		return err
+	}
+	key, ok, err := t.store.Secret(settings.SecretTailscale)
+	if err != nil {
+		return err
 	}
 	if !ok {
 		key = strings.TrimSpace(os.Getenv("TS_AUTHKEY"))
 	}
-	node, err := tailnet.Start(ctx, tailnet.Options{
-		Dir:        filepath.Join(agentDir, "tailscale"),
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.node != nil {
+		return nil
+	}
+	if err := t.ctx.Err(); err != nil {
+		return err
+	}
+	node, err := tailnet.Start(t.ctx, tailnet.Options{
+		Dir:        filepath.Join(t.agentDir, "tailscale"),
 		Hostname:   hostname,
 		AuthKey:    key,
 		Allow:      allow,
 		ControlURL: control,
-		Logger:     logger,
+		Logger:     t.log,
 	})
 	if err != nil {
-		logger.Error("the daemon is not on the tailnet", "error", err)
-		return nil, nil
+		return err
 	}
-	return node, nil
+	t.node = node
+	if t.server != nil {
+		t.wg.Go(func() { t.answer(node) })
+	}
+	return nil
 }
 
-// onTailnet serves frontends and the web UI on the tailnet until ctx ends,
-// from when the node is up.
-type onTailnet struct {
-	node *tailnet.Node
-	log  *slog.Logger
-	// tls says the web UI has a certificate there.
-	tls atomic.Bool
+// serve says what to serve on the tailnet, now or once the daemon joins it.
+func (t *tailnetPlace) serve(server *daemon.Server, web *webServer) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.server, t.web = server, web
+	if node := t.node; node != nil {
+		t.wg.Go(func() { t.answer(node) })
+	}
 }
 
-func (t *onTailnet) place() wire.Tailnet {
-	up, name, login := t.node.Status()
-	out := wire.Tailnet{Up: up, Name: name, LoginURL: login}
+// Close leaves the tailnet, after its context ended.
+func (t *tailnetPlace) Close() error {
+	t.wg.Wait()
+	if node := t.get(); node != nil {
+		return node.Close()
+	}
+	return nil
+}
+
+// Wanted says whether the daemon is to be on the tailnet, and Status where
+// it is.
+func (t *tailnetPlace) Wanted() bool { return t.get() != nil }
+
+func (t *tailnetPlace) Status() (up bool, name, loginURL string) {
+	if node := t.get(); node != nil {
+		return node.Status()
+	}
+	return false, "", ""
+}
+
+func (t *tailnetPlace) HasCertificate() bool {
+	node := t.get()
+	return node != nil && node.HasCertificate()
+}
+
+func (t *tailnetPlace) Listen(addr string) (net.Listener, error) {
+	if node := t.get(); node != nil {
+		return node.Listen(addr)
+	}
+	return nil, errNoTailnet
+}
+
+func (t *tailnetPlace) ListenTLS(addr string) (net.Listener, error) {
+	if node := t.get(); node != nil {
+		return node.ListenTLS(addr)
+	}
+	return nil, errNoTailnet
+}
+
+func (t *tailnetPlace) ListenFunnel(addr string) (net.Listener, error) {
+	if node := t.get(); node != nil {
+		return node.ListenFunnel(addr)
+	}
+	return nil, errNoTailnet
+}
+
+func (t *tailnetPlace) place() *wire.Tailnet {
+	if !t.Wanted() {
+		return nil
+	}
+	up, name, login := t.Status()
+	out := &wire.Tailnet{Up: up, Name: name, LoginURL: login}
 	if up && name != "" {
 		out.URL = "http://" + name
 		if t.tls.Load() {
@@ -82,10 +184,12 @@ func (t *onTailnet) place() wire.Tailnet {
 	return out
 }
 
-func (t *onTailnet) serve(ctx context.Context, server *daemon.Server, web *webServer) {
+// answer serves frontends and the web UI on the tailnet, from when the node
+// is up until the daemon ends.
+func (t *tailnetPlace) answer(node *tailnet.Node) {
 	select {
-	case <-t.node.Ready():
-	case <-ctx.Done():
+	case <-node.Ready():
+	case <-t.ctx.Done():
 		return
 	}
 	var wg sync.WaitGroup
@@ -103,16 +207,16 @@ func (t *onTailnet) serve(ctx context.Context, server *daemon.Server, web *webSe
 		})
 		return true
 	}
-	run("frontends", t.node.Listen, wire.Port, func(ln net.Listener) error { return server.ServeRemote(ctx, ln) })
-	if web == nil {
+	run("frontends", node.Listen, wire.Port, func(ln net.Listener) error { return t.server.ServeRemote(t.ctx, ln) })
+	if t.web == nil {
 		return
 	}
 	// Who comes in over the tailnet is known to be the user.
-	handler := webui.Trusted(web.handler())
-	answer := func(ln net.Listener) error { return web.serve(ctx, ln, handler) }
-	run("the web UI", t.node.Listen, http80, answer)
-	if t.node.HasCertificate() {
-		t.tls.Store(run("the web UI", t.node.ListenTLS, https443, answer))
+	handler := webui.Trusted(t.web.handler())
+	answer := func(ln net.Listener) error { return t.web.serve(t.ctx, ln, handler) }
+	run("the web UI", node.Listen, http80, answer)
+	if node.HasCertificate() {
+		t.tls.Store(run("the web UI", node.ListenTLS, https443, answer))
 	}
 }
 

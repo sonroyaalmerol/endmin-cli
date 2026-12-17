@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -15,6 +16,38 @@ const launchLabel = "dev.endmin.daemon"
 // installDaemon runs the daemon as a launchd agent, from login on.
 func installDaemon(args []string) error {
 	s, err := serviceFlags("install", args)
+	if err != nil {
+		return err
+	}
+	if err := s.startByItself(context.Background()); err != nil {
+		return err
+	}
+	path, err := plistPath()
+	if err != nil {
+		return err
+	}
+	return s.takeOver(func() error {
+		if err := runCommand("launchctl", "bootout", domain()+"/"+launchLabel); err != nil {
+			fmt.Fprintln(os.Stderr, "nothing to replace")
+		}
+		return runCommand("launchctl", "bootstrap", domain(), path)
+	})
+}
+
+func (s service) possible() bool { return true }
+
+func (s service) installed() bool {
+	path, err := plistPath()
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(path)
+	return err == nil
+}
+
+// startByItself has launchd start the daemon from the next login on.
+func (s service) startByItself(context.Context) error {
+	s, err := s.resolved()
 	if err != nil {
 		return err
 	}
@@ -58,11 +91,7 @@ func installDaemon(args []string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
-		return err
-	}
-	_ = runCommand("launchctl", "bootout", domain()+"/"+launchLabel)
-	return runCommand("launchctl", "bootstrap", domain(), path)
+	return os.WriteFile(path, []byte(plist), 0o644)
 }
 
 func uninstallDaemon(args []string) error {

@@ -1,11 +1,17 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/client"
 )
 
 // serviceName names the daemon to the system's service manager.
@@ -27,14 +33,33 @@ func serviceFlags(name string, args []string) (service, error) {
 	if err != nil {
 		return service{}, err
 	}
+	return service{agentDir: agentDir}.resolved()
+}
+
+// resolved is s with the program it runs.
+func (s service) resolved() (service, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return service{}, err
 	}
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = resolved
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
 	}
-	return service{exe: exe, agentDir: agentDir}, nil
+	s.exe = exe
+	return s, nil
+}
+
+// takeOver has the system's daemon start in place of the one running now,
+// whose runs go on in it.
+func (s service) takeOver(start func() error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := os.Stat(socketPath(s.agentDir)); err == nil {
+		if err := client.Stop(ctx, dialer(s.agentDir)); err != nil && !errors.Is(err, syscall.ECONNREFUSED) {
+			return err
+		}
+	}
+	return start()
 }
 
 func (s service) args() []string {
