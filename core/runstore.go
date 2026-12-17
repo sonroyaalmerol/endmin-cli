@@ -1,0 +1,440 @@
+package core
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/cborx"
+)
+
+// WithRunStore keeps every run, its events and where its session stands,
+// under <agentDir>/runs, so runs outlive the process: RestoreLive starts
+// again the runs that were going on when it ended, and Restore any run kept.
+func WithRunStore() Option {
+	return func(o *options) { o.runStore = true }
+}
+
+// StoredRun is a run kept on disk.
+type StoredRun struct {
+	ID      string    `json:"id"`
+	Info    RunInfo   `json:"info"`
+	Title   string    `json:"title,omitempty"`
+	Updated time.Time `json:"updated"`
+	// Live says the run was going on when it was kept last, as it is after
+	// the process that ran it ended.
+	Live bool `json:"live,omitempty"`
+}
+
+// runMeta is where a kept run stands.
+type runMeta struct {
+	ID         string     `json:"id"`
+	Info       RunInfo    `json:"info"`
+	Title      string     `json:"title,omitempty"`
+	Model      string     `json:"model,omitempty"`
+	Effort     string     `json:"effort,omitempty"`
+	Pin        string     `json:"pin,omitempty"`
+	Checkpoint Checkpoint `json:"checkpoint"`
+	Busy       bool       `json:"busy,omitempty"`
+	Live       bool       `json:"live,omitempty"`
+	Updated    time.Time  `json:"updated"`
+}
+
+const (
+	runsDir    = "runs"
+	eventsFile = "events.cbor"
+	metaFile   = "meta.cbor"
+	// flushEvery is how often a run's new events and state go to disk.
+	flushEvery = 250 * time.Millisecond
+)
+
+var errNoRunStore = errors.New("core: runs are not kept; see WithRunStore")
+
+func (c *Core) runsRoot() string { return filepath.Join(c.opts.agentDir, runsDir) }
+
+func (c *Core) runDir(id string) (string, error) {
+	if id == "" || strings.ContainsAny(id, `/\.`) {
+		return "", fmt.Errorf("%w: run %q", ErrNotFound, id)
+	}
+	return filepath.Join(c.runsRoot(), id), nil
+}
+
+// runLog writes a run to disk as it goes.
+type runLog struct {
+	dir string
+	pin string
+	// mu orders the flushes; file and meta are its.
+	mu   sync.Mutex
+	file *os.File
+	// pending are the events published since the last flush; the run's
+	// histMu guards them.
+	pending []Event
+	meta    []byte
+	stop    chan struct{}
+}
+
+// keep starts writing run to disk: its events from now on, and where it
+// stands whenever that changes.
+func (r *Run) keep(pin string) error {
+	dir, err := r.core.runDir(r.id)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(filepath.Join(dir, eventsFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	log := &runLog{dir: dir, file: file, pin: pin, stop: make(chan struct{})}
+	r.histMu.Lock()
+	// What happened before the run was kept goes first.
+	log.pending = r.unkept
+	r.unkept = nil
+	r.log = log
+	r.histMu.Unlock()
+	r.wg.Go(func() { r.flushing(log) })
+	return nil
+}
+
+func (r *Run) flushing(log *runLog) {
+	ticker := time.NewTicker(flushEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			if err := r.flush(log, true); err != nil {
+				r.core.opts.logger.Warn("core: keep a run", "run", r.id, "error", err)
+			}
+		case <-log.stop:
+			return
+		}
+	}
+}
+
+// flush writes the events published since the last flush, and where the run
+// stands when that changed. live says the run goes on.
+func (r *Run) flush(log *runLog, live bool) error {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if log.file == nil {
+		return nil
+	}
+	r.histMu.Lock()
+	events := log.pending
+	log.pending = nil
+	r.histMu.Unlock()
+	var buf []byte
+	for _, event := range events {
+		data, err := cborx.Marshal(event)
+		if err != nil {
+			r.core.opts.logger.Warn("core: keep an event", "run", r.id, "type", event.Type, "error", err)
+			continue
+		}
+		buf = append(buf, data...)
+	}
+	if len(buf) > 0 {
+		if _, err := log.file.Write(buf); err != nil {
+			return err
+		}
+	}
+	return r.saveMeta(log, live)
+}
+
+func (r *Run) saveMeta(log *runLog, live bool) error {
+	meta := runMeta{ID: r.id, Info: r.info, Title: r.Title(), Pin: log.pin, Live: live}
+	if r.host != nil {
+		state := r.host.State()
+		meta.Model, meta.Effort = state.Model, state.Effort
+		meta.Checkpoint = r.Checkpoint()
+		meta.Busy = r.Activity().Busy
+	}
+	data, err := cborx.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(data, log.meta) {
+		return nil
+	}
+	log.meta = data
+	meta.Updated = time.Now()
+	stamped, err := cborx.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	return base.WriteFileAtomic(filepath.Join(log.dir, metaFile), stamped, 0o600)
+}
+
+// unkeep ends writing run to disk; live says it goes on in a later process.
+func (r *Run) unkeep(live bool) error {
+	r.histMu.Lock()
+	log := r.log
+	r.histMu.Unlock()
+	if log == nil {
+		return nil
+	}
+	close(log.stop)
+	err := r.flush(log, live)
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	file := log.file
+	log.file = nil
+	return errors.Join(err, file.Close())
+}
+
+// Title is what the user named the run; empty until they do.
+func (r *Run) Title() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.title
+}
+
+// SetTitle names the run.
+func (r *Run) SetTitle(title string) {
+	r.mu.Lock()
+	r.title = strings.TrimSpace(title)
+	r.mu.Unlock()
+}
+
+// LastEvent is when the run last published an event.
+func (r *Run) LastEvent() time.Time {
+	r.histMu.Lock()
+	defer r.histMu.Unlock()
+	if n := len(r.history); n > 0 {
+		return r.history[n-1].Time
+	}
+	return r.info.Started
+}
+
+func readMeta(dir string) (runMeta, error) {
+	data, err := os.ReadFile(filepath.Join(dir, metaFile))
+	if err != nil {
+		return runMeta{}, err
+	}
+	var meta runMeta
+	if err := cborx.Unmarshal(data, &meta); err != nil {
+		return runMeta{}, fmt.Errorf("%s: %w", dir, err)
+	}
+	return meta, nil
+}
+
+// storedEvent is an Event as kept, its data still encoded.
+type storedEvent struct {
+	RunID     string    `json:"runId"`
+	Type      string    `json:"type"`
+	SessionID string    `json:"sessionId,omitempty"`
+	Time      time.Time `json:"time"`
+	Data      cborx.Raw `json:"data,omitempty"`
+	Seq       uint64    `json:"seq,omitempty"`
+}
+
+func readEvents(dir string) ([]Event, error) {
+	file, err := os.Open(filepath.Join(dir, eventsFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			return
+		}
+	}()
+	dec := cborx.NewDecoder(bufio.NewReader(file))
+	var out []Event
+	for {
+		var kept storedEvent
+		if err := dec.Decode(&kept); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				// A write the process did not finish is left out.
+				return out, nil
+			}
+			return out, err
+		}
+		event := Event{RunID: kept.RunID, Type: kept.Type, SessionID: kept.SessionID, Time: kept.Time, Seq: kept.Seq}
+		if len(kept.Data) > 0 {
+			event.Data = kept.Data
+		}
+		out = append(out, event)
+	}
+}
+
+// StoredRuns are the runs kept on disk, the latest first.
+func (c *Core) StoredRuns() ([]StoredRun, error) {
+	if !c.opts.runStore {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(c.runsRoot())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]StoredRun, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		meta, err := readMeta(filepath.Join(c.runsRoot(), entry.Name()))
+		if err != nil {
+			continue
+		}
+		out = append(out, StoredRun{ID: meta.ID, Info: meta.Info, Title: meta.Title, Updated: meta.Updated, Live: meta.Live})
+	}
+	slices.SortFunc(out, func(a, b StoredRun) int { return b.Updated.Compare(a.Updated) })
+	return out, nil
+}
+
+// Restore starts a kept run again where it stood, under its own id, with
+// every event it published. A run going on already is returned as it is.
+func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
+	if !c.opts.runStore {
+		return nil, errNoRunStore
+	}
+	if run, err := c.Run(id); err == nil {
+		return run, nil
+	}
+	dir, err := c.runDir(id)
+	if err != nil {
+		return nil, err
+	}
+	meta, err := readMeta(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: run %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	events, err := readEvents(dir)
+	if err != nil {
+		return nil, err
+	}
+	cp := meta.Checkpoint
+	task := Task{
+		Cwd:          meta.Info.Cwd,
+		AddDirs:      meta.Info.AddDirs,
+		Model:        meta.Model,
+		Pin:          meta.Pin,
+		Effort:       meta.Effort,
+		WorkflowType: cp.WorkflowType,
+		Interactive:  true,
+		Resume: &Resume{
+			SessionID:    cp.SessionID,
+			Entries:      cp.Entries,
+			Interrupted:  meta.Busy,
+			WorkflowType: cp.WorkflowType,
+		},
+	}
+	return c.startRun(ctx, task, &restoring{meta: meta, events: events})
+}
+
+// RestoreLive restores every kept run that was going on when the process
+// that ran it ended. A run that cannot be restored is left kept.
+func (c *Core) RestoreLive(ctx context.Context) ([]*Run, error) {
+	stored, err := c.StoredRuns()
+	if err != nil {
+		return nil, err
+	}
+	var runs []*Run
+	var errs error
+	for _, kept := range stored {
+		if !kept.Live {
+			continue
+		}
+		run, err := c.Restore(ctx, kept.ID)
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("run %s: %w", kept.ID, err))
+			continue
+		}
+		runs = append(runs, run)
+	}
+	return runs, errs
+}
+
+// ForgetRun removes a kept run that is not going on.
+func (c *Core) ForgetRun(id string) error {
+	if _, err := c.Run(id); err == nil {
+		return fmt.Errorf("run %s is going on; close it first", id)
+	}
+	dir, err := c.runDir(id)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
+// restoring is a kept run being started again.
+type restoring struct {
+	meta   runMeta
+	events []Event
+}
+
+// seed gives a restored run what it published before.
+func (r *Run) seed(events []Event) {
+	r.histMu.Lock()
+	defer r.histMu.Unlock()
+	for _, event := range events {
+		if event.Seq > r.seq {
+			r.seq = event.Seq
+		}
+		r.record(event)
+	}
+}
+
+// tidyKeptRuns removes the kept runs not going on whose last change is
+// older than keep; zero keeps them for ever.
+func (c *Core) tidyKeptRuns(now time.Time, keep time.Duration) (int, error) {
+	if !c.opts.runStore || keep <= 0 {
+		return 0, nil
+	}
+	stored, err := c.StoredRuns()
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var errs error
+	for _, kept := range stored {
+		if kept.Live || now.Sub(kept.Updated) < keep {
+			continue
+		}
+		if _, err := c.Run(kept.ID); err == nil {
+			continue
+		}
+		if err := c.ForgetRun(kept.ID); err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		removed++
+	}
+	return removed, errs
+}
+
+// textOf is the text of a streamed chunk kept on disk.
+func textOf(data any) (acp.ContentBlock, bool) {
+	switch value := data.(type) {
+	case agent.TextChunk:
+		return value.Content, true
+	case cborx.Raw:
+		var chunk agent.TextChunk
+		if cborx.Unmarshal(value, &chunk) != nil {
+			return acp.ContentBlock{}, false
+		}
+		return chunk.Content, true
+	}
+	return acp.ContentBlock{}, false
+}

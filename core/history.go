@@ -82,9 +82,9 @@ func streamedText(event Event) (string, bool) {
 	if event.Type != string(agent.EventMessageChunk) && event.Type != string(agent.EventThoughtChunk) {
 		return "", false
 	}
-	data, ok := event.Data.(agent.TextChunk)
-	if !ok || data.Content.Type != "text" || data.Content.Text == "" {
+	block, ok := textOf(event.Data)
+	if !ok || block.Type != "text" || block.Text == "" {
 		return "", false
 	}
-	return data.Content.Text, true
+	return block.Text, true
 }

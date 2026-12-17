@@ -192,8 +192,13 @@ type Run struct {
 	model        string
 	effort       string
 	info         RunInfo
+	title        string
 
 	// histMu orders recording and publishing, so Attach misses nothing.
+	// log keeps the run on disk; unkept are the events published before it
+	// did.
+	log     *runLog
+	unkept  []Event
 	histMu  sync.Mutex
 	history []Event
 	stretch []byte
@@ -310,6 +315,11 @@ func DefaultAgentDir() (string, error) {
 }
 
 func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
+	return c.startRun(ctx, task, nil)
+}
+
+// startRun starts a run, or with restore a kept one again.
+func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Run, error) {
 	text := strings.TrimSpace(task.Text)
 	if text == "" && task.Resume == nil {
 		return nil, ErrEmptyTask
@@ -344,6 +354,12 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	}
 	run.stop = runCancel
 	run.info = RunInfo{Text: text, Cwd: cwd, AddDirs: slices.Clone(addDirs), Started: time.Now()}
+	if restore != nil {
+		run.id = restore.meta.ID
+		run.info = restore.meta.Info
+		run.title = restore.meta.Title
+		run.seed(restore.events)
+	}
 	cleanup := func(cause error) error {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer cancel()
@@ -460,6 +476,11 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	c.runs[run.id] = run
 	c.order = append(c.order, run.id)
 	c.mu.Unlock()
+	if c.opts.runStore {
+		if err := run.keep(task.Pin); err != nil {
+			c.opts.logger.Warn("core: keep a run", "run", run.id, "error", err)
+		}
+	}
 	c.notices.Publish(RunNotice{Type: RunStarted, RunID: run.id})
 	if task.Resume != nil {
 		if err := host.Resume(); err != nil {
@@ -1032,6 +1053,12 @@ func (r *Run) Close(ctx context.Context) error {
 	runtimes := slices.Clone(r.runtimes)
 	subs := slices.Clone(r.runtimeSub)
 	r.mu.Unlock()
+	// Where the run stands is kept before its session closes. A run closed
+	// because the process ends goes on in the next one.
+	r.core.mu.Lock()
+	ending := r.core.closed
+	r.core.mu.Unlock()
+	keepErr := r.unkeep(ending)
 	if r.stop != nil {
 		r.stop()
 	}
@@ -1061,7 +1088,7 @@ func (r *Run) Close(ctx context.Context) error {
 	}
 	r.bus.Close()
 	r.core.remove(r.id)
-	return err
+	return errors.Join(keepErr, err)
 }
 
 func (r *Run) workflowEvent(event HostEvent) {
@@ -1128,6 +1155,11 @@ func (r *Run) publish(event Event) {
 	r.seq++
 	event.Seq = r.seq
 	r.record(event)
+	if r.log != nil {
+		r.log.pending = append(r.log.pending, event)
+	} else if r.core.opts.runStore {
+		r.unkept = append(r.unkept, event)
+	}
 	r.bus.Publish(event)
 	r.histMu.Unlock()
 }
@@ -1213,6 +1245,7 @@ type options struct {
 	policy             agent.PermissionPolicy
 	logger             *slog.Logger
 	extensions         []Extension
+	runStore           bool
 	permissionTimeout  time.Duration
 	cancelGrace        time.Duration
 	model              string
