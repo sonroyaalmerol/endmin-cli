@@ -12,10 +12,20 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"tailscale.com/client/local"
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 )
+
+// ipnWatcher is what watching the IPN bus gives: the notifications of the
+// backend, until the watch ends.
+type ipnWatcher interface {
+	Next() (ipn.Notify, error)
+	Close() error
+}
 
 type Options struct {
 	// Dir keeps the node's state, so it stays the same node.
@@ -33,12 +43,17 @@ type Options struct {
 
 // Node is the daemon on the tailnet.
 type Node struct {
-	srv   *tsnet.Server
-	lc    *local.Client
-	allow []string
-	log   *slog.Logger
-	ctx   context.Context
-	wg    sync.WaitGroup
+	srv    *tsnet.Server
+	lc     *local.Client
+	allow  []string
+	log    *slog.Logger
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	watch  func(context.Context, ipn.NotifyWatchOpt) (ipnWatcher, error)
+	status func(context.Context) (*ipnstate.Status, error)
+	pause  func(context.Context, time.Duration) error
 
 	mu       sync.Mutex
 	owner    string
@@ -71,7 +86,13 @@ func Start(ctx context.Context, opts Options) (*Node, error) {
 		return nil, errors.Join(err, n.srv.Close())
 	}
 	n.lc = lc
-	n.wg.Go(func() { n.wait(ctx) })
+	waitCtx, cancel := context.WithCancel(ctx)
+	n.cancel = cancel
+	n.watch = func(ctx context.Context, mask ipn.NotifyWatchOpt) (ipnWatcher, error) {
+		return lc.WatchIPNBus(ctx, mask)
+	}
+	n.status = lc.Status
+	n.wg.Go(func() { n.wait(waitCtx) })
 	return n, nil
 }
 
@@ -80,24 +101,104 @@ func (n *Node) userLog(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	// "To start this tsnet server, restart with TS_AUTHKEY set, or go to: URL"
 	if _, link, ok := strings.Cut(line, "go to: "); ok {
-		link = strings.TrimSpace(link)
-		n.mu.Lock()
-		n.loginURL = link
-		n.mu.Unlock()
-		n.log.Warn("tailnet: sign the daemon in to your tailnet", "url", link)
+		n.setLoginURL(strings.TrimSpace(link))
 		return
 	}
 	n.log.Info("tailnet: " + line)
 }
 
-func (n *Node) wait(ctx context.Context) {
-	status, err := n.srv.Up(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			n.log.Warn("tailnet: bring the node up", "error", err)
-		}
-		return
+func (n *Node) setLoginURL(link string) {
+	n.mu.Lock()
+	changed := n.loginURL != link
+	n.loginURL = link
+	n.mu.Unlock()
+	if changed {
+		n.log.Warn("tailnet: sign the daemon in to your tailnet", "url", link)
 	}
+}
+
+const backoffBase = 250 * time.Millisecond
+
+func (n *Node) wait(ctx context.Context) {
+	pause := n.pause
+	if pause == nil {
+		pause = waitFor
+	}
+	backoff := backoffBase
+	for ctx.Err() == nil {
+		ready, gotNotify, err := n.watchOnce(ctx)
+		if ready || ctx.Err() != nil {
+			return
+		}
+		n.log.Warn("tailnet: watch ipn bus", "error", err)
+		if gotNotify {
+			backoff = backoffBase
+		}
+		if pause(ctx, backoff) != nil {
+			return
+		}
+		backoff = min(backoff*2, 5*time.Second)
+	}
+}
+
+func waitFor(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// watchOnce follows the IPN bus of one watch session and reports whether the
+// node came up, and whether the session heard anything before failing.
+func (n *Node) watchOnce(ctx context.Context) (ready, gotNotify bool, err error) {
+	watcher, err := n.watch(ctx, ipn.NotifyInitialState)
+	if err != nil {
+		return false, false, err
+	}
+	defer func() {
+		if err := watcher.Close(); err != nil {
+			n.log.Debug("tailnet: close the ipn bus watcher", "error", err)
+		}
+	}()
+	running := false
+	for {
+		notify, err := watcher.Next()
+		if err != nil {
+			return false, gotNotify, err
+		}
+		gotNotify = true
+		if notify.BrowseToURL != nil && *notify.BrowseToURL != "" {
+			n.setLoginURL(*notify.BrowseToURL)
+		}
+		if notify.ErrMessage != nil && *notify.ErrMessage != "" {
+			n.log.Warn("tailnet: ipn bus error", "error", *notify.ErrMessage)
+		}
+		if notify.State != nil {
+			running = *notify.State == ipn.Running
+		}
+		if !running {
+			continue
+		}
+		status, err := n.status(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				n.log.Warn("tailnet: read the node status", "error", err)
+			}
+			continue
+		}
+		if status == nil || len(status.TailscaleIPs) == 0 {
+			continue
+		}
+		n.markUp(status)
+		return true, true, nil
+	}
+}
+
+func (n *Node) markUp(status *ipnstate.Status) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.up = true
@@ -184,6 +285,7 @@ func admits(allow []string, owner, login string, tagged bool) bool {
 }
 
 func (n *Node) Close() error {
+	n.cancel()
 	err := n.srv.Close()
 	n.wg.Wait()
 	return err

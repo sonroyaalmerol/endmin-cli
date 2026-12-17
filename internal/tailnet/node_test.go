@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -53,6 +54,9 @@ func greeting(t *testing.T, oneUser bool) string {
 	case <-ctx.Done():
 		t.Fatal("the node did not join the tailnet")
 	}
+	if up, _, loginURL := node.Status(); !up || loginURL != "" {
+		t.Fatalf("status = (up=%v, loginURL=%q), want the node up with no sign-in link left", up, loginURL)
+	}
 	ln, err := node.Listen(":7879")
 	if err != nil {
 		t.Fatal(err)
@@ -99,5 +103,27 @@ func TestTheOwnersOtherMachinesComeIn(t *testing.T) {
 func TestOtherLoginsOfTheTailnetStayOut(t *testing.T) {
 	if got := greeting(t, false); got != "" {
 		t.Fatalf("a machine of another login heard %q, want nothing", got)
+	}
+}
+
+func TestCloseReturnsWhileUnauthenticated(t *testing.T) {
+	netns.SetEnabled(false)
+	t.Cleanup(func() { netns.SetEnabled(true) })
+	stop := make(chan struct{})
+	control := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-stop
+	}))
+	t.Cleanup(control.Close)
+	t.Cleanup(func() { close(stop) })
+	node, err := Start(t.Context(), Options{Dir: t.TempDir(), Hostname: "endmin", ControlURL: control.URL, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- node.Close() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return within 5s while the node was still unauthenticated and the parent context was live")
 	}
 }
