@@ -123,7 +123,7 @@ func TestGuardrails_WorkflowStartEntryStageAndUsage(t *testing.T) {
 	e.expectActive("read", "workflow_handoff", "workflow_control")
 	last := e.lastMessage()
 	kickoff := fmt.Sprintf("Endmin Design (%s). What the stage starts from is below, whole: %s. Work from it, and do not read it again with a tool. %s", id, workflow.KickoffPriorHandoffFmt, fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+fmt.Sprintf(workflow.KickoffOutcomesFmt, "advance, blocked")+" "+workflow.KickoffTail)
-	if kickoffText(last.Text) != kickoff || !strings.Contains(last.Text, fmt.Sprintf("<handoff-research path=%q>", e.store.ArtifactPath(id, 0))) {
+	if kickoffText(last.Text) != kickoff || !strings.Contains(last.Text, fmt.Sprintf("<handoff-research path=\"%s\">", e.store.ArtifactPath(id, 0))) {
 		t.Fatalf("kickoff = %q\nwant %q", last.Text, kickoff)
 	}
 

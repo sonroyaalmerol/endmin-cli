@@ -41,8 +41,8 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	for _, want := range []string{
 		"Endmin Plan (run-kick01). What the stage starts from is below, whole: its contract, the task and the previous handoff.",
 		fmt.Sprintf(KickoffStoreFmt, store.Workspace()), fmt.Sprintf(KickoffOutcomesFmt, "advance, blocked"), KickoffTail,
-		fmt.Sprintf("<task path=%q>\nSpeed up the parser\n</task>", filepath.Join(kickRun, "task.md")),
-		fmt.Sprintf("<handoff-design path=%q>\n## Approach\nStream the tokens.\n</handoff-design>", store.ArtifactPath(id, 1)),
+		fmt.Sprintf("<task path=\"%s\">\nSpeed up the parser\n</task>", filepath.Join(kickRun, "task.md")),
+		fmt.Sprintf("<handoff-design path=\"%s\">\n## Approach\nStream the tokens.\n</handoff-design>", store.ArtifactPath(id, 1)),
 		"<stage-contract path=",
 	} {
 		if !strings.Contains(plain, want) {

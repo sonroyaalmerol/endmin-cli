@@ -857,11 +857,10 @@ func TestPutBackTakesBackWhatACallMayNotChange(t *testing.T) {
 	f.remove("gone.txt")
 	f.write("cover.out", "a by-product\n")
 	f.write("run.log", "ignored\n")
-	keep := filepath.Join(f.root, "cover.out")
 	var asked []string
 	put, err := window.PutBack(t.Context(), func(path string) bool {
 		asked = append(asked, path)
-		return path == keep
+		return filepath.Base(path) == "cover.out"
 	})
 	if err != nil {
 		t.Fatal(err)

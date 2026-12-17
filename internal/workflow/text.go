@@ -163,7 +163,7 @@ const (
 	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults; they are below."
 	// KickoffFileFmt holds a file the stage starts from: what it is, where it
 	// is kept, and what it says.
-	KickoffFileFmt     = "\n\n<%s path=%q>\n%s\n</%s>"
+	KickoffFileFmt     = "\n\n<%s path=\"%s\">\n%s\n</%s>"
 	KickoffStoreFmt    = "Run files under %s live in the workflow store; read them with workflow_read / workflow_ls / workflow_grep."
 	KickoffOutcomesFmt = "Allowed workflow_handoff outcomes for this stage: %s."
 	KickoffMemoryFmt   = "Persistent memory already lists %d rules for this repository (%s); read a topic with memory_read before working in its area."
