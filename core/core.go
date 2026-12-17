@@ -1162,11 +1162,13 @@ func (r *Run) publish(event Event) {
 	r.histMu.Lock()
 	r.seq++
 	event.Seq = r.seq
-	r.record(event)
-	if r.log != nil {
-		r.log.pending = append(r.log.pending, event)
-	} else if r.core.opts.runStore {
-		r.unkept = append(r.unkept, event)
+	if kept, ok := replayed(event); ok {
+		r.record(kept)
+		if r.log != nil {
+			r.log.pending = append(r.log.pending, kept)
+		} else if r.core.opts.runStore {
+			r.unkept = append(r.unkept, kept)
+		}
 	}
 	r.bus.Publish(event)
 	r.histMu.Unlock()

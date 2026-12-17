@@ -1,11 +1,15 @@
 package core
 
 import (
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 // RunInfo says what a run was started for, so a frontend that did not start
@@ -87,4 +91,32 @@ func streamedText(event Event) (string, bool) {
 		return "", false
 	}
 	return block.Text, true
+}
+
+// replayTextMax caps what a replayed worker step says: the whole of it is in
+// the worker's own log, and a frontend that attaches late, or a run read back
+// from disk, needs only the gist.
+const replayTextMax = 1 << 10
+
+// replayed is event as a run keeps it for Attach and on disk. A widget that
+// still shows something is a live ticker and the next tick redraws it, so it
+// is not kept.
+func replayed(event Event) (Event, bool) {
+	switch data := event.Data.(type) {
+	case uiWidget:
+		return event, len(data.Lines) == 0
+	case worker.Activity:
+		if (data.Kind == llm.LoopThinking || data.Kind == llm.LoopToolResult) && len(data.Text) > replayTextMax {
+			cut := strings.LastIndexByte(data.Text[:replayTextMax], '\n')
+			if cut <= 0 {
+				cut = replayTextMax
+				for cut > 0 && !utf8.RuneStart(data.Text[cut]) {
+					cut--
+				}
+			}
+			data.Text = data.Text[:cut] + "\n…"
+			event.Data = data
+		}
+	}
+	return event, true
 }
