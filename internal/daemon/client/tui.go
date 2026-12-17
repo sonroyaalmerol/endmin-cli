@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/comeback"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -253,14 +254,16 @@ func (s config) Logout(provider string) error {
 func (s config) OAuthLogins() []settings.OAuthLogin {
 	held := s.held().OAuth
 	out := make([]settings.OAuthLogin, 0, len(held))
-	local := s.c.Local()
 	for _, login := range held {
 		l := &oauth{c: s.c, info: login}
-		if login.Returns && local {
+		switch {
+		case !login.Returns:
+			out = append(out, l)
+		case s.c.Local():
 			out = append(out, returning{l})
-			continue
+		default:
+			out = append(out, &returningHere{oauth: l})
 		}
-		out = append(out, l)
 	}
 	return out
 }
@@ -326,6 +329,34 @@ func (r returning) Wait(ctx context.Context) (string, error) {
 	var code string
 	err := r.c.Call(ctx, wire.ConfigOAuthWait, wire.OAuthParams{Name: r.info.Name}, &code)
 	return code, err
+}
+
+// returningHere is a sign-in of a daemon on another machine: the browser is
+// on this one, so its page comes back here, and what it came with goes on to
+// the daemon.
+type returningHere struct {
+	*oauth
+	back *comeback.Return
+}
+
+func (r *returningHere) Start(ctx context.Context) (string, error) {
+	link, err := r.oauth.Start(ctx)
+	if err != nil {
+		return "", err
+	}
+	r.back, err = comeback.ListenFor(ctx, link, r.info.Label)
+	if err != nil {
+		r.c.log.Info("daemon client: the sign-in is to be pasted", "error", err)
+	}
+	return link, nil
+}
+
+func (r *returningHere) Wait(ctx context.Context) (string, error) {
+	if r.back == nil {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return r.back.Wait(ctx)
 }
 
 // SessionStore is the client as the terminal UI's saved sessions.

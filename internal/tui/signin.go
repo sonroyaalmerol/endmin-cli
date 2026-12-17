@@ -83,10 +83,41 @@ func (a *ui) signIn(login settings.OAuthLogin) tea.Cmd {
 		return a.commitCmd()
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
-	link, err := login.Start(ctx)
-	if err != nil {
+	return func() tea.Msg {
+		link, err := login.Start(ctx)
+		return signInStartedMsg{login: login, link: link, err: err, ctx: ctx, cancel: cancel}
+	}
+}
+
+// signInStartedMsg is a sign-in whose page is ready to open.
+type signInStartedMsg struct {
+	login  settings.OAuthLogin
+	link   string
+	err    error
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// signInStarted shows the sign-in, unless another dialog opened meanwhile.
+func (a *ui) signInStarted(msg signInStartedMsg) tea.Cmd {
+	ctx, cancel, login, link := msg.ctx, msg.cancel, msg.login, msg.link
+	if msg.err != nil {
 		cancel()
-		a.notice("error", login.Explain(err))
+		a.notice("error", login.Explain(msg.err))
+		return a.commitCmd()
+	}
+	if a.promptPending() {
+		cancel()
+		a.notice("warning", "finish the pending prompt first, then sign in again")
+		if page, ok := login.(settings.SelfReturning); ok {
+			// It waits for nobody: this gives up the address it listens at.
+			return tea.Batch(a.commitCmd(), func() tea.Msg {
+				if _, err := page.Wait(ctx); err != nil {
+					return nil
+				}
+				return nil
+			})
+		}
 		return a.commitCmd()
 	}
 	complete := func(code string) tea.Cmd {

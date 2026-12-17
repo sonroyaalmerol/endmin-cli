@@ -83,7 +83,7 @@ func (s rpcSettings) call(method string, params, out any) error {
 }
 
 func (s rpcSettings) Entries() ([]settings.Entry, error) {
-	return config{s.c}.Settings()
+	return config(s).Settings()
 }
 
 func (s rpcSettings) Get(key string) (settings.Entry, error) {

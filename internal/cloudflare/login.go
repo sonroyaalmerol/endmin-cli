@@ -5,13 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/comeback"
 	"golang.org/x/oauth2"
 )
 
@@ -110,16 +109,15 @@ func (o OAuth) config(ctx context.Context) (context.Context, *oauth2.Config) {
 type SignIn struct {
 	oauth           OAuth
 	state, verifier string
-	listener        net.Listener
+	back            *comeback.Return
 }
 
 // Start begins a sign-in. It listens for the browser to come back; where it
 // cannot, the user brings the address the browser ended at.
 func (o OAuth) Start(ctx context.Context) (*SignIn, string) {
 	s := &SignIn{oauth: o, state: oauth2.GenerateVerifier(), verifier: oauth2.GenerateVerifier()}
-	var lc net.ListenConfig
-	if listener, err := lc.Listen(ctx, "tcp", callbackAddress); err == nil {
-		s.listener = listener
+	if back, err := comeback.Listen(ctx, CallbackURL, s.state, "Cloudflare"); err == nil {
+		s.back = back
 	}
 	_, cfg := o.config(ctx)
 	return s, cfg.AuthCodeURL(s.state, oauth2.S256ChallengeOption(s.verifier))
@@ -128,55 +126,11 @@ func (o OAuth) Start(ctx context.Context) (*SignIn, string) {
 // Wait is what the browser came back with: the address it was sent to. It
 // waits for it until ctx ends, and for good where it cannot listen.
 func (s *SignIn) Wait(ctx context.Context) (came string, err error) {
-	if s.listener == nil {
+	if s.back == nil {
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
-	back := make(chan string, 1)
-	server := &http.Server{
-		ReadHeaderTimeout: 10 * time.Second,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/callback" || r.URL.Query().Get("state") != s.state {
-				http.NotFound(w, r)
-				return
-			}
-			text := "Signed in to Cloudflare. You can close this page and go back to endmin."
-			if r.URL.Query().Get("code") == "" {
-				text = "Cloudflare did not sign you in. Go back to endmin to see why."
-			}
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			if _, err := fmt.Fprintln(w, text); err != nil {
-				return
-			}
-			select {
-			case back <- r.URL.String():
-			default:
-			}
-		}),
-	}
-	var wait sync.WaitGroup
-	wait.Go(func() {
-		if serveErr := server.Serve(s.listener); !errors.Is(serveErr, http.ErrServerClosed) {
-			err = serveErr
-		}
-	})
-	defer wait.Wait()
-	select {
-	case came = <-back:
-		// Let the page reach the browser.
-		closing, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		return came, ignoreLate(server.Shutdown(closing))
-	case <-ctx.Done():
-		return "", errors.Join(ctx.Err(), server.Close())
-	}
-}
-
-func ignoreLate(err error) error {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return nil
-	}
-	return err
+	return s.back.Wait(ctx)
 }
 
 // Finish trades what the browser came back with, its address or only the

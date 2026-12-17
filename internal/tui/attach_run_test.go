@@ -166,7 +166,7 @@ func TestADaemonKeepsTheSessionNotTheTerminal(t *testing.T) {
 	if m.journal != nil {
 		t.Fatal("the terminal opened a journal of its own for a run the daemon keeps")
 	}
-	m = runCommandText(t, m, "/name parser")
+	runCommandText(t, m, "/name parser")
 	backend.run.mu.Lock()
 	title := backend.run.title
 	backend.run.mu.Unlock()

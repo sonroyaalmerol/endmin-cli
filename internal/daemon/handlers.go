@@ -316,6 +316,15 @@ func (c *conn) oauth(ctx context.Context, frame wire.Frame) (any, error) {
 	switch frame.Method {
 	case wire.ConfigOAuthStart:
 		link, err := login.Start(context.WithoutCancel(c.ctx))
+		if page, ok := login.(settings.SelfReturning); ok && err == nil && !c.local {
+			// The browser comes back on the frontend's machine, not here: give
+			// up the address this sign-in listens at, for the next one.
+			ended, cancel := context.WithCancel(ctx)
+			cancel()
+			if _, err := page.Wait(ended); err != nil && !errors.Is(err, context.Canceled) {
+				c.s.log.Debug("daemon: stop waiting for a browser", "error", err)
+			}
+		}
 		return link, explain(err)
 	case wire.ConfigOAuthWait:
 		page, ok := login.(settings.SelfReturning)

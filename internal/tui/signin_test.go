@@ -99,7 +99,8 @@ func TestAPageThatComesBackFinishesTheSignIn(t *testing.T) {
 	m, _ := newDialogApp(t)
 	picked := ""
 	login := returning{came: make(chan string, 1), picked: &picked}
-	if cmd := m.ui.signIn(login); cmd == nil || askTop(m) == nil {
+	m = step(t, m, m.ui.signIn(login)())
+	if askTop(m) == nil {
 		t.Fatal("no dialog")
 	}
 	if cmd := m.ui.cameBack(cameBackMsg{link: "https://other.test", code: "x"}); cmd != nil || askTop(m) == nil {
