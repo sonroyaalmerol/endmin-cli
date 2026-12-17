@@ -1083,7 +1083,9 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 		h.driver.OnAgentSettled(ctx, coding.SettledEvent{Aborted: aborted})
 	}
 	if promptErr == nil && stop == acp.StopEndTurn && !aborted && !h.hasPendingPrompt() {
-		h.goOnAlone(session.LastAssistantText())
+		reply := session.LastAssistantText()
+		h.goOnAlone(reply)
+		h.keepSecretsOutOfChat(reply)
 	}
 	h.learnFromTurn()
 	h.maybeConsolidateMemory()
