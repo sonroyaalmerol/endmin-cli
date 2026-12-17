@@ -52,6 +52,11 @@ jobs:
       - name: Test (with acpcheck)
         run: go test -count=1 -tags acpcheck ./...
 
+      - name: Test without the git program (go-git)
+        env:
+          ENDMIN_GIT: go
+        run: go test -count=1 ./internal/gitx/... ./internal/snapshots/... ./internal/codecheck/... ./internal/memory/... ./internal/workflow/... ./internal/llm/... ./core/...
+
       - name: Cross-compile release targets
         if: runner.os == 'Linux'
         env:
