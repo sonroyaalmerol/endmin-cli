@@ -67,6 +67,16 @@ func New(opts Options) *Server {
 // Serve answers every connection ln accepts until ctx ends. local says the
 // connections come from this machine.
 func (s *Server) Serve(ctx context.Context, ln net.Listener, local bool) error {
+	return s.serve(ctx, ln, func(nc net.Conn) { s.ServeConn(ctx, nc, local) })
+}
+
+// ServeRemote answers the connections of frontends on other machines, which
+// are compressed (see wire.Compress).
+func (s *Server) ServeRemote(ctx context.Context, ln net.Listener) error {
+	return s.serve(ctx, ln, func(nc net.Conn) { s.ServeConn(ctx, wire.Compress(nc), false) })
+}
+
+func (s *Server) serve(ctx context.Context, ln net.Listener, answer func(net.Conn)) error {
 	stop := context.AfterFunc(ctx, func() {
 		if err := base.IgnoreClosed(ln.Close()); err != nil {
 			s.log.Warn("daemon: close the listener", "error", err)
@@ -91,7 +101,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, local bool) error {
 			}
 			return err
 		}
-		s.wg.Go(func() { s.ServeConn(ctx, nc, local) })
+		s.wg.Go(func() { answer(nc) })
 	}
 }
 
@@ -228,7 +238,7 @@ func (c *conn) write() {
 			if len(c.out) > 0 {
 				continue
 			}
-			if err := w.Flush(); err != nil {
+			if err := flush(w, c.nc); err != nil {
 				c.cancel()
 				return
 			}
@@ -252,12 +262,23 @@ func (c *conn) drainOut(w *bufio.Writer) {
 				return
 			}
 		default:
-			if err := w.Flush(); err != nil {
+			if err := flush(w, c.nc); err != nil {
 				c.s.log.Debug("daemon: send the last answers", "error", err)
 			}
 			return
 		}
 	}
+}
+
+// flush sends what w holds, and what the link holds after it.
+func flush(w *bufio.Writer, nc net.Conn) error {
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if f, ok := nc.(wire.Flusher); ok {
+		return f.Flush()
+	}
+	return nil
 }
 
 func (c *conn) send(frame wire.Frame) bool {

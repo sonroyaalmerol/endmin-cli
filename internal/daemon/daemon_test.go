@@ -555,3 +555,31 @@ func TestJSONRPCIsOneMoreFrontend(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAFrontendOnAnotherMachineIsCompressedAndNotLocal(t *testing.T) {
+	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- e.server.ServeRemote(e.ctx, ln) }()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := client.Dial(ctx, client.Options{Name: "test", Compress: true, Dial: func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", ln.Addr().String())
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if c.Local() {
+		t.Fatal("a frontend on another machine was taken for a local one")
+	}
+	run, err := c.Start(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSequence(t, collect(t, run.Subscribe(), "turn_end", 10*time.Second))
+}

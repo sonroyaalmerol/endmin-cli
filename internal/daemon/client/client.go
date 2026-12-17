@@ -27,8 +27,10 @@ type Options struct {
 	// Dial opens a link to the daemon.
 	Dial func(ctx context.Context) (net.Conn, error)
 	// Name says what the frontend is, such as "tui".
-	Name   string
-	Logger *slog.Logger
+	Name string
+	// Compress compresses the link, as a daemon on another machine expects.
+	Compress bool
+	Logger   *slog.Logger
 }
 
 const (
@@ -183,6 +185,9 @@ func (c *Client) connect(ctx context.Context) (*link, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.opts.Compress {
+		nc = wire.Compress(nc)
+	}
 	l := &link{nc: nc, out: make(chan []byte, outQueue), done: make(chan struct{}), log: c.log}
 	c.wg.Go(func() { c.write(l) })
 	c.wg.Go(func() { c.read(l) })
@@ -324,6 +329,12 @@ func (c *Client) write(l *link) {
 			if err := w.Flush(); err != nil {
 				l.close()
 				return
+			}
+			if f, ok := l.nc.(wire.Flusher); ok {
+				if err := f.Flush(); err != nil {
+					l.close()
+					return
+				}
 			}
 		case <-l.done:
 			return
