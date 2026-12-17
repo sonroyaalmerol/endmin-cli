@@ -26,6 +26,7 @@ type plainNode struct {
 }
 
 func (n *plainNode) Status() (bool, string, string) { return n.up, "box.tail.ts.net", n.login }
+func (n *plainNode) Wanted() bool                   { return true }
 func (n *plainNode) HasCertificate() bool           { return false }
 func (n *plainNode) Listen(addr string) (net.Listener, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -210,7 +211,7 @@ func TestADirectLinkIsOnlyForTheUsersMachine(t *testing.T) {
 	if status, _, _ := fetch(t, nil, yours(t, p)); status != http.StatusForbidden {
 		t.Fatalf("a stranger got %d", status)
 	}
-	if !strings.Contains(p.Hint, "tailscale.enabled") {
+	if !strings.Contains(p.Hint, "/setup") {
 		t.Fatalf("hint = %q, want how to reach it from elsewhere", p.Hint)
 	}
 }
@@ -320,7 +321,7 @@ func TestWhatCannotBeShownSaysWhy(t *testing.T) {
 			t.Errorf("%s: err = %v, want %q", ask, err, want)
 		}
 	}
-	if _, err := s.Open(t.Context(), "r", devServer(t), nil, true); err == nil || !strings.Contains(err.Error(), "tailscale.enabled") {
+	if _, err := s.Open(t.Context(), "r", devServer(t), nil, true); err == nil || !strings.Contains(err.Error(), "/setup") {
 		t.Errorf("a public link without a tailnet: %v", err)
 	}
 }

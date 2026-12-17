@@ -19,6 +19,8 @@ import (
 
 // Node is the daemon on the user's tailnet.
 type Node interface {
+	// Wanted says whether the user turned it on.
+	Wanted() bool
 	Status() (up bool, name, loginURL string)
 	HasCertificate() bool
 	Listen(addr string) (net.Listener, error)
@@ -302,10 +304,10 @@ func (s *Service) links(at *site, viewers []Viewer, page string) Preview {
 	case up:
 	case login != "":
 		out.Hint = "To open it from another device, the daemon has to be signed in to the tailnet at " + login + "."
-	case s.opts.Node != nil:
+	case s.opts.Node != nil && s.opts.Node.Wanted():
 		out.Hint = "The daemon is still connecting to the tailnet; ask again in a moment for a link that works from other devices."
 	default:
-		out.Hint = "To open it from other devices, anywhere, the user can turn on the tailscale.enabled setting."
+		out.Hint = "To open it from other devices, anywhere, the user can take the step \"Your other devices\" of /setup, which needs a click or two; offer it when they are not at this machine."
 	}
 	return out
 }
@@ -416,8 +418,8 @@ func (s *Service) openPublic(at *site) error {
 		return nil
 	}
 	node := s.opts.Node
-	if node == nil {
-		return errors.New("a public link needs Tailscale Funnel: the user has to turn on the tailscale.enabled setting first")
+	if node == nil || !node.Wanted() {
+		return errors.New("a public link needs Tailscale: the user has to take the step \"Your other devices\" of /setup first")
 	}
 	up, name, _ := node.Status()
 	if !up {
