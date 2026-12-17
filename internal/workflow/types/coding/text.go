@@ -97,6 +97,7 @@ const (
 	ReplyResumed         = "Resumed; finish this stage normally."
 	ReplyStopped         = "Workflow stopped. All tools are available again; continue the conversation normally."
 	RedoNoteFmt          = "- %s\n"
+	ExecuteRecordFmt     = "\n## What Execute left in the project\n\n%s\n"
 	ReplySwitchingFmt    = "Switching to %s when this turn settles. Stop now."
 	ReplyHandoffSavedFmt = "Handoff saved: %s. Stop now; endmin-cli applies outcome \"%s\" automatically when this turn settles."
 )

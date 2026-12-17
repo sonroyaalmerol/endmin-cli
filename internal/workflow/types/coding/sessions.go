@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -1048,6 +1051,7 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (Tool
 	if problem := workflow.JumpProblem(marker.Stage, target, p.Brief); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
+	record := ""
 	if marker.Stage == workflow.StageExecute {
 		if saved, err := e.store.ReadState(marker.ID); err == nil && saved.Fast {
 			brief := ""
@@ -1055,14 +1059,74 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (Tool
 				brief = strings.TrimSpace(*p.Brief)
 			}
 			e.writeFastStopReport(ctx, marker, saved, target, brief, true)
+		} else if target < marker.Stage {
+			record = e.executeRecord(ctx, marker.ID)
 		}
 	}
 	if err := e.jumpLocked(marker, target, p.Brief); err != nil {
 		return ToolResult{}, err
 	}
+	if record != "" {
+		if _, err := e.store.AppendNote(marker.ID, workflow.RedoNote(target), record); err != nil {
+			return ToolResult{}, err
+		}
+	}
 	e.emitTransition(true, workflow.Stages[target].Label)
 	e.setHandoffReady(session)
 	return reply(fmt.Sprintf(ReplySwitchingFmt, workflow.Stages[target].Label), true)
+}
+
+// executeRecordBytes caps the record of what Execute left behind.
+const executeRecordBytes = 3 << 10
+
+// executeRecord is what an Execute that goes back left in the project, so the
+// stage that redoes the work does not find it out again: the files the run
+// changed, and what the last implementation pass says it changed.
+func (e *Engine) executeRecord(ctx context.Context, id string) string {
+	var parts []string
+	if e.baseline(id) != nil {
+		if files, err := e.runFiles(ctx, id); err == nil && len(files) > 0 {
+			parts = append(parts, "Files the run changed so far: "+strings.Join(files, ", ")+".")
+		}
+	}
+	if changes := strings.TrimSpace(section(e.lastImplementReport(id), "Changes")); changes != "" {
+		parts = append(parts, "The last implementation pass reported:\n"+TruncateHead(changes, executeRecordBytes).Content)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(ExecuteRecordFmt, strings.Join(parts, "\n\n"))
+}
+
+// lastImplementReport is the newest implementation report of the run.
+func (e *Engine) lastImplementReport(id string) string {
+	output := e.store.StageOutput(id, workflow.StageExecute)
+	entries, err := e.store.ReadDir(output)
+	if err != nil {
+		return ""
+	}
+	var newest fs.DirEntry
+	var newestAt time.Time
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), "implement") || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if newest == nil || info.ModTime().After(newestAt) {
+			newest, newestAt = entry, info.ModTime()
+		}
+	}
+	if newest == nil {
+		return ""
+	}
+	data, err := e.store.ReadFile(filepath.Join(output, newest.Name()))
+	if err != nil {
+		return ""
+	}
+	return string(data)
 }
 
 func (e *Engine) jumpLocked(marker specpkg.Marker, target int, brief *string) error {

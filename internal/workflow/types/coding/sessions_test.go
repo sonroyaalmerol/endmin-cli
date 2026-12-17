@@ -1744,3 +1744,28 @@ func TestARedoNoteGoesOnceTheRedoneStageHandsOff(t *testing.T) {
 		t.Fatalf("the redo note outlived Research's handoff: %v", err)
 	}
 }
+
+func TestGoingBackFromExecuteTellsTheStageWhatExecuteLeft(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	for range 3 {
+		e.advanceWithReceipt("advance")
+		e.nextAuto()
+		e.beginStage()
+	}
+	must(t, os.WriteFile(filepath.Join(e.project, "backoff.go"), []byte("package retry\n"), 0o600))
+	output := e.store.StageOutput(id, workflow.StageExecute)
+	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("## Changes\n- backoff.go: added the backoff.\n\n## Checks\n- pass\n"), 0o600))
+	_, err := e.execute("workflow_control", `{"action":"jump","stage":"design","brief":"The backoff needs a cap the design never chose"}`)
+	must(t, err)
+	note := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageDesign)))
+	for _, want := range []string{"The backoff needs a cap", "Files the run changed so far: backoff.go.", "backoff.go: added the backoff."} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("redo note lacks %q:\n%s", want, note)
+		}
+	}
+	if strings.Contains(note, "## Checks") {
+		t.Fatalf("the record carries more than the pass's changes:\n%s", note)
+	}
+}
