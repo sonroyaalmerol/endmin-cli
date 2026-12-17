@@ -27,6 +27,8 @@ type Options struct {
 	Config   Config
 	Sessions *settings.SessionStore
 	Metrics  MetricsSource
+	// Daemon is the daemon this app runs in; nil means it cannot be managed.
+	Daemon Daemon
 	// Setup is what the daemon sets up with the user; nil sets nothing up.
 	Setup *setup.Engine
 	// Files lists the files of a folder, and Branch its branch; nil asks Git.
@@ -136,6 +138,9 @@ type App struct {
 	workerModel  string
 
 	mouse bool
+	// lastEventLocal says whether the frontend of the event being taken
+	// reached the daemon from this machine.
+	lastEventLocal bool
 
 	metricsPage      *metricsPage
 	metricsTickGen   int
@@ -149,7 +154,7 @@ type App struct {
 
 // New is the app of one frontend, which lives until ctx ends.
 func New(ctx context.Context, opts Options) *App {
-	a := &App{opts: opts, parent: ctx, now: time.Now}
+	a := &App{opts: opts, parent: ctx, now: time.Now, lastEventLocal: true}
 	a.screen.init()
 	a.model, a.primary, a.effort = opts.Model, opts.Model, opts.Effort
 	if a.pinned = opts.Pin; a.pinned != "" {
@@ -207,7 +212,11 @@ type Remark struct{ Level, Text string }
 func (a *App) update(msg Msg) Cmd {
 	switch msg := msg.(type) {
 	case view.Event:
+		a.lastEventLocal = true
 		return a.event(msg)
+	case frontendEvent:
+		a.lastEventLocal = msg.local
+		return a.event(msg.event)
 	case Moved:
 		return a.drawSetup()
 	case Remark:
@@ -291,6 +300,12 @@ func (a *App) update(msg Msg) Cmd {
 		if msg.next != nil {
 			return msg.next()
 		}
+	case daemonStatusMsg:
+		return a.daemonStatused(msg)
+	case daemonLogsMsg:
+		a.daemonLogged(msg)
+	case daemonStopConfirmMsg:
+		return a.daemonStopConfirm(msg)
 	}
 	return nil
 }
@@ -383,6 +398,8 @@ func (a *App) local(name, arg string) Cmd {
 		return a.updateAgyCommand(false)
 	case "/reload":
 		return a.reloadCommand()
+	case "/daemon":
+		return a.daemonCommand(arg)
 	case "/name":
 		a.nameCommand(arg)
 	case "/export":

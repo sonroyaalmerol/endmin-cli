@@ -155,6 +155,19 @@ func (s *Screen) Take(n uint64, msg Msg) {
 	}
 }
 
+// TakeEvent takes an event from a frontend that reached the daemon from this
+// machine or not.
+func (s *Screen) TakeEvent(n uint64, ev view.Event, local bool) {
+	s.Take(n, frontendEvent{event: ev, local: local})
+}
+
+// Count is how many screens are open.
+func (s *Screens) Count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.open)
+}
+
 func (s *Screen) left(at *eye) {
 	s.all.mu.Lock()
 	defer s.all.mu.Unlock()

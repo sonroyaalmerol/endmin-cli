@@ -30,6 +30,7 @@ var localCommands = []commandDef{
 	{name: "/export", desc: "export the transcript"},
 	{name: "/copy", desc: "copy the last reply"},
 	{name: "/reload", desc: "reload settings and models"},
+	{name: "/daemon", desc: "manage the daemon (status, restart, stop, logs)"},
 	{name: "/hotkeys", desc: "show keyboard shortcuts"},
 	{name: "/metrics", desc: "open token and cost metrics dashboard"},
 	{name: "/mouse", desc: "toggle mouse clicks"},

@@ -101,7 +101,11 @@ func (s *Session) loop() {
 					timer.Stop()
 					return
 				}
-				_, acted := msg.(view.Event)
+				acted := false
+				switch msg.(type) {
+				case view.Event, frontendEvent:
+					acted = true
+				}
 				s.take(msg)
 				if acted {
 					break gather // the user waits for this
