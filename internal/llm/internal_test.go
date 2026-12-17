@@ -885,3 +885,38 @@ func TestReadFileTakesALineRange(t *testing.T) {
 		t.Fatalf("read:\n%s", out)
 	}
 }
+
+// A check run again on the same sources gives its earlier result and says so;
+// a changed source runs it anew.
+func TestGoCheckAgainOnTheSameSourcesSaysNothingChanged(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/m\n\ngo 1.22\n")
+	write("a.go", "package m\n")
+	ws, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := goCheckTool(ws)
+	run := func() string {
+		out, err := tool.Run(t.Context(), json.RawMessage(`{"kind":"vet"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if first := run(); strings.Contains(first, goCheckSame) {
+		t.Fatalf("the first run was kept: %q", first)
+	}
+	if again := run(); !strings.Contains(again, goCheckSame) {
+		t.Fatalf("the same check on the same sources ran again: %q", again)
+	}
+	write("a.go", "package m\n\nvar X = 1\n")
+	if changed := run(); strings.Contains(changed, goCheckSame) {
+		t.Fatalf("a changed source gave the kept result: %q", changed)
+	}
+}

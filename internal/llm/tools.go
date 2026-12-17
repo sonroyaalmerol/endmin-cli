@@ -8,12 +8,14 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -657,6 +659,7 @@ type goCheckArgs struct {
 // goCheckTool runs go build, vet or test and reports only what failed, so a
 // passing check costs one line instead of the whole compiler or test output.
 func goCheckTool(w workspace) Tool {
+	last := &checkMemo{}
 	return Tool{
 		ToolSpec: ToolSpec{
 			Name:        GoCheckToolName,
@@ -676,13 +679,85 @@ func goCheckTool(w workspace) Tool {
 			if args.TimeoutMS > 0 {
 				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxBashTimeout)
 			}
+			command := strings.Join(argv, " ")
+			print := ""
+			if args.Kind != "test" {
+				print = goSourcePrint(w.root)
+				if report, ok := last.same(command, print); ok {
+					return report + goCheckSame, nil
+				}
+			}
 			result, err := base.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
 			if err != nil {
 				return "", err
 			}
-			return goCheckReport(strings.Join(argv, " "), result), nil
+			report := goCheckReport(command, result)
+			if print != "" {
+				last.keep(command, print, report)
+			}
+			return report, nil
 		},
 	}
+}
+
+// goCheckSame follows a report that a check gave before on the same sources.
+const goCheckSame = "\n(No Go source changed since this check last ran, so this is its result from then. Change something before running it again.)"
+
+// checkMemo keeps the last report of each check with the sources it ran on.
+type checkMemo struct {
+	mu      sync.Mutex
+	reports map[string][2]string
+}
+
+func (m *checkMemo) same(command, print string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept, ok := m.reports[command]
+	return kept[1], ok && kept[0] == print
+}
+
+func (m *checkMemo) keep(command, print, report string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.reports == nil {
+		m.reports = map[string][2]string{}
+	}
+	m.reports[command] = [2]string{print, report}
+}
+
+var printSeed = maphash.MakeSeed()
+
+// goSourcePrint stands for the Go sources under root by their names, sizes and
+// times, or is empty when they cannot be read.
+func goSourcePrint(root string) string {
+	var sum uint64
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := entry.Name()
+		if entry.IsDir() {
+			if path != root && (strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch filepath.Ext(name) {
+		case ".go", ".mod", ".sum", ".work", ".s", ".c", ".h":
+		default:
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		sum = (sum*1099511628211 ^ maphash.String(printSeed, path)) + uint64(info.Size())*31 + uint64(info.ModTime().UnixNano())
+		return nil
+	})
+	if err != nil {
+		return ""
+	}
+	return strconv.FormatUint(sum, 16)
 }
 
 func goCheckArgv(args goCheckArgs) ([]string, error) {
