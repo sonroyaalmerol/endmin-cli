@@ -35,8 +35,13 @@ type Options struct {
 	// IsDir says whether a folder exists where the runs are.
 	IsDir func(path string) bool
 	// Skills lists the skills that become slash commands in cwd.
-	Skills   func(cwd string) []core.SkillCommand
-	Home     string
+	Skills func(cwd string) []core.SkillCommand
+	Home   string
+	// LocalDir is where files the terminal writes go, such as an export;
+	// empty is Cwd, which may be on another machine.
+	LocalDir string
+	// Notices are messages from the backend to show as they come.
+	Notices  <-chan Notice
 	Sessions Sessions
 	Continue bool
 	Resume   bool
@@ -49,6 +54,27 @@ type Options struct {
 	Copy func(ctx context.Context, text string) error
 	// Metrics feeds the metrics page; nil shows a placeholder there.
 	Metrics MetricsSource
+}
+
+// Notice is a message the backend has for the user outside a run's events,
+// such as a setting it refused after the terminal showed it as changed.
+type Notice struct{ Level, Text string }
+
+func (a *ui) awaitNotice() tea.Cmd {
+	notices, ctx := a.opts.Notices, a.parent
+	if notices == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		select {
+		case notice, ok := <-notices:
+			if ok {
+				return notice
+			}
+		case <-ctx.Done():
+		}
+		return nil
+	}
 }
 
 type pendingKind int
@@ -291,6 +317,7 @@ func (m Model) Init() tea.Cmd {
 	if resume := m.ui.initialResume(); resume != nil {
 		cmds = append(cmds, resume)
 	}
+	cmds = append(cmds, m.ui.awaitNotice())
 	if prompt := strings.TrimSpace(m.opts.Prompt); prompt != "" {
 		m.ui.opts.Prompt = ""
 		if m.ui.overlay.Contains(dialogResume) {
@@ -350,6 +377,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ui.saveCheckpoint()
 		m.ui.showJournalErr()
 		return m, tea.Batch(m.ui.rearm(), m.ui.flushPending(), m.ui.pollStatus(), m.ui.ensureAnim())
+	case Notice:
+		m.ui.notice(msg.Level, msg.Text)
+		return m, tea.Batch(m.ui.commitCmd(), m.ui.awaitNotice())
 	case runClosedMsg:
 		if m.ui.sub == msg.sub {
 			m.ui.listening = false

@@ -15,6 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui"
 )
 
 var (
@@ -57,7 +58,7 @@ type Client struct {
 	mirrors map[string]*mirror
 	rtt     time.Duration
 
-	notices chan wire.Notice
+	notices chan tui.Notice
 }
 
 type link struct {
@@ -96,7 +97,7 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 		pending: map[uint64]func(wire.Frame){},
 		runs:    map[string]*Run{},
 		mirrors: map[string]*mirror{},
-		notices: make(chan wire.Notice, 64),
+		notices: make(chan tui.Notice, 64),
 	}
 	l, err := c.connect(ctx)
 	if err != nil {
@@ -169,11 +170,11 @@ func (c *Client) RTT() time.Duration {
 }
 
 // Notices are what failed after nobody waited for it any more.
-func (c *Client) Notices() <-chan wire.Notice { return c.notices }
+func (c *Client) Notices() <-chan tui.Notice { return c.notices }
 
 func (c *Client) notice(level, message string) {
 	select {
-	case c.notices <- wire.Notice{Level: level, Message: message}:
+	case c.notices <- tui.Notice{Level: level, Text: message}:
 	default:
 		c.log.Warn("daemon client: notice dropped", "message", message)
 	}

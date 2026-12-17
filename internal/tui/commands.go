@@ -1,16 +1,18 @@
 package tui
 
 import (
-	"charm.land/bubbles/v2/key"
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	"cmp"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/core"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 type commandDef struct {
@@ -288,7 +290,7 @@ func (a *ui) exportCommand(arg string) tea.Cmd {
 	path := strings.TrimSpace(arg)
 	defaultPath := path == ""
 	if defaultPath {
-		path = filepath.Join(a.opts.Cwd, "endmin-session-"+a.exportID()+".md")
+		path = filepath.Join(cmp.Or(a.opts.LocalDir, a.opts.Cwd), "endmin-session-"+a.exportID()+".md")
 	}
 	text := strings.Join(a.committed, "\n\n")
 	if defaultPath {
