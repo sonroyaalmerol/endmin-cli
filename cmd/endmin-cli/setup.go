@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/client"
 	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
+	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/tui"
 	"github.com/sonroyaalmerol/endmin-cli/internal/view"
 )
 
@@ -43,12 +43,19 @@ func runSetup(args []string, in io.Reader, out io.Writer) (err error) {
 	screen := c.Screen(view.Begin{})
 	defer screen.Close()
 	screen.Do(view.Event{Do: "/setup"})
+	return runPlain(ctx, screen, in, out)
+}
+
+// runPlain follows the screen until it is done. A read still blocked on stdin
+// is left to return once the input ends, so a dialog that closes on its own
+// does not hold the exit.
+func runPlain(ctx context.Context, screen tuipkg.Screen, in io.Reader, out io.Writer) error {
 	p := &plain{screen: screen, out: out, want: make(chan bool, 1), lines: make(chan string)}
 	var wg sync.WaitGroup
 	wg.Go(func() { p.read(ctx, in) })
-	err = p.follow(ctx)
+	err := p.follow(ctx)
 	close(p.want)
-	if err == nil {
+	if err == nil && !p.waiting {
 		wg.Wait()
 	}
 	return err
@@ -58,7 +65,7 @@ func runSetup(args []string, in io.Reader, out io.Writer) (err error) {
 // daemon's screen as text and sends what was typed. That it does for the
 // setup is the daemon's doing.
 type plain struct {
-	screen *client.Screen
+	screen tuipkg.Screen
 	out    io.Writer
 	// want asks for a line, which is true for a secret, and lines brings it.
 	// waiting says one is asked for already.
