@@ -299,7 +299,14 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 				p.RunID = marker.ID
 			}
 		}
+		var baseline error
+		if p.RunID != "" {
+			baseline = e.recordBaseline(ctx, p.RunID)
+		}
 		res, err := e.impl.Execute(ctx, p, onUpdate)
+		if err == nil && baseline != nil {
+			res.Text += fmt.Sprintf(baselineFailedFmt, baseline)
+		}
 		if err == nil && p.RunID != "" {
 			res.Text += e.checkPlanned(ctx, p.RunID)
 		}

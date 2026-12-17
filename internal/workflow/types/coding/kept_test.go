@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -118,5 +119,34 @@ func TestTheTableNamesEveryToolOfTheWorkflow(t *testing.T) {
 		if slices.Contains(StageTools(stage), ToolWorkflowStart) {
 			t.Errorf("stage %d offers to start a run", stage)
 		}
+	}
+}
+
+// Files that differed from the last commit before the implementer first ran
+// are not its changes, unless it changed them again.
+func TestChangesFromBeforeTheRunAreNotTheImplementers(t *testing.T) {
+	status := "?? internal/stale.go\x00?? internal/touched.go\x00"
+	e, marker := inExecute(t, status, striker{})
+	dir := filepath.Join(e.host.Cwd(), "internal")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"stale.go", "touched.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("package internal\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.recordBaseline(t.Context(), marker.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "touched.go"), []byte("package internal\n\nvar x = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.recordBaseline(t.Context(), marker.ID); err != nil {
+		t.Fatal(err)
+	}
+	note := e.checkPlanned(t.Context(), marker.ID)
+	if !strings.Contains(note, "internal/touched.go") || strings.Contains(note, "stale.go") {
+		t.Fatalf("note = %q", note)
 	}
 }

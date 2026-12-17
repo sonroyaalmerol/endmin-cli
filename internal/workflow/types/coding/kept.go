@@ -2,12 +2,16 @@ package coding
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
 )
@@ -21,10 +25,14 @@ const (
 	// unplannedNote is where a run keeps the files the implementer changed
 	// that its plan does not name.
 	unplannedNote = "unplanned.txt"
+	// baselineNote is what the project's uncommitted files held before the
+	// implementer first ran, so changes from before the run are not its own.
+	baselineNote = "baseline.txt"
 
-	putBackFmt     = "\n\nThese changes of yours were put back, as in Execute the implementer changes the project: %s. Send what is to change to implement_worker."
-	unplannedFmt   = "\n\nThe implementer changed files the plan does not name: %s. Before Execute hands off, say under ## Deviations why each was changed, or have refine_worker undo it."
-	unexplainedFmt = "Not saved: the handoff does not explain changes outside the plan. Name each of these files under ## Deviations with why it changed, or undo it with refine_worker first: %s"
+	putBackFmt        = "\n\nThese changes of yours were put back, as in Execute the implementer changes the project: %s. Send what is to change to implement_worker."
+	unplannedFmt      = "\n\nThe implementer changed files the plan does not name: %s. Before Execute hands off, say under ## Deviations why each was changed, or have refine_worker undo it."
+	baselineFailedFmt = "\n\nWhat the project held before the implementer ran could not be noted (%v), so files changed before the run may be counted as its changes."
+	unexplainedFmt    = "Not saved: the handoff does not explain changes outside the plan. Name each of these files under ## Deviations with why it changed, or undo it with refine_worker first: %s"
 )
 
 // Changed puts back what a call of the stage's model changed and may not
@@ -77,8 +85,12 @@ func (e *Engine) checkPlanned(ctx context.Context, run string) string {
 		return ""
 	}
 	known := e.unplanned(run)
+	before := e.baseline(run)
 	var found []string
 	for _, file := range changed {
+		if print, ok := before[file]; ok && print == e.fingerprint(file) {
+			continue
+		}
 		if !named(string(plan), file) && !slices.Contains(known, file) {
 			found = append(found, file)
 		}
@@ -96,6 +108,48 @@ func (e *Engine) checkPlanned(ctx context.Context, run string) string {
 		return ""
 	}
 	return fmt.Sprintf(unplannedFmt, strings.Join(found, ", "))
+}
+
+// recordBaseline notes, once a run, what the files that differ from the last
+// commit hold before the implementer first changes anything.
+func (e *Engine) recordBaseline(ctx context.Context, run string) error {
+	if _, err := e.store.ReadFile(filepath.Join(e.store.RunDir(run), baselineNote)); err == nil {
+		return nil
+	}
+	changed, err := e.changedFiles(ctx)
+	if err != nil {
+		return err
+	}
+	var lines base.TextBuffer
+	for _, file := range changed {
+		lines.Addf("%s\t%s\n", e.fingerprint(file), file)
+	}
+	_, err = e.store.WriteNote(run, baselineNote, lines.String())
+	return err
+}
+
+func (e *Engine) baseline(run string) map[string]string {
+	data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(run), baselineNote))
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if print, file, ok := strings.Cut(line, "\t"); ok {
+			out[file] = print
+		}
+	}
+	return out
+}
+
+// fingerprint is what a file of the project holds, or "-" for none.
+func (e *Engine) fingerprint(file string) string {
+	data, err := os.ReadFile(filepath.Join(e.host.Cwd(), filepath.FromSlash(file)))
+	if err != nil {
+		return "-"
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // named says whether a plan names a file, by its path or its name.
