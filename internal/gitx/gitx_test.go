@@ -216,7 +216,7 @@ func TestRemoteWorkAsGitDoes(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "clone")
 		var opts []Option
 		if useCLI {
-			opts = append(opts, WithExec(runGit))
+			opts = append(opts, WithExec(runGit), WithEnv(append(os.Environ(), identity...)))
 		}
 		if err := Clone(ctx, remote, dir, "", opts...); err != nil {
 			t.Fatal(useCLI, err)

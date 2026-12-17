@@ -426,7 +426,11 @@ func TestJSONRPCIsOneMoreFrontend(t *testing.T) {
 		t.Fatal("the output ended")
 		return nil
 	}
-	send(`{"id":"1","type":"start_run","text":"Ship the parser rewrite","cwd":"` + testkit.GitRepo(t) + `"}`)
+	cwd, err := json.Marshal(testkit.GitRepo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(`{"id":"1","type":"start_run","text":"Ship the parser rewrite","cwd":` + string(cwd) + `}`)
 	started := next(func(r map[string]any) bool { return r["command"] == "start_run" })
 	if started["success"] != true {
 		t.Fatalf("start_run = %v", started)

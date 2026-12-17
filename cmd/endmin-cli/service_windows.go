@@ -2,8 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"os"
+	"log"
 	"os/exec"
 )
 
@@ -39,7 +38,7 @@ func uninstallDaemon(args []string) error {
 		return err
 	}
 	if err := stopDaemon(args); err != nil {
-		fmt.Fprintln(os.Stderr, "no daemon to stop:", err)
+		log.Println("no daemon to stop:", err)
 	}
 	return runCommand("schtasks", "/Delete", "/F", "/TN", serviceName)
 }

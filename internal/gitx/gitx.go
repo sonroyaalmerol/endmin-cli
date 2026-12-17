@@ -9,6 +9,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -55,6 +57,12 @@ func Open(dir string, opts ...Option) *Git {
 	}
 	if g.exec == nil {
 		g.exec = runGit
+	}
+	// go-git expands Windows short names (such as RUNNER~1) in its root.
+	if runtime.GOOS == "windows" {
+		if full, err := filepath.EvalSymlinks(dir); err == nil {
+			g.Dir = full
+		}
 	}
 	return g
 }

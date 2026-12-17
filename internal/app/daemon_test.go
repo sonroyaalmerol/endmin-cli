@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -303,7 +304,7 @@ func TestDaemonLogsShowsEmptyNotice(t *testing.T) {
 func TestDaemonLogsNamesMissingLogPath(t *testing.T) {
 	h := newDaemonHands(t, &fakeDaemon{logsErr: os.ErrNotExist})
 	h.write("/daemon logs")
-	h.sees("no daemon log at /home/tester/.endmin/daemon.log")
+	h.sees("no daemon log at " + filepath.FromSlash("/home/tester/.endmin/daemon.log"))
 }
 
 func TestDaemonLogsSurfacesOtherError(t *testing.T) {

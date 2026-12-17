@@ -278,6 +278,9 @@ func (a *App) update(msg Msg) Cmd {
 	case filesMsg:
 		if msg.err == nil {
 			a.files = msg.files
+			if a.suggested != "" {
+				a.suggest(a.suggested)
+			}
 		}
 	case queueRestoredMsg:
 		a.restoreQueue(msg.queue)

@@ -92,8 +92,9 @@ type site struct {
 }
 
 type door struct {
-	url    string
-	server *http.Server
+	listener net.Listener
+	url      string
+	server   *http.Server
 	// port is the Funnel port of a public door.
 	port int
 	// guests may come in by a Direct door.
@@ -235,8 +236,12 @@ func (s *Service) closeSite(at *site) {
 		if d.server == nil {
 			continue
 		}
+		// Serve may not have registered the listener yet.
 		if err := d.server.Close(); err != nil {
 			s.log.Debug("preview: stop serving", "url", d.url, "error", err)
+		}
+		if err := d.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			s.log.Debug("preview: close listener", "error", err)
 		}
 	}
 	if err := at.target.close(); err != nil {
@@ -457,7 +462,7 @@ func (s *Service) funnelled(port int) bool {
 }
 
 func (s *Service) serve(at *site, name string, ln net.Listener, url string, handler http.Handler) *door {
-	d := &door{url: url, server: &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelDebug)}}
+	d := &door{listener: ln, url: url, server: &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelDebug)}}
 	at.doors[name] = d
 	s.wg.Go(func() {
 		if err := d.server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
