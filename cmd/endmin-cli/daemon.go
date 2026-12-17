@@ -244,12 +244,28 @@ func serveOnce(args []string) (err error) {
 		restarted.Store(true)
 		cancel()
 	}
-	screens := app.NewScreens(serveCtx, app.Options{
+	var screens *app.Screens
+	var ui *webServer
+	ctrl := &daemonControl{
+		version:   version,
+		agentDir:  agentDir,
+		socket:    socketPath(agentDir),
+		logPath:   filepath.Join(agentDir, "daemon.log"),
+		startedAt: time.Now(),
+		runs:      func() int { return len(c.Runs()) },
+		screens:   func() int { return screens.Count() },
+		webURL:    func() string { return ui.url() },
+		tailnet:   place.place,
+		service:   func() string { return daemonServiceState(agentDir) },
+		restart:   ask,
+		stop:      cancel,
+	}
+	screens = app.NewScreens(serveCtx, app.Options{
 		Backend: app.CoreBackend(c), Config: config, Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
 		Metrics: app.CoreMetrics(c), Setup: engine, AgentDir: agentDir, Home: home, Version: version, Model: model,
+		Daemon: ctrl,
 	}, viewers)
 	defer screens.Close()
-	var ui *webServer
 	server := daemon.New(daemon.Options{
 		Core:     c,
 		Settings: store,
