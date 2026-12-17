@@ -57,6 +57,7 @@ type Server struct {
 	mux     *http.ServeMux
 	handler http.Handler
 
+	adoptMu        sync.Mutex
 	agyMu          sync.Mutex
 	agyPending     *settings.AgyPending
 	providerTestMu sync.Mutex
@@ -101,6 +102,9 @@ func New(c *corepkg.Core, o Options) *Server {
 		restartSnapshot: snapshotRestart(o.Settings, o.Logger),
 	}
 	s.routes()
+	if c != nil {
+		s.wg.Go(s.adoptRuns)
+	}
 	var h http.Handler = s.mux
 	h = http.NewCrossOriginProtection().Handler(h)
 	h = withSecurity(h)

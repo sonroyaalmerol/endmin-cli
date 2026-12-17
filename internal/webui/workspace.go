@@ -106,8 +106,7 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, statusFor(err), err.Error())
 		return
 	}
-	rec := newRecord(run.Events(), run, run.ID(), task, s.now())
-	s.store.add(rec)
+	s.adopt(run, task, s.now())
 	location := "/workspace/" + url.PathEscape(run.ID())
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Redirect", location)
