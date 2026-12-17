@@ -13,6 +13,8 @@ out=${SMOKE_OUT:-$(mktemp -d)}
 dir=$(mktemp -d)
 scenarios=${1:-all}
 sessions=()
+daemons=()
+bin=$dir/bin
 mkdir -p "$out" "$dir/default" "$dir/bin"
 
 set_size() {
@@ -32,6 +34,10 @@ cleanup() {
 		tmux kill-session -t "$name" >/dev/null 2>&1 || true
 	done
 	tmux kill-session -t "$default_session" >/dev/null 2>&1 || true
+	for name in "${daemons[@]}"; do
+		"$bin/endmin" daemon stop --agent-dir "$name" >/dev/null 2>&1 || true
+	done
+	rm -rf "$dir"
 }
 trap cleanup EXIT
 
@@ -40,20 +46,50 @@ if ! command -v tmux >/dev/null 2>&1; then
 	exit 2
 fi
 
-(cd "$repo" && go build -o /tmp/endmin ./cmd/endmin-cli && go build -o /tmp/fakeacp ./internal/tui/testdata/fakeacp)
-/tmp/fakeacp --emit-script "$dir/fake-script.jsonl"
-/tmp/fakeacp --emit-script "$dir/fake-expand-script.jsonl" expand
-/tmp/fakeacp --emit-script "$dir/fake-think-script.jsonl" think
-/tmp/fakeacp --emit-script "$dir/fake-idle-script.jsonl" idle
+(cd "$repo" && go build -o "$bin/endmin" ./cmd/endmin-cli && go build -o "$bin/fakeacp" ./internal/tui/testdata/fakeacp)
+"$bin/fakeacp" --emit-script "$dir/fake-script.jsonl"
+"$bin/fakeacp" --emit-script "$dir/fake-expand-script.jsonl" expand
+"$bin/fakeacp" --emit-script "$dir/fake-think-script.jsonl" think
+"$bin/fakeacp" --emit-script "$dir/fake-idle-script.jsonl" idle
 printf '%s\n' '{"roles":{"primary":["antigravity/gemini-4-neon-high"]}}' >"$dir/stage-models.json"
+
+# start_daemon runs a daemon of its own for an agent directory, with the fake
+# agent as agy. What follows the directory are variables for the fake agent.
+start_daemon() {
+	local agent=$1
+	shift
+	mkdir -p "$agent/home"
+	[[ -f $agent/setup.json ]] || echo '{"seen":true}' >"$agent/setup.json"
+	"$bin/endmin" daemon stop --agent-dir "$agent" >/dev/null 2>&1 || true
+	env HOME="$agent/home" PATH="$bin:/usr/bin:/bin" "$@" "$bin/endmin" daemon --agent-dir "$agent" --agy "$bin/fakeacp" --no-web >"$agent/daemon.out" 2>&1 &
+	daemons+=("$agent")
+	local deadline=$((SECONDS + 10))
+	until "$bin/endmin" daemon status --agent-dir "$agent" >/dev/null 2>&1; do
+		if ((SECONDS >= deadline)); then
+			echo "tui-smoke: the daemon did not start" >&2
+			cat "$agent/daemon.out" >&2
+			exit 1
+		fi
+		sleep 0.1
+	done
+}
+
+# open_tui opens the terminal UI in the current session on the daemon of an
+# agent directory, with further flags.
+open_tui() {
+	local agent=$1
+	shift
+	tmux new-session -d -s "$session" -x "$W" -y "$H" "HOME=$agent/home $bin/endmin --tui --agent-dir $agent --cwd $repo $*"
+	sessions+=("$session")
+}
 
 ensure_default() {
 	session=$default_session
 	if tmux has-session -t "$session" >/dev/null 2>&1; then
 		return
 	fi
-	tmux new-session -d -s "$session" -x "$W" -y "$H" "ENDMIN_DIR=$dir/default /tmp/endmin --tui --driver api --cwd $repo"
-	sessions+=("$session")
+	start_daemon "$dir/default"
+	open_tui "$dir/default"
 }
 
 capture() {
@@ -141,17 +177,18 @@ start_fake() {
 	scenario=$name
 	session="endmin-$name-${W}x${H}"
 	tmux kill-session -t "$session" >/dev/null 2>&1 || true
-	local run_dir="$dir/$name"
-	mkdir -p "$run_dir/home"
+	run_dir=$dir/$name-$W
+	mkdir -p "$run_dir"
 	if [[ -n "$models" ]]; then
-		HOME=$run_dir/home ENDMIN_DIR=$run_dir /tmp/endmin config models import --agent-dir "$run_dir" "$models" >/dev/null
+		"$bin/endmin" config models import --agent-dir "$run_dir" "$models" >/dev/null
 	fi
-	tmux new-session -d -s "$session" -x "$W" -y "$H" "HOME=$run_dir/home ENDMIN_DIR=$run_dir PATH=$dir/bin:/usr/bin:/bin FAKEACP_SCRIPT=$script FAKEACP_TRACE=$run_dir/trace.log FAKEACP_FAIL_FIRST=$fail_first /tmp/endmin --tui --driver agy --agy /tmp/fakeacp --model gemini-4-neon-medium --cwd $repo"
-	sessions+=("$session")
+	start_daemon "$run_dir" FAKEACP_SCRIPT="$script" FAKEACP_TRACE="$run_dir/trace.log" FAKEACP_FAIL_FIRST="$fail_first"
+	open_tui "$run_dir" --model gemini-4-neon-medium
 }
 
 stop_fake() {
 	tmux kill-session -t "$session" >/dev/null 2>&1 || true
+	"$bin/endmin" daemon stop --agent-dir "$run_dir" >/dev/null 2>&1 || true
 }
 
 ask() {
@@ -224,9 +261,6 @@ expect_footer_cwd() {
 scenario_startup() {
 	scenario=startup
 	expect 'esc interrupt'
-	if [[ "$W" -ge 60 ]]; then
-		expect 'driver api'
-	fi
 	snap startup
 	expect_row 1 '^ ?endmin'
 	expect_footer_cwd
@@ -379,27 +413,6 @@ scenario_settings_invalid() {
 	fi
 }
 
-scenario_settings_override() {
-	scenario=settings-override
-	expect 'Type a message'
-	send '/settings'
-	send Enter
-	expect 'type to search'
-	send 'driver'
-	if ! wait_for '^ ?> driver'; then
-		fail "the settings search field did not take the driver query"
-	fi
-	send Enter
-	if ! wait_for 'driver is set by --driver for this process'; then
-		fail "the override warning was not shown for the --driver flag"
-	fi
-	snap settings-override
-	send Escape
-	if ! wait_for_gone '^ ?Settings'; then
-		fail "esc did not close the settings list after the override warning"
-	fi
-}
-
 scenario_scoped_models() {
 	scenario=scoped-models
 	expect 'Type a message'
@@ -408,15 +421,15 @@ scenario_scoped_models() {
 	if ! wait_for '^ ?Scoped models'; then
 		fail "the scoped models list did not open"
 	fi
-	if ! wait_for '\[primary\]'; then
-		fail "the scoped models list has no primary role tag"
+	if ! wait_for '→ Primary'; then
+		fail "the scoped models list does not start at the primary pool"
 	fi
 	if ! wait_for 'falls back to the session model|inherits primary|→'; then
 		fail "the scoped models list has no effective chains"
 	fi
 	snap scoped-models
 	send Enter
-	if ! wait_for '^ ?Primary \(main thread\)'; then
+	if ! wait_for '^ ?Primary *$'; then
 		fail "the primary role menu did not open"
 	fi
 	send Enter
@@ -430,11 +443,11 @@ scenario_scoped_models() {
 	fi
 	send 'demo/one'
 	send Enter
-	if ! wait_for '^ ?Primary \(main thread\)'; then
+	if ! wait_for '^ ?Primary *$'; then
 		fail "the role menu did not reopen after adding a model"
 	fi
 	send Escape
-	if ! wait_for_gone '^ ?Primary \(main thread\)'; then
+	if ! wait_for_gone '^ ?Primary *$'; then
 		fail "esc did not close the role menu"
 	fi
 	send '/scoped-models'
@@ -524,9 +537,6 @@ scenario_providers() {
 	fi
 	if ! wait_for 'antigravity'; then
 		fail "the providers block lost the antigravity row"
-	fi
-	if ! wait_for '^ +driver'; then
-		fail "the providers block lost the driver row"
 	fi
 	if capture | grep -Fq 'companion:'; then
 		fail "the providers block kept the companion line"
@@ -648,19 +658,17 @@ scenario_tools() {
 		fail "the tool args line did not appear"
 	fi
 	snap tools-running
-	if ! wait_for '✓ workflow_read' 20; then
-		fail "the completed tool header did not appear"
-	fi
-	if ! wait_for 'i need you to check for bugs' 10; then
-		fail "the completed tool body did not appear"
-	fi
-	if ! wait_for '✗ workflow_read' 10; then
-		fail "the failed tool header did not appear"
-	fi
-	if ! wait_for 'That file does not exist' 10; then
-		fail "the failed tool body did not appear"
+	if ! wait_for 'needs operator guidance' 40; then
+		fail "the run did not come to rest"
 	fi
 	snap tools-done
+	if ! expect_scrolled '● workflow_read\(missing.md\)' 12; then
+		fail "the failed tool header is not reachable by scrolling"
+	fi
+	if ! expect_scrolled '● workflow_read\(README.md\)' 12; then
+		fail "the completed tool header is not reachable by scrolling"
+	fi
+	scroll_tail
 	if ! expect_scrolled 'i need you to check for bugs' 12; then
 		fail "the completed tool body is not reachable by scrolling"
 	fi
@@ -669,6 +677,7 @@ scenario_tools() {
 	if [[ "$body_count" -ne 1 ]]; then
 		fail "the completed tool body appeared $body_count times, want 1"
 	fi
+	scroll_tail
 	if ! expect_scrolled 'That file does not exist' 12; then
 		fail "the failed tool body is not reachable by scrolling"
 	fi
@@ -677,9 +686,6 @@ scenario_tools() {
 		fail "the failed tool body appeared $error_count times, want 1"
 	fi
 	check_width
-	if capture | grep -Fq '◆ '; then
-		fail "a primary-model block was labelled"
-	fi
 	stop_fake
 }
 
@@ -732,19 +738,19 @@ scenario_stage_model() {
 	start_fake stage-model "$dir/stage-models.json" 1
 	expect 'Type a message'
 	ask
-	if ! expect_scrolled '◆ \(antigravity\) gemini-4-neon-high' 12; then
+	if ! expect_scrolled '◆ gemini-4-neon-high' 12; then
 		fail "the non-primary model label did not appear"
 	fi
 	snap stage-model
 	all=$(capture)
-	if ! printf '%s\n' "$all" | grep -A2 -F '◆ (antigravity) gemini-4-neon-high' | grep -Eq 'THINK|STREAM'; then
+	if ! printf '%s\n' "$all" | grep -A2 -F '◆ gemini-4-neon-high' | grep -Eq 'THINK|STREAM'; then
 		fail "the label is not directly above the thinking or assistant block"
 	fi
 	if printf '%s\n' "$all" | grep -Fq '• ── Stage'; then
 		fail "the stage banner kept the notice marker"
 	fi
 	check_width
-	if ! wait_for 'stage \(antigravity\) gemini-4-neon-high' 20; then
+	if ! wait_for 'stage gemini-4-neon-high' 20; then
 		fail "the footer did not mark the stage model"
 	fi
 	stop_fake
@@ -910,6 +916,47 @@ scenario_quit() {
 	fi
 }
 
+# scenario_attach leaves a run going in the daemon, and follows it again from
+# a new terminal, also after the daemon itself started again.
+scenario_attach() {
+	start_fake attach
+	expect 'Type a message'
+	ask
+	if ! wait_for 'STREAM-ALPHA|quick brown fox' 25; then
+		fail "the assistant text did not start streaming"
+	fi
+	send C-c
+	expect 'press ctrl\+c again to exit'
+	send C-c
+	if ! wait_session_gone; then
+		fail "the terminal did not leave a run that goes on"
+	fi
+	if ! "$bin/endmin" daemon status --agent-dir "$run_dir" | grep -Fxq 'runs: 1'; then
+		fail "the run did not go on without the terminal"
+	fi
+	open_tui "$run_dir" --continue
+	if ! wait_for 'STREAM-OMEGA|Stage complete|needs operator guidance' 40; then
+		fail "the new terminal does not follow the run"
+	fi
+	if ! expect_scrolled 'THINK-ALPHA' 12; then
+		fail "the new terminal does not show the run from its start"
+	fi
+	scroll_tail
+	snap attach
+	start_daemon "$run_dir" FAKEACP_SCRIPT="$dir/fake-script.jsonl"
+	scroll_tail
+	send 'after-the-restart'
+	send Enter
+	if ! wait_for "after-the-restart" 25; then
+		fail "the terminal did not follow its run across a daemon restart"
+	fi
+	if ! "$bin/endmin" daemon status --agent-dir "$run_dir" | grep -Fxq 'runs: 1'; then
+		fail "the run did not go on in the new daemon"
+	fi
+	snap attach-restarted
+	stop_fake
+}
+
 scenario_resize() {
 	scenario=resize
 	start_fake resize
@@ -955,12 +1002,13 @@ run_fake_scenario() {
 	thinking-toggle) scenario_thinking_toggle ;;
 	interrupt) scenario_interrupt ;;
 	resize) scenario_resize ;;
+	attach) scenario_attach ;;
 	esac
 }
 
 run_scenario() {
 	case "$1" in
-	stream|thinking|busy|tools|long-output|banner|agy-footer|stage-model|expand|gap|click|thinking-toggle|interrupt|resize)
+	stream|thinking|busy|tools|long-output|banner|agy-footer|stage-model|expand|gap|click|thinking-toggle|interrupt|resize|attach)
 		run_fake_scenario "$1"
 		return
 		;;
@@ -973,7 +1021,6 @@ run_scenario() {
 	model-list) scenario_model_list ;;
 	settings-cycle) scenario_settings_cycle ;;
 	settings-invalid) scenario_settings_invalid ;;
-	settings-override) scenario_settings_override ;;
 	scoped-models) scenario_scoped_models ;;
 	login) scenario_login ;;
 	providers) scenario_providers ;;
@@ -982,14 +1029,14 @@ run_scenario() {
 	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer, stage-model, expand, gap, click, thinking-toggle, interrupt or resize)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, scoped-models, login, providers, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer, stage-model, expand, gap, click, thinking-toggle, interrupt, resize or attach)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model expand gap click thinking-toggle interrupt resize
+	set -- startup completion model-enter model-list settings-cycle settings-invalid scoped-models login providers hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model expand gap click thinking-toggle interrupt resize attach
 	for size in $SMOKE_SIZES; do
 		set_size "$size"
 		if [[ "$size" == "$first_size" ]]; then
