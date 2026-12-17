@@ -49,6 +49,3 @@ type Decoder struct{ dec *cbor.Decoder }
 func NewDecoder(r io.Reader) *Decoder { return &Decoder{dec: decMode.NewDecoder(r)} }
 
 func (d *Decoder) Decode(v any) error { return d.dec.Decode(v) }
-
-// Diagnose shows an encoded value as text, for logs and fallbacks.
-func Diagnose(data []byte) (string, error) { return cbor.Diagnose(data) }
