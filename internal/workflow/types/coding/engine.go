@@ -327,6 +327,9 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 				p.RunID = marker.ID
 			}
 		}
+		if lines, small := e.smallChange(ctx, p.RunID); small {
+			return ToolResult{Text: fmt.Sprintf(RefineSkippedFmt, lines)}, nil
+		}
 		res, err := e.impl.Refine(ctx, p, onUpdate)
 		e.recordImplementResult(p.RunID, err != nil || res.IsError)
 		return res, err

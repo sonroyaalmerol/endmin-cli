@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
@@ -377,5 +378,28 @@ func TestAPassingCheckListsNoStackFrames(t *testing.T) {
 	summary := evidenceSummary(evidenceRecord{ID: "ev-1", Kind: "check"}, report, nil)
 	if got := strings.Count(summary, "- frame "); got != 1 {
 		t.Fatalf("summary lists %d frames, want only the failing check's one:\n%s", got, summary)
+	}
+}
+
+func TestAPassThatChangedGoAfterItsLastPassingCheckIsSentBackOnce(t *testing.T) {
+	g := &goChecked{}
+	g.observe(llm.LoopEvent{Kind: llm.LoopToolStart, Name: llm.EditFileToolName, Text: `{"path":"a.go","old":"x","new":"y"}`})
+	if g.problem() == nil {
+		t.Fatal("an unchecked Go edit was not sent back")
+	}
+	if g.problem() != nil {
+		t.Fatal("it was sent back twice")
+	}
+	g = &goChecked{}
+	g.observe(llm.LoopEvent{Kind: llm.LoopToolStart, Name: llm.EditFileToolName, Text: `{"path":"a.go"}`})
+	g.observe(llm.LoopEvent{Kind: llm.LoopToolResult, Name: llm.GoCheckToolName, Text: "go build ./...: pass"})
+	if g.problem() != nil {
+		t.Fatal("a checked edit was sent back")
+	}
+	g = &goChecked{}
+	g.observe(llm.LoopEvent{Kind: llm.LoopToolStart, Name: llm.EditFileToolName, Text: `{"path":"a.go"}`})
+	g.observe(llm.LoopEvent{Kind: llm.LoopToolResult, Name: llm.GoCheckToolName, Text: "go test ./...: FAIL\n--- FAIL: TestX"})
+	if g.problem() == nil {
+		t.Fatal("a failing check counted as passing")
 	}
 }

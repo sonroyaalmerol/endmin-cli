@@ -135,6 +135,27 @@ func (e *Engine) commitProblem(ctx context.Context, marker Marker, outcome workf
 
 // changedLines are the lines each file changed against the last commit; a
 // new file counts all its lines.
+// refineMinLines is the smallest change a separate refinement pass is worth:
+// below it, the orchestrator's own review of the diff covers it.
+const refineMinLines = 60
+
+// smallChange says whether the run's change is too small to refine, and how
+// many lines it changed. Without a baseline it cannot tell, and says no.
+func (e *Engine) smallChange(ctx context.Context, run string) (int, bool) {
+	if run == "" || e.baseline(run) == nil {
+		return 0, false
+	}
+	files, err := e.runFiles(ctx, run)
+	if err != nil {
+		return 0, false
+	}
+	total := 0
+	for _, n := range e.changedLines(ctx, files) {
+		total += n
+	}
+	return total, total < refineMinLines
+}
+
 func (e *Engine) changedLines(ctx context.Context, files []string) map[string]int {
 	sizes := map[string]int{}
 	if stats, err := gitx.Open(e.host.Cwd(), gitx.WithEnv(e.cfg.Env)).DiffStat(ctx, gitx.DiffOptions{From: "HEAD", Paths: files}); err == nil {

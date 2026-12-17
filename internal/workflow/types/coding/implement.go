@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -28,6 +30,7 @@ import (
 const (
 	SummaryLimit         = 6144
 	implementerTimeout   = 40 * time.Minute
+	refineTimeout        = 12 * time.Minute
 	implementerMaxBuffer = 64 * 1024 * 1024
 	errorTailRunes       = 1500
 )
@@ -42,6 +45,8 @@ var (
 type ImplementParams struct {
 	Prompt string `json:"prompt"`
 	RunID  string `json:"runId,omitempty"`
+	// deadline overrides how long the pass may run.
+	deadline time.Duration
 }
 
 // RefineParams configure the refinement pass that reviews the complete change.
@@ -59,10 +64,11 @@ type ImplementResult struct {
 }
 
 type ImplementInput struct {
-	Key    string
-	Prompt string
-	RunID  string
-	Cwd    string
+	Key      string
+	Prompt   string
+	Deadline time.Duration
+	RunID    string
+	Cwd      string
 	// Feed is where the pass shows what it does.
 	Feed  *worker.Feed
 	Mount *llm.Mount
@@ -209,6 +215,8 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 	}
 	tools = append(tools, design.New(studio).Tool())
 	own := &frontend.Look{}
+	_, noModule := os.Stat(filepath.Join(in.Cwd, "go.mod"))
+	checked := &goChecked{off: noModule != nil}
 	loop := &llm.Loop{
 		Client:        client,
 		Model:         ref,
@@ -226,8 +234,9 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 		ShellGuard:    cfg.Models.ShellGuardConfig().Mode,
 		ShellApproval: shellApproval(cfg.Ask),
 		MaxTurns:      llm.DefaultMaxTurns,
-		Deadline:      implementerTimeout,
+		Deadline:      cmp.Or(in.Deadline, implementerTimeout),
 		OnEvent: func(event llm.LoopEvent) {
+			checked.observe(event)
 			if event.Kind == llm.LoopToolStart && (event.Name == llm.WriteToolName || event.Name == llm.EditToolName || event.Name == llm.EditFileToolName) {
 				edits++
 				own.Edited(event.Text)
@@ -242,6 +251,9 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 	}
 	keepsRules := reviewRules(ctx, in.rules)
 	loop.Review = func(spec.StageOutput) error {
+		if err := checked.problem(); err != nil {
+			return err
+		}
 		if err := keepsRules(); err != nil || cfg.Browser == nil {
 			return err
 		}
@@ -252,6 +264,41 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 		return ImplementResult{Edits: edits, Error: err.Error()}, err
 	}
 	return ImplementResult{OK: true, Edits: edits, Text: strings.TrimSpace(output.Markdown)}, nil
+}
+
+// goChecked holds back a pass that changed Go files after its last passing
+// go_check, so a worker never reports code that does not build.
+type goChecked struct {
+	mu      sync.Mutex
+	off     bool
+	pending bool
+	asked   bool
+}
+
+func (g *goChecked) observe(event llm.LoopEvent) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case event.Kind == llm.LoopToolStart && (event.Name == llm.WriteToolName || event.Name == llm.EditToolName || event.Name == llm.EditFileToolName):
+		if strings.Contains(event.Text, `.go"`) {
+			g.pending = true
+		}
+	case event.Kind == llm.LoopToolResult && event.Name == llm.GoCheckToolName && !event.Failed:
+		first, _, _ := strings.Cut(event.Text, "\n")
+		if strings.HasSuffix(strings.TrimSpace(first), ": pass") {
+			g.pending = false
+		}
+	}
+}
+
+func (g *goChecked) problem() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.off || !g.pending || g.asked {
+		return nil
+	}
+	g.asked = true
+	return errors.New(goUncheckedText)
 }
 
 func shellApproval(ask llm.Asker) llm.ShellApproval {
@@ -324,7 +371,7 @@ func (w *ImplementWorker) Refine(ctx context.Context, params RefineParams, onUpd
 	if focus := strings.TrimSpace(params.Focus); focus != "" {
 		prompt += fmt.Sprintf(RefineFocusFmt, focus)
 	}
-	return w.execute(ctx, ImplementParams{Prompt: prompt, RunID: params.RunID}, RefineNextHint, onUpdate)
+	return w.execute(ctx, ImplementParams{Prompt: prompt, RunID: params.RunID, deadline: refineTimeout}, RefineNextHint, onUpdate)
 }
 
 func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, next string, onUpdate Update) (ToolResult, error) {
@@ -361,7 +408,7 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		prompt += "\n\n" + advice
 	}
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
-	return w.pass(ctx, passInput{runID: params.RunID, run: run, cwd: cwd, prompt: prompt, brief: brief, next: next}, onUpdate)
+	return w.pass(ctx, passInput{runID: params.RunID, run: run, cwd: cwd, prompt: prompt, brief: brief, next: next, deadline: params.deadline}, onUpdate)
 }
 
 // passInput is one implementation pass: of a run, or lent to another
@@ -370,11 +417,15 @@ type passInput struct {
 	runID, run, cwd string
 	prompt, brief   string
 	next            string
+	deadline        time.Duration
 }
 
 func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Update) (ToolResult, error) {
 	host, store, runner := w.deps.Host, w.deps.Store, w.deps.Runner
-	params := struct{ RunID string }{in.runID}
+	params := struct {
+		RunID    string
+		deadline time.Duration
+	}{in.runID, in.deadline}
 	prompt, cwd, run, next := in.prompt, in.cwd, in.run, in.next
 	// The implementer gets the read-only memory slice for the paths the step
 	// names, so a durable rule reaches the pass that writes the code.
@@ -397,7 +448,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 	try := func(candidate string) error {
 		feed = w.deps.Monitor.Start(spec.Implementer, candidate, onUpdate, notes...)
 		model = candidate
-		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory, rules: pass})
+		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Deadline: params.deadline, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory, rules: pass})
 		feed.Finish(implementFeedSummary(result, lastRunErr))
 		if lastRunErr != nil {
 			failures = append(failures, implementerFailure{model: candidate, err: lastRunErr.Error()})

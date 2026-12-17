@@ -1707,3 +1707,19 @@ func TestAnExecuteThatChangedNoFileEndsWithoutTheImplementer(t *testing.T) {
 		t.Fatalf("a done Execute that changed no file was refused: %v", err)
 	}
 }
+
+func TestASmallChangeIsNotRefined(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	for range 3 {
+		e.advanceWithReceipt("advance")
+		e.nextAuto()
+		e.beginStage()
+	}
+	must(t, os.WriteFile(filepath.Join(e.project, "small.go"), []byte("package retry\n\nvar small = 1\n"), 0o600))
+	res, err := e.execute("refine_worker", `{}`)
+	if err != nil || !strings.HasPrefix(res.Text, "Refinement skipped") {
+		t.Fatalf("refine_worker = %+v, %v; want it skipped for a three-line change", res, err)
+	}
+}
