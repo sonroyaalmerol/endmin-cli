@@ -314,6 +314,16 @@ func TestANewUserIsTakenThroughTheSetup(t *testing.T) {
 			close(done)
 			return nil
 		},
+	}, {
+		ID: "primary", Title: "Choose the main model", Required: true,
+		Check: func(context.Context) (bool, string) {
+			select {
+			case <-done:
+				return true, "Example model"
+			default:
+				return false, ""
+			}
+		},
 	}}, func() {
 		if s := session.Load(); s != nil {
 			s.Send(app.Moved{})
@@ -324,6 +334,9 @@ func TestANewUserIsTakenThroughTheSetup(t *testing.T) {
 	session.Store(f.session)
 	f.session.Send(app.Moved{})
 	f.until("the steps", func() bool { return f.dialog().Label == "Getting started" && f.dialog().Cursor == "models" })
+	if slices.ContainsFunc(f.dialog().Options, func(o view.Option) bool { return o.ID == "primary" }) {
+		t.Error("model selection appeared as a separate step before connecting")
+	}
 	f.pick("Models (needed)")
 	f.until("the choice", func() bool { return f.dialog().Label == "From where?" })
 	f.pick("Account")

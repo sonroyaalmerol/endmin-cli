@@ -145,7 +145,14 @@ func (a *App) closeSetup() {
 func (a *App) listSetup(status setup.Status) {
 	items := make([]DialogItem, 0, len(status.Steps)+1)
 	next, needed := -1, false
+	connecting := false
 	for _, step := range status.Steps {
+		if step.ID == steps.Models {
+			connecting = step.State != setup.Done
+		}
+		if connecting && step.ID == steps.Primary && step.State != setup.Done {
+			continue
+		}
 		mark, title := "○", step.Title
 		must := step.Required && step.State != setup.Done
 		switch step.State {
@@ -208,9 +215,9 @@ func (a *App) listSetup(status setup.Status) {
 
 func setupIntro(status setup.Status) string {
 	if status.Ready {
-		return "endmin can answer you now. What is left is optional: take what you like, or start."
+		return "You're ready to chat. The remaining steps are optional."
 	}
-	return "endmin needs an AI model to work, and that is the only step you must take. The rest is optional and can wait."
+	return "Connect an AI model to start chatting. Everything else can wait."
 }
 
 func sameItems(a, b []DialogItem) bool {

@@ -338,6 +338,18 @@ func (e *Engine) start(s *step) {
 		var detail string
 		if ctx.Err() == nil {
 			done, detail = s.task.Check(ctx)
+			// Connecting a provider can also select the main model. Refresh
+			// related requirements before returning to the checklist.
+			if done && s.task.Required {
+				e.mu.Lock()
+				steps := slices.Clone(e.steps)
+				e.mu.Unlock()
+				for _, other := range steps {
+					if other != s && other.task.Required {
+						e.check(ctx, other)
+					}
+				}
+			}
 		}
 		e.mu.Lock()
 		if s.talk != talk {
