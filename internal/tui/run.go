@@ -152,6 +152,11 @@ func (a *ui) submit(text string, followUp bool) tea.Cmd {
 		a.notice("warning", hint)
 		return a.commitCmd()
 	}
+	if a.run == nil && !a.startPend && a.needsSetup() {
+		a.ed.setValue(text)
+		a.notice("info", "endmin needs a model first. What you wrote is kept.")
+		return tea.Batch(a.commitCmd(), a.openSetup())
+	}
 	if a.journal == nil && a.run == nil {
 		a.openJournal(text)
 	}

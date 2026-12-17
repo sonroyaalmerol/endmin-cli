@@ -29,6 +29,7 @@ var localCommands = []commandDef{
 	{name: "/new", desc: "start a new session"},
 	{name: "/resume", desc: "resume a previous session"},
 	{name: "/session", desc: "show session info"},
+	{name: "/setup", desc: "set up models, GitHub, other devices and more"},
 	{name: "/settings", desc: "edit settings"},
 	{name: "/providers", desc: "show provider status"},
 	{name: "/usage", desc: "refresh plan quota in the footer"},

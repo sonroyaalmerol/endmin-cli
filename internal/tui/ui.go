@@ -40,6 +40,8 @@ type Options struct {
 	// LocalDir is where files the terminal writes go, such as an export;
 	// empty is Cwd, which may be on another machine.
 	LocalDir string
+	// Setup is what the backend sets up with the user; nil sets nothing up.
+	Setup Setup
 	// Notices are messages from the backend to show as they come.
 	Notices  <-chan Notice
 	Sessions Sessions
@@ -157,7 +159,10 @@ type sessionState struct {
 	lastAssistant string
 	pickPrompt    string
 	pendingName   string
-	sessionName   string
+	setup         setupState
+	// setupAsks says the question in the editor is the setup's.
+	setupAsks   bool
+	sessionName string
 }
 
 type ui struct {
@@ -317,7 +322,7 @@ func (m Model) Init() tea.Cmd {
 	if resume := m.ui.initialResume(); resume != nil {
 		cmds = append(cmds, resume)
 	}
-	cmds = append(cmds, m.ui.awaitNotice())
+	cmds = append(cmds, m.ui.awaitNotice(), m.ui.awaitSetup(), m.ui.drawSetup())
 	if prompt := strings.TrimSpace(m.opts.Prompt); prompt != "" {
 		m.ui.opts.Prompt = ""
 		if m.ui.overlay.Contains(dialogResume) {
@@ -377,6 +382,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ui.saveCheckpoint()
 		m.ui.showJournalErr()
 		return m, tea.Batch(m.ui.rearm(), m.ui.flushPending(), m.ui.pollStatus(), m.ui.ensureAnim())
+	case setupMovedMsg:
+		return m, tea.Batch(m.ui.drawSetup(), m.ui.awaitSetup())
 	case Notice:
 		m.ui.notice(msg.Level, msg.Text)
 		return m, tea.Batch(m.ui.commitCmd(), m.ui.awaitNotice())
@@ -603,6 +610,8 @@ func (a *ui) local(name, arg string) tea.Cmd {
 		}
 		a.notice("info", "mouse "+state)
 		return a.commitCmd()
+	case "/setup":
+		return a.openSetup()
 	case "/quit", "/exit":
 		return a.quit()
 	}

@@ -227,6 +227,8 @@ func (a *ui) applyDialogAction(closed Dialog, action DialogAction) tea.Cmd {
 func (a *ui) closedDialog(closed Dialog) tea.Cmd {
 	id := closed.ID()
 	switch {
+	case id == dialogSetup:
+		return a.setupClosed()
 	case strings.HasPrefix(id, permissionID):
 		return a.rejectPermission(id)
 	case id == dialogAsk:
