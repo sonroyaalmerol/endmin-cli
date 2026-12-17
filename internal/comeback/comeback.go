@@ -5,6 +5,7 @@ package comeback
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -46,6 +47,24 @@ func Listen(ctx context.Context, redirect, state, who string) (*Return, error) {
 	return &Return{listener: listener, path: at.Path, state: state, who: who}, nil
 }
 
+// ListenAnywhere expects the browser at a port of this machine and a path
+// nobody can guess, for a provider that sends no state back. It returns the
+// address to send the browser to.
+func ListenAnywhere(ctx context.Context, who string) (*Return, string, error) {
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "", err
+	}
+	context.AfterFunc(ctx, func() {
+		if err := listener.Close(); err != nil {
+			return // Wait closed it already.
+		}
+	})
+	path := "/callback/" + rand.Text()
+	return &Return{listener: listener, path: path, who: who}, "http://" + listener.Addr().String() + path, nil
+}
+
 // ListenFor is Listen for the sign-in page at link, which names where it
 // sends the browser and with what state.
 func ListenFor(ctx context.Context, link, who string) (*Return, error) {
@@ -72,7 +91,7 @@ func (r *Return) Wait(ctx context.Context) (string, error) {
 	server := &http.Server{
 		ReadHeaderTimeout: 10 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if req.URL.Path != r.path || req.URL.Query().Get("state") != r.state {
+			if req.URL.Path != r.path || r.state != "" && req.URL.Query().Get("state") != r.state {
 				http.NotFound(w, req)
 				return
 			}
