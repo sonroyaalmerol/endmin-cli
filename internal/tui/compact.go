@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
@@ -133,20 +131,4 @@ func invisibleOnSpace(params string) bool {
 		}
 	}
 	return true
-}
-
-// plainBlock is a block as /export writes it: without styling or the spaces
-// that end its lines, at its own size.
-func plainBlock(text string) string {
-	plain := ansi.Strip(text)
-	out := make([]byte, 0, len(plain))
-	for rest := plain; ; {
-		line, more, found := strings.Cut(rest, "\n")
-		out = append(out, strings.TrimRight(line, " ")...)
-		if !found {
-			return base.Own(out)
-		}
-		out = append(out, '\n')
-		rest = more
-	}
 }

@@ -32,10 +32,18 @@ var layers = map[string][]string{
 	"internal/registry":        {"internal/", "agent", "core"},
 	"internal/upgrades":        {"internal/workflow", "internal/command", "agent", "core"},
 	"internal/manifests":       {"internal/workflow", "internal/command", "agent", "core"},
-	"internal/workflow":        {"core", "internal/tui", "internal/webui"},
+	"internal/workflow":        {"core", "internal/app", "internal/tui", "internal/web"},
 	"internal/workflow/tools":  {"internal/workflow/types"},
 	"internal/workflow/worker": {"internal/workflow/types"},
-	"core":                     {"internal/tui", "internal/webui"},
+	"core":                     {"internal/app", "internal/daemon", "internal/tui", "internal/web"},
+	"internal/app":             {"internal/daemon", "internal/tui", "internal/web"},
+	// A frontend draws what the daemon says and knows nothing of what it is
+	// about, so that a new feature needs no change to any of them.
+	"internal/view":          {"internal/app", "internal/daemon", "internal/settings", "internal/setup", "internal/llm", "agent", "core"},
+	"internal/tui":           {"internal/app", "internal/daemon", "internal/settings", "internal/setup", "internal/llm", "agent", "core"},
+	"internal/web":           {"internal/daemon", "internal/settings", "internal/setup", "internal/llm", "agent", "core"},
+	"internal/daemon/wire":   {"internal/app", "internal/settings", "internal/setup", "internal/llm", "agent", "core"},
+	"internal/daemon/client": {"internal/app", "internal/settings", "internal/setup", "internal/llm", "agent", "core"},
 }
 
 func TestPackagesAreDescribedAndPointOneWay(t *testing.T) {

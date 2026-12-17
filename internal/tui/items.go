@@ -1,33 +1,17 @@
 package tui
 
 import (
-	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
-
-type GroupRole int
-
-const (
-	RoleNeutral GroupRole = iota
-	RoleReset
-	RoleMember
-)
-
-type Modeled interface {
-	Model() string
-}
-
-type Grouped interface {
-	GroupRole() GroupRole
-}
 
 type Revealer interface {
 	RevealAll()
@@ -39,10 +23,6 @@ type Finalizable interface {
 	ListFinalizable
 	SetFinal(bool)
 	CanFinalize() bool
-}
-
-type hiddenSetter interface {
-	SetHidden(bool)
 }
 
 type Paneled interface {
@@ -79,7 +59,6 @@ type chatBase struct {
 	common *Common
 	md     *Markdown
 	id     string
-	model  string
 	final  bool
 	cache  cachedRender
 }
@@ -88,16 +67,12 @@ type chatBase struct {
 // from it, and a new width renders again.
 func (b *chatBase) releaseRender() { b.cache = cachedRender{} }
 
-func newBase(c *Common, md *Markdown, model string) chatBase {
-	return chatBase{Versioned: &Versioned{}, common: c, md: md, id: newID(), model: model}
+func newBase(c *Common, md *Markdown) chatBase {
+	return chatBase{Versioned: &Versioned{}, common: c, md: md, id: newID()}
 }
 
 func (b *chatBase) ID() string {
 	return b.id
-}
-
-func (b *chatBase) Model() string {
-	return b.model
 }
 
 func (b *chatBase) Final() bool {
@@ -204,16 +179,8 @@ type AssistantItem struct {
 	live liveMarkdown
 }
 
-func NewAssistantItem(c *Common, md *Markdown, model string) *AssistantItem {
-	return &AssistantItem{streamItem: streamItem{chatBase: newBase(c, md, model)}}
-}
-
-func (i *AssistantItem) GroupRole() GroupRole {
-	return RoleMember
-}
-
-func (i *AssistantItem) Kind() string {
-	return "assistant"
+func NewAssistantItem(c *Common, md *Markdown) *AssistantItem {
+	return &AssistantItem{streamItem: streamItem{chatBase: newBase(c, md)}}
 }
 
 func (i *AssistantItem) Restore(text string) *AssistantItem {
@@ -263,20 +230,13 @@ func hang(marker, block string) string {
 
 type ThinkingItem struct {
 	streamItem
+	class    string
 	hidden   bool
 	override *bool
 }
 
-func NewThinkingItem(c *Common, md *Markdown, model string) *ThinkingItem {
-	return &ThinkingItem{streamItem: streamItem{chatBase: newBase(c, md, model)}}
-}
-
-func (i *ThinkingItem) GroupRole() GroupRole {
-	return RoleMember
-}
-
-func (i *ThinkingItem) Kind() string {
-	return "thinking"
+func NewThinkingItem(c *Common, md *Markdown) *ThinkingItem {
+	return &ThinkingItem{streamItem: streamItem{chatBase: newBase(c, md)}}
 }
 
 func (i *ThinkingItem) SetHidden(hidden bool) {
@@ -322,69 +282,15 @@ func (i *ThinkingItem) Render(width int) string {
 	})
 }
 
-type BannerItem struct {
-	chatBase
-	text    string
-	current string
-	primary string
-}
-
-func NewBannerItem(c *Common, md *Markdown, text, model, primary string) *BannerItem {
-	item := &BannerItem{chatBase: newBase(c, md, model), text: text, current: model, primary: primary}
-	item.final = true
-	return item
-}
-
-func (i *BannerItem) GroupRole() GroupRole {
-	return RoleReset
-}
-
-func (i *BannerItem) Kind() string {
-	return "banner"
-}
-
-func (i *BannerItem) Text() string {
-	return i.text
-}
-
-func (i *BannerItem) SetModelContext(current, primary string) {
-	if i.current == current && i.primary == primary {
-		return
-	}
-	i.current = current
-	i.primary = primary
-	i.Bump()
-}
-
-func (i *BannerItem) Render(width int) string {
-	return i.render(width, func(w int) string {
-		text := i.text
-		if i.current != "" && i.primary != "" && i.current != i.primary {
-			text += " · " + ProviderModelLabel(i.current)
-		}
-		label := Fit(text+" ", w)
-		fill := strings.Repeat("─", max(w-ansi.StringWidth(label), 0))
-		return i.common.Styles.Base.Accent.Render(label + fill)
-	})
-}
-
 type UserItem struct {
 	chatBase
 	text string
 }
 
 func NewUserItem(c *Common, md *Markdown, text string) *UserItem {
-	item := &UserItem{chatBase: newBase(c, md, ""), text: text}
+	item := &UserItem{chatBase: newBase(c, md), text: text}
 	item.final = true
 	return item
-}
-
-func (i *UserItem) GroupRole() GroupRole {
-	return RoleReset
-}
-
-func (i *UserItem) Kind() string {
-	return "user"
 }
 
 func (i *UserItem) Text() string {
@@ -409,17 +315,9 @@ type NoticeItem struct {
 }
 
 func NewNoticeItem(c *Common, md *Markdown, level, text, rendered string) *NoticeItem {
-	item := &NoticeItem{chatBase: newBase(c, md, ""), level: level, text: text, rendered: rendered}
+	item := &NoticeItem{chatBase: newBase(c, md), level: level, text: text, rendered: rendered}
 	item.final = true
 	return item
-}
-
-func (i *NoticeItem) GroupRole() GroupRole {
-	return RoleNeutral
-}
-
-func (i *NoticeItem) Kind() string {
-	return "notice"
 }
 
 func (i *NoticeItem) Text() string {
@@ -466,99 +364,6 @@ func (i *NoticeItem) body(width int) string {
 	return strings.Join(lines, "\n")
 }
 
-type PlanItem struct {
-	chatBase
-	entries []PlanEntry
-}
-
-func NewPlanItem(c *Common, md *Markdown, model string) *PlanItem {
-	return &PlanItem{chatBase: newBase(c, md, model)}
-}
-
-func (i *PlanItem) GroupRole() GroupRole {
-	return RoleMember
-}
-
-func (i *PlanItem) Kind() string {
-	return "plan"
-}
-
-func (i *PlanItem) Plan() []PlanEntry {
-	return i.entries
-}
-
-func (i *PlanItem) SetEntries(entries []PlanEntry) {
-	i.entries = entries
-	i.Bump()
-}
-
-func (i *PlanItem) Restore(entries []PlanEntry) *PlanItem {
-	i.entries = append([]PlanEntry(nil), entries...)
-	i.final = true
-	i.Bump()
-	return i
-}
-
-func (i *PlanItem) Render(width int) string {
-	if len(i.entries) == 0 {
-		return ""
-	}
-	return i.render(width, func(w int) string {
-		st := i.common.Styles
-		lines := make([]string, 0, len(i.entries))
-		for _, entry := range i.entries {
-			icon := st.Base.Dim.Render("○")
-			text := st.Base.Muted.Render(entry.Content)
-			switch entry.Status {
-			case "completed":
-				icon = st.Base.Success.Render("✓")
-			case "in_progress":
-				icon = st.Base.Warning.Render("◐")
-				text = st.Base.Text.Render(entry.Content)
-			}
-			lines = append(lines, Hang(icon+" ", text, w))
-		}
-		return strings.Join(lines, "\n")
-	})
-}
-
-type HeaderItem struct {
-	chatBase
-	text string
-}
-
-func NewHeaderItem(c *Common, md *Markdown, text string) *HeaderItem {
-	item := &HeaderItem{chatBase: newBase(c, md, ""), text: text}
-	item.final = true
-	return item
-}
-
-func (i *HeaderItem) GroupRole() GroupRole {
-	return RoleNeutral
-}
-
-func (i *HeaderItem) Kind() string {
-	return "header"
-}
-
-func (i *HeaderItem) Text() string {
-	return i.text
-}
-
-func (i *HeaderItem) SetText(text string) {
-	if i.text == text {
-		return
-	}
-	i.text = text
-	i.Bump()
-}
-
-func (i *HeaderItem) Render(width int) string {
-	return i.render(width, func(w int) string {
-		return FitBlock(i.text, w)
-	})
-}
-
 const (
 	Gutter        = 1
 	IndentCols    = 2
@@ -577,39 +382,3 @@ const (
 	DialogMaxWidth    = 100
 	EditorPromptWidth = 2
 )
-
-type ContentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-}
-
-type ToolContent struct {
-	Type    string        `json:"type"`
-	Content *ContentBlock `json:"content"`
-	Path    string        `json:"path"`
-	OldText *string       `json:"oldText"`
-	NewText string        `json:"newText"`
-}
-
-type ToolLocation struct {
-	Path string `json:"path"`
-	Line *int   `json:"line"`
-}
-
-type ToolCall struct {
-	ToolCallID string        `json:"toolCallId"`
-	Title      string        `json:"title"`
-	Name       string        `json:"name"`
-	Kind       string        `json:"kind"`
-	Status     string        `json:"status"`
-	Content    []ToolContent `json:"content"`
-	Locations  []ToolLocation
-	RawInput   json.RawMessage `json:"rawInput"`
-	RawOutput  json.RawMessage `json:"rawOutput"`
-}
-
-type PlanEntry struct {
-	Content  string `json:"content"`
-	Priority string `json:"priority"`
-	Status   string `json:"status"`
-}

@@ -20,17 +20,17 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon"
 	"github.com/sonroyaalmerol/endmin-cli/internal/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/setup"
 	setupsteps "github.com/sonroyaalmerol/endmin-cli/internal/setup/steps"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
+	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
 
 // errRestart asks the daemon to start again, as the web config page does to
@@ -244,23 +244,27 @@ func serveOnce(args []string) (err error) {
 		restarted.Store(true)
 		cancel()
 	}
+	screens := app.NewScreens(serveCtx, app.Options{
+		Backend: app.CoreBackend(c), Config: config, Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
+		Metrics: app.CoreMetrics(c), Setup: engine, AgentDir: agentDir, Home: home, Version: version, Model: model,
+	}, viewers)
+	defer screens.Close()
+	var ui *webServer
 	server := daemon.New(daemon.Options{
 		Core:     c,
 		Settings: store,
-		Config:   config,
-		Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
+		Screens:  screens,
+		RPC:      core.RPCOptions{Settings: store},
 		AgentDir: agentDir,
 		Home:     home,
 		Logger:   logger,
 		Stop:     cancel,
 		Build:    version,
 		Tailnet:  place.place,
-		Setup:    engine,
+		Web:      func() string { return ui.url() },
 		Git:      credentials,
-		Viewers:  viewers,
-		Previews: previews,
 	})
-	moved = server.SetupChanged
+	moved = func() { screens.Tell(app.Moved{}) }
 	close(ready)
 	sock := socketPath(agentDir)
 	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -304,17 +308,16 @@ func serveOnce(args []string) (err error) {
 			}
 		})
 	}
-	var web *webServer
 	if !cfg.noWeb {
-		web, err = startWeb(c, store, agentDir, home, agySource, viewers, logger, ask)
+		ui, err = startWeb(store, screens, logger)
 		if err != nil {
 			cancel()
 			wg.Wait()
 			return err
 		}
-		wg.Go(func() { serveErr <- web.serve(serveCtx, web.ln, web.handler()) })
+		wg.Go(func() { serveErr <- ui.serve(serveCtx, ui.ln, ui.handler) })
 	}
-	place.serve(server, web)
+	place.serve(server, ui)
 	select {
 	case err = <-serveErr:
 		cancel()
@@ -322,9 +325,6 @@ func serveOnce(args []string) (err error) {
 	}
 	wg.Wait()
 	server.Wait()
-	if web != nil {
-		web.ui.Close()
-	}
 	if removeErr := os.Remove(sock); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		logger.Warn("remove the socket", "socket", sock, "error", removeErr)
 	}
@@ -342,74 +342,30 @@ func agyClientID() string {
 }
 
 // startWeb makes the web UI and listens for it on this machine.
-func startWeb(c *core.Core, store *settings.Store, agentDir, home string, agy *settings.AgySource, viewers *preview.Viewers, logger *slog.Logger, restart func()) (*webServer, error) {
-	modelCfg, err := store.ModelConfig()
-	if err != nil {
-		return nil, err
-	}
-	defaultModel := ""
-	if primary := modelCfg.Chain(spec.Primary); len(primary) > 0 {
-		defaultModel = primary[0]
-	}
-	defaultEffort, err := store.String("default.effort")
-	if err != nil {
-		return nil, err
-	}
-	addDirs, err := store.List("add_dirs")
-	if err != nil {
-		return nil, err
-	}
-	permissionTimeout, err := store.Duration("permission.timeout")
-	if err != nil {
-		return nil, err
-	}
-	cancelGrace, err := store.Duration("cancel.grace")
-	if err != nil {
-		return nil, err
-	}
-	maxRuns, err := store.Int("web.max_runs")
-	if err != nil {
-		return nil, err
-	}
+func startWeb(store *settings.Store, screens *app.Screens, logger *slog.Logger) (*webServer, error) {
 	addr, err := store.String("web.addr")
 	if err != nil {
 		return nil, err
 	}
-	web := webui.New(c, webui.Options{
-		Logger:            logger,
-		AgentDir:          agentDir,
-		DefaultModel:      defaultModel,
-		DefaultEffort:     defaultEffort,
-		DefaultCwd:        home,
-		AddDirs:           addDirs,
-		PermissionTimeout: permissionTimeout,
-		CancelGrace:       cancelGrace,
-		MaxRuns:           maxRuns,
-		Settings:          store,
-		ProviderModels:    llm.NewProviderLister(),
-		AgyModels:         c.AgyCatalog(),
-		AntigravityOAuth:  agy,
-		Home:              home,
-		Viewers:           viewers,
-		Restart: func() error {
-			restart()
-			return nil
-		},
-	})
+	handler, err := web.New(web.Options{Screens: screens, Logger: logger, Open: func() bool {
+		open, err := store.Bool("web.remote_config_writes")
+		return err == nil && open
+	}})
+	if err != nil {
+		return nil, err
+	}
 	warnAddress(logger, addr)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		web.Close()
 		return nil, fmt.Errorf("listen for the web UI on %s: %w", addr, err)
 	}
 	logger.Info("endmin web UI listening", "addr", ln.Addr().String())
-	return &webServer{ui: web, ln: ln}, nil
+	return &webServer{handler: handler, ln: ln}, nil
 }
 
 // serve answers ln with handler until ctx ends.
 func (w *webServer) serve(ctx context.Context, ln net.Listener, handler http.Handler) error {
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
-	server.RegisterOnShutdown(w.ui.Shutdown)
 	done := make(chan error, 1)
 	var wg sync.WaitGroup
 	wg.Go(func() { done <- server.Serve(ln) })

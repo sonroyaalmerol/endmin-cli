@@ -1,774 +1,734 @@
+// Package tui draws a screen of the daemon in a terminal. It knows how each
+// component of package view looks and how it is used with keys and a mouse,
+// and nothing of what any of it is about: that is the daemon's, in package
+// app.
 package tui
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
-	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/view"
 )
 
-const (
-	exitArmTimeout = 2 * time.Second
-	closeTimeout   = 5 * time.Second
-)
-
-var effortLevels = []string{"low", "medium", "high"}
+// Screen is the daemon's screen: what to draw, and where what the user does
+// goes.
+type Screen interface {
+	// Wake says that there are Patches to take.
+	Wake() <-chan struct{}
+	Patches() []view.Patch
+	Do(view.Event)
+	// CatchReturn waits for the browser to come back from page to this
+	// machine, and sends what it brought with do.
+	CatchReturn(page, do string)
+}
 
 type Options struct {
-	Backend Backend
-	Cwd     string
-	AddDirs []string
-	Model   string
-	Pin     string
-	Effort  string
-	Prompt  string
-	Version string
-	Files   func(ctx context.Context, cwd string) ([]string, error)
-	Branch  func(ctx context.Context, cwd string) string
-	// IsDir says whether a folder exists where the runs are.
-	IsDir func(path string) bool
-	// Skills lists the skills that become slash commands in cwd.
-	Skills func(cwd string) []core.SkillCommand
-	Home   string
-	// LocalDir is where files the terminal writes go, such as an export;
-	// empty is Cwd, which may be on another machine.
-	LocalDir string
-	// Setup is what the backend sets up with the user; nil sets nothing up.
-	Setup Setup
-	// Notices are messages from the backend to show as they come.
-	Notices  <-chan Notice
-	Sessions Sessions
-	Continue bool
-	Resume   bool
-	AgentDir string
-	Config   Config
+	Screen Screen
+	// Local says the daemon is on this machine, so files go by their path.
+	Local bool
+	// Dir is where files the user asked for go.
+	Dir string
 	// OpenURL shows a web page in the user's browser; nil opens none.
 	OpenURL func(ctx context.Context, link string) error
-	// Copy writes to the system's clipboard, beside the terminal's own way;
-	// nil leaves it at that.
+	// Copy writes to the system's clipboard, beside the terminal's own way.
 	Copy func(ctx context.Context, text string) error
-	// Metrics feeds the metrics page; nil shows a placeholder there.
-	Metrics MetricsSource
 }
-
-// Notice is a message the backend has for the user outside a run's events,
-// such as a setting it refused after the terminal showed it as changed.
-type Notice struct{ Level, Text string }
-
-func (a *ui) awaitNotice() tea.Cmd {
-	notices, ctx := a.opts.Notices, a.parent
-	if notices == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		select {
-		case notice, ok := <-notices:
-			if ok {
-				return notice
-			}
-		case <-ctx.Done():
-		}
-		return nil
-	}
-}
-
-type pendingKind int
 
 const (
-	pendingSteer pendingKind = iota
-	pendingFollow
+	exitArmTimeout  = 2 * time.Second
+	mouseScrollRows = 3
+	maxChromeLevel  = 4
 )
 
-type pendingInput struct {
-	text string
-	kind pendingKind
-	with core.Attached
-}
+type ui struct {
+	ctx  context.Context
+	opts Options
+	st   Styles
+	scr  *view.Screen
 
-type Model struct {
-	*ui
-}
-
-type runState struct {
-	run       Runner
-	sub       Stream
-	ctx       context.Context
-	gen       int
-	listening bool
-	// turns counts turns by their events, for the journal and labels only;
-	// whether the run is working is for the run to say, see working.
-	turns     int
-	startPend bool
-	// idlePolls counts how often in a row the run was found idle.
-	idlePolls int
-	// transitioning keeps the loading indicator alive across the gap between
-	// two workflow turns, and transitionLabel names the stage it waits for.
-	transitioning   bool
-	transitionLabel string
-	workStart       time.Time
-	pending         []pendingInput
-	// sel is the text being selected with the mouse.
-	sel selection
+	width, height int
+	lay           Layout
+	level         int
+	viewH         int
+	top, total    int
+	follow        bool
 	// dialogRows is the most rows a dialog may take; noLimit for any.
 	dialogRows int
-	// ruleText is plainRule drawn for ruleWidth.
-	ruleText  string
-	ruleWidth int
-	// attachments wait for the next message; attachSeq numbers them, sent
-	// keeps those of sent messages until the message shows, attached the last
-	// ones that were sent, and imageCmds are what drawing them sends the
-	// terminal.
+	ruleText   string
+	ruleWidth  int
+
+	common *Common
+	md     *Markdown
+	tr     *Chat
+	// head is what is above the conversation.
+	head *NodeItem
+	// folds are the classes of parts the user folded or unfolded.
+	folds map[string]bool
+	items map[string]ListItem
+	sel   selection
+
+	ed    editor
+	comp  completer
+	draft string // what was in the composer when a question took its place
+
+	// dialog is the question on screen, and node what it was made from.
+	dialog Dialog
+	node   view.Node
+	// pageTop is how far the page is scrolled.
+	pageTop int
+
 	attachments []attachment
 	attachSeq   int
-	attached    []attachment
-	sent        map[string][]attachment
-	imageCmds   []tea.Cmd
+	sentFiles   []attachment
+	// sending is what was sent and does not show yet.
+	sending []string
+
+	note      string // of this frontend's own, such as that a copy failed
+	animArmed bool
+	exitArmed bool
+	mouse     bool
+	quitting  bool
 }
 
-type modelState struct {
-	model         string
-	primary       string
-	pinned        string
-	models        []core.Model
-	rows          []modelRow
-	modelsGen     int
-	modelsLoading bool
-	modelsErr     error
-	sessionModels map[string]string
-	activeSession string
-	effort        string
-	scopedName    string
-}
+// Model is the terminal UI as bubbletea runs it.
+type Model struct{ *ui }
 
-type sessionState struct {
-	committed     []string
-	journal       Journal
-	lastCP        []byte
-	journalErr    bool
-	blockCount    int
-	inTurn        bool
-	statuses      map[string]string
-	widgets       map[string][]string
-	lastAssistant string
-	pickPrompt    string
-	pendingName   string
-	setup         setupState
-	// setupAsks says the question in the editor is the setup's.
-	setupAsks   bool
-	sessionName string
-}
-
-type ui struct {
-	opts   Options
-	st     Styles
-	keys   KeyMap
-	width  int
-	height int
-	lay    Layout
-	level  int
-	viewH  int
-	top    int
-	total  int
-	follow bool
-
-	tr         *Chat
-	common     *Common
-	md         *Markdown
-	ed         editor
-	comp       *completer
-	overlay    Overlay
-	pick       pickState
-	askSpec    askHooks
-	permPrompt *permissionPromptData
-	prompts    []promptRequest
-	uiActive   *uiRequestData
-	uiDraft    string
-	// awayNext starts the next session with /afk on, or the risk to accept.
-	awayNext   string
-	filesFn    func(ctx context.Context, cwd string) ([]string, error)
-	branchFn   func(ctx context.Context, cwd string) string
-	isDir      func(path string) bool
-	listenHook func(sub Stream) tea.Cmd
-	parent     context.Context
-	cancel     context.CancelFunc
-	animArmed  bool
-	animGen    int
-	now        func() time.Time
-	files      []string
-	branch     string
-	stage      string
-	// workflow is the type the session runs, or will start in; workflowPick
-	// is set when the user chose it for the session not started yet.
-	workflow     string
-	workflowPick string
-	quota        []core.Quota
-	efforts      map[string][]string
-	quotaWarned  map[string]int
-	quotaKey     string
-	workerModel  string
-	expandTools  bool
-	hideThink    bool
-	exitArmed    bool
-	quitting     bool
-	mouse        bool
-	startupPin   bool
-
-	metricsPage      *metricsPage
-	metricsTickGen   int
-	metricsTickArmed bool
-
-	runState
-	modelState
-	sessionState
-}
-
+// New draws opts.Screen.
 func New(ctx context.Context, opts Options) Model {
 	a := &ui{
-		opts:          opts,
-		st:            NewStyles(),
-		keys:          DefaultKeyMap(),
-		width:         DefaultWidth,
-		height:        DefaultHeight,
-		follow:        true,
-		lay:           NewLayout(DefaultWidth, DefaultHeight),
-		model:         opts.Model,
-		primary:       opts.Model,
-		effort:        opts.Effort,
-		statuses:      map[string]string{},
-		widgets:       map[string][]string{},
-		sessionModels: map[string]string{},
+		ctx: ctx, opts: opts, st: NewStyles(), scr: view.NewScreen(), width: DefaultWidth, height: DefaultHeight,
+		follow: true, folds: map[string]bool{}, items: map[string]ListItem{}, mouse: true,
 	}
-	a.parent = ctx
-	a.ctx, a.cancel = context.WithCancel(ctx)
-	a.now = time.Now
-	a.pinned = opts.Pin
-	if a.pinned != "" {
-		a.model = a.pinned
-		a.primary = a.pinned
+	a.lay = NewLayout(a.width, a.height)
+	a.common = &Common{Styles: &a.st}
+	if kittyPlaceholders() {
+		a.common.Images = &imageSet{}
 	}
-	a.startupPin = a.pinned != "" && (opts.Continue || opts.Resume)
-	if a.opts.Cwd == "" {
-		if cwd, err := os.Getwd(); err == nil {
-			a.opts.Cwd = cwd
-		}
-	}
-	if a.opts.Home == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			a.opts.Home = home
-		}
-	}
-	a.filesFn = opts.Files
-	if a.filesFn == nil {
-		a.filesFn = defaultFiles
-	}
-	a.branchFn = opts.Branch
-	if a.branchFn == nil {
-		a.branchFn = defaultBranch
-	}
-	a.isDir = opts.IsDir
-	if a.isDir == nil {
-		a.isDir = localIsDir
-	}
-	if a.opts.Skills == nil {
-		agentDir := a.opts.AgentDir
-		a.opts.Skills = func(cwd string) []core.SkillCommand { return core.SkillCommands(agentDir, cwd, nil) }
-	}
-	a.branch = a.branchFn(a.parent, a.opts.Cwd)
-	a.mouse = a.settingValue("tui.mouse") != "off"
-	a.resetWorkflow()
-	a.common = &Common{Styles: &a.st, Cwd: a.opts.Cwd, Home: a.opts.Home}
 	a.md = NewMarkdown(a.st)
 	a.tr = NewChat(a.common)
-	a.tr.SetOptions(a.expandTools, a.hideThink)
-	a.tr.SetModelContext(a.model, a.primary)
+	a.head = &NodeItem{chatBase: newBase(a.common, a.md)}
+	a.tr.Append(a.head)
 	a.ed = newEditor(a.width, a.st)
-	a.comp = newCompleter(withSkills(commandList(), a.opts.Skills(a.opts.Cwd)))
-	a.listenHook = func(sub Stream) tea.Cmd {
-		return listen(sub, a.ctx.Done())
-	}
 	a.relayout()
-	return Model{ui: a}
+	return Model{a}
 }
 
+// Run draws until the user leaves or the daemon says so.
 func Run(ctx context.Context, opts Options, in io.Reader, out io.Writer) error {
-	model := New(ctx, opts)
-	programOpts := []tea.ProgramOption{tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx)}
-	program := tea.NewProgram(model, programOpts...)
+	program := tea.NewProgram(New(ctx, opts), tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx))
 	final, err := program.Run()
 	if done, ok := final.(Model); ok {
-		done.shutdown()
+		// What was said stays in the terminal.
 		width := WidthOr(done.width)
-		if text := FitBlock(done.tr.RenderAll(width), width); text != "" {
+		done.tr.FinishTurn()
+		if text := FitBlock(done.tr.Render(width), width); text != "" {
 			if _, writeErr := io.WriteString(out, text+"\n"); writeErr != nil {
 				err = writeErr
 			}
 		}
 	}
-	if err != nil && (errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, tea.ErrInterrupted)) {
+	if errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, tea.ErrInterrupted) {
 		return nil
 	}
 	return err
 }
 
-func (m Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.ui.ed.focus(), m.ui.loadModels(), m.ui.loadFiles(), m.ui.refreshQuota(false, false)}
-	if resume := m.ui.initialResume(); resume != nil {
-		cmds = append(cmds, resume)
-	}
-	cmds = append(cmds, m.ui.awaitNotice(), m.ui.awaitSetup(), m.ui.drawSetup())
-	if prompt := strings.TrimSpace(m.opts.Prompt); prompt != "" {
-		m.ui.opts.Prompt = ""
-		if m.ui.overlay.Contains(dialogResume) {
-			m.ui.pickPrompt = prompt
-		} else {
-			cmds = append(cmds, m.ui.submit(prompt, false))
+type (
+	wakeMsg      struct{}
+	exitArmedMsg struct{}
+	noteMsg      struct{ text string }
+)
+
+func (a *ui) awaitPatches() tea.Cmd {
+	wake, done := a.opts.Screen.Wake(), a.ctx.Done()
+	return func() tea.Msg {
+		select {
+		case <-wake:
+			return wakeMsg{}
+		case <-done:
+			return nil
 		}
 	}
-	return tea.Batch(cmds...)
 }
+
+func (m Model) Init() tea.Cmd { return tea.Batch(m.ed.focus(), m.awaitPatches()) }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	next, cmd := m.update(msg)
-	if done, ok := next.(Model); ok {
-		done.ui.relayout()
-	}
-	return next, cmd
+	cmd := m.update(msg)
+	m.relayout()
+	return m, tea.Batch(cmd, m.ensureAnim())
 }
 
-func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (a *ui) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.ui.resize(msg.Width)
-		m.ui.height = msg.Height
-		m.ui.lay = NewLayout(msg.Width, msg.Height)
-		m.ui.clearSelection()
-		return m, nil
+		if msg.Width > 0 {
+			a.width, a.height = msg.Width, msg.Height
+			a.lay = NewLayout(msg.Width, msg.Height)
+		}
+		a.sel = selection{}
 	case tea.KeyPressMsg:
-		return m, m.ui.handleKey(msg)
+		a.note = ""
+		return a.handleKey(msg)
 	case tea.MouseClickMsg:
-		return m, m.ui.mousePress(msg.Mouse())
+		a.mousePress(msg.Mouse())
 	case tea.MouseMotionMsg:
-		return m, m.ui.mouseMotion(msg.Mouse())
+		a.mouseMotion(msg.Mouse())
 	case tea.MouseReleaseMsg:
-		return m, m.ui.mouseRelease(msg.Mouse())
+		return a.mouseRelease()
 	case tea.MouseWheelMsg:
-		return m, m.ui.wheel(msg.Mouse())
-	case eventMsg:
-		return m, m.ui.events([]core.Event{msg.ev})
-	case eventsMsg:
-		return m, m.ui.events(msg.evs)
-	case runStartedMsg:
-		if msg.gen != m.ui.gen {
-			return m, m.ui.staleRunCmd(msg.run)
-		}
-		m.ui.startPend = false
-		m.ui.turns = 0
-		m.ui.clearTransition()
-		m.ui.run = msg.run
-		m.ui.sub = msg.sub
-		if renamer, ok := msg.run.(Renamer); ok && m.ui.pendingName != "" {
-			renamer.Rename(m.ui.pendingName)
-			m.ui.pendingName = ""
-		}
-		m.ui.listening = false
-		m.ui.syncWork()
-		m.ui.saveCheckpoint()
-		m.ui.showJournalErr()
-		return m, tea.Batch(m.ui.rearm(), m.ui.flushPending(), m.ui.pollStatus(), m.ui.ensureAnim())
-	case setupMovedMsg:
-		return m, tea.Batch(m.ui.drawSetup(), m.ui.awaitSetup())
-	case Notice:
-		m.ui.notice(msg.Level, msg.Text)
-		return m, tea.Batch(m.ui.commitCmd(), m.ui.awaitNotice())
-	case runClosedMsg:
-		if m.ui.sub == msg.sub {
-			m.ui.listening = false
-			m.ui.sub = nil
-			m.ui.run = nil
-			m.ui.turns = 0
-			m.ui.startPend = false
-			m.ui.clearTransition()
-			m.ui.pending = nil
-			m.ui.syncWork()
-		}
-		return m, nil
-	case runErrMsg:
-		if msg.gen != m.ui.gen {
-			return m, nil
-		}
-		m.ui.startPend = false
-		m.ui.turns = 0
-		m.ui.clearTransition()
-		m.ui.syncWork()
-		m.ui.notice("error", msg.err.Error())
-		return m, m.ui.commitCmd()
-	case quotaMsg:
-		m.ui.applyQuota(msg)
-		return m, m.ui.commitCmd()
-	case modelsMsg:
-		if msg.gen != m.ui.modelsGen {
-			return m, nil
-		}
-		m.ui.modelsLoading = false
-		m.ui.rows = msg.rows
-		m.ui.efforts = msg.efforts
-		m.ui.models = rowsToModels(msg.rows)
-		m.ui.modelsErr = nil
-		if len(m.ui.models) == 0 {
-			m.ui.modelsErr = msg.err
-		}
-		m.ui.refreshOpenModelLists()
-		return m, nil
-	case filesMsg:
-		if msg.err != nil {
-			return m, nil
-		}
-		m.ui.files = msg.files
-		m.ui.comp.setFiles(msg.files)
-		return m, nil
-	case queueRestoredMsg:
-		m.ui.restoreQueue(msg.queue)
-		return m, nil
-	case actionErrMsg:
-		m.ui.notice("error", msg.op+": "+msg.err.Error())
-		return m, m.ui.commitCmd()
+		a.wheel(msg.Mouse())
+	case wakeMsg:
+		return tea.Batch(a.apply(a.opts.Screen.Patches()), a.awaitPatches())
+	case noteMsg:
+		a.note = msg.text
+	case exitArmedMsg:
+		a.exitArmed = false
 	case externalEditMsg:
 		if msg.err != nil {
-			m.ui.notice("error", "editor: "+msg.err.Error())
-			return m, m.ui.commitCmd()
+			a.note = "editor: " + msg.err.Error()
+			return nil
 		}
-		m.ui.ed.setValue(msg.text)
-		m.ui.refreshCompletion()
-		return m, nil
-	case exitArmExpiredMsg:
-		m.ui.exitArmed = false
-		return m, nil
-	case statusPollMsg:
-		if msg.gen != m.ui.gen {
-			return m, nil
-		}
-		return m, m.ui.statusPolled()
-	case agyUpdateMsg:
-		return m, m.ui.agyUpdated(msg)
-	case agyPackageMsg:
-		return m, m.ui.updateAgyCommand(true)
-	case clipboardToolMsg:
-		if msg.err != nil {
-			m.ui.notice("error", "install: "+msg.err.Error())
-			return m, m.ui.commitCmd()
-		}
-		return m, readClipboard(m.ui.ctx)
+		a.ed.setValue(msg.text)
+		a.refreshCompletion()
 	case clipboardMsg:
 		switch {
-		case errors.Is(msg.err, errNoClipboard):
-			return m, m.ui.offerClipboardTool()
 		case msg.err != nil:
-			m.ui.notice("info", "paste: "+msg.err.Error())
-			return m, m.ui.commitCmd()
-		case m.ui.overlay.Len() > 0:
-			return m, m.ui.forward(tea.PasteMsg{Content: msg.text})
+			a.note = "paste: " + msg.err.Error()
+		case a.dialog != nil:
+			a.ed.insert(msg.text)
 		case len(msg.img.Data) > 0:
-			m.ui.attachImage(msg.img, "clipboard", "")
-			m.ui.refreshCompletion()
+			a.attachImage(msg.img, "clipboard", "")
+			a.refreshCompletion()
 		default:
-			m.ui.paste(msg.text)
+			a.paste(msg.text)
 		}
-		return m, nil
 	case tea.PasteMsg:
-		if m.ui.overlay.Len() == 0 {
-			m.ui.paste(msg.Content)
-			return m, nil
+		if a.dialog != nil {
+			a.ed.insert(msg.Content)
+			return nil
 		}
-		return m, m.ui.forward(msg)
-	case metricsTickMsg:
-		return m, m.ui.metricsTick(msg)
-	case metricsStoredRunsMsg:
-		return m, m.ui.metricsStoredRuns(msg)
-	case metricsRunLoadedMsg:
-		return m, m.ui.metricsRunLoaded(msg)
+		a.paste(msg.Content)
 	case animTickMsg:
-		if !m.ui.animArmed || msg.gen != m.ui.animGen {
-			return m, nil
-		}
-		m.ui.animArmed = false
-		m.ui.tr.SetQuiet(m.ui.quiet())
-		m.ui.tr.Tick()
-		m.ui.tr.Advance(m.ui.currentTime())
-		cmds := make([]tea.Cmd, 0, 2)
-		if cmd := m.ui.commitCmd(); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-		if cmd := m.ui.ensureAnim(); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-		return m, tea.Batch(cmds...)
-	case browserMsg:
-		m.ui.browserFailed(msg)
-		return m, nil
-	case signInStartedMsg:
-		return m, m.ui.signInStarted(msg)
-	case cameBackMsg:
-		return m, m.ui.cameBack(msg)
-	case configResultMsg:
-		if msg.text != "" {
-			m.ui.notice(msg.level, msg.text)
-		}
-		var next tea.Cmd
-		if msg.next != nil {
-			next = msg.next()
-		}
-		return m, tea.Batch(m.ui.commitCmd(), next)
+		a.animArmed = false
+		a.tr.SetQuiet(a.doing().State == view.Quiet)
+		a.tr.Tick()
+		a.tr.Advance(time.Now())
 	default:
-		return m, m.ui.forward(msg)
-	}
-}
-
-func (m Model) View() tea.View {
-	view := tea.NewView(m.ui.view())
-	view.AltScreen = true
-	if m.ui.mouse {
-		view.MouseMode = tea.MouseModeCellMotion
-	}
-	view.KeyboardEnhancements = tea.KeyboardEnhancements{ReportEventTypes: true}
-	return view
-}
-
-func (a *ui) forward(msg tea.Msg) tea.Cmd {
-	var cmd tea.Cmd
-	a.ed.ta, cmd = a.ed.ta.Update(msg)
-	return cmd
-}
-
-func (a *ui) refreshCompletion() {
-	value := a.ed.value()
-	if value != a.comp.lastValue {
-		a.comp.suppressed = false
-	}
-	a.comp.lastValue = value
-	a.comp.close()
-	if a.comp.suppressed {
-		return
-	}
-	a.comp.update(value, a.ed.cursorOffset())
-	if item, ok := a.comp.selected(); ok && len(a.comp.items) == 1 && value == item.name {
-		a.comp.close()
-	}
-}
-
-func (a *ui) local(name, arg string) tea.Cmd {
-	switch name {
-	case "/model":
-		a.openModelSelector()
-	case "/thinking", "/effort":
-		a.openEffortSelector()
-	case "/scoped-models":
-		return a.scopedModelsCommand(arg)
-	case "/new":
-		return a.newSession()
-	case "/resume":
-		a.openResumeSelector(false)
-		return a.commitCmd()
-	case "/session":
-		a.notice("info", a.sessionInfo())
-		return a.commitCmd()
-	case "/settings":
-		return a.settingsCommand()
-	case "/providers":
-		return a.providersCommand()
-	case "/login":
-		return a.loginCommand(arg)
-	case "/logout":
-		return a.logoutCommand(arg)
-	case "/update-agy":
-		return a.updateAgyCommand(false)
-	case "/reload":
-		return a.reloadCommand()
-	case "/name":
-		return a.nameCommand(arg)
-	case "/export":
-		return a.exportCommand(arg)
-	case "/copy":
-		return a.copyCommand()
-	case "/hotkeys":
-		return a.hotkeysCommand()
-	case "/metrics":
-		return a.openMetricsPage()
-	case "/usage":
-		return a.refreshQuota(true, true)
-	case "/mouse":
-		a.mouse = !a.mouse
-		state := "off"
-		if a.mouse {
-			state = "on"
-		}
-		a.notice("info", "mouse "+state)
-		return a.commitCmd()
-	case "/setup":
-		return a.openSetup()
-	case "/quit", "/exit":
-		return a.quit()
+		var cmd tea.Cmd
+		a.ed.ta, cmd = a.ed.ta.Update(msg)
+		return cmd
 	}
 	return nil
 }
 
-func (a *ui) newSession() tea.Cmd {
-	closeCmd := a.closeRunCmd()
-	a.settleTranscript()
-	a.closeJournal(true)
-	a.resetSession()
-	a.startupPin = false
-	a.tr.Clear()
-	a.tr.SetHeader(a.header())
-	a.follow = true
-	a.notice("info", "new session")
-	cmds := make([]tea.Cmd, 0, 3)
-	if closeCmd != nil {
-		cmds = append(cmds, closeCmd)
+func (m Model) View() tea.View {
+	v := tea.NewView(m.view())
+	v.AltScreen = true
+	if m.mouse {
+		v.MouseMode = tea.MouseModeCellMotion
 	}
-	cmds = append(cmds, a.commitCmd())
+	v.WindowTitle = m.scr.Title
+	v.KeyboardEnhancements = tea.KeyboardEnhancements{ReportEventTypes: true}
+	return v
+}
+
+func (a *ui) ensureAnim() tea.Cmd {
+	if a.animArmed || a.doing().State != view.Running && !a.tr.Backlog() {
+		return nil
+	}
+	a.animArmed = true
+	return tea.Tick(animTickDelay, func(time.Time) tea.Msg { return animTickMsg{} })
+}
+
+// apply takes in what changed on the daemon's screen.
+func (a *ui) apply(patches []view.Patch) tea.Cmd {
+	var cmds []tea.Cmd
+	for _, p := range patches {
+		a.scr.Apply(p)
+		switch p.Op {
+		case view.Effect:
+			cmds = append(cmds, a.effect(p))
+			continue
+		case view.Keys:
+			continue
+		}
+		switch {
+		case p.Op == view.Put && p.Slot == view.Log:
+			a.tr.Clear()
+			clear(a.items)
+			a.tr.Append(a.head)
+			for _, node := range a.scr.Slots[view.Log] {
+				a.add(node)
+			}
+			a.tr.RevealAll()
+			a.sending = nil
+			a.follow = true
+		case p.Op == view.Add && p.Slot == view.Log:
+			for _, node := range p.Nodes {
+				a.add(node)
+			}
+		case p.Op == view.Put && p.Slot == view.Top:
+			a.head.Set(view.Node{Kind: stack, Children: p.Nodes})
+		case p.Op == view.Put && p.Slot == view.Dialog:
+			cmds = append(cmds, a.showDialog())
+		case p.Op == view.Put && p.Slot == view.Write:
+			a.refreshCompletion()
+		case p.Op == view.Put && p.Slot == view.Doing:
+			if len(p.Nodes) == 0 {
+				a.tr.FinishTurn()
+			}
+		case p.Op == view.Put:
+		default:
+			a.change(p)
+		}
+	}
+	if a.common.Images != nil {
+		cmds = append(cmds, a.common.Images.take()...)
+	}
 	return tea.Batch(cmds...)
 }
 
-func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
-	km := a.keys
-	if a.exitArmed && !key.Matches(msg, km.Global.Quit) {
-		a.exitArmed = false
+func (a *ui) add(node view.Node) {
+	item := newItem(a.common, a.md, node, a.folds)
+	a.items[node.ID] = item
+	a.tr.Append(item)
+	if node.Kind == view.Message {
+		a.sending = slices.DeleteFunc(a.sending, func(text string) bool { return text == node.Text })
 	}
-	if top := a.overlay.Top(); top != nil {
-		return a.dialogKey(top, msg)
+}
+
+// change brings a part of the conversation up to date.
+func (a *ui) change(p view.Patch) {
+	id, _, _ := strings.Cut(p.ID, "/")
+	item := a.items[id]
+	if item == nil {
+		return
 	}
-	if a.metricsPage != nil {
-		cmd, closed := a.metricsPage.handleKey(msg)
-		if closed {
-			a.closeMetricsPage()
-			return nil
-		}
-		return cmd
+	if p.Op == view.Drop && p.ID == id {
+		a.tr.Drop(id)
+		delete(a.items, id)
+		return
 	}
-	if a.comp.active() {
-		kind := a.comp.kind
-		start := a.comp.start
-		if key.Matches(msg, km.Completer.Dismiss) {
-			a.comp.suppress(a.ed.value())
+	if p.Op == view.Grow && p.ID == id {
+		if grows, ok := item.(interface{ Append(string) }); ok {
+			grows.Append(p.Text)
+			return
+		}
+	}
+	node := a.scr.Find(id)
+	if node == nil {
+		return
+	}
+	if drawn, ok := item.(*NodeItem); ok {
+		drawn.Set(*node)
+	}
+}
+
+// effect does what the daemon asks for outside the screen.
+func (a *ui) effect(p view.Patch) tea.Cmd {
+	switch p.Do {
+	case view.Copy:
+		return a.copyText(p.Text)
+	case view.OpenPage:
+		return a.openLink(p.Text)
+	case view.Draft:
+		text := p.Text
+		if had := a.composed(); p.ID == "before" && had != "" {
+			text += "\n\n" + had
+		}
+		if a.dialog != nil {
+			a.draft = text
 			return nil
 		}
-		if key.Matches(msg, km.Editor.Submit) && kind == completionSlash && start == 0 {
-			if name, ok := exactCommand(a.ed.value()); ok {
-				a.comp.suppress(a.ed.value())
-				return a.submit(name, false)
+		a.ed.setValue(text)
+		a.sending = nil
+		a.refreshCompletion()
+	case view.Save:
+		a.note = a.save(p.ID, p.Text)
+	case view.Mouse:
+		a.mouse = p.Text == "on"
+	case view.Quit:
+		a.quitting = true
+		return tea.Quit
+	}
+	return nil
+}
+
+// composed is the text of the composer, also while a question covers it.
+func (a *ui) composed() string {
+	if a.dialog != nil {
+		return a.draft
+	}
+	return a.ed.value()
+}
+
+func (a *ui) save(name, text string) string {
+	path := name
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(a.opts.Dir, name)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "save: " + err.Error()
+	}
+	_, err = file.WriteString(text)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return "save: " + err.Error()
+	}
+	return "saved " + path
+}
+
+func (a *ui) openLink(link string) tea.Cmd {
+	if a.opts.OpenURL == nil || link == "" {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := a.opts.OpenURL(a.ctx, link); err != nil {
+			if errors.Is(err, desktop.ErrNoBrowser) {
+				return noteMsg{"there is no browser here: open the page yourself"}
 			}
+			return noteMsg{"the browser did not open (" + err.Error() + "): open the page yourself"}
 		}
-		acceptedName := ""
-		if item, ok := a.comp.selected(); ok {
-			acceptedName = item.name
+		return nil
+	}
+}
+
+// copyText puts text on the clipboard: through the terminal, which also
+// reaches the user's own machine over ssh, and with the system's tool, as
+// many terminals do not do it.
+func (a *ui) copyText(text string) tea.Cmd {
+	if a.opts.Copy == nil {
+		return tea.SetClipboard(text)
+	}
+	return tea.Batch(tea.SetClipboard(text), func() tea.Msg {
+		ctx, cancel := context.WithTimeout(a.ctx, clipboardWait)
+		defer cancel()
+		// Where there is no tool, the terminal's way is what is left.
+		if err := a.opts.Copy(ctx, text); err != nil && !errors.Is(err, desktop.ErrNoClipboard) {
+			return noteMsg{"the system's clipboard: " + err.Error()}
 		}
-		accepted, closed := a.comp.handle(msg)
-		if accepted {
-			value, position, ok := a.comp.accept(a.ed.value())
-			if ok {
-				a.ed.setValueAt(value, position)
-			}
-			if kind == completionSlash && key.Matches(msg, km.Editor.Submit) && start == 0 && acceptedName != "" && !commandNeedsArg(acceptedName) {
-				return a.submit(value, false)
-			}
-			a.refreshCompletion()
+		return nil
+	})
+}
+
+// showDialog puts the daemon's question on the screen. One that only changed
+// keeps where the user was in it.
+func (a *ui) showDialog() tea.Cmd {
+	var node view.Node
+	if nodes := a.scr.Slots[view.Dialog]; len(nodes) > 0 {
+		node = nodes[0]
+	}
+	same := a.dialog != nil && node.ID == a.node.ID
+	if a.dialog != nil && !same {
+		a.closeDialog()
+	}
+	a.node = node
+	if node.Kind == "" {
+		return nil
+	}
+	switch node.Kind {
+	case view.List:
+		sel, ok := a.dialog.(*Selector)
+		if !same || !ok {
+			sel = NewSelector(&a.st, node.ID, "", nil, node.Filter)
+			sel.query = node.Value
+			a.dialog = sel
+			a.draft = a.ed.value()
+			a.comp.close()
+		}
+		sel.title, sel.subtitle, sel.empty, sel.numbered = node.Label, node.Detail, node.Empty, node.Numbered
+		sel.hint = dialogHint(node)
+		if sel.body != node.Text {
+			sel.SetBody(node.Text)
+		}
+		if same {
+			sel.SetItemsKeep(node.Options)
 			return nil
 		}
-		if closed {
-			return nil
+		sel.items = node.Options
+		sel.Refilter()
+		sel.SetCursorID(node.Cursor)
+		return nil
+	}
+	ask, ok := a.dialog.(*Ask)
+	if !same || !ok {
+		ask = NewAsk(&a.st, node.ID, "", node.Secret)
+		a.draft = a.ed.value()
+		a.dialog = ask
+		a.comp.close()
+		a.ed.mask = node.Secret
+		a.ed.setPlaceholder("")
+		a.ed.setValue(node.Value)
+	}
+	ask.Prompt, ask.Doc, ask.Link = node.Label, node.Text, node.URL
+	ask.Hint = dialogHint(node)
+	ask.SetErr("")
+	for _, child := range node.Children {
+		if child.Tone == view.Error {
+			ask.SetErr(child.Text)
 		}
-		if key.Matches(msg, km.Completer.Prev, km.Completer.Next, km.Completer.PageUp, km.Completer.PageDown) {
-			return nil
-		}
+	}
+	if node.Open && !same {
+		a.opts.Screen.CatchReturn(node.URL, node.Do)
+		return a.openLink(node.URL)
+	}
+	return nil
+}
+
+// dialogHint says which keys do what.
+func dialogHint(node view.Node) string {
+	parts := make([]string, 0, 6)
+	if node.Hint != "" {
+		parts = append(parts, node.Hint)
 	}
 	switch {
-	case key.Matches(msg, km.Global.ScrollUp):
-		a.scrollBy(-a.pageStep())
-		return nil
-	case key.Matches(msg, km.Global.ScrollDown):
-		a.scrollBy(a.pageStep())
-		return nil
-	case key.Matches(msg, km.Editor.Submit):
-		if a.ed.empty() {
-			return nil
-		}
-		return a.submit(a.ed.value(), false)
-	case key.Matches(msg, km.Global.FollowUp):
-		if a.ed.empty() {
-			return nil
-		}
-		return a.submit(a.ed.value(), true)
-	case key.Matches(msg, km.Global.Dequeue):
-		return a.dequeue()
-	case key.Matches(msg, km.Global.Interrupt):
-		return a.escape()
-	case key.Matches(msg, km.Global.Quit):
-		return a.ctrlC()
-	case key.Matches(msg, km.Global.QuitEmpty):
-		if a.ed.empty() {
-			return a.quit()
-		}
-	case key.Matches(msg, km.Global.Suspend):
-		return func() tea.Msg { return tea.Suspend() }
-	case key.Matches(msg, km.Global.SelectModel):
-		a.openModelSelector()
-		return nil
-	case key.Matches(msg, km.Global.NextModel):
-		return a.cycleModel(1)
-	case key.Matches(msg, km.Global.PrevModel):
-		return a.cycleModel(-1)
-	case key.Matches(msg, km.Global.CycleEffort):
-		return a.cycleEffort()
-	case key.Matches(msg, km.Editor.Tab):
-		return nil
-	case key.Matches(msg, km.Editor.PasteImage):
-		return readClipboard(a.ctx)
-	case key.Matches(msg, km.Global.ExpandTools):
-		a.expandTools = !a.expandTools
-		a.tr.SetOptions(a.expandTools, a.hideThink)
-		return a.ensureAnim()
-	case key.Matches(msg, km.Global.ToggleThinking):
-		a.hideThink = !a.hideThink
-		a.tr.SetOptions(a.expandTools, a.hideThink)
-		return a.ensureAnim()
-	case key.Matches(msg, km.Global.ExternalEditor):
-		return a.ed.externalEditor()
-	case key.Matches(msg, km.Global.Metrics):
-		return a.toggleMetricsPage()
-	case key.Matches(msg, km.Editor.HistoryPrev):
-		if a.ed.atFirstLine() && a.ed.prevHistory() {
-			return nil
-		}
-	case key.Matches(msg, km.Editor.HistoryNext):
-		if a.ed.atLastLine() && a.ed.nextHistory() {
-			return nil
+	case node.Kind == view.List && len(node.Options) == 0 && node.Empty != "":
+	case node.Numbered:
+		parts = append(parts, "↑↓ navigate · 1-9 or enter select")
+	case node.Kind == view.List:
+		parts = append(parts, "↑↓ navigate · enter select")
+	default:
+		parts = append(parts, "enter send")
+	}
+	if node.URL != "" {
+		parts = append(parts, "ctrl+y copy link · ctrl+o open browser")
+	}
+	for _, action := range node.Actions {
+		if action.Key != "" && action.Label != "" {
+			parts = append(parts, action.Key+" "+action.Label)
 		}
 	}
-	if key.Matches(msg, DefaultDialogKeyMap().Backspace) && a.deleteMarker() {
+	return strings.Join(parts, " · ")
+}
+
+func (a *ui) closeDialog() {
+	if a.dialog == nil {
+		return
+	}
+	if _, ok := a.dialog.(*Ask); ok {
+		a.ed.mask = false
+		a.ed.kill = ""
+		a.ed.setPlaceholder(editorPlaceholder)
+		a.ed.setValue(a.draft)
+	}
+	a.dialog, a.node, a.draft = nil, view.Node{}, ""
+	a.refreshCompletion()
+}
+
+// act sends an action, or does it when it is this frontend's own.
+func (a *ui) act(do, value, query string) tea.Cmd {
+	own, ok := strings.CutPrefix(do, view.Own)
+	if !ok {
+		a.opts.Screen.Do(view.Event{Do: do, Value: value, Query: query})
+		return nil
+	}
+	switch {
+	case do == view.OwnEdit:
+		return a.ed.externalEditor()
+	case do == view.OwnLeave:
+		a.quitting = true
+		return tea.Quit
+	case strings.HasPrefix(do, view.OwnFold):
+		a.foldAll(strings.TrimPrefix(own, strings.TrimPrefix(view.OwnFold, view.Own)))
+	}
+	return nil
+}
+
+// foldAll folds every part of a class, or unfolds them when they are.
+func (a *ui) foldAll(class string) {
+	folded, known := a.folds[class]
+	if !known {
+		for _, node := range a.scr.Slots[view.Log] {
+			if node.Class == class {
+				folded = node.Folded
+			}
+		}
+	}
+	a.folds[class] = !folded
+	for id, item := range a.items {
+		node := a.scr.Find(id)
+		if node == nil || node.Class != class {
+			continue
+		}
+		switch item := item.(type) {
+		case *NodeItem:
+			item.SetFolded(!folded)
+		case *ThinkingItem:
+			item.SetHidden(!folded)
+		}
+	}
+}
+
+// keyed is the action on a key among actions.
+func keyed(actions []view.Action, press tea.KeyPressMsg) (view.Action, bool) {
+	name := press.String()
+	for _, action := range actions {
+		if action.Key != "" && action.Key == name {
+			return action, true
+		}
+	}
+	return view.Action{}, false
+}
+
+func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+	if a.exitArmed && !key.Matches(msg, editorKeys.Quit) {
+		a.exitArmed = false
+	}
+	if key.Matches(msg, editorKeys.Suspend) {
+		return func() tea.Msg { return tea.Suspend() }
+	}
+	switch {
+	case a.dialog != nil:
+		return a.dialogKey(msg)
+	case len(a.scr.Slots[view.Page]) > 0:
+		return a.pageKey(msg)
+	}
+	if a.comp.active() {
+		if cmd, done := a.completerKey(msg); done {
+			return cmd
+		}
+	}
+	km := editorKeys
+	switch {
+	case key.Matches(msg, km.PageUp):
+		a.scrollBy(-max(a.viewH-2, 1))
+		return nil
+	case key.Matches(msg, km.PageDown):
+		a.scrollBy(max(a.viewH-2, 1))
+		return nil
+	case key.Matches(msg, km.Submit):
+		return a.send(view.Send)
+	case key.Matches(msg, km.Later):
+		return a.send(view.Later)
+	case key.Matches(msg, km.Quit):
+		return a.ctrlC()
+	case key.Matches(msg, km.QuitEmpty) && a.ed.empty():
+		return a.act(view.OwnLeave, "", "")
+	case key.Matches(msg, km.Paste):
+		return readClipboard(a.ctx)
+	case msg.String() == "esc" && a.sel.active():
+		a.sel = selection{}
+		return nil
+	case key.Matches(msg, km.CursorUp) && a.ed.atFirstLine() && a.ed.prevHistory():
+		return nil
+	case key.Matches(msg, km.CursorDown) && a.ed.atLastLine() && a.ed.nextHistory():
+		return nil
+	case msg.String() == "backspace" && a.deleteMarker():
 		a.refreshCompletion()
 		return nil
+	}
+	if action, ok := keyed(a.scr.Keys, msg); ok {
+		return a.act(action.Do, "", "")
 	}
 	cmd := a.ed.update(msg)
 	a.refreshCompletion()
 	return cmd
 }
 
-func (a *ui) escape() tea.Cmd {
-	if a.sel.active() {
-		a.clearSelection()
+func (a *ui) dialogKey(msg tea.KeyPressMsg) tea.Cmd {
+	name := msg.String()
+	if name == "ctrl+c" {
+		name = "esc"
+	}
+	sel, list := a.dialog.(*Selector)
+	if list {
+		value := ""
+		if item, ok := sel.Selected(); ok {
+			value = item.ID
+		}
+		for _, action := range a.node.Actions {
+			if action.Key == name {
+				return a.act(action.Do, value, sel.query)
+			}
+		}
+		if action, ok := sel.HandleMsg(msg).(ActionSelect); ok {
+			return a.act(a.node.Do, action.Value, sel.query)
+		}
 		return nil
 	}
-	if !a.working() {
+	for _, action := range a.node.Actions {
+		if action.Key == name {
+			return a.act(action.Do, "", "")
+		}
+	}
+	ask, ok := a.dialog.(*Ask)
+	if !ok {
 		return nil
 	}
-	return tea.Sequence(a.clearQueueCmd(), a.abort())
+	switch {
+	case ask.text.key(msg):
+		return nil
+	case ask.Link != "" && name == "ctrl+y":
+		a.note = "the link is on the clipboard"
+		return a.copyText(ask.Link)
+	case ask.Link != "" && name == "ctrl+o":
+		return a.openLink(ask.Link)
+	case key.Matches(msg, editorKeys.Submit):
+		return a.act(a.node.Do, a.ed.value(), "")
+	case key.Matches(msg, editorKeys.Paste):
+		return readClipboard(a.ctx)
+	}
+	return a.ed.update(msg)
+}
+
+func (a *ui) pageKey(msg tea.KeyPressMsg) tea.Cmd {
+	for _, node := range a.scr.Slots[view.Page] {
+		if action, ok := keyed(node.Actions, msg); ok {
+			a.pageTop = 0
+			return a.act(action.Do, "", "")
+		}
+	}
+	switch msg.String() {
+	case "up", "k":
+		a.pageTop--
+	case "down", "j":
+		a.pageTop++
+	case "pgup":
+		a.pageTop -= max(a.height-4, 1)
+	case "pgdown":
+		a.pageTop += max(a.height-4, 1)
+	default:
+		if action, ok := keyed(a.scr.Keys, msg); ok {
+			return a.act(action.Do, "", "")
+		}
+	}
+	return nil
+}
+
+// send sends what is in the composer.
+func (a *ui) send(how string) tea.Cmd {
+	if a.ed.empty() {
+		return nil
+	}
+	text := strings.TrimSpace(a.ed.value())
+	files, err := a.takeFiles(text)
+	if err != nil {
+		a.note = err.Error()
+		return nil
+	}
+	a.ed.pushHistory(text)
+	a.ed.reset()
+	a.comp.close()
+	a.follow = true
+	if !strings.HasPrefix(text, "/") {
+		a.sending = append(a.sending, text)
+	}
+	a.opts.Screen.Do(view.Event{Do: how, Value: text, Files: files})
+	return nil
 }
 
 func (a *ui) ctrlC() tea.Cmd {
@@ -778,11 +738,374 @@ func (a *ui) ctrlC() tea.Cmd {
 		return nil
 	}
 	if a.exitArmed {
-		return a.quit()
+		return a.act(view.OwnLeave, "", "")
 	}
 	a.exitArmed = true
-	a.notice("info", "press ctrl+c again to exit")
-	return tea.Batch(a.commitCmd(), tea.Tick(exitArmTimeout, func(time.Time) tea.Msg {
-		return exitArmExpiredMsg{}
-	}))
+	return tea.Tick(exitArmTimeout, func(time.Time) tea.Msg { return exitArmedMsg{} })
+}
+
+// The mouse.
+
+func (a *ui) mousePress(mouse tea.Mouse) {
+	if mouse.Button != tea.MouseLeft || a.dialog != nil || mouse.Y < 0 || mouse.Y >= a.viewH || len(a.scr.Slots[view.Page]) > 0 {
+		return
+	}
+	top := a.viewportTop()
+	at := cell{row: top + mouse.Y, col: clamp(mouse.X, 0, max(a.width-1, 0))}
+	rows, spans, _ := a.tr.rowSpans(a.width)
+	a.sel = selection{anchor: at, end: at, top: top, rows: append(make([]string, 0, len(rows)+1), rows...),
+		spans: append([]Span(nil), spans...), items: append([]ListItem(nil), a.tr.l.Items()...)}
+}
+
+func (a *ui) mouseMotion(mouse tea.Mouse) {
+	if !a.sel.active() {
+		return
+	}
+	a.sel.end = cell{row: a.sel.top + clamp(mouse.Y, 0, max(a.viewH-1, 0)), col: clamp(mouse.X, 0, max(a.width-1, 0))}
+	a.sel.dragged = a.sel.dragged || a.sel.end != a.sel.anchor
+}
+
+func (a *ui) mouseRelease() tea.Cmd {
+	if !a.sel.active() {
+		return nil
+	}
+	done := a.sel
+	a.sel = selection{}
+	if done.dragged {
+		if text := done.text(); text != "" {
+			return a.copyText(text)
+		}
+		return nil
+	}
+	for _, span := range done.spans {
+		if done.anchor.row >= span.Start && done.anchor.row < span.End {
+			a.tr.Toggle(span.Index)
+		}
+	}
+	return nil
+}
+
+func (a *ui) wheel(mouse tea.Mouse) {
+	delta := mouseScrollRows
+	switch mouse.Button {
+	case tea.MouseWheelUp:
+		delta = -delta
+	case tea.MouseWheelDown:
+	default:
+		return
+	}
+	long, scrolls := a.dialog.(scroller)
+	switch {
+	case a.sel.active():
+		a.sel.scroll(delta, a.viewH)
+	case scrolls && long.Scroll(delta):
+	case a.dialog == nil && len(a.scr.Slots[view.Page]) > 0:
+		a.pageTop += delta
+	default:
+		a.scrollBy(delta)
+	}
+}
+
+func (a *ui) scrollBy(delta int) {
+	maxTop := max(a.total-a.viewH, 0)
+	a.top = clamp(a.viewportTop()+delta, 0, maxTop)
+	a.follow = a.top >= maxTop
+}
+
+func (a *ui) viewportTop() int {
+	if a.follow {
+		return max(a.total-a.viewH, 0)
+	}
+	return a.top
+}
+
+// Files of this machine go with a message as the daemon can use them.
+
+// takeFiles are the attachments whose markers text still holds; the rest are
+// dropped, as the user took them out. A message sent before, from the
+// history or back from the queue, finds what it had.
+func (a *ui) takeFiles(text string) ([]view.File, error) {
+	var taken []attachment
+	for _, t := range append(slices.Clone(a.attachments), a.sentFiles...) {
+		if strings.Contains(text, t.marker()) && !slices.ContainsFunc(taken, func(o attachment) bool { return o.n == t.n }) {
+			taken = append(taken, t)
+		}
+	}
+	files := make([]view.File, 0, len(taken))
+	for _, t := range taken {
+		file, err := t.file(a.opts.Local)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
+	}
+	a.attachments = nil
+	for _, t := range taken {
+		if !slices.ContainsFunc(a.sentFiles, func(o attachment) bool { return o.n == t.n }) {
+			a.sentFiles = append(a.sentFiles, t)
+		}
+	}
+	if extra := len(a.sentFiles) - keptAttachments; extra > 0 {
+		a.sentFiles = slices.Delete(a.sentFiles, 0, extra)
+	}
+	return files, nil
+}
+
+// maxUpload is the largest file sent to a daemon on another machine.
+const maxUpload = 20 << 20
+
+func (t attachment) file(local bool) (view.File, error) {
+	out := view.File{Name: t.name, Label: t.marker()}
+	switch t.kind {
+	case attachedImage:
+		out.Type, out.Data = t.img.MediaType, t.img.Data
+		return out, nil
+	case attachedText:
+		out.Name, out.Type, out.Data = "pasted.txt", "text/plain", []byte(t.text)
+		return out, nil
+	}
+	if local {
+		out.Path = t.path
+		return out, nil
+	}
+	if t.kind == attachedFolder {
+		return out, fmt.Errorf("%s is a folder, which only a daemon on this machine can read", t.path)
+	}
+	if t.size > maxUpload {
+		return out, fmt.Errorf("%s is too large to send to another machine", t.path)
+	}
+	data, err := os.ReadFile(t.path)
+	out.Data = data
+	return out, err
+}
+
+// Drawing.
+
+func (a *ui) doing() view.Node {
+	if nodes := a.scr.Slots[view.Doing]; len(nodes) > 0 {
+		return nodes[0]
+	}
+	return view.Node{}
+}
+
+func (a *ui) relayout() {
+	a.lay = NewLayout(a.width, a.height)
+	// The chrome gives up what it can spare before a dialog has to shrink.
+	// The input is sized before anything is measured and from the terminal
+	// alone: sized after, from what was measured, each redraw would undo the
+	// one before and the screen would flicker.
+	a.ed.layout(a.width, editorRowsFor(a.height))
+	a.dialogRows = noLimit
+	level := 0
+	for level < maxChromeLevel && a.height-rowsOf(a.chrome(level), a.width)-1 < LiveMinRows {
+		level++
+	}
+	a.level = level
+	chromeRows := rowsOf(a.chrome(level), a.width)
+	a.viewH = max(LiveMinRows, a.height-chromeRows-1)
+	if over := chromeRows + 1 + a.viewH - a.height; a.height > 0 && over > 0 {
+		// Still too tall. A dialog takes the transcript's last rows, then
+		// shrinks to what is left; without one the transcript gives way.
+		a.viewH = max(a.viewH-over, 0)
+		if a.dialog != nil {
+			own := rowsOf([]string{renderDialog(a.dialog, a.width, noLimit)}, a.width)
+			a.dialogRows = max(a.height-1-(chromeRows-own), 1)
+			chromeRows = rowsOf(a.chrome(level), a.width)
+			a.viewH = max(a.height-chromeRows-1, 0)
+		}
+	}
+	_, _, a.total = a.tr.RenderView(a.width, 0, 0)
+	a.top = clamp(a.viewportTop(), 0, max(a.total-a.viewH, 0))
+}
+
+func editorRowsFor(height int) int { return clamp(height/3, 1, EditorMaxRows) }
+
+// view is the whole screen: the rows of the transcript in view, then the
+// chrome.
+func (a *ui) view() string {
+	if len(a.scr.Slots[view.Page]) > 0 && a.dialog == nil {
+		return a.pageView()
+	}
+	lines := a.sel.view(a.viewH)
+	if lines == nil {
+		lines = a.tr.ViewRows(a.width, a.viewportTop(), a.viewH)
+	}
+	chrome := a.chrome(a.level)
+	size := a.viewH + len(chrome) + 1
+	for _, line := range lines {
+		size += len(line)
+	}
+	for _, part := range chrome {
+		size += len(part)
+	}
+	var out strings.Builder
+	out.Grow(size)
+	put := func(text string) {
+		if _, err := out.WriteString(text); err != nil {
+			panic(err) // it never fails
+		}
+	}
+	for i := range a.viewH {
+		if i > 0 {
+			put("\n")
+		}
+		if i < len(lines) {
+			put(lines[i])
+		}
+	}
+	if a.viewH > 0 {
+		put("\n")
+	}
+	for _, part := range chrome {
+		put("\n")
+		put(part)
+	}
+	return lastRows(out.String(), a.height)
+}
+
+// draw is components as rows, a margin on either side.
+func (a *ui) draw(nodes []view.Node) []string {
+	var rows []string
+	item := &NodeItem{chatBase: newBase(a.common, a.md)}
+	for _, node := range nodes {
+		for _, row := range item.rows(node, a.lay.Content()) {
+			rows = append(rows, Indent(Fit(row, a.lay.Content()), Gutter))
+		}
+	}
+	return rows
+}
+
+// pageView is the page, scrolled, with its keys at the bottom.
+func (a *ui) pageView() string {
+	nodes := a.scr.Slots[view.Page]
+	var rows []string
+	for n, node := range nodes {
+		if n > 1 {
+			rows = append(rows, "")
+		}
+		rows = append(rows, a.draw([]view.Node{node})...)
+	}
+	var hints []string
+	for _, node := range nodes {
+		for _, action := range node.Actions {
+			if action.Label != "" {
+				hints = append(hints, action.Key+" "+action.Label)
+			}
+		}
+	}
+	height := max(a.height-2, 1)
+	a.pageTop = clamp(a.pageTop, 0, max(len(rows)-height, 0))
+	out := append([]string(nil), rows[a.pageTop:min(a.pageTop+height, len(rows))]...)
+	for len(out) < height {
+		out = append(out, "")
+	}
+	out = append(out, "", Indent(a.st.Base.Dim.Render(Hints(a.lay.Content(), " · ", append(hints, "↑↓ scroll")...)), Gutter))
+	return strings.Join(out, "\n")
+}
+
+func (a *ui) chrome(level int) []string {
+	parts := make([]string, 0, 10)
+	tight := level >= maxChromeLevel
+	add := func(text string) {
+		if text != "" {
+			parts = append(parts, text)
+		}
+	}
+	// A question comes before what goes on beside it when both do not fit.
+	if !tight || a.dialog == nil {
+		aside := a.draw(a.scr.Slots[view.Aside])
+		for _, text := range a.sending {
+			aside = append(aside, Indent(a.st.Base.Dim.Render(Fit("↑ "+firstLine(text), a.lay.Content())), Gutter))
+		}
+		if tight && len(aside) > 1 {
+			aside = append(aside[:1:1], Indent(a.st.Base.Dim.Render(fmt.Sprintf("+%d more", len(aside)-1)), Gutter))
+		}
+		add(strings.Join(aside, "\n"))
+	}
+	_, list := a.dialog.(*Selector)
+	if a.dialog != nil {
+		parts = append(parts, FitBlock(renderDialog(a.dialog, a.width, a.dialogRows), a.width))
+	}
+	if note := a.ownNote(); note != "" {
+		add(Indent(a.st.Base.Muted.Render(Fit(note, a.lay.Content())), Gutter))
+	}
+	if !list {
+		if a.dialog == nil {
+			add(FitBlock(a.completerView(level), a.width))
+			if !tight {
+				add(a.attachmentView())
+			}
+		}
+		parts = append(parts, a.rule(), FitBlock(a.ed.view(), a.width), a.plainRule())
+	}
+	foot := a.scr.Slots[view.Foot]
+	if (tight || a.lay.Short) && len(foot) > 1 {
+		foot = foot[:1]
+	}
+	add(strings.Join(a.draw(foot), "\n"))
+	return parts
+}
+
+func (a *ui) ownNote() string {
+	if a.exitArmed {
+		return "press ctrl+c again to exit; what goes on goes on"
+	}
+	return a.note
+}
+
+// plainRule is the same for a width, so it is drawn once per width.
+func (a *ui) plainRule() string {
+	if a.ruleWidth != a.width || a.ruleText == "" {
+		a.ruleText, a.ruleWidth = a.st.Rule.Dim.Render(strings.Repeat("─", max(a.width, 1))), a.width
+	}
+	return a.ruleText
+}
+
+// rule is the line above the composer, which says what goes on.
+func (a *ui) rule() string {
+	doing := a.doing()
+	var labels []string
+	frame := ""
+	if doing.Kind == view.Status {
+		frame = quietFrame
+		if doing.State == view.Running {
+			frame = SpinnerFrame(time.Now())
+		}
+		status := doing.Label
+		elapsed := ""
+		if doing.Since > 0 {
+			elapsed = fmt.Sprintf("%ds", max(time.Now().UnixMilli()-doing.Since, 0)/1000)
+			status += " " + elapsed
+		}
+		keys := ""
+		for _, action := range doing.Actions {
+			keys += " · " + action.Key + " to " + action.Label
+		}
+		if doing.Detail != "" {
+			labels = append(labels, status+" · "+doing.Detail+keys, status+" · "+doing.Detail)
+		}
+		labels = append(labels, status+keys, status, elapsed)
+	}
+	if !a.follow {
+		labels = append(labels, "↓ more")
+	}
+	chosen := ""
+	for _, label := range labels {
+		if label != "" && ansi.StringWidth("── "+frame+" "+label+" ") <= a.width {
+			chosen = label
+			break
+		}
+	}
+	if frame == "" && chosen == "" {
+		return a.plainRule()
+	}
+	if chosen != "" && frame != "" {
+		chosen = " " + chosen
+	}
+	pad := max(a.width-ansi.StringWidth("── "+frame+chosen)-1, 0)
+	out := a.st.Rule.Dim.Render("── ")
+	if frame != "" {
+		out += a.st.Rule.Accent.Render(frame)
+	}
+	return out + a.st.Rule.Dim.Render(chosen+" ") + a.st.Rule.Dim.Render(strings.Repeat("─", pad))
 }

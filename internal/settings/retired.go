@@ -14,8 +14,9 @@ import (
 // strict model config parser rejects these top-level keys.
 var (
 	// retiredValueKeys picked the backend before every model named its own
-	// provider, and listed the models to cycle through before role chains.
-	retiredValueKeys = []string{"driver", "driver.command", "models.cycle"}
+	// provider, listed the models to cycle through before role chains, and
+	// limited the runs of the first web UI.
+	retiredValueKeys = []string{"driver", "driver.command", "models.cycle", "web.max_runs"}
 	// retiredModelKeys are the model config's transport switch, the
 	// per-stage model pools that scoped role pools replaced, and the skill
 	// selection that the models' own choice from the skills list replaced.

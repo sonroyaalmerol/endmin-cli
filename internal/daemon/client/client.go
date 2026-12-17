@@ -1,13 +1,12 @@
-// Package client is a frontend's side of the daemon protocol. It keeps a
-// copy of everything the frontend shows, kept current by the daemon's
-// pushes, so the frontend reads without waiting on the link; and it keeps
-// the link up, attaching again where it left off when the link drops.
+// Package client is a frontend's side of the daemon protocol: it keeps the
+// link up, and opens the screens again where they were when it drops.
 package client
 
 import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui"
 )
 
 var (
@@ -55,13 +53,10 @@ type Client struct {
 	nextID  uint64
 	pending map[uint64]func(wire.Frame)
 	hello   wire.HelloResult
-	runs    map[string]*Run
-	mirrors map[string]*mirror
+	screens map[string]*Screen
+	rpc     io.Writer
+	rpcOver chan struct{}
 	rtt     time.Duration
-
-	notices chan tui.Notice
-	// setupMoved wakes whoever draws the setup.
-	setupMoved chan struct{}
 }
 
 type link struct {
@@ -92,16 +87,13 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 	}
 	cctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	c := &Client{
-		opts:       opts,
-		log:        opts.Logger,
-		ctx:        cctx,
-		cancel:     cancel,
-		up:         make(chan struct{}),
-		pending:    map[uint64]func(wire.Frame){},
-		runs:       map[string]*Run{},
-		mirrors:    map[string]*mirror{},
-		notices:    make(chan tui.Notice, 64),
-		setupMoved: make(chan struct{}, 1),
+		opts:    opts,
+		log:     opts.Logger,
+		ctx:     cctx,
+		cancel:  cancel,
+		up:      make(chan struct{}),
+		pending: map[uint64]func(wire.Frame){},
+		screens: map[string]*Screen{},
 	}
 	l, err := c.connect(ctx)
 	if err != nil {
@@ -112,18 +104,8 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 	return c, nil
 }
 
-// Close ends the link and the streams of every run; the runs go on in the
-// daemon.
+// Close ends the link; the runs go on in the daemon.
 func (c *Client) Close() error {
-	c.mu.Lock()
-	runs := make([]*Run, 0, len(c.runs))
-	for _, r := range c.runs {
-		runs = append(runs, r)
-	}
-	c.mu.Unlock()
-	for _, r := range runs {
-		r.drop()
-	}
 	// keep closes the link once canceled.
 	c.mu.Lock()
 	l := c.link
@@ -172,17 +154,6 @@ func (c *Client) RTT() time.Duration {
 	return c.rtt
 }
 
-// Notices are what failed after nobody waited for it any more.
-func (c *Client) Notices() <-chan tui.Notice { return c.notices }
-
-func (c *Client) notice(level, message string) {
-	select {
-	case c.notices <- tui.Notice{Level: level, Text: message}:
-	default:
-		c.log.Warn("daemon client: notice dropped", "message", message)
-	}
-}
-
 // connect opens a link and says hello on it.
 func (c *Client) connect(ctx context.Context) (*link, error) {
 	nc, err := c.opts.Dial(ctx)
@@ -221,8 +192,8 @@ func (c *Client) connect(ctx context.Context) (*link, error) {
 	return l, nil
 }
 
-// keep watches the link and, when it drops, links again and picks up every
-// topic and run where it was.
+// keep watches the link and, when it drops, links again and opens every
+// screen where it was.
 func (c *Client) keep(l *link) {
 	backoff := 100 * time.Millisecond
 	for {
@@ -256,7 +227,15 @@ func (c *Client) keep(l *link) {
 			}
 			backoff = min(backoff*2, maxBackoff)
 		}
-		c.wg.Go(c.restore)
+		c.mu.Lock()
+		screens := make([]*Screen, 0, len(c.screens))
+		for _, s := range c.screens {
+			screens = append(screens, s)
+		}
+		c.mu.Unlock()
+		for _, s := range screens {
+			s.again()
+		}
 	}
 }
 
@@ -293,29 +272,6 @@ func (c *Client) failPending() {
 	c.mu.Unlock()
 	for _, reply := range pending {
 		reply(wire.Frame{Error: wire.Fail(ErrDisconnected)})
-	}
-}
-
-// restore subscribes again to every topic and attaches again to every run,
-// each from where it was.
-func (c *Client) restore() {
-	c.mu.Lock()
-	mirrors := make([]*mirror, 0, len(c.mirrors))
-	for _, m := range c.mirrors {
-		mirrors = append(mirrors, m)
-	}
-	runs := make([]*Run, 0, len(c.runs))
-	for _, r := range c.runs {
-		runs = append(runs, r)
-	}
-	c.mu.Unlock()
-	for _, m := range mirrors {
-		if err := c.subscribe(c.ctx, m); err != nil {
-			c.log.Debug("daemon client: subscribe again", "topic", m.params.Topic, "error", err)
-		}
-	}
-	for _, r := range runs {
-		r.reattach(c.ctx)
 	}
 }
 
@@ -439,24 +395,15 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
-		c.Go(wire.Cancel, wire.CancelParams{ID: id}, func(error) {})
+		c.tell(wire.Cancel, wire.CancelParams{ID: id})
 		return ctx.Err()
 	}
 }
 
-// Go asks the daemon without waiting. A failure becomes a notice, or goes to
-// failed when that is set.
-func (c *Client) Go(method string, params any, failed func(error)) {
-	if failed == nil {
-		failed = func(err error) { c.notice("error", err.Error()) }
-	}
-	_, err := c.send(c.ctx, method, params, func(f wire.Frame) {
-		if f.Error != nil {
-			failed(f.Error)
-		}
-	})
-	if err != nil && !errors.Is(err, ErrClosed) {
-		failed(err)
+// tell asks the daemon without waiting for the answer.
+func (c *Client) tell(method string, params any) {
+	if _, err := c.send(c.ctx, method, params, nil); err != nil {
+		c.log.Debug("daemon client: send", "method", method, "error", err)
 	}
 }
 
@@ -482,55 +429,31 @@ func result(frame wire.Frame, out any) error {
 
 func (c *Client) pushed(frame wire.Frame) {
 	switch frame.Push {
-	case wire.PushEvents:
-		var events []wire.Event
-		if err := wire.Unmarshal(frame.Data, &events); err != nil {
-			c.log.Warn("daemon client: read events", "error", err)
-			return
-		}
-		if r := c.run(frame.Key); r != nil {
-			r.deliver(events)
-		}
-	case wire.PushRun:
-		var state wire.RunState
-		if err := wire.Unmarshal(frame.Data, &state); err != nil {
-			c.log.Warn("daemon client: read a run state", "error", err)
-			return
-		}
-		if r := c.run(frame.Key); r != nil {
-			r.setState(state)
-		}
-	case wire.PushNotice:
-		var notice wire.Notice
-		if wire.Unmarshal(frame.Data, &notice) == nil {
-			c.notice(notice.Level, notice.Message)
-		}
-	case wire.PushRuns, wire.PushConfig, wire.PushSessions, wire.PushWorkspace, wire.PushSetup:
+	case wire.PushScreen:
 		c.mu.Lock()
-		m := c.mirrors[mirrorKey(topicOf(frame.Push), frame.Key)]
+		s := c.screens[frame.Key]
 		c.mu.Unlock()
-		if m != nil {
-			m.set(frame.Data)
+		var changes wire.Changes
+		if err := wire.Unmarshal(frame.Data, &changes); err != nil {
+			c.log.Warn("daemon client: read a screen", "error", err)
+			return
 		}
+		if s != nil {
+			s.changed(changes)
+		}
+	case wire.PushRPC:
+		var data []byte
+		if err := wire.Unmarshal(frame.Data, &data); err != nil {
+			c.log.Warn("daemon client: read json-rpc", "error", err)
+			return
+		}
+		c.rpcSaid(data)
 	}
 }
 
-func topicOf(push string) string {
-	switch push {
-	case wire.PushRuns:
-		return wire.TopicRuns
-	case wire.PushConfig:
-		return wire.TopicConfig
-	case wire.PushSessions:
-		return wire.TopicSessions
-	case wire.PushSetup:
-		return wire.TopicSetup
-	}
-	return wire.TopicWorkspace
-}
-
-func (c *Client) run(id string) *Run {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.runs[id]
+// GitCredential signs git in to a host, asking the user when needed.
+func (c *Client) GitCredential(ctx context.Context, host, repository string) (wire.GitCredential, error) {
+	var out wire.GitCredential
+	err := c.Call(ctx, wire.GitSignIn, wire.GitCredential{Host: host, Repository: repository}, &out)
+	return out, err
 }

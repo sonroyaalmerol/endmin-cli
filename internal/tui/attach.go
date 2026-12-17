@@ -12,11 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 // What is dropped on the terminal or pasted does not all go into the message
@@ -54,7 +50,7 @@ type attachment struct {
 	kind attachmentKind
 	name string
 	// img, w and h are an image's.
-	img  llm.Image
+	img  picture
 	w, h int
 	// path is a file's or folder's, size the bytes of either or of text.
 	path string
@@ -140,7 +136,7 @@ func (a *ui) attach(t attachment) {
 	a.ed.insert(t.marker())
 }
 
-func (a *ui) attachImage(img llm.Image, name, pasted string) {
+func (a *ui) attachImage(img picture, name, pasted string) {
 	a.attach(withSize(attachment{img: img, name: name, pasted: pasted}))
 }
 
@@ -193,8 +189,8 @@ func (a *ui) pasteFiles(text string) bool {
 		if len(paths) == 1 {
 			pasted = text
 		}
-		if llm.IsImageFile(path) {
-			if img, err := llm.ReadImage(path); err == nil {
+		if isPicture(path) {
+			if img, err := readPicture(path); err == nil {
 				a.attachImage(img, filepath.Base(path), pasted)
 				continue
 			}
@@ -348,86 +344,4 @@ func (a *ui) attachmentView() string {
 		line += " · " + hint
 	}
 	return Indent(a.st.Base.Dim.Render(Fit(line, content)), Gutter)
-}
-
-// takeAttachments are those whose markers text still holds; the rest are
-// dropped, as the user took them out. A message sent before, from the history
-// or back from the queue, finds what it had.
-func (a *ui) takeAttachments(text string) []attachment {
-	var out []attachment
-	for _, t := range append(a.attachments, a.attached...) {
-		if strings.Contains(text, t.marker()) && !slices.ContainsFunc(out, func(o attachment) bool { return o.n == t.n }) {
-			out = append(out, t)
-		}
-	}
-	a.attachments = nil
-	for _, t := range out {
-		if !slices.ContainsFunc(a.attached, func(o attachment) bool { return o.n == t.n }) {
-			a.attached = append(a.attached, t)
-		}
-	}
-	if extra := len(a.attached) - keptAttachments; extra > 0 {
-		a.attached = slices.Delete(a.attached, 0, extra)
-	}
-	return out
-}
-
-// attached is list as the run takes it.
-func attached(list []attachment) core.Attached {
-	var out core.Attached
-	for _, t := range list {
-		switch t.kind {
-		case attachedImage:
-			out.Images = append(out.Images, t.img)
-		case attachedText:
-			out.Files = append(out.Files, core.Attachment{Label: t.marker(), Name: "pasted.txt", Content: t.text})
-		default:
-			out.Files = append(out.Files, core.Attachment{Label: t.marker(), Path: t.path})
-		}
-	}
-	return out
-}
-
-// keepSent keeps what goes with a message sent to a running session until
-// the session shows the message.
-func (a *ui) keepSent(text string, list []attachment) {
-	if len(list) == 0 {
-		return
-	}
-	if a.sent == nil {
-		a.sent = map[string][]attachment{}
-	}
-	a.sent[text] = list
-}
-
-// showAttached says in the transcript what went with a message, and draws
-// images when the terminal can.
-func (a *ui) showAttached(list []attachment) tea.Cmd {
-	var cmds []tea.Cmd
-	for _, t := range list {
-		plain := "[" + t.label(0) + "]"
-		if t.kind != attachedImage || !kittyPlaceholders() || t.w == 0 || t.h == 0 {
-			a.tr.PushNote(plain, "")
-			continue
-		}
-		id := kittyIDs.Add(1)%0xFFFFFE + 1
-		cols, rows := cellBox(t.w, t.h)
-		cmds = append(cmds, tea.Raw(kittyTransmit(id, t.img, cols, rows)))
-		a.tr.PushNote(plain, kittyGrid(id, cols, rows)+"\n"+a.st.Base.Dim.Render(plain))
-	}
-	return tea.Batch(cmds...)
-}
-
-// toolAttachments are the images a tool showed the model, to show the user.
-func (a *ui) toolAttachments(data core.ToolImagesData) []attachment {
-	var out []attachment
-	for _, sent := range data.Images {
-		img, err := llm.DecodeImage(sent.MediaType, sent.Data)
-		if err != nil {
-			continue
-		}
-		a.attachSeq++
-		out = append(out, withSize(attachment{n: a.attachSeq, img: img, name: "from " + data.Tool}))
-	}
-	return out
 }

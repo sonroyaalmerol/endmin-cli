@@ -1,6 +1,7 @@
 // Package daemon serves the runs of one Core to every frontend attached to
 // it, terminal or browser, on this machine or another, so they all see the
-// same runs. See package wire for the protocol.
+// same runs. What each of them shows is decided here too, by package app. See
+// package wire for the protocol.
 package daemon
 
 import (
@@ -15,32 +16,29 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/setup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/setup/steps"
 )
 
 type Options struct {
 	Core     *core.Core
 	Settings *settings.Store
-	Config   *settings.ConfigService
-	Sessions *settings.SessionStore
+	// Screens are what the frontends show.
+	Screens  *app.Screens
 	AgentDir string
 	Home     string
 	Logger   *slog.Logger
-	// Poll is how often a topic is looked at for changes; zero is a second.
-	Poll time.Duration
-	// Viewers is told who watches each run, and Previews what ended; nil
-	// serves none.
-	Viewers  *preview.Viewers
-	Previews *preview.Service
-	// Setup takes the user through what is missing, and Git signs git in.
-	Setup *setup.Engine
-	Git   *steps.Credentials
-	// Tailnet tells where the daemon is on the tailnet; nil when it is not to be.
+	// RPC is what a JSON-RPC server on a connection works with.
+	RPC core.RPCOptions
+	// Git signs git in.
+	Git *steps.Credentials
+	// Web is where the web UI is, and Tailnet where the daemon is on the
+	// tailnet; nil when it is not to be.
+	Web     func() string
 	Tailnet func() *wire.Tailnet
 	// Stop ends the daemon when a frontend asks it to; nil refuses.
 	Stop func()
@@ -53,27 +51,18 @@ type Options struct {
 type Server struct {
 	opts    Options
 	log     *slog.Logger
-	hub     *hub
 	wg      sync.WaitGroup
 	watched sync.Once
-
-	attachMu sync.Mutex
-	attached map[string]int
 }
 
 func New(opts Options) *Server {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	if opts.Poll <= 0 {
-		opts.Poll = time.Second
-	}
 	if opts.ReapEvery <= 0 {
 		opts.ReapEvery = time.Minute
 	}
-	s := &Server{opts: opts, log: opts.Logger, attached: map[string]int{}}
-	s.hub = newHub(s)
-	return s
+	return &Server{opts: opts, log: opts.Logger}
 }
 
 // Serve answers every connection ln accepts until ctx ends. local says the
@@ -118,27 +107,20 @@ func (s *Server) serve(ctx context.Context, ln net.Listener, answer func(net.Con
 }
 
 // Wait returns once every connection ended.
-func (s *Server) Wait() {
-	s.wg.Wait()
-	s.hub.wait()
-}
+func (s *Server) Wait() { s.wg.Wait() }
 
 const (
 	// idleLimit ends a connection that sent nothing for this long; frontends
 	// ping well within it.
 	idleLimit = 90 * time.Second
-	// outQueue is how many frames wait for a slow link before the pushes of
-	// a run wait too, and then join what they carry.
+	// outQueue is how many frames wait for a slow link before the changes of
+	// a screen wait too, and then go out together.
 	outQueue = 64
 )
 
-// start runs, once and until ctx ends, what watches the runs for every
-// connection.
+// start closes idle runs, once and until ctx ends.
 func (s *Server) start(ctx context.Context) {
-	s.watched.Do(func() {
-		s.wg.Go(func() { s.watchRuns(ctx) })
-		s.wg.Go(func() { s.reap(ctx) })
-	})
+	s.watched.Do(func() { s.wg.Go(func() { s.reap(ctx) }) })
 }
 
 // ServeConn speaks the protocol on nc until either side ends it.
@@ -155,10 +137,7 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 		cancel:   cancel,
 		out:      make(chan []byte, outQueue),
 		inflight: map[uint64]context.CancelFunc{},
-		runs:     map[string]*attachment{},
-		journals: map[uint64]*settings.SessionJournal{},
-		logins:   map[string]settings.OAuthLogin{},
-		choices:  map[string][]settings.AccountChoice{},
+		screens:  map[string]*held{},
 		ordered:  make(chan wire.Frame, outQueue),
 	}
 	var wg sync.WaitGroup
@@ -203,7 +182,7 @@ type conn struct {
 	cancel context.CancelFunc
 	out    chan []byte
 	// ordered are the requests that must happen in the order they came,
-	// such as two messages to one run.
+	// such as two messages.
 	ordered chan wire.Frame
 	wg      sync.WaitGroup
 
@@ -211,15 +190,11 @@ type conn struct {
 	// viewer is where the frontend's user is.
 	viewer preview.Viewer
 
-	mu          sync.Mutex
-	hello       bool
-	inflight    map[uint64]context.CancelFunc
-	runs        map[string]*attachment
-	topics      []*topic
-	journals    map[uint64]*settings.SessionJournal
-	nextJournal uint64
-	logins      map[string]settings.OAuthLogin
-	choices     map[string][]settings.AccountChoice
+	mu       sync.Mutex
+	hello    bool
+	inflight map[uint64]context.CancelFunc
+	screens  map[string]*held
+	rpc      *rpcPipe
 }
 
 func (c *conn) read() error {
@@ -334,14 +309,10 @@ func (c *conn) pushRaw(kind, key string, data wire.Raw) bool {
 	return c.send(wire.Frame{Push: kind, Key: key, Data: data})
 }
 
-func (c *conn) notice(level, message string) {
-	c.push(wire.PushNotice, "", wire.Notice{Level: level, Message: message})
-}
-
 func (c *conn) reply(req wire.Frame, result any, err error) {
 	if req.ID == 0 {
 		if err != nil {
-			c.notice("error", err.Error())
+			c.s.log.Warn("daemon: a request failed", "method", req.Method, "error", err)
 		}
 		return
 	}
@@ -379,12 +350,10 @@ func (c *conn) inOrder(serving context.Context) {
 
 func (c *conn) dispatch(frame wire.Frame) {
 	switch frame.Method {
-	case wire.Hello, wire.Ping, wire.Cancel, wire.Unsubscribe, wire.RunDetach, wire.JournalWrite, wire.JournalClose:
+	case wire.Hello, wire.Ping, wire.Cancel:
 		result, err := c.handle(c.ctx, frame)
 		c.reply(frame, result, err)
-	case wire.RunSteer, wire.RunFollowUp, wire.RunPermit, wire.RunAnswer, wire.RunModel, wire.RunUnpin, wire.RunEffort, wire.RunRename, wire.RunSteeringMode, wire.RunFollowUpMode,
-		wire.ConfigSet, wire.ConfigUnset, wire.ConfigSetChain, wire.ConfigResetChain, wire.ConfigResetChains,
-		wire.SetupStart, wire.SetupAnswer, wire.SetupLeave, wire.SetupSkip, wire.SetupSeen:
+	case wire.ScreenOpen, wire.ScreenEvent, wire.ScreenClose, wire.RPCOpen, wire.RPCWrite, wire.RPCClose:
 		select {
 		case c.ordered <- frame:
 		case <-c.ctx.Done():
@@ -408,9 +377,6 @@ func (c *conn) dispatch(frame wire.Frame) {
 				err = wire.ErrCanceled
 			}
 			c.reply(frame, result, err)
-			if attached, ok := result.(wire.Attached); ok && err == nil {
-				c.follow(attached.RunID)
-			}
 			if frame.Method == wire.Stop && err == nil {
 				c.s.opts.Stop()
 			}
@@ -420,24 +386,13 @@ func (c *conn) dispatch(frame wire.Frame) {
 
 func (c *conn) cleanup() {
 	c.mu.Lock()
-	runs := c.runs
-	c.runs = map[string]*attachment{}
-	topics := c.topics
-	c.topics = nil
-	journals := c.journals
-	c.journals = map[uint64]*settings.SessionJournal{}
+	screens, rpc := c.screens, c.rpc
+	c.screens, c.rpc = map[string]*held{}, nil
 	c.mu.Unlock()
-	for _, a := range runs {
-		a.stop()
+	for _, h := range screens {
+		h.leave()
 	}
-	for _, t := range topics {
-		t.leave(c)
-	}
-	for _, journal := range journals {
-		if err := journal.Close(false); err != nil {
-			c.s.log.Warn("daemon: close a journal", "error", err)
-		}
-	}
+	rpc.end()
 }
 
 func decode[T any](frame wire.Frame) (T, error) {

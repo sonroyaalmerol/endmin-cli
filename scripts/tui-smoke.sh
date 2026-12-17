@@ -260,7 +260,7 @@ expect_footer_cwd() {
 
 scenario_startup() {
 	scenario=startup
-	expect 'esc interrupt'
+	expect '/ for commands'
 	snap startup
 	expect_row 1 '^ ?endmin'
 	expect_footer_cwd
@@ -339,7 +339,7 @@ scenario_model_list() {
 		fail "the model selector showed no rows, loading or empty message"
 	fi
 	snap model-list
-	if [[ "$W" -ge 60 ]] && ! capture | grep -Fq 'Ctrl+S to set as default'; then
+	if [[ "$W" -ge 60 ]] && ! capture | grep -Fq 'ctrl+s save as default'; then
 		fail "the model selector lost its ctrl+s hint"
 	fi
 	send Escape
@@ -553,7 +553,7 @@ scenario_hotkeys() {
 	if ! wait_for '/model' 10; then
 		fail "the hotkeys block did not print"
 	fi
-	if ! expect_scrolled '^ ?Hotkeys'; then
+	if ! expect_scrolled '^ ?Keys and commands'; then
 		fail "the hotkeys title is not reachable by scrolling"
 	fi
 	expect 'ctrl\+o'
@@ -949,6 +949,9 @@ scenario_attach() {
 	send Enter
 	if ! wait_for "after-the-restart" 25; then
 		fail "the terminal did not follow its run across a daemon restart"
+	fi
+	if ! wait_for_gone '↳ Follow-up: after-the-restart' 25; then
+		fail "what was said right after the restart never reached the run"
 	fi
 	if ! "$bin/endmin" daemon status --agent-dir "$run_dir" | grep -Fxq 'runs: 1'; then
 		fail "the run did not go on in the new daemon"

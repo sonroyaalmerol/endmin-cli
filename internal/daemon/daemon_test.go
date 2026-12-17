@@ -17,16 +17,19 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/client"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/view"
 )
 
 type env struct {
 	server  *daemon.Server
+	screens *app.Screens
 	core    *core.Core
 	store   *settings.Store
 	ctx     context.Context
@@ -67,19 +70,21 @@ func (e *env) boot(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	screens := app.NewScreens(ctx, app.Options{
+		Backend: app.CoreBackend(c), Config: settings.NewConfigService(e.store, e.dir, t.TempDir(), nil), Metrics: app.CoreMetrics(c),
+		Sessions: &settings.SessionStore{Dir: filepath.Join(e.dir, "sessions")}, AgentDir: e.dir, Home: t.TempDir(),
+	}, e.viewers)
 	server := daemon.New(daemon.Options{
 		Core:      c,
 		Settings:  e.store,
-		Config:    settings.NewConfigService(e.store, e.dir, t.TempDir(), nil),
-		Sessions:  &settings.SessionStore{Dir: filepath.Join(e.dir, "sessions")},
+		Screens:   screens,
+		RPC:       core.RPCOptions{Settings: e.store},
 		AgentDir:  e.dir,
-		Poll:      50 * time.Millisecond,
 		ReapEvery: 50 * time.Millisecond,
 		Stop:      func() { e.stopped.Store(true) },
-		Viewers:   e.viewers,
 	})
 	e.mu.Lock()
-	e.core, e.server, e.ctx, e.cancel = c, server, ctx, cancel
+	e.core, e.server, e.screens, e.ctx, e.cancel = c, server, screens, ctx, cancel
 	e.mu.Unlock()
 }
 
@@ -87,11 +92,12 @@ func (e *env) boot(t *testing.T) {
 // the runs.
 func (e *env) shutdown() {
 	e.mu.Lock()
-	cancel, server, c := e.cancel, e.server, e.core
+	cancel, server, screens, c := e.cancel, e.server, e.screens, e.core
 	e.mu.Unlock()
 	cancel()
 	e.drop()
 	server.Wait()
+	screens.Close()
 	_ = c.Close(context.Background())
 }
 
@@ -170,171 +176,110 @@ func slow(conn net.Conn, delay time.Duration) net.Conn {
 	return outer
 }
 
-func collect(t *testing.T, s interface{ Events() <-chan core.Event }, until string, timeout time.Duration) []core.Event {
+// page is a frontend that keeps the screen without drawing it.
+type page struct {
+	t      *testing.T
+	screen *client.Screen
+	*view.Screen
+}
+
+func (e *env) page(t *testing.T, c *client.Client, begin view.Begin) *page {
 	t.Helper()
-	var out []core.Event
-	deadline := time.After(timeout)
+	if begin.Cwd == "" {
+		begin.Cwd = testkit.GitRepo(t)
+	}
+	return &page{t: t, screen: c.Screen(begin), Screen: view.NewScreen()}
+}
+
+func (p *page) until(what string, wait time.Duration, ok func() bool) {
+	p.t.Helper()
+	deadline := time.After(wait)
 	for {
+		for _, patch := range p.screen.Patches() {
+			p.Apply(patch)
+		}
+		if ok() {
+			return
+		}
 		select {
-		case event, ok := <-s.Events():
-			if !ok {
-				t.Fatalf("stream ended before %s", until)
-			}
-			out = append(out, event)
-			if event.Type == until {
-				return out
-			}
+		case <-p.screen.Wake():
 		case <-deadline:
-			t.Fatalf("no %s within %s; got %d events", until, timeout, len(out))
+			p.t.Fatalf("timed out waiting for %s; the conversation is %+v", what, p.Slots[view.Log])
 		}
 	}
 }
 
-func checkSequence(t *testing.T, events []core.Event) {
-	t.Helper()
-	var last uint64
-	for _, event := range events {
-		if event.Seq <= last {
-			t.Fatalf("event %s has seq %d after %d", event.Type, event.Seq, last)
+func (p *page) say(text string) { p.screen.Do(view.Event{Do: view.Send, Value: text}) }
+
+func (p *page) count(kind view.Kind, text string) int {
+	n := 0
+	for _, node := range p.Slots[view.Log] {
+		if node.Kind == kind && strings.Contains(node.Text, text) {
+			n++
 		}
-		last = event.Seq
 	}
+	return n
 }
 
-func TestTwoFrontendsSeeTheSameRun(t *testing.T) {
+func (p *page) has(kind view.Kind, text string) func() bool {
+	return func() bool { return p.count(kind, text) > 0 }
+}
+
+func (e *env) runs() []*core.Run {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.core.Runs()
+}
+
+func TestEachFrontendHasItsOwnScreen(t *testing.T) {
 	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
-	first, second := e.client(t), e.client(t)
-	ctx := context.Background()
-	if err := second.Watch(ctx, wire.TopicRuns, ""); err != nil {
-		t.Fatal(err)
+	folder := testkit.GitRepo(t)
+	one, two := e.page(t, e.client(t), view.Begin{Cwd: folder}), e.page(t, e.client(t), view.Begin{Cwd: folder})
+	one.say("Ship the parser rewrite")
+	one.screen.Do(view.Event{Do: "/effort"})
+	one.until("the answer", 10*time.Second, one.has(view.Markdown, "Looking"))
+	one.until("the dialog", 10*time.Second, func() bool { return len(one.Slots[view.Dialog]) == 1 })
+	two.until("the composer", 10*time.Second, func() bool { return len(two.Slots[view.Write]) == 1 })
+	if len(two.Slots[view.Log]) != 0 || len(two.Slots[view.Dialog]) != 0 {
+		t.Fatalf("what one frontend does shows in the other: %+v %+v", two.Slots[view.Log], two.Slots[view.Dialog])
 	}
-	run, err := first.Start(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstEvents := collect(t, run.Subscribe(), "turn_end", 10*time.Second)
-	checkSequence(t, firstEvents)
-	testkit.WaitFor(t, 5*time.Second, func() bool { return len(second.Runs()) == 1 }, "the run in the other frontend's list")
-	if got := second.Runs()[0]; got.RunID != run.ID() || got.Info.Text != "Ship the parser rewrite" {
-		t.Fatalf("other frontend's run = %+v", got)
-	}
-	other, err := second.Attach(ctx, run.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondEvents := collect(t, other.Subscribe(), "turn_end", 10*time.Second)
-	checkSequence(t, secondEvents)
-	kinds := func(events []core.Event) map[string]bool {
-		out := map[string]bool{}
-		for _, event := range events {
-			out[event.Type] = true
-		}
-		return out
-	}
-	for kind := range kinds(firstEvents) {
-		if !kinds(secondEvents)[kind] {
-			t.Errorf("the frontend that attached late has no %s", kind)
-		}
-	}
-	text := func(events []core.Event) string {
-		var out string
-		for _, event := range events {
-			if piece, ok := wire.ChunkText(event); ok && event.Type == "message_chunk" {
-				out += piece
-			}
-		}
-		return out
-	}
-	if a, b := text(firstEvents), text(secondEvents); a != b || a == "" {
-		t.Fatalf("streamed text = %q and %q, want the same", a, b)
-	}
-	if other.State().RunID != run.ID() {
-		t.Fatalf("state = %+v", other.State())
+	// They meet only where the user opens the same run.
+	two.screen.Do(view.Event{Do: "/resume"})
+	two.until("the runs", 10*time.Second, func() bool { return len(two.Slots[view.Dialog]) == 1 })
+	list := two.Slots[view.Dialog][0]
+	two.screen.Do(view.Event{Do: list.Do, Value: list.Options[0].ID})
+	two.until("the run", 10*time.Second, two.has(view.Markdown, "Looking"))
+	if len(two.Slots[view.Dialog]) != 0 {
+		t.Error("a dialog of the other frontend came along")
 	}
 }
 
 func TestALinkThatDropsPicksUpWhereItLeftOff(t *testing.T) {
-	e := newEnv(t, testkit.Script{Delay: 30 * time.Millisecond, MessageChunks: []string{"one ", "two ", "three ", "four ", "five"}})
-	c := e.client(t)
-	run, err := c.Start(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
+	chunks := make([]string, 200)
+	var want strings.Builder
+	for i := range chunks {
+		chunks[i] = fmt.Sprintf("w%d ", i)
+		want.WriteString(chunks[i])
 	}
-	stream := run.Subscribe()
-	got := collect(t, stream, "turn_start", 10*time.Second)
-	e.drop()
-	got = append(got, collect(t, stream, "turn_end", 15*time.Second)...)
-	checkSequence(t, got)
-	var text string
-	for _, event := range got {
-		if piece, ok := wire.ChunkText(event); ok && event.Type == "message_chunk" {
-			text += piece
+	e := newEnv(t, testkit.Script{Delay: 3 * time.Millisecond, MessageChunks: chunks})
+	p := e.page(t, e.client(t), view.Begin{})
+	p.say("Ship the parser rewrite")
+	for i := range 5 {
+		p.until("more of the answer", 10*time.Second, p.has(view.Markdown, fmt.Sprintf("w%d ", i*30)))
+		e.drop()
+		// What is done without a link is not lost, nor done twice.
+		p.screen.Do(view.Event{Do: "/name", Value: fmt.Sprint("name ", i)})
+	}
+	p.until("all of the answer", 20*time.Second, p.has(view.Markdown, want.String()))
+	p.until("the names", 10*time.Second, p.has(view.Notice, "name 4"))
+	for i := range 5 {
+		if n := p.count(view.Notice, fmt.Sprint("named the session: name ", i)); n != 1 {
+			t.Errorf("name %d was taken %d times", i, n)
 		}
 	}
-	if want := "one two three four five"; text != want {
-		t.Fatalf("text across the drop = %q, want %q", text, want)
+	if n := p.count(view.Message, "Ship the parser rewrite"); n != 1 {
+		t.Errorf("the message shows %d times", n)
 	}
-}
-
-func TestReadsNeverWaitOnASlowLink(t *testing.T) {
-	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
-	e.delay = 150 * time.Millisecond
-	c := e.client(t)
-	ctx := context.Background()
-	if err := c.Watch(ctx, wire.TopicConfig, ""); err != nil {
-		t.Fatal(err)
-	}
-	run, err := c.Start(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := c.ConfigService()
-	start := time.Now()
-	for range 100 {
-		_ = run.State()
-		_ = run.Activity()
-		_ = run.Checkpoint()
-		if _, err := cfg.Settings(); err != nil {
-			t.Fatal(err)
-		}
-		_, _ = cfg.Chains()
-	}
-	if took := time.Since(start); took > 50*time.Millisecond {
-		t.Fatalf("500 reads took %s over a link with 300ms round trips", took)
-	}
-
-	// A write shows at once, before the daemon has it.
-	start = time.Now()
-	if _, err := cfg.Set("default.effort", "high"); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 20*time.Millisecond {
-		t.Fatalf("a write took %s", took)
-	}
-	if value := settingValue(t, cfg, "default.effort"); value != "high" {
-		t.Fatalf("value right after the write = %q, want high", value)
-	}
-	testkit.WaitFor(t, 5*time.Second, func() bool {
-		value, err := e.store.String("default.effort")
-		return err == nil && value == "high"
-	}, "the daemon to store the write")
-}
-
-func settingValue(t *testing.T, cfg interface {
-	Settings() ([]settings.Entry, error)
-}, key string) string {
-	t.Helper()
-	entries, err := cfg.Settings()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.Key == key {
-			return entry.Value
-		}
-	}
-	t.Fatalf("no setting %s", key)
-	return ""
 }
 
 func TestADaemonOfAnotherReleaseSaysSoAndStillStops(t *testing.T) {
@@ -389,22 +334,9 @@ func TestAFloodOverASlowLinkArrivesWhole(t *testing.T) {
 	}
 	e := newEnv(t, testkit.Script{MessageChunks: chunks})
 	e.delay = 20 * time.Millisecond
-	c := e.client(t)
-	run, err := c.Start(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := collect(t, run.Subscribe(), "turn_end", 60*time.Second)
-	checkSequence(t, got)
-	var text strings.Builder
-	for _, event := range got {
-		if piece, ok := wire.ChunkText(event); ok && event.Type == "message_chunk" {
-			text.WriteString(piece)
-		}
-	}
-	if text.String() != want.String() {
-		t.Fatalf("text over a slow link has %d bytes, want %d", text.Len(), want.Len())
-	}
+	p := e.page(t, e.client(t), view.Begin{})
+	p.say("Ship the parser rewrite")
+	p.until("all of it", 60*time.Second, p.has(view.Markdown, want.String()))
 }
 
 func TestIdleRunsWithNobodyAttachedCloseAndStaySaved(t *testing.T) {
@@ -412,13 +344,12 @@ func TestIdleRunsWithNobodyAttachedCloseAndStaySaved(t *testing.T) {
 	if err := e.store.Set("daemon.idle_close", "1s"); err != nil {
 		t.Fatal(err)
 	}
-	c := e.client(t)
-	ctx := context.Background()
-	watched, err := c.Start(ctx, core.Task{Text: "Watched", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	alone, err := e.core.StartRun(ctx, core.Task{Text: "Alone", Cwd: testkit.GitRepo(t)})
+	p := e.page(t, e.client(t), view.Begin{})
+	p.say("Watched")
+	p.until("the run", 10*time.Second, func() bool { return len(e.runs()) == 1 })
+	watched := e.runs()[0]
+	folder := testkit.GitRepo(t)
+	alone, err := e.core.StartRun(context.Background(), core.Task{Text: "Alone", Cwd: folder})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,58 +358,32 @@ func TestIdleRunsWithNobodyAttachedCloseAndStaySaved(t *testing.T) {
 		return err != nil
 	}, "the idle run nobody watches to close")
 	if _, err := e.core.Run(watched.ID()); err != nil {
-		t.Fatal("the daemon closed a run a frontend is attached to")
+		t.Fatal("the daemon closed a run on somebody's screen")
 	}
-	stored, err := e.core.StoredRuns()
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, run := range stored {
-		found = found || run.ID == alone.ID()
-	}
-	if !found {
-		t.Fatal("the closed run is not saved")
-	}
-	if err := c.Watch(ctx, wire.TopicSessions, ""); err != nil {
-		t.Fatal(err)
-	}
-	if runs := c.Sessions().Runs; len(runs) != 1 || runs[0].ID != alone.ID() {
-		t.Fatalf("saved runs a frontend sees = %+v, want the closed one", runs)
-	}
-	restored, err := c.Restore(ctx, alone.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if restored.State().Info.Text != "Alone" {
-		t.Fatalf("restored run = %+v", restored.State())
-	}
+	// It stays saved, for whoever continues in its folder.
+	again := e.page(t, e.client(t), view.Begin{Cwd: folder, Continue: true})
+	again.until("the saved run", 10*time.Second, again.has(view.Message, "Alone"))
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		_, err := e.core.Run(alone.ID())
+		return err == nil
+	}, "the run to go on")
 }
 
 func TestAFrontendFollowsItsRunAcrossADaemonRestart(t *testing.T) {
 	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"done"}})
-	c := e.client(t)
-	ctx := context.Background()
-	run, err := c.Start(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stream := run.Subscribe()
-	first := collect(t, stream, "turn_end", 10*time.Second)
+	p := e.page(t, e.client(t), view.Begin{})
+	p.say("Ship the parser rewrite")
+	p.until("the answer", 10*time.Second, p.has(view.Markdown, "done"))
+	p.until("the work to end", 10*time.Second, func() bool { return len(p.Slots[view.Doing]) == 0 })
+	run := e.runs()[0].ID()
 	e.shutdown()
+	// Said while there is no daemon at all.
+	p.say("and the tests")
 	e.boot(t)
-	var before uint64
-	if n := len(first); n > 0 {
-		before = first[n-1].Seq
-	}
-	// At once, before the new daemon has the run going again.
-	if err := run.FollowUp(ctx, "and the tests"); err != nil {
-		t.Fatal(err)
-	}
-	after := collect(t, stream, "turn_end", 15*time.Second)
-	checkSequence(t, append(first, after...))
-	if after[0].Seq <= before {
-		t.Fatalf("events after the restart start at %d, after %d", after[0].Seq, before)
+	p.until("what was said meanwhile", 20*time.Second, p.has(view.Message, "and the tests"))
+	p.until("the conversation from before", 10*time.Second, p.has(view.Message, "Ship the parser rewrite"))
+	if runs := e.runs(); len(runs) != 1 || runs[0].ID() != run {
+		t.Fatalf("the new daemon has %d runs", len(runs))
 	}
 }
 
@@ -486,16 +391,11 @@ func TestJSONRPCIsOneMoreFrontend(t *testing.T) {
 	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
 	c := e.client(t)
 	ctx := context.Background()
-	for _, topic := range []string{wire.TopicConfig, wire.TopicRuns} {
-		if err := c.Watch(ctx, topic, ""); err != nil {
-			t.Fatal(err)
-		}
-	}
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	served := make(chan error, 1)
 	go func() {
-		served <- core.ServeRPCOn(ctx, inR, outW, c.RPC(), core.RPCOptions{Config: c.RPCSettings(), Encode: client.PlainEvent})
+		served <- c.RPC(ctx, inR, outW, "")
 		_ = outW.Close()
 	}()
 	send := func(line string) {
@@ -577,38 +477,33 @@ func TestAFrontendOnAnotherMachineIsCompressedAndNotLocal(t *testing.T) {
 	if c.Local() {
 		t.Fatal("a frontend on another machine was taken for a local one")
 	}
-	run, err := c.Start(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
+	if _, err := c.GitCredential(ctx, "github.com", ""); err == nil {
+		t.Error("a frontend on another machine gets git's password")
 	}
-	checkSequence(t, collect(t, run.Subscribe(), "turn_end", 10*time.Second))
+	p := e.page(t, c, view.Begin{})
+	p.say("Ship the parser rewrite")
+	p.until("the answer", 10*time.Second, p.has(view.Markdown, "Looking"))
 }
 
 func TestWhatAFrontendSaidLastIsHeardWhenItLeaves(t *testing.T) {
-	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
-	c := e.client(t)
-	ctx := context.Background()
-	if err := c.Watch(ctx, wire.TopicConfig, ""); err != nil {
-		t.Fatal(err)
-	}
-	want := ""
-	for i := range 40 {
-		want = []string{"low", "medium", "high"}[i%3]
-		if _, err := c.ConfigService().Set("default.effort", want); err != nil {
+	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"ok"}})
+	for i := range 5 {
+		c := e.client(t)
+		p := e.page(t, c, view.Begin{})
+		if i == 0 {
+			p.until("the composer", 10*time.Second, func() bool { return len(p.Slots[view.Write]) == 1 })
+		}
+		p.say(fmt.Sprint("the last word ", i))
+		p.screen.Close()
+		start := time.Now()
+		if err := c.Close(); err != nil {
 			t.Fatal(err)
 		}
+		if took := time.Since(start); took > 3*time.Second {
+			t.Fatalf("leaving took %s", took)
+		}
+		testkit.WaitFor(t, 10*time.Second, func() bool { return len(e.runs()) == i+1 }, "the last message to start a run")
 	}
-	start := time.Now()
-	if err := c.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 3*time.Second {
-		t.Fatalf("leaving took %s", took)
-	}
-	testkit.WaitFor(t, 5*time.Second, func() bool {
-		got, err := e.store.String("default.effort")
-		return err == nil && got == want
-	}, "the last change to arrive")
 }
 
 func TestTheDaemonKnowsWhereEachFrontendIs(t *testing.T) {
@@ -619,11 +514,10 @@ func TestTheDaemonKnowsWhereEachFrontendIs(t *testing.T) {
 	} {
 		t.Setenv("SSH_CONNECTION", ssh)
 		e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
-		run, err := e.client(t).Start(t.Context(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := e.viewers.Of(run.ID()); len(got) != 1 || got[0].Kind != want {
+		p := e.page(t, e.client(t), view.Begin{})
+		p.say("Ship the parser rewrite")
+		p.until("the run", 10*time.Second, func() bool { return len(e.runs()) == 1 && len(e.viewers.Of(e.runs()[0].ID())) == 1 })
+		if got := e.viewers.Of(e.runs()[0].ID()); got[0].Kind != want {
 			t.Errorf("SSH_CONNECTION %q: viewers = %+v, want kind %d", ssh, got, want)
 		}
 	}

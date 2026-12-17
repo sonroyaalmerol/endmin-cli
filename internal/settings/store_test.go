@@ -46,7 +46,7 @@ func TestSetRoundTripsEveryKind(t *testing.T) {
 	}{
 		{"agy.path", "  /opt/agy  ", "/opt/agy"},
 		{"tui.mouse", " off ", "off"},
-		{"web.max_runs", "4", "4"},
+		{"backup.max_mb", "4", "4"},
 		{"fs.advertise", "TRUE", "true"},
 		{"permission.timeout", "1500ms", "1.5s"},
 		{"add_dirs", " /a , /b\n/c, ,", `["/a","/b","/c"]`},
@@ -72,7 +72,7 @@ func TestSetRoundTripsEveryKind(t *testing.T) {
 
 func TestTypedHelpers(t *testing.T) {
 	store := open(t, t.TempDir())
-	if err := store.Set("web.max_runs", "7"); err != nil {
+	if err := store.Set("backup.max_mb", "7"); err != nil {
 		t.Fatalf("Set err = %v", err)
 	}
 	if err := store.Set("fs.advertise", "true"); err != nil {
@@ -84,7 +84,7 @@ func TestTypedHelpers(t *testing.T) {
 	if err := store.Set("skills.roots", "/a,/b"); err != nil {
 		t.Fatalf("Set err = %v", err)
 	}
-	if got, err := store.Int("web.max_runs"); err != nil || got != 7 {
+	if got, err := store.Int("backup.max_mb"); err != nil || got != 7 {
 		t.Fatalf("Int = %d, %v", got, err)
 	}
 	if got, err := store.Bool("fs.advertise"); err != nil || !got {
@@ -136,8 +136,8 @@ func TestRejectsInvalidValuesWithoutWriting(t *testing.T) {
 		{"tui.mouse", "sometimes"},
 		{"permission.timeout", "soon"},
 		{"permission.timeout", "-1s"},
-		{"web.max_runs", "many"},
-		{"web.max_runs", "-2"},
+		{"backup.max_mb", "many"},
+		{"backup.max_mb", "-2"},
 		{"fs.advertise", "maybe"},
 	}
 	for _, tc := range cases {
@@ -176,7 +176,7 @@ func TestOverlayPrecedence(t *testing.T) {
 	if err := store.Set("log.level", "warn"); err != nil {
 		t.Fatalf("Set err = %v", err)
 	}
-	overlay, err := store.WithOverlay(map[string]string{"log.level": "debug", "web.max_runs": "3"})
+	overlay, err := store.WithOverlay(map[string]string{"log.level": "debug", "backup.max_mb": "3"})
 	if err != nil {
 		t.Fatalf("WithOverlay err = %v", err)
 	}
@@ -376,7 +376,7 @@ func TestConcurrentHandles(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for i := range 25 {
-			if err := first.Set("web.max_runs", strconv.Itoa(i)); err != nil {
+			if err := first.Set("backup.max_mb", strconv.Itoa(i)); err != nil {
 				t.Errorf("Set err = %v", err)
 				return
 			}
@@ -384,7 +384,7 @@ func TestConcurrentHandles(t *testing.T) {
 	})
 	wg.Go(func() {
 		for range 25 {
-			if _, err := second.Get("web.max_runs"); err != nil {
+			if _, err := second.Get("backup.max_mb"); err != nil {
 				t.Errorf("Get err = %v", err)
 				return
 			}
@@ -395,7 +395,7 @@ func TestConcurrentHandles(t *testing.T) {
 		}
 	})
 	wg.Wait()
-	if _, err := first.Int("web.max_runs"); err != nil {
+	if _, err := first.Int("backup.max_mb"); err != nil {
 		t.Fatalf("Int err = %v", err)
 	}
 }

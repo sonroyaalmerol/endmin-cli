@@ -17,7 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tailnet"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
+	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
 
 // tailnetPlace is the daemon's place on the tailnet, which the user can turn
@@ -212,7 +212,7 @@ func (t *tailnetPlace) answer(node *tailnet.Node) {
 		return
 	}
 	// Who comes in over the tailnet is known to be the user.
-	handler := webui.Trusted(t.web.handler())
+	handler := web.Trusted(t.web.handler)
 	answer := func(ln net.Listener) error { return t.web.serve(t.ctx, ln, handler) }
 	run("the web UI", node.Listen, http80, answer)
 	if node.HasCertificate() {
@@ -227,8 +227,18 @@ const (
 
 // webServer is the web UI, on any number of listeners.
 type webServer struct {
-	ui *webui.Server
-	ln net.Listener
+	handler http.Handler
+	ln      net.Listener
 }
 
-func (w *webServer) handler() http.Handler { return w.ui.Handler() }
+// url is where a browser on this machine finds it; empty without one.
+func (w *webServer) url() string {
+	if w == nil {
+		return ""
+	}
+	addr := w.ln.Addr().String()
+	if host, port, err := net.SplitHostPort(addr); err == nil && (host == "0.0.0.0" || host == "::") {
+		addr = net.JoinHostPort("127.0.0.1", port)
+	}
+	return "http://" + addr
+}

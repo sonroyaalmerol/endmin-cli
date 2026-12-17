@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,13 +18,12 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/client"
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/tui"
+	"github.com/sonroyaalmerol/endmin-cli/internal/view"
 )
 
 var version = "dev"
@@ -284,26 +282,7 @@ func runServe(args []string) (err error) {
 		return err
 	}
 	defer basepkg.JoinErr(&err, c.Close)
-	for _, topic := range []string{wire.TopicConfig, wire.TopicRuns} {
-		if err := c.Watch(connectCtx, topic, ""); err != nil {
-			return err
-		}
-	}
-	done := make(chan error, 1)
-	go func() {
-		done <- core.ServeRPCOn(ctx, os.Stdin, os.Stdout, c.RPC(), core.RPCOptions{Config: c.RPCSettings(), Model: flagModel, Encode: client.PlainEvent})
-	}()
-	select {
-	case err = <-done:
-	case <-ctx.Done():
-		timer := time.NewTimer(2 * time.Second)
-		defer timer.Stop()
-		select {
-		case err = <-done:
-		case <-timer.C:
-		}
-	}
-	return err
+	return c.RPC(ctx, os.Stdin, os.Stdout, flagModel)
 }
 
 // daemonOnly are the flags that change the daemon, which a frontend cannot.
@@ -339,75 +318,28 @@ func runFrontend(flags *flag.FlagSet, to where, cwd, pin, prompt string, cont, r
 		return err
 	}
 	defer func() { err = errors.Join(err, c.Close()) }()
-	if cwd == "" {
+	begin := view.Begin{Cwd: cwd, Pin: pin, Prompt: prompt, Continue: cont, Resume: res}
+	if cwd == "" && to.remote == "" {
 		// The folder is one of the daemon's machine, which has none of ours.
-		if cwd = here; to.remote != "" {
-			cwd = c.Hello().Home
-		}
-	}
-	// The terminal reads all of these from the copy the daemon keeps current.
-	for _, topic := range []struct{ name, key string }{
-		{wire.TopicConfig, ""}, {wire.TopicSessions, ""}, {wire.TopicRuns, ""}, {wire.TopicSetup, ""}, {wire.TopicWorkspace, cwd},
-	} {
-		if err := c.Watch(connectCtx, topic.name, topic.key); err != nil {
-			return err
-		}
-	}
-	cfg := c.Config()
-	model := ""
-	for _, slot := range cfg.Chains {
-		if slot.Name == spec.Primary.String() && len(slot.List) > 0 {
-			model = slot.List[0]
-		}
-	}
-	effort, addDirs := settingOf(cfg, "default.effort"), []string(nil)
-	if raw := settingOf(cfg, "add_dirs"); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &addDirs); err != nil {
-			return fmt.Errorf("settings: add_dirs: %w", err)
-		}
+		begin.Cwd = here
 	}
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "effort":
-			effort = f.Value.String()
+			begin.Effort = f.Value.String()
 		case "add-dir":
-			addDirs = []string(*f.Value.(*stringList))
+			begin.AddDirs = []string(*f.Value.(*stringList))
 		}
 	})
+	screen := c.Screen(begin)
+	defer screen.Close()
 	return tuipkg.Run(ctx, tuipkg.Options{
-		Backend:  c.Backend(),
-		Cwd:      cwd,
-		AddDirs:  addDirs,
-		Model:    model,
-		Pin:      pin,
-		Effort:   effort,
-		Prompt:   prompt,
-		Version:  version,
-		Files:    c.Files,
-		Branch:   c.Branch,
-		IsDir:    func(string) bool { return true },
-		Skills:   c.Skills,
-		Sessions: c.SessionStore(),
-		Continue: cont,
-		Resume:   res,
-		AgentDir: c.Hello().AgentDir,
-		LocalDir: here,
-		Notices:  c.Notices(),
-		Setup:    c.Setup(),
-		Config:   c.ConfigService(),
-		OpenURL:  desktop.OpenURL,
-		Copy:     desktop.Copy,
-		Metrics:  c.MetricsSource(),
+		Screen:  screen,
+		Local:   c.Local(),
+		Dir:     here,
+		OpenURL: desktop.OpenURL,
+		Copy:    desktop.Copy,
 	}, os.Stdin, os.Stdout)
-}
-
-func settingOf(cfg wire.Config, key string) string {
-	for _, entry := range cfg.Settings {
-		if entry.Key == key {
-			return entry.Value
-		}
-	}
-	return ""
 }
 
 func openSettings(agentDir string, flags *flag.FlagSet, logOut io.Writer) (*settings.Store, error) {

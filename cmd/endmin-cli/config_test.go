@@ -74,7 +74,7 @@ func TestConfigRejectsInvalidValues(t *testing.T) {
 		{"an unknown key", "nope", "x"},
 		{"an unknown enum value", "log.level", "bogus"},
 		{"a bad duration", "cancel.grace", "soon"},
-		{"a negative int", "web.max_runs", "-1"},
+		{"a negative int", "backup.max_mb", "-1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

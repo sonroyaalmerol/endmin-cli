@@ -715,16 +715,8 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
-		Key:            "web.max_runs",
-		Doc:            "Maximum number of concurrent runs, 0 for the built-in limit.",
-		Kind:           KindInt,
-		Default:        "0",
-		Apply:          ApplyRestart,
-		RemoteWritable: true,
-	},
-	{
 		Key:            "web.remote_config_writes",
-		Doc:            "Allow config writes from non-loopback clients.",
+		Doc:            "Let browsers on other machines use the web UI at web.addr, though nothing says who they are: they can do anything on this machine. Those on your tailnet always can.",
 		Kind:           KindBool,
 		Default:        "false",
 		Apply:          ApplyLive,

@@ -24,14 +24,14 @@ import (
 const modulePath = "github.com/sonroyaalmerol/endmin-cli"
 
 var allow = map[string]string{
-	"acp/conn.go:Conn.Wait:R6":           "bounded by the conn read and write loops",
-	"cmd/endmin-cli/main.go:runServe:R6": "Serve blocks on stdin; the process exits after",
-	"core/core.go:Run.Close:R6":          "done closer bounded by the run wg",
-	"internal/llm/mcp.go:MCPServe:R6":    "the reader blocks on stdin and drains through the buffered channel after Serve returns",
-	"core/rpc.go:RPCServer.stop:R6":      "done closer bounded by the handler wg",
-	"core/bridge.go:RunBridge:R6":        "os.Stdin cannot be unblocked; the result is drained on return",
-	"core/bridge.go:bridge.close:R6":     "done closer bounded by the bridge wg",
-	"core/workflow.go:Host.Close:R6":     "done closer bounded by the host wg",
+	"acp/conn.go:Conn.Wait:R6":                       "bounded by the conn read and write loops",
+	"internal/daemon/client/screen.go:Client.RPC:R6": "os.Stdin cannot be unblocked; the process exits after",
+	"core/core.go:Run.Close:R6":                      "done closer bounded by the run wg",
+	"internal/llm/mcp.go:MCPServe:R6":                "the reader blocks on stdin and drains through the buffered channel after Serve returns",
+	"core/rpc.go:RPCServer.stop:R6":                  "done closer bounded by the handler wg",
+	"core/bridge.go:RunBridge:R6":                    "os.Stdin cannot be unblocked; the result is drained on return",
+	"core/bridge.go:bridge.close:R6":                 "done closer bounded by the bridge wg",
+	"core/workflow.go:Host.Close:R6":                 "done closer bounded by the host wg",
 }
 
 type violation struct {

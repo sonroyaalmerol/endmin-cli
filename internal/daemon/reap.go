@@ -5,34 +5,22 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
+	"github.com/sonroyaalmerol/endmin-cli/internal/view"
 )
 
-// hold counts a frontend attached to a run until the returned release.
-func (s *Server) hold(runID string, viewer preview.Viewer) (release func()) {
-	leave := s.opts.Viewers.Join(runID, viewer)
-	s.attachMu.Lock()
-	s.attached[runID]++
-	s.attachMu.Unlock()
-	return func() {
-		leave()
-		s.attachMu.Lock()
-		defer s.attachMu.Unlock()
-		if s.attached[runID]--; s.attached[runID] <= 0 {
-			delete(s.attached, runID)
+// join makes text that streamed in several patches one.
+func join(patches []view.Patch) []view.Patch {
+	var out []view.Patch
+	for _, p := range patches {
+		if n := len(out); p.Op == view.Grow && n > 0 && out[n-1].Op == view.Grow && out[n-1].ID == p.ID {
+			out[n-1].Text += p.Text
+			continue
 		}
+		out = append(out, p)
 	}
+	return out
 }
 
-// watched says whether a frontend is attached to the run.
-func (s *Server) watchedRun(runID string) bool {
-	s.attachMu.Lock()
-	defer s.attachMu.Unlock()
-	return s.attached[runID] > 0
-}
-
-// reap closes the runs that sat idle, with no frontend attached, for the
-// daemon.idle_close setting. They stay saved, to be restored on request.
 func (s *Server) reap(ctx context.Context) {
 	ticker := time.NewTicker(s.opts.ReapEvery)
 	defer ticker.Stop()
@@ -48,7 +36,7 @@ func (s *Server) reap(ctx context.Context) {
 		}
 		now := time.Now()
 		for _, run := range s.opts.Core.Runs() {
-			if s.watchedRun(run.ID()) || !idleFor(run, now, idle) {
+			if s.opts.Screens.Watched(run.ID()) || !idleFor(run, now, idle) {
 				continue
 			}
 			closeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)

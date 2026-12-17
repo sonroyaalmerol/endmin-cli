@@ -151,16 +151,8 @@ func daemonStatus(args []string, out io.Writer) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, c.Close()) }()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := c.Watch(ctx, wire.TopicRuns, ""); err != nil {
-		return err
-	}
-	if err := c.Watch(ctx, wire.TopicConfig, ""); err != nil {
-		return err
-	}
 	hello := c.Hello()
-	place := c.Config().Tailnet
+	place := hello.Tailnet
 	defer func() {
 		if err != nil || place == nil {
 			return
@@ -174,7 +166,7 @@ func daemonStatus(args []string, out io.Writer) (err error) {
 			_, err = fmt.Fprintln(out, "tailnet: connecting")
 		}
 	}()
-	_, err = fmt.Fprintf(out, "running for %s\nrelease: %s\nweb UI: %s\nruns: %d\n", hello.AgentDir, hello.Build, webURL(c), len(c.Runs()))
+	_, err = fmt.Fprintf(out, "running for %s\nrelease: %s\nweb UI: %s\nruns: %d\n", hello.AgentDir, hello.Build, webURL(c), hello.Runs)
 	return err
 }
 
@@ -215,10 +207,10 @@ func runWeb(args []string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, c.Close()) }()
-	if err := c.Watch(ctx, wire.TopicConfig, ""); err != nil {
-		return err
-	}
 	link := webURL(c)
+	if link == "" {
+		return errors.New("this daemon serves no web UI")
+	}
 	if _, err := fmt.Fprintln(os.Stdout, link); err != nil {
 		return err
 	}
@@ -226,18 +218,9 @@ func runWeb(args []string) (err error) {
 }
 
 func webURL(c *client.Client) string {
-	if place := c.Config().Tailnet; !c.Local() && place != nil && place.URL != "" {
-		return place.URL
+	hello := c.Hello()
+	if !hello.Local && hello.Tailnet != nil && hello.Tailnet.URL != "" {
+		return hello.Tailnet.URL
 	}
-	addr := "127.0.0.1:7878"
-	for _, entry := range c.Config().Settings {
-		if entry.Key == "web.addr" && entry.Value != "" {
-			addr = entry.Value
-		}
-	}
-	host, port, err := net.SplitHostPort(addr)
-	if err == nil && (host == "" || host == "0.0.0.0" || host == "::") {
-		addr = net.JoinHostPort("127.0.0.1", port)
-	}
-	return "http://" + strings.TrimPrefix(addr, "http://")
+	return hello.Web
 }
