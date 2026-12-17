@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/cborx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -30,5 +31,17 @@ func TestPagesShowRunsStartedElsewhere(t *testing.T) {
 	}, "the run's reply on its page")
 	if !strings.Contains(page, "Ship the parser rewrite") {
 		t.Fatal("the run's page does not show its task")
+	}
+}
+
+func TestEventsRestoredFromDiskReadLikeLiveOnes(t *testing.T) {
+	live := core.Event{Type: eventUserMessage, Data: map[string]any{"text": "hello", "kind": "steer"}}
+	raw, err := cborx.Marshal(live.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := core.Event{Type: eventUserMessage, Data: cborx.Raw(raw)}
+	if got, want := decodeEvent(restored), decodeEvent(live); got != want {
+		t.Fatalf("restored event = %#v, want %#v", got, want)
 	}
 }

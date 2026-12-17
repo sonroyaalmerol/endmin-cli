@@ -178,7 +178,7 @@ func eventTime(event core.Event) string {
 }
 
 func eventSummary(event core.Event) string {
-	raw, err := json.Marshal(event.Data)
+	raw, err := json.Marshal(plainData(event.Data))
 	if err != nil {
 		return err.Error()
 	}
@@ -189,7 +189,7 @@ func eventJSON(event core.Event) string {
 	if event.Data == nil {
 		return "null"
 	}
-	raw, err := json.MarshalIndent(event.Data, "", "  ")
+	raw, err := json.MarshalIndent(plainData(event.Data), "", "  ")
 	if err != nil {
 		return err.Error()
 	}

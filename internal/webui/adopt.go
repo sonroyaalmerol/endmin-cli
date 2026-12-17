@@ -5,6 +5,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/cborx"
 )
 
 // adopt shows run on the pages as it went from its start. Whichever frontend
@@ -59,4 +60,18 @@ func (s *Server) adoptRuns() {
 func (s *Server) adoptRun(run *core.Run) {
 	info := run.Info()
 	s.adopt(run, core.Task{Text: info.Text, Cwd: info.Cwd, AddDirs: info.AddDirs}, info.Started)
+}
+
+// plainData is an event's data as values the pages encode as they like:
+// the data of a run restored from disk is still CBOR.
+func plainData(data any) any {
+	raw, ok := data.(cborx.Raw)
+	if !ok {
+		return data
+	}
+	var value any
+	if err := cborx.Unmarshal(raw, &value); err != nil {
+		return nil
+	}
+	return value
 }

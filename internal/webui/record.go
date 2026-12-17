@@ -1472,7 +1472,7 @@ func decodeEvent(ev core.Event) any {
 	if ev.Data == nil {
 		return nil
 	}
-	raw, err := json.Marshal(ev.Data)
+	raw, err := json.Marshal(plainData(ev.Data))
 	if err != nil {
 		return rawEventData{Type: ev.Type, Raw: err.Error()}
 	}
