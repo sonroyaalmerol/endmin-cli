@@ -30,6 +30,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -100,7 +101,9 @@ type EventSink func(HostEvent)
 
 type Options struct {
 	// Previews shows the user what the session builds; nil shows nothing.
-	Previews      preview.ForRun
+	Previews preview.ForRun
+	// GitHub is GitHub as the user; nil reaches none.
+	GitHub        adapter.GitHub
 	AgentDir      string
 	Cwd           string
 	AddDirs       []string

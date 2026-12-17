@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/githubs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/previews"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfcs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -438,6 +439,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		Metrics:       c.metrics,
 		Pricing:       c.opts.pricing,
 	}
+	hostOpts.GitHub = c.opts.gitHub
 	if c.opts.previews != nil {
 		hostOpts.Previews = c.opts.previews.For(run.id, append([]string{cwd}, addDirs...))
 	}
@@ -1253,6 +1255,7 @@ type options struct {
 	extensions         []Extension
 	runStore           bool
 	previews           Previews
+	gitHub             adapter.GitHub
 	permissionTimeout  time.Duration
 	cancelGrace        time.Duration
 	model              string
@@ -1445,7 +1448,7 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 // type is a package under internal/workflow that returns an adapter.Type;
 // adding it here makes it selectable with the default.workflow setting or a
 // task's workflowType.
-var builtinTypes = crossed([]Type{coding.Type(), ops.Type()}, rfcs.Lending(), previews.Lending())
+var builtinTypes = crossed([]Type{coding.Type(), ops.Type()}, rfcs.Lending(), previews.Lending(), githubs.Lending())
 
 func NormalizeType(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
