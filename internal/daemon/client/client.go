@@ -198,6 +198,8 @@ func (c *Client) connect(ctx context.Context) (*link, error) {
 			l.close()
 			return nil, err
 		}
+	case <-l.done:
+		return nil, ErrDisconnected
 	case <-ctx.Done():
 		l.close()
 		return nil, ctx.Err()
