@@ -31,9 +31,8 @@ const (
 	awayUsage     = "/" + CmdAway + " takes on, off or the risk to accept: low, medium, high or extreme"
 	saferTool     = "About the tool call you were just refused (%s): %s"
 	awayRisky     = "“%s” was declined for the user, who is away: it is of %s risk, and they accept up to %s. Do not do the same another way. Go on with what is left and name it in your report."
-	awayPrompt    = "\n\n## The user is away\n\nNobody reads your questions or answers them. Decide everything yourself, as the user would from what they asked for, and say in your report what you decided. Never end your turn with a question or an offer to go on: if there is work left that the request covers, do it. A password, token or key cannot be had: do not ask for one, do what works without, and name what is left. The user accepts up to %s risk, which covers %s; leave anything riskier undone and name it."
-	awayNote      = "[The user went away and cannot answer anything now. Decide everything yourself, do not end with a question, and do not ask for passwords or keys: do what works without and name what is left.]\n\n"
-	backNote      = "[The user is back and can be asked again.]\n\n"
+	awayNote      = "[The user went away and cannot answer now. Decide everything yourself as they would, and do not end with a question. When a password, token or key is needed, still call secret_request: it says whether anyone can give it now, and the user is shown what was left for them. This holds until a note says the user is back.]\n\n"
+	backNote      = "[The user is back, and what earlier notes said about them being away no longer holds. Ask them with ask_user, and get passwords, tokens and keys with secret_request, never in the chat.]\n\n"
 	awayDecide    = "The user is away and left this decision to you, and nobody will answer it. Choose what fits their request best, go on with it, and mention the choice in your report. Do not ask again. They accept up to %s risk, which covers %s: if this goes beyond that, choose to leave it undone and say so in your report."
 	awayNudge     = "The user is away, so nobody will answer that. Decide it yourself as they would, and go on with the work their request covers. If nothing is left to do, say so in one sentence without a question."
 	awayTimeout   = 4 * time.Minute
@@ -223,13 +222,17 @@ func lastOf(lines []string) []string {
 	return append([]string{fmt.Sprintf("(%d earlier ones)", len(lines)-awayShown)}, lines[len(lines)-awayShown:]...)
 }
 
-// awayPromptText is what a session that starts while the user is away is told.
-func (h *Host) awayPromptText() string {
-	if h.Away() {
-		limit := h.awayLimit()
-		return fmt.Sprintf(awayPrompt, limit, limit.Covers())
+// noteAway tells a session that opens while the user is away, once.
+func (h *Host) noteAway() {
+	if !h.Away() {
+		return
 	}
-	return ""
+	note := strings.TrimSpace(awayNote) + "\n\n"
+	h.notesMu.Lock()
+	if !strings.Contains(h.notes, note) {
+		h.notes += note
+	}
+	h.notesMu.Unlock()
 }
 
 // answerForUser answers a question while the user is away. A secret is refused

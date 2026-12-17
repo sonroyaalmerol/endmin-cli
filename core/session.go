@@ -90,11 +90,12 @@ func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool
 	entries := slices.Clone(spec.Entries)
 	stage, live := stageOf(entries)
 	h.resetMemory()
+	h.noteAway()
 	options := agent.SessionOptions{
 		Cwd:          h.opts.Cwd,
 		AddDirs:      slices.Clone(h.addDirs),
 		McpServers:   []acp.McpServer{h.bridge.server()},
-		SystemPrompt: h.withMemory(h.driver.systemPrompt()+h.primaryGuidance()+h.carriedText()+h.awayPromptText(), nil),
+		SystemPrompt: h.withMemory(h.driver.systemPrompt()+h.primaryGuidance()+h.carriedText(), nil),
 		Mode:         modeForStage(stage, live),
 		Effort:       h.sess.desiredEffort(),
 	}
