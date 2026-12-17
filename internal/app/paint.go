@@ -1,0 +1,347 @@
+package app
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/view"
+)
+
+// screen is what the frontend has, and what it is to be told next.
+type screen struct {
+	scr  *view.Screen
+	next []view.Patch
+	// suggestions are for the word being written in the composer.
+	suggestions []view.Option
+	suggested   string
+	title       string
+}
+
+func (s *screen) init() { s.scr = view.NewScreen() }
+
+func (s *screen) patch(p view.Patch) {
+	// Text that streams in small pieces goes out as one.
+	if n := len(s.next); p.Op == view.Grow && n > 0 && s.next[n-1].Op == view.Grow && s.next[n-1].ID == p.ID {
+		s.next[n-1].Text += p.Text
+	} else {
+		s.next = append(s.next, p)
+	}
+	s.scr.Apply(p)
+}
+
+func (s *screen) put(slot view.Slot, nodes ...view.Node) {
+	if !view.Same(s.scr.Slots[slot], nodes) {
+		s.patch(view.Patch{Op: view.Put, Slot: slot, Nodes: nodes})
+	}
+}
+
+func (s *screen) effect(do, id, text string) {
+	s.patch(view.Patch{Op: view.Effect, Do: do, ID: id, Text: text})
+}
+
+// take is what changed since it was last taken.
+func (s *screen) take() []view.Patch {
+	out := s.next
+	s.next = nil
+	return out
+}
+
+// paint brings the screen in line with the state.
+func (a *App) paint() {
+	a.put(view.Top, a.headNodes()...)
+	a.put(view.Aside, a.asideNodes()...)
+	a.put(view.Doing, a.doingNodes()...)
+	a.put(view.Write, a.composer())
+	a.put(view.Foot, a.footNodes()...)
+	var dialog []view.Node
+	if top := a.overlay.Top(); top != nil {
+		if sel, ok := top.(*Selector); ok {
+			sel.actions = a.dialogActions(sel)
+		}
+		dialog = append(dialog, top.node())
+	}
+	a.put(view.Dialog, dialog...)
+	var page []view.Node
+	if a.metricsPage != nil {
+		page = a.metricsPage.nodes()
+	}
+	a.put(view.Page, page...)
+	if keys := a.screenKeys(); !slices.Equal(keys, a.scr.Keys) {
+		a.patch(view.Patch{Op: view.Keys, Keys: keys})
+	}
+	title := cmp.Or(strings.TrimSpace(a.sessionName), filepath.Base(a.opts.Cwd)) + " · endmin"
+	if title != a.title {
+		a.title = title
+		a.effect(view.Title, "", title)
+	}
+}
+
+func text(tone view.Tone, words string) view.Node {
+	return view.Node{Kind: view.Text, Text: words, Tone: tone}
+}
+
+func (a *App) headNodes() []view.Node {
+	return []view.Node{text(view.Accent, strings.TrimSpace("endmin "+a.opts.Version)), text(view.Dim, "/ for commands · @ for files · /hotkeys for keys · /setup to set things up")}
+}
+
+func (a *App) screenKeys() []view.Action {
+	keys := []view.Action{
+		{Do: "/model", Key: "ctrl+l", Label: "model"},
+		{Do: doNextModel, Key: "ctrl+p", Label: "next model"},
+		{Do: doPrevModel, Key: "ctrl+shift+p", Label: "previous model"},
+		{Do: doNextEffort, Key: "shift+tab", Label: "effort"},
+		{Do: view.OwnFold + classTools, Key: "ctrl+o", Label: "unfold tools"},
+		{Do: view.OwnFold + classThinking, Key: "ctrl+t", Label: "fold thinking"},
+		{Do: view.OwnEdit, Key: "ctrl+g", Label: "external editor"},
+		{Do: "/metrics", Key: "alt+m", Label: "metrics"},
+	}
+	if a.working() {
+		keys = append(keys, view.Action{Do: doInterrupt, Key: "esc", Label: "interrupt", Danger: true})
+	}
+	if len(a.pending) > 0 {
+		keys = append(keys, view.Action{Do: doUnqueue, Key: "alt+up", Label: "take back what is queued"})
+	}
+	return keys
+}
+
+func (a *App) hotkeys() []blockRow {
+	rows := []blockRow{
+		{label: "enter", value: "send", accent: true},
+		{label: "alt+enter", value: "send after the work that goes on", accent: true},
+		{label: "shift+enter", value: "new line", accent: true},
+		{label: "esc", value: "interrupt", accent: true},
+	}
+	for _, key := range a.screenKeys() {
+		if key.Do != doInterrupt {
+			rows = append(rows, blockRow{label: key.Key, value: key.Label, accent: true})
+		}
+	}
+	for _, command := range a.commands() {
+		rows = append(rows, blockRow{label: command.name, value: command.desc})
+	}
+	return rows
+}
+
+func (a *App) asideNodes() []view.Node {
+	var out []view.Node
+	for _, key := range slices.Sorted(maps.Keys(a.widgets)) {
+		for _, line := range a.widgets[key] {
+			out = append(out, text(view.Dim, line))
+		}
+	}
+	for _, kind := range []pendingKind{pendingSteer, pendingFollow} {
+		for _, item := range a.pending {
+			if item.kind != kind {
+				continue
+			}
+			label := "Steering"
+			if kind == pendingFollow {
+				label = "Follow-up"
+			}
+			out = append(out, text(view.Dim, "↳ "+label+": "+firstLine(item.text)))
+		}
+	}
+	return out
+}
+
+// doingNodes say what goes on. The frontend counts the seconds.
+func (a *App) doingNodes() []view.Node {
+	if !a.working() {
+		return nil
+	}
+	now, activity := a.currentTime(), a.activity()
+	node := view.Node{Kind: view.Status, Label: "Working…", State: view.Running, Since: view.Millis(a.workStart), Detail: activity.Doing}
+	if a.transitioning && a.turns == 0 {
+		node.Label = "Transitioning…"
+		if a.transitionLabel != "" {
+			node.Label = "Transitioning to " + a.transitionLabel + "…"
+		}
+	}
+	// The spinner turns only while there are signs of life.
+	switch quiet := activity.Quiet(now); {
+	case activity.WaitingForUser:
+		node.State, node.Label = view.Quiet, "Waiting for your answer"
+	case quiet >= quietAfter:
+		node.State, node.Label, node.Since = view.Quiet, "Quiet for", view.Millis(now.Add(-quiet).Truncate(time.Second))
+		node.Detail = cmp.Or(activity.Doing, "waiting for the model")
+	}
+	if a.run != nil {
+		node.Actions = []view.Action{{Do: doInterrupt, Key: "esc", Label: "interrupt"}}
+	}
+	return []view.Node{node}
+}
+
+func (a *App) composer() view.Node {
+	node := view.Node{ID: "composer", Kind: view.Composer, Hint: "Type a message…", Do: view.Send}
+	for _, command := range a.commands() {
+		node.Options = append(node.Options, view.Option{ID: command.name, Label: command.name, Detail: command.desc})
+	}
+	if len(a.suggestions) > 0 {
+		node.Children = []view.Node{{ID: "suggest", Kind: view.List, Value: a.suggested, Options: a.suggestions}}
+	}
+	return node
+}
+
+const maxSuggestions = 8
+
+// suggest completes the name of a file.
+func (a *App) suggest(query string) {
+	a.suggested, a.suggestions = query, nil
+	for _, name := range view.Rank(query, a.files, maxSuggestions) {
+		a.suggestions = append(a.suggestions, view.Option{ID: name, Label: name})
+	}
+}
+
+// footNodes are two rows: where the session is and how much of the plans is
+// used, then what it used and which model works.
+func (a *App) footNodes() []view.Node {
+	activity := a.activity()
+	place := view.Node{Kind: view.Row}
+	if a.workflow != "" {
+		tone := view.Accent
+		if a.workflow == opsWorkflow {
+			// Ops works on live systems, so it stands out.
+			tone = view.Warning
+		}
+		place.Children = append(place.Children, text(tone, workflowMark+workflowTitleOf(a.workflow)))
+	}
+	where := shortenHome(a.opts.Cwd, a.opts.Home)
+	if a.branch != "" {
+		where += " (" + a.branch + ")"
+	}
+	place.Children = append(place.Children, text(view.Muted, where))
+	if a.stage != "" {
+		place.Children = append(place.Children, text(view.Muted, "• "+a.stage))
+	}
+	for _, spans := range a.quotaSpans() {
+		place.Children = append(place.Children, view.Node{Kind: view.Text, Spans: spans, End: true})
+	}
+
+	usage := activity.Usage
+	about := ""
+	if usage.Estimated {
+		about = "~"
+	}
+	used := view.Node{Kind: view.Row}
+	if usage.Input > 0 {
+		used.Children = append(used.Children, text(view.Dim, "↑"+about+formatTokens(usage.Input)))
+	}
+	if usage.Output > 0 {
+		used.Children = append(used.Children, text(view.Dim, "↓"+about+formatTokens(usage.Output)))
+	}
+	used.Children = append(used.Children, contextNode(usage, about))
+	if activity.Cache.Cold {
+		used.Children = append(used.Children, text(view.Warning, "cache cold"))
+	}
+	model := modelName(a.model)
+	if !sameModel(a.model, a.primary) {
+		model = "stage " + model
+	}
+	if a.effort != "" {
+		model += " • " + a.effort
+	}
+	used.Children = append(used.Children, view.Node{Kind: view.Text, Text: model, Tone: view.Dim, End: true, Do: "/model"})
+	out := []view.Node{place, used}
+
+	var statuses []string
+	for _, key := range slices.Sorted(maps.Keys(a.statuses)) {
+		if status := strings.TrimSpace(a.statuses[key]); status != "" {
+			statuses = append(statuses, status)
+		}
+	}
+	if len(statuses) > 0 {
+		out = append(out, text(view.Muted, strings.Join(statuses, " ")))
+	}
+	return out
+}
+
+func contextNode(usage core.Usage, about string) view.Node {
+	if usage.Window <= 0 {
+		return text(view.Dim, "0%")
+	}
+	percent := min(usage.Context*100/usage.Window, 100)
+	tone := view.Dim
+	switch {
+	case percent > 90:
+		tone = view.Error
+	case percent > 70:
+		tone = view.Warning
+	}
+	return text(tone, fmt.Sprintf("%s%d%%/%s", about, percent, formatTokens(usage.Window)))
+}
+
+// quotaSpans are the shares of each plan's limits used, the primary's first;
+// a worker that draws from another has its own, named.
+func (a *App) quotaSpans() [][]view.Span {
+	var groups []core.Quota
+	for _, quota := range a.quota {
+		if !slices.ContainsFunc(groups, func(seen core.Quota) bool { return seen.Group == quota.Group }) {
+			groups = append(groups, quota)
+		}
+	}
+	var out [][]view.Span
+	for _, quota := range groups {
+		var spans []view.Span
+		if len(groups) > 1 {
+			_, id, _ := strings.Cut(quota.Model, "/")
+			spans = append(spans, view.Span{Text: id + " ", Tone: view.Dim})
+		}
+		buckets := slices.Clone(quota.Buckets)
+		slices.SortStableFunc(buckets, func(x, y agent.QuotaBucket) int { return quotaWindowRank(x.Window) - quotaWindowRank(y.Window) })
+		for i, bucket := range buckets {
+			used := quotaUsed(bucket)
+			tone := view.Dim
+			switch {
+			case used >= 90:
+				tone = view.Error
+			case used >= 70:
+				tone = view.Warning
+			}
+			label := cmp.Or(quotaWindowLabels[bucket.Window], bucket.Window)
+			if i > 0 {
+				label = " " + label
+			}
+			spans = append(spans, view.Span{Text: fmt.Sprintf("%s %d%%", label, used), Tone: tone})
+		}
+		out = append(out, spans)
+	}
+	return out
+}
+
+// sameModel says whether two names are of one model, or one is not known.
+func sameModel(a, b string) bool {
+	return a == "" || b == "" || spec.NormalizeModelKey(a) == spec.NormalizeModelKey(b)
+}
+
+func modelName(model string) string {
+	if model == "" {
+		return "no model"
+	}
+	if provider, name, ok := strings.Cut(model, "/"); ok {
+		return "(" + provider + ") " + name
+	}
+	return model
+}
+
+func shortenHome(path, home string) string {
+	home = strings.TrimSuffix(home, "/")
+	if home == "" {
+		return path
+	}
+	if rest, ok := strings.CutPrefix(path, home); ok && (rest == "" || rest[0] == '/') {
+		return "~" + rest
+	}
+	return path
+}
+
+func (a *App) commands() []command {
+	return withSkills(commandList(), core.SkillCommands(a.opts.AgentDir, a.opts.Cwd, nil))
+}
