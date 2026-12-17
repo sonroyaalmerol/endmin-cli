@@ -1,0 +1,242 @@
+package gitx
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Entry is one file of git status: X is its state in the index, Y in the
+// working tree, as git status --porcelain writes them; From is where a
+// renamed file came from.
+type Entry struct {
+	X, Y byte
+	Path string
+	From string
+}
+
+// FileStat is how many lines a diff adds to and takes from a file.
+type FileStat struct {
+	Path           string
+	Added, Deleted int
+	Binary         bool
+}
+
+// DiffOptions say what a diff compares: the working tree with the index, by
+// default; the index with HEAD, with Cached; the working tree with a commit,
+// with From.
+type DiffOptions struct {
+	From   string
+	Cached bool
+	Paths  []string
+}
+
+// Commit is one commit of a log.
+type Commit struct {
+	Hash, Subject string
+	// Refs are the branches and tags at it.
+	Refs []string
+}
+
+// Toplevel is the root of the working tree that holds Dir.
+func (g *Git) Toplevel(ctx context.Context) (string, error) {
+	if !g.cli {
+		return g.goToplevel()
+	}
+	out, err := g.text(ctx, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNoRepository, err)
+	}
+	return out, nil
+}
+
+// Head is the commit HEAD names.
+func (g *Git) Head(ctx context.Context) (string, error) {
+	if !g.cli {
+		return g.goHead()
+	}
+	return g.text(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+}
+
+// Branch is the name of the branch HEAD is on, or HEAD when it is on none.
+func (g *Git) Branch(ctx context.Context) (string, error) {
+	if !g.cli {
+		return g.goBranch()
+	}
+	return g.text(ctx, "rev-parse", "--abbrev-ref", "HEAD")
+}
+
+// Status is every file that differs from HEAD or is not tracked, within
+// paths if any are given; ignored files are left out.
+func (g *Git) Status(ctx context.Context, paths ...string) ([]Entry, error) {
+	if !g.cli {
+		return g.goStatus(paths)
+	}
+	out, err := g.run(ctx, append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--"}, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	var entries []Entry
+	records := bytes.Split(out, []byte{0})
+	for i := 0; i < len(records); i++ {
+		record := records[i]
+		if len(record) < 4 {
+			continue
+		}
+		entry := Entry{X: record[0], Y: record[1], Path: string(record[3:])}
+		if (entry.X == 'R' || entry.X == 'C') && i+1 < len(records) {
+			i++
+			entry.From = string(records[i])
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+// Untracked are the files within paths that are neither tracked nor ignored.
+func (g *Git) Untracked(ctx context.Context, paths ...string) ([]string, error) {
+	if !g.cli {
+		return g.goUntracked(paths)
+	}
+	out, err := g.run(ctx, append([]string{"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--"}, paths...)...)
+	return split(out), err
+}
+
+// Files are the tracked files and those neither tracked nor ignored.
+func (g *Git) Files(ctx context.Context) ([]string, error) {
+	if !g.cli {
+		return g.goFiles()
+	}
+	out, err := g.run(ctx, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+	return split(out), err
+}
+
+// Diff is the unified diff opts describe.
+func (g *Git) Diff(ctx context.Context, opts DiffOptions) (string, error) {
+	if !g.cli {
+		return g.goDiff(opts)
+	}
+	out, err := g.run(ctx, diffArgs(opts, "--no-color")...)
+	return string(out), err
+}
+
+// DiffStat is how many lines the diff opts describe changes, by file.
+func (g *Git) DiffStat(ctx context.Context, opts DiffOptions) ([]FileStat, error) {
+	if !g.cli {
+		return g.goDiffStat(opts)
+	}
+	out, err := g.run(ctx, diffArgs(opts, "--numstat", "-z")...)
+	if err != nil {
+		return nil, err
+	}
+	var stats []FileStat
+	for _, record := range split(out) {
+		fields := strings.SplitN(record, "\t", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		added, addErr := strconv.Atoi(fields[0])
+		deleted, delErr := strconv.Atoi(fields[1])
+		stats = append(stats, FileStat{Path: fields[2], Added: added, Deleted: deleted, Binary: addErr != nil || delErr != nil})
+	}
+	return stats, nil
+}
+
+func diffArgs(opts DiffOptions, extra ...string) []string {
+	args := append([]string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames"}, extra...)
+	if opts.Cached {
+		args = append(args, "--cached")
+	}
+	if opts.From != "" {
+		args = append(args, opts.From)
+	}
+	return append(append(args, "--"), opts.Paths...)
+}
+
+// Log is up to n commits from ref, or from HEAD, newest first.
+func (g *Git) Log(ctx context.Context, ref string, n int) ([]Commit, error) {
+	if ref == "" {
+		ref = "HEAD"
+	}
+	if !g.cli {
+		return g.goLog(ref, n)
+	}
+	out, err := g.run(ctx, "log", "-n", strconv.Itoa(n), "--format=%H%x00%s%x00%D%x00", ref, "--")
+	if err != nil {
+		return nil, err
+	}
+	var commits []Commit
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i+2 < len(fields); i += 3 {
+		commit := Commit{Hash: strings.TrimSpace(fields[i]), Subject: fields[i+1]}
+		for ref := range strings.SplitSeq(fields[i+2], ", ") {
+			if ref = strings.TrimPrefix(strings.TrimSpace(ref), "HEAD -> "); ref != "" {
+				commit.Refs = append(commit.Refs, strings.TrimPrefix(ref, "tag: "))
+			}
+		}
+		commits = append(commits, commit)
+	}
+	return commits, nil
+}
+
+// Show describes one commit: who made it, when, its message, and its diff
+// within paths, or with stat only a summary of what it changed.
+func (g *Git) Show(ctx context.Context, ref string, stat bool, paths ...string) (string, error) {
+	if ref == "" {
+		ref = "HEAD"
+	}
+	if !g.cli {
+		return g.goShow(ref, stat, paths)
+	}
+	args := []string{"--literal-pathspecs", "show", "--no-ext-diff", "--no-textconv", "--no-color"}
+	if stat {
+		args = append(args, "--stat")
+	}
+	out, err := g.run(ctx, append(append(args, ref, "--"), paths...)...)
+	return string(out), err
+}
+
+// Add stages paths as they are in the working tree, gone ones included.
+func (g *Git) Add(ctx context.Context, paths ...string) error {
+	if !g.cli {
+		return g.goAdd(paths)
+	}
+	_, err := g.run(ctx, append([]string{"--literal-pathspecs", "add", "--all", "--"}, paths...)...)
+	return err
+}
+
+// Commit commits paths as they are in the working tree, and nothing else
+// that is staged, and returns the new commit.
+func (g *Git) Commit(ctx context.Context, message string, paths ...string) (string, error) {
+	if !g.cli {
+		return g.goCommit(message, paths)
+	}
+	if err := g.Add(ctx, paths...); err != nil {
+		return "", err
+	}
+	if _, err := g.run(ctx, append([]string{"--literal-pathspecs", "commit", "--quiet", "--no-verify", "--message", message, "--"}, paths...)...); err != nil {
+		return "", err
+	}
+	return g.Head(ctx)
+}
+
+// Init makes Dir a Git repository.
+func (g *Git) Init(ctx context.Context) error {
+	if !g.cli {
+		return g.goInit()
+	}
+	_, err := g.run(ctx, "init", "--quiet")
+	return err
+}
+
+func split(out []byte) []string {
+	var files []string
+	for name := range bytes.SplitSeq(out, []byte{0}) {
+		if len(name) > 0 {
+			files = append(files, string(name))
+		}
+	}
+	return files
+}
