@@ -446,8 +446,31 @@ func (a Apply) String() string {
 	}
 }
 
+// The sections settings are shown in, in this order.
+const (
+	SectionModels          = "Models"
+	SectionWorkflow        = "Workflow"
+	SectionAwayPermissions = "Away and permissions"
+	SectionSkills          = "Skills"
+	SectionRemoteAccess    = "Remote access"
+	SectionStorageBackups  = "Storage and backups"
+	SectionAntigravityCLI  = "Antigravity CLI"
+	SectionSignInApps      = "Sign-in apps"
+	SectionInterface       = "Interface"
+	SectionAdvanced        = "Advanced"
+)
+
+// Sections lists every section in the order they are shown.
+var Sections = []string{
+	SectionModels, SectionWorkflow, SectionAwayPermissions, SectionSkills, SectionRemoteAccess,
+	SectionStorageBackups, SectionAntigravityCLI, SectionSignInApps, SectionInterface, SectionAdvanced,
+}
+
 type Def struct {
-	Key            string
+	Key string
+	// Label names the setting for people; Key is what it is stored and typed as.
+	Label          string
+	Section        string
 	Doc            string
 	Kind           Kind
 	Default        string
@@ -459,6 +482,8 @@ type Def struct {
 var defs = []Def{
 	{
 		Key:            "agy.path",
+		Label:          "agy binary",
+		Section:        SectionAntigravityCLI,
 		Doc:            "Path to the agy binary.",
 		Kind:           KindString,
 		Apply:          ApplyRestart,
@@ -466,6 +491,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "agy.auto_install",
+		Label:          "Install agy when missing",
+		Section:        SectionAntigravityCLI,
 		Doc:            "Install the official agy CLI on startup when no binary is found.",
 		Kind:           KindBool,
 		Default:        "true",
@@ -474,6 +501,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "agy.auto_update",
+		Label:          "Update agy on start",
+		Section:        SectionAntigravityCLI,
 		Doc:            "Update agy with the official updater on startup.",
 		Kind:           KindBool,
 		Default:        "true",
@@ -482,6 +511,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "agy.update_interval",
+		Label:          "Update at most every",
+		Section:        SectionAntigravityCLI,
 		Doc:            "Minimum time between two agy update attempts, 0s for every start.",
 		Kind:           KindDuration,
 		Default:        "24h",
@@ -489,19 +520,25 @@ var defs = []Def{
 		RemoteWritable: false,
 	},
 	{
-		Key:   CloudflareClientSetting,
-		Doc:   "Client ID of an OAuth client of your Cloudflare account, for signing in with the browser. Its redirect URL has to be " + cloudflare.CallbackURL + ", and its token authentication none.",
-		Kind:  KindString,
-		Apply: ApplyLive,
+		Key:     CloudflareClientSetting,
+		Label:   "Cloudflare OAuth client",
+		Section: SectionSignInApps,
+		Doc:     "Client ID of an OAuth client of your Cloudflare account, for signing in with the browser. Its redirect URL has to be " + cloudflare.CallbackURL + ", and its token authentication none.",
+		Kind:    KindString,
+		Apply:   ApplyLive,
 	},
 	{
-		Key:   CloudflareScopesSetting,
-		Doc:   "Scopes to ask for with that client, when it allows others than: " + strings.Join(cloudflare.Scopes, " ") + ".",
-		Kind:  KindString,
-		Apply: ApplyLive,
+		Key:     CloudflareScopesSetting,
+		Label:   "Cloudflare scopes",
+		Section: SectionSignInApps,
+		Doc:     "Scopes to ask for with that client, when it allows others than: " + strings.Join(cloudflare.Scopes, " ") + ".",
+		Kind:    KindString,
+		Apply:   ApplyLive,
 	},
 	{
 		Key:            "agy.retry_interval",
+		Label:          "Retry a failed update after",
+		Section:        SectionAntigravityCLI,
 		Doc:            "First backoff delay after a failed agy install or update; it doubles on each consecutive failure up to agy.update_interval. 0s uses 15m.",
 		Kind:           KindDuration,
 		Default:        "15m",
@@ -510,6 +547,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "agy.install_base_url",
+		Label:          "Download agy from",
+		Section:        SectionAntigravityCLI,
 		Doc:            "Base URL the agy installer and update probe are fetched from, empty for the official one.",
 		Kind:           KindString,
 		Default:        "",
@@ -518,13 +557,18 @@ var defs = []Def{
 	},
 	{
 		Key:            "default.effort",
-		Doc:            "Reasoning effort used by a run unless the run picks one.",
-		Kind:           KindString,
+		Label:          "Default thinking effort",
+		Section:        SectionModels,
+		Doc:            "Reasoning effort used by a run unless the run picks one. A model that lacks the level runs at the nearest one it has.",
+		Kind:           KindEnum,
+		Enum:           spec.AgyEfforts,
 		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
 		Key:            "default.workflow",
+		Label:          "Default workflow",
+		Section:        SectionWorkflow,
 		Doc:            "Workflow type a new run uses unless the run picks one.",
 		Kind:           KindEnum,
 		Default:        "coding",
@@ -534,6 +578,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "backup.repository",
+		Label:          "Backup location",
+		Section:        SectionStorageBackups,
 		Doc:            "Where ops keeps the files it backs up before it changes them: a folder on this machine, or sftp:HOST:/folder on an ssh host. Empty means backups/ in the endmin-cli folder. restic reads them with --insecure-no-password.",
 		Kind:           KindString,
 		Apply:          ApplyLive,
@@ -541,6 +587,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "backup.keep_all",
+		Label:          "Keep every backup for",
+		Section:        SectionStorageBackups,
 		Doc:            "How long every backup ops takes before a change is kept.",
 		Kind:           KindDuration,
 		Default:        "168h",
@@ -549,6 +597,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "backup.keep_daily",
+		Label:          "Keep daily backups for",
+		Section:        SectionStorageBackups,
 		Doc:            "How long the newest backup of each day is kept, for each set of files. The first backup of a set, the state before any change, stays longer, until the size limit is reached.",
 		Kind:           KindDuration,
 		Default:        "720h",
@@ -557,6 +607,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "backup.max_mb",
+		Label:          "Backup size limit (MiB)",
+		Section:        SectionStorageBackups,
 		Doc:            "How large the backups may grow together, in MiB; the oldest go first, the newest never. 0 sets no limit.",
 		Kind:           KindInt,
 		Default:        "2048",
@@ -565,6 +617,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "memory.learn",
+		Label:          "Remember lasting instructions",
+		Section:        SectionWorkflow,
 		Doc:            "Remember what you say that should last, such as how you want things done, for later sessions. You are told each time, and /memory shows and removes it.",
 		Kind:           KindBool,
 		Default:        "true",
@@ -573,6 +627,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "workflow.commit",
+		Label:          "Commit after Execute",
+		Section:        SectionWorkflow,
 		Doc:            "Commit what a coding run changed once its Execute stage is done, with the one-line message the stage wrote in the style of the repository's commits. Files that were already uncommitted before the run are left as they were.",
 		Kind:           KindBool,
 		Default:        "true",
@@ -581,6 +637,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "afk.risk",
+		Label:          "Most a model approves while away",
+		Section:        SectionAwayPermissions,
 		Doc:            "The most that a model may agree to for you while you are away with /afk. low: everyday choices. medium: also installs, the project's own checks, new ssh hosts. high: also changes to live systems, pushes and syncs. extreme: also what may lose data or access. Secrets are never asked of a model.",
 		Kind:           KindEnum,
 		Default:        "high",
@@ -590,6 +648,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "queue.steeringMode",
+		Label:          "Deliver queued steering",
+		Section:        SectionWorkflow,
 		Doc:            "How queued steering messages are delivered: one at a time or all at once.",
 		Kind:           KindEnum,
 		Default:        "one-at-a-time",
@@ -599,6 +659,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "queue.followUpMode",
+		Label:          "Deliver queued follow-ups",
+		Section:        SectionWorkflow,
 		Doc:            "How queued follow-up messages are delivered: one at a time or all at once.",
 		Kind:           KindEnum,
 		Default:        "one-at-a-time",
@@ -608,6 +670,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "permission.timeout",
+		Label:          "Permission prompt waits",
+		Section:        SectionAwayPermissions,
 		Doc:            "How long a permission prompt waits.",
 		Kind:           KindDuration,
 		Default:        "0s",
@@ -616,6 +680,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "cancel.grace",
+		Label:          "Grace before killing a cancelled run",
+		Section:        SectionAwayPermissions,
 		Doc:            "Grace period before a cancelled run is killed.",
 		Kind:           KindDuration,
 		Default:        "0s",
@@ -624,6 +690,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "storage.keep_logs",
+		Label:          "Keep logs for",
+		Section:        SectionStorageBackups,
 		Doc:            "How long worker logs, agy logs, browser screenshots and what /undo needs are kept, 0s for ever. Worker logs are compressed after a day.",
 		Kind:           KindDuration,
 		Default:        "720h",
@@ -632,6 +700,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "github.client_id",
+		Label:          "GitHub OAuth client",
+		Section:        SectionSignInApps,
 		Doc:            "The client ID of an OAuth app of your own to sign in to GitHub with, by a code. It needs its device flow enabled, and is no secret.",
 		Kind:           KindString,
 		Default:        "",
@@ -640,6 +710,8 @@ var defs = []Def{
 	},
 	{
 		Key:     "tailscale.enabled",
+		Label:   "Join your tailnet",
+		Section: SectionRemoteAccess,
 		Doc:     "Put the daemon on your tailnet, so your other devices reach its terminal and web UI. The secret tailscale.authkey joins it without a login in the browser; otherwise endmin-cli daemon status shows the link to sign in with.",
 		Kind:    KindBool,
 		Default: "false",
@@ -647,6 +719,8 @@ var defs = []Def{
 	},
 	{
 		Key:     "tailscale.hostname",
+		Label:   "Name on the tailnet",
+		Section: SectionRemoteAccess,
 		Doc:     "The daemon's name on your tailnet.",
 		Kind:    KindString,
 		Default: "endmin",
@@ -654,6 +728,8 @@ var defs = []Def{
 	},
 	{
 		Key:     "tailscale.control_url",
+		Label:   "Tailnet control server",
+		Section: SectionRemoteAccess,
 		Doc:     "The server that runs your tailnet, for one of your own such as Headscale. Empty is Tailscale's.",
 		Kind:    KindString,
 		Default: "",
@@ -661,6 +737,8 @@ var defs = []Def{
 	},
 	{
 		Key:     "tailscale.allow",
+		Label:   "Tailnet logins let in",
+		Section: SectionRemoteAccess,
 		Doc:     "The tailnet logins let in, such as you@example.com. Empty lets in only the login the daemon's node belongs to.",
 		Kind:    KindList,
 		Default: "",
@@ -668,6 +746,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "daemon.idle_close",
+		Label:          "Close idle runs after",
+		Section:        SectionRemoteAccess,
 		Doc:            "How long a run may sit idle, with no terminal attached, before the daemon closes it, 0s for never. It stays saved, and /resume starts it again.",
 		Kind:           KindDuration,
 		Default:        "12h",
@@ -676,6 +756,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "storage.keep_history",
+		Label:          "Keep sessions and history for",
+		Section:        SectionStorageBackups,
 		Doc:            "How long saved sessions, workflow runs and the history of folders without Git are kept after their last change, 0s for ever. Sessions are compressed after a week.",
 		Kind:           KindDuration,
 		Default:        "0s",
@@ -684,6 +766,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "fs.advertise",
+		Label:          "Advertise filesystem tools",
+		Section:        SectionAdvanced,
 		Doc:            "Advertise filesystem tools to the agent.",
 		Kind:           KindBool,
 		Default:        "false",
@@ -692,6 +776,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "log.level",
+		Label:          "Log level",
+		Section:        SectionAdvanced,
 		Doc:            "Log level: debug, info, warn or error.",
 		Kind:           KindEnum,
 		Default:        "info",
@@ -701,6 +787,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "add_dirs",
+		Label:          "Extra folders runs may read",
+		Section:        SectionWorkflow,
 		Doc:            "Extra directories every run may read.",
 		Kind:           KindList,
 		Apply:          ApplyLive,
@@ -708,6 +796,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "web.addr",
+		Label:          "Web UI address",
+		Section:        SectionRemoteAccess,
 		Doc:            "Listen address of the web UI.",
 		Kind:           KindString,
 		Default:        "127.0.0.1:7878",
@@ -716,6 +806,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "web.remote_config_writes",
+		Label:          "Let any machine use the web UI",
+		Section:        SectionRemoteAccess,
 		Doc:            "Let browsers on other machines use the web UI at web.addr, though nothing says who they are: they can do anything on this machine. Those on your tailnet always can.",
 		Kind:           KindBool,
 		Default:        "false",
@@ -724,6 +816,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "tui.mouse",
+		Label:          "Mouse in the terminal",
+		Section:        SectionInterface,
 		Doc:            "Mouse clicks and wheel scrolling in the terminal UI: on or off.",
 		Kind:           KindEnum,
 		Default:        "on",
@@ -733,6 +827,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "skills.roots",
+		Label:          "Skill folders",
+		Section:        SectionSkills,
 		Doc:            "The only folders skills are looked for in; empty for the repository's .agents/skills and .claude/skills, <agent-dir>/skills, ~/.agents/skills and ~/.claude/skills.",
 		Kind:           KindList,
 		Apply:          ApplyLive,
@@ -740,6 +836,8 @@ var defs = []Def{
 	},
 	{
 		Key:            "skills.enabled",
+		Label:          "Enabled skills",
+		Section:        SectionSkills,
 		Doc:            "The only skills the models and slash commands may use; empty for every skill found.",
 		Kind:           KindList,
 		Apply:          ApplyLive,
