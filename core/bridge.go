@@ -15,6 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/toolargs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -146,6 +147,8 @@ type bridgeHandler struct {
 	host *Host
 	// deciding keeps the workflow's decisions on calls one at a time.
 	deciding sync.Mutex
+	// schemas are the arguments of the tools last listed, by name.
+	schemas sync.Map
 }
 
 func (b *bridgeHandler) Parallel(name string) bool {
@@ -229,6 +232,7 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 	for _, name := range names {
 		if spec, ok := specs[name]; ok {
 			tools = append(tools, spec)
+			b.schemas.Store(name, spec.InputSchema)
 		}
 	}
 	return tools
@@ -237,6 +241,9 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (coding.MCPResult, error) {
 	if ledger := b.host.files.Load(); ledger != nil {
 		ctx = seen.With(ctx, ledger)
+	}
+	if schema, ok := b.schemas.Load(name); ok {
+		args = toolargs.Fit(args, schema.(json.RawMessage))
 	}
 	result, err := b.call(ctx, name, args, progress)
 	if err != nil {

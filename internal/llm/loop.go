@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/toolargs"
 	"io"
 	"net"
 	"net/http"
@@ -82,6 +83,7 @@ type Tool struct {
 
 // Call runs the tool, with the images it returns when it can return some.
 func (t Tool) Call(ctx context.Context, args json.RawMessage) (string, []Image, error) {
+	args = toolargs.Fit(args, t.Parameters)
 	if t.RunImages != nil {
 		return t.RunImages(ctx, args)
 	}
