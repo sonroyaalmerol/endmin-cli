@@ -32,6 +32,7 @@ const (
 	jobBusyFmt       = "%s is still running as job %s. Call %s with {\"job\":%q} first."
 	jobUnknownFmt    = "no running job %q; it already finished or was cancelled"
 	jobSteeredFmt    = "The user sent a message while %s keeps running in the background as job %s:\n\n%s\n\nAnswer it briefly, then call %s with {\"job\":%q} to keep waiting. Ending your turn cancels the job, so only do that if the user asked to stop."
+	handoffHeldFmt   = "Not saved: the user wrote while you worked:\n%s\n\nIf it changes what an earlier stage settled, call workflow_control with action jump, that stage and a brief of the change. Otherwise take it into this stage's handoff, and save it again."
 	steeringNoteFmt  = "\n\n[The user sent a message while you were working. Address it before continuing.]\n%s"
 )
 

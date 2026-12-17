@@ -255,3 +255,31 @@ func TestReadsMayJoinARunningReadButNotAChange(t *testing.T) {
 		t.Fatal("a read ran beside a change")
 	}
 }
+
+func TestAStageDoesNotEndBeforeItHeardWhatTheUserWrote(t *testing.T) {
+	f := newFixture(t, nil)
+	stopDriver(t, f.host)
+	handler := &bridgeHandler{host: f.host}
+	session, err := f.host.sess.currentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.host.queue.beginPrompt(session)
+	defer f.host.queue.endPrompt()
+	f.host.queue.mu.Lock()
+	f.host.queue.items = append(f.host.queue.items,
+		queueItem{text: "keep it to one flag", steer: true, user: true},
+		queueItem{text: "and document it", steer: true, user: true},
+		queueItem{text: "then add a /wine command", user: true})
+	f.host.queue.mu.Unlock()
+	held, err := handler.Call(t.Context(), "workflow_handoff", json.RawMessage(`{"markdown":"# Design","outcome":"advance"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !held.IsError || !strings.Contains(held.Text, "keep it to one flag") || !strings.Contains(held.Text, "and document it") || !strings.Contains(held.Text, "jump") {
+		t.Fatalf("handoff = %+v, want it held with both messages and the way back", held)
+	}
+	if strings.Contains(held.Text, "/wine") || f.host.queue.pending() != 1 {
+		t.Fatalf("the follow-up for after the run was taken, or steering was left: %d pending", f.host.queue.pending())
+	}
+}

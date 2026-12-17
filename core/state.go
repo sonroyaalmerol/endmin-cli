@@ -307,6 +307,26 @@ func (q *runQueue) takeSteer(sessionID string) []string {
 	return texts
 }
 
+// takeTyped takes every steering message queued for the agent's turn, as
+// text: what a stage must hear before it ends. Follow-ups wait for the run.
+func (q *runQueue) takeTyped(sessionID string) []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.prompting || q.active == nil || q.active.ID() != sessionID {
+		return nil
+	}
+	var texts []string
+	q.items = slices.DeleteFunc(q.items, func(item queueItem) bool {
+		if !item.user || !item.steer || len(item.images) > 0 || isCommandText(item.text) {
+			return false
+		}
+		texts = append(texts, item.text)
+		return true
+	})
+	q.midTurn = append(q.midTurn, texts...)
+	return texts
+}
+
 func (q *runQueue) midTurnTexts() []string {
 	q.mu.Lock()
 	defer q.mu.Unlock()

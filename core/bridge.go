@@ -265,6 +265,12 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 	if res, busy := b.busy(name); busy {
 		return res, nil
 	}
+	if name == coding.ToolWorkflowHandoff {
+		// A stage does not end before it heard what the user wrote meanwhile.
+		if texts := b.host.takeTyped(b.host.SessionID()); len(texts) > 0 {
+			return coding.MCPResult{IsError: true, Text: fmt.Sprintf(handoffHeldFmt, strings.Join(texts, "\n\n"))}, nil
+		}
+	}
 	if name == WaitToolName {
 		return b.wait(ctx, args, progress)
 	}

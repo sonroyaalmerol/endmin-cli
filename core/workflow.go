@@ -726,7 +726,16 @@ func (h *Host) SetFollowUpMode(mode string) error {
 }
 
 func (h *Host) takeSteering(sessionID string) []string {
-	texts := h.queue.takeSteer(sessionID)
+	return h.delivered(h.queue.takeSteer(sessionID))
+}
+
+// takeTyped takes everything the user typed for the turn in hand.
+func (h *Host) takeTyped(sessionID string) []string {
+	return h.delivered(h.queue.takeTyped(sessionID))
+}
+
+// delivered records texts taken from the queue as said to the agent.
+func (h *Host) delivered(texts []string) []string {
 	if len(texts) == 0 {
 		return nil
 	}
