@@ -32,6 +32,8 @@ type Options struct {
 	Poll time.Duration
 	// Stop ends the daemon when a frontend asks it to; nil refuses.
 	Stop func()
+	// Build is the daemon's release, told to frontends.
+	Build string
 }
 
 type Server struct {
@@ -172,7 +174,7 @@ func (c *conn) read() error {
 		if err := dec.Decode(&frame); err != nil {
 			return err
 		}
-		if !c.hello && frame.Method != wire.Hello {
+		if !c.hello && frame.Method != wire.Hello && frame.Method != wire.Stop {
 			c.reply(frame, nil, errors.New("say hello first"))
 			continue
 		}

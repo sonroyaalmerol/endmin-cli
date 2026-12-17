@@ -2,10 +2,12 @@ package daemon_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,7 +28,8 @@ type env struct {
 	mu    sync.Mutex
 	conns []net.Conn
 	// delay is how long each write takes to reach the other side.
-	delay time.Duration
+	delay   time.Duration
+	stopped atomic.Bool
 }
 
 func newEnv(t *testing.T, script testkit.Script) *env {
@@ -53,6 +56,7 @@ func newEnv(t *testing.T, script testkit.Script) *env {
 		Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
 		AgentDir: agentDir,
 		Poll:     50 * time.Millisecond,
+		Stop:     func() { e.stopped.Store(true) },
 	})
 	t.Cleanup(func() {
 		cancel()
@@ -299,4 +303,47 @@ func settingValue(t *testing.T, cfg interface {
 	}
 	t.Fatalf("no setting %s", key)
 	return ""
+}
+
+func TestADaemonOfAnotherReleaseSaysSoAndStillStops(t *testing.T) {
+	e := newEnv(t, testkit.Script{})
+	nc, err := e.dial(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = nc.Close() }()
+	params, err := wire.Marshal(wire.HelloParams{Version: wire.Version + 1, Client: "future"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := wire.Marshal(wire.Frame{ID: 1, Method: wire.Hello, Params: params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nc.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+	var reply wire.Frame
+	if err := wire.NewDecoder(nc).Decode(&reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Error == nil || !errors.Is(reply.Error, wire.ErrVersion) {
+		t.Fatalf("reply to a hello of another version = %+v, want ErrVersion", reply.Error)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	once := sync.Once{}
+	dialOnce := func(ctx context.Context) (net.Conn, error) {
+		var conn net.Conn
+		var err error = errors.New("stopped")
+		once.Do(func() { conn, err = e.dial(ctx) })
+		return conn, err
+	}
+	if err := client.Stop(ctx, dialOnce); err != nil {
+		t.Fatal(err)
+	}
+	if !e.stopped.Load() {
+		t.Fatal("stop without a hello did not stop the daemon")
+	}
 }

@@ -35,6 +35,13 @@ func connect(ctx context.Context, agentDir, name string) (*client.Client, error)
 	if err == nil {
 		return c, nil
 	}
+	if errors.Is(err, wire.ErrVersion) {
+		// The daemon is of another release, such as the one before an update:
+		// it makes way for one of this release.
+		if err := client.Stop(ctx, opts.Dial); err != nil {
+			return nil, fmt.Errorf("stop the daemon of another release: %w", err)
+		}
+	}
 	if err := startDaemon(agentDir); err != nil {
 		return nil, fmt.Errorf("start the daemon: %w", err)
 	}
@@ -115,23 +122,24 @@ func daemonStatus(args []string, out io.Writer) (err error) {
 		return err
 	}
 	hello := c.Hello()
-	_, err = fmt.Fprintf(out, "running for %s\nweb UI: %s\nruns: %d\n", hello.AgentDir, webURL(c), len(c.Runs()))
+	_, err = fmt.Fprintf(out, "running for %s\nrelease: %s\nweb UI: %s\nruns: %d\n", hello.AgentDir, hello.Build, webURL(c), len(c.Runs()))
 	return err
 }
 
-func stopDaemon(args []string) (err error) {
-	c, err := reach(args, "stop")
+func stopDaemon(args []string) error {
+	flags := flag.NewFlagSet("endmin-cli daemon stop", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	dir := flags.String("agent-dir", "", "agent state directory")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	agentDir, err := resolveAgentDir(*dir)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, c.Close()) }()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	err = c.Call(ctx, wire.Stop, nil, nil)
-	if errors.Is(err, client.ErrDisconnected) {
-		return nil
-	}
-	return err
+	return client.Stop(ctx, dialer(agentDir))
 }
 
 // runWeb opens the daemon's web UI in the browser, starting the daemon

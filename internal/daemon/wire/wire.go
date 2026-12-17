@@ -68,7 +68,8 @@ const (
 	Hello  = "hello"
 	Ping   = "ping"
 	Cancel = "cancel"
-	// Stop ends the daemon, and every run with it.
+	// Stop ends the daemon, and every run with it. It is the one request a
+	// daemon takes before hello, so a frontend of any version can stop it.
 	Stop = "stop"
 
 	// Subscribe starts the pushes of a topic; the result is its first value.
@@ -142,7 +143,9 @@ type HelloParams struct {
 // HelloResult tells the frontend about the daemon. Local is true on a
 // connection from this machine, where files can go by path.
 type HelloResult struct {
-	Version  int    `json:"version"`
+	Version int `json:"version"`
+	// Build is the daemon's release, such as v0.5.0.
+	Build    string `json:"build,omitempty"`
 	AgentDir string `json:"agentDir"`
 	Home     string `json:"home"`
 	Local    bool   `json:"local"`
@@ -417,6 +420,8 @@ var (
 	ErrCanceled = errors.New("canceled")
 	// ErrDisconnected answers a request the link dropped before its answer.
 	ErrDisconnected = errors.New("the link to the daemon dropped")
+	// ErrVersion answers a hello from a frontend of another version.
+	ErrVersion = errors.New("the daemon speaks another version of the protocol")
 )
 
 var codes = map[string]error{
@@ -428,6 +433,7 @@ var codes = map[string]error{
 	"gone":             ErrGone,
 	"canceled":         ErrCanceled,
 	"disconnected":     ErrDisconnected,
+	"version":          ErrVersion,
 }
 
 // Fail turns err into an Error that keeps what the frontend tells apart.

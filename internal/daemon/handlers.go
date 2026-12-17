@@ -32,12 +32,12 @@ func (c *conn) handle(ctx context.Context, frame wire.Frame) (any, error) {
 			return nil, err
 		}
 		if p.Version != wire.Version {
-			return nil, fmt.Errorf("this daemon speaks version %d of the protocol, the frontend %d: update both", wire.Version, p.Version)
+			return nil, fmt.Errorf("%w: %d, the frontend %d", wire.ErrVersion, wire.Version, p.Version)
 		}
 		c.mu.Lock()
 		c.hello = true
 		c.mu.Unlock()
-		return wire.HelloResult{Version: wire.Version, AgentDir: s.opts.AgentDir, Home: s.opts.Home, Local: c.local}, nil
+		return wire.HelloResult{Version: wire.Version, Build: s.opts.Build, AgentDir: s.opts.AgentDir, Home: s.opts.Home, Local: c.local}, nil
 	case wire.Ping:
 		return struct{}{}, nil
 	case wire.Stop:

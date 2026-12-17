@@ -199,6 +199,7 @@ func serveOnce(args []string) (err error) {
 		Home:     home,
 		Logger:   logger,
 		Stop:     cancel,
+		Build:    version,
 	})
 	sock := socketPath(agentDir)
 	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
