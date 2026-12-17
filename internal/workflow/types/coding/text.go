@@ -182,7 +182,7 @@ const (
 	ReviewEvidenceFmt        = "\n\n## Evidence\n%s"
 
 	HandoffTruncNote   = "\n\n[Handoff truncated at 4 KiB.]"
-	StageCompleteFmt   = "Endmin %s complete. Run ID: %s\nHandoff: %s"
+	StageCompleteFmt   = "Endmin %s complete. Run ID: %s\nSaved as: %s"
 	WorkerDiscovery    = "Discovery worker"
 	ReviewerWorkerFmt  = "%s reviewer"
 	WorkerAntigravity  = "Antigravity"

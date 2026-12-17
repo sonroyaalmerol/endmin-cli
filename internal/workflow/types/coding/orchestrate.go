@@ -626,7 +626,7 @@ func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, 
 		})
 	}
 	return ToolResult{
-		Text:    fmt.Sprintf(StageCompleteFmt, opts.stage, filepath.Base(run), artifact) + opts.suffix,
+		Text:    fmt.Sprintf(StageCompleteFmt, opts.stage, filepath.Base(run), artifact) + "\n\n" + strings.TrimSpace(content) + opts.suffix,
 		Details: opts.details,
 	}, nil
 }

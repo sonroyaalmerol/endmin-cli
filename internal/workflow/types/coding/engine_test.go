@@ -475,10 +475,10 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	if !strings.Contains(string(content), "See retry.go:4 and retry.go (line unverified)") {
 		t.Fatalf("review.md = %q", content)
 	}
-	if strings.Contains(fallback.Text, "See retry") {
-		t.Fatalf("fallback text = %q", fallback.Text)
+	if !strings.Contains(fallback.Text, "See retry.go:4") {
+		t.Fatalf("fallback text = %q, want the findings themselves", fallback.Text)
 	}
-	if fallback.Text != fmt.Sprintf("Endmin review complete. Run ID: %s\nHandoff: %s", runID, reviewPath) {
+	if !strings.HasPrefix(fallback.Text, fmt.Sprintf("Endmin review complete. Run ID: %s\nSaved as: %s\n\n", runID, reviewPath)) {
 		t.Fatalf("fallback text = %q", fallback.Text)
 	}
 	if fallback.Details["exitCode"] != 0 {
@@ -686,7 +686,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	review, err := e.discover.Execute(ctx, unmanaged, nil)
 	workerMust(t, err)
 	reviewPath := filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "03_verify", "output", "review.md")
-	if review.IsError || review.Text != "Endmin review complete. Run ID: run-unman1\nHandoff: "+reviewPath {
+	if review.IsError || !strings.HasPrefix(review.Text, "Endmin review complete. Run ID: run-unman1\nSaved as: "+reviewPath+"\n\n") {
 		t.Fatalf("unmanaged review = %+v", review)
 	}
 	if store.HasWorkerReceipt(e.fake, "run-unman1", "review") {
@@ -714,7 +714,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	e.runner.Reset()
 	discover, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map it", Stage: "discover"}, nil)
 	workerMust(t, err)
-	if discover.IsError || !strings.HasPrefix(discover.Text, "Endmin discover complete. Run ID: run-") || !strings.HasSuffix(filepath.ToSlash(discover.Text), "/01_discover/output/findings.md") {
+	if discover.IsError || !strings.HasPrefix(discover.Text, "Endmin discover complete. Run ID: run-") || !strings.Contains(filepath.ToSlash(discover.Text), "/01_discover/output/findings.md\n\n") {
 		t.Fatalf("discover = %+v", discover)
 	}
 	newID := strings.TrimSpace(strings.SplitN(strings.TrimPrefix(discover.Text, "Endmin discover complete. Run ID: "), "\n", 2)[0])
@@ -744,7 +744,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	discover, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
 	workerMust(t, err)
 	scoutPath := filepath.Join(store.RunDir(runID), "01_research", "output", "scout.md")
-	if discover.IsError || discover.Text != fmt.Sprintf("Endmin discover complete. Run ID: %s\nHandoff: %s", runID, scoutPath) {
+	if discover.IsError || !strings.HasPrefix(discover.Text, fmt.Sprintf("Endmin discover complete. Run ID: %s\nSaved as: %s\n\n", runID, scoutPath)) {
 		t.Fatalf("managed discover = %+v", discover)
 	}
 	if !store.HasWorkerReceipt(e.fake, runID, "discover") || !slices.Equal(store.ResearchInputs(e.fake, runID), []string{scoutPath}) {
