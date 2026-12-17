@@ -199,6 +199,10 @@ func (c *conn) handleRun(ctx context.Context, frame wire.Frame) (any, error) {
 	case wire.RunRename:
 		run.SetTitle(p.Value)
 		return struct{}{}, nil
+	case wire.RunSteeringMode:
+		return struct{}{}, run.SetSteeringMode(ctx, p.Value)
+	case wire.RunFollowUpMode:
+		return struct{}{}, run.SetFollowUpMode(ctx, p.Value)
 	}
 	return nil, fmt.Errorf("no method %q", frame.Method)
 }
@@ -264,6 +268,28 @@ func (c *conn) handleConfig(ctx context.Context, frame wire.Frame) (any, error) 
 		return struct{}{}, svc.AgyLogout()
 	case wire.ConfigAgyUpdate:
 		return svc.AgyUpdateNow(ctx)
+	case wire.ConfigSecretSet, wire.ConfigSecretDelete:
+		p, err := decode[wire.KeyValue](frame)
+		if err != nil {
+			return nil, err
+		}
+		if frame.Method == wire.ConfigSecretSet {
+			return struct{}{}, svc.Store.SetSecret(p.Key, p.Value)
+		}
+		return struct{}{}, svc.Store.DeleteSecret(p.Key)
+	case wire.ConfigModelsGet:
+		doc, err := svc.Store.ModelConfigDoc()
+		return string(doc), err
+	case wire.ConfigModelsSet:
+		p, err := decode[wire.ValueParams](frame)
+		if err != nil {
+			return nil, err
+		}
+		if err := svc.Store.SetModelConfig([]byte(p.Value)); err != nil {
+			return nil, err
+		}
+		doc, err := svc.Store.ModelConfigDoc()
+		return string(doc), err
 	case wire.ConfigOAuthStart, wire.ConfigOAuthComplete, wire.ConfigOAuthWait, wire.ConfigOAuthPick:
 		return c.oauth(ctx, frame)
 	}
@@ -365,6 +391,10 @@ func (s *Server) config(_ context.Context) wire.Config {
 		out.OAuth = append(out.OAuth, wire.OAuthLogin{Name: login.Name(), Label: login.Label(), Todo: todo, Secret: secret, Returns: returns})
 	}
 	out.Agy = wire.AgyStatus{Connected: svc.AgyConnected(), Identity: svc.AgyIdentity()}
+	if svc.Store != nil {
+		out.Secrets, err = svc.Store.SecretStatuses()
+		note("secrets", err)
+	}
 	if len(out.Errors) == 0 {
 		out.Errors = nil
 	}

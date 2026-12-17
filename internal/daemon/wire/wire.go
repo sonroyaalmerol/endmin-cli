@@ -92,6 +92,9 @@ const (
 	// RunRestore starts a saved run again and attaches to it.
 	RunRestore = "run.restore"
 	RunRename  = "run.rename"
+	// RunSteeringMode and RunFollowUpMode set how queued messages go.
+	RunSteeringMode = "run.steering_mode"
+	RunFollowUpMode = "run.follow_up_mode"
 	// RunForget removes a saved run that is not going on.
 	RunForget = "run.forget"
 
@@ -113,6 +116,10 @@ const (
 	ConfigAgyToken      = "config.agy.token"
 	ConfigAgyLogout     = "config.agy.logout"
 	ConfigAgyUpdate     = "config.agy.update"
+	ConfigSecretSet     = "config.secret.set"
+	ConfigSecretDelete  = "config.secret.delete"
+	ConfigModelsGet     = "config.models.get"
+	ConfigModelsSet     = "config.models.set"
 
 	MetricsSnapshot   = "metrics.snapshot"
 	MetricsRun        = "metrics.run"
@@ -181,6 +188,9 @@ type Config struct {
 	Stored    []string                  `json:"stored"`
 	OAuth     []OAuthLogin              `json:"oauth"`
 	Agy       AgyStatus                 `json:"agy"`
+	// Secrets are the secrets set, each with a hint of its value that does
+	// not give it away.
+	Secrets map[string]string `json:"secrets,omitempty"`
 	// Errors are what could not be read, by part.
 	Errors map[string]string `json:"errors,omitempty"`
 }

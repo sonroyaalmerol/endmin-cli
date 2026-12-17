@@ -330,7 +330,7 @@ func (c *conn) dispatch(frame wire.Frame) {
 	case wire.Hello, wire.Ping, wire.Cancel, wire.Unsubscribe, wire.RunDetach, wire.JournalWrite, wire.JournalClose:
 		result, err := c.handle(c.ctx, frame)
 		c.reply(frame, result, err)
-	case wire.RunSteer, wire.RunFollowUp, wire.RunPermit, wire.RunAnswer, wire.RunModel, wire.RunUnpin, wire.RunEffort, wire.RunRename,
+	case wire.RunSteer, wire.RunFollowUp, wire.RunPermit, wire.RunAnswer, wire.RunModel, wire.RunUnpin, wire.RunEffort, wire.RunRename, wire.RunSteeringMode, wire.RunFollowUpMode,
 		wire.ConfigSet, wire.ConfigUnset, wire.ConfigSetChain, wire.ConfigResetChain, wire.ConfigResetChains:
 		select {
 		case c.ordered <- frame:

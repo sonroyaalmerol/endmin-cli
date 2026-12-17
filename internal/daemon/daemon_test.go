@@ -1,9 +1,12 @@
 package daemon_test
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"path/filepath"
@@ -476,5 +479,79 @@ func TestAFrontendFollowsItsRunAcrossADaemonRestart(t *testing.T) {
 	checkSequence(t, append(first, after...))
 	if after[0].Seq <= before {
 		t.Fatalf("events after the restart start at %d, after %d", after[0].Seq, before)
+	}
+}
+
+func TestJSONRPCIsOneMoreFrontend(t *testing.T) {
+	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
+	c := e.client(t)
+	ctx := context.Background()
+	for _, topic := range []string{wire.TopicConfig, wire.TopicRuns} {
+		if err := c.Watch(ctx, topic, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	served := make(chan error, 1)
+	go func() {
+		served <- core.ServeRPCOn(ctx, inR, outW, c.RPC(), core.RPCOptions{Config: c.RPCSettings(), Encode: client.PlainEvent})
+		_ = outW.Close()
+	}()
+	send := func(line string) {
+		if _, err := io.WriteString(inW, line+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := bufio.NewScanner(outR)
+	lines.Buffer(make([]byte, 1<<20), 1<<20)
+	next := func(match func(map[string]any) bool) map[string]any {
+		t.Helper()
+		for lines.Scan() {
+			var record map[string]any
+			if err := json.Unmarshal(lines.Bytes(), &record); err != nil {
+				t.Fatalf("not JSON: %s", lines.Text())
+			}
+			if match(record) {
+				return record
+			}
+		}
+		t.Fatal("the output ended")
+		return nil
+	}
+	send(`{"id":"1","type":"start_run","text":"Ship the parser rewrite","cwd":"` + testkit.GitRepo(t) + `"}`)
+	started := next(func(r map[string]any) bool { return r["command"] == "start_run" })
+	if started["success"] != true {
+		t.Fatalf("start_run = %v", started)
+	}
+	chunk := next(func(r map[string]any) bool { return r["type"] == "message_chunk" })
+	if data, ok := chunk["data"].(map[string]any); !ok || data["content"] == nil {
+		t.Fatalf("message_chunk data = %v, want plain JSON", chunk["data"])
+	}
+	next(func(r map[string]any) bool { return r["type"] == "turn_end" })
+	if got := len(e.core.Runs()); got != 1 {
+		t.Fatalf("runs in the daemon = %d, want the one JSON-RPC started", got)
+	}
+	send(`{"id":"2","type":"set_config","key":"default.effort","value":"high"}`)
+	set := next(func(r map[string]any) bool { return r["command"] == "set_config" })
+	if set["success"] != true {
+		t.Fatalf("set_config = %v", set)
+	}
+	if value, err := e.store.String("default.effort"); err != nil || value != "high" {
+		t.Fatalf("stored effort = %q, %v", value, err)
+	}
+	// What comes after stdin ends is read too, as stdout always is.
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		for lines.Scan() {
+		}
+	}()
+	if err := inW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { <-drained }()
+	if err := <-served; err != nil {
+		t.Fatal(err)
 	}
 }
