@@ -1,6 +1,6 @@
 # Execute
 
-**Inputs:** the task, `plan.md` and the handoffs before it, any run notes in the kickoff, and the project files the plan names.
+**Inputs:** the task, `plan.md`, which carries what the earlier stages found, any run notes in the kickoff, and the project files the plan names.
 
 You orchestrate and review; the implementation worker writes the code. endmin-cli blocks your own edits to project files.
 

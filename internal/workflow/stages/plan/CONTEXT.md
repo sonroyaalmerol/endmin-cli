@@ -1,12 +1,12 @@
 # Plan
 
-**Inputs:** the task, `design.md` and the handoffs before it, any run notes in the kickoff, and the project, read-only.
+**Inputs:** the task, `design.md`, which carries what Research found, any run notes in the kickoff, and the project, read-only.
 
 Turn the design into ordered, atomic steps a person can review one at a time. Each step covers one concern, keeps its diff to a few closely related files, leaves the code building with its tests passing, and names its own focused check. Order the steps by dependency and record non-goals. Execute sends one step per implementation pass, so each step must stand on its own.
 
 Build on what the design found: read only what it does not say, such as exact call sites and test locations, and run `code_impact` only for symbols it did not cover. Name the checks and the affected tests under Verification. For each fact Execute must confirm, give a fallback so it can adapt instead of stopping. No project edits.
 
-Save `plan.md` (at most 16 KiB): the ordered steps with paths, acceptance criteria and checks. Reference paths, symbols and short specifications instead of pasting code, and never merge distinct steps to save space. Outcome: `advance`; `blocked` only when the design cannot be planned, with the reason.
+Save `plan.md` (at most 16 KiB): the ordered steps with paths, lines, acceptance criteria and checks, and whatever of the design Execute needs, since it gets only this handoff. Reference paths, symbols and short specifications instead of pasting code, and never merge distinct steps to save space. Outcome: `advance`; `blocked` only when the design cannot be planned, with the reason.
 
 ## Output
 

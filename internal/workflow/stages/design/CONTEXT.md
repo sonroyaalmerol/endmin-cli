@@ -19,7 +19,7 @@ Record every decision under `## Decisions`, one line each: the question, the ans
 
 Structure the chosen approach into small increments that a human can review independently: each increment covers one cohesive concern, names the interfaces and dependency order between increments, and keeps its diff limited to a few closely related files. Avoid monolithic designs that only work as one indivisible change.
 
-Save `design.md` (at most 16 KiB) with the chosen design, the decisions, its increments and their ordering, supporting paths and symbols from research, risks, and acceptance criteria. Do not plan individual edits or change project files. Outcome: `advance`; `blocked` only when research lacks evidence required for any safe design, naming exactly what Research must establish.
+Save `design.md` (at most 16 KiB) with the chosen design, the decisions, its increments and their ordering, the paths, lines and signatures from research that Plan needs (Plan gets only this handoff), risks, and acceptance criteria. Do not plan individual edits or change project files. Outcome: `advance`; `blocked` only when research lacks evidence required for any safe design, naming exactly what Research must establish.
 
 ## Output
 
