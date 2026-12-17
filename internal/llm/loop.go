@@ -277,9 +277,24 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 		return fmt.Sprintf("%s:%s", runID, l.Model.Provider)
 	}
 	wrapUpAt := maxTurns - max(minWrapUpTurns, maxTurns/10)
+	// A worker out of time has its findings asked for before the deadline
+	// cuts it off, so its work is not lost.
+	var timeNoticeAt, submitAt time.Time
+	if l.Deadline > 0 {
+		started := time.Now()
+		timeNoticeAt = started.Add(l.Deadline * 3 / 4)
+		submitAt = started.Add(l.Deadline * 9 / 10)
+	}
 	for turn := 0; turn < maxTurns; turn++ {
 		if turn == wrapUpAt && turn > 0 {
 			messages = append(messages, wrapUpNotice(maxTurns-turn))
+		}
+		if !submitAt.IsZero() && time.Now().After(submitAt) {
+			break
+		}
+		if !timeNoticeAt.IsZero() && time.Now().After(timeNoticeAt) {
+			messages = append(messages, timeUpNotice())
+			timeNoticeAt = time.Time{}
 		}
 		messages = l.compact(ctx, messages, budget)
 		response, err := l.call(ctx, messages, specs, nil, cacheKey())
@@ -365,6 +380,13 @@ func wrapUpNotice(left int) Message {
 	return Message{
 		Role:    "user",
 		Content: fmt.Sprintf("Turn budget: %d turns left. Stop exploring, finish the step in hand, and call %s with what you have; note anything left unverified.", left, SubmitToolName),
+	}
+}
+
+func timeUpNotice() Message {
+	return Message{
+		Role:    "user",
+		Content: fmt.Sprintf("Time budget: most of your time is spent. Stop exploring and call %s with what you have now; note anything left unverified.", SubmitToolName),
 	}
 }
 

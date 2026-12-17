@@ -782,3 +782,25 @@ func TestLoopWarnsBeforeTheLimitAndRetriesForcedSubmissions(t *testing.T) {
 		t.Fatalf("the wrap-up notice should first appear on turn 5 of %d", turns)
 	}
 }
+
+func TestAWorkerOutOfTimeSubmitsWhatItHasBeforeTheDeadline(t *testing.T) {
+	srv, hts := newScript(t, func(index int, request map[string]any) string {
+		if request["tool_choice"] == "auto" {
+			time.Sleep(40 * time.Millisecond)
+			return testkit.LLMToolCall(fmt.Sprintf("call_%d", index), llm.ListToolName, `{"path":"."}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *llm.Loop) {
+		l.MaxTurns = 1000
+		l.Deadline = 600 * time.Millisecond
+	})
+	output, err := loop.Run(context.Background())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v; want the findings submitted before the deadline", output, err)
+	}
+	last, _ := json.Marshal(srv.request(srv.count() - 2)["messages"])
+	if !strings.Contains(string(last), "Time budget:") {
+		t.Fatal("the worker was not told its time was nearly spent")
+	}
+}
