@@ -24,6 +24,23 @@ import (
 
 func serve(t *testing.T) (*httptest.Server, http.Handler) {
 	t.Helper()
+	return serveWith(t, nil)
+}
+
+type fakeDaemon struct{}
+
+func (fakeDaemon) Status(context.Context) (app.DaemonStatus, error) {
+	return app.DaemonStatus{}, nil
+}
+
+func (fakeDaemon) Restart() error { return nil }
+
+func (fakeDaemon) Stop() error { return nil }
+
+func (fakeDaemon) Logs(int) (string, error) { return "", nil }
+
+func serveWith(t *testing.T, d app.Daemon) (*httptest.Server, http.Handler) {
+	t.Helper()
 	dir := t.TempDir()
 	store, err := settings.Open(dir)
 	if err != nil {
@@ -39,7 +56,7 @@ func serve(t *testing.T) (*httptest.Server, http.Handler) {
 	}
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	ctx, cancel := context.WithCancel(context.Background())
-	screens := app.NewScreens(ctx, app.Options{Backend: app.CoreBackend(c), Config: settings.NewConfigService(store, dir, t.TempDir(), nil), AgentDir: dir, Home: testkit.GitRepo(t)}, nil)
+	screens := app.NewScreens(ctx, app.Options{Backend: app.CoreBackend(c), Config: settings.NewConfigService(store, dir, t.TempDir(), nil), AgentDir: dir, Home: testkit.GitRepo(t), Daemon: d}, nil)
 	t.Cleanup(func() { cancel(); screens.Close() })
 	handler, err := New(Options{Screens: screens})
 	if err != nil {
@@ -190,6 +207,35 @@ func TestOnlyTheUserGetsIn(t *testing.T) {
 		if got := ask(h, http.MethodPost, one.from, one.host, one.origin); got != one.want {
 			t.Errorf("%s: %d, want %d", one.name, got, one.want)
 		}
+	}
+}
+
+func TestDaemonStopFromLocalhostAsksForConfirmation(t *testing.T) {
+	server, handler := serveWith(t, fakeDaemon{})
+	r := httptest.NewRequest(http.MethodPost, "/screen/one", strings.NewReader(url.Values{"do": {"send"}, "value": {"/daemon stop"}, "n": {"1"}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.RemoteAddr, r.Host = "127.0.0.1:5", "localhost:7878"
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("local POST answered %d, want %d", w.Code, http.StatusNoContent)
+	}
+	follow(t, server, "one", "", "Stop the daemon?")
+}
+
+func TestDaemonStopFromTailnetIsRefused(t *testing.T) {
+	server, handler := serveWith(t, fakeDaemon{})
+	r := httptest.NewRequest(http.MethodPost, "/screen/two", strings.NewReader(url.Values{"do": {"send"}, "value": {"/daemon stop"}, "n": {"1"}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.RemoteAddr, r.Host = "100.64.0.7:5", "box.tail.ts.net"
+	w := httptest.NewRecorder()
+	Trusted(handler).ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("trusted POST answered %d, want %d", w.Code, http.StatusNoContent)
+	}
+	_, page := follow(t, server, "two", "", "daemon stop is only allowed from a local connection")
+	if strings.Contains(page, "Stop the daemon?") {
+		t.Fatal("a tailnet frontend opened the stop confirmation dialog")
 	}
 }
 

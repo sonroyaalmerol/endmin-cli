@@ -37,6 +37,7 @@ type env struct {
 	dir     string
 	starter *testkit.ACPHost
 	viewers *preview.Viewers
+	daemon  app.Daemon
 
 	mu    sync.Mutex
 	conns []net.Conn
@@ -47,6 +48,11 @@ type env struct {
 
 func newEnv(t *testing.T, script testkit.Script) *env {
 	t.Helper()
+	return newEnvWith(t, script, nil)
+}
+
+func newEnvWith(t *testing.T, script testkit.Script, d app.Daemon) *env {
+	t.Helper()
 	agentDir := t.TempDir()
 	store, err := settings.Open(agentDir)
 	if err != nil {
@@ -55,7 +61,7 @@ func newEnv(t *testing.T, script testkit.Script) *env {
 	t.Cleanup(func() { _ = store.Close() })
 	starter := testkit.NewACPHost()
 	starter.SetScript(script)
-	e := &env{store: store, dir: agentDir, starter: starter, viewers: preview.NewViewers()}
+	e := &env{store: store, dir: agentDir, starter: starter, viewers: preview.NewViewers(), daemon: d}
 	e.boot(t)
 	t.Cleanup(e.shutdown)
 	return e
@@ -73,6 +79,7 @@ func (e *env) boot(t *testing.T) {
 	screens := app.NewScreens(ctx, app.Options{
 		Backend: app.CoreBackend(c), Config: settings.NewConfigService(e.store, e.dir, t.TempDir(), nil), Metrics: app.CoreMetrics(c),
 		Sessions: &settings.SessionStore{Dir: filepath.Join(e.dir, "sessions")}, AgentDir: e.dir, Home: t.TempDir(),
+		Daemon: e.daemon,
 	}, e.viewers)
 	server := daemon.New(daemon.Options{
 		Core:      c,
@@ -456,8 +463,9 @@ func TestJSONRPCIsOneMoreFrontend(t *testing.T) {
 	}
 }
 
-func TestAFrontendOnAnotherMachineIsCompressedAndNotLocal(t *testing.T) {
-	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
+// remoteClient links a frontend to the daemon over TCP, as another machine does.
+func (e *env) remoteClient(t *testing.T, name string) *client.Client {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -466,7 +474,7 @@ func TestAFrontendOnAnotherMachineIsCompressedAndNotLocal(t *testing.T) {
 	go func() { served <- e.server.ServeRemote(e.ctx, ln) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	c, err := client.Dial(ctx, client.Options{Name: "test", Compress: true, Dial: func(ctx context.Context) (net.Conn, error) {
+	c, err := client.Dial(ctx, client.Options{Name: name, Compress: true, Dial: func(ctx context.Context) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "tcp", ln.Addr().String())
 	}})
@@ -474,6 +482,14 @@ func TestAFrontendOnAnotherMachineIsCompressedAndNotLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func TestAFrontendOnAnotherMachineIsCompressedAndNotLocal(t *testing.T) {
+	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c := e.remoteClient(t, "test")
 	if c.Local() {
 		t.Fatal("a frontend on another machine was taken for a local one")
 	}
@@ -503,6 +519,57 @@ func TestWhatAFrontendSaidLastIsHeardWhenItLeaves(t *testing.T) {
 			t.Fatalf("leaving took %s", took)
 		}
 		testkit.WaitFor(t, 10*time.Second, func() bool { return len(e.runs()) == i+1 }, "the last message to start a run")
+	}
+}
+
+type fakeDaemon struct {
+	stops atomic.Int32
+}
+
+func (d *fakeDaemon) Status(context.Context) (app.DaemonStatus, error) {
+	return app.DaemonStatus{Service: "not installed"}, nil
+}
+
+func (d *fakeDaemon) Restart() error { return nil }
+
+func (d *fakeDaemon) Stop() error {
+	d.stops.Add(1)
+	return nil
+}
+
+func (d *fakeDaemon) Logs(int) (string, error) { return "", nil }
+
+func hasDialog(p *page, label string) bool {
+	for _, node := range p.Slots[view.Dialog] {
+		if node.Kind == view.List && node.Label == label {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDaemonStopFromALocalConnectionAsksForConfirmation(t *testing.T) {
+	d := &fakeDaemon{}
+	e := newEnvWith(t, testkit.Script{}, d)
+	p := e.page(t, e.client(t), view.Begin{})
+	p.screen.Do(view.Event{Do: view.Send, Value: "/daemon stop"})
+	p.until("the stop confirmation", 10*time.Second, func() bool { return hasDialog(p, "Stop the daemon?") })
+	if stops := d.stops.Load(); stops != 0 {
+		t.Fatalf("opening the confirmation called Stop %d times, want 0", stops)
+	}
+}
+
+func TestDaemonStopFromARemoteConnectionIsRefused(t *testing.T) {
+	d := &fakeDaemon{}
+	e := newEnvWith(t, testkit.Script{}, d)
+	p := e.page(t, e.remoteClient(t, "remote"), view.Begin{})
+	p.screen.Do(view.Event{Do: view.Send, Value: "/daemon stop"})
+	p.until("the remote refusal", 10*time.Second, p.has(view.Notice, "daemon stop is only allowed from a local connection"))
+	if hasDialog(p, "Stop the daemon?") {
+		t.Fatal("a remote frontend opened the stop confirmation dialog")
+	}
+	if stops := d.stops.Load(); stops != 0 {
+		t.Fatalf("a remote frontend called Stop %d times, want 0", stops)
 	}
 }
 

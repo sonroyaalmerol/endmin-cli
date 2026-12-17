@@ -51,7 +51,7 @@ func (c *conn) handle(ctx context.Context, frame wire.Frame) (any, error) {
 		if h == nil {
 			return nil, errNoScreen
 		}
-		h.Take(p.N, p.Event)
+		h.TakeEvent(p.N, p.Event, c.local)
 		return struct{}{}, nil
 	case wire.ScreenClose:
 		p, err := decode[wire.ScreenParams](frame)

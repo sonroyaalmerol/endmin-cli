@@ -242,6 +242,6 @@ func (s *server) event(w http.ResponseWriter, r *http.Request) {
 	}
 	screen, leave := s.opts.Screens.Open(view.Begin{ID: "web-" + r.PathValue("id")}, viewer(r))
 	defer leave()
-	screen.Take(n, event)
+	screen.TakeEvent(n, event, local(r))
 	w.WriteHeader(http.StatusNoContent)
 }
