@@ -70,7 +70,7 @@ type Model struct {
 
 type runState struct {
 	run       Runner
-	sub       *core.Subscription
+	sub       Stream
 	ctx       context.Context
 	gen       int
 	listening bool
@@ -164,7 +164,7 @@ type ui struct {
 	filesFn    func(ctx context.Context, cwd string) ([]string, error)
 	branchFn   func(ctx context.Context, cwd string) string
 	isDir      func(path string) bool
-	listenHook func(sub *core.Subscription) tea.Cmd
+	listenHook func(sub Stream) tea.Cmd
 	parent     context.Context
 	cancel     context.CancelFunc
 	animArmed  bool
@@ -259,7 +259,7 @@ func New(ctx context.Context, opts Options) Model {
 	a.tr.SetModelContext(a.model, a.primary)
 	a.ed = newEditor(a.width, a.st)
 	a.comp = newCompleter(withSkills(commandList(), a.opts.Skills(a.opts.Cwd)))
-	a.listenHook = func(sub *core.Subscription) tea.Cmd {
+	a.listenHook = func(sub Stream) tea.Cmd {
 		return listen(sub, a.ctx.Done())
 	}
 	a.relayout()

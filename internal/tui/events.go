@@ -364,7 +364,7 @@ type eventsMsg struct {
 
 const maxEventBatch = 256
 
-func listen(sub *core.Subscription, done <-chan struct{}) tea.Cmd {
+func listen(sub Stream, done <-chan struct{}) tea.Cmd {
 	return func() tea.Msg {
 		events := make([]core.Event, 0, 8)
 		select {

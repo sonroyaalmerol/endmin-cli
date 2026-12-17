@@ -1203,7 +1203,7 @@ func newFakeRun() *fakeRun {
 	return &fakeRun{bus: bus, sub: bus.Subscribe()}
 }
 
-func (r *fakeRun) Subscribe() *core.Subscription {
+func (r *fakeRun) Subscribe() Stream {
 	return r.sub
 }
 

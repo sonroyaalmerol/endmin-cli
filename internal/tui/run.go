@@ -424,12 +424,12 @@ func detachedContext(ctx context.Context, timeout time.Duration) (context.Contex
 }
 
 type runClosedMsg struct {
-	sub *core.Subscription
+	sub Stream
 }
 
 type runStartedMsg struct {
 	run Runner
-	sub *core.Subscription
+	sub Stream
 	gen int
 }
 
@@ -451,8 +451,14 @@ type Backend interface {
 	Quota(ctx context.Context, models []string, fresh bool) ([]core.Quota, error)
 }
 
+// Stream is a run's events, in order, until the run ends or Unsubscribe.
+type Stream interface {
+	Events() <-chan core.Event
+	Unsubscribe()
+}
+
 type Runner interface {
-	Subscribe() *core.Subscription
+	Subscribe() Stream
 	Steer(ctx context.Context, text string) error
 	FollowUp(ctx context.Context, text string) error
 	SteerWith(ctx context.Context, text string, with core.Attached) error
@@ -483,7 +489,7 @@ func (b coreBackend) StartRun(ctx context.Context, task core.Task) (Runner, erro
 	if err != nil {
 		return nil, err
 	}
-	return run, nil
+	return CoreRunner(run), nil
 }
 
 func (b coreBackend) Models(ctx context.Context) ([]core.Model, error) {
@@ -494,7 +500,14 @@ func (b coreBackend) Quota(ctx context.Context, models []string, fresh bool) ([]
 	return b.core.Quota(ctx, models, fresh)
 }
 
-var _ Runner = (*core.Run)(nil)
+// CoreRunner is run, in this process, as a Runner.
+func CoreRunner(run *core.Run) Runner {
+	return coreRun{run}
+}
+
+type coreRun struct{ *core.Run }
+
+func (r coreRun) Subscribe() Stream { return r.Run.Subscribe() }
 var _ Backend = coreBackend{}
 
 // MetricsSource is the read side of the metrics collector the metrics page
