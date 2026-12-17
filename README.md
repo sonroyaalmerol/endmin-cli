@@ -49,11 +49,11 @@ One is enough. `/model` changes the model you talk to, `/effort` how hard it thi
 
 > nginx on web-1 returns 502 since the last reboot. Find out why.
 
-endmin works out whether that is coding or ops. `/switch-workflow` changes it by hand, and the new workflow is told about the project and what the old one did: the run, its plan and report, the systems worked on and the plans applied. You also don't have to switch for a single task of the other kind: while coding, "reset the test data in the staging database" goes to an ops worker, and while deploying, "add a health check to the Dockerfile" goes to a coding worker, each with what the session knows.
+endmin works out whether that is coding or ops. `/switch-workflow`, or a message that only says "ops workflow", changes it by hand, and the new workflow is told about the project and what the old one did: the run, its plan and report, the systems worked on and the plans applied. You also don't have to switch for a single task of the other kind: while coding, "reset the test data in the staging database" goes to an ops worker, and while deploying, "add a health check to the Dockerfile" goes to a coding worker, each with what the session knows.
 
 `/changes` shows what a model changed for your last message, `/undo` takes it back and `/redo` brings it back again. It works in any folder, with or without Git (`/git-init` turns a plain folder into a repository with everything recorded so far as commits, each with its real time), and also offers to take back commits the model made. Files you edited since are left alone. The snapshots are in endmin's own folder, so nothing is added to your Git history or stash.
 
-Leaving your desk? `/afk` has the model answer the questions you would have been asked, at once, even in the middle of something. It stays within a risk limit: `low`, `medium`, `high` (the default) or `extreme`, set with the `afk.risk` setting or for one absence with `/afk medium`. Anything riskier is declined and left for you, and passwords and other secrets are never asked of a model. `/afk` again when you are back shows what was decided.
+Leaving your desk? `/afk` has the model answer the questions you would have been asked, at once, even in the middle of something. It stays within a risk limit: `low`, `medium`, `high` (the default) or `extreme`, set with the `afk.risk` setting or for one absence with `/afk medium`. Anything riskier is declined and left for you, and passwords and other secrets are never asked of a model. `/afk` again when you are back shows what was decided, and the model is told it can ask you again. Passwords, tokens and keys are never asked for in the chat either: when a model does, it is told to use the secret prompt instead.
 
 **4. Use cheaper models for the legwork, if you like.** `/scoped-models` lists the jobs below. Pick one and add one or more models to it. They are tried in order, so the second takes over when the first runs out of quota.
 
@@ -89,6 +89,8 @@ Other commands worth knowing:
 Small requests are answered directly. Larger ones go through research, design, plan and execute, each in a fresh session, and the result is reviewed and tested before you get it. You can type at any point to steer.
 
 In design, you are asked about the choices that shape the result and that nothing in the project settles: one question at a time, with a recommended answer first. It asks at most eight, never what it can find out by reading, and never the same thing twice in a task. Your answers go into the design, and those that hold beyond the task into memory. With `/afk`, the model takes its own recommendation.
+
+When a task is done, endmin commits what it changed in small commits you can read one at a time, each with a one-line message in the style of your repository's history and no model's name in it. Files you had changed before the task are left out. Turn it off with the `workflow.commit` setting.
 
 Drop files on the terminal or paste them with ctrl+v. Images are shown to the model. Other files and very long pastes are attached by reference, so they don't fill the context, and temporary copies are deleted when the session ends.
 
