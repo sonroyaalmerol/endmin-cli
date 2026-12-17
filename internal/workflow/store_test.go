@@ -753,29 +753,24 @@ func TestAppendMetricSerializesConcurrentWriters(t *testing.T) {
 	for err := range failures {
 		t.Fatal(err)
 	}
-	raw, err := store.ReadFile(filepath.Join(store.RunDir(id), "metrics.jsonl"))
+	got, err := store.ReadMetrics(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-	if len(lines) != writers {
-		t.Fatalf("metrics.jsonl has %d lines, want %d (one intact line per concurrent writer)", len(lines), writers)
+	if len(got) != writers {
+		t.Fatalf("ReadMetrics returned %d records, want %d (one per concurrent writer)", len(got), writers)
 	}
 	seen := make(map[int64]bool, writers)
-	for i, line := range lines {
-		var env metrics.Envelope
-		if err := json.Unmarshal([]byte(line), &env); err != nil {
-			t.Fatalf("line %d is not valid JSON (%v): %q", i, err, line)
-		}
+	for i, env := range got {
 		var call metrics.CallRecord
 		if err := json.Unmarshal(env.Data, &call); err != nil {
-			t.Fatalf("line %d data is not a CallRecord (%v): %s", i, err, env.Data)
+			t.Fatalf("record %d data is not a CallRecord (%v): %s", i, err, env.Data)
 		}
 		seen[call.PromptTokens] = true
 	}
 	for worker := range writers {
 		if !seen[int64(worker+1)] {
-			t.Fatalf("metrics.jsonl is missing the record from writer %d", worker)
+			t.Fatalf("the metrics miss the record from writer %d", worker)
 		}
 	}
 }
@@ -826,5 +821,43 @@ func TestStoreSurfacesOpenError(t *testing.T) {
 	}
 	if _, err := store.Stat(store.RunDir("run-abcdef")); err == nil {
 		t.Fatal("Stat without a store must surface the open error")
+	}
+}
+
+func TestRemovingARunRemovesItsMetrics(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendMetric(id, metrics.Envelope{Kind: "call", Data: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Remove(store.RunDir(id)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.ReadMetrics(id); err != nil || len(got) != 0 {
+		t.Fatalf("ReadMetrics after removing the run = %d records, %v; want none", len(got), err)
+	}
+}
+
+func BenchmarkAppendMetricToALongRun(b *testing.B) {
+	store := New(b.TempDir(), testContracts(b))
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: b.TempDir(), Task: "task"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	record := metrics.Envelope{Kind: "tool", Scope: metrics.CallScope{RunID: id}, Data: json.RawMessage(`{"name":"read_file","status":"ok","duration":1000,"resultBytes":4096}`)}
+	for range 2000 {
+		if err := store.AppendMetric(id, record); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if err := store.AppendMetric(id, record); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

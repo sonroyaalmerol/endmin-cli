@@ -666,7 +666,7 @@ var testWorkers = fstest.MapFS{
 
 // testContracts is a contract tree laid out the way a workflow type hands it
 // to the store.
-func testContracts(t *testing.T) fs.FS {
+func testContracts(t testing.TB) fs.FS {
 	t.Helper()
 	tree, err := ContractFS(Stages[:], testWorkers)
 	if err != nil {
