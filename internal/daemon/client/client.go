@@ -120,32 +120,31 @@ func (c *Client) Close() error {
 	for _, r := range runs {
 		r.drop()
 	}
-	c.cancel()
+	// keep closes the link once canceled.
 	c.mu.Lock()
 	l := c.link
 	c.mu.Unlock()
 	if l != nil {
 		c.flush(l)
-		l.close()
 	}
+	c.cancel()
 	c.wg.Wait()
 	return nil
 }
 
-// flush gives what is queued a moment to leave.
+// flush waits, a moment at most, until the daemon has what was sent: it
+// reads in order, so the answer to a ping says it read all before it.
 func (c *Client) flush(l *link) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), 2*time.Second)
+	ctx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
 	defer cancel()
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
-	for len(l.out) > 0 {
-		select {
-		case <-ticker.C:
-		case <-ctx.Done():
-			return
-		case <-l.done:
-			return
-		}
+	arrived := make(chan wire.Frame, 1)
+	if _, err := c.sendOn(l, wire.Ping, nil, answer(arrived)); err != nil {
+		return
+	}
+	select {
+	case <-arrived:
+	case <-l.done:
+	case <-ctx.Done():
 	}
 }
 
@@ -224,6 +223,7 @@ func (c *Client) keep(l *link) {
 	backoff := 100 * time.Millisecond
 	for {
 		c.ping(l)
+		l.close()
 		c.mu.Lock()
 		if c.link == l {
 			c.link = nil

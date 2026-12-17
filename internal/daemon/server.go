@@ -134,6 +134,7 @@ func (s *Server) start(ctx context.Context) {
 // ServeConn speaks the protocol on nc until either side ends it.
 func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 	s.start(ctx)
+	serving := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	c := &conn{
 		s:        s,
@@ -151,7 +152,11 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 	}
 	var wg sync.WaitGroup
 	wg.Go(c.write)
-	wg.Go(c.inOrder)
+	ordered := make(chan struct{})
+	wg.Go(func() {
+		defer close(ordered)
+		c.inOrder(serving)
+	})
 	stop := context.AfterFunc(ctx, func() {
 		c.deadlineMu.Lock()
 		defer c.deadlineMu.Unlock()
@@ -161,6 +166,12 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 	})
 	defer stop()
 	err := c.read()
+	// What the frontend asked for before it left is still done.
+	close(c.ordered)
+	select {
+	case <-ordered:
+	case <-serving.Done():
+	}
 	cancel()
 	if closeErr := base.IgnoreClosed(nc.Close()); closeErr != nil {
 		s.log.Debug("daemon: close a connection", "error", closeErr)
@@ -335,16 +346,21 @@ func (c *conn) reply(req wire.Frame, result any, err error) {
 	c.send(frame)
 }
 
-// inOrder handles the ordered requests one after another.
-func (c *conn) inOrder() {
-	for {
-		select {
-		case frame := <-c.ordered:
-			result, err := c.handle(c.ctx, frame)
-			c.reply(frame, result, err)
-		case <-c.ctx.Done():
+// orderedLimit bounds one ordered request, so one that hangs does not keep a
+// connection that ended.
+const orderedLimit = time.Minute
+
+// inOrder handles the ordered requests one after another, also those still
+// waiting when the frontend left, until the daemon itself ends.
+func (c *conn) inOrder(serving context.Context) {
+	for frame := range c.ordered {
+		if serving.Err() != nil {
 			return
 		}
+		ctx, cancel := context.WithTimeout(serving, orderedLimit)
+		result, err := c.handle(ctx, frame)
+		cancel()
+		c.reply(frame, result, err)
 	}
 }
 

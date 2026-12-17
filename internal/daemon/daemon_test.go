@@ -93,7 +93,7 @@ func (e *env) shutdown() {
 }
 
 // dial links a frontend to the daemon over a pipe, slowed by e.delay.
-func (e *env) dial(ctx context.Context) (net.Conn, error) {
+func (e *env) dial(context.Context) (net.Conn, error) {
 	near, far := net.Pipe()
 	e.mu.Lock()
 	delay := e.delay
@@ -582,4 +582,31 @@ func TestAFrontendOnAnotherMachineIsCompressedAndNotLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkSequence(t, collect(t, run.Subscribe(), "turn_end", 10*time.Second))
+}
+
+func TestWhatAFrontendSaidLastIsHeardWhenItLeaves(t *testing.T) {
+	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
+	c := e.client(t)
+	ctx := context.Background()
+	if err := c.Watch(ctx, wire.TopicConfig, ""); err != nil {
+		t.Fatal(err)
+	}
+	want := ""
+	for i := range 40 {
+		want = []string{"low", "medium", "high"}[i%3]
+		if _, err := c.ConfigService().Set("default.effort", want); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("leaving took %s", took)
+	}
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		got, err := e.store.String("default.effort")
+		return err == nil && got == want
+	}, "the last change to arrive")
 }

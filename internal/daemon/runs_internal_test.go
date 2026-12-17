@@ -31,8 +31,8 @@ func TestMendTakesLostEventsFromTheHistory(t *testing.T) {
 		var sub *core.Subscription
 		history, sub = run.Attach()
 		sub.Unsubscribe()
-		return len(history) > 6 && history[len(history)-1].Type != ""
-	}, "a run with some history")
+		return len(history) > 6 && !run.Activity().Busy && time.Since(run.LastEvent()) > 300*time.Millisecond
+	}, "a run that came to rest")
 	cut := 2
 	a := &attachment{run: run, sub: run.Subscribe(), last: history[cut].Seq}
 	for _, event := range history[:cut+1] {
