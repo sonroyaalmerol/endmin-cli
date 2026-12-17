@@ -6,6 +6,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func modelIDsOf(rows []modelRow) []string {
@@ -41,5 +42,17 @@ func TestMergeModelsOrderAndDedupe(t *testing.T) {
 		if row.Name == row.ID {
 			t.Fatalf("row repeats the id in the name: %#v", row)
 		}
+	}
+}
+
+func TestAgyEffortVariantCountsAsItsListedModel(t *testing.T) {
+	backend := []core.Model{{ID: "antigravity/gemini-4-neon", Efforts: []string{"low", "medium", "high"}}}
+	rows := mergeModels(backend, nil, "antigravity/gemini-4-neon-medium")
+	if len(rows) != 1 || rows[0].Unavailable {
+		t.Fatalf("rows = %+v, want the pinned variant to match the listed model", rows)
+	}
+	items := scopedAddItems(rows, spec.Primary, []string{"antigravity/gemini-4-neon-medium", "antigravity/gemini-4-neon-high"}, modelEfforts(backend))
+	if !items[0].Current || items[0].Value != "in pool · medium, high" {
+		t.Fatalf("item = %+v, want it in the pool at medium and high", items[0])
 	}
 }

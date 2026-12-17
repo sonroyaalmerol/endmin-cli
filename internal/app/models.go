@@ -38,6 +38,32 @@ func splitModelID(id string) (string, string, bool) {
 	return provider, rest, true
 }
 
+// listedEffort reads key as an effort variant of a listed model, as agy names
+// them: antigravity/gemini-4-neon-medium is antigravity/gemini-4-neon at
+// medium. A key that is listed itself, or names no listed effort, comes back
+// whole.
+func listedEffort(efforts map[string][]string, key string) (string, string) {
+	if _, ok := efforts[key]; ok {
+		return key, ""
+	}
+	base, effort := spec.SplitAgyEffort(key)
+	if effort != "" && slices.Contains(efforts[base], effort) {
+		return base, effort
+	}
+	return key, ""
+}
+
+// modelEfforts maps each model the backend lists with effort levels to them.
+func modelEfforts(models []core.Model) map[string][]string {
+	efforts := map[string][]string{}
+	for _, model := range models {
+		if len(model.Efforts) > 0 {
+			efforts[model.ID] = model.Efforts
+		}
+	}
+	return efforts
+}
+
 func mergeModels(backend []core.Model, catalog []settings.ConfigModel, pin string) []modelRow {
 	rows := make([]modelRow, 0, len(backend)+len(catalog)+1)
 	seen := make(map[string]bool, len(backend)+len(catalog)+1)
@@ -75,7 +101,7 @@ func mergeModels(backend []core.Model, catalog []settings.ConfigModel, pin strin
 		add(model.ID, model.Name, model.Description, model.Provider)
 	}
 	pin = strings.TrimSpace(pin)
-	if pin != "" && !seen[pin] {
+	if base, _ := listedEffort(modelEfforts(backend), pin); pin != "" && !seen[base] {
 		if provider, _, paired := splitModelID(pin); paired {
 			rows = append(rows, modelRow{ID: pin, Provider: provider, Unavailable: true})
 		}
@@ -202,7 +228,8 @@ func (a *App) primaryModel() string {
 
 func (a *App) modelSelectorItems() []DialogItem {
 	rows := a.modelRows()
-	saved := strings.TrimSpace(a.primaryModel())
+	saved, savedEffort := listedEffort(a.efforts, strings.TrimSpace(a.primaryModel()))
+	pinned, _ := listedEffort(a.efforts, a.pinned)
 	items := make([]DialogItem, 0, len(rows)+1)
 	if len(rows) > 0 {
 		items = append(items, DialogItem{
@@ -223,15 +250,23 @@ func (a *App) modelSelectorItems() []DialogItem {
 			Label:   modelLabel(row),
 			Tag:     modelTag(row),
 			Doc:     modelDoc(row),
-			Current: row.ID == a.pinned,
+			Current: row.ID == pinned,
 			Search:  row.ID + " " + row.Name + " " + row.Description,
 		}
 		if saved != "" && row.ID == saved {
-			item.Value = "default"
+			item.Value = withEffort("default", savedEffort)
 		}
 		items = append(items, item)
 	}
 	return items
+}
+
+// withEffort adds the effort a model key carries to a label.
+func withEffort(label, effort string) string {
+	if effort == "" {
+		return label
+	}
+	return label + " · " + effort
 }
 
 func modelSelectorGuidance() string {
@@ -297,13 +332,7 @@ func (a *App) loadModels() Cmd {
 		if len(rows) > 0 {
 			joined = nil
 		}
-		efforts := map[string][]string{}
-		for _, model := range backendModels {
-			if len(model.Efforts) > 0 {
-				efforts[model.ID] = model.Efforts
-			}
-		}
-		return modelsMsg{gen: gen, rows: rows, efforts: efforts, err: joined}
+		return modelsMsg{gen: gen, rows: rows, efforts: modelEfforts(backendModels), err: joined}
 	}
 }
 
@@ -329,7 +358,7 @@ func (a *App) refreshOpenModelLists() {
 	}
 	if sel := a.selectorByID(dialogScopedAdd); sel != nil {
 		slot, _ := slotByRole(a.scopedSlots(), r)
-		sel.SetItemsKeep(scopedAddItems(a.scopedCandidates(r), r, slot.List))
+		sel.SetItemsKeep(scopedAddItems(a.scopedCandidates(r), r, slot.List, a.efforts))
 	}
 }
 

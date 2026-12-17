@@ -853,7 +853,12 @@ func (a *App) scopedCandidates(r spec.Role) []modelRow {
 // scopedAddItems lists the models a pool may take. Those in it already are
 // marked, and for the classifier the decision models, which suit it best,
 // come first.
-func scopedAddItems(rows []modelRow, r spec.Role, pool []string) []DialogItem {
+func scopedAddItems(rows []modelRow, r spec.Role, pool []string, efforts map[string][]string) []DialogItem {
+	held := make(map[string][]string, len(pool))
+	for _, key := range pool {
+		base, effort := listedEffort(efforts, key)
+		held[base] = append(held[base], effort)
+	}
 	items := make([]DialogItem, 0, len(rows)+1)
 	for _, row := range rows {
 		item := DialogItem{
@@ -863,9 +868,9 @@ func scopedAddItems(rows []modelRow, r spec.Role, pool []string) []DialogItem {
 			Doc:    modelDoc(row),
 			Search: row.ID + " " + row.Name + " " + row.Description + " " + modelKind(row.ID),
 		}
-		switch {
-		case slices.Contains(pool, row.ID):
-			item.Current, item.Value = true, "in pool"
+		switch levels, ok := held[row.ID]; {
+		case ok:
+			item.Current, item.Value = true, withEffort("in pool", strings.Join(slices.DeleteFunc(levels, func(l string) bool { return l == "" }), ", "))
 		case r == spec.Classifier && !writes(row.ID):
 			item.Value = "recommended"
 		}
@@ -902,7 +907,7 @@ func scopedKeyError(r spec.Role, key string) string {
 
 func (a *App) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) Cmd {
 	a.scopedName = r.String()
-	items := scopedAddItems(a.scopedCandidates(r), r, slot.List)
+	items := scopedAddItems(a.scopedCandidates(r), r, slot.List, a.efforts)
 	a.chooseKeepID(dialogScopedAdd, "Add to "+r.Spec().Label, items, true, func(item DialogItem) Cmd {
 		if item.ID == scopedCustom {
 			a.ask("model "+scopedKeyFormat, false, "", func(value string) Cmd {
@@ -918,7 +923,32 @@ func (a *App) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) Cmd {
 			})
 			return nil
 		}
+		if levels := a.efforts[item.ID]; len(levels) > 0 {
+			return a.chooseScopedEffort(r, slot, item.ID, levels)
+		}
 		return a.setChainList(r, appendModel(slot.List, item.ID))
+	})
+	return nil
+}
+
+// scopedEffortDefault keeps the session's effort for a model added to a pool.
+const scopedEffortDefault = "session"
+
+// chooseScopedEffort asks at what effort a pool runs a model that has levels,
+// since agy runs each level as a model of its own: medium adds
+// antigravity/gemini-4-neon-medium.
+func (a *App) chooseScopedEffort(r spec.Role, slot settings.ConfigSlot, id string, levels []string) Cmd {
+	items := make([]DialogItem, 0, len(levels)+1)
+	items = append(items, DialogItem{ID: scopedEffortDefault, Label: "session effort", Doc: "follow the effort set with /effort"})
+	for _, level := range levels {
+		items = append(items, DialogItem{ID: level, Label: level})
+	}
+	a.choose("Effort for "+modelLabel(modelRow{ID: id}), items, false, func(item DialogItem) Cmd {
+		key := id
+		if item.ID != scopedEffortDefault {
+			key += "-" + item.ID
+		}
+		return a.setChainList(r, appendModel(slot.List, key))
 	})
 	return nil
 }

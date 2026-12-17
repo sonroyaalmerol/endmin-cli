@@ -384,7 +384,8 @@ func (a *App) openModelSelector() {
 // it.
 func (a *App) effortChoices() []string {
 	choices := append([]string(nil), effortLevels...)
-	if listed := a.efforts[spec.NormalizeModelKey(a.model)]; len(listed) > 0 {
+	base, _ := listedEffort(a.efforts, spec.NormalizeModelKey(a.model))
+	if listed := a.efforts[base]; len(listed) > 0 {
 		choices = slices.Clone(listed)
 	}
 	if a.effort == "" {

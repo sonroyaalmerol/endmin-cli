@@ -368,7 +368,7 @@ func (a *App) cycleModels() []string {
 	seen := make(map[string]bool, len(a.primaryChain()))
 	primary := make([]string, 0, len(a.primaryChain()))
 	for _, id := range a.primaryChain() {
-		if known[id] && !seen[id] {
+		if base, _ := listedEffort(a.efforts, id); known[base] && !seen[id] {
 			primary = append(primary, id)
 			seen[id] = true
 		}
