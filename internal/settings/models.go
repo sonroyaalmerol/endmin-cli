@@ -631,6 +631,14 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "daemon.idle_close",
+		Doc:            "How long a run may sit idle, with no terminal attached, before the daemon closes it, 0s for never. It stays saved, and /resume starts it again.",
+		Kind:           KindDuration,
+		Default:        "12h",
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
 		Key:            "storage.keep_history",
 		Doc:            "How long saved sessions, workflow runs and the history of folders without Git are kept after their last change, 0s for ever. Sessions are compressed after a week.",
 		Kind:           KindDuration,

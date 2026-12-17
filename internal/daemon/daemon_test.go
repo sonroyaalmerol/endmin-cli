@@ -44,7 +44,7 @@ func newEnv(t *testing.T, script testkit.Script) *env {
 	t.Cleanup(func() { _ = store.Close() })
 	starter := testkit.NewACPHost()
 	starter.SetScript(script)
-	c, err := core.New(core.WithAgentDir(agentDir), core.WithStarter(starter.Starter()), core.WithSettings(store),
+	c, err := core.New(core.WithAgentDir(agentDir), core.WithStarter(starter.Starter()), core.WithSettings(store), core.WithRunStore(),
 		core.WithLogger(slog.New(slog.DiscardHandler)), core.WithCancelGrace(500*time.Millisecond))
 	if err != nil {
 		t.Fatal(err)
@@ -57,8 +57,9 @@ func newEnv(t *testing.T, script testkit.Script) *env {
 		Config:   settings.NewConfigService(store, agentDir, t.TempDir(), nil),
 		Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
 		AgentDir: agentDir,
-		Poll:     50 * time.Millisecond,
-		Stop:     func() { e.stopped.Store(true) },
+		Poll:      50 * time.Millisecond,
+		ReapEvery: 50 * time.Millisecond,
+		Stop:      func() { e.stopped.Store(true) },
 	})
 	t.Cleanup(func() {
 		cancel()
@@ -374,5 +375,53 @@ func TestAFloodOverASlowLinkArrivesWhole(t *testing.T) {
 	}
 	if text.String() != want.String() {
 		t.Fatalf("text over a slow link has %d bytes, want %d", text.Len(), want.Len())
+	}
+}
+
+func TestIdleRunsWithNobodyAttachedCloseAndStaySaved(t *testing.T) {
+	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
+	if err := e.store.Set("daemon.idle_close", "1s"); err != nil {
+		t.Fatal(err)
+	}
+	c := e.client(t)
+	ctx := context.Background()
+	watched, err := c.Start(ctx, core.Task{Text: "Watched", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alone, err := e.core.StartRun(ctx, core.Task{Text: "Alone", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 15*time.Second, func() bool {
+		_, err := e.core.Run(alone.ID())
+		return err != nil
+	}, "the idle run nobody watches to close")
+	if _, err := e.core.Run(watched.ID()); err != nil {
+		t.Fatal("the daemon closed a run a frontend is attached to")
+	}
+	stored, err := e.core.StoredRuns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, run := range stored {
+		found = found || run.ID == alone.ID()
+	}
+	if !found {
+		t.Fatal("the closed run is not saved")
+	}
+	if err := c.Watch(ctx, wire.TopicSessions, ""); err != nil {
+		t.Fatal(err)
+	}
+	if runs := c.Sessions().Runs; len(runs) != 1 || runs[0].ID != alone.ID() {
+		t.Fatalf("saved runs a frontend sees = %+v, want the closed one", runs)
+	}
+	restored, err := c.Restore(ctx, alone.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.State().Info.Text != "Alone" {
+		t.Fatalf("restored run = %+v", restored.State())
 	}
 }

@@ -89,6 +89,11 @@ const (
 	RunModel    = "run.model"
 	RunUnpin    = "run.unpin"
 	RunEffort   = "run.effort"
+	// RunRestore starts a saved run again and attaches to it.
+	RunRestore = "run.restore"
+	RunRename  = "run.rename"
+	// RunForget removes a saved run that is not going on.
+	RunForget = "run.forget"
 
 	ModelsList  = "models.list"
 	ModelsQuota = "models.quota"
@@ -200,12 +205,18 @@ type Workspace struct {
 	Branch   string                 `json:"branch"`
 	Skills   []core.SkillCommand    `json:"skills"`
 	Sessions []settings.SessionInfo `json:"sessions"`
+	// Runs are the saved runs of the folder that are not going on.
+	Runs []core.StoredRun `json:"runs"`
 }
 
-// Sessions are the saved sessions of every folder.
+// Sessions are the saved sessions and runs of every folder.
 type Sessions struct {
-	All []settings.SessionInfo `json:"all"`
+	All  []settings.SessionInfo `json:"all"`
+	Runs []core.StoredRun       `json:"runs"`
 }
+
+// MaxStoredRuns bounds the saved runs a topic carries, the latest first.
+const MaxStoredRuns = 200
 
 type Notice struct {
 	Level   string `json:"level"`

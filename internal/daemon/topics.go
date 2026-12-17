@@ -234,16 +234,45 @@ func (s *Server) runStates() []core.State {
 }
 
 func (s *Server) sessions() (wire.Sessions, error) {
-	if s.opts.Sessions == nil {
-		return wire.Sessions{}, nil
+	runs, err := s.storedRuns("")
+	if err != nil || s.opts.Sessions == nil {
+		return wire.Sessions{Runs: runs}, err
 	}
 	all, err := s.opts.Sessions.List("", true)
-	return wire.Sessions{All: all}, err
+	return wire.Sessions{All: all, Runs: runs}, err
+}
+
+// storedRuns are the saved runs, of cwd or every folder, that are not going
+// on, the latest first.
+func (s *Server) storedRuns(cwd string) ([]core.StoredRun, error) {
+	stored, err := s.opts.Core.StoredRuns()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.StoredRun, 0, len(stored))
+	for _, run := range stored {
+		if _, err := s.opts.Core.Run(run.ID); err == nil {
+			continue
+		}
+		if cwd != "" && run.Info.Cwd != cwd {
+			continue
+		}
+		out = append(out, run)
+		if len(out) == wire.MaxStoredRuns {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) workspace(ctx context.Context, cwd string) (wire.Workspace, error) {
 	out := wire.Workspace{Skills: core.SkillCommands(s.opts.AgentDir, cwd, s.skillSettings())}
 	out.Branch = gitx.BranchName(ctx, cwd)
+	runs, err := s.storedRuns(cwd)
+	if err != nil {
+		return out, err
+	}
+	out.Runs = runs
 	if s.opts.Sessions != nil {
 		sessions, err := s.opts.Sessions.List(cwd, false)
 		if err != nil {
@@ -272,6 +301,9 @@ func (s *Server) watchRuns(ctx context.Context) {
 				return
 			}
 			s.hub.kick(wire.TopicRuns, "")
+			// A run that starts or ends leaves or joins the saved ones.
+			s.hub.kick(wire.TopicSessions, "")
+			s.hub.kickAll(wire.TopicWorkspace)
 		case <-ctx.Done():
 			return
 		}

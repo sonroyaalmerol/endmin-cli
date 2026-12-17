@@ -138,6 +138,24 @@ func (c *conn) handleRun(ctx context.Context, frame wire.Frame) (any, error) {
 			return nil, err
 		}
 		return c.attach(p)
+	case wire.RunRestore:
+		p, err := decode[wire.RunID](frame)
+		if err != nil {
+			return nil, err
+		}
+		run, err := s.opts.Core.Restore(context.WithoutCancel(ctx), p.RunID)
+		if err != nil {
+			return nil, err
+		}
+		return c.attach(wire.AttachParams{RunID: run.ID()})
+	case wire.RunForget:
+		p, err := decode[wire.RunID](frame)
+		if err != nil {
+			return nil, err
+		}
+		defer s.hub.kick(wire.TopicSessions, "")
+		defer s.hub.kickAll(wire.TopicWorkspace)
+		return struct{}{}, s.opts.Core.ForgetRun(p.RunID)
 	case wire.RunDetach:
 		p, err := decode[wire.RunID](frame)
 		if err != nil {
@@ -178,6 +196,9 @@ func (c *conn) handleRun(ctx context.Context, frame wire.Frame) (any, error) {
 		return struct{}{}, run.Unpin(ctx)
 	case wire.RunEffort:
 		return struct{}{}, run.SetEffort(ctx, p.Value)
+	case wire.RunRename:
+		run.SetTitle(p.Value)
+		return struct{}{}, nil
 	}
 	return nil, fmt.Errorf("no method %q", frame.Method)
 }

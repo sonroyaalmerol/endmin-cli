@@ -34,6 +34,8 @@ type Options struct {
 	Stop func()
 	// Build is the daemon's release, told to frontends.
 	Build string
+	// ReapEvery is how often idle runs are looked for; zero is a minute.
+	ReapEvery time.Duration
 }
 
 type Server struct {
@@ -42,6 +44,9 @@ type Server struct {
 	hub     *hub
 	wg      sync.WaitGroup
 	watched sync.Once
+
+	attachMu sync.Mutex
+	attached map[string]int
 }
 
 func New(opts Options) *Server {
@@ -51,7 +56,10 @@ func New(opts Options) *Server {
 	if opts.Poll <= 0 {
 		opts.Poll = time.Second
 	}
-	s := &Server{opts: opts, log: opts.Logger}
+	if opts.ReapEvery <= 0 {
+		opts.ReapEvery = time.Minute
+	}
+	s := &Server{opts: opts, log: opts.Logger, attached: map[string]int{}}
 	s.hub = newHub(s)
 	return s
 }
@@ -65,7 +73,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, local bool) error {
 		}
 	})
 	defer stop()
-	s.watched.Do(func() { s.wg.Go(func() { s.watchRuns(ctx) }) })
+	s.start(ctx)
 	for {
 		nc, err := ln.Accept()
 		if err != nil {
@@ -102,8 +110,18 @@ const (
 	outQueue = 64
 )
 
+// start runs, once and until ctx ends, what watches the runs for every
+// connection.
+func (s *Server) start(ctx context.Context) {
+	s.watched.Do(func() {
+		s.wg.Go(func() { s.watchRuns(ctx) })
+		s.wg.Go(func() { s.reap(ctx) })
+	})
+}
+
 // ServeConn speaks the protocol on nc until either side ends it.
 func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
+	s.start(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	c := &conn{
 		s:        s,
@@ -297,7 +315,7 @@ func (c *conn) dispatch(frame wire.Frame) {
 	case wire.Hello, wire.Ping, wire.Cancel, wire.Unsubscribe, wire.RunDetach, wire.JournalWrite, wire.JournalClose:
 		result, err := c.handle(c.ctx, frame)
 		c.reply(frame, result, err)
-	case wire.RunSteer, wire.RunFollowUp, wire.RunPermit, wire.RunAnswer, wire.RunModel, wire.RunUnpin, wire.RunEffort,
+	case wire.RunSteer, wire.RunFollowUp, wire.RunPermit, wire.RunAnswer, wire.RunModel, wire.RunUnpin, wire.RunEffort, wire.RunRename,
 		wire.ConfigSet, wire.ConfigUnset, wire.ConfigSetChain, wire.ConfigResetChain, wire.ConfigResetChains:
 		select {
 		case c.ordered <- frame:

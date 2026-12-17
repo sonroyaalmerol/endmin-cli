@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
@@ -27,14 +28,18 @@ type attachment struct {
 	stretch wire.Stretch
 	state   []byte
 	check   []byte
+	once    sync.Once
+	// release tells the server the frontend left the run.
+	release func()
 }
 
 func (a *attachment) stop() {
-	select {
-	case <-a.done:
-	default:
+	a.once.Do(func() {
 		close(a.done)
-	}
+		if a.release != nil {
+			a.release()
+		}
+	})
 }
 
 // attach takes the run's history and subscription at once and answers with
@@ -45,7 +50,7 @@ func (c *conn) attach(params wire.AttachParams) (wire.Attached, error) {
 		return wire.Attached{}, err
 	}
 	history, sub := run.Attach()
-	a := &attachment{run: run, sub: sub, done: make(chan struct{}), last: params.Since, stretch: params.Stretch}
+	a := &attachment{run: run, sub: sub, done: make(chan struct{}), last: params.Since, stretch: params.Stretch, release: c.s.hold(run.ID())}
 	events := wire.Missed(history, params.Since, params.Stretch)
 	for _, event := range events {
 		a.stretch.Add(event)
@@ -53,6 +58,7 @@ func (c *conn) attach(params wire.AttachParams) (wire.Attached, error) {
 	}
 	state, err := a.runState()
 	if err != nil {
+		a.stop()
 		sub.Unsubscribe()
 		return wire.Attached{}, err
 	}
@@ -124,6 +130,7 @@ func (c *conn) forward(a *attachment) {
 					delete(c.runs, a.run.ID())
 				}
 				c.mu.Unlock()
+				a.stop()
 				return
 			}
 			batch := c.drain(a, event)
