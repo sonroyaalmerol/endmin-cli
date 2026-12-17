@@ -435,6 +435,15 @@ func (e *env) handoff(markdown, outcome string) coding.ToolResult {
 	return res
 }
 
+// handoffWithCommits saves a done Execute handoff that lists commits.
+func (e *env) handoffWithCommits(markdown, commits string) coding.ToolResult {
+	e.t.Helper()
+	doc := handoffMarkdown(e.t, e.marker().Stage, markdown) + "\n\n## Commits\n" + commits
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, doc))
+	must(e.t, err)
+	return res
+}
+
 func handoffMarkdown(t *testing.T, stage int, body string) string {
 	t.Helper()
 	schema, ok := spec.LookupSchema(spec.StageID(workflow.Stages[stage].Name))

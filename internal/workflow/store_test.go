@@ -181,8 +181,11 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	}
 
 	resMarker := spec.Marker{ID: id, Stage: 0}
-	if got := store.StageReadProblem(project, resMarker, "internal/workflow.go"); !strings.Contains(got, "through discover_worker") || got != ErrReadResearchBlocked {
-		t.Fatalf("Research StageReadProblem(source) = %q, want %q", got, ErrReadResearchBlocked)
+	if got := store.StageReadProblem(project, resMarker, "internal/workflow.go"); got != "" {
+		t.Fatalf("Research StageReadProblem(source) = %q, want empty: Research reads the project", got)
+	}
+	if got := store.StageReadProblem(project, resMarker, filepath.Join(project, ".git", "config")); got != ErrReadResearchBlocked {
+		t.Fatalf("Research StageReadProblem(.git) = %q, want %q", got, ErrReadResearchBlocked)
 	}
 	if got := store.StageReadProblem(project, resMarker, filepath.Join(kickRun, "01_research", "output", "scout-1.md")); got != "" {
 		t.Fatalf("Research StageReadProblem(scout-1.md) = %q, want empty", got)
@@ -331,10 +334,10 @@ func TestGuardrails_StageListProblem(t *testing.T) {
 		{name: "ls outside", tool: "ls", input: outside},
 		{name: "grep outside", tool: "grep", input: outside},
 		{name: "find outside", tool: "find", input: filepath.Join(outside, "nested")},
-		{name: "ls project", tool: "ls", input: project, want: ErrListResearchBlocked},
-		{name: "ls project subdir", tool: "ls", input: filepath.Join(project, "internal"), want: ErrListResearchBlocked},
-		{name: "ls empty input defaults to cwd", tool: "ls", want: ErrListResearchBlocked},
-		{name: "grep project", tool: "grep", input: project, want: ErrListResearchBlocked},
+		{name: "ls project", tool: "ls", input: project},
+		{name: "ls project subdir", tool: "ls", input: filepath.Join(project, "internal")},
+		{name: "ls empty input defaults to cwd", tool: "ls"},
+		{name: "grep project", tool: "grep", input: project},
 		{name: "grep ancestor of project", tool: "grep", input: root, want: ErrListResearchBlocked},
 		{name: "find ancestor of project", tool: "find", input: root, want: ErrListResearchBlocked},
 		{name: "ls ancestor of project", tool: "ls", input: root},

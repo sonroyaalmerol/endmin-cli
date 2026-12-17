@@ -155,9 +155,6 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 	e.expectNotify("warning", "Cannot advance the workflow: This stage has not saved a handoff yet")
 
-	_, err := e.execute("workflow_handoff", `{"markdown":"# Findings","outcome":"advance"}`)
-	expectError(t, err, workflow.ErrResearchNeedsDiscover)
-	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	res := e.handoff("# Findings", "advance")
 	want := fmt.Sprintf(`Handoff saved: %s. Stop now; endmin-cli applies outcome "advance" automatically when this turn settles.`, e.store.ArtifactPath(id, 0))
 	if res.Text != want || !res.Terminate || res.IsError {
@@ -207,6 +204,7 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	}
 	e.expectStatus("Endmin " + id + ": Execute")
 	e.expectActive("read", "bash", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
+	must(t, os.WriteFile(filepath.Join(e.project, "changed.go"), []byte("package retry\n"), 0o600))
 	_, err = e.execute("workflow_handoff", `{"markdown":"# Executed","outcome":"done"}`)
 	expectError(t, err, workflow.ErrExecuteNeedsImplement)
 	e.handoff("# Blocked on purpose", "blocked")
@@ -822,7 +820,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 		}
 	}
 
-	expectBlock("read", map[string]any{"path": "retry.go"}, workflow.ErrReadResearchBlocked)
+	expectPass("read", map[string]any{"path": "retry.go"})
 	expectBlock("read", map[string]any{"path": researchFile}, workflow.ErrNativeVirtual)
 	expectBlock("read", map[string]any{"path": "@" + researchFile}, workflow.ErrNativeVirtual)
 	expectBlock("read", map[string]any{"path": e.store.ContractPath(0)}, workflow.ErrNativeVirtual)
@@ -838,9 +836,9 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectPass("grep", map[string]any{"path": outsideDir})
 	expectPass("find", map[string]any{"path": outsideDir})
 	expectPass("ls", map[string]any{"path": outsideDir})
-	expectBlock("grep", map[string]any{"path": e.project}, workflow.ErrListResearchBlocked)
+	expectPass("grep", map[string]any{"path": e.project})
 	expectBlock("find", map[string]any{"path": filepath.Dir(e.project)}, workflow.ErrListResearchBlocked)
-	expectBlock("ls", map[string]any{}, workflow.ErrListResearchBlocked)
+	expectPass("ls", map[string]any{})
 	expectBlock("grep", map[string]any{"path": 5}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("bash", map[string]any{"command": "ls"}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("edit", map[string]any{"path": "retry.go"}, workflow.ErrPreExecuteToolBlocked)
@@ -1448,13 +1446,6 @@ func TestGuardrails_ScoutFailureCapResetsOnNewResearchPass(t *testing.T) {
 	}
 }
 
-func TestGuardrails_ScoutBlockedHandoffNeedsDiscoverBeforeCap(t *testing.T) {
-	e := newEnv(t)
-	e.startResearch(startPrompt)
-	_, err := e.execute("workflow_handoff", `{"markdown":"# Blocked","outcome":"blocked"}`)
-	expectError(t, err, workflow.ErrResearchNeedsDiscover)
-}
-
 func TestGuardrails_ScoutCallCapResetsOnNewResearchPass(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
@@ -1694,4 +1685,25 @@ func TestWhatAStageOffersItsGateAllows(t *testing.T) {
 func kickoffText(message string) string {
 	text, _, _ := strings.Cut(message, "\n\n<stage-contract")
 	return text
+}
+
+func TestAnExecuteThatChangedNoFileEndsWithoutTheImplementer(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	e.beginStage()
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	e.beginStage()
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	e.beginStage()
+	if marker := e.marker(); marker.Stage != workflow.StageExecute {
+		t.Fatalf("marker = %+v, want Execute", marker)
+	}
+	if _, err := e.execute("workflow_handoff", `{"markdown":"## Changes\n- none\n## Checks\n- none\n## Deviations\n- none\n## Remaining risks\n- none","outcome":"done"}`); err != nil {
+		t.Fatalf("a done Execute that changed no file was refused: %v", err)
+	}
 }

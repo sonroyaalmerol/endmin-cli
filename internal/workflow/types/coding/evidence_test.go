@@ -218,7 +218,7 @@ func TestEvidenceGateStrictRejectsUnmentionedRegression(t *testing.T) {
 	if res.IsError || !strings.Contains(res.Text, "new=1") {
 		t.Fatalf("workflow_check = %+v", res)
 	}
-	handoff := e.handoff("# Executed", "done")
+	handoff := e.handoffWithCommits("# Executed", "- test: make retry fail | retry_test.go")
 	if !handoff.IsError || !strings.Contains(handoff.Text, coding.ErrEvidenceDeviations) || !strings.Contains(handoff.Text, "TestRetry") {
 		t.Fatalf("handoff = %+v, want the unmentioned regression violation", handoff)
 	}
@@ -238,7 +238,7 @@ func TestEvidenceGateStrictAcceptsMentionedRegression(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "TestRetry fails; accepted as a pre-existing local regression."
-	handoff := e.handoff(body, "done")
+	handoff := e.handoffWithCommits(body, "- test: make retry fail | retry_test.go")
 	if handoff.IsError || !handoff.Terminate {
 		t.Fatalf("handoff = %+v", handoff)
 	}

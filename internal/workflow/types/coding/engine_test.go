@@ -131,9 +131,10 @@ func TestGuidanceRefusalsNameActiveTools(t *testing.T) {
 		return blk
 	}
 
-	expectGuidance(t, call("read", map[string]any{"path": "retry.go"}), workflow.ErrReadResearchBlocked, workflow.NextDiscover, e.activeTools())
-	expectGuidance(t, call("ls", map[string]any{}), workflow.ErrListResearchBlocked, workflow.NextDiscover, e.activeTools())
-	expectGuidance(t, call("grep", map[string]any{"path": e.project}), workflow.ErrListResearchBlocked, workflow.NextDiscover, e.activeTools())
+	if blk := call("read", map[string]any{"path": "retry.go"}); blk != nil {
+		t.Fatalf("Research reading the project = %+v, want it allowed", blk)
+	}
+	expectGuidance(t, call("read", map[string]any{"path": filepath.Join(e.project, ".git", "config")}), workflow.ErrReadResearchBlocked, workflow.NextUseAllowed, e.activeTools())
 	expectGuidance(t, call("bash", map[string]any{"command": "ls"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 	expectGuidance(t, call("write", map[string]any{"path": "new.go", "content": "x"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 
@@ -153,7 +154,7 @@ func TestGuidanceMissingWorkspaceFile(t *testing.T) {
 	if blk == nil || !blk.Block {
 		t.Fatal("want a block for a missing workspace file")
 	}
-	want := "No such file in the workspace: missing.go. Use discover_worker to locate files."
+	want := "No such file in the workspace: missing.go. Find it with glob_files or grep_search."
 	if blk.Reason != want {
 		t.Fatalf("missing workspace read = %q, want %q", blk.Reason, want)
 	}

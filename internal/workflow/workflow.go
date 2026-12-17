@@ -185,15 +185,15 @@ func PlanTransition(stage int, outcome Outcome, recoveries int, override bool) T
 	return Transition{Kind: TransitionAdvance, Stage: stage + 1}
 }
 
-func HandoffProblem(stage int, outcome Outcome, discover, implement, scoutCapped bool) string {
+// HandoffProblem is what keeps a handoff from being saved. implemented says
+// the implementation worker ran, or that the run changed no project file and
+// so had nothing for it to do.
+func HandoffProblem(stage int, outcome Outcome, implemented bool) string {
 	if outcome == OutcomeFast && stage != StageResearch {
 		return ErrFastResearchOnly
 	}
-	if stage == StageExecute && outcome != OutcomeBlocked && !implement {
+	if stage == StageExecute && outcome != OutcomeBlocked && !implemented {
 		return ErrExecuteNeedsImplement
-	}
-	if stage == StageResearch && !discover && !(outcome == OutcomeBlocked && scoutCapped) {
-		return ErrResearchNeedsDiscover
 	}
 	if (stage == StageDesign || stage == StagePlan) && outcome == OutcomeDone {
 		return ErrMidStageCannotEnd
@@ -496,10 +496,7 @@ func NextStep(tool string, stage int, allowed []string) string {
 	}
 	switch stage {
 	case StageResearch:
-		if slices.Contains(allowed, ToolDiscoverWorker) {
-			return NextDiscover
-		}
-		return NextResearchOutside
+		return NextUseAllowed
 	case StageDesign, StagePlan:
 		return NextResearchHandoff
 	}

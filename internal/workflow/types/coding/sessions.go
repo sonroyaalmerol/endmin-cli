@@ -553,6 +553,11 @@ func (e *Engine) wantsWorkflow(text string) bool {
 }
 
 func (e *Engine) startStage(ctx context.Context, marker specpkg.Marker, carry workflow.State) (bool, error) {
+	if marker.Stage == workflow.StageExecute {
+		// What the run changes is told from this. A failure leaves no note,
+		// so the implementer's first pass tries again and reports it.
+		_ = e.recordBaseline(ctx, marker.ID)
+	}
 	data, err := json.Marshal(specpkg.Marker{ID: marker.ID, Stage: marker.Stage, Primary: e.host.Current()})
 	if err != nil {
 		return false, err
@@ -1103,9 +1108,12 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	if !ok {
 		return ToolResult{}, errors.New(workflow.ErrOutcomeInvalid)
 	}
-	discover := e.store.HasWorkerReceipt(host, marker.ID, string(specpkg.Scout.Spec().Stage))
-	implement := e.store.HasWorkerReceipt(host, marker.ID, string(specpkg.Implementer.Spec().Stage))
-	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement, saved.ScoutFailures >= workflow.MaxScoutFailures); problem != "" {
+	implemented := marker.Stage != workflow.StageExecute || e.store.HasWorkerReceipt(host, marker.ID, string(specpkg.Implementer.Spec().Stage))
+	if !implemented && e.baseline(marker.ID) != nil {
+		changed, err := e.runFiles(ctx, marker.ID)
+		implemented = err == nil && len(changed) == 0
+	}
+	if problem := workflow.HandoffProblem(marker.Stage, outcome, implemented); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
 	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fastReturnLabel(saved)); problem != "" {
