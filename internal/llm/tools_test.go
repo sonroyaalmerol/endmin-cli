@@ -591,3 +591,20 @@ func TestLoopReportsEachToolCallAndItsFailure(t *testing.T) {
 		t.Fatalf("result = %+v, want a failed result for the same call", result)
 	}
 }
+
+func TestAnUnsureJudgeDoesNotSendAStageBack(t *testing.T) {
+	for _, tc := range []struct {
+		sure bool
+		want spec.Verdict
+	}{{false, spec.VerdictAccept}, {true, spec.VerdictRevise}} {
+		models := testkit.NewFakePorts("", "")
+		models.CompleteFn = func(context.Context, spec.CompleteRequest) (spec.CompleteResponse, error) {
+			return scopeTextReply(fmt.Sprintf(`{"answers":[{"question":"verdict","answer":"revise","sure":%t,"reason":"misses a step"}]}`, tc.sure)), nil
+		}
+		checker := llm.NewScopeChecker(scopeConfig("zai/working"), models)
+		verdict, _, err := checker.Judge(t.Context(), "Refactor the scheduler", scopeOutput())
+		if err != nil || verdict != tc.want {
+			t.Fatalf("sure=%v: verdict = %q, %v; want %q", tc.sure, verdict, err, tc.want)
+		}
+	}
+}
