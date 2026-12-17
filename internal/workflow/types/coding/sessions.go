@@ -555,8 +555,10 @@ func (e *Engine) wantsWorkflow(text string) bool {
 func (e *Engine) startStage(ctx context.Context, marker specpkg.Marker, carry workflow.State) (bool, error) {
 	if marker.Stage == workflow.StageExecute {
 		// What the run changes is told from this. A failure leaves no note,
-		// so the implementer's first pass tries again and reports it.
-		_ = e.recordBaseline(ctx, marker.ID)
+		// so the implementer's first pass tries again.
+		if err := e.recordBaseline(ctx, marker.ID); err != nil {
+			e.host.Notify(specpkg.LevelWarning, strings.TrimSpace(fmt.Sprintf(baselineFailedFmt, err)))
+		}
 	}
 	data, err := json.Marshal(specpkg.Marker{ID: marker.ID, Stage: marker.Stage, Primary: e.host.Current()})
 	if err != nil {

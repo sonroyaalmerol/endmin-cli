@@ -21,16 +21,11 @@ func toolSignatures(tools []coding.MCPTool) string {
 	if len(tools) == 0 {
 		return ""
 	}
-	var b strings.Builder
-	b.WriteString(toolSignaturesHead)
+	lines := make([]string, 0, len(tools))
 	for _, tool := range tools {
-		b.WriteString("- ")
-		b.WriteString(tool.Name)
-		b.WriteByte('(')
-		b.WriteString(signatureArgs(tool.InputSchema))
-		b.WriteString(")\n")
+		lines = append(lines, "- "+tool.Name+"("+signatureArgs(tool.InputSchema)+")")
 	}
-	return b.String()
+	return toolSignaturesHead + strings.Join(lines, "\n") + "\n"
 }
 
 func signatureArgs(schema json.RawMessage) string {
