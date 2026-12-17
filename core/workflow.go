@@ -578,6 +578,11 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 		h.requestChange(name)
 		return nil
 	}
+	if name, ok := workflowAsked(text); ok {
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
+		h.requestSwitch(name)
+		return nil
+	}
 	// These two open questions of their own and work during a turn, so they do
 	// not wait in the queue.
 	if name, args, ok := parseCommand(text); ok && (name == CmdSwitchWorkflow || name == CmdSecrets || name == CmdInstructions || name == CmdMemory) {
