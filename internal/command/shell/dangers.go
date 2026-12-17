@@ -98,6 +98,13 @@ var dangers = []danger{
 		}) || slices.Contains(c.plain(), "rm") && c.has("--recursive")
 	}, "aws", "gcloud", "az", "gsutil", "doctl", "hcloud", "flyctl", "fly", "heroku", "vercel", "netlify", "wrangler", "s3cmd", "rclone"),
 	named("deletes a repository or a release for everyone", func(c Call) bool { return c.names("delete", "archive") }, "gh", "glab"),
+	named("shows a password or token of the user", func(c Call) bool {
+		return c.names("credential") && c.names("fill") || slices.ContainsFunc(c.plain(), func(word string) bool { return strings.HasPrefix(word, "credential-") })
+	}, "git"),
+	named("shows a password or token of the user", func(c Call) bool { return c.sub("git-credential") }, "endmin-cli"),
+	named("shows a password or token of the user", func(c Call) bool {
+		return c.sub("auth") && (c.names("token") || c.has("-t", "--show-token"))
+	}, "gh", "glab"),
 	named("takes a published version back", func(c Call) bool { return c.sub("unpublish", "yank") }, "npm", "pnpm", "yarn", "cargo", "gem"),
 	named("deletes every scheduled job", func(c Call) bool { return c.has("-r") }, "crontab"),
 	named("stops every process", func(c Call) bool { return c.names("-1") }, "kill"),
