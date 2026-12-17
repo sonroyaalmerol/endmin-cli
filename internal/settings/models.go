@@ -631,6 +631,14 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "github.client_id",
+		Doc:            "The client ID of an OAuth app of your own to sign in to GitHub with, by a code. It needs its device flow enabled, and is no secret.",
+		Kind:           KindString,
+		Default:        "",
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
 		Key:     "tailscale.enabled",
 		Doc:     "Put the daemon on your tailnet, so your other devices reach its terminal and web UI. The secret tailscale.authkey joins it without a login in the browser; otherwise endmin-cli daemon status shows the link to sign in with.",
 		Kind:    KindBool,

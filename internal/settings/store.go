@@ -25,8 +25,11 @@ const (
 	SecretBrave = "brave"
 	// SecretTailscale joins the daemon to a tailnet.
 	SecretTailscale = "tailscale.authkey"
-	secretPrefix    = "provider/"
-	filePerm        = 0o600
+	// SecretGitHub signs in to GitHub, where its own program gh does not.
+	SecretGitHub = "github.token"
+	gitPrefix    = "git/"
+	secretPrefix = "provider/"
+	filePerm     = 0o600
 
 	nsMeta                 = "meta"
 	nsValues               = "values"
@@ -396,9 +399,24 @@ func blankDoc(raw []byte) bool {
 	return trimmed == "" || trimmed == "null" || trimmed == "{}"
 }
 
+// GitSecretName is the secret that signs git in to host.
+func GitSecretName(host string) string { return gitPrefix + host }
+
+// CheckGitHost says what is wrong with the name of a git host, which may have
+// a port.
+func CheckGitHost(host string) error {
+	if host == "" || len(host) > 255 || strings.Trim(host, "abcdefghijklmnopqrstuvwxyz0123456789.-:[]") != "" {
+		return fmt.Errorf("settings: %q is no git host", host)
+	}
+	return nil
+}
+
 func checkSecretName(name string) error {
-	if name == SecretBrave || name == SecretTailscale {
+	if name == SecretBrave || name == SecretTailscale || name == SecretGitHub {
 		return nil
+	}
+	if host, ok := strings.CutPrefix(name, gitPrefix); ok {
+		return CheckGitHost(host)
 	}
 	rest, ok := strings.CutPrefix(name, secretPrefix)
 	if !ok {
