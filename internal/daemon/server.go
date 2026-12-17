@@ -1,0 +1,320 @@
+// Package daemon serves the runs of one Core to every frontend attached to
+// it, terminal or browser, on this machine or another, so they all see the
+// same runs. See package wire for the protocol.
+package daemon
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+)
+
+type Options struct {
+	Core     *core.Core
+	Settings *settings.Store
+	Config   *settings.ConfigService
+	Sessions *settings.SessionStore
+	AgentDir string
+	Home     string
+	Logger   *slog.Logger
+	// Poll is how often a topic is looked at for changes; zero is a second.
+	Poll time.Duration
+}
+
+type Server struct {
+	opts    Options
+	log     *slog.Logger
+	hub     *hub
+	wg      sync.WaitGroup
+	watched sync.Once
+}
+
+func New(opts Options) *Server {
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.DiscardHandler)
+	}
+	if opts.Poll <= 0 {
+		opts.Poll = time.Second
+	}
+	s := &Server{opts: opts, log: opts.Logger}
+	s.hub = newHub(s)
+	return s
+}
+
+// Serve answers every connection ln accepts until ctx ends. local says the
+// connections come from this machine.
+func (s *Server) Serve(ctx context.Context, ln net.Listener, local bool) error {
+	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	defer stop()
+	s.watched.Do(func() { s.wg.Go(func() { s.watchRuns(ctx) }) })
+	for {
+		nc, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			var temporary interface{ Temporary() bool }
+			if errors.As(err, &temporary) && temporary.Temporary() {
+				time.Sleep(50 * time.Millisecond)
+				continue
+			}
+			return err
+		}
+		s.wg.Go(func() { s.ServeConn(ctx, nc, local) })
+	}
+}
+
+// Wait returns once every connection ended.
+func (s *Server) Wait() {
+	s.wg.Wait()
+	s.hub.wait()
+}
+
+const (
+	// idleLimit ends a connection that sent nothing for this long; frontends
+	// ping well within it.
+	idleLimit = 90 * time.Second
+	// outQueue is how many frames wait for a slow link before the pushes of
+	// a run wait too, and then join what they carry.
+	outQueue = 64
+)
+
+// ServeConn speaks the protocol on nc until either side ends it.
+func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	c := &conn{
+		s:        s,
+		nc:       nc,
+		local:    local,
+		ctx:      ctx,
+		cancel:   cancel,
+		out:      make(chan []byte, outQueue),
+		inflight: map[uint64]context.CancelFunc{},
+		runs:     map[string]*attachment{},
+		journals: map[uint64]*settings.SessionJournal{},
+		logins:   map[string]settings.OAuthLogin{},
+		choices:  map[string][]settings.AccountChoice{},
+		ordered:  make(chan wire.Frame, outQueue),
+	}
+	var wg sync.WaitGroup
+	wg.Go(c.write)
+	wg.Go(c.inOrder)
+	err := c.read()
+	cancel()
+	_ = nc.Close()
+	wg.Wait()
+	c.wg.Wait()
+	c.cleanup()
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+		s.log.Debug("daemon: connection ended", "error", err)
+	}
+}
+
+type conn struct {
+	s      *Server
+	nc     net.Conn
+	local  bool
+	ctx    context.Context
+	cancel context.CancelFunc
+	out    chan []byte
+	// ordered are the requests that must happen in the order they came,
+	// such as two messages to one run.
+	ordered chan wire.Frame
+	wg      sync.WaitGroup
+
+	mu          sync.Mutex
+	hello       bool
+	inflight    map[uint64]context.CancelFunc
+	runs        map[string]*attachment
+	topics      []*topic
+	journals    map[uint64]*settings.SessionJournal
+	nextJournal uint64
+	logins      map[string]settings.OAuthLogin
+	choices     map[string][]settings.AccountChoice
+}
+
+func (c *conn) read() error {
+	dec := wire.NewDecoder(bufio.NewReaderSize(c.nc, 64<<10))
+	for {
+		if err := c.nc.SetReadDeadline(time.Now().Add(idleLimit)); err != nil {
+			return err
+		}
+		var frame wire.Frame
+		if err := dec.Decode(&frame); err != nil {
+			return err
+		}
+		if !c.hello && frame.Method != wire.Hello {
+			c.reply(frame, nil, errors.New("say hello first"))
+			continue
+		}
+		c.dispatch(frame)
+	}
+}
+
+// write sends what is queued, as many frames at once as are waiting.
+func (c *conn) write() {
+	w := bufio.NewWriterSize(c.nc, 64<<10)
+	for {
+		select {
+		case line := <-c.out:
+			if _, err := w.Write(line); err != nil {
+				c.cancel()
+				return
+			}
+			if len(c.out) > 0 {
+				continue
+			}
+			if err := w.Flush(); err != nil {
+				c.cancel()
+				return
+			}
+		case <-c.ctx.Done():
+			return
+		}
+	}
+}
+
+func (c *conn) send(frame wire.Frame) bool {
+	line, err := wire.Marshal(frame)
+	if err != nil {
+		c.s.log.Warn("daemon: encode a frame", "error", err)
+		return false
+	}
+	select {
+	case c.out <- line:
+		return true
+	case <-c.ctx.Done():
+		return false
+	}
+}
+
+func (c *conn) push(kind, key string, value any) bool {
+	data, err := wire.Marshal(value)
+	if err != nil {
+		c.s.log.Warn("daemon: encode a push", "push", kind, "error", err)
+		return false
+	}
+	return c.pushRaw(kind, key, data)
+}
+
+func (c *conn) pushRaw(kind, key string, data wire.Raw) bool {
+	return c.send(wire.Frame{Push: kind, Key: key, Data: data})
+}
+
+func (c *conn) notice(level, message string) {
+	c.push(wire.PushNotice, "", wire.Notice{Level: level, Message: message})
+}
+
+func (c *conn) reply(req wire.Frame, result any, err error) {
+	if req.ID == 0 {
+		if err != nil {
+			c.notice("error", err.Error())
+		}
+		return
+	}
+	frame := wire.Frame{ID: req.ID}
+	if err != nil {
+		frame.Error = wire.Fail(err)
+	} else {
+		data, encErr := wire.Marshal(result)
+		if encErr != nil {
+			frame.Error = wire.Fail(encErr)
+		} else {
+			frame.Result = data
+		}
+	}
+	c.send(frame)
+}
+
+// inOrder handles the ordered requests one after another.
+func (c *conn) inOrder() {
+	for {
+		select {
+		case frame := <-c.ordered:
+			result, err := c.handle(c.ctx, frame)
+			c.reply(frame, result, err)
+		case <-c.ctx.Done():
+			return
+		}
+	}
+}
+
+func (c *conn) dispatch(frame wire.Frame) {
+	switch frame.Method {
+	case wire.Hello, wire.Ping, wire.Cancel, wire.Unsubscribe, wire.RunDetach, wire.JournalWrite, wire.JournalClose:
+		result, err := c.handle(c.ctx, frame)
+		c.reply(frame, result, err)
+	case wire.RunSteer, wire.RunFollowUp, wire.RunPermit, wire.RunAnswer, wire.RunModel, wire.RunUnpin, wire.RunEffort,
+		wire.ConfigSet, wire.ConfigUnset, wire.ConfigSetChain, wire.ConfigResetChain, wire.ConfigResetChains:
+		select {
+		case c.ordered <- frame:
+		case <-c.ctx.Done():
+		}
+	default:
+		ctx, cancel := context.WithCancel(c.ctx)
+		if frame.ID != 0 {
+			c.mu.Lock()
+			c.inflight[frame.ID] = cancel
+			c.mu.Unlock()
+		}
+		c.wg.Go(func() {
+			defer cancel()
+			result, err := c.handle(ctx, frame)
+			if frame.ID != 0 {
+				c.mu.Lock()
+				delete(c.inflight, frame.ID)
+				c.mu.Unlock()
+			}
+			if ctx.Err() != nil && c.ctx.Err() == nil {
+				err = wire.ErrCanceled
+			}
+			c.reply(frame, result, err)
+			if attached, ok := result.(wire.Attached); ok && err == nil {
+				c.follow(attached.RunID)
+			}
+		})
+	}
+}
+
+func (c *conn) cleanup() {
+	c.mu.Lock()
+	runs := c.runs
+	c.runs = map[string]*attachment{}
+	topics := c.topics
+	c.topics = nil
+	journals := c.journals
+	c.journals = map[uint64]*settings.SessionJournal{}
+	c.mu.Unlock()
+	for _, a := range runs {
+		a.stop()
+	}
+	for _, t := range topics {
+		t.leave(c)
+	}
+	for _, journal := range journals {
+		if err := journal.Close(false); err != nil {
+			c.s.log.Warn("daemon: close a journal", "error", err)
+		}
+	}
+}
+
+func decode[T any](frame wire.Frame) (T, error) {
+	var params T
+	if len(frame.Params) == 0 {
+		return params, nil
+	}
+	if err := wire.Unmarshal(frame.Params, &params); err != nil {
+		return params, fmt.Errorf("%s: %w", frame.Method, err)
+	}
+	return params, nil
+}

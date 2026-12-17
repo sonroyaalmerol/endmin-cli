@@ -1,0 +1,302 @@
+package daemon_test
+
+import (
+	"context"
+	"log/slog"
+	"net"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/daemon"
+	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/client"
+	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+)
+
+type env struct {
+	server *daemon.Server
+	core   *core.Core
+	store  *settings.Store
+	ctx    context.Context
+
+	mu    sync.Mutex
+	conns []net.Conn
+	// delay is how long each write takes to reach the other side.
+	delay time.Duration
+}
+
+func newEnv(t *testing.T, script testkit.Script) *env {
+	t.Helper()
+	agentDir := t.TempDir()
+	store, err := settings.Open(agentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	starter := testkit.NewACPHost()
+	starter.SetScript(script)
+	c, err := core.New(core.WithAgentDir(agentDir), core.WithStarter(starter.Starter()), core.WithSettings(store),
+		core.WithLogger(slog.New(slog.DiscardHandler)), core.WithCancelGrace(500*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &env{core: c, store: store, ctx: ctx}
+	e.server = daemon.New(daemon.Options{
+		Core:     c,
+		Settings: store,
+		Config:   settings.NewConfigService(store, agentDir, t.TempDir(), nil),
+		Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
+		AgentDir: agentDir,
+		Poll:     50 * time.Millisecond,
+	})
+	t.Cleanup(func() {
+		cancel()
+		e.server.Wait()
+		_ = c.Close(context.Background())
+	})
+	return e
+}
+
+// dial links a frontend to the daemon over a pipe, slowed by e.delay.
+func (e *env) dial(ctx context.Context) (net.Conn, error) {
+	near, far := net.Pipe()
+	e.mu.Lock()
+	delay := e.delay
+	e.conns = append(e.conns, near)
+	e.mu.Unlock()
+	if delay > 0 {
+		near = slow(near, delay)
+	}
+	go e.server.ServeConn(e.ctx, far, true)
+	return near, nil
+}
+
+// drop cuts every link, as a network would.
+func (e *env) drop() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, c := range e.conns {
+		_ = c.Close()
+	}
+	e.conns = nil
+}
+
+func (e *env) client(t *testing.T) *client.Client {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := client.Dial(ctx, client.Options{Dial: e.dial, Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// slow delays what is written on conn by delay, as a long link does.
+func slow(conn net.Conn, delay time.Duration) net.Conn {
+	inner, outer := net.Pipe()
+	go func() {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := inner.Read(buf)
+			if err != nil {
+				_ = conn.Close()
+				return
+			}
+			chunk := append([]byte(nil), buf[:n]...)
+			time.Sleep(delay)
+			if _, err := conn.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := conn.Read(buf)
+			if err != nil {
+				_ = inner.Close()
+				return
+			}
+			chunk := append([]byte(nil), buf[:n]...)
+			time.Sleep(delay)
+			if _, err := inner.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	return outer
+}
+
+func collect(t *testing.T, s interface{ Events() <-chan core.Event }, until string, timeout time.Duration) []core.Event {
+	t.Helper()
+	var out []core.Event
+	deadline := time.After(timeout)
+	for {
+		select {
+		case event, ok := <-s.Events():
+			if !ok {
+				t.Fatalf("stream ended before %s", until)
+			}
+			out = append(out, event)
+			if event.Type == until {
+				return out
+			}
+		case <-deadline:
+			t.Fatalf("no %s within %s; got %d events", until, timeout, len(out))
+		}
+	}
+}
+
+func checkSequence(t *testing.T, events []core.Event) {
+	t.Helper()
+	var last uint64
+	for _, event := range events {
+		if event.Seq <= last {
+			t.Fatalf("event %s has seq %d after %d", event.Type, event.Seq, last)
+		}
+		last = event.Seq
+	}
+}
+
+func TestTwoFrontendsSeeTheSameRun(t *testing.T) {
+	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
+	first, second := e.client(t), e.client(t)
+	ctx := context.Background()
+	if err := second.Watch(ctx, wire.TopicRuns, ""); err != nil {
+		t.Fatal(err)
+	}
+	run, err := first.Start(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstEvents := collect(t, run.Subscribe(), "turn_end", 10*time.Second)
+	checkSequence(t, firstEvents)
+	testkit.WaitFor(t, 5*time.Second, func() bool { return len(second.Runs()) == 1 }, "the run in the other frontend's list")
+	if got := second.Runs()[0]; got.RunID != run.ID() || got.Info.Text != "Ship the parser rewrite" {
+		t.Fatalf("other frontend's run = %+v", got)
+	}
+	other, err := second.Attach(ctx, run.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondEvents := collect(t, other.Subscribe(), "turn_end", 10*time.Second)
+	checkSequence(t, secondEvents)
+	kinds := func(events []core.Event) map[string]bool {
+		out := map[string]bool{}
+		for _, event := range events {
+			out[event.Type] = true
+		}
+		return out
+	}
+	for kind := range kinds(firstEvents) {
+		if !kinds(secondEvents)[kind] {
+			t.Errorf("the frontend that attached late has no %s", kind)
+		}
+	}
+	text := func(events []core.Event) string {
+		var out string
+		for _, event := range events {
+			if piece, ok := wire.ChunkText(event); ok && event.Type == "message_chunk" {
+				out += piece
+			}
+		}
+		return out
+	}
+	if a, b := text(firstEvents), text(secondEvents); a != b || a == "" {
+		t.Fatalf("streamed text = %q and %q, want the same", a, b)
+	}
+	if other.State().RunID != run.ID() {
+		t.Fatalf("state = %+v", other.State())
+	}
+}
+
+func TestALinkThatDropsPicksUpWhereItLeftOff(t *testing.T) {
+	e := newEnv(t, testkit.Script{Delay: 30 * time.Millisecond, MessageChunks: []string{"one ", "two ", "three ", "four ", "five"}})
+	c := e.client(t)
+	run, err := c.Start(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := run.Subscribe()
+	got := collect(t, stream, "turn_start", 10*time.Second)
+	e.drop()
+	got = append(got, collect(t, stream, "turn_end", 15*time.Second)...)
+	checkSequence(t, got)
+	var text string
+	for _, event := range got {
+		if piece, ok := wire.ChunkText(event); ok && event.Type == "message_chunk" {
+			text += piece
+		}
+	}
+	if want := "one two three four five"; text != want {
+		t.Fatalf("text across the drop = %q, want %q", text, want)
+	}
+}
+
+func TestReadsNeverWaitOnASlowLink(t *testing.T) {
+	e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
+	e.delay = 150 * time.Millisecond
+	c := e.client(t)
+	ctx := context.Background()
+	if err := c.Watch(ctx, wire.TopicConfig, ""); err != nil {
+		t.Fatal(err)
+	}
+	run, err := c.Start(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := c.ConfigService()
+	start := time.Now()
+	for range 100 {
+		_ = run.State()
+		_ = run.Activity()
+		_ = run.Checkpoint()
+		if _, err := cfg.Settings(); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = cfg.Chains()
+	}
+	if took := time.Since(start); took > 50*time.Millisecond {
+		t.Fatalf("500 reads took %s over a link with 300ms round trips", took)
+	}
+
+	// A write shows at once, before the daemon has it.
+	start = time.Now()
+	if _, err := cfg.Set("default.effort", "high"); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 20*time.Millisecond {
+		t.Fatalf("a write took %s", took)
+	}
+	if value := settingValue(t, cfg, "default.effort"); value != "high" {
+		t.Fatalf("value right after the write = %q, want high", value)
+	}
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		value, err := e.store.String("default.effort")
+		return err == nil && value == "high"
+	}, "the daemon to store the write")
+}
+
+func settingValue(t *testing.T, cfg interface {
+	Settings() ([]settings.Entry, error)
+}, key string) string {
+	t.Helper()
+	entries, err := cfg.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Key == key {
+			return entry.Value
+		}
+	}
+	t.Fatalf("no setting %s", key)
+	return ""
+}
