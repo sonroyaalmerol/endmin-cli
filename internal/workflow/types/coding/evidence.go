@@ -588,8 +588,10 @@ func evidenceSummary(rec evidenceRecord, report workflow.CheckReport, delta *wor
 		for _, diag := range result.Diags {
 			lines = append(lines, fmt.Sprintf("- fail %s %s:%d %s", result.Name, diag.File, diag.Line, diag.Msg))
 		}
-		for _, frame := range result.Frames {
-			lines = append(lines, fmt.Sprintf("- frame %s:%d", frame.File, frame.Line))
+		if !result.Passed {
+			for _, frame := range result.Frames {
+				lines = append(lines, fmt.Sprintf("- frame %s:%d", frame.File, frame.Line))
+			}
 		}
 		if result.Error != "" {
 			lines = append(lines, "- error "+result.Name+" "+result.Error)

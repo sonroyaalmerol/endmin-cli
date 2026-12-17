@@ -367,3 +367,15 @@ func TestScoutRejectsHiddenAndIgnoredPaths(t *testing.T) {
 		t.Fatalf("ScoutFiles = %q (%v)", files, err)
 	}
 }
+
+func TestAPassingCheckListsNoStackFrames(t *testing.T) {
+	frames := []workflow.Frame{{File: "a_test.go", Line: 12}, {File: "b_test.go", Line: 40}}
+	report := workflow.CheckReport{Results: []workflow.CheckResult{
+		{Name: "go-test", Passed: true, Frames: frames},
+		{Name: "go-vet", Passed: false, Frames: frames[:1]},
+	}}
+	summary := evidenceSummary(evidenceRecord{ID: "ev-1", Kind: "check"}, report, nil)
+	if got := strings.Count(summary, "- frame "); got != 1 {
+		t.Fatalf("summary lists %d frames, want only the failing check's one:\n%s", got, summary)
+	}
+}
