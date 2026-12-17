@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 )
 
 const gitTimeout = 2 * time.Minute
@@ -48,6 +49,9 @@ type command struct {
 func (c command) git(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
+	if !gitx.UsesCLI() {
+		return runPlumb(ctx, c, args)
+	}
 	// Neither hooks nor a monitor the user configured for their own work.
 	argv := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"}, args...)
 	cmd := exec.CommandContext(ctx, "git", argv...)
