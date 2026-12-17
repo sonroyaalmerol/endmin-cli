@@ -21,8 +21,10 @@ irm https://raw.githubusercontent.com/sonroyaalmerol/endmin-cli/main/install.ps1
 Or build it yourself with Go:
 
 ```sh
-go build ./cmd/endmin-cli
+go build -tags kustomize_disable_go_plugin_support ./cmd/endmin-cli
 ```
+
+The tag leaves out kustomize's loader for Go plugins, which endmin never uses and which makes the binary about a fifth larger.
 
 The installers check the release checksums. Set `ENDMIN_VERSION` to pick a version and `ENDMIN_INSTALL_DIR` to pick a folder.
 

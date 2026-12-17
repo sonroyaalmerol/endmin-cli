@@ -33,8 +33,8 @@ jobs:
 
       - name: Build binaries
         run: |
-          go build ./cmd/endmin-cli
-          go build ./cmd/endmin-web
+          go build -tags kustomize_disable_go_plugin_support ./cmd/endmin-cli
+          go build -tags kustomize_disable_go_plugin_support ./cmd/endmin-web
 
       - name: Check pipeline stdlib-only invariant
         if: runner.os == 'Linux'
@@ -73,6 +73,6 @@ jobs:
           )
           for target in "${targets[@]}"; do
             read -r goos goarch <<< "$target"
-            GOOS="$goos" GOARCH="$goarch" go build -o /dev/null ./cmd/endmin-cli
-            GOOS="$goos" GOARCH="$goarch" go build -o /dev/null ./cmd/endmin-web
+            GOOS="$goos" GOARCH="$goarch" go build -tags kustomize_disable_go_plugin_support -o /dev/null ./cmd/endmin-cli
+            GOOS="$goos" GOARCH="$goarch" go build -tags kustomize_disable_go_plugin_support -o /dev/null ./cmd/endmin-web
           done
