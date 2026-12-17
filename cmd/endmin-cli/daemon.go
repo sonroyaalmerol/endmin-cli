@@ -147,6 +147,7 @@ func serveOnce(args []string) (err error) {
 		core.WithSettings(store),
 		core.WithAgentDir(agentDir),
 		core.WithAgyPath(agyPath),
+		core.WithRunStore(),
 	}
 	model := spec.NormalizeModelKey(cfg.model)
 	if acpTarget != "" {
@@ -216,6 +217,17 @@ func serveOnce(args []string) (err error) {
 	var wg sync.WaitGroup
 	serveErr := make(chan error, 2)
 	wg.Go(func() { serveErr <- server.Serve(serveCtx, ln, true) })
+	// The runs going on when the daemon stopped last start again, while
+	// frontends can already attach.
+	wg.Go(func() {
+		restored, err := c.RestoreLive(serveCtx)
+		if err != nil {
+			logger.Warn("restore the runs that were going on", "error", err)
+		}
+		if len(restored) > 0 {
+			logger.Info("restored the runs that were going on", "runs", len(restored))
+		}
+	})
 	if !cfg.noWeb {
 		web, err := startWeb(serveCtx, c, store, agentDir, home, agySource, logger, ask)
 		if err != nil {

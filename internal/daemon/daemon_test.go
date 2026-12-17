@@ -52,11 +52,11 @@ func newEnv(t *testing.T, script testkit.Script) *env {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &env{core: c, store: store, ctx: ctx}
 	e.server = daemon.New(daemon.Options{
-		Core:     c,
-		Settings: store,
-		Config:   settings.NewConfigService(store, agentDir, t.TempDir(), nil),
-		Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
-		AgentDir: agentDir,
+		Core:      c,
+		Settings:  store,
+		Config:    settings.NewConfigService(store, agentDir, t.TempDir(), nil),
+		Sessions:  &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
+		AgentDir:  agentDir,
 		Poll:      50 * time.Millisecond,
 		ReapEvery: 50 * time.Millisecond,
 		Stop:      func() { e.stopped.Store(true) },
