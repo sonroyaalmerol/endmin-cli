@@ -58,6 +58,8 @@ const (
 	PushWorkspace = "workspace"
 	// PushSessions carries Sessions whenever the saved sessions changed.
 	PushSessions = "sessions"
+	// PushSetup carries a setup.Status whenever the setup moved on.
+	PushSetup = "setup"
 	// PushNotice carries a Notice: something that failed after the frontend
 	// stopped waiting for it, such as a write it was told would be done.
 	PushNotice = "notice"
@@ -136,6 +138,21 @@ const (
 	JournalClose   = "journal.close"
 
 	FSFiles = "fs.files"
+
+	// The setup is drawn from its topic. SetupStart takes a step, and
+	// SetupAnswer answers the question it then has.
+	SetupStart  = "setup.start"
+	SetupAnswer = "setup.answer"
+	// SetupLeave puts a step off, and SetupSkip says it is not wanted.
+	SetupLeave = "setup.leave"
+	SetupSkip  = "setup.skip"
+	// SetupSeen says the user has been through it.
+	SetupSeen = "setup.seen"
+
+	// GitSignIn answers git's question for a password, and GitRefused says
+	// one did not work. Only frontends of the daemon's machine may ask.
+	GitSignIn  = "git.sign_in"
+	GitRefused = "git.refused"
 )
 
 // Topics.
@@ -144,6 +161,7 @@ const (
 	TopicConfig    = "config"
 	TopicSessions  = "sessions"
 	TopicWorkspace = "workspace"
+	TopicSetup     = "setup"
 )
 
 // HelloParams opens a connection.
@@ -218,6 +236,21 @@ type Tailnet struct {
 	URL  string `json:"url,omitempty"`
 	// LoginURL is where to sign it in while it is not up.
 	LoginURL string `json:"loginUrl,omitempty"`
+}
+
+// SetupParams name a step, and answer its question.
+type SetupParams struct {
+	Step     string `json:"step"`
+	Question string `json:"question,omitempty"`
+	Value    string `json:"value,omitempty"`
+}
+
+// GitCredential is how git signs in to a host.
+type GitCredential struct {
+	Host       string `json:"host"`
+	Repository string `json:"repository,omitempty"`
+	User       string `json:"user,omitempty"`
+	Password   string `json:"password,omitempty"`
 }
 
 // Port is where a daemon answers frontends of other machines.

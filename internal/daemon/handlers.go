@@ -88,6 +88,12 @@ func (c *conn) handle(ctx context.Context, frame wire.Frame) (any, error) {
 	if strings.HasPrefix(frame.Method, "config.") {
 		return c.handleConfig(ctx, frame)
 	}
+	if strings.HasPrefix(frame.Method, "setup.") {
+		return c.handleSetup(ctx, frame)
+	}
+	if strings.HasPrefix(frame.Method, "git.") {
+		return c.handleGit(ctx, frame)
+	}
 	if strings.HasPrefix(frame.Method, "metrics.") {
 		return c.handleMetrics(frame)
 	}
@@ -387,8 +393,7 @@ func (s *Server) config(_ context.Context) wire.Config {
 	svc := s.opts.Config
 	out := wire.Config{Errors: map[string]string{}}
 	if s.opts.Tailnet != nil {
-		place := s.opts.Tailnet()
-		out.Tailnet = &place
+		out.Tailnet = s.opts.Tailnet()
 	}
 	if svc == nil {
 		out.Errors["settings"] = errNoConfig.Error()

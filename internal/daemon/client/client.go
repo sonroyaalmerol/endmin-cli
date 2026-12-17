@@ -60,6 +60,8 @@ type Client struct {
 	rtt     time.Duration
 
 	notices chan tui.Notice
+	// setupMoved wakes whoever draws the setup.
+	setupMoved chan struct{}
 }
 
 type link struct {
@@ -90,15 +92,16 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 	}
 	cctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	c := &Client{
-		opts:    opts,
-		log:     opts.Logger,
-		ctx:     cctx,
-		cancel:  cancel,
-		up:      make(chan struct{}),
-		pending: map[uint64]func(wire.Frame){},
-		runs:    map[string]*Run{},
-		mirrors: map[string]*mirror{},
-		notices: make(chan tui.Notice, 64),
+		opts:       opts,
+		log:        opts.Logger,
+		ctx:        cctx,
+		cancel:     cancel,
+		up:         make(chan struct{}),
+		pending:    map[uint64]func(wire.Frame){},
+		runs:       map[string]*Run{},
+		mirrors:    map[string]*mirror{},
+		notices:    make(chan tui.Notice, 64),
+		setupMoved: make(chan struct{}, 1),
 	}
 	l, err := c.connect(ctx)
 	if err != nil {
@@ -502,7 +505,7 @@ func (c *Client) pushed(frame wire.Frame) {
 		if wire.Unmarshal(frame.Data, &notice) == nil {
 			c.notice(notice.Level, notice.Message)
 		}
-	case wire.PushRuns, wire.PushConfig, wire.PushSessions, wire.PushWorkspace:
+	case wire.PushRuns, wire.PushConfig, wire.PushSessions, wire.PushWorkspace, wire.PushSetup:
 		c.mu.Lock()
 		m := c.mirrors[mirrorKey(topicOf(frame.Push), frame.Key)]
 		c.mu.Unlock()
@@ -520,6 +523,8 @@ func topicOf(push string) string {
 		return wire.TopicConfig
 	case wire.PushSessions:
 		return wire.TopicSessions
+	case wire.PushSetup:
+		return wire.TopicSetup
 	}
 	return wire.TopicWorkspace
 }

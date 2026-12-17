@@ -7,6 +7,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/setup"
 )
 
 // mirror is the copy of a topic the daemon keeps current.
@@ -16,6 +17,8 @@ type mirror struct {
 
 	mu    sync.Mutex
 	value any
+	// moved is told of every new value.
+	moved chan struct{}
 	// edits are changes the frontend made, laid over the daemon's value
 	// until a value pushed after the daemon took them has them already.
 	edits []*edit
@@ -43,6 +46,12 @@ func (m *mirror) set(raw wire.Raw) {
 	}
 	m.edits = kept
 	m.mu.Unlock()
+	if m.moved != nil {
+		select {
+		case m.moved <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (m *mirror) get() any {
@@ -96,6 +105,9 @@ func (c *Client) watch(ctx context.Context, params wire.TopicParams) (*mirror, e
 		return m, nil
 	}
 	m = &mirror{params: params, decode: decoderFor(params.Topic)}
+	if params.Topic == wire.TopicSetup {
+		m.moved = c.setupMoved
+	}
 	c.mirrors[id] = m
 	c.mu.Unlock()
 	if err := c.subscribe(ctx, m); err != nil {
@@ -142,6 +154,8 @@ func decoderFor(topic string) func(wire.Raw) (any, error) {
 		return decodeAs[wire.Config]
 	case wire.TopicSessions:
 		return decodeAs[wire.Sessions]
+	case wire.TopicSetup:
+		return decodeAs[setup.Status]
 	}
 	return decodeAs[wire.Workspace]
 }

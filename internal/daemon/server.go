@@ -19,6 +19,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/setup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/setup/steps"
 )
 
 type Options struct {
@@ -35,8 +37,11 @@ type Options struct {
 	// serves none.
 	Viewers  *preview.Viewers
 	Previews *preview.Service
+	// Setup takes the user through what is missing, and Git signs git in.
+	Setup *setup.Engine
+	Git   *steps.Credentials
 	// Tailnet tells where the daemon is on the tailnet; nil when it is not to be.
-	Tailnet func() wire.Tailnet
+	Tailnet func() *wire.Tailnet
 	// Stop ends the daemon when a frontend asks it to; nil refuses.
 	Stop func()
 	// Build is the daemon's release, told to frontends.
@@ -378,7 +383,8 @@ func (c *conn) dispatch(frame wire.Frame) {
 		result, err := c.handle(c.ctx, frame)
 		c.reply(frame, result, err)
 	case wire.RunSteer, wire.RunFollowUp, wire.RunPermit, wire.RunAnswer, wire.RunModel, wire.RunUnpin, wire.RunEffort, wire.RunRename, wire.RunSteeringMode, wire.RunFollowUpMode,
-		wire.ConfigSet, wire.ConfigUnset, wire.ConfigSetChain, wire.ConfigResetChain, wire.ConfigResetChains:
+		wire.ConfigSet, wire.ConfigUnset, wire.ConfigSetChain, wire.ConfigResetChain, wire.ConfigResetChains,
+		wire.SetupStart, wire.SetupAnswer, wire.SetupLeave, wire.SetupSkip, wire.SetupSeen:
 		select {
 		case c.ordered <- frame:
 		case <-c.ctx.Done():

@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/setup"
 )
 
 // hub keeps one reader per topic, however many connections watch it.
@@ -215,6 +216,13 @@ func (h *hub) reader(params wire.TopicParams) (func(context.Context) (any, error
 		return func(ctx context.Context) (any, error) { return s.config(ctx), nil }, wire.PushConfig, 2 * poll, nil
 	case wire.TopicSessions:
 		return func(context.Context) (any, error) { return s.sessions() }, wire.PushSessions, 2 * poll, nil
+	case wire.TopicSetup:
+		return func(context.Context) (any, error) {
+			if s.opts.Setup == nil {
+				return setup.Status{Ready: true}, nil
+			}
+			return s.opts.Setup.Status(), nil
+		}, wire.PushSetup, poll, nil
 	case wire.TopicWorkspace:
 		if params.Key == "" {
 			return nil, "", 0, errors.New("a workspace needs its folder")
