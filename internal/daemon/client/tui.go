@@ -24,6 +24,7 @@ func (c *Client) Backend() tui.Backend { return backend{c} }
 var (
 	_ tui.Attacher = backend{}
 	_ tui.Detacher = runner{}
+	_ tui.Renamer  = runner{}
 )
 
 type backend struct{ c *Client }
@@ -41,6 +42,22 @@ func (b backend) Live() []core.State { return b.c.Runs() }
 
 func (b backend) Attach(ctx context.Context, runID string) (tui.Runner, error) {
 	run, err := b.c.Attach(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	return runner{run}, nil
+}
+
+// Stored are the saved runs, as the daemon last said.
+func (b backend) Stored(cwd string, all bool) []core.StoredRun {
+	if all {
+		return b.c.Sessions().Runs
+	}
+	return b.c.Workspace(cwd).Runs
+}
+
+func (b backend) Restore(ctx context.Context, runID string) (tui.Runner, error) {
+	run, err := b.c.Restore(ctx, runID)
 	if err != nil {
 		return nil, err
 	}

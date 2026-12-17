@@ -207,6 +207,10 @@ func (a *ui) openJournal(title string) {
 	if store == nil || a.journal != nil {
 		return
 	}
+	if _, kept := a.opts.Backend.(Attacher); kept {
+		// The daemon keeps the run, for every frontend to resume.
+		return
+	}
 	journal, err := store.Create(a.opts.Cwd, a.opts.AddDirs, title)
 	if err != nil {
 		a.notice("warning", "session persistence disabled: "+err.Error())
@@ -289,6 +293,9 @@ func (a *ui) initialResume() tea.Cmd {
 	}
 	if live := a.liveRuns(a.opts.Cwd, false); len(live) > 0 {
 		return a.attachRun(live[0].RunID)
+	}
+	if stored := a.storedRuns(a.opts.Cwd, false); len(stored) > 0 {
+		return a.restoreRun(stored[0])
 	}
 	latest, err := store.Latest(a.opts.Cwd)
 	if err != nil {
@@ -543,13 +550,17 @@ func (a *ui) openResumeSelector(all bool) {
 		return
 	}
 	live := a.liveRuns(a.opts.Cwd, all)
-	if len(infos)+len(live) == 0 {
+	stored := a.storedRuns(a.opts.Cwd, all)
+	if len(infos)+len(live)+len(stored) == 0 {
 		a.notice("info", "no sessions")
 		return
 	}
-	items := make([]DialogItem, 0, len(live)+len(infos))
+	items := make([]DialogItem, 0, len(live)+len(stored)+len(infos))
 	for _, state := range live {
 		items = append(items, DialogItem{ID: liveRunPrefix + state.RunID, Label: liveRunLabel(state)})
+	}
+	for _, run := range stored {
+		items = append(items, DialogItem{ID: storedRunPrefix + run.ID, Label: storedRunLabel(run)})
 	}
 	for _, info := range infos {
 		label := sessionLabel(info)

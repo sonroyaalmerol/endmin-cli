@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -65,6 +66,50 @@ func truncateLabel(text string, limit int) string {
 	return string(runes[:limit-1]) + "…"
 }
 
+// storedRunPrefix marks a saved run, among the sessions to resume.
+const storedRunPrefix = "saved:"
+
+// storedRuns are the saved runs not going on, of cwd or every folder.
+func (a *ui) storedRuns(cwd string, all bool) []core.StoredRun {
+	attacher, ok := a.opts.Backend.(Attacher)
+	if !ok {
+		return nil
+	}
+	return attacher.Stored(cwd, all)
+}
+
+func storedRunLabel(run core.StoredRun) string {
+	title := strings.TrimSpace(run.Title)
+	if title == "" {
+		title = strings.TrimSpace(firstLine(run.Info.Text))
+	}
+	if title == "" {
+		title = "untitled"
+	}
+	return strings.Join([]string{truncateLabel(title, 60), relativeTime(run.Updated), run.Info.Cwd}, " · ")
+}
+
+func (a *ui) restoreRunID(runID string) tea.Cmd {
+	for _, run := range a.storedRuns(a.opts.Cwd, true) {
+		if run.ID == runID {
+			return a.restoreRun(run)
+		}
+	}
+	return a.restoreRun(core.StoredRun{ID: runID})
+}
+
+// restoreRun starts a saved run again in the daemon and follows it, from
+// its start.
+func (a *ui) restoreRun(run core.StoredRun) tea.Cmd {
+	attacher, ok := a.opts.Backend.(Attacher)
+	if !ok {
+		return nil
+	}
+	return a.followRun(run.Info, run.Title, func(ctx context.Context) (Runner, error) {
+		return attacher.Restore(ctx, run.ID)
+	})
+}
+
 // attachRun shows the run that goes on in the daemon, as it went from its
 // start, and follows it from there. The run the terminal showed before goes
 // on without it.
@@ -80,6 +125,14 @@ func (a *ui) attachRun(runID string) tea.Cmd {
 			info = state.Info
 		}
 	}
+	return a.followRun(info, "", func(ctx context.Context) (Runner, error) {
+		return attacher.Attach(ctx, runID)
+	})
+}
+
+// followRun leaves the run the terminal shows, shows the one open gets, as it
+// went from its start, and follows it from there.
+func (a *ui) followRun(info core.RunInfo, title string, open func(context.Context) (Runner, error)) tea.Cmd {
 	leave := a.leaveRunCmd()
 	a.settleTranscript()
 	a.closeJournal(true)
@@ -89,13 +142,14 @@ func (a *ui) attachRun(runID string) tea.Cmd {
 	a.applySessionHeader(settings.SessionHeader{Cwd: info.Cwd, AddDirs: info.AddDirs})
 	a.tr.SetHeader(a.header())
 	a.follow = true
+	a.sessionName = title
 	if text := strings.TrimSpace(info.Text); text != "" {
 		a.tr.PushUser(text)
 	}
 	a.startPend = true
 	ctx, gen := a.ctx, a.gen
 	attach := func() tea.Msg {
-		run, err := attacher.Attach(ctx, runID)
+		run, err := open(ctx)
 		if err != nil {
 			return runErrMsg{err: err, gen: gen}
 		}

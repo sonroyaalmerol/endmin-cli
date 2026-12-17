@@ -16,6 +16,13 @@ type daemonRun struct {
 	*fakeRun
 	mu       sync.Mutex
 	detached int
+	title    string
+}
+
+func (r *daemonRun) Rename(title string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.title = title
 }
 
 func (r *daemonRun) Detach() {
@@ -34,9 +41,28 @@ func (r *daemonRun) detaches() int {
 type daemonBackend struct {
 	*fakeBackend
 	live     []core.State
+	stored   []core.StoredRun
 	run      *daemonRun
 	mu       sync.Mutex
 	attached []string
+	restored []string
+}
+
+func (b *daemonBackend) Stored(cwd string, all bool) []core.StoredRun {
+	var out []core.StoredRun
+	for _, run := range b.stored {
+		if all || run.Info.Cwd == cwd {
+			out = append(out, run)
+		}
+	}
+	return out
+}
+
+func (b *daemonBackend) Restore(_ context.Context, runID string) (Runner, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.restored = append(b.restored, runID)
+	return b.run, nil
 }
 
 func (b *daemonBackend) StartRun(ctx context.Context, task core.Task) (Runner, error) {
@@ -117,5 +143,55 @@ func TestResumeListsTheRunsGoingOn(t *testing.T) {
 	item, ok := sel.Selected()
 	if !ok || item.ID != liveRunPrefix+"r1" || !strings.Contains(item.Label, "waiting for you") {
 		t.Fatalf("first item = %+v, want the run waiting for the user", item)
+	}
+}
+
+func TestContinueRestoresTheSavedRunOfTheFolder(t *testing.T) {
+	cwd := "/home/tester/project"
+	m, backend := newDaemonApp(t, Options{Cwd: cwd, Continue: true, Sessions: LocalSessions(&settings.SessionStore{Dir: t.TempDir()})})
+	backend.stored = []core.StoredRun{{ID: "kept", Title: "parser", Info: core.RunInfo{Text: "Ship the parser rewrite", Cwd: cwd}, Updated: time.Now()}}
+	m = drain(t, m, m.initialResume())
+	if len(backend.restored) != 1 || backend.restored[0] != "kept" {
+		t.Fatalf("restored = %v, want the saved run of the folder", backend.restored)
+	}
+	if m.run == nil || m.sessionName != "parser" {
+		t.Fatalf("run = %v, name = %q", m.run, m.sessionName)
+	}
+}
+
+func TestADaemonKeepsTheSessionNotTheTerminal(t *testing.T) {
+	dir := t.TempDir()
+	m, backend := newDaemonApp(t, Options{Sessions: LocalSessions(&settings.SessionStore{Dir: dir})})
+	m = startTestRun(t, m)
+	if m.journal != nil {
+		t.Fatal("the terminal opened a journal of its own for a run the daemon keeps")
+	}
+	m = runCommandText(t, m, "/name parser")
+	backend.run.mu.Lock()
+	title := backend.run.title
+	backend.run.mu.Unlock()
+	if title != "parser" {
+		t.Fatalf("run title = %q, want parser", title)
+	}
+}
+
+func runCommandText(t *testing.T, m Model, text string) Model {
+	t.Helper()
+	m.ed.setValue(text)
+	return step(t, m, enterKey())
+}
+
+func TestResumeListsSavedRunsAfterTheOnesGoingOn(t *testing.T) {
+	live := core.State{RunID: "r1", Status: core.StatusRunning, Info: core.RunInfo{Text: "going", Cwd: "/home/tester/project", Started: time.Now()}}
+	m, backend := newDaemonApp(t, Options{Sessions: LocalSessions(&settings.SessionStore{Dir: t.TempDir()})}, live)
+	backend.stored = []core.StoredRun{{ID: "kept", Info: core.RunInfo{Text: "saved one", Cwd: "/home/tester/project"}, Updated: time.Now()}}
+	m.openResumeSelector(false)
+	sel := m.topSelector()
+	if sel == nil {
+		t.Fatal("no resume selector")
+	}
+	items := sel.items
+	if len(items) < 2 || items[0].ID != liveRunPrefix+"r1" || items[1].ID != storedRunPrefix+"kept" {
+		t.Fatalf("items = %+v, want the run going on, then the saved one", items)
 	}
 }

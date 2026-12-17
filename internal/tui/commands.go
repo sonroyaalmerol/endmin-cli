@@ -266,6 +266,12 @@ func (a *ui) nameCommand(arg string) tea.Cmd {
 		a.notice("warning", nameUsage)
 		return a.commitCmd()
 	}
+	if renamer, ok := a.run.(Renamer); ok {
+		renamer.Rename(title)
+		a.sessionName = title
+		a.notice("info", "named the session: "+title)
+		return a.commitCmd()
+	}
 	if a.journal == nil {
 		a.pendingName = title
 		a.sessionName = title

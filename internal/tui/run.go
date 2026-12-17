@@ -466,11 +466,20 @@ type exitArmExpiredMsg struct{}
 type Attacher interface {
 	Live() []core.State
 	Attach(ctx context.Context, runID string) (Runner, error)
+	// Stored are the saved runs not going on, of cwd or of every folder,
+	// the latest first; Restore starts one again and attaches to it.
+	Stored(cwd string, all bool) []core.StoredRun
+	Restore(ctx context.Context, runID string) (Runner, error)
 }
 
 // Detacher is a run that goes on after the terminal leaves it.
 type Detacher interface {
 	Detach()
+}
+
+// Renamer is a run whose name its backend keeps, for every frontend.
+type Renamer interface {
+	Rename(title string)
 }
 
 type Backend interface {

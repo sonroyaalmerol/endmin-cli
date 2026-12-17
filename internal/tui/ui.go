@@ -341,6 +341,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ui.clearTransition()
 		m.ui.run = msg.run
 		m.ui.sub = msg.sub
+		if renamer, ok := msg.run.(Renamer); ok && m.ui.pendingName != "" {
+			renamer.Rename(m.ui.pendingName)
+			m.ui.pendingName = ""
+		}
 		m.ui.listening = false
 		m.ui.syncWork()
 		m.ui.saveCheckpoint()
