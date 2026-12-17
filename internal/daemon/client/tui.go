@@ -21,10 +21,26 @@ const readTimeout = 10 * time.Second
 // Backend is the client as the terminal UI's backend.
 func (c *Client) Backend() tui.Backend { return backend{c} }
 
+var (
+	_ tui.Attacher = backend{}
+	_ tui.Detacher = runner{}
+)
+
 type backend struct{ c *Client }
 
 func (b backend) StartRun(ctx context.Context, task core.Task) (tui.Runner, error) {
 	run, err := b.c.Start(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	return runner{run}, nil
+}
+
+// Live are the daemon's runs, as it last said.
+func (b backend) Live() []core.State { return b.c.Runs() }
+
+func (b backend) Attach(ctx context.Context, runID string) (tui.Runner, error) {
+	run, err := b.c.Attach(ctx, runID)
 	if err != nil {
 		return nil, err
 	}

@@ -287,6 +287,9 @@ func (a *ui) initialResume() tea.Cmd {
 	if !a.opts.Continue {
 		return nil
 	}
+	if live := a.liveRuns(a.opts.Cwd, false); len(live) > 0 {
+		return a.attachRun(live[0].RunID)
+	}
 	latest, err := store.Latest(a.opts.Cwd)
 	if err != nil {
 		a.notice("error", "resume: "+err.Error())
@@ -539,11 +542,15 @@ func (a *ui) openResumeSelector(all bool) {
 		a.notice("error", "resume: "+err.Error())
 		return
 	}
-	if len(infos) == 0 {
+	live := a.liveRuns(a.opts.Cwd, all)
+	if len(infos)+len(live) == 0 {
 		a.notice("info", "no sessions")
 		return
 	}
-	items := make([]DialogItem, 0, len(infos))
+	items := make([]DialogItem, 0, len(live)+len(infos))
+	for _, state := range live {
+		items = append(items, DialogItem{ID: liveRunPrefix + state.RunID, Label: liveRunLabel(state)})
+	}
 	for _, info := range infos {
 		label := sessionLabel(info)
 		if info.InUse {

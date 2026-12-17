@@ -304,6 +304,13 @@ func (a *ui) selectedDialog(closed Dialog, action ActionSelect) tea.Cmd {
 		if !ok {
 			return nil
 		}
+		if runID, ok := strings.CutPrefix(item.ID, liveRunPrefix); ok {
+			cmd := a.attachRun(runID)
+			if prompt := a.takePickPrompt(); prompt != "" {
+				return tea.Batch(cmd, a.submit(prompt, false))
+			}
+			return cmd
+		}
 		if strings.HasSuffix(item.Label, inUseSuffix) && item.ID != a.journalPath() {
 			a.notice("error", "session is open in another endmin-cli")
 			return a.commitCmd()

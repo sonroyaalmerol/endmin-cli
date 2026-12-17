@@ -310,7 +310,19 @@ func (a *ui) staleRunCmd(run Runner) tea.Cmd {
 
 func (a *ui) quit() tea.Cmd {
 	a.quitting = true
-	return tea.Batch(a.closeRunCmd(), tea.Quit)
+	return tea.Batch(a.leaveRunCmd(), tea.Quit)
+}
+
+// leaveRunCmd leaves the run going on when it can go on without the
+// terminal, and closes it otherwise.
+func (a *ui) leaveRunCmd() tea.Cmd {
+	if detacher, ok := a.run.(Detacher); ok {
+		return func() tea.Msg {
+			detacher.Detach()
+			return nil
+		}
+	}
+	return a.closeRunCmd()
 }
 
 func (a *ui) shutdown() {
@@ -324,6 +336,10 @@ func (a *ui) shutdown() {
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), closeTimeout)
 	defer cancel()
 	a.closeDone()
+	if detacher, ok := run.(Detacher); ok {
+		detacher.Detach()
+		return
+	}
 	if err := run.Close(closeCtx); err != nil {
 		return
 	}
@@ -445,6 +461,18 @@ type actionErrMsg struct {
 
 type exitArmExpiredMsg struct{}
 
+// Attacher is a backend whose runs go on without the terminal: it lists the
+// runs going on and attaches the terminal to one.
+type Attacher interface {
+	Live() []core.State
+	Attach(ctx context.Context, runID string) (Runner, error)
+}
+
+// Detacher is a run that goes on after the terminal leaves it.
+type Detacher interface {
+	Detach()
+}
+
 type Backend interface {
 	StartRun(ctx context.Context, task core.Task) (Runner, error)
 	Models(ctx context.Context) ([]core.Model, error)
@@ -508,6 +536,7 @@ func CoreRunner(run *core.Run) Runner {
 type coreRun struct{ *core.Run }
 
 func (r coreRun) Subscribe() Stream { return r.Run.Subscribe() }
+
 var _ Backend = coreBackend{}
 
 // MetricsSource is the read side of the metrics collector the metrics page
