@@ -99,6 +99,7 @@ figure img { max-width: min(100%, 40rem); border-radius: .5rem; } figure { margi
 #complete { position: absolute; bottom: 100%; left: 1rem; right: 1rem; max-height: 40vh; overflow-y: auto; box-shadow: 0 -4px 24px #0006; }
 ul[role=listbox] { list-style: none; margin: .5rem 0; padding: .3rem; background: var(--raised); border: 1px solid var(--line); border-radius: .6rem; }
 li[role=option] { padding: .4rem .6rem; border-radius: .4rem; cursor: pointer; overflow-wrap: anywhere; } li[role=option] b { font-weight: 500; }
+li[data-group]::before { content: attr(data-group); display: block; margin: .9rem 0 .3rem; color: var(--accent); font-weight: 600; font-size: .8rem; letter-spacing: .04em; text-transform: uppercase; } li[data-group]:first-child::before { margin-top: 0; } .searched li[data-group]::before { display: none; }
 li[role=option] small { display: none; } li[aria-selected=true] { background: var(--mine); } li[aria-selected=true] small { display: block; }
 #slot-dialog:empty, #slot-page:empty { display: none; }
 #slot-dialog { position: fixed; inset: 0; background: #0009; display: grid; place-items: center; padding: 1rem; z-index: 5; }

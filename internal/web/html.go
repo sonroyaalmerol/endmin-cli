@@ -412,7 +412,7 @@ func (p *page) chart(node view.Node) {
 }
 
 func (p *page) option(option view.Option, cursor string) {
-	p.put(tag("li", "role", "option", "data-id", option.ID, "data-find", strings.ToLower(option.Label+" "+option.Search), "aria-selected", map[bool]string{true: "true"}[option.ID == cursor && cursor != ""]))
+	p.put(tag("li", "role", "option", "data-id", option.ID, "data-find", strings.ToLower(option.Label+" "+option.Search), "data-group", option.Group, "aria-selected", map[bool]string{true: "true"}[option.ID == cursor && cursor != ""]))
 	if option.Current {
 		p.put(`<span class="tone-success">✓</span> `)
 	}

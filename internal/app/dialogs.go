@@ -17,6 +17,7 @@ type DialogItem struct {
 	Current bool
 	Doc     string
 	Search  string
+	Group   string
 }
 
 func DialogItemsFromStrings(values []string) []DialogItem {
@@ -128,7 +129,7 @@ func (s *Selector) node() view.Node {
 		if detail == "" {
 			detail = item.Detail
 		}
-		options[i] = view.Option{ID: item.ID, Label: item.Label, Detail: detail, Tag: item.Tag, Doc: item.Doc, Search: item.Search, Current: item.Current}
+		options[i] = view.Option{ID: item.ID, Label: item.Label, Detail: detail, Tag: item.Tag, Doc: item.Doc, Search: item.Search, Current: item.Current, Group: item.Group}
 	}
 	return view.Node{
 		ID: s.name(), Kind: view.List, Label: s.title, Detail: s.subtitle, Text: s.body, Options: options,

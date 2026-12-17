@@ -643,7 +643,14 @@ func (s *Selector) blocks(inner int) [][]string {
 			blocks = append(blocks, itemRows(item, i == s.cursor, inner, s.st))
 			continue
 		}
-		blocks = append(blocks, []string{renderSelectorItem(item, i == s.cursor, labelWidth, reserveCurrent, inner, s.st)})
+		block := []string{renderSelectorItem(item, i == s.cursor, labelWidth, reserveCurrent, inner, s.st)}
+		if item.Group != "" && s.query == "" {
+			if i > 0 {
+				block = append([]string{""}, block...)
+			}
+			block = append([]string{Fit(s.st.Dialog.Accent.Bold(true).Render(item.Group), inner)}, block...)
+		}
+		blocks = append(blocks, block)
 	}
 	return blocks
 }

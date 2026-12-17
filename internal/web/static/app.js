@@ -232,6 +232,7 @@ function dialog(html) {
 function filter(list) {
   if (!list.matches(".list")) return;
   const query = (list.querySelector(".filter")?.value ?? "").toLowerCase(), box = list.querySelector("ul");
+  list.classList.toggle("searched", !!query);
   const ranked = [...box.children].map((item, at) => [found(query, item.dataset.find), at, item]);
   for (const [rank, , item] of ranked) item.hidden = !rank;
   if (query) box.append(...ranked.sort((a, b) => b[0] - a[0]).map((one) => one[2]));

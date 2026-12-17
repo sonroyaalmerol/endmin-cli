@@ -108,6 +108,9 @@ type Option struct {
 	Search string `json:"search,omitempty"`
 	// Current marks what is in use.
 	Current bool `json:"current,omitempty"`
+	// Group heads the options that follow, up to the next that names one,
+	// while nothing is searched for.
+	Group string `json:"group,omitempty"`
 }
 
 // Action is something the user can do. A frontend offers it as a key, a
