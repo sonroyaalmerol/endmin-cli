@@ -157,6 +157,7 @@ const (
 	KickoffPriorHandoffFmt = "its contract, the task and the previous handoff"
 	KickoffRecoveryFmt     = "Recovery pass: earlier attempts were blocked. Their notes are below: find a different safe approach that resolves those blockers; do not repeat a rejected approach."
 	KickoffFastStopFmt     = "The fast Execute path was stopped before finishing; its note below records why, what was already changed in the working tree, and what remains."
+	KickoffRedoFmt         = "This stage is done again; why, and what to change, is below. Earlier handoffs of later stages are superseded."
 	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults; they are below."
 	// KickoffFileFmt holds a file the stage starts from: what it is, where it
 	// is kept, and what it says.

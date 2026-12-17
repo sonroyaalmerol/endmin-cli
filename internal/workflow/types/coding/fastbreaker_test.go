@@ -80,8 +80,8 @@ func expectFastTrip(t *testing.T, e *env, id, reason string, target int) workflo
 		t.Fatalf("state after the trip = %+v, want tripped with jump %d", st, target)
 	}
 	brief := fmt.Sprintf(workflow.FastStopBriefFmt, reason, fastStopPath(e, id))
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); !strings.Contains(got, brief) {
-		t.Fatalf("overrides.md = %q, want the trip brief %q", got, brief)
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(target))); !strings.Contains(got, brief) {
+		t.Fatalf("redo note = %q, want the trip brief %q", got, brief)
 	}
 	expectBlock(t, fastToolCall(e), fastStoppedReason(e, id, reason, target))
 	return st
@@ -378,8 +378,8 @@ func TestFastStopReportForForcedTrip(t *testing.T) {
 	if strings.Contains(report, "old.txt") {
 		t.Fatalf("fast-stop.md lists a pre-existing untracked file:\n%s", report)
 	}
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); !strings.Contains(got, fastStopPath(e, id)) {
-		t.Fatalf("overrides.md = %q, want the report path", got)
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageDesign))); !strings.Contains(got, fastStopPath(e, id)) {
+		t.Fatalf("redo note = %q, want the report path", got)
 	}
 }
 

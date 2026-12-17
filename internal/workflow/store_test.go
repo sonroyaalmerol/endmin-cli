@@ -83,6 +83,33 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if strings.Contains(recovering, "<handoff-") || strings.Contains(recovering, "an old prior run") {
 		t.Fatalf("unexpected handoff or prior run in stage 0 kickoff: %q", recovering)
 	}
+	planning, err := store.Kickoff(id, StagePlan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(planning, "blocked on the model") || strings.Contains(planning, "Recovery pass") {
+		t.Fatalf("Plan got the recovery notes, which its design already answers:\n%s", planning)
+	}
+
+	if _, err := store.AppendNote(id, RedoNote(StageDesign), "- keep it to one flag\n"); err != nil {
+		t.Fatal(err)
+	}
+	redoing, err := store.Kickoff(id, StageDesign, nil)
+	if err != nil || !strings.Contains(redoing, KickoffRedoFmt) || !strings.Contains(redoing, "keep it to one flag") {
+		t.Fatalf("the redone stage was not told why: %v\n%s", err, redoing)
+	}
+	if later, _ := store.Kickoff(id, StagePlan, nil); strings.Contains(later, "keep it to one flag") {
+		t.Fatalf("a later stage got the redo note:\n%s", later)
+	}
+	if err := store.ClearRedo(id, StageDesign); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := store.Kickoff(id, StageDesign, nil); strings.Contains(again, "keep it to one flag") {
+		t.Fatal("the redo note outlived the stage's handoff")
+	}
+	if err := store.ClearRedo(id, StageDesign); err != nil {
+		t.Fatalf("clearing a missing note = %v, want nil", err)
+	}
 }
 
 func TestGuardrails_StageReadProblem(t *testing.T) {

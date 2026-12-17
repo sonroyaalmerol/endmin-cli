@@ -558,6 +558,23 @@ func (s Store) WriteNote(id, name, content string) (string, error) {
 	return target, nil
 }
 
+const redoNotePrefix = "redo-"
+
+// RedoNote names the note that says why a stage is done again. Only that
+// stage reads it, and it goes once the stage hands off.
+func RedoNote(stage int) string {
+	return redoNotePrefix + Stages[stage].Name + ".md"
+}
+
+// ClearRedo removes the redo note of a stage that has handed off.
+func (s Store) ClearRedo(id string, stage int) error {
+	err := s.Remove(filepath.Join(s.RunDir(id), RedoNote(stage)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func (s Store) AppendNote(id, name, content string) (string, error) {
 	target := filepath.Join(s.RunDir(id), name)
 	if err := s.AppendFile(target, []byte(content), 0o600); err != nil {
@@ -597,7 +614,7 @@ func (s Store) stageNotes(id string) ([]string, error) {
 	var names []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if recoveryNoteRe.MatchString(name) || name == "overrides.md" || name == "fast-stop.md" {
+		if recoveryNoteRe.MatchString(name) || name == "overrides.md" || name == "fast-stop.md" || strings.HasPrefix(name, redoNotePrefix) {
 			names = append(names, name)
 		}
 	}

@@ -342,12 +342,18 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 		return "", err
 	}
 	var recoveries, overrides []string
-	var fastStop string
+	var fastStop, redo string
 	for _, p := range notes {
 		base := filepath.Base(p)
 		switch {
 		case strings.HasPrefix(base, "recovery-"):
-			recoveries = append(recoveries, p)
+			// What blocked earlier passes shapes the findings and the
+			// approach; Plan and Execute build on the design that answers it.
+			if stage <= StageDesign {
+				recoveries = append(recoveries, p)
+			}
+		case base == RedoNote(stage):
+			redo = p
 		case base == "overrides.md":
 			overrides = append(overrides, p)
 		case base == "fast-stop.md":
@@ -360,6 +366,9 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	}
 	if fastStop != "" {
 		parts = append(parts, KickoffFastStopFmt)
+	}
+	if redo != "" {
+		parts = append(parts, KickoffRedoFmt)
 	}
 	if len(overrides) > 0 {
 		parts = append(parts, KickoffOverridesFmt)
@@ -384,6 +393,9 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	}
 	if fastStop != "" {
 		files = append(files, struct{ tag, path string }{"fast-stop", fastStop})
+	}
+	if redo != "" {
+		files = append(files, struct{ tag, path string }{"redo", redo})
 	}
 	if len(overrides) > 0 {
 		files = append(files, struct{ tag, path string }{"overrides", overrides[0]})

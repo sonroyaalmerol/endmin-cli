@@ -760,8 +760,8 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	if res.Text != "Switching to Research when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("jump back = %+v", res)
 	}
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (redo Research) Redo with focus\n" {
-		t.Fatalf("overrides.md = %q", got)
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageResearch))); got != "- Redo with focus\n" {
+		t.Fatalf("redo note = %q", got)
 	}
 	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageResearch {
 		t.Fatalf("jump = %v, want 0", st.Jump)
@@ -1721,5 +1721,26 @@ func TestASmallChangeIsNotRefined(t *testing.T) {
 	res, err := e.execute("refine_worker", `{}`)
 	if err != nil || !strings.HasPrefix(res.Text, "Refinement skipped") {
 		t.Fatalf("refine_worker = %+v, %v; want it skipped for a three-line change", res, err)
+	}
+}
+
+func TestARedoNoteGoesOnceTheRedoneStageHandsOff(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	e.beginStage()
+	_, err := e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Look at the retry path too"}`)
+	must(t, err)
+	note := filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageResearch))
+	e.nextAuto()
+	e.beginStage()
+	if got := e.readFile(note); !strings.Contains(got, "Look at the retry path too") {
+		t.Fatalf("redo note = %q", got)
+	}
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	if _, err := e.store.Stat(note); !os.IsNotExist(err) {
+		t.Fatalf("the redo note outlived Research's handoff: %v", err)
 	}
 }

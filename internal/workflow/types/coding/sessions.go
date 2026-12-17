@@ -806,6 +806,9 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 	if _, err := run.Advance(stageID(marker.Stage), specpkg.VerdictAccept); err != nil {
 		return e.reopenStage(marker, err)
 	}
+	if err := e.store.ClearRedo(marker.ID, marker.Stage); err != nil {
+		return err
+	}
 	path, _, err := e.store.ReadHandoff(marker.ID, marker.Stage)
 	if err != nil {
 		return err
@@ -1078,7 +1081,7 @@ func (e *Engine) jumpLocked(marker specpkg.Marker, target int, brief *string) er
 			return err
 		}
 	} else if text != "" {
-		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(RedoNoteFmt, workflow.Stages[target].Label, text)); err != nil {
+		if _, err := e.store.AppendNote(marker.ID, workflow.RedoNote(target), fmt.Sprintf(RedoNoteFmt, text)); err != nil {
 			return err
 		}
 	}
