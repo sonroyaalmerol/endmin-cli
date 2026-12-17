@@ -344,6 +344,53 @@ func TestANewUserIsTakenThroughTheSetup(t *testing.T) {
 	f.until("the setup to close", func() bool { return f.dialog().ID == "" })
 }
 
+func TestSetupLinkDialogClosesAutomatically(t *testing.T) {
+	m := newMachine(t, testkit.Script{})
+	var session atomic.Pointer[app.Session]
+	signedIn := make(chan struct{})
+	engine := setup.New(t.Context(), t.TempDir(), []setup.Task{{
+		ID: "login", Title: "Login", Required: true, Why: "To reach your tailnet.",
+		Check: func(context.Context) (bool, string) {
+			select {
+			case <-signedIn:
+				return true, "Signed in"
+			default:
+				return false, ""
+			}
+		},
+		Run: func(_ context.Context, talk *setup.Talk) error {
+			return talk.Page(setup.Question{Prompt: "Sign in to Tailscale", URL: "https://login.tailscale.com/a/abc"}, func(ctx context.Context) error {
+				select {
+				case <-signedIn:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}, nil)
+		},
+	}}, func() {
+		if s := session.Load(); s != nil {
+			s.Send(app.Moved{})
+		}
+	}, nil)
+	t.Cleanup(func() { _ = engine.Close() })
+	f := m.open(t, func(o *app.Options) { o.Setup = engine })
+	session.Store(f.session)
+	f.session.Send(app.Moved{})
+	f.until("the steps", func() bool { return f.dialog().Label == "Getting started" && f.dialog().Cursor == "login" })
+	f.pick("Login (needed)")
+	f.until("the page", func() bool {
+		d := f.dialog()
+		return d.Kind == view.Field && d.URL == "https://login.tailscale.com/a/abc"
+	})
+	close(signedIn)
+	f.until("the page to close on its own", func() bool { return f.dialog().Kind != view.Field && f.dialog().ID != "" })
+	f.until("the notice", f.shows("Login: Signed in"))
+	f.until("the steps with the step done", func() bool {
+		return f.dialog().Label == "Getting started" && len(f.dialog().Options) > 0 && strings.HasPrefix(f.dialog().Options[0].Label, "✓ Login")
+	})
+}
+
 func TestTheMetricsAreAPageOfTheScreen(t *testing.T) {
 	m := newMachine(t, testkit.Script{MessageChunks: []string{"ok"}})
 	f := m.open(t, nil)

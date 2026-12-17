@@ -104,13 +104,13 @@ func (a *App) drawSetup() Cmd {
 		}
 		return a.askSetup(step)
 	case ok && step.State == setup.Working:
-		a.setup.question = ""
 		a.waitSetup(step)
+		a.setup.question = ""
 		return nil
 	}
 	// The step is over: here, or taken in another frontend.
-	a.setup.step, a.setup.question = "", ""
 	a.closeSetup()
+	a.setup.step, a.setup.question = "", ""
 	if !ok {
 		return nil
 	}
@@ -225,9 +225,9 @@ func (a *App) quitStep() Cmd {
 	step, ok := a.setupOf(id)
 	leave := a.toSetup(func(e *setup.Engine) error { return e.Leave(id, ok && step.Wanted != "") })
 	a.setup.last, a.setup.left = id, a.setup.question
+	a.closeSetup()
 	a.setup.step, a.setup.question, a.setup.before = "", "", nil
 	a.setup.offered = true
-	a.closeSetup()
 	return Batch(leave, a.drawSetup())
 }
 
