@@ -8,6 +8,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
@@ -95,20 +96,33 @@ func (s *ConfigService) appendAPIModels(ctx context.Context, cfg spec.ModelConfi
 		secrets:  s.Store,
 	}
 	listings := llm.NewProviderLister().Models(ctx, s.Doer, cfg, keys)
+	known := modelsdev.Default()
 	for _, listing := range listings {
 		if !s.allowedAPIProvider(cfg, listing.Provider) {
 			continue
+		}
+		ids := listing.Models
+		// A provider that does not list its models, as MiniMax, has them
+		// in models.dev; one that turns the key down has not.
+		if len(ids) == 0 && listing.Err != "HTTP 401" && listing.Err != "HTTP 403" {
+			if chat := known.Chat(listing.Provider); len(chat) > 0 {
+				ids, listing.Err = chat, ""
+			}
 		}
 		if listing.Err != "" {
 			*failures = append(*failures, fmt.Errorf("%s: %s", listing.Provider, listing.Err))
 			continue
 		}
-		for _, id := range listing.Models {
+		for _, id := range ids {
 			id = strings.TrimSpace(id)
 			if id == "" {
 				continue
 			}
-			*out = append(*out, ConfigModel{ID: listing.Provider + "/" + id, Provider: listing.Provider})
+			model, ok := known.Model(listing.Provider, id)
+			if ok && !model.Chat {
+				continue // speech, images or embeddings: nothing to talk to
+			}
+			*out = append(*out, ConfigModel{ID: listing.Provider + "/" + id, Provider: listing.Provider, Name: model.Name})
 		}
 	}
 }

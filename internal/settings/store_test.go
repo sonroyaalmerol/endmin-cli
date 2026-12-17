@@ -1210,3 +1210,46 @@ func TestSetAndUnsetReportRestart(t *testing.T) {
 		t.Fatal("Unset accepted an unknown key")
 	}
 }
+
+func catalogOf(t *testing.T, provider string, handler http.HandlerFunc) []settings.ConfigModel {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	store := open(t, t.TempDir())
+	doc := fmt.Sprintf(`{"providers":{%q:{"baseURL":%q,"apiKeyEnv":"THE_KEY"}}}`, provider, server.URL)
+	if err := store.SetModelConfig([]byte(doc)); err != nil {
+		t.Fatal(err)
+	}
+	s := settings.NewConfigService(store, t.TempDir(), t.TempDir(), nil)
+	s.Getenv = func(name string) string {
+		if name == "THE_KEY" {
+			return "sk-test"
+		}
+		return ""
+	}
+	models, err := s.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return models
+}
+
+func TestAProviderThatListsNoModelsHasThoseOfModelsDev(t *testing.T) {
+	models := catalogOf(t, "minimax", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	if len(models) == 0 || models[0].Provider != "minimax" || models[0].Name == "" {
+		t.Fatalf("models = %+v", models)
+	}
+}
+
+func TestModelsThatCannotTalkAreLeftOut(t *testing.T) {
+	models := catalogOf(t, "groq", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `{"data":[{"id":"whisper-large-v3"},{"id":"llama-3.3-70b-versatile"},{"id":"brand-new"}]}`)
+	})
+	var ids []string
+	for _, model := range models {
+		ids = append(ids, model.ID)
+	}
+	if !slices.Equal(ids, []string{"groq/brand-new", "groq/llama-3.3-70b-versatile"}) {
+		t.Fatalf("ids = %v", ids)
+	}
+}

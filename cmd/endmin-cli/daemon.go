@@ -25,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon"
 	"github.com/sonroyaalmerol/endmin-cli/internal/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/setup"
@@ -208,7 +209,9 @@ func serveOnce(args []string) (err error) {
 		core.WithAgentDir(agentDir),
 		core.WithAgyPath(agyPath),
 		core.WithRunStore(),
+		core.WithPricing(modelsdev.Live{}),
 	}
+	modelsdev.Use(filepath.Join(agentDir, "models-dev.json"))
 	model := spec.NormalizeModelKey(cfg.model)
 	if acpTarget != "" {
 		option, err := acpOption(acpTarget, cfg.acpArgs)
@@ -297,6 +300,7 @@ func serveOnce(args []string) (err error) {
 	var wg sync.WaitGroup
 	serveErr := make(chan error, 2)
 	wg.Go(func() { serveErr <- server.Serve(serveCtx, ln, true) })
+	wg.Go(func() { keepModelsFresh(serveCtx, logger) })
 	// The runs going on when the daemon stopped last start again, while
 	// frontends can already attach.
 	wg.Go(func() {
@@ -350,6 +354,22 @@ func serveOnce(args []string) (err error) {
 	return err
 }
 
+// keepModelsFresh fetches what models.dev knows about models once a day.
+// Without it the snapshot built in stands, so a failure is only logged.
+func keepModelsFresh(ctx context.Context, logger *slog.Logger) {
+	client := &http.Client{Timeout: time.Minute}
+	for {
+		if err := modelsdev.Refresh(ctx, client); err != nil && ctx.Err() == nil {
+			logger.Debug("refresh the models.dev catalog", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(6 * time.Hour):
+		}
+	}
+}
+
 func agyClientID() string {
 	if id := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_ID")); id != "" {
 		return id
@@ -372,6 +392,14 @@ func startWeb(store *settings.Store, screens *app.Screens, logger *slog.Logger) 
 	}
 	warnAddress(logger, addr)
 	ln, err := net.Listen("tcp", addr)
+	if portTaken(err) {
+		// Something else has the port: the daemon still starts, on a port of
+		// its own, which endmin-cli web finds.
+		if host, _, splitErr := net.SplitHostPort(addr); splitErr == nil {
+			logger.Warn("the web UI's port is taken, so it listens on another", "addr", addr)
+			ln, err = net.Listen("tcp", net.JoinHostPort(host, "0"))
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("listen for the web UI on %s: %w", addr, err)
 	}
