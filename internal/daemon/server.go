@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -30,6 +31,10 @@ type Options struct {
 	Logger   *slog.Logger
 	// Poll is how often a topic is looked at for changes; zero is a second.
 	Poll time.Duration
+	// Viewers is told who watches each run, and Previews what ended; nil
+	// serves none.
+	Viewers  *preview.Viewers
+	Previews *preview.Service
 	// Tailnet tells where the daemon is on the tailnet; nil when it is not to be.
 	Tailnet func() wire.Tailnet
 	// Stop ends the daemon when a frontend asks it to; nil refuses.
@@ -139,6 +144,7 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 	c := &conn{
 		s:        s,
 		nc:       nc,
+		viewer:   preview.Viewer{Kind: preview.Tailnet},
 		local:    local,
 		ctx:      ctx,
 		cancel:   cancel,
@@ -197,6 +203,8 @@ type conn struct {
 	wg      sync.WaitGroup
 
 	deadlineMu sync.Mutex
+	// viewer is where the frontend's user is.
+	viewer preview.Viewer
 
 	mu          sync.Mutex
 	hello       bool

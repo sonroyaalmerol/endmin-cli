@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
@@ -143,7 +144,38 @@ func serveOnce(args []string) (err error) {
 			return nil
 		}
 	}
+	serveCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	node, err := startTailnet(serveCtx, store, agentDir, logger)
+	if err != nil {
+		return err
+	}
+	var place *onTailnet
+	var tailnetPlace func() wire.Tailnet
+	var previewNode preview.Node
+	if node != nil {
+		defer base.JoinErr(&err, func() error {
+			cancel()
+			return node.Close()
+		})
+		place = &onTailnet{node: node, log: logger}
+		tailnetPlace, previewNode = place.place, node
+	}
+	var c *core.Core
+	viewers := preview.NewViewers()
+	previews := preview.New(serveCtx, preview.Options{
+		Node:    previewNode,
+		Viewers: viewers,
+		Logger:  logger,
+		Announce: func(runID, target string, link preview.Link) {
+			if run, err := c.Run(runID); err == nil {
+				run.Notify("info", "From here, "+target+" opens at "+link.URL)
+			}
+		},
+	})
+	defer base.JoinErr(&err, previews.Close)
 	options := []core.Option{
+		core.WithPreviews(previews),
 		core.WithLogger(logger),
 		core.WithSettings(store),
 		core.WithAgentDir(agentDir),
@@ -169,7 +201,7 @@ func serveOnce(args []string) (err error) {
 	} else if advertise {
 		options = append(options, core.WithFileSystem(true))
 	}
-	c, err := core.New(options...)
+	c, err = core.New(options...)
 	if err != nil {
 		return err
 	}
@@ -185,26 +217,10 @@ func serveOnce(args []string) (err error) {
 		home = ""
 	}
 	agySource := settings.NewAgySource(agyClientID(), strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET")), agyPath)
-	serveCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	var restarted atomic.Bool
 	ask := func() {
 		restarted.Store(true)
 		cancel()
-	}
-	node, err := startTailnet(serveCtx, store, agentDir, logger)
-	if err != nil {
-		return err
-	}
-	var place *onTailnet
-	var tailnetPlace func() wire.Tailnet
-	if node != nil {
-		defer base.JoinErr(&err, func() error {
-			cancel()
-			return node.Close()
-		})
-		place = &onTailnet{node: node, log: logger}
-		tailnetPlace = place.place
 	}
 	server := daemon.New(daemon.Options{
 		Core:     c,
@@ -217,6 +233,8 @@ func serveOnce(args []string) (err error) {
 		Stop:     cancel,
 		Build:    version,
 		Tailnet:  tailnetPlace,
+		Viewers:  viewers,
+		Previews: previews,
 	})
 	sock := socketPath(agentDir)
 	if err := os.Remove(sock); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -246,7 +264,7 @@ func serveOnce(args []string) (err error) {
 	})
 	var web *webServer
 	if !cfg.noWeb {
-		web, err = startWeb(c, store, agentDir, home, agySource, logger, ask)
+		web, err = startWeb(c, store, agentDir, home, agySource, viewers, logger, ask)
 		if err != nil {
 			cancel()
 			wg.Wait()
@@ -284,7 +302,7 @@ func agyClientID() string {
 }
 
 // startWeb makes the web UI and listens for it on this machine.
-func startWeb(c *core.Core, store *settings.Store, agentDir, home string, agy *settings.AgySource, logger *slog.Logger, restart func()) (*webServer, error) {
+func startWeb(c *core.Core, store *settings.Store, agentDir, home string, agy *settings.AgySource, viewers *preview.Viewers, logger *slog.Logger, restart func()) (*webServer, error) {
 	modelCfg, err := store.ModelConfig()
 	if err != nil {
 		return nil, err
@@ -332,6 +350,7 @@ func startWeb(c *core.Core, store *settings.Store, agentDir, home string, agy *s
 		AgyModels:         c.AgyCatalog(),
 		AntigravityOAuth:  agy,
 		Home:              home,
+		Viewers:           viewers,
 		Restart: func() error {
 			restart()
 			return nil

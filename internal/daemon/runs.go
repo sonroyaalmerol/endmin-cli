@@ -56,7 +56,7 @@ func (c *conn) attach(params wire.AttachParams) (wire.Attached, error) {
 		return wire.Attached{}, err
 	}
 	history, sub := run.Attach()
-	a := &attachment{run: run, sub: sub, done: make(chan struct{}), last: params.Since, stretch: params.Stretch, release: c.s.hold(run.ID())}
+	a := &attachment{run: run, sub: sub, done: make(chan struct{}), last: params.Since, stretch: params.Stretch, release: c.s.hold(run.ID(), c.viewer)}
 	events := wire.Missed(history, params.Since, params.Stretch)
 	for _, event := range events {
 		a.stretch.Add(event)

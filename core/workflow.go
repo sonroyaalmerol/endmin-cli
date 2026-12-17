@@ -25,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -98,6 +99,8 @@ type HostEvent struct {
 type EventSink func(HostEvent)
 
 type Options struct {
+	// Previews shows the user what the session builds; nil shows nothing.
+	Previews      preview.ForRun
 	AgentDir      string
 	Cwd           string
 	AddDirs       []string

@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/client"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -32,6 +33,7 @@ type env struct {
 	cancel  context.CancelFunc
 	dir     string
 	starter *testkit.ACPHost
+	viewers *preview.Viewers
 
 	mu    sync.Mutex
 	conns []net.Conn
@@ -50,7 +52,7 @@ func newEnv(t *testing.T, script testkit.Script) *env {
 	t.Cleanup(func() { _ = store.Close() })
 	starter := testkit.NewACPHost()
 	starter.SetScript(script)
-	e := &env{store: store, dir: agentDir, starter: starter}
+	e := &env{store: store, dir: agentDir, starter: starter, viewers: preview.NewViewers()}
 	e.boot(t)
 	t.Cleanup(e.shutdown)
 	return e
@@ -74,6 +76,7 @@ func (e *env) boot(t *testing.T) {
 		Poll:      50 * time.Millisecond,
 		ReapEvery: 50 * time.Millisecond,
 		Stop:      func() { e.stopped.Store(true) },
+		Viewers:   e.viewers,
 	})
 	e.mu.Lock()
 	e.core, e.server, e.ctx, e.cancel = c, server, ctx, cancel
@@ -609,4 +612,22 @@ func TestWhatAFrontendSaidLastIsHeardWhenItLeaves(t *testing.T) {
 		got, err := e.store.String("default.effort")
 		return err == nil && got == want
 	}, "the last change to arrive")
+}
+
+func TestTheDaemonKnowsWhereEachFrontendIs(t *testing.T) {
+	for ssh, want := range map[string]preview.Kind{
+		"":                                 preview.Local,
+		"192.168.1.5 50000 192.168.1.9 22": preview.Direct,
+		"203.0.113.5 50000 10.0.0.9 22":    preview.Tailnet,
+	} {
+		t.Setenv("SSH_CONNECTION", ssh)
+		e := newEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
+		run, err := e.client(t).Start(t.Context(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := e.viewers.Of(run.ID()); len(got) != 1 || got[0].Kind != want {
+			t.Errorf("SSH_CONNECTION %q: viewers = %+v, want kind %d", ssh, got, want)
+		}
+	}
 }

@@ -296,9 +296,12 @@ func (s *Server) watchRuns(ctx context.Context) {
 	defer sub.Unsubscribe()
 	for {
 		select {
-		case _, ok := <-sub.Events():
+		case notice, ok := <-sub.Events():
 			if !ok {
 				return
+			}
+			if notice.Type == core.RunClosed && s.opts.Previews != nil {
+				s.opts.Previews.RunEnded(notice.RunID)
 			}
 			s.hub.kick(wire.TopicRuns, "")
 			// A run that starts or ends leaves or joins the saved ones.

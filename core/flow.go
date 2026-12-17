@@ -148,6 +148,7 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 		AgentLoop: h.runAgentLoop,
 		Metrics:   h.metrics,
 		Watch:     h.watchChanges,
+		Previews:  h.opts.Previews,
 		Events: func(kind string, data any) {
 			h.emit(EventType(kind), h.SessionID(), data)
 		},

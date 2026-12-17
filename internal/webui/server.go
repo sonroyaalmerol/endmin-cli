@@ -20,6 +20,7 @@ import (
 
 	corepkg "github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
@@ -39,6 +40,8 @@ type Options struct {
 	MaxRuns           int
 	Settings          *settings.Store
 	Restart           func() error
+	// Viewers is told who watches each run, and from where; nil is nobody.
+	Viewers *preview.Viewers
 	// Home holds the Antigravity login the config page signs in and out.
 	Home             string
 	AntigravityOAuth *settings.AgySource

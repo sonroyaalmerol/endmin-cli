@@ -22,6 +22,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusNotFound, "Run not found")
 		return
 	}
+	defer s.opts.Viewers.Join(r.PathValue("id"), viewerOf(r))()
 	controller := http.NewResponseController(w)
 	headers := w.Header()
 	headers.Set("Content-Type", "text/event-stream")

@@ -5,14 +5,17 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 )
 
 // hold counts a frontend attached to a run until the returned release.
-func (s *Server) hold(runID string) (release func()) {
+func (s *Server) hold(runID string, viewer preview.Viewer) (release func()) {
+	leave := s.opts.Viewers.Join(runID, viewer)
 	s.attachMu.Lock()
 	s.attached[runID]++
 	s.attachMu.Unlock()
 	return func() {
+		leave()
 		s.attachMu.Lock()
 		defer s.attachMu.Unlock()
 		if s.attached[runID]--; s.attached[runID] <= 0 {

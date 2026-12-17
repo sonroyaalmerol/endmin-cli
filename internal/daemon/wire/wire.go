@@ -150,6 +150,9 @@ const (
 type HelloParams struct {
 	Version int    `json:"version"`
 	Client  string `json:"client"`
+	// SSH is the frontend's SSH_CONNECTION, which tells where its user is
+	// while it runs on the daemon's machine.
+	SSH string `json:"ssh,omitempty"`
 }
 
 // HelloResult tells the frontend about the daemon. Local is true on a

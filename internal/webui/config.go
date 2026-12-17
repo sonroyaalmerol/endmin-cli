@@ -19,6 +19,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
@@ -324,6 +325,23 @@ func Trusted(h http.Handler) http.Handler {
 func trusted(r *http.Request) bool {
 	known, ok := r.Context().Value(trustedKey{}).(bool)
 	return ok && known || loopbackRemote(r.RemoteAddr)
+}
+
+// viewerOf is where the page is open.
+func viewerOf(r *http.Request) preview.Viewer {
+	if known, ok := r.Context().Value(trustedKey{}).(bool); ok && known {
+		return preview.Viewer{Kind: preview.Tailnet}
+	}
+	client, _, err := net.SplitHostPort(r.RemoteAddr)
+	at, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if err == nil && ok {
+		if server, _, err := net.SplitHostPort(at.String()); err == nil {
+			if viewer, ok := preview.Between(client, server); ok {
+				return viewer
+			}
+		}
+	}
+	return preview.Viewer{Kind: preview.Tailnet}
 }
 
 func loopbackRemote(addr string) bool {

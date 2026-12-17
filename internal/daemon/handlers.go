@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -33,6 +34,15 @@ func (c *conn) handle(ctx context.Context, frame wire.Frame) (any, error) {
 		}
 		if p.Version != wire.Version {
 			return nil, fmt.Errorf("%w: %d, the frontend %d", wire.ErrVersion, wire.Version, p.Version)
+		}
+		if c.local {
+			c.viewer = preview.Viewer{Kind: preview.Local}
+			if at, ok := preview.FromSSH(p.SSH); ok {
+				c.viewer = at
+			} else if p.SSH != "" {
+				// The browser is elsewhere, and cannot come the way ssh did.
+				c.viewer = preview.Viewer{Kind: preview.Tailnet}
+			}
 		}
 		c.mu.Lock()
 		c.hello = true

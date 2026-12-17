@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -192,7 +193,7 @@ func (c *Client) connect(ctx context.Context) (*link, error) {
 	c.wg.Go(func() { c.write(l) })
 	c.wg.Go(func() { c.read(l) })
 	reply := make(chan wire.Frame, 1)
-	if _, err := c.sendOn(l, wire.Hello, wire.HelloParams{Version: wire.Version, Client: c.opts.Name}, answer(reply)); err != nil {
+	if _, err := c.sendOn(l, wire.Hello, wire.HelloParams{Version: wire.Version, Client: c.opts.Name, SSH: os.Getenv("SSH_CONNECTION")}, answer(reply)); err != nil {
 		l.close()
 		return nil, err
 	}
