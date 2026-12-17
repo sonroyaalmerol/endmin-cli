@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fxamacker/cbor/v2"
+	"github.com/sonroyaalmerol/endmin-cli/internal/cborx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
 
 	tea "charm.land/bubbletea/v2"
@@ -652,7 +652,7 @@ func decode(ev core.Event) any {
 	fallback := rawEventData{Type: ev.Type}
 	if encoded, ok := ev.Data.(wire.Raw); ok {
 		raw, unmarshal = encoded, wire.Unmarshal
-		if text, err := cbor.Diagnose(encoded); err == nil {
+		if text, err := cborx.Diagnose(encoded); err == nil {
 			fallback.Raw = text
 		}
 	} else {
