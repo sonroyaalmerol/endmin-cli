@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 )
 
 const (
@@ -93,6 +94,11 @@ type APIOptions struct {
 	// the idle gaps its requests were seen to survive. Nil keeps the
 	// configured TTL.
 	CacheLearner *CacheLearner
+	// Metrics receives tool, compaction, failover and cache records. API calls
+	// are recorded by the llm.Client, never here.
+	Metrics metrics.Recorder
+	// RunID names the workflow run a session's records are scoped to.
+	RunID string
 }
 
 type Completer interface {
@@ -118,6 +124,8 @@ type agent struct {
 
 type session struct {
 	id           string
+	runID        string
+	metrics      metrics.Recorder
 	cwd          string
 	addDirs      []string
 	systemPrompt string
@@ -339,6 +347,8 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 		return nil, invalidParams(err)
 	}
 	s := &session{
+		runID:   a.opts.RunID,
+		metrics: metrics.OrNop(a.opts.Metrics),
 		cwd:     p.Cwd,
 		addDirs: append([]string(nil), p.AdditionalDirectories...),
 		mode:    modeDefault,
@@ -794,10 +804,12 @@ func (s *session) recordPromptTokens(tokens int64) {
 // oldest turn groups when it is still too large; pass 3 clips a single oversized
 // blob that survived both. Assistant tool calls and their tool results are
 // dropped together so a tool message is never orphaned.
-func (s *session) compactHistory(size int64) []llm.Message {
+func (s *session) compactHistory(ctx context.Context, size int64, trigger string) []llm.Message {
 	s.mu.Lock()
 	framing := toolSchemaBytes(s.toolList) / 4
 	target := max(size/2-framing, 1)
+	messagesBefore := len(s.history)
+	tokensBefore := estimatePromptTokens(s.history)
 	compacted := compactToolOutput(s.history, recentTurnStart(s.history))
 	if estimatePromptTokens(compacted) > target {
 		compacted = dropOldTurns(compacted, target)
@@ -812,6 +824,8 @@ func (s *session) compactHistory(size int64) []llm.Message {
 	generation := s.compactionGen
 	s.history = compacted
 	s.lastPromptTokens = estimatePromptTokens(s.history) + framing
+	messagesAfter := len(s.history)
+	tokensAfter := estimatePromptTokens(s.history)
 	out := slices.Clone(s.history)
 	s.mu.Unlock()
 	if changed {
@@ -821,6 +835,7 @@ func (s *session) compactHistory(size int64) []llm.Message {
 		if err := s.emit(compactionUpdate{SessionUpdate: acp.UpdateCompaction, CompactionUpdate: acp.CompactionUpdate{Generation: uint64(generation)}}); err != nil && s.logger != nil {
 			s.logger.Debug("apiagent: session update", "error", err)
 		}
+		s.announceCompaction(ctx, trigger, tokensBefore, tokensAfter, messagesBefore, messagesAfter)
 	}
 	return out
 }
@@ -1051,6 +1066,7 @@ func estimatePromptTokens(history []llm.Message) int64 {
 }
 
 func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, error) {
+	ctx = metrics.WithScope(ctx, metrics.CallScope{RunID: s.runID, SessionID: s.id, Operation: "chat"})
 	for turn := 0; turn < opts.MaxTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return s.stopReason(err)
@@ -1066,10 +1082,10 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 		// A cold cache rewrites the whole prompt anyway, so stale tool output
 		// is dropped before that rewrite rather than after the next one.
 		if s.cacheCold(sentAt, model) {
-			messages = s.maskColdHistory(size)
+			messages = s.maskColdHistory(ctx, size)
 		}
 		if s.promptTokens()*100 >= size*80 {
-			messages = s.compactHistory(size)
+			messages = s.compactHistory(ctx, size, "watermark")
 		}
 		response, used, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model, size)
 		if err != nil {
@@ -1082,7 +1098,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			return s.stopReason(err)
 		}
 		cacheUsage, _ := llm.ParseUsage(response.Usage)
-		expiresAt := s.recordCacheUse(sentAt, used, opts.cacheFloor(used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now(), opts.CacheLearner)
+		expiresAt := s.recordCacheUse(ctx, sentAt, used, opts.cacheFloor(used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now(), opts.CacheLearner)
 		if usage, ok := parseUsage(response.Usage, messages, tools); ok {
 			s.recordPromptTokens(usage.Meta.PromptTokens)
 			usage.Size = size
@@ -1172,7 +1188,7 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 		// model's: compact once and retry the same model before benching it.
 		if kind == llm.FailoverRequestRejected && !compacted && llm.FailoverIsContextOverflow(err) {
 			compacted = true
-			messages = s.compactHistory(size)
+			messages = s.compactHistory(ctx, size, "overflow")
 			continue
 		}
 		// Text already reached the client. Retrying would interleave a second
@@ -1191,6 +1207,15 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 			return llm.ChatResponse{}, model, &llm.FailoverExhaustedError{Slot: "model", Attempts: attempts}
 		}
 		s.switchModel(model, next, reason)
+		fromProvider, fromModel := metrics.SplitModelRef(model)
+		toProvider, toModel := metrics.SplitModelRef(next)
+		s.recorder().RecordFailover(s.scopeContext(ctx), metrics.FailoverRecord{
+			FromProvider: fromProvider,
+			FromModel:    fromModel,
+			ToProvider:   toProvider,
+			ToModel:      toModel,
+			Reason:       reason,
+		})
 		model = next
 	}
 }
@@ -1331,13 +1356,16 @@ func (s *session) callTools(ctx context.Context, calls []llm.ToolCall) {
 
 // callTool runs one call; answered is false when a cancellation cut it off.
 func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string, images []llm.Image, answered bool) {
+	started := time.Now()
 	args := json.RawMessage(call.Arguments)
 	if len(args) == 0 || !json.Valid(args) || isNullJSON(args) {
 		args = json.RawMessage(`{}`)
 	}
 	binding, ok := s.tool(call.Name)
 	if !ok {
-		return "error: unknown tool " + call.Name, nil, true
+		text = "error: unknown tool " + call.Name
+		s.recordToolCall(ctx, call.Name, "error", started, text)
+		return text, nil, true
 	}
 	server := binding.server
 	title := "mcp_" + server + "_" + call.Name
@@ -1357,11 +1385,49 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 	if err != nil {
 		text = "error: " + err.Error()
 		s.emitToolResult(call.ID, title, kind, input, text, true)
+		s.recordToolCall(ctx, call.Name, "error", started, text)
 		return text, nil, ctx.Err() == nil
 	}
 	text = llm.ClipToolText(result.Text)
 	s.emitToolResult(call.ID, title, kind, input, text, result.IsError)
+	status := "ok"
+	if result.IsError {
+		status = "error"
+	}
+	s.recordToolCall(ctx, call.Name, status, started, text)
 	return text, result.Images, true
+}
+
+func (s *session) recordToolCall(ctx context.Context, name, status string, started time.Time, text string) {
+	s.recorder().RecordToolCall(s.scopeContext(ctx), metrics.ToolRecord{
+		Name:        name,
+		Status:      status,
+		Duration:    time.Since(started),
+		ResultBytes: int64(len(text)),
+	})
+}
+
+func (s *session) announceCompaction(ctx context.Context, trigger string, before, after int64, messagesBefore, messagesAfter int) {
+	s.recorder().RecordCompaction(s.scopeContext(ctx), metrics.CompactionRecord{
+		Trigger:        trigger,
+		TokensBefore:   before,
+		TokensAfter:    after,
+		TokensSaved:    max(before-after, 0),
+		MessagesBefore: messagesBefore,
+		MessagesAfter:  messagesAfter,
+	})
+}
+
+// recorder tolerates a session built outside newSession, whose metrics stay nil.
+func (s *session) recorder() metrics.Recorder {
+	return metrics.OrNop(s.metrics)
+}
+
+// scopeContext stamps the session's run and id onto the context so records
+// emitted from paths outside run still carry them, while keeping any outer
+// stage or role.
+func (s *session) scopeContext(ctx context.Context) context.Context {
+	return metrics.WithScope(ctx, metrics.CallScope{RunID: s.runID, SessionID: s.id})
 }
 
 func (s *session) tool(name string) (toolBinding, bool) {
@@ -1518,6 +1584,7 @@ func parseUsage(raw json.RawMessage, messages []llm.Message, tools []llm.ToolSpe
 		Meta: &acp.UsageMeta{
 			PromptTokens:     prompt,
 			CompletionTokens: usage.CompletionTokens,
+			ReasoningTokens:  usage.ReasoningTokens,
 			CacheReadTokens:  usage.CacheReadTokens,
 			CacheWriteTokens: usage.CacheWriteTokens,
 		},

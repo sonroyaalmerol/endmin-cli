@@ -1,0 +1,641 @@
+package metrics
+
+import (
+	"cmp"
+	"context"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+)
+
+const (
+	defaultMaxScopes = 256
+	defaultMaxEvents = 256
+	// tokenTypeInput is the uncached share of PromptTokens, so input, cache_read
+	// and cache_write add up to the prompt without double counting.
+	tokenTypeInput        = "input"
+	tokenTypeOutput       = "output"
+	tokenTypeCacheRead    = "cache_read"
+	tokenTypeCacheWrite   = "cache_write"
+	tokenTypeCacheWrite5m = "cache_write_5m"
+	tokenTypeCacheWrite1h = "cache_write_1h"
+	tokenTypeReasoning    = "reasoning"
+	tokenTypeWasted       = "wasted"
+
+	costUncachedInput = "uncached_input"
+	costCacheRead     = "cache_read"
+	costCacheWrite    = "cache_write"
+	costOutput        = "output"
+	costWasted        = "wasted"
+
+	perMillion = 1_000_000.0
+)
+
+// Option configures a Collector.
+type Option func(*Collector)
+
+// WithPricing sets the model info lookup used to estimate USD cost. Without it
+// every cost stays zero while raw token counts are still recorded.
+func WithPricing(pricing spec.ModelInfoer) Option {
+	return func(c *Collector) { c.pricing = pricing }
+}
+
+// WithSink forwards emitted series to an external sink.
+func WithSink(sink Sink) Option {
+	return func(c *Collector) { c.sink = sink }
+}
+
+// WithRunWriter persists scoped records as per-run JSONL.
+func WithRunWriter(w RunWriter) Option {
+	return func(c *Collector) { c.writer = w }
+}
+
+// WithClock overrides the timestamp source, for deterministic tests.
+func WithClock(clock func() time.Time) Option {
+	return func(c *Collector) {
+		if clock != nil {
+			c.clock = clock
+		}
+	}
+}
+
+// WithMaxScopes caps how many run and session snapshots are retained; the
+// oldest is evicted first while aggregate totals stay exact.
+func WithMaxScopes(n int) Option {
+	return func(c *Collector) {
+		if n > 0 {
+			c.maxScopes = n
+		}
+	}
+}
+
+// WithMaxEvents caps how many recent envelopes are retained for the live
+// time-series views; the oldest is evicted first.
+func WithMaxEvents(n int) Option {
+	return func(c *Collector) {
+		if n > 0 {
+			c.maxEvents = n
+		}
+	}
+}
+
+type counterKey struct {
+	name  string
+	attrs Attrs
+}
+
+type histKey struct {
+	name  string
+	attrs Attrs
+}
+
+type gaugeKey struct {
+	name  string
+	attrs Attrs
+}
+
+// seriesSink writes the collector's own series maps, so one emit path serves
+// both the in-memory aggregates and an external Sink.
+type seriesSink struct {
+	counters   map[counterKey]float64
+	histograms map[histKey]HistogramSummary
+	gauges     map[gaugeKey]float64
+}
+
+func (s seriesSink) IncCounter(name, _ string, delta float64, attrs Attrs) {
+	s.counters[counterKey{name: name, attrs: attrs}] += delta
+}
+
+func (s seriesSink) ObserveHistogram(name, _ string, value float64, attrs Attrs) {
+	key := histKey{name: name, attrs: attrs}
+	summary, seen := s.histograms[key]
+	if !seen {
+		summary = HistogramSummary{Min: value, Max: value}
+	}
+	summary.Count++
+	summary.Sum += value
+	summary.Min = min(summary.Min, value)
+	summary.Max = max(summary.Max, value)
+	s.histograms[key] = summary
+}
+
+func (s seriesSink) SetGauge(name, _ string, value float64, attrs Attrs) {
+	s.gauges[gaugeKey{name: name, attrs: attrs}] = value
+}
+
+// Collector aggregates records in memory and optionally forwards them to a Sink
+// and a per-run RunWriter. It is safe for concurrent use.
+type Collector struct {
+	pricing   spec.ModelInfoer
+	sink      Sink
+	writer    RunWriter
+	clock     func() time.Time
+	maxScopes int
+	maxEvents int
+
+	mu         sync.RWMutex
+	counters   map[counterKey]float64
+	histograms map[histKey]HistogramSummary
+	gauges     map[gaugeKey]float64
+	totals     ScopeSnapshot
+	runs       map[string]*ScopeSnapshot
+	runOrder   []string
+	sessions   map[string]*ScopeSnapshot
+	sessOrder  []string
+	events     []Envelope
+	// evHead is the ring slot holding the oldest retained envelope once full.
+	evHead int
+}
+
+// NewCollector builds a Collector with the given options.
+func NewCollector(opts ...Option) *Collector {
+	c := &Collector{
+		clock:      time.Now,
+		maxScopes:  defaultMaxScopes,
+		maxEvents:  defaultMaxEvents,
+		counters:   map[counterKey]float64{},
+		histograms: map[histKey]HistogramSummary{},
+		gauges:     map[gaugeKey]float64{},
+		runs:       map[string]*ScopeSnapshot{},
+		sessions:   map[string]*ScopeSnapshot{},
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(c)
+		}
+	}
+	return c
+}
+
+func (c *Collector) now() time.Time {
+	if c.clock == nil {
+		return time.Now()
+	}
+	return c.clock()
+}
+
+// record applies update to the aggregate totals and scoped snapshots, retains
+// env for time-series reads, emits the series in memory, then forwards them to
+// the external sink once unlocked.
+func (c *Collector) record(scope CallScope, env Envelope, update func(*ScopeSnapshot), emit func(Sink)) {
+	c.mu.Lock()
+	update(&c.totals)
+	if scope.RunID != "" {
+		c.applyScope(c.runs, &c.runOrder, scope.RunID, update)
+	}
+	if scope.SessionID != "" {
+		c.applyScope(c.sessions, &c.sessOrder, scope.SessionID, update)
+	}
+	c.retain(env)
+	emit(seriesSink{counters: c.counters, histograms: c.histograms, gauges: c.gauges})
+	c.mu.Unlock()
+	if c.sink != nil {
+		emit(c.sink)
+	}
+	if scope.RunID != "" {
+		c.write(scope.RunID, env)
+	}
+}
+
+// retain stores env in the bounded ring, overwriting the oldest entry once
+// full. Callers hold c.mu.
+func (c *Collector) retain(env Envelope) {
+	if c.maxEvents <= 0 {
+		return
+	}
+	if len(c.events) < c.maxEvents {
+		c.events = append(c.events, env)
+		return
+	}
+	c.events[c.evHead] = env
+	c.evHead = (c.evHead + 1) % c.maxEvents
+}
+
+// RecordCall records one completed or failed model call.
+func (c *Collector) RecordCall(ctx context.Context, r CallRecord) {
+	if c == nil {
+		return
+	}
+	scope := ScopeFromContext(ctx)
+	model, priced := c.modelInfo(r.Provider, r.RequestModel)
+	var breakdown spec.CostBreakdown
+	var wastedCost float64
+	if priced {
+		r.Cost = model.EstimateCostBreakdown(r.PromptTokens, r.CompletionTokens, r.CacheReadTokens, r.CacheWriteTokens, r.CacheWrite5mTokens, r.CacheWrite1hTokens)
+		breakdown = r.Cost
+		if r.Error != "" || r.WastedTokens > 0 {
+			// Wasted tokens were sent before the failure, so they are charged at
+			// the input rate rather than the output rate.
+			wastedCost = float64(max(r.WastedTokens, 0)) * model.CostIn / perMillion
+		}
+	}
+	contextWindow := r.ContextWindow
+	if contextWindow <= 0 && priced {
+		contextWindow = model.ContextWindow
+	}
+	r.ContextWindow = contextWindow
+	var fillRatio float64
+	if contextWindow > 0 {
+		fillRatio = float64(max(r.PromptTokens, 0)) / float64(contextWindow)
+	}
+	var tpot float64
+	if r.TTFT > 0 && r.Duration > r.TTFT && r.CompletionTokens > 0 {
+		tpot = (r.Duration - r.TTFT).Seconds() / float64(r.CompletionTokens)
+	}
+	attrs := callAttrs(r, scope)
+	env := envelope("call", scope, c.now(), r)
+	c.record(scope, env, func(s *ScopeSnapshot) {
+		addCall(s, r, breakdown, wastedCost, fillRatio)
+	}, func(s Sink) {
+		emitCall(s, r, attrs, breakdown, wastedCost, fillRatio, tpot)
+	})
+}
+
+func (c *Collector) modelInfo(provider, model string) (spec.ModelInfo, bool) {
+	if c.pricing == nil {
+		return spec.ModelInfo{}, false
+	}
+	return c.pricing.Info(provider, model)
+}
+
+// RecordRetry records one retry of a model call.
+func (c *Collector) RecordRetry(ctx context.Context, r RetryRecord) {
+	if c == nil {
+		return
+	}
+	scope := ScopeFromContext(ctx)
+	attrs := Attrs{Provider: r.Provider, RequestModel: r.RequestModel, RetryReason: r.Reason, Stage: scope.Stage, Role: scope.Role}
+	env := envelope("retry", scope, c.now(), r)
+	c.record(scope, env, func(s *ScopeSnapshot) {
+		s.Retries++
+		s.TotalRetryWait += r.WaitDuration
+	}, func(s Sink) {
+		s.IncCounter(NameRetries, "{retry}", 1, attrs)
+		s.ObserveHistogram(NameRetryWaitDuration, "s", r.WaitDuration.Seconds(), attrs)
+	})
+}
+
+// RecordFailover records one switch from a failed model to a fallback.
+func (c *Collector) RecordFailover(ctx context.Context, r FailoverRecord) {
+	if c == nil {
+		return
+	}
+	scope := ScopeFromContext(ctx)
+	attrs := Attrs{Provider: r.FromProvider, RequestModel: r.FromModel, RetryReason: r.Reason, Stage: scope.Stage, Role: scope.Role}
+	env := envelope("failover", scope, c.now(), r)
+	c.record(scope, env, func(s *ScopeSnapshot) {
+		s.Failovers++
+	}, func(s Sink) {
+		s.IncCounter(NameFailovers, "{failover}", 1, attrs)
+	})
+}
+
+// RecordCompaction records one history compaction and the tokens saved.
+func (c *Collector) RecordCompaction(ctx context.Context, r CompactionRecord) {
+	if c == nil {
+		return
+	}
+	scope := ScopeFromContext(ctx)
+	attrs := Attrs{CompactionTrigger: r.Trigger, Stage: scope.Stage, Role: scope.Role}
+	saved := r.TokensSaved
+	if saved <= 0 {
+		saved = max(r.TokensBefore-r.TokensAfter, 0)
+		r.TokensSaved = saved
+	}
+	env := envelope("compaction", scope, c.now(), r)
+	c.record(scope, env, func(s *ScopeSnapshot) {
+		s.Compactions++
+		s.CompactionTokensSaved += saved
+	}, func(s Sink) {
+		s.IncCounter(NameCompactions, "{compaction}", 1, attrs)
+		s.IncCounter(NameCompactionTokens, "{token}", float64(saved), attrs)
+	})
+}
+
+// RecordToolCall records one tool call, its duration and the bytes it returned.
+func (c *Collector) RecordToolCall(ctx context.Context, r ToolRecord) {
+	if c == nil {
+		return
+	}
+	scope := ScopeFromContext(ctx)
+	attrs := Attrs{Stage: scope.Stage, Role: scope.Role, ToolStatus: r.Status}
+	env := envelope("tool", scope, c.now(), r)
+	c.record(scope, env, func(s *ScopeSnapshot) {
+		s.ToolCalls++
+		switch r.Status {
+		case "error":
+			s.ToolErrors++
+		case "denied":
+			s.ToolDenied++
+		}
+		s.ToolResultBytes += r.ResultBytes
+		s.TotalToolDuration += r.Duration
+	}, func(s Sink) {
+		s.IncCounter(NameToolCalls, "{call}", 1, attrs)
+		s.ObserveHistogram(NameToolResultBytes, "By", float64(r.ResultBytes), attrs)
+		s.ObserveHistogram(NameToolDuration, "s", r.Duration.Seconds(), attrs)
+	})
+}
+
+// RecordCacheTransition records one change in prompt cache state.
+func (c *Collector) RecordCacheTransition(ctx context.Context, r CacheTransition) {
+	if c == nil {
+		return
+	}
+	scope := ScopeFromContext(ctx)
+	attrs := Attrs{Provider: r.Provider, RequestModel: r.RequestModel, CacheTransition: r.Kind}
+	env := envelope("cache_transition", scope, c.now(), r)
+	c.record(scope, env, func(s *ScopeSnapshot) {
+		switch r.Kind {
+		case "cold_to_warm":
+			s.CacheColdToWarm++
+		case "warm_hit":
+			s.CacheWarmHit++
+		case "warm_to_cold":
+			s.CacheWarmToCold++
+		}
+	}, func(s Sink) {
+		s.IncCounter(NameCacheTransitions, "{transition}", 1, attrs)
+	})
+}
+
+// Snapshot returns the current aggregate series and totals.
+func (c *Collector) Snapshot() MetricsSnapshot {
+	if c == nil {
+		return MetricsSnapshot{}
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return finalizeSnapshot(c.counters, c.histograms, c.gauges, c.totals)
+}
+
+// finalizeSnapshot turns the collector's raw series maps and totals into the
+// sorted snapshot both Snapshot and Replay return.
+func finalizeSnapshot(counters map[counterKey]float64, histograms map[histKey]HistogramSummary, gauges map[gaugeKey]float64, totals ScopeSnapshot) MetricsSnapshot {
+	out := MetricsSnapshot{
+		Counters:   make([]CounterSeries, 0, len(counters)),
+		Histograms: make([]HistogramSeries, 0, len(histograms)),
+		Gauges:     make([]GaugeSeries, 0, len(gauges)),
+		Totals:     finalized(totals),
+	}
+	for key, value := range counters {
+		out.Counters = append(out.Counters, CounterSeries{Name: key.name, Unit: unitFor(key.name), Attrs: key.attrs, Value: value})
+	}
+	for key, summary := range histograms {
+		out.Histograms = append(out.Histograms, HistogramSeries{Name: key.name, Unit: unitFor(key.name), Attrs: key.attrs, Summary: summary})
+	}
+	for key, value := range gauges {
+		out.Gauges = append(out.Gauges, GaugeSeries{Name: key.name, Unit: unitFor(key.name), Attrs: key.attrs, Value: value})
+	}
+	slices.SortFunc(out.Counters, func(a, b CounterSeries) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), compareAttrs(a.Attrs, b.Attrs))
+	})
+	slices.SortFunc(out.Histograms, func(a, b HistogramSeries) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), compareAttrs(a.Attrs, b.Attrs))
+	})
+	slices.SortFunc(out.Gauges, func(a, b GaugeSeries) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), compareAttrs(a.Attrs, b.Attrs))
+	})
+	return out
+}
+
+func compareAttrs(a, b Attrs) int {
+	return cmp.Or(
+		strings.Compare(a.Provider, b.Provider),
+		strings.Compare(a.RequestModel, b.RequestModel),
+		strings.Compare(a.ResponseModel, b.ResponseModel),
+		strings.Compare(a.Operation, b.Operation),
+		strings.Compare(a.Stage, b.Stage),
+		strings.Compare(a.Role, b.Role),
+		strings.Compare(a.FinishReason, b.FinishReason),
+		strings.Compare(a.ServiceTier, b.ServiceTier),
+		strings.Compare(a.TokenType, b.TokenType),
+		strings.Compare(a.CostComponent, b.CostComponent),
+		strings.Compare(a.RetryReason, b.RetryReason),
+		strings.Compare(a.CompactionTrigger, b.CompactionTrigger),
+		strings.Compare(a.CacheTransition, b.CacheTransition),
+		strings.Compare(a.ToolStatus, b.ToolStatus),
+	)
+}
+
+// RunSnapshot returns the per-run totals, if the run is still retained.
+func (c *Collector) RunSnapshot(runID string) (ScopeSnapshot, bool) {
+	if c == nil {
+		return ScopeSnapshot{}, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	s, ok := c.runs[runID]
+	if !ok {
+		return ScopeSnapshot{}, false
+	}
+	return finalized(*s), true
+}
+
+// SessionSnapshot returns the per-session totals, if the session is retained.
+func (c *Collector) SessionSnapshot(sessionID string) (ScopeSnapshot, bool) {
+	if c == nil {
+		return ScopeSnapshot{}, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	s, ok := c.sessions[sessionID]
+	if !ok {
+		return ScopeSnapshot{}, false
+	}
+	return finalized(*s), true
+}
+
+// RunIDs returns the retained run ids, oldest first, as a copy.
+func (c *Collector) RunIDs() []string {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return append([]string(nil), c.runOrder...)
+}
+
+// SessionIDs returns the retained session ids, oldest first, as a copy.
+func (c *Collector) SessionIDs() []string {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return append([]string(nil), c.sessOrder...)
+}
+
+// Events returns a copy of the retained envelopes matching the non-empty
+// scope fields; an empty scope matches all retained envelopes.
+func (c *Collector) Events(scope CallScope) []Envelope {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]Envelope, 0, len(c.events))
+	start := 0
+	if len(c.events) == c.maxEvents && c.maxEvents > 0 {
+		start = c.evHead
+	}
+	for i := range c.events {
+		env := c.events[(start+i)%len(c.events)]
+		if scope.RunID != "" && env.Scope.RunID != scope.RunID {
+			continue
+		}
+		if scope.SessionID != "" && env.Scope.SessionID != scope.SessionID {
+			continue
+		}
+		out = append(out, env)
+	}
+	return out
+}
+
+func (c *Collector) applyScope(store map[string]*ScopeSnapshot, order *[]string, id string, apply func(*ScopeSnapshot)) {
+	s, ok := store[id]
+	if !ok {
+		if len(*order) >= c.maxScopes {
+			oldest := (*order)[0]
+			(*order)[0] = ""
+			*order = (*order)[1:]
+			delete(store, oldest)
+		}
+		s = &ScopeSnapshot{}
+		store[id] = s
+		*order = append(*order, id)
+	}
+	apply(s)
+}
+
+func (c *Collector) write(runID string, env Envelope) {
+	if c.writer == nil {
+		return
+	}
+	// Persistence is best-effort telemetry: a failing writer must never drop the
+	// in-memory metrics, so its error only logs at debug level.
+	if err := c.writer.AppendMetric(runID, env); err != nil {
+		slog.Debug("metrics: persist record", "runId", runID, "error", err)
+	}
+}
+
+func callAttrs(r CallRecord, scope CallScope) Attrs {
+	return Attrs{
+		Provider: r.Provider, RequestModel: r.RequestModel, ResponseModel: r.ResponseModel,
+		Operation: scope.Operation, Stage: scope.Stage, Role: scope.Role,
+		FinishReason: r.FinishReason, ServiceTier: r.ServiceTier,
+	}
+}
+
+func uncachedInput(r CallRecord) int64 {
+	// Callers may supply only the 5m/1h tier counts without the untiered total.
+	writes := max(max(r.CacheWriteTokens, 0), max(r.CacheWrite5mTokens, 0)+max(r.CacheWrite1hTokens, 0))
+	reads := max(r.CacheReadTokens, 0)
+	return max(r.PromptTokens-reads-writes, 0)
+}
+
+func addCall(s *ScopeSnapshot, r CallRecord, cost spec.CostBreakdown, wastedCost, fillRatio float64) {
+	s.Calls++
+	s.Turns++
+	if r.Error != "" {
+		s.FailedCalls++
+	}
+	s.PromptTokens += max(r.PromptTokens, 0)
+	s.UncachedInputTokens += uncachedInput(r)
+	s.CompletionTokens += max(r.CompletionTokens, 0)
+	s.ReasoningTokens += max(r.ReasoningTokens, 0)
+	s.CacheReadTokens += max(r.CacheReadTokens, 0)
+	s.CacheWriteTokens += max(r.CacheWriteTokens, 0)
+	s.CacheWrite5mTokens += max(r.CacheWrite5mTokens, 0)
+	s.CacheWrite1hTokens += max(r.CacheWrite1hTokens, 0)
+	s.WastedTokens += max(r.WastedTokens, 0)
+	s.Cost.UncachedInput += cost.UncachedInput
+	s.Cost.CacheRead += cost.CacheRead
+	s.Cost.CacheWrite += cost.CacheWrite
+	s.Cost.Output += cost.Output
+	s.Cost.Total += cost.Total
+	s.Cost.CacheSavings += cost.CacheSavings
+	s.WastedCostUSD += wastedCost
+	s.TotalDuration += r.Duration
+	if r.TTFT > 0 {
+		s.TotalTTFT += r.TTFT
+		s.TTFTCount++
+	}
+	s.PeakContextTokens = max(s.PeakContextTokens, max(r.PromptTokens, 0))
+	if fillRatio > 0 {
+		s.contextFillSum += fillRatio
+		s.contextFillCount++
+	}
+}
+
+func finalized(s ScopeSnapshot) ScopeSnapshot {
+	if s.PromptTokens > 0 {
+		s.CacheHitRatio = float64(s.CacheReadTokens) / float64(s.PromptTokens)
+		s.UncachedInputRatio = float64(s.UncachedInputTokens) / float64(s.PromptTokens)
+	}
+	if s.CompletionTokens > 0 {
+		s.ReasoningRatio = float64(s.ReasoningTokens) / float64(s.CompletionTokens)
+	}
+	if s.contextFillCount > 0 {
+		s.AvgContextFillRatio = s.contextFillSum / float64(s.contextFillCount)
+	}
+	if seconds := s.TotalDuration.Seconds(); seconds > 0 {
+		s.TokensPerSecond = float64(s.CompletionTokens) / seconds
+	}
+	return s
+}
+
+func emitCall(s Sink, r CallRecord, base Attrs, cost spec.CostBreakdown, wastedCost, fillRatio, tpot float64) {
+	emitTokens := func(tokenType string, value int64) {
+		if value <= 0 {
+			return
+		}
+		attrs := base
+		attrs.TokenType = tokenType
+		s.IncCounter(NameTokenUsage, "{token}", float64(value), attrs)
+	}
+	emitTokens(tokenTypeInput, uncachedInput(r))
+	emitTokens(tokenTypeOutput, r.CompletionTokens)
+	emitTokens(tokenTypeCacheRead, r.CacheReadTokens)
+	emitTokens(tokenTypeCacheWrite, r.CacheWriteTokens)
+	emitTokens(tokenTypeCacheWrite5m, r.CacheWrite5mTokens)
+	emitTokens(tokenTypeCacheWrite1h, r.CacheWrite1hTokens)
+	emitTokens(tokenTypeReasoning, r.ReasoningTokens)
+	if r.WastedTokens > 0 {
+		attrs := base
+		attrs.TokenType = tokenTypeWasted
+		s.IncCounter(NameWastedTokens, "{token}", float64(r.WastedTokens), attrs)
+	}
+	emitCost := func(component string, value float64) {
+		if value <= 0 {
+			return
+		}
+		attrs := base
+		attrs.CostComponent = component
+		s.IncCounter(NameCost, "USD", value, attrs)
+	}
+	emitCost(costUncachedInput, cost.UncachedInput)
+	emitCost(costCacheRead, cost.CacheRead)
+	emitCost(costCacheWrite, cost.CacheWrite)
+	emitCost(costOutput, cost.Output)
+	emitCost(costWasted, wastedCost)
+	if cost.CacheSavings > 0 {
+		s.IncCounter(NameCostCacheSavings, "USD", cost.CacheSavings, base)
+	}
+	if fillRatio > 0 {
+		s.ObserveHistogram(NameContextFillRatio, "1", fillRatio, base)
+	}
+	s.ObserveHistogram(NameOperationDuration, "s", r.Duration.Seconds(), base)
+	if r.TTFT > 0 {
+		s.ObserveHistogram(NameTimeToFirstToken, "s", r.TTFT.Seconds(), base)
+	}
+	if tpot > 0 {
+		s.ObserveHistogram(NameTimePerOutputToken, "s", tpot, base)
+	}
+	turnAttrs := Attrs{Stage: base.Stage, Role: base.Role, FinishReason: base.FinishReason}
+	s.IncCounter(NameTurns, "{turn}", 1, turnAttrs)
+}

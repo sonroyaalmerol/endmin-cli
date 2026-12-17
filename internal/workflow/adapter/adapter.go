@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -106,6 +107,8 @@ type Deps struct {
 	Watch func(ctx context.Context, tool string, args json.RawMessage) (done func())
 	// AgentLoop runs a loop on a model that comes as an agent process.
 	AgentLoop AgentLoop
+	// Metrics receives token, tool and failover events; nil discards them.
+	Metrics metrics.Recorder
 }
 
 // AgentLoop does what loop.Run does, for a model that comes as an agent

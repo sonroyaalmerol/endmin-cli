@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"io"
 	"strconv"
 	"strings"
@@ -130,36 +131,51 @@ func (c *Client) stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 	if err != nil {
 		return ChatResponse{}, err
 	}
+	started := time.Now()
+	recorder := metrics.OrNop(c.Metrics)
 	var last error
+	var lastTTFT time.Duration
 	for attempt := 0; ; attempt++ {
-		response, retry, delay, err := c.streamAttempt(ctx, prepared, onDelta)
+		response, ttft, retry, delay, err := c.streamAttempt(ctx, prepared, onDelta, started)
 		if err == nil {
+			recorder.RecordCall(ctx, callRecord(req, response, started, ttft))
 			return response, nil
 		}
 		last = err
+		lastTTFT = ttft
 		if !retry || attempt >= maxRetries {
-			return ChatResponse{}, last
+			break
 		}
 		if delay <= 0 {
 			delay = backoff(attempt)
 		}
+		recorder.RecordRetry(ctx, retryRecord(req, last, attempt+1, delay))
 		if err := c.wait(ctx, delay); err != nil {
-			return ChatResponse{}, errors.Join(last, err)
+			last = errors.Join(last, err)
+			break
 		}
 	}
+	recorder.RecordCall(ctx, failedCallRecord(req, prepared, last, started, lastTTFT))
+	return ChatResponse{}, last
 }
 
-func (c *Client) streamAttempt(ctx context.Context, prepared preparedRequest, onDelta func(Delta)) (ChatResponse, bool, time.Duration, error) {
+func (c *Client) streamAttempt(ctx context.Context, prepared preparedRequest, onDelta func(Delta), started time.Time) (ChatResponse, time.Duration, bool, time.Duration, error) {
 	req, cancel, err := newAttemptRequest(ctx, prepared, eventStreamAccept)
 	if err != nil {
-		return ChatResponse{}, false, 0, err
+		return ChatResponse{}, 0, false, 0, err
 	}
 	defer cancel()
 	// delivered counts the deltas handed to the caller. A failure before the
 	// first one is invisible to the caller, so replaying the request is safe;
 	// after that point a retry would duplicate text on screen.
 	delivered := 0
+	var ttft time.Duration
 	emit := func(delta Delta) {
+		// TTFT is measured even when the caller asked for no deltas, so a
+		// non-streaming caller still sees the stream's first-token latency.
+		if ttft == 0 && (delta.Content != "" || delta.Reasoning != "") {
+			ttft = time.Since(started)
+		}
 		if onDelta == nil {
 			return
 		}
@@ -168,39 +184,42 @@ func (c *Client) streamAttempt(ctx context.Context, prepared preparedRequest, on
 	}
 	resp, err := prepared.doer.Do(req)
 	if err != nil {
-		return ChatResponse{}, retryableTransport(err), 0, fmt.Errorf("llm: send the request: %w", err)
+		return ChatResponse{}, 0, retryableTransport(err), 0, fmt.Errorf("llm: send the request: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 		closeErr := resp.Body.Close()
 		if readErr != nil {
-			return ChatResponse{}, false, 0, fmt.Errorf("llm: read the response: %w", readErr)
+			return ChatResponse{}, 0, false, 0, fmt.Errorf("llm: read the response: %w", readErr)
 		}
 		if closeErr != nil {
-			return ChatResponse{}, false, 0, fmt.Errorf("llm: close the response: %w", closeErr)
+			return ChatResponse{}, 0, false, 0, fmt.Errorf("llm: close the response: %w", closeErr)
 		}
 		retry, delay, err := statusError(resp, data)
-		return ChatResponse{}, retry, delay, err
+		return ChatResponse{}, 0, retry, delay, err
 	}
 	if !isEventStream(resp.Header.Get("Content-Type")) {
 		data, readErr := readLimited(resp.Body)
 		if err := closeStreamBody(resp.Body, readErr); err != nil {
-			return ChatResponse{}, false, 0, err
+			return ChatResponse{}, 0, false, 0, err
 		}
 		response, err := decodedResponse(prepared.compat, data)
 		if err != nil {
-			return ChatResponse{}, false, 0, err
+			return ChatResponse{}, 0, false, 0, err
 		}
+		// The whole answer arrives at once, so the response decode is the
+		// first token's arrival.
+		ttft = time.Since(started)
 		emitResponse(response, emit)
-		return response, false, 0, nil
+		return response, ttft, false, 0, nil
 	}
 	body := newStreamIdleReader(resp.Body, c.idleTimeout(), cancel, prepared.alive)
 	defer body.stop()
 	response, readErr := readStreamResponse(prepared.compat, body, emit)
 	if err := closeStreamBody(resp.Body, readErr); err != nil {
-		return ChatResponse{}, retryableStream(err, delivered), 0, err
+		return ChatResponse{}, ttft, retryableStream(err, delivered), 0, err
 	}
-	return response, false, 0, nil
+	return response, ttft, false, 0, nil
 }
 
 // retryableStream reports whether a failed stream attempt may be replayed. A
@@ -327,11 +346,39 @@ func mergeUsageFields(dest, fields map[string]json.RawMessage) {
 		if isNullRaw(value) {
 			continue
 		}
-		if existing, ok := dest[key]; ok && isZeroCount(value) && !isZeroCount(existing) {
+		existing, ok := dest[key]
+		// A nested object such as Anthropic's cache_creation must merge field by
+		// field: replacing it whole would let a later delta's zeroed 5m/1h counts
+		// erase the counts message_start reported.
+		if ok && isJSONObject(existing) && isJSONObject(value) {
+			if mergeRawObjects(dest, key, existing, value) {
+				continue
+			}
+		}
+		if ok && isZeroCount(value) && !isZeroCount(existing) {
 			continue
 		}
 		dest[key] = value
 	}
+}
+
+func isJSONObject(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && trimmed[0] == '{'
+}
+
+func mergeRawObjects(dest map[string]json.RawMessage, key string, existing, value json.RawMessage) bool {
+	var existingFields, newFields map[string]json.RawMessage
+	if json.Unmarshal(existing, &existingFields) != nil || json.Unmarshal(value, &newFields) != nil {
+		return false
+	}
+	mergeUsageFields(existingFields, newFields)
+	merged, err := json.Marshal(existingFields)
+	if err != nil {
+		return false
+	}
+	dest[key] = merged
+	return true
 }
 
 // isNullRaw reports whether a raw JSON value is absent or null.

@@ -44,6 +44,8 @@ type Options struct {
 	// Copy writes to the system's clipboard, beside the terminal's own way;
 	// nil leaves it at that.
 	Copy func(ctx context.Context, text string) error
+	// Metrics feeds the metrics page; nil shows a placeholder there.
+	Metrics MetricsSource
 }
 
 type pendingKind int
@@ -182,6 +184,10 @@ type ui struct {
 	quitting     bool
 	mouse        bool
 	startupPin   bool
+
+	metricsPage      *metricsPage
+	metricsTickGen   int
+	metricsTickArmed bool
 
 	runState
 	modelState
@@ -428,6 +434,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.ui.forward(msg)
+	case metricsTickMsg:
+		return m, m.ui.metricsTick(msg)
+	case metricsStoredRunsMsg:
+		return m, m.ui.metricsStoredRuns(msg)
+	case metricsRunLoadedMsg:
+		return m, m.ui.metricsRunLoaded(msg)
 	case animTickMsg:
 		if !m.ui.animArmed || msg.gen != m.ui.animGen {
 			return m, nil
@@ -531,6 +543,8 @@ func (a *ui) local(name, arg string) tea.Cmd {
 		return a.copyCommand()
 	case "/hotkeys":
 		return a.hotkeysCommand()
+	case "/metrics":
+		return a.openMetricsPage()
 	case "/usage":
 		return a.refreshQuota(true, true)
 	case "/mouse":
@@ -572,6 +586,14 @@ func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if top := a.overlay.Top(); top != nil {
 		return a.dialogKey(top, msg)
+	}
+	if a.metricsPage != nil {
+		cmd, closed := a.metricsPage.handleKey(msg)
+		if closed {
+			a.closeMetricsPage()
+			return nil
+		}
+		return cmd
 	}
 	if a.comp.active() {
 		kind := a.comp.kind
@@ -661,6 +683,8 @@ func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return a.ensureAnim()
 	case key.Matches(msg, km.Global.ExternalEditor):
 		return a.ed.externalEditor()
+	case key.Matches(msg, km.Global.Metrics):
+		return a.toggleMetricsPage()
 	case key.Matches(msg, km.Editor.HistoryPrev):
 		if a.ed.atFirstLine() && a.ed.prevHistory() {
 			return nil

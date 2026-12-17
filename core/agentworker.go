@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -103,11 +104,15 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *llm.Loop) (
 	rt.SetPolicy(agentWorkerPolicy(name))
 
 	events := rt.Subscribe()
+	usageCtx := metrics.WithScope(ctx, metrics.CallScope{Stage: string(loop.Stage), Operation: "agent_worker"})
 	var watching sync.WaitGroup
 	watching.Go(func() {
 		for event := range events.Events() {
 			if loop.OnAlive != nil {
 				loop.OnAlive()
+			}
+			if event.Type == agent.EventUsage {
+				h.recordWorkerUsage(usageCtx, model, event.Data)
 			}
 			if tool, native := workerNativeTool(name, event); native {
 				stop(fmt.Errorf("%w: it called %s", ErrAgentWorker, tool))
@@ -208,6 +213,16 @@ func callsServer(server string, call acp.ToolCallUpdate) bool {
 		name = strings.TrimSpace(name)
 		return strings.HasPrefix(name, "mcp__"+server+"__") || strings.HasPrefix(name, "mcp_"+server+"_") || strings.HasPrefix(name, server+"/")
 	})
+}
+
+// recordWorkerUsage emits the call record of an agent worker, whose tokens
+// never pass through llm.Client.
+func (h *Host) recordWorkerUsage(ctx context.Context, model string, data any) {
+	usage, ok := data.(acp.UsageUpdate)
+	if !ok || usage.Meta == nil {
+		return
+	}
+	h.metrics.RecordCall(ctx, usageCallRecord(model, usage))
 }
 
 // workerNativeTool says whether event is a call to one of agy's own tools.

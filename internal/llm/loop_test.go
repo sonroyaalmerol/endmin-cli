@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -633,6 +634,123 @@ func TestProviderListerSurvivesParentCancellation(t *testing.T) {
 	}
 	if got := state.requests.Load(); got != 1 {
 		t.Fatalf("requests = %d, want the cancelled result to be cached", got)
+	}
+}
+
+func TestLoopRecordsCompactionSavingsUnderThePromptBudget(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "big.txt"), []byte(strings.Repeat("a", 8<<10)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const turns = 6
+	_, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index < turns {
+			return toolReply(fmt.Sprintf("read-%d", index), llm.ReadFileToolName, `{"path":"big.txt"}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	rec := &recordingMetrics{}
+	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *llm.Loop) {
+		l.MaxTurns = turns
+		l.PromptByteBudget = 5 << 10
+		l.Metrics = rec
+	})
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	compactions := rec.compactionRecords()
+	if len(compactions) == 0 {
+		t.Fatal("compactions = 0, want at least one loop_budget record once the prompt crossed the budget")
+	}
+	record := compactions[0]
+	if record.Trigger != "loop_budget" {
+		t.Fatalf("trigger = %q, want loop_budget", record.Trigger)
+	}
+	if record.TokensBefore <= record.TokensAfter || record.TokensSaved != record.TokensBefore-record.TokensAfter || record.TokensSaved <= 0 {
+		t.Fatalf("compaction = %+v, want tokens saved as the before-minus-after difference", record)
+	}
+	if record.MessagesAfter > record.MessagesBefore || record.MessagesBefore == 0 {
+		t.Fatalf("compaction = %+v, want the compacted message count no larger than before", record)
+	}
+}
+
+func TestLoopRecordsToolCallStatuses(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, hts := newScript(t, func(index int, _ map[string]any) string {
+		switch index {
+		case 0:
+			return toolReply("read", llm.ReadFileToolName, `{"path":"a.txt"}`)
+		case 1:
+			return toolReply("unknown", "nope", `{}`)
+		case 2:
+			return toolReply("guard", llm.BashToolName, `{"command":"cat a.txt"}`)
+		case 3:
+			return toolReply("write", llm.WriteToolName, `{"path":"b.txt","content":"x"}`)
+		default:
+			return submitReply(executeMarkdown(), "done")
+		}
+	})
+	rec := &recordingMetrics{}
+	loop := testLoop(t, hts.URL, workspace, spec.StageExecute, func(l *llm.Loop) {
+		l.ShellGuard = llm.ShellGuardStrict
+		l.Gate = func(_ context.Context, call llm.ToolCall) error {
+			if call.Name == llm.WriteToolName {
+				return errors.New("writes refused")
+			}
+			return nil
+		}
+		l.Metrics = rec
+	})
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]string{}
+	for _, record := range rec.toolRecords() {
+		statuses[record.Name] = record.Status
+	}
+	for name, want := range map[string]string{
+		llm.ReadFileToolName: "ok",
+		"nope":               "error",
+		llm.BashToolName:     "denied",
+		llm.WriteToolName:    "denied",
+		llm.SubmitToolName:   "ok",
+	} {
+		if got := statuses[name]; got != want {
+			t.Fatalf("tool %q status = %q, want %q (all records: %+v)", name, got, want, rec.toolRecords())
+		}
+	}
+}
+
+func TestLoopToolMetricsKeepCallerScopeAndDoNotRecordAPICalls(t *testing.T) {
+	workspace := t.TempDir()
+	srv, hts := newScript(t, func(int, map[string]any) string {
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	rec := &recordingMetrics{}
+	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *llm.Loop) { l.Metrics = rec })
+	ctx := metrics.WithScope(context.Background(), metrics.CallScope{RunID: "run-1", SessionID: "sess-1", Role: "scout"})
+	if _, err := loop.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.count(); got != 1 {
+		t.Fatalf("requests = %d, want 1", got)
+	}
+	if calls := rec.callRecords(); len(calls) != 0 {
+		t.Fatalf("loop emitted %d RecordCall, want none: the client is the sole emitter", len(calls))
+	}
+	tools := rec.toolRecords()
+	if len(tools) == 0 {
+		t.Fatal("tool records = 0, want the submission call recorded")
+	}
+	scopes := rec.scopeRecords()
+	want := metrics.CallScope{RunID: "run-1", SessionID: "sess-1", Role: "scout", Stage: string(spec.StageDiscover), Operation: "worker_loop"}
+	for _, scope := range scopes {
+		if scope != want {
+			t.Fatalf("scope = %+v, want %+v", scope, want)
+		}
 	}
 }
 

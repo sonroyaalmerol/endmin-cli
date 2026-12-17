@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -117,6 +118,91 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 	}
 }
 
+// workerMetrics records the failover and tool events of one worker run, with
+// the scope each event carried.
+type workerMetrics struct {
+	mu       sync.Mutex
+	failover []metrics.FailoverRecord
+	scopes   []metrics.CallScope
+}
+
+func (m *workerMetrics) scope(ctx context.Context) {
+	m.scopes = append(m.scopes, metrics.ScopeFromContext(ctx))
+}
+
+func (m *workerMetrics) RecordCall(ctx context.Context, _ metrics.CallRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scope(ctx)
+}
+
+func (m *workerMetrics) RecordRetry(context.Context, metrics.RetryRecord) {}
+
+func (m *workerMetrics) RecordFailover(ctx context.Context, r metrics.FailoverRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scope(ctx)
+	m.failover = append(m.failover, r)
+}
+
+func (m *workerMetrics) RecordCompaction(ctx context.Context, _ metrics.CompactionRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scope(ctx)
+}
+
+func (m *workerMetrics) RecordToolCall(ctx context.Context, _ metrics.ToolRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scope(ctx)
+}
+func (m *workerMetrics) RecordCacheTransition(context.Context, metrics.CacheTransition) {
+}
+
+func TestWorkerRunWiresFailoverMetricsAndScopesThemToRoleAndStage(t *testing.T) {
+	srv, _, _ := provider(t)
+	client := &llm.Client{
+		Providers: map[string]spec.Provider{"test": {BaseURL: srv.URL, Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)}},
+		Keys:      keys{},
+	}
+	rec := &workerMetrics{}
+	cfg := worker.Config{
+		Role:         spec.Technician,
+		Client:       client,
+		Models:       []string{"test/busy", "test/worker"},
+		SystemPrompt: "You are a worker.",
+		Stage:        spec.StageOperate,
+		Workspace:    t.TempDir(),
+		MaxTurns:     5,
+		Metrics:      rec,
+	}
+	if _, model, err := worker.Run(t.Context(), cfg, "Is web-1 up?", nil); err != nil || model != "test/worker" {
+		t.Fatalf("model = %q, err = %v; want the second candidate after the first was rate limited", model, err)
+	}
+	if len(rec.failover) != 1 {
+		t.Fatalf("failover records = %d, want 1 after jumping from the rate-limited model", len(rec.failover))
+	}
+	if got := rec.failover[0]; got.FromModel != "busy" || got.ToModel != "worker" || got.Reason == "" {
+		t.Fatalf("failover record = %+v, want busy -> worker with a reason", got)
+	}
+	base := metrics.CallScope{Role: string(spec.Technician), Stage: string(spec.StageOperate)}
+	loopScope := base
+	loopScope.Operation = "worker_loop"
+	sawLoop := false
+	for _, scope := range rec.scopes {
+		if scope == base {
+			continue
+		}
+		if scope != loopScope {
+			t.Fatalf("scope = %+v, want %+v or %+v", scope, base, loopScope)
+		}
+		sawLoop = true
+	}
+	if !sawLoop {
+		t.Fatalf("scopes = %+v, want the loop's events scoped with operation worker_loop", rec.scopes)
+	}
+}
+
 func TestAnAgyWorkerRunsInTheHostsAgentLoop(t *testing.T) {
 	var ran string
 	cfg := worker.Config{
@@ -133,6 +219,24 @@ func TestAnAgyWorkerRunsInTheHostsAgentLoop(t *testing.T) {
 	cfg.AgentLoop = nil
 	if _, _, err := worker.Run(t.Context(), cfg, "task", nil); err == nil {
 		t.Fatal("an agy worker ran without the host's agent loop")
+	}
+}
+
+func TestAnAgyWorkerHandsTheAgentLoopTheWorkerScope(t *testing.T) {
+	var scope metrics.CallScope
+	cfg := worker.Config{
+		Role: spec.Technician, Models: []string{"antigravity/gemini-x"}, Client: &llm.Client{}, Stage: spec.StageOperate,
+		AgentLoop: func(ctx context.Context, _ string, _ *llm.Loop) (spec.StageOutput, error) {
+			scope = metrics.ScopeFromContext(ctx)
+			return spec.StageOutput{Outcome: spec.OutcomeDone}, nil
+		},
+	}
+	if _, _, err := worker.Run(t.Context(), cfg, "task", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := metrics.CallScope{Role: string(spec.Technician), Stage: string(spec.StageOperate), Operation: "worker_loop"}
+	if scope != want {
+		t.Fatalf("agent loop scope = %+v, want %+v", scope, want)
 	}
 }
 

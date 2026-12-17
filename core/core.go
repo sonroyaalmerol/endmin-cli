@@ -19,9 +19,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfcs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -99,6 +101,10 @@ type Core struct {
 	// after every turn does not run the provider's usage command each time.
 	quotaMu sync.Mutex
 	quota   map[string]quotaReport
+
+	metrics       *metrics.Collector
+	metricsStore  endminworkflow.Store
+	metricsOpened bool
 }
 
 // quotaTTL is how long a provider's quota report is reused.
@@ -245,10 +251,42 @@ func New(opts ...Option) (*Core, error) {
 			cfg.logger.Info("settings: migrated default.model into roles.primary", "model", model)
 		}
 	}
-	return &Core{
+	c := &Core{
 		opts: cfg,
 		runs: make(map[string]*Run),
-	}, nil
+	}
+	if cfg.metrics != nil {
+		c.metrics = cfg.metrics
+	} else {
+		c.metricsStore = endminworkflow.New(cfg.agentDir, nil)
+		c.metricsOpened = true
+		c.metrics = metrics.NewCollector(metrics.WithPricing(cfg.pricing), metrics.WithRunWriter(c.metricsStore))
+	}
+	return c, nil
+}
+
+// Metrics returns the collector that records token, cost and runtime telemetry.
+func (c *Core) Metrics() *metrics.Collector {
+	if c == nil {
+		return nil
+	}
+	return c.metrics
+}
+
+// ListMetricRuns lists stored workflow run ids that can be replayed from disk.
+func (c *Core) ListMetricRuns() ([]string, error) {
+	if c == nil || !c.metricsOpened {
+		return nil, nil
+	}
+	return c.metricsStore.ListRuns()
+}
+
+// ReadRunMetrics reads the persisted envelopes of a stored workflow run.
+func (c *Core) ReadRunMetrics(runID string) ([]metrics.Envelope, error) {
+	if c == nil || !c.metricsOpened {
+		return nil, nil
+	}
+	return c.metricsStore.ReadMetrics(runID)
 }
 
 func DefaultAgentDir() (string, error) {
@@ -368,6 +406,8 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Setting:       c.setting,
 		NoInstalls:    c.opts.noInstalls,
 		ToModel:       c.opts.toModel,
+		Metrics:       c.metrics,
+		Pricing:       c.opts.pricing,
 	}
 	if c.opts.settings != nil {
 		client := llm.NewWebClient()
@@ -824,6 +864,10 @@ func (c *Core) Close(ctx context.Context) error {
 		err = errors.Join(err, run.Close(ctx))
 	}
 	c.tidier.wg.Wait()
+	if c.metricsOpened {
+		err = errors.Join(err, c.metricsStore.Close())
+		c.metricsOpened = false
+	}
 	return err
 }
 
@@ -1218,6 +1262,8 @@ type options struct {
 	runner             Runner
 	noInstalls         bool
 	doer               Doer
+	metrics            *metrics.Collector
+	pricing            spec.ModelInfoer
 }
 
 type Option func(*options)
@@ -1357,6 +1403,21 @@ func WithModelInput(stages ...modelio.Middleware) Option {
 
 func WithDoer(doer Doer) Option {
 	return func(o *options) { o.doer = doer }
+}
+
+// WithMetrics shares one collector across every run of the Core.
+func WithMetrics(collector *metrics.Collector) Option {
+	return func(o *options) {
+		if collector != nil {
+			o.metrics = collector
+		}
+	}
+}
+
+// WithPricing sets the model price lookup the default metrics collector uses
+// to estimate USD cost.
+func WithPricing(pricing spec.ModelInfoer) Option {
+	return func(o *options) { o.pricing = pricing }
 }
 
 // Driver is the workflow type running a session; see adapter.Driver.

@@ -407,6 +407,7 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		Config:   service,
 		OpenURL:  desktop.OpenURL,
 		Copy:     desktop.Copy,
+		Metrics:  tuipkg.CoreMetrics(c),
 	}, os.Stdin, os.Stdout)
 }
 

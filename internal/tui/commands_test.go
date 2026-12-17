@@ -26,6 +26,7 @@ func TestLocalCommand(t *testing.T) {
 	}{
 		{"/model fast", "/model", "fast", true},
 		{"/quit", "/quit", "", true},
+		{"/metrics", "/metrics", "", true},
 		{"/workflow", "", "", false},
 		{"hello", "", "", false},
 		{"", "", "", false},

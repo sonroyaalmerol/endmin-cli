@@ -10,6 +10,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
@@ -194,6 +195,8 @@ type Client struct {
 	// StreamIdleTimeout bounds the silence between two SSE events. A zero value
 	// selects DefaultStreamIdleTimeout.
 	StreamIdleTimeout time.Duration
+	// Metrics receives a record for every call and retry; nil discards them.
+	Metrics metrics.Recorder
 }
 
 // NewClient asks for the gate so that no client is built without a thought for
@@ -338,23 +341,97 @@ func (c *Client) complete(ctx context.Context, req ChatRequest) (ChatResponse, e
 	if err != nil {
 		return ChatResponse{}, err
 	}
+	started := time.Now()
+	recorder := metrics.OrNop(c.Metrics)
 	var last error
 	for attempt := 0; ; attempt++ {
 		response, retry, delay, err := c.attempt(ctx, prepared)
 		if err == nil {
+			recorder.RecordCall(ctx, callRecord(req, response, started, 0))
 			return response, nil
 		}
 		last = err
 		if !retry || attempt >= maxRetries {
-			return ChatResponse{}, last
+			break
 		}
 		if delay <= 0 {
 			delay = backoff(attempt)
 		}
+		recorder.RecordRetry(ctx, retryRecord(req, last, attempt+1, delay))
 		if err := c.wait(ctx, delay); err != nil {
-			return ChatResponse{}, errors.Join(last, err)
+			last = errors.Join(last, err)
+			break
 		}
 	}
+	recorder.RecordCall(ctx, failedCallRecord(req, prepared, last, started, 0))
+	return ChatResponse{}, last
+}
+
+func retryRecord(req ChatRequest, err error, attempt int, delay time.Duration) metrics.RetryRecord {
+	return metrics.RetryRecord{
+		Provider:     req.Provider,
+		RequestModel: req.Model,
+		Reason:       retryReason(err),
+		Attempt:      attempt,
+		WaitDuration: delay,
+		StatusCode:   httpStatus(err),
+	}
+}
+
+// retryReason names why an attempt is being retried using a bounded set of
+// reasons, so retry metrics stay low-cardinality.
+func retryReason(err error) string {
+	status := httpStatus(err)
+	switch {
+	case status == http.StatusTooManyRequests:
+		return "rate_limit_429"
+	case status >= 500:
+		return "server_5xx"
+	case errors.Is(err, ErrStreamIdle), errors.Is(err, ErrStreamIncomplete):
+		return "stream_idle"
+	}
+	return "transport"
+}
+
+func httpStatus(err error) int {
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.Status
+	}
+	return 0
+}
+
+func callRecord(req ChatRequest, response ChatResponse, started time.Time, ttft time.Duration) metrics.CallRecord {
+	record := metrics.CallRecord{
+		Provider:     req.Provider,
+		RequestModel: req.Model,
+		FinishReason: response.FinishReason,
+		Duration:     time.Since(started),
+		TTFT:         ttft,
+	}
+	if usage, ok := ParseUsage(response.Usage); ok {
+		record.PromptTokens = usage.PromptTokens
+		record.CompletionTokens = usage.CompletionTokens
+		record.ReasoningTokens = usage.ReasoningTokens
+		record.CacheReadTokens = usage.CacheReadTokens
+		record.CacheWriteTokens = usage.CacheWriteTokens
+		record.CacheWrite5mTokens = usage.CacheWrite5mTokens
+		record.CacheWrite1hTokens = usage.CacheWrite1hTokens
+		record.ServiceTier = usage.ServiceTier
+	}
+	return record
+}
+
+func failedCallRecord(req ChatRequest, prepared preparedRequest, err error, started time.Time, ttft time.Duration) metrics.CallRecord {
+	record := callRecord(req, ChatResponse{}, started, ttft)
+	record.Error = err.Error()
+	record.WastedTokens = record.PromptTokens + record.CompletionTokens
+	if record.WastedTokens == 0 && len(prepared.body) > 0 {
+		// The provider gave no usage before failing, so charge the request
+		// bytes that were sent at the customary four bytes per token.
+		record.WastedTokens = int64(len(prepared.body)) / 4
+	}
+	return record
 }
 
 func (c *Client) key(ctx context.Context, provider string) (string, error) {
@@ -1101,30 +1178,38 @@ func (r KeyResolver) fileKey(provider string) (string, error) {
 // share of CompletionTokens the model spent thinking, reported separately so a
 // cheap reply that thought hard is still accounted for.
 type Usage struct {
-	PromptTokens     int64
-	CompletionTokens int64
-	TotalTokens      int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	ReasoningTokens  int64
+	PromptTokens       int64
+	CompletionTokens   int64
+	TotalTokens        int64
+	CacheReadTokens    int64
+	CacheWriteTokens   int64
+	CacheWrite5mTokens int64
+	CacheWrite1hTokens int64
+	ReasoningTokens    int64
+	ServiceTier        string
 }
 
 // usageFields covers every provider spelling of the usage object. The OpenAI
 // family nests cache reads under prompt_tokens_details, DeepSeek puts them at
 // the top level, and Anthropic names them cache_*_input_tokens.
 type usageFields struct {
-	PromptTokens             int64 `json:"prompt_tokens"`
-	CompletionTokens         int64 `json:"completion_tokens"`
-	TotalTokens              int64 `json:"total_tokens"`
-	InputTokens              int64 `json:"input_tokens"`
-	OutputTokens             int64 `json:"output_tokens"`
-	ReasoningTokens          int64 `json:"reasoning_tokens"`
-	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-	PromptCacheHitTokens     int64 `json:"prompt_cache_hit_tokens"`
-	PromptCacheMissTokens    int64 `json:"prompt_cache_miss_tokens"`
-	CacheWriteTokens         int64 `json:"cache_write_tokens"`
-	PromptTokensDetails      *struct {
+	PromptTokens             int64  `json:"prompt_tokens"`
+	CompletionTokens         int64  `json:"completion_tokens"`
+	TotalTokens              int64  `json:"total_tokens"`
+	InputTokens              int64  `json:"input_tokens"`
+	OutputTokens             int64  `json:"output_tokens"`
+	ReasoningTokens          int64  `json:"reasoning_tokens"`
+	CacheReadInputTokens     int64  `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int64  `json:"cache_creation_input_tokens"`
+	PromptCacheHitTokens     int64  `json:"prompt_cache_hit_tokens"`
+	PromptCacheMissTokens    int64  `json:"prompt_cache_miss_tokens"`
+	CacheWriteTokens         int64  `json:"cache_write_tokens"`
+	ServiceTier              string `json:"service_tier"`
+	CacheCreation            *struct {
+		Ephemeral5mInputTokens int64 `json:"ephemeral_5m_input_tokens"`
+		Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+	PromptTokensDetails *struct {
 		CachedTokens int64 `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
 	CompletionTokensDetails *struct {
@@ -1149,11 +1234,19 @@ func ParseUsage(raw json.RawMessage) (Usage, bool) {
 		TotalTokens:      fields.TotalTokens,
 		CacheWriteTokens: fields.CacheCreationInputTokens,
 		ReasoningTokens:  fields.ReasoningTokens,
+		ServiceTier:      fields.ServiceTier,
+	}
+	if fields.CacheCreation != nil {
+		usage.CacheWrite5mTokens = fields.CacheCreation.Ephemeral5mInputTokens
+		usage.CacheWrite1hTokens = fields.CacheCreation.Ephemeral1hInputTokens
 	}
 	if usage.CacheWriteTokens == 0 {
 		// OpenRouter and a few OpenAI-compatible proxies report the stored
 		// prefix as cache_write_tokens rather than Anthropic's spelling.
 		usage.CacheWriteTokens = fields.CacheWriteTokens
+	}
+	if usage.CacheWriteTokens == 0 {
+		usage.CacheWriteTokens = usage.CacheWrite5mTokens + usage.CacheWrite1hTokens
 	}
 	if usage.ReasoningTokens == 0 && fields.CompletionTokensDetails != nil {
 		usage.ReasoningTokens = fields.CompletionTokensDetails.ReasoningTokens

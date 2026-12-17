@@ -375,7 +375,7 @@ func TestCompactHistoryDropsOldTurnsAfterCompacting(t *testing.T) {
 	history := compactionRun(strings.Repeat("x", 400))
 	s := &session{history: history, toolList: tools}
 	target := int64(60)
-	out := s.compactHistory(compactionSize(target, tools))
+	out := s.compactHistory(context.Background(), compactionSize(target, tools), "watermark")
 	if len(out) >= len(history) {
 		t.Fatalf("compactHistory left %d messages, want pass 2 to drop the oldest turns", len(out))
 	}
@@ -405,7 +405,7 @@ func TestCompactHistoryClipsALoneOversizedTurn(t *testing.T) {
 	}
 	s := &session{history: history, toolList: tools}
 	target := int64(30)
-	out := s.compactHistory(compactionSize(target, tools))
+	out := s.compactHistory(context.Background(), compactionSize(target, tools), "watermark")
 	if len(out) != 2 || out[0].Role != "system" {
 		t.Fatalf("compactHistory = %+v, want the system prompt and the final turn", out)
 	}

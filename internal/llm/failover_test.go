@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -214,6 +215,85 @@ func TestWalkFailsOverOnClassifiedErrors(t *testing.T) {
 	want := []string{"openai/a|rate limited", "openai/b|no API key"}
 	if fmt.Sprint(skipped) != fmt.Sprint(want) {
 		t.Fatalf("skipped = %v, want %v", skipped, want)
+	}
+}
+
+func TestWalkRecordsFailoverToTheNextCandidate(t *testing.T) {
+	rec := &recordingMetrics{}
+	model, err := llm.FailoverWalk(t.Context(), llm.FailoverWalkOptions{
+		Slot:    "execute",
+		List:    []string{"openai/a", "anthropic/claude", "openai/c"},
+		Metrics: rec,
+		Try: func(model string) error {
+			if model == "openai/a" {
+				return &llm.HTTPError{Status: 429}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Walk: %v", err)
+	}
+	if model != "anthropic/claude" {
+		t.Fatalf("model = %q, want anthropic/claude", model)
+	}
+	records := rec.failoverRecords()
+	if len(records) != 1 {
+		t.Fatalf("failover records = %d, want 1", len(records))
+	}
+	want := metrics.FailoverRecord{
+		FromProvider: "openai",
+		FromModel:    "a",
+		ToProvider:   "anthropic",
+		ToModel:      "claude",
+		Reason:       "rate limited",
+	}
+	if records[0] != want {
+		t.Fatalf("failover record = %+v, want %+v", records[0], want)
+	}
+}
+
+func TestWalkDoesNotRecordFailoverWithoutANextCandidate(t *testing.T) {
+	rec := &recordingMetrics{}
+	_, err := llm.FailoverWalk(t.Context(), llm.FailoverWalkOptions{
+		Slot:    "execute",
+		List:    []string{"openai/a"},
+		Metrics: rec,
+		Try:     func(string) error { return &llm.HTTPError{Status: 503} },
+	})
+	var exhausted *llm.FailoverExhaustedError
+	if !errors.As(err, &exhausted) {
+		t.Fatalf("err = %v, want ExhaustedError", err)
+	}
+	if records := rec.failoverRecords(); len(records) != 0 {
+		t.Fatalf("failover records = %+v, want none when no model follows", records)
+	}
+}
+
+func TestWalkRecordsSkippedModelFailover(t *testing.T) {
+	now := time.Unix(1000, 0)
+	ledger := llm.NewFailoverLedger(func() time.Time { return now })
+	ledger.Mark("openai/a", llm.FailoverNoKey, 0)
+	rec := &recordingMetrics{}
+	model, err := llm.FailoverWalk(t.Context(), llm.FailoverWalkOptions{
+		Slot:    "plan",
+		List:    []string{"openai/a", "openai/b"},
+		Ledger:  ledger,
+		Metrics: rec,
+		Try:     func(string) error { return nil },
+	})
+	if err != nil {
+		t.Fatalf("Walk: %v", err)
+	}
+	if model != "openai/b" {
+		t.Fatalf("model = %q, want openai/b", model)
+	}
+	records := rec.failoverRecords()
+	if len(records) != 1 {
+		t.Fatalf("failover records = %d, want 1", len(records))
+	}
+	if records[0].FromModel != "a" || records[0].ToModel != "b" || records[0].Reason != "no API key" {
+		t.Fatalf("failover record = %+v, want the skip reason and both models", records[0])
 	}
 }
 

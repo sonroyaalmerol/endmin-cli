@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -111,6 +112,9 @@ type RuntimeEnv struct {
 	ProviderName string
 	AgyAvailable bool
 	Logger       *slog.Logger
+	// Metrics receives records of model, tool, compaction and cache events;
+	// nil discards them.
+	Metrics metrics.Recorder
 }
 
 // RuntimeSpec is the transport-neutral description of the process to start for

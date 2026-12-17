@@ -38,6 +38,7 @@ var localCommands = []commandDef{
 	{name: "/copy", desc: "copy the last reply"},
 	{name: "/reload", desc: "reload settings and models"},
 	{name: "/hotkeys", desc: "show keyboard shortcuts"},
+	{name: "/metrics", desc: "open token and cost metrics dashboard"},
 	{name: "/mouse", desc: "toggle mouse clicks"},
 	{name: "/quit", desc: "quit endmin"},
 	{name: "/exit", desc: "quit endmin"},
@@ -65,6 +66,7 @@ var hotkeyCommandRows = [][2]string{
 	{"/name, /export, /copy", "session tools"},
 	{"/session, /resume, /new", "session management"},
 	{"/hotkeys", "show this table"},
+	{"/metrics", "open token and cost metrics dashboard"},
 	{"/mouse", "toggle mouse clicks"},
 	{"/quit", "quit endmin"},
 }
@@ -87,6 +89,7 @@ func hotkeyRows() [][2]string {
 		km.Editor.HistoryPrev,
 		km.Editor.PasteImage,
 		km.Global.ExternalEditor,
+		km.Global.Metrics,
 	}
 	rows := make([][2]string, 0, len(bindings)+len(hotkeyCommandRows))
 	for _, binding := range bindings {

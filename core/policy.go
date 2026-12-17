@@ -8,6 +8,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"path/filepath"
 	"runtime"
@@ -483,6 +484,11 @@ func (h *Host) observe(event agent.Event) {
 			return
 		}
 		h.driver.OnUsage(h.driverCtx, coding.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
+		// API sessions are metered by llm.Client, which records every call it
+		// makes; recording their usage here again would double-count them.
+		if !h.apiSession() {
+			h.recordUsage(usage)
+		}
 		return
 	}
 	var call acp.ToolCallUpdate
@@ -535,6 +541,44 @@ func (h *Host) observe(event agent.Event) {
 	h.queue.setViolation()
 	h.blockNotice(event.SessionID, name, decision.Reason)
 	h.spawn(h.cancelTurn)
+}
+
+// apiSession says whether the session's active backend speaks the HTTP model
+// API directly. The registry answers for a model it knows; a missing registry
+// or an unresolved model falls back to the runtime key the pool started.
+func (h *Host) apiSession() bool {
+	if reg := h.opts.Registry; reg != nil {
+		if backend, _, err := reg.Resolve(h.sess.desiredModel()); err == nil {
+			return backend.Kind() == agent.KindAPI
+		}
+	}
+	return h.activeRuntime().runtimeKey() == "api"
+}
+
+// recordUsage emits the call record of a session that is not metered by
+// llm.Client, such as an agy or acp session.
+func (h *Host) recordUsage(usage acp.UsageUpdate) {
+	scope := metrics.CallScope{SessionID: h.SessionID(), Operation: "chat"}
+	if marker, ok := h.StageMarker(); ok {
+		scope.RunID = marker.ID
+	}
+	h.metrics.RecordCall(metrics.WithScope(h.driverCtx, scope), usageCallRecord(h.sess.desiredModel(), usage))
+}
+
+// usageCallRecord builds the call record of a usage report that never passed
+// through llm.Client, whose model key still carries its provider.
+func usageCallRecord(model string, usage acp.UsageUpdate) metrics.CallRecord {
+	provider, id := metrics.SplitModelRef(model)
+	return metrics.CallRecord{
+		Provider:         provider,
+		RequestModel:     id,
+		PromptTokens:     usage.Meta.PromptTokens,
+		CompletionTokens: usage.Meta.CompletionTokens,
+		ReasoningTokens:  usage.Meta.ReasoningTokens,
+		CacheReadTokens:  usage.Meta.CacheReadTokens,
+		CacheWriteTokens: usage.Meta.CacheWriteTokens,
+		ContextWindow:    int(usage.Size),
+	}
 }
 
 func (h *Host) failFallback(sessionID string, profile *agent.AgyProfile, tool string) {

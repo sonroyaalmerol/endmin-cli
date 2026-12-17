@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -169,6 +170,9 @@ type Loop struct {
 	// loop compacts the older turns before the next request, so a long tool
 	// heavy stage cannot overflow the model's context window.
 	PromptByteBudget int
+	// Metrics receives compaction and tool events; nil falls back to the
+	// client's recorder and then to a no-op.
+	Metrics metrics.Recorder
 
 	emitting sync.Mutex
 
@@ -212,10 +216,21 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []ToolSpec, error) {
 	return schema, index, specs, nil
 }
 
+func (l *Loop) metrics() metrics.Recorder {
+	if l.Metrics != nil {
+		return l.Metrics
+	}
+	if l.Client != nil && l.Client.Metrics != nil {
+		return l.Client.Metrics
+	}
+	return metrics.Nop()
+}
+
 func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 	if ctx == nil {
 		return spec.StageOutput{}, ErrNilContext
 	}
+	ctx = metrics.WithScope(ctx, metrics.CallScope{Stage: string(l.Stage), Operation: "worker_loop"})
 	if err := ctx.Err(); err != nil {
 		return spec.StageOutput{}, err
 	}
@@ -264,7 +279,7 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 		if turn == wrapUpAt && turn > 0 {
 			messages = append(messages, wrapUpNotice(maxTurns-turn))
 		}
-		messages = compactHistory(messages, budget)
+		messages = l.compact(ctx, messages, budget)
 		response, err := l.call(ctx, messages, specs, nil, cacheKey())
 		if err != nil {
 			return spec.StageOutput{}, err
@@ -316,7 +331,7 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 	// Out of turns: ask for the submission, feeding each rejection back so a
 	// worker with useful findings is not discarded over one malformed answer.
 	for attempt := 0; attempt < maxForcedSubmits; attempt++ {
-		messages = compactHistory(messages, budget)
+		messages = l.compact(ctx, messages, budget)
 		messages = append(messages, submitNudge())
 		forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
 		if err != nil {
@@ -422,24 +437,49 @@ func runCacheKey() string {
 
 func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.Schema, call ToolCall, repairs *int) (spec.StageOutput, bool, string, []Image, error) {
 	ctx = seen.With(ctx, l.ledger)
+	started := time.Now()
+	record := func(status, text string) {
+		l.metrics().RecordToolCall(ctx, metrics.ToolRecord{Name: call.Name, Status: status, Duration: time.Since(started), ResultBytes: int64(len(text))})
+	}
 	if call.Name == SubmitToolName {
 		output, done, text, err := l.submit(schema, call, repairs)
+		status := "ok"
+		if err != nil {
+			status = "error"
+		}
+		record(status, text)
 		return output, done, text, nil, err
 	}
 	tool, ok := index[call.Name]
 	if !ok {
-		return spec.StageOutput{}, false, toolText(fmt.Errorf("%w: %s", ErrUnknownTool, call.Name)), nil, nil
+		text := toolText(fmt.Errorf("%w: %s", ErrUnknownTool, call.Name))
+		record("error", text)
+		return spec.StageOutput{}, false, text, nil, nil
 	}
 	l.emit(LoopEvent{Kind: LoopToolStart, ID: call.ID, Name: call.Name, Text: call.Arguments})
 	text, images, err := l.execTool(ctx, tool, call)
+	status := "ok"
 	if err != nil {
+		status = "error"
+		var denied *toolDeniedError
+		if errors.As(err, &denied) {
+			status = "denied"
+		}
 		text = toolText(err)
 	} else {
 		text = ClipToolText(text)
 	}
 	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil})
+	record(status, text)
 	return spec.StageOutput{}, false, text, images, nil
 }
+
+// toolDeniedError marks a tool call refused by the shell guard or the gate, so
+// the metrics keep policy refusals apart from tool failures.
+type toolDeniedError struct{ err error }
+
+func (e *toolDeniedError) Error() string { return e.err.Error() }
+func (e *toolDeniedError) Unwrap() error { return e.err }
 
 // execTool runs one call past the shell guard and the gate; every refusal
 // comes back as an error the model reads as the tool's result.
@@ -448,16 +488,16 @@ func (l *Loop) execTool(ctx context.Context, tool Tool, call ToolCall) (string, 
 		var parsed bashArgs
 		if err := DecodeArgs(json.RawMessage(call.Arguments), &parsed); err == nil && strings.TrimSpace(parsed.Command) != "" {
 			if notices, deny := ShellGuardCheck(l.ShellGuard, parsed.Command); deny {
-				return "", nil, errors.New(strings.Join(notices, "\n"))
+				return "", nil, &toolDeniedError{err: errors.New(strings.Join(notices, "\n"))}
 			}
 		}
 	}
 	if gatedTool(call.Name) {
 		if l.Gate == nil {
-			return "", nil, ErrToolNotPermitted
+			return "", nil, &toolDeniedError{err: ErrToolNotPermitted}
 		}
 		if err := l.Gate(ctx, call); err != nil {
-			return "", nil, err
+			return "", nil, &toolDeniedError{err: err}
 		}
 		if l.Watch != nil {
 			defer l.Watch(ctx, call.Name, json.RawMessage(call.Arguments))()
@@ -540,6 +580,27 @@ func (ids *toolCallIDs) mint() string {
 			return id
 		}
 	}
+}
+
+// compact compacts the history and records the tokens it saved when the
+// history actually changed.
+func (l *Loop) compact(ctx context.Context, messages []Message, budget int) []Message {
+	beforeBytes := messageBytes(messages)
+	compacted := compactHistory(messages, budget)
+	afterBytes := messageBytes(compacted)
+	if len(compacted) == len(messages) && afterBytes == beforeBytes {
+		return compacted
+	}
+	beforeTokens, afterTokens := int64(beforeBytes)/4, int64(afterBytes)/4
+	l.metrics().RecordCompaction(ctx, metrics.CompactionRecord{
+		Trigger:        "loop_budget",
+		TokensBefore:   beforeTokens,
+		TokensAfter:    afterTokens,
+		TokensSaved:    max(beforeTokens-afterTokens, 0),
+		MessagesBefore: len(messages),
+		MessagesAfter:  len(compacted),
+	})
+	return compacted
 }
 
 // compactHistory keeps the prompt of a long run under budget. It first replaces

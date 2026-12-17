@@ -291,6 +291,86 @@ func TestEstimateCost(t *testing.T) {
 	}
 }
 
+func TestEstimateCostBreakdown(t *testing.T) {
+	tiered := ModelInfo{CostIn: 3, CostOut: 15, CacheRead: 0.3, CacheWrite: 3.75, CacheWrite5m: 3.75, CacheWrite1h: 6}
+	for _, tc := range []struct {
+		name                            string
+		prompt, completion, read, write int64
+		write5m, write1h                int64
+		info                            ModelInfo
+		want                            CostBreakdown
+	}{
+		{
+			name:   "cache writes billed at their 5m and 1h tier rates",
+			prompt: 1_000_000, write: 1_000_000, write5m: 600_000, write1h: 400_000, info: tiered,
+			want: CostBreakdown{CacheWrite: 0.6*3.75 + 0.4*6, Total: 0.6*3.75 + 0.4*6},
+		},
+		{
+			name:   "tier counts are billed at tier rates and only the remainder is untiered",
+			prompt: 1_000_000, completion: 1_000, read: 400_000, write: 500_000, write5m: 200_000, write1h: 100_000, info: tiered,
+			want: CostBreakdown{
+				UncachedInput: 0.1 * 3,
+				CacheRead:     0.4 * 0.3,
+				CacheWrite:    0.2*3.75 + 0.1*6 + 0.2*3.75,
+				Output:        0.001 * 15,
+				Total:         0.1*3 + 0.4*0.3 + 0.2*3.75 + 0.1*6 + 0.2*3.75 + 0.001*15,
+				CacheSavings:  0.4 * (3 - 0.3),
+			},
+		},
+		{
+			name:   "missing tier rates fall back to the untiered write rate, which falls back to the input rate",
+			prompt: 1_000_000, write: 1_000_000, write5m: 500_000, write1h: 500_000,
+			info: ModelInfo{CostIn: 2, CostOut: 8, CacheWrite: 2.5},
+			want: CostBreakdown{CacheWrite: 0.5*2.5 + 0.5*2.5, Total: 2.5},
+		},
+		{
+			name:   "a write rate of zero falls back to the input rate for every tier",
+			prompt: 1_000_000, write5m: 500_000, write1h: 500_000, info: ModelInfo{CostIn: 2, CostOut: 8},
+			want: CostBreakdown{CacheWrite: 0.5*2 + 0.5*2, Total: 2},
+		},
+		{
+			name:   "negative counts are clamped to zero",
+			prompt: -5, completion: -1, read: -9, write: -4, write5m: -2, write1h: -3, info: tiered,
+			want: CostBreakdown{},
+		},
+		{
+			name:   "tier counts above the uncached remainder are clamped, with the 1h share capped last",
+			prompt: 1_000_000, read: 500_000, write: 1_000_000, write5m: 400_000, write1h: 400_000, info: tiered,
+			want: CostBreakdown{
+				CacheRead:    0.5 * 0.3,
+				CacheWrite:   0.4*3.75 + 0.1*6,
+				Total:        0.5*0.3 + 0.4*3.75 + 0.1*6,
+				CacheSavings: 0.5 * (3 - 0.3),
+			},
+		},
+		{
+			name:   "cache savings clamp to zero when a read costs at least as much as fresh input",
+			prompt: 1_000_000, read: 1_000_000,
+			info: ModelInfo{CostIn: 1, CostOut: 4, CacheRead: 1.5},
+			want: CostBreakdown{CacheRead: 1.5, Total: 1.5, CacheSavings: 0},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.info.EstimateCostBreakdown(tc.prompt, tc.completion, tc.read, tc.write, tc.write5m, tc.write1h)
+			for _, field := range []struct {
+				name      string
+				got, want float64
+			}{
+				{"UncachedInput", got.UncachedInput, tc.want.UncachedInput},
+				{"CacheRead", got.CacheRead, tc.want.CacheRead},
+				{"CacheWrite", got.CacheWrite, tc.want.CacheWrite},
+				{"Output", got.Output, tc.want.Output},
+				{"Total", got.Total, tc.want.Total},
+				{"CacheSavings", got.CacheSavings, tc.want.CacheSavings},
+			} {
+				if diff := field.got - field.want; diff > 1e-9 || diff < -1e-9 {
+					t.Fatalf("%s = %v, want %v (breakdown %+v, want %+v)", field.name, field.got, field.want, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 const agyListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\ngemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n"
 
 type agyRunner struct {

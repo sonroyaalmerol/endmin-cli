@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"context"
 	"slices"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -105,9 +107,11 @@ func coldTarget(size int64) int64 {
 // cache lives: a read proves the entry outlived the gap, and a miss on an
 // unchanged prefix proves it did not. A provider that caches without reporting
 // it shows neither, so it is not learned from.
-func (s *session) recordCacheUse(sentAt time.Time, model string, floor time.Duration, assumed bool, usage llm.Usage, size int64, now time.Time, learner *CacheLearner) time.Time {
+func (s *session) recordCacheUse(ctx context.Context, sentAt time.Time, model string, floor time.Duration, assumed bool, usage llm.Usage, size int64, now time.Time, learner *CacheLearner) time.Time {
+	idleCtx := context.WithoutCancel(ctx)
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	wasActive := s.cache.active
+	wasCold := wasActive && (s.cache.model != model || sentAt.Sub(s.cache.usedAt) >= s.cache.ttl)
 	hit := usage.CacheReadTokens > 0
 	if s.cache.active && !assumed && s.cache.model == model && !s.cache.usedAt.IsZero() && (hit || s.cache.generation == s.compactionGen) {
 		// A failed save keeps the observation for this process; the next one
@@ -127,6 +131,7 @@ func (s *session) recordCacheUse(sentAt time.Time, model string, floor time.Dura
 		s.cache.ttl = learner.TTL(model, floor)
 	}
 	if !s.cache.active {
+		s.mu.Unlock()
 		return time.Time{}
 	}
 	expiresAt := sentAt.Add(s.cache.ttl)
@@ -134,9 +139,36 @@ func (s *session) recordCacheUse(sentAt time.Time, model string, floor time.Dura
 		s.cache.timer.Stop()
 	}
 	if !s.closed {
-		s.cache.timer = afterFunc(max(expiresAt.Sub(now), 0), func() { s.compactWhenIdle(size) })
+		s.cache.timer = afterFunc(max(expiresAt.Sub(now), 0), func() { s.compactWhenIdle(idleCtx, size) })
 	}
+	s.mu.Unlock()
+	s.recordCacheTransition(ctx, model, wasActive, wasCold, usage)
 	return expiresAt
+}
+
+// recordCacheTransition reports how this request changed the provider's prompt
+// cache warmth, outside the session mutex.
+func (s *session) recordCacheTransition(ctx context.Context, model string, wasActive, wasCold bool, usage llm.Usage) {
+	wrote := usage.CacheWriteTokens > 0
+	var kind string
+	switch {
+	case !wasActive && (usage.CacheReadTokens > 0 || wrote):
+		kind = "cold_to_warm"
+	case wasActive && usage.CacheReadTokens > 0:
+		kind = "warm_hit"
+	case wasActive && usage.CacheReadTokens == 0 && (wrote || wasCold):
+		kind = "warm_to_cold"
+	default:
+		return
+	}
+	provider, id := metrics.SplitModelRef(model)
+	s.recorder().RecordCacheTransition(s.scopeContext(ctx), metrics.CacheTransition{
+		Provider:         provider,
+		RequestModel:     id,
+		Kind:             kind,
+		CacheReadTokens:  usage.CacheReadTokens,
+		CacheWriteTokens: usage.CacheWriteTokens,
+	})
 }
 
 // stopColdTimer disarms the idle compaction, which a closing session does.
@@ -163,38 +195,47 @@ func (s *session) cacheCold(now time.Time, model string) bool {
 // compactWhenIdle is the expiry timer: an idle session compacts the moment its
 // cache goes cold, so the next prompt is sent already trimmed. A running turn
 // is left alone; its next request finds the cache cold and compacts then.
-func (s *session) compactWhenIdle(size int64) {
+func (s *session) compactWhenIdle(ctx context.Context, size int64) {
 	s.mu.Lock()
 	if s.running || s.closed {
 		s.mu.Unlock()
 		return
 	}
-	saved, generation := s.maskColdLocked(size)
+	result := s.maskColdLocked(size)
 	s.mu.Unlock()
-	s.announceColdCompaction(saved, generation)
+	s.announceColdCompaction(ctx, result)
 }
 
 // maskColdHistory compacts a history whose cache is cold and returns the
 // history to send.
-func (s *session) maskColdHistory(size int64) []llm.Message {
+func (s *session) maskColdHistory(ctx context.Context, size int64) []llm.Message {
 	s.mu.Lock()
-	saved, generation := s.maskColdLocked(size)
+	result := s.maskColdLocked(size)
 	out := slices.Clone(s.history)
 	s.mu.Unlock()
-	s.announceColdCompaction(saved, generation)
+	s.announceColdCompaction(ctx, result)
 	return out
 }
 
+// coldCompaction is what a cold-cache pass did to the history.
+type coldCompaction struct {
+	before   int64
+	after    int64
+	saved    int64
+	messages int
+	gen      int
+}
+
 // maskColdLocked masks the oldest tool output outside the recent window, one
-// result at a time, until the prompt fits coldTarget. It returns the tokens
-// saved, zero when nothing was masked, and the compaction generation. The
-// caller holds the session mutex.
-func (s *session) maskColdLocked(size int64) (int64, int) {
+// result at a time, until the prompt fits coldTarget. The caller holds the
+// session mutex.
+func (s *session) maskColdLocked(size int64) coldCompaction {
 	framing := toolSchemaBytes(s.toolList) / bytesPerToken
 	target := coldTarget(size)
 	before := estimatePromptTokens(s.history)
+	noop := coldCompaction{before: before, after: before, messages: len(s.history), gen: s.compactionGen}
 	if before+framing <= target {
-		return 0, s.compactionGen
+		return noop
 	}
 	recent := recentTurnStart(s.history)
 	history := slices.Clone(s.history)
@@ -213,26 +254,33 @@ func (s *session) maskColdLocked(size int64) (int64, int) {
 		masked = true
 	}
 	if !masked {
-		return 0, s.compactionGen
+		return noop
 	}
 	s.history = history
 	s.compactionGen++
 	after := estimatePromptTokens(s.history)
 	s.lastPromptTokens = after + framing
-	return before - after, s.compactionGen
+	return coldCompaction{
+		before:   before,
+		after:    after,
+		saved:    before - after,
+		messages: len(s.history),
+		gen:      s.compactionGen,
+	}
 }
 
 // announceColdCompaction reports a cold-cache compaction, outside the lock.
 // Masking can drop a memory reminder that rode on a tool result, so the client
 // hears about it like any other compaction and re-injects memory.
-func (s *session) announceColdCompaction(saved int64, generation int) {
-	if saved <= 0 {
+func (s *session) announceColdCompaction(ctx context.Context, result coldCompaction) {
+	if result.saved <= 0 {
 		return
 	}
-	if err := s.emit(compactionUpdate{SessionUpdate: acp.UpdateCompaction, CompactionUpdate: acp.CompactionUpdate{Generation: uint64(generation)}}); err != nil && s.logger != nil {
+	s.announceCompaction(ctx, "cold_cache", result.before, result.after, result.messages, result.messages)
+	if err := s.emit(compactionUpdate{SessionUpdate: acp.UpdateCompaction, CompactionUpdate: acp.CompactionUpdate{Generation: uint64(result.gen)}}); err != nil && s.logger != nil {
 		s.logger.Debug("apiagent: session update", "error", err)
 	}
 	if s.logger != nil {
-		s.logger.Debug("apiagent: compacted stale tool output on a cold prompt cache", "session", s.id, "tokens", saved)
+		s.logger.Debug("apiagent: compacted stale tool output on a cold prompt cache", "session", s.id, "tokens", result.saved)
 	}
 }

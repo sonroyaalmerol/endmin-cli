@@ -13,6 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
@@ -1804,5 +1805,130 @@ func TestTheStatusFollowsTheRunWhenEventsAreLost(t *testing.T) {
 	run.setActivity(core.Activity{Busy: true, LastSign: now})
 	if !m.working() || m.statusPolled() == nil || !m.animArmed {
 		t.Fatal("the UI did not notice that the run is working")
+	}
+}
+
+func altMKey() tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: 'm', Mod: tea.ModAlt}
+}
+
+func TestMetricsCommandOpensTheFullScreenPage(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.opts.Metrics = newFakeMetricsSource(t, true)
+	resizeApp(m, goldenSize{W: 120, H: 40})
+	m = runCommand(t, m, "/metrics")
+	if m.ui.metricsPage == nil {
+		t.Fatal("/metrics did not open the metrics page")
+	}
+	view := stripped(m.View().Content)
+	if !strings.Contains(view, "Token & cost metrics") || !strings.Contains(view, "1 Overview") {
+		t.Fatalf("view = %q, want the full-screen metrics page", view)
+	}
+}
+
+func TestAltMTogglesTheMetricsPage(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.opts.Metrics = newFakeMetricsSource(t, true)
+	resizeApp(m, goldenSize{W: 120, H: 40})
+	m = step(t, m, altMKey())
+	if m.ui.metricsPage == nil {
+		t.Fatal("alt+m did not open the metrics page")
+	}
+	m = step(t, m, altMKey())
+	if m.ui.metricsPage != nil {
+		t.Fatal("alt+m did not close the metrics page")
+	}
+}
+
+func TestClosingTheMetricsPageRestoresTheTranscript(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.opts.Metrics = newFakeMetricsSource(t, true)
+	m = startTestRun(t, m)
+	m = step(t, m, eventMsg{ev: messageChunk("a reply to keep")})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	m.ed.setValue("draft text")
+	resizeApp(m, goldenSize{W: 120, H: 40})
+	before := stripped(m.View().Content)
+
+	for _, key := range []tea.KeyPressMsg{escKey(), typeKey('q', "q")} {
+		m = step(t, m, altMKey())
+		if m.ui.metricsPage == nil {
+			t.Fatal("alt+m did not open the metrics page")
+		}
+		m = step(t, m, key)
+		if m.ui.metricsPage != nil {
+			t.Fatalf("%s did not close the metrics page", key.String())
+		}
+		if got := m.ed.value(); got != "draft text" {
+			t.Fatalf("editor after closing = %q, want the draft text kept", got)
+		}
+		if got := stripped(m.View().Content); got != before {
+			t.Fatalf("view after closing %s differs from the transcript before opening:\n%s", key.String(), got)
+		}
+	}
+}
+
+func TestMetricsPageKeepsTranscriptUpdatingAndResizing(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.opts.Metrics = newFakeMetricsSource(t, true)
+	m = startTestRun(t, m)
+	resizeApp(m, goldenSize{W: 120, H: 40})
+	m = step(t, m, altMKey())
+
+	m = step(t, m, eventMsg{ev: messageChunk("arrived while metrics are open")})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	if !strings.Contains(stripped(m.tr.RenderAll(120)), "arrived while metrics are open") {
+		t.Fatal("background events stopped reaching the transcript while the metrics page is open")
+	}
+	resizeApp(m, goldenSize{W: 60, H: 20})
+	if got := ansi.StringWidth(strings.Split(stripped(m.View().Content), "\n")[0]); got > 60 {
+		t.Fatalf("after resize the page is %d columns wide, want <= 60", got)
+	}
+}
+
+func TestMetricsPageLoadsStoredRunThroughTheUpdateLoop(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.opts.Metrics = newFakeMetricsSource(t, true)
+	resizeApp(m, goldenSize{W: 120, H: 40})
+	m = step(t, m, altMKey())
+	m = step(t, m, typeKey('s', "s"))
+	m = step(t, m, typeKey('s', "s"))
+	if view := stripped(m.View().Content); !strings.Contains(view, "Tokens 800") {
+		t.Fatalf("stored run view = %q, want the replayed 800 tokens", view)
+	}
+}
+
+func TestMetricsPageYieldsToAnOpenOverlay(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.opts.Metrics = newFakeMetricsSource(t, true)
+	resizeApp(m, goldenSize{W: 120, H: 40})
+	m = step(t, m, altMKey())
+	m.ui.showPermission(testPermissionPrompt())
+	view := stripped(m.View().Content)
+	if strings.Contains(view, "Token & cost metrics") {
+		t.Fatal("the metrics page hid the permission prompt")
+	}
+	if !strings.Contains(view, "Allow once") {
+		t.Fatalf("the permission dialog is not on screen while the metrics page is open:\n%s", view)
+	}
+	before := m.ui.metricsPage.scroll
+	m = step(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if m.ui.metricsPage.scroll != before {
+		t.Fatalf("wheel scrolled the metrics page from %d to %d while a dialog was on top", before, m.ui.metricsPage.scroll)
+	}
+}
+
+func TestReopenedMetricsPageDropsStaleTick(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.opts.Metrics = newFakeMetricsSource(t, true)
+	m = step(t, m, altMKey())
+	closedGen := m.ui.metricsTickGen
+	m = step(t, m, altMKey())
+	m = step(t, m, altMKey())
+	if cmd := m.ui.metricsTick(metricsTickMsg{gen: closedGen}); cmd != nil {
+		t.Fatal("a tick from the closed page re-armed the refresh loop of the reopened one")
+	}
+	if cmd := m.ui.metricsTick(metricsTickMsg{gen: m.ui.metricsTickGen}); cmd == nil {
+		t.Fatal("the reopened page did not keep its own refresh tick")
 	}
 }

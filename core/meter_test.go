@@ -43,6 +43,64 @@ func TestAnAgentThatReportsAtTheEndOfATurnGetsItsRealNumbersThen(t *testing.T) {
 	}
 }
 
+func TestObserveUsageSkipsAPISessionSoLLMClientIsNotDoubleCounted(t *testing.T) {
+	f := newFixture(t, func(opts *Options) {
+		opts.Registry = agent.NewBackendRegistry(agent.BackendDeps{
+			Config:   uniformConfig(),
+			Secrets:  testSecrets{},
+			LookPath: func(string) (string, error) { return "/bin/agent", nil },
+		})
+	})
+	f.host.sess.setModel("api-prov/api-model")
+	f.host.observe(agent.Event{
+		Type:      agent.EventUsage,
+		SessionID: f.host.SessionID(),
+		Data:      acp.UsageUpdate{Used: 100, Size: 200000, Meta: &acp.UsageMeta{PromptTokens: 100, CompletionTokens: 20}},
+	})
+	if calls := f.host.Metrics().Snapshot().Totals.Calls; calls != 0 {
+		t.Fatalf("API session observe recorded %d calls, want 0 so llm.Client stays the sole emitter", calls)
+	}
+}
+
+func TestObserveUsageSkipsAPISessionByRuntimeKeyFallback(t *testing.T) {
+	mgr := newStaticRuntimeManager(t, poolDefaultKey, "api")
+	host := newPoolHost(t, mgr)
+	host.sess.setModel("zai/glm-5")
+	hr, _, err := host.runtimeForModel(t.Context(), "zai/glm-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.sess.swap(nil, hr)
+	host.observe(agent.Event{
+		Type: agent.EventUsage,
+		Data: acp.UsageUpdate{Used: 50, Size: 200000, Meta: &acp.UsageMeta{PromptTokens: 50, CompletionTokens: 10}},
+	})
+	if calls := host.Metrics().Snapshot().Totals.Calls; calls != 0 {
+		t.Fatalf("api runtime-key session observe recorded %d calls, want 0 so llm.Client stays the sole emitter", calls)
+	}
+}
+
+func TestObserveUsageRecordsNonAPISessionCallAndSessionRollup(t *testing.T) {
+	f := newFixture(t, nil)
+	usage := acp.UsageUpdate{
+		Used: 1200,
+		Size: 200000,
+		Meta: &acp.UsageMeta{
+			PromptTokens: 1200, CompletionTokens: 300, ReasoningTokens: 120,
+			CacheReadTokens: 400, CacheWriteTokens: 250,
+		},
+	}
+	f.host.observe(agent.Event{Type: agent.EventUsage, SessionID: f.host.SessionID(), Data: usage})
+	totals := f.host.Metrics().Snapshot().Totals
+	if totals.Calls != 1 || totals.PromptTokens != 1200 || totals.CompletionTokens != 300 || totals.ReasoningTokens != 120 || totals.CacheReadTokens != 400 || totals.CacheWriteTokens != 250 {
+		t.Fatalf("totals after one ACP usage event = %+v, want 1 call with 1200 prompt, 300 completion, 120 reasoning, 400 cache read, 250 cache write", totals)
+	}
+	sess, ok := f.host.Metrics().SessionSnapshot(f.host.SessionID())
+	if !ok || sess.Calls != 1 || sess.PromptTokens != 1200 || sess.PeakContextTokens != 1200 {
+		t.Fatalf("session snapshot = (%+v, %v), want 1 call with 1200 prompt tokens rolled up under the session", sess, ok)
+	}
+}
+
 func TestTheCacheGoesColdOnlyWhileIdleAndActivityKeepsItWarm(t *testing.T) {
 	var m meter
 	now := time.Unix(1_000_000, 0)

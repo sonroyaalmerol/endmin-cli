@@ -5,6 +5,7 @@ import (
 	"context"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"io/fs"
 	"os/exec"
@@ -496,6 +497,74 @@ func (b coreBackend) Quota(ctx context.Context, models []string, fresh bool) ([]
 
 var _ Runner = (*core.Run)(nil)
 var _ Backend = coreBackend{}
+
+// MetricsSource is the read side of the metrics collector the metrics page
+// renders, plus the stored runs it can replay from disk.
+type MetricsSource interface {
+	Snapshot() metrics.MetricsSnapshot
+	RunSnapshot(runID string) (metrics.ScopeSnapshot, bool)
+	SessionSnapshot(sessionID string) (metrics.ScopeSnapshot, bool)
+	RunIDs() []string
+	SessionIDs() []string
+	Events(scope metrics.CallScope) []metrics.Envelope
+	StoredRuns() ([]string, error)
+	ReadRunMetrics(runID string) ([]metrics.Envelope, error)
+}
+
+type coreMetrics struct {
+	core *core.Core
+}
+
+// CoreMetrics adapts a Core's collector and run store to the TUI's
+// MetricsSource; a nil Core or collector yields nil reads.
+func CoreMetrics(c *core.Core) MetricsSource {
+	return coreMetrics{core: c}
+}
+
+func (m coreMetrics) collector() *metrics.Collector {
+	if m.core == nil {
+		return nil
+	}
+	return m.core.Metrics()
+}
+
+func (m coreMetrics) Snapshot() metrics.MetricsSnapshot {
+	return m.collector().Snapshot()
+}
+
+func (m coreMetrics) RunSnapshot(runID string) (metrics.ScopeSnapshot, bool) {
+	return m.collector().RunSnapshot(runID)
+}
+
+func (m coreMetrics) SessionSnapshot(sessionID string) (metrics.ScopeSnapshot, bool) {
+	return m.collector().SessionSnapshot(sessionID)
+}
+
+func (m coreMetrics) RunIDs() []string {
+	return m.collector().RunIDs()
+}
+
+func (m coreMetrics) SessionIDs() []string {
+	return m.collector().SessionIDs()
+}
+
+func (m coreMetrics) Events(scope metrics.CallScope) []metrics.Envelope {
+	return m.collector().Events(scope)
+}
+
+func (m coreMetrics) StoredRuns() ([]string, error) {
+	if m.core == nil {
+		return nil, nil
+	}
+	return m.core.ListMetricRuns()
+}
+
+func (m coreMetrics) ReadRunMetrics(runID string) ([]metrics.Envelope, error) {
+	if m.collector() == nil {
+		return nil, nil
+	}
+	return m.core.ReadRunMetrics(runID)
+}
 
 type Config interface {
 	Settings() ([]settings.Entry, error)

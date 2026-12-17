@@ -61,8 +61,10 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 	if deps.Host != nil && deps.Host.Cwd() != "" {
 		workspace = deps.Host.Cwd()
 	}
+	client := llm.NewClient(deps.Models, llm.KeyResolver{Providers: deps.Models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}, deps.Doer, deps.ToModel)
+	client.Metrics = deps.Metrics
 	base := worker.Config{
-		Client:    llm.NewClient(deps.Models, llm.KeyResolver{Providers: deps.Models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}, deps.Doer, deps.ToModel),
+		Client:    client,
 		AgentLoop: deps.AgentLoop,
 		Monitor:   monitor,
 		Ledger:    llm.NewFailoverLedger(nil),
@@ -70,6 +72,7 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 		Workspace: workspace,
 		MaxTurns:  workerMaxTurns,
 		Deadline:  workerDeadline,
+		Metrics:   deps.Metrics,
 	}
 	if deps.Registry != nil {
 		base.Runnable = deps.Registry.Runnable

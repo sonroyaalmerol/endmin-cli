@@ -303,10 +303,12 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 	}
 	models := b.apiModels(cfg)
 	keys := b.keys(cfg, env.AgentDir, env.Secrets)
+	client := llm.NewClient(cfg, keys, b.httpClient(env.Doer), nil)
+	client.Metrics = env.Metrics
 	starter := APIStarter(APIOptions{
 		// The runtime this agent runs in gates its prompts, and the bridge its
 		// tool results.
-		Client:         llm.NewClient(cfg, keys, b.httpClient(env.Doer), nil),
+		Client:         client,
 		Models:         models,
 		Default:        b.defaultModel(models),
 		Logger:         env.Logger,
@@ -315,6 +317,8 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 		CacheTTL:       cfg.CacheTTLFor,
 		AssumeCache:    cfg.AssumesPromptCache,
 		CacheLearner:   CacheLearnerFor(b.agentDir),
+		Metrics:        env.Metrics,
+		RunID:          env.RunID,
 	})
 	return RuntimeSpec{
 		Key:          apiRuntimeKey,

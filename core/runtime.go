@@ -373,6 +373,7 @@ func (m *runtimeManager) runtimeEnv() agent.RuntimeEnv {
 		Doer:        m.core.opts.doer,
 		Runner:      m.core.commandRunner(),
 		Logger:      m.core.opts.logger,
+		Metrics:     m.core.metrics,
 	}
 }
 

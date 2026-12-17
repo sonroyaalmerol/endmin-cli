@@ -130,6 +130,9 @@ func (a *ui) commitCmd() tea.Cmd {
 // view is the whole screen, written once into one buffer: the rows of the
 // transcript in view, then the chrome.
 func (a *ui) view() string {
+	if a.metricsPage != nil && a.overlay.Top() == nil {
+		return a.metricsPage.Render(WidthOr(a.width), a.height)
+	}
 	lines := a.sel.view(a.viewH)
 	if lines == nil {
 		lines = a.tr.ViewRows(a.width, a.viewportTop(), a.viewH)
@@ -234,6 +237,15 @@ func clamp(value, low, high int) int {
 }
 
 func (a *ui) wheel(mouse tea.Mouse) tea.Cmd {
+	if a.metricsPage != nil && a.overlay.Top() == nil {
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			a.metricsPage.scrollBy(-mouseScrollRows)
+		case tea.MouseWheelDown:
+			a.metricsPage.scrollBy(mouseScrollRows)
+		}
+		return nil
+	}
 	if a.sel.active() {
 		switch mouse.Button {
 		case tea.MouseWheelUp:

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -681,6 +682,81 @@ func TestParseUsage(t *testing.T) {
 		}
 	})
 
+	t.Run("anthropic cache creation tiers and service tier", func(t *testing.T) {
+		usage, ok := llm.ParseUsage(json.RawMessage(`{
+			"input_tokens": 100,
+			"output_tokens": 40,
+			"cache_read_input_tokens": 2000,
+			"cache_creation_input_tokens": 300,
+			"cache_creation": {
+				"ephemeral_5m_input_tokens": 250,
+				"ephemeral_1h_input_tokens": 50
+			},
+			"service_tier": "standard"
+		}`))
+		if !ok {
+			t.Fatal("ParseUsage reported an empty usage")
+		}
+		want := llm.Usage{
+			PromptTokens:       2400,
+			CompletionTokens:   40,
+			TotalTokens:        2440,
+			CacheReadTokens:    2000,
+			CacheWriteTokens:   300,
+			CacheWrite5mTokens: 250,
+			CacheWrite1hTokens: 50,
+			ServiceTier:        "standard",
+		}
+		if usage != want {
+			t.Fatalf("usage = %+v, want %+v", usage, want)
+		}
+	})
+
+	t.Run("anthropic cache creation tiers sum into cache writes when the total is omitted", func(t *testing.T) {
+		usage, ok := llm.ParseUsage(json.RawMessage(`{
+			"input_tokens": 100,
+			"output_tokens": 40,
+			"cache_read_input_tokens": 2000,
+			"cache_creation": {
+				"ephemeral_5m_input_tokens": 250,
+				"ephemeral_1h_input_tokens": 50
+			}
+		}`))
+		if !ok {
+			t.Fatal("ParseUsage reported an empty usage")
+		}
+		want := llm.Usage{
+			PromptTokens:       2400,
+			CompletionTokens:   40,
+			TotalTokens:        2440,
+			CacheReadTokens:    2000,
+			CacheWriteTokens:   300,
+			CacheWrite5mTokens: 250,
+			CacheWrite1hTokens: 50,
+		}
+		if usage != want {
+			t.Fatalf("usage = %+v, want %+v", usage, want)
+		}
+	})
+
+	t.Run("openai service tier", func(t *testing.T) {
+		usage, ok := llm.ParseUsage(json.RawMessage(`{
+			"prompt_tokens": 40,
+			"completion_tokens": 4,
+			"total_tokens": 44,
+			"service_tier": "priority"
+		}`))
+		if !ok {
+			t.Fatal("ParseUsage reported an empty usage")
+		}
+		if usage.ServiceTier != "priority" {
+			t.Fatalf("ServiceTier = %q, want priority", usage.ServiceTier)
+		}
+		if usage.CacheWriteTokens != 0 || usage.CacheWrite5mTokens != 0 || usage.CacheWrite1hTokens != 0 {
+			t.Fatalf("usage = %+v, want no cache writes without cache_creation", usage)
+		}
+	})
+
 	t.Run("zero cache counts are not reported as cache reads", func(t *testing.T) {
 		usage, ok := llm.ParseUsage(json.RawMessage(`{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":0}}`))
 		if !ok {
@@ -1208,6 +1284,39 @@ func TestAnthropicStreamMergesUsageCumulatively(t *testing.T) {
 	}
 }
 
+func TestAnthropicStreamKeepsCacheCreationTiersAcrossUsageChunks(t *testing.T) {
+	srv, hts := newAnthropicServer(t)
+	srv.streamed = true
+	srv.stream = anthropicSSE(
+		`{"type":"message_start","message":{"usage":{"input_tokens":100,"cache_read_input_tokens":2000,"cache_creation":{"ephemeral_5m_input_tokens":250,"ephemeral_1h_input_tokens":50}}}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}}}`,
+		`{"type":"message_stop"}`,
+	)
+	rec := &recordingMetrics{}
+	client := anthropicClient(hts.URL)
+	client.Metrics = rec
+	response, err := client.Stream(context.Background(), anthropicRequest(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage, ok := llm.ParseUsage(response.Usage)
+	if !ok {
+		t.Fatalf("usage = %s", response.Usage)
+	}
+	if usage.PromptTokens != 2400 || usage.CacheWriteTokens != 300 || usage.CacheWrite5mTokens != 250 || usage.CacheWrite1hTokens != 50 {
+		t.Fatalf("usage = %+v, want the 5m/1h tiers kept while message_delta repeats zeros", usage)
+	}
+	calls := rec.callRecords()
+	if len(calls) != 1 {
+		t.Fatalf("recorded calls = %d, want 1", len(calls))
+	}
+	if calls[0].CacheWrite5mTokens != 250 || calls[0].CacheWrite1hTokens != 50 || calls[0].CacheWriteTokens != 300 || calls[0].PromptTokens != 2400 {
+		t.Fatalf("recorded call = %+v, want the cache tier counts", calls[0])
+	}
+}
+
 func TestAnthropicStreamingError(t *testing.T) {
 	srv, hts := newAnthropicServer(t)
 	srv.streamed = true
@@ -1469,6 +1578,266 @@ func TestStreamValidatesLikeComplete(t *testing.T) {
 	}
 	if _, err := client.Stream(context.Background(), llm.ChatRequest{Provider: "nope", Model: "m"}, nil); !errors.Is(err, llm.ErrUnknownProvider) {
 		t.Fatalf("unknown provider err = %v", err)
+	}
+}
+
+// recordingMetrics captures every metric event a client or failover walk emits.
+type recordingMetrics struct {
+	mu          sync.Mutex
+	calls       []metrics.CallRecord
+	retries     []metrics.RetryRecord
+	failover    []metrics.FailoverRecord
+	compactions []metrics.CompactionRecord
+	tools       []metrics.ToolRecord
+	scopes      []metrics.CallScope
+}
+
+func (m *recordingMetrics) recordScope(ctx context.Context) {
+	m.scopes = append(m.scopes, metrics.ScopeFromContext(ctx))
+}
+
+func (m *recordingMetrics) RecordCall(ctx context.Context, r metrics.CallRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordScope(ctx)
+	m.calls = append(m.calls, r)
+}
+
+func (m *recordingMetrics) RecordRetry(ctx context.Context, r metrics.RetryRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordScope(ctx)
+	m.retries = append(m.retries, r)
+}
+
+func (m *recordingMetrics) RecordFailover(ctx context.Context, r metrics.FailoverRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordScope(ctx)
+	m.failover = append(m.failover, r)
+}
+
+func (m *recordingMetrics) RecordCompaction(ctx context.Context, r metrics.CompactionRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordScope(ctx)
+	m.compactions = append(m.compactions, r)
+}
+
+func (m *recordingMetrics) RecordToolCall(ctx context.Context, r metrics.ToolRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordScope(ctx)
+	m.tools = append(m.tools, r)
+}
+
+func (m *recordingMetrics) RecordCacheTransition(ctx context.Context, _ metrics.CacheTransition) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordScope(ctx)
+}
+
+func (m *recordingMetrics) compactionRecords() []metrics.CompactionRecord {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.compactions)
+}
+
+func (m *recordingMetrics) toolRecords() []metrics.ToolRecord {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.tools)
+}
+
+func (m *recordingMetrics) scopeRecords() []metrics.CallScope {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.scopes)
+}
+
+func (m *recordingMetrics) callRecords() []metrics.CallRecord {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.calls)
+}
+
+func (m *recordingMetrics) retryRecords() []metrics.RetryRecord {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.retries)
+}
+
+func (m *recordingMetrics) failoverRecords() []metrics.FailoverRecord {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.failover)
+}
+
+func TestCompleteRecordsCallAndRetryMetrics(t *testing.T) {
+	srv, hts := newServer(t)
+	srv.statuses = []int{http.StatusTooManyRequests, http.StatusOK}
+	srv.headers = []http.Header{{"Retry-After": {"3"}}, nil}
+	srv.replies = []string{"", `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128,"prompt_tokens_details":{"cached_tokens":64},"service_tier":"standard"}}`}
+	rec := &recordingMetrics{}
+	client, _ := testClient(t, hts.URL, nil)
+	client.Metrics = rec
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "test", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	retries := rec.retryRecords()
+	if len(retries) != 1 {
+		t.Fatalf("retry records = %d, want 1", len(retries))
+	}
+	if retries[0].Reason != "rate_limit_429" || retries[0].Attempt != 1 || retries[0].StatusCode != 429 || retries[0].WaitDuration != 3*time.Second {
+		t.Fatalf("retry record = %+v, want one rate-limited retry after the Retry-After wait", retries[0])
+	}
+	calls := rec.callRecords()
+	if len(calls) != 1 {
+		t.Fatalf("call records = %d, want exactly one per Complete", len(calls))
+	}
+	call := calls[0]
+	if call.Provider != "test" || call.RequestModel != "m" || call.FinishReason != "stop" || call.ServiceTier != "standard" {
+		t.Fatalf("call record = %+v, want provider, model, finish reason and service tier", call)
+	}
+	if call.PromptTokens != 120 || call.CompletionTokens != 8 || call.CacheReadTokens != 64 {
+		t.Fatalf("call record = %+v, want the parsed usage counts", call)
+	}
+	if call.Duration <= 0 || call.TTFT != 0 {
+		t.Fatalf("call record = %+v, want a positive duration and no TTFT for a non-streaming call", call)
+	}
+	if call.Error != "" || call.WastedTokens != 0 {
+		t.Fatalf("call record = %+v, want no error or wasted tokens", call)
+	}
+}
+
+func TestCompleteRecordsWastedTokensAndErrorOnFailure(t *testing.T) {
+	srv, hts := newServer(t)
+	srv.statuses = []int{http.StatusInternalServerError, http.StatusInternalServerError, http.StatusInternalServerError, http.StatusInternalServerError}
+	rec := &recordingMetrics{}
+	client, _ := testClient(t, hts.URL, nil)
+	client.Metrics = rec
+	_, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "test", Model: "m", Messages: []llm.Message{{Role: "user", Content: strings.Repeat("x", 400)}}})
+	if err == nil {
+		t.Fatal("Complete succeeded on a server that always fails")
+	}
+	retries := rec.retryRecords()
+	if len(retries) != 3 {
+		t.Fatalf("retry records = %d, want 3", len(retries))
+	}
+	if retries[0].Reason != "server_5xx" || retries[0].StatusCode != 500 {
+		t.Fatalf("retry record = %+v, want server_5xx with status 500", retries[0])
+	}
+	calls := rec.callRecords()
+	if len(calls) != 1 {
+		t.Fatalf("call records = %d, want exactly one failed call record", len(calls))
+	}
+	call := calls[0]
+	if call.Error == "" {
+		t.Fatalf("call record = %+v, want the error text", call)
+	}
+	// The request body is a little over 400 bytes, so the estimate is positive.
+	if call.WastedTokens <= 0 {
+		t.Fatalf("WastedTokens = %d, want the request body estimated at four bytes per token", call.WastedTokens)
+	}
+}
+
+func TestStreamRecordsFailedCallWithTTFTAfterADelta(t *testing.T) {
+	srv, hts := newServer(t)
+	srv.handler = func(w http.ResponseWriter, _ *http.Request) bool {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if _, err := io.WriteString(w, `data: {"choices":[{"delta":{"content":"half"}}]}`+"\n\n"); err != nil {
+			return true
+		}
+		w.(http.Flusher).Flush()
+		// Returning without a terminal marker truncates the stream, which the
+		// client reports once the delta has already reached the caller.
+		return true
+	}
+	rec := &recordingMetrics{}
+	client, _ := testClient(t, hts.URL, nil)
+	client.Metrics = rec
+	_, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
+	if err == nil {
+		t.Fatal("Stream accepted a truncated stream")
+	}
+	calls := rec.callRecords()
+	if len(calls) != 1 {
+		t.Fatalf("call records = %d, want exactly one stream call record", len(calls))
+	}
+	if calls[0].Error == "" {
+		t.Fatalf("call record = %+v, want the failure error", calls[0])
+	}
+	if calls[0].TTFT <= 0 {
+		t.Fatalf("TTFT = %v, want the first delta's latency even with no onDelta callback", calls[0].TTFT)
+	}
+	if calls[0].WastedTokens <= 0 {
+		t.Fatalf("WastedTokens = %d, want the failed request's tokens charged", calls[0].WastedTokens)
+	}
+}
+
+// idleThenStreamDoer returns an event stream that fails with ErrStreamIdle on
+// the first attempt and a complete stream on the second.
+type idleThenStreamDoer struct {
+	calls int
+}
+
+func (d *idleThenStreamDoer) Do(*http.Request) (*http.Response, error) {
+	d.calls++
+	var body io.ReadCloser = &errReader{err: llm.ErrStreamIdle}
+	if d.calls > 1 {
+		body = io.NopCloser(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: body}, nil
+}
+
+type errReader struct{ err error }
+
+func (r *errReader) Read([]byte) (int, error) { return 0, r.err }
+func (r *errReader) Close() error             { return nil }
+
+func TestStreamRecordsStreamIdleRetry(t *testing.T) {
+	rec := &recordingMetrics{}
+	client, _ := testClient(t, "https://example.test/v1", nil)
+	client.Doer = &idleThenStreamDoer{}
+	client.Metrics = rec
+	if _, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	retries := rec.retryRecords()
+	if len(retries) != 1 {
+		t.Fatalf("retry records = %d, want 1", len(retries))
+	}
+	if retries[0].Reason != "stream_idle" || retries[0].Attempt != 1 {
+		t.Fatalf("retry record = %+v, want a stream_idle retry on the first attempt", retries[0])
+	}
+	if calls := rec.callRecords(); len(calls) != 1 {
+		t.Fatalf("call records = %d, want one record for the whole Stream", len(calls))
+	}
+}
+
+func TestStreamRecordsSuccessfulCallWithTTFT(t *testing.T) {
+	srv, hts := newServer(t)
+	srv.handler = sseReply(t,
+		`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`,
+		`{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9}}`,
+	)
+	rec := &recordingMetrics{}
+	client, _ := testClient(t, hts.URL, nil)
+	client.Metrics = rec
+	if _, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	calls := rec.callRecords()
+	if len(calls) != 1 {
+		t.Fatalf("call records = %d, want 1", len(calls))
+	}
+	call := calls[0]
+	if call.TTFT <= 0 || call.Duration < call.TTFT {
+		t.Fatalf("record = %+v, want a positive TTFT not longer than the call duration", call)
+	}
+	if call.PromptTokens != 7 || call.CompletionTokens != 2 || call.FinishReason != "stop" {
+		t.Fatalf("record = %+v, want the streamed usage and finish reason", call)
 	}
 }
 

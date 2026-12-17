@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 )
 
 const (
@@ -54,6 +55,8 @@ type cacheSetup struct {
 	learner *agent.CacheLearner
 	// usageFor, when set, gives the usage of the nth request instead of usage.
 	usageFor func(n int) string
+	metrics  metrics.Recorder
+	runID    string
 }
 
 // coldCacheSession runs a first prompt of toolTurns tool calls, each returning
@@ -86,6 +89,8 @@ func coldCacheSession(t *testing.T, setup cacheSetup) (*fakeCompleter, *agent.Se
 		CacheRetention: func(string) string { return setup.retention },
 		AssumeCache:    func(string) bool { return setup.assume },
 		CacheLearner:   setup.learner,
+		Metrics:        setup.metrics,
+		RunID:          setup.runID,
 	}
 	if setup.window > 0 {
 		opts.ContextWindow = func(string) int { return setup.window }
@@ -229,6 +234,25 @@ func TestAssumedCacheGoesColdWithoutReportedTokens(t *testing.T) {
 	prompt(t, session)
 	if got := countMasked(maskedResults(comp)); got == 0 {
 		t.Fatal("a provider declared to cache was never treated as cold")
+	}
+}
+
+func TestIdleCompactionRecordsColdCompaction(t *testing.T) {
+	rec := &recordingMetrics{}
+	_, session, _, fire := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, metrics: rec, runID: "run-1"})
+	if got := fire(); got == 0 {
+		t.Fatal("no cold-cache timer was armed after a cached turn")
+	}
+	compactions := rec.Events("compaction")
+	if len(compactions) != 1 {
+		t.Fatalf("compaction records = %d, want 1 on idle expiry", len(compactions))
+	}
+	record, ok := compactions[0].data.(metrics.CompactionRecord)
+	if !ok || record.Trigger != "cold_cache" || record.TokensSaved <= 0 {
+		t.Fatalf("compaction record = %+v, want a cold_cache compaction that saved tokens", compactions[0].data)
+	}
+	if compactions[0].scope.RunID != "run-1" || compactions[0].scope.SessionID != session.ID() {
+		t.Fatalf("scope = %+v, want run-1 and session %s", compactions[0].scope, session.ID())
 	}
 }
 

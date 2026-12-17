@@ -9,6 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -211,6 +212,7 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 		Client:        client,
 		Model:         ref,
 		Stage:         spec.StageImplement,
+		Metrics:       cfg.Metrics,
 		SystemPrompt:  ImplementerSystemPrompt,
 		Prompt:        in.Prompt,
 		Workspace:     in.Cwd,
@@ -302,6 +304,7 @@ func (w *ImplementWorker) walk(ctx context.Context, ledger *llm.FailoverLedger, 
 		List:     w.deps.Config.Models.ChainFor(spec.Implementer, w.deps.Host.Current()),
 		Runnable: w.deps.runnable(ctx),
 		Ledger:   ledger,
+		Metrics:  w.deps.Config.Metrics,
 		Try:      try,
 		OnSkip: func(model, reason string) {
 			*notes = append(*notes, fmt.Sprintf("%s: %s", model, reason))
@@ -419,6 +422,9 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 		return errImplementerStop
 	}
 	ledger := w.failoverLedger()
+	if params.RunID != "" {
+		ctx = metrics.WithScope(ctx, metrics.CallScope{RunID: params.RunID})
+	}
 	walked, walkErr := w.walk(ctx, ledger, &notes, try)
 	if walked != "" {
 		model = walked

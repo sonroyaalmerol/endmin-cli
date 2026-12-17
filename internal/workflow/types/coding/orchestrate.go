@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -62,6 +63,9 @@ type WorkerConfig struct {
 	// Memory is readable persistent memory. The zero value is fine: a worker
 	// then gets no memory tools and no memory slice.
 	Memory *memory.Store
+	// Metrics receives token, tool and failover events of the workers; nil
+	// discards them.
+	Metrics metrics.Recorder
 }
 
 type Deps struct {
@@ -134,7 +138,9 @@ func (d Deps) client() *llm.Client {
 	if d.LLM != nil {
 		return d.LLM
 	}
-	return llm.NewClient(d.Config.Models, llm.KeyResolver{Providers: d.Config.Models.Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets}, d.Doer, d.Config.ToModel)
+	client := llm.NewClient(d.Config.Models, llm.KeyResolver{Providers: d.Config.Models.Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets}, d.Doer, d.Config.ToModel)
+	client.Metrics = d.Config.Metrics
+	return client
 }
 
 func NewAgyCatalog(runner Runner) *spec.AgyCatalog {
@@ -443,11 +449,15 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		}
 		return nil
 	}
+	if runID != "" {
+		ctx = metrics.WithScope(ctx, metrics.CallScope{RunID: runID})
+	}
 	walked, walkErr := llm.FailoverWalk(ctx, llm.FailoverWalkOptions{
 		Slot:     string(workerRole),
 		List:     chain,
 		Runnable: w.deps.runnable(ctx),
 		Ledger:   w.failoverLedger(),
+		Metrics:  w.deps.Config.Metrics,
 		Try:      try,
 		OnSkip: func(model, reason string) {
 			notes = append(notes, fmt.Sprintf("%s: %s", model, reason))
@@ -880,6 +890,7 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 		Env:          cfg.Env,
 		MaxTurns:     params.MaxTurn,
 		Deadline:     scoutTimeout,
+		Metrics:      cfg.Metrics,
 	}
 	if loop.MaxTurns <= 0 {
 		loop.MaxTurns = scoutMaxTurns

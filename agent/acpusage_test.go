@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -36,5 +37,15 @@ func TestUsageCacheStateReadsTheMeta(t *testing.T) {
 	state, ok := usageCacheState(acp.UsageUpdate{Meta: &acp.UsageMeta{CacheExpiresAt: 42}})
 	if !ok || state.ExpiresAt != 42 {
 		t.Fatalf("state = %+v, %v; want the meta expiry", state, ok)
+	}
+}
+
+func TestParseUsageCarriesReasoningTokens(t *testing.T) {
+	usage, ok := parseUsage(json.RawMessage(`{"prompt_tokens":11,"completion_tokens":20,"completion_tokens_details":{"reasoning_tokens":7}}`), nil, nil)
+	if !ok {
+		t.Fatal("parseUsage rejected a valid usage payload")
+	}
+	if usage.Meta == nil || usage.Meta.ReasoningTokens != 7 {
+		t.Fatalf("meta = %+v, want ReasoningTokens 7", usage.Meta)
 	}
 }

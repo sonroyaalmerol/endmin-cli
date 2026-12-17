@@ -23,9 +23,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
@@ -149,6 +151,11 @@ type Options struct {
 	SteeringMode string
 	FollowUpMode string
 	WorkflowType string
+	// Metrics collects token, cost and runtime telemetry; nil lets the host
+	// create one backed by its own run store.
+	Metrics *metrics.Collector
+	// Pricing prices model calls when the host creates its own collector.
+	Pricing spec.ModelInfoer
 }
 
 type HostResume struct {
@@ -241,6 +248,10 @@ type Host struct {
 	vault *secrets.Keeper
 	opts  Options
 	log   *slog.Logger
+
+	metrics       *metrics.Collector
+	metricsStore  endminworkflow.Store
+	metricsOpened bool
 
 	addDirs    []string
 	workspaces []workspaceSet
@@ -413,6 +424,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	}
 	host.vault = newVault(host)
 	host.toModel = modelio.NewGate(append([]modelio.Middleware{host.vault}, opts.ToModel...)...)
+	host.openMetrics()
 	if rt != nil {
 		host.runtimes[primaryRuntimeKey] = &hostRuntime{profile: opts.AgentProfile, rt: rt}
 		host.runtimeOrder = append(host.runtimeOrder, primaryRuntimeKey)
@@ -814,7 +826,31 @@ func (h *Host) Close(ctx context.Context) error {
 	if h.mem != nil && h.memOwned {
 		err = errors.Join(err, h.mem.Close())
 	}
+	if h.metricsOpened {
+		err = errors.Join(err, h.metricsStore.Close())
+	}
 	return err
+}
+
+// openMetrics gives the host the collector its model, tool and cache records
+// go to, creating one backed by the host's own run store when the caller
+// supplies none. A caller-provided collector stays owned by the caller.
+func (h *Host) openMetrics() {
+	if h.opts.Metrics != nil {
+		h.metrics = h.opts.Metrics
+		return
+	}
+	h.metricsStore = endminworkflow.New(h.opts.AgentDir, nil)
+	h.metricsOpened = true
+	h.metrics = metrics.NewCollector(metrics.WithPricing(h.opts.Pricing), metrics.WithRunWriter(h.metricsStore))
+}
+
+// Metrics returns the collector that records token, cost and runtime telemetry.
+func (h *Host) Metrics() *metrics.Collector {
+	if h == nil {
+		return nil
+	}
+	return h.metrics
 }
 
 // openMemory opens the persistent user and repo memory store under the agent

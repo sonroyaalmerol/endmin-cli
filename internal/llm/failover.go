@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 )
 
 type FailoverKind int
@@ -246,6 +248,9 @@ type FailoverWalkOptions struct {
 	Ledger   *FailoverLedger
 	Try      func(model string) error
 	OnSkip   func(model, reason string)
+	// Metrics receives a failover record when the walk advances past a model;
+	// nil discards them.
+	Metrics metrics.Recorder
 }
 
 func FailoverWalk(ctx context.Context, o FailoverWalkOptions) (string, error) {
@@ -255,6 +260,7 @@ func FailoverWalk(ctx context.Context, o FailoverWalkOptions) (string, error) {
 	if o.Try == nil {
 		return "", errors.New("failover: no walk function")
 	}
+	recorder := metrics.OrNop(o.Metrics)
 	seen := make(map[string]bool, len(o.List))
 	attempts := make([]FailoverAttempt, 0, len(o.List))
 	for _, model := range o.List {
@@ -268,6 +274,7 @@ func FailoverWalk(ctx context.Context, o FailoverWalkOptions) (string, error) {
 		if reason := skipReason(model, o); reason != "" {
 			attempts = append(attempts, FailoverAttempt{Model: model, Reason: reason})
 			notifySkip(o.OnSkip, model, reason)
+			recordFailover(ctx, recorder, o.List, seen, model, reason)
 			continue
 		}
 		err := o.Try(model)
@@ -288,8 +295,42 @@ func FailoverWalk(ctx context.Context, o FailoverWalkOptions) (string, error) {
 		o.Ledger.Mark(model, kind, 0)
 		attempts = append(attempts, FailoverAttempt{Model: model, Reason: reason})
 		notifySkip(o.OnSkip, model, reason)
+		recordFailover(ctx, recorder, o.List, seen, model, reason)
 	}
 	return "", &FailoverExhaustedError{Slot: o.Slot, Attempts: attempts}
+}
+
+// recordFailover reports the switch from a failed model to the next candidate
+// the walk will try. A model with no candidate after it is not a failover.
+func recordFailover(ctx context.Context, recorder metrics.Recorder, list []string, seen map[string]bool, from, reason string) {
+	next, ok := nextCandidate(list, seen, from)
+	if !ok {
+		return
+	}
+	fromProvider, fromModel := metrics.SplitModelRef(from)
+	toProvider, toModel := metrics.SplitModelRef(next)
+	recorder.RecordFailover(ctx, metrics.FailoverRecord{
+		FromProvider: fromProvider,
+		FromModel:    fromModel,
+		ToProvider:   toProvider,
+		ToModel:      toModel,
+		Reason:       reason,
+	})
+}
+
+func nextCandidate(list []string, seen map[string]bool, after string) (string, bool) {
+	passed := false
+	for _, model := range list {
+		if model == after {
+			passed = true
+			continue
+		}
+		if !passed || model == "" || seen[model] {
+			continue
+		}
+		return model, true
+	}
+	return "", false
 }
 
 func skipReason(model string, o FailoverWalkOptions) string {

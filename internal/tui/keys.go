@@ -21,6 +21,7 @@ type GlobalKeys struct {
 	ExternalEditor key.Binding
 	ScrollUp       key.Binding
 	ScrollDown     key.Binding
+	Metrics        key.Binding
 }
 
 type EditorKeys struct {
@@ -91,6 +92,7 @@ func newKeyMap() KeyMap {
 			ExternalEditor: key.NewBinding(key.WithKeys("ctrl+g"), key.WithHelp("ctrl+g", "external editor")),
 			ScrollUp:       key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup", "scroll up")),
 			ScrollDown:     key.NewBinding(key.WithKeys("pgdown"), key.WithHelp("pgdown", "scroll down")),
+			Metrics:        key.NewBinding(key.WithKeys("alt+m"), key.WithHelp("alt+m", "toggle metrics")),
 		},
 		Editor: EditorKeys{
 			Submit:        key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "send")),
@@ -145,5 +147,6 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 		{k.Editor.Submit, k.Editor.Newline, k.Global.Interrupt, k.Global.Quit, k.Global.QuitEmpty},
 		{k.Global.SelectModel, k.Global.NextModel, k.Global.PrevModel, k.Global.CycleEffort, k.Global.SaveDefault},
 		{k.Global.ExpandTools, k.Global.ToggleThinking, k.Global.Suspend, k.Global.ExternalEditor, k.Editor.HistoryPrev},
+		{k.Global.Metrics},
 	}
 }

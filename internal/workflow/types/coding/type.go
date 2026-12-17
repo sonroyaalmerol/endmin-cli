@@ -63,6 +63,7 @@ func Type() adapter.Type {
 				Guide:     deps.Guide,
 				Env:       deps.Env,
 				Registry:  deps.Registry,
+				Metrics:   deps.Metrics,
 				Scope:     judge,
 				ScopeTurn: judge,
 				Strike:    judge,

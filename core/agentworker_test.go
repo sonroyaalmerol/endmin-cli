@@ -7,13 +7,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -116,6 +119,71 @@ func TestAnAgentWorkerGetsTheLoopsToolsAndNothingElse(t *testing.T) {
 	}
 	if strings.Contains(string(definition), "bash") || f.start.Agent == agent.AgyAgentName {
 		t.Errorf("the worker shares the main session's definition or has a tool its loop has not:\n%s", definition)
+	}
+}
+
+type workerMetricCall struct {
+	name  string
+	attrs metrics.Attrs
+}
+
+type workerSink struct {
+	mu    sync.Mutex
+	calls []workerMetricCall
+}
+
+func (s *workerSink) IncCounter(name, _ string, _ float64, attrs metrics.Attrs) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, workerMetricCall{name: name, attrs: attrs})
+}
+
+func (s *workerSink) recorded() []workerMetricCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.calls)
+}
+
+func (s *workerSink) ObserveHistogram(string, string, float64, metrics.Attrs) {}
+func (s *workerSink) SetGauge(string, string, float64, metrics.Attrs)         {}
+
+func TestAnAgentWorkerUsageIsRecordedWithItsStageAndOperation(t *testing.T) {
+	sink := &workerSink{}
+	collector := metrics.NewCollector(metrics.WithSink(sink))
+	var f *workerFixture
+	f = newWorkerFixture(t, testkit.Script{PromptHook: func(ctx context.Context, p acp.PromptParams) {
+		err := f.agy.Fake().Notify(acp.MethodSessionUpdate, map[string]any{
+			"sessionId": p.SessionID,
+			"update": map[string]any{
+				"sessionUpdate": acp.UpdateUsage,
+				"used":          500,
+				"size":          200000,
+				"_meta": map[string]any{
+					"promptTokens":     500,
+					"completionTokens": 40,
+					"reasoningTokens":  10,
+				},
+			},
+		})
+		if err != nil {
+			t.Error(err)
+		}
+		f.call(ctx, t, llm.SubmitToolName, map[string]any{"markdown": workerReport, "outcome": "done"})
+	}})
+	f.host.metrics = collector
+	if _, err := f.run(t); err != nil {
+		t.Fatal(err)
+	}
+	totals := collector.Snapshot().Totals
+	if totals.Calls != 1 || totals.PromptTokens != 500 || totals.CompletionTokens != 40 || totals.ReasoningTokens != 10 {
+		t.Fatalf("totals after one agent worker usage event = %+v, want 1 call with 500 prompt, 40 completion and 10 reasoning tokens", totals)
+	}
+	calls := sink.recorded()
+	found := slices.ContainsFunc(calls, func(call workerMetricCall) bool {
+		return call.name == metrics.NameTokenUsage && call.attrs.Operation == "agent_worker" && call.attrs.Stage == string(spec.StageImplement)
+	})
+	if !found {
+		t.Fatalf("no %s series carried operation agent_worker and stage implement (sink calls: %+v)", metrics.NameTokenUsage, calls)
 	}
 }
 

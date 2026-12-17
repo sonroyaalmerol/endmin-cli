@@ -211,8 +211,22 @@ type ModelInfo struct {
 	CostOut       float64 `json:"costOut"`
 	CacheRead     float64 `json:"cacheRead"`
 	CacheWrite    float64 `json:"cacheWrite"`
+	CacheWrite5m  float64 `json:"cacheWrite5m,omitempty"`
+	CacheWrite1h  float64 `json:"cacheWrite1h,omitempty"`
 	ContextWindow int     `json:"contextWindow"`
 	MaxTokens     int     `json:"maxTokens"`
+}
+
+// CostBreakdown is the USD cost of one completion split into the components
+// billing reports, so callers can attribute spend to cache reads, cache writes
+// and output separately.
+type CostBreakdown struct {
+	UncachedInput float64
+	CacheRead     float64
+	CacheWrite    float64
+	Output        float64
+	Total         float64
+	CacheSavings  float64
 }
 
 // EstimateCost returns the USD cost of one completion. prompt is the total
@@ -221,20 +235,50 @@ type ModelInfo struct {
 // CacheWrite of zero falls back to the CostIn rate because the provider did
 // not publish a distinct price for writing the cache.
 func (m ModelInfo) EstimateCost(prompt, completion, cacheRead, cacheWrite int64) float64 {
+	return m.EstimateCostBreakdown(prompt, completion, cacheRead, cacheWrite, 0, 0).Total
+}
+
+// EstimateCostBreakdown returns the USD cost of one completion split by
+// component. cacheWrite is the total cache-write count and may include the
+// tier counts cacheWrite5m and cacheWrite1h; any write beyond the tier counts
+// is billed at the untiered CacheWrite rate. A zero tier or write rate falls
+// back to CacheWrite, then to CostIn.
+func (m ModelInfo) EstimateCostBreakdown(prompt, completion, cacheRead, cacheWrite, cacheWrite5m, cacheWrite1h int64) CostBreakdown {
 	prompt = max(prompt, 0)
 	completion = max(completion, 0)
 	cacheRead = min(max(cacheRead, 0), prompt)
-	cacheWrite = min(max(cacheWrite, 0), prompt-cacheRead)
-	uncached := max(prompt-cacheRead-cacheWrite, 0)
+	rem := prompt - cacheRead
+	cacheWrite5m = min(max(cacheWrite5m, 0), rem)
+	cacheWrite1h = min(max(cacheWrite1h, 0), rem-cacheWrite5m)
+	writeTotal := min(max(cacheWrite, 0), rem)
+	untieredWrite := max(writeTotal-cacheWrite5m-cacheWrite1h, 0)
+	uncached := max(rem-cacheWrite5m-cacheWrite1h-untieredWrite, 0)
+
 	writeRate := m.CacheWrite
 	if writeRate <= 0 {
 		writeRate = m.CostIn
 	}
+	write5mRate := m.CacheWrite5m
+	if write5mRate <= 0 {
+		write5mRate = writeRate
+	}
+	write1hRate := m.CacheWrite1h
+	if write1hRate <= 0 {
+		write1hRate = writeRate
+	}
+
 	const perMillion = 1_000_000.0
-	return (float64(uncached)*m.CostIn +
-		float64(cacheRead)*m.CacheRead +
-		float64(cacheWrite)*writeRate +
-		float64(completion)*m.CostOut) / perMillion
+	b := CostBreakdown{
+		UncachedInput: float64(uncached) * m.CostIn / perMillion,
+		CacheRead:     float64(cacheRead) * m.CacheRead / perMillion,
+		CacheWrite: (float64(cacheWrite5m)*write5mRate +
+			float64(cacheWrite1h)*write1hRate +
+			float64(untieredWrite)*writeRate) / perMillion,
+		Output: float64(completion) * m.CostOut / perMillion,
+	}
+	b.Total = b.UncachedInput + b.CacheRead + b.CacheWrite + b.Output
+	b.CacheSavings = max(float64(cacheRead)*(m.CostIn-m.CacheRead)/perMillion, 0)
+	return b
 }
 
 type ModelInfoer interface {

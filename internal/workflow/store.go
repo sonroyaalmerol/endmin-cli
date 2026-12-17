@@ -1,12 +1,15 @@
 package workflow
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io/fs"
 	"os"
@@ -38,6 +41,10 @@ type Store struct {
 	// every tool call reads the run's state.
 	states *stateCache
 }
+
+// metricMu serializes metrics appends so parallel workers never interleave a
+// line; Store values are copied freely, so the lock belongs to the package.
+var metricMu sync.Mutex
 
 // maxCachedStates bounds the run states kept decoded.
 const maxCachedStates = 64
@@ -190,6 +197,87 @@ func (s Store) AppendFile(path string, data []byte, perm fs.FileMode) error {
 		return ErrVFSOutside
 	}
 	return s.FS.AppendFile(path, data, perm)
+}
+
+// AppendMetric appends one metrics envelope to the run's metrics.jsonl under a
+// mutex so parallel workers never interleave parts of a line.
+func (s Store) AppendMetric(runID string, record metrics.Envelope) error {
+	if !ValidRunID(runID) {
+		return fmt.Errorf("invalid run id %q", runID)
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	metricMu.Lock()
+	defer metricMu.Unlock()
+	return s.AppendFile(filepath.Join(s.RunDir(runID), "metrics.jsonl"), data, 0o600)
+}
+
+// ListRuns returns the ids of stored workflow runs in sorted order.
+func (s Store) ListRuns() ([]string, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	entries, err := s.FS.Stored(s.RunsDir())
+	if err != nil {
+		return nil, err
+	}
+	// Stored keys are relative to the VFS root, so the prefix must be too.
+	root, ok := s.FS.Rel(s.RunsDir())
+	if !ok {
+		return nil, nil
+	}
+	prefix := root + "/"
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range entries {
+		rel, ok := strings.CutPrefix(entry.Path, prefix)
+		if !ok {
+			continue
+		}
+		id, _, _ := strings.Cut(rel, "/")
+		if !ValidRunID(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// ReadMetrics decodes a run's metrics.jsonl, skipping blank lines.
+func (s Store) ReadMetrics(runID string) ([]metrics.Envelope, error) {
+	if !ValidRunID(runID) {
+		return nil, fmt.Errorf("invalid run id %q", runID)
+	}
+	data, err := s.ReadFile(filepath.Join(s.RunDir(runID), "metrics.jsonl"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []metrics.Envelope
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var envelope metrics.Envelope
+		if err := json.Unmarshal(line, &envelope); err != nil {
+			return nil, err
+		}
+		out = append(out, envelope)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s Store) CreateExclusive(path string, data []byte, perm fs.FileMode) error {

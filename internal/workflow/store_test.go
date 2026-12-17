@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,8 +11,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -654,6 +657,155 @@ func TestSaveAndReadHandoff(t *testing.T) {
 	}
 	if _, _, err := store.ReadHandoff(id, StageResearch); err == nil || err.Error() != ErrReadHandoffInvalid {
 		t.Fatalf("expected directory handoff rejection, got %v", err)
+	}
+}
+
+func TestAppendAndReadMetricsRoundTrip(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Unix(1_700_000_000, 0).UTC()
+	callData, err := json.Marshal(metrics.CallRecord{PromptTokens: 120, CompletionTokens: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolData, err := json.Marshal(metrics.ToolRecord{Name: "read_file", Status: "ok", ResultBytes: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := []metrics.Envelope{
+		{Timestamp: ts, Kind: "call", Scope: metrics.CallScope{RunID: id, SessionID: "sess-1"}, Data: callData},
+		{Timestamp: ts.Add(time.Second), Kind: "tool", Scope: metrics.CallScope{RunID: id, SessionID: "sess-1"}, Data: toolData},
+	}
+	for _, record := range records {
+		if err := store.AppendMetric(id, record); err != nil {
+			t.Fatalf("AppendMetric(%s): %v", record.Kind, err)
+		}
+	}
+	got, err := store.ReadMetrics(id)
+	if err != nil {
+		t.Fatalf("ReadMetrics: %v", err)
+	}
+	if len(got) != len(records) {
+		t.Fatalf("ReadMetrics returned %d records, want %d (one per appended line)", len(got), len(records))
+	}
+	for i, want := range records {
+		if got[i].Kind != want.Kind || !got[i].Timestamp.Equal(want.Timestamp) || got[i].Scope != want.Scope {
+			t.Fatalf("record %d = %+v, want %+v", i, got[i], want)
+		}
+		if string(got[i].Data) != string(want.Data) {
+			t.Fatalf("record %d data = %s, want %s", i, got[i].Data, want.Data)
+		}
+	}
+}
+
+func TestAppendAndReadMetricsRejectInvalidRunID(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	for _, id := range []string{"", "../bad"} {
+		if err := store.AppendMetric(id, metrics.Envelope{Kind: "call"}); err == nil {
+			t.Fatalf("AppendMetric(%q) succeeded, want an invalid run id error", id)
+		}
+		if _, err := store.ReadMetrics(id); err == nil {
+			t.Fatalf("ReadMetrics(%q) succeeded, want an invalid run id error", id)
+		}
+	}
+}
+
+func TestReadMetricsWithoutAFileReturnsNothing(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.ReadMetrics(id)
+	if err != nil || got != nil {
+		t.Fatalf("ReadMetrics on a run with no metrics.jsonl = (%v, %v), want (nil, nil)", got, err)
+	}
+}
+
+func TestAppendMetricSerializesConcurrentWriters(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const writers = 24
+	envelopes := func(worker int) metrics.Envelope {
+		data, err := json.Marshal(metrics.CallRecord{PromptTokens: int64(worker + 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return metrics.Envelope{Timestamp: time.Unix(int64(worker), 0).UTC(), Kind: "call", Data: data}
+	}
+	var wg sync.WaitGroup
+	failures := make(chan error, writers)
+	for worker := range writers {
+		wg.Go(func() {
+			if err := store.AppendMetric(id, envelopes(worker)); err != nil {
+				failures <- err
+			}
+		})
+	}
+	wg.Wait()
+	close(failures)
+	for err := range failures {
+		t.Fatal(err)
+	}
+	raw, err := store.ReadFile(filepath.Join(store.RunDir(id), "metrics.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != writers {
+		t.Fatalf("metrics.jsonl has %d lines, want %d (one intact line per concurrent writer)", len(lines), writers)
+	}
+	seen := make(map[int64]bool, writers)
+	for i, line := range lines {
+		var env metrics.Envelope
+		if err := json.Unmarshal([]byte(line), &env); err != nil {
+			t.Fatalf("line %d is not valid JSON (%v): %q", i, err, line)
+		}
+		var call metrics.CallRecord
+		if err := json.Unmarshal(env.Data, &call); err != nil {
+			t.Fatalf("line %d data is not a CallRecord (%v): %s", i, err, env.Data)
+		}
+		seen[call.PromptTokens] = true
+	}
+	for worker := range writers {
+		if !seen[int64(worker+1)] {
+			t.Fatalf("metrics.jsonl is missing the record from writer %d", worker)
+		}
+	}
+}
+
+func TestListRunsReturnsStoredRunIDsSorted(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	empty, err := store.ListRuns()
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("ListRuns on a fresh store = (%v, %v), want empty", empty, err)
+	}
+	idA, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idB, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A stray directory that is not a run id must not show up in the listing.
+	if err := store.WriteFile(store.RunsDir()+"/not-a-run/state.json", []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.ListRuns()
+	if err != nil {
+		t.Fatalf("ListRuns: %v", err)
+	}
+	want := []string{idA, idB}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("ListRuns = %v, want %v sorted", got, want)
 	}
 }
 

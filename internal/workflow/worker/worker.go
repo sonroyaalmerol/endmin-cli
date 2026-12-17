@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -55,6 +56,8 @@ type Config struct {
 	Workspace string
 	MaxTurns  int
 	Deadline  time.Duration
+	// Metrics receives failover, compaction and tool events; nil discards them.
+	Metrics metrics.Recorder
 }
 
 // Chain are the models that can be workers in role's pool, or in the first
@@ -95,15 +98,17 @@ func Run(ctx context.Context, cfg Config, task string, update adapter.Update) (o
 	if len(cfg.Models) == 0 || cfg.Client == nil {
 		return output, "", ErrNoWorker
 	}
+	ctx = metrics.WithScope(ctx, metrics.CallScope{Role: cfg.Role.String(), Stage: string(cfg.Stage)})
 	monitor := cfg.Monitor
 	if monitor == nil {
 		monitor = NewMonitor(nil, "")
 	}
 	var skipped []string
 	options := llm.FailoverWalkOptions{
-		Slot:   cfg.Role.String(),
-		List:   cfg.Models,
-		Ledger: cfg.Ledger,
+		Slot:    cfg.Role.String(),
+		List:    cfg.Models,
+		Ledger:  cfg.Ledger,
+		Metrics: cfg.Metrics,
 		Try: func(key string) (err error) {
 			feed := monitor.Start(cfg.Role, key, update, skipped...)
 			output, err = RunLoop(ctx, cfg.AgentLoop, feed, loopFor(cfg, key, task, feed.progress))
@@ -132,6 +137,7 @@ func loopFor(cfg Config, key, task string, update adapter.Update) *llm.Loop {
 		Builtins:     []string{},
 		MaxTurns:     cfg.MaxTurns,
 		Deadline:     cfg.Deadline,
+		Metrics:      cfg.Metrics,
 	}
 }
 
@@ -143,6 +149,7 @@ var ErrNoAgentLoop = errors.New("worker: this session cannot run workers on agen
 // the worker has the same tools, behind the same gate, the user's guidance
 // for its role, and every step goes to feed. The caller finishes the feed, as it may run the loop again.
 func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *llm.Loop) (spec.StageOutput, error) {
+	ctx = metrics.WithScope(ctx, metrics.CallScope{Stage: string(loop.Stage), Role: feed.role.String(), Operation: "worker_loop"})
 	own := loop.OnEvent
 	loop.OnEvent = func(event llm.LoopEvent) {
 		if own != nil {

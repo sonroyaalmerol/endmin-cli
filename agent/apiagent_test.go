@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 )
 
 // defaultContextWindow mirrors the package's assumed context window, which the
@@ -26,6 +27,59 @@ type fakeCompleter struct {
 	mu       sync.Mutex
 	requests []llm.ChatRequest
 	hook     func(ctx context.Context, req llm.ChatRequest, n int) (llm.ChatResponse, error)
+}
+
+type metricEvent struct {
+	scope metrics.CallScope
+	kind  string
+	data  any
+}
+
+type recordingMetrics struct {
+	mu     sync.Mutex
+	events []metricEvent
+}
+
+func (m *recordingMetrics) add(ctx context.Context, kind string, data any) {
+	m.mu.Lock()
+	m.events = append(m.events, metricEvent{scope: metrics.ScopeFromContext(ctx), kind: kind, data: data})
+	m.mu.Unlock()
+}
+
+func (m *recordingMetrics) RecordCall(ctx context.Context, r metrics.CallRecord) {
+	m.add(ctx, "call", r)
+}
+
+func (m *recordingMetrics) RecordRetry(ctx context.Context, r metrics.RetryRecord) {
+	m.add(ctx, "retry", r)
+}
+
+func (m *recordingMetrics) RecordFailover(ctx context.Context, r metrics.FailoverRecord) {
+	m.add(ctx, "failover", r)
+}
+
+func (m *recordingMetrics) RecordCompaction(ctx context.Context, r metrics.CompactionRecord) {
+	m.add(ctx, "compaction", r)
+}
+
+func (m *recordingMetrics) RecordToolCall(ctx context.Context, r metrics.ToolRecord) {
+	m.add(ctx, "tool", r)
+}
+
+func (m *recordingMetrics) RecordCacheTransition(ctx context.Context, r metrics.CacheTransition) {
+	m.add(ctx, "cache", r)
+}
+
+func (m *recordingMetrics) Events(kind string) []metricEvent {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []metricEvent
+	for _, event := range m.events {
+		if event.kind == kind {
+			out = append(out, event)
+		}
+	}
+	return out
 }
 
 func (f *fakeCompleter) Complete(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
@@ -642,6 +696,275 @@ func TestCancelKeepsTheReadThatFinished(t *testing.T) {
 	}
 	if got := toolResults(comp.Requests()[1]); !slices.Equal(got, []string{"fast result", "cancelled"}) {
 		t.Fatalf("results = %q", got)
+	}
+}
+
+func TestPromptRecordsToolCallWithScope(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
+				FinishReason: "tool_calls",
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
+		return llm.MCPResult{Text: "file contents"}, nil
+	}}
+	rec := &recordingMetrics{}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Metrics: rec, RunID: "run-1"}, handler)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	tools := rec.Events("tool")
+	if len(tools) != 1 {
+		t.Fatalf("tool records = %d, want 1", len(tools))
+	}
+	record, ok := tools[0].data.(metrics.ToolRecord)
+	if !ok || record.Name != "read" || record.Status != "ok" || record.ResultBytes != int64(len("file contents")) {
+		t.Fatalf("tool record = %+v, want read ok with %d result bytes", tools[0].data, len("file contents"))
+	}
+	if tools[0].scope.RunID != "run-1" || tools[0].scope.SessionID != session.ID() {
+		t.Fatalf("scope = %+v, want run-1 and session %s", tools[0].scope, session.ID())
+	}
+}
+
+func TestPromptRecordsToolCallError(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{}`}},
+				FinishReason: "tool_calls",
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
+		return llm.MCPResult{}, errors.New("boom")
+	}}
+	rec := &recordingMetrics{}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Metrics: rec, RunID: "run-1"}, handler)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	tools := rec.Events("tool")
+	if len(tools) != 1 {
+		t.Fatalf("tool records = %d, want 1", len(tools))
+	}
+	record, ok := tools[0].data.(metrics.ToolRecord)
+	if !ok || record.Name != "read" || record.Status != "error" {
+		t.Fatalf("tool record = %+v, want read error", tools[0].data)
+	}
+}
+
+func TestPromptScopesTheCompleterContext(t *testing.T) {
+	var got metrics.CallScope
+	comp := &fakeCompleter{hook: func(ctx context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		got = metrics.ScopeFromContext(ctx)
+		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, RunID: "run-1"}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	if got.RunID != "run-1" || got.SessionID != session.ID() || got.Operation != "chat" {
+		t.Fatalf("completer scope = %+v, want run-1, session %s and operation chat", got, session.ID())
+	}
+}
+
+func TestPromptDoesNotRecordCallMetrics(t *testing.T) {
+	comp := &fakeCompleter{hook: func(context.Context, llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{
+			Content:      "ok",
+			FinishReason: "stop",
+			Usage:        json.RawMessage(`{"prompt_tokens":10,"completion_tokens":5}`),
+		}, nil
+	}}
+	rec := &recordingMetrics{}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Metrics: rec, RunID: "run-1"}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(rec.Events("call")); got != 0 {
+		t.Fatalf("call records = %d, want 0 because llm.Client is the sole API call recorder", got)
+	}
+}
+
+func TestPromptRecordsWatermarkCompaction(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
+				FinishReason: "tool_calls",
+				Usage:        json.RawMessage(`{"prompt_tokens":1000,"completion_tokens":5}`),
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
+		return llm.MCPResult{Text: strings.Repeat("x", 4000)}, nil
+	}}
+	rec := &recordingMetrics{}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }, Metrics: rec, RunID: "run-1"}, handler)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	compactions := rec.Events("compaction")
+	if len(compactions) != 1 {
+		t.Fatalf("compaction records = %d, want 1 at the watermark", len(compactions))
+	}
+	record, ok := compactions[0].data.(metrics.CompactionRecord)
+	if !ok || record.Trigger != "watermark" || record.TokensSaved <= 0 || record.TokensSaved != record.TokensBefore-record.TokensAfter {
+		t.Fatalf("compaction record = %+v, want a watermark compaction that saved tokens", compactions[0].data)
+	}
+	if compactions[0].scope.RunID != "run-1" || compactions[0].scope.SessionID != session.ID() {
+		t.Fatalf("scope = %+v, want run-1 and session %s", compactions[0].scope, session.ID())
+	}
+}
+
+func TestPromptRecordsOverflowCompaction(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: overflowBody}
+		}
+		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+	}}
+	rec := &recordingMetrics{}
+	rt := apiagentNewRuntime(t, agent.APIOptions{
+		Client:        comp,
+		ContextWindow: func(string) int { return 400 },
+		Metrics:       rec,
+		RunID:         "run-1",
+	}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))}); err != nil {
+		t.Fatal(err)
+	}
+	compactions := rec.Events("compaction")
+	if len(compactions) != 1 {
+		t.Fatalf("compaction records = %d, want 1 on a context overflow", len(compactions))
+	}
+	record, ok := compactions[0].data.(metrics.CompactionRecord)
+	if !ok || record.Trigger != "overflow" || record.TokensSaved <= 0 {
+		t.Fatalf("compaction record = %+v, want an overflow compaction that saved tokens", compactions[0].data)
+	}
+}
+
+func TestPromptRecordsFailover(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
+		}
+		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+	}}
+	rec := &recordingMetrics{}
+	rt := apiagentNewRuntime(t, agent.APIOptions{
+		Client:  comp,
+		Models:  []string{"openai/gpt-5", "zai/glm-5"},
+		Default: "openai/gpt-5",
+		Metrics: rec,
+		RunID:   "run-1",
+	}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal([]string{"zai/glm-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.SetConfig(t.Context(), "model_fallbacks", string(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	failovers := rec.Events("failover")
+	if len(failovers) != 1 {
+		t.Fatalf("failover records = %d, want 1", len(failovers))
+	}
+	record, ok := failovers[0].data.(metrics.FailoverRecord)
+	if !ok || record.FromProvider != "openai" || record.FromModel != "gpt-5" || record.ToProvider != "zai" || record.ToModel != "glm-5" || record.Reason != "rate limited" {
+		t.Fatalf("failover record = %+v, want openai/gpt-5 to zai/glm-5 rate limited", failovers[0].data)
+	}
+	if failovers[0].scope.RunID != "run-1" || failovers[0].scope.SessionID != session.ID() {
+		t.Fatalf("scope = %+v, want run-1 and session %s", failovers[0].scope, session.ID())
+	}
+}
+
+func TestPromptRecordsCacheTransitions(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1_000_000, 0)}
+	usages := []string{cachedUsage, cachedUsage, uncachedUsage}
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Content: "ok", FinishReason: "stop", Usage: json.RawMessage(usages[n-1])}, nil
+	}}
+	rec := &recordingMetrics{}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Now: clock.Now, Metrics: rec, RunID: "run-1"}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt(t, session)
+	prompt(t, session)
+	clock.advance(6 * time.Minute)
+	prompt(t, session)
+	transitions := rec.Events("cache")
+	if len(transitions) != 3 {
+		t.Fatalf("cache transition records = %d, want 3", len(transitions))
+	}
+	for i, want := range []string{"cold_to_warm", "warm_hit", "warm_to_cold"} {
+		record, ok := transitions[i].data.(metrics.CacheTransition)
+		if !ok || record.Kind != want {
+			t.Fatalf("transition %d = %+v, want %s", i, transitions[i].data, want)
+		}
+		if record.Provider != "openai" || record.RequestModel != "gpt-5" {
+			t.Fatalf("transition %d model = %q/%q, want openai/gpt-5", i, record.Provider, record.RequestModel)
+		}
+		if transitions[i].scope.RunID != "run-1" || transitions[i].scope.SessionID != session.ID() {
+			t.Fatalf("transition %d scope = %+v, want run-1 and session %s", i, transitions[i].scope, session.ID())
+		}
+	}
+}
+
+func TestColdPromptCacheRecordsColdCompaction(t *testing.T) {
+	rec := &recordingMetrics{}
+	_, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, metrics: rec, runID: "run-1"})
+	clock.advance(6 * time.Minute)
+	prompt(t, session)
+	compactions := rec.Events("compaction")
+	if len(compactions) != 1 {
+		t.Fatalf("compaction records = %d, want 1 on a cold prompt cache", len(compactions))
+	}
+	record, ok := compactions[0].data.(metrics.CompactionRecord)
+	if !ok || record.Trigger != "cold_cache" || record.TokensSaved <= 0 || record.TokensSaved != record.TokensBefore-record.TokensAfter {
+		t.Fatalf("compaction record = %+v, want a cold_cache compaction that saved tokens", compactions[0].data)
+	}
+	if compactions[0].scope.RunID != "run-1" || compactions[0].scope.SessionID != session.ID() {
+		t.Fatalf("scope = %+v, want run-1 and session %s", compactions[0].scope, session.ID())
 	}
 }
 
