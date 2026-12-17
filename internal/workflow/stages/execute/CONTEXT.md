@@ -10,11 +10,11 @@ You orchestrate and review; the implementation worker writes the code. endmin-cl
 4. When every plan step is in and verified, call `refine_worker` once (optionally with a `focus`) to review the complete body of work for simplifications, shared code, dead code, leftovers, shortcuts and useless tests; it runs a single bounded pass, so do not loop `implement_worker` for cleanup. Verify its result like any other pass.
 5. Stop iterating when the checks pass and your review has no actionable findings, or when further passes are not converging.
 
-Do not commit unless the task or an override asks for it.
+Never commit yourself, and do not have the worker commit. When Execute is done, endmin-cli commits the files this run changed in the commits you list under `## Commits`, one line each, in the order to make them: `- <message> | <file>, <file>`. Each commit makes one change a person can read at once: as a rule one plan step, at most about 400 changed lines unless it is a single file, with its tests. Every file the run changed goes in exactly one commit; files that were already uncommitted before the run are not yours and stay out. Write each message as one line in the style of the repository's recent commits (`git_inspect` with `action: "log"`), saying what changed, with no model, tool or co-author named.
 
 When the work taught something the next run needs and the project does not tell, such as a trap or why an obvious way fails, keep it with `memory_write` before you hand off.
 
-Finish with `workflow_handoff` (at most 16 KiB): behavior changed, exact files, checks and results, your review findings and how each was resolved, deviations, and remaining risks. Name any accepted regression in Deviations. Outcome: `done` after an implemented, reviewed, verified change. `blocked` when the approach cannot be implemented safely or no implementation model is available: have the worker undo its partial edits, and record the evidence and what a different approach must solve. endmin-cli starts a recovery pass automatically.
+Finish with `workflow_handoff` (at most 16 KiB): behavior changed, exact files, checks and results, your review findings and how each was resolved, deviations, remaining risks, and the commits. Name any accepted regression in Deviations. Outcome: `done` after an implemented, reviewed, verified change. `blocked` when the approach cannot be implemented safely or no implementation model is available: have the worker undo its partial edits, and record the evidence and what a different approach must solve. endmin-cli starts a recovery pass automatically.
 
 ## Output
 

@@ -572,6 +572,14 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "workflow.commit",
+		Doc:            "Commit what a coding run changed once its Execute stage is done, with the one-line message the stage wrote in the style of the repository's commits. Files that were already uncommitted before the run are left as they were.",
+		Kind:           KindBool,
+		Default:        "true",
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
 		Key:            "afk.risk",
 		Doc:            "The most that a model may agree to for you while you are away with /afk. low: everyday choices. medium: also installs, the project's own checks, new ssh hosts. high: also changes to live systems, pushes and syncs. extreme: also what may lose data or access. Secrets are never asked of a model.",
 		Kind:           KindEnum,

@@ -813,6 +813,9 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		e.endTransition()
 		host.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
 		host.Notify(specpkg.LevelInfo, fmt.Sprintf(NotifyCompleteFmt, path))
+		if marker.Stage == workflow.StageExecute && saved.Outcome == workflow.OutcomeDone {
+			e.commitRun(ctx, marker)
+		}
 		return nil
 	case workflow.TransitionEscalate:
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Escalated = true }); err != nil {
@@ -1109,6 +1112,9 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 		return ToolResult{}, errors.New(problem)
 	}
 	if problem := e.unexplained(marker, p.Markdown); problem != "" {
+		return ToolResult{Text: problem, IsError: true}, nil
+	}
+	if problem := e.commitProblem(ctx, marker, outcome, p.Markdown); problem != "" {
 		return ToolResult{Text: problem, IsError: true}, nil
 	}
 	path, violations, err := e.acceptHandoff(ctx, marker, outcome, p.Markdown)

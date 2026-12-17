@@ -50,6 +50,8 @@ type Config struct {
 	// Strike strikes out what a check of the stage found that is plainly
 	// right; nil leaves all it found.
 	Strike Striker
+	// Setting reads a setting by its key; nil reads none.
+	Setting func(key string) string
 	// Memory is the persistent user and repo memory store, opened by the host
 	// under the agent directory. A nil store degrades every memory tool to a
 	// clean error instead of failing the session.
