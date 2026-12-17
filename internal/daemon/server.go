@@ -141,6 +141,8 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 	wg.Go(c.write)
 	wg.Go(c.inOrder)
 	stop := context.AfterFunc(ctx, func() {
+		c.deadlineMu.Lock()
+		defer c.deadlineMu.Unlock()
 		if err := nc.SetReadDeadline(time.Now()); err != nil {
 			s.log.Debug("daemon: end a connection", "error", err)
 		}
@@ -171,6 +173,8 @@ type conn struct {
 	ordered chan wire.Frame
 	wg      sync.WaitGroup
 
+	deadlineMu sync.Mutex
+
 	mu          sync.Mutex
 	hello       bool
 	inflight    map[uint64]context.CancelFunc
@@ -185,7 +189,7 @@ type conn struct {
 func (c *conn) read() error {
 	dec := wire.NewDecoder(bufio.NewReaderSize(c.nc, 64<<10))
 	for {
-		if err := c.nc.SetReadDeadline(time.Now().Add(idleLimit)); err != nil {
+		if err := c.extendDeadline(); err != nil {
 			return err
 		}
 		var frame wire.Frame
@@ -198,6 +202,17 @@ func (c *conn) read() error {
 		}
 		c.dispatch(frame)
 	}
+}
+
+// extendDeadline gives the link idleLimit to send its next frame, unless
+// the connection is ending: its end sets the deadline it must not undo.
+func (c *conn) extendDeadline() error {
+	c.deadlineMu.Lock()
+	defer c.deadlineMu.Unlock()
+	if err := c.ctx.Err(); err != nil {
+		return err
+	}
+	return c.nc.SetReadDeadline(time.Now().Add(idleLimit))
 }
 
 // write sends what is queued, as many frames at once as are waiting.
