@@ -121,3 +121,26 @@ func TestTheCacheGoesColdOnlyWhileIdleAndActivityKeepsItWarm(t *testing.T) {
 		t.Fatal("new activity did not take the cold marker away")
 	}
 }
+
+func TestAnAgentThatReportsOnlyAtTheEndOfATurnIsRecordedOnce(t *testing.T) {
+	f := newFixture(t, nil)
+	id := f.host.SessionID()
+	f.host.observe(agent.Event{Type: agent.EventTurnStart, SessionID: id})
+	f.host.observe(agent.Event{Type: agent.EventUsage, SessionID: id, Data: acp.UsageUpdate{Used: 0, Size: 1 << 20, Meta: &acp.UsageMeta{}}})
+	f.host.observe(agent.Event{Type: agent.EventTurnEnd, SessionID: id, Data: agent.TurnEnd{Usage: &acp.PromptUsage{InputTokens: 24986, CachedReadTokens: 69341, OutputTokens: 3800, ThoughtTokens: 1966}}})
+	totals := f.host.Metrics().Snapshot().Totals
+	if totals.Calls != 1 || totals.PromptTokens != 94327 || totals.CacheReadTokens != 69341 || totals.CompletionTokens != 3800 || totals.ReasoningTokens != 1966 {
+		t.Fatalf("totals = %+v, want one call with the turn's own numbers and no empty call for the usage update", totals)
+	}
+}
+
+func TestATurnWhoseUsageUpdatesCarriedTokensIsNotCountedTwice(t *testing.T) {
+	f := newFixture(t, nil)
+	id := f.host.SessionID()
+	f.host.observe(agent.Event{Type: agent.EventTurnStart, SessionID: id})
+	f.host.observe(agent.Event{Type: agent.EventUsage, SessionID: id, Data: acp.UsageUpdate{Used: 100, Size: 200000, Meta: &acp.UsageMeta{PromptTokens: 100, CompletionTokens: 20}}})
+	f.host.observe(agent.Event{Type: agent.EventTurnEnd, SessionID: id, Data: agent.TurnEnd{Usage: &acp.PromptUsage{InputTokens: 100, OutputTokens: 20}}})
+	if calls := f.host.Metrics().Snapshot().Totals.Calls; calls != 1 {
+		t.Fatalf("calls = %d, want 1", calls)
+	}
+}

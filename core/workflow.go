@@ -274,6 +274,8 @@ type Host struct {
 	// vitals are the signs of life of models, tools and workers.
 	vitals vitals
 	meter  meter
+	// turn is what the watch goroutine alone knows of the agent's turn in hand.
+	inTurn turnUsage
 	status statusSender
 	perms  *permSeen
 

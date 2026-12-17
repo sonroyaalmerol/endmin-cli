@@ -219,7 +219,7 @@ func callsServer(server string, call acp.ToolCallUpdate) bool {
 // never pass through llm.Client.
 func (h *Host) recordWorkerUsage(ctx context.Context, model string, data any) {
 	usage, ok := data.(acp.UsageUpdate)
-	if !ok || usage.Meta == nil {
+	if !ok || usage.Meta == nil || usage.Meta.PromptTokens+usage.Meta.CompletionTokens == 0 {
 		return
 	}
 	h.metrics.RecordCall(ctx, usageCallRecord(model, usage))
