@@ -1480,10 +1480,6 @@ const (
 	ModeAcceptEdits = "accept-edits"
 )
 
-func modeForStage(stage int, live bool) string {
-	return ModeDefault
-}
-
 func stageOf(entries []coding.Entry) (int, bool) {
 	marker, ok := coding.StageMarker(entrySet(entries))
 	if !ok {

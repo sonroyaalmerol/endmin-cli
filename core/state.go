@@ -592,7 +592,7 @@ func (s *sessionState) store(entries []coding.Entry, stage int, live bool) {
 	s.gen++
 	s.stage = stage
 	s.live = live
-	s.mode = modeForStage(stage, live)
+	s.mode = ModeDefault
 	s.mu.Unlock()
 }
 

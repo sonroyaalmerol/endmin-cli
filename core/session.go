@@ -96,7 +96,7 @@ func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool
 		AddDirs:      slices.Clone(h.addDirs),
 		McpServers:   []acp.McpServer{h.bridge.server()},
 		SystemPrompt: h.withMemory(h.driver.systemPrompt()+h.primaryGuidance()+h.carriedFor(live), nil),
-		Mode:         modeForStage(stage, live),
+		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
 	}
 	offsets := make(map[*hostRuntime]int64, len(h.runtimeOrder))
