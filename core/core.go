@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -451,6 +452,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		hostOpts.ModelConfig = c.liveModelConfig
 		hostOpts.Secrets = c.opts.settings
 		hostOpts.Skills = c.opts.settings
+		hostOpts.SkillSources = c.opts.skillSources
 		hostOpts.Web = client
 	}
 	hostOpts.Runnable = reg.Runnable(runCtx)
@@ -1277,6 +1279,7 @@ type options struct {
 	effort             string
 	addDirs            []string
 	settings           *settings.Store
+	skillSources       *skillsource.Keeper
 	fileSystem         bool
 	withoutScratch     bool
 	withoutAntigravity bool

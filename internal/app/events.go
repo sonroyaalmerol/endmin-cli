@@ -545,6 +545,8 @@ type uiRequestData struct {
 	Content   string   `json:"content"`
 	// Other says the user may type an answer instead of picking an option.
 	Other bool `json:"other,omitempty"`
+	// Cursor is the option to start on.
+	Cursor string `json:"cursor,omitempty"`
 }
 
 type checkStartedData struct {

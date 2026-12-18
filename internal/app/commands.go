@@ -65,6 +65,8 @@ func commandList() []command {
 			item.desc = instructionsDesc
 		case memorySlash:
 			item.desc = memoryDesc
+		case skillsSlash:
+			item.desc = skillsDesc
 		case undoSlash:
 			item.desc = undoDesc
 		case redoSlash:

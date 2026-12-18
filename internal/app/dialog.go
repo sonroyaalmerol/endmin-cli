@@ -580,6 +580,9 @@ func newQuestion(id string, request uiRequestData) *Selector {
 	s := NewSelector(id, questionTitle, items, false)
 	s.SetBody(request.Title)
 	s.SetNumbered(true)
+	if request.Cursor != "" {
+		s.SetCursorID(request.Cursor)
+	}
 	return s
 }
 

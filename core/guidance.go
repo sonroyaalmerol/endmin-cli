@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
+	"github.com/sonroyaalmerol/endmin-cli/internal/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -21,6 +22,8 @@ type SkillSettings interface {
 	SkillRoots() []string
 	// SkillAllowlist, when set, are the only skills that may be used.
 	SkillAllowlist() []string
+	// SkillSources are the GitHub URLs skills are installed from.
+	SkillSources() []string
 }
 
 // CmdInstructions is the slash command that edits the user's standing
@@ -54,6 +57,7 @@ func newGuide(h *Host) *guidance.Guide {
 	cfg := guidance.Config{Store: h.mem, AgentDir: h.opts.AgentDir, Home: home, RepoRoot: repoRoot(h.opts.Cwd), Cwd: h.opts.Cwd}
 	if skills := h.opts.Skills; skills != nil {
 		cfg.Selection = func() ([]string, []string) { return skills.SkillRoots(), skills.SkillAllowlist() }
+		cfg.Installed = func() []guidance.Folder { return skillsource.Folders(h.opts.AgentDir, skills.SkillSources()) }
 	}
 	return guidance.New(cfg)
 }
@@ -234,6 +238,8 @@ func SkillCommands(agentDir, cwd string, settings SkillSettings) []SkillCommand 
 	cfg := guidance.Config{AgentDir: agentDir, Home: home, Cwd: cwd}
 	if settings != nil {
 		cfg.Roots, cfg.Allow = settings.SkillRoots(), settings.SkillAllowlist()
+		installed := skillsource.Folders(agentDir, settings.SkillSources())
+		cfg.Installed = func() []guidance.Folder { return installed }
 	}
 	var out []SkillCommand
 	for _, s := range guidance.New(cfg).Skills() {

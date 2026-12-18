@@ -28,6 +28,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
+	"github.com/sonroyaalmerol/endmin-cli/internal/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -72,6 +73,7 @@ var commandNames = map[string]bool{
 	CmdSwitchWorkflow:       true,
 	CmdSecrets:              true,
 	CmdInstructions:         true,
+	CmdSkills:               true,
 	CmdMemory:               true,
 	CmdUndo:                 true,
 	CmdRedo:                 true,
@@ -144,6 +146,8 @@ type Options struct {
 	ModelConfig  func() (coding.ModelConfig, error)
 	Secrets      llm.SecretSource
 	Skills       SkillSettings
+	// SkillSources installs skills from GitHub for /skills; nil has none.
+	SkillSources *skillsource.Keeper
 	Web          *llm.WebClient
 	Runnable     llm.FailoverRunnable
 	// Memory overrides the persistent memory store opened by the host. Tests and
@@ -317,6 +321,8 @@ type Host struct {
 	attached attachments
 	// instructing is set while /instructions is open.
 	instructing atomic.Bool
+	// installingSkills is set while /skills works.
+	installingSkills atomic.Bool
 	// recalling is set while /memory is open.
 	recalling atomic.Bool
 	listener  listener
@@ -629,9 +635,11 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 	}
 	// These two open questions of their own and work during a turn, so they do
 	// not wait in the queue.
-	if name, args, ok := parseCommand(text); ok && (name == CmdSwitchWorkflow || name == CmdSecrets || name == CmdInstructions || name == CmdMemory) {
+	if name, args, ok := parseCommand(text); ok && (name == CmdSwitchWorkflow || name == CmdSecrets || name == CmdInstructions || name == CmdMemory || name == CmdSkills) {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
 		switch name {
+		case CmdSkills:
+			h.requestSkills(args)
 		case CmdSecrets:
 			h.requestSecrets()
 		case CmdInstructions:
@@ -1677,6 +1685,8 @@ type uiRequest struct {
 	Content   string   `json:"content,omitempty"`
 	// Other lets the user type an answer instead of picking an option.
 	Other bool `json:"other,omitempty"`
+	// Cursor is the option a select starts on; empty is the first.
+	Cursor string `json:"cursor,omitempty"`
 	// Sensitive is set for a question that shows a secret: a frontend shows
 	// it, and keeps nothing of it once it is answered.
 	Sensitive bool `json:"sensitive,omitempty"`
@@ -1705,11 +1715,17 @@ func (h *Host) HasUI() bool {
 }
 
 func (h *Host) Select(ctx context.Context, title string, options []string) (string, bool) {
+	return h.selectAt(ctx, title, options, "")
+}
+
+// selectAt is Select starting on the option cursor, so a list asked again
+// after a pick stays where the user was.
+func (h *Host) selectAt(ctx context.Context, title string, options []string, cursor string) (string, bool) {
 	if !h.opts.HasUI {
 		return "", false
 	}
 	answer, ok := h.requestUI(ctx, "select", func(id string) uiRequest {
-		return uiRequest{RequestID: id, Kind: "select", Title: title, Options: append([]string(nil), options...), Sensitive: ctx.Value(aboutSecret{}) != nil}
+		return uiRequest{RequestID: id, Kind: "select", Title: title, Options: append([]string(nil), options...), Cursor: cursor, Sensitive: ctx.Value(aboutSecret{}) != nil}
 	})
 	if !ok {
 		return "", false

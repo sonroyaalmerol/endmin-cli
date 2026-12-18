@@ -23,6 +23,8 @@ const (
 	instructionsDesc    = "edit your standing instructions, or whether this repository's own are followed"
 	memorySlash         = "/" + core.CmdMemory
 	memoryDesc          = "see what the models remember, and remove it"
+	skillsSlash         = "/" + core.CmdSkills
+	skillsDesc          = "add skills from GitHub, update or remove them"
 	undoSlash           = "/" + core.CmdUndo
 	undoDesc            = "undo the file changes made for your last message"
 	redoSlash           = "/" + core.CmdRedo
