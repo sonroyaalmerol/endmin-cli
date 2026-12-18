@@ -254,7 +254,7 @@ func TestSkillsActivateAsOtherHarnessesDo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	skillDir := filepath.Join(dir, "fix-issue")
+	skillDir := s.Dir
 	for _, want := range []string{`<skill_content name="fix-issue">`, "Skill directory: " + skillDir, "<file>scripts/check.sh</file>", skillDir + "/scripts/check.sh"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("read_skill lacks %q:\n%s", want, text)
