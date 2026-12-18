@@ -66,6 +66,9 @@ type away struct {
 	limit risk.Level
 	// begun is closed when the user leaves, for the questions on screen.
 	begun chan struct{}
+	// ended is closed when the user is back, for the answers the model is
+	// still choosing.
+	ended chan struct{}
 	// permissions are the permission prompts on screen, by request.
 	permissions map[string]agent.PermissionPrompt
 }
@@ -75,6 +78,16 @@ func (h *Host) Away() bool {
 	h.away.mu.Lock()
 	defer h.away.mu.Unlock()
 	return h.away.on
+}
+
+// ends is closed once the user is back.
+func (h *Host) ends() <-chan struct{} {
+	h.away.mu.Lock()
+	defer h.away.mu.Unlock()
+	if h.away.ended == nil {
+		h.away.ended = make(chan struct{})
+	}
+	return h.away.ended
 }
 
 // begins is closed once the user is away.
@@ -147,6 +160,10 @@ func (h *Host) setAway(on bool, limit risk.Level) {
 			open = slices.Collect(maps.Values(h.away.permissions))
 		} else {
 			h.away.begun = make(chan struct{})
+			if h.away.ended != nil {
+				close(h.away.ended)
+				h.away.ended = nil
+			}
 		}
 		h.away.asked, h.away.decided, h.away.missed, h.away.hidden, h.away.nudges = map[string]int{}, nil, nil, 0, 0
 	}
@@ -245,8 +262,13 @@ func (h *Host) noteAway() {
 
 // answerForUser answers a question while the user is away. A secret is refused
 // before anyone else sees the question, and so is a question that was asked
-// too often.
+// too often. When the user comes back before the model chose, the question
+// is theirs again: the model's choice is dropped.
 func (h *Host) answerForUser(ctx context.Context, request uiRequest) (uiAnswer, bool) {
+	back := h.ends()
+	if !h.Away() {
+		return uiAnswer{}, false
+	}
 	about := base.Clip(request.Title, awayTitleClip)
 	if ctx.Value(aboutSecret{}) != nil {
 		// The question shows part of what may be a secret. Without an answer
@@ -276,7 +298,21 @@ func (h *Host) answerForUser(ctx context.Context, request uiRequest) (uiAnswer, 
 		h.decided(fmt.Sprintf("“%s”: not answered, as it was asked %d times before", about, awaySame))
 		return uiAnswer{}, false
 	}
-	choice, reason, err := h.askPrimary(ctx, request)
+	askCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() {
+		select {
+		case <-back:
+			stop()
+		case <-askCtx.Done():
+		}
+	}()
+	choice, reason, err := h.askPrimary(askCtx, request)
+	select {
+	case <-back:
+		return uiAnswer{}, false
+	default:
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			h.decided(fmt.Sprintf("“%s”: not answered, %v", about, err))

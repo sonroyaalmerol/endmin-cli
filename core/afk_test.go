@@ -240,3 +240,63 @@ func TestComingBackIsNotedForTheNextPromptAndAnUndoneAbsenceSaysNothing(t *testi
 		t.Fatalf("prompts = %q, want no turn started by a note", prompts)
 	}
 }
+
+func TestAwayComingBackBeforeTheModelChoseGivesTheQuestionBack(t *testing.T) {
+	asking, release := make(chan struct{}, 1), make(chan struct{})
+	defer close(release)
+	desk := &changeDesk{silent: true}
+	_, srv := newChatServer(t, func(int, map[string]any) string {
+		asking <- struct{}{}
+		<-release
+		return chatReply(`{"reason":"it is what they asked for","choice":1}`, false)
+	})
+	t.Setenv("TEST_API_KEY", "key")
+	f := newFixture(t, func(opts *Options) {
+		opts.HasUI, opts.TypeChosen, opts.UITimeout = true, true, 20*time.Second
+		opts.Events = desk.sink
+		opts.Models = workerConfig(srv.URL)
+		opts.Models.Roles = map[spec.Role][]string{spec.Primary: {"test/worker-model"}}
+		opts.AwayRisk = func() string { return "high" }
+	})
+	desk.host = f.host
+	answers := make(chan string, 1)
+	f.fake.SetScript(testkit.Script{PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
+		if strings.Contains(testkit.PromptText(prompt), "work") {
+			answer, _ := f.host.Select(ctx, "Apply the plan?", []string{"Apply it", "Reject it"})
+			answers <- answer
+		}
+	}})
+	if err := f.host.Input(t.Context(), "work", DeliverAsFollowUp); err != nil {
+		t.Fatal(err)
+	}
+	desk.last(t, &desk.shown, "Apply the plan?")
+	if err := f.host.Input(t.Context(), "/afk on", DeliverAsSteer); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-asking:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the model was not asked")
+	}
+	desk.mu.Lock()
+	desk.silent = false
+	desk.mu.Unlock()
+	if err := f.host.Input(t.Context(), "/afk off", DeliverAsSteer); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case answer := <-answers:
+		if answer != "Reject it" {
+			t.Fatalf("answer = %q, want the user's own", answer)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the question did not come back to the user")
+	}
+	desk.mu.Lock()
+	defer desk.mu.Unlock()
+	for _, notice := range desk.notices {
+		if strings.HasPrefix(notice, "While you are away:") {
+			t.Fatalf("the model's late choice was announced: %q", notice)
+		}
+	}
+}

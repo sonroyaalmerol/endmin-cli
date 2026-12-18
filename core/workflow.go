@@ -1750,32 +1750,42 @@ func (h *Host) Editor(ctx context.Context, title, content string) {
 }
 
 func (h *Host) requestUI(ctx context.Context, kind string, build func(id string) uiRequest) (uiAnswer, bool) {
-	if h.answersItself(ctx) {
-		return h.answerForUser(ctx, build(""))
-	}
-	var leaves <-chan struct{}
-	if ctx.Value(forUser{}) == nil {
-		leaves = h.begins()
-	}
-	waiter := make(chan uiAnswer, 1)
-	id := h.ui.add(waiter)
-	h.emit(EventUIRequest, h.SessionID(), build(id))
 	timer := time.NewTimer(h.opts.UITimeout)
 	defer timer.Stop()
-	select {
-	case <-leaves:
-		h.dropUI(id)
-		return h.answerForUser(ctx, build(id))
-	case answer := <-waiter:
-		h.vitals.sign()
-		h.forgetUI(id)
-		return answer, true
-	case <-timer.C:
-		h.dropUI(id)
-		return uiAnswer{}, false
-	case <-ctx.Done():
-		h.dropUI(id)
-		return uiAnswer{}, false
+	for {
+		if h.answersItself(ctx) {
+			answer, ok := h.answerForUser(ctx, build(""))
+			if ok || h.Away() || ctx.Err() != nil {
+				return answer, ok
+			}
+			// The user came back before the model chose: they answer.
+			continue
+		}
+		var leaves <-chan struct{}
+		if ctx.Value(forUser{}) == nil {
+			leaves = h.begins()
+		}
+		waiter := make(chan uiAnswer, 1)
+		id := h.ui.add(waiter)
+		h.emit(EventUIRequest, h.SessionID(), build(id))
+		select {
+		case <-leaves:
+			h.dropUI(id)
+			answer, ok := h.answerForUser(ctx, build(id))
+			if ok || h.Away() || ctx.Err() != nil {
+				return answer, ok
+			}
+		case answer := <-waiter:
+			h.vitals.sign()
+			h.forgetUI(id)
+			return answer, true
+		case <-timer.C:
+			h.dropUI(id)
+			return uiAnswer{}, false
+		case <-ctx.Done():
+			h.dropUI(id)
+			return uiAnswer{}, false
+		}
 	}
 }
 
