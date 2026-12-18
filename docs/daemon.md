@@ -32,7 +32,7 @@ A screen waits 15 minutes for a frontend whose link dropped, or a tab that was r
 
 Closing the terminal or the browser tab leaves a run going. `/resume` lists the runs going on first, marked running, waiting for you or idle, and then the saved ones; `endmin-cli -c` goes on with the newest of the folder. `/new` ends the run on the screen.
 
-Runs are saved in `<agent-dir>/runs` as they go. A daemon that starts again, after a crash, an update or a reboot, takes up those that were going on. A run that did nothing for 12 hours (`daemon.idle_close`) with nobody looking is closed, and stays saved.
+Runs are saved in `<agent-dir>/runs` as they go. A daemon that starts again, after a crash, an update or a reboot, takes up those that were going on. A run that did nothing for 2 hours (`daemon.idle_close`) with nobody looking is closed, which ends its agent processes, and stays saved. Restoring a run does not count as doing something.
 
 A terminal of another release than the daemon replaces it with its own, which takes the runs up.
 

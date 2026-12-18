@@ -738,7 +738,7 @@ var defs = []Def{
 		Section:        SectionRemoteAccess,
 		Doc:            "How long a run may sit idle, with no terminal attached, before the daemon closes it, 0s for never. It stays saved, and /resume starts it again.",
 		Kind:           KindDuration,
-		Default:        "12h",
+		Default:        "2h",
 		RemoteWritable: true,
 	},
 	{
