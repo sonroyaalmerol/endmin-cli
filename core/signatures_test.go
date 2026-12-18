@@ -29,16 +29,16 @@ func TestToolSignaturesNameRequiredArgumentsFirstAndTheirChoices(t *testing.T) {
 
 func TestOnlyAgySessionsGetToolSignatures(t *testing.T) {
 	f := newFixture(t, nil)
-	if got := f.host.signaturesFor(&hostRuntime{key: "api"}, "zai/glm-5"); got != "" {
+	if got := f.host.agyNotesFor(&hostRuntime{key: "api"}, "zai/glm-5"); got != "" {
 		t.Fatalf("an API model got signatures: %q", got)
 	}
-	if got := f.host.signaturesFor(nil, "antigravity/gemini-4-neon-high"); !strings.Contains(got, toolSignaturesHead) {
-		t.Fatalf("an antigravity model key got no signatures: %q", got)
+	if got := f.host.agyNotesFor(nil, "antigravity/gemini-4-neon-high"); !strings.Contains(got, toolSignaturesHead) || !strings.Contains(got, agyOverrides) {
+		t.Fatalf("an antigravity model key got no signatures or overrides: %q", got)
 	}
-	if got := f.host.signaturesFor(&hostRuntime{key: "custom", profile: &agent.AgyProfile{}}, "gemini-4-neon-high"); !strings.Contains(got, toolSignaturesHead) {
+	if got := f.host.agyNotesFor(&hostRuntime{key: "custom", profile: &agent.AgyProfile{}}, "gemini-4-neon-high"); !strings.Contains(got, toolSignaturesHead) {
 		t.Fatalf("a bare agy model id on a profiled runtime got no signatures: %q", got)
 	}
-	if got := f.host.signaturesFor(&hostRuntime{key: workflowDefaultRuntimeKey, resolved: spec.DriverProvider}, "gemini-4-neon-high"); !strings.Contains(got, toolSignaturesHead) {
+	if got := f.host.agyNotesFor(&hostRuntime{key: workflowDefaultRuntimeKey, resolved: spec.DriverProvider}, "gemini-4-neon-high"); !strings.Contains(got, toolSignaturesHead) {
 		t.Fatalf("a bare agy model id on a resolved agy runtime got no signatures: %q", got)
 	}
 }

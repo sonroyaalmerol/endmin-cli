@@ -198,7 +198,7 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 			}
 			attempt := options
 			attempt.Model = wire
-			attempt.SystemPrompt += h.signaturesFor(hr, model)
+			attempt.SystemPrompt += h.agyNotesFor(hr, model)
 			session, err := hr.newSession(ctx, attempt)
 			if err != nil {
 				return llm.FailoverWith(llm.FailoverStartFailed, err)
@@ -230,7 +230,7 @@ func (h *Host) openSession(ctx context.Context, options agent.SessionOptions, mo
 	}
 	attempt := options
 	attempt.Model = wire
-	attempt.SystemPrompt += h.signaturesFor(hr, model)
+	attempt.SystemPrompt += h.agyNotesFor(hr, model)
 	session, err := hr.newSession(ctx, attempt)
 	return hr, session, err
 }
