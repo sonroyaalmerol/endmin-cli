@@ -442,24 +442,6 @@ func (k Kind) String() string {
 	}
 }
 
-type Apply int
-
-const (
-	ApplyLive Apply = iota
-	ApplyRestart
-)
-
-func (a Apply) String() string {
-	switch a {
-	case ApplyLive:
-		return "live"
-	case ApplyRestart:
-		return "restart"
-	default:
-		return "unknown"
-	}
-}
-
 // The sections settings are shown in, in this order.
 const (
 	SectionModels          = "Models"
@@ -489,7 +471,6 @@ type Def struct {
 	Kind           Kind
 	Default        string
 	Enum           []string
-	Apply          Apply
 	RemoteWritable bool
 }
 
@@ -498,39 +479,35 @@ var defs = []Def{
 		Key:            "agy.path",
 		Label:          "agy binary",
 		Section:        SectionAntigravityCLI,
-		Doc:            "Path to the agy binary.",
+		Doc:            "Path to the agy binary. A new path applies once no run is working: the daemon starts again in place, and the runs go on.",
 		Kind:           KindString,
-		Apply:          ApplyRestart,
 		RemoteWritable: true,
 	},
 	{
 		Key:            "agy.auto_install",
 		Label:          "Install agy when missing",
 		Section:        SectionAntigravityCLI,
-		Doc:            "Install the official agy CLI on startup when no binary is found.",
+		Doc:            "Install the official agy CLI when no binary is found. The daemon checks when it starts, every hour, and when an agy setting changes.",
 		Kind:           KindBool,
 		Default:        "true",
-		Apply:          ApplyRestart,
 		RemoteWritable: false,
 	},
 	{
 		Key:            "agy.auto_update",
-		Label:          "Update agy on start",
+		Label:          "Update agy by itself",
 		Section:        SectionAntigravityCLI,
-		Doc:            "Update agy with the official updater on startup.",
+		Doc:            "Update agy with the official updater. The daemon checks when it starts, every hour, and when an agy setting changes.",
 		Kind:           KindBool,
 		Default:        "true",
-		Apply:          ApplyRestart,
 		RemoteWritable: false,
 	},
 	{
 		Key:            "agy.update_interval",
 		Label:          "Update at most every",
 		Section:        SectionAntigravityCLI,
-		Doc:            "Minimum time between two agy update attempts, 0s for every start.",
+		Doc:            "Minimum time between two agy update attempts, 0s for every check.",
 		Kind:           KindDuration,
 		Default:        "24h",
-		Apply:          ApplyRestart,
 		RemoteWritable: false,
 	},
 	{
@@ -539,7 +516,6 @@ var defs = []Def{
 		Section: SectionSignInApps,
 		Doc:     "Client ID of an OAuth client of your Cloudflare account, for signing in with the browser. Its redirect URL has to be " + cloudflare.CallbackURL + ", and its token authentication none.",
 		Kind:    KindString,
-		Apply:   ApplyLive,
 	},
 	{
 		Key:     CloudflareScopesSetting,
@@ -547,7 +523,6 @@ var defs = []Def{
 		Section: SectionSignInApps,
 		Doc:     "Scopes to ask for with that client, when it allows others than: " + strings.Join(cloudflare.Scopes, " ") + ".",
 		Kind:    KindString,
-		Apply:   ApplyLive,
 	},
 	{
 		Key:            "agy.retry_interval",
@@ -556,7 +531,6 @@ var defs = []Def{
 		Doc:            "First backoff delay after a failed agy install or update; it doubles on each consecutive failure up to agy.update_interval. 0s uses 15m.",
 		Kind:           KindDuration,
 		Default:        "15m",
-		Apply:          ApplyRestart,
 		RemoteWritable: false,
 	},
 	{
@@ -566,7 +540,6 @@ var defs = []Def{
 		Doc:            "Base URL the agy installer and update probe are fetched from, empty for the official one.",
 		Kind:           KindString,
 		Default:        "",
-		Apply:          ApplyRestart,
 		RemoteWritable: false,
 	},
 	{
@@ -576,7 +549,6 @@ var defs = []Def{
 		Doc:            "Reasoning effort used by a run unless the run picks one. A model that lacks the level runs at the nearest one it has.",
 		Kind:           KindEnum,
 		Enum:           spec.AgyEfforts,
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -587,7 +559,6 @@ var defs = []Def{
 		Kind:           KindEnum,
 		Default:        "coding",
 		Enum:           []string{"coding", "ops"},
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -596,7 +567,6 @@ var defs = []Def{
 		Section:        SectionStorageBackups,
 		Doc:            "Where ops keeps the files it backs up before it changes them: a folder on this machine, or sftp:HOST:/folder on an ssh host. Empty means backups/ in the endmin-cli folder. restic reads them with --insecure-no-password.",
 		Kind:           KindString,
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -606,7 +576,6 @@ var defs = []Def{
 		Doc:            "How long every backup ops takes before a change is kept.",
 		Kind:           KindDuration,
 		Default:        "168h",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -616,7 +585,6 @@ var defs = []Def{
 		Doc:            "How long the newest backup of each day is kept, for each set of files. The first backup of a set, the state before any change, stays longer, until the size limit is reached.",
 		Kind:           KindDuration,
 		Default:        "720h",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -626,7 +594,6 @@ var defs = []Def{
 		Doc:            "How large the backups may grow together, in MiB; the oldest go first, the newest never. 0 sets no limit.",
 		Kind:           KindInt,
 		Default:        "2048",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -636,7 +603,6 @@ var defs = []Def{
 		Doc:            "Remember what you say that should last, such as how you want things done, for later sessions. You are told each time, and /memory shows and removes it.",
 		Kind:           KindBool,
 		Default:        "true",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -646,7 +612,6 @@ var defs = []Def{
 		Doc:            "Commit what a coding run changed once its Execute stage is done, with the one-line message the stage wrote in the style of the repository's commits. Files that were already uncommitted before the run are left as they were.",
 		Kind:           KindBool,
 		Default:        "true",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -657,7 +622,6 @@ var defs = []Def{
 		Kind:           KindEnum,
 		Default:        "high",
 		Enum:           risk.Names(),
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -668,7 +632,6 @@ var defs = []Def{
 		Kind:           KindEnum,
 		Default:        "one-at-a-time",
 		Enum:           []string{"one-at-a-time", "all"},
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -679,7 +642,6 @@ var defs = []Def{
 		Kind:           KindEnum,
 		Default:        "one-at-a-time",
 		Enum:           []string{"one-at-a-time", "all"},
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -689,7 +651,6 @@ var defs = []Def{
 		Doc:            "How long a permission prompt waits.",
 		Kind:           KindDuration,
 		Default:        "0s",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -699,7 +660,6 @@ var defs = []Def{
 		Doc:            "Grace period before a cancelled run is killed.",
 		Kind:           KindDuration,
 		Default:        "0s",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -709,7 +669,6 @@ var defs = []Def{
 		Doc:            "How long worker logs, agy logs, browser screenshots and what /undo needs are kept, 0s for ever. Worker logs are compressed after a day.",
 		Kind:           KindDuration,
 		Default:        "720h",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -719,7 +678,6 @@ var defs = []Def{
 		Doc:            "The client ID of an OAuth app of your own to sign in to GitHub with, by a code. It needs its device flow enabled, and is no secret.",
 		Kind:           KindString,
 		Default:        "",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -729,7 +687,6 @@ var defs = []Def{
 		Doc:     "Put the daemon on your tailnet, so your other devices reach its terminal and web UI. The secret tailscale.authkey joins it without a login in the browser; otherwise endmin-cli daemon status shows the link to sign in with.",
 		Kind:    KindBool,
 		Default: "false",
-		Apply:   ApplyRestart,
 	},
 	{
 		Key:     "tailscale.hostname",
@@ -738,7 +695,6 @@ var defs = []Def{
 		Doc:     "The daemon's name on your tailnet.",
 		Kind:    KindString,
 		Default: "endmin",
-		Apply:   ApplyRestart,
 	},
 	{
 		Key:     "tailscale.control_url",
@@ -747,7 +703,6 @@ var defs = []Def{
 		Doc:     "The server that runs your tailnet, for one of your own such as Headscale. Empty is Tailscale's.",
 		Kind:    KindString,
 		Default: "",
-		Apply:   ApplyRestart,
 	},
 	{
 		Key:     "tailscale.allow",
@@ -756,7 +711,6 @@ var defs = []Def{
 		Doc:     "The tailnet logins let in, such as you@example.com. Empty lets in only the login the daemon's node belongs to.",
 		Kind:    KindList,
 		Default: "",
-		Apply:   ApplyRestart,
 	},
 	{
 		Key:            "daemon.idle_close",
@@ -765,7 +719,6 @@ var defs = []Def{
 		Doc:            "How long a run may sit idle, with no terminal attached, before the daemon closes it, 0s for never. It stays saved, and /resume starts it again.",
 		Kind:           KindDuration,
 		Default:        "12h",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -775,7 +728,6 @@ var defs = []Def{
 		Doc:            "How long saved sessions, workflow runs and the history of folders without Git are kept after their last change, 0s for ever. Sessions are compressed after a week.",
 		Kind:           KindDuration,
 		Default:        "0s",
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -785,7 +737,6 @@ var defs = []Def{
 		Doc:            "Advertise filesystem tools to the agent.",
 		Kind:           KindBool,
 		Default:        "false",
-		Apply:          ApplyRestart,
 		RemoteWritable: true,
 	},
 	{
@@ -796,7 +747,6 @@ var defs = []Def{
 		Kind:           KindEnum,
 		Default:        "info",
 		Enum:           []string{"debug", "info", "warn", "error"},
-		Apply:          ApplyRestart,
 		RemoteWritable: true,
 	},
 	{
@@ -805,7 +755,6 @@ var defs = []Def{
 		Section:        SectionWorkflow,
 		Doc:            "Extra directories every run may read.",
 		Kind:           KindList,
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -815,7 +764,6 @@ var defs = []Def{
 		Doc:            "Listen address of the web UI.",
 		Kind:           KindString,
 		Default:        "127.0.0.1:7878",
-		Apply:          ApplyRestart,
 		RemoteWritable: true,
 	},
 	{
@@ -825,7 +773,6 @@ var defs = []Def{
 		Doc:            "Let browsers on other machines use the web UI at web.addr, though nothing says who they are: they can do anything on this machine. Those on your tailnet always can.",
 		Kind:           KindBool,
 		Default:        "false",
-		Apply:          ApplyLive,
 		RemoteWritable: false,
 	},
 	{
@@ -836,7 +783,6 @@ var defs = []Def{
 		Kind:           KindEnum,
 		Default:        "on",
 		Enum:           []string{"on", "off"},
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -845,7 +791,6 @@ var defs = []Def{
 		Section:        SectionSkills,
 		Doc:            "The only folders skills are looked for in; empty for the repository's .agents/skills and .claude/skills, <agent-dir>/skills, ~/.agents/skills and ~/.claude/skills.",
 		Kind:           KindList,
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 	{
@@ -854,7 +799,6 @@ var defs = []Def{
 		Section:        SectionSkills,
 		Doc:            "The only skills the models and slash commands may use; empty for every skill found.",
 		Kind:           KindList,
-		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
 }

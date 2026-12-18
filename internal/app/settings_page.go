@@ -275,7 +275,7 @@ func (a *App) storeList(entry settings.Entry, list []string, then func() Cmd) Cm
 		a.notice("error", err.Error())
 		return then()
 	}
-	if _, err := a.storeSetting(entry, string(raw)); err != nil {
+	if err := a.storeSetting(entry, string(raw)); err != nil {
 		a.notice("error", "settings: "+err.Error())
 	} else {
 		a.savedNotice(entry, string(raw), "")
@@ -334,7 +334,7 @@ func (a *App) submitSetting(entry settings.Entry, value, query string) Cmd {
 	}
 	warn, err := validateSetting(entry.Key, value, a.modelRows())
 	if err == nil {
-		_, err = a.storeSetting(entry, value)
+		err = a.storeSetting(entry, value)
 	}
 	if err != nil {
 		if entry.Kind == settings.KindBool || entry.Kind == settings.KindEnum {
@@ -354,7 +354,7 @@ func (a *App) submitSetting(entry settings.Entry, value, query string) Cmd {
 	return a.openSettingsList(query, entry.Key)
 }
 
-func (a *App) storeSetting(entry settings.Entry, value string) (bool, error) {
+func (a *App) storeSetting(entry settings.Entry, value string) error {
 	svc := a.opts.Config
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -374,11 +374,7 @@ func (a *App) savedNotice(entry settings.Entry, value, warn string) {
 	if value = strings.TrimSpace(value); value != "" {
 		text = settingLabel(entry) + ": " + shownValue(entry.Kind, value)
 	}
-	if entry.Apply == settings.ApplyRestart {
-		a.notice("warning", text+" · restart endmin to apply")
-	} else {
-		a.notice("success", text)
-	}
+	a.notice("success", text)
 	if entry.Source == settings.SourceFlag {
 		if flag := overrideFlag(entry.Key); flag != "" {
 			a.notice("warning", entry.Key+" is set by "+flag+" for this process; the saved value applies next start")
@@ -428,15 +424,11 @@ func settingLabel(entry settings.Entry) string {
 	return entry.Key
 }
 
-// settingDoc explains a setting, then says its default, when it applies and
-// the key it is typed as in endmin-cli config.
+// settingDoc explains a setting, then says its default and the key it is typed as in endmin-cli config.
 func settingDoc(entry settings.Entry) string {
 	parts := []string{strings.TrimSpace(entry.Doc)}
 	if entry.Default != "" || entry.Kind == settings.KindList {
 		parts = append(parts, "Default: "+shownValue(entry.Kind, entry.Default)+".")
-	}
-	if entry.Apply == settings.ApplyRestart {
-		parts = append(parts, "Applies after a restart.")
 	}
 	parts = append(parts, "Key: "+entry.Key)
 	return strings.Join(parts, " ")

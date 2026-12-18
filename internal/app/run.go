@@ -486,8 +486,8 @@ func (m coreMetrics) ReadRunMetrics(runID string) ([]metrics.Envelope, error) {
 
 type Config interface {
 	Settings() ([]settings.Entry, error)
-	Set(key, value string) (bool, error)
-	Unset(key string) (bool, error)
+	Set(key, value string) error
+	Unset(key string) error
 	Chains() ([]settings.ConfigSlot, error)
 	SetChain(name string, list []string) error
 	ResetChain(name string) error

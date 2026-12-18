@@ -80,7 +80,7 @@ func (a *App) reloadCommand() Cmd {
 			a.resetWorkflow()
 		}
 	}
-	a.notice("info", "reloaded; restart-scoped settings need a restart")
+	a.notice("info", "reloaded")
 	return Batch(cmds...)
 }
 

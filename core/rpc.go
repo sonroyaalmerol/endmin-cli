@@ -44,7 +44,6 @@ func (s *RPCServer) getConfig(cmd command) {
 			Key:    entry.Key,
 			Value:  entry.Value,
 			Source: entry.Source.String(),
-			Apply:  entry.Apply.String(),
 		})
 	}
 	s.respondOK(cmd, configData{Entries: list, Secrets: statuses})
@@ -159,7 +158,6 @@ func (s *RPCServer) respondEntry(cmd command, store RPCSettings, key string) {
 		Key:    entry.Key,
 		Value:  entry.Value,
 		Source: entry.Source.String(),
-		Apply:  entry.Apply.String(),
 	})
 }
 
@@ -318,7 +316,6 @@ type configEntryData struct {
 	Key    string `json:"key"`
 	Value  string `json:"value"`
 	Source string `json:"source"`
-	Apply  string `json:"apply"`
 }
 
 type configData struct {

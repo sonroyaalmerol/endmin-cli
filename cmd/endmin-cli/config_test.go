@@ -24,7 +24,7 @@ func TestConfigLsShowsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config ls: %v", err)
 	}
-	for _, want := range []string{"KEY", "VALUE", "SOURCE", "APPLY", "agy.path", "default", "log.level", "info", "default.effort"} {
+	for _, want := range []string{"KEY", "VALUE", "SOURCE", "agy.path", "default", "log.level", "info", "default.effort"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("config ls output has no %q:\n%s", want, out)
 		}
@@ -46,8 +46,8 @@ func TestConfigSetGetUnset(t *testing.T) {
 	if !strings.Contains(out, "log.level = debug (db)") {
 		t.Fatalf("config set output = %q", out)
 	}
-	if !strings.Contains(out, "restart required") {
-		t.Fatalf("config set output has no restart notice: %q", out)
+	if strings.Contains(out, "restart required") {
+		t.Fatalf("config set asks for a restart: %q", out)
 	}
 	out, err = configRun(t, "", "get", "--agent-dir", agentDir, "log.level")
 	if err != nil {

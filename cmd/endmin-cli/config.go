@@ -93,7 +93,7 @@ func runConfigLs(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := writeTable(stdout, []string{"KEY", "VALUE", "SOURCE", "APPLY"}, entryRows(entries)); err != nil {
+		if err := writeTable(stdout, []string{"KEY", "VALUE", "SOURCE"}, entryRows(entries)); err != nil {
 			return err
 		}
 		statuses, err := store.SecretStatuses()
@@ -117,7 +117,7 @@ func runConfigLs(args []string, stdout io.Writer) error {
 func entryRows(entries []settings.Entry) [][]string {
 	rows := make([][]string, 0, len(entries))
 	for _, entry := range entries {
-		rows = append(rows, []string{entry.Key, displayValue(entry.Value), entry.Source.String(), entry.Apply.String()})
+		rows = append(rows, []string{entry.Key, displayValue(entry.Value), entry.Source.String()})
 	}
 	return rows
 }
@@ -178,10 +178,7 @@ func runConfigSet(args []string, stdout io.Writer) error {
 		if _, err := fmt.Fprintf(stdout, "%s = %s (%s)\n", entry.Key, displayValue(entry.Value), entry.Source); err != nil {
 			return err
 		}
-		if entry.Apply == settings.ApplyRestart {
-			_, err = fmt.Fprintln(stdout, "restart required")
-		}
-		return err
+		return nil
 	})
 }
 

@@ -1187,26 +1187,18 @@ func TestResetAllChains(t *testing.T) {
 	}
 }
 
-func TestSetAndUnsetReportRestart(t *testing.T) {
+func TestSetAndUnsetRejectUnknownKeys(t *testing.T) {
 	s := newService(t)
-	restart, err := s.Set("log.level", "warn")
-	if err != nil {
+	if err := s.Set("log.level", "warn"); err != nil {
 		t.Fatalf("Set log.level: %v", err)
 	}
-	if !restart {
-		t.Fatal("log.level does not report a restart")
-	}
-	restart, err = s.Unset("log.level")
-	if err != nil {
+	if err := s.Unset("log.level"); err != nil {
 		t.Fatalf("Unset log.level: %v", err)
 	}
-	if !restart {
-		t.Fatal("unset log.level does not report a restart")
-	}
-	if _, err := s.Set("bogus", "x"); err == nil {
+	if err := s.Set("bogus", "x"); err == nil {
 		t.Fatal("Set accepted an unknown key")
 	}
-	if _, err := s.Unset("bogus"); err == nil {
+	if err := s.Unset("bogus"); err == nil {
 		t.Fatal("Unset accepted an unknown key")
 	}
 }

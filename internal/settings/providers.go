@@ -375,30 +375,23 @@ func (s *ConfigService) Settings() ([]Entry, error) {
 	return s.Store.Entries()
 }
 
-func (s *ConfigService) Set(key, value string) (bool, error) {
-	def, ok := Lookup(key)
-	if !ok {
-		return false, fmt.Errorf("configops: unknown setting %q", key)
+// Set stores a setting. Every setting applies without a restart.
+func (s *ConfigService) Set(key, value string) error {
+	if _, ok := Lookup(key); !ok {
+		return fmt.Errorf("configops: unknown setting %q", key)
 	}
 	if s.Store == nil {
-		return false, fmt.Errorf("configops: the settings store is required")
+		return fmt.Errorf("configops: the settings store is required")
 	}
-	if err := s.Store.Set(key, value); err != nil {
-		return def.Apply == ApplyRestart, err
-	}
-	return def.Apply == ApplyRestart, nil
+	return s.Store.Set(key, value)
 }
 
-func (s *ConfigService) Unset(key string) (bool, error) {
-	def, ok := Lookup(key)
-	if !ok {
-		return false, fmt.Errorf("configops: unknown setting %q", key)
+func (s *ConfigService) Unset(key string) error {
+	if _, ok := Lookup(key); !ok {
+		return fmt.Errorf("configops: unknown setting %q", key)
 	}
 	if s.Store == nil {
-		return false, fmt.Errorf("configops: the settings store is required")
+		return fmt.Errorf("configops: the settings store is required")
 	}
-	if err := s.Store.Unset(key); err != nil {
-		return def.Apply == ApplyRestart, err
-	}
-	return def.Apply == ApplyRestart, nil
+	return s.Store.Unset(key)
 }

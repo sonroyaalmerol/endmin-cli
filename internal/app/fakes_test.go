@@ -359,28 +359,27 @@ func (f *fakeConfig) Settings() ([]settings.Entry, error) {
 	return out, nil
 }
 
-func (f *fakeConfig) Set(key, value string) (bool, error) {
+func (f *fakeConfig) Set(key, value string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("set " + key + "=" + value)
 	def, ok := settings.Lookup(key)
 	if !ok {
-		return false, fmt.Errorf("unknown setting %q", key)
+		return fmt.Errorf("unknown setting %q", key)
 	}
 	f.entries[key] = settings.Entry{Def: def, Value: value, Source: settings.SourceDB}
-	return def.Apply == settings.ApplyRestart, nil
+	return nil
 }
 
-func (f *fakeConfig) Unset(key string) (bool, error) {
+func (f *fakeConfig) Unset(key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("unset " + key)
-	def, ok := settings.Lookup(key)
-	if !ok {
-		return false, fmt.Errorf("unknown setting %q", key)
+	if _, ok := settings.Lookup(key); !ok {
+		return fmt.Errorf("unknown setting %q", key)
 	}
 	delete(f.entries, key)
-	return def.Apply == settings.ApplyRestart, nil
+	return nil
 }
 
 func (f *fakeConfig) Chains() ([]settings.ConfigSlot, error) {

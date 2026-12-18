@@ -62,7 +62,7 @@ func TestConfigCommands(t *testing.T) {
 
 	set := h.request(map[string]any{"id": "c1", "type": "set_config", "key": "log.level", "value": "debug"}, "set_config")
 	entry := entryOf(t, set)
-	if entry["key"] != "log.level" || entry["value"] != "debug" || entry["source"] != "db" || entry["apply"] != "restart" {
+	if entry["key"] != "log.level" || entry["value"] != "debug" || entry["source"] != "db" {
 		t.Fatalf("set_config data = %v", entry)
 	}
 	stored, err := store.String("log.level")

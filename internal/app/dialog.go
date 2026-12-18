@@ -331,7 +331,7 @@ func (a *App) saveSelectorDefault() Cmd {
 	if svc == nil {
 		return Batch(apply, a.configUnavailable())
 	}
-	if _, err := svc.Set(key, item.ID); err != nil {
+	if err := svc.Set(key, item.ID); err != nil {
 		a.notice("error", "settings: "+err.Error())
 		return Batch(apply)
 	}
