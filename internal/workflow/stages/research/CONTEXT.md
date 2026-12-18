@@ -2,7 +2,7 @@
 
 **Inputs:** the task, any recovery notes or overrides in the kickoff, the project, and material outside it that the task names.
 
-Find out what the task needs, with evidence. Read the project yourself: `get_symbols`, `code_definition`, `code_callers` and `code_impact` to map it, `grep_search` and `glob_files` to find things, `read_file` with line ranges to read them, and `git_inspect` for its Git state. For a broad sweep over many files, `discover_worker` hands the question to a cheaper model and returns its findings; at most 8 such passes per Research pass, so prefer fewer, broader ones. For current or external information use the web tools (`web_enable` first if they are missing), and cite URLs.
+Find out what the task needs, with evidence. Read the project yourself: `get_symbols`, `code_definition`, `code_callers` and `code_impact` to map it, `grep_search` and `glob_files` to find things, `read_file` with line ranges to read them, and `git_inspect` for its Git state. For a broad sweep over many files, `discover_worker` hands the question to a cheaper model and returns its findings; at most 8 such passes per Research pass, so prefer fewer, broader ones. Number the questions in a pass: it answers each by number, with signatures, constraints, tests and what it could not settle. It reads only the working tree: no shell, Git, web or paths outside the repository, so do those yourself. For current or external information use the web tools (`web_enable` first if they are missing), and cite URLs.
 
 On bug, build or behaviour tasks, run `workflow_check` for a baseline and cite the `ev-<n>` it returns. When the memory index names an area the task touches, read that topic with `memory_read`.
 
