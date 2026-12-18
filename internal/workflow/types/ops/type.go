@@ -181,7 +181,7 @@ func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts
 		sshConfig = filepath.Join(home, ".ssh", "config")
 	}
 	account := cloudflare.New(deps)
-	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Systems: map[string]string{cloudflare.Target: cloudflare.Introduction}, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
+	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Systems: map[string]string{cloudflare.Target: cloudflare.Introduction.Text().String()}, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
 	keeper := backups.NewKeeper(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backups.DefaultRepository(deps.AgentDir), Setting: deps.Setting})
 	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper, Systems: map[string]changeplan.System{cloudflare.Target: account}}
 	if done != nil {

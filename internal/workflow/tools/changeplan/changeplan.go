@@ -131,10 +131,7 @@ func Tool(deps Deps) toolkit.Tool {
 		Spec: adapter.ToolSpec{
 			Name:  Name,
 			Label: "Apply a change plan",
-			Description: "Make changes: propose every step at once. The user sees the whole plan and approves each step before it runs; the harness runs each step's run " +
-				"command and its check, stops at the first that fails, and offers to run the rollbacks of the steps done, newest first. " +
-				"A check must exit 0 only when the change worked, such as systemctl is-active nginx. Write commands in each target's dialect; " +
-				"use sudo and {{secret:NAME}} as in ops_exec. With target cloudflare they are requests, as the cloudflare tool says. Assess first: never propose a step you have not checked is needed.",
+			Description: description.Text().String(),
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["title","steps"],"properties":{` +
 				`"title":{"type":"string","description":"What the plan achieves, in one line"},` +
 				`"steps":{"type":"array","minItems":1,"maxItems":25,"items":{"type":"object","additionalProperties":false,"required":["why","run","check"],"properties":{` +

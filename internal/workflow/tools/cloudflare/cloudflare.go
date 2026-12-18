@@ -38,9 +38,6 @@ const (
 	// Target is what a step of a change plan names to change the account.
 	Target = "cloudflare"
 
-	// Introduction tells a technician what the target is.
-	Introduction = "Target cloudflare: the user's Cloudflare account, through its API. Read it with the cloudflare tool; it is no host, so ops_exec and ops_manual do not work on it."
-
 	maxFound = 25
 	maxText  = 20000
 )
