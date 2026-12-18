@@ -78,6 +78,7 @@ type Session struct {
 	errorMessage string
 	failErr      error
 	assistant    strings.Builder
+	notice       string
 	turnDone     chan struct{}
 	dead         chan struct{}
 	deadOnce     sync.Once
@@ -304,6 +305,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.St
 	done := make(chan struct{})
 	s.turnDone = done
 	s.assistant.Reset()
+	s.notice = ""
 	s.errorMessage = ""
 	s.lastStop = ""
 	mode := s.mode
@@ -368,7 +370,7 @@ func (s *Session) finish(out promptResult) (acp.StopReason, error) {
 	s.mu.Lock()
 	if out.err == nil {
 		s.lastStop = out.result.StopReason
-		s.errorMessage = detectProviderError(s.assistant.String())
+		s.errorMessage = s.notice
 	}
 	failed := s.state == StateFailed
 	if s.state != StateClosed && s.state != StateFailed {
@@ -674,6 +676,7 @@ func (s *Session) applyUpdate(update acp.SessionUpdate) {
 			s.fail(writeErr)
 			return
 		}
+		s.notice = nextNotice(s.notice, chunk.Content.Text)
 		s.mu.Unlock()
 		s.rt.emit(Event{Type: EventMessageChunk, SessionID: s.id, Data: TextChunk{Content: chunk.Content}})
 	case acp.UpdateAgentThoughtChunk:
@@ -689,6 +692,9 @@ func (s *Session) applyUpdate(update acp.SessionUpdate) {
 			s.emitRaw(update)
 			return
 		}
+		s.mu.Lock()
+		s.notice = ""
+		s.mu.Unlock()
 		s.rt.emit(Event{Type: EventToolCall, SessionID: s.id, Data: call})
 	case acp.UpdateToolCallUpdate:
 		call, ok := update.ToolCallChanged()
@@ -763,25 +769,50 @@ func (s *Session) emitRaw(update acp.SessionUpdate) {
 	})
 }
 
-var providerErrorMarkers = []string{
+// legacyNoticeMarkers are what agy's notices said before they began with ⚠.
+var legacyNoticeMarkers = []string{
 	"resource_exhausted",
 	"quota reached",
 	"quota exceeded",
 	"(429)",
 }
 
-func detectProviderError(text string) string {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return ""
-	}
-	lower := strings.ToLower(trimmed)
-	for _, marker := range providerErrorMarkers {
-		if strings.Contains(lower, marker) {
-			return trimmed
+// nextNotice keeps the agy notice that ends the turn so far. agy reports a
+// failed turn, such as a usage limit, as a chunk of its own holding one line
+// wrapped in newlines, and still ends the turn normally. Model text streams in
+// pieces, so a chunk of that exact shape is agy's; any text after it means the
+// turn went on and the notice did not end it.
+func nextNotice(current, chunk string) string {
+	if notice, ok := agyNotice(chunk); ok {
+		if current == "" {
+			return notice
 		}
+		return current + "\n" + notice
+	}
+	if strings.TrimSpace(chunk) == "" {
+		return current
 	}
 	return ""
+}
+
+func agyNotice(chunk string) (string, bool) {
+	if !strings.HasPrefix(chunk, "\n") || !strings.HasSuffix(chunk, "\n") {
+		return "", false
+	}
+	line := strings.TrimSpace(chunk)
+	if line == "" || strings.Contains(line, "\n") {
+		return "", false
+	}
+	if strings.HasPrefix(line, "⚠") {
+		return line, true
+	}
+	lower := strings.ToLower(line)
+	for _, marker := range legacyNoticeMarkers {
+		if strings.Contains(lower, marker) {
+			return line, true
+		}
+	}
+	return "", false
 }
 
 func (s *Session) String() string {

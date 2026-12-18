@@ -104,7 +104,7 @@ func TestTurnFailoverRepromptsOnTheNextModel(t *testing.T) {
 	})
 	f.fake.SetScript(testkit.Script{
 		Delay:         5 * time.Millisecond,
-		MessageChunks: []string{"resource_exhausted: quota exceeded"},
+		MessageChunks: []string{"\n⚠ RESOURCE_EXHAUSTED: quota exceeded\n"},
 		PromptHook: func(context.Context, acp.PromptParams) {
 			once.Do(func() { f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond}) })
 		},
@@ -138,7 +138,7 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 	})
 	f.fake.SetScript(testkit.Script{
 		Delay:         5 * time.Millisecond,
-		MessageChunks: []string{"resource_exhausted: quota exceeded"},
+		MessageChunks: []string{"\n⚠ RESOURCE_EXHAUSTED: quota exceeded\n"},
 	})
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
 		t.Fatal(err)

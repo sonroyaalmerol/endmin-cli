@@ -261,6 +261,33 @@ func TestQuotaErrorRecorded(t *testing.T) {
 	}
 }
 
+func TestAgyNoticeEndsTheTurnInError(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		chunks []string
+		want   string
+	}{
+		{"usage limit", []string{"\n⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h20m21s.\n"}, "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h20m21s."},
+		{"after work", []string{"Reading the files.", "\n⚠ Credential needed: GITHUB_TOKEN. Open /credentials to add it.\n"}, "⚠ Credential needed: GITHUB_TOKEN. Open /credentials to add it."},
+		{"two notices", []string{"\n⚠ first\n", "\n⚠ second\n"}, "⚠ first\n⚠ second"},
+		{"model mentions a 429", []string{"The client retries on (429) and RESOURCE_EXHAUSTED; quota exceeded is a quota error."}, ""},
+		{"model writes a warning line", []string{"Done.\n", "⚠ Tests were not run.", "\n"}, ""},
+		{"text after the notice", []string{"\n⚠ transient\n", "Recovered and finished."}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, fake := newRuntime(t, nil)
+			session := newSession(t, rt)
+			fake.SetScript(testkit.Script{MessageChunks: tc.chunks})
+			if _, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("hi")}); err != nil {
+				t.Fatal(err)
+			}
+			if got := session.ErrorMessage(); got != tc.want {
+				t.Fatalf("error message = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUnknownSession(t *testing.T) {
 	rt, _ := newRuntime(t, nil)
 	if _, err := rt.Session("missing"); !errors.Is(err, agent.ErrNotFound) {
