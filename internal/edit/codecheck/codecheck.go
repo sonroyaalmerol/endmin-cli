@@ -200,6 +200,7 @@ func Check(path, before, after string) []Finding {
 	c.names()
 	c.literals()
 	c.style()
+	c.principles()
 	slices.SortStableFunc(c.found, func(a, b Finding) int { return a.Line - b.Line })
 	return c.found
 }

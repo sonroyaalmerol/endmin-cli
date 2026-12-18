@@ -5,16 +5,25 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 )
 
 // rulesOf are the rules that a change breaks, in order.
+// ruled leaves out the candidates for a principle, which their own test
+// covers.
+func ruled(found []Finding) []Finding {
+	return slices.DeleteFunc(found, func(f Finding) bool { return f.Principle() != "" })
+}
+
 func rulesOf(path, before, after string) string {
 	var rules []string
-	for _, f := range Check(path, before, after) {
+	for _, f := range ruled(Check(path, before, after)) {
 		rules = append(rules, f.Rule)
 	}
 	return strings.Join(rules, ",")
@@ -79,7 +88,7 @@ func TestCheckLeavesSoundCodeAlone(t *testing.T) {
 		"windows line ends":                 {"a.js", "f();\ng();\n", "f();\r\ng();\r\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if found := Check(test.path, test.before, test.after); len(found) > 0 {
+			if found := ruled(Check(test.path, test.before, test.after)); len(found) > 0 {
 				t.Errorf("found %v, want nothing", found)
 			}
 		})
@@ -214,5 +223,44 @@ func BenchmarkCheck(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		Check("a.go", before, after)
+	}
+}
+
+func TestCheckFindsSignsOfBreakingAPrinciple(t *testing.T) {
+	chain := "package a\n\nfunc f(k int) {\n\tif k == 1 {\n\t\tg()\n\t} else if k == 2 {\n\t\tg()\n\t} else if k == 3 {\n\t\tg()\n\t} else if k == 4 {\n\t\tg()\n\t}\n}\n"
+	for name, test := range map[string]struct{ path, after, want string }{
+		"an assertion on an error's message": {"a_test.go", "package a\n\nfunc TestF(t *testing.T) {\n\tif err.Error() != \"boom\" {\n\t}\n}\n", principles.TestBehavior},
+		"a Jest assertion on a message":      {"a.test.ts", "expect(f).toThrow(\"boom\");\n", principles.TestBehavior},
+		"an untyped map":                     {"a.go", "package a\n\nvar config map[string]any\n", principles.TypeSystem},
+		"a silenced type checker":            {"a.ts", "// @ts-ignore\nf(x);\n", principles.TypeSystem},
+		"a recover":                          {"a.go", "package a\n\nfunc f() {\n\tdefer func() { recover() }()\n}\n", principles.FixRootCauses},
+		"a retry loop":                       {"a.py", "for attempts in range(3):\n    f()\n", principles.FixRootCauses},
+		"a compatibility shim":               {"a.go", "package a\n\nfunc legacyLoad() {}\n", principles.OutcomeOriented},
+		"booleans that must agree":           {"a.go", "package a\n\nfunc f(fast bool, safe bool) {}\n", principles.ModelDomain},
+		"a long else if chain":               {"a.go", chain, principles.ModelDomain},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for _, f := range Check(test.path, "", test.after) {
+				got = append(got, f.Principle())
+			}
+			if !slices.Contains(got, test.want) {
+				t.Errorf("principles = %q, want %q", got, test.want)
+			}
+		})
+	}
+	for name, test := range map[string]struct{ path, after string }{
+		"a test that asserts the error type": {"a_test.go", "package a\n\nfunc TestF(t *testing.T) {\n\tif !errors.Is(err, ErrGone) {\n\t}\n}\n"},
+		"a sleep in a test":                  {"a_test.go", "package a\n\nfunc TestF(t *testing.T) {\n\ttime.Sleep(d)\n}\n"},
+		"a short chain":                      {"a.go", "package a\n\nfunc f(k int) {\n\tif k == 1 {\n\t\tg()\n\t} else if k == 2 {\n\t\tg()\n\t}\n}\n"},
+		"a generic constraint":               {"a.go", "package a\n\nfunc f[T comparable](x T) {}\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, f := range Check(test.path, "", test.after) {
+				if f.Principle() != "" {
+					t.Errorf("found %v", f)
+				}
+			}
+		})
 	}
 }
