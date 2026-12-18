@@ -1098,7 +1098,7 @@ func TestGuardrails_WorkflowBeginFailures(t *testing.T) {
 		}
 		e.fake.SetCurrentModel(&spec.Current{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"})
 		must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
-		e.expectNotify("warning", "Could not inherit zai/glm-5.4. No prompt was sent. Choose a model with /model, then run /workflow-begin.")
+		e.expectNotify("warning", "Could not inherit zai/glm-5.4. No prompt was sent. Choose a model with /model; your next message starts the stage.")
 		if len(e.fake.Messages) != 1 {
 			t.Fatalf("no kickoff may be sent: %+v", e.messages())
 		}
@@ -1108,12 +1108,29 @@ func TestGuardrails_WorkflowBeginFailures(t *testing.T) {
 		e.fake.SetCurrentModel(nil)
 		must(t, e.engine.RunCommand(e.ctx, "workflow", "Manual task"))
 		must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
-		e.expectNotify("warning", "No primary model is selected. Choose a model with /model, then run /workflow-begin.")
+		e.expectNotify("warning", "No primary model is selected. Choose a model with /model; your next message starts the stage.")
 		if len(e.fake.Messages) != 1 || len(e.fake.CustomEntries(workflow.StageStartedType)) != 0 {
 			t.Fatalf("no kickoff or started entry without a model: %+v", e.messages())
 		}
 		if got := e.lastMarkerEntry(); got != fmt.Sprintf(`{"id":%q,"stage":0}`, e.runID()) {
 			t.Fatalf("the marker must omit primary without a model: %s", got)
+		}
+
+		res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: "go", Source: coding.SourceInteractive})
+		if res.Action != coding.InputContinue && res.Action != "" {
+			t.Fatalf("without a model the message must stay a message: %+v", res)
+		}
+		e.fake.SetCurrentModel(&spec.Current{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"})
+		res = e.engine.OnInput(e.ctx, coding.InputEvent{Text: "Prefer approach B", Source: coding.SourceInteractive})
+		if res.Action != coding.InputHandled || res.SendAfter == nil || res.SendAfter.Text != "/workflow-begin" {
+			t.Fatalf("with a model the next message must start the stage: %+v", res)
+		}
+		if got := e.readFile(filepath.Join(e.store.RunDir(e.runID()), "overrides.md")); got != "- (Research) Prefer approach B\n" {
+			t.Fatalf("overrides.md = %q", got)
+		}
+		must(t, e.engine.RunCommand(e.ctx, "workflow-begin", ""))
+		if kickoff := e.lastMessage().Text; !strings.Contains(kickoff, workflow.KickoffOverridesFmt) {
+			t.Fatalf("the kickoff must carry the message: %q", kickoff)
 		}
 	})
 }

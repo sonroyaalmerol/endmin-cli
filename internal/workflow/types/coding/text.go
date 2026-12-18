@@ -67,7 +67,7 @@ const (
 	OpeningSessionFmt     = "Opening a fresh %s session when this turn settles."
 	NotifyNotStartedFmt   = "%s session was not started. Task saved in %s."
 
-	NotifyInheritFailedFmt = "Could not inherit %s/%s. No prompt was sent. Choose a model with /model, then run /workflow-begin."
+	NotifyInheritFailedFmt = "Could not inherit %s/%s. No prompt was sent. Choose a model with /model; your next message starts the stage."
 	NotifyCouldNotStartFmt = "Could not start stage: %s"
 	NotifyCannotAdvanceFmt = "Cannot advance the workflow: %s"
 	NotifySwitchingFmt     = "Switching to %s as requested."
@@ -83,6 +83,7 @@ const (
 
 	OverrideNoteFmt = "- (%s) %s\n"
 	NextOperator    = "/workflow-next"
+	BeginStage      = "/workflow-begin"
 
 	ErrNoActiveStage     = "No active workflow stage here. For new work use workflow_start."
 	ErrNoStageActive     = "No workflow stage is active."

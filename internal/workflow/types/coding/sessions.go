@@ -333,6 +333,9 @@ func (e *Engine) OnInput(ctx context.Context, ev InputEvent) InputResult {
 func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult {
 	host := e.host
 	if marker, live := e.syncSession(); live {
+		if res, ok := e.beginOnInput(marker, ev); ok {
+			return res
+		}
 		e.resumeOnInput(marker, ev)
 		return InputResult{}
 	}
@@ -435,13 +438,34 @@ func (e *Engine) advanceSaved(marker specpkg.Marker, saved workflow.State) {
 	e.host.SendUserMessage(next, specpkg.SendOpts{ExpandTemplates: true})
 }
 
+// beginOnInput starts a stage that waited for a model once there is one: the
+// message is kept as guidance, which the kickoff carries, so it starts the
+// stage rather than reaching a session that has no task yet.
+func (e *Engine) beginOnInput(marker specpkg.Marker, ev InputEvent) (InputResult, bool) {
+	text := strings.TrimSpace(ev.Text)
+	if !operatorText(ev, text) || len(e.host.CustomEntries(workflow.StageStartedType)) > 0 || e.host.Current() == nil {
+		return InputResult{}, false
+	}
+	if len(text) <= workflow.HandoffBytes {
+		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
+			e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
+			return InputResult{}, false
+		}
+	}
+	return InputResult{Action: InputHandled, SendAfter: &specpkg.SendSpec{Text: BeginStage, Opts: specpkg.SendOpts{ExpandTemplates: true}}}, true
+}
+
+func operatorText(ev InputEvent, text string) bool {
+	return ev.Source != SourceExtension && text != "" && !strings.HasPrefix(text, "/")
+}
+
 // resumeOnInput lifts an escalation, or a pause that took hold, when the
 // operator writes to a stopped stage; a pause still waiting for its stage to
 // end stays. The message is kept as guidance for every later stage, since
 // the run goes on in fresh sessions that would not see it.
 func (e *Engine) resumeOnInput(marker specpkg.Marker, ev InputEvent) {
 	text := strings.TrimSpace(ev.Text)
-	if ev.Source == SourceExtension || text == "" || strings.HasPrefix(text, "/") {
+	if !operatorText(ev, text) {
 		return
 	}
 	saved, err := e.store.ReadState(marker.ID)

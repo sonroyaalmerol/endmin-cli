@@ -62,7 +62,7 @@ const (
 	NotifyAutoStartResearch     = "Opening a fresh Endmin Research session."
 	NotifyVerdictHaltFmt        = "The workflow halted on the classifier verdict: %s"
 	NotifyNoStageInSession      = "No workflow stage in this session."
-	NotifyNoPrimaryModel        = "No primary model is selected. Choose a model with /model, then run /workflow-begin."
+	NotifyNoPrimaryModel        = "No primary model is selected. Choose a model with /model; your next message starts the stage."
 	NotifyStageStillRunning     = "This stage is still running. Message it to steer it, or start the new task after it finishes."
 	NotifyUsageWorkflow         = "Usage: /workflow <task> (up to 16 KiB)"
 
