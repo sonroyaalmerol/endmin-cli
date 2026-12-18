@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -114,6 +115,38 @@ func TestACommitTooLargeToReadIsSplit(t *testing.T) {
 	}
 	if got := e.commitProblem(t.Context(), marker, workflow.OutcomeDone, "## Commits\n- feat: add a | a.go\n- feat: add b | b.go\n"); got != "" {
 		t.Fatal(got)
+	}
+}
+
+func TestFilesOthersChangeBetweenPassesAreNotTheRuns(t *testing.T) {
+	e, marker, write := inRepository(t)
+	ctx := t.Context()
+	if err := e.beginRun(ctx, marker.ID); err != nil || e.touched(marker.ID) != nil {
+		t.Fatalf("a run noted before its touched note began keeps none: %v, %v", err, e.touched(marker.ID))
+	}
+	fresh, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: e.host.Cwd(), Task: "add a cache"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.beginRun(ctx, fresh); err != nil || e.touched(fresh) == nil {
+		t.Fatalf("a new run begins its touched note: %v", err)
+	}
+	pass := e.watchPass(ctx, fresh)
+	write("cache/cache.go", "package cache\n")
+	pass.done(ctx)
+	write("other.md", "another agent's work\n")
+	pass = e.watchPass(ctx, fresh)
+	write("cache/cache_test.go", "package cache\n")
+	pass.done(ctx)
+	files, err := e.ownFiles(ctx, fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"cache/cache.go", "cache/cache_test.go"}; !slices.Equal(files, want) {
+		t.Fatalf("run files = %v, want %v", files, want)
+	}
+	if files, _ := e.ownFiles(ctx, marker.ID); !slices.Contains(files, "other.md") {
+		t.Fatalf("a run without a touched note counts every change: %v", files)
 	}
 }
 

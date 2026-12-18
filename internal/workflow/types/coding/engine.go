@@ -315,9 +315,11 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		}
 		var baseline error
 		if p.RunID != "" {
-			baseline = e.recordBaseline(ctx, p.RunID)
+			baseline = e.beginRun(ctx, p.RunID)
 		}
+		pass := e.watchPass(ctx, p.RunID)
 		res, err := e.impl.Execute(ctx, p, onUpdate)
+		pass.done(ctx)
 		if err == nil && baseline != nil {
 			res.Text += fmt.Sprintf(baselineFailedFmt, baseline)
 		}
@@ -341,7 +343,9 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		if lines, small := e.smallChange(ctx, p.RunID); small {
 			return ToolResult{Text: fmt.Sprintf(RefineSkippedFmt, lines)}, nil
 		}
+		pass := e.watchPass(ctx, p.RunID)
 		res, err := e.impl.Refine(ctx, p, onUpdate)
+		pass.done(ctx)
 		e.recordImplementResult(p.RunID, err != nil || res.IsError)
 		return res, err
 	}

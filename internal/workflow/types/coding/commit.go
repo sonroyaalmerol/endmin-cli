@@ -85,7 +85,7 @@ func (e *Engine) commitProblem(ctx context.Context, marker Marker, outcome workf
 	if marker.Stage != workflow.StageExecute || outcome != workflow.OutcomeDone || !e.commits() || !e.inRepository(ctx) {
 		return ""
 	}
-	changed, err := e.runFiles(ctx, marker.ID)
+	changed, err := e.ownFiles(ctx, marker.ID)
 	if err != nil || len(changed) == 0 {
 		return ""
 	}
@@ -145,7 +145,7 @@ func (e *Engine) smallChange(ctx context.Context, run string) (int, bool) {
 	if run == "" || e.baseline(run) == nil {
 		return 0, false
 	}
-	files, err := e.runFiles(ctx, run)
+	files, err := e.ownFiles(ctx, run)
 	if err != nil {
 		return 0, false
 	}
@@ -222,6 +222,17 @@ func (e *Engine) runFiles(ctx context.Context, run string) ([]string, error) {
 		files = append(files, file)
 	}
 	return files, nil
+}
+
+// ownFiles are the run's files that one of its passes changed, when it noted
+// them: what another agent changed in the same tree meanwhile is not its own.
+func (e *Engine) ownFiles(ctx context.Context, run string) ([]string, error) {
+	files, err := e.runFiles(ctx, run)
+	touched := e.touched(run)
+	if err != nil || touched == nil {
+		return files, err
+	}
+	return slices.DeleteFunc(files, func(file string) bool { return !touched[file] }), nil
 }
 
 // commitRun makes the commits a done run's Execute handoff gives, in order,

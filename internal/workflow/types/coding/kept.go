@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
 )
@@ -28,10 +30,15 @@ const (
 	// baselineNote is what the project's uncommitted files held before the
 	// implementer first ran, so changes from before the run are not its own.
 	baselineNote = "baseline.txt"
+	// touchedNote is the files the run's implementer passes changed, so what
+	// another agent changes in the same tree between passes is not the run's.
+	// A run begun before the note existed has none and counts every change.
+	touchedNote = "touched.txt"
 
 	putBackFmt        = "\n\nThese changes of yours were put back, as in Execute the implementer changes the project: %s. Send what is to change to implement_worker."
 	unplannedFmt      = "\n\nThe implementer changed files the plan does not name: %s. Before Execute hands off, say under ## Deviations why each was changed, or have refine_worker undo it."
 	baselineFailedFmt = "\n\nWhat the project held before the implementer ran could not be noted (%v), so files changed before the run may be counted as its changes."
+	touchedFailedFmt  = "\n\nWhat the implementer changed could not be noted (%v), so files changed meanwhile outside the run may be counted as its changes."
 	unexplainedFmt    = "Not saved: the handoff does not explain changes outside the plan. Name each of these files under ## Deviations with why it changed, or undo it with refine_worker first: %s"
 )
 
@@ -126,6 +133,96 @@ func (e *Engine) recordBaseline(ctx context.Context, run string) error {
 	}
 	_, err = e.store.WriteNote(run, baselineNote, lines.String())
 	return err
+}
+
+// passWatch is what the uncommitted files held before an implementer pass.
+type passWatch struct {
+	e      *Engine
+	run    string
+	before map[string]string
+}
+
+// beginRun notes what the project holds before the run changes it: its
+// baseline and, with a new baseline, an empty touched note. A run whose
+// baseline came first had passes the note would miss, and keeps none.
+func (e *Engine) beginRun(ctx context.Context, run string) error {
+	if _, err := e.store.ReadFile(filepath.Join(e.store.RunDir(run), baselineNote)); err == nil {
+		return nil
+	}
+	if err := e.recordBaseline(ctx, run); err != nil {
+		return err
+	}
+	_, err := e.store.WriteNote(run, touchedNote, "")
+	return err
+}
+
+// watchPass notes what the uncommitted files hold before a pass of a run
+// that keeps a touched note.
+func (e *Engine) watchPass(ctx context.Context, run string) passWatch {
+	if run == "" || e.touched(run) == nil {
+		return passWatch{}
+	}
+	before, err := e.changedPrints(ctx)
+	if err != nil {
+		return passWatch{}
+	}
+	return passWatch{e: e, run: run, before: before}
+}
+
+// done adds the files the pass changed to the run's touched note.
+func (w passWatch) done(ctx context.Context) {
+	if w.e == nil {
+		return
+	}
+	after, err := w.e.changedPrints(ctx)
+	if err != nil {
+		return
+	}
+	touched := w.e.touched(w.run)
+	if touched == nil {
+		touched = map[string]bool{}
+	}
+	for file, print := range after {
+		if w.before[file] != print {
+			touched[file] = true
+		}
+	}
+	files := slices.Sorted(maps.Keys(touched))
+	var lines base.TextBuffer
+	for _, file := range files {
+		lines.Addf("%s\n", file)
+	}
+	if _, err := w.e.store.WriteNote(w.run, touchedNote, lines.String()); err != nil {
+		w.e.host.Notify(spec.LevelWarning, strings.TrimSpace(fmt.Sprintf(touchedFailedFmt, err)))
+	}
+}
+
+// touched are the files the run's passes changed, or nil when it has no note.
+func (e *Engine) touched(run string) map[string]bool {
+	data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(run), touchedNote))
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if line != "" {
+			out[line] = true
+		}
+	}
+	return out
+}
+
+// changedPrints is what each uncommitted file of the project holds.
+func (e *Engine) changedPrints(ctx context.Context) (map[string]string, error) {
+	changed, err := e.changedFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(changed))
+	for _, file := range changed {
+		out[file] = e.fingerprint(file)
+	}
+	return out, nil
 }
 
 func (e *Engine) baseline(run string) map[string]string {

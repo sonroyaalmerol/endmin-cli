@@ -127,7 +127,7 @@ func (e *Engine) verifyPrompt(runID string) string {
 // runDiff is every change the run made against HEAD, files it created
 // included, which a plain diff leaves out while they are untracked.
 func (e *Engine) runDiff(ctx context.Context, runID string) (string, error) {
-	files, err := e.runFiles(ctx, runID)
+	files, err := e.ownFiles(ctx, runID)
 	if err != nil || len(files) == 0 {
 		return "", err
 	}
