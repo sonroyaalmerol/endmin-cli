@@ -75,3 +75,11 @@ func TestContentPassesOnWhatTheHarnessDidNotWrite(t *testing.T) {
 		t.Fatal("Empty is wrong")
 	}
 }
+
+func TestToolsAreTheToolsASourceNames(t *testing.T) {
+	Tools("probe_tool", "read")
+	source := New("probe-tools", "Use {{tool \"read\"}}, then {{tool \"probe_tool\"}}, then {{tool \"read\"}} again; the read tool in prose is not one.")
+	if got := source.Tools(); strings.Join(got, ",") != "read,probe_tool" {
+		t.Fatalf("Tools = %v", got)
+	}
+}

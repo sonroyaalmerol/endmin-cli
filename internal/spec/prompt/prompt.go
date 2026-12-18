@@ -257,8 +257,23 @@ var (
 	snakeRe    = regexp.MustCompile(`\S*\w_\w\S*`)
 	numberRe   = regexp.MustCompile(`(?i)\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|twice|thrice)\b`)
 	codeSpanRe = regexp.MustCompile("`([^`\n]+)`")
+	toolCallRe = regexp.MustCompile(`\btool\s+"([^"]+)"`)
 	toolWordRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9]*) tool\b`)
 )
+
+// Tools are the tools the source names, in order, each once, so a test can
+// hold them to the tools its reader is offered.
+func (s *Source) Tools() []string {
+	var names []string
+	for _, action := range actionRe.FindAllString(s.text, -1) {
+		for _, m := range toolCallRe.FindAllStringSubmatch(action, -1) {
+			if !slices.Contains(names, m[1]) {
+				names = append(names, m[1])
+			}
+		}
+	}
+	return names
+}
 
 // Check says what in the source states a harness fact by hand instead of
 // naming it from code.
