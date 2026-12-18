@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -320,7 +321,7 @@ func writeTool(w workspace) Tool {
 				return "", err
 			}
 			ledger.Note(resolved, content)
-			return fmt.Sprintf("wrote %s (%d bytes)", parsed.Path, len(content)) + note + codecheck.Note(parsed.Path, string(before), content) + ledger.Check(string(before), content), nil
+			return fmt.Sprintf("wrote %s (%d bytes)", parsed.Path, len(content)) + note + codecheck.Note(parsed.Path, string(before), content) + prosecheck.Note(parsed.Path, string(before), content) + ledger.Check(string(before), content), nil
 		},
 	}
 }

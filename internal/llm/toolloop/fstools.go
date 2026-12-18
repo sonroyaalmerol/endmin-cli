@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"io"
 	"io/fs"
@@ -147,7 +148,7 @@ func writeEdit(ctx context.Context, path, shown, content, updated string, crlf b
 		return "", err
 	}
 	edit.From(ctx).Note(path, updated)
-	return formatUnifiedDiff(shown, content, updated, changes) + note + codecheck.Note(shown, content, updated) + edit.From(ctx).Check(content, updated), nil
+	return formatUnifiedDiff(shown, content, updated, changes) + note + codecheck.Note(shown, content, updated) + prosecheck.Note(shown, content, updated) + edit.From(ctx).Check(content, updated), nil
 }
 
 // hasCRLF reports whether the file uses Windows line endings. A file counts as
