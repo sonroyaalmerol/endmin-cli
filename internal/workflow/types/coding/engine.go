@@ -111,6 +111,7 @@ type Engine struct {
 	store    workflow.Store
 	discover *DiscoverWorker
 	impl     *ImplementWorker
+	verify   verifier
 	ledger   *llm.FailoverLedger
 
 	mu             sync.Mutex
@@ -156,7 +157,7 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		Registry: cfg.Registry,
 		Memory:   cfg.Memory,
 	}
-	return &Engine{
+	e := &Engine{
 		host:           host,
 		browser:        web,
 		studio:         design.New(design.Deps{Root: projectRoot(host), Renderer: web, Watch: cfg.Watch, Teach: true}),
@@ -171,6 +172,8 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		handoffRejects: map[string]int{},
 		baselines:      map[string]workflow.CheckReport{},
 	}
+	e.verify = e.reviewHandoff
+	return e
 }
 
 // asker is nil without a host, so that a worker without one refuses risky
@@ -233,7 +236,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolWorkflowControl:
 		return e.workflowControl(ctx, params)
 	case ToolWorkflowHandoff:
-		return e.workflowHandoff(ctx, params)
+		return e.workflowHandoff(ctx, params, onUpdate)
 	case ToolWorkflowRead:
 		return e.workflowRead(params)
 	case ToolWorkflowHandoffRead:

@@ -1156,7 +1156,7 @@ type handoffParams struct {
 	Outcome  string `json:"outcome"`
 }
 
-func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpdate Update) (ToolResult, error) {
 	var p handoffParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return ToolResult{}, err
@@ -1192,9 +1192,23 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	if problem := e.commitProblem(ctx, marker, outcome, p.Markdown); problem != "" {
 		return ToolResult{Text: problem, IsError: true}, nil
 	}
-	path, violations, err := e.acceptHandoff(ctx, marker, outcome, p.Markdown)
+	violations, err := e.gateHandoff(ctx, marker, outcome, p.Markdown)
 	if err != nil {
 		return ToolResult{}, err
+	}
+	path := ""
+	if len(violations) == 0 {
+		refusal, markdown, err := e.verifyHandoff(ctx, marker, outcome, p.Markdown, onUpdate)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		if refusal != "" {
+			return ToolResult{Text: refusal, IsError: true}, nil
+		}
+		p.Markdown = markdown
+		if path, violations, err = e.saveHandoff(ctx, marker, outcome, p.Markdown); err != nil {
+			return ToolResult{}, err
+		}
 	}
 	if len(violations) > 0 {
 		e.emit(EventOutputRejected, OutputRejectedData{Stage: stageName(marker.Stage), Violations: violationDetails(violations)})

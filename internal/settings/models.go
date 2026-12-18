@@ -615,6 +615,15 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "workflow.verify",
+		Label:          "Verify before done",
+		Section:        SectionWorkflow,
+		Doc:            "Before a coding run's Execute stage is accepted as done, a Reviewer model in a session of its own checks the whole change against the task and the plan. When it finds work left, Execute goes on with its findings, at most three times; what is still open after that is written into the handoff.",
+		Kind:           KindBool,
+		Default:        "true",
+		RemoteWritable: true,
+	},
+	{
 		Key:            "afk.risk",
 		Label:          "Most a model approves while away",
 		Section:        SectionAwayPermissions,

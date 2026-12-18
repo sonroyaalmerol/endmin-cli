@@ -114,36 +114,52 @@ func (e *Engine) run(id string) spec.StageRun {
 }
 
 func (e *Engine) acceptHandoff(ctx context.Context, marker spec.Marker, outcome workflow.Outcome, markdown string) (string, []spec.Violation, error) {
-	run := e.run(marker.ID)
+	violations, err := e.gateHandoff(ctx, marker, outcome, markdown)
+	if err != nil || len(violations) > 0 {
+		return "", violations, err
+	}
+	return e.saveHandoff(ctx, marker, outcome, markdown)
+}
+
+// gateHandoff is what keeps a handoff from being saved that a check without a
+// model can find.
+func (e *Engine) gateHandoff(ctx context.Context, marker spec.Marker, outcome workflow.Outcome, markdown string) ([]spec.Violation, error) {
 	output := spec.StageOutput{
 		Stage:    stageID(marker.Stage),
 		Outcome:  spec.Outcome(outcome),
 		Markdown: markdown,
 	}
+	run := e.run(marker.ID)
+	schema, err := run.Schema(stageID(marker.Stage))
+	if err != nil {
+		return nil, err
+	}
+	if violations := schema.Validate(output); len(violations) > 0 {
+		return violations, nil
+	}
 	if marker.Stage == workflow.StageExecute && outcome == workflow.OutcomeDone && e.evidenceGateEnabled() {
-		schema, err := run.Schema(stageID(marker.Stage))
-		if err != nil {
-			return "", nil, err
-		}
-		if violations := schema.Validate(output); len(violations) > 0 {
-			return "", violations, nil
-		}
 		violations, err := e.evidenceGate(ctx, marker, markdown)
 		if err != nil {
-			return "", nil, err
+			return nil, err
 		}
 		violations = append(violations, e.rulesGate(ctx, marker, markdown)...)
 		if len(violations) > 0 {
 			if e.evidenceGateMode() == spec.GateStrict {
-				return "", violations, nil
+				return violations, nil
 			}
 			e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: violationDetails(violations)})
 		}
 	}
-	if violations := e.frontendGate(marker, outcome, markdown); len(violations) > 0 {
-		return "", violations, nil
-	}
-	violations, path, err := run.Accept(output)
+	return e.frontendGate(marker, outcome, markdown), nil
+}
+
+func (e *Engine) saveHandoff(ctx context.Context, marker spec.Marker, outcome workflow.Outcome, markdown string) (string, []spec.Violation, error) {
+	run := e.run(marker.ID)
+	violations, path, err := run.Accept(spec.StageOutput{
+		Stage:    stageID(marker.Stage),
+		Outcome:  spec.Outcome(outcome),
+		Markdown: markdown,
+	})
 	if err == nil && len(violations) == 0 {
 		e.verifyCitations(ctx, marker, markdown)
 	}

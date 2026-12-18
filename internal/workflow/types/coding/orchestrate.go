@@ -102,6 +102,16 @@ type DiscoverParams struct {
 	RunID       string   `json:"runId,omitempty"`
 	ReviewPaths []string `json:"reviewPaths,omitempty"`
 	Evidence    string   `json:"-"`
+	// Verify is set when the harness, not a model, asks the reviewer to
+	// verify an Execute handoff before it is accepted.
+	Verify *VerifyInput `json:"-"`
+}
+
+// VerifyInput is an Execute handoff not saved yet and the whole diff of its
+// run, new files included.
+type VerifyInput struct {
+	Handoff string
+	Diff    string
 }
 
 type DiscoverWorker struct {
@@ -322,8 +332,10 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				if managed {
 					note = store.ArtifactPath(runID, workflow.StageExecute)
 				}
-				changeNote, err := ReadChangeNote(store, note)
-				if err != nil {
+				var changeNote string
+				if params.Verify != nil {
+					changeNote = params.Verify.Handoff
+				} else if changeNote, err = ReadChangeNote(store, note); err != nil {
 					return ToolResult{}, err
 				}
 				base += fmt.Sprintf(ImplementationHandoffFmt, changeNote)
@@ -344,6 +356,9 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		result        Result
 		handoff       *spec.StageOutput
 	)
+	if params.Verify != nil {
+		diff = params.Verify.Diff
+	}
 	buildTask := func() (string, error) {
 		built := base
 		// A delegated pass gets the read-only memory slice: the curated
@@ -505,11 +520,14 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		code = 0
 	}
 	reviewStop := false
-	if workerRole == spec.Reviewer && stage == string(spec.Reviewer.Spec().Stage) && handoff != nil {
+	if workerRole == spec.Reviewer && stage == string(spec.Reviewer.Spec().Stage) && handoff != nil && params.Verify == nil {
 		reviewStop = w.deps.Loop.Record(runID, handoff.Outcome) > ReviewChangeLimit
 	}
 
 	details := map[string]any{"model": modelID, "exitCode": code}
+	if handoff != nil {
+		details["outcome"] = handoff.Outcome
+	}
 	if len(notes) > 0 {
 		details["notes"] = notes
 	}
