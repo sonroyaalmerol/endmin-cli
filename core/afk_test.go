@@ -300,3 +300,32 @@ func TestAwayComingBackBeforeTheModelChoseGivesTheQuestionBack(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAnswerTheModelGaveWhileTheUserWasAwayIsNotLearnedAsTheirs(t *testing.T) {
+	f := newAwayFixture(t, "high")
+	type result struct {
+		text string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		text, err := askUserTool(f.host).Run(t.Context(), json.RawMessage(`{"question":"Wine or a native shim?","options":["Windows Python under Wine","A shim for native Python"]}`))
+		done <- result{text, err}
+	}()
+	f.desk.last(t, &f.desk.shown, "Wine or a native shim?")
+	f.host.requestAway("on")
+	var got result
+	select {
+	case got = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the question on screen was not taken over")
+	}
+	if got.err != nil || !strings.HasPrefix(got.text, "Windows Python under Wine") || !strings.Contains(got.text, "a model chose this for them") {
+		t.Fatalf("ask_user = %q, %v; want the model's choice, marked as such", got.text, got.err)
+	}
+	f.host.listener.mu.Lock()
+	defer f.host.listener.mu.Unlock()
+	if len(f.host.listener.heard) != 0 {
+		t.Fatalf("heard %q, want nothing of the model's choice", f.host.listener.heard)
+	}
+}

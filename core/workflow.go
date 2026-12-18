@@ -245,6 +245,8 @@ type queueItem struct {
 type uiAnswer struct {
 	value string
 	ok    bool
+	// byModel says the model chose it while the user was away.
+	byModel bool
 }
 
 type Host struct {

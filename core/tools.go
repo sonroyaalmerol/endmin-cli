@@ -143,17 +143,24 @@ func askUserTool(h *Host) toolloop.Tool {
 				})
 			}
 			if ok && answer.ok {
-				// What the user picks shows what they prefer.
-				choice := "Asked: " + question
-				if len(input.Options) > 0 {
-					choice += "\nThe choices: " + strings.Join(input.Options, "; ")
+				// What the user picks shows what they prefer; what the model
+				// picked for them while they were away shows nothing of theirs.
+				if !answer.byModel {
+					choice := "Asked: " + question
+					if len(input.Options) > 0 {
+						choice += "\nThe choices: " + strings.Join(input.Options, "; ")
+					}
+					h.listener.hear(choice + "\nThe user answered: " + answer.value)
 				}
-				h.listener.hear(choice + "\nThe user answered: " + answer.value)
 				h.asked.answered(run, stage, question, answer.value)
-				if stage == workflow.StageDesign {
-					return answer.value + recordDecision, nil
+				value := answer.value
+				if answer.byModel {
+					value += answeredAway
 				}
-				return answer.value, nil
+				if stage == workflow.StageDesign {
+					return value + recordDecision, nil
+				}
+				return value, nil
 			}
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -167,6 +174,7 @@ const (
 	askedBeforeFmt = "The user answered this earlier in this run: %s\nGo on with that answer; do not ask it again."
 	askedEnoughFmt = "This stage has asked the user its %d questions, all it may. Decide the rest yourself: take the option you would recommend, and record it as decided by you, with why."
 	recordDecision = "\n\n(Record this under ## Decisions.)"
+	answeredAway   = "\n\n(The user is away: a model chose this for them. It is no preference of theirs; do not remember it as one.)"
 )
 
 // questions are what the user was asked in each run, so that a revision or

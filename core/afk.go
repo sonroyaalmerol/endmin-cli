@@ -320,7 +320,7 @@ func (h *Host) answerForUser(ctx context.Context, request uiRequest) (uiAnswer, 
 		return uiAnswer{}, false
 	}
 	h.decided(fmt.Sprintf("“%s”: %s. %s", about, request.Options[choice], strings.TrimSpace(reason)))
-	return uiAnswer{value: request.Options[choice], ok: true}, true
+	return uiAnswer{value: request.Options[choice], ok: true, byModel: true}, true
 }
 
 func (h *Host) decided(line string) {
