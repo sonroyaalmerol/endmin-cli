@@ -731,9 +731,9 @@ func (s *session) appendUser(text string, images []llm.Image) {
 	s.mu.Unlock()
 }
 
-func (s *session) appendAssistant(content string, calls []llm.ToolCall) {
+func (s *session) appendAssistant(content, reasoning string, calls []llm.ToolCall) {
 	s.mu.Lock()
-	s.history = append(s.history, llm.Message{Role: "assistant", Content: content, ToolCalls: slices.Clone(calls)})
+	s.history = append(s.history, llm.Message{Role: "assistant", Content: content, Reasoning: reasoning, ToolCalls: slices.Clone(calls)})
 	s.mu.Unlock()
 }
 
@@ -1112,7 +1112,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			}
 		}
 		calls := s.normalizeCalls(response.ToolCalls)
-		s.appendAssistant(response.Content, calls)
+		s.appendAssistant(response.Content, response.Reasoning, calls)
 		if len(calls) == 0 {
 			if response.FinishReason == "length" {
 				return acp.StopMaxTokens, nil

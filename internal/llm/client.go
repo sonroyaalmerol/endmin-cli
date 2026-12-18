@@ -143,6 +143,9 @@ type Message struct {
 	ToolCalls  []ToolCall
 	ToolCallID string
 	Name       string
+	// Reasoning is what the model thought before an assistant message, which
+	// some providers want back with it.
+	Reasoning string
 }
 
 type ChatRequest struct {
@@ -602,6 +605,9 @@ type wireMessage struct {
 	ToolCalls  []wireToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 	Name       string         `json:"name,omitempty"`
+	// ReasoningContent is sent, even empty, on every assistant message to a
+	// provider that wants its thinking back.
+	ReasoningContent *string `json:"reasoning_content,omitempty"`
 }
 
 // wireContentPart is the content-part form OpenRouter accepts cache_control
@@ -787,6 +793,9 @@ func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
 			ToolCallID: message.ToolCallID,
 			Name:       message.Name,
 		}
+		if compat.returnsReasoning && message.Role == "assistant" {
+			wire.ReasoningContent = &message.Reasoning
+		}
 		for _, call := range message.ToolCalls {
 			wire.ToolCalls = append(wire.ToolCalls, wireToolCall{
 				ID:       call.ID,
@@ -933,6 +942,11 @@ type providerCompat struct {
 	// sessionHeader names the header that carries the conversation, for
 	// providers that route by it.
 	sessionHeader string
+	// returnsReasoning sends each assistant message's thinking back as
+	// reasoning_content: DeepSeek's thinking mode refuses a request with tool
+	// calls it cannot match to its own output (endmin mints tool-call ids)
+	// unless it has them.
+	returnsReasoning bool
 }
 
 // isAnthropic reports whether the resolved profile speaks Anthropic's native
@@ -974,6 +988,8 @@ func resolveCompat(providerName string, provider spec.Provider, model string) pr
 		compat.supportsPromptCacheKey = true
 		compat.supportsPromptCacheRetention = true
 		compat.supportsReasoningEffort = true
+	case name == spec.ProviderDeepSeek || host == "api.deepseek.com":
+		compat.returnsReasoning = true
 	}
 	applyCompatOverrides(&compat, provider.Compat)
 	return compat

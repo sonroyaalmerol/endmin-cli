@@ -1879,3 +1879,34 @@ func TestOpenCodeGoIsToldTheConversation(t *testing.T) {
 		t.Fatalf("header = %q", got)
 	}
 }
+
+// DeepSeek's thinking mode refuses tool calls it cannot match to its own
+// output unless each assistant message carries its reasoning_content.
+func TestDeepSeekGetsReasoningBack(t *testing.T) {
+	srv, hts := newServer(t)
+	srv.replies = []string{`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`}
+	client, _ := testClient(t, hts.URL, nil)
+	client.Providers["deepseek"] = spec.Provider{BaseURL: hts.URL, Tools: spec.BoolPtr(true)}
+	client.Keys = keys{"test": testKey, "deepseek": testKey}
+	history := []llm.Message{
+		{Role: "user", Content: "list ."},
+		{Role: "assistant", Reasoning: "I should list it.", ToolCalls: []llm.ToolCall{{ID: "call_1", Name: "ls", Arguments: `{"path":"."}`}}},
+		{Role: "tool", ToolCallID: "call_1", Content: "a.txt"},
+		{Role: "assistant", Content: "One file."},
+		{Role: "user", Content: "thanks"},
+	}
+	for _, provider := range []string{"deepseek", "test"} {
+		if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: provider, Model: "m", Messages: history}); err != nil {
+			t.Fatal(provider, err)
+		}
+	}
+	for i, want := range []map[int]any{{1: "I should list it.", 3: ""}, {}} {
+		messages := srv.calls[i].Body["messages"].([]any)
+		for j, m := range messages {
+			got, sent := m.(map[string]any)["reasoning_content"]
+			if value, wanted := want[j]; sent != wanted || sent && got != value {
+				t.Errorf("request %d message %d reasoning_content = %v (sent %v), want %v (sent %v)", i, j, got, sent, value, wanted)
+			}
+		}
+	}
+}

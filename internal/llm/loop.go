@@ -561,6 +561,7 @@ func assistantMessage(response ChatResponse) Message {
 		Role:      "assistant",
 		Content:   response.Content,
 		ToolCalls: slices.Clone(response.ToolCalls),
+		Reasoning: response.Reasoning,
 	}
 }
 
