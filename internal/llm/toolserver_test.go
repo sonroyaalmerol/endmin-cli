@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // slowTools answers after release is closed.
@@ -45,5 +46,21 @@ func TestASlowCallGoesOnInTheBackground(t *testing.T) {
 	}
 	if again, err := tools.Call(t.Context(), "wait", json.RawMessage(`{"job":"`+job+`"}`), nil); err != nil || !again.IsError {
 		t.Fatalf("again = %+v, %v", again, err)
+	}
+}
+
+func TestAWorkerLoadsEveryToolEagerly(t *testing.T) {
+	server, err := testLoop(t, "http://127.0.0.1:0", t.TempDir(), spec.StageImplement, nil).Serve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := server.Tools()
+	if len(tools) == 0 {
+		t.Fatal("the worker has no tools")
+	}
+	for _, tool := range tools {
+		if !tool.Meta.AlwaysLoad {
+			t.Fatalf("worker tool %s is not loaded eagerly", tool.Name)
+		}
 	}
 }

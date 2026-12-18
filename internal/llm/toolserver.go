@@ -39,10 +39,12 @@ func (l *Loop) Serve() (*ToolServer, error) {
 	return &ToolServer{loop: l, schema: schema, index: index, specs: specs, done: make(chan struct{})}, nil
 }
 
+// Tools are all loaded eagerly: a worker's set is small, and only agy workers
+// are served this way.
 func (s *ToolServer) Tools() []MCPTool {
 	tools := make([]MCPTool, 0, len(s.specs))
 	for _, tool := range s.specs {
-		tools = append(tools, MCPTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters})
+		tools = append(tools, MCPTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters, Meta: MCPToolMeta{AlwaysLoad: true}})
 	}
 	return tools
 }
