@@ -142,10 +142,10 @@ func appContainerProcess(path string, argv []string, sid *windows.SID) (code int
 				// PowerShell can enumerate ancestors while resolving an absolute
 				// path. A drive rooted at the workspace avoids granting access to
 				// the user's profile or other parent directories. Importing the
-				// built-in module directly skips command auto-discovery.
+				// built-in modules directly skips command auto-discovery.
 				const setup = `try {
  [System.IO.Directory]::SetCurrentDirectory($env:ENDMIN_SANDBOX_CWD)
- Import-Module Microsoft.PowerShell.Management -ErrorAction Stop
+ Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility -ErrorAction Stop
  $null = New-PSDrive -Name Endmin -PSProvider FileSystem -Root $env:ENDMIN_SANDBOX_CWD -Scope Global -ErrorAction Stop
  Set-Location -LiteralPath 'Endmin:\' -ErrorAction Stop
  } catch { [Console]::Error.WriteLine("Cannot enter sandbox workspace $env:ENDMIN_SANDBOX_CWD ($($_.InvocationInfo.Line)): $_"); exit 125 }; `
