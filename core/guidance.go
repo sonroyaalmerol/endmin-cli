@@ -112,6 +112,11 @@ func (h *Host) settleTrust(ctx context.Context) bool {
 // follows; false when text runs no skill.
 func (h *Host) skillPrompt(text string) (string, bool) {
 	trimmed := strings.TrimSpace(text)
+	// $name runs a skill as in Codex; /name as in Claude Code.
+	if strings.HasPrefix(trimmed, "$") {
+		name, args, _ := strings.Cut(trimmed[1:], " ")
+		return h.guide.Invoke(name, args)
+	}
 	if !strings.HasPrefix(trimmed, "/") {
 		return "", false
 	}
