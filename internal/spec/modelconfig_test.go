@@ -283,6 +283,35 @@ func TestShellGuardConfigDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestHindsightConfigDefaultsAndValidation(t *testing.T) {
+	for _, cfg := range []spec.ModelConfig{{}, {Hindsight: &spec.Hindsight{}}} {
+		if got := cfg.HindsightConfig(); got.Mode != spec.GateWarn {
+			t.Fatalf("HindsightConfig() = %+v, want warn", got)
+		}
+	}
+	dir := t.TempDir()
+	for _, mode := range []string{spec.GateWarn, spec.GateOff} {
+		cfg, err := spec.LoadModelConfig(dir, json.RawMessage(`{"hindsight":{"mode":"`+mode+`"}}`))
+		if err != nil {
+			t.Fatalf("Load(%q) err = %v", mode, err)
+		}
+		if got := cfg.HindsightConfig().Mode; got != mode {
+			t.Fatalf("HindsightConfig().Mode = %q, want %q", got, mode)
+		}
+	}
+	writeFile(t, dir, `{"hindsight":{"mode":"off"}}`)
+	cfg, err := spec.LoadModelConfig(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.HindsightConfig().Mode; got != spec.GateOff {
+		t.Fatalf("file mode = %q, want off", got)
+	}
+	if _, err := spec.LoadModelConfig(dir, json.RawMessage(`{"hindsight":{"mode":"strict"}}`)); err == nil {
+		t.Fatal("accepted strict hindsight mode, want validation error")
+	}
+}
+
 func TestFastBreakerConfigDefaultsOverridesAndClamping(t *testing.T) {
 	got := (spec.ModelConfig{}).FastBreakerConfig()
 	want := spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStageDesign, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 768000}

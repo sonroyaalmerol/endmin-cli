@@ -59,6 +59,7 @@ type ModelConfig struct {
 	Scope            *ScopeConfig        `json:"scope,omitempty"`
 	Evidence         *EvidenceConfig     `json:"evidence,omitempty"`
 	ShellGuard       *ShellGuard         `json:"shellGuard,omitempty"`
+	Hindsight        *Hindsight          `json:"hindsight,omitempty"`
 	FastBreaker      *FastBreaker        `json:"fastBreaker,omitempty"`
 }
 
@@ -77,6 +78,11 @@ type EvidenceConfig struct {
 }
 
 type ShellGuard struct {
+	Mode string `json:"mode,omitempty"`
+}
+
+// Hindsight controls the learned tool-call rules: "warn" (default) or "off".
+type Hindsight struct {
 	Mode string `json:"mode,omitempty"`
 }
 
@@ -104,6 +110,7 @@ type layer struct {
 	Scope            *ScopeConfig         `json:"scope"`
 	Evidence         *EvidenceConfig      `json:"evidence"`
 	ShellGuard       *ShellGuard          `json:"shellGuard"`
+	Hindsight        *Hindsight           `json:"hindsight"`
 	FastBreaker      *FastBreaker         `json:"fastBreaker"`
 }
 
@@ -134,6 +141,17 @@ func (c ModelConfig) ShellGuardConfig() ShellGuard {
 	}
 	if c.ShellGuard.Mode != "" {
 		out.Mode = c.ShellGuard.Mode
+	}
+	return out
+}
+
+func (c ModelConfig) HindsightConfig() Hindsight {
+	out := Hindsight{Mode: GateWarn}
+	if c.Hindsight == nil {
+		return out
+	}
+	if c.Hindsight.Mode != "" {
+		out.Mode = c.Hindsight.Mode
 	}
 	return out
 }
@@ -295,6 +313,9 @@ func (c *ModelConfig) apply(raw []byte, subject string) error {
 	}
 	if l.ShellGuard != nil {
 		c.ShellGuard = l.ShellGuard
+	}
+	if l.Hindsight != nil {
+		c.Hindsight = l.Hindsight
 	}
 	if l.FastBreaker != nil {
 		c.FastBreaker = l.FastBreaker
@@ -618,6 +639,13 @@ func (c ModelConfig) Validate() error {
 		case "", GateStrict, GateWarn, GateOff:
 		default:
 			return fmt.Errorf("shellGuard: %q is not %q, %q or %q", c.ShellGuard.Mode, GateStrict, GateWarn, GateOff)
+		}
+	}
+	if c.Hindsight != nil {
+		switch c.Hindsight.Mode {
+		case "", GateWarn, GateOff:
+		default:
+			return fmt.Errorf("hindsight: %q is not %q or %q", c.Hindsight.Mode, GateWarn, GateOff)
 		}
 	}
 	if c.FastBreaker != nil {
