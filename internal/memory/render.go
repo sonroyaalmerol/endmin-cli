@@ -23,7 +23,7 @@ const blockOpen = "<persistent-memory>"
 // blockPrompt explains the contract to the model around the body. It is fixed
 // text so the block is deterministic and can be accounted for in the budget.
 var blockPrompt = prompt.New("memory/block", "<persistent-memory>\n"+
-	"What is remembered from earlier sessions, of the user and of this repository. Follow the rules; where one and the user's request differ, the request wins. Load a topic of the index with {{tool \"memory_read\"}} before working on its area.\n{{.Body}}</persistent-memory>", "Body")
+	"What is remembered from earlier sessions, of the user and of this repository. Follow the rules; where one and the user's request differ, the request wins, and where one and the rules of this session's workflow differ, the workflow's rules win. Load a topic of the index with {{tool \"memory_read\"}} before working on its area.\n{{.Body}}</persistent-memory>", "Body")
 
 // HasBlock reports whether text already carries a rendered block, which is what
 // the prompt and bridge paths use to keep from injecting memory twice.
