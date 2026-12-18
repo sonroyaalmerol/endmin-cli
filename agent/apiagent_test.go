@@ -997,3 +997,41 @@ func TestOnlySessionsWithoutAPromptAreReportedUnused(t *testing.T) {
 		t.Fatalf("unused = %v, want %v", unused, ids[1:])
 	}
 }
+
+func TestCallCutOffByTheOutputLimitIsNotRun(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{
+				ToolCalls: []llm.ToolCall{
+					{ID: "a", Name: "read", Arguments: `{"path":"a.go"}`},
+					{ID: "b", Name: "read", Arguments: `{}`},
+				},
+				FinishReason: "length",
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
+		return llm.MCPResult{Text: "file contents"}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := handler.Calls(); len(calls) != 1 {
+		t.Fatalf("mcp calls = %v, want only the complete call run", calls)
+	}
+	requests := comp.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(requests))
+	}
+	msgs := requests[1].Messages
+	last := msgs[len(msgs)-1]
+	if last.Role != "tool" || !strings.Contains(last.Content, "output limit") || last.ToolCallID != msgs[len(msgs)-3].ToolCalls[1].ID {
+		t.Fatalf("cut call answer = %+v", last)
+	}
+}

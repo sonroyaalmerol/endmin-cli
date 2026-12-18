@@ -38,6 +38,7 @@ const (
 	callIDPrefix         = "call_"
 	mcpTimeout           = 30 * time.Second
 	steerTimeout         = 5 * time.Second
+	cutCallText          = "error: not run: your reply reached the model's output limit before this call's arguments were complete. Send it again, shorter: point to files instead of quoting them, or split the content across calls."
 	// compactedToolPlaceholder replaces tool output outside the recent window
 	// once the prompt crosses the compaction watermark.
 	compactedToolPlaceholder = "[earlier tool output compacted]"
@@ -1119,9 +1120,18 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			}
 			return acp.StopEndTurn, nil
 		}
+		// A reply that ran out of tokens ends inside its last call, whose
+		// arguments are then incomplete: running it would act on nothing.
+		var cut []llm.ToolCall
+		if response.FinishReason == "length" {
+			calls, cut = calls[:len(calls)-1], calls[len(calls)-1:]
+		}
 		s.callTools(ctx, calls)
 		if err := ctx.Err(); err != nil {
 			return s.stopReason(err)
+		}
+		for _, call := range cut {
+			s.refuseCut(ctx, call)
 		}
 		if msgs := s.pullSteering(ctx); len(msgs) > 0 {
 			for _, msg := range msgs {
@@ -1396,6 +1406,17 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 	}
 	s.recordToolCall(ctx, call.Name, status, started, text)
 	return text, result.Images, true
+}
+
+// refuseCut answers a call the output limit cut off without running it.
+func (s *session) refuseCut(ctx context.Context, call llm.ToolCall) {
+	binding, _ := s.tool(call.Name)
+	title := "mcp_" + binding.server + "_" + call.Name
+	s.emitToolResult(call.ID, title, toolKind(call.Name), bridgeInput(binding.server, call.Name, json.RawMessage(`{}`)), cutCallText, true)
+	s.recordToolCall(ctx, call.Name, "error", time.Now(), cutCallText)
+	s.mu.Lock()
+	s.history = append(s.history, llm.Message{Role: "tool", ToolCallID: call.ID, Content: cutCallText})
+	s.mu.Unlock()
 }
 
 func (s *session) recordToolCall(ctx context.Context, name, status string, started time.Time, text string) {
