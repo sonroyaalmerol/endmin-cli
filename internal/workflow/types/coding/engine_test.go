@@ -1173,3 +1173,35 @@ func TestAReviewTheHarnessAsksForVerifiesTheHandoffAndDiffItIsGiven(t *testing.T
 		t.Fatalf("the reviewer should verify the handoff and diff it was given, not the saved ones, got %q", prompt)
 	}
 }
+
+func TestScopeTurnWarnsOncePerDriftAndJudgesEachCallOnce(t *testing.T) {
+	e := newEnv(t)
+	turn := &fakeScopeTurn{drift: true, reason: "does the work of another stage"}
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
+	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	before := len(e.messages())
+	for i := range 3 {
+		if block := e.scopeCheck(i); block != nil {
+			t.Fatalf("a warning must not block: %+v", block)
+		}
+		if i > 0 && strings.Contains(turn.lastCall().summary, fmt.Sprintf("./post%d", i-1)) {
+			t.Fatalf("check %d judged calls an earlier check found out of scope: %q", i, turn.lastCall().summary)
+		}
+	}
+	if turn.count() != 3 {
+		t.Fatalf("checks = %d, want 3", turn.count())
+	}
+	warned := 0
+	for _, notify := range e.fake.Notifies {
+		if strings.Contains(notify.Message, "Scope drift") {
+			warned++
+		}
+	}
+	if warned != 1 {
+		t.Fatalf("drift warnings = %d, want 1 for one streak", warned)
+	}
+	if steers := len(e.messages()) - before; steers != 3 {
+		t.Fatalf("steers = %d, want one per drift", steers)
+	}
+}

@@ -959,7 +959,9 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev adap
 		reason = "the agent left the stage work"
 	}
 	steer := fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason)
-	e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
+	if e.judgedScopeDrift(marker) {
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
+	}
 	if !e.recordScopeDrift(marker, cfg.Mode) {
 		e.host.SendUserMessage(steer, spec.SendOpts{DeliverAs: DeliverAsSteer})
 		return nil
@@ -982,7 +984,7 @@ func (e *Engine) checkScopeLater(ctx context.Context, label, stage, contract, ca
 		defer e.scopeBusy.Store(false)
 		defer cancel()
 		inScope, reason, err := e.cfg.ScopeTurn.Turn(ctx, stage, contract, calls)
-		if err != nil || inScope || ctx.Err() != nil {
+		if err != nil || ctx.Err() != nil {
 			return
 		}
 		// The stage may be over by now; what was said about it is then moot.
@@ -990,8 +992,15 @@ func (e *Engine) checkScopeLater(ctx context.Context, label, stage, contract, ca
 		if !live || workflow.Stages[marker.Stage].Name != stage || e.handedOff(marker) {
 			return
 		}
+		if inScope {
+			e.resetScopeDrift(marker)
+			return
+		}
 		reason = cmp.Or(strings.TrimSpace(reason), "the agent left the stage work")
-		e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
+		if e.judgedScopeDrift(marker) {
+			e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
+		}
+		e.recordScopeDrift(marker, spec.ScopeWarn)
 		e.host.SendUserMessage(fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason), spec.SendOpts{DeliverAs: DeliverAsSteer})
 	})
 }
@@ -1070,6 +1079,18 @@ func (st *scopeTurnState) advanceTurn(every int) {
 	}
 	st.turns = 0
 	st.due = true
+}
+
+// judgedScopeDrift drops the calls a check found out of scope, so the next
+// check judges only the work after it and not the same calls again. It says
+// whether the drift starts a streak, which is all the user needs to hear of:
+// the agent is steered on every one.
+func (e *Engine) judgedScopeDrift(marker spec.Marker) bool {
+	e.scopeMu.Lock()
+	defer e.scopeMu.Unlock()
+	st := e.scopeState(marker)
+	st.calls, st.changed = nil, nil
+	return st.drifts == 0
 }
 
 func (e *Engine) resetScopeDrift(marker spec.Marker) {
