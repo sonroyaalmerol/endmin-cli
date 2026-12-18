@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
+	"github.com/sonroyaalmerol/endmin-cli/internal/oauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -59,7 +61,7 @@ func (s *ConfigService) OAuthLogins() []OAuthLogin {
 		out = append(out, agyLogin{s})
 	}
 	if s.Store != nil {
-		out = append(out, &openRouterLogin{s: s})
+		out = append(out, &openRouterLogin{s: s}, &claudeOAuth{s: s}, &claudeOAuthToken{s: s})
 	}
 	return append(out, s.cloudflareLogins()...)
 }
@@ -88,8 +90,9 @@ const (
 )
 
 // renewers get a new token for the sign-ins of a provider.
-var renewers = map[string]func(ctx context.Context, g cloudflare.Grant) (cloudflare.Grant, error){
-	spec.ProviderCloudflare: cloudflare.OAuth{}.Renew,
+var renewers = map[string]func(ctx context.Context, g oauth.Grant) (oauth.Grant, error){
+	spec.ProviderClaudeOAuth: anthropic.OAuth{}.Renew,
+	spec.ProviderCloudflare:  cloudflare.OAuth{}.Renew,
 }
 
 // grantName is where the sign-in behind a provider's key is kept.
@@ -97,7 +100,7 @@ func grantName(secret string) string {
 	return grantPrefix + strings.TrimPrefix(secret, secretPrefix)
 }
 
-func (s *Store) grant(provider string) (g cloudflare.Grant, ok bool, err error) {
+func (s *Store) grant(provider string) (g oauth.Grant, ok bool, err error) {
 	err = s.db.View(func(tx *base.Tx) error {
 		raw, have := tx.Get(nsSecrets, grantPrefix+provider)
 		if !have {
@@ -113,7 +116,7 @@ func (s *Store) grant(provider string) (g cloudflare.Grant, ok bool, err error) 
 }
 
 // SetGrant keeps a sign-in of a provider. Its token is the provider's key.
-func (s *Store) SetGrant(provider string, g cloudflare.Grant) error {
+func (s *Store) SetGrant(provider string, g oauth.Grant) error {
 	name := ProviderSecretName(provider)
 	if err := checkSecretName(name); err != nil {
 		return err
@@ -160,7 +163,7 @@ func (s *Store) Renew(ctx context.Context, provider string) (err error) {
 	switch {
 	case err == nil:
 		return s.SetGrant(provider, renewed)
-	case time.Until(g.Expires) > 0 && !errors.Is(err, cloudflare.ErrEnded):
+	case time.Until(g.Expires) > 0 && !errors.Is(err, oauth.ErrEnded):
 		// What there is still works, and the next one tries again.
 		return nil
 	}
@@ -173,7 +176,8 @@ const (
 	CloudflareScopesSetting = "cloudflare.scopes"
 )
 
-const cloudflareWait = 20 * time.Second
+// signInWait bounds one sign-in exchange with a provider's token endpoint.
+const signInWait = 20 * time.Second
 
 var (
 	errNoAccount = errors.New("the token reaches no account")
@@ -226,7 +230,7 @@ func (cloudflareLogin) Explain(err error) string {
 
 // accounts finds out which account is meant, and connects to it with save.
 func (l cloudflareLogin) accounts(ctx context.Context, token string, ops bool, save func() error) (SignedIn, error) {
-	ctx, cancel := context.WithTimeout(ctx, cloudflareWait)
+	ctx, cancel := context.WithTimeout(ctx, signInWait)
 	defer cancel()
 	l.s.defaults()
 	client := &cloudflare.Client{Doer: l.s.Doer, Token: func(context.Context) (string, error) { return token, nil }}
@@ -236,7 +240,7 @@ func (l cloudflareLogin) accounts(ctx context.Context, token string, ops bool, s
 	}
 	connect := func(a cloudflare.Account) func(context.Context) (string, error) {
 		return func(ctx context.Context) (string, error) {
-			ctx, cancel := context.WithTimeout(ctx, cloudflareWait)
+			ctx, cancel := context.WithTimeout(ctx, signInWait)
 			defer cancel()
 			label := a.Name + " (Cloudflare)"
 			if err := client.MayUseModels(ctx, a.ID); errors.Is(err, cloudflare.ErrNotAllowed) {
@@ -334,7 +338,7 @@ func (l *cloudflareBrowser) Start(ctx context.Context) (link string, err error) 
 func (l *cloudflareBrowser) Wait(ctx context.Context) (string, error) { return l.attempt.Wait(ctx) }
 
 func (l *cloudflareBrowser) Complete(ctx context.Context, code string) (SignedIn, error) {
-	exchange, cancel := context.WithTimeout(ctx, cloudflareWait)
+	exchange, cancel := context.WithTimeout(ctx, signInWait)
 	defer cancel()
 	grant, err := l.attempt.Finish(exchange, code)
 	if err != nil {
