@@ -93,7 +93,7 @@ func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool
 	h.noteAway()
 	options := agent.SessionOptions{
 		Cwd:          h.opts.Cwd,
-		AddDirs:      slices.Clone(h.addDirs),
+		AddDirs:      h.sessionDirs(),
 		McpServers:   []acp.McpServer{h.bridge.server()},
 		SystemPrompt: h.withMemory(h.driver.systemPrompt()+h.primaryGuidance()+h.carriedFor(live), nil),
 		Mode:         ModeDefault,
@@ -126,6 +126,7 @@ func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool
 	if chosen != "" {
 		h.configureFallbacks(ctx, session, list, chosen)
 	}
+	h.sess.setPool(h.primaryList())
 	profile := hr.profileOf()
 	if profile != nil {
 		if err := h.checkFallback(ctx, profile, offsets[hr]); err != nil {
@@ -380,36 +381,23 @@ func (h *Host) pollFallback(ctx context.Context, profile *agent.AgyProfile, offs
 }
 
 type runDefaults struct {
-	model             string
-	effort            string
-	addDirs           []string
-	permissionTimeout time.Duration
-	cancelGrace       time.Duration
-	steeringMode      string
-	followUpMode      string
-	workflowType      string
+	model        string
+	effort       string
+	addDirs      []string
+	workflowType string
 }
 
 type settingValues struct {
-	effort            string
-	addDirs           []string
-	permissionTimeout time.Duration
-	cancelGrace       time.Duration
-	steeringMode      string
-	followUpMode      string
-	workflowType      string
+	addDirs      []string
+	workflowType string
 }
 
 func resolveRunDefaults(task Task, opt options, values settingValues) runDefaults {
 	return runDefaults{
-		model:             firstNonEmpty(task.Model, opt.model),
-		effort:            firstNonEmpty(task.Effort, opt.effort, values.effort),
-		addDirs:           base.NormalizeDirs(opt.addDirs, values.addDirs, task.AddDirs),
-		permissionTimeout: firstDuration(opt.permissionTimeout, values.permissionTimeout, agent.DefaultPermissionTimeout),
-		cancelGrace:       firstDuration(opt.cancelGrace, values.cancelGrace, agent.DefaultCancelGrace),
-		steeringMode:      values.steeringMode,
-		followUpMode:      values.followUpMode,
-		workflowType:      resolveWorkflowType(task, values.workflowType),
+		model:        firstNonEmpty(task.Model, opt.model),
+		effort:       firstNonEmpty(task.Effort, opt.effort),
+		addDirs:      base.NormalizeDirs(opt.addDirs, values.addDirs, task.AddDirs),
+		workflowType: resolveWorkflowType(task, values.workflowType),
 	}
 }
 
@@ -432,28 +420,54 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func firstDuration(values ...time.Duration) time.Duration {
-	for _, value := range values {
-		if value > 0 {
-			return value
-		}
-	}
-	return 0
-}
-
 func (c *Core) settingValues() settingValues {
 	if c.opts.settings == nil {
 		return settingValues{}
 	}
 	return settingValues{
-		effort:            c.settingString("default.effort"),
-		addDirs:           c.settingList("add_dirs"),
-		permissionTimeout: c.settingDuration("permission.timeout"),
-		cancelGrace:       c.settingDuration("cancel.grace"),
-		steeringMode:      c.settingString("queue.steeringMode"),
-		followUpMode:      c.settingString("queue.followUpMode"),
-		workflowType:      c.settingString("default.workflow"),
+		addDirs:      c.settingList("add_dirs"),
+		workflowType: c.settingString("default.workflow"),
 	}
+}
+
+// cancelGraceNow and permissionTimeoutNow are read whenever a runtime needs
+// them: a flag wins, then the setting as it is now; zero is the default.
+func (c *Core) cancelGraceNow() time.Duration {
+	if c.opts.cancelGrace > 0 || c.opts.settings == nil {
+		return c.opts.cancelGrace
+	}
+	return c.settingDuration("cancel.grace")
+}
+
+func (c *Core) permissionTimeoutNow() time.Duration {
+	if c.opts.permissionTimeout > 0 || c.opts.settings == nil {
+		return c.opts.permissionTimeout
+	}
+	return c.settingDuration("permission.timeout")
+}
+
+// settingDirs are the directories of the add_dirs setting as it is now.
+func (c *Core) settingDirs() []string {
+	if c.opts.settings == nil {
+		return nil
+	}
+	return c.settingList("add_dirs")
+}
+
+// defaultEffort is the default thinking level as the settings hold it now.
+func (c *Core) defaultEffort() string {
+	if c.opts.settings == nil {
+		return ""
+	}
+	return c.settingString("default.effort")
+}
+
+// queueModes are the steering and follow-up modes as the settings hold them now.
+func (c *Core) queueModes() (string, string) {
+	if c.opts.settings == nil {
+		return "", ""
+	}
+	return c.settingString("queue.steeringMode"), c.settingString("queue.followUpMode")
 }
 
 func (c *Core) settingString(key string) string {

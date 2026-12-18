@@ -12,7 +12,6 @@ import (
 	"maps"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 )
@@ -161,10 +160,12 @@ func (r backendCommandRunner) Run(ctx context.Context, name string, args []strin
 // which runtime serves a model and how to start it, and never learns which
 // transport answered.
 type runtimeManager struct {
-	core    *Core
-	reg     *agent.BackendRegistry
-	runID   string
-	cwd     string
+	core  *Core
+	reg   *agent.BackendRegistry
+	runID string
+	cwd   string
+	// addDirs are the run's own directories; those of the add_dirs setting
+	// join them as it is when a runtime starts.
 	addDirs []string
 	// onStart, when set, receives every runtime this manager starts, both during
 	// workflow.New and later when a stage switches models. It is how the run
@@ -176,6 +177,11 @@ type runtimeManager struct {
 }
 
 var _ RuntimeManager = (*runtimeManager)(nil)
+
+// dirs are the run's directories with those of the add_dirs setting now.
+func (m *runtimeManager) dirs() []string {
+	return base.NormalizeDirs(m.addDirs, m.core.settingDirs())
+}
 
 // Resolve maps a model key to the runtime that serves it and the model id the
 // transport expects.
@@ -202,7 +208,7 @@ func (m *runtimeManager) Start(ctx context.Context, runtimeKey string, modelKey 
 	if err != nil {
 		return RuntimeHandle{}, err
 	}
-	rt, err := m.core.newRuntimeFromSpec(ctx, spec, m.cwd, m.addDirs)
+	rt, err := m.core.newRuntimeFromSpec(ctx, spec, m.cwd, m.dirs())
 	if err != nil {
 		if spec.Cleanup != nil {
 			spec.Cleanup()
@@ -386,7 +392,7 @@ func (m *runtimeManager) runtimeEnv() agent.RuntimeEnv {
 		AgentDir:    m.core.opts.agentDir,
 		Home:        m.core.opts.home,
 		Cwd:         m.cwd,
-		AddDirs:     slices.Clone(m.addDirs),
+		AddDirs:     m.dirs(),
 		Env:         m.core.env(),
 		AgentSpec:   AgentSpec(),
 		ModelConfig: m.core.modelConfigLoader(),
@@ -412,7 +418,6 @@ func profileForSpec(spec agent.RuntimeSpec) *agent.AgyProfile {
 // spec. It is the single place a run turns a runtime key into a process, so api,
 // antigravity and acp runtimes are started identically.
 func (c *Core) newRuntimeFromSpec(ctx context.Context, spec agent.RuntimeSpec, cwd string, addDirs []string) (*agent.Runtime, error) {
-	defaults := resolveRunDefaults(Task{}, c.opts, c.settingValues())
 	starter := spec.Starter
 	if starter == nil {
 		// A backend that brings no starter of its own (antigravity) uses the
@@ -428,23 +433,23 @@ func (c *Core) newRuntimeFromSpec(ctx context.Context, spec agent.RuntimeSpec, c
 		unused = c.noteUnusedSessions
 	}
 	return agent.New(ctx, agent.Options{
-		Unused:            unused,
-		Path:              spec.Path,
-		Args:              spec.Args,
-		RawArgs:           spec.RawArgs,
-		Dir:               cwd,
-		Env:               c.subprocessEnv(spec.Env),
-		ScratchDir:        scratchDir,
-		AddDirs:           addDirs,
-		Agent:             spec.Agent,
-		GeminiDir:         spec.GeminiDir,
-		LogFile:           spec.LogFile,
-		ExpectVersion:     spec.ExpectVersion,
-		Starter:           starter,
-		FileSystem:        c.opts.fileSystem,
-		CancelGrace:       defaults.cancelGrace,
-		PermissionTimeout: defaults.permissionTimeout,
-		Logger:            c.opts.logger,
+		Unused:               unused,
+		Path:                 spec.Path,
+		Args:                 spec.Args,
+		RawArgs:              spec.RawArgs,
+		Dir:                  cwd,
+		Env:                  c.subprocessEnv(spec.Env),
+		ScratchDir:           scratchDir,
+		AddDirs:              addDirs,
+		Agent:                spec.Agent,
+		GeminiDir:            spec.GeminiDir,
+		LogFile:              spec.LogFile,
+		ExpectVersion:        spec.ExpectVersion,
+		Starter:              starter,
+		FileSystem:           c.opts.fileSystem,
+		CancelGraceNow:       c.cancelGraceNow,
+		PermissionTimeoutNow: c.permissionTimeoutNow,
+		Logger:               c.opts.logger,
 	})
 }
 

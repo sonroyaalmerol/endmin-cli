@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -597,5 +599,88 @@ func TestTheModelPoolsFollowTheSettingsMidRun(t *testing.T) {
 	primary = []string{"antigravity/c"}
 	if list := f.host.primaryList(); len(list) != 1 || list[0] != "antigravity/c" {
 		t.Fatalf("primary list after the change = %v, want [antigravity/c]", list)
+	}
+}
+
+func TestAChangedPrimaryPoolMovesTheOpenStageAtItsNextTurn(t *testing.T) {
+	log := &eventLog{}
+	primary := []string{"antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-low"}
+	f := newFixture(t, func(opts *Options) {
+		opts.Events = log.sink
+		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(primary)() }
+	})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
+		t.Fatal(err)
+	}
+	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "stage start")
+	f.host.SendUserMessage("first", coding.SendOpts{})
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 1 && f.host.IsIdle() }, "the first turn")
+	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "an unchanged pool")
+
+	primary = []string{"antigravity/gemini-4-neon-low"}
+	f.host.SendUserMessage("second", coding.SendOpts{})
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the second turn")
+	expectModel(t, f.host, "antigravity/gemini-4-neon-low", "the changed pool")
+	log.find(t, "Research: switching antigravity/gemini-4-neon-high → antigravity/gemini-4-neon-low (the model settings changed)")
+}
+
+func TestTheEffortFollowsTheDefaultUntilTheRunSetsItsOwn(t *testing.T) {
+	effort := "low"
+	f := newFixture(t, func(opts *Options) {
+		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
+		opts.EffortNow = func() string { return effort }
+	})
+	if got := f.host.Current().Thinking; got != "low" {
+		t.Fatalf("thinking = %q, want the default", got)
+	}
+	effort = "high"
+	if got := f.host.Current().Thinking; got != "high" {
+		t.Fatalf("thinking = %q, want the changed default", got)
+	}
+	f.host.SetThinking("medium")
+	effort = "low"
+	if got := f.host.Current().Thinking; got != "medium" {
+		t.Fatalf("thinking = %q, want the run's own level", got)
+	}
+}
+
+func TestTheQueueModesFollowTheSettingsUntilTheRunSetsItsOwn(t *testing.T) {
+	steer := "all"
+	f := newFixture(t, func(opts *Options) {
+		opts.QueueModes = func() (string, string) { return steer, "" }
+	})
+	if got, _ := f.host.queue.modes(); got != DeliveryAll {
+		t.Fatalf("steering = %q, want the setting", got)
+	}
+	steer = "one-at-a-time"
+	if got, _ := f.host.queue.modes(); got != DeliveryOneAtATime {
+		t.Fatalf("steering = %q, want the changed setting", got)
+	}
+	if err := f.host.SetSteeringMode("all"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.host.queue.modes(); got != DeliveryAll {
+		t.Fatalf("steering = %q, want the run's own mode", got)
+	}
+}
+
+func TestTheWorkspaceFollowsTheAddDirsSetting(t *testing.T) {
+	extra := t.TempDir()
+	var dirs []string
+	f := newFixture(t, func(opts *Options) {
+		opts.AddDirsNow = func() []string { return dirs }
+	})
+	input := map[string]any{"path": filepath.Join(extra, "a.txt")}
+	if set, err := f.host.workspaceFor("read", input); err == nil && set.root == base.ResolveLenient(extra) {
+		t.Fatal("a directory outside the run is a workspace before the setting names it")
+	}
+	dirs = []string{extra}
+	set, err := f.host.workspaceFor("read", input)
+	if err != nil || set.root != base.ResolveLenient(extra) {
+		t.Fatalf("a directory the setting names now: %+v %v", set.root, err)
+	}
+	if !slices.Contains(f.host.sessionDirs(), base.ResolveLenient(extra)) && !slices.Contains(f.host.sessionDirs(), extra) {
+		t.Fatalf("session dirs = %v, want %s", f.host.sessionDirs(), extra)
 	}
 }

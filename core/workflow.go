@@ -100,10 +100,13 @@ type Options struct {
 	// Previews shows the user what the session builds; nil shows nothing.
 	Previews preview.ForRun
 	// GitHub is GitHub as the user; nil reaches none.
-	GitHub        adapter.GitHub
-	AgentDir      string
-	Cwd           string
-	AddDirs       []string
+	GitHub   adapter.GitHub
+	AgentDir string
+	Cwd      string
+	AddDirs  []string
+	// AddDirsNow, when set, are the directories of the add_dirs setting as it
+	// is now; they join AddDirs.
+	AddDirsNow    func() []string
 	Model         string
 	Pin           string
 	Effort        string
@@ -149,10 +152,16 @@ type Options struct {
 	// Registry is the single provider registry every model is resolved through.
 	// It is handed to the engine (and through it to workers) so api, antigravity
 	// and acp models behave identically above the transport.
-	Registry     *agent.BackendRegistry
-	Resume       *HostResume
+	Registry *agent.BackendRegistry
+	Resume   *HostResume
+	// EffortNow, when set, is the default thinking level as the settings
+	// hold it now; the run follows it until it sets its own Effort.
+	EffortNow    func() string
 	SteeringMode string
 	FollowUpMode string
+	// QueueModes, when set, are the steering and follow-up modes as the
+	// settings hold them now; the run follows them where it set none itself.
+	QueueModes   func() (steer, follow string)
 	WorkflowType string
 	// Metrics collects token, cost and runtime telemetry; nil lets the host
 	// create one backed by its own run store.
@@ -260,7 +269,10 @@ type Host struct {
 	metricsStore  endminworkflow.Store
 	metricsOpened bool
 
-	addDirs    []string
+	// dirsMu guards the directories and workspace tools, which follow the
+	// add_dirs and shell guard settings; see workspaceSets.
+	dirsMu     sync.Mutex
+	dirsKey    string
 	workspaces []workspaceSet
 	agentRoot  string
 
@@ -394,11 +406,11 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if opts.UITimeout <= 0 {
 		opts.UITimeout = defaultUITimeout
 	}
-	steerMode, err := ParseDeliveryMode(opts.SteeringMode)
+	steerMode, err := explicitDeliveryMode(opts.SteeringMode)
 	if err != nil {
 		return nil, err
 	}
-	followMode, err := ParseDeliveryMode(opts.FollowUpMode)
+	followMode, err := explicitDeliveryMode(opts.FollowUpMode)
 	if err != nil {
 		return nil, err
 	}
@@ -432,11 +444,10 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		log:           opts.Logger,
 		driver:        &flowDriver{},
 		declinedTypes: map[string]bool{},
-		addDirs:       base.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
 		agentRoot:     base.ResolveLenient(agentDir),
 		driverDone:    make(chan struct{}),
-		queue:         &runQueue{wake: make(chan struct{}, 1), steered: make(chan struct{}, 1), idle: closedChannel(), steerMode: steerMode, followMode: followMode},
-		sess:          &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, pin: opts.Pin},
+		queue:         &runQueue{wake: make(chan struct{}, 1), steered: make(chan struct{}, 1), idle: closedChannel(), steerMode: steerMode, followMode: followMode, liveModes: liveQueueModes(opts.QueueModes)},
+		sess:          &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, effortNow: opts.EffortNow, pin: opts.Pin},
 		tools:         &toolState{},
 		ui:            &uiWaiters{wait: map[string]chan uiAnswer{}},
 		perms:         &permSeen{callIDs: map[string]struct{}{}},
@@ -450,7 +461,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		host.runtimes[primaryRuntimeKey] = &hostRuntime{profile: opts.AgentProfile, rt: rt}
 		host.runtimeOrder = append(host.runtimeOrder, primaryRuntimeKey)
 	}
-	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideReadable, llm.AskShell(host))
+	host.workspaceSets()
 	if err := host.openMemory(ctx); err != nil {
 		return nil, err
 	}
@@ -1048,6 +1059,10 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 		}
 		h.queue.setActive(session)
 	}
+	if next := h.followSettings(ctx, session); next != session {
+		session = next
+		h.queue.setActive(session)
+	}
 	stage, live := h.sess.stageInfo()
 	list := h.primaryList()
 	original := text
@@ -1137,6 +1152,49 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	h.learnFromTurn()
 	h.maybeConsolidateMemory()
 	return nil
+}
+
+// followSettings brings the open session in line with settings changed since
+// it started, before its next turn: a changed primary pool moves it to the
+// pool's first usable model, and the thinking level follows the default
+// unless the run chose its own. It returns the session to prompt.
+func (h *Host) followSettings(ctx context.Context, session *agent.Session) *agent.Session {
+	list := h.primaryList()
+	if h.sess.poolChanged(list) {
+		if next, ok := h.firstUsable(list); ok && next != session.Model() {
+			stage, live := h.sess.stageInfo()
+			if h.serves(h.activeRuntime(), next) {
+				h.Notify(LevelInfo, fmt.Sprintf("%s: switching %s → %s (the model settings changed)", stageTitle(stage, live), session.Model(), next))
+				if err := h.setTurnModel(ctx, session, next); err != nil {
+					h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
+				}
+			} else if switched, err := h.switchSession(ctx, next, "the model settings changed"); err != nil {
+				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
+			} else {
+				session = switched
+			}
+		}
+	}
+	if want := h.sess.desiredEffort(); want != "" && want != session.Effort() {
+		setCtx, cancel := context.WithTimeout(ctx, defaultTimeout)
+		err := session.SetEffort(setCtx, want)
+		cancel()
+		if err != nil {
+			h.log.Debug("workflow: follow the effort setting", "effort", want, "error", err)
+		} else if session.Effort() == want {
+			h.emit(EventEffortUpdate, session.ID(), map[string]any{"effort": want})
+		}
+	}
+	return session
+}
+
+func (h *Host) firstUsable(list []string) (string, bool) {
+	for _, model := range list {
+		if model != "" && h.usable(model) {
+			return model, true
+		}
+	}
+	return "", false
 }
 
 func promptErrorText(promptErr error, message string) string {
@@ -1275,7 +1333,39 @@ func (h *Host) setEntries(entries []coding.Entry) (int, bool) {
 }
 
 func (h *Host) paths() (string, []string) {
-	return h.opts.Cwd, h.addDirs
+	return h.opts.Cwd, h.sessionDirs()
+}
+
+// workDirs are the run's directories besides its working directory: its own
+// and those of the add_dirs setting as it is now.
+func (h *Host) workDirs() []string {
+	dirs := slices.Clone(h.opts.AddDirs)
+	if h.opts.AddDirsNow != nil {
+		dirs = append(dirs, h.opts.AddDirsNow()...)
+	}
+	return base.NormalizeDirs(dirs)
+}
+
+// sessionDirs are the directories an agent session may use besides the
+// working directory: the work directories and the agent directory.
+func (h *Host) sessionDirs() []string {
+	return base.NormalizeDirs(append(h.workDirs(), h.opts.AgentDir))
+}
+
+// workspaceSets are the workspace tools for the directories and shell guard
+// the settings hold now, built again only when either changed.
+func (h *Host) workspaceSets() []workspaceSet {
+	dirs := h.workDirs()
+	guard := h.models().ShellGuardConfig().Mode
+	key := guard + "\x00" + strings.Join(dirs, "\x00")
+	h.dirsMu.Lock()
+	defer h.dirsMu.Unlock()
+	if h.workspaces != nil && key == h.dirsKey {
+		return h.workspaces
+	}
+	h.workspaces = newWorkspaceSets(h.log, h.opts.Cwd, h.opts.AgentDir, dirs, guard, h.outsideReadable, llm.AskShell(h))
+	h.dirsKey = key
+	return h.workspaces
 }
 
 func (h *Host) markPermission(callID string) {
@@ -1500,6 +1590,35 @@ func ParseDeliveryMode(value string) (DeliveryMode, error) {
 		return DeliveryAll, nil
 	default:
 		return "", ErrDeliveryMode
+	}
+}
+
+// explicitDeliveryMode is a mode the run chose; empty stays empty, which
+// follows the settings.
+func explicitDeliveryMode(value string) (DeliveryMode, error) {
+	if value == "" {
+		return "", nil
+	}
+	return ParseDeliveryMode(value)
+}
+
+// liveQueueModes reads the queue modes from the settings when they are asked
+// for; a value that does not parse counts as unset.
+func liveQueueModes(read func() (string, string)) func() (DeliveryMode, DeliveryMode) {
+	if read == nil {
+		return nil
+	}
+	return func() (DeliveryMode, DeliveryMode) {
+		steer, follow := read()
+		steerMode, err := ParseDeliveryMode(steer)
+		if err != nil {
+			steerMode = ""
+		}
+		followMode, err := ParseDeliveryMode(follow)
+		if err != nil {
+			followMode = ""
+		}
+		return steerMode, followMode
 	}
 }
 

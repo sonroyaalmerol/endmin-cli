@@ -350,6 +350,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		return nil, err
 	}
 	addDirs := defaults.addDirs
+	ownDirs := base.NormalizeDirs(c.opts.addDirs, task.AddDirs)
 	runCtx, runCancel := context.WithCancel(context.WithoutCancel(ctx))
 	run, err := c.newRun(runCtx, cwd, addDirs, defaults)
 	if err != nil {
@@ -394,7 +395,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		reg:     reg,
 		runID:   run.id,
 		cwd:     cwd,
-		addDirs: addDirs,
+		addDirs: ownDirs,
 	}
 	rm.setCallback(func(rt *agent.Runtime) {
 		startedMu.Lock()
@@ -412,12 +413,13 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	hostOpts := Options{
 		AgentDir:      c.opts.agentDir,
 		Cwd:           cwd,
-		AddDirs:       addDirs,
+		AddDirs:       ownDirs,
+		AddDirsNow:    c.settingDirs,
 		Model:         run.model,
 		Pin:           task.Pin,
 		Effort:        run.effort,
-		SteeringMode:  defaults.steeringMode,
-		FollowUpMode:  defaults.followUpMode,
+		QueueModes:    c.queueModes,
+		EffortNow:     c.defaultEffort,
 		BridgeCommand: c.opts.bridge,
 		Logger:        c.opts.logger,
 		Events:        run.workflowEvent,

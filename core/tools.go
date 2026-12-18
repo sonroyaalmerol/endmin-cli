@@ -391,7 +391,7 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, 
 
 func (h *Host) cwdWorkspace() (workspaceSet, bool) {
 	root := h.cwdRoot()
-	for _, set := range h.workspaces {
+	for _, set := range h.workspaceSets() {
 		if set.root == root {
 			return set, true
 		}
@@ -486,7 +486,7 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	if h.agentRoot != "" && basepkg.Within(h.agentRoot, resolved) {
 		return workspaceSet{}, fmt.Errorf("%w: %s; use workflow_read", ErrAgentDirPath, path)
 	}
-	for _, candidate := range h.workspaces {
+	for _, candidate := range h.workspaceSets() {
 		if basepkg.Within(candidate.root, resolved) {
 			return candidate, nil
 		}
@@ -523,7 +523,7 @@ func (h *Host) outsideReadable(resolved string) bool {
 	if h.agentRoot != "" && basepkg.Within(h.agentRoot, resolved) {
 		return false
 	}
-	for _, set := range h.workspaces {
+	for _, set := range h.workspaceSets() {
 		if basepkg.Within(set.root, resolved) {
 			return false
 		}

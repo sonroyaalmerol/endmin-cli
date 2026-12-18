@@ -67,9 +67,14 @@ type Options struct {
 	Buffer            int
 	CancelGrace       time.Duration
 	PermissionTimeout time.Duration
-	InitTimeout       time.Duration
-	ExpectVersion     string
-	Logger            *slog.Logger
+	// CancelGraceNow and PermissionTimeoutNow, when set, are asked each time
+	// the value is needed, so a change in the settings applies to a runtime
+	// that is already running. A zero answer means the default.
+	CancelGraceNow       func() time.Duration
+	PermissionTimeoutNow func() time.Duration
+	InitTimeout          time.Duration
+	ExpectVersion        string
+	Logger               *slog.Logger
 	// Unused is told, once the agent has exited, of the sessions it created
 	// that were never prompted.
 	Unused func(sessions []string)
@@ -79,7 +84,7 @@ type Runtime struct {
 	proc *acp.Process
 	bus  *base.Bus[Event]
 
-	cancelGrace time.Duration
+	cancelGrace func() time.Duration
 	logger      *slog.Logger
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -189,6 +194,21 @@ func scratchEnv(env []string, dir string) []string {
 	return append(out, "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir)
 }
 
+// durationNow is a duration read when it is needed: from now when it is set,
+// else fixed; zero or less means fallback.
+func durationNow(now func() time.Duration, fixed, fallback time.Duration) func() time.Duration {
+	return func() time.Duration {
+		value := fixed
+		if now != nil {
+			value = now()
+		}
+		if value <= 0 {
+			return fallback
+		}
+		return value
+	}
+}
+
 func New(ctx context.Context, opts Options) (*Runtime, error) {
 	if opts.CancelGrace <= 0 {
 		opts.CancelGrace = DefaultCancelGrace
@@ -202,7 +222,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	r := &Runtime{
 		bus:         base.NewBus[Event](opts.Buffer),
-		cancelGrace: opts.CancelGrace,
+		cancelGrace: durationNow(opts.CancelGraceNow, opts.CancelGrace, DefaultCancelGrace),
 		logger:      opts.Logger,
 		ctx:         ctx,
 		cancel:      cancel,
@@ -211,7 +231,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		unused:      opts.Unused,
 		blank:       make(map[string]struct{}),
 	}
-	r.perms = newPermissionBroker(opts.PermissionTimeout, ctx.Done(), r.emit)
+	r.perms = newPermissionBroker(durationNow(opts.PermissionTimeoutNow, opts.PermissionTimeout, DefaultPermissionTimeout), ctx.Done(), r.emit)
 	r.SetPolicy(opts.Policy)
 	env := opts.Env
 	if opts.ScratchDir != "" {

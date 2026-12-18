@@ -412,7 +412,7 @@ func (s *Session) Cancel(ctx context.Context) error {
 	if done == nil {
 		return nil
 	}
-	timer := time.NewTimer(s.rt.cancelGrace)
+	timer := time.NewTimer(s.rt.cancelGrace())
 	defer timer.Stop()
 	select {
 	case <-done:

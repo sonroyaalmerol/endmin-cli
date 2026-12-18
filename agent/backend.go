@@ -610,7 +610,7 @@ type pendingPermission struct {
 }
 
 type permissionBroker struct {
-	timeout time.Duration
+	timeout func() time.Duration
 	done    <-chan struct{}
 	emit    func(Event)
 
@@ -621,7 +621,7 @@ type permissionBroker struct {
 	closed  bool
 }
 
-func newPermissionBroker(timeout time.Duration, done <-chan struct{}, emit func(Event)) *permissionBroker {
+func newPermissionBroker(timeout func() time.Duration, done <-chan struct{}, emit func(Event)) *permissionBroker {
 	return &permissionBroker{
 		timeout: timeout,
 		done:    done,
@@ -662,7 +662,7 @@ func (b *permissionBroker) ask(ctx context.Context, requestID string, req Permis
 			Options:   pending.options,
 		},
 	})
-	timer := time.NewTimer(b.timeout)
+	timer := time.NewTimer(b.timeout())
 	defer timer.Stop()
 	select {
 	case outcome := <-pending.ch:

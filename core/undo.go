@@ -88,7 +88,7 @@ type changeLog struct {
 // recorded is the session's workspace as /undo knows it, opened once.
 func (h *Host) recorded(ctx context.Context) *snapshots.Workspace {
 	h.changes.open.Do(func() {
-		dirs := append([]string{h.opts.Cwd}, h.opts.AddDirs...)
+		dirs := append([]string{h.opts.Cwd}, h.workDirs()...)
 		workspace, err := snapshots.OpenWorkspace(context.WithoutCancel(ctx), h.opts.AgentDir, dirs, h.opts.Env)
 		if err != nil {
 			h.log.Warn("undo: open the snapshots", "error", err)

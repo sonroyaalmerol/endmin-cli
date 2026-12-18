@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -58,7 +59,7 @@ func newBenchRuntime(tb testing.TB) (*Runtime, *Session) {
 		done:     done,
 		sessions: make(map[string]*Session),
 	}
-	rt.perms = newPermissionBroker(DefaultPermissionTimeout, done, rt.emit)
+	rt.perms = newPermissionBroker(func() time.Duration { return DefaultPermissionTimeout }, done, rt.emit)
 	rt.SetPolicy(PolicyFunc(func(context.Context, PermissionRequest) (Decision, error) {
 		return Decision{Verdict: VerdictAllow}, nil
 	}))

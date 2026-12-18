@@ -37,8 +37,11 @@ type runQueue struct {
 	notice     string
 	guardHits  int
 	tools      int
+	// steerMode and followMode are what the run chose for itself; empty
+	// follows liveModes, the settings as they are now.
 	steerMode  DeliveryMode
 	followMode DeliveryMode
+	liveModes  func() (steer, follow DeliveryMode)
 	claimed    *queueItem
 	// running is true from next to release: while the driver holds an item.
 	running bool
@@ -103,9 +106,10 @@ func (q *runQueue) next() (queueItem, bool) {
 	q.items[0] = queueItem{}
 	q.items = q.items[1:]
 	if item.user && !item.governance && !isCommandText(item.text) {
-		mode := normalizeDeliveryMode(q.followMode)
+		steer, follow := q.modesLocked()
+		mode := follow
 		if item.steer {
-			mode = normalizeDeliveryMode(q.steerMode)
+			mode = steer
 		}
 		if mode == DeliveryAll {
 			texts := []string{item.text}
@@ -287,7 +291,7 @@ func (q *runQueue) takeSteer(sessionID string) []string {
 		return nil
 	}
 	count := 1
-	if normalizeDeliveryMode(q.steerMode) == DeliveryAll {
+	if steer, _ := q.modesLocked(); steer == DeliveryAll {
 		count = 0
 		for index+count < len(q.items) {
 			item := q.items[index+count]
@@ -355,7 +359,21 @@ func (q *runQueue) setFollowUpMode(mode DeliveryMode) {
 func (q *runQueue) modes() (DeliveryMode, DeliveryMode) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return normalizeDeliveryMode(q.steerMode), normalizeDeliveryMode(q.followMode)
+	return q.modesLocked()
+}
+
+func (q *runQueue) modesLocked() (DeliveryMode, DeliveryMode) {
+	steer, follow := q.steerMode, q.followMode
+	if (steer == "" || follow == "") && q.liveModes != nil {
+		liveSteer, liveFollow := q.liveModes()
+		if steer == "" {
+			steer = liveSteer
+		}
+		if follow == "" {
+			follow = liveFollow
+		}
+	}
+	return normalizeDeliveryMode(steer), normalizeDeliveryMode(follow)
 }
 
 func (q *runQueue) hasPendingPrompt() bool {
@@ -483,11 +501,17 @@ type sessionState struct {
 	live      bool
 	mode      string
 	model     string
+	// effort is the level the run chose for itself; empty follows
+	// effortNow, the default in the settings as it is now.
 	effort    string
-	pin       string
-	kickoff   string
-	pending   string
-	first     string
+	effortNow func() string
+	// pool is the primary pool the open session was started from; a turn that
+	// finds the pool changed in the settings moves the session onto it.
+	pool    []string
+	pin     string
+	kickoff string
+	pending string
+	first   string
 }
 
 func (s *sessionState) snapshot() Snapshot {
@@ -666,7 +690,33 @@ func (s *sessionState) desiredModel() string {
 func (s *sessionState) desiredEffort() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.effortLocked()
+}
+
+func (s *sessionState) effortLocked() string {
+	if s.effort == "" && s.effortNow != nil {
+		return s.effortNow()
+	}
 	return s.effort
+}
+
+func (s *sessionState) setPool(list []string) {
+	s.mu.Lock()
+	s.pool = slices.Clone(list)
+	s.mu.Unlock()
+}
+
+// poolChanged reports whether list differs from the pool the session started
+// from, and takes list as the pool from now on.
+func (s *sessionState) poolChanged(list []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pool == nil || slices.Equal(s.pool, list) {
+		s.pool = slices.Clone(list)
+		return false
+	}
+	s.pool = slices.Clone(list)
+	return true
 }
 
 func (s *sessionState) pinModel() string {
@@ -690,7 +740,7 @@ func (s *sessionState) stageInfo() (int, bool) {
 func (s *sessionState) settings() (string, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.model, s.effort
+	return s.model, s.effortLocked()
 }
 
 func (s *sessionState) setModel(id string) *agent.Session {
