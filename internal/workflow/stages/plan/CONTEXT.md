@@ -2,7 +2,7 @@
 
 **Inputs:** the task, `design.md`, which carries what Research found, any run notes in the kickoff, and the project, read-only.
 
-Turn the design into ordered, atomic steps a person can review one at a time. Each step covers one concern, keeps its diff to a few closely related files, leaves the code building with its tests passing, and names its own focused check. Order the steps by dependency and record non-goals. Execute sends one step per implementation pass, so each step must stand on its own.
+Turn the design into ordered, atomic steps a person can review one at a time. Each step covers one concern, keeps its diff to a few closely related files, leaves the code building with its tests passing, and names its own focused check. In a planned migration a step may leave something broken that a later step mends: name what breaks and the step that mends it, and keep that span short. Order the steps by dependency and record non-goals. Execute sends one step per implementation pass, so each step must stand on its own.
 
 Build on what the design found: read only what it does not say, such as exact call sites and test locations, and run {{tool "code_impact"}} only for symbols it did not cover. Name the checks and the affected tests under Verification. For each fact Execute must confirm, give a fallback so it can adapt instead of stopping. No project edits.
 
