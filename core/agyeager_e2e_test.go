@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
@@ -22,10 +23,7 @@ func TestAgyCallsTheHotBridgeToolsAsFunctions(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := liveHost(t, dir, spec.ModelConfig{})
-	model := os.Getenv("ENDMIN_E2E_AGY_MODEL")
-	if model == "" {
-		model = "antigravity/gemini-4-hydrogen-low"
-	}
+	model := e2eAgyModel()
 	hr, session, err := h.openSession(t.Context(), agent.SessionOptions{
 		Cwd:        dir,
 		McpServers: []acp.McpServer{h.bridge.server()},
@@ -72,4 +70,39 @@ func TestAgyCallsTheHotBridgeToolsAsFunctions(t *testing.T) {
 	if !strings.Contains(reply.String(), "MARIGOLD") {
 		t.Fatalf("reply %q lacks the word", reply.String())
 	}
+}
+
+// TestAgyWorkerCallsItsToolsAsFunctions has the cheapest agy model run a
+// worker that reads a file: its directly called tools must pass the worker's
+// policy and its native-tool watch.
+func TestAgyWorkerCallsItsToolsAsFunctions(t *testing.T) {
+	dir := testkit.GitRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "word.txt"), []byte("MARIGOLD\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := liveHost(t, dir, spec.ModelConfig{})
+	out, err := h.runAgentLoop(t.Context(), e2eAgyModel(), &llm.Loop{
+		Client:       h.client(),
+		Stage:        spec.StageImplement,
+		SystemPrompt: "You implement small changes.",
+		Prompt:       "Change nothing. Read word.txt with read_file and report the word it holds under '## Changes', and 'none' under '## Checks'.",
+		Workspace:    dir,
+		Builtins:     []string{llm.ReadFileToolName},
+		Gate:         llm.AllowAll,
+		Deadline:     3 * time.Minute,
+	})
+	t.Logf("%v\n%s", err, out.Markdown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Markdown, "MARIGOLD") {
+		t.Fatalf("report lacks the word:\n%s", out.Markdown)
+	}
+}
+
+func e2eAgyModel() string {
+	if model := os.Getenv("ENDMIN_E2E_AGY_MODEL"); model != "" {
+		return model
+	}
+	return "antigravity/gemini-4-hydrogen-low"
 }
