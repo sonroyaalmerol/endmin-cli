@@ -7,7 +7,7 @@ import "charm.land/bubbles/v2/key"
 type EditorKeys struct {
 	Submit, Later, Newline, Yank, Paste, KillLine, KillToStart, DeleteWord key.Binding
 	CursorUp, CursorDown, CursorPrev, CursorNext                           key.Binding
-	PageUp, PageDown, Accept, Quit, QuitEmpty, Suspend                     key.Binding
+	PageUp, PageDown, Bottom, Accept, Quit, QuitEmpty, Suspend             key.Binding
 }
 
 var editorKeys = EditorKeys{
@@ -25,6 +25,7 @@ var editorKeys = EditorKeys{
 	CursorNext:  key.NewBinding(key.WithKeys("ctrl+n")),
 	PageUp:      key.NewBinding(key.WithKeys("pgup")),
 	PageDown:    key.NewBinding(key.WithKeys("pgdown")),
+	Bottom:      key.NewBinding(key.WithKeys("ctrl+end")),
 	Accept:      key.NewBinding(key.WithKeys("tab", "enter")),
 	Quit:        key.NewBinding(key.WithKeys("ctrl+c")),
 	QuitEmpty:   key.NewBinding(key.WithKeys("ctrl+d")),

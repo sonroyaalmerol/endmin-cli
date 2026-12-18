@@ -639,6 +639,9 @@ func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, km.PageDown):
 		a.scrollBy(max(a.viewH-2, 1))
 		return nil
+	case key.Matches(msg, km.Bottom), msg.String() == "end" && a.ed.empty():
+		a.toBottom()
+		return nil
 	case key.Matches(msg, km.Submit):
 		return a.send(view.Send)
 	case key.Matches(msg, km.Later):
@@ -779,6 +782,16 @@ func (a *ui) mousePress(mouse tea.Mouse) {
 	if mouse.Button != tea.MouseLeft || a.dialog != nil || mouse.Y < 0 || mouse.Y >= a.viewH || len(a.scr.Slots[view.Page]) > 0 {
 		return
 	}
+	if mouse.X == a.width-1 && a.width > 1 && a.total > a.viewH {
+		if mouse.Y == a.viewH-1 {
+			a.toBottom()
+		} else {
+			maxTop := a.total - a.viewH
+			a.top = clamp(mouse.Y*maxTop/max(a.viewH-1, 1), 0, maxTop)
+			a.follow = a.top >= maxTop
+		}
+		return
+	}
 	top := a.viewportTop()
 	at := cell{row: top + mouse.Y, col: clamp(mouse.X, 0, max(a.width-1, 0))}
 	rows, spans, _ := a.tr.rowSpans(a.width)
@@ -839,6 +852,11 @@ func (a *ui) scrollBy(delta int) {
 	maxTop := max(a.total-a.viewH, 0)
 	a.top = clamp(a.viewportTop()+delta, 0, maxTop)
 	a.follow = a.top >= maxTop
+}
+
+func (a *ui) toBottom() {
+	a.follow = true
+	a.top = max(a.total-a.viewH, 0)
 }
 
 func (a *ui) viewportTop() int {
@@ -955,10 +973,14 @@ func (a *ui) view() string {
 	if len(a.scr.Slots[view.Page]) > 0 && a.dialog == nil {
 		return a.pageView()
 	}
+	top := a.viewportTop()
 	lines := a.sel.view(a.viewH)
-	if lines == nil {
-		lines = a.tr.ViewRows(a.width, a.viewportTop(), a.viewH)
+	if lines != nil {
+		top = a.sel.top
+	} else {
+		lines = a.tr.ViewRows(a.width, top, a.viewH)
 	}
+	lines = a.withScrollbar(lines, top)
 	chrome := a.chrome(a.level)
 	size := a.viewH + len(chrome) + 1
 	for _, line := range lines {
@@ -1115,26 +1137,35 @@ func (a *ui) rule() string {
 		}
 		labels = append(labels, status+keys, status, elapsed)
 	}
+	tag := ""
 	if !a.follow {
-		labels = append(labels, "↓ more")
+		for _, want := range []string{" ↓ ctrl+end ", " ↓ "} {
+			// The rule keeps a space after what grows before it, so the tag
+			// counts the frame and that space too.
+			if ansi.StringWidth("── "+frame+want+" ") <= a.width {
+				tag = want
+				break
+			}
+		}
 	}
+	tagW := ansi.StringWidth(tag)
 	chosen := ""
 	for _, label := range labels {
-		if label != "" && ansi.StringWidth("── "+frame+" "+label+" ") <= a.width {
+		if label != "" && ansi.StringWidth("── "+frame+" "+label+" ") <= a.width-tagW {
 			chosen = label
 			break
 		}
 	}
-	if frame == "" && chosen == "" {
+	if frame == "" && chosen == "" && tag == "" {
 		return a.plainRule()
 	}
 	if chosen != "" && frame != "" {
 		chosen = " " + chosen
 	}
-	pad := max(a.width-ansi.StringWidth("── "+frame+chosen)-1, 0)
+	pad := max(a.width-ansi.StringWidth("── "+frame+chosen)-1-tagW, 0)
 	out := a.st.Rule.Dim.Render("── ")
 	if frame != "" {
 		out += a.st.Rule.Accent.Render(frame)
 	}
-	return out + a.st.Rule.Dim.Render(chosen+" ") + a.st.Rule.Dim.Render(strings.Repeat("─", pad))
+	return out + a.st.Rule.Dim.Render(chosen+" ") + a.st.Rule.Dim.Render(strings.Repeat("─", pad)) + a.st.Rule.Accent.Render(tag)
 }

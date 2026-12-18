@@ -110,17 +110,30 @@ func (tm *term) settle() {
 	tm.t.Fatal("the text never finishes to show")
 }
 
+// longLog fills the transcript past what the view holds.
+func (tm *term) longLog() {
+	tm.t.Helper()
+	nodes := make([]view.Node, 60)
+	for i := range nodes {
+		nodes[i] = view.Node{ID: fmt.Sprint(i), Kind: view.Message, Text: fmt.Sprint("message ", i)}
+	}
+	tm.show(add(nodes...))
+	tm.settle()
+}
+
 var named = map[string]tea.KeyPressMsg{
 	"enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape}, "up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown},
 	"tab": {Code: tea.KeyTab}, "pgup": {Code: tea.KeyPgUp}, "pgdown": {Code: tea.KeyPgDown}, "backspace": {Code: tea.KeyBackspace},
 	"alt+enter": {Code: tea.KeyEnter, Mod: tea.ModAlt},
+	"end":       {Code: tea.KeyEnd},
+	"ctrl+end":  {Code: tea.KeyEnd, Mod: tea.ModCtrl},
 }
 
 func (tm *term) press(keys ...string) {
 	tm.t.Helper()
 	for _, name := range keys {
 		msg, ok := named[name]
-		if rest, ctrl := strings.CutPrefix(name, "ctrl+"); ctrl {
+		if rest, ctrl := strings.CutPrefix(name, "ctrl+"); !ok && ctrl {
 			msg, ok = tea.KeyPressMsg{Code: rune(rest[0]), Mod: tea.ModCtrl}, true
 		}
 		if !ok {
@@ -495,6 +508,175 @@ func TestWhatIsNewToTheTerminalShowsItsWords(t *testing.T) {
 	tm := newTerm(t, nil)
 	tm.show(add(view.Node{ID: "1", Kind: "hologram", Label: "A hologram of the plan"}))
 	tm.sees("A hologram of the plan")
+}
+
+func TestCtrlEndFollowsAgain(t *testing.T) {
+	tm := newTerm(t, nil)
+	tm.longLog()
+	if !tm.follow || tm.total <= tm.viewH {
+		t.Fatalf("follow %v with total %d and view %d", tm.follow, tm.total, tm.viewH)
+	}
+	tm.press("pgup")
+	if tm.follow {
+		t.Fatal("pgup still follows")
+	}
+	tm.press("ctrl+end")
+	if !tm.follow {
+		t.Fatal("ctrl+end does not follow again")
+	}
+}
+
+func TestEndFollowsOnlyWithAnEmptyComposer(t *testing.T) {
+	tm := newTerm(t, nil)
+	tm.longLog()
+	if tm.total <= tm.viewH {
+		t.Fatalf("the transcript does not scroll: total %d, view %d", tm.total, tm.viewH)
+	}
+	tm.press("pgup")
+	tm.typed("x")
+	tm.press("end")
+	if tm.follow {
+		t.Error("end follows while the composer holds text")
+	}
+	tm.press("ctrl+u")
+	if tm.ed.value() != "" {
+		t.Fatalf("ctrl+u leaves %q", tm.ed.value())
+	}
+	tm.press("end")
+	if !tm.follow {
+		t.Error("end does not follow with an empty composer")
+	}
+}
+
+func TestTheRuleSaysWhenNotFollowing(t *testing.T) {
+	tm := newTerm(t, nil)
+	tm.longLog()
+	tm.press("pgup")
+	if tm.follow {
+		t.Fatal("pgup still follows")
+	}
+	tm.sees("↓ ctrl+end")
+	tm.press("ctrl+end")
+	if !tm.follow {
+		t.Fatal("ctrl+end does not follow again")
+	}
+	if strings.Contains(tm.screen(), "ctrl+end") {
+		t.Fatalf("the rule still says ctrl+end while following\n%s", tm.screen())
+	}
+}
+
+func TestTheRuleKeepsItsTagBesideALongStatus(t *testing.T) {
+	tm := newTerm(t, nil)
+	tm.longLog()
+	tm.press("pgup")
+	if tm.follow {
+		t.Fatal("pgup still follows")
+	}
+	tm.show(put(view.Doing, view.Node{Kind: view.Status, Label: "Working…", State: view.Running, Detail: strings.Repeat("running a long command ", 4), Actions: []view.Action{{Do: "interrupt", Key: "esc", Label: "interrupt"}}}),
+		view.Patch{Op: view.Keys, Keys: []view.Action{{Do: "interrupt", Key: "esc"}}})
+	tm.send(tea.WindowSizeMsg{Width: 40, Height: 20})
+	if !strings.Contains(tm.screen(), "↓") {
+		t.Fatalf("no ↓ on the screen at width 40\n%s", tm.screen())
+	}
+	tm.fits()
+}
+
+func TestTheRuleShortensItsTagOnANarrowTerminal(t *testing.T) {
+	tm := newTerm(t, nil)
+	tm.longLog()
+	tm.press("pgup")
+	if tm.follow {
+		t.Fatal("pgup still follows")
+	}
+	tm.send(tea.WindowSizeMsg{Width: 12, Height: 20})
+	if !strings.Contains(tm.screen(), "↓") {
+		t.Fatalf("no ↓ on the screen at width 12\n%s", tm.screen())
+	}
+	if strings.Contains(tm.screen(), "ctrl+end") {
+		t.Fatalf("the full key shows at width 12\n%s", tm.screen())
+	}
+	tm.fits()
+}
+
+func TestTheRuleDropsItsTagWhenTheTerminalIsTooNarrow(t *testing.T) {
+	tm := newTerm(t, nil)
+	tm.longLog()
+	tm.press("pgup")
+	if tm.follow {
+		t.Fatal("pgup still follows")
+	}
+	tm.show(put(view.Doing, view.Node{Kind: view.Status, Label: "Working…", State: view.Running, Detail: strings.Repeat("running a long command ", 4)}))
+	tm.send(tea.WindowSizeMsg{Width: 7, Height: 20})
+	if strings.Contains(tm.screen(), "↓") {
+		t.Fatalf("the tag shows at width 7\n%s", tm.screen())
+	}
+	tm.fits()
+}
+
+func TestClickingTheScrollbarJumps(t *testing.T) {
+	tm := newTerm(t, nil)
+	tm.longLog()
+	if tm.total <= tm.viewH {
+		t.Fatalf("the transcript does not scroll: total %d, view %d", tm.total, tm.viewH)
+	}
+	tm.press("pgup")
+	if tm.follow {
+		t.Fatal("pgup still follows")
+	}
+	tm.send(tea.MouseClickMsg{Button: tea.MouseLeft, X: tm.width - 1, Y: tm.viewH - 1})
+	tm.send(tea.MouseReleaseMsg{})
+	if !tm.follow {
+		t.Fatal("clicking the bottom of the scrollbar does not follow again")
+	}
+	if len(tm.copied) != 0 {
+		t.Errorf("scrollbar click copied %q", tm.copied)
+	}
+	tm.send(tea.MouseClickMsg{Button: tea.MouseLeft, X: tm.width - 1, Y: 0})
+	tm.send(tea.MouseReleaseMsg{})
+	if tm.follow {
+		t.Fatal("clicking the top of the scrollbar still follows")
+	}
+	if tm.top != 0 {
+		t.Fatalf("clicking the top of the scrollbar set top to %d", tm.top)
+	}
+}
+
+func TestAScrollbarShowsWhereTheViewIs(t *testing.T) {
+	endsBar := func(row string) bool {
+		return strings.HasSuffix(row, "│") || strings.HasSuffix(row, "┃")
+	}
+	tm := newTerm(t, nil)
+	tm.show(add(view.Node{ID: "0", Kind: view.Message, Text: "short"}))
+	tm.settle()
+	if tm.total > tm.viewH {
+		t.Fatalf("the transcript scrolls: total %d, view %d", tm.total, tm.viewH)
+	}
+	for i, row := range strings.Split(tm.screen(), "\n")[:tm.viewH] {
+		if endsBar(row) {
+			t.Fatalf("row %d ends in a scrollbar with nothing to scroll: %q", i, row)
+		}
+	}
+	tm.longLog()
+	if tm.total <= tm.viewH {
+		t.Fatalf("the transcript does not scroll: total %d, view %d", tm.total, tm.viewH)
+	}
+	rows := strings.Split(tm.screen(), "\n")
+	for i, row := range rows[:tm.viewH] {
+		if !endsBar(row) {
+			t.Fatalf("row %d has no scrollbar: %q", i, row)
+		}
+	}
+	if !strings.HasSuffix(rows[tm.viewH-1], "┃") {
+		t.Fatalf("the thumb does not reach the bottom when following: %q", rows[tm.viewH-1])
+	}
+	tm.press("pgup")
+	if tm.follow {
+		t.Fatal("pgup still follows")
+	}
+	rows = strings.Split(tm.screen(), "\n")
+	if !strings.HasSuffix(rows[tm.viewH-1], "│") {
+		t.Fatalf("the thumb still reaches the bottom after pgup: %q", rows[tm.viewH-1])
+	}
 }
 
 func TestTheRuleCountsWhatGoesOn(t *testing.T) {
