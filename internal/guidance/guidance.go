@@ -107,8 +107,8 @@ func (g *Guide) repoRoots() []root {
 		return nil
 	}
 	return []root{
-		{filepath.Join(g.cfg.RepoRoot, ".agents", "skills"), true},
-		{filepath.Join(g.cfg.RepoRoot, ".claude", "skills"), true},
+		{dir: filepath.Join(g.cfg.RepoRoot, ".agents", "skills"), fromRepo: true},
+		{dir: filepath.Join(g.cfg.RepoRoot, ".claude", "skills"), fromRepo: true},
 	}
 }
 
@@ -130,7 +130,7 @@ func (g *Guide) roots() []root {
 		out = append(out, root{dir: filepath.Join(g.cfg.AgentDir, "skills")})
 	}
 	if g.cfg.Home != "" {
-		out = append(out, root{dir: filepath.Join(g.cfg.Home, ".agents", "skills")}, root{dir: filepath.Join(g.cfg.Home, ".claude", "skills")})
+		out = append(out, root{dir: filepath.Join(g.cfg.Home, ".agents", "skills")}, root{dir: filepath.Join(g.cfg.Home, ".claude", "skills"), skip: claudeSyncedDir})
 	}
 	return out
 }

@@ -39,7 +39,14 @@ type Skill struct {
 type root struct {
 	dir      string
 	fromRepo bool
+	// skip names a folder right under dir that holds no skills for endmin.
+	skip string
 }
+
+// claudeSyncedDir is where the Claude apps sync their own skills into
+// ~/.claude/skills. They drive tools only those apps have, such as their
+// browser, desktop control and widgets.
+const claudeSyncedDir = "synced"
 
 // discover finds the skills under roots; the first root that has a skill
 // of a name wins.
@@ -51,7 +58,7 @@ func discover(roots []root) []Skill {
 		if err != nil {
 			continue
 		}
-		for _, s := range discoverRoot(resolved, r.fromRepo) {
+		for _, s := range discoverRoot(resolved, r.fromRepo, r.skip) {
 			if seen[s.Name] || len(out) == maxSkills {
 				continue
 			}
@@ -62,7 +69,7 @@ func discover(roots []root) []Skill {
 	return out
 }
 
-func discoverRoot(dir string, fromRepo bool) []Skill {
+func discoverRoot(dir string, fromRepo bool, skip string) []Skill {
 	var out []Skill
 	walkErr := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -74,7 +81,7 @@ func discoverRoot(dir string, fromRepo bool) []Skill {
 		}
 		depth := len(strings.Split(rel, string(filepath.Separator)))
 		if entry.IsDir() {
-			if rel != "." && (strings.HasPrefix(entry.Name(), ".") || entry.Name() == "node_modules" || depth > maxWalkDepth || secretPartRe.MatchString(entry.Name())) {
+			if rel != "." && (strings.HasPrefix(entry.Name(), ".") || depth == 1 && skip != "" && entry.Name() == skip || entry.Name() == "node_modules" || depth > maxWalkDepth || secretPartRe.MatchString(entry.Name())) {
 				return filepath.SkipDir
 			}
 			return nil

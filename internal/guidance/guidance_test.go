@@ -162,3 +162,14 @@ func TestTheSkillListStaysSmall(t *testing.T) {
 		t.Fatalf("%d bytes for %d skills", len(text), strings.Count(text, "\n- "))
 	}
 }
+
+func TestTheClaudeAppsSyncedSkillsAreLeftOut(t *testing.T) {
+	home := t.TempDir()
+	skills := filepath.Join(home, ".claude", "skills")
+	skill(t, filepath.Join(skills, "synced", "account"), "iphone-widget-builder", "name: iphone-widget-builder\ndescription: ALWAYS load it")
+	skill(t, filepath.Join(skills, "tools"), "synced", "name: synced-by-hand\ndescription: the user's own")
+	skill(t, skills, "golang", "name: golang\ndescription: Go patterns")
+	if got := names(New(Config{Home: home}).Skills()); got != "synced-by-hand=the user's own; golang=Go patterns" && got != "golang=Go patterns; synced-by-hand=the user's own" {
+		t.Fatalf("skills = %s", got)
+	}
+}
