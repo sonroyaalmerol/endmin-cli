@@ -17,17 +17,13 @@ type Schema struct {
 	OutcomeHeadings map[Outcome][]string
 }
 
-// oversizeFactor is how many times its limit an output may take and still be
-// used; beyond it, whoever reads it next would drown in it.
-const oversizeFactor = 4
-
 // Over is what to tell a model whose output was longer than it should be, so
 // that its next one is not; empty when it was not.
 func (s Schema) Over(markdown string) string {
 	if s.MaxBytes <= 0 || len(markdown) <= s.MaxBytes {
 		return ""
 	}
-	return fmt.Sprintf("The last %s was %d bytes, over its limit of %d. It was used as it is, but the extra length was waste: keep the next one within the limit. Refer to files and symbols instead of quoting them, and leave out what its reader does not need.", s.Name, len(markdown), s.MaxBytes)
+	return fmt.Sprintf("The last %s was %d bytes, over its limit of %d. It was accepted as it is: do not send it again, but keep the next one within the limit. Refer to files and symbols instead of quoting them, and leave out what its reader does not need.", s.Name, len(markdown), s.MaxBytes)
 }
 
 func (s Schema) Validate(o StageOutput) []Violation {
@@ -42,13 +38,7 @@ func (s Schema) Validate(o StageOutput) []Violation {
 			Detail: "output is not valid UTF-8",
 		})
 	}
-	// What is somewhat too long is paid for already: Over says so instead.
-	if s.MaxBytes > 0 && len(markdown) > s.MaxBytes*oversizeFactor {
-		violations = append(violations, Violation{
-			Code:   ViolationOversize,
-			Detail: fmt.Sprintf("output is %d bytes; the limit is %d, and more than %d cannot be used", len(markdown), s.MaxBytes, s.MaxBytes*oversizeFactor),
-		})
-	}
+	// Length is never a reason to refuse: Over warns instead.
 	sections := parseSections(markdown)
 	var bodies []string
 	for _, heading := range s.Headings {

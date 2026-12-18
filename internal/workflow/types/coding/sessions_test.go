@@ -18,9 +18,7 @@ import (
 func TestGuardrails_WorkflowStart(t *testing.T) {
 	e := newEnv(t)
 	_, err := e.execute("workflow_start", `{"task":"   "}`)
-	expectError(t, err, "The workflow requires a nonempty task of at most 16 KiB.")
-	_, err = e.execute("workflow_start", `{"task":"`+strings.Repeat("a", workflow.HandoffBytes+1)+`"}`)
-	expectError(t, err, "The workflow requires a nonempty task of at most 16 KiB.")
+	expectError(t, err, "The workflow requires a nonempty task.")
 	_, err = e.execute("workflow_start", `{"task":"Fix it","stage":"design"}`)
 	expectError(t, err, "Starting at Design needs context: the findings and decisions it relies on.")
 	if len(e.messages()) != 0 {
@@ -94,9 +92,7 @@ func TestGuardrails_WorkflowStartEntryStageAndUsage(t *testing.T) {
 	e := newEnv(t)
 	e.fake.SetCurrentModel(&spec.Current{Provider: "anthropic", ID: "claude"})
 	must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
-	e.expectNotify("warning", "Usage: /workflow <task> (up to 16 KiB)")
-	must(t, e.engine.RunCommand(e.ctx, "workflow", strings.Repeat("a", workflow.HandoffBytes+1)))
-	e.expectNotify("warning", "Usage: /workflow <task> (up to 16 KiB)")
+	e.expectNotify("warning", "Usage: /workflow <task>")
 	if len(e.runIDs()) != 0 {
 		t.Fatalf("usage errors must not create runs: %v", e.runIDs())
 	}
@@ -1776,5 +1772,14 @@ func TestGuardrails_AModelErrorHoldsTheStageForTheNextMessage(t *testing.T) {
 	e.nextAuto()
 	if st := e.readState(id); st.Stage != workflow.StagePlan {
 		t.Fatalf("the next message must carry Design on: %+v", st)
+	}
+}
+
+func TestALongTaskIsAcceptedWithANote(t *testing.T) {
+	e := newEnv(t)
+	res, err := e.execute("workflow_start", `{"task":"`+strings.Repeat("a", workflow.HandoffBytes+1)+`"}`)
+	must(t, err)
+	if !res.Terminate || !strings.Contains(res.Text, "over its limit of 16384. It was accepted") {
+		t.Fatalf("a long task = %+v", res)
 	}
 }

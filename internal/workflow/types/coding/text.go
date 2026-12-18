@@ -60,8 +60,9 @@ const (
 
 	ErrStageAlreadyActive     = "A workflow stage is already active here; use workflow_control to change course."
 	ErrWorkflowQueued         = "A workflow is already queued."
+	ErrTaskInvalid            = "The workflow requires a nonempty task."
 	ErrRecoveryUncommittedFmt = "Not saved: this recovery pass follows an Execute that did not finish, and the run's %d changed files are not committed yet. Hand off advance, or fast with a ## Plan, so Execute can finish them and commit."
-	ErrTaskInvalid            = "The workflow requires a nonempty task of at most 16 KiB."
+	NoteTaskLongFmt           = "The task is %d bytes, over its limit of %d. It was accepted as it is; keep the next one within the limit and point to files instead of quoting them."
 	NeedsContextFmt           = "Starting at %s needs context: the findings and decisions it relies on."
 	ErrNoGitHead              = "This workspace has no Git HEAD for the workflow; handle the request directly instead."
 	NoteExecuteNeedsGit       = "Execute will require a git repository with a commit."

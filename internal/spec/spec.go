@@ -106,7 +106,6 @@ type ViolationCode string
 const (
 	ViolationEmpty          ViolationCode = "empty"
 	ViolationUTF8           ViolationCode = "utf8"
-	ViolationOversize       ViolationCode = "oversize"
 	ViolationMissingHeading ViolationCode = "missing_heading"
 	ViolationEmptySection   ViolationCode = "empty_section"
 	ViolationOutcome        ViolationCode = "outcome"

@@ -64,7 +64,7 @@ const (
 	NotifyNoStageInSession      = "No workflow stage in this session."
 	NotifyNoPrimaryModel        = "No primary model is selected. Choose a model with /model; your next message starts the stage."
 	NotifyStageStillRunning     = "This stage is still running. Message it to steer it, or start the new task after it finishes."
-	NotifyUsageWorkflow         = "Usage: /workflow <task> (up to 16 KiB)"
+	NotifyUsageWorkflow         = "Usage: /workflow <task>"
 
 	ReviseHeadFmt = "The %s stage output needs revision: %s"
 	ReviseNoteFmt = "- (revise %s) %s\n"

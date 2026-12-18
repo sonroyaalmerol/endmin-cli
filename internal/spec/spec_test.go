@@ -655,17 +655,17 @@ func TestRunUsesCustomSchemas(t *testing.T) {
 			StageBrief: {
 				Name:     "brief",
 				File:     "brief.md",
-				MaxBytes: 4,
+				Headings: []string{"Brief"},
 				Outcomes: []Outcome{OutcomeAdvance},
 			},
 		},
 		Graph: MainStageGraph(),
 	}
-	violations, path, err := run.Accept(StageOutput{Stage: StageBrief, Outcome: OutcomeAdvance, Markdown: strings.Repeat("too long", 4)})
+	violations, path, err := run.Accept(StageOutput{Stage: StageBrief, Outcome: OutcomeAdvance, Markdown: "## Other\nbody"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasCode(violations, ViolationOversize) || path != "" {
+	if !hasCode(violations, ViolationMissingHeading) || path != "" {
 		t.Fatalf("violations = %+v, path = %q", violations, path)
 	}
 	if _, _, err := run.Accept(StageOutput{Stage: StageResearch, Outcome: OutcomeAdvance, Markdown: validMarkdown(mustSchema(t, StageResearch))}); err != nil {
@@ -843,10 +843,12 @@ func TestValidateReportsEveryViolationCode(t *testing.T) {
 			requireCode(t, got, ViolationUTF8)
 		})
 		t.Run(string(stage)+"/oversize", func(t *testing.T) {
-			got := schema.Validate(StageOutput{Stage: stage, Outcome: outcome, Markdown: markdown + strings.Repeat("x", 4*schema.MaxBytes)})
-			violation := requireCode(t, got, ViolationOversize)
-			if !strings.Contains(violation.Detail, "limit is 16384") {
-				t.Fatalf("oversize detail = %q", violation.Detail)
+			long := markdown + strings.Repeat("x", 4*schema.MaxBytes)
+			if got := schema.Validate(StageOutput{Stage: stage, Outcome: outcome, Markdown: long}); len(got) != 0 {
+				t.Fatalf("violations = %+v, want an oversized output accepted", got)
+			}
+			if note := schema.Over(long); !strings.Contains(note, "do not send it again") {
+				t.Fatalf("over note = %q", note)
 			}
 		})
 		t.Run(string(stage)+"/outcome", func(t *testing.T) {

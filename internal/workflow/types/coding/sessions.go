@@ -446,11 +446,9 @@ func (e *Engine) beginOnInput(marker specpkg.Marker, ev InputEvent) (InputResult
 	if !operatorText(ev, text) || len(e.host.CustomEntries(workflow.StageStartedType)) > 0 || e.host.Current() == nil {
 		return InputResult{}, false
 	}
-	if len(text) <= workflow.HandoffBytes {
-		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
-			e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
-			return InputResult{}, false
-		}
+	if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
+		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
+		return InputResult{}, false
 	}
 	return InputResult{Action: InputHandled, SendAfter: &specpkg.SendSpec{Text: BeginStage, Opts: specpkg.SendOpts{ExpandTemplates: true}}}, true
 }
@@ -472,11 +470,9 @@ func (e *Engine) resumeOnInput(marker specpkg.Marker, ev InputEvent) {
 	if err != nil || !(saved.Escalated || (saved.Paused && saved.Outcome != "")) {
 		return
 	}
-	if len(text) <= workflow.HandoffBytes {
-		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
-			e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
-			return
-		}
+	if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
+		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
+		return
 	}
 	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
 		st.Paused = false
@@ -704,7 +700,7 @@ func (e *Engine) cmdWorkflow(ctx context.Context, args string) error {
 	if task == "" {
 		task = deferred
 	}
-	if task == "" || len(task) > workflow.HandoffBytes {
+	if task == "" {
 		host.Notify(specpkg.LevelWarning, workflow.NotifyUsageWorkflow)
 		return nil
 	}
@@ -963,7 +959,7 @@ func (e *Engine) workflowStart(ctx context.Context, raw json.RawMessage) (ToolRe
 		return ToolResult{}, errors.New(ErrWorkflowQueued)
 	}
 	brief := strings.TrimSpace(p.Task)
-	if brief == "" || len(brief) > workflow.HandoffBytes {
+	if brief == "" {
 		return ToolResult{}, errors.New(ErrTaskInvalid)
 	}
 	entry := 0
@@ -988,6 +984,9 @@ func (e *Engine) workflowStart(ctx context.Context, raw json.RawMessage) (ToolRe
 			return ToolResult{}, errors.New(ErrNoGitHead)
 		}
 		text += "\n\n" + NoteExecuteNeedsGit
+	}
+	if len(brief) > workflow.HandoffBytes {
+		text += "\n\n" + fmt.Sprintf(NoteTaskLongFmt, len(brief), workflow.HandoffBytes)
 	}
 	e.emitTransition(true, workflow.Stages[entry].Label)
 	e.setQueued(&queuedTask{Task: brief, SessionID: host.SessionID(), Stage: entry, Context: context})
