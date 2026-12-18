@@ -646,6 +646,9 @@ func (c *Conn) Close() error {
 	return c.err
 }
 
+// Done is closed once the connection is: the server went away or Close ran.
+func (c *Conn) Done() <-chan struct{} { return c.done }
+
 func (c *Conn) rootsList() []string {
 	c.rootsMu.Lock()
 	defer c.rootsMu.Unlock()
@@ -830,7 +833,12 @@ func (c *Conn) write(value any) error {
 	}
 	encoder := json.NewEncoder(c.w)
 	encoder.SetEscapeHTML(false)
-	return encoder.Encode(value)
+	if err := encoder.Encode(value); err != nil {
+		// A frame cut short leaves nothing usable on the stream.
+		c.shutdown()
+		return err
+	}
+	return nil
 }
 
 func (c *Conn) shutdown() {
