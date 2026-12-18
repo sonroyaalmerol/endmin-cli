@@ -200,3 +200,29 @@ func TestTheSkillSelectionFollowsTheSettings(t *testing.T) {
 		t.Fatalf("skills after the allowlist = %v, want [two]", got)
 	}
 }
+
+func TestInstalledSkillsComeLastAndOnlyThosePicked(t *testing.T) {
+	f := newFixture(t)
+	installed := filepath.Join(t.TempDir(), "copy")
+	skill(t, installed, "plugins/a/skills/golang", "name: golang\ndescription: installed copy")
+	skill(t, installed, "plugins/a/skills/pdf", "name: pdf\ndescription: PDFs")
+	skill(t, installed, "plugins/b/skills/docx", "name: docx\ndescription: Word")
+	var only []string
+	guide := New(Config{Store: f.store, AgentDir: f.ag, Home: f.home, Installed: func() []Folder { return []Folder{{Dir: installed, Only: only}} }})
+	got := map[string]string{}
+	for _, s := range guide.Skills() {
+		got[s.Name] = s.Description
+	}
+	if got["golang"] == "installed copy" || got["pdf"] != "PDFs" || got["docx"] != "Word" {
+		t.Fatalf("skills = %v", got)
+	}
+	only = []string{"docx"}
+	for _, s := range guide.Skills() {
+		if s.Name == "pdf" {
+			t.Fatalf("pdf was not picked but is offered")
+		}
+	}
+	if _, ok := guide.Skill("docx"); !ok {
+		t.Fatal("docx was picked but is not offered")
+	}
+}

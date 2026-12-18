@@ -1,22 +1,27 @@
 package guidance
 
 import (
+	"cmp"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
 
 const (
-	maxSkills       = 200
-	maxHeaderBytes  = 16 << 10
-	maxDescRunes    = 1024
-	maxWalkDepth    = 3
-	skillFile       = "SKILL.md"
-	maxSkillFile    = 64 << 10
-	maxSkillsInText = 8 << 10
+	maxSkills      = 200
+	maxHeaderBytes = 16 << 10
+	maxDescRunes   = 1024
+	maxWalkDepth   = 3
+	// maxInstalledDepth reaches the skills of a whole repository, which
+	// often sit deeper, such as in plugins/<name>/skills/<skill>.
+	maxInstalledDepth = 5
+	skillFile         = "SKILL.md"
+	maxSkillFile      = 64 << 10
+	maxSkillsInText   = 8 << 10
 )
 
 var secretPartRe = regexp.MustCompile(`(?i)^(?:secrets?|credentials?|private[-_]?keys?)(?:[._-]|$)`)
@@ -41,6 +46,10 @@ type root struct {
 	fromRepo bool
 	// skip names a folder right under dir that holds no skills for endmin.
 	skip string
+	// depth is how deep skills are looked for; zero is maxWalkDepth.
+	depth int
+	// only, when set, are the only skills of it that are used.
+	only []string
 }
 
 // claudeSyncedDir is where the Claude apps sync their own skills into
@@ -58,7 +67,7 @@ func discover(roots []root) []Skill {
 		if err != nil {
 			continue
 		}
-		for _, s := range discoverRoot(resolved, r.fromRepo, r.skip) {
+		for _, s := range discoverRoot(resolved, r) {
 			if seen[s.Name] || len(out) == maxSkills {
 				continue
 			}
@@ -69,7 +78,14 @@ func discover(roots []root) []Skill {
 	return out
 }
 
-func discoverRoot(dir string, fromRepo bool, skip string) []Skill {
+// Discover finds the skills in one folder installed as a whole, such as a
+// copy of a repository.
+func Discover(dir string) []Skill {
+	return discover([]root{{dir: dir, depth: maxInstalledDepth}})
+}
+
+func discoverRoot(dir string, r root) []Skill {
+	depthMax := cmp.Or(r.depth, maxWalkDepth)
 	var out []Skill
 	walkErr := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -81,7 +97,7 @@ func discoverRoot(dir string, fromRepo bool, skip string) []Skill {
 		}
 		depth := len(strings.Split(rel, string(filepath.Separator)))
 		if entry.IsDir() {
-			if rel != "." && (strings.HasPrefix(entry.Name(), ".") || depth == 1 && skip != "" && entry.Name() == skip || entry.Name() == "node_modules" || depth > maxWalkDepth || secretPartRe.MatchString(entry.Name())) {
+			if rel != "." && (strings.HasPrefix(entry.Name(), ".") || depth == 1 && r.skip != "" && entry.Name() == r.skip || entry.Name() == "node_modules" || depth > depthMax || secretPartRe.MatchString(entry.Name())) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -92,12 +108,19 @@ func discoverRoot(dir string, fromRepo bool, skip string) []Skill {
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 			return nil
 		}
-		if s, ok := readSkill(path); ok {
-			s.FromRepo = fromRepo
+		if s, ok := readSkill(path); ok && (r.only == nil || slices.Contains(r.only, s.Name)) {
+			s.FromRepo = r.fromRepo
 			out = append(out, s)
 		}
 		return filepath.SkipDir // a skill's own folders hold no more skills
 	})
+	if r.depth > 0 {
+		// A repository may keep copies of a skill deeper, for other agents;
+		// the shallowest is its own.
+		slices.SortStableFunc(out, func(a, b Skill) int {
+			return cmp.Compare(strings.Count(a.Dir, string(filepath.Separator)), strings.Count(b.Dir, string(filepath.Separator)))
+		})
+	}
 	if walkErr != nil {
 		return out
 	}

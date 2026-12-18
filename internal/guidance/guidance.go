@@ -47,6 +47,17 @@ type Config struct {
 	// Selection, when set, is asked for Roots and Allow on every use instead,
 	// so a change in the settings applies to a guide already made.
 	Selection func() (roots, allow []string)
+	// Installed, when set, gives the folders of skills the user installed
+	// from elsewhere, such as GitHub, on every use. They are looked in after
+	// the others, also when Roots are set.
+	Installed func() []Folder
+}
+
+// Folder is a folder of skills installed as a whole.
+type Folder struct {
+	Dir string
+	// Only, when set, are the only skills of it that are used.
+	Only []string
 }
 
 // Audience is who guidance is rendered for.
@@ -124,8 +135,24 @@ func (g *Guide) repoRoots() []root {
 }
 
 // roots are where skills are looked for: the repository's first, when it is
-// trusted, as it knows its own work best; then the user's.
+// trusted, as it knows its own work best; then the user's, and last what the
+// user installed, so a skill of their own wins over one of the same name.
 func (g *Guide) roots() []root {
+	return append(g.localRoots(), g.installedRoots()...)
+}
+
+func (g *Guide) installedRoots() []root {
+	if g.cfg.Installed == nil {
+		return nil
+	}
+	var out []root
+	for _, f := range g.cfg.Installed() {
+		out = append(out, root{dir: f.Dir, depth: maxInstalledDepth, only: f.Only})
+	}
+	return out
+}
+
+func (g *Guide) localRoots() []root {
 	if roots, _ := g.selection(); len(roots) > 0 {
 		out := make([]root, len(roots))
 		for i, dir := range roots {
