@@ -84,11 +84,11 @@ func (t *Tracker) check(ctx context.Context, name string) []Finding {
 	before, known := t.before[name]
 	if !known {
 		// A file that the commit does not have is new, and an error here.
-		data, err := t.git.FileAt(ctx, t.head, name)
+		original, err := t.git.FileAt(ctx, t.head, name)
 		if err != nil {
-			data = nil
+			original = nil
 		}
-		before = string(data)
+		before = string(original)
 	}
 	return Check(name, before, after)
 }

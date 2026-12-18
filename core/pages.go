@@ -10,7 +10,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
@@ -57,7 +58,7 @@ func split(text string, size int) []string {
 }
 
 // fit gives a result to an agent that cannot show a long one in parts.
-func (h *Host) fit(result llm.MCPResult) llm.MCPResult {
+func (h *Host) fit(result mcp.Result) mcp.Result {
 	if len(result.Text) <= pageBytes || h.profileFor(h.SessionID()) == nil {
 		return result
 	}
@@ -86,8 +87,8 @@ func (p *pages) keep(text string) string {
 	return parts[0] + fmt.Sprintf(pageNoteFmt, 1, len(parts), id, 2)
 }
 
-func readMoreTool(h *Host) llm.Tool {
-	return llm.Tool{
+func readMoreTool(h *Host) toolloop.Tool {
+	return toolloop.Tool{
 		Name:        workflow.ReadMoreTool,
 		Description: "Read the next part of a long tool result, as its end says.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["id","part"],"properties":{"id":{"type":"string"},"part":{"type":"integer","minimum":2}}}`),
@@ -96,7 +97,7 @@ func readMoreTool(h *Host) llm.Tool {
 				ID   string `json:"id"`
 				Part int    `json:"part"`
 			}
-			if err := llm.DecodeArgs(args, &input); err != nil {
+			if err := toolloop.DecodeArgs(args, &input); err != nil {
 				return "", err
 			}
 			p := &h.pages

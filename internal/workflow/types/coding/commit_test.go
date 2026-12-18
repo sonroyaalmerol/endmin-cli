@@ -10,13 +10,14 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 // inRepository is an engine with a run in Execute, in a Git repository whose
 // commits start with a type, and a file that was uncommitted before the run.
-func inRepository(t *testing.T) (*Engine, Marker, func(name, text string)) {
+func inRepository(t *testing.T) (*Engine, spec.Marker, func(name, text string)) {
 	t.Helper()
 	agent, cwd := t.TempDir(), t.TempDir()
 	git := func(args ...string) {
@@ -53,12 +54,12 @@ func inRepository(t *testing.T) (*Engine, Marker, func(name, text string)) {
 	if err := e.store.SaveState(id, workflow.State{Stage: workflow.StageExecute, SessionID: host.SessionID()}); err != nil {
 		t.Fatal(err)
 	}
-	marker := Marker{ID: id, Stage: workflow.StageExecute}
+	marker := spec.Marker{ID: id, Stage: workflow.StageExecute}
 	raw, err := json.Marshal(marker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.AppendEntry(MarkerType, json.RawMessage(raw))
+	host.AppendEntry(workflow.MarkerType, json.RawMessage(raw))
 	if err := e.recordBaseline(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +219,7 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 func TestARecoveryPassCannotEndARunWithUncommittedChanges(t *testing.T) {
 	e, marker, write := inRepository(t)
 	ctx := t.Context()
-	research := Marker{ID: marker.ID, Stage: workflow.StageResearch}
+	research := spec.Marker{ID: marker.ID, Stage: workflow.StageResearch}
 	recovering := workflow.State{Stage: workflow.StageResearch, Recoveries: 1}
 	if got := e.unfinishedRecovery(ctx, research, recovering, workflow.OutcomeDone); got != "" {
 		t.Fatalf("nothing changed yet: %q", got)

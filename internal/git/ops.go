@@ -91,6 +91,7 @@ func (g *Git) Remote(ctx context.Context, name string) string {
 	return out
 }
 
+// firstLine trims space around the text and the line, unlike base.FirstLine.
 func firstLine(s string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
 	return strings.TrimSpace(line)

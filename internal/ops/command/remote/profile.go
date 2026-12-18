@@ -267,6 +267,8 @@ func localLoginShell(goos string) string {
 	return "sh"
 }
 
+// firstLine trims the text and the line and returns "no output" when empty,
+// unlike base.FirstLine.
 func firstLine(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	if line == "" {

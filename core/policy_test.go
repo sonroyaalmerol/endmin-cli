@@ -13,9 +13,11 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -51,7 +53,7 @@ func TestBridgeCallDetection(t *testing.T) {
 func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(coding.StageResearch))
+	host.setEntries(stageEntries(workflow.StageResearch))
 	host.SetActive([]string{"read"})
 	for _, call := range []acp.ToolCallUpdate{
 		{Name: "mcp__workflow__workflow_handoff", Kind: acp.ToolKindOther},
@@ -75,7 +77,7 @@ func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 func TestStagePolicyDesignAllowsReadOnlyWorkspaceTools(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	inRun(t, host, coding.StageDesign)
+	inRun(t, host, workflow.StageDesign)
 	host.SetActive([]string{"read", "read_file", "grep_search", "glob_files", "ls", "edit", "write"})
 	if err := os.WriteFile(filepath.Join(host.Cwd(), "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -114,7 +116,7 @@ func TestStagePolicyDesignAllowsReadOnlyWorkspaceTools(t *testing.T) {
 func TestStagePolicyUnknownTools(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	_, baseActive := coding.ToolSets(coding.Describe(coding.ModelConfig{}))
+	_, baseActive := coding.ToolSets(coding.Describe(spec.ModelConfig{}))
 	host.SetActive(baseActive)
 	cases := []struct {
 		name  string
@@ -124,9 +126,9 @@ func TestStagePolicyUnknownTools(t *testing.T) {
 		tool  string
 		want  agent.Verdict
 	}{
-		{"research unknown", coding.StageResearch, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
-		{"plan unknown", coding.StagePlan, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
-		{"execute unknown", coding.StageExecute, true, acp.ToolKindOther, "custom_tool", agent.VerdictDefer},
+		{"research unknown", workflow.StageResearch, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
+		{"plan unknown", workflow.StagePlan, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
+		{"execute unknown", workflow.StageExecute, true, acp.ToolKindOther, "custom_tool", agent.VerdictDefer},
 		{"no marker unknown", 0, false, acp.ToolKindOther, "custom_tool", agent.VerdictDefer},
 	}
 	for _, tc := range cases {
@@ -154,7 +156,7 @@ func TestStagePolicyUnknownTools(t *testing.T) {
 func TestGuardTimingAndScope(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	inRun(t, host, coding.StageResearch)
+	inRun(t, host, workflow.StageResearch)
 	session := host.SessionID()
 
 	edit := acp.ToolCallUpdate{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress}
@@ -319,7 +321,7 @@ func TestStagePolicyAgentProfileTools(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var events eventLog
 			f := newProfileFixture(t, &events)
-			inRun(t, f.host, coding.StageResearch)
+			inRun(t, f.host, workflow.StageResearch)
 			decision := (&StagePolicy{host: f.host, profile: f.host.opts.AgentProfile}).check(context.Background(), tc.call, nil, nil)
 			if decision.Verdict != tc.want {
 				t.Fatalf("verdict = %d (%s), want %d", decision.Verdict, decision.Reason, tc.want)
@@ -339,29 +341,29 @@ func TestBridgeCallWorkspaceClassification(t *testing.T) {
 		bridge bool
 		native bool
 	}{
-		{"prefixed read_file", acp.ToolCallUpdate{Name: "mcp_workflow_read_file"}, llm.ReadFileToolName, true, false},
-		{"double prefixed edit_file", acp.ToolCallUpdate{Name: "mcp__workflow__edit_file"}, llm.EditFileToolName, true, false},
-		{"prefixed grep_search", acp.ToolCallUpdate{Name: "workflow_grep_search"}, llm.GrepSearchToolName, true, false},
+		{"prefixed read_file", acp.ToolCallUpdate{Name: "mcp_workflow_read_file"}, toolloop.ReadFileToolName, true, false},
+		{"double prefixed edit_file", acp.ToolCallUpdate{Name: "mcp__workflow__edit_file"}, toolloop.EditFileToolName, true, false},
+		{"prefixed grep_search", acp.ToolCallUpdate{Name: "workflow_grep_search"}, toolloop.GrepSearchToolName, true, false},
 		{"removed legacy prefixed grep", acp.ToolCallUpdate{Name: "mcp_workflow_grep"}, "", false, false},
-		{"bare edit_file bridge args", acp.ToolCallUpdate{Name: llm.EditFileToolName, RawInput: []byte(`{"path":"a.go","old":"a","new":"b"}`)}, llm.EditFileToolName, true, true},
-		{"bare read_file bridge args", acp.ToolCallUpdate{Name: llm.ReadFileToolName, RawInput: []byte(`{"path":"a.go","offset":1,"limit":5}`)}, llm.ReadFileToolName, true, true},
-		{"bare edit_file native args", acp.ToolCallUpdate{Name: llm.EditFileToolName, RawInput: []byte(`{"TargetFile":"a.go","CodeEdit":"x","Instruction":"y"}`)}, "", false, true},
-		{"bare read_file native args", acp.ToolCallUpdate{Name: llm.ReadFileToolName, RawInput: []byte(`{"absolutePath":"a.go"}`)}, "", false, true},
-		{"bare edit_file mixed args", acp.ToolCallUpdate{Name: llm.EditFileToolName, RawInput: []byte(`{"path":"a.go","CodeEdit":"x"}`)}, "", false, true},
-		{"bare glob_files", acp.ToolCallUpdate{Name: llm.GlobFilesToolName, RawInput: []byte(`{"pattern":"*.go"}`)}, llm.GlobFilesToolName, true, false},
-		{"bare grep_search", acp.ToolCallUpdate{Name: llm.GrepSearchToolName, RawInput: []byte(`{"pattern":"x"}`)}, llm.GrepSearchToolName, true, false},
-		{"bare grep_search bridge args", acp.ToolCallUpdate{Name: llm.GrepSearchToolName, RawInput: []byte(`{"pattern":"x","path":"."}`)}, llm.GrepSearchToolName, true, false},
-		{"bare grep_search native args", acp.ToolCallUpdate{Name: llm.GrepSearchToolName, RawInput: []byte(`{"Query":"x","SearchPath":"."}`)}, "", false, false},
-		{"bare glob_files native args", acp.ToolCallUpdate{Name: llm.GlobFilesToolName, RawInput: []byte(`{"Pattern":"*.go","SearchDirectory":"."}`)}, "", false, false},
-		{"bare edit_file missing new", acp.ToolCallUpdate{Name: llm.EditFileToolName, RawInput: []byte(`{"path":"a.go","old":"a"}`)}, "", false, true},
-		{"bare bash", acp.ToolCallUpdate{Name: llm.BashToolName, RawInput: []byte(`{"command":"cat f"}`)}, "", false, false},
-		{"bare write", acp.ToolCallUpdate{Name: llm.WriteToolName, RawInput: []byte(`{"path":"a.go","content":"x"}`)}, "", false, false},
-		{"bare ls", acp.ToolCallUpdate{Name: llm.ListToolName, RawInput: []byte(`{"path":"."}`)}, "", false, false},
-		{"bare legacy read", acp.ToolCallUpdate{Name: llm.ReadToolName, RawInput: []byte(`{"path":"a.go"}`)}, "", false, false},
-		{"bare read_file invalid input", acp.ToolCallUpdate{Name: llm.ReadFileToolName, RawInput: []byte(`[1]`)}, "", false, true},
-		{"bare glob_files non-object", acp.ToolCallUpdate{Name: llm.GlobFilesToolName, RawInput: []byte(`"x"`)}, "", false, false},
-		{"bare edit_file null input", acp.ToolCallUpdate{Name: llm.EditFileToolName, RawInput: []byte(`null`)}, "", false, true},
-		{"server key", acp.ToolCallUpdate{RawInput: []byte(`{"server":"workflow","tool":"edit_file"}`)}, llm.EditFileToolName, true, false},
+		{"bare edit_file bridge args", acp.ToolCallUpdate{Name: toolloop.EditFileToolName, RawInput: []byte(`{"path":"a.go","old":"a","new":"b"}`)}, toolloop.EditFileToolName, true, true},
+		{"bare read_file bridge args", acp.ToolCallUpdate{Name: toolloop.ReadFileToolName, RawInput: []byte(`{"path":"a.go","offset":1,"limit":5}`)}, toolloop.ReadFileToolName, true, true},
+		{"bare edit_file native args", acp.ToolCallUpdate{Name: toolloop.EditFileToolName, RawInput: []byte(`{"TargetFile":"a.go","CodeEdit":"x","Instruction":"y"}`)}, "", false, true},
+		{"bare read_file native args", acp.ToolCallUpdate{Name: toolloop.ReadFileToolName, RawInput: []byte(`{"absolutePath":"a.go"}`)}, "", false, true},
+		{"bare edit_file mixed args", acp.ToolCallUpdate{Name: toolloop.EditFileToolName, RawInput: []byte(`{"path":"a.go","CodeEdit":"x"}`)}, "", false, true},
+		{"bare glob_files", acp.ToolCallUpdate{Name: toolloop.GlobFilesToolName, RawInput: []byte(`{"pattern":"*.go"}`)}, toolloop.GlobFilesToolName, true, false},
+		{"bare grep_search", acp.ToolCallUpdate{Name: toolloop.GrepSearchToolName, RawInput: []byte(`{"pattern":"x"}`)}, toolloop.GrepSearchToolName, true, false},
+		{"bare grep_search bridge args", acp.ToolCallUpdate{Name: toolloop.GrepSearchToolName, RawInput: []byte(`{"pattern":"x","path":"."}`)}, toolloop.GrepSearchToolName, true, false},
+		{"bare grep_search native args", acp.ToolCallUpdate{Name: toolloop.GrepSearchToolName, RawInput: []byte(`{"Query":"x","SearchPath":"."}`)}, "", false, false},
+		{"bare glob_files native args", acp.ToolCallUpdate{Name: toolloop.GlobFilesToolName, RawInput: []byte(`{"Pattern":"*.go","SearchDirectory":"."}`)}, "", false, false},
+		{"bare edit_file missing new", acp.ToolCallUpdate{Name: toolloop.EditFileToolName, RawInput: []byte(`{"path":"a.go","old":"a"}`)}, "", false, true},
+		{"bare bash", acp.ToolCallUpdate{Name: toolloop.BashToolName, RawInput: []byte(`{"command":"cat f"}`)}, "", false, false},
+		{"bare write", acp.ToolCallUpdate{Name: toolloop.WriteToolName, RawInput: []byte(`{"path":"a.go","content":"x"}`)}, "", false, false},
+		{"bare ls", acp.ToolCallUpdate{Name: toolloop.ListToolName, RawInput: []byte(`{"path":"."}`)}, "", false, false},
+		{"bare legacy read", acp.ToolCallUpdate{Name: toolloop.ReadToolName, RawInput: []byte(`{"path":"a.go"}`)}, "", false, false},
+		{"bare read_file invalid input", acp.ToolCallUpdate{Name: toolloop.ReadFileToolName, RawInput: []byte(`[1]`)}, "", false, true},
+		{"bare glob_files non-object", acp.ToolCallUpdate{Name: toolloop.GlobFilesToolName, RawInput: []byte(`"x"`)}, "", false, false},
+		{"bare edit_file null input", acp.ToolCallUpdate{Name: toolloop.EditFileToolName, RawInput: []byte(`null`)}, "", false, true},
+		{"server key", acp.ToolCallUpdate{RawInput: []byte(`{"server":"workflow","tool":"edit_file"}`)}, toolloop.EditFileToolName, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -394,27 +396,27 @@ func TestStagePolicyBareBridgeChecks(t *testing.T) {
 		}
 		return decision
 	}
-	edit := acp.ToolCallUpdate{ToolCallID: "call-bare-edit", Name: llm.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
-	decision := decide(t, coding.StageResearch, nil, edit)
+	edit := acp.ToolCallUpdate{ToolCallID: "call-bare-edit", Name: toolloop.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
+	decision := decide(t, workflow.StageResearch, nil, edit)
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, workflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("bare edit_file in research = %d (%s), want a stage rejection", decision.Verdict, decision.Reason)
 	}
 	edit.ToolCallID = "call-prefixed-edit"
 	edit.Name = "mcp__workflow__edit_file"
-	if decision := decide(t, coding.StageResearch, nil, edit); decision.Verdict != agent.VerdictAllow {
+	if decision := decide(t, workflow.StageResearch, nil, edit); decision.Verdict != agent.VerdictAllow {
 		t.Fatalf("prefixed edit_file = %d (%s), want allow", decision.Verdict, decision.Reason)
 	}
-	outside := acp.ToolCallUpdate{ToolCallID: "call-outside-read", Name: llm.ReadFileToolName, RawInput: []byte(`{"path":"/etc/passwd","offset":1,"limit":5}`)}
-	decision = decide(t, coding.StageExecute, nil, outside)
+	outside := acp.ToolCallUpdate{ToolCallID: "call-outside-read", Name: toolloop.ReadFileToolName, RawInput: []byte(`{"path":"/etc/passwd","offset":1,"limit":5}`)}
+	decision = decide(t, workflow.StageExecute, nil, outside)
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, agent.ErrPathDenied.Error()) {
 		t.Fatalf("bare read_file outside = %d (%s), want a path rejection", decision.Verdict, decision.Reason)
 	}
-	inside := acp.ToolCallUpdate{ToolCallID: "call-inside-read", Name: llm.ReadFileToolName, RawInput: []byte(`{"path":"main.go","offset":1,"limit":5}`)}
-	if decision := decide(t, coding.StageExecute, nil, inside); decision.Verdict != agent.VerdictAllow {
+	inside := acp.ToolCallUpdate{ToolCallID: "call-inside-read", Name: toolloop.ReadFileToolName, RawInput: []byte(`{"path":"main.go","offset":1,"limit":5}`)}
+	if decision := decide(t, workflow.StageExecute, nil, inside); decision.Verdict != agent.VerdictAllow {
 		t.Fatalf("bare read_file inside = %d (%s), want allow", decision.Verdict, decision.Reason)
 	}
-	inactive := acp.ToolCallUpdate{ToolCallID: "call-inactive-edit", Name: llm.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
-	decision = decide(t, coding.StageExecute, []string{llm.ReadToolName}, inactive)
+	inactive := acp.ToolCallUpdate{ToolCallID: "call-inactive-edit", Name: toolloop.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
+	decision = decide(t, workflow.StageExecute, []string{toolloop.ReadToolName}, inactive)
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, ErrInactiveTool.Error()) {
 		t.Fatalf("bare edit_file with an inactive tool = %d (%s), want an inactive rejection", decision.Verdict, decision.Reason)
 	}
@@ -423,25 +425,25 @@ func TestStagePolicyBareBridgeChecks(t *testing.T) {
 func TestStagePolicyBareEditFileHonorsEngineBlock(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	marker := coding.Marker{ID: "run-AbCdEf", Stage: coding.StageExecute}
+	marker := spec.Marker{ID: "run-AbCdEf", Stage: workflow.StageExecute}
 	raw, err := json.Marshal(marker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.setEntries([]coding.Entry{{Type: coding.MarkerType, Data: raw}})
+	host.setEntries([]spec.Entry{{Type: workflow.MarkerType, Data: raw}})
 	store, err := workflow.Open(host.opts.AgentDir, coding.Contracts())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: coding.StageExecute}); err != nil {
+	if err := store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: workflow.StageExecute}); err != nil {
 		t.Fatal(err)
 	}
-	block, _ := host.driver.OnToolCall(context.Background(), coding.ToolCallEvent{ToolName: llm.EditToolName, Input: map[string]any{"path": "main.go"}})
+	block, _ := host.driver.OnToolCall(context.Background(), adapter.ToolCallEvent{ToolName: toolloop.EditToolName, Input: map[string]any{"path": "main.go"}})
 	if block == nil || !block.Block || !strings.Contains(block.Reason, workflow.ErrExecuteDirectWrite) {
 		t.Fatalf("engine edit = %+v, want the direct-write block", block)
 	}
-	call := acp.ToolCallUpdate{ToolCallID: "call-bare-edit-engine", Name: llm.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
+	call := acp.ToolCallUpdate{ToolCallID: "call-bare-edit-engine", Name: toolloop.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
 	decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
 		SessionID: host.SessionID(),
 		Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},

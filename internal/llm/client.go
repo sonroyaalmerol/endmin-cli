@@ -1356,7 +1356,7 @@ func ParseUsage(raw json.RawMessage) (Usage, bool) {
 	return usage, true
 }
 
-type byteBudget struct {
+type ByteBudget struct {
 	limit  int
 	buffer []byte
 	reason string
@@ -1401,13 +1401,18 @@ func encodeRequest(v any, req ChatRequest) ([]byte, error) {
 	return bytes.TrimRight(out.buf, "\n"), nil
 }
 
-func newByteBudget(limit, hint int) *byteBudget {
-	return &byteBudget{limit: limit, buffer: make([]byte, 0, hint)}
+func NewByteBudget(limit, hint int) *ByteBudget {
+	return &ByteBudget{limit: limit, buffer: make([]byte, 0, hint)}
+}
+
+// Bytes is the output written so far.
+func (b *ByteBudget) Bytes() []byte {
+	return b.buffer
 }
 
 // WriteLine appends line n, numbered as cat -n does, and reports whether it
 // fit; see Write.
-func (b *byteBudget) WriteLine(n int, text []byte) bool {
+func (b *ByteBudget) WriteLine(n int, text []byte) bool {
 	if b.reason != "" {
 		return false
 	}
@@ -1430,23 +1435,16 @@ func (b *byteBudget) WriteLine(n int, text []byte) bool {
 	return true
 }
 
-func (b *byteBudget) Len() int {
+func (b *ByteBudget) Len() int {
 	return len(b.buffer)
 }
 
-func (b *byteBudget) Reason() string {
+func (b *ByteBudget) Reason() string {
 	return b.reason
 }
 
-func (b *byteBudget) SetReason(reason string) {
+func (b *ByteBudget) SetReason(reason string) {
 	if b.reason == "" {
 		b.reason = reason
 	}
-}
-
-func isBinary(data []byte) bool {
-	if len(data) > 8<<10 {
-		data = data[:8<<10]
-	}
-	return bytes.IndexByte(data, 0) >= 0
 }

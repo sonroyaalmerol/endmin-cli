@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -217,7 +217,7 @@ func newWebFixture(t *testing.T) (*hostFixture, *httptest.Server) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	client := llm.NewWebClient()
+	client := toolloop.NewWebClient()
 	client.DDGURL = server.URL + "/search"
 	client.Env = func(string) string { return "" }
 	f := newFixture(t, func(opts *Options) { opts.Web = client })
@@ -226,7 +226,7 @@ func newWebFixture(t *testing.T) (*hostFixture, *httptest.Server) {
 
 func TestWebToolsStageGating(t *testing.T) {
 	f, _ := newWebFixture(t)
-	result, err := callBridgeTool(t, f.host, llm.WebSearchToolName, map[string]any{"query": "go", "count": 1})
+	result, err := callBridgeTool(t, f.host, toolloop.WebSearchToolName, map[string]any{"query": "go", "count": 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,15 +237,15 @@ func TestWebToolsStageGating(t *testing.T) {
 
 func TestWebToolsRunWhenActive(t *testing.T) {
 	f, server := newWebFixture(t)
-	f.host.SetActive(append(f.host.Active(), llm.WebSearchToolName, llm.WebFetchToolName))
-	result, err := callBridgeTool(t, f.host, llm.WebSearchToolName, map[string]any{"query": "go", "count": 1})
+	f.host.SetActive(append(f.host.Active(), toolloop.WebSearchToolName, toolloop.WebFetchToolName))
+	result, err := callBridgeTool(t, f.host, toolloop.WebSearchToolName, map[string]any{"query": "go", "count": 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.IsError || !strings.Contains(result.Text, "https://ddg.test/") {
 		t.Fatalf("search = %q (error %v)", result.Text, result.IsError)
 	}
-	result, err = callBridgeTool(t, f.host, llm.WebFetchToolName, map[string]any{"url": server.URL + "/page"})
+	result, err = callBridgeTool(t, f.host, toolloop.WebFetchToolName, map[string]any{"url": server.URL + "/page"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,8 +312,8 @@ func TestBridgeToolSurface(t *testing.T) {
 	if got := names(); !slices.Equal(got, wantList) {
 		t.Fatalf("tools/list = %v, want %v", got, wantList)
 	}
-	f.host.setEntries(stageEntries(coding.StageResearch))
-	f.host.SetActive([]string{llm.ReadToolName})
+	f.host.setEntries(stageEntries(workflow.StageResearch))
+	f.host.SetActive([]string{toolloop.ReadToolName})
 	if got := names(); !slices.Equal(got, wantList) {
 		t.Fatalf("tools/list in a strict stage = %v, want %v", got, wantList)
 	}
@@ -367,43 +367,43 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 		}
 		return result.Text, result.IsError
 	}
-	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": "main.go"}); isErr || !strings.Contains(text, "package main") {
+	if text, isErr := call(toolloop.ReadFileToolName, map[string]any{"path": "main.go"}); isErr || !strings.Contains(text, "package main") {
 		t.Fatalf("read_file main.go = %q (error %v)", text, isErr)
 	}
-	if result, err := callBridgeTool(t, host, llm.ReadToolName, map[string]any{"path": "main.go"}); err != nil || !result.IsError || !strings.Contains(result.Text, ErrUnknownTool.Error()) {
+	if result, err := callBridgeTool(t, host, toolloop.ReadToolName, map[string]any{"path": "main.go"}); err != nil || !result.IsError || !strings.Contains(result.Text, ErrUnknownTool.Error()) {
 		t.Fatalf("legacy read = %+v (error %v), want an unknown tool", result, err)
 	}
-	if text, isErr := call(llm.GrepSearchToolName, map[string]any{"pattern": "package", "path": "."}); isErr || !strings.Contains(text, "main.go:1:") {
+	if text, isErr := call(toolloop.GrepSearchToolName, map[string]any{"pattern": "package", "path": "."}); isErr || !strings.Contains(text, "main.go:1:") {
 		t.Fatalf("grep_search main.go = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.GlobFilesToolName, map[string]any{"pattern": "*.go"}); isErr || !strings.Contains(text, "main.go") {
+	if text, isErr := call(toolloop.GlobFilesToolName, map[string]any{"pattern": "*.go"}); isErr || !strings.Contains(text, "main.go") {
 		t.Fatalf("glob_files main.go = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": filepath.Join(extra, "add.txt")}); isErr || !strings.Contains(text, "add-dir") {
+	if text, isErr := call(toolloop.ReadFileToolName, map[string]any{"path": filepath.Join(extra, "add.txt")}); isErr || !strings.Contains(text, "add-dir") {
 		t.Fatalf("read in an add dir = %q (error %v)", text, isErr)
 	}
 	rel, err := filepath.Rel(cwd, filepath.Join(extra, "add.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": rel}); isErr || !strings.Contains(text, "add-dir") {
+	if text, isErr := call(toolloop.ReadFileToolName, map[string]any{"path": rel}); isErr || !strings.Contains(text, "add-dir") {
 		t.Fatalf("read through a relative add-dir path = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.ListToolName, map[string]any{"path": "."}); isErr || !strings.Contains(text, "main.go") {
+	if text, isErr := call(toolloop.ListToolName, map[string]any{"path": "."}); isErr || !strings.Contains(text, "main.go") {
 		t.Fatalf("ls = %q (error %v)", text, isErr)
 	}
 	// Before a run the model may look outside the workspace, as in Research;
 	// once a run is past Research it works from what Research found.
-	host.setEntries(stageEntries(coding.StagePlan))
-	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": "../outside.txt"}); !isErr || !strings.Contains(text, llm.ErrPathEscape.Error()) {
+	host.setEntries(stageEntries(workflow.StagePlan))
+	if text, isErr := call(toolloop.ReadFileToolName, map[string]any{"path": "../outside.txt"}); !isErr || !strings.Contains(text, toolloop.ErrPathEscape.Error()) {
 		t.Fatalf("read escaping the workspace = %q (error %v)", text, isErr)
 	}
 	host.setEntries(nil)
 	storePath := filepath.Join(host.opts.AgentDir, "workflow-store.db")
-	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": storePath}); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "workflow_read") {
+	if text, isErr := call(toolloop.ReadFileToolName, map[string]any{"path": storePath}); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "workflow_read") {
 		t.Fatalf("read inside the agent dir = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "written.txt", "content": "hi"}); isErr {
+	if text, isErr := call(toolloop.WriteToolName, map[string]any{"path": "written.txt", "content": "hi"}); isErr {
 		t.Fatalf("write outside a live stage = %q (error %v)", text, isErr)
 	}
 	data, err := os.ReadFile(filepath.Join(cwd, "written.txt"))
@@ -415,7 +415,7 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 func TestWorkspaceBridgeStageGating(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	inRun(t, host, coding.StageResearch)
+	inRun(t, host, workflow.StageResearch)
 	call := func(tool string, args map[string]any) (string, bool) {
 		t.Helper()
 		result, err := callBridgeTool(t, host, tool, args)
@@ -424,21 +424,21 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 		}
 		return result.Text, result.IsError
 	}
-	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
+	if text, isErr := call(toolloop.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("write in research = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.EditFileToolName, map[string]any{"path": "main.go", "old": "a", "new": "b"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
+	if text, isErr := call(toolloop.EditFileToolName, map[string]any{"path": "main.go", "old": "a", "new": "b"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("edit in research = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.BashToolName, map[string]any{"command": "true"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
+	if text, isErr := call(toolloop.BashToolName, map[string]any{"command": "true"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("bash in research = %q (error %v)", text, isErr)
 	}
-	inRun(t, host, coding.StageExecute)
-	if text, isErr := call(llm.BashToolName, map[string]any{"command": "printf bridge"}); isErr || !strings.Contains(text, "bridge") {
+	inRun(t, host, workflow.StageExecute)
+	if text, isErr := call(toolloop.BashToolName, map[string]any{"command": "printf bridge"}); isErr || !strings.Contains(text, "bridge") {
 		t.Fatalf("bash in execute = %q (error %v)", text, isErr)
 	}
 	// The primary model writes the run's notes; workers write the code.
-	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, workflow.ErrExecuteDirectWrite) {
+	if text, isErr := call(toolloop.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, workflow.ErrExecuteDirectWrite) {
 		t.Fatalf("write in execute = %q (error %v)", text, isErr)
 	}
 }
@@ -467,7 +467,7 @@ func TestBridgeShellGuardMode(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			result, err := callBridgeTool(t, f.host, llm.BashToolName, map[string]any{"command": "cat main.go"})
+			result, err := callBridgeTool(t, f.host, toolloop.BashToolName, map[string]any{"command": "cat main.go"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -535,7 +535,7 @@ func TestDesignAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
 		opts.Events = log.sink
 	})
 	log.host = f.host
-	f.host.setEntries(stageEntries(coding.StageDesign))
+	f.host.setEntries(stageEntries(workflow.StageDesign))
 	ask := func(question string) string {
 		t.Helper()
 		result, err := callBridgeTool(t, f.host, AskUserToolName, map[string]any{"question": question, "options": []string{"A (recommended)", "B"}})
@@ -550,7 +550,7 @@ func TestDesignAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
 	if got := ask("  which store keeps the sessions "); !strings.Contains(got, "earlier in this run: B") {
 		t.Fatalf("asked again: %q", got)
 	}
-	budget := workflow.QuestionBudget(coding.StageDesign)
+	budget := workflow.QuestionBudget(workflow.StageDesign)
 	for i := 1; i < budget; i++ {
 		ask(fmt.Sprintf("Question %d?", i))
 	}
@@ -561,7 +561,7 @@ func TestDesignAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
 		t.Fatalf("the user was asked %d times, want %d", n, budget)
 	}
 	// Another stage of the run has its own, and keeps what was answered.
-	f.host.setEntries(stageEntries(coding.StagePlan))
+	f.host.setEntries(stageEntries(workflow.StagePlan))
 	if got := ask("Question 1?"); !strings.Contains(got, "earlier in this run") {
 		t.Fatalf("plan asked again: %q", got)
 	}
@@ -579,8 +579,8 @@ func TestACommandOfTheModelInExecuteChangesNothing(t *testing.T) {
 	if err := os.WriteFile(file, []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	inRun(t, host, coding.StageExecute)
-	result, err := callBridgeTool(t, host, llm.BashToolName, map[string]any{"command": "printf 'package other\\n' > main.go && printf x > new.txt"})
+	inRun(t, host, workflow.StageExecute)
+	result, err := callBridgeTool(t, host, toolloop.BashToolName, map[string]any{"command": "printf 'package other\\n' > main.go && printf x > new.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}

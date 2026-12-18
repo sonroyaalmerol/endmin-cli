@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -255,7 +256,7 @@ func lastOutputAccepted(t *testing.T, e *env) coding.OutputAcceptedData {
 	return coding.OutputAcceptedData{}
 }
 
-func handoffOutcome(t *testing.T, desc coding.Description) schema {
+func handoffOutcome(t *testing.T, desc adapter.Description) schema {
 	t.Helper()
 	for _, spec := range desc.Tools {
 		if spec.Name != "workflow_handoff" {
@@ -267,7 +268,7 @@ func handoffOutcome(t *testing.T, desc coding.Description) schema {
 	return schema{}
 }
 
-func handoffEnum(t *testing.T, desc coding.Description) []string {
+func handoffEnum(t *testing.T, desc adapter.Description) []string {
 	t.Helper()
 	return handoffOutcome(t, desc).Enum
 }

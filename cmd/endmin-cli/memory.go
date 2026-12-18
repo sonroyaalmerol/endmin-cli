@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 )
 
@@ -179,7 +180,7 @@ func renderMemoryShow(store *memory.Store, scope string) (string, error) {
 		if len(rule.Globs) > 0 {
 			line += " (" + strings.Join(rule.Globs, ", ") + ")"
 		}
-		lines = append(lines, line+": "+oneLine(rule.Content))
+		lines = append(lines, line+": "+base.OneLine(rule.Content))
 	}
 	lines = append(lines, fmt.Sprintf("index: %d", len(index)))
 	for _, entry := range index {
@@ -193,11 +194,6 @@ func renderMemoryShow(store *memory.Store, scope string) (string, error) {
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n") + "\n", nil
-}
-
-// oneLine flattens a multi-line value so a table of rules stays one line each.
-func oneLine(text string) string {
-	return strings.Join(strings.Fields(strings.TrimSpace(text)), " ")
 }
 
 func runMemorySetInstructions(args []string, stdin io.Reader, stdout io.Writer) (err error) {

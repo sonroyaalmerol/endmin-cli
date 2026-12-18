@@ -14,7 +14,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -38,7 +38,7 @@ const (
 
 // Judge says what a word stands for.
 type Judge interface {
-	Senses(ctx context.Context, word string, senses []llm.Sense, cases []llm.SenseCase) ([]llm.SenseRuling, error)
+	Senses(ctx context.Context, word string, senses []classifier.Sense, cases []classifier.SenseCase) ([]classifier.SenseRuling, error)
 }
 
 // Deps are what the tool needs.
@@ -175,7 +175,7 @@ func (t *tool) run(ctx context.Context, update adapter.Update) (string, error) {
 		if err := g.Rename(term, p.To); err != nil {
 			return "", err
 		}
-		return t.change(ctx, update, g, fmt.Sprintf("%q is %q now", from, term.Canonical), from, []glossary.Swap{glossary.NewSwap(from, p.To)}, []llm.Sense{{Name: from, Definition: term.Definition}})
+		return t.change(ctx, update, g, fmt.Sprintf("%q is %q now", from, term.Canonical), from, []glossary.Swap{glossary.NewSwap(from, p.To)}, []classifier.Sense{{Name: from, Definition: term.Definition}})
 	case "merge":
 		return t.merge(ctx, update, g)
 	case "deprecate":
@@ -242,9 +242,9 @@ func (t *tool) merge(ctx context.Context, update adapter.Update, g *glossary.Glo
 	if len(swaps) == 0 {
 		return "", fmt.Errorf("%q is all there is to merge", to)
 	}
-	senses := make([]llm.Sense, len(gone))
+	senses := make([]classifier.Sense, len(gone))
 	for i, name := range gone {
-		senses[i] = llm.Sense{Name: name}
+		senses[i] = classifier.Sense{Name: name}
 	}
 	return t.change(ctx, update, g, fmt.Sprintf("%s: all are %q now", strings.Join(gone, ", "), to), "", swaps, senses)
 }
@@ -272,7 +272,7 @@ func (t *tool) deprecate(ctx context.Context, update adapter.Update, g *glossary
 		}
 		return fmt.Sprintf("%q is a former name of %q now. New code that uses it is pointed out; nothing was changed. audit shows where it is, and fix changes it.", p.Alias, term.Canonical), nil
 	}
-	return t.change(ctx, update, g, fmt.Sprintf("%q is %q now", p.Alias, term.Canonical), p.Alias, []glossary.Swap{glossary.NewSwap(p.Alias, term.Canonical)}, []llm.Sense{{Name: p.Alias, Definition: term.Definition}})
+	return t.change(ctx, update, g, fmt.Sprintf("%q is %q now", p.Alias, term.Canonical), p.Alias, []glossary.Swap{glossary.NewSwap(p.Alias, term.Canonical)}, []classifier.Sense{{Name: p.Alias, Definition: term.Definition}})
 }
 
 func (t *tool) split(ctx context.Context, update adapter.Update, g *glossary.Glossary) (string, error) {
@@ -288,14 +288,14 @@ func (t *tool) split(ctx context.Context, update adapter.Update, g *glossary.Glo
 	id := term.ID
 	g.Terms = slices.DeleteFunc(g.Terms, func(t glossary.Term) bool { return t.ID == id })
 	var swaps []glossary.Swap
-	var senses []llm.Sense
+	var senses []classifier.Sense
 	var names []string
 	for _, part := range p.Parts {
 		if _, err := g.Define(glossary.Term{Canonical: part.Canonical, Definition: part.Definition, Scope: part.Scope}); err != nil {
 			return "", err
 		}
 		swaps = append(swaps, glossary.NewSwap(from, part.Canonical))
-		senses = append(senses, llm.Sense{Name: part.Canonical, Definition: part.Definition})
+		senses = append(senses, classifier.Sense{Name: part.Canonical, Definition: part.Definition})
 		names = append(names, part.Canonical)
 	}
 	return t.change(ctx, update, g, fmt.Sprintf("%q is split into %s", from, strings.Join(names, ", ")), from, swaps, senses)
@@ -303,7 +303,7 @@ func (t *tool) split(ctx context.Context, update adapter.Update, g *glossary.Glo
 
 // change plans, checks and writes a change, and tells what it did. word is
 // the one word or words the swaps replace; empty for several.
-func (t *tool) change(ctx context.Context, update adapter.Update, g *glossary.Glossary, what, word string, swaps []glossary.Swap, senses []llm.Sense) (string, error) {
+func (t *tool) change(ctx context.Context, update adapter.Update, g *glossary.Glossary, what, word string, swaps []glossary.Swap, senses []classifier.Sense) (string, error) {
 	req := glossary.Request{
 		Root: t.deps.Root, Env: t.deps.Env, Swaps: swaps, Scope: t.p.Scope, Registry: g,
 		Foreign: func(file string, src []byte) ([]glossary.Foreign, []string, bool, error) {
@@ -364,11 +364,11 @@ func (t *tool) change(ctx context.Context, update adapter.Update, g *glossary.Gl
 
 // plain says whether a word needs no judge: terms of several words are never
 // a plain word.
-func plain(senses []llm.Sense, word string) bool {
+func plain(senses []classifier.Sense, word string) bool {
 	return len(senses) == 1 && len(glossary.Words(word)) > 1
 }
 
-func (t *tool) choose(ctx context.Context, word string, senses []llm.Sense, names []glossary.Name) ([]int, error) {
+func (t *tool) choose(ctx context.Context, word string, senses []classifier.Sense, names []glossary.Name) ([]int, error) {
 	out := make([]int, len(names))
 	var open []int
 	for i, n := range names {
@@ -378,7 +378,7 @@ func (t *tool) choose(ctx context.Context, word string, senses []llm.Sense, name
 		case kept:
 			out[i] = glossary.Keep
 		case assigned:
-			out[i] = slices.IndexFunc(senses, func(s llm.Sense) bool { return glossary.Key(s.Name) == glossary.Key(to) })
+			out[i] = slices.IndexFunc(senses, func(s classifier.Sense) bool { return glossary.Key(s.Name) == glossary.Key(to) })
 			if out[i] < 0 {
 				return nil, fmt.Errorf("%s is assigned to %q, which is no part", n.Name, to)
 			}
@@ -396,10 +396,10 @@ func (t *tool) choose(ctx context.Context, word string, senses []llm.Sense, name
 		return out, nil
 	}
 	if t.deps.Judge != nil {
-		cases := make([]llm.SenseCase, len(open))
+		cases := make([]classifier.SenseCase, len(open))
 		for k, i := range open {
 			n := names[i]
-			cases[k] = llm.SenseCase{What: n.Kind + " " + n.Name, Where: fmt.Sprintf("%s: %s", n.File, base.Clip(n.Source, 200))}
+			cases[k] = classifier.SenseCase{What: n.Kind + " " + n.Name, Where: fmt.Sprintf("%s: %s", n.File, base.Clip(n.Source, 200))}
 		}
 		rulings, err := t.deps.Judge.Senses(ctx, word, senses, cases)
 		if err == nil {
@@ -466,7 +466,7 @@ func (t *tool) partOf(n glossary.Name, into *int) bool {
 	return at >= 0
 }
 
-func (t *tool) chooseText(ctx context.Context, word string, swaps []glossary.Swap, senses []llm.Sense, lines []glossary.Text) ([]int, error) {
+func (t *tool) chooseText(ctx context.Context, word string, swaps []glossary.Swap, senses []classifier.Sense, lines []glossary.Text) ([]int, error) {
 	out := make([]int, len(lines))
 	if word == "" {
 		for i, line := range lines {
@@ -485,16 +485,16 @@ func (t *tool) chooseText(ctx context.Context, word string, swaps []glossary.Swa
 	return out, err
 }
 
-func (t *tool) screenText(ctx context.Context, word string, senses []llm.Sense, lines []glossary.Text) ([]int, error) {
+func (t *tool) screenText(ctx context.Context, word string, senses []classifier.Sense, lines []glossary.Text) ([]int, error) {
 	out := make([]int, len(lines))
 	var picks []int
-	stands, err := llm.Screen(lines, func(line glossary.Text) bool { return glossary.LikelyText(word, line.Source) }, func(found []glossary.Text) ([]bool, error) {
+	stands, err := classifier.Screen(lines, func(line glossary.Text) bool { return glossary.LikelyText(word, line.Source) }, func(found []glossary.Text) ([]bool, error) {
 		if t.deps.Judge == nil || t.noJudge != nil || len(found) > maxTexts {
-			return nil, llm.ErrNoClassifier
+			return nil, classifier.ErrNoClassifier
 		}
-		cases := make([]llm.SenseCase, len(found))
+		cases := make([]classifier.SenseCase, len(found))
 		for i, line := range found {
-			cases[i] = llm.SenseCase{What: base.Clip(line.Source, 240), Where: line.File}
+			cases[i] = classifier.SenseCase{What: base.Clip(line.Source, 240), Where: line.File}
 		}
 		rulings, err := t.deps.Judge.Senses(ctx, word, senses, cases)
 		if err != nil {
@@ -528,13 +528,13 @@ func (t *tool) screenText(ctx context.Context, word string, senses []llm.Sense, 
 	return out, err
 }
 
-func (t *tool) undecided(senses []llm.Sense) error {
+func (t *tool) undecided(senses []classifier.Sense) error {
 	ask := "Call again with change, the names that are the term, or keep, those that are something else, whichever is shorter; an empty keep changes them all. A name by itself stands for it in every folder. With texts, the word changes in all comments and documents too."
 	if len(senses) > 1 {
 		ask = "Call again with assign, which part each name belongs to, and keep for those that stay."
 	}
 	why := ""
-	if t.noJudge != nil && !errors.Is(t.noJudge, llm.ErrNoClassifier) {
+	if t.noJudge != nil && !errors.Is(t.noJudge, classifier.ErrNoClassifier) {
 		why = " The classifier did not tell: " + base.Clip(t.noJudge.Error(), 300) + "."
 	}
 	return fmt.Errorf("nothing was written: the word alone does not tell what these %d names stand for.%s %s\n%s", len(t.open), why, ask, list(t.open, shownOpen))

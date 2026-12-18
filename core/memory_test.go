@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
@@ -51,7 +53,7 @@ func memoryFixture(t testing.TB) *hostFixture {
 // API backend pins at history[0].
 func TestMemoryInjectionLandsInTheSystemPrompt(t *testing.T) {
 	f := memoryFixture(t)
-	if _, err := f.host.NewSession(t.Context(), coding.NewSessionSpec{Entries: stageEntries(coding.StageExecute)}); err != nil {
+	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
 		t.Fatal(err)
 	}
 	sessions := f.fake.NewSessions()
@@ -81,7 +83,7 @@ func TestMemoryInjectionLandsInTheSystemPrompt(t *testing.T) {
 // small ops task come up in any stage.
 func TestNoStageTurnsMemoryOrBorrowedToolsOff(t *testing.T) {
 	f := memoryFixture(t)
-	for _, stage := range []int{coding.StageResearch, coding.StageDesign, coding.StagePlan, coding.StageExecute} {
+	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
 		f.host.setEntries(stageEntries(stage))
 		f.host.SetActive(coding.StageTools(stage))
 		for _, tool := range []string{coding.ToolMemoryRead, coding.ToolMemoryWrite, rfc.Name, ops.TaskName} {
@@ -98,7 +100,7 @@ func TestNoStageTurnsMemoryOrBorrowedToolsOff(t *testing.T) {
 				t.Errorf("stage %d refuses %s: %v %s", stage, tool, err, result.Text)
 			}
 		}
-		if stage == coding.StageResearch && f.host.toolActive(coding.ToolImplementWorkerName) {
+		if stage == workflow.StageResearch && f.host.toolActive(coding.ToolImplementWorkerName) {
 			t.Error("research may implement")
 		}
 	}
@@ -109,11 +111,11 @@ func TestNoStageTurnsMemoryOrBorrowedToolsOff(t *testing.T) {
 // following call does not repeat it.
 func TestBridgeMemoryReminderFiresOnce(t *testing.T) {
 	f := memoryFixture(t)
-	f.host.setEntries(stageEntries(coding.StageExecute))
+	f.host.setEntries(stageEntries(workflow.StageExecute))
 	f.host.SetActive([]string{"read_file", coding.ToolMemoryRead})
 	// A session must exist and have been given the block for a reminder to be
 	// meaningful, so prime the tracking through the injection path.
-	if _, err := f.host.NewSession(t.Context(), coding.NewSessionSpec{Entries: stageEntries(coding.StageExecute)}); err != nil {
+	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main_test.go"), []byte("package main\n"), 0o600); err != nil {
@@ -140,7 +142,7 @@ func TestBridgeMemoryReminderFiresOnce(t *testing.T) {
 // session gets a fresh block instead of the old one it may have lost.
 func TestSwitchPromptReinjectsMemory(t *testing.T) {
 	f := memoryFixture(t)
-	if _, err := f.host.NewSession(t.Context(), coding.NewSessionSpec{Entries: stageEntries(coding.StageExecute)}); err != nil {
+	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
 		t.Fatal(err)
 	}
 	prompt := f.host.switchPrompt("original operator prompt")

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -34,7 +34,7 @@ func signInItems(logins []settings.SignIn) []DialogItem {
 		}
 		label := login.Label()
 		if len(signInWays(logins, provider)) > 1 {
-			label = llm.ProviderLabel(provider)
+			label = failover.ProviderLabel(provider)
 		}
 		items = append(items, DialogItem{ID: provider, Label: "Sign in: " + label})
 	}

@@ -11,7 +11,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 type runQueue struct {
@@ -498,7 +497,7 @@ type sessionState struct {
 	// entries are never changed in place, only replaced or appended to: what
 	// customEntries hands out is shared, not copied. gen counts their
 	// changes, and marker is the stage marker decoded at markerGen.
-	entries   []coding.Entry
+	entries   []spec.Entry
 	gen       uint64
 	marker    spec.Marker
 	hasMarker bool
@@ -571,13 +570,13 @@ func (s *sessionState) currentSession() (*agent.Session, error) {
 	return s.current, nil
 }
 
-func (s *sessionState) entriesCopy() []coding.Entry {
+func (s *sessionState) entriesCopy() []spec.Entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.entries)
 }
 
-func (s *sessionState) appendEntry(entry coding.Entry) {
+func (s *sessionState) appendEntry(entry spec.Entry) {
 	s.mu.Lock()
 	s.entries = append(s.entries, entry)
 	s.gen++
@@ -616,7 +615,7 @@ func (s *sessionState) stageMarker() (spec.Marker, bool) {
 	return s.marker, s.hasMarker
 }
 
-func (s *sessionState) store(entries []coding.Entry, stage int, live bool) {
+func (s *sessionState) store(entries []spec.Entry, stage int, live bool) {
 	s.mu.Lock()
 	s.entries = slices.Clone(entries)
 	s.gen++

@@ -18,8 +18,8 @@ import (
 	"time"
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -772,13 +772,13 @@ func TestOverlayRejectsUnknownKeys(t *testing.T) {
 func TestEnvFuncPrefersTheBraveSecret(t *testing.T) {
 	store := open(t, t.TempDir())
 	base := func(key string) string {
-		if key == llm.WebBraveKeyEnv {
+		if key == toolloop.WebBraveKeyEnv {
 			return "env-brave"
 		}
 		return "env-" + key
 	}
 	env := settings.EnvFunc(store, base)
-	if got := env(llm.WebBraveKeyEnv); got != "env-brave" {
+	if got := env(toolloop.WebBraveKeyEnv); got != "env-brave" {
 		t.Fatalf("brave = %q, want the environment fallback", got)
 	}
 	if got := env("OTHER"); got != "env-OTHER" {
@@ -787,10 +787,10 @@ func TestEnvFuncPrefersTheBraveSecret(t *testing.T) {
 	if err := store.SetSecret(settings.SecretBrave, "  db-brave\n"); err != nil {
 		t.Fatal(err)
 	}
-	if got := env(llm.WebBraveKeyEnv); got != "db-brave" {
+	if got := env(toolloop.WebBraveKeyEnv); got != "db-brave" {
 		t.Fatalf("brave = %q, want the trimmed secret", got)
 	}
-	if got := settings.EnvFunc(nil, base)(llm.WebBraveKeyEnv); got != "env-brave" {
+	if got := settings.EnvFunc(nil, base)(toolloop.WebBraveKeyEnv); got != "env-brave" {
 		t.Fatalf("nil store brave = %q, want the environment fallback", got)
 	}
 }

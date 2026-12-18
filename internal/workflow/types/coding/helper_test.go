@@ -16,9 +16,11 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -49,7 +51,7 @@ type env struct {
 
 	mu           sync.Mutex
 	failedReview bool
-	agyFailure   *coding.Result
+	agyFailure   *adapter.Result
 	agyResponse  string
 	llmURL       string
 	llmMarkdown  string
@@ -137,14 +139,14 @@ func copyContracts(t *testing.T, agentDir string) {
 	must(t, os.CopyFS(target, coding.Contracts()))
 }
 
-func (e *env) route(call Call) (coding.Result, error) {
+func (e *env) route(call Call) (adapter.Result, error) {
 	if call.Name == "git" && slices.Equal(call.Args, []string{"rev-parse", "--verify", "HEAD"}) {
-		return coding.ExecRunner{}.Run(context.Background(), call.Name, call.Args, call.Opts, nil)
+		return execrun.Runner{}.Run(context.Background(), call.Name, call.Args, call.Opts, nil)
 	}
 	return e.exec(call)
 }
 
-func (e *env) exec(call Call) (coding.Result, error) {
+func (e *env) exec(call Call) (adapter.Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch {
@@ -158,7 +160,7 @@ func (e *env) exec(call Call) (coding.Result, error) {
 			return *e.agyFailure, nil
 		}
 		if e.failedReview {
-			return coding.Result{Code: 3, Stderr: "429 quota"}, nil
+			return adapter.Result{Code: 3, Stderr: "429 quota"}, nil
 		}
 		return OK(`{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"view_file","tool_info":{"parameters":{"AbsolutePath":"retry.go"}}}}` + "\n" + fmt.Sprintf(`{"event":"result","result":{"status":"SUCCESS","response":%q}}`, e.agyHandoff(call.Args[len(call.Args)-1]))), nil
 	case len(call.Args) > 0 && call.Args[0] == "rev-parse":
@@ -291,14 +293,14 @@ func (e *env) activeTools() []string {
 	return e.fake.Active()
 }
 
-func expectInput(t *testing.T, got, want coding.InputResult) {
+func expectInput(t *testing.T, got, want adapter.InputResult) {
 	t.Helper()
 	if got.Action != want.Action || got.Text != want.Text || (got.SendAfter == nil) != (want.SendAfter == nil) || (got.SendAfter != nil && *got.SendAfter != *want.SendAfter) {
 		t.Fatalf("OnInput = %+v, want %+v", got, want)
 	}
 }
 
-func (e *env) execute(tool, params string) (coding.ToolResult, error) {
+func (e *env) execute(tool, params string) (adapter.ToolResult, error) {
 	e.t.Helper()
 	return e.engine.Execute(e.ctx, tool, "call-1", json.RawMessage(params), nil)
 }
@@ -377,19 +379,19 @@ func (e *env) startResearch(task string) string {
 
 func (e *env) settle() {
 	e.t.Helper()
-	e.engine.OnAgentSettled(e.ctx, coding.SettledEvent{})
+	e.engine.OnAgentSettled(e.ctx, adapter.SettledEvent{})
 }
 
 // say is the operator writing to the session, and the turn it starts settling.
 func (e *env) say(text string) {
 	e.t.Helper()
-	e.engine.OnInput(e.ctx, coding.InputEvent{Text: text, Source: coding.SourceInteractive})
+	e.engine.OnInput(e.ctx, adapter.InputEvent{Text: text, Source: coding.SourceInteractive})
 	e.settle()
 }
 
 func (e *env) settleAborted() {
 	e.t.Helper()
-	e.engine.OnAgentSettled(e.ctx, coding.SettledEvent{Aborted: true})
+	e.engine.OnAgentSettled(e.ctx, adapter.SettledEvent{Aborted: true})
 }
 
 func (e *env) repairMessage() string {
@@ -434,7 +436,7 @@ func (e *env) expectNotify(level, text string) {
 	}
 }
 
-func (e *env) handoff(markdown, outcome string) coding.ToolResult {
+func (e *env) handoff(markdown, outcome string) adapter.ToolResult {
 	e.t.Helper()
 	doc := handoffMarkdown(e.t, e.marker().Stage, markdown)
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":%q}`, doc, outcome))
@@ -443,7 +445,7 @@ func (e *env) handoff(markdown, outcome string) coding.ToolResult {
 }
 
 // handoffWithCommits saves a done Execute handoff that lists commits.
-func (e *env) handoffWithCommits(markdown, commits string) coding.ToolResult {
+func (e *env) handoffWithCommits(markdown, commits string) adapter.ToolResult {
 	e.t.Helper()
 	doc := handoffMarkdown(e.t, e.marker().Stage, markdown) + "\n\n## Commits\n" + commits
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, doc))
@@ -565,7 +567,7 @@ type workerEnv struct {
 
 	mu           sync.Mutex
 	failedReview bool
-	agyFailure   *coding.Result
+	agyFailure   *adapter.Result
 	agyResponse  string
 	llmMarkdown  string
 	llmOutcome   string
@@ -765,7 +767,7 @@ func (e *workerEnv) resetLLM() {
 	e.mu.Unlock()
 }
 
-func (e *workerEnv) exec(call Call) (coding.Result, error) {
+func (e *workerEnv) exec(call Call) (adapter.Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch {
@@ -779,7 +781,7 @@ func (e *workerEnv) exec(call Call) (coding.Result, error) {
 			return *e.agyFailure, nil
 		}
 		if e.failedReview {
-			return coding.Result{Code: 3, Stderr: "429 quota"}, nil
+			return adapter.Result{Code: 3, Stderr: "429 quota"}, nil
 		}
 		return OK(`{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"view_file","tool_info":{"parameters":{"AbsolutePath":"retry.go"}}}}` + "\n" + fmt.Sprintf(`{"event":"result","result":{"status":"SUCCESS","response":%q}}`, e.agyHandoff(call.Args[len(call.Args)-1]))), nil
 	case len(call.Args) > 0 && call.Args[0] == "rev-parse":
@@ -832,7 +834,7 @@ func standaloneParams() coding.DiscoverParams {
 
 var workerMust = testkit.Must
 
-func expectResultError(t *testing.T, res coding.ToolResult, err error, contains string) {
+func expectResultError(t *testing.T, res adapter.ToolResult, err error, contains string) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("expected an error containing %q, got result %+v", contains, res)
@@ -874,27 +876,27 @@ func commitAll(t *testing.T, repo string) {
 type Call struct {
 	Name string
 	Args []string
-	Opts coding.RunOpts
+	Opts adapter.RunOpts
 }
 
 type Runner struct {
 	mu      sync.Mutex
 	calls   []Call
-	Handler func(call Call) (coding.Result, error)
+	Handler func(call Call) (adapter.Result, error)
 }
 
-func OK(stdout string) coding.Result {
-	return coding.Result{Stdout: stdout}
+func OK(stdout string) adapter.Result {
+	return adapter.Result{Stdout: stdout}
 }
 
-func (r *Runner) Run(_ context.Context, name string, args []string, opts coding.RunOpts, onLine func(string)) (coding.Result, error) {
+func (r *Runner) Run(_ context.Context, name string, args []string, opts adapter.RunOpts, onLine func(string)) (adapter.Result, error) {
 	call := Call{Name: name, Args: slices.Clone(args), Opts: opts}
 	r.mu.Lock()
 	r.calls = append(r.calls, call)
 	handler := r.Handler
 	r.mu.Unlock()
 	if handler == nil {
-		return coding.Result{}, nil
+		return adapter.Result{}, nil
 	}
 	result, err := handler(call)
 	if err != nil {

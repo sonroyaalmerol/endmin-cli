@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"io/fs"
@@ -26,7 +26,7 @@ const (
 
 	VerdictReasonOutcome     = "outcome route"
 	NotifyCannotJudgeFmt     = "The workflow could not read the task for the classifier: %v"
-	VerdictReasonUnavailable = llm.ScopeVerdictReasonUnavailable
+	VerdictReasonUnavailable = classifier.ScopeVerdictReasonUnavailable
 
 	SyntheticBlockedBody = "Stage ended without a valid handoff."
 )

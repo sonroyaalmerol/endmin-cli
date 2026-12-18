@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 )
 
 // Name is the tool's name.
@@ -116,8 +117,8 @@ func ToolSpec() llm.ToolSpec {
 	return llm.ToolSpec{Name: Name, Description: description, Parameters: parameters}
 }
 
-func (s *Studio) Tool() llm.Tool {
-	return llm.Tool{
+func (s *Studio) Tool() toolloop.Tool {
+	return toolloop.Tool{
 		ToolSpec: ToolSpec(),
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			text, _, err := s.run(ctx, raw)
@@ -139,7 +140,7 @@ func (s *Studio) run(ctx context.Context, raw json.RawMessage) (string, []llm.Im
 		Replace bool   `json:"replace"`
 		Query   string `json:"query"`
 	}
-	if err := llm.DecodeArgs(raw, &args); err != nil {
+	if err := toolloop.DecodeArgs(raw, &args); err != nil {
 		return "", nil, err
 	}
 	s.mu.Lock()
@@ -355,7 +356,7 @@ func (s *Studio) saved(name string) (Spec, error) {
 		return Spec{}, err
 	}
 	var spec Spec
-	if err := llm.DecodeArgs(data, &spec); err != nil {
+	if err := toolloop.DecodeArgs(data, &spec); err != nil {
 		return Spec{}, fmt.Errorf("%s is not a saved design: %w", name, err)
 	}
 	return spec, nil

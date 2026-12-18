@@ -9,7 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 )
 
 // quotaMsg carries a quota report; explicit marks a /usage request, which
@@ -152,7 +152,7 @@ func quotaWarning(quota core.Quota, bucket agent.QuotaBucket, used int, now time
 // Gemini Models, or Ollama Cloud where the pool is the provider itself.
 func quotaPool(group string) string {
 	provider, pool, _ := strings.Cut(group, "/")
-	label := llm.ProviderLabel(provider)
+	label := failover.ProviderLabel(provider)
 	if pool == "" || strings.EqualFold(pool, provider) || strings.EqualFold(pool, label) {
 		return label
 	}

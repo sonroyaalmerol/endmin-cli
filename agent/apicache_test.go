@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 )
 
@@ -80,8 +81,8 @@ func coldCacheSession(t *testing.T, setup cacheSetup) (*fakeCompleter, *agent.Se
 		}
 		return llm.ChatResponse{Content: "done", FinishReason: "stop", Usage: json.RawMessage(usage)}, nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
-		return llm.MCPResult{Text: strings.Repeat("x", 8000)}, nil
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
+		return mcp.Result{Text: strings.Repeat("x", 8000)}, nil
 	}}
 	opts := agent.APIOptions{
 		Client:         comp,

@@ -329,13 +329,5 @@ func writeState(dir string, st State) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".state-")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(data)
-	if err = errors.Join(err, tmp.Close()); err != nil {
-		return errors.Join(err, os.Remove(tmp.Name()))
-	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, stateName))
+	return base.WriteFileAtomic(filepath.Join(dir, stateName), data, 0o600)
 }

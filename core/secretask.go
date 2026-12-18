@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 )
 
 // Models ask for passwords in the chat, where they would be read and kept.
@@ -42,7 +42,7 @@ func (h *Host) asksForSecrets(ctx context.Context, text string) bool {
 	if len(found) == 0 {
 		return false
 	}
-	struck, err := llm.NewScopeChecker(h.models(), h).NotSecretAsks(ctx, text, found)
+	struck, err := classifier.NewScopeChecker(h.models(), h).NotSecretAsks(ctx, text, found)
 	if err != nil {
 		return true
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
@@ -471,7 +472,7 @@ func (r *BackendRegistry) Models(ctx context.Context) ([]spec.Model, error) {
 // Runnable returns a failover predicate for the whole run. Every model key is
 // normalized, resolved and gated by the same policy, so failover walks across
 // api, antigravity and acp models identically.
-func (r *BackendRegistry) Runnable(ctx context.Context) llm.FailoverRunnable {
+func (r *BackendRegistry) Runnable(ctx context.Context) failover.Runnable {
 	if r == nil {
 		return func(model string) (bool, string) {
 			return false, "no model backends are configured"

@@ -3,18 +3,20 @@ package core
 import (
 	"context"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 type StagePolicy struct {
@@ -80,7 +82,7 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		}
 	}
 	if p.host.driver != nil {
-		block, _ := p.host.driver.OnToolCall(ctx, coding.ToolCallEvent{ID: call.ToolCallID, ToolName: name, Input: input})
+		block, _ := p.host.driver.OnToolCall(ctx, adapter.ToolCallEvent{ID: call.ToolCallID, ToolName: name, Input: input})
 		if block != nil && block.Block {
 			return rejectDecision(block.Reason)
 		}
@@ -111,7 +113,7 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 		}
 	}
 	if host.driver != nil {
-		block, _ := host.driver.OnToolCall(ctx, coding.ToolCallEvent{ID: call.ToolCallID, ToolName: canonical, Input: input})
+		block, _ := host.driver.OnToolCall(ctx, adapter.ToolCallEvent{ID: call.ToolCallID, ToolName: canonical, Input: input})
 		if block != nil && block.Block {
 			return rejectDecision(block.Reason), false
 		}
@@ -228,28 +230,28 @@ func workspaceInputMatches(name string, input map[string]any) bool {
 
 func workspaceArgKeys(name string) []string {
 	switch name {
-	case llm.ReadFileToolName:
-		return llm.ReadFileArgKeys
-	case llm.EditFileToolName:
-		return llm.EditFileArgKeys
-	case llm.GlobFilesToolName:
-		return llm.GlobFilesArgKeys
-	case llm.GrepSearchToolName:
-		return llm.GrepSearchArgKeys
+	case toolloop.ReadFileToolName:
+		return toolloop.ReadFileArgKeys
+	case toolloop.EditFileToolName:
+		return toolloop.EditFileArgKeys
+	case toolloop.GlobFilesToolName:
+		return toolloop.GlobFilesArgKeys
+	case toolloop.GrepSearchToolName:
+		return toolloop.GrepSearchArgKeys
 	}
 	return nil
 }
 
 func workspaceRequiredKeys(name string) []string {
 	switch name {
-	case llm.ReadFileToolName:
-		return llm.ReadFileRequiredKeys
-	case llm.EditFileToolName:
-		return llm.EditFileRequiredKeys
-	case llm.GlobFilesToolName:
-		return llm.GlobFilesRequiredKeys
-	case llm.GrepSearchToolName:
-		return llm.GrepSearchRequiredKeys
+	case toolloop.ReadFileToolName:
+		return toolloop.ReadFileRequiredKeys
+	case toolloop.EditFileToolName:
+		return toolloop.EditFileRequiredKeys
+	case toolloop.GlobFilesToolName:
+		return toolloop.GlobFilesRequiredKeys
+	case toolloop.GrepSearchToolName:
+		return toolloop.GrepSearchRequiredKeys
 	}
 	return nil
 }
@@ -492,7 +494,7 @@ func (h *Host) observe(event agent.Event) {
 		if !ok || usage.Meta == nil {
 			return
 		}
-		h.driver.OnUsage(h.driverCtx, coding.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
+		h.driver.OnUsage(h.driverCtx, adapter.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
 		// API sessions are metered by llm.Client, which records every call it
 		// makes; recording their usage here again would double-count them.
 		if usage.Meta.PromptTokens+usage.Meta.CompletionTokens > 0 && !h.apiSession() {

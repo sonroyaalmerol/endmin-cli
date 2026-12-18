@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 const (
@@ -31,7 +32,7 @@ const (
 
 // verifier asks a reviewer, in a session of its own, whether a finished change
 // holds. It returns the reviewer's outcome and report.
-type verifier func(ctx context.Context, runID, prompt string, in VerifyInput, onUpdate Update) (spec.Outcome, string, error)
+type verifier func(ctx context.Context, runID, prompt string, in VerifyInput, onUpdate adapter.Update) (spec.Outcome, string, error)
 
 func (e *Engine) verifies() bool {
 	return e.cfg.Setting == nil || e.cfg.Setting(VerifySetting) != "false"
@@ -41,7 +42,7 @@ func (e *Engine) verifies() bool {
 // before it is saved. A refusal is the text that sends the run back to
 // Execute; otherwise markdown is the handoff to save, with what verification
 // could not settle added under its own heading.
-func (e *Engine) verifyHandoff(ctx context.Context, marker Marker, outcome workflow.Outcome, markdown string, onUpdate Update) (refusal, saved string, err error) {
+func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome workflow.Outcome, markdown string, onUpdate adapter.Update) (refusal, saved string, err error) {
 	if marker.Stage != workflow.StageExecute || outcome != workflow.OutcomeDone || !e.verifies() || !e.inRepository(ctx) {
 		return "", markdown, nil
 	}
@@ -89,7 +90,7 @@ func (e *Engine) verifyHandoff(ctx context.Context, marker Marker, outcome workf
 
 // reviewHandoff is the engine's verifier: the review worker, on the Reviewer
 // models, over the run's diff and the evidence the code graph gives.
-func (e *Engine) reviewHandoff(ctx context.Context, runID, prompt string, in VerifyInput, onUpdate Update) (spec.Outcome, string, error) {
+func (e *Engine) reviewHandoff(ctx context.Context, runID, prompt string, in VerifyInput, onUpdate adapter.Update) (spec.Outcome, string, error) {
 	res, err := e.discover.Execute(ctx, DiscoverParams{
 		Prompt:   prompt,
 		Stage:    string(spec.Reviewer.Spec().Stage),

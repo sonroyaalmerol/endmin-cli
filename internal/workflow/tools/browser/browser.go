@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"io"
 	"net/url"
 	"os"
@@ -22,6 +21,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 
 	"github.com/mxschmitt/playwright-go"
 
@@ -79,8 +81,8 @@ type Browser struct {
 func New(deps Deps) *Browser { return &Browser{deps: deps} }
 
 // Tool is the browser tool.
-func (b *Browser) Tool() llm.Tool {
-	return llm.Tool{
+func (b *Browser) Tool() toolloop.Tool {
+	return toolloop.Tool{
 		ToolSpec: llm.ToolSpec{
 			Name: Name,
 			Description: "Use a headless web browser. open loads a URL (http or https, such as the app you are building on localhost) and returns the page " +
@@ -116,7 +118,7 @@ func (b *Browser) run(ctx context.Context, raw json.RawMessage) (string, []llm.I
 		Width                       int
 		Theme                       string
 	}
-	if err := llm.DecodeArgs(raw, &args); err != nil {
+	if err := toolloop.DecodeArgs(raw, &args); err != nil {
 		return "", nil, err
 	}
 	b.mu.Lock()

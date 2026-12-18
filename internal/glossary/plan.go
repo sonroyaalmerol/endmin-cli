@@ -542,7 +542,7 @@ func (s *source) texts(ctx context.Context, req Request, plan *Plan, after map[s
 		}
 		ast.Inspect(tree, func(node ast.Node) bool {
 			if lit, ok := node.(*ast.BasicLit); ok && lit.Kind == token.STRING && len(find(lit.Value, req.Swaps, true)) > 0 {
-				plan.Review = append(plan.Review, fmt.Sprintf("%s:%d: %s", file, fset.PositionFor(lit.Pos(), false).Line, base.Clip(oneLine(lit.Value), 100)))
+				plan.Review = append(plan.Review, fmt.Sprintf("%s:%d: %s", file, fset.PositionFor(lit.Pos(), false).Line, base.Clip(base.OneLine(lit.Value), 100)))
 			}
 			return true
 		})
@@ -639,8 +639,6 @@ func withArticle(data []byte, e edit) edit {
 	}
 	return e
 }
-
-func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 // alone says whether a term in prose is a word there, and no part of a path,
 // a name or an option.

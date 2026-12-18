@@ -242,11 +242,7 @@ func Refresh(ctx context.Context, client *http.Client) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := base.WriteFileAtomic(path, raw, 0o600); err != nil {
 		return err
 	}
 	shared.mu.Lock()

@@ -15,12 +15,16 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
-	"time"
 )
 
 // closeListener releases the listener and, on Unix, the private directory that
@@ -41,7 +45,7 @@ func (b *bridge) closeListener() error {
 type bridge struct {
 	host  *Host
 	name  string // the MCP server's name, as the agent knows it
-	tools llm.MCPHandler
+	tools mcp.Handler
 	dir   string
 	path  string
 	token string
@@ -53,7 +57,7 @@ type bridge struct {
 	hangUp context.CancelFunc
 }
 
-func newBridge(ctx context.Context, host *Host, name string, tools llm.MCPHandler) (*bridge, error) {
+func newBridge(ctx context.Context, host *Host, name string, tools mcp.Handler) (*bridge, error) {
 	b, err := listenBridge()
 	if err != nil {
 		return nil, err
@@ -103,7 +107,7 @@ func (b *bridge) handle(ctx context.Context, conn net.Conn) {
 		b.host.emit(EventBridgeReject, "", map[string]any{"reason": ErrBridgeToken.Error()})
 		return
 	}
-	if err := coding.MCPServe(ctx, reader, conn, b.tools, coding.MCPServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
+	if err := mcp.Serve(ctx, reader, conn, b.tools, mcp.ServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
 		b.host.log.Debug("workflow: bridge", "error", err)
 	}
 }
@@ -164,53 +168,53 @@ func (b *bridgeHandler) Parallel(name string) bool {
 	return b.host.driver.runsParallel(name)
 }
 
-func (b *bridgeHandler) decide(ctx context.Context, name string, input map[string]any) (*coding.Block, map[string]any) {
+func (b *bridgeHandler) decide(ctx context.Context, name string, input map[string]any) (*workflow.Block, map[string]any) {
 	b.deciding.Lock()
 	defer b.deciding.Unlock()
-	return b.host.driver.OnToolCall(ctx, coding.ToolCallEvent{ToolName: name, Input: input})
+	return b.host.driver.OnToolCall(ctx, adapter.ToolCallEvent{ToolName: name, Input: input})
 }
 
 // toolHandler is the bridge's side of every tool call: the tools behind the
 // gate to the model.
-func (h *Host) toolHandler() llm.MCPHandler {
-	return &gatedTools{MCPHandler: &bridgeHandler{host: h}, gate: h.toModel, patience: h.callBudgetValue}
+func (h *Host) toolHandler() mcp.Handler {
+	return &gatedTools{Handler: &bridgeHandler{host: h}, gate: h.toModel, patience: h.callBudgetValue}
 }
 
 // gatedTools passes everything a tool call returns through a gate.
 type gatedTools struct {
-	llm.MCPHandler
+	mcp.Handler
 	gate *modelio.Gate
 	// patience is how long an agent waits for a call. A middleware that is
 	// still waiting for the user then has to do without the answer.
 	patience func() time.Duration
 }
 
-func (g *gatedTools) Parallel(name string) bool { return llm.RunsParallel(g.MCPHandler, name) }
+func (g *gatedTools) Parallel(name string) bool { return mcp.RunsParallel(g.Handler, name) }
 
-func (g *gatedTools) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (llm.MCPResult, error) {
-	source := llm.CallSource(name, args)
+func (g *gatedTools) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (mcp.Result, error) {
+	source := toolloop.CallSource(name, args)
 	var report func(string)
 	if progress != nil {
 		report = func(text string) {
 			progress(g.gate.ToModel(ctx, modelio.Input{Source: source, Text: text, Urgent: true}))
 		}
 	}
-	result, err := g.MCPHandler.Call(ctx, name, args, report)
+	result, err := g.Handler.Call(ctx, name, args, report)
 	ctx, cancel := context.WithTimeout(ctx, g.patience())
 	defer cancel()
 	result.Text = g.gate.ToModel(ctx, modelio.Input{Source: source, Text: result.Text})
 	return result, g.gate.Err(ctx, source, err)
 }
 
-func (b *bridgeHandler) Tools() []coding.MCPTool {
+func (b *bridgeHandler) Tools() []mcp.Tool {
 	desc := b.host.describe()
 	exposed := b.host.driver.tools()
-	specs := make(map[string]coding.MCPTool, len(desc.Tools)+len(WorkspaceToolNames)+len(PassthroughToolNames))
+	specs := make(map[string]mcp.Tool, len(desc.Tools)+len(WorkspaceToolNames)+len(PassthroughToolNames))
 	for _, spec := range desc.Tools {
 		if !slices.Contains(exposed, spec.Name) {
 			continue
 		}
-		specs[spec.Name] = coding.MCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters}
+		specs[spec.Name] = mcp.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters}
 	}
 	if set, ok := b.host.cwdWorkspace(); ok {
 		for _, tool := range set.tools {
@@ -219,15 +223,15 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 			if !b.host.toolKnown(workspaceCanonical(tool.Name)) {
 				continue
 			}
-			specs[tool.Name] = coding.MCPTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters}
+			specs[tool.Name] = mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters}
 		}
 	}
 	for name, tool := range b.host.passthrough {
-		specs[name] = coding.MCPTool{Name: name, Description: tool.Description, InputSchema: tool.Parameters}
+		specs[name] = mcp.Tool{Name: name, Description: tool.Description, InputSchema: tool.Parameters}
 	}
 	specs[WaitToolName] = waitTool()
 	names := BridgeToolNames()
-	tools := make([]coding.MCPTool, 0, len(names))
+	tools := make([]mcp.Tool, 0, len(names))
 	for _, name := range names {
 		if spec, ok := specs[name]; ok {
 			spec.Meta.AlwaysLoad = slices.Contains(eagerToolNames, name)
@@ -241,7 +245,7 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 	return tools
 }
 
-func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (coding.MCPResult, error) {
+func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (mcp.Result, error) {
 	if ledger := b.host.files.Load(); ledger != nil {
 		ctx = edit.With(ctx, ledger)
 	}
@@ -254,12 +258,12 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	if engine != nil {
 		verdict := engine.Check(session, name, args)
 		if verdict.Refuse {
-			return coding.MCPResult{IsError: true, Text: strings.Join(verdict.Notes, "\n")}, nil
+			return mcp.Result{IsError: true, Text: strings.Join(verdict.Notes, "\n")}, nil
 		}
 		notes = verdict.Notes
 	}
 	if err := b.host.hook(ctx, "PreToolUse", name, args, false); err != nil {
-		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
+		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
 	result, err := b.call(ctx, name, args, progress)
 	if hookErr := b.host.hook(ctx, "PostToolUse", name, args, err != nil || result.IsError); hookErr != nil {
@@ -286,9 +290,9 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	return b.host.fit(b.withSteering(result)), nil
 }
 
-func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (coding.MCPResult, error) {
+func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (mcp.Result, error) {
 	if text, ended := b.host.pastEnd(); ended {
-		return coding.MCPResult{IsError: true, Text: text}, nil
+		return mcp.Result{IsError: true, Text: text}, nil
 	}
 	if res, busy := b.busy(name); busy {
 		return res, nil
@@ -303,7 +307,7 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 	if name == coding.ToolWorkflowHandoff {
 		// A stage does not end before it heard what the user wrote meanwhile.
 		if texts := b.host.takeTyped(b.host.SessionID()); len(texts) > 0 {
-			return coding.MCPResult{IsError: true, Text: fmt.Sprintf(handoffHeldFmt, strings.Join(texts, "\n\n"))}, nil
+			return mcp.Result{IsError: true, Text: fmt.Sprintf(handoffHeldFmt, strings.Join(texts, "\n\n"))}, nil
 		}
 	}
 	if name == WaitToolName {
@@ -316,24 +320,24 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 		return b.callPassthrough(ctx, name, args)
 	}
 	if !slices.Contains(b.host.driver.tools(), name) {
-		return coding.MCPResult{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
+		return mcp.Result{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
 	}
 	if !b.host.toolActive(name) {
-		return coding.MCPResult{IsError: true, Text: b.host.inactiveTool(name)}, nil
+		return mcp.Result{IsError: true, Text: b.host.inactiveTool(name)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {
-		return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
 	block, rewritten := b.decide(ctx, name, input)
 	if block != nil && block.Block {
-		return coding.MCPResult{IsError: true, Text: block.Reason}, nil
+		return mcp.Result{IsError: true, Text: block.Reason}, nil
 	}
 	params := args
 	if rewritten != nil {
 		encoded, err := json.Marshal(rewritten)
 		if err != nil {
-			return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+			return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 		}
 		params = encoded
 	}

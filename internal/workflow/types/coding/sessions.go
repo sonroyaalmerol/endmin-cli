@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 func (e *Engine) presetFor(cur *specpkg.Current) specpkg.Preset {
@@ -108,7 +109,7 @@ func (e *Engine) resetRuntimeState() {
 	e.scopeMu.Unlock()
 }
 
-func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Block, map[string]any) {
+func (e *Engine) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*workflow.Block, map[string]any) {
 	marker, gated := e.gatedMarker()
 	if !gated {
 		return e.adhocGate(ev), nil
@@ -130,7 +131,7 @@ func writesDesign(input map[string]any) bool {
 	return !ok || design.Writes(action)
 }
 
-func (e *Engine) adhocGate(ev ToolCallEvent) *workflow.Block {
+func (e *Engine) adhocGate(ev adapter.ToolCallEvent) *workflow.Block {
 	if ev.ToolName != "edit" && ev.ToolName != "write" {
 		return nil
 	}
@@ -166,7 +167,7 @@ func cloneInput(input map[string]any) map[string]any {
 	return out
 }
 
-func (e *Engine) nativeVirtual(ev ToolCallEvent) string {
+func (e *Engine) nativeVirtual(ev adapter.ToolCallEvent) string {
 	switch ev.ToolName {
 	case "read", "ls", "grep", "find", "edit", "write":
 	default:
@@ -320,7 +321,7 @@ func bindStageWorker(marker specpkg.Marker, input map[string]any) (*workflow.Blo
 	return nil, out
 }
 
-func (e *Engine) OnInput(ctx context.Context, ev InputEvent) InputResult {
+func (e *Engine) OnInput(ctx context.Context, ev adapter.InputEvent) adapter.InputResult {
 	if ev.Source != SourceExtension {
 		e.discover.ClearAwaiting()
 		e.mu.Lock()
@@ -330,32 +331,32 @@ func (e *Engine) OnInput(ctx context.Context, ev InputEvent) InputResult {
 	return e.onInputSessions(ctx, ev)
 }
 
-func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult {
+func (e *Engine) onInputSessions(ctx context.Context, ev adapter.InputEvent) adapter.InputResult {
 	host := e.host
 	if marker, live := e.syncSession(); live {
 		if res, ok := e.beginOnInput(marker, ev); ok {
 			return res
 		}
 		e.resumeOnInput(marker, ev)
-		return InputResult{}
+		return adapter.InputResult{}
 	}
 	if e.closedMarkerBlocksRouting() {
-		return InputResult{}
+		return adapter.InputResult{}
 	}
 	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !host.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !e.wantsWorkflow(ev.Text) {
-		return InputResult{}
+		return adapter.InputResult{}
 	}
 	e.emitTransition(true, workflow.Stages[workflow.StageResearch].Label)
 	e.setQueued(&queuedTask{Task: ev.Text, SessionID: host.SessionID()})
 	e.host.Notify(specpkg.LevelInfo, workflow.NotifyAutoStartResearch)
-	return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}
+	return adapter.InputResult{Action: adapter.InputHandled, SendAfter: dispatchSpec()}
 }
 
 func dispatchSpec() *specpkg.SendSpec {
 	return &specpkg.SendSpec{Text: DispatchWorkflow, Opts: specpkg.SendOpts{ExpandTemplates: true}}
 }
 
-func (e *Engine) OnAgentSettled(ctx context.Context, ev SettledEvent) {
+func (e *Engine) OnAgentSettled(ctx context.Context, ev adapter.SettledEvent) {
 	e.fastWindowSettle(ctx)
 	e.onSettledSessions(ctx, ev.Aborted)
 }
@@ -441,19 +442,19 @@ func (e *Engine) advanceSaved(marker specpkg.Marker, saved workflow.State) {
 // beginOnInput starts a stage that waited for a model once there is one: the
 // message is kept as guidance, which the kickoff carries, so it starts the
 // stage rather than reaching a session that has no task yet.
-func (e *Engine) beginOnInput(marker specpkg.Marker, ev InputEvent) (InputResult, bool) {
+func (e *Engine) beginOnInput(marker specpkg.Marker, ev adapter.InputEvent) (adapter.InputResult, bool) {
 	text := strings.TrimSpace(ev.Text)
 	if !operatorText(ev, text) || len(e.host.CustomEntries(workflow.StageStartedType)) > 0 || e.host.Current() == nil {
-		return InputResult{}, false
+		return adapter.InputResult{}, false
 	}
 	if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
 		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
-		return InputResult{}, false
+		return adapter.InputResult{}, false
 	}
-	return InputResult{Action: InputHandled, SendAfter: &specpkg.SendSpec{Text: BeginStage, Opts: specpkg.SendOpts{ExpandTemplates: true}}}, true
+	return adapter.InputResult{Action: adapter.InputHandled, SendAfter: &specpkg.SendSpec{Text: BeginStage, Opts: specpkg.SendOpts{ExpandTemplates: true}}}, true
 }
 
-func operatorText(ev InputEvent, text string) bool {
+func operatorText(ev adapter.InputEvent, text string) bool {
 	return ev.Source != SourceExtension && text != "" && !strings.HasPrefix(text, "/")
 }
 
@@ -461,7 +462,7 @@ func operatorText(ev InputEvent, text string) bool {
 // operator writes to a stopped stage; a pause still waiting for its stage to
 // end stays. The message is kept as guidance for every later stage, since
 // the run goes on in fresh sessions that would not see it.
-func (e *Engine) resumeOnInput(marker specpkg.Marker, ev InputEvent) {
+func (e *Engine) resumeOnInput(marker specpkg.Marker, ev adapter.InputEvent) {
 	text := strings.TrimSpace(ev.Text)
 	if !operatorText(ev, text) {
 		return
@@ -946,27 +947,27 @@ type startParams struct {
 	Context *string `json:"context"`
 }
 
-func (e *Engine) workflowStart(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) workflowStart(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	var p startParams
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	host := e.host
 	if _, live := e.liveMarker(); live {
-		return ToolResult{}, errors.New(ErrStageAlreadyActive)
+		return adapter.ToolResult{}, errors.New(ErrStageAlreadyActive)
 	}
 	if e.hasQueued() {
-		return ToolResult{}, errors.New(ErrWorkflowQueued)
+		return adapter.ToolResult{}, errors.New(ErrWorkflowQueued)
 	}
 	brief := strings.TrimSpace(p.Task)
 	if brief == "" {
-		return ToolResult{}, errors.New(ErrTaskInvalid)
+		return adapter.ToolResult{}, errors.New(ErrTaskInvalid)
 	}
 	entry := 0
 	if p.Stage != nil && *p.Stage != "" {
 		idx, ok := workflow.StageIndex(workflow.NormalizeEnum(*p.Stage, e.currentPreset().LenientArgs))
 		if !ok {
-			return ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
+			return adapter.ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
 		}
 		entry = idx
 	}
@@ -976,12 +977,12 @@ func (e *Engine) workflowStart(ctx context.Context, raw json.RawMessage) (ToolRe
 		context = &trimmed
 	}
 	if entry > 0 && (context == nil || *context == "") {
-		return ToolResult{}, fmt.Errorf(NeedsContextFmt, workflow.Stages[entry].Label)
+		return adapter.ToolResult{}, fmt.Errorf(NeedsContextFmt, workflow.Stages[entry].Label)
 	}
 	text := fmt.Sprintf(OpeningSessionFmt, workflow.Stages[entry].Label)
 	if !e.inGit(ctx, host.Cwd()) {
 		if entry == workflow.StageExecute {
-			return ToolResult{}, errors.New(ErrNoGitHead)
+			return adapter.ToolResult{}, errors.New(ErrNoGitHead)
 		}
 		text += "\n\n" + NoteExecuteNeedsGit
 	}
@@ -990,7 +991,7 @@ func (e *Engine) workflowStart(ctx context.Context, raw json.RawMessage) (ToolRe
 	}
 	e.emitTransition(true, workflow.Stages[entry].Label)
 	e.setQueued(&queuedTask{Task: brief, SessionID: host.SessionID(), Stage: entry, Context: context})
-	return ToolResult{Text: text, Terminate: true}, nil
+	return adapter.ToolResult{Text: text, Terminate: true}, nil
 }
 
 type controlParams struct {
@@ -999,31 +1000,31 @@ type controlParams struct {
 	Brief  *string `json:"brief"`
 }
 
-func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	var p controlParams
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	host := e.host
 	marker, live := e.liveMarker()
 	if !live {
-		return ToolResult{}, errors.New(ErrNoActiveStage)
+		return adapter.ToolResult{}, errors.New(ErrNoActiveStage)
 	}
 	session := host.SessionID()
-	reply := func(text string, terminate bool) (ToolResult, error) {
-		return ToolResult{Text: text, Terminate: terminate}, nil
+	reply := func(text string, terminate bool) (adapter.ToolResult, error) {
+		return adapter.ToolResult{Text: text, Terminate: terminate}, nil
 	}
 	lenient := e.stagePreset(marker).LenientArgs
 	switch workflow.NormalizeEnum(p.Action, lenient) {
 	case "pause":
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = true }); err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		return reply(fmt.Sprintf(ReplyPausingFmt, workflow.Stages[marker.Stage].Label), false)
 	case "resume":
 		saved, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = false })
 		if err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		if saved.Outcome != "" {
 			e.emitTransition(true, transitionLabel(marker.Stage, saved))
@@ -1033,20 +1034,20 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (Tool
 		return reply(ReplyResumed, false)
 	case "stop":
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Completed = true; st.Cancelled = true }); err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		e.releaseStage(marker)
 		return reply(ReplyStopped, false)
 	}
 	if p.Stage == nil || *p.Stage == "" {
-		return ToolResult{}, errors.New(workflow.ErrJumpNeedsTarget)
+		return adapter.ToolResult{}, errors.New(workflow.ErrJumpNeedsTarget)
 	}
 	target, ok := workflow.StageIndex(workflow.NormalizeEnum(*p.Stage, lenient))
 	if !ok {
-		return ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
+		return adapter.ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
 	}
 	if problem := workflow.JumpProblem(marker.Stage, target, p.Brief); problem != "" {
-		return ToolResult{}, errors.New(problem)
+		return adapter.ToolResult{}, errors.New(problem)
 	}
 	record := ""
 	if marker.Stage == workflow.StageExecute {
@@ -1061,11 +1062,11 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (Tool
 		}
 	}
 	if err := e.jumpLocked(marker, target, p.Brief); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	if record != "" {
 		if _, err := e.store.AppendNote(marker.ID, workflow.RedoNote(target), record); err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 	}
 	e.emitTransition(true, workflow.Stages[target].Label)
@@ -1168,24 +1169,24 @@ type handoffParams struct {
 	Outcome  string `json:"outcome"`
 }
 
-func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpdate Update) (ToolResult, error) {
+func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpdate adapter.Update) (adapter.ToolResult, error) {
 	var p handoffParams
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	host := e.host
 	marker, ok := workflow.StageMarker(host)
 	if !ok {
-		return ToolResult{}, errors.New(ErrNoStageActive)
+		return adapter.ToolResult{}, errors.New(ErrNoStageActive)
 	}
 	saved, err := e.store.AssertActive(marker, host.SessionID())
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	attempt := saved.Attempt
 	outcome, ok := workflow.ParseOutcome(p.Outcome, e.stagePreset(marker).LenientArgs)
 	if !ok {
-		return ToolResult{}, errors.New(workflow.ErrOutcomeInvalid)
+		return adapter.ToolResult{}, errors.New(workflow.ErrOutcomeInvalid)
 	}
 	implemented := marker.Stage != workflow.StageExecute || e.store.HasWorkerReceipt(host, marker.ID, string(specpkg.Implementer.Spec().Stage))
 	if !implemented && e.baseline(marker.ID) != nil {
@@ -1193,50 +1194,50 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 		implemented = err == nil && len(changed) == 0
 	}
 	if problem := workflow.HandoffProblem(marker.Stage, outcome, implemented); problem != "" {
-		return ToolResult{}, errors.New(problem)
+		return adapter.ToolResult{}, errors.New(problem)
 	}
 	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fastReturnLabel(saved)); problem != "" {
-		return ToolResult{}, errors.New(problem)
+		return adapter.ToolResult{}, errors.New(problem)
 	}
 	if problem := e.unfinishedRecovery(ctx, marker, saved, outcome); problem != "" {
-		return ToolResult{Text: problem, IsError: true}, nil
+		return adapter.ToolResult{Text: problem, IsError: true}, nil
 	}
 	if problem := e.unexplained(marker, outcome, p.Markdown); problem != "" {
-		return ToolResult{Text: problem, IsError: true}, nil
+		return adapter.ToolResult{Text: problem, IsError: true}, nil
 	}
 	problem, commitNote := e.commitProblem(ctx, marker, outcome, p.Markdown)
 	if problem != "" {
-		return ToolResult{Text: problem, IsError: true}, nil
+		return adapter.ToolResult{Text: problem, IsError: true}, nil
 	}
 	violations, err := e.gateHandoff(ctx, marker, outcome, p.Markdown)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	path := ""
 	if len(violations) == 0 {
 		refusal, markdown, err := e.verifyHandoff(ctx, marker, outcome, p.Markdown, onUpdate)
 		if err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		if refusal != "" {
-			return ToolResult{Text: refusal, IsError: true}, nil
+			return adapter.ToolResult{Text: refusal, IsError: true}, nil
 		}
 		p.Markdown = markdown
 		if path, violations, err = e.saveHandoff(ctx, marker, outcome, p.Markdown); err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 	}
 	if len(violations) > 0 {
 		e.emit(EventOutputRejected, OutputRejectedData{Stage: stageName(marker.Stage), Violations: violationDetails(violations)})
 		attempt := e.bumpHandoffReject(marker, attempt)
 		if attempt >= handoffRejectCap {
-			return ToolResult{}, ErrHandoffBudget
+			return adapter.ToolResult{}, ErrHandoffBudget
 		}
-		return ToolResult{Text: e.rejectionText(marker, violations, attempt, outcome), IsError: true}, nil
+		return adapter.ToolResult{Text: e.rejectionText(marker, violations, attempt, outcome), IsError: true}, nil
 	}
 	e.clearHandoffRejects(marker, attempt)
 	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = outcome }); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	e.emit(EventOutputAccepted, OutputAcceptedData{Stage: stageName(marker.Stage), Path: path, Outcome: string(outcome), Markdown: strings.TrimSpace(p.Markdown)})
 	// The handoff ends this turn but the workflow keeps going, so open the
@@ -1254,7 +1255,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	e.mu.Lock()
 	e.overNote = note
 	e.mu.Unlock()
-	return ToolResult{Text: strings.TrimSpace(fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome) + "\n" + reply), Terminate: true}, nil
+	return adapter.ToolResult{Text: strings.TrimSpace(fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome) + "\n" + reply), Terminate: true}, nil
 }
 
 // recordMemoryObservation journals a finished stage so the background

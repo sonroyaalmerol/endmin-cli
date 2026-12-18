@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -19,29 +21,29 @@ const (
 	continuationPrompt = "The previous model failed mid-turn. Inspect the workspace for partial changes, then continue the stage."
 )
 
-func (h *Host) Current() *coding.Current {
+func (h *Host) Current() *spec.Current {
 	model, effort := h.sess.settings()
-	current := coding.Current{Provider: coding.DriverProvider, ID: model, Thinking: effort}
+	current := spec.Current{Provider: spec.DriverProvider, ID: model, Thinking: effort}
 	return &current
 }
 
-func (h *Host) Find(provider, id string) (coding.ModelRef, bool) {
+func (h *Host) Find(provider, id string) (spec.ModelRef, bool) {
 	if id == "" {
-		return coding.ModelRef{}, false
+		return spec.ModelRef{}, false
 	}
-	if provider == coding.DriverProvider {
-		return coding.ModelRef{Provider: provider, ID: id}, true
+	if provider == spec.DriverProvider {
+		return spec.ModelRef{Provider: provider, ID: id}, true
 	}
 	if _, ok := h.models().Provider(provider); !ok {
-		return coding.ModelRef{}, false
+		return spec.ModelRef{}, false
 	}
-	return coding.ModelRef{Provider: provider, ID: id}, true
+	return spec.ModelRef{Provider: provider, ID: id}, true
 }
 
 // models is the model config as the settings hold it now, read on every call
 // so a change applies from the next turn. When it cannot be read the last one
 // read stays in force.
-func (h *Host) models() coding.ModelConfig {
+func (h *Host) models() spec.ModelConfig {
 	load := h.opts.ModelConfig
 	if load == nil {
 		return h.opts.Models
@@ -59,12 +61,12 @@ func (h *Host) models() coding.ModelConfig {
 	return cfg
 }
 
-func (h *Host) SetModel(model coding.ModelRef) bool {
+func (h *Host) SetModel(model spec.ModelRef) bool {
 	if model.ID == "" {
 		return false
 	}
 	key := model.ID
-	if model.Provider != "" && model.Provider != coding.DriverProvider {
+	if model.Provider != "" && model.Provider != spec.DriverProvider {
 		key = model.Key()
 	}
 	id, ok := h.normalizeModel(key)
@@ -102,7 +104,7 @@ func (h *Host) PinModel(id string) bool {
 		return false
 	}
 	h.sess.setPin(id)
-	return h.SetModel(coding.ModelRef{Provider: coding.DriverProvider, ID: id})
+	return h.SetModel(spec.ModelRef{Provider: spec.DriverProvider, ID: id})
 }
 
 func (h *Host) UnpinModel() {
@@ -234,15 +236,15 @@ func (h *Host) client() *llm.Client {
 }
 
 func (h *Host) APIKey(ctx context.Context, provider string) (string, error) {
-	if provider == "" || provider == coding.DriverProvider {
+	if provider == "" || provider == spec.DriverProvider {
 		return "", ErrUnsupported
 	}
 	return h.keys().APIKey(ctx, provider)
 }
 
-func (h *Host) Complete(ctx context.Context, req coding.CompleteRequest) (coding.CompleteResponse, error) {
+func (h *Host) Complete(ctx context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
 	if key := req.Model.Key(); llm.IsDecisionModel(key) {
-		return coding.CompleteResponse{}, fmt.Errorf("%s is a decision model: it answers the classifier's questions, and cannot write text; give its role a model that can", key)
+		return spec.CompleteResponse{}, fmt.Errorf("%s is a decision model: it answers the classifier's questions, and cannot write text; give its role a model that can", key)
 	}
 	if key, ok := h.agentModel(req.Model); ok {
 		return h.completeWithAgent(ctx, key, req)
@@ -279,7 +281,7 @@ func (h *Host) Complete(ctx context.Context, req coding.CompleteRequest) (coding
 	}
 	response, err := h.client().Complete(ctx, chat)
 	if err != nil {
-		return coding.CompleteResponse{}, err
+		return spec.CompleteResponse{}, err
 	}
 	return completionResponse(response), nil
 }
@@ -292,13 +294,13 @@ func (h *Host) Decide(ctx context.Context, req llm.DecideRequest) ([]llm.DecideA
 
 var _ llm.Decider = (*Host)(nil)
 
-func completionResponse(response llm.ChatResponse) coding.CompleteResponse {
-	out := coding.CompleteResponse{StopReason: completionStopReason(response), Usage: response.Usage}
+func completionResponse(response llm.ChatResponse) spec.CompleteResponse {
+	out := spec.CompleteResponse{StopReason: completionStopReason(response), Usage: response.Usage}
 	if response.Content != "" {
-		out.Content = []coding.ContentBlock{{Type: "text", Text: response.Content}}
+		out.Content = []spec.ContentBlock{{Type: "text", Text: response.Content}}
 	}
 	for _, call := range response.ToolCalls {
-		out.ToolCalls = append(out.ToolCalls, coding.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
+		out.ToolCalls = append(out.ToolCalls, spec.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
 	}
 	if response.FinishReason == "content_filter" {
 		out.StopReason = coding.StopReasonError
@@ -324,7 +326,7 @@ func completionStopReason(response llm.ChatResponse) string {
 	}
 }
 
-func (h *Host) Available(ctx context.Context) ([]coding.Model, error) {
+func (h *Host) Available(ctx context.Context) ([]spec.Model, error) {
 	if h.opts.Runtimes != nil {
 		// The registry answers for every backend that has a catalog. An empty
 		// answer (or an error) is not authoritative: a runtime that was started
@@ -343,10 +345,10 @@ func (h *Host) Available(ctx context.Context) ([]coding.Model, error) {
 	if models == nil {
 		return nil, nil
 	}
-	out := make([]coding.Model, 0, len(models.AvailableModels))
+	out := make([]spec.Model, 0, len(models.AvailableModels))
 	for _, model := range models.AvailableModels {
-		out = append(out, coding.Model{
-			Provider:     coding.DriverProvider,
+		out = append(out, spec.Model{
+			Provider:     spec.DriverProvider,
 			ID:           model.ModelID,
 			Name:         model.Name,
 			ProviderName: h.opts.ProviderName,
@@ -371,13 +373,9 @@ func (h *Host) refreshModel() bool {
 	return false
 }
 
-type Runner = coding.Runner
-
-func ExecRunner(env []string) Runner {
-	return coding.ExecRunner{Env: env}
+func ExecRunner(env []string) adapter.Runner {
+	return execrun.Runner{Env: env}
 }
-
-type Doer = coding.Doer
 
 type HostModel struct {
 	ID   string
@@ -392,7 +390,7 @@ func (h *Host) AvailableModels(ctx context.Context) ([]HostModel, error) {
 	out := make([]HostModel, 0, len(available))
 	for _, model := range available {
 		id := model.ID
-		if model.Provider != "" && model.Provider != coding.DriverProvider {
+		if model.Provider != "" && model.Provider != spec.DriverProvider {
 			id = model.Key()
 		}
 		out = append(out, HostModel{ID: id, Name: model.Name})
@@ -401,7 +399,7 @@ func (h *Host) AvailableModels(ctx context.Context) ([]HostModel, error) {
 }
 
 func (h *Host) SetModelID(model string) bool {
-	return h.SetModel(coding.ModelRef{Provider: coding.DriverProvider, ID: model})
+	return h.SetModel(spec.ModelRef{Provider: spec.DriverProvider, ID: model})
 }
 
 func (h *Host) SetEffortLevel(level string) {

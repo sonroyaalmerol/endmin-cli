@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -1352,8 +1353,8 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 		}
 		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
-		return llm.MCPResult{Text: strings.Repeat("x", 4000)}, nil
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
+		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
@@ -1414,8 +1415,8 @@ func TestCompactionKeepsThePinnedPromptAndBumpsTheGeneration(t *testing.T) {
 		}
 		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
-		return llm.MCPResult{Text: strings.Repeat("x", 4000)}, nil
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
+		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
 	}}
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{

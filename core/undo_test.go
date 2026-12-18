@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -95,7 +95,7 @@ func newUndoFixtureIn(t *testing.T, cwd string) *undoFixture {
 		opts.Events = desk.sink
 	})}
 	desk.host = f.host
-	f.host.SetActive([]string{llm.ReadToolName, llm.EditToolName, llm.WriteToolName, llm.BashToolName})
+	f.host.SetActive([]string{toolloop.ReadToolName, toolloop.EditToolName, toolloop.WriteToolName, toolloop.BashToolName})
 	f.fake.SetScript(testkit.Script{PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
 		if f.edit != nil {
 			f.edit(func(tool, args string) {
@@ -149,12 +149,12 @@ func TestUndoPutsBackWhatTheModelChangedAndTellsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.turn("change the greeting", func(call func(tool, args string)) {
-		call(llm.WriteToolName, `{"path":"a.txt","content":"model\n"}`)
+		call(toolloop.WriteToolName, `{"path":"a.txt","content":"model\n"}`)
 		if runtime.GOOS == "windows" { // there may be no bash
-			call(llm.WriteToolName, `{"path":"b.txt","content":"made"}`)
+			call(toolloop.WriteToolName, `{"path":"b.txt","content":"made"}`)
 			return
 		}
-		call(llm.BashToolName, `{"command":"printf made > b.txt"}`)
+		call(toolloop.BashToolName, `{"command":"printf made > b.txt"}`)
 	})
 	if f.read("a.txt") != "model\n" || f.read("b.txt") != "made" {
 		t.Fatalf("a = %q, b = %q", f.read("a.txt"), f.read("b.txt"))
@@ -212,7 +212,7 @@ func TestUndoWaitsForTheTurnAndSaysWhenThereIsNothing(t *testing.T) {
 	f.turn("work", func(call func(tool, args string)) {
 		f.command(CmdUndo)
 		f.desk.last(t, &f.desk.notices, "waits until the files are at rest")
-		call(llm.WriteToolName, `{"path":"a.txt","content":"model\n"}`)
+		call(toolloop.WriteToolName, `{"path":"a.txt","content":"model\n"}`)
 	})
 	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "a.txt"), []byte("the user's\n"), 0o600); err != nil {
 		t.Fatal(err)

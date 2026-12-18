@@ -13,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -208,7 +209,7 @@ func TestAnAgyWorkerRunsInTheHostsAgentLoop(t *testing.T) {
 	cfg := worker.Config{
 		Role: spec.Technician, Models: []string{"antigravity/gemini-x"}, Client: &llm.Client{}, Stage: spec.StageOperate,
 		Tools: []toolkit.Tool{{Spec: adapter.ToolSpec{Name: "uptime"}}},
-		AgentLoop: func(_ context.Context, model string, loop *llm.Loop) (spec.StageOutput, error) {
+		AgentLoop: func(_ context.Context, model string, loop *toolloop.Loop) (spec.StageOutput, error) {
 			ran = model + " " + loop.Tools[0].Name
 			return spec.StageOutput{Outcome: spec.OutcomeDone}, nil
 		},
@@ -226,7 +227,7 @@ func TestAnAgyWorkerHandsTheAgentLoopTheWorkerScope(t *testing.T) {
 	var scope metrics.CallScope
 	cfg := worker.Config{
 		Role: spec.Technician, Models: []string{"antigravity/gemini-x"}, Client: &llm.Client{}, Stage: spec.StageOperate,
-		AgentLoop: func(ctx context.Context, _ string, _ *llm.Loop) (spec.StageOutput, error) {
+		AgentLoop: func(ctx context.Context, _ string, _ *toolloop.Loop) (spec.StageOutput, error) {
 			scope = metrics.ScopeFromContext(ctx)
 			return spec.StageOutput{Outcome: spec.OutcomeDone}, nil
 		},

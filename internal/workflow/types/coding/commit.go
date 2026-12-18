@@ -82,7 +82,7 @@ func commitsOf(markdown string) ([]commit, string) {
 
 // commitProblem says what keeps a done Execute handoff's commits from being
 // made as they are, and what to do better next time without refusing them.
-func (e *Engine) commitProblem(ctx context.Context, marker Marker, outcome workflow.Outcome, markdown string) (problem, note string) {
+func (e *Engine) commitProblem(ctx context.Context, marker specpkg.Marker, outcome workflow.Outcome, markdown string) (problem, note string) {
 	if marker.Stage != workflow.StageExecute || outcome != workflow.OutcomeDone || !e.commits() || !e.inRepository(ctx) {
 		return "", ""
 	}
@@ -307,7 +307,7 @@ func (e *Engine) ownFiles(ctx context.Context, run string) ([]string, error) {
 
 // commitRun makes the commits a done run's Execute handoff gives, in order,
 // and says how it went.
-func (e *Engine) commitRun(ctx context.Context, marker Marker) {
+func (e *Engine) commitRun(ctx context.Context, marker specpkg.Marker) {
 	if !e.commits() || !e.inRepository(ctx) {
 		return
 	}

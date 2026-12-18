@@ -17,7 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 )
 
 // Harness settings come only from the trusted daemon environment. Never
@@ -35,9 +35,9 @@ type harnessConfig struct {
 }
 
 type externalTool struct {
-	spec   llm.MCPTool
+	spec   mcp.Tool
 	remote string
-	conn   *llm.MCPConn
+	conn   *mcp.Conn
 }
 
 type harness struct {
@@ -120,7 +120,7 @@ func (h *Host) openHarness(ctx context.Context, c harnessConfig) error {
 		}
 		h.harness.closeServers = append(h.harness.closeServers, closeServer)
 		for _, remote := range s.Tools {
-			specIndex := slices.IndexFunc(tools, func(t llm.MCPTool) bool { return t.Name == remote })
+			specIndex := slices.IndexFunc(tools, func(t mcp.Tool) bool { return t.Name == remote })
 			name := "mcp__" + s.Name + "__" + remote
 			if specIndex < 0 || names[name] || len(name) > 64 || !toolID.MatchString(name) {
 				return fmt.Errorf("unavailable, invalid or duplicate MCP tool %q", name)

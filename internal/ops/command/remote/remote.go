@@ -480,7 +480,7 @@ func quoteState(command string, at int, escape byte) (single, double bool) {
 
 // shorten is command on one line, cut for a question to the user.
 func shorten(command string) string {
-	line := strings.Join(strings.Fields(command), " ")
+	line := base.OneLine(command)
 	if runes := []rune(line); len(runes) > 80 {
 		return string(runes[:80]) + "…"
 	}

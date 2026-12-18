@@ -24,8 +24,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
@@ -140,17 +142,17 @@ type Options struct {
 	Logger       *slog.Logger
 	Events       EventSink
 	Policies     []agent.PermissionPolicy
-	Runner       coding.Runner
-	Doer         coding.Doer
+	Runner       adapter.Runner
+	Doer         llm.Doer
 	Env          []string
-	Models       coding.ModelConfig
-	ModelConfig  func() (coding.ModelConfig, error)
+	Models       spec.ModelConfig
+	ModelConfig  func() (spec.ModelConfig, error)
 	Secrets      llm.SecretSource
 	Skills       SkillSettings
 	// SkillSources installs skills from GitHub for /skills; nil has none.
 	SkillSources *skillsource.Keeper
-	Web          *llm.WebClient
-	Runnable     llm.FailoverRunnable
+	Web          *toolloop.WebClient
+	Runnable     failover.Runnable
 	// Memory overrides the persistent memory store opened by the host. Tests and
 	// the CLI use it to point at a store they already own.
 	Memory *memory.Store
@@ -177,13 +179,13 @@ type Options struct {
 
 type HostResume struct {
 	SessionID   string
-	Entries     []coding.Entry
+	Entries     []spec.Entry
 	Interrupted bool
 }
 
 type Snapshot struct {
 	SessionID    string
-	Entries      []coding.Entry
+	Entries      []spec.Entry
 	Stage        int
 	Live         bool
 	Model        string
@@ -246,7 +248,7 @@ type uiAnswer struct {
 
 type Host struct {
 	// lastModels is the last model config read; see models.
-	lastModels atomic.Pointer[coding.ModelConfig]
+	lastModels atomic.Pointer[spec.ModelConfig]
 
 	harness      harness
 	pages        pages
@@ -297,7 +299,7 @@ type Host struct {
 	status statusSender
 	perms  *permSeen
 
-	ledger *llm.FailoverLedger
+	ledger *failover.Ledger
 	resume *resumeState
 
 	// mem is the persistent user and repo memory opened under the agent
@@ -312,7 +314,7 @@ type Host struct {
 	// consolidating holds at most one background consolidation pass at a time.
 	consolidating bool
 
-	passthrough map[string]llm.Tool
+	passthrough map[string]toolloop.Tool
 
 	bridge *bridge
 	jobs   jobTable
@@ -371,7 +373,7 @@ type Host struct {
 }
 
 var (
-	_ coding.Host            = (*Host)(nil)
+	_ spec.Host              = (*Host)(nil)
 	_ agent.PermissionPolicy = (*StagePolicy)(nil)
 )
 
@@ -432,8 +434,8 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 			return nil, err
 		}
 		opts.Models = models
-	} else if reflect.DeepEqual(opts.Models, coding.ModelConfig{}) {
-		models, err := coding.Load(opts.AgentDir, nil)
+	} else if reflect.DeepEqual(opts.Models, spec.ModelConfig{}) {
+		models, err := spec.LoadModelConfig(opts.AgentDir, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -460,7 +462,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		tools:         &toolState{},
 		ui:            &uiWaiters{wait: map[string]chan uiAnswer{}},
 		perms:         &permSeen{callIDs: map[string]struct{}{}},
-		ledger:        llm.NewFailoverLedger(nil),
+		ledger:        failover.NewLedger(nil),
 		now:           time.Now,
 	}
 	host.vault = newVault(host)
@@ -483,7 +485,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	}
 	client := opts.Web
 	if client == nil {
-		client = llm.NewWebClient()
+		client = toolloop.NewWebClient()
 	}
 	host.passthrough = newPassthrough(host, client)
 	started := false
@@ -515,22 +517,22 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	}
 	ctx = base.WithProgramGetter(ctx, host.getProgram)
 	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
-	spec := coding.NewSessionSpec{}
+	sessionSpec := spec.NewSessionSpec{}
 	if opts.Resume != nil {
-		spec.Entries = opts.Resume.Entries
-		spec.ResumeID = opts.Resume.SessionID
+		sessionSpec.Entries = opts.Resume.Entries
+		sessionSpec.ResumeID = opts.Resume.SessionID
 	}
 	reattached := false
-	if _, err := host.NewSession(ctx, spec); err != nil {
-		if spec.ResumeID == "" {
+	if _, err := host.NewSession(ctx, sessionSpec); err != nil {
+		if sessionSpec.ResumeID == "" {
 			return nil, errors.Join(err, host.bridge.close(ctx))
 		}
 		host.log.Warn("workflow: resume the agent session", "error", err)
-		spec.ResumeID = ""
-		if _, err := host.NewSession(ctx, spec); err != nil {
+		sessionSpec.ResumeID = ""
+		if _, err := host.NewSession(ctx, sessionSpec); err != nil {
 			return nil, errors.Join(err, host.bridge.close(ctx))
 		}
-	} else if spec.ResumeID != "" {
+	} else if sessionSpec.ResumeID != "" {
 		reattached = true
 	}
 	if opts.Resume != nil {
@@ -582,7 +584,7 @@ func (h *Host) ReadFile(path string) ([]byte, error) {
 	return h.driver.ReadVirtual(path)
 }
 
-func (h *Host) describe() coding.Description {
+func (h *Host) describe() adapter.Description {
 	return h.driver.Describe()
 }
 
@@ -593,7 +595,7 @@ func (h *Host) Start(task string) error {
 // StartWith starts the session with a message and what is attached to it.
 func (h *Host) StartWith(task string, with Attached) error {
 	text := strings.TrimSpace(task)
-	if text == "" && with.empty() {
+	if text == "" && with.Empty() {
 		return ErrEmptyTask
 	}
 	text, err := h.refer(text, with.Files)
@@ -613,7 +615,7 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 	if ctx == nil {
 		return ErrNilContext
 	}
-	if strings.TrimSpace(text) == "" && with.empty() {
+	if strings.TrimSpace(text) == "" && with.Empty() {
 		return nil
 	}
 	if name, args, ok := parseCommand(text); ok && name == CmdAway {
@@ -677,31 +679,31 @@ func (h *Host) deliverInputWith(ctx context.Context, text string, images []llm.I
 	h.setRequest(text)
 	if prompt, ok := h.skillPrompt(text); ok {
 		h.queue.recordSent(prompt)
-		if h.queue.push(queueItem{text: prompt, shown: text, images: images, user: true, followUp: deliverAs != coding.DeliverAsSteer, steer: deliverAs == coding.DeliverAsSteer}) {
+		if h.queue.push(queueItem{text: prompt, shown: text, images: images, user: true, followUp: deliverAs != DeliverAsSteer, steer: deliverAs == DeliverAsSteer}) {
 			h.emitQueue()
 		}
 		return
 	}
-	res := h.driver.OnInput(ctx, coding.InputEvent{Text: text, Source: "rpc", HasImages: len(images) > 0})
+	res := h.driver.OnInput(ctx, adapter.InputEvent{Text: text, Source: "rpc", HasImages: len(images) > 0})
 	switch res.Action {
-	case coding.InputHandled:
+	case adapter.InputHandled:
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: h.attached.asTyped(text), Kind: kindForDeliverAs(deliverAs)})
 		if res.SendAfter != nil {
 			h.sendInput(res.SendAfter.Text, res.SendAfter.Opts, false)
 		}
-	case coding.InputTransform:
-		opts := coding.SendOpts{DeliverAs: deliverAs}
+	case adapter.InputTransform:
+		opts := spec.SendOpts{DeliverAs: deliverAs}
 		if res.SendAfter != nil {
 			opts = res.SendAfter.Opts
 		}
 		h.sendInputWith(res.Text, images, opts, true)
 	default:
-		h.sendInputWith(text, images, coding.SendOpts{DeliverAs: deliverAs}, true)
+		h.sendInputWith(text, images, spec.SendOpts{DeliverAs: deliverAs}, true)
 	}
 }
 
 func kindForDeliverAs(deliverAs string) string {
-	if deliverAs == coding.DeliverAsSteer {
+	if deliverAs == DeliverAsSteer {
 		return "steer"
 	}
 	if deliverAs == "followUp" {
@@ -720,13 +722,13 @@ func itemKind(item queueItem) string {
 	return "prompt"
 }
 
-func (h *Host) sendInput(text string, opts coding.SendOpts, user bool) {
+func (h *Host) sendInput(text string, opts spec.SendOpts, user bool) {
 	h.sendInputWith(text, nil, opts, user)
 }
 
-func (h *Host) sendInputWith(text string, images []llm.Image, opts coding.SendOpts, user bool) {
+func (h *Host) sendInputWith(text string, images []llm.Image, opts spec.SendOpts, user bool) {
 	h.queue.recordSent(text)
-	item := queueItem{text: text, images: images, steer: opts.DeliverAs == coding.DeliverAsSteer, user: user, followUp: user && opts.DeliverAs != coding.DeliverAsSteer}
+	item := queueItem{text: text, images: images, steer: opts.DeliverAs == DeliverAsSteer, user: user, followUp: user && opts.DeliverAs != DeliverAsSteer}
 	if !user {
 		h.enqueue(item)
 		return
@@ -1090,7 +1092,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	if h.queue.takeAborted() {
 		h.endPrompt()
 		if ctx.Err() == nil {
-			h.driver.OnAgentSettled(ctx, coding.SettledEvent{Aborted: true})
+			h.driver.OnAgentSettled(ctx, adapter.SettledEvent{Aborted: true})
 		}
 		return nil
 	}
@@ -1105,9 +1107,9 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 		if !turnFailoverReady(ctx, session, promptErr, reason, failure) {
 			break
 		}
-		kind := llm.FailoverClassifyText(failure)
+		kind := failover.ClassifyText(failure)
 		current := session.Model()
-		h.ledger.Mark(current, kind, llm.FailoverResetIn(failure))
+		h.ledger.Mark(current, kind, failover.ResetIn(failure))
 		active := h.activeRuntime()
 		var next string
 		var ok bool
@@ -1124,7 +1126,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 			prompt = continuationPrompt
 		}
 		if !h.serves(active, next) {
-			session, err = h.switchSession(ctx, next, llm.FailoverLabel(kind))
+			session, err = h.switchSession(ctx, next, failover.Label(kind))
 			if err != nil {
 				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
 				break
@@ -1136,7 +1138,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 				prompt = strings.Join(parts, "\n\n")
 			}
 		} else {
-			h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, llm.FailoverLabel(kind)))
+			h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, failover.Label(kind)))
 			if err := h.setTurnModel(ctx, session, next); err != nil {
 				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
 				break
@@ -1154,7 +1156,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	h.endPrompt()
 	h.enqueueNotice(ctx)
 	if ctx.Err() == nil && !h.hasPendingPrompt() {
-		h.driver.OnAgentSettled(ctx, coding.SettledEvent{Aborted: aborted})
+		h.driver.OnAgentSettled(ctx, adapter.SettledEvent{Aborted: aborted})
 	}
 	if promptErr == nil && stop == acp.StopEndTurn && !aborted && !h.hasPendingPrompt() {
 		reply := session.LastAssistantText()
@@ -1226,7 +1228,7 @@ func turnFailoverReady(ctx context.Context, session *agent.Session, promptErr er
 	if session.State() == agent.StateFailed {
 		return false
 	}
-	return llm.FailoverClassifyText(failure) != llm.FailoverNone
+	return failover.ClassifyText(failure) != failover.None
 }
 
 func (h *Host) setTurnModel(ctx context.Context, session *agent.Session, model string) error {
@@ -1258,7 +1260,7 @@ func (h *Host) switchSession(ctx context.Context, next, reason string) (*agent.S
 	h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s; moving to the %s driver)", stageTitle(stage, live), from, next, reason, hr.label()))
 	h.sess.setForceFirst(next)
 	previous := current.ID()
-	if _, err := h.NewSession(ctx, coding.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
+	if _, err := h.NewSession(ctx, spec.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
 		return nil, err
 	}
 	h.sessionReplaced(ctx, previous)
@@ -1286,7 +1288,7 @@ func (h *Host) switchPrompt(original string) string {
 func (h *Host) replaceFailedSession(ctx context.Context) (*agent.Session, error) {
 	previous := h.SessionID()
 	h.emitError(previous, "previous session ended after cancel timeout; continuing in a new session")
-	if _, err := h.NewSession(ctx, coding.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
+	if _, err := h.NewSession(ctx, spec.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
 		return nil, fmt.Errorf("session ended after cancel timeout; start a new run: %w", err)
 	}
 	h.sessionReplaced(ctx, previous)
@@ -1337,7 +1339,7 @@ func mapStop(stop acp.StopReason, err error, message string, terminate, violatio
 	return "stop"
 }
 
-func (h *Host) setEntries(entries []coding.Entry) (int, bool) {
+func (h *Host) setEntries(entries []spec.Entry) (int, bool) {
 	stage, live := stageOf(entries)
 	h.sess.store(entries, stage, live)
 	h.emit(EventStageUpdate, h.SessionID(), map[string]any{"stage": stage, "name": stageLabel(stage, live), "live": live})
@@ -1375,7 +1377,7 @@ func (h *Host) workspaceSets() []workspaceSet {
 	if h.workspaces != nil && key == h.dirsKey {
 		return h.workspaces
 	}
-	h.workspaces = newWorkspaceSets(h.log, h.opts.Cwd, h.opts.AgentDir, dirs, guard, h.outsideReadable, llm.AskShell(h))
+	h.workspaces = newWorkspaceSets(h.log, h.opts.Cwd, h.opts.AgentDir, dirs, guard, h.outsideReadable, toolloop.AskShell(h))
 	h.dirsKey = key
 	return h.workspaces
 }
@@ -1479,10 +1481,10 @@ func (h *Host) resumeRun(ctx context.Context) error {
 		h.Notify(LevelWarning, "could not reattach the agent session; continuing in a new one")
 	}
 	before := h.SessionID()
-	cont := h.driver.OnResume(ctx, coding.ResumeEvent{Reattached: h.resume.reattached, Interrupted: h.resume.interrupted})
+	cont := h.driver.OnResume(ctx, adapter.ResumeEvent{Reattached: h.resume.reattached, Interrupted: h.resume.interrupted})
 	if cont {
-		if _, ok := coding.StageMarker(h); ok {
-			h.SendUserMessage(continuationPrompt, coding.SendOpts{})
+		if _, ok := endminworkflow.StageMarker(h); ok {
+			h.SendUserMessage(continuationPrompt, spec.SendOpts{})
 		} else {
 			h.Notify(LevelInfo, "previous turn was interrupted; send a message to continue")
 		}
@@ -1544,18 +1546,18 @@ func fromResume(resume *Resume) *HostResume {
 	}
 }
 
-func toEntries(entries []Entry) []coding.Entry {
+func toEntries(entries []Entry) []spec.Entry {
 	if entries == nil {
 		return nil
 	}
-	out := make([]coding.Entry, 0, len(entries))
+	out := make([]spec.Entry, 0, len(entries))
 	for _, entry := range entries {
-		out = append(out, coding.Entry{Type: entry.Type, Data: entry.Data})
+		out = append(out, spec.Entry{Type: entry.Type, Data: entry.Data})
 	}
 	return out
 }
 
-func fromEntries(entries []coding.Entry) []Entry {
+func fromEntries(entries []spec.Entry) []Entry {
 	if entries == nil {
 		return nil
 	}
@@ -1566,13 +1568,13 @@ func fromEntries(entries []coding.Entry) []Entry {
 	return out
 }
 
-func markerRunID(entries []coding.Entry) string {
+func markerRunID(entries []spec.Entry) string {
 	type rawMarker struct {
 		ID    *string `json:"id"`
 		Stage *int    `json:"stage"`
 	}
 	for _, entry := range slices.Backward(entries) {
-		if entry.Type != coding.MarkerType {
+		if entry.Type != endminworkflow.MarkerType {
 			continue
 		}
 		var marker rawMarker

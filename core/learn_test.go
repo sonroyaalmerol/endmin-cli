@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -212,34 +212,34 @@ func TestAClassifierThatWritesAnswersTheSameQuestions(t *testing.T) {
 func TestSensesAreToldByAModelThatWritesToo(t *testing.T) {
 	l := &learner{noDecisions: true, writes: `{"answers":[{"question":"case_1","answer":"sense_1","sure":true},{"question":"case_2","answer":"other","sure":true},{"question":"case_3","answer":"sense_1","sure":false}]}`}
 	h := learningHost(t, l)
-	cases := []llm.SenseCase{{What: "type Run"}, {What: "func RunNow"}, {What: "field run"}}
-	got, err := llm.NewScopeChecker(h.opts.Models, h).Senses(t.Context(), "run", []llm.Sense{{Name: "run"}}, cases)
+	cases := []classifier.SenseCase{{What: "type Run"}, {What: "func RunNow"}, {What: "field run"}}
+	got, err := classifier.NewScopeChecker(h.opts.Models, h).Senses(t.Context(), "run", []classifier.Sense{{Name: "run"}}, cases)
 	if err != nil || len(got) != 3 || got[0].Sense != 0 || got[0].Sure < 0.6 || got[1].Sense != -1 || got[1].Sure < 0.6 || got[2].Sure >= 0.6 {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	for _, reply := range []string{"no idea", `{"answers":[]}`, `{"answers":[{"question":"case_1","answer":"maybe","sure":true}]}`} {
 		l.writes = reply
-		if _, err := llm.NewScopeChecker(h.opts.Models, h).Senses(t.Context(), "run", []llm.Sense{{Name: "run"}}, cases[:1]); err == nil {
+		if _, err := classifier.NewScopeChecker(h.opts.Models, h).Senses(t.Context(), "run", []classifier.Sense{{Name: "run"}}, cases[:1]); err == nil {
 			t.Errorf("%s: an answer was made up", reply)
 		}
 	}
 }
 
 func TestSecretsAreScreenedByAnyClassifier(t *testing.T) {
-	cases := []llm.SecretCase{{ID: 1, Context: "a"}, {ID: 2, Context: "b"}}
+	cases := []classifier.SecretCase{{ID: 1, Context: "a"}, {ID: 2, Context: "b"}}
 	for name, l := range map[string]*learner{
 		"decides": {yes: map[string]float64{"case_1": 0.05, "case_2": 0.9}},
 		"writes":  {noDecisions: true, writes2: "case_1=no case_2=yes"},
 	} {
 		h := learningHost(t, l)
-		got, err := llm.NewScopeChecker(h.opts.Models, h).Secrets(t.Context(), cases)
+		got, err := classifier.NewScopeChecker(h.opts.Models, h).Secrets(t.Context(), cases)
 		if err != nil || len(got) != 2 || got[0].Secret != "no" || got[1].Secret != "yes" {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}
 	h := learningHost(t, &learner{})
 	h.opts.Models.Roles = map[spec.Role][]string{}
-	if _, err := llm.NewScopeChecker(h.opts.Models, h).AnswerAll(t.Context(), []llm.Case{{}}); err == nil {
+	if _, err := classifier.NewScopeChecker(h.opts.Models, h).AnswerAll(t.Context(), []classifier.Case{{}}); err == nil {
 		t.Error("nobody was asked, and there is an answer")
 	}
 }

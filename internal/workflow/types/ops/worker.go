@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -64,7 +65,7 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 	base := worker.Config{
 		AgentLoop: deps.AgentLoop,
 		Monitor:   monitor,
-		Ledger:    llm.NewFailoverLedger(nil),
+		Ledger:    failover.NewLedger(nil),
 		Stage:     spec.StageOperate,
 		Workspace: workspace,
 		MaxTurns:  workerMaxTurns,

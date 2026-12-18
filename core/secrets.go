@@ -4,7 +4,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -50,11 +50,11 @@ func (o operator) AskSecret(ctx context.Context, title string) (string, bool) {
 // ClassifySecrets has the classifier model rule out flagged strings that are
 // plainly no secret. It sees what is around them, never the strings.
 func (o operator) ClassifySecrets(ctx context.Context, cases []secrets.Case) ([]secrets.Ruling, error) {
-	asked := make([]llm.SecretCase, len(cases))
+	asked := make([]classifier.SecretCase, len(cases))
 	for i, c := range cases {
-		asked[i] = llm.SecretCase{ID: c.ID, Kind: c.Kind, Source: c.Source, Looks: c.Looks, Context: c.Context}
+		asked[i] = classifier.SecretCase{ID: c.ID, Kind: c.Kind, Source: c.Source, Looks: c.Looks, Context: c.Context}
 	}
-	answers, err := llm.NewScopeChecker(o.opts.Models, o.Host).Secrets(ctx, asked)
+	answers, err := classifier.NewScopeChecker(o.opts.Models, o.Host).Secrets(ctx, asked)
 	if err != nil {
 		return nil, err
 	}

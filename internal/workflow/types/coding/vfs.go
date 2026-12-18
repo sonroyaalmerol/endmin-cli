@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 type workflowReadParams struct {
@@ -35,42 +36,42 @@ type workflowGrepParams struct {
 	Path    string `json:"path,omitempty"`
 }
 
-func (e *Engine) workflowRead(raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) workflowRead(raw json.RawMessage) (adapter.ToolResult, error) {
 	var params workflowReadParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	marker, ok := e.liveMarker()
 	if !ok {
-		return ToolResult{}, errors.New(ErrNoActiveStage)
+		return adapter.ToolResult{}, errors.New(ErrNoActiveStage)
 	}
 	cwd := e.store.Workspace()
 	if problem := e.store.VirtualReadProblem(cwd, marker, params.Path); problem != "" {
-		return ToolResult{}, errors.New(e.runRefusal(marker, problem))
+		return adapter.ToolResult{}, errors.New(e.runRefusal(marker, problem))
 	}
 	target := workflow.ResolveInput(cwd, strings.TrimPrefix(strings.TrimSpace(params.Path), "@"))
 	data, err := e.store.ReadFile(target)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
-	return ToolResult{Text: windowWorkflowLines(string(data), params.Offset, params.Limit)}, nil
+	return adapter.ToolResult{Text: windowWorkflowLines(string(data), params.Offset, params.Limit)}, nil
 }
 
 // workflowHandoffRead reads a stage handoff of the active run by stage name,
 // defaulting to the latest one before the current stage, through the same
 // readability gate and line window as workflow_read.
-func (e *Engine) workflowHandoffRead(raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) workflowHandoffRead(raw json.RawMessage) (adapter.ToolResult, error) {
 	var params struct {
 		Stage  string `json:"stage"`
 		Offset int    `json:"offset"`
 		Limit  int    `json:"limit"`
 	}
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	marker, ok := e.liveMarker()
 	if !ok {
-		return ToolResult{}, errors.New(ErrNoActiveStage)
+		return adapter.ToolResult{}, errors.New(ErrNoActiveStage)
 	}
 	stage := -1
 	if name := strings.ToLower(strings.TrimSpace(params.Stage)); name != "" {
@@ -78,7 +79,7 @@ func (e *Engine) workflowHandoffRead(raw json.RawMessage) (ToolResult, error) {
 		// models copy it from the store paths they have seen.
 		stage = slices.IndexFunc(workflow.Stages[:], func(spec workflow.StageSpec) bool { return spec.Name == name || spec.Folder == name })
 		if stage < 0 {
-			return ToolResult{}, fmt.Errorf(ErrUnknownHandoffStageFmt, params.Stage)
+			return adapter.ToolResult{}, fmt.Errorf(ErrUnknownHandoffStageFmt, params.Stage)
 		}
 	} else {
 		for s := marker.Stage - 1; s >= 0; s-- {
@@ -88,12 +89,12 @@ func (e *Engine) workflowHandoffRead(raw json.RawMessage) (ToolResult, error) {
 			}
 		}
 		if stage < 0 {
-			return ToolResult{}, errors.New(ErrNoHandoffYet)
+			return adapter.ToolResult{}, errors.New(ErrNoHandoffYet)
 		}
 	}
 	read, err := json.Marshal(workflowReadParams{Path: e.store.ArtifactPath(marker.ID, stage), Offset: params.Offset, Limit: params.Limit})
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	return e.workflowRead(read)
 }
@@ -115,28 +116,28 @@ func windowWorkflowLines(text string, offset, limit int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (e *Engine) workflowLs(raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) workflowLs(raw json.RawMessage) (adapter.ToolResult, error) {
 	var params workflowListParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	key, err := e.virtualListKey(ToolWorkflowLs, params.Path)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	if key == "" {
 		key = "."
 	}
 	info, err := e.store.FS.Stat(key)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	if !info.IsDir() {
-		return ToolResult{Text: fmt.Sprintf("%s  %d  file", info.Name(), info.Size())}, nil
+		return adapter.ToolResult{Text: fmt.Sprintf("%s  %d  file", info.Name(), info.Size())}, nil
 	}
 	entries, err := e.store.FS.ReadDir(key)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -149,24 +150,24 @@ func (e *Engine) workflowLs(raw json.RawMessage) (ToolResult, error) {
 			break
 		}
 	}
-	return ToolResult{Text: strings.Join(names, "\n")}, nil
+	return adapter.ToolResult{Text: strings.Join(names, "\n")}, nil
 }
 
-func (e *Engine) workflowGrep(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) workflowGrep(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	var params workflowGrepParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	matcher, err := regexp.Compile(params.Pattern)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	marker, ok := e.liveMarker()
 	if !ok {
-		return ToolResult{}, errors.New(ErrNoActiveStage)
+		return adapter.ToolResult{}, errors.New(ErrNoActiveStage)
 	}
 	if e.store.FS == nil {
-		return ToolResult{}, errors.New(workflow.ErrReadNotExist)
+		return adapter.ToolResult{}, errors.New(workflow.ErrReadNotExist)
 	}
 	cwd := e.store.Workspace()
 	target := strings.TrimSpace(params.Path)
@@ -176,19 +177,19 @@ func (e *Engine) workflowGrep(ctx context.Context, raw json.RawMessage) (ToolRes
 	target = workflow.ResolveInput(cwd, strings.TrimPrefix(target, "@"))
 	if params.Path != "" && !e.grepSearchRoot(target) {
 		if problem := e.store.StageListProblem(cwd, marker, ToolWorkflowGrep, target); problem != "" {
-			return ToolResult{}, errors.New(e.runRefusal(marker, problem))
+			return adapter.ToolResult{}, errors.New(e.runRefusal(marker, problem))
 		}
 	}
 	key, ok := e.store.FS.Rel(target)
 	if !ok {
-		return ToolResult{}, errors.New(workflow.ErrReadNotExist)
+		return adapter.ToolResult{}, errors.New(workflow.ErrReadNotExist)
 	}
 	root := key
 	if root == "" {
 		root = "."
 	}
 	if _, err := e.store.FS.Stat(root); err != nil {
-		return ToolResult{}, errors.New(workflow.ErrReadNotExist)
+		return adapter.ToolResult{}, errors.New(workflow.ErrReadNotExist)
 	}
 	matches := make([]string, 0, 32)
 	walkErr := fs.WalkDir(e.store.FS, root, func(name string, entry fs.DirEntry, walkErr error) error {
@@ -234,9 +235,9 @@ func (e *Engine) workflowGrep(ctx context.Context, raw json.RawMessage) (ToolRes
 		return nil
 	})
 	if walkErr != nil {
-		return ToolResult{}, walkErr
+		return adapter.ToolResult{}, walkErr
 	}
-	return ToolResult{Text: strings.Join(matches, "\n")}, nil
+	return adapter.ToolResult{Text: strings.Join(matches, "\n")}, nil
 }
 
 func (e *Engine) grepSearchRoot(target string) bool {
@@ -345,7 +346,7 @@ var (
 	errWalkLimitReached = errors.New("source walk limit reached")
 )
 
-func discoveryRoot(ctx context.Context, runner Runner, cwd string) string {
+func discoveryRoot(ctx context.Context, runner adapter.Runner, cwd string) string {
 	abs, err := filepath.Abs(cwd)
 	if err != nil {
 		abs = cwd

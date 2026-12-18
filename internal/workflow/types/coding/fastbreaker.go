@@ -22,6 +22,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 const EventFastBreaker = "fast_breaker"
@@ -128,7 +129,7 @@ type fastStep struct {
 	reason string
 }
 
-func (e *Engine) OnUsage(ctx context.Context, ev UsageEvent) {
+func (e *Engine) OnUsage(ctx context.Context, ev adapter.UsageEvent) {
 	marker, live := e.liveMarker()
 	if !live {
 		return
@@ -738,7 +739,7 @@ func fastWindowClass(tool string, input map[string]any) string {
 		return fastWindowImplement
 	case strings.Contains(lower, "bash") || strings.Contains(lower, "shell") || lower == "exec" || lower == "run_command":
 		return fastWindowShell
-	case changes(ToolCallEvent{ToolName: tool, Input: input}):
+	case changes(adapter.ToolCallEvent{ToolName: tool, Input: input}):
 		return fastWindowEdit
 	}
 	return fastWindowReadonly
@@ -782,7 +783,7 @@ func fastTouchedPaths(cwd string, input map[string]any) []string {
 }
 
 func (e *Engine) recordFastTouched(marker spec.Marker, tool string, input map[string]any) {
-	if !changes(ToolCallEvent{ToolName: tool, Input: input}) || len(input) == 0 {
+	if !changes(adapter.ToolCallEvent{ToolName: tool, Input: input}) || len(input) == 0 {
 		return
 	}
 	paths := fastTouchedPaths(e.host.Cwd(), input)

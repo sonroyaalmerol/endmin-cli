@@ -439,6 +439,8 @@ func failures(report CheckReport) map[string]CheckFailure {
 	return out
 }
 
+// firstLine skips empty and test-runner lines and trims each line, unlike
+// base.FirstLine.
 func firstLine(text string) string {
 	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)

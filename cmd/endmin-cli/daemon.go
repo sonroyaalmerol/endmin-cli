@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/core/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
@@ -272,7 +273,7 @@ func serveOnce(args []string) (err error) {
 		Core:     c,
 		Settings: store,
 		Screens:  screens,
-		RPC:      core.RPCOptions{Settings: store},
+		RPC:      rpc.Options{Settings: store},
 		AgentDir: agentDir,
 		Home:     home,
 		Logger:   logger,

@@ -13,7 +13,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -103,7 +104,7 @@ func (h *Host) recorded(ctx context.Context) *snapshots.Workspace {
 // file, beside its first turn. The first change waits for it.
 func (h *Host) prepareChanges(ctx context.Context) {
 	// A workflow without file tools, such as ops, changes no project.
-	if !h.toolKnown(llm.EditToolName) {
+	if !h.toolKnown(toolloop.EditToolName) {
 		return
 	}
 	h.changes.prepare.Do(func() {
@@ -139,7 +140,7 @@ func (h *Host) watchModel(ctx context.Context, tool string, args json.RawMessage
 		if err != nil {
 			input = nil
 		}
-		back, said := h.driver.Changed(ctx, coding.ToolCallEvent{ToolName: workspaceCanonical(tool), Input: input}, changed)
+		back, said := h.driver.Changed(ctx, adapter.ToolCallEvent{ToolName: workspaceCanonical(tool), Input: input}, changed)
 		if len(back) == 0 {
 			return
 		}
@@ -154,7 +155,7 @@ func (h *Host) watchModel(ctx context.Context, tool string, args json.RawMessage
 func (h *Host) recordChanges(ctx context.Context, tool string, args json.RawMessage, check func(*snapshots.Window)) (done func()) {
 	file := ""
 	switch tool {
-	case llm.EditFileToolName, llm.EditToolName, llm.WriteToolName:
+	case toolloop.EditFileToolName, toolloop.EditToolName, toolloop.WriteToolName:
 		var named struct {
 			Path string `json:"path"`
 		}
@@ -162,7 +163,7 @@ func (h *Host) recordChanges(ctx context.Context, tool string, args json.RawMess
 			return func() {}
 		}
 		file = named.Path
-	case "", glossary.Name, llm.BashToolName, llm.GoCheckToolName, coding.ToolWorkflowCheck:
+	case "", glossary.Name, toolloop.BashToolName, toolloop.GoCheckToolName, coding.ToolWorkflowCheck:
 	default:
 		return func() {}
 	}

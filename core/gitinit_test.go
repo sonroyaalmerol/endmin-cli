@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -25,7 +25,7 @@ func TestGitInitMakesAFolderARepositoryWithoutItsSecrets(t *testing.T) {
 	}
 	f := newUndoFixtureIn(t, root)
 	f.turn("say hello", func(call func(tool, args string)) {
-		call(llm.WriteToolName, `{"path":"a.txt","content":"hello\n"}`)
+		call(toolloop.WriteToolName, `{"path":"a.txt","content":"hello\n"}`)
 	})
 	f.command(CmdGitInit)
 	question := f.desk.last(t, &f.desk.shown, "a Git repository?")

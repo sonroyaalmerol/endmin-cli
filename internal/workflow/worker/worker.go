@@ -19,7 +19,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -39,9 +41,9 @@ type Config struct {
 	Client    *llm.Client
 	AgentLoop adapter.AgentLoop
 	// Runnable says whether a model can run now; nil tries every one.
-	Runnable func(ctx context.Context) llm.FailoverRunnable
+	Runnable func(ctx context.Context) failover.Runnable
 	// Ledger remembers failing models; workers of one session share it.
-	Ledger *llm.FailoverLedger
+	Ledger *failover.Ledger
 	// Monitor shows the worker while it works.
 	Monitor *Monitor
 	// SystemPrompt tells the worker how to work.
@@ -104,7 +106,7 @@ func Run(ctx context.Context, cfg Config, task string, update adapter.Update) (o
 		monitor = NewMonitor(nil, "")
 	}
 	var skipped []string
-	options := llm.FailoverWalkOptions{
+	options := failover.WalkOptions{
 		Slot:    cfg.Role.String(),
 		List:    cfg.Models,
 		Ledger:  cfg.Ledger,
@@ -120,13 +122,13 @@ func Run(ctx context.Context, cfg Config, task string, update adapter.Update) (o
 	if cfg.Runnable != nil {
 		options.Runnable = cfg.Runnable(ctx)
 	}
-	model, err = llm.FailoverWalk(ctx, options)
+	model, err = failover.Walk(ctx, options)
 	return output, model, err
 }
 
-func loopFor(cfg Config, key, task string, update adapter.Update) *llm.Loop {
+func loopFor(cfg Config, key, task string, update adapter.Update) *toolloop.Loop {
 	provider, id, _ := strings.Cut(key, "/")
-	return &llm.Loop{
+	return &toolloop.Loop{
 		Client:       cfg.Client,
 		Model:        spec.ModelRef{Provider: provider, ID: id},
 		Stage:        cfg.Stage,
@@ -148,10 +150,10 @@ var ErrNoAgentLoop = errors.New("worker: this session cannot run workers on agen
 // process for a model with an API, in a process of its own for agy. Either way
 // the worker has the same tools, behind the same gate, the user's guidance
 // for its role, and every step goes to feed. The caller finishes the feed, as it may run the loop again.
-func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *llm.Loop) (spec.StageOutput, error) {
+func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *toolloop.Loop) (spec.StageOutput, error) {
 	ctx = metrics.WithScope(ctx, metrics.CallScope{Stage: string(loop.Stage), Role: feed.role.String(), Operation: "worker_loop"})
 	own := loop.OnEvent
-	loop.OnEvent = func(event llm.LoopEvent) {
+	loop.OnEvent = func(event toolloop.LoopEvent) {
 		if own != nil {
 			own(event)
 		}
@@ -173,12 +175,12 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *ll
 	return output, err
 }
 
-func run(ctx context.Context, agents adapter.AgentLoop, model string, loop *llm.Loop) (spec.StageOutput, error) {
+func run(ctx context.Context, agents adapter.AgentLoop, model string, loop *toolloop.Loop) (spec.StageOutput, error) {
 	if !spec.IsAntigravity(model) {
 		return loop.Run(ctx)
 	}
 	if agents == nil {
-		return spec.StageOutput{}, llm.FailoverWith(llm.FailoverUnavailable, ErrNoAgentLoop)
+		return spec.StageOutput{}, failover.With(failover.Unavailable, ErrNoAgentLoop)
 	}
 	return agents(ctx, model, loop)
 }
@@ -221,10 +223,10 @@ func Report(model string, output spec.StageOutput) adapter.ToolResult {
 // loopTools adapts toolkit tools to the worker loop: a failed result is an
 // error the worker reads and can correct. update is told what a tool is doing
 // while it runs.
-func loopTools(tools []toolkit.Tool, update adapter.Update) []llm.Tool {
-	out := make([]llm.Tool, 0, len(tools))
+func loopTools(tools []toolkit.Tool, update adapter.Update) []toolloop.Tool {
+	out := make([]toolloop.Tool, 0, len(tools))
 	for _, tool := range tools {
-		out = append(out, llm.Tool{
+		out = append(out, toolloop.Tool{
 			ToolSpec: llm.ToolSpec{Name: tool.Spec.Name, Description: tool.Spec.Description, Parameters: tool.Spec.Parameters},
 			Parallel: tool.Spec.ExecutionMode == adapter.ExecutionParallel,
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {

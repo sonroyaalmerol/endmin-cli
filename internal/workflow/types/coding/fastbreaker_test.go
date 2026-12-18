@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -54,7 +55,7 @@ func newFastBreakerEnv(t *testing.T, breaker spec.FastBreaker) *env {
 }
 
 func fastToolCall(e *env) *workflow.Block {
-	block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "go test ./..."}})
+	block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "go test ./..."}})
 	return block
 }
 
@@ -105,17 +106,17 @@ func expectFastBreakerEvent(t *testing.T, e *env, reason, target string, tokens,
 func TestFastBreakerTrippedHandoffRejectedAndControlJumpAccepted(t *testing.T) {
 	e := newEnv(t)
 	id := startFastExecute(t, e)
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	reason := "context reached 64000 tokens, the 64000-token red limit"
 	expectFastTrip(t, e, id, reason, workflow.StageDesign)
 	for _, tool := range []string{"bash", "workflow_handoff"} {
 		expectBlock(t, func() *workflow.Block {
-			block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: tool})
+			block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool})
 			return block
 		}(), fastStoppedReason(e, id, reason, workflow.StageDesign))
 	}
 	for _, tool := range []string{"workflow_control"} {
-		if block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: tool}); block != nil {
+		if block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool}); block != nil {
 			t.Fatalf("%s after the trip = %+v, want allowed", tool, block)
 		}
 	}
@@ -143,7 +144,7 @@ func TestFastBreakerTrippedHandoffRejectedAndControlJumpAccepted(t *testing.T) {
 func TestFastBreakerNoFastRecoveryRejectsFastResearchHandoff(t *testing.T) {
 	e := newEnv(t)
 	id := startFastExecute(t, e)
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	reason := "context reached 64000 tokens, the 64000-token red limit"
 	expectFastTrip(t, e, id, reason, workflow.StageDesign)
 	e.nextAuto()
@@ -174,7 +175,7 @@ func TestFastBreakerNoFastRecoveryRejectsFastResearchHandoff(t *testing.T) {
 func TestFastBreakerRedStagePlan(t *testing.T) {
 	e := newFastBreakerEnv(t, spec.FastBreaker{RedStage: spec.FastStagePlan})
 	id := startFastExecute(t, e)
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	reason := "context reached 64000 tokens, the 64000-token red limit"
 	expectFastTrip(t, e, id, reason, workflow.StagePlan)
 	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyFastBreakerFmt, reason, "Plan"))
@@ -190,13 +191,13 @@ func TestFastBreakerRedStagePlan(t *testing.T) {
 func TestFastBreakerWarnModeNeverTrips(t *testing.T) {
 	e := newFastBreakerEnv(t, spec.FastBreaker{Mode: spec.GateWarn})
 	id := startFastExecute(t, e)
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 32000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 32000})
 	yellow := "context reached 32000 tokens, the 32000-token yellow limit"
 	expectBlock(t, fastToolCall(e), fmt.Sprintf(workflow.ErrFastYellowFmt, yellow))
 	if block := fastToolCall(e); block != nil {
 		t.Fatalf("a second yellow call = %+v, want allowed", block)
 	}
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	red := "context reached 64000 tokens, the 64000-token red limit"
 	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyFastWarnFmt, red, "Design"))
 	expectBlock(t, fastToolCall(e), fmt.Sprintf(workflow.ErrFastWarnFmt, red, "Design"))
@@ -216,7 +217,7 @@ func TestFastBreakerWarnModeNeverTrips(t *testing.T) {
 func TestFastBreakerOffModeDoesNothing(t *testing.T) {
 	e := newFastBreakerEnv(t, spec.FastBreaker{Mode: spec.GateOff})
 	id := startFastExecute(t, e)
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	for range 30 {
 		if block := fastToolCall(e); block != nil {
 			t.Fatalf("off mode block = %+v, want allowed", block)
@@ -238,7 +239,7 @@ func TestFastBreakerLeavesNonFastExecuteUntouched(t *testing.T) {
 	if st := e.readState(id); st.Fast {
 		t.Fatalf("state = %+v, want a non-fast Execute", st)
 	}
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	for range 30 {
 		if block := fastToolCall(e); block != nil {
 			t.Fatalf("a non-fast call = %+v, want allowed", block)
@@ -349,7 +350,7 @@ func TestFastStopReportForForcedTrip(t *testing.T) {
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Model: x\n\nChanged retry.go and added the backoff.\n"), 0o600))
 	must(t, e.store.WriteFile(e.store.ArtifactPath(id, workflow.StageExecute), []byte("Notes: retry.go compiles, the retry test still fails.\n"), 0o600))
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	for _, want := range []string{
 		"# Fast stop 1",
@@ -413,7 +414,7 @@ func TestFastStopReportSurvivesGitFailures(t *testing.T) {
 	if _, err := e.store.Stat(filepath.Join(e.store.RunDir(id), "fast-baseline.json")); err == nil {
 		t.Fatalf("baseline was written despite failing git calls")
 	}
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	if !strings.Contains(report, "unavailable:") {
 		t.Fatalf("fast-stop.md = %q, want unavailable git details", report)
@@ -433,7 +434,7 @@ func TestFastImplementReportsRespectBaselineCapture(t *testing.T) {
 	must(t, e.store.FS.WriteTree([]workflow.VFSEntry{{Path: old, Data: []byte("Old report body.\n"), Mode: 0o600, MTime: stale}}))
 	fresh := filepath.Join(output, "implement-fresh.md")
 	must(t, e.store.WriteFile(fresh, []byte("Fresh report body.\n"), 0o600))
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	if strings.Contains(report, "Old report body.") || strings.Contains(report, "implement-old.md") {
 		t.Fatalf("fast-stop.md includes a report older than the baseline:\n%s", report)
@@ -455,7 +456,7 @@ func TestFastStopReportDetectsBaselineUntrackedChanges(t *testing.T) {
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	must(t, os.WriteFile(filepath.Join(e.project, edited), []byte("changed\n"), 0o600))
 	must(t, os.Remove(filepath.Join(e.project, gone)))
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	for _, want := range []string{
 		"Baseline-untracked files changed since the baseline:",
@@ -479,7 +480,7 @@ func TestFastStopReportNotesTruncatedWindow(t *testing.T) {
 	}
 	git := &fastGitState{status: status.String()}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	want := "Limitation: change-window tracking covered only the first 2000 dirty paths."
 	if !strings.Contains(report, want) {
@@ -498,7 +499,7 @@ func TestFastStopReportMismatchedHashAlgorithm(t *testing.T) {
 	data, err := json.Marshal(baseline)
 	must(t, err)
 	must(t, e.store.WriteFile(path, data, 0o600))
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	if !strings.Contains(report, "Limitation: baseline content hashes use an unknown algorithm.") {
 		t.Fatalf("fast-stop.md = %q, want the algorithm limitation", report)
@@ -507,7 +508,7 @@ func TestFastStopReportMismatchedHashAlgorithm(t *testing.T) {
 
 func fastTool(t *testing.T, e *env, tool string, input map[string]any) {
 	t.Helper()
-	if block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: tool, Input: input}); block != nil {
+	if block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool, Input: input}); block != nil {
 		t.Fatalf("%s call = %+v, want allowed", tool, block)
 	}
 }
@@ -519,7 +520,7 @@ func TestFastStopReportAttributesShellWindow(t *testing.T) {
 	fastTool(t, e, "bash", map[string]any{"command": "make"})
 	must(t, os.WriteFile(filepath.Join(e.project, "shell.go"), []byte("one\n"), 0o600))
 	fastTool(t, e, "bash", map[string]any{"command": "make"})
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	if !strings.Contains(report, "A\tshell.go (run: shell command)") {
 		t.Fatalf("fast-stop.md = %q, want the shell window attribution", report)
@@ -533,7 +534,7 @@ func TestFastStopReportAttributesEditWindow(t *testing.T) {
 	fastTool(t, e, glossary.Name, map[string]any{"action": "rename", "file_path": "edit.go"})
 	must(t, os.WriteFile(filepath.Join(e.project, "edit.go"), []byte("one\n"), 0o600))
 	fastTool(t, e, "read", map[string]any{"path": "edit.go"})
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	if !strings.Contains(report, "A\tedit.go (run: tool call)") {
 		t.Fatalf("fast-stop.md = %q, want the edit window attribution", report)
@@ -549,7 +550,7 @@ func TestFastStopReportAttributesImplementWindow(t *testing.T) {
 	fastTool(t, e, "implement_worker", map[string]any{"prompt": "Edit the scheduler"})
 	must(t, os.WriteFile(filepath.Join(e.project, "impl.go"), []byte("one\n"), 0o600))
 	fastTool(t, e, "read", map[string]any{"path": "impl.go"})
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	if !strings.Contains(report, "A\timpl.go (run: implement worker)") {
 		t.Fatalf("fast-stop.md = %q, want the implement window attribution", report)
@@ -564,7 +565,7 @@ func TestFastStopReportAttributesMixedWindow(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(e.project, "mixed.go"), []byte("one\n"), 0o600))
 	fastTool(t, e, "read", map[string]any{"path": "mixed.go"})
 	must(t, os.WriteFile(filepath.Join(e.project, "mixed.go"), []byte("two\n"), 0o600))
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	want := "A\tmixed.go (mixed: changed by the run and while only read-only tools ran; confirm before reverting)"
 	if !strings.Contains(report, want) {
@@ -590,7 +591,7 @@ func TestFastStopReportFallsBackWithoutWindows(t *testing.T) {
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Touched reported.go with a new helper.\n"), 0o600))
 	fastTool(t, e, glossary.Name, map[string]any{"action": "rename", "file_path": "touched.go"})
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	for _, want := range []string{
 		"M\ttouched.go (run: tool call)",
@@ -617,9 +618,9 @@ func TestFastBreakerRecordsTouchedPaths(t *testing.T) {
 		{"path": "../escape.go"},
 	}
 	for _, input := range inputs {
-		e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "apply_patch", Input: input})
+		e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "apply_patch", Input: input})
 	}
-	e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": "readme.md"}})
+	e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": "readme.md"}})
 	want := []string{"retry.go", "sched/clock.go", "plan.md", "notes.md", "a.go", "b.go", "c.go"}
 	if got := e.readState(id).FastTouched; !slices.Equal(got, want) {
 		t.Fatalf("FastTouched = %v, want %v", got, want)
@@ -676,7 +677,7 @@ func fastHistorySamples(count int, peak int64, turns int) []workflow.FastHistory
 func TestFastBreakerHistoryRecordsCompletedRuns(t *testing.T) {
 	e := newEnv(t)
 	id := startFastExecute(t, e)
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 1000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 1000})
 	e.receipt(id, "implement", e.store.ArtifactPath(id, workflow.StageExecute))
 	if res := e.handoff("# Executed", "done"); res.IsError {
 		t.Fatalf("fast Execute handoff = %+v, want accepted", res)
@@ -694,7 +695,7 @@ func TestFastBreakerHistoryRecordsCompletedRuns(t *testing.T) {
 func TestFastBreakerHistoryRecordsBlockedHandoffs(t *testing.T) {
 	e := newEnv(t)
 	id := startFastExecute(t, e)
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 1000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 1000})
 	if res := e.handoff("# Executed", "blocked"); res.IsError {
 		t.Fatalf("fast Execute handoff = %+v, want accepted", res)
 	}
@@ -719,12 +720,12 @@ func TestFastBreakerAutoTuneFixesThresholdsAtRunStart(t *testing.T) {
 		t.Fatalf("state thresholds = %+v, want %+v", st, want)
 	}
 	writeFastHistory(t, e, fastHistorySamples(10, 100000, 100))
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 45000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 45000})
 	st = e.readState(id)
 	if !st.FastYellow || st.FastTripped || st.FastYellowTokens != 44000 {
 		t.Fatalf("state after the first usage = %+v, want yellow under the persisted 44000-token limit", st)
 	}
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 90000})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 90000})
 	st = e.readState(id)
 	if !st.FastTripped || st.FastReason != "context reached 90000 tokens, the 88000-token red limit" {
 		t.Fatalf("state after the second usage = %+v, want a trip on the persisted red limit", st)

@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -35,7 +37,7 @@ func TestVirtualFilesServeTheKickoffPaths(t *testing.T) {
 		if first, _, _ := strings.Cut(want, "\n"); res.Text != first {
 			t.Fatalf("workflow_read window(%s) = %q, want %q", path, res.Text, first)
 		}
-		blk, mutated := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
+		blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
 		if mutated != nil || blk == nil || !blk.Block || !strings.Contains(blk.Reason, "workflow_read") {
 			t.Fatalf("native read(%s) = %+v %v, want a block naming workflow_read", path, blk, mutated)
 		}
@@ -108,7 +110,7 @@ func TestVirtualFilesServeTheKickoffPaths(t *testing.T) {
 		t.Fatalf("workflow_read(outside) = %v, want %q", err, workflow.ErrReadNotExist)
 	}
 
-	blk, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "write", Input: map[string]any{"path": taskPath}})
+	blk, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "write", Input: map[string]any{"path": taskPath}})
 	if blk == nil || !blk.Block || blk.Reason != workflow.ErrNativeVirtual {
 		t.Fatalf("native write(run file) = %+v, want %q", blk, workflow.ErrNativeVirtual)
 	}
@@ -119,7 +121,7 @@ func TestExecRunnerKillsAfterStdioClosed(t *testing.T) {
 		t.Skip("sh not found")
 	}
 	started := time.Now()
-	res, err := coding.ExecRunner{}.Run(context.Background(), "sh", []string{"-c", "exec >&- 2>&-; sleep 5"}, coding.RunOpts{Timeout: 200 * time.Millisecond}, nil)
+	res, err := execrun.Runner{}.Run(context.Background(), "sh", []string{"-c", "exec >&- 2>&-; sleep 5"}, adapter.RunOpts{Timeout: 200 * time.Millisecond}, nil)
 	workerMust(t, err)
 	if !res.Killed || res.Code == 0 {
 		t.Fatalf("result = %+v, want killed with nonzero code", res)

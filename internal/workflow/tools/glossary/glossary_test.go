@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
 
@@ -19,11 +19,11 @@ type judge struct {
 	cases int
 }
 
-func (j *judge) Senses(_ context.Context, _ string, _ []llm.Sense, cases []llm.SenseCase) ([]llm.SenseRuling, error) {
+func (j *judge) Senses(_ context.Context, _ string, _ []classifier.Sense, cases []classifier.SenseCase) ([]classifier.SenseRuling, error) {
 	j.cases += len(cases)
-	out := make([]llm.SenseRuling, len(cases))
+	out := make([]classifier.SenseRuling, len(cases))
 	for i, c := range cases {
-		out[i] = llm.SenseRuling{Sense: -1, Sure: j.sure}
+		out[i] = classifier.SenseRuling{Sense: -1, Sure: j.sure}
 		for text, sense := range j.by {
 			if strings.Contains(c.What, text) {
 				out[i].Sense = sense

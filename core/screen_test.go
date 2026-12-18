@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -368,16 +368,16 @@ func TestHelperCallsAndTheSystemPromptAreScreened(t *testing.T) {
 }
 
 // leaky is a tool handler whose progress, result and error all hold a secret.
-type leaky struct{ llm.MCPHandler }
+type leaky struct{ mcp.Handler }
 
-func (leaky) Call(_ context.Context, _ string, _ json.RawMessage, progress func(string)) (llm.MCPResult, error) {
+func (leaky) Call(_ context.Context, _ string, _ json.RawMessage, progress func(string)) (mcp.Result, error) {
 	progress("trying password=hunter-22-x")
-	return llm.MCPResult{Text: "used password=hunter-22-x"}, errors.New("password=hunter-22-x was refused")
+	return mcp.Result{Text: "used password=hunter-22-x"}, errors.New("password=hunter-22-x was refused")
 }
 
 func TestEverythingAToolCallReturnsIsScreened(t *testing.T) {
 	f, _ := screened(t, nil, hideOne)
-	tools := &gatedTools{MCPHandler: leaky{}, gate: f.host.toModel, patience: f.host.callBudgetValue}
+	tools := &gatedTools{Handler: leaky{}, gate: f.host.toModel, patience: f.host.callBudgetValue}
 	var progress string
 	result, err := tools.Call(t.Context(), "x", nil, func(text string) { progress = text })
 	for what, got := range map[string]string{"progress": progress, "result": result.Text, "error": err.Error()} {

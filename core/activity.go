@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -71,7 +71,7 @@ func (v *vitals) worker(activity worker.Activity) {
 		return
 	}
 	step := workerStep{id: activity.Worker, doing: activity.Label + ": waiting for the model"}
-	if activity.Kind == llm.LoopToolStart {
+	if activity.Kind == toolloop.LoopToolStart {
 		step.doing = activity.Label + ": " + activity.Name
 	}
 	if at < 0 {

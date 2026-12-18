@@ -24,10 +24,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/kube/manifests"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -56,12 +56,12 @@ const (
 // fileTools are the coding workflow's file tools a checkout is worked with,
 // and the names they go by here, so they cannot be taken for an agent's own.
 var fileTools = []struct{ from, to string }{
-	{llm.ReadFileToolName, "gitops_read"},
-	{llm.ListToolName, "gitops_ls"},
-	{llm.GlobFilesToolName, "gitops_find"},
-	{llm.GrepSearchToolName, "gitops_grep"},
-	{llm.EditFileToolName, "gitops_edit"},
-	{llm.WriteToolName, "gitops_write"},
+	{toolloop.ReadFileToolName, "gitops_read"},
+	{toolloop.ListToolName, "gitops_ls"},
+	{toolloop.GlobFilesToolName, "gitops_find"},
+	{toolloop.GrepSearchToolName, "gitops_grep"},
+	{toolloop.EditFileToolName, "gitops_edit"},
+	{toolloop.WriteToolName, "gitops_write"},
 }
 
 // Deps are what the tools need.
@@ -112,7 +112,7 @@ func (g gitops) repoAt(dir string) *git.Git {
 }
 
 func failed(what string, err error) adapter.ToolResult {
-	return toolkit.Fail("%s failed: %s", what, llm.ClipToolText(err.Error()))
+	return toolkit.Fail("%s failed: %s", what, toolloop.ClipToolText(err.Error()))
 }
 
 // checkoutDir is the directory of the checkout named name, which must exist.
@@ -204,7 +204,7 @@ func (g gitops) checkout() toolkit.Tool {
 				return failed("git status", err), ctx.Err()
 			}
 			return toolkit.Text(fmt.Sprintf("Checkout %s of %s is ready; paths for the gitops file tools start with %s/.\n%s",
-				name, url, name, llm.ClipToolText(strings.TrimSpace(git.StatusText(branch, entries))))), nil
+				name, url, name, toolloop.ClipToolText(strings.TrimSpace(git.StatusText(branch, entries))))), nil
 		},
 	}
 }
@@ -236,7 +236,7 @@ func (g gitops) originOf(ctx context.Context, repo string) (string, error) {
 
 // files are the coding workflow's file tools, over the checkout directory.
 func (g gitops) files() []toolkit.Tool {
-	specs, err := llm.WorkspaceTools(os.TempDir())
+	specs, err := toolloop.WorkspaceTools(os.TempDir())
 	if err != nil {
 		return nil
 	}
@@ -264,7 +264,7 @@ func (g gitops) files() []toolkit.Tool {
 					if err != nil {
 						return toolkit.Fail("%v", err), nil
 					}
-					tools, err := llm.WorkspaceTools(root)
+					tools, err := toolloop.WorkspaceTools(root)
 					if err != nil {
 						return toolkit.Fail("%v", err), nil
 					}
@@ -293,13 +293,13 @@ func result(text string, err error) (adapter.ToolResult, error) {
 
 // git is the coding workflow's git_inspect, for one checkout.
 func (g gitops) git() toolkit.Tool {
-	specs, err := llm.WorkspaceTools(os.TempDir())
+	specs, err := toolloop.WorkspaceTools(os.TempDir())
 	if err != nil {
 		specs = nil
 	}
 	description, properties := "Inspect a checkout with git, read-only.", `{}`
 	for _, tool := range specs {
-		if tool.Name != llm.GitInspectToolName {
+		if tool.Name != toolloop.GitInspectToolName {
 			continue
 		}
 		description = tool.Description
@@ -338,12 +338,12 @@ func (g gitops) git() toolkit.Tool {
 			if err != nil {
 				return adapter.ToolResult{}, err
 			}
-			tools, err := llm.WorkspaceTools(dir)
+			tools, err := toolloop.WorkspaceTools(dir)
 			if err != nil {
 				return toolkit.Fail("%v", err), nil
 			}
 			for _, tool := range tools {
-				if tool.Name == llm.GitInspectToolName {
+				if tool.Name == toolloop.GitInspectToolName {
 					return result(tool.Run(ctx, rest))
 				}
 			}
@@ -435,7 +435,7 @@ func (g gitops) evaluate() toolkit.Tool {
 				}
 				bad = bad || problems
 			}
-			text := llm.ClipToolText(strings.TrimRight(out.String(), "\n"))
+			text := toolloop.ClipToolText(strings.TrimRight(out.String(), "\n"))
 			if bad {
 				return toolkit.Fail("%s", text), nil
 			}
@@ -630,7 +630,7 @@ func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.
 		if ctx.Err() != nil {
 			return adapter.ToolResult{}, push{}, ctx.Err()
 		}
-		return toolkit.Fail("%s failed: %s", what, llm.ClipToolText(err.Error())), push{}, nil
+		return toolkit.Fail("%s failed: %s", what, toolloop.ClipToolText(err.Error())), push{}, nil
 	}
 	if branch == "" {
 		current, err := repo.Branch(ctx)

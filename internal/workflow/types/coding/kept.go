@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 // What a stage changes is checked by its result, not by the commands: no
@@ -45,7 +46,7 @@ const (
 
 // Changed puts back what a call of the stage's model changed and may not
 // keep, and says so.
-func (e *Engine) Changed(ctx context.Context, ev ToolCallEvent, files []string) ([]string, string) {
+func (e *Engine) Changed(ctx context.Context, ev adapter.ToolCallEvent, files []string) ([]string, string) {
 	marker, gated := e.gatedMarker()
 	if !gated || len(files) == 0 || stageAccess.Leaves(access.Call{Stage: marker.Stage, Tool: ev.ToolName, Input: ev.Input}) {
 		return nil, ""
@@ -286,7 +287,7 @@ func (e *Engine) unplanned(run string) []string {
 // unexplained says what an Execute handoff leaves unexplained of the changes
 // outside the plan. A blocked handoff explains nothing: it is the way out
 // when the run cannot go on.
-func (e *Engine) unexplained(marker Marker, outcome workflow.Outcome, markdown string) string {
+func (e *Engine) unexplained(marker spec.Marker, outcome workflow.Outcome, markdown string) string {
 	if marker.Stage != workflow.StageExecute || outcome == workflow.OutcomeBlocked {
 		return ""
 	}

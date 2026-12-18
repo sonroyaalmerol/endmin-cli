@@ -17,7 +17,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 // CmdAway is the slash command for a user who leaves: until they are back, the
@@ -202,7 +201,7 @@ func (h *Host) tellModel(text string) {
 		h.addNote(text + "\n\n")
 		return
 	}
-	h.SendUserMessage(text, coding.SendOpts{DeliverAs: coding.DeliverAsSteer})
+	h.SendUserMessage(text, spec.SendOpts{DeliverAs: DeliverAsSteer})
 }
 
 func (h *Host) awayLimit() risk.Level {
@@ -344,8 +343,8 @@ func (h *Host) askPrimary(ctx context.Context, request uiRequest) (choice int, r
 		if !ok || spec.IsPattern(model) {
 			continue
 		}
-		response, askErr := h.Complete(ctx, coding.CompleteRequest{
-			Model:          coding.ModelRef{Provider: provider, ID: id},
+		response, askErr := h.Complete(ctx, spec.CompleteRequest{
+			Model:          spec.ModelRef{Provider: provider, ID: id},
 			SystemPrompt:   awaySystem,
 			Messages:       []spec.Message{{Role: "user", Content: text.String()}},
 			MaxTokens:      awayReply,

@@ -2,9 +2,10 @@ package coding
 
 import (
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 )
 
 const (
@@ -119,7 +120,7 @@ func (b *textBuffer) String() string {
 	return string(b.data)
 }
 
-var ImplementerBuiltins = []string{llm.ReadFileToolName, llm.ListToolName, llm.GlobFilesToolName, llm.GrepSearchToolName, llm.EditFileToolName, llm.WriteToolName, llm.BashToolName, llm.GitInspectToolName, llm.GoCheckToolName, llm.GoBreakCheckToolName}
+var ImplementerBuiltins = []string{toolloop.ReadFileToolName, toolloop.ListToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.EditFileToolName, toolloop.WriteToolName, toolloop.BashToolName, toolloop.GitInspectToolName, toolloop.GoCheckToolName, toolloop.GoBreakCheckToolName}
 
 const (
 	FinishedText = "finished"

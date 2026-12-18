@@ -7,13 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/git"
-	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -21,6 +14,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 const (
@@ -420,14 +422,14 @@ func commandsOf(list []workflow.Check) []string {
 	return out
 }
 
-func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	evidenceCfg := e.cfg.ModelConfig().EvidenceConfig()
 	if evidenceCfg.Enabled == nil || !*evidenceCfg.Enabled {
-		return ToolResult{Text: ErrChecksDisabled}, nil
+		return adapter.ToolResult{Text: ErrChecksDisabled}, nil
 	}
 	var params workflowCheckParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	wantCoverage := evidenceCfg.Coverage
 	if params.Coverage != nil {
@@ -438,39 +440,39 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 		scope = scopeAll
 	}
 	if scope != scopeAll && scope != scopeImpacted {
-		return ToolResult{}, errors.New(ErrCheckScope)
+		return adapter.ToolResult{}, errors.New(ErrCheckScope)
 	}
 	marker, ok := e.liveMarker()
 	if !ok {
-		return ToolResult{}, errors.New(ErrNoActiveStage)
+		return adapter.ToolResult{}, errors.New(ErrNoActiveStage)
 	}
 	cwd, err := e.runCwd(marker.ID)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	if strings.TrimSpace(cwd) == "" {
-		return ToolResult{}, errors.New(ErrNoActiveStage)
+		return adapter.ToolResult{}, errors.New(ErrNoActiveStage)
 	}
 	if marker.Stage != workflow.StageExecute && evidenceCfg.PreExecuteChecks != nil && !*evidenceCfg.PreExecuteChecks {
-		return ToolResult{Text: ErrPreExecuteChecks}, nil
+		return adapter.ToolResult{Text: ErrPreExecuteChecks}, nil
 	}
 	detected, err := workflow.DetectChecks(cwd)
 	if err != nil {
-		return ToolResult{Text: err.Error()}, nil
+		return adapter.ToolResult{Text: err.Error()}, nil
 	}
 	list, err := workflow.SelectChecks(detected, params.Checks)
 	if err != nil {
-		return ToolResult{Text: err.Error() + "\n\n" + workflow.DescribeChecks(detected)}, nil
+		return adapter.ToolResult{Text: err.Error() + "\n\n" + workflow.DescribeChecks(detected)}, nil
 	}
 	if len(list) == 0 {
-		return ToolResult{Text: workflow.DescribeChecks(nil)}, nil
+		return adapter.ToolResult{Text: workflow.DescribeChecks(nil)}, nil
 	}
 	approved, err := e.approveProjectChecks(ctx, marker, list)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	if !approved {
-		return ToolResult{Text: ErrProjectChecksDenied}, nil
+		return adapter.ToolResult{Text: ErrProjectChecksDenied}, nil
 	}
 	names := workflow.CheckNames(list)
 	if scope == scopeImpacted {
@@ -500,7 +502,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 				return nil
 			})
 			if runErr != nil {
-				return ToolResult{Text: runErr.Error() + "\n\n" + workflow.DescribeChecks(list)}, nil
+				return adapter.ToolResult{Text: runErr.Error() + "\n\n" + workflow.DescribeChecks(list)}, nil
 			}
 			report.Cwd = cwd
 			if !wantCoverage {
@@ -523,7 +525,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 				e.rememberBaseline(cwd, head, commandKey, gathered)
 				baseRec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: evidenceKindBaseline, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Checks: names, Commands: commandsOf(list), CommandKey: commandKey, Report: &gathered}
 				if _, err := e.writeEvidence(marker, baseRec, evidenceSummary(baseRec, gathered, nil)); err != nil {
-					return ToolResult{}, err
+					return adapter.ToolResult{}, err
 				}
 			}
 		}
@@ -542,7 +544,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 	summary := evidenceSummary(rec, report, delta)
 	stored, err := e.writeEvidence(marker, rec, summary)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	passed, failed := report.Counts()
 	finished := CheckFinishedData{ID: stored.ID, Passed: passed, Failed: failed}
@@ -557,7 +559,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 	if delta != nil {
 		text += "\n\n" + delta.Summary()
 	}
-	return ToolResult{Text: llm.ClipToolText(text + "\n\nevidence: " + stored.ID)}, nil
+	return adapter.ToolResult{Text: toolloop.ClipToolText(text + "\n\nevidence: " + stored.ID)}, nil
 }
 
 func evidenceSummary(rec evidenceRecord, report workflow.CheckReport, delta *workflow.CheckDelta) string {
@@ -620,22 +622,22 @@ func evidenceSummary(rec evidenceRecord, report workflow.CheckReport, delta *wor
 	return strings.Join(lines, "\n")
 }
 
-func (e *Engine) workflowEvidence(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) workflowEvidence(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	var params workflowEvidenceParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	marker, ok := e.liveMarker()
 	if !ok {
-		return ToolResult{}, errors.New(ErrNoActiveStage)
+		return adapter.ToolResult{}, errors.New(ErrNoActiveStage)
 	}
 	dir := e.evidenceDir(marker.ID)
 	entries, err := e.store.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return ToolResult{Text: "No evidence records yet. Run workflow_check first."}, nil
+			return adapter.ToolResult{Text: "No evidence records yet. Run workflow_check first."}, nil
 		}
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	ids := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -647,13 +649,13 @@ func (e *Engine) workflowEvidence(ctx context.Context, raw json.RawMessage) (Too
 	wanted := normalizeEvidenceID(params.ID)
 	if wanted == "" {
 		if len(ids) == 0 {
-			return ToolResult{Text: "No evidence records yet. Run workflow_check first."}, nil
+			return adapter.ToolResult{Text: "No evidence records yet. Run workflow_check first."}, nil
 		}
 		lines := make([]string, 0, len(ids))
 		for _, name := range ids {
 			lines = append(lines, strings.TrimSuffix(name, ".md"))
 		}
-		return ToolResult{Text: llm.ClipToolText("evidence records:\n" + strings.Join(lines, "\n") + "\n\nRead one with workflow_evidence {id:\"ev-<n>\"}.")}, nil
+		return adapter.ToolResult{Text: toolloop.ClipToolText("evidence records:\n" + strings.Join(lines, "\n") + "\n\nRead one with workflow_evidence {id:\"ev-<n>\"}.")}, nil
 	}
 	match := ""
 	for _, name := range ids {
@@ -664,17 +666,17 @@ func (e *Engine) workflowEvidence(ctx context.Context, raw json.RawMessage) (Too
 		}
 	}
 	if match == "" {
-		return ToolResult{Text: "No evidence record matches " + params.ID + "."}, nil
+		return adapter.ToolResult{Text: "No evidence record matches " + params.ID + "."}, nil
 	}
 	summary, err := e.store.ReadFile(filepath.Join(dir, match+".md"))
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	text := string(summary)
 	if data, err := e.store.ReadFile(filepath.Join(dir, match+".json")); err == nil {
 		text += "\n\n" + clipText(string(data), evidenceReadCap)
 	}
-	return ToolResult{Text: llm.ClipToolText(text)}, nil
+	return adapter.ToolResult{Text: toolloop.ClipToolText(text)}, nil
 }
 
 func normalizeEvidenceID(id string) string {
@@ -708,7 +710,7 @@ func AppendReviewEvidence(task, evidence string) string {
 	return task + fmt.Sprintf(ReviewEvidenceFmt, evidence)
 }
 
-func ReviewDiff(ctx context.Context, runner Runner, cwd string, paths []string) (string, error) {
+func ReviewDiff(ctx context.Context, runner adapter.Runner, cwd string, paths []string) (string, error) {
 	if len(paths) == 0 || len(paths) > reviewMaxPaths || slices.ContainsFunc(paths, func(path string) bool { return !SourcePath(path) }) {
 		return "", errors.New(ErrReviewPaths)
 	}

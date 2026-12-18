@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote/remotetest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -145,9 +145,9 @@ func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var model string
-			var loop *llm.Loop
+			var loop *toolloop.Loop
 			driver, err := ops.New(adapter.Deps{Runner: tc.host, Vault: remotetest.NewVault(nil), Models: spec.ModelConfig{Roles: roles}.Now,
-				AgentLoop: func(_ context.Context, key string, l *llm.Loop) (spec.StageOutput, error) {
+				AgentLoop: func(_ context.Context, key string, l *toolloop.Loop) (spec.StageOutput, error) {
 					model, loop = key, l
 					return spec.StageOutput{Outcome: spec.OutcomeDone, Markdown: "ok"}, nil
 				}})
@@ -179,7 +179,7 @@ func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
 func TestNoTechnicianStartsOnWhatCannotBeSurveyed(t *testing.T) {
 	driver, err := ops.New(adapter.Deps{Runner: clusterHost(), Vault: remotetest.NewVault(nil),
 		Models: spec.ModelConfig{Roles: map[spec.Role][]string{spec.WindowsTechnician: {"antigravity/x"}}}.Now,
-		AgentLoop: func(context.Context, string, *llm.Loop) (spec.StageOutput, error) {
+		AgentLoop: func(context.Context, string, *toolloop.Loop) (spec.StageOutput, error) {
 			t.Error("a worker ran")
 			return spec.StageOutput{}, nil
 		}})

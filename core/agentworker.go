@@ -11,8 +11,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -26,9 +27,9 @@ const (
 	agentWorkerPrompts = 3
 
 	agentWorkerBody = "You are a worker of the Endmin harness. The only tools that exist are those of the MCP server %s; every native tool is off, so do not look for files, shells or resources any other way. " +
-		"A call that takes long comes back with a job id: pass it to " + WaitToolName + ". Work alone in this turn, without subagents or background tasks, and finish by calling " + llm.SubmitToolName + "."
-	agentWorkerSubmit = "\n\nWhen you are done, call " + llm.SubmitToolName + " with your report. Text outside that call is not read."
-	agentWorkerNudge  = "You ended your turn without a report. Call " + llm.SubmitToolName + " now with what you have."
+		"A call that takes long comes back with a job id: pass it to " + WaitToolName + ". Work alone in this turn, without subagents or background tasks, and finish by calling " + toolloop.SubmitToolName + "."
+	agentWorkerSubmit = "\n\nWhen you are done, call " + toolloop.SubmitToolName + " with your report. Text outside that call is not read."
+	agentWorkerNudge  = "You ended your turn without a report. Call " + toolloop.SubmitToolName + " now with what you have."
 )
 
 // ErrAgentWorker says an agent worker could not be kept to the harness's tools.
@@ -43,7 +44,7 @@ type workerRuntimes interface {
 // has no tools of its own, so everything it reads comes through the loop's
 // tools and their gate. When the process turns out to have more, because agy
 // did not load the agent definition, the work is stopped.
-func (h *Host) runAgentLoop(ctx context.Context, model string, loop *llm.Loop) (output spec.StageOutput, err error) {
+func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Loop) (output spec.StageOutput, err error) {
 	manager, ok := h.opts.Runtimes.(workerRuntimes)
 	if !ok {
 		return output, fmt.Errorf("%w: no agent process can be started for %s", ErrNoRuntime, model)
@@ -60,7 +61,7 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *llm.Loop) (
 	if err != nil {
 		return output, err
 	}
-	tools := llm.WithWaiting(ctx, server, WaitToolName, h.callBudgetValue())
+	tools := toolloop.WithWaiting(ctx, server, WaitToolName, h.callBudgetValue())
 	defer func() {
 		stop(nil)
 		tools.Close()
@@ -157,17 +158,17 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *llm.Loop) (
 		}
 		prompt = agentWorkerNudge
 	}
-	return spec.StageOutput{}, llm.ErrNoSubmission
+	return spec.StageOutput{}, toolloop.ErrNoSubmission
 }
 
 // describeTools spells out the arguments of every tool. agy gives its model the
 // names only and keeps the schemas in files, which a worker has no tool to
 // read, so it would have to guess.
-func describeTools(tools []llm.MCPTool) string {
+func describeTools(tools []mcp.Tool) string {
 	var text base.TextBuffer
 	text.Add("\n\n## Tools\n\nUse exactly these argument names; the JSON schema of each tool's arguments follows its name.\n")
 	for _, tool := range tools {
-		text.Addf("\n- %s: %s\n  %s\n", tool.Name, strings.Join(strings.Fields(tool.Description), " "), tool.InputSchema)
+		text.Addf("\n- %s: %s\n  %s\n", tool.Name, base.OneLine(tool.Description), tool.InputSchema)
 	}
 	return text.String()
 }

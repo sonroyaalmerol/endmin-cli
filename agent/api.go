@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -259,7 +260,7 @@ func (b *apiBackend) stamp(models []spec.Model) []spec.Model {
 			model.Name = id
 		}
 		if strings.TrimSpace(model.ProviderName) == "" {
-			model.ProviderName = llm.ProviderLabel(b.name)
+			model.ProviderName = failover.ProviderLabel(b.name)
 		}
 		out = append(out, model)
 	}
@@ -276,13 +277,13 @@ func (b *apiBackend) Runnable(ctx context.Context, modelID string) (bool, string
 		return false, "model " + modelID + " is a pattern, not a model"
 	}
 	if b.baseURL() == "" {
-		return false, fmt.Sprintf("no base URL (Settings → Providers → %s)", llm.ProviderLabel(b.name))
+		return false, fmt.Sprintf("no base URL (Settings → Providers → %s)", failover.ProviderLabel(b.name))
 	}
 	if _, err := b.keys(b.cfg, b.agentDir, nil).APIKey(ctx, b.name); err != nil {
 		if errors.Is(err, llm.ErrNoKey) {
-			return false, fmt.Sprintf("no API key (Settings → Providers → %s)", llm.ProviderLabel(b.name))
+			return false, fmt.Sprintf("no API key (Settings → Providers → %s)", failover.ProviderLabel(b.name))
 		}
-		return false, fmt.Sprintf("API key unavailable (Settings → Providers → %s): %v", llm.ProviderLabel(b.name), err)
+		return false, fmt.Sprintf("API key unavailable (Settings → Providers → %s): %v", failover.ProviderLabel(b.name), err)
 	}
 	return true, ""
 }

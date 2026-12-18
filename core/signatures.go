@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 // toolSignaturesHead opens the list of tool arguments given to agents, such as
@@ -18,7 +18,7 @@ const toolSignaturesHead = "\n\n## Tool arguments\n\nThe arguments of the endmin
 // maxEnumShown is how many choices of an argument are spelled out.
 const maxEnumShown = 8
 
-func toolSignatures(tools []coding.MCPTool) string {
+func toolSignatures(tools []mcp.Tool) string {
 	lines := make([]string, 0, len(tools))
 	for _, tool := range tools {
 		// A tool agy loads as a function shows the model its own schema.

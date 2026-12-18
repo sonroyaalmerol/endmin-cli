@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -124,7 +126,7 @@ func TestGuidanceRefusalsNameActiveTools(t *testing.T) {
 	e.startResearch(startPrompt)
 	call := func(tool string, input map[string]any) *workflow.Block {
 		t.Helper()
-		blk, mutated := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: tool, Input: input})
+		blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool, Input: input})
 		if mutated != nil {
 			t.Fatalf("%s %v rewrote its input", tool, input)
 		}
@@ -150,7 +152,7 @@ func TestGuidanceRefusalsNameActiveTools(t *testing.T) {
 func TestGuidanceMissingWorkspaceFile(t *testing.T) {
 	e := newEnv(t)
 	e.startResearch(startPrompt)
-	blk, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": "missing.go"}})
+	blk, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": "missing.go"}})
 	if blk == nil || !blk.Block {
 		t.Fatal("want a block for a missing workspace file")
 	}
@@ -160,7 +162,7 @@ func TestGuidanceMissingWorkspaceFile(t *testing.T) {
 	}
 	missing := "also-missing.go"
 	e.advanceTo(workflow.StageDesign)
-	blk, _ = e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": missing}})
+	blk, _ = e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": missing}})
 	if blk == nil || !blk.Block {
 		t.Fatal("want a block for a missing design file")
 	}
@@ -210,7 +212,7 @@ func parseSchema(t *testing.T, raw json.RawMessage) schema {
 	return s
 }
 
-func encodeDescription(t *testing.T, desc coding.Description) []byte {
+func encodeDescription(t *testing.T, desc adapter.Description) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
@@ -222,7 +224,7 @@ func encodeDescription(t *testing.T, desc coding.Description) []byte {
 func TestDescribeDefaultGolden(t *testing.T) {
 	want, err := os.ReadFile(filepath.Join("testdata", "describe-default.json"))
 	must(t, err)
-	cases := map[string]coding.Description{
+	cases := map[string]adapter.Description{
 		"package func with a zero config": coding.Describe(spec.ModelConfig{}),
 		"engine with a zero config":       coding.New(newEnv(t).fake, nil, nil, coding.Config{}).Describe(),
 	}
@@ -272,7 +274,7 @@ func TestDesignGrepSearchReadsProjectAndExternalPaths(t *testing.T) {
 		} else {
 			delete(input, "path")
 		}
-		block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "grep_search", Input: input})
+		block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "grep_search", Input: input})
 		if tc.want == "" {
 			if block != nil {
 				t.Fatalf("%s: block = %+v, want none", tc.name, block)
@@ -354,9 +356,9 @@ func TestGuardrails_ExecStream(t *testing.T) {
 		at   time.Time
 	}
 	var lines []seen
-	runner := coding.ExecRunner{}
+	runner := execrun.Runner{}
 	ctx := context.Background()
-	live, err := runner.Run(ctx, "sh", []string{"-c", "echo one; sleep 0.2; echo two"}, coding.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
+	live, err := runner.Run(ctx, "sh", []string{"-c", "echo one; sleep 0.2; echo two"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
 		lines = append(lines, seen{line, time.Now()})
 	})
 	workerMust(t, err)
@@ -374,7 +376,7 @@ func TestGuardrails_ExecStream(t *testing.T) {
 	}
 
 	started := time.Now()
-	slow, err := runner.Run(ctx, "sh", []string{"-c", "sleep 5"}, coding.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
+	slow, err := runner.Run(ctx, "sh", []string{"-c", "sleep 5"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
 	workerMust(t, err)
 	if !slow.Killed || slow.Code == 0 {
 		t.Fatalf("slow = %+v, want killed with nonzero code", slow)
@@ -384,7 +386,7 @@ func TestGuardrails_ExecStream(t *testing.T) {
 	}
 
 	started = time.Now()
-	forked, err := runner.Run(ctx, "sh", []string{"-c", "sleep 5; :"}, coding.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
+	forked, err := runner.Run(ctx, "sh", []string{"-c", "sleep 5; :"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
 	workerMust(t, err)
 	if !forked.Killed || forked.Code == 0 {
 		t.Fatalf("a forked child must not outlive the timeout: %+v, want killed with nonzero code", forked)
@@ -394,7 +396,7 @@ func TestGuardrails_ExecStream(t *testing.T) {
 	}
 
 	var tail []string
-	truncated, err := runner.Run(ctx, "sh", []string{"-c", "head -c 20000 /dev/zero | tr '\\0' 'a'; echo; echo err >&2"}, coding.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
+	truncated, err := runner.Run(ctx, "sh", []string{"-c", "head -c 20000 /dev/zero | tr '\\0' 'a'; echo; echo err >&2"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
 		tail = append(tail, line)
 	})
 	workerMust(t, err)
@@ -403,7 +405,7 @@ func TestGuardrails_ExecStream(t *testing.T) {
 	}
 
 	tail = nil
-	overflow, err := runner.Run(ctx, "sh", []string{"-c", "head -c 20000 /dev/zero | tr '\\0' 'a'; echo; echo final"}, coding.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
+	overflow, err := runner.Run(ctx, "sh", []string{"-c", "head -c 20000 /dev/zero | tr '\\0' 'a'; echo; echo final"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
 		tail = append(tail, line)
 	})
 	workerMust(t, err)
@@ -417,14 +419,14 @@ func TestGuardrails_ExecStream(t *testing.T) {
 		t.Fatalf("lines = %d bytes then %q", len(tail[0]), tail[1])
 	}
 
-	missing, err := runner.Run(ctx, "endmin-missing-binary-xyz", nil, coding.RunOpts{Cwd: t.TempDir(), Timeout: time.Second}, nil)
+	missing, err := runner.Run(ctx, "endmin-missing-binary-xyz", nil, adapter.RunOpts{Cwd: t.TempDir(), Timeout: time.Second}, nil)
 	workerMust(t, err)
 	if missing.Code != 1 || missing.Stderr == "" {
 		t.Fatalf("missing = %+v", missing)
 	}
 
 	var pending []string
-	noNewline, err := runner.Run(ctx, "sh", []string{"-c", "printf 'abc\\ndef'"}, coding.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second}, func(line string) {
+	noNewline, err := runner.Run(ctx, "sh", []string{"-c", "printf 'abc\\ndef'"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second}, func(line string) {
 		pending = append(pending, line)
 	})
 	workerMust(t, err)
@@ -445,7 +447,7 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	})
 
 	_, err := e.discover.Execute(ctx, reviewParams("../auth.json"), nil)
-	expectResultError(t, coding.ToolResult{}, err, "explicit repository-relative")
+	expectResultError(t, adapter.ToolResult{}, err, "explicit repository-relative")
 	if names := e.runner.Names(); len(names) != 0 {
 		t.Fatalf("the path rejection must dispatch nothing: %v", names)
 	}
@@ -599,7 +601,7 @@ func TestGuardrails_DiscoverWorkerTimeout(t *testing.T) {
 	ctx := context.Background()
 	e.set(func() {
 		e.failedReview = false
-		e.agyFailure = &coding.Result{Code: 1, Stderr: deadlineErr}
+		e.agyFailure = &adapter.Result{Code: 1, Stderr: deadlineErr}
 	})
 	e.runner.Reset()
 	e.resetPrompts()
@@ -626,7 +628,7 @@ func TestGuardrails_DiscoverWorkerTimeout(t *testing.T) {
 func TestDiscoverWorkerKilledAndFailed(t *testing.T) {
 	e := workerNewEnv(t)
 	ctx := context.Background()
-	e.set(func() { e.agyFailure = &coding.Result{Code: 1, Killed: true, Stderr: "x"} })
+	e.set(func() { e.agyFailure = &adapter.Result{Code: 1, Killed: true, Stderr: "x"} })
 	killed, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	workerMust(t, err)
 	if !killed.IsError || !strings.HasPrefix(killed.Text, "gemini-4-hydrogen-low reviewer timed out.\nActivity log: ") {
@@ -634,7 +636,7 @@ func TestDiscoverWorkerKilledAndFailed(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	e.set(func() {
-		e.agyFailure = &coding.Result{Code: 1, Killed: true}
+		e.agyFailure = &adapter.Result{Code: 1, Killed: true}
 		e.onAgy = cancel
 	})
 	cancelledResult, err := e.discover.Execute(cancelled, standaloneParams(), nil)
@@ -643,7 +645,7 @@ func TestDiscoverWorkerKilledAndFailed(t *testing.T) {
 	if !cancelledResult.IsError || !strings.HasPrefix(cancelledResult.Text, "gemini-4-hydrogen-low reviewer was cancelled.\nActivity log: ") {
 		t.Fatalf("cancelled = %+v", cancelledResult)
 	}
-	e.set(func() { e.agyFailure = &coding.Result{Code: 7, Stderr: "boom"} })
+	e.set(func() { e.agyFailure = &adapter.Result{Code: 7, Stderr: "boom"} })
 	exited, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	workerMust(t, err)
 	if !exited.IsError || !strings.HasPrefix(exited.Text, "boom\nActivity log: ") {
@@ -651,17 +653,17 @@ func TestDiscoverWorkerKilledAndFailed(t *testing.T) {
 	}
 	e.set(func() { e.agyFailure = nil })
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "x", Stage: "review"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
+	expectResultError(t, adapter.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "x", RunID: "run-abc12"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
+	expectResultError(t, adapter.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "x", Model: "gemini-4-carbon-medium", RunID: "run-abc12"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
+	expectResultError(t, adapter.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "x", Model: "gemini-4-hydrogen-low", Stage: "discover"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, coding.DiscoverModelChoiceText(testkit.TestPrefs()))
+	expectResultError(t, adapter.ToolResult{}, err, coding.DiscoverModelChoiceText(testkit.TestPrefs()))
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "x", Model: "zai/glm-5.3-flash", Stage: "review", RunID: runID}, nil)
-	expectResultError(t, coding.ToolResult{}, err, coding.DiscoverModelChoiceText(testkit.TestPrefs()))
+	expectResultError(t, adapter.ToolResult{}, err, coding.DiscoverModelChoiceText(testkit.TestPrefs()))
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "x", RunID: "run-abc123", Stage: "review"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "cwd.txt")
+	expectResultError(t, adapter.ToolResult{}, err, "cwd.txt")
 }
 
 func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
@@ -673,15 +675,15 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 
 	unmanaged := coding.DiscoverParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1", ReviewPaths: []string{"retry.go"}}
 	_, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Review change", Stage: "review"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
+	expectResultError(t, adapter.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
 	_, err = e.discover.Execute(ctx, unmanaged, nil)
-	expectResultError(t, coding.ToolResult{}, err, "cwd.txt")
+	expectResultError(t, adapter.ToolResult{}, err, "cwd.txt")
 	writeRun(t, workflow.New(e.agentDir, coding.Contracts()), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "cwd.txt"), e.repo)
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "change.md")
+	expectResultError(t, adapter.ToolResult{}, err, "change.md")
 	writeRun(t, workflow.New(e.agentDir, coding.Contracts()), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("a", 4096))
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "explicit repository-relative")
+	expectResultError(t, adapter.ToolResult{}, err, "explicit repository-relative")
 	e.runner.Reset()
 	review, err := e.discover.Execute(ctx, unmanaged, nil)
 	workerMust(t, err)
@@ -739,7 +741,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	e.stagedRun(true)
 	writeRun(t, store, filepath.Join(store.RunDir(runID), "cwd.txt"), t.TempDir())
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "This workflow run belongs to a different working directory.")
+	expectResultError(t, adapter.ToolResult{}, err, "This workflow run belongs to a different working directory.")
 	writeRun(t, store, filepath.Join(store.RunDir(runID), "cwd.txt"), e.repo)
 	discover, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
 	workerMust(t, err)
@@ -785,16 +787,16 @@ func TestDiscoverWorkerHandoffTruncation(t *testing.T) {
 }
 
 func TestGuardrails_ExecIdleTimeout(t *testing.T) {
-	runner := coding.ExecRunner{}
+	runner := execrun.Runner{}
 	ctx := context.Background()
-	busy, err := runner.Run(ctx, "sh", []string{"-c", "for i in 1 2 3 4 5 6; do echo $i; sleep 0.15; done"}, coding.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, Idle: 400 * time.Millisecond, MaxBuffer: 1024}, nil)
+	busy, err := runner.Run(ctx, "sh", []string{"-c", "for i in 1 2 3 4 5 6; do echo $i; sleep 0.15; done"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, Idle: 400 * time.Millisecond, MaxBuffer: 1024}, nil)
 	workerMust(t, err)
 	if busy.Killed || busy.Code != 0 || busy.Stdout != "1\n2\n3\n4\n5\n6\n" {
 		t.Fatalf("a process that keeps writing must outlive the idle window: %+v", busy)
 	}
 
 	started := time.Now()
-	stalled, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 5"}, coding.RunOpts{Cwd: t.TempDir(), Timeout: 10 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
+	stalled, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 5"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 10 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
 	workerMust(t, err)
 	if !stalled.Killed || stalled.Code == 0 {
 		t.Fatalf("a silent process must be killed after the idle window: %+v", stalled)
@@ -804,7 +806,7 @@ func TestGuardrails_ExecIdleTimeout(t *testing.T) {
 	}
 
 	started = time.Now()
-	forkedStall, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 5; :"}, coding.RunOpts{Cwd: t.TempDir(), Timeout: 10 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
+	forkedStall, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 5; :"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 10 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
 	workerMust(t, err)
 	if !forkedStall.Killed || forkedStall.Code == 0 {
 		t.Fatalf("a forked child must not outlive the idle window: %+v, want killed with nonzero code", forkedStall)
@@ -814,7 +816,7 @@ func TestGuardrails_ExecIdleTimeout(t *testing.T) {
 	}
 
 	started = time.Now()
-	capped, err := runner.Run(ctx, "sh", []string{"-c", "while true; do echo x; sleep 0.05; done"}, coding.RunOpts{Cwd: t.TempDir(), Timeout: 400 * time.Millisecond, Idle: 300 * time.Millisecond, MaxBuffer: 1 << 20}, nil)
+	capped, err := runner.Run(ctx, "sh", []string{"-c", "while true; do echo x; sleep 0.05; done"}, adapter.RunOpts{Cwd: t.TempDir(), Timeout: 400 * time.Millisecond, Idle: 300 * time.Millisecond, MaxBuffer: 1 << 20}, nil)
 	workerMust(t, err)
 	if !capped.Killed || time.Since(started) > 3*time.Second {
 		t.Fatalf("the overall timeout must still cap an active process: %+v", capped)
@@ -879,19 +881,19 @@ func (e *env) scopeTurnEnv(turn coding.ScopeTurn, mode string, every int) {
 
 func (e *env) scopeCall(path string) *workflow.Block {
 	e.t.Helper()
-	block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "bash", Input: map[string]any{"path": path}})
+	block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "bash", Input: map[string]any{"path": path}})
 	return block
 }
 
 func (e *env) scopeCallID(path, id string) *workflow.Block {
 	e.t.Helper()
-	block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ID: id, ToolName: "bash", Input: map[string]any{"path": path}})
+	block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ID: id, ToolName: "bash", Input: map[string]any{"path": path}})
 	return block
 }
 
 func (e *env) scopeUsage() {
 	e.t.Helper()
-	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 10, CompletionTokens: 5})
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 10, CompletionTokens: 5})
 }
 
 func (e *env) scopeCheck(n int) *workflow.Block {
@@ -1141,7 +1143,7 @@ func TestOnlyChangesAreCheckedForDrift(t *testing.T) {
 	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
 	for n := range 12 {
-		e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: coding.ToolWorkflowRead, Input: map[string]any{"path": fmt.Sprintf("./r%d", n)}})
+		e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: coding.ToolWorkflowRead, Input: map[string]any{"path": fmt.Sprintf("./r%d", n)}})
 		e.scopeUsage()
 	}
 	if turn.count() != 0 {

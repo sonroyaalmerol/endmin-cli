@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/core/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
@@ -85,7 +86,7 @@ func (e *env) boot(t *testing.T) {
 		Core:      c,
 		Settings:  e.store,
 		Screens:   screens,
-		RPC:       core.RPCOptions{Settings: e.store},
+		RPC:       rpc.Options{Settings: e.store},
 		AgentDir:  e.dir,
 		ReapEvery: 50 * time.Millisecond,
 		Stop:      func() { e.stopped.Store(true) },

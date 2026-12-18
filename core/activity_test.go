@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -38,10 +38,10 @@ func TestActivityIsWhatTheQueueHolds(t *testing.T) {
 
 func TestActivityNamesTheStepAWorkerIsOn(t *testing.T) {
 	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}}
-	step := func(id string, event llm.LoopEvent, done bool) {
+	step := func(id string, event toolloop.LoopEvent, done bool) {
 		h.vitals.worker(worker.Activity{Worker: id, Label: "Scout " + id, Done: done, LoopEvent: event})
 	}
-	step("a", llm.LoopEvent{Kind: worker.Started}, false)
+	step("a", toolloop.LoopEvent{Kind: worker.Started}, false)
 	if h.Activity().Busy {
 		t.Fatal("a worker without a tool call that runs it makes the session busy")
 	}
@@ -54,12 +54,12 @@ func TestActivityNamesTheStepAWorkerIsOn(t *testing.T) {
 		}
 	}
 	expect("Scout a: waiting for the model")
-	step("a", llm.LoopEvent{Kind: llm.LoopToolStart, Name: "scout_read"}, false)
+	step("a", toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: "scout_read"}, false)
 	expect("Scout a: scout_read")
-	step("b", llm.LoopEvent{Kind: worker.Started}, false)
-	step("b", llm.LoopEvent{}, true)
+	step("b", toolloop.LoopEvent{Kind: worker.Started}, false)
+	step("b", toolloop.LoopEvent{}, true)
 	expect("Scout a: scout_read")
-	step("a", llm.LoopEvent{}, true)
+	step("a", toolloop.LoopEvent{}, true)
 	expect("discover_worker")
 	h.jobs.remove("j")
 	if h.Activity().Busy {

@@ -1,7 +1,6 @@
 package llm_test
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,12 +10,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
-
-// staticKeys gives every provider the same key.
-type staticKeys string
-
-func (k staticKeys) APIKey(context.Context, string) (string, error) { return string(k), nil }
 
 func TestADecisionModelIsAskedAtItsOwnEndpoint(t *testing.T) {
 	var got map[string]any
@@ -31,7 +26,7 @@ func TestADecisionModelIsAskedAtItsOwnEndpoint(t *testing.T) {
 		io.WriteString(w, `{"model":"clef","answers":{"pick":{"type":"choice","choice":"ops","probabilities":{"coding":0.1,"ops":0.9},"confidence":0.6},"secret":{"type":"noul","noul":0.04}},"usage":{"input_tokens":10,"output_tokens":2}}`)
 	}))
 	defer server.Close()
-	client := llm.NewClient(spec.ModelConfig{Providers: map[string]spec.Provider{"o": {BaseURL: server.URL + "/v1"}}}, staticKeys("key"), nil, nil)
+	client := llm.NewClient(spec.ModelConfig{Providers: map[string]spec.Provider{"o": {BaseURL: server.URL + "/v1"}}}, testkit.Keys{"o": "key"}, nil, nil)
 	answers, err := client.Decide(t.Context(), llm.DecideRequest{Provider: "o", Model: "clef", State: "the text", Questions: []llm.DecideQuestion{
 		{Name: "pick", Type: llm.DecideChoice, Instructions: "which?", Options: [][2]string{{"coding", "code"}, {"ops", "systems"}}},
 		{Name: "secret", Type: llm.DecideYesNo, Instructions: "secret?", Yes: "a key", No: "no key"},

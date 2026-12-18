@@ -42,6 +42,12 @@ func FirstLine(text string) string {
 	return line
 }
 
+// OneLine is text with all runs of white space, newlines included, as one
+// space.
+func OneLine(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
 // Plural is "s" for any count but one.
 func Plural(n int) string {
 	if n == 1 {

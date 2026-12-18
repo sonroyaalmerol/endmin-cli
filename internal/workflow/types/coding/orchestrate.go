@@ -6,19 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
-	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"io/fs"
 	"maps"
 	"os"
@@ -29,6 +16,22 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
+	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 const (
@@ -57,7 +60,7 @@ type WorkerConfig struct {
 	Env      []string
 	Registry *agent.BackendRegistry
 	// Ask puts a command of high risk to the user; nil refuses those.
-	Ask llm.Asker
+	Ask toolloop.Asker
 	// Look notes the UI files the implementer changes, for the review.
 	Look *frontend.Look
 	// Memory is readable persistent memory. The zero value is fine: a worker
@@ -78,7 +81,7 @@ func (c WorkerConfig) ModelConfig() spec.ModelConfig {
 
 type Deps struct {
 	Host   spec.Host
-	Runner Runner
+	Runner adapter.Runner
 	Agy    *spec.AgyCatalog
 	Doer   llm.Doer
 	Store  workflow.Store
@@ -141,7 +144,7 @@ func (d Deps) withDefaults() Deps {
 	return d
 }
 
-func (d Deps) mount(runID string) *llm.Mount {
+func (d Deps) mount(runID string) *toolloop.Mount {
 	if d.Store.FS == nil || !workflow.ValidRunID(runID) {
 		return nil
 	}
@@ -149,7 +152,7 @@ func (d Deps) mount(runID string) *llm.Mount {
 	if err != nil {
 		return nil
 	}
-	return llm.WithMount(d.Store.RunDir(runID), sub)
+	return toolloop.WithMount(d.Store.RunDir(runID), sub)
 }
 
 func (d Deps) client() *llm.Client {
@@ -161,18 +164,18 @@ func (d Deps) client() *llm.Client {
 	return client
 }
 
-func NewAgyCatalog(runner Runner) *spec.AgyCatalog {
+func NewAgyCatalog(runner adapter.Runner) *spec.AgyCatalog {
 	return spec.NewAgyCatalog(CommandRunner(runner))
 }
 
 const commandMaxBuffer = 1 << 20
 
-func CommandRunner(runner Runner) spec.CommandRunner {
+func CommandRunner(runner adapter.Runner) spec.CommandRunner {
 	if runner == nil {
 		return nil
 	}
 	return spec.CommandFunc(func(ctx context.Context, name string, args []string) (spec.CommandOutput, error) {
-		result, err := runner.Run(ctx, name, args, RunOpts{Timeout: spec.AgyModelsTimeout, MaxBuffer: commandMaxBuffer}, nil)
+		result, err := runner.Run(ctx, name, args, adapter.RunOpts{Timeout: spec.AgyModelsTimeout, MaxBuffer: commandMaxBuffer}, nil)
 		if err != nil {
 			return spec.CommandOutput{}, err
 		}
@@ -202,7 +205,7 @@ func (d Deps) registry() *agent.BackendRegistry {
 	})
 }
 
-func (d Deps) inventory(ctx context.Context) llm.ModelSet {
+func (d Deps) inventory(ctx context.Context) failover.ModelSet {
 	workerModels, workerErr := WorkerModels(ctx, d.Config.ModelConfig(), d.Store.AgentDir, d.Config.Secrets)
 	var agy []spec.Model
 	var agyErr error
@@ -217,10 +220,10 @@ func (d Deps) inventory(ctx context.Context) llm.ModelSet {
 	if d.registry().Policy().DisableAntigravity || d.Config.ModelConfig().Excluded(spec.DriverProvider) {
 		agy = nil
 	}
-	return llm.NewModelSet(workerModels, workerErr, agy, agyErr)
+	return failover.NewModelSet(workerModels, workerErr, agy, agyErr)
 }
 
-func (d Deps) runnable(ctx context.Context) llm.FailoverRunnable {
+func (d Deps) runnable(ctx context.Context) failover.Runnable {
 	return d.registry().Runnable(ctx)
 }
 
@@ -257,7 +260,7 @@ func (w *DiscoverWorker) BrowseLogs(ctx context.Context) error {
 	return w.deps.Monitor.BrowseLogs(ctx)
 }
 
-func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onUpdate Update) (ToolResult, error) {
+func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onUpdate adapter.Update) (adapter.ToolResult, error) {
 	host := w.deps.Host
 	store := w.deps.Store
 	cwd := host.Cwd()
@@ -266,7 +269,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	reviewPaths := params.ReviewPaths
 
 	if (stage == string(spec.Reviewer.Spec().Stage) && runID == "") || (runID != "" && (stage == "" || !workflow.ValidRunID(runID))) {
-		return ToolResult{}, errors.New(ErrDiscoverRunID)
+		return adapter.ToolResult{}, errors.New(ErrDiscoverRunID)
 	}
 	cfg := w.deps.Config.ModelConfig()
 	inv := w.deps.inventory(ctx)
@@ -274,7 +277,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	if params.Model != "" {
 		model, err := inv.Resolve(params.Model)
 		if err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		requested = model.Key()
 	}
@@ -284,10 +287,10 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		workerRole = spec.Scout
 	}
 	if stage != "" && requested != "" && (workerRole == spec.Scout) != research {
-		return ToolResult{}, errors.New(DiscoverModelChoiceText(cfg))
+		return adapter.ToolResult{}, errors.New(DiscoverModelChoiceText(cfg))
 	}
 	if w.isAwaiting(workerRole) {
-		return ToolResult{}, errors.New(ErrWaitForUser)
+		return adapter.ToolResult{}, errors.New(ErrWaitForUser)
 	}
 
 	chain := cfg.ChainFor(workerRole, host.Current())
@@ -308,7 +311,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			managed = true
 		case errors.Is(err, os.ErrNotExist):
 		default:
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 	}
 
@@ -316,16 +319,16 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	if stage != "" {
 		contract, err := store.ReadFile(filepath.Join(workspace, "workers", stage+".md"))
 		if err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		base += fmt.Sprintf(StageContractFmt, string(contract))
 		if run != "" {
 			cwdNote, err := store.ReadFile(filepath.Join(run, "cwd.txt"))
 			if err != nil {
-				return ToolResult{}, err
+				return adapter.ToolResult{}, err
 			}
 			if string(cwdNote) != cwd {
-				return ToolResult{}, errors.New(ErrRunDifferentDir)
+				return adapter.ToolResult{}, errors.New(ErrRunDifferentDir)
 			}
 			if stage == string(spec.Reviewer.Spec().Stage) {
 				note := filepath.Join(run, unmanagedNote, "output", "change.md")
@@ -336,7 +339,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				if params.Verify != nil {
 					changeNote = params.Verify.Handoff
 				} else if changeNote, err = ReadChangeNote(store, note); err != nil {
-					return ToolResult{}, err
+					return adapter.ToolResult{}, err
 				}
 				base += fmt.Sprintf(ImplementationHandoffFmt, changeNote)
 			}
@@ -353,7 +356,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		useReviewer   bool
 		committedOnly bool
 		feed          *worker.Feed
-		result        Result
+		result        adapter.Result
 		handoff       *spec.StageOutput
 	)
 	if params.Verify != nil {
@@ -430,7 +433,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		} else {
 			if resolveErr != nil {
 				feed.Finish(worker.Failure(""))
-				return llm.FailoverWith(llm.FailoverUnavailable, resolveErr)
+				return failover.With(failover.Unavailable, resolveErr)
 			}
 			if kind == agent.KindACP {
 				workerResult, workerErr := b.ExecuteWorker(ctx, agent.WorkerRequest{
@@ -443,7 +446,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 					ReadOnly: true,
 					Gate:     w.deps.Config.ToModel,
 				})
-				result = Result{Stdout: workerResult.Stdout, Stderr: workerResult.Stderr, Code: workerResult.Code, Killed: workerResult.Killed, Truncated: workerResult.Truncated}
+				result = adapter.Result{Stdout: workerResult.Stdout, Stderr: workerResult.Stderr, Code: workerResult.Code, Killed: workerResult.Killed, Truncated: workerResult.Truncated}
 				err = workerErr
 				attemptErr = err
 				feed.Finish(feedSummary(err, result))
@@ -451,14 +454,14 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 					return err
 				}
 				if result.Code != 0 && !result.Killed {
-					if kind := llm.FailoverClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != llm.FailoverNone {
-						return llm.FailoverWith(kind, errStageAttempt)
+					if kind := failover.ClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != failover.None {
+						return failover.With(kind, errStageAttempt)
 					}
 				}
 				return nil
 			}
 			feed.Finish(worker.Failure(""))
-			return llm.FailoverWith(llm.FailoverUnavailable, fmt.Errorf("no reviewer runs on a %s model", kind))
+			return failover.With(failover.Unavailable, fmt.Errorf("no reviewer runs on a %s model", kind))
 		}
 		attemptErr = err
 		feed.Finish(feedSummary(err, result))
@@ -466,8 +469,8 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			return err
 		}
 		if result.Code != 0 && !result.Killed && handoff == nil {
-			if kind := llm.FailoverClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != llm.FailoverNone {
-				return llm.FailoverWith(kind, errStageAttempt)
+			if kind := failover.ClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != failover.None {
+				return failover.With(kind, errStageAttempt)
 			}
 		}
 		return nil
@@ -475,7 +478,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	if runID != "" {
 		ctx = metrics.WithScope(ctx, metrics.CallScope{RunID: runID})
 	}
-	walked, walkErr := llm.FailoverWalk(ctx, llm.FailoverWalkOptions{
+	walked, walkErr := failover.Walk(ctx, failover.WalkOptions{
 		Slot:     string(workerRole),
 		List:     chain,
 		Runnable: w.deps.runnable(ctx),
@@ -489,20 +492,20 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	if walkErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			if attemptErr != nil {
-				return ToolResult{}, attemptErr
+				return adapter.ToolResult{}, attemptErr
 			}
-			return ToolResult{}, ctxErr
+			return adapter.ToolResult{}, ctxErr
 		}
-		var exhausted *llm.FailoverExhaustedError
+		var exhausted *failover.ExhaustedError
 		if !errors.As(walkErr, &exhausted) {
-			return ToolResult{}, walkErr
+			return adapter.ToolResult{}, walkErr
 		}
 		w.addAwaiting(workerRole)
 		details := map[string]any{}
 		if len(notes) > 0 {
 			details["notes"] = notes
 		}
-		return ToolResult{
+		return adapter.ToolResult{
 			Text:    fmt.Sprintf(NoRoleModelFmt, workerRole, strings.Join(notes, "; ")),
 			Details: details,
 			IsError: true,
@@ -582,7 +585,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 
 	text += fmt.Sprintf(ActivityLogFmt, feed.Path())
 	text += suffix
-	return ToolResult{
+	return adapter.ToolResult{
 		Text:    text,
 		Details: details,
 		IsError: code != 0 || result.Killed || (stage != "" && stdout == ""),
@@ -611,12 +614,12 @@ type saveStagedOpts struct {
 	suffix     string
 }
 
-func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, opts saveStagedOpts) (ToolResult, error) {
+func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, opts saveStagedOpts) (adapter.ToolResult, error) {
 	run := opts.run
 	if run == "" {
 		_, root, err := store.CreateRun(workflow.CreateRunOpts{Cwd: opts.cwd})
 		if err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		run = root
 	}
@@ -641,7 +644,7 @@ func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, 
 	}
 	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, folder, "output"), name, content+"\n")
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	if opts.managed && opts.runID != "" {
 		host.AppendEntry(workflow.WorkerReceiptType, map[string]any{
@@ -651,7 +654,7 @@ func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, 
 			"model":    opts.modelID,
 		})
 	}
-	return ToolResult{
+	return adapter.ToolResult{
 		Text:    fmt.Sprintf(StageCompleteFmt, opts.stage, filepath.Base(run), artifact) + "\n\n" + strings.TrimSpace(content) + opts.suffix,
 		Details: opts.details,
 	}, nil
@@ -884,18 +887,18 @@ type ScoutParams struct {
 	Diff    string
 	Review  bool
 	Feed    *worker.Feed
-	Mount   *llm.Mount
+	Mount   *toolloop.Mount
 	MaxTurn int
 }
 
-func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params ScoutParams) (Result, *spec.StageOutput, error) {
+func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, params ScoutParams) (adapter.Result, *spec.StageOutput, error) {
 	cwd := discoveryRoot(ctx, runner, params.Cwd)
 	stage, systemPrompt := spec.StageDiscover, ScoutSystemPrompt
 	if params.Review {
 		stage, systemPrompt = spec.StageReview, ReviewerSystemPrompt
 	}
 	if _, ok := spec.LookupSchema(stage); !ok {
-		return Result{}, nil, fmt.Errorf("%w: %s", llm.ErrUnknownStage, stage)
+		return adapter.Result{}, nil, fmt.Errorf("%w: %s", toolloop.ErrUnknownStage, stage)
 	}
 	evidence := map[string]bool{}
 	if params.Diff != "" {
@@ -906,7 +909,7 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 	if cfg.Memory != nil {
 		tools = append(tools, memorytool.WorkerRead(cfg.Memory))
 	}
-	loop := &llm.Loop{
+	loop := &toolloop.Loop{
 		Client:       params.Client,
 		Model:        params.Model,
 		Stage:        stage,
@@ -926,30 +929,30 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 	}
 	output, err := worker.RunLoop(ctx, cfg.AgentLoop, params.Feed, loop)
 	if err != nil {
-		result := Result{Code: 1, Stderr: err.Error()}
+		result := adapter.Result{Code: 1, Stderr: err.Error()}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			result.Killed = true
 			result.Stderr = ""
 			result.Code = 0
 		}
-		if errors.Is(err, llm.ErrMaxTurns) {
+		if errors.Is(err, toolloop.ErrMaxTurns) {
 			result.Stderr = fmt.Sprintf(MaxTurnsAdviceFmt, loop.MaxTurns)
 		}
 		return result, nil, nil
 	}
-	result := Result{Stdout: VerifyCitations(output.Markdown, evidence)}
+	result := adapter.Result{Stdout: VerifyCitations(output.Markdown, evidence)}
 	output.Markdown = result.Stdout
 	return result, &output, nil
 }
 
-func scoutTools(cwd string, evidence map[string]bool, env []string) []llm.Tool {
+func scoutTools(cwd string, evidence map[string]bool, env []string) []toolloop.Tool {
 	var citing sync.Mutex
 	cite := func(text string) {
 		citing.Lock()
 		defer citing.Unlock()
 		collectEvidence(text, evidence)
 	}
-	tools := []llm.Tool{
+	tools := []toolloop.Tool{
 		{
 			Name:        scoutFilesTool,
 			Parallel:    true,
@@ -1129,7 +1132,7 @@ func citationFileHasLine(cwd, path string, line int) bool {
 	return line >= 1 && line <= lines
 }
 
-func feedSummary(err error, result Result) string {
+func feedSummary(err error, result adapter.Result) string {
 	if err != nil {
 		return worker.Failure(err.Error())
 	}

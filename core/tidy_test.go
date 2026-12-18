@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	rfctool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 type agyRecorder struct {
@@ -21,11 +21,11 @@ type agyRecorder struct {
 	calls [][]string
 }
 
-func (r *agyRecorder) Run(_ context.Context, name string, args []string, _ coding.RunOpts, _ func(string)) (coding.Result, error) {
+func (r *agyRecorder) Run(_ context.Context, name string, args []string, _ adapter.RunOpts, _ func(string)) (adapter.Result, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, append([]string{name}, args...))
-	return coding.Result{}, nil
+	return adapter.Result{}, nil
 }
 
 func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {

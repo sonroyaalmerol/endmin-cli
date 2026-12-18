@@ -16,7 +16,7 @@ func TestNormalizeFoldsQuotesPathsIDsAndNumbers(t *testing.T) {
 		{"absolute path", "open /home/u/x/a.go: no such file", "open <path>: no such file"},
 		{"relative path", "open ./a/b.go: no such file", "open <path>: no such file"},
 		{"home path", "cat ~/notes/todo.md", "cat <path>"},
-		{"word path", "edit internal/hindsight/signature.go", "edit <path>"},
+		{"word path", "edit internal/memory/hindsight/signature.go", "edit <path>"},
 		{"uuid", "id 123E4567-e89b-12d3-a456-426614174000", "id <id>"},
 		{"hex run", "commit 9ee27131f0c2b1e6", "commit <id>"},
 		{"number", "exit 42 after 3 tries", "exit <n> after <n> tries"},
@@ -122,7 +122,7 @@ func TestCleanRejectsSecretAndKeepsPlainText(t *testing.T) {
 	if Clean(token) {
 		t.Fatalf("Clean accepted text holding a GitHub token, want it rejected")
 	}
-	if !Clean("go test ./internal/hindsight/... failed") {
+	if !Clean("go test ./internal/memory/hindsight/... failed") {
 		t.Fatalf("Clean rejected plain failure text, want it kept")
 	}
 }

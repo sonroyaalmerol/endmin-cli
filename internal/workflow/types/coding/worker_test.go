@@ -16,9 +16,13 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -168,7 +172,7 @@ func TestReviewDiffWithGit(t *testing.T) {
 	write(t, filepath.Join(repo, "retry.go"), "new\n")
 	write(t, filepath.Join(repo, "untracked.go"), "package u\n")
 
-	runner := coding.ExecRunner{}
+	runner := execrun.Runner{}
 	ctx := context.Background()
 	cases := []struct {
 		paths []string
@@ -293,7 +297,7 @@ func TestRunImplementerLoopsInProcess(t *testing.T) {
 	e.set(func() { e.llmStatus = 0 })
 
 	runner := &Runner{}
-	runner.Handler = func(Call) (coding.Result, error) {
+	runner.Handler = func(Call) (adapter.Result, error) {
 		return OK(`{"event":"result","result":{"status":"SUCCESS","response":"## Changes\nDone.\n\n## Checks\nnone\n\nOUTCOME: done"}}`), nil
 	}
 	input := coding.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo, Feed: quietFeed("antigravity/gemini-4-carbon-medium")}
@@ -320,16 +324,16 @@ func TestImplementWorker(t *testing.T) {
 	writeRun(t, store, filepath.Join(run, "03_plan", "output", "plan.md"), "1. edit retry.go\n")
 
 	_, err := e.impl.Execute(ctx, coding.ImplementParams{Prompt: "do it"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "implement_worker runs only inside the Execute stage of a workflow.")
+	expectResultError(t, adapter.ToolResult{}, err, "implement_worker runs only inside the Execute stage of a workflow.")
 	e.fake.SetCwd(t.TempDir())
 	_, err = e.impl.Execute(ctx, coding.ImplementParams{Prompt: "do it", RunID: "run-impl1"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "This run belongs to a different working directory.")
+	expectResultError(t, adapter.ToolResult{}, err, "This run belongs to a different working directory.")
 	e.fake.SetCwd(e.repo)
 
 	e.set(func() {
 		e.agyResponse = "## Changes\nDone.\n\n## Checks\nnone\n\nOUTCOME: done"
 	})
-	e.runner.Handler = func(call Call) (coding.Result, error) {
+	e.runner.Handler = func(call Call) (adapter.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
 			return OK(" M retry.go\n"), nil
 		}
@@ -438,11 +442,11 @@ func TestImplementWorkerMissingFiles(t *testing.T) {
 	e := workerNewEnv(t)
 	ctx := context.Background()
 	_, err := e.impl.Execute(ctx, coding.ImplementParams{Prompt: "x", RunID: "run-none1"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "file does not exist")
+	expectResultError(t, adapter.ToolResult{}, err, "file does not exist")
 	store := workflow.New(e.agentDir, coding.Contracts())
 	writeRun(t, store, filepath.Join(store.RunDir("run-none1"), "cwd.txt"), e.repo)
 	_, err = e.impl.Execute(ctx, coding.ImplementParams{Prompt: "x", RunID: "run-none1"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, "file does not exist")
+	expectResultError(t, adapter.ToolResult{}, err, "file does not exist")
 }
 
 func TestBrowseLogsEmpty(t *testing.T) {
@@ -457,18 +461,18 @@ func TestBrowseLogsEmpty(t *testing.T) {
 }
 
 func TestExecRunnerEnv(t *testing.T) {
-	runner := coding.ExecRunner{Env: []string{"ENDMIN_TEST_VALUE=from-env"}}
-	result, err := runner.Run(context.Background(), "sh", []string{"-c", "printf %s \"$ENDMIN_TEST_VALUE\""}, coding.RunOpts{}, nil)
+	runner := execrun.Runner{Env: []string{"ENDMIN_TEST_VALUE=from-env"}}
+	result, err := runner.Run(context.Background(), "sh", []string{"-c", "printf %s \"$ENDMIN_TEST_VALUE\""}, adapter.RunOpts{}, nil)
 	workerMust(t, err)
 	if result.Stdout != "from-env" || result.Code != 0 {
 		t.Fatalf("result = %+v", result)
 	}
-	override, err := runner.Run(context.Background(), "sh", []string{"-c", `printf %s "$X"`}, coding.RunOpts{Env: []string{"X=y"}}, nil)
+	override, err := runner.Run(context.Background(), "sh", []string{"-c", `printf %s "$X"`}, adapter.RunOpts{Env: []string{"X=y"}}, nil)
 	workerMust(t, err)
 	if override.Code != 0 || override.Stdout != "y" {
 		t.Fatalf("per-run env = %+v", override)
 	}
-	inherited, err := coding.ExecRunner{}.Run(context.Background(), "sh", []string{"-c", "test -n \"$HOME\""}, coding.RunOpts{}, nil)
+	inherited, err := execrun.Runner{}.Run(context.Background(), "sh", []string{"-c", "test -n \"$HOME\""}, adapter.RunOpts{}, nil)
 	workerMust(t, err)
 	if inherited.Code != 0 {
 		t.Fatalf("inherited env = %+v", inherited)
@@ -528,7 +532,7 @@ func TestImplementWorkerMaxTurnsAdvice(t *testing.T) {
 	}
 	result, err := e.impl.Execute(context.Background(), coding.ImplementParams{Prompt: "Fix retry", RunID: runID}, nil)
 	workerMust(t, err)
-	want := fmt.Sprintf(coding.MaxTurnsAdviceFmt, llm.DefaultMaxTurns)
+	want := fmt.Sprintf(coding.MaxTurnsAdviceFmt, toolloop.DefaultMaxTurns)
 	if !result.IsError || result.Text != want {
 		t.Fatalf("result = %+v, want error %q", result, want)
 	}
@@ -539,7 +543,7 @@ func TestWorkersNeverExecPi(t *testing.T) {
 	repo := workerInitRepo(t)
 	write(t, filepath.Join(repo, "retry.go"), "package retry\n")
 	commitAll(t, repo)
-	e.runner.Handler = func(call Call) (coding.Result, error) {
+	e.runner.Handler = func(call Call) (adapter.Result, error) {
 		if call.Name == workerForbiddenBinary {
 			t.Fatalf("a worker executed a subprocess model binary: %+v", call)
 		}
@@ -639,7 +643,7 @@ func TestDiscoverWorkerExhaustedChain(t *testing.T) {
 }
 
 func implementStatusHandler(e *workerEnv) {
-	e.runner.Handler = func(call Call) (coding.Result, error) {
+	e.runner.Handler = func(call Call) (adapter.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
 			return OK(""), nil
 		}
@@ -672,7 +676,7 @@ func TestImplementWorkerFailsOverOnQuotaText(t *testing.T) {
 	cfg.Roles[spec.Implementer] = []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"}
 	e.impl = coding.NewImplementWorker(e.deps(cfg))
 	implementStatusHandler(e)
-	e.set(func() { e.agyFailure = &coding.Result{Code: 1, Stderr: "429 rate limit exceeded"} })
+	e.set(func() { e.agyFailure = &adapter.Result{Code: 1, Stderr: "429 rate limit exceeded"} })
 
 	done, err := e.impl.Execute(context.Background(), coding.ImplementParams{Prompt: "Step 1", RunID: "run-quota1"}, nil)
 	workerMust(t, err)
@@ -692,11 +696,11 @@ func TestImplementWorkerWalkIsExhausted(t *testing.T) {
 	impl := coding.NewImplementWorker(e.deps(cfg))
 	tried := 0
 	var notes []string
-	_, err := coding.WalkImplementer(impl, context.Background(), llm.NewFailoverLedger(nil), &notes, func(string) error {
+	_, err := coding.WalkImplementer(impl, context.Background(), failover.NewLedger(nil), &notes, func(string) error {
 		tried++
-		return llm.FailoverWith(llm.FailoverProvider, errors.New("boom"))
+		return failover.With(failover.Provider, errors.New("boom"))
 	})
-	var exhausted *llm.FailoverExhaustedError
+	var exhausted *failover.ExhaustedError
 	if !errors.As(err, &exhausted) || exhausted.Slot != "implementer" || len(exhausted.Attempts) != 2 || tried != 2 {
 		t.Fatalf("err = %v tried = %d notes = %q", err, tried, notes)
 	}
@@ -705,10 +709,10 @@ func TestImplementWorkerWalkIsExhausted(t *testing.T) {
 // backendRunner adapts the worker's test runner to the narrow command runner
 // the backend registry asks for, so agy discovery and worker execution stay
 // deterministic without an agy binary on the machine.
-type backendRunner struct{ runner coding.Runner }
+type backendRunner struct{ runner adapter.Runner }
 
 func (r backendRunner) Run(ctx context.Context, name string, args []string, cwd string, stdin string) (string, string, error) {
-	result, err := r.runner.Run(ctx, name, args, coding.RunOpts{Cwd: cwd, Timeout: time.Minute, MaxBuffer: 1 << 20}, nil)
+	result, err := r.runner.Run(ctx, name, args, adapter.RunOpts{Cwd: cwd, Timeout: time.Minute, MaxBuffer: 1 << 20}, nil)
 	return result.Stdout, result.Stderr, err
 }
 

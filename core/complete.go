@@ -10,14 +10,14 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 // completeWithAgent answers a completion with a model that comes as an agent
 // process, such as agy, for who has no other: in a process of its own, with no
 // tools, for this one answer. It is slower than an API, so callers prefer one.
-func (h *Host) completeWithAgent(ctx context.Context, key string, req coding.CompleteRequest) (coding.CompleteResponse, error) {
+func (h *Host) completeWithAgent(ctx context.Context, key string, req spec.CompleteRequest) (spec.CompleteResponse, error) {
 	var prompt base.TextBuffer
 	for i, message := range req.Messages {
 		if i > 0 {
@@ -34,14 +34,14 @@ func (h *Host) completeWithAgent(ctx context.Context, key string, req coding.Com
 	}
 	text, err := h.askAgent(ctx, key, req.Reasoning, req.SystemPrompt, prompt.String())
 	if err != nil {
-		return coding.CompleteResponse{}, err
+		return spec.CompleteResponse{}, err
 	}
 	return completionResponse(llm.ChatResponse{Content: strings.TrimSpace(text), FinishReason: "stop"}), nil
 }
 
 func (h *Host) askAgent(ctx context.Context, key, effort, system, prompt string) (string, error) {
 	if spec.IsAntigravity(key) {
-		output, err := h.runAgentLoop(ctx, key, &llm.Loop{
+		output, err := h.runAgentLoop(ctx, key, &toolloop.Loop{
 			Client: h.client(), Stage: spec.StageBrief, SystemPrompt: system,
 			Prompt:    prompt + "\n\nHand the answer in as the markdown of the report, with outcome advance, and nothing else in it.",
 			Workspace: os.TempDir(), Builtins: []string{}, Effort: effort,
@@ -68,9 +68,9 @@ func (h *Host) askAgent(ctx context.Context, key, effort, system, prompt string)
 
 // agentModel is the key of the model req asks for when it comes as an agent
 // process, which the API client cannot call.
-func (h *Host) agentModel(ref coding.ModelRef) (string, bool) {
+func (h *Host) agentModel(ref spec.ModelRef) (string, bool) {
 	key := ref.Provider + "/" + ref.ID
-	if ref.Provider == coding.DriverProvider {
+	if ref.Provider == spec.DriverProvider {
 		// What the session runs on is filed under this provider, with the
 		// whole key as its id.
 		if strings.Contains(ref.ID, "/") {

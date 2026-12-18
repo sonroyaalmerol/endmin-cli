@@ -1308,3 +1308,19 @@ func TestStreamDrainsBurstInOrder(t *testing.T) {
 		t.Fatal("stream still open")
 	}
 }
+
+func TestIsBinaryFindsANULInTheFirstEightKiB(t *testing.T) {
+	data := bytes.Repeat([]byte("a"), 16<<10)
+	data[8191] = 0
+	if !base.IsBinary(data) {
+		t.Fatal("IsBinary = false, want true for a NUL in the first 8 KiB")
+	}
+}
+
+func TestIsBinaryIgnoresANULPastTheFirstEightKiB(t *testing.T) {
+	data := bytes.Repeat([]byte("a"), 16<<10)
+	data[8192] = 0
+	if base.IsBinary(data) {
+		t.Fatal("IsBinary = true, want false for a NUL past the first 8 KiB")
+	}
+}

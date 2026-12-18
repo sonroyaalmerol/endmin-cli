@@ -5,18 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 func (h *Host) All() []string {
@@ -64,7 +66,7 @@ const (
 	TodoToolName    = workflow.TodoTool
 )
 
-var PassthroughToolNames = []string{AskUserToolName, llm.WebFetchToolName, TodoToolName, llm.WebSearchToolName, guidance.ReadSkillName, workflow.ReadMoreTool}
+var PassthroughToolNames = []string{AskUserToolName, toolloop.WebFetchToolName, TodoToolName, toolloop.WebSearchToolName, guidance.ReadSkillName, workflow.ReadMoreTool}
 
 type askUserArgs struct {
 	Question string   `json:"question"`
@@ -80,8 +82,8 @@ type todoArgs struct {
 	Items []todoItem `json:"items"`
 }
 
-func newPassthrough(h *Host, client *llm.WebClient) map[string]llm.Tool {
-	tools := make(map[string]llm.Tool, len(PassthroughToolNames))
+func newPassthrough(h *Host, client *toolloop.WebClient) map[string]toolloop.Tool {
+	tools := make(map[string]toolloop.Tool, len(PassthroughToolNames))
 	for _, tool := range client.Tools() {
 		tools[tool.Name] = tool
 	}
@@ -92,8 +94,8 @@ func newPassthrough(h *Host, client *llm.WebClient) map[string]llm.Tool {
 	return tools
 }
 
-func askUserTool(h *Host) llm.Tool {
-	return llm.Tool{
+func askUserTool(h *Host) toolloop.Tool {
+	return toolloop.Tool{
 		Name:        AskUserToolName,
 		Description: "Ask the operator one question and wait for the answer. With options the operator picks one or types their own answer, so give 2 to 6 short, distinct options with the recommended one first; without options the answer is free text. Ask only when a decision is genuinely the operator's to make and the request, the repository and sensible defaults do not settle it: never to ask permission to continue or to confirm a plan you can carry out. Write the question so it stands on its own.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}`),
@@ -102,7 +104,7 @@ func askUserTool(h *Host) llm.Tool {
 				return "", err
 			}
 			var input askUserArgs
-			if err := llm.DecodeArgs(args, &input); err != nil {
+			if err := toolloop.DecodeArgs(args, &input); err != nil {
 				return "", err
 			}
 			question := strings.TrimSpace(input.Question)
@@ -175,7 +177,7 @@ type questions struct {
 }
 
 func questionKey(question string) string {
-	return strings.ToLower(strings.Join(strings.Fields(strings.Trim(question, " ?.!")), " "))
+	return strings.ToLower(basepkg.OneLine(strings.Trim(question, " ?.!")))
 }
 
 func (q *questions) before(run, question string) (string, bool) {
@@ -220,8 +222,8 @@ func (h *Host) questionScope() (run string, stage, budget int) {
 	return marker.ID, marker.Stage, workflow.QuestionBudget(marker.Stage)
 }
 
-func todoTool(h *Host) llm.Tool {
-	return llm.Tool{
+func todoTool(h *Host) toolloop.Tool {
+	return toolloop.Tool{
 		Name:        TodoToolName,
 		Description: "Replace the operator-visible todo list. Each item has a title and a status of pending, in_progress or done.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["items"],"properties":{"items":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title","status"],"properties":{"title":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done"]}}}}}}`),
@@ -230,7 +232,7 @@ func todoTool(h *Host) llm.Tool {
 				return "", err
 			}
 			var input todoArgs
-			if err := llm.DecodeArgs(args, &input); err != nil {
+			if err := toolloop.DecodeArgs(args, &input); err != nil {
 				return "", err
 			}
 			var lines []string
@@ -261,39 +263,39 @@ func todoTool(h *Host) llm.Tool {
 	}
 }
 
-func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args json.RawMessage) (coding.MCPResult, error) {
+func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args json.RawMessage) (mcp.Result, error) {
 	host := b.host
 	if host.toolKnown(name) && !host.toolActive(name) {
-		return coding.MCPResult{IsError: true, Text: host.inactiveTool(name)}, nil
+		return mcp.Result{IsError: true, Text: host.inactiveTool(name)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {
-		return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
 	block, rewritten := b.decide(ctx, name, input)
 	if block != nil && block.Block {
-		return coding.MCPResult{IsError: true, Text: block.Reason}, nil
+		return mcp.Result{IsError: true, Text: block.Reason}, nil
 	}
 	params := args
 	if rewritten != nil {
 		encoded, err := json.Marshal(rewritten)
 		if err != nil {
-			return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+			return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 		}
 		params = encoded
 	}
 	tool, ok := host.passthrough[name]
 	if !ok {
-		return coding.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
+		return mcp.Result{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
 	text, images, err := tool.Call(ctx, params)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return coding.MCPResult{}, ctxErr
+			return mcp.Result{}, ctxErr
 		}
-		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
+		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
-	return coding.MCPResult{Text: text, Images: images}, nil
+	return mcp.Result{Text: text, Images: images}, nil
 }
 
 const (
@@ -302,15 +304,15 @@ const (
 )
 
 var WorkspaceToolNames = []string{
-	llm.ReadFileToolName,
-	llm.ListToolName,
-	llm.GlobFilesToolName,
-	llm.GrepSearchToolName,
-	llm.EditFileToolName,
-	llm.WriteToolName,
-	llm.BashToolName,
-	llm.GitInspectToolName,
-	llm.GoCheckToolName,
+	toolloop.ReadFileToolName,
+	toolloop.ListToolName,
+	toolloop.GlobFilesToolName,
+	toolloop.GrepSearchToolName,
+	toolloop.EditFileToolName,
+	toolloop.WriteToolName,
+	toolloop.BashToolName,
+	toolloop.GitInspectToolName,
+	toolloop.GoCheckToolName,
 }
 
 // eagerToolNames are the bridge tools agy loads as functions of their own, as
@@ -356,11 +358,11 @@ func AgentSpec() agent.AgyAgentSpec {
 
 type workspaceSet struct {
 	root  string
-	tools []llm.Tool
-	index map[string]llm.Tool
+	tools []toolloop.Tool
+	index map[string]toolloop.Tool
 }
 
-func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guard string, allow func(string) bool, approve llm.ShellApproval) []workspaceSet {
+func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guard string, allow func(string) bool, approve toolloop.ShellApproval) []workspaceSet {
 	agentRoot := basepkg.ResolveLenient(agentDir)
 	roots := append([]string{cwd}, basepkg.NormalizeDirs(addDirs)...)
 	seen := make(map[string]bool, len(roots))
@@ -375,12 +377,12 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, 
 			log.Debug("workflow: skipping a workspace root inside the agent directory", "root", root)
 			continue
 		}
-		tools, err := llm.WorkspaceTools(resolved, llm.WithShellGuard(guard), llm.WithOutsideAllow(allow), llm.WithShellApproval(approve))
+		tools, err := toolloop.WorkspaceTools(resolved, toolloop.WithShellGuard(guard), toolloop.WithOutsideAllow(allow), toolloop.WithShellApproval(approve))
 		if err != nil {
 			log.Warn("workflow: workspace tools", "root", root, "error", err)
 			continue
 		}
-		set := workspaceSet{root: resolved, tools: tools, index: make(map[string]llm.Tool, len(tools))}
+		set := workspaceSet{root: resolved, tools: tools, index: make(map[string]toolloop.Tool, len(tools))}
 		for _, tool := range tools {
 			set.index[tool.Name] = tool
 		}
@@ -435,7 +437,7 @@ func (h *Host) cwdRoot() string {
 }
 
 func (h *Host) agyRead(name, resolved string) (workspaceSet, bool) {
-	if h.agentRoot == "" || workspaceCanonical(name) != llm.ReadToolName {
+	if h.agentRoot == "" || workspaceCanonical(name) != toolloop.ReadToolName {
 		return workspaceSet{}, false
 	}
 	dirs := h.agyDirs()
@@ -448,11 +450,11 @@ func (h *Host) agyRead(name, resolved string) (workspaceSet, bool) {
 	if root == "" {
 		return workspaceSet{}, false
 	}
-	tools, err := llm.WorkspaceTools(root)
+	tools, err := toolloop.WorkspaceTools(root)
 	if err != nil {
 		return workspaceSet{}, false
 	}
-	set := workspaceSet{root: root, tools: tools, index: make(map[string]llm.Tool, len(tools))}
+	set := workspaceSet{root: root, tools: tools, index: make(map[string]toolloop.Tool, len(tools))}
 	for _, tool := range tools {
 		set.index[tool.Name] = tool
 	}
@@ -462,7 +464,7 @@ func (h *Host) agyRead(name, resolved string) (workspaceSet, bool) {
 func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, error) {
 	set, ok := h.cwdWorkspace()
 	if !ok {
-		return workspaceSet{}, llm.ErrNoWorkspace
+		return workspaceSet{}, toolloop.ErrNoWorkspace
 	}
 	path := inputPath(input)
 	if path == "" {
@@ -474,7 +476,7 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	}
 	absolute, err := filepath.Abs(target)
 	if err != nil {
-		return workspaceSet{}, fmt.Errorf("%w: %s", llm.ErrPathEscape, path)
+		return workspaceSet{}, fmt.Errorf("%w: %s", toolloop.ErrPathEscape, path)
 	}
 	resolved, err := basepkg.ResolveUnder(set.root, absolute, true)
 	if err != nil {
@@ -496,12 +498,12 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	}
 	stage, label := h.stageInfo()
 	allowed := h.ActiveTools()
-	reason := fmt.Sprintf("%s: %s", llm.ErrPathEscape.Error(), path)
+	reason := fmt.Sprintf("%s: %s", toolloop.ErrPathEscape.Error(), path)
 	next := workflow.NextStep(name, stage, allowed)
-	return workspaceSet{}, workflow.Guidance(llm.ErrPathEscape, label, reason, allowed, next)
+	return workspaceSet{}, workflow.Guidance(toolloop.ErrPathEscape, label, reason, allowed, next)
 }
 
-var outsideReadTools = []string{llm.ReadToolName, llm.ReadFileToolName, llm.ListToolName}
+var outsideReadTools = []string{toolloop.ReadToolName, toolloop.ReadFileToolName, toolloop.ListToolName}
 
 func (h *Host) outsideAllowed(name, resolved string) bool {
 	if !slices.Contains(outsideReadTools, name) {
@@ -557,44 +559,44 @@ func workspaceParams(input map[string]any, root string) map[string]any {
 
 func workspaceCanonical(name string) string {
 	switch name {
-	case llm.ListToolName, llm.ReadFileToolName, llm.GlobFilesToolName, llm.GrepSearchToolName:
-		return llm.ReadToolName
-	case llm.EditFileToolName:
-		return llm.EditToolName
+	case toolloop.ListToolName, toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName:
+		return toolloop.ReadToolName
+	case toolloop.EditFileToolName:
+		return toolloop.EditToolName
 	}
 	return name
 }
 
-func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args json.RawMessage) (coding.MCPResult, error) {
+func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args json.RawMessage) (mcp.Result, error) {
 	host := b.host
 	if !host.toolActive(workspaceCanonical(name)) {
-		return coding.MCPResult{IsError: true, Text: host.inactiveTool(name)}, nil
+		return mcp.Result{IsError: true, Text: host.inactiveTool(name)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {
-		return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
 	block, rewritten := b.decide(ctx, workspaceCanonical(name), input)
 	if block != nil && block.Block {
-		return coding.MCPResult{IsError: true, Text: block.Reason}, nil
+		return mcp.Result{IsError: true, Text: block.Reason}, nil
 	}
 	if rewritten != nil {
 		input = rewritten
 	}
 	base, ok := host.cwdWorkspace()
 	if !ok {
-		return coding.MCPResult{IsError: true, Text: llm.ErrNoWorkspace.Error()}, nil
+		return mcp.Result{IsError: true, Text: toolloop.ErrNoWorkspace.Error()}, nil
 	}
 	set, err := host.workspaceFor(name, input)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return coding.MCPResult{}, ctxErr
+			return mcp.Result{}, ctxErr
 		}
-		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
+		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
 	tool, ok := set.index[name]
 	if !ok {
-		return coding.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
+		return mcp.Result{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
 	// The arguments go to the tool as the model sent them unless they had
 	// to change: rewritten by the workflow, or a relative path that has to
@@ -602,13 +604,13 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	params := args
 	if rewritten != nil || set.root != base.root && hasRelativePath(input) {
 		if params, err = json.Marshal(workspaceParams(input, base.root)); err != nil {
-			return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+			return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 		}
 	}
 	// Placeholders in what it writes become values again here.
-	params, err = llm.RestoreArgs(host.toModel, set.root, name, params)
+	params, err = toolloop.RestoreArgs(host.toModel, set.root, name, params)
 	if err != nil {
-		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
+		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
 	note := ""
 	done := host.watchModel(ctx, name, params, &note)
@@ -616,12 +618,12 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	done()
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return coding.MCPResult{}, ctxErr
+			return mcp.Result{}, ctxErr
 		}
-		return coding.MCPResult{IsError: true, Text: err.Error() + note}, nil
+		return mcp.Result{IsError: true, Text: err.Error() + note}, nil
 	}
 	text += note
-	return coding.MCPResult{Text: text, Images: images}, nil
+	return mcp.Result{Text: text, Images: images}, nil
 }
 
 func (h *Host) checkToolCollision() error {

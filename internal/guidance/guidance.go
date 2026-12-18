@@ -25,6 +25,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -376,8 +377,8 @@ func (g *Guide) catalog(paths bool) string {
 }
 
 // Tool reads a skill: its SKILL.md, or another file of its folder.
-func (g *Guide) Tool() llm.Tool {
-	return llm.Tool{
+func (g *Guide) Tool() toolloop.Tool {
+	return toolloop.Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        ReadSkillName,
 			Description: "Read a skill listed under <skills>: its SKILL.md, or with path another file of the skill's folder that SKILL.md points to.",
@@ -389,7 +390,7 @@ func (g *Guide) Tool() llm.Tool {
 
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct{ Name, Path string }
-			if err := llm.DecodeArgs(args, &in); err != nil {
+			if err := toolloop.DecodeArgs(args, &in); err != nil {
 				return "", err
 			}
 			if err := ctx.Err(); err != nil {

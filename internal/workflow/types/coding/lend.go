@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
@@ -52,7 +53,7 @@ func lent(deps adapter.Deps) adapter.Tool {
 			once.Do(func() {
 				runner := deps.Runner
 				if runner == nil {
-					runner = ExecRunner{Env: deps.Env}
+					runner = execrun.Runner{Env: deps.Env}
 				}
 				impl = NewImplementWorker(Deps{
 					Host: deps.Host, Runner: runner, Doer: deps.Doer, Registry: deps.Registry, Memory: deps.Memory,
@@ -72,7 +73,7 @@ func lent(deps adapter.Deps) adapter.Tool {
 					prompt += "\n\n" + advice
 				}
 			}
-			return impl.pass(ctx, passInput{cwd: cwd, prompt: prompt, brief: args.Task}, Update(update))
+			return impl.pass(ctx, passInput{cwd: cwd, prompt: prompt, brief: args.Task}, adapter.Update(update))
 		},
 	}
 }

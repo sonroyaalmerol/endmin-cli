@@ -9,21 +9,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 )
 
 type fixtureServer struct{}
 
-func (fixtureServer) Tools() []llm.MCPTool {
-	return []llm.MCPTool{{Name: "echo", InputSchema: json.RawMessage(`{"type":"object"}`)}, {Name: "hidden", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+func (fixtureServer) Tools() []mcp.Tool {
+	return []mcp.Tool{{Name: "echo", InputSchema: json.RawMessage(`{"type":"object"}`)}, {Name: "hidden", InputSchema: json.RawMessage(`{"type":"object"}`)}}
 }
-func (fixtureServer) Call(_ context.Context, name string, args json.RawMessage, _ func(string)) (llm.MCPResult, error) {
-	return llm.MCPResult{Text: name + " " + string(args)}, nil
+func (fixtureServer) Call(_ context.Context, name string, args json.RawMessage, _ func(string)) (mcp.Result, error) {
+	return mcp.Result{Text: name + " " + string(args)}, nil
 }
 
 func TestHarnessHelper(t *testing.T) {
 	if os.Getenv("ENDMIN_TEST_SERVER") == "yes" {
-		if err := llm.MCPServe(t.Context(), os.Stdin, os.Stdout, fixtureServer{}, llm.MCPServerInfo{Name: "fixture", Version: "1"}); err != nil {
+		if err := mcp.Serve(t.Context(), os.Stdin, os.Stdout, fixtureServer{}, mcp.ServerInfo{Name: "fixture", Version: "1"}); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -76,7 +76,7 @@ func TestHarnessMCPAndHooks(t *testing.T) {
 	t.Setenv("ENDMIN_TEST_SERVER", "yes")
 	f := newFixture(t, func(o *Options) { o.Env = []string{} })
 	tools := f.host.toolHandler().Tools()
-	if !slices.ContainsFunc(tools, func(tool llm.MCPTool) bool { return tool.Name == "mcp__demo__echo" }) || slices.ContainsFunc(tools, func(tool llm.MCPTool) bool { return strings.Contains(tool.Name, "__hidden") }) {
+	if !slices.ContainsFunc(tools, func(tool mcp.Tool) bool { return tool.Name == "mcp__demo__echo" }) || slices.ContainsFunc(tools, func(tool mcp.Tool) bool { return strings.Contains(tool.Name, "__hidden") }) {
 		t.Fatal("wrong external tool list")
 	}
 	if got := f.callTool(t, "mcp__demo__echo", map[string]any{"hello": 1}); !strings.Contains(got, "echo") {

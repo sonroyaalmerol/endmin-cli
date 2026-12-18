@@ -19,7 +19,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 )
 
 const (
@@ -140,7 +143,7 @@ type session struct {
 	history   []llm.Message
 	model     string
 	fallbacks []string
-	ledger    *llm.FailoverLedger
+	ledger    *failover.Ledger
 	mode      string
 	effort    string
 	running   bool
@@ -165,15 +168,15 @@ type session struct {
 type toolBinding struct {
 	name   string
 	server string
-	conn   *llm.MCPConn
+	conn   *mcp.Conn
 	// parallel is for a tool its server says only reads.
 	parallel bool
 }
 
 type serverConnection struct {
 	name   string
-	conn   *llm.MCPConn
-	tools  []llm.MCPTool
+	conn   *mcp.Conn
+	tools  []mcp.Tool
 	closer func() error
 	once   sync.Once
 	err    error
@@ -357,7 +360,7 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 		tools:   make(map[string]toolBinding),
 		conn:    a.conn,
 		logger:  a.log,
-		ledger:  llm.NewFailoverLedger(nil),
+		ledger:  failover.NewLedger(nil),
 	}
 	if p.Meta != nil && p.Meta.Antigravity != nil && p.Meta.Antigravity.SystemPrompt != nil {
 		s.systemPrompt = p.Meta.Antigravity.SystemPrompt.Append
@@ -664,7 +667,7 @@ func (a *agent) dial(ctx context.Context, server acp.McpServer, cwd string, root
 	if err != nil {
 		return nil, fmt.Errorf("mcp server %s: %w", server.Name, err)
 	}
-	conn := llm.NewMCPConn(ctx, r, w, llm.MCPServerInfo{Name: agentName, Version: agentVersion})
+	conn := mcp.NewConn(ctx, r, w, mcp.ServerInfo{Name: agentName, Version: agentVersion})
 	conn.SetRoots(roots)
 	startCtx, cancel := context.WithTimeout(ctx, mcpTimeout)
 	defer cancel()
@@ -1165,7 +1168,7 @@ func (s *session) pullSteering(ctx context.Context) []string {
 }
 
 func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, messages []llm.Message, tools []llm.ToolSpec, effort, model string, size int64) (llm.ChatResponse, string, error) {
-	attempts := make([]llm.FailoverAttempt, 0, 1)
+	attempts := make([]failover.Attempt, 0, 1)
 	compacted := false
 	for {
 		provider, id, ok := splitModel(model)
@@ -1190,13 +1193,13 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 		if ctx.Err() != nil {
 			return llm.ChatResponse{}, model, err
 		}
-		kind := llm.FailoverClassify(err)
-		if kind == llm.FailoverNone {
+		kind := failover.Classify(err)
+		if kind == failover.None {
 			return llm.ChatResponse{}, model, err
 		}
 		// A context-overflow rejection is our own prompt's fault, not the
 		// model's: compact once and retry the same model before benching it.
-		if kind == llm.FailoverRequestRejected && !compacted && llm.FailoverIsContextOverflow(err) {
+		if kind == failover.RequestRejected && !compacted && failover.IsContextOverflow(err) {
 			compacted = true
 			messages = s.compactHistory(ctx, size, "overflow")
 			continue
@@ -1206,15 +1209,15 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 		if partial {
 			return llm.ChatResponse{}, model, err
 		}
-		reason := llm.FailoverLabel(kind)
+		reason := failover.Label(kind)
 		if reason == "" {
 			reason = err.Error()
 		}
 		s.ledger.Mark(model, kind, retryAfterHint(err))
-		attempts = append(attempts, llm.FailoverAttempt{Model: model, Reason: reason})
+		attempts = append(attempts, failover.Attempt{Model: model, Reason: reason})
 		next, ok := s.nextFallback()
 		if !ok {
-			return llm.ChatResponse{}, model, &llm.FailoverExhaustedError{Slot: "model", Attempts: attempts}
+			return llm.ChatResponse{}, model, &failover.ExhaustedError{Slot: "model", Attempts: attempts}
 		}
 		s.switchModel(model, next, reason)
 		fromProvider, fromModel := metrics.SplitModelRef(model)
@@ -1348,7 +1351,7 @@ func (s *session) callTools(ctx context.Context, calls []llm.ToolCall) {
 		binding, ok := s.tool(calls[i].Name)
 		return ok && binding.parallel
 	}
-	llm.RunCalls(len(calls), parallel, func(i int) bool {
+	toolloop.RunCalls(len(calls), parallel, func(i int) bool {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -1398,7 +1401,7 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 		s.recordToolCall(ctx, call.Name, "error", started, text)
 		return text, nil, ctx.Err() == nil
 	}
-	text = llm.ClipToolText(result.Text)
+	text = toolloop.ClipToolText(result.Text)
 	s.emitToolResult(call.ID, title, kind, input, text, result.IsError)
 	status := "ok"
 	if result.IsError {
@@ -1681,7 +1684,7 @@ func envPairs(env []acp.EnvVar) []string {
 
 // DialStdioMCP connects the host's configured tools using the same handshake,
 // deadlines and shutdown path as API sessions.
-func DialStdioMCP(ctx context.Context, server acp.McpServer, cwd string, env []string) (*llm.MCPConn, []llm.MCPTool, func() error, error) {
+func DialStdioMCP(ctx context.Context, server acp.McpServer, cwd string, env []string) (*mcp.Conn, []mcp.Tool, func() error, error) {
 	a := agent{baseEnv: env}
 	s, err := a.dial(ctx, server, cwd, []string{cwd})
 	if err != nil {

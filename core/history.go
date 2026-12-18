@@ -8,7 +8,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -106,7 +106,7 @@ func replayed(event Event) (Event, bool) {
 	case uiWidget:
 		return event, len(data.Lines) == 0
 	case worker.Activity:
-		if (data.Kind == llm.LoopThinking || data.Kind == llm.LoopToolResult) && len(data.Text) > replayTextMax {
+		if (data.Kind == toolloop.LoopThinking || data.Kind == toolloop.LoopToolResult) && len(data.Text) > replayTextMax {
 			cut := strings.LastIndexByte(data.Text[:replayTextMax], '\n')
 			if cut <= 0 {
 				cut = replayTextMax

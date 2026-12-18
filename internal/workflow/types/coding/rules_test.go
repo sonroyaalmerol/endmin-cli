@@ -4,8 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -17,11 +19,11 @@ func TestARuleBrokenByTheImplementerComesBack(t *testing.T) {
 	e.repo = workerInitRepo(t)
 	e.fake.SetCwd(e.repo)
 	prepareImplementRun(e, "run-rules1")
-	e.runner.Handler = func(call Call) (coding.Result, error) {
+	e.runner.Handler = func(call Call) (adapter.Result, error) {
 		if call.Name != "git" {
 			return e.exec(call)
 		}
-		return coding.ExecRunner{}.Run(t.Context(), call.Name, call.Args, call.Opts, nil)
+		return execrun.Runner{}.Run(t.Context(), call.Name, call.Args, call.Opts, nil)
 	}
 	e.useModels(spec.ModelConfig{Roles: map[spec.Role][]string{spec.Implementer: {"zai/glm-5.4"}}})
 	var results []string

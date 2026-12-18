@@ -5,17 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/git"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 const (
@@ -96,33 +98,33 @@ func (e *Engine) codeGraph(ctx context.Context) (*workflow.CodeGraph, error) {
 	return workflow.BuildCodeGraph(ctx, cwd, e.codeGraphOptions())
 }
 
-func (e *Engine) getSymbols(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) getSymbols(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	marker, ok := e.liveMarker()
 	if !ok {
-		return ToolResult{}, errors.New(ErrCodeNoStage)
+		return adapter.ToolResult{}, errors.New(ErrCodeNoStage)
 	}
 	cwd, err := e.runCwd(marker.ID)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	if strings.TrimSpace(cwd) == "" {
-		return ToolResult{}, errors.New(ErrCodeNoStage)
+		return adapter.ToolResult{}, errors.New(ErrCodeNoStage)
 	}
 	text, err := GetSymbols(ctx, cwd, e.codeGraphOptions(), raw)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
-	return ToolResult{Text: llm.ClipToolText(text)}, nil
+	return adapter.ToolResult{Text: toolloop.ClipToolText(text)}, nil
 }
 
-func (e *Engine) codeSymbols(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) codeSymbols(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	var params codeSymbolsParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	query := strings.TrimSpace(params.Query)
 	if query == "" {
-		return ToolResult{}, errors.New(ErrCodeQuery)
+		return adapter.ToolResult{}, errors.New(ErrCodeQuery)
 	}
 	limit := params.Limit
 	if limit <= 0 {
@@ -130,63 +132,63 @@ func (e *Engine) codeSymbols(ctx context.Context, raw json.RawMessage) (ToolResu
 	}
 	graph, err := e.codeGraph(ctx)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	decls := graph.Symbols(query, limit)
 	text := workflow.FormatDecls(decls)
 	if len(decls) == 0 {
-		return ToolResult{Text: ErrCodeMissing + "\n\n" + workflow.FormatSummary(graph)}, nil
+		return adapter.ToolResult{Text: ErrCodeMissing + "\n\n" + workflow.FormatSummary(graph)}, nil
 	}
-	return ToolResult{Text: llm.ClipToolText(text + "\n\n" + workflow.FormatSummary(graph))}, nil
+	return adapter.ToolResult{Text: toolloop.ClipToolText(text + "\n\n" + workflow.FormatSummary(graph))}, nil
 }
 
-func (e *Engine) codeDefinition(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) codeDefinition(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	var params codeSymbolParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	symbol := strings.TrimSpace(params.Symbol)
 	if symbol == "" {
-		return ToolResult{}, errors.New(ErrCodeSymbol)
+		return adapter.ToolResult{}, errors.New(ErrCodeSymbol)
 	}
 	graph, err := e.codeGraph(ctx)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	decl, err := graph.Definition(symbol)
 	if err != nil {
 		if errors.Is(err, workflow.ErrNoCodeMatch) || errors.Is(err, workflow.ErrAmbiguous) {
-			return ToolResult{Text: err.Error() + edit.From(ctx).Hint(symbol) + "\n\n" + workflow.FormatSummary(graph)}, nil
+			return adapter.ToolResult{Text: err.Error() + edit.From(ctx).Hint(symbol) + "\n\n" + workflow.FormatSummary(graph)}, nil
 		}
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	text := workflow.FormatDecl(decl)
 	if params.Body {
 		source, err := workflow.DeclSource(graph.Root, decl)
 		if err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		text += "\n" + strings.TrimSuffix(source, "\n")
 	}
-	return ToolResult{Text: llm.ClipToolText(text + "\n\n" + workflow.FormatSummary(graph))}, nil
+	return adapter.ToolResult{Text: toolloop.ClipToolText(text + "\n\n" + workflow.FormatSummary(graph))}, nil
 }
 
-func (e *Engine) codeCallers(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) codeCallers(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	return e.codeWalk(ctx, raw, true)
 }
 
-func (e *Engine) codeCallees(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) codeCallees(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	return e.codeWalk(ctx, raw, false)
 }
 
-func (e *Engine) codeWalk(ctx context.Context, raw json.RawMessage, callers bool) (ToolResult, error) {
+func (e *Engine) codeWalk(ctx context.Context, raw json.RawMessage, callers bool) (adapter.ToolResult, error) {
 	var params codeGraphParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	symbol := strings.TrimSpace(params.Symbol)
 	if symbol == "" {
-		return ToolResult{}, errors.New(ErrCodeSymbol)
+		return adapter.ToolResult{}, errors.New(ErrCodeSymbol)
 	}
 	depth := params.Depth
 	if depth <= 0 {
@@ -197,7 +199,7 @@ func (e *Engine) codeWalk(ctx context.Context, raw json.RawMessage, callers bool
 	}
 	graph, err := e.codeGraph(ctx)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	var decls []workflow.Decl
 	if callers {
@@ -207,49 +209,49 @@ func (e *Engine) codeWalk(ctx context.Context, raw json.RawMessage, callers bool
 	}
 	if err != nil {
 		if errors.Is(err, workflow.ErrNoCodeMatch) {
-			return ToolResult{Text: err.Error() + edit.From(ctx).Hint(symbol) + "\n\n" + workflow.FormatSummary(graph)}, nil
+			return adapter.ToolResult{Text: err.Error() + edit.From(ctx).Hint(symbol) + "\n\n" + workflow.FormatSummary(graph)}, nil
 		}
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	label := "callers"
 	if !callers {
 		label = "callees"
 	}
 	if len(decls) == 0 {
-		return ToolResult{Text: "No " + label + " at depth " + strconv.Itoa(depth) + ".\n\n" + workflow.FormatSummary(graph)}, nil
+		return adapter.ToolResult{Text: "No " + label + " at depth " + strconv.Itoa(depth) + ".\n\n" + workflow.FormatSummary(graph)}, nil
 	}
-	return ToolResult{Text: llm.ClipToolText(workflow.FormatDecls(decls) + "\n\n" + workflow.FormatSummary(graph))}, nil
+	return adapter.ToolResult{Text: toolloop.ClipToolText(workflow.FormatDecls(decls) + "\n\n" + workflow.FormatSummary(graph))}, nil
 }
 
-func (e *Engine) codeImpact(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) codeImpact(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
 	var params codeImpactParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	if symbol := strings.TrimSpace(params.Symbol); symbol != "" && !slices.Contains(params.Symbols, symbol) {
 		params.Symbols = append(params.Symbols, symbol)
 	}
 	graph, err := e.codeGraph(ctx)
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	var result workflow.ImpactResult
 	switch {
 	case params.Diff:
 		if graph.Root == "" {
-			return ToolResult{}, errors.New(ErrCodeNoStage)
+			return adapter.ToolResult{}, errors.New(ErrCodeNoStage)
 		}
 		diff, err := e.pendingDiff(ctx, graph.Root)
 		if err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		result = graph.DiffImpact(diff)
 	case len(params.Files) > 0 || len(params.Symbols) > 0:
 		result = graph.Impact(params.Files, params.Symbols)
 	default:
-		return ToolResult{}, errors.New(ErrCodeImpact)
+		return adapter.ToolResult{}, errors.New(ErrCodeImpact)
 	}
-	return ToolResult{Text: llm.ClipToolText(workflow.FormatImpact(result) + "\n\n" + workflow.FormatSummary(graph))}, nil
+	return adapter.ToolResult{Text: toolloop.ClipToolText(workflow.FormatImpact(result) + "\n\n" + workflow.FormatSummary(graph))}, nil
 }
 
 func (e *Engine) pendingDiff(ctx context.Context, cwd string) (string, error) {
@@ -279,8 +281,8 @@ type getSymbolsArgs struct {
 	Limit int      `json:"limit"`
 }
 
-func workerCodeTools(cwd string, env []string) []llm.Tool {
-	return []llm.Tool{
+func workerCodeTools(cwd string, env []string) []toolloop.Tool {
+	return []toolloop.Tool{
 		getSymbolsTool(cwd, env),
 		{
 			Name:        CodeSymbolsTool,
@@ -336,7 +338,7 @@ func workerCodeTools(cwd string, env []string) []llm.Tool {
 				if err != nil {
 					return "", err
 				}
-				return llm.ClipToolText(workflow.FormatDecl(decl) + "\n" + source), nil
+				return toolloop.ClipToolText(workflow.FormatDecl(decl) + "\n" + source), nil
 			},
 		},
 		{
@@ -383,8 +385,8 @@ func workerCodeTools(cwd string, env []string) []llm.Tool {
 	}
 }
 
-func getSymbolsTool(cwd string, env []string) llm.Tool {
-	return llm.Tool{
+func getSymbolsTool(cwd string, env []string) toolloop.Tool {
+	return toolloop.Tool{
 		Name:        GetSymbolsTool,
 		Parallel:    true,
 		Description: GetSymbolsDesc,
@@ -397,7 +399,7 @@ func getSymbolsTool(cwd string, env []string) llm.Tool {
 
 func GetSymbols(ctx context.Context, cwd string, opts workflow.CodeGraphOptions, args json.RawMessage) (string, error) {
 	var parsed getSymbolsArgs
-	if err := llm.DecodeArgs(args, &parsed); err != nil {
+	if err := toolloop.DecodeArgs(args, &parsed); err != nil {
 		return "", err
 	}
 	for _, kind := range parsed.Kinds {
@@ -524,9 +526,9 @@ func filterOutline(groups []workflow.OutlineGroup, query string, kinds []string,
 	return kept, shown, total
 }
 
-func implementerCodeTools(cwd string, env []string) []llm.Tool {
+func implementerCodeTools(cwd string, env []string) []toolloop.Tool {
 	wanted := map[string]bool{GetSymbolsTool: true, CodeSymbolsTool: true, CodeDefinitionTool: true}
-	tools := make([]llm.Tool, 0, len(wanted))
+	tools := make([]toolloop.Tool, 0, len(wanted))
 	for _, tool := range workerCodeTools(cwd, env) {
 		if wanted[tool.Name] {
 			tools = append(tools, tool)

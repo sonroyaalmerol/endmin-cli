@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -30,7 +32,7 @@ func TestAFeedStreamsTaggedStepsAndHowItEnded(t *testing.T) {
 	ui := &sinkUI{FakePorts: testkit.NewFakePorts(dir, dir)}
 	feed := worker.NewMonitor(ui, dir).Start(spec.Scout, "zai/glm-5.4", nil, "zai/old: no API key")
 	huge := strings.Repeat("line of output\n", 4000)
-	feed.Event(llm.LoopEvent{Kind: llm.LoopToolResult, ID: "1", Text: huge})
+	feed.Event(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, ID: "1", Text: huge})
 	feed.Finish(worker.Failure("out of turns"))
 	if len(ui.got) != 3 {
 		t.Fatalf("activity = %+v", ui.got)
@@ -71,11 +73,11 @@ func TestRunShowsEveryWorkerItStarts(t *testing.T) {
 		Role: spec.LinuxTechnician, Models: []string{"antigravity/busy", "antigravity/free"}, Client: &llm.Client{}, Stage: spec.StageOperate,
 		Monitor: worker.NewMonitor(ui, dir),
 		Tools:   []toolkit.Tool{{Spec: adapter.ToolSpec{Name: "uptime"}}},
-		AgentLoop: func(_ context.Context, model string, loop *llm.Loop) (spec.StageOutput, error) {
+		AgentLoop: func(_ context.Context, model string, loop *toolloop.Loop) (spec.StageOutput, error) {
 			if model == "antigravity/busy" {
-				return spec.StageOutput{}, llm.FailoverWith(llm.FailoverRateLimit, errors.New("over quota"))
+				return spec.StageOutput{}, failover.With(failover.RateLimit, errors.New("over quota"))
 			}
-			loop.OnEvent(llm.LoopEvent{Kind: llm.LoopToolStart, Name: "uptime"})
+			loop.OnEvent(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: "uptime"})
 			return spec.StageOutput{Outcome: spec.OutcomeDone}, nil
 		},
 	}

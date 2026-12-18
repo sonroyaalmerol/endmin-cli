@@ -24,9 +24,12 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -138,7 +141,7 @@ func TestFullRunStageOrder(t *testing.T) {
 		mu.Lock()
 		reached := false
 		for _, stage := range stages {
-			if stage == coding.StageExecute {
+			if stage == workflow.StageExecute {
 				reached = true
 			}
 		}
@@ -157,7 +160,7 @@ func TestFullRunStageOrder(t *testing.T) {
 			order = append(order, stage)
 		}
 	}
-	want := []int{coding.StageResearch, coding.StageDesign, coding.StagePlan, coding.StageExecute}
+	want := []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute}
 	if fmt.Sprint(order) != fmt.Sprint(want) {
 		t.Fatalf("stage order = %v, want %v", order, want)
 	}
@@ -212,7 +215,7 @@ func TestAbortCancelsAndDropsQueue(t *testing.T) {
 func TestStagePolicyMatrix(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	_, baseActive := coding.ToolSets(coding.Describe(coding.ModelConfig{}))
+	_, baseActive := coding.ToolSets(coding.Describe(spec.ModelConfig{}))
 	t.Cleanup(func() { host.SetActive(baseActive) })
 	cwd := host.Cwd()
 	if err := os.WriteFile(filepath.Join(cwd, "main.go"), []byte("package main\n"), 0o600); err != nil {
@@ -227,19 +230,19 @@ func TestStagePolicyMatrix(t *testing.T) {
 		want   agent.Verdict
 	}{
 		// Research reads the project itself.
-		{"research read", coding.StageResearch, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
-		{"research search", coding.StageResearch, acp.ToolKindSearch, "", nil, agent.VerdictAllow},
-		{"research edit", coding.StageResearch, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
-		{"design execute", coding.StageDesign, acp.ToolKindExecute, "", nil, agent.VerdictReject},
-		{"plan delete", coding.StagePlan, acp.ToolKindDelete, "main.go", nil, agent.VerdictReject},
-		{"execute execute", coding.StageExecute, acp.ToolKindExecute, "", nil, agent.VerdictDefer},
+		{"research read", workflow.StageResearch, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
+		{"research search", workflow.StageResearch, acp.ToolKindSearch, "", nil, agent.VerdictAllow},
+		{"research edit", workflow.StageResearch, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
+		{"design execute", workflow.StageDesign, acp.ToolKindExecute, "", nil, agent.VerdictReject},
+		{"plan delete", workflow.StagePlan, acp.ToolKindDelete, "main.go", nil, agent.VerdictReject},
+		{"execute execute", workflow.StageExecute, acp.ToolKindExecute, "", nil, agent.VerdictDefer},
 		// The primary model orchestrates: workers write the code.
-		{"execute edit", coding.StageExecute, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
-		{"execute read", coding.StageExecute, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
-		{"outside read", coding.StageExecute, acp.ToolKindRead, "/etc/passwd", nil, agent.VerdictReject},
-		{"outside write", coding.StageExecute, acp.ToolKindEdit, "/tmp/escape.txt", nil, agent.VerdictReject},
-		{"inactive tool", coding.StageExecute, acp.ToolKindExecute, "", []string{"read"}, agent.VerdictReject},
-		{"think", coding.StageResearch, acp.ToolKindThink, "", []string{}, agent.VerdictAllow},
+		{"execute edit", workflow.StageExecute, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
+		{"execute read", workflow.StageExecute, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
+		{"outside read", workflow.StageExecute, acp.ToolKindRead, "/etc/passwd", nil, agent.VerdictReject},
+		{"outside write", workflow.StageExecute, acp.ToolKindEdit, "/tmp/escape.txt", nil, agent.VerdictReject},
+		{"inactive tool", workflow.StageExecute, acp.ToolKindExecute, "", []string{"read"}, agent.VerdictReject},
+		{"think", workflow.StageResearch, acp.ToolKindThink, "", []string{}, agent.VerdictAllow},
 	}
 	inside := baseActive
 	for _, tc := range cases {
@@ -285,9 +288,9 @@ func inRun(t *testing.T, h *Host, stage int) {
 	h.setEntries(stageEntries(stage))
 }
 
-func stageEntries(stage int) []coding.Entry {
-	raw, _ := json.Marshal(coding.Marker{ID: "run-AbCdEf", Stage: stage})
-	return []coding.Entry{{Type: coding.MarkerType, Data: raw}}
+func stageEntries(stage int) []spec.Entry {
+	raw, _ := json.Marshal(spec.Marker{ID: "run-AbCdEf", Stage: stage})
+	return []spec.Entry{{Type: workflow.MarkerType, Data: raw}}
 }
 
 func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
@@ -359,7 +362,7 @@ func TestHostServesTheVirtualStore(t *testing.T) {
 	}
 	gate.wait(t)
 	defer gate.open()
-	marker, ok := coding.StageMarker(f.host)
+	marker, ok := workflow.StageMarker(f.host)
 	if !ok {
 		t.Fatal("no stage marker after the kickoff")
 	}
@@ -400,7 +403,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	}
 	session := gate.wait(t)
 	defer gate.open()
-	marker, ok := coding.StageMarker(f.host)
+	marker, ok := workflow.StageMarker(f.host)
 	if !ok {
 		t.Fatal("no stage marker after the kickoff")
 	}
@@ -432,7 +435,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mounted := mountedReads(t, f.host.Cwd(), llm.WithMount(store.RunDir(marker.ID), sub), runFiles)
+	mounted := mountedReads(t, f.host.Cwd(), toolloop.WithMount(store.RunDir(marker.ID), sub), runFiles)
 	for index, path := range paths {
 		want := wants[index]
 		bridge, err := testkit.CallBridge(context.Background(), f.host.bridge.path, f.host.bridge.token, "workflow_read", map[string]any{"path": path})
@@ -449,7 +452,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 		if read.Content != want {
 			t.Fatalf("acp read(%s) = %d bytes, want %d bytes", path, len(read.Content), len(want))
 		}
-		block, _ := f.host.driver.OnToolCall(context.Background(), coding.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
+		block, _ := f.host.driver.OnToolCall(context.Background(), adapter.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
 		if block == nil || !block.Block || !strings.Contains(block.Reason, "workflow_read") {
 			t.Fatalf("native read(%s) = %+v, want a block naming workflow_read", path, block)
 		}
@@ -506,7 +509,7 @@ func readFileHasContent(text, content string) bool {
 	return true
 }
 
-func mountedReads(t *testing.T, project string, mount *llm.Mount, paths []string) []string {
+func mountedReads(t *testing.T, project string, mount *toolloop.Mount, paths []string) []string {
 	t.Helper()
 	requests := make([]map[string]any, 0, len(paths)+1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -528,13 +531,13 @@ func mountedReads(t *testing.T, project string, mount *llm.Mount, paths []string
 				t.Errorf("encode read args: %v", err)
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c%d","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, index, llm.ReadFileToolName, string(args))
+			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c%d","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, index, toolloop.ReadFileToolName, string(args))
 			return
 		}
 		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"submit","type":"function","function":{"name":"submit_output","arguments":"{\"markdown\":\"## Findings\\nthe scheduler is fixed\\n\\n## Paths\\ninternal/cache.go\\n\",\"outcome\":\"advance\"}"}}]},"finish_reason":"tool_calls"}]}`)
 	}))
 	t.Cleanup(srv.Close)
-	loop := &llm.Loop{
+	loop := &toolloop.Loop{
 		Client: &llm.Client{
 			Providers: map[string]spec.Provider{"test": {BaseURL: srv.URL, Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)}},
 			Keys:      channelKeys{},
@@ -545,8 +548,8 @@ func mountedReads(t *testing.T, project string, mount *llm.Mount, paths []string
 		Prompt:       "Read the run files.",
 		Workspace:    project,
 		Mount:        mount,
-		Builtins:     []string{llm.ReadFileToolName},
-		Gate:         llm.AllowAll,
+		Builtins:     []string{toolloop.ReadFileToolName},
+		Gate:         toolloop.AllowAll,
 		MaxTurns:     len(paths) + 4,
 	}
 	if _, err := loop.Run(context.Background()); err != nil {
@@ -649,10 +652,10 @@ func waitState(t *testing.T, store workflow.Store, check func(workflow.State) bo
 
 func TestResumeInterruptedSameSession(t *testing.T) {
 	f := resumeFixture(t, nil, knownResumeHost, func(opts *Options) {
-		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(coding.StageResearch), Interrupted: true}
+		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(workflow.StageResearch), Interrupted: true}
 	})
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: coding.StageResearch, Attempt: 1})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageResearch, Attempt: 1})
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
@@ -679,13 +682,13 @@ func TestResumeDisabledRestartsStage(t *testing.T) {
 		fakeHost.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 		fakeHost.DisableResume()
 	}, func(opts *Options) {
-		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(coding.StageResearch)}
+		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(workflow.StageResearch)}
 	})
 	if got := f.host.SessionID(); got == resumeSession {
 		t.Fatal("the host must not reattach when resume is unavailable")
 	}
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: coding.StageResearch})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageResearch})
 	notices := log.count(EventUINotify)
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
@@ -694,7 +697,7 @@ func TestResumeDisabledRestartsStage(t *testing.T) {
 	state := waitState(t, store, func(state workflow.State) bool {
 		return state.SessionID == f.host.SessionID() && state.Attempt == 1
 	})
-	if state.Stage != coding.StageResearch {
+	if state.Stage != workflow.StageResearch {
 		t.Fatalf("stage = %d, want research", state.Stage)
 	}
 	prompts := testkit.PromptTexts(f.fake.Prompts())
@@ -707,10 +710,10 @@ func TestResumeDisabledRestartsStage(t *testing.T) {
 func TestResumeCompletedRun(t *testing.T) {
 	log := &eventLog{}
 	f := resumeFixture(t, log, knownResumeHost, func(opts *Options) {
-		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(coding.StageResearch)}
+		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(workflow.StageResearch)}
 	})
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: coding.StageResearch, Attempt: 1, Completed: true})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageResearch, Attempt: 1, Completed: true})
 	base := log.count(EventUIStatus)
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
@@ -726,14 +729,14 @@ func TestResumeCompletedRun(t *testing.T) {
 
 func TestResumeSavedOutcomeAdvances(t *testing.T) {
 	f := resumeFixture(t, nil, knownResumeHost, func(opts *Options) {
-		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(coding.StageResearch)}
+		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(workflow.StageResearch)}
 	})
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: coding.StageResearch, Attempt: 1, Outcome: workflow.OutcomeAdvance})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageResearch, Attempt: 1, Outcome: workflow.OutcomeAdvance})
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == coding.StageDesign })
+	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == workflow.StageDesign })
 	if state.Outcome != "" {
 		t.Fatalf("outcome after advancing = %q, want empty", state.Outcome)
 	}
@@ -749,17 +752,17 @@ func TestResumeSavedOutcomeRebinds(t *testing.T) {
 		fakeHost.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 		fakeHost.DisableResume()
 	}, func(opts *Options) {
-		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(coding.StageResearch)}
+		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(workflow.StageResearch)}
 	})
 	if got := f.host.SessionID(); got == resumeSession {
 		t.Fatal("the host must not reattach when resume is unavailable")
 	}
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: coding.StageResearch, Attempt: 1, Outcome: workflow.OutcomeAdvance})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageResearch, Attempt: 1, Outcome: workflow.OutcomeAdvance})
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == coding.StageDesign })
+	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == workflow.StageDesign })
 	if state.SessionID != f.host.SessionID() {
 		t.Fatalf("state session = %q, want %q", state.SessionID, f.host.SessionID())
 	}
@@ -940,7 +943,7 @@ func TestHostAbortIdleAfterCommandReleaseDoesNotSkipPrompt(t *testing.T) {
 	var log eventLog
 	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
 	host := f.host
-	host.sendInput("/workflow-next", coding.SendOpts{}, true)
+	host.sendInput("/workflow-next", spec.SendOpts{}, true)
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		host.queue.mu.Lock()
 		defer host.queue.mu.Unlock()
@@ -955,7 +958,7 @@ func TestHostAbortIdleAfterCommandReleaseDoesNotSkipPrompt(t *testing.T) {
 		t.Fatal("idle abort restored an already finished command")
 	}
 	before := len(f.fake.Prompts())
-	host.sendInput("hello", coding.SendOpts{}, true)
+	host.sendInput("hello", spec.SendOpts{}, true)
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		return len(f.fake.Prompts()) > before
 	}, "the prompt after an idle abort")
@@ -1070,8 +1073,8 @@ func decideBare(t *testing.T, host *Host, call acp.ToolCallUpdate) agent.Decisio
 
 func TestInactiveToolGuidanceNamesOnlyActiveTools(t *testing.T) {
 	f := newFixture(t, nil)
-	f.host.setEntries(stageEntries(coding.StageResearch))
-	f.host.SetActive([]string{llm.ReadToolName, "workflow_handoff"})
+	f.host.setEntries(stageEntries(workflow.StageResearch))
+	f.host.SetActive([]string{toolloop.ReadToolName, "workflow_handoff"})
 	result, err := callBridgeTool(t, f.host, coding.ToolCodeSymbols, map[string]any{"query": "scheduler"})
 	if err != nil {
 		t.Fatal(err)
@@ -1108,11 +1111,11 @@ func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newFixture(t, nil)
-	f.host.setEntries(stageEntries(coding.StageResearch))
+	f.host.setEntries(stageEntries(workflow.StageResearch))
 
 	decision := decideBare(t, f.host, acp.ToolCallUpdate{
 		ToolCallID: "call-outside-notes",
-		Name:       llm.ReadFileToolName,
+		Name:       toolloop.ReadFileToolName,
 		RawInput:   []byte(`{"path":` + quote(notes) + `,"offset":1,"limit":5}`),
 	})
 	if decision.Verdict != agent.VerdictAllow {
@@ -1120,32 +1123,32 @@ func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
 	}
 	hidden := decideBare(t, f.host, acp.ToolCallUpdate{
 		ToolCallID: "call-outside-secret",
-		Name:       llm.ReadFileToolName,
+		Name:       toolloop.ReadFileToolName,
 		RawInput:   []byte(`{"path":` + quote(secret) + `,"offset":1,"limit":5}`),
 	})
 	if hidden.Verdict != agent.VerdictReject || !strings.Contains(hidden.Reason, agent.ErrPathDenied.Error()) {
 		t.Fatalf("research read of a hidden path = %d (%s), want a path denial", hidden.Verdict, hidden.Reason)
 	}
 
-	result, err := callBridgeTool(t, f.host, llm.ReadFileToolName, map[string]any{"path": notes})
+	result, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": notes})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.IsError || !strings.Contains(result.Text, "outside notes") {
 		t.Fatalf("read_file(outside) = %+v", result)
 	}
-	denied, err := callBridgeTool(t, f.host, llm.ReadFileToolName, map[string]any{"path": secret})
+	denied, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": secret})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !denied.IsError || !strings.Contains(denied.Text, llm.ErrPathEscape.Error()) {
+	if !denied.IsError || !strings.Contains(denied.Text, toolloop.ErrPathEscape.Error()) {
 		t.Fatalf("read_file(hidden) = %+v, want a path escape", denied)
 	}
 
-	f.host.setEntries(stageEntries(coding.StageDesign))
+	f.host.setEntries(stageEntries(workflow.StageDesign))
 	design := decideBare(t, f.host, acp.ToolCallUpdate{
 		ToolCallID: "call-design-notes",
-		Name:       llm.ReadFileToolName,
+		Name:       toolloop.ReadFileToolName,
 		RawInput:   []byte(`{"path":` + quote(notes) + `,"offset":1,"limit":5}`),
 	})
 	if design.Verdict != agent.VerdictReject {
@@ -1164,34 +1167,34 @@ func TestResearchOutsideRecursiveToolsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newFixture(t, nil)
-	f.host.setEntries(stageEntries(coding.StageResearch))
-	f.host.SetActive([]string{llm.ReadToolName, llm.ListToolName, llm.GlobFilesToolName, llm.GrepSearchToolName, workflow.ToolDiscoverWorker})
+	f.host.setEntries(stageEntries(workflow.StageResearch))
+	f.host.SetActive([]string{toolloop.ReadToolName, toolloop.ListToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, workflow.ToolDiscoverWorker})
 	for _, tc := range []struct {
 		tool string
 		args map[string]any
 	}{
-		{llm.GrepSearchToolName, map[string]any{"pattern": "needle", "path": outside}},
-		{llm.GlobFilesToolName, map[string]any{"pattern": "*", "path": outside}},
+		{toolloop.GrepSearchToolName, map[string]any{"pattern": "needle", "path": outside}},
+		{toolloop.GlobFilesToolName, map[string]any{"pattern": "*", "path": outside}},
 	} {
 		result, err := callBridgeTool(t, f.host, tc.tool, tc.args)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.tool, err)
 		}
-		if !result.IsError || !strings.Contains(result.Text, llm.ErrPathEscape.Error()) {
+		if !result.IsError || !strings.Contains(result.Text, toolloop.ErrPathEscape.Error()) {
 			t.Fatalf("%s outside = %+v, want a path escape", tc.tool, result)
 		}
 		if !strings.Contains(result.Text, "Next: ") {
 			t.Fatalf("%s outside refusal %q lacks guidance", tc.tool, result.Text)
 		}
 	}
-	read, err := callBridgeTool(t, f.host, llm.ReadFileToolName, map[string]any{"path": notes, "offset": 1, "limit": 5})
+	read, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": notes, "offset": 1, "limit": 5})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if read.IsError || !strings.Contains(read.Text, "needle") {
 		t.Fatalf("read_file(outside) = %+v", read)
 	}
-	list, err := callBridgeTool(t, f.host, llm.ListToolName, map[string]any{"path": outside})
+	list, err := callBridgeTool(t, f.host, toolloop.ListToolName, map[string]any{"path": outside})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1205,17 +1208,17 @@ func TestResearchOutsidePseudoFilesRefused(t *testing.T) {
 		t.Skip("the pseudo filesystem is unavailable")
 	}
 	f := newFixture(t, nil)
-	f.host.setEntries(stageEntries(coding.StageResearch))
-	result, err := callBridgeTool(t, f.host, llm.ReadFileToolName, map[string]any{"path": "/proc/self/environ", "offset": 1, "limit": 5})
+	f.host.setEntries(stageEntries(workflow.StageResearch))
+	result, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": "/proc/self/environ", "offset": 1, "limit": 5})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.IsError || !strings.Contains(result.Text, llm.ErrPathEscape.Error()) {
+	if !result.IsError || !strings.Contains(result.Text, toolloop.ErrPathEscape.Error()) {
 		t.Fatalf("read_file(/proc/self/environ) = %+v, want a path escape", result)
 	}
 	decision := decideBare(t, f.host, acp.ToolCallUpdate{
 		ToolCallID: "call-pseudo",
-		Name:       llm.ReadFileToolName,
+		Name:       toolloop.ReadFileToolName,
 		RawInput:   []byte(`{"path":"/proc/self/environ"}`),
 	})
 	if decision.Verdict == agent.VerdictAllow {
@@ -1226,18 +1229,18 @@ func TestResearchOutsidePseudoFilesRefused(t *testing.T) {
 func TestObserveUsageFeedsFastExecuteTokens(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	marker := coding.Marker{ID: "run-AbCdEf", Stage: coding.StageExecute}
+	marker := spec.Marker{ID: "run-AbCdEf", Stage: workflow.StageExecute}
 	raw, err := json.Marshal(marker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.setEntries([]coding.Entry{{Type: coding.MarkerType, Data: raw}})
+	host.setEntries([]spec.Entry{{Type: workflow.MarkerType, Data: raw}})
 	store, err := workflow.Open(host.opts.AgentDir, coding.Contracts())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: coding.StageExecute, Fast: true}); err != nil {
+	if err := store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: workflow.StageExecute, Fast: true}); err != nil {
 		t.Fatal(err)
 	}
 	host.observe(agent.Event{Type: agent.EventUsage, SessionID: host.SessionID(), Data: acp.UsageUpdate{Size: 128000, Meta: &acp.UsageMeta{PromptTokens: 7, CompletionTokens: 5}}})
@@ -1474,7 +1477,7 @@ func (m *staticRuntimeManager) Models(context.Context) ([]spec.Model, error) {
 }
 
 // Runnable accepts every model so the host never filters a key under test.
-func (m *staticRuntimeManager) Runnable(context.Context) llm.FailoverRunnable {
+func (m *staticRuntimeManager) Runnable(context.Context) failover.Runnable {
 	return nil
 }
 
@@ -1576,7 +1579,7 @@ func TestAResumedSessionGetsTheModelByTheAgentsName(t *testing.T) {
 	mgr.hosts["antigravity"].SetScript(testkit.Script{KnownSessions: []string{"session-old"}})
 	host := newPoolHost(t, mgr)
 	host.sess.setModel("antigravity/gemini-x")
-	if _, err := host.NewSession(t.Context(), coding.NewSessionSpec{ResumeID: "session-old"}); err != nil {
+	if _, err := host.NewSession(t.Context(), spec.NewSessionSpec{ResumeID: "session-old"}); err != nil {
 		t.Fatal(err)
 	}
 	session, err := host.sess.currentSession()

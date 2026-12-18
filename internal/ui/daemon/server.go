@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/core/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
@@ -33,7 +34,7 @@ type Options struct {
 	Home     string
 	Logger   *slog.Logger
 	// RPC is what a JSON-RPC server on a connection works with.
-	RPC core.RPCOptions
+	RPC rpc.Options
 	// Git signs git in.
 	Git *steps.Credentials
 	// Web is where the web UI is, and Tailnet where the daemon is on the

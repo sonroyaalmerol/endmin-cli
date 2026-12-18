@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 func TestAReplayedWorkerStepKeepsOnlyTheGistOfLongText(t *testing.T) {
 	long := strings.Repeat("a line of thought\n", 200)
-	event := Event{Type: string(EventWorkerActivity), Data: worker.Activity{LoopEvent: llm.LoopEvent{Kind: llm.LoopThinking, Text: long}}}
+	event := Event{Type: string(EventWorkerActivity), Data: worker.Activity{LoopEvent: toolloop.LoopEvent{Kind: toolloop.LoopThinking, Text: long}}}
 	kept, ok := replayed(event)
 	text := kept.Data.(worker.Activity).Text
 	if !ok || len(text) > replayTextMax+8 || !strings.HasSuffix(text, "…") {
@@ -19,7 +19,7 @@ func TestAReplayedWorkerStepKeepsOnlyTheGistOfLongText(t *testing.T) {
 	if event.Data.(worker.Activity).Text != long {
 		t.Fatal("the live event was clipped too")
 	}
-	start := Event{Type: string(EventWorkerActivity), Data: worker.Activity{LoopEvent: llm.LoopEvent{Kind: llm.LoopToolStart, Text: long}}}
+	start := Event{Type: string(EventWorkerActivity), Data: worker.Activity{LoopEvent: toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Text: long}}}
 	if kept, _ := replayed(start); kept.Data.(worker.Activity).Text != long {
 		t.Fatal("a tool call's arguments were clipped")
 	}

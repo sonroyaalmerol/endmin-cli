@@ -2,6 +2,7 @@ package base
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -49,6 +50,14 @@ func WriteFileAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 		return err
 	}
 	return nil
+}
+
+// IsBinary reports whether data has a NUL byte in its first 8 KiB.
+func IsBinary(data []byte) bool {
+	if len(data) > 8<<10 {
+		data = data[:8<<10]
+	}
+	return bytes.IndexByte(data, 0) >= 0
 }
 
 var secretPartRe = regexp.MustCompile(`(?i)^(?:node_modules|vendor|secrets?|credentials?|private[-_]?keys?)(?:[._-]|$)`)

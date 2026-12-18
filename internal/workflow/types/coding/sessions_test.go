@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -272,7 +273,7 @@ func TestGuardrails_FollowUpAfterCompletedRunStartsNewWorkflow(t *testing.T) {
 	e.fake.SetIdle(true)
 
 	prompt := "Refactor the scheduler to inject a clock and add deterministic tests."
-	expectInput(t, e.engine.OnInput(e.ctx, coding.InputEvent{Text: prompt, Source: "interactive"}), coding.InputResult{Action: coding.InputHandled, SendAfter: &spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}})
+	expectInput(t, e.engine.OnInput(e.ctx, adapter.InputEvent{Text: prompt, Source: "interactive"}), adapter.InputResult{Action: adapter.InputHandled, SendAfter: &spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}})
 	must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
 	runs := e.runIDs()
 	if len(runs) != 2 {
@@ -297,7 +298,7 @@ func TestGuardrails_FollowUpAfterCompletedRunStartsNewWorkflow(t *testing.T) {
 	if st := stopped.readState(stoppedID); !st.Completed || !st.Cancelled {
 		t.Fatalf("state after stop = %+v", st)
 	}
-	if res := stopped.engine.OnInput(stopped.ctx, coding.InputEvent{Text: prompt, Source: "interactive"}); res != (coding.InputResult{}) {
+	if res := stopped.engine.OnInput(stopped.ctx, adapter.InputEvent{Text: prompt, Source: "interactive"}); res != (adapter.InputResult{}) {
 		t.Fatalf("a stopped run must not route a follow-up: %+v", res)
 	}
 	if runs := stopped.runIDs(); len(runs) != 1 {
@@ -324,7 +325,7 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 	t.Run("short follow-up starts a run", func(t *testing.T) {
 		e, id := finished(t)
 		prompt := "resolve all risks"
-		expectInput(t, e.engine.OnInput(e.ctx, coding.InputEvent{Text: prompt, Source: "interactive"}), coding.InputResult{Action: coding.InputHandled, SendAfter: &spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}})
+		expectInput(t, e.engine.OnInput(e.ctx, adapter.InputEvent{Text: prompt, Source: "interactive"}), adapter.InputResult{Action: adapter.InputHandled, SendAfter: &spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}})
 		must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
 		runs := e.runIDs()
 		if len(runs) != 2 {
@@ -345,7 +346,7 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 
 	t.Run("approval passes through", func(t *testing.T) {
 		e, _ := finished(t)
-		if res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: "go ahead and push", Source: "interactive"}); res != (coding.InputResult{}) {
+		if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "go ahead and push", Source: "interactive"}); res != (adapter.InputResult{}) {
 			t.Fatalf("an approval must pass through: %+v", res)
 		}
 		if runs := e.runIDs(); len(runs) != 1 {
@@ -358,7 +359,7 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 		id := e.startResearch(startPrompt)
 		_, err := e.execute("workflow_control", `{"action":"stop"}`)
 		must(t, err)
-		if res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: "resolve all risks", Source: "interactive"}); res != (coding.InputResult{}) {
+		if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "resolve all risks", Source: "interactive"}); res != (adapter.InputResult{}) {
 			t.Fatalf("a stopped run must pass a follow-up through: %+v", res)
 		}
 		if runs := e.runIDs(); len(runs) != 1 {
@@ -369,7 +370,7 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 	t.Run("fresh session passes through", func(t *testing.T) {
 		e := newEnv(t)
 		e.engine.OnSessionStart(e.ctx)
-		if res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: "resolve all risks", Source: "interactive"}); res != (coding.InputResult{}) {
+		if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "resolve all risks", Source: "interactive"}); res != (adapter.InputResult{}) {
 			t.Fatalf("without a finished run a short follow-up must pass through: %+v", res)
 		}
 		if runs := e.runIDs(); len(runs) != 0 {
@@ -384,7 +385,7 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 		must(t, err)
 		e.fake.SetSessionID("session-escalated-elsewhere")
 		e.fake.SetIdle(true)
-		if res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: "resolve all risks", Source: "interactive"}); res != (coding.InputResult{}) {
+		if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "resolve all risks", Source: "interactive"}); res != (adapter.InputResult{}) {
 			t.Fatalf("an escalated run must pass a follow-up through: %+v", res)
 		}
 		if runs := e.runIDs(); len(runs) != 1 {
@@ -403,7 +404,7 @@ func TestGuardrails_NonStartIntents(t *testing.T) {
 	fresh := func(t *testing.T, prompt string) {
 		e := newEnv(t)
 		e.engine.OnSessionStart(e.ctx)
-		if res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: prompt, Source: "interactive"}); res != (coding.InputResult{}) {
+		if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: prompt, Source: "interactive"}); res != (adapter.InputResult{}) {
 			t.Fatalf("%q must pass through: %+v", prompt, res)
 		}
 		if runs := e.runIDs(); len(runs) != 0 {
@@ -425,7 +426,7 @@ func TestGuardrails_NonStartIntents(t *testing.T) {
 	e.nextAuto()
 	e.fake.SetIdle(true)
 	for _, prompt := range prompts {
-		if res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: prompt, Source: "interactive"}); res != (coding.InputResult{}) {
+		if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: prompt, Source: "interactive"}); res != (adapter.InputResult{}) {
 			t.Fatalf("%q after a done run must pass through: %+v", prompt, res)
 		}
 	}
@@ -450,7 +451,7 @@ func TestGuardrails_AdhocEditBudget(t *testing.T) {
 	}
 	call := func(e *env, tool, path string) *workflow.Block {
 		t.Helper()
-		blk, mutated := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: tool, Input: map[string]any{"path": path}})
+		blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool, Input: map[string]any{"path": path}})
 		if mutated != nil {
 			t.Fatalf("%s %s mutated input = %v", tool, path, mutated)
 		}
@@ -486,7 +487,7 @@ func TestGuardrails_AdhocEditBudget(t *testing.T) {
 			expectPass(e, "edit", path)
 		}
 		expectBlocked(e, "edit", "d.go")
-		e.engine.OnInput(e.ctx, coding.InputEvent{Text: "thanks", Source: coding.SourceInteractive})
+		e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "thanks", Source: coding.SourceInteractive})
 		expectPass(e, "edit", "d.go")
 	})
 
@@ -495,14 +496,14 @@ func TestGuardrails_AdhocEditBudget(t *testing.T) {
 		for _, path := range []string{"a.go", "b.go", "c.go"} {
 			expectPass(e, "edit", path)
 		}
-		e.engine.OnInput(e.ctx, coding.InputEvent{Text: "thanks", Source: coding.SourceExtension})
+		e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "thanks", Source: coding.SourceExtension})
 		expectBlocked(e, "edit", "d.go")
 	})
 
 	t.Run("bash is never blocked", func(t *testing.T) {
 		e, _ := finished(t)
 		for range 5 {
-			blk, mutated := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "ls"}})
+			blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "ls"}})
 			if blk != nil || mutated != nil {
 				t.Fatalf("bash = %+v %v, want pass", blk, mutated)
 			}
@@ -767,7 +768,7 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	e.expectActive("read", "bash", "edit", "write", "workflow_start", "discover_worker", "implement_worker")
 	_, err = e.execute("workflow_control", `{"action":"pause"}`)
 	expectError(t, err, "No active workflow stage here. For new work use workflow_start.")
-	blk, mutated := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "ls"}})
+	blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "ls"}})
 	if blk != nil || mutated != nil {
 		t.Fatalf("gating must stop once the stage is closed: %+v %v", blk, mutated)
 	}
@@ -784,7 +785,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	must(t, e.store.WriteFile(researchFile, []byte("findings\n"), 0o600))
 	call := func(tool string, input map[string]any) (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: tool, Input: input})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool, Input: input})
 	}
 	expectBlock := func(tool string, input map[string]any, reason string) {
 		t.Helper()
@@ -916,7 +917,7 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 	e := newEnv(t)
 	e.engine.OnSessionStart(e.ctx)
 	e.expectActive("read", "bash", "edit", "write", "workflow_start", "discover_worker")
-	notStarted := []coding.InputEvent{
+	notStarted := []adapter.InputEvent{
 		{Text: startPrompt, Source: "extension"},
 		{Text: startPrompt, Source: "interactive", HasImages: true},
 		{Text: "/compact", Source: "interactive"},
@@ -930,7 +931,7 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 		}
 	}
 	e.fake.SetIdle(false)
-	if res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: startPrompt, Source: "interactive"}); res.Action != "" {
+	if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: startPrompt, Source: "interactive"}); res.Action != "" {
 		t.Fatalf("a busy session must not start the workflow: %+v", res)
 	}
 	e.fake.SetIdle(true)
@@ -938,15 +939,15 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 		t.Fatalf("rejected inputs must not notify: %+v", e.fake.Notifies)
 	}
 
-	res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: startPrompt, Source: "interactive"})
-	if res.Action != coding.InputHandled || res.Text != "" || res.SendAfter == nil || *res.SendAfter != (spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}) {
+	res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: startPrompt, Source: "interactive"})
+	if res.Action != adapter.InputHandled || res.Text != "" || res.SendAfter == nil || *res.SendAfter != (spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}) {
 		t.Fatalf("OnInput = %+v, want handled with a deferred /workflow", res)
 	}
 	e.expectNotify("info", "Opening a fresh Endmin Research session.")
 	if len(e.messages()) != 0 {
 		t.Fatalf("the dispatch must be deferred until the handler returns: %+v", e.messages())
 	}
-	if again := e.engine.OnInput(e.ctx, coding.InputEvent{Text: startPrompt, Source: "interactive"}); again.Action != "" {
+	if again := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: startPrompt, Source: "interactive"}); again.Action != "" {
 		t.Fatalf("only one workflow may queue: %+v", again)
 	}
 
@@ -965,8 +966,8 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 
 func TestGuardrails_AbortedSettleDropsQueuedWorkflow(t *testing.T) {
 	e := newEnv(t)
-	res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: startPrompt, Source: "interactive"})
-	if res.Action != coding.InputHandled || res.SendAfter == nil {
+	res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: startPrompt, Source: "interactive"})
+	if res.Action != adapter.InputHandled || res.SendAfter == nil {
 		t.Fatalf("OnInput = %+v, want handled with a deferred /workflow", res)
 	}
 	e.expectNotify("info", "Opening a fresh Endmin Research session.")
@@ -978,8 +979,8 @@ func TestGuardrails_AbortedSettleDropsQueuedWorkflow(t *testing.T) {
 		t.Fatalf("an aborted settle must not dispatch the queued workflow: %+v", e.messages())
 	}
 	e.expectNotify("warning", workflow.NotifyTurnInterrupted)
-	again := e.engine.OnInput(e.ctx, coding.InputEvent{Text: startPrompt, Source: "interactive"})
-	if again.Action != coding.InputHandled || again.SendAfter == nil {
+	again := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: startPrompt, Source: "interactive"})
+	if again.Action != adapter.InputHandled || again.SendAfter == nil {
 		t.Fatalf("OnInput after aborted settle = %+v, want the queue cleared", again)
 	}
 }
@@ -1112,13 +1113,13 @@ func TestGuardrails_WorkflowBeginFailures(t *testing.T) {
 			t.Fatalf("the marker must omit primary without a model: %s", got)
 		}
 
-		res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: "go", Source: coding.SourceInteractive})
-		if res.Action != coding.InputContinue && res.Action != "" {
+		res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "go", Source: coding.SourceInteractive})
+		if res.Action != adapter.InputContinue && res.Action != "" {
 			t.Fatalf("without a model the message must stay a message: %+v", res)
 		}
 		e.fake.SetCurrentModel(&spec.Current{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"})
-		res = e.engine.OnInput(e.ctx, coding.InputEvent{Text: "Prefer approach B", Source: coding.SourceInteractive})
-		if res.Action != coding.InputHandled || res.SendAfter == nil || res.SendAfter.Text != "/workflow-begin" {
+		res = e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "Prefer approach B", Source: coding.SourceInteractive})
+		if res.Action != adapter.InputHandled || res.SendAfter == nil || res.SendAfter.Text != "/workflow-begin" {
 			t.Fatalf("with a model the next message must start the stage: %+v", res)
 		}
 		if got := e.readFile(filepath.Join(e.store.RunDir(e.runID()), "overrides.md")); got != "- (Research) Prefer approach B\n" {
@@ -1175,13 +1176,13 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	_, err = e.execute("discover_worker", params)
 	expectError(t, err, "Wait for the user before trying this worker again.")
 
-	if res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: workflow.EndedWithoutHandoffText(0), Source: "extension"}); res.Action != "" {
+	if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: workflow.EndedWithoutHandoffText(0), Source: "extension"}); res.Action != "" {
 		t.Fatalf("extension input = %+v", res)
 	}
 	_, err = e.execute("discover_worker", params)
 	expectError(t, err, "Wait for the user before trying this worker again.")
 
-	if res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: "thanks, continue", Source: "interactive"}); res.Action != "" {
+	if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "thanks, continue", Source: "interactive"}); res.Action != "" {
 		t.Fatalf("interactive input = %+v", res)
 	}
 	after, err := e.execute("discover_worker", params)
@@ -1199,7 +1200,7 @@ func TestGuardrails_ScoutCallCap(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
 	}
 	for i := range workflow.MaxScoutCalls {
 		blk, mutated := call()
@@ -1219,7 +1220,7 @@ func TestGuardrails_ScoutCallCapAllowsExecute(t *testing.T) {
 	e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
 	for i := range workflow.MaxScoutCalls + 2 {
-		blk, mutated := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Where is BindTask?"}})
+		blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Where is BindTask?"}})
 		if blk != nil || mutated == nil || mutated["prompt"] != "Where is BindTask?" {
 			t.Fatalf("execute scout call %d = %+v %v", i+1, blk, mutated)
 		}
@@ -1234,7 +1235,7 @@ func TestGuardrails_ScoutCallCapSeparateRuns(t *testing.T) {
 	first := e.startResearch(startPrompt)
 	call := func(runID string) (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map it"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map it"}})
 	}
 	for i := range workflow.MaxScoutCalls {
 		if blk, _ := call(first); blk != nil {
@@ -1281,7 +1282,7 @@ func TestGuardrails_ScoutCallCapPersistsAcrossRuntimeReset(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
 	}
 	for i := range workflow.MaxScoutCalls {
 		if blk, _ := call(); blk != nil {
@@ -1304,9 +1305,9 @@ func TestGuardrails_ScoutCallCapRefundsFailedDispatch(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
 	}
-	dispatch := func() (coding.ToolResult, error) {
+	dispatch := func() (adapter.ToolResult, error) {
 		t.Helper()
 		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
 	}
@@ -1339,9 +1340,9 @@ func TestGuardrails_ScoutFailureCap(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
 	}
-	dispatch := func() (coding.ToolResult, error) {
+	dispatch := func() (adapter.ToolResult, error) {
 		t.Helper()
 		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
 	}
@@ -1381,9 +1382,9 @@ func TestGuardrails_ScoutFailureCapResetsOnNewResearchPass(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
 	}
-	dispatch := func() (coding.ToolResult, error) {
+	dispatch := func() (adapter.ToolResult, error) {
 		t.Helper()
 		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
 	}
@@ -1428,7 +1429,7 @@ func TestGuardrails_ScoutCallCapResetsOnNewResearchPass(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
 	}
 	for i := range workflow.MaxScoutCalls {
 		if blk, _ := call(); blk != nil {
@@ -1467,7 +1468,7 @@ func TestGuardrails_RefineCallCap(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "refine_worker", Input: map[string]any{}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "refine_worker", Input: map[string]any{}})
 	}
 	if blk, _ := call(); blk == nil || blk.Reason != workflow.ErrImplementWorkerStage {
 		t.Fatalf("refine call outside Execute = %+v, want stage block", blk)
@@ -1494,7 +1495,7 @@ func TestGuardrails_ImplementCallCap(t *testing.T) {
 	e.advanceTo(workflow.StageExecute)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
 	}
 	for i := range workflow.MaxImplementCalls {
 		blk, mutated := call()
@@ -1518,13 +1519,13 @@ func TestGuardrails_ImplementFailureCap(t *testing.T) {
 	e.advanceTo(workflow.StageExecute)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
 	}
-	dispatch := func() (coding.ToolResult, error) {
+	dispatch := func() (adapter.ToolResult, error) {
 		t.Helper()
 		return e.engine.Execute(e.ctx, "implement_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Implement the plan","runId":%q}`, id)), nil)
 	}
-	e.set(func() { e.llmStatus = 418; e.agyFailure = &coding.Result{Code: 1, Stderr: "refused"} })
+	e.set(func() { e.llmStatus = 418; e.agyFailure = &adapter.Result{Code: 1, Stderr: "refused"} })
 	for i := range workflow.MaxImplementFailures {
 		if blk, _ := call(); blk != nil {
 			t.Fatalf("implement call %d before the failure cap = %+v", i+1, blk)
@@ -1550,15 +1551,15 @@ func TestGuardrails_ImplementSuccessResetsFailureStreak(t *testing.T) {
 	e.advanceTo(workflow.StageExecute)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
 	}
-	dispatch := func() (coding.ToolResult, error) {
+	dispatch := func() (adapter.ToolResult, error) {
 		t.Helper()
 		return e.engine.Execute(e.ctx, "implement_worker", "call-impl", json.RawMessage(fmt.Sprintf(`{"prompt":"Implement the plan","runId":%q}`, id)), nil)
 	}
 	fail := func(label string) {
 		t.Helper()
-		e.set(func() { e.llmStatus = 418; e.agyFailure = &coding.Result{Code: 1, Stderr: "refused"} })
+		e.set(func() { e.llmStatus = 418; e.agyFailure = &adapter.Result{Code: 1, Stderr: "refused"} })
 		if blk, _ := call(); blk != nil {
 			t.Fatalf("%s implement call = %+v", label, blk)
 		}
@@ -1625,8 +1626,8 @@ func TestGuardrails_AutoStartWithoutGit(t *testing.T) {
 	e := newEnv(t)
 	e.engine.OnSessionStart(e.ctx)
 	e.fake.SetCwd(t.TempDir())
-	res := e.engine.OnInput(e.ctx, coding.InputEvent{Text: startPrompt, Source: "interactive"})
-	if res.Action != coding.InputHandled || res.SendAfter == nil || res.SendAfter.Text != "/workflow" {
+	res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: startPrompt, Source: "interactive"})
+	if res.Action != adapter.InputHandled || res.SendAfter == nil || res.SendAfter.Text != "/workflow" {
 		t.Fatalf("OnInput = %+v", res)
 	}
 	e.expectNotify("info", "Opening a fresh Endmin Research session.")
@@ -1652,7 +1653,7 @@ func TestWhatAStageOffersItsGateAllows(t *testing.T) {
 		if !slices.Contains(coding.StageTools(workflow.StageDesign), call.tool) && call.tool != "read" {
 			t.Errorf("Design does not offer %s", call.tool)
 		}
-		if block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: call.tool, Input: call.input}); block != nil {
+		if block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: call.tool, Input: call.input}); block != nil {
 			t.Errorf("Design refuses %s: %s", call.tool, block.Reason)
 		}
 	}
@@ -1767,7 +1768,7 @@ func TestGuardrails_AModelErrorHoldsTheStageForTheNextMessage(t *testing.T) {
 	}
 
 	e.fake.SetLastAssistantStop("stop")
-	e.engine.OnInput(e.ctx, coding.InputEvent{Text: "switched to gemini, go on", Source: coding.SourceInteractive})
+	e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "switched to gemini, go on", Source: coding.SourceInteractive})
 	e.handoff("# Design", "advance")
 	e.nextAuto()
 	if st := e.readState(id); st.Stage != workflow.StagePlan {

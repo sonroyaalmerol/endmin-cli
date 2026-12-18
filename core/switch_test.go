@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -92,7 +92,7 @@ type fakeRouter struct {
 	calls int
 }
 
-func (r *fakeRouter) Route(_ context.Context, _, _ string, _ []llm.RouteChoice) (string, string, error) {
+func (r *fakeRouter) Route(_ context.Context, _, _ string, _ []classifier.RouteChoice) (string, string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls++

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -13,7 +14,7 @@ import (
 func TestUndoneWorkMustBeNamedInDeviations(t *testing.T) {
 	testkit.RequireGit(t)
 	repo := testkit.GitRepo(t)
-	deps := Deps{Runner: ExecRunner{}, rules: newRuleBook(ExecRunner{})}
+	deps := Deps{Runner: execrun.Runner{}, rules: newRuleBook(execrun.Runner{})}
 	e := &Engine{impl: &ImplementWorker{deps: deps}}
 	marker := spec.Marker{ID: "run-1"}
 	if got := e.rulesGate(t.Context(), marker, ""); got != nil {

@@ -9,8 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 // striker strikes out the files it is told of.
@@ -34,7 +37,7 @@ func marks(files, struck []string) []bool {
 
 // inExecute is an engine with a run in Execute, in a repository that has
 // committed internal/cache.go.
-func inExecute(t *testing.T, strike Striker) (*Engine, Marker) {
+func inExecute(t *testing.T, strike Striker) (*Engine, spec.Marker) {
 	t.Helper()
 	agent, cwd := t.TempDir(), t.TempDir()
 	testkit.RequireGit(t)
@@ -43,7 +46,7 @@ func inExecute(t *testing.T, strike Striker) (*Engine, Marker) {
 	testkit.Git(t, cwd, "add", ".")
 	testkit.Git(t, cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first")
 	host := testkit.NewFakePorts(agent, cwd)
-	e := New(host, ExecRunner{}, nil, Config{AgentDir: agent, Strike: strike})
+	e := New(host, execrun.Runner{}, nil, Config{AgentDir: agent, Strike: strike})
 	id, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: "speed it up"})
 	if err != nil {
 		t.Fatal(err)
@@ -51,12 +54,12 @@ func inExecute(t *testing.T, strike Striker) (*Engine, Marker) {
 	if err := e.store.SaveState(id, workflow.State{Stage: workflow.StageExecute, SessionID: host.SessionID()}); err != nil {
 		t.Fatal(err)
 	}
-	marker := Marker{ID: id, Stage: workflow.StageExecute}
+	marker := spec.Marker{ID: id, Stage: workflow.StageExecute}
 	raw, err := json.Marshal(marker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.AppendEntry(MarkerType, json.RawMessage(raw))
+	host.AppendEntry(workflow.MarkerType, json.RawMessage(raw))
 	if err := e.store.WriteFile(e.store.ArtifactPath(id, workflow.StagePlan), []byte("## Steps\n1. Make internal/cache.go O(1).\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -68,16 +71,16 @@ func inExecute(t *testing.T, strike Striker) (*Engine, Marker) {
 func TestTheModelOfExecuteChangesNothingItself(t *testing.T) {
 	e, _ := inExecute(t, striker{byProducts: []string{"cover.out"}})
 	code, cover := filepath.Join(e.host.Cwd(), "cache.go"), filepath.Join(e.host.Cwd(), "cover.out")
-	back, note := e.Changed(t.Context(), ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "go test -cover ./... && sed -i s/a/b/ cache.go"}}, []string{code, cover})
+	back, note := e.Changed(t.Context(), adapter.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "go test -cover ./... && sed -i s/a/b/ cache.go"}}, []string{code, cover})
 	if !slices.Equal(back, []string{code}) || !strings.Contains(note, "cache.go") || !strings.Contains(note, "implement_worker") {
 		t.Fatalf("back %q, %q", back, note)
 	}
-	if back, _ := e.Changed(t.Context(), ToolCallEvent{ToolName: "glossary", Input: map[string]any{"action": "rename"}}, []string{code}); back != nil {
+	if back, _ := e.Changed(t.Context(), adapter.ToolCallEvent{ToolName: "glossary", Input: map[string]any{"action": "rename"}}, []string{code}); back != nil {
 		t.Fatalf("a rename in Execute went back: %q", back)
 	}
 	// Without a classifier, all the rule found goes back.
 	e.cfg.Strike = nil
-	if back, _ := e.Changed(t.Context(), ToolCallEvent{ToolName: "bash"}, []string{code, cover}); len(back) != 2 {
+	if back, _ := e.Changed(t.Context(), adapter.ToolCallEvent{ToolName: "bash"}, []string{code, cover}); len(back) != 2 {
 		t.Fatalf("back %q", back)
 	}
 }
@@ -115,7 +118,7 @@ func TestChangesOutsideThePlanAreExplained(t *testing.T) {
 	if problem := e.unexplained(marker, workflow.OutcomeBlocked, ""); problem != "" {
 		t.Fatalf("a blocked handoff is held to explaining: %q", problem)
 	}
-	if problem := e.unexplained(Marker{ID: marker.ID, Stage: workflow.StagePlan}, workflow.OutcomeDone, ""); problem != "" {
+	if problem := e.unexplained(spec.Marker{ID: marker.ID, Stage: workflow.StagePlan}, workflow.OutcomeDone, ""); problem != "" {
 		t.Fatal("another stage is held to Execute's rule")
 	}
 }

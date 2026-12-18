@@ -20,28 +20,31 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 const failoverRunID = "run-abcdef"
 
-func primaryModelConfig(primary []string) func() (coding.ModelConfig, error) {
-	return func() (coding.ModelConfig, error) {
-		return coding.ModelConfig{
+func primaryModelConfig(primary []string) func() (spec.ModelConfig, error) {
+	return func() (spec.ModelConfig, error) {
+		return spec.ModelConfig{
 			Roles: map[spec.Role][]string{spec.Primary: primary},
 		}, nil
 	}
 }
 
-func stageSpec(t *testing.T, stage int) coding.NewSessionSpec {
+func stageSpec(t *testing.T, stage int) spec.NewSessionSpec {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{"id": failoverRunID, "stage": stage})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return coding.NewSessionSpec{Entries: []coding.Entry{{Type: coding.MarkerType, Data: data}}}
+	return spec.NewSessionSpec{Entries: []spec.Entry{{Type: workflow.MarkerType, Data: data}}}
 }
 
 func expectModel(t *testing.T, host *Host, want, what string) {
@@ -61,7 +64,7 @@ func TestNewSessionWalksPastARejectedStart(t *testing.T) {
 		})
 	})
 	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, RejectModels: []string{"antigravity/gemini-4-ghost"}})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-neon-low", "research")
@@ -78,11 +81,11 @@ func TestNewSessionExhaustsThePrimaryList(t *testing.T) {
 		})
 	})
 	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, NewSessionErr: "session start failed", NewSessionFail: 2})
-	_, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch))
+	_, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch))
 	if err == nil {
 		t.Fatal("NewSession succeeded on an exhausted list")
 	}
-	var exhausted *llm.FailoverExhaustedError
+	var exhausted *failover.ExhaustedError
 	if !errors.As(err, &exhausted) {
 		t.Fatalf("error = %v, want an ExhaustedError", err)
 	}
@@ -111,10 +114,10 @@ func TestTurnFailoverRepromptsOnTheNextModel(t *testing.T) {
 			once.Do(func() { f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond}) })
 		},
 	})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
-	f.host.SendUserMessage("continue the research", coding.SendOpts{})
+	f.host.SendUserMessage("continue the research", spec.SendOpts{})
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the failed prompt and the retry")
 	prompts := testkit.PromptTexts(f.fake.Prompts())
 	if prompts[1] != "continue the research" {
@@ -142,10 +145,10 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 		Delay:         5 * time.Millisecond,
 		MessageChunks: []string{"\n⚠ RESOURCE_EXHAUSTED: quota exceeded\n"},
 	})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
-	f.host.SendUserMessage("continue the research", coding.SendOpts{})
+	f.host.SendUserMessage("continue the research", spec.SendOpts{})
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the retry")
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		for _, notice := range log.notices() {
@@ -172,12 +175,12 @@ func TestUnpinRestoresThePrimaryList(t *testing.T) {
 	if !f.host.PinModel("antigravity/gemini-4-carbon") {
 		t.Fatal("PinModel failed")
 	}
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-carbon", "pinned stage")
 	f.host.UnpinModel()
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageDesign)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageDesign)); err != nil {
 		t.Fatal(err)
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "unpinned stage")
@@ -365,8 +368,8 @@ func chatReply(content string, toolCall bool) string {
 	return `{"choices":[{"message":{"role":"assistant","content":` + string(encoded) + `,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a.go\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"total_tokens":7}}`
 }
 
-func workerConfig(url string) coding.ModelConfig {
-	return coding.ModelConfig{
+func workerConfig(url string) spec.ModelConfig {
+	return spec.ModelConfig{
 		Providers: map[string]spec.Provider{
 			"test": {BaseURL: url, Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)},
 		},
@@ -390,13 +393,13 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 	if key != "env-secret" {
 		t.Fatalf("key = %q", key)
 	}
-	if _, err := fx.host.APIKey(context.Background(), coding.DriverProvider); !errors.Is(err, ErrUnsupported) {
+	if _, err := fx.host.APIKey(context.Background(), spec.DriverProvider); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("driver key err = %v, want ErrUnsupported", err)
 	}
-	response, err := fx.host.Complete(context.Background(), coding.CompleteRequest{
-		Model:        coding.ModelRef{Provider: "test", ID: "worker-model"},
+	response, err := fx.host.Complete(context.Background(), spec.CompleteRequest{
+		Model:        spec.ModelRef{Provider: "test", ID: "worker-model"},
 		SystemPrompt: "be brief",
-		Messages:     []coding.Message{{Role: "user", Content: "hello"}},
+		Messages:     []spec.Message{{Role: "user", Content: "hello"}},
 		MaxTokens:    256,
 		Tools:        []spec.ToolSpec{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 		ToolChoice:   &spec.ToolChoice{Type: "function", Name: "read"},
@@ -431,7 +434,7 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 	if choice["type"] != "function" {
 		t.Fatalf("tool_choice = %v", request["tool_choice"])
 	}
-	if _, err := fx.host.Complete(context.Background(), coding.CompleteRequest{Model: coding.ModelRef{Provider: coding.DriverProvider, ID: "x"}}); !errors.Is(err, ErrNoRuntime) {
+	if _, err := fx.host.Complete(context.Background(), spec.CompleteRequest{Model: spec.ModelRef{Provider: spec.DriverProvider, ID: "x"}}); !errors.Is(err, ErrNoRuntime) {
 		t.Fatalf("driver completion without agent processes = %v, want ErrNoRuntime", err)
 	}
 }
@@ -445,7 +448,7 @@ func TestHostCompleteMapsAnEmptyReplyToAnError(t *testing.T) {
 		opts.AgentDir = t.TempDir()
 		opts.Models = workerConfig(srv.URL)
 	})
-	response, err := fx.host.Complete(context.Background(), coding.CompleteRequest{Model: coding.ModelRef{Provider: "test", ID: "worker-model"}})
+	response, err := fx.host.Complete(context.Background(), spec.CompleteRequest{Model: spec.ModelRef{Provider: "test", ID: "worker-model"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +495,7 @@ func TestJudgeUsesAConfiguredWorkerModel(t *testing.T) {
 		opts.AgentDir = t.TempDir()
 		opts.Models = workerConfig(srv.URL)
 	})
-	judge := llm.NewScopeChecker(fx.host.opts.Models, fx.host)
+	judge := classifier.NewScopeChecker(fx.host.opts.Models, fx.host)
 	verdict, reason, err := judge.Judge(context.Background(), "Refactor the scheduler", spec.StageOutput{
 		Stage:    spec.StageDesign,
 		Outcome:  spec.OutcomeAdvance,
@@ -528,7 +531,7 @@ func TestHostUsesTheInjectedModelConfigAndSecrets(t *testing.T) {
 	cfg := workerConfig(srv.URL)
 	fx := newFixture(t, func(opts *Options) {
 		opts.AgentDir = t.TempDir()
-		opts.ModelConfig = func() (coding.ModelConfig, error) {
+		opts.ModelConfig = func() (spec.ModelConfig, error) {
 			return cfg, nil
 		}
 		opts.Secrets = stubSecrets{"provider/test": "db-secret"}
@@ -610,16 +613,16 @@ func TestAChangedPrimaryPoolMovesTheOpenStageAtItsNextTurn(t *testing.T) {
 		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(primary)() }
 	})
 	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "stage start")
-	f.host.SendUserMessage("first", coding.SendOpts{})
+	f.host.SendUserMessage("first", spec.SendOpts{})
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 1 && f.host.IsIdle() }, "the first turn")
 	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "an unchanged pool")
 
 	primary = []string{"antigravity/gemini-4-neon-low"}
-	f.host.SendUserMessage("second", coding.SendOpts{})
+	f.host.SendUserMessage("second", spec.SendOpts{})
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the second turn")
 	expectModel(t, f.host, "antigravity/gemini-4-neon-low", "the changed pool")
 	log.find(t, "Research: switching antigravity/gemini-4-neon-high → antigravity/gemini-4-neon-low (the model settings changed)")

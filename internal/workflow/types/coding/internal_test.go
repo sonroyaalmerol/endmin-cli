@@ -12,9 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -116,7 +117,7 @@ func TestFastAttributorEditAndQuietWindowsMix(t *testing.T) {
 
 func TestFeedSummaryClipsLongDetail(t *testing.T) {
 	long := fmt.Sprintf("%0400d", 0)
-	got := feedSummary(errors.New(long), Result{})
+	got := feedSummary(errors.New(long), adapter.Result{})
 	if got == "failed"+": "+long {
 		t.Fatalf("detail was not clipped: %d chars", len(got))
 	}
@@ -211,11 +212,11 @@ func TestWindowWorkflowLinesStripsCRLF(t *testing.T) {
 }
 
 type wtRunner struct {
-	result Result
+	result adapter.Result
 	err    error
 }
 
-func (r wtRunner) Run(context.Context, string, []string, RunOpts, func(string)) (Result, error) {
+func (r wtRunner) Run(context.Context, string, []string, adapter.RunOpts, func(string)) (adapter.Result, error) {
 	return r.result, r.err
 }
 
@@ -249,7 +250,7 @@ func TestDiscoveryRootFallsBackWithoutGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := discoveryRoot(context.Background(), wtRunner{result: Result{Code: 128, Stderr: "fatal: not a git repository"}}, root); got != abs {
+	if got := discoveryRoot(context.Background(), wtRunner{result: adapter.Result{Code: 128, Stderr: "fatal: not a git repository"}}, root); got != abs {
 		t.Fatalf("discoveryRoot = %q, want %q", got, abs)
 	}
 	if got := discoveryRoot(context.Background(), wtRunner{err: errors.New("git missing")}, root); got != abs {
@@ -383,7 +384,7 @@ func TestAPassingCheckListsNoStackFrames(t *testing.T) {
 
 func TestAPassThatChangedGoAfterItsLastPassingCheckIsSentBackOnce(t *testing.T) {
 	g := &goChecked{}
-	g.observe(llm.LoopEvent{Kind: llm.LoopToolStart, Name: llm.EditFileToolName, Text: `{"path":"a.go","old":"x","new":"y"}`})
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.EditFileToolName, Text: `{"path":"a.go","old":"x","new":"y"}`})
 	if g.problem() == nil {
 		t.Fatal("an unchecked Go edit was not sent back")
 	}
@@ -391,14 +392,14 @@ func TestAPassThatChangedGoAfterItsLastPassingCheckIsSentBackOnce(t *testing.T) 
 		t.Fatal("it was sent back twice")
 	}
 	g = &goChecked{}
-	g.observe(llm.LoopEvent{Kind: llm.LoopToolStart, Name: llm.EditFileToolName, Text: `{"path":"a.go"}`})
-	g.observe(llm.LoopEvent{Kind: llm.LoopToolResult, Name: llm.GoCheckToolName, Text: "go build ./...: pass"})
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.EditFileToolName, Text: `{"path":"a.go"}`})
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, Name: toolloop.GoCheckToolName, Text: "go build ./...: pass"})
 	if g.problem() != nil {
 		t.Fatal("a checked edit was sent back")
 	}
 	g = &goChecked{}
-	g.observe(llm.LoopEvent{Kind: llm.LoopToolStart, Name: llm.EditFileToolName, Text: `{"path":"a.go"}`})
-	g.observe(llm.LoopEvent{Kind: llm.LoopToolResult, Name: llm.GoCheckToolName, Text: "go test ./...: FAIL\n--- FAIL: TestX"})
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.EditFileToolName, Text: `{"path":"a.go"}`})
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, Name: toolloop.GoCheckToolName, Text: "go test ./...: FAIL\n--- FAIL: TestX"})
 	if g.problem() == nil {
 		t.Fatal("a failing check counted as passing")
 	}

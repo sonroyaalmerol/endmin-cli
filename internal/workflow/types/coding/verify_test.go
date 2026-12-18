@@ -9,6 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 const doneHandoff = "## Changes\nAdded a cache.\n\n## Checks\ngo test ./... passed.\n\n## Deviations\nNone.\n\n## Remaining risks\nNone."
@@ -20,7 +21,7 @@ type verifyCall struct {
 
 // verifying is a run in Execute that changed a tracked file and created one,
 // whose verifier answers with the outcomes given, one per call.
-func verifying(t *testing.T, outcomes ...spec.Outcome) (*Engine, Marker, *[]verifyCall) {
+func verifying(t *testing.T, outcomes ...spec.Outcome) (*Engine, spec.Marker, *[]verifyCall) {
 	t.Helper()
 	e, marker, write := inRepository(t)
 	write("README", "x\ny\n")
@@ -33,7 +34,7 @@ func verifying(t *testing.T, outcomes ...spec.Outcome) (*Engine, Marker, *[]veri
 	}
 	e.host.AppendEntry(workflow.WorkerReceiptType, map[string]any{"runId": marker.ID, "stage": "implement", "artifact": "report.md", "model": "m"})
 	calls := &[]verifyCall{}
-	e.verify = func(_ context.Context, _, prompt string, in VerifyInput, _ Update) (spec.Outcome, string, error) {
+	e.verify = func(_ context.Context, _, prompt string, in VerifyInput, _ adapter.Update) (spec.Outcome, string, error) {
 		*calls = append(*calls, verifyCall{prompt: prompt, in: in})
 		if len(*calls) > len(outcomes) {
 			t.Fatalf("verified %d times, want at most %d", len(*calls), len(outcomes))
@@ -43,7 +44,7 @@ func verifying(t *testing.T, outcomes ...spec.Outcome) (*Engine, Marker, *[]veri
 	return e, marker, calls
 }
 
-func handOff(t *testing.T, e *Engine, markdown string) ToolResult {
+func handOff(t *testing.T, e *Engine, markdown string) adapter.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(handoffParams{Markdown: markdown, Outcome: string(workflow.OutcomeDone)})
 	if err != nil {
@@ -56,7 +57,7 @@ func handOff(t *testing.T, e *Engine, markdown string) ToolResult {
 	return res
 }
 
-func savedHandoff(t *testing.T, e *Engine, marker Marker) string {
+func savedHandoff(t *testing.T, e *Engine, marker spec.Marker) string {
 	t.Helper()
 	data, err := e.store.ReadFile(e.store.ArtifactPath(marker.ID, workflow.StageExecute))
 	if err != nil {
@@ -125,7 +126,7 @@ func TestVerificationTurnedOffLeavesTheHandoffAlone(t *testing.T) {
 
 func TestAReviewerThatCannotRunLeavesTheChangeMarkedNotVerified(t *testing.T) {
 	e, marker, _ := verifying(t)
-	e.verify = func(context.Context, string, string, VerifyInput, Update) (spec.Outcome, string, error) {
+	e.verify = func(context.Context, string, string, VerifyInput, adapter.Update) (spec.Outcome, string, error) {
 		return "", "", errors.New("no Reviewer model is ready")
 	}
 	if res := handOff(t, e, doneHandoff); res.IsError {

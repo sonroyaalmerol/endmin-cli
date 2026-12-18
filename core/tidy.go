@@ -17,11 +17,13 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	rfctool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -98,7 +100,7 @@ func (c *Core) tidyWhenDue(ctx context.Context, now time.Time) error {
 		c.opts.logger.Info("tidy", "removed", freed.Removed, "compressed", freed.Compressed, "bytes", freed.Bytes)
 	}
 	if ctx.Err() == nil {
-		err = errors.Join(err, os.WriteFile(stamp, nil, 0o600))
+		err = errors.Join(err, base.WriteFileAtomic(stamp, nil, 0o600))
 	}
 	return errors.Join(err, unlock())
 }
@@ -212,11 +214,11 @@ func (c *Core) removeUnusedSessions(ctx context.Context) (int, error) {
 	}
 	runner := c.runner()
 	if runner == nil {
-		runner = coding.ExecRunner{}
+		runner = execrun.Runner{}
 	}
 	for batch := range slices.Chunk(ids, unusedBatch) {
 		args := spec.AgyArgs(append([]string{"conversations", "clean", "--yes"}, batch...)...)
-		result, err := runner.Run(ctx, "agy", args, coding.RunOpts{Timeout: unusedTimeout}, nil)
+		result, err := runner.Run(ctx, "agy", args, adapter.RunOpts{Timeout: unusedTimeout}, nil)
 		if err == nil && result.Code != 0 {
 			err = fmt.Errorf("agy conversations clean: exit %d: %s", result.Code, strings.TrimSpace(result.Stderr))
 		}

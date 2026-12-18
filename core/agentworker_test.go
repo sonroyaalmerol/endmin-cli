@@ -15,8 +15,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -66,9 +66,9 @@ func (f *workerFixture) run(t *testing.T) (spec.StageOutput, error) {
 	if err := os.WriteFile(filepath.Join(f.host.opts.Cwd, "app.env"), []byte(envFile), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return f.host.runAgentLoop(t.Context(), "antigravity/gemini-x", &llm.Loop{
+	return f.host.runAgentLoop(t.Context(), "antigravity/gemini-x", &toolloop.Loop{
 		Client: f.host.client(), Stage: spec.StageImplement, SystemPrompt: "Be brief.", Prompt: "Change the port.",
-		Workspace: f.host.opts.Cwd, Builtins: []string{llm.ReadFileToolName}, Gate: llm.AllowAll, Deadline: 20 * time.Second,
+		Workspace: f.host.opts.Cwd, Builtins: []string{toolloop.ReadFileToolName}, Gate: toolloop.AllowAll, Deadline: 20 * time.Second,
 	})
 }
 
@@ -93,10 +93,10 @@ func TestAnAgentWorkerGetsTheLoopsToolsAndNothingElse(t *testing.T) {
 	f = newWorkerFixture(t, testkit.Script{PromptHook: func(ctx context.Context, _ acp.PromptParams) {
 		prompts++
 		if prompts == 1 {
-			read = f.call(ctx, t, llm.ReadFileToolName, map[string]any{"path": "app.env"})
+			read = f.call(ctx, t, toolloop.ReadFileToolName, map[string]any{"path": "app.env"})
 			return // ends its turn without a report
 		}
-		f.call(ctx, t, llm.SubmitToolName, map[string]any{"markdown": workerReport, "outcome": "done"})
+		f.call(ctx, t, toolloop.SubmitToolName, map[string]any{"markdown": workerReport, "outcome": "done"})
 	}})
 	output, err := f.run(t)
 	if err != nil || output.Outcome != spec.OutcomeDone || strings.TrimSpace(output.Markdown) != strings.TrimSpace(workerReport) {
@@ -168,7 +168,7 @@ func TestAnAgentWorkerUsageIsRecordedWithItsStageAndOperation(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		f.call(ctx, t, llm.SubmitToolName, map[string]any{"markdown": workerReport, "outcome": "done"})
+		f.call(ctx, t, toolloop.SubmitToolName, map[string]any{"markdown": workerReport, "outcome": "done"})
 	}})
 	f.host.metrics = collector
 	if _, err := f.run(t); err != nil {
@@ -237,7 +237,7 @@ func TestThePrimaryModelClassifiesWhenNothingElseCan(t *testing.T) {
 	var asked string
 	f = newWorkerFixture(t, testkit.Script{PromptHook: func(ctx context.Context, p acp.PromptParams) {
 		asked = p.Prompt[0].Text
-		f.call(ctx, t, llm.SubmitToolName, map[string]any{"markdown": `{"answers":[{"question":"workflow","answer":"ops","sure":true,"reason":"It is about a server."}]}`, "outcome": "advance"})
+		f.call(ctx, t, toolloop.SubmitToolName, map[string]any{"markdown": `{"answers":[{"question":"workflow","answer":"ops","sure":true,"reason":"It is about a server."}]}`, "outcome": "advance"})
 	}})
 	f.host.opts.Models.Roles = nil
 	f.host.sess.setModel("antigravity/gemini-x")

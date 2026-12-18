@@ -6,7 +6,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
@@ -52,7 +52,7 @@ func Type() adapter.Type {
 		ToolSets:    ToolSets,
 		Lends:       Lending(),
 		New: func(deps adapter.Deps) (adapter.Driver, error) {
-			judge := llm.NewLiveScopeChecker(deps.Models, deps.Host)
+			judge := classifier.NewLiveScopeChecker(deps.Models, deps.Host)
 			return New(deps.Host, deps.Runner, deps.Doer, Config{
 				AgentDir:  deps.AgentDir,
 				Models:    deps.Models,

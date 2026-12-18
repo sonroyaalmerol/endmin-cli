@@ -23,7 +23,8 @@ type Attached struct {
 	Files  []Attachment
 }
 
-func (a Attached) empty() bool { return len(a.Images) == 0 && len(a.Files) == 0 }
+// Empty says whether the message carries nothing besides its text.
+func (a Attached) Empty() bool { return len(a.Images) == 0 && len(a.Files) == 0 }
 
 // Attachment is a file that goes with a message by reference.
 type Attachment struct {

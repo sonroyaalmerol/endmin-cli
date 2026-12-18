@@ -7,10 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,6 +15,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 )
 
 const (
@@ -588,7 +589,7 @@ func EnvFunc(store *Store, base func(string) string) func(string) string {
 		base = os.Getenv
 	}
 	return func(key string) string {
-		if store == nil || key != llm.WebBraveKeyEnv {
+		if store == nil || key != toolloop.WebBraveKeyEnv {
 			return base(key)
 		}
 		value, ok, err := store.Secret(SecretBrave)

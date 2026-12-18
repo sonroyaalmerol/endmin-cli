@@ -7,8 +7,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"maps"
 	"os/exec"
 	"path/filepath"
@@ -142,13 +143,13 @@ func (c *Core) commandRunner() agent.BackendCommandRunner {
 // backendCommandRunner runs one captured subprocess for a backend that needs a
 // command: an agy model listing or an agy worker turn.
 type backendCommandRunner struct {
-	runner Runner
+	runner adapter.Runner
 }
 
 // Run executes the command and returns its captured output, forwarding stdin so a
 // prompt can travel either way.
 func (r backendCommandRunner) Run(ctx context.Context, name string, args []string, cwd string, stdin string) (string, string, error) {
-	opts := coding.RunOpts{Cwd: cwd, MaxBuffer: backendBuffer}
+	opts := adapter.RunOpts{Cwd: cwd, MaxBuffer: backendBuffer}
 	if stdin != "" {
 		opts.Stdin = strings.NewReader(stdin)
 	}
@@ -278,7 +279,7 @@ func (m *runtimeManager) Models(ctx context.Context) ([]spec.Model, error) {
 }
 
 // Runnable is the failover predicate for every model of the run.
-func (m *runtimeManager) Runnable(ctx context.Context) llm.FailoverRunnable {
+func (m *runtimeManager) Runnable(ctx context.Context) failover.Runnable {
 	return m.reg.Runnable(ctx)
 }
 
@@ -471,7 +472,7 @@ func pinList(pin string, list []string) []string {
 // preflightPrimaryWithRegistry checks that the primary model pool has at least
 // one runnable model. Every model key is answered by the same runnable
 // predicate, so an api, antigravity and acp model are all just models here.
-func preflightPrimaryWithRegistry(ctx context.Context, cfg spec.ModelConfig, pin string, runnable llm.FailoverRunnable) error {
+func preflightPrimaryWithRegistry(ctx context.Context, cfg spec.ModelConfig, pin string, runnable failover.Runnable) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -482,7 +483,7 @@ func preflightPrimaryWithRegistry(ctx context.Context, cfg spec.ModelConfig, pin
 	if len(list) == 0 {
 		return &ErrPrimaryModel{}
 	}
-	attempts := make([]llm.FailoverAttempt, 0, len(list))
+	attempts := make([]failover.Attempt, 0, len(list))
 	for _, model := range list {
 		if spec.IsPattern(model) {
 			continue
@@ -491,7 +492,7 @@ func preflightPrimaryWithRegistry(ctx context.Context, cfg spec.ModelConfig, pin
 		if ok {
 			return nil
 		}
-		attempts = append(attempts, llm.FailoverAttempt{Model: model, Reason: reason})
+		attempts = append(attempts, failover.Attempt{Model: model, Reason: reason})
 	}
 	return &ErrPrimaryModel{Attempts: attempts}
 }
@@ -529,7 +530,7 @@ type RuntimeManager interface {
 	Resolve(modelKey string) (runtimeKey string, wireModel string, err error)
 	Start(ctx context.Context, runtimeKey string, modelKey string) (RuntimeHandle, error)
 	Models(ctx context.Context) ([]spec.Model, error)
-	Runnable(ctx context.Context) llm.FailoverRunnable
+	Runnable(ctx context.Context) failover.Runnable
 }
 
 // hostRuntime is one lazily started entry of the runtime pool. Entries are

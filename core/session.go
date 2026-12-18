@@ -14,9 +14,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 type stageData struct {
@@ -73,10 +72,10 @@ func (h *Host) AppendEntry(customType string, data any) {
 		h.log.Warn("workflow: append entry", "error", err)
 		raw = []byte("null")
 	}
-	h.sess.appendEntry(coding.Entry{Type: customType, Data: raw})
+	h.sess.appendEntry(spec.Entry{Type: customType, Data: raw})
 }
 
-func (h *Host) SendUserMessage(text string, opts coding.SendOpts) {
+func (h *Host) SendUserMessage(text string, opts spec.SendOpts) {
 	h.sendInput(text, opts, false)
 }
 
@@ -84,14 +83,14 @@ func (h *Host) DropSteering() {
 	h.queue.dropHarnessSteer()
 }
 
-func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool, error) {
+func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) (bool, error) {
 	if ctx == nil {
 		return false, ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	entries := slices.Clone(spec.Entries)
+	entries := slices.Clone(sessionSpec.Entries)
 	stage, live := stageOf(entries)
 	h.resetMemory()
 	h.noteAway()
@@ -118,10 +117,10 @@ func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool
 	var hr *hostRuntime
 	var err error
 	switch {
-	case len(list) > 0 && spec.ResumeID == "":
+	case len(list) > 0 && sessionSpec.ResumeID == "":
 		chosen, session, hr, err = h.startStage(ctx, options, list, stageTitle(stage, live))
 	default:
-		options.ResumeID = spec.ResumeID
+		options.ResumeID = sessionSpec.ResumeID
 		hr, session, err = h.openSession(ctx, options, h.sess.desiredModel())
 	}
 	if err != nil {
@@ -157,14 +156,14 @@ func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool
 		}
 		cancel()
 	}
-	if spec.Setup != nil {
-		if err := spec.Setup(session.ID()); err != nil {
+	if sessionSpec.Setup != nil {
+		if err := sessionSpec.Setup(session.ID()); err != nil {
 			return false, err
 		}
 	}
-	if spec.Send != nil {
-		h.sess.setKickoff(spec.Send.Text)
-		h.SendUserMessage(spec.Send.Text, spec.Send.Opts)
+	if sessionSpec.Send != nil {
+		h.sess.setKickoff(sessionSpec.Send.Text)
+		h.SendUserMessage(sessionSpec.Send.Text, sessionSpec.Send.Opts)
 	}
 	h.emit(EventSessionStart, session.ID(), stageData{Stage: stage, Name: stageLabel(stage, live), Live: live, Provider: runtimeProvider(hr)})
 	return false, nil
@@ -191,7 +190,7 @@ func stageTitle(stage int, live bool) string {
 func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, list []string, slot string) (string, *agent.Session, *hostRuntime, error) {
 	var started *agent.Session
 	var runtime *hostRuntime
-	chosen, err := llm.FailoverWalk(ctx, llm.FailoverWalkOptions{
+	chosen, err := failover.Walk(ctx, failover.WalkOptions{
 		Slot:     slot,
 		List:     list,
 		Runnable: h.opts.Runnable,
@@ -199,14 +198,14 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 		Try: func(model string) error {
 			hr, wire, err := h.runtimeForModel(ctx, model)
 			if err != nil {
-				return llm.FailoverWith(llm.FailoverStartFailed, err)
+				return failover.With(failover.StartFailed, err)
 			}
 			attempt := options
 			attempt.Model = wire
 			attempt.SystemPrompt += h.agyNotesFor(hr, model)
 			session, err := hr.newSession(ctx, attempt)
 			if err != nil {
-				return llm.FailoverWith(llm.FailoverStartFailed, err)
+				return failover.With(failover.StartFailed, err)
 			}
 			if err := h.confirmModel(ctx, hr, session, wire); err != nil {
 				h.closeSession(ctx, session)
@@ -246,10 +245,10 @@ func (h *Host) confirmModel(ctx context.Context, hr *hostRuntime, session *agent
 		return nil
 	}
 	if !session.Offers(model) {
-		return llm.FailoverWith(llm.FailoverRejected, fmt.Errorf("model %q is not offered by the runtime", model))
+		return failover.With(failover.Rejected, fmt.Errorf("model %q is not offered by the runtime", model))
 	}
 	if err := session.SetModel(ctx, model); err != nil {
-		return llm.FailoverWith(llm.FailoverRejected, err)
+		return failover.With(failover.Rejected, err)
 	}
 	return nil
 }

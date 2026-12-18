@@ -48,7 +48,7 @@ func sameJSON(t *testing.T, got json.RawMessage, want string) bool {
 
 func BenchmarkFitArgumentsThatFit(b *testing.B) {
 	schema := json.RawMessage(`{"properties":{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"}}}`)
-	args := json.RawMessage(`{"path":"internal/llm/loop.go","start_line":10,"end_line":80}`)
+	args := json.RawMessage(`{"path":"internal/llm/toolloop/loop.go","start_line":10,"end_line":80}`)
 	b.ReportAllocs()
 	for b.Loop() {
 		Fit(args, schema)

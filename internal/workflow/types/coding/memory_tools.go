@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 )
@@ -38,7 +38,7 @@ func (w *DiscoverWorker) memoryBlock(paths []string) string {
 // implementerTools is the tool set of one implementation pass: the code graph
 // subset, plus a read-only memory tool when a store is open. An implementer never
 // gets memory_write, so a delegated pass cannot curate persistent memory.
-func implementerTools(cwd string, store *memory.Store, env []string) []llm.Tool {
+func implementerTools(cwd string, store *memory.Store, env []string) []toolloop.Tool {
 	tools := implementerCodeTools(cwd, env)
 	if store != nil {
 		// The implementer can read the rules that apply to the files it changes.

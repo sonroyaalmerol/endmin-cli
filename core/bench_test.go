@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 // BenchmarkBridgeReadFile is what a model's read_file costs the harness,
@@ -16,11 +17,11 @@ import (
 // the tool itself.
 func BenchmarkBridgeReadFile(b *testing.B) {
 	f := memoryFixture(b)
-	f.host.setEntries(stageEntries(coding.StageExecute))
-	if _, err := f.host.NewSession(b.Context(), coding.NewSessionSpec{Entries: stageEntries(coding.StageExecute)}); err != nil {
+	f.host.setEntries(stageEntries(workflow.StageExecute))
+	if _, err := f.host.NewSession(b.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
 		b.Fatal(err)
 	}
-	f.host.SetActive([]string{llm.ReadFileToolName, "read"})
+	f.host.SetActive([]string{toolloop.ReadFileToolName, "read"})
 	var source strings.Builder
 	for i := range 400 {
 		source.WriteString("func handler")
@@ -35,7 +36,7 @@ func BenchmarkBridgeReadFile(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		result, err := handler.Call(b.Context(), llm.ReadFileToolName, args, nil)
+		result, err := handler.Call(b.Context(), toolloop.ReadFileToolName, args, nil)
 		if err != nil || result.IsError {
 			b.Fatalf("%v %s", err, result.Text)
 		}

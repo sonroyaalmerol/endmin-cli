@@ -391,7 +391,7 @@ func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote
 	failed := done[len(done)-1]
 	commands := ""
 	for _, i := range undoable {
-		how := oneLine(plan.Steps[done[i].step].Rollback)
+		how := base.OneLine(plan.Steps[done[i].step].Rollback)
 		if how == "" {
 			how = "put back the files as they were: " + done[i].kept.String()
 		}
@@ -434,11 +434,11 @@ func describe(plan Plan, targets []remote.Target) string {
 	var b base.TextBuffer
 	b.Addf("Apply this plan? %s\n", plan.Title)
 	for i, step := range plan.Steps {
-		b.Addf("\n%d. %s, on %s\n   run:      %s\n   check:    %s\n", i+1, step.Why, targets[i], oneLine(step.Run), oneLine(step.Check))
+		b.Addf("\n%d. %s, on %s\n   run:      %s\n   check:    %s\n", i+1, step.Why, targets[i], base.OneLine(step.Run), base.OneLine(step.Check))
 		if strings.TrimSpace(step.Rollback) == "" {
 			b.Add("   rollback: none\n")
 		} else {
-			b.Addf("   rollback: %s\n", oneLine(step.Rollback))
+			b.Addf("   rollback: %s\n", base.OneLine(step.Rollback))
 		}
 	}
 	return b.String()
@@ -449,10 +449,10 @@ func describeStep(plan Plan, i int, target remote.Target) string {
 	step := plan.Steps[i]
 	rollback := "none"
 	if strings.TrimSpace(step.Rollback) != "" {
-		rollback = oneLine(step.Rollback)
+		rollback = base.OneLine(step.Rollback)
 	}
 	return fmt.Sprintf("Run step %d of %d of %q? %s, on %s\n\n   run:      %s\n   check:    %s\n   rollback: %s",
-		i+1, len(plan.Steps), plan.Title, step.Why, target, oneLine(step.Run), oneLine(step.Check), rollback)
+		i+1, len(plan.Steps), plan.Title, step.Why, target, base.OneLine(step.Run), base.OneLine(step.Check), rollback)
 }
 
 // report is what the model reads: one line per step, and the output of the
@@ -553,10 +553,8 @@ func appendRecord(dir string, record auditRecord) error {
 	return errors.Join(writeErr, file.Close())
 }
 
-func oneLine(command string) string {
-	return strings.Join(strings.Fields(command), " ")
-}
-
+// firstLine summarises an outcome; unlike base.FirstLine it does not cut
+// text.
 func firstLine(o outcome) string {
 	if o.err != nil {
 		return o.err.Error()

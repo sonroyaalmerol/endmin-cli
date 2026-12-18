@@ -10,7 +10,10 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -46,9 +49,9 @@ const (
 )
 
 // workflowRouter picks the workflow type that best fits a request; see
-// llm.ScopeChecker.Route.
+// classifier.ScopeChecker.Route.
 type workflowRouter interface {
-	Route(ctx context.Context, task, current string, choices []llm.RouteChoice) (string, string, error)
+	Route(ctx context.Context, task, current string, choices []classifier.RouteChoice) (string, string, error)
 }
 
 // WorkflowInfo is the workflow type a session runs, as EventWorkflowUpdate
@@ -64,7 +67,7 @@ func (h *Host) emitWorkflow() {
 }
 
 func (h *Host) typeHasCommand(name string) bool {
-	return slices.ContainsFunc(h.describe().Commands, func(c coding.CommandSpec) bool { return c.Name == name })
+	return slices.ContainsFunc(h.describe().Commands, func(c adapter.CommandSpec) bool { return c.Name == name })
 }
 
 // startTask begins the session's first message. Nothing is lost by moving
@@ -77,7 +80,7 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 	// The first session started before anyone could be asked; it has said
 	// nothing yet, so starting again costs nothing.
 	if h.settleTrust(ctx) {
-		if _, err := h.NewSession(ctx, coding.NewSessionSpec{}); err != nil {
+		if _, err := h.NewSession(ctx, spec.NewSessionSpec{}); err != nil {
 			return err
 		}
 	}
@@ -152,11 +155,11 @@ func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) err
 	if err := h.restartRuntimes(ctx); err != nil {
 		h.log.Warn("workflow: stop the agent before switching", "error", err)
 	}
-	if _, err := h.NewSession(ctx, coding.NewSessionSpec{}); err != nil {
+	if _, err := h.NewSession(ctx, spec.NewSessionSpec{}); err != nil {
 		h.carried.Store(before)
 		failed := h.useType(oldType, old)
 		h.emitWorkflow()
-		_, backErr := h.NewSession(ctx, coding.NewSessionSpec{})
+		_, backErr := h.NewSession(ctx, spec.NewSessionSpec{})
 		return errors.Join(err, backErr, failed.Close())
 	}
 	h.driver.OnSessionStart(ctx)
@@ -352,14 +355,14 @@ func (h *Host) workflowRouter() workflowRouter {
 	if h.router != nil {
 		return h.router
 	}
-	return llm.NewScopeChecker(h.models(), h)
+	return classifier.NewScopeChecker(h.models(), h)
 }
 
-func routeChoices() []llm.RouteChoice {
+func routeChoices() []classifier.RouteChoice {
 	types := Types()
-	choices := make([]llm.RouteChoice, 0, len(types))
+	choices := make([]classifier.RouteChoice, 0, len(types))
 	for _, t := range types {
-		choices = append(choices, llm.RouteChoice{Name: t.Name, Description: t.Description})
+		choices = append(choices, classifier.RouteChoice{Name: t.Name, Description: t.Description})
 	}
 	return choices
 }

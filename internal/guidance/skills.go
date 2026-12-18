@@ -242,7 +242,8 @@ func body(text string) string {
 }
 
 // firstLine is the first line of text with words in it, as Claude Code
-// takes for a skill without a description.
+// takes for a skill without a description; unlike base.FirstLine it skips
+// blank lines and trims each line.
 func firstLine(text string) string {
 	for line := range strings.SplitSeq(text, "\n") {
 		if line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#")); line != "" {

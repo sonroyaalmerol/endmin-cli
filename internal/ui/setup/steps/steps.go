@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
@@ -211,7 +211,7 @@ func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
 		}
 	}
 	name := strings.TrimPrefix(picked, keyPrefix)
-	label := llm.ProviderLabel(name)
+	label := failover.ProviderLabel(name)
 	_, err = talk.Ask(setup.Question{
 		Kind: setup.Secret, Prompt: label + " API key", URL: keyPages[name],
 		Note: "It is kept on the daemon's machine only, and no model ever sees it.",
@@ -277,7 +277,7 @@ func (d Deps) tryKey(ctx context.Context, name, key string) error {
 	} else {
 		err = d.Config.Logout(name)
 	}
-	return errors.Join(fmt.Errorf("%s does not accept this key", llm.ProviderLabel(name)), err)
+	return errors.Join(fmt.Errorf("%s does not accept this key", failover.ProviderLabel(name)), err)
 }
 
 // signIn goes through a provider's page.
@@ -384,7 +384,7 @@ func (d Deps) pickPrimary(ctx context.Context, talk *setup.Talk) error {
 		if label == "" {
 			label = model.ID
 		}
-		options[i] = setup.Option{ID: model.ID, Label: label, Note: llm.ProviderLabel(model.Provider)}
+		options[i] = setup.Option{ID: model.ID, Label: label, Note: failover.ProviderLabel(model.Provider)}
 	}
 	picked, err := talk.Choose("Which model should lead?", "It talks to you, plans and decides. /model changes it any time.", options)
 	if err != nil {

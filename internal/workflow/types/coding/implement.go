@@ -5,26 +5,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
-	"github.com/sonroyaalmerol/endmin-cli/internal/git"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 const (
@@ -71,7 +75,7 @@ type ImplementInput struct {
 	Cwd      string
 	// Feed is where the pass shows what it does.
 	Feed  *worker.Feed
-	Mount *llm.Mount
+	Mount *toolloop.Mount
 	// Memory is the read-only persistent memory a delegated pass may consult. A
 	// nil store gives the pass no memory tool and no memory slice.
 	Memory *memory.Store
@@ -80,7 +84,7 @@ type ImplementInput struct {
 	rules *codecheck.Tracker
 }
 
-func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client *llm.Client, in ImplementInput) (ImplementResult, error) {
+func RunImplementer(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, client *llm.Client, in ImplementInput) (ImplementResult, error) {
 	reg := cfg.Registry
 	if reg == nil {
 		reg = agent.NewBackendRegistry(agent.BackendDeps{
@@ -148,7 +152,7 @@ func modelRef(key string) (spec.ModelRef, error) {
 	return spec.ModelRef{Provider: provider, ID: id}, nil
 }
 
-func runImplementerWithRetries(ctx context.Context, runner Runner, cfg WorkerConfig, client *llm.Client, in ImplementInput) (ImplementResult, error) {
+func runImplementerWithRetries(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, client *llm.Client, in ImplementInput) (ImplementResult, error) {
 	result, err := RunImplementer(ctx, runner, cfg, client, in)
 	for retry := range 2 {
 		if err != nil || result.OK || result.Killed || result.Edits != 0 || ctx.Err() != nil || implementerQuotaRe.MatchString(result.Error) || !implementerOverloadRe.MatchString(result.Error) {
@@ -204,7 +208,7 @@ func implementerFailureSummary(failures []implementerFailure) string {
 
 func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Client, ref spec.ModelRef, in ImplementInput) (ImplementResult, error) {
 	if client == nil {
-		return ImplementResult{}, llm.ErrNoClient
+		return ImplementResult{}, toolloop.ErrNoClient
 	}
 	edits := 0
 	tools := implementerTools(in.Cwd, in.Memory, cfg.Env)
@@ -217,7 +221,7 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 	own := &frontend.Look{}
 	_, noModule := os.Stat(filepath.Join(in.Cwd, "go.mod"))
 	checked := &goChecked{off: noModule != nil}
-	loop := &llm.Loop{
+	loop := &toolloop.Loop{
 		Client:        client,
 		Model:         ref,
 		Stage:         spec.StageImplement,
@@ -228,23 +232,23 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 		Mount:         in.Mount,
 		Tools:         tools,
 		Builtins:      ImplementerBuiltins,
-		Gate:          llm.AllowAll,
+		Gate:          toolloop.AllowAll,
 		Watch:         cfg.Watch,
 		Env:           cfg.Env,
 		ShellGuard:    cfg.ModelConfig().ShellGuardConfig().Mode,
 		ShellApproval: shellApproval(cfg.Ask),
-		MaxTurns:      llm.DefaultMaxTurns,
+		MaxTurns:      toolloop.DefaultMaxTurns,
 		Deadline:      cmp.Or(in.Deadline, implementerTimeout),
-		OnEvent: func(event llm.LoopEvent) {
+		OnEvent: func(event toolloop.LoopEvent) {
 			checked.observe(event)
-			if event.Kind == llm.LoopToolStart && (event.Name == llm.WriteToolName || event.Name == llm.EditToolName || event.Name == llm.EditFileToolName) {
+			if event.Kind == toolloop.LoopToolStart && (event.Name == toolloop.WriteToolName || event.Name == toolloop.EditToolName || event.Name == toolloop.EditFileToolName) {
 				edits++
 				own.Edited(event.Text)
 				if cfg.Look != nil {
 					cfg.Look.Edited(event.Text)
 				}
 			}
-			if event.Kind == llm.LoopToolStart && event.Name == browser.Name {
+			if event.Kind == toolloop.LoopToolStart && event.Name == browser.Name {
 				own.Browsed(event.Text)
 			}
 		},
@@ -275,15 +279,15 @@ type goChecked struct {
 	asked   bool
 }
 
-func (g *goChecked) observe(event llm.LoopEvent) {
+func (g *goChecked) observe(event toolloop.LoopEvent) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch {
-	case event.Kind == llm.LoopToolStart && (event.Name == llm.WriteToolName || event.Name == llm.EditToolName || event.Name == llm.EditFileToolName):
+	case event.Kind == toolloop.LoopToolStart && (event.Name == toolloop.WriteToolName || event.Name == toolloop.EditToolName || event.Name == toolloop.EditFileToolName):
 		if strings.Contains(event.Text, `.go"`) {
 			g.pending = true
 		}
-	case event.Kind == llm.LoopToolResult && event.Name == llm.GoCheckToolName && !event.Failed:
+	case event.Kind == toolloop.LoopToolResult && event.Name == toolloop.GoCheckToolName && !event.Failed:
 		first, _, _ := strings.Cut(event.Text, "\n")
 		if strings.HasSuffix(strings.TrimSpace(first), ": pass") {
 			g.pending = false
@@ -301,11 +305,11 @@ func (g *goChecked) problem() error {
 	return errors.New(goUncheckedText)
 }
 
-func shellApproval(ask llm.Asker) llm.ShellApproval {
+func shellApproval(ask toolloop.Asker) toolloop.ShellApproval {
 	if ask == nil {
 		return nil
 	}
-	return llm.AskShell(ask)
+	return toolloop.AskShell(ask)
 }
 
 func tailRunes(text string, n int) string {
@@ -325,18 +329,18 @@ type ImplementWorker struct {
 // new stage retries models an earlier stage skipped.
 type skipLedger struct {
 	mu     sync.Mutex
-	ledger *llm.FailoverLedger
+	ledger *failover.Ledger
 }
 
-func newSkipLedger() skipLedger { return skipLedger{ledger: llm.NewFailoverLedger(nil)} }
+func newSkipLedger() skipLedger { return skipLedger{ledger: failover.NewLedger(nil)} }
 
 func (l *skipLedger) ClearSkipped() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ledger = llm.NewFailoverLedger(nil)
+	l.ledger = failover.NewLedger(nil)
 }
 
-func (l *skipLedger) failoverLedger() *llm.FailoverLedger {
+func (l *skipLedger) failoverLedger() *failover.Ledger {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.ledger
@@ -346,8 +350,8 @@ func NewImplementWorker(deps Deps) *ImplementWorker {
 	return &ImplementWorker{deps: deps.withDefaults(), skipLedger: newSkipLedger()}
 }
 
-func (w *ImplementWorker) walk(ctx context.Context, ledger *llm.FailoverLedger, notes *[]string, try func(string) error) (string, error) {
-	return llm.FailoverWalk(ctx, llm.FailoverWalkOptions{
+func (w *ImplementWorker) walk(ctx context.Context, ledger *failover.Ledger, notes *[]string, try func(string) error) (string, error) {
+	return failover.Walk(ctx, failover.WalkOptions{
 		Slot:     string(spec.Implementer),
 		List:     w.deps.Config.ModelConfig().ChainFor(spec.Implementer, w.deps.Host.Current()),
 		Runnable: w.deps.runnable(ctx),
@@ -360,13 +364,13 @@ func (w *ImplementWorker) walk(ctx context.Context, ledger *llm.FailoverLedger, 
 	})
 }
 
-func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, onUpdate Update) (ToolResult, error) {
+func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, onUpdate adapter.Update) (adapter.ToolResult, error) {
 	return w.execute(ctx, params, ImplementNextHint, onUpdate)
 }
 
 // Refine runs one implementation pass whose instructions are the review of the
 // complete body of work, so cleanup never needs an open-ended implement loop.
-func (w *ImplementWorker) Refine(ctx context.Context, params RefineParams, onUpdate Update) (ToolResult, error) {
+func (w *ImplementWorker) Refine(ctx context.Context, params RefineParams, onUpdate adapter.Update) (adapter.ToolResult, error) {
 	prompt := RefineInstructions
 	if focus := strings.TrimSpace(params.Focus); focus != "" {
 		prompt += fmt.Sprintf(RefineFocusFmt, focus)
@@ -374,27 +378,27 @@ func (w *ImplementWorker) Refine(ctx context.Context, params RefineParams, onUpd
 	return w.execute(ctx, ImplementParams{Prompt: prompt, RunID: params.RunID, deadline: refineTimeout}, RefineNextHint, onUpdate)
 }
 
-func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, next string, onUpdate Update) (ToolResult, error) {
+func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, next string, onUpdate adapter.Update) (adapter.ToolResult, error) {
 	host := w.deps.Host
 	store := w.deps.Store
 	if params.RunID == "" {
-		return ToolResult{}, errors.New(ErrImplementerStage)
+		return adapter.ToolResult{}, errors.New(ErrImplementerStage)
 	}
 	if w.deps.Loop != nil && w.deps.Loop.Exhausted(params.RunID) {
-		return ToolResult{Text: ReviewLoopStopText, IsError: true}, nil
+		return adapter.ToolResult{Text: ReviewLoopStopText, IsError: true}, nil
 	}
 	run := store.RunDir(params.RunID)
 	cwdNote, err := store.ReadFile(filepath.Join(run, "cwd.txt"))
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	cwd := host.Cwd()
 	if strings.TrimSpace(string(cwdNote)) != cwd {
-		return ToolResult{}, errors.New(ErrRunDifferentDir2)
+		return adapter.ToolResult{}, errors.New(ErrRunDifferentDir2)
 	}
 	taskBytes, err := store.ReadFile(filepath.Join(run, "task.md"))
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	plan := NoPlanFile
 	if planBytes, err := store.ReadFile(filepath.Join(run, "03_plan", "output", "plan.md")); err == nil {
@@ -420,7 +424,7 @@ type passInput struct {
 	deadline        time.Duration
 }
 
-func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Update) (ToolResult, error) {
+func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapter.Update) (adapter.ToolResult, error) {
 	host, store, runner := w.deps.Host, w.deps.Store, w.deps.Runner
 	params := struct {
 		RunID    string
@@ -461,15 +465,15 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 		if result.Killed || result.Edits != 0 {
 			return errImplementerStop
 		}
-		kind := llm.FailoverClassifyText(result.Error)
-		if kind == llm.FailoverNone && implementerQuotaRe.MatchString(result.Error) {
-			kind = llm.FailoverRateLimit
-			if llm.FailoverQuotaFailure(result.Error) {
-				kind = llm.FailoverQuota
+		kind := failover.ClassifyText(result.Error)
+		if kind == failover.None && implementerQuotaRe.MatchString(result.Error) {
+			kind = failover.RateLimit
+			if failover.QuotaFailure(result.Error) {
+				kind = failover.Quota
 			}
 		}
-		if kind != llm.FailoverNone {
-			return llm.FailoverWith(kind, errImplementerStop)
+		if kind != failover.None {
+			return failover.With(kind, errImplementerStop)
 		}
 		return errImplementerStop
 	}
@@ -484,19 +488,19 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 	if walkErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			if lastRunErr != nil {
-				return ToolResult{}, lastRunErr
+				return adapter.ToolResult{}, lastRunErr
 			}
-			return ToolResult{}, ctxErr
+			return adapter.ToolResult{}, ctxErr
 		}
-		if lastRunErr != nil && errors.Is(lastRunErr, llm.ErrMaxTurns) {
+		if lastRunErr != nil && errors.Is(lastRunErr, toolloop.ErrMaxTurns) {
 			details := map[string]any{"model": model}
 			if len(notes) > 0 {
 				details["notes"] = notes
 			}
-			return ToolResult{Text: fmt.Sprintf(MaxTurnsAdviceFmt, llm.DefaultMaxTurns), Details: details, IsError: true}, nil
+			return adapter.ToolResult{Text: fmt.Sprintf(MaxTurnsAdviceFmt, toolloop.DefaultMaxTurns), Details: details, IsError: true}, nil
 		}
 		if lastRunErr != nil && errors.Is(walkErr, lastRunErr) {
-			return ToolResult{}, lastRunErr
+			return adapter.ToolResult{}, lastRunErr
 		}
 	}
 	entries, statusErr := git.Open(cwd).Status(ctx)
@@ -514,7 +518,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 			if len(notes) > 0 {
 				details["notes"] = notes
 			}
-			return ToolResult{
+			return adapter.ToolResult{
 				Text:    fmt.Sprintf(NoImplementationModelFmt, strings.Join(notes, "; ")),
 				Details: details,
 				IsError: true,
@@ -528,7 +532,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 		if len(notes) > 0 {
 			details["notes"] = notes
 		}
-		return ToolResult{
+		return adapter.ToolResult{
 			Text:    fmt.Sprintf(ImplementerFailedFmt, model, implementerFailureSummary(failures), next, feed.Path(), changed),
 			Details: details,
 			IsError: true,
@@ -540,14 +544,14 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 	}
 	report := TruncateHead(result.Text, SummaryLimit).Content
 	if run == "" {
-		return ToolResult{
+		return adapter.ToolResult{
 			Text:    fmt.Sprintf(LentDoneFmt, model, result.Edits, feed.Path(), report, changed, openRules(rulesOpenFmt, pass.Findings(ctx))),
 			Details: details,
 		}, nil
 	}
 	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, "04_execute", "output"), string(spec.Implementer.Spec().Stage), fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
 	if err != nil {
-		return ToolResult{}, err
+		return adapter.ToolResult{}, err
 	}
 	host.AppendEntry(workflow.WorkerReceiptType, map[string]any{
 		"runId":    params.RunID,
@@ -555,7 +559,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 		"artifact": artifact,
 		"model":    model,
 	})
-	return ToolResult{
+	return adapter.ToolResult{
 		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed, openRules(rulesOpenFmt, pass.Findings(ctx))+next),
 		Details: details,
 	}, nil

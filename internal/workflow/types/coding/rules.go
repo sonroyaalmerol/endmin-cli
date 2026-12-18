@@ -9,6 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 const (
@@ -20,13 +21,13 @@ const (
 
 // ruleBook knows how the project was before each run changed it.
 type ruleBook struct {
-	runner Runner
+	runner adapter.Runner
 
 	mu   sync.Mutex
 	runs map[string]*codecheck.Tracker
 }
 
-func newRuleBook(runner Runner) *ruleBook {
+func newRuleBook(runner adapter.Runner) *ruleBook {
 	return &ruleBook{runner: runner, runs: map[string]*codecheck.Tracker{}}
 }
 

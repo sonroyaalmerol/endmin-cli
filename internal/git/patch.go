@@ -14,7 +14,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
-// binarySniff is how much of a file is looked at for a NUL, as git does.
+// binarySniff is how much of a file is looked at for a NUL, as git does; it
+// stays 8000 bytes so patches match git, unlike base.IsBinary's 8 KiB.
 const binarySniff = 8000
 
 type patchFile struct {

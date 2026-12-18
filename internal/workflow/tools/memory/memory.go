@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -281,8 +281,8 @@ func writeMemoryTarget(store *memory.Store, scope, target, op string, payload js
 
 // WorkerRead is the worker-facing read-only memory tool. Workers never get
 // memory_write, so a delegated pass cannot change persistent memory.
-func WorkerRead(store *memory.Store) llm.Tool {
-	return llm.Tool{
+func WorkerRead(store *memory.Store) toolloop.Tool {
+	return toolloop.Tool{
 		Name:        ReadName,
 		Parallel:    true,
 		Description: ReadDesc,

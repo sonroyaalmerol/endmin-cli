@@ -16,7 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -155,7 +155,7 @@ func (m *Monitor) Start(role spec.Role, key string, onUpdate adapter.Update, not
 	f.wg.Go(f.runTicker)
 	// The UI learns of the worker before its first step, which can take a
 	// while.
-	f.send(Activity{LoopEvent: llm.LoopEvent{Kind: Started}})
+	f.send(Activity{LoopEvent: toolloop.LoopEvent{Kind: Started}})
 	f.publish()
 	for _, note := range notes {
 		f.Add(note)
@@ -275,7 +275,7 @@ type Activity struct {
 	Model   string `json:"model,omitempty"`
 	Done    bool   `json:"done,omitempty"`
 	Summary string `json:"summary,omitempty"`
-	llm.LoopEvent
+	toolloop.LoopEvent
 }
 
 // workerEventTextMax caps the text one live event carries: enough for a
@@ -284,11 +284,11 @@ const workerEventTextMax = 16 << 10
 
 // Event records one loop step: tool calls go to the activity log, and every
 // step reaches a UI that shows worker output live. A nil feed ignores it.
-func (f *Feed) Event(event llm.LoopEvent) {
+func (f *Feed) Event(event toolloop.LoopEvent) {
 	if f == nil {
 		return
 	}
-	if event.Kind == llm.LoopToolStart {
+	if event.Kind == toolloop.LoopToolStart {
 		f.Add("→ " + event.Name + " " + base.Clip(event.Text, 120))
 	}
 	if len(event.Text) > workerEventTextMax {
@@ -331,7 +331,7 @@ func (f *Feed) send(activity Activity) {
 func (f *Feed) Finish(summary string) {
 	f.finishOnce.Do(func() {
 		f.finish(summary)
-		f.send(Activity{Done: true, Summary: summary, LoopEvent: llm.LoopEvent{Failed: summary != Done}})
+		f.send(Activity{Done: true, Summary: summary, LoopEvent: toolloop.LoopEvent{Failed: summary != Done}})
 	})
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -93,9 +94,9 @@ type recordingRunner struct {
 	names []string
 }
 
-func (r *recordingRunner) Run(_ context.Context, name string, _ []string, _ coding.RunOpts, _ func(string)) (coding.Result, error) {
+func (r *recordingRunner) Run(_ context.Context, name string, _ []string, _ adapter.RunOpts, _ func(string)) (adapter.Result, error) {
 	r.names = append(r.names, name)
-	return coding.Result{Stdout: name}, nil
+	return adapter.Result{Stdout: name}, nil
 }
 
 func TestRunnerWrapsTheConfiguredAgyPath(t *testing.T) {
@@ -115,7 +116,7 @@ func TestRunnerWrapsTheConfiguredAgyPath(t *testing.T) {
 	if wrapped.agyPath != fakeAgy {
 		t.Fatalf("agyPath = %q, want the trimmed configured path", wrapped.agyPath)
 	}
-	result, err := runner.Run(context.Background(), "agy", []string{"models"}, coding.RunOpts{}, nil)
+	result, err := runner.Run(context.Background(), "agy", []string{"models"}, adapter.RunOpts{}, nil)
 	if err != nil {
 		t.Fatalf("Run(agy): %v", err)
 	}
@@ -132,7 +133,7 @@ func TestRunnerKeepsTheInjectedRunner(t *testing.T) {
 	if runner := c.runner(); runner != injected {
 		t.Fatalf("runner = %T, want the injected runner unwrapped", runner)
 	}
-	if _, err := c.runner().Run(context.Background(), "agy", nil, coding.RunOpts{}, nil); err != nil {
+	if _, err := c.runner().Run(context.Background(), "agy", nil, adapter.RunOpts{}, nil); err != nil {
 		t.Fatalf("Run(agy): %v", err)
 	}
 	if want := []string{"agy"}; !slices.Equal(injected.names, want) {
@@ -298,7 +299,7 @@ func TestWorkerRunnerUsesTenantHome(t *testing.T) {
 	if runner == nil {
 		t.Fatal("runner is nil with an explicit home")
 	}
-	result, err := runner.Run(context.Background(), "sh", []string{"-c", `printf '%s' "$HOME"`}, coding.RunOpts{}, nil)
+	result, err := runner.Run(context.Background(), "sh", []string{"-c", `printf '%s' "$HOME"`}, adapter.RunOpts{}, nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

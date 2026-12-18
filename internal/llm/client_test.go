@@ -19,11 +19,9 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
-
-const testKey = "test-secret"
 
 type recorded struct {
 	Method string
@@ -104,15 +102,6 @@ func (s *server) call(index int) recorded {
 	return s.calls[index]
 }
 
-type keys map[string]string
-
-func (k keys) APIKey(_ context.Context, provider string) (string, error) {
-	if key, ok := k[provider]; ok {
-		return key, nil
-	}
-	return "", llm.ErrNoKey
-}
-
 func testClient(t *testing.T, url string, waiter func(context.Context, time.Duration) error) (*llm.Client, *[]time.Duration) {
 	t.Helper()
 	delays := &[]time.Duration{}
@@ -120,7 +109,7 @@ func testClient(t *testing.T, url string, waiter func(context.Context, time.Dura
 		Providers: map[string]spec.Provider{
 			"test": {BaseURL: url, Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)},
 		},
-		Keys: keys{"test": testKey},
+		Keys: testkit.Keys{"test": testkit.TestKey},
 		Wait: func(ctx context.Context, delay time.Duration) error {
 			*delays = append(*delays, delay)
 			if err := ctx.Err(); err != nil {
@@ -234,7 +223,7 @@ func TestCompleteStopsWhenTheContextEndsDuringBackoff(t *testing.T) {
 func TestCompleteRejectsUnknownProvidersAndMissingConfiguration(t *testing.T) {
 	client := &llm.Client{
 		Providers: map[string]spec.Provider{"test": {}, "other": {BaseURL: "https://example.test/v1"}},
-		Keys:      keys{"test": testKey, "other": testKey},
+		Keys:      testkit.Keys{"test": testkit.TestKey, "other": testkit.TestKey},
 	}
 	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "nope", Model: "m"}); !errors.Is(err, llm.ErrUnknownProvider) {
 		t.Fatalf("unknown provider err = %v", err)
@@ -282,7 +271,7 @@ func compatClient(url, name string, compat *spec.ProviderCompat) *llm.Client {
 		Providers: map[string]spec.Provider{
 			name: {BaseURL: url, Tools: spec.BoolPtr(true), Compat: compat},
 		},
-		Keys: keys{name: testKey},
+		Keys: testkit.Keys{name: testkit.TestKey},
 	}
 }
 
@@ -881,7 +870,7 @@ func anthropicClient(url string) *llm.Client {
 		Providers: map[string]spec.Provider{
 			"anthropic": {BaseURL: url, API: spec.DialectAnthropicMessages, Tools: spec.BoolPtr(true)},
 		},
-		Keys: keys{"anthropic": testKey},
+		Keys: testkit.Keys{"anthropic": testkit.TestKey},
 	}
 }
 
@@ -942,7 +931,7 @@ func TestAnthropicOAuthTokenIsShapedAsClaudeCode(t *testing.T) {
 	t.Setenv("ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION", "2.1.323")
 	srv, hts := newAnthropicServer(t)
 	client := anthropicClient(hts.URL)
-	client.Keys = keys{"anthropic": "sk-ant-oat01-abc"}
+	client.Keys = testkit.Keys{"anthropic": "sk-ant-oat01-abc"}
 	req := anthropicRequest()
 	req.Messages = []llm.Message{
 		{Role: "system", Content: "be brief"},
@@ -990,7 +979,7 @@ func TestAnthropicOAuthTokenWithLongCacheJoinsBeta(t *testing.T) {
 	t.Setenv("ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION", "2.1.323")
 	srv, hts := newAnthropicServer(t)
 	client := anthropicClient(hts.URL)
-	client.Keys = keys{"anthropic": "sk-ant-oat01-abc"}
+	client.Keys = testkit.Keys{"anthropic": "sk-ant-oat01-abc"}
 	req := anthropicRequest()
 	req.CacheRetention = "long"
 	if _, err := client.Complete(context.Background(), req); err != nil {
@@ -1008,7 +997,7 @@ func TestAnthropicAPIKeyStaysOnXAPIKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := srv.call(0)
-	if call.APIKey != testKey || call.Authorization != "" {
+	if call.APIKey != testkit.TestKey || call.Authorization != "" {
 		t.Fatalf("auth = x-api-key %q / %q, want the API key and no Bearer", call.APIKey, call.Authorization)
 	}
 	if got := call.RequestHeaders.Get("x-app"); got != "" {
@@ -1030,14 +1019,14 @@ func nextRequiredFloor() string {
 
 // anthropicOAuthRecoveryClient returns a client with an OAuth Anthropic key
 // that records waits and metrics while draining the version override env vars.
-func anthropicOAuthRecoveryClient(t *testing.T, url, key string) (*llm.Client, *[]time.Duration, *recordingMetrics) {
+func anthropicOAuthRecoveryClient(t *testing.T, url, key string) (*llm.Client, *[]time.Duration, *testkit.MetricsRecorder) {
 	t.Helper()
 	t.Setenv("ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION", "")
 	t.Setenv("PI_ANTHROPIC_AUTH_CLAUDE_CODE_VERSION", "")
 	waits := &[]time.Duration{}
-	rec := &recordingMetrics{}
+	rec := &testkit.MetricsRecorder{}
 	client := anthropicClient(url)
-	client.Keys = keys{"anthropic": key}
+	client.Keys = testkit.Keys{"anthropic": key}
 	client.Wait = func(_ context.Context, delay time.Duration) error {
 		*waits = append(*waits, delay)
 		return nil
@@ -1077,7 +1066,7 @@ func TestAnthropicOAuthVersionRejectionRetriesImmediately(t *testing.T) {
 	if len(*waits) != 0 {
 		t.Fatalf("waits = %v, want no backoff before the version recovery", *waits)
 	}
-	if retries := rec.retryRecords(); len(retries) != 0 {
+	if retries := rec.RetryRecords(); len(retries) != 0 {
 		t.Fatalf("retry metrics = %+v, want none for the immediate version recovery", retries)
 	}
 }
@@ -1099,8 +1088,8 @@ func TestAnthropicOAuthSecondVersionRejectionReturnsHint(t *testing.T) {
 	if srv.count() != 2 {
 		t.Fatalf("calls = %d, want 2: only one version recovery is attempted", srv.count())
 	}
-	if len(*waits) != 0 || len(rec.retryRecords()) != 0 {
-		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.retryRecords())
+	if len(*waits) != 0 || len(rec.RetryRecords()) != 0 {
+		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.RetryRecords())
 	}
 }
 
@@ -1109,7 +1098,7 @@ func TestAnthropicAPIKeyVersionRejectionDoesNotRetry(t *testing.T) {
 	srv, hts := newAnthropicServer(t)
 	srv.statuses = []int{http.StatusBadRequest, http.StatusOK}
 	srv.replies = []string{claudeCodeVersionRejection(floor)}
-	client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, testKey)
+	client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, testkit.TestKey)
 	_, err := client.Complete(context.Background(), anthropicRequest())
 	var httpErr *llm.HTTPError
 	if !errors.As(err, &httpErr) || httpErr.Status != http.StatusBadRequest {
@@ -1121,8 +1110,8 @@ func TestAnthropicAPIKeyVersionRejectionDoesNotRetry(t *testing.T) {
 	if srv.count() != 1 {
 		t.Fatalf("calls = %d, want 1: an API key request must not recover a Claude Code version", srv.count())
 	}
-	if len(*waits) != 0 || len(rec.retryRecords()) != 0 {
-		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.retryRecords())
+	if len(*waits) != 0 || len(rec.RetryRecords()) != 0 {
+		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.RetryRecords())
 	}
 }
 
@@ -1139,8 +1128,8 @@ func TestAnthropicOAuthUnrelatedBadRequestDoesNotRetry(t *testing.T) {
 	if srv.count() != 1 {
 		t.Fatalf("calls = %d, want 1: a non-version 400 must not retry", srv.count())
 	}
-	if len(*waits) != 0 || len(rec.retryRecords()) != 0 {
-		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.retryRecords())
+	if len(*waits) != 0 || len(rec.RetryRecords()) != 0 {
+		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.RetryRecords())
 	}
 }
 
@@ -1175,7 +1164,7 @@ func TestAnthropicOAuthStreamVersionRejectionRetriesImmediately(t *testing.T) {
 	if len(*waits) != 0 {
 		t.Fatalf("waits = %v, want no backoff before the version recovery", *waits)
 	}
-	if retries := rec.retryRecords(); len(retries) != 0 {
+	if retries := rec.RetryRecords(); len(retries) != 0 {
 		t.Fatalf("retry metrics = %+v, want none for the immediate version recovery", retries)
 	}
 }
@@ -1193,8 +1182,8 @@ func TestAnthropicOAuthStreamSecondVersionRejectionReturnsHint(t *testing.T) {
 	if srv.count() != 2 {
 		t.Fatalf("calls = %d, want 2: only one version recovery is attempted", srv.count())
 	}
-	if len(*waits) != 0 || len(rec.retryRecords()) != 0 {
-		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.retryRecords())
+	if len(*waits) != 0 || len(rec.RetryRecords()) != 0 {
+		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.RetryRecords())
 	}
 }
 
@@ -1565,7 +1554,7 @@ func TestAnthropicStreamKeepsCacheCreationTiersAcrossUsageChunks(t *testing.T) {
 		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}}}`,
 		`{"type":"message_stop"}`,
 	)
-	rec := &recordingMetrics{}
+	rec := &testkit.MetricsRecorder{}
 	client := anthropicClient(hts.URL)
 	client.Metrics = rec
 	response, err := client.Stream(context.Background(), anthropicRequest(), nil)
@@ -1579,7 +1568,7 @@ func TestAnthropicStreamKeepsCacheCreationTiersAcrossUsageChunks(t *testing.T) {
 	if usage.PromptTokens != 2400 || usage.CacheWriteTokens != 300 || usage.CacheWrite5mTokens != 250 || usage.CacheWrite1hTokens != 50 {
 		t.Fatalf("usage = %+v, want the 5m/1h tiers kept while message_delta repeats zeros", usage)
 	}
-	calls := rec.callRecords()
+	calls := rec.CallRecords()
 	if len(calls) != 1 {
 		t.Fatalf("recorded calls = %d, want 1", len(calls))
 	}
@@ -1838,7 +1827,7 @@ func TestStreamDoesNotRetryAuthErrors(t *testing.T) {
 func TestStreamValidatesLikeComplete(t *testing.T) {
 	client := &llm.Client{
 		Providers: map[string]spec.Provider{"test": {BaseURL: "https://example.test/v1"}},
-		Keys:      keys{"test": testKey},
+		Keys:      testkit.Keys{"test": testkit.TestKey},
 	}
 	var nilCtx context.Context
 	if _, err := client.Stream(nilCtx, llm.ChatRequest{Provider: "test", Model: "m"}, nil); !errors.Is(err, llm.ErrNilContext) {
@@ -1852,98 +1841,6 @@ func TestStreamValidatesLikeComplete(t *testing.T) {
 	}
 }
 
-// recordingMetrics captures every metric event a client or failover walk emits.
-type recordingMetrics struct {
-	mu          sync.Mutex
-	calls       []metrics.CallRecord
-	retries     []metrics.RetryRecord
-	failover    []metrics.FailoverRecord
-	compactions []metrics.CompactionRecord
-	tools       []metrics.ToolRecord
-	scopes      []metrics.CallScope
-}
-
-func (m *recordingMetrics) recordScope(ctx context.Context) {
-	m.scopes = append(m.scopes, metrics.ScopeFromContext(ctx))
-}
-
-func (m *recordingMetrics) RecordCall(ctx context.Context, r metrics.CallRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.calls = append(m.calls, r)
-}
-
-func (m *recordingMetrics) RecordRetry(ctx context.Context, r metrics.RetryRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.retries = append(m.retries, r)
-}
-
-func (m *recordingMetrics) RecordFailover(ctx context.Context, r metrics.FailoverRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.failover = append(m.failover, r)
-}
-
-func (m *recordingMetrics) RecordCompaction(ctx context.Context, r metrics.CompactionRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.compactions = append(m.compactions, r)
-}
-
-func (m *recordingMetrics) RecordToolCall(ctx context.Context, r metrics.ToolRecord) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-	m.tools = append(m.tools, r)
-}
-
-func (m *recordingMetrics) RecordCacheTransition(ctx context.Context, _ metrics.CacheTransition) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.recordScope(ctx)
-}
-
-func (m *recordingMetrics) compactionRecords() []metrics.CompactionRecord {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.compactions)
-}
-
-func (m *recordingMetrics) toolRecords() []metrics.ToolRecord {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.tools)
-}
-
-func (m *recordingMetrics) scopeRecords() []metrics.CallScope {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.scopes)
-}
-
-func (m *recordingMetrics) callRecords() []metrics.CallRecord {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.calls)
-}
-
-func (m *recordingMetrics) retryRecords() []metrics.RetryRecord {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.retries)
-}
-
-func (m *recordingMetrics) failoverRecords() []metrics.FailoverRecord {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.failover)
-}
-
 func TestCompleteRecordsCallAndRetryMetrics(t *testing.T) {
 	srv, hts := newServer(t)
 	srv.statuses = []int{http.StatusTooManyRequests, http.StatusOK}
@@ -1954,20 +1851,20 @@ func TestCompleteRecordsCallAndRetryMetrics(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		return false
 	}
-	rec := &recordingMetrics{}
+	rec := &testkit.MetricsRecorder{}
 	client, _ := testClient(t, hts.URL, nil)
 	client.Metrics = rec
 	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "test", Model: "m"}); err != nil {
 		t.Fatal(err)
 	}
-	retries := rec.retryRecords()
+	retries := rec.RetryRecords()
 	if len(retries) != 1 {
 		t.Fatalf("retry records = %d, want 1", len(retries))
 	}
 	if retries[0].Reason != "rate_limit_429" || retries[0].Attempt != 1 || retries[0].StatusCode != 429 || retries[0].WaitDuration != 3*time.Second {
 		t.Fatalf("retry record = %+v, want one rate-limited retry after the Retry-After wait", retries[0])
 	}
-	calls := rec.callRecords()
+	calls := rec.CallRecords()
 	if len(calls) != 1 {
 		t.Fatalf("call records = %d, want exactly one per Complete", len(calls))
 	}
@@ -1989,21 +1886,21 @@ func TestCompleteRecordsCallAndRetryMetrics(t *testing.T) {
 func TestCompleteRecordsWastedTokensAndErrorOnFailure(t *testing.T) {
 	srv, hts := newServer(t)
 	srv.statuses = []int{http.StatusInternalServerError, http.StatusInternalServerError, http.StatusInternalServerError, http.StatusInternalServerError}
-	rec := &recordingMetrics{}
+	rec := &testkit.MetricsRecorder{}
 	client, _ := testClient(t, hts.URL, nil)
 	client.Metrics = rec
 	_, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "test", Model: "m", Messages: []llm.Message{{Role: "user", Content: strings.Repeat("x", 400)}}})
 	if err == nil {
 		t.Fatal("Complete succeeded on a server that always fails")
 	}
-	retries := rec.retryRecords()
+	retries := rec.RetryRecords()
 	if len(retries) != 3 {
 		t.Fatalf("retry records = %d, want 3", len(retries))
 	}
 	if retries[0].Reason != "server_5xx" || retries[0].StatusCode != 500 {
 		t.Fatalf("retry record = %+v, want server_5xx with status 500", retries[0])
 	}
-	calls := rec.callRecords()
+	calls := rec.CallRecords()
 	if len(calls) != 1 {
 		t.Fatalf("call records = %d, want exactly one failed call record", len(calls))
 	}
@@ -2031,14 +1928,14 @@ func TestStreamRecordsFailedCallWithTTFTAfterADelta(t *testing.T) {
 		// client reports once the delta has already reached the caller.
 		return true
 	}
-	rec := &recordingMetrics{}
+	rec := &testkit.MetricsRecorder{}
 	client, _ := testClient(t, hts.URL, nil)
 	client.Metrics = rec
 	_, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
 	if err == nil {
 		t.Fatal("Stream accepted a truncated stream")
 	}
-	calls := rec.callRecords()
+	calls := rec.CallRecords()
 	if len(calls) != 1 {
 		t.Fatalf("call records = %d, want exactly one stream call record", len(calls))
 	}
@@ -2074,21 +1971,21 @@ func (r *errReader) Read([]byte) (int, error) { return 0, r.err }
 func (r *errReader) Close() error             { return nil }
 
 func TestStreamRecordsStreamIdleRetry(t *testing.T) {
-	rec := &recordingMetrics{}
+	rec := &testkit.MetricsRecorder{}
 	client, _ := testClient(t, "https://example.test/v1", nil)
 	client.Doer = &idleThenStreamDoer{}
 	client.Metrics = rec
 	if _, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	retries := rec.retryRecords()
+	retries := rec.RetryRecords()
 	if len(retries) != 1 {
 		t.Fatalf("retry records = %d, want 1", len(retries))
 	}
 	if retries[0].Reason != "stream_idle" || retries[0].Attempt != 1 {
 		t.Fatalf("retry record = %+v, want a stream_idle retry on the first attempt", retries[0])
 	}
-	if calls := rec.callRecords(); len(calls) != 1 {
+	if calls := rec.CallRecords(); len(calls) != 1 {
 		t.Fatalf("call records = %d, want one record for the whole Stream", len(calls))
 	}
 }
@@ -2104,13 +2001,13 @@ func TestStreamRecordsSuccessfulCallWithTTFT(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		return reply(w, r)
 	}
-	rec := &recordingMetrics{}
+	rec := &testkit.MetricsRecorder{}
 	client, _ := testClient(t, hts.URL, nil)
 	client.Metrics = rec
 	if _, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	calls := rec.callRecords()
+	calls := rec.CallRecords()
 	if len(calls) != 1 {
 		t.Fatalf("call records = %d, want 1", len(calls))
 	}
@@ -2158,7 +2055,7 @@ func TestDeepSeekGetsReasoningBack(t *testing.T) {
 	srv.replies = []string{`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`}
 	client, _ := testClient(t, hts.URL, nil)
 	client.Providers["deepseek"] = spec.Provider{BaseURL: hts.URL, Tools: spec.BoolPtr(true)}
-	client.Keys = keys{"test": testKey, "deepseek": testKey}
+	client.Keys = testkit.Keys{"test": testkit.TestKey, "deepseek": testkit.TestKey}
 	history := []llm.Message{
 		{Role: "user", Content: "list ."},
 		{Role: "assistant", Reasoning: "I should list it.", ToolCalls: []llm.ToolCall{{ID: "call_1", Name: "ls", Arguments: `{"path":"."}`}}},

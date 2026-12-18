@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -69,7 +70,7 @@ func TestDiscoverWorkerRequestedModelMustBeListed(t *testing.T) {
 	ctx := context.Background()
 
 	_, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map", Model: "zai/not-listed"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, `model "zai/not-listed" is not an available model. Available: Worker models zai/glm-5.3-flash, zai/glm-5.4, ollama-cloud/mimo-v2.6-flash, opencode-go/mimo-v2.6-flash, ollama-cloud/kimi-k2.7-code, or opencode-go/deepseek-v4.1-flash; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium.`)
+	expectResultError(t, adapter.ToolResult{}, err, `model "zai/not-listed" is not an available model. Available: Worker models zai/glm-5.3-flash, zai/glm-5.4, ollama-cloud/mimo-v2.6-flash, opencode-go/mimo-v2.6-flash, ollama-cloud/kimi-k2.7-code, or opencode-go/deepseek-v4.1-flash; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium.`)
 	if calls := e.runner.Calls(); len(calls) != 0 {
 		t.Fatalf("a rejected request must dispatch nothing: %+v", calls)
 	}
@@ -82,7 +83,7 @@ func TestDiscoverWorkerRequestedModelMustBeListed(t *testing.T) {
 	}
 	e.useInventory(workerTestPiInventory(), defaultAgyListing+"glm-5.3-flash\tAlso on agy\n", testkit.TestPrefs())
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map", Model: "glm-5.3-flash"}, nil)
-	expectResultError(t, coding.ToolResult{}, err, `model "glm-5.3-flash" matches several available models; name it as provider/id: zai/glm-5.3-flash or antigravity/glm-5.3-flash`)
+	expectResultError(t, adapter.ToolResult{}, err, `model "glm-5.3-flash" matches several available models; name it as provider/id: zai/glm-5.3-flash or antigravity/glm-5.3-flash`)
 }
 
 func TestDiscoverWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
@@ -150,8 +151,8 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 	}
 
 	runner := &Runner{}
-	runner.Handler = func(Call) (coding.Result, error) {
-		return coding.Result{Code: 1, Killed: true}, nil
+	runner.Handler = func(Call) (adapter.Result, error) {
+		return adapter.Result{Code: 1, Killed: true}, nil
 	}
 	killed, err := coding.RunImplementer(ctx, runner, coding.WorkerConfig{AgentLoop: agentLoop(runner)}, &llm.Client{}, coding.ImplementInput{Key: "antigravity/gemini-x", Prompt: "prompt", Cwd: e.repo, Feed: quietFeed("antigravity/gemini-x")})
 	if !errors.Is(err, context.DeadlineExceeded) || killed.OK {

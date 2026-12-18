@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"net/http"
 	"os"
@@ -74,7 +75,7 @@ func (s *ConfigService) Providers() ([]ProviderStatus, error) {
 		provider, _ := spec.LookupProvider(cfg.Providers, name)
 		status := ProviderStatus{
 			Name:    name,
-			Label:   llm.ProviderLabel(name),
+			Label:   failover.ProviderLabel(name),
 			Kind:    provider.TransportKind(),
 			Command: provider.Command,
 			Args:    slices.Clone(provider.Args),

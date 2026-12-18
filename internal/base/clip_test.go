@@ -53,6 +53,27 @@ func TestFirstLine(t *testing.T) {
 	}
 }
 
+func TestOneLine(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want string
+	}{
+		{name: "single line", text: "one line", want: "one line"},
+		{name: "empty", text: "", want: ""},
+		{name: "newlines and tabs", text: "first\n\tsecond\r\nthird", want: "first second third"},
+		{name: "space runs and edges", text: "  first   second  ", want: "first second"},
+		{name: "unicode spaces", text: "first\u00a0second", want: "first second"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := base.OneLine(tt.text); got != tt.want {
+				t.Fatalf("OneLine(%q) = %q, want %q, so all white space collapses to single spaces", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestPlural(t *testing.T) {
 	tests := []struct {
 		n    int

@@ -6,17 +6,18 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 func TestToolSignaturesNameRequiredArgumentsFirstAndTheirChoices(t *testing.T) {
-	text := toolSignatures([]coding.MCPTool{{
+	text := toolSignatures([]mcp.Tool{{
 		Name:        "git_inspect",
 		InputSchema: json.RawMessage(`{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["status","diff","log","show"]},"paths":{"type":"array"},"limit":{"type":"integer"},"ref":{"type":"string"}}}`),
 	}, {Name: "workflow_ls", InputSchema: json.RawMessage(`{"type":"object"}`)},
-		{Name: "read_file", InputSchema: json.RawMessage(`{"type":"object"}`), Meta: coding.MCPToolMeta{AlwaysLoad: true}}})
+		{Name: "read_file", InputSchema: json.RawMessage(`{"type":"object"}`), Meta: mcp.ToolMeta{AlwaysLoad: true}}})
 	if strings.Contains(text, "read_file") {
 		t.Fatalf("signatures list a tool agy loads as a function:\n%s", text)
 	}
@@ -47,10 +48,10 @@ func TestAMixedFailoverGivesToolSignaturesOnlyToTheAgyAttempt(t *testing.T) {
 	mgr := newStaticRuntimeManager(t, poolDefaultKey, "api", "antigravity")
 	mgr.hosts["api"].SetScript(testkit.Script{NewSessionErr: "api down", NewSessionFail: 1})
 	host := newPoolHost(t, mgr)
-	host.opts.Models = coding.ModelConfig{Roles: map[spec.Role][]string{
+	host.opts.Models = spec.ModelConfig{Roles: map[spec.Role][]string{
 		spec.Primary: {"zai/glm-5", "antigravity/gemini-4-neon"},
 	}}
-	if _, err := host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
+	if _, err := host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
 	apiSessions := mgr.hosts["api"].Fake().NewSessions()
@@ -74,10 +75,10 @@ func TestAFailedAgyAttemptDoesNotLeakToolSignaturesToTheApiAttempt(t *testing.T)
 	mgr := newStaticRuntimeManager(t, poolDefaultKey, "api", "antigravity")
 	mgr.hosts["antigravity"].SetScript(testkit.Script{NewSessionErr: "agy down", NewSessionFail: 1})
 	host := newPoolHost(t, mgr)
-	host.opts.Models = coding.ModelConfig{Roles: map[spec.Role][]string{
+	host.opts.Models = spec.ModelConfig{Roles: map[spec.Role][]string{
 		spec.Primary: {"antigravity/gemini-4-neon", "zai/glm-5"},
 	}}
-	if _, err := host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
+	if _, err := host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(mgr.hosts["antigravity"].Fake().NewSessions()); got == 0 {

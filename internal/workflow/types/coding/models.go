@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strings"
@@ -43,7 +44,7 @@ func workerModelsFor(ctx context.Context, cfg spec.ModelConfig, reg *agent.Backe
 		models = append(models, spec.Model{Provider: provider, ID: id})
 	}
 	if len(models) == 0 {
-		return nil, errors.New(ErrNoWorkerModels + llm.InventoryWorkerHint)
+		return nil, errors.New(ErrNoWorkerModels + failover.InventoryWorkerHint)
 	}
 	return models, nil
 }

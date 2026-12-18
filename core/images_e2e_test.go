@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
@@ -85,16 +86,16 @@ func TestAgyWorkerSeesAnImageItReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := liveHost(t, dir, spec.ModelConfig{})
-	out, err := h.runAgentLoop(t.Context(), "antigravity/gemini-4-neon-medium", &llm.Loop{
+	out, err := h.runAgentLoop(t.Context(), "antigravity/gemini-4-neon-medium", &toolloop.Loop{
 		Client:       h.client(),
 		Stage:        spec.StageDiscover,
 		SystemPrompt: "You inspect files.",
 		Prompt:       "Read shot.png with read_file and report under '## Findings' the single color that fills it, in one word.",
 		Workspace:    dir,
-		Builtins:     []string{llm.ReadFileToolName},
-		Gate:         llm.AllowAll,
+		Builtins:     []string{toolloop.ReadFileToolName},
+		Gate:         toolloop.AllowAll,
 		Deadline:     5 * time.Minute,
-		OnEvent:      func(event llm.LoopEvent) { t.Logf("%s %s %.200s", event.Kind, event.Name, event.Text) },
+		OnEvent:      func(event toolloop.LoopEvent) { t.Logf("%s %s %.200s", event.Kind, event.Name, event.Text) },
 	})
 	t.Logf("%v\n%s", err, out.Markdown)
 	if err != nil {

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func slowJob(h *Host, id string, release <-chan struct{}) *bridgeJob {
@@ -207,7 +207,7 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 		}
 		results <- res.Text
 	}()
-	f.host.sendInput("use the v2 API instead", coding.SendOpts{DeliverAs: coding.DeliverAsSteer}, true)
+	f.host.sendInput("use the v2 API instead", spec.SendOpts{DeliverAs: DeliverAsSteer}, true)
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	select {
@@ -222,7 +222,7 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 		t.Fatal("the job must keep running after the agent is told about the message")
 	}
 
-	f.host.sendInput("also add a test", coding.SendOpts{DeliverAs: coding.DeliverAsSteer}, true)
+	f.host.sendInput("also add a test", spec.SendOpts{DeliverAs: DeliverAsSteer}, true)
 	close(release)
 	<-job.done
 	done, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-steer"}`), nil)
@@ -237,21 +237,21 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 func TestReadsMayJoinARunningReadButNotAChange(t *testing.T) {
 	f := newFixture(t, nil)
 	handler := &bridgeHandler{host: f.host}
-	if !handler.Parallel(llm.ReadFileToolName) || handler.Parallel(llm.BashToolName) || handler.Parallel(llm.EditFileToolName) || handler.Parallel(AskUserToolName) || !handler.Parallel(WaitToolName) {
+	if !handler.Parallel(toolloop.ReadFileToolName) || handler.Parallel(toolloop.BashToolName) || handler.Parallel(toolloop.EditFileToolName) || handler.Parallel(AskUserToolName) || !handler.Parallel(WaitToolName) {
 		t.Fatal("only tools that read may overlap")
 	}
 	release := make(chan struct{})
 	defer close(release)
 	job := slowJob(f.host, "reading", release)
 	job.parallel = true
-	if _, busy := handler.busy(llm.ReadFileToolName); busy {
+	if _, busy := handler.busy(toolloop.ReadFileToolName); busy {
 		t.Fatal("a read had to wait for another read")
 	}
-	if _, busy := handler.busy(llm.BashToolName); !busy {
+	if _, busy := handler.busy(toolloop.BashToolName); !busy {
 		t.Fatal("bash ran beside a read")
 	}
 	slowJob(f.host, "changing", release)
-	if _, busy := handler.busy(llm.ReadFileToolName); !busy {
+	if _, busy := handler.busy(toolloop.ReadFileToolName); !busy {
 		t.Fatal("a read ran beside a change")
 	}
 }

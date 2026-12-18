@@ -11,11 +11,10 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 // Models rarely write to memory on their own, however they are told to: they
@@ -164,7 +163,7 @@ func (h *Host) learnFromTurn() {
 }
 
 func (h *Host) learn(ctx context.Context, heard []string) error {
-	classifier := llm.NewScopeChecker(h.models(), h)
+	checker := classifier.NewScopeChecker(h.models(), h)
 	before := h.said.render()
 	var texts, lasting []string
 	for _, text := range heard {
@@ -172,10 +171,10 @@ func (h *Host) learn(ctx context.Context, heard []string) error {
 		texts = append(texts, text)
 	}
 	// Without a classifier, the model that writes it down strikes out alone.
-	stands, err := llm.Screen(texts, mayLast, func(found []string) ([]bool, error) {
+	stands, err := classifier.Screen(texts, mayLast, func(found []string) ([]bool, error) {
 		struck := make([]bool, len(found))
 		for i, text := range found {
-			keep, err := classifier.Lasting(ctx, before, text)
+			keep, err := checker.Lasting(ctx, before, text)
 			if err != nil {
 				return nil, err
 			}
@@ -183,7 +182,7 @@ func (h *Host) learn(ctx context.Context, heard []string) error {
 		}
 		return struck, nil
 	})
-	if err != nil && !errors.Is(err, llm.ErrNoClassifier) {
+	if err != nil && !errors.Is(err, classifier.ErrNoClassifier) {
 		h.log.Warn("memory: the classifier could not check what the user said", "error", err)
 	}
 	for i, ok := range stands {
@@ -198,13 +197,13 @@ func (h *Host) learn(ctx context.Context, heard []string) error {
 	if err != nil {
 		return err
 	}
-	h.judge(ctx, classifier, before, strings.Join(lasting, "\n\n"), &plan)
+	h.judge(ctx, checker, before, strings.Join(lasting, "\n\n"), &plan)
 	return h.keep(plan)
 }
 
 // judge has the decision model drop what is not worth keeping and set the
 // scope of the rest. Without one, the plan stays as it was written.
-func (h *Host) judge(ctx context.Context, classifier *llm.ScopeChecker, before, said string, plan *learnPlan) {
+func (h *Host) judge(ctx context.Context, checker *classifier.ScopeChecker, before, said string, plan *learnPlan) {
 	plan.Remember = plan.Remember[:min(len(plan.Remember), learnedItems)]
 	if len(plan.Remember) == 0 {
 		return
@@ -216,15 +215,15 @@ func (h *Host) judge(ctx context.Context, classifier *llm.ScopeChecker, before, 
 	rules := h.memoryRules()
 	known := make([]string, len(rules))
 	for i, r := range rules {
-		known[i] = oneLine(r.rule.Content)
+		known[i] = base.OneLine(r.rule.Content)
 	}
 	categories := make([][2]string, len(memory.Categories))
 	for i, c := range memory.Categories {
 		categories[i] = [2]string{c.Name, c.About}
 	}
-	rulings, err := classifier.JudgeMemories(ctx, llm.MemoryCase{Project: h.Cwd(), Before: before, Said: said, Known: known, Categories: categories, Proposed: texts})
+	rulings, err := checker.JudgeMemories(ctx, classifier.MemoryCase{Project: h.Cwd(), Before: before, Said: said, Known: known, Categories: categories, Proposed: texts})
 	if err != nil {
-		if !errors.Is(err, llm.ErrNoClassifier) {
+		if !errors.Is(err, classifier.ErrNoClassifier) {
 			h.log.Warn("memory: the decision model could not check what to remember", "error", err)
 		}
 		return
@@ -307,14 +306,14 @@ func (h *Host) keep(plan learnPlan) error {
 		h.Notify(LevelInfo, fmt.Sprintf(forgottenFmt, scopeTitle(one.Scope), one.Name))
 	}
 	for _, one := range plan.Remember[:min(len(plan.Remember), learnedItems)] {
-		name, content := memory.Slug(one.Name), clipBytes(oneLine(one.Content), learnedBytes)
+		name, content := memory.Slug(one.Name), clipBytes(base.OneLine(one.Content), learnedBytes)
 		if name == "" || content == "" || !memory.KnownCategory(one.Category) || one.Scope != memory.ScopeUser && one.Scope != memory.ScopeRepo {
 			continue
 		}
 		rule := memory.Rule{Name: name, Category: one.Category, Content: content}
 		for _, old := range h.memoryRules() {
 			if old.scope == one.Scope && old.rule.Name == name {
-				if oneLine(old.rule.Content) == content {
+				if base.OneLine(old.rule.Content) == content {
 					name = ""
 				}
 				// The paths it holds for were set on purpose.
@@ -332,8 +331,6 @@ func (h *Host) keep(plan learnPlan) error {
 	}
 	return errors.Join(errs...)
 }
-
-func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 func scopeTitle(scope string) string {
 	if scope == memory.ScopeUser {
@@ -386,8 +383,8 @@ func (h *Host) completeJSON(ctx context.Context, model, system, prompt string, s
 	provider, id, _ := strings.Cut(model, "/")
 	ctx, cancel := context.WithTimeout(ctx, awayTimeout)
 	defer cancel()
-	req := coding.CompleteRequest{
-		Model: coding.ModelRef{Provider: provider, ID: id}, SystemPrompt: system,
+	req := spec.CompleteRequest{
+		Model: spec.ModelRef{Provider: provider, ID: id}, SystemPrompt: system,
 		Messages: []spec.Message{{Role: "user", Content: prompt}}, MaxTokens: learnTokens, Reasoning: "low",
 	}
 	if schema != nil {

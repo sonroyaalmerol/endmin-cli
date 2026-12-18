@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -136,7 +137,7 @@ type GitHub interface {
 // AgentLoop does what loop.Run does, for a model that comes as an agent
 // process with a loop of its own, such as agy: the process gets the loop's
 // tools and no others. model is the model's key.
-type AgentLoop func(ctx context.Context, model string, loop *llm.Loop) (spec.StageOutput, error)
+type AgentLoop func(ctx context.Context, model string, loop *toolloop.Loop) (spec.StageOutput, error)
 
 // Driver runs one session of a workflow type. The host calls it on every
 // session event and routes the type's tools and commands to it.

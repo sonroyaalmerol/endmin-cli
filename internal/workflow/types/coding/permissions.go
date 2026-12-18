@@ -5,10 +5,11 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
@@ -42,13 +43,13 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: research | executing, Tools: []string{ToolDiscoverWorkerName}, Check: checkScout, Elsewhere: workflow.ErrWorkerResearchOnly},
 	access.Rule[gate]{In: access.Every, Tools: ResearchListTools, Check: checkList},
 	access.Rule[gate]{In: research | executing, Tools: ResearchWebTools},
-	access.Rule[gate]{In: access.Every, Tools: []string{llm.GitInspectToolName}},
+	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.GitInspectToolName}},
 	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always, Leaves: executing},
 	// The primary model only writes the run's own files; workers write code.
 	access.Rule[gate]{In: executing, Tools: []string{"edit", "write", "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},
 	// The model of a stage runs commands and checks; what they change in the
 	// project goes back, as the implementer changes code.
-	access.Rule[gate]{In: executing, Tools: []string{"bash", llm.GoCheckToolName}, Changes: access.Always},
+	access.Rule[gate]{In: executing, Tools: []string{"bash", toolloop.GoCheckToolName}, Changes: access.Always},
 	// Looking and drawing change nothing in the project; saving does.
 	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: []string{glossary.Name}, Check: onlyExecuteChanges(glossary.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossary.Changes, Leaves: executing},
@@ -58,7 +59,7 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 )
 
 // changes says whether a call changes something, rather than only looks.
-func changes(ev ToolCallEvent) bool {
+func changes(ev adapter.ToolCallEvent) bool {
 	return stageAccess.Changes(access.Call{Tool: ev.ToolName, Input: ev.Input})
 }
 
@@ -66,7 +67,7 @@ func changes(ev ToolCallEvent) bool {
 func StageTools(stage int) []string { return stageAccess.Offers(stage) }
 
 // decide is what the table says of a call of a run.
-func (e *Engine) decide(ctx context.Context, marker specpkg.Marker, ev ToolCallEvent) (*workflow.Block, map[string]any) {
+func (e *Engine) decide(ctx context.Context, marker specpkg.Marker, ev adapter.ToolCallEvent) (*workflow.Block, map[string]any) {
 	d := stageAccess.Decide(ctx, gate{e: e, marker: marker}, access.Call{Stage: marker.Stage, Tool: ev.ToolName, Input: ev.Input})
 	switch {
 	case d.OK():

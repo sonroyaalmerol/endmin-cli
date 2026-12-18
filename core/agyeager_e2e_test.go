@@ -9,7 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -47,7 +47,7 @@ func TestAgyCallsTheHotBridgeToolsAsFunctions(t *testing.T) {
 		case acp.ToolCallUpdate:
 			t.Logf("%s %s %s %s %.300s", event.Type, data.Name, data.Title, data.Status, data.RawOutput)
 			switch data.Name {
-			case "mcp_workflow_" + llm.ReadFileToolName:
+			case "mcp_workflow_" + toolloop.ReadFileToolName:
 				direct = true
 			case "call_mcp_tool":
 				indirect = true
@@ -81,14 +81,14 @@ func TestAgyWorkerCallsItsToolsAsFunctions(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := liveHost(t, dir, spec.ModelConfig{})
-	out, err := h.runAgentLoop(t.Context(), e2eAgyModel(), &llm.Loop{
+	out, err := h.runAgentLoop(t.Context(), e2eAgyModel(), &toolloop.Loop{
 		Client:       h.client(),
 		Stage:        spec.StageImplement,
 		SystemPrompt: "You implement small changes.",
 		Prompt:       "Change nothing. Read word.txt with read_file and report the word it holds under '## Changes', and 'none' under '## Checks'.",
 		Workspace:    dir,
-		Builtins:     []string{llm.ReadFileToolName},
-		Gate:         llm.AllowAll,
+		Builtins:     []string{toolloop.ReadFileToolName},
+		Gate:         toolloop.AllowAll,
 		Deadline:     3 * time.Minute,
 	})
 	t.Logf("%v\n%s", err, out.Markdown)

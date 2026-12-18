@@ -18,9 +18,13 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -105,14 +109,14 @@ type Engine struct {
 	look *frontend.Look
 	// overNote is what the next stage is told of a handoff that was too long.
 	overNote string
-	runner   Runner
+	runner   adapter.Runner
 	cfg      Config
 	agentDir string
 	store    workflow.Store
 	discover *DiscoverWorker
 	impl     *ImplementWorker
 	verify   verifier
-	ledger   *llm.FailoverLedger
+	ledger   *failover.Ledger
 
 	mu             sync.Mutex
 	fastWindowMu   sync.Mutex
@@ -132,13 +136,13 @@ type Engine struct {
 	stopScope   atomic.Pointer[context.CancelFunc]
 }
 
-func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
+func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engine {
 	agentDir := cfg.AgentDir
 	if agentDir == "" && host != nil {
 		agentDir = host.AgentDir()
 	}
 	if runner == nil {
-		runner = ExecRunner{}
+		runner = execrun.Runner{}
 	}
 	if doer == nil {
 		doer = llm.DefaultDoer()
@@ -168,7 +172,7 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		store:          deps.Store,
 		discover:       NewDiscoverWorker(deps),
 		impl:           NewImplementWorker(deps),
-		ledger:         llm.NewFailoverLedger(nil),
+		ledger:         failover.NewLedger(nil),
 		handoffRejects: map[string]int{},
 		baselines:      map[string]workflow.CheckReport{},
 	}
@@ -178,7 +182,7 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 
 // asker is nil without a host, so that a worker without one refuses risky
 // commands.
-func asker(host spec.Host) llm.Asker {
+func asker(host spec.Host) toolloop.Asker {
 	if host == nil {
 		return nil
 	}
@@ -205,11 +209,11 @@ func (e *Engine) asker() risk.Asker {
 
 func ScreenshotDir(agentDir string) string { return browser.ScreenshotDir(browserDir(agentDir)) }
 
-func Describe(models spec.ModelConfig) Description {
-	return Description{Tools: toolSpecs(models), Commands: commandSpecs()}
+func Describe(models spec.ModelConfig) adapter.Description {
+	return adapter.Description{Tools: toolSpecs(models), Commands: commandSpecs()}
 }
 
-func (e *Engine) Describe() Description {
+func (e *Engine) Describe() adapter.Description {
 	desc := Describe(e.cfg.ModelConfig())
 	marker, live := e.liveMarker()
 	if !live {
@@ -229,7 +233,7 @@ func (e *Engine) Describe() Description {
 	return desc
 }
 
-func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate Update) (ToolResult, error) {
+func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate adapter.Update) (adapter.ToolResult, error) {
 	switch tool {
 	case ToolWorkflowStart:
 		return e.workflowStart(ctx, params)
@@ -254,26 +258,26 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolWorkflowEvidence:
 		return e.workflowEvidence(ctx, params)
 	case glossarytool.Name:
-		return glossarytool.Run(ctx, glossarytool.Deps{Root: glossary.Root(projectRoot(e.host)), Env: e.cfg.Env, Judge: llm.NewScopeChecker(e.cfg.ModelConfig(), e.host), Asker: e.asker()}, params, onUpdate)
+		return glossarytool.Run(ctx, glossarytool.Deps{Root: glossary.Root(projectRoot(e.host)), Env: e.cfg.Env, Judge: classifier.NewScopeChecker(e.cfg.ModelConfig(), e.host), Asker: e.asker()}, params, onUpdate)
 	case design.Name:
 		text, images, err := e.studio.Tool().Call(ctx, params)
 		if err != nil {
 			if ctx.Err() != nil {
-				return ToolResult{}, ctx.Err()
+				return adapter.ToolResult{}, ctx.Err()
 			}
-			return ToolResult{Text: err.Error(), IsError: true}, nil
+			return adapter.ToolResult{Text: err.Error(), IsError: true}, nil
 		}
-		return ToolResult{Text: text, Images: images}, nil
+		return adapter.ToolResult{Text: text, Images: images}, nil
 	case browser.Name:
 		text, images, err := e.browser.Tool().Call(ctx, params)
 		if err != nil {
 			if ctx.Err() != nil {
-				return ToolResult{}, ctx.Err()
+				return adapter.ToolResult{}, ctx.Err()
 			}
-			return ToolResult{Text: err.Error(), IsError: true}, nil
+			return adapter.ToolResult{Text: err.Error(), IsError: true}, nil
 		}
 		e.look.Browsed(string(params))
-		return ToolResult{Text: text, Images: images}, nil
+		return adapter.ToolResult{Text: text, Images: images}, nil
 	case ToolMemoryRead:
 		return memorytool.Read(e.cfg.Memory, params)
 	case ToolMemoryWrite:
@@ -293,7 +297,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolDiscoverWorkerName:
 		var p DiscoverParams
 		if err := json.Unmarshal(params, &p); err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		if reviewWorkerCall(p) {
 			p.Evidence = e.reviewEvidenceFor(ctx, p.RunID)
@@ -306,7 +310,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolImplementWorkerName:
 		var p ImplementParams
 		if err := json.Unmarshal(params, &p); err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		if p.RunID == "" {
 			if marker, live := e.liveMarker(); live {
@@ -333,7 +337,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolRefineWorkerName:
 		var p RefineParams
 		if err := json.Unmarshal(params, &p); err != nil {
-			return ToolResult{}, err
+			return adapter.ToolResult{}, err
 		}
 		if p.RunID == "" {
 			if marker, live := e.liveMarker(); live {
@@ -341,7 +345,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			}
 		}
 		if lines, small := e.smallChange(ctx, p.RunID); small {
-			return ToolResult{Text: fmt.Sprintf(RefineSkippedFmt, lines)}, nil
+			return adapter.ToolResult{Text: fmt.Sprintf(RefineSkippedFmt, lines)}, nil
 		}
 		pass := e.watchPass(ctx, p.RunID)
 		res, err := e.impl.Refine(ctx, p, onUpdate)
@@ -349,7 +353,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		e.recordImplementResult(p.RunID, err != nil || res.IsError)
 		return res, err
 	}
-	return ToolResult{}, fmt.Errorf(ErrUnknownToolFmt, tool)
+	return adapter.ToolResult{}, fmt.Errorf(ErrUnknownToolFmt, tool)
 }
 
 func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
@@ -423,49 +427,7 @@ func (e *Engine) setHandoffReady(sessionID string) {
 	e.host.DropSteering()
 }
 
-type (
-	Host             = spec.Host
-	ModelRef         = spec.ModelRef
-	Marker           = spec.Marker
-	Model            = spec.Model
-	Current          = spec.Current
-	SendOpts         = spec.SendOpts
-	Entry            = spec.Entry
-	NewSessionSpec   = spec.NewSessionSpec
-	Message          = spec.Message
-	CompleteRequest  = spec.CompleteRequest
-	CompleteResponse = spec.CompleteResponse
-	ContentBlock     = spec.ContentBlock
-	ToolCall         = spec.ToolCall
-	Block            = workflow.Block
-	Doer             = llm.Doer
-	ModelConfig      = spec.ModelConfig
-	MCPHandler       = llm.MCPHandler
-	MCPTool          = llm.MCPTool
-	MCPToolMeta      = llm.MCPToolMeta
-	MCPResult        = llm.MCPResult
-	MCPServerInfo    = llm.MCPServerInfo
-)
-
-const (
-	MarkerType        = workflow.MarkerType
-	WorkerReceiptType = workflow.WorkerReceiptType
-
-	StageResearch  = workflow.StageResearch
-	StageDesign    = workflow.StageDesign
-	StagePlan      = workflow.StagePlan
-	StageExecute   = workflow.StageExecute
-	DriverProvider = spec.DriverProvider
-)
-
-var (
-	DefaultDoer = llm.DefaultDoer
-	Load        = spec.LoadModelConfig
-	MCPServe    = llm.MCPServe
-	StageMarker = workflow.StageMarker
-)
-
-func (e *Engine) OnResume(ctx context.Context, ev ResumeEvent) bool {
+func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 	e.resetRuntimeState()
 	e.syncSession()
 	marker, ok := workflow.StageMarker(e.host)
@@ -570,12 +532,12 @@ func (e *Engine) preExecuteBlock(marker spec.Marker, tool string) *workflow.Bloc
 }
 
 var (
-	NativeTools       = []string{"read", "edit", "write", "bash", "ls", "grep", "find", "read_file", "glob_files", "grep_search", llm.GitInspectToolName, llm.GoCheckToolName}
+	NativeTools       = []string{"read", "edit", "write", "bash", "ls", "grep", "find", "read_file", "glob_files", "grep_search", toolloop.GitInspectToolName, toolloop.GoCheckToolName}
 	ResearchWebTools  = []string{"web_enable", "web_search", "fetch_content", "get_search_content", "source_check", "ollama_web_search", "ollama_web_fetch"}
 	ResearchListTools = []string{"grep", "find", "ls", "glob_files", "grep_search"}
 )
 
-func ToolSets(desc Description) (all, active []string) {
+func ToolSets(desc adapter.Description) (all, active []string) {
 	all = slices.Concat(NativeTools, stageAccess.Tools())
 	active = slices.Concat(NativeTools, EveryStage)
 	for _, spec := range desc.Tools {
@@ -723,8 +685,8 @@ func browserApprover(host spec.Host) browser.Approver {
 	return host
 }
 
-func toolSpecs(models spec.ModelConfig) []ToolSpec {
-	return []ToolSpec{
+func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
+	return []adapter.ToolSpec{
 		{
 			Name:        browser.Name,
 			Label:       "Use a web browser",
@@ -900,8 +862,8 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 	}
 }
 
-func commandSpecs() []CommandSpec {
-	return []CommandSpec{
+func commandSpecs() []adapter.CommandSpec {
+	return []adapter.CommandSpec{
 		{Name: CmdWorkflow, Description: workflow.CmdWorkflowDesc},
 		{Name: CmdWorkflowBegin, Description: workflow.CmdWorkflowBeginDesc},
 		{Name: CmdWorkflowNext, Description: workflow.CmdWorkflowNextDesc},
@@ -935,7 +897,7 @@ type scopeTurnState struct {
 	drifts   int
 }
 
-func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev ToolCallEvent) *workflow.Block {
+func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev adapter.ToolCallEvent) *workflow.Block {
 	cfg := e.cfg.ModelConfig().ScopeConfig()
 	if e.cfg.ScopeTurn == nil || cfg.Mode == spec.ScopeOff || fastBreakerAllowed(ev.ToolName) {
 		return nil
@@ -1017,7 +979,7 @@ func (e *Engine) handedOff(marker spec.Marker) bool {
 	return err == nil && saved.Stage == marker.Stage && saved.Outcome != ""
 }
 
-func (e *Engine) recordScopeCall(marker spec.Marker, ev ToolCallEvent, every int) (string, bool) {
+func (e *Engine) recordScopeCall(marker spec.Marker, ev adapter.ToolCallEvent, every int) (string, bool) {
 	entry := scopeCallEntry(ev)
 	e.scopeMu.Lock()
 	defer e.scopeMu.Unlock()
@@ -1116,7 +1078,7 @@ func (e *Engine) scopeState(marker spec.Marker) *scopeTurnState {
 	return st
 }
 
-func scopeCallEntry(ev ToolCallEvent) string {
+func scopeCallEntry(ev adapter.ToolCallEvent) string {
 	line := ev.ToolName
 	if len(ev.Input) > 0 {
 		if data, err := json.Marshal(ev.Input); err == nil {

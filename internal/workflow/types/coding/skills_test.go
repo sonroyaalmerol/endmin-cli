@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -101,7 +102,7 @@ func TestEveryWorkerGetsTheGuidanceForItsRole(t *testing.T) {
 	run := store.RunDir("run-guide1")
 	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
 	writeRun(t, store, filepath.Join(run, "task.md"), "Fix the retry\n")
-	e.runner.Handler = func(call Call) (coding.Result, error) {
+	e.runner.Handler = func(call Call) (adapter.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
 			return OK(""), nil
 		}

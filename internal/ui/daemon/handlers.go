@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/core/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
@@ -213,7 +213,7 @@ func (c *conn) handleRPC(method string, p wire.RPCParams) error {
 		opts := c.s.opts.RPC
 		opts.Model = p.Model
 		c.wg.Go(func() {
-			err := core.ServeRPCOn(ctx, r, rpcOut{c}, core.CoreRPC(c.s.opts.Core), opts)
+			err := rpc.ServeOn(ctx, r, rpcOut{c}, rpc.ForCore(c.s.opts.Core), opts)
 			if err != nil && ctx.Err() == nil {
 				c.s.log.Debug("daemon: json-rpc", "error", err)
 			}

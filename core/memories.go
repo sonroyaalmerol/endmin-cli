@@ -65,7 +65,7 @@ func (h *Host) memoryItems() ([]memoryItem, error) {
 	for _, r := range rules {
 		scope, rule := r.scope, r.rule
 		out = append(out, memoryItem{
-			label:  fmt.Sprintf("[%s · %s] %s", scopeTitle(scope), cmp.Or(rule.Category, "other"), base.Clip(oneLine(rule.Content), memoryShown)),
+			label:  fmt.Sprintf("[%s · %s] %s", scopeTitle(scope), cmp.Or(rule.Category, "other"), base.Clip(base.OneLine(rule.Content), memoryShown)),
 			text:   rule.Content,
 			forget: func() error { return h.mem.DeleteRule(scope, rule.Name) },
 		})

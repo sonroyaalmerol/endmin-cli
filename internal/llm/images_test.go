@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func pngOf(t *testing.T, w, h int) []byte {
@@ -53,7 +55,7 @@ func TestImagesGoOnTheWireOfBothDialects(t *testing.T) {
 		{Role: "tool", ToolCallID: "b", Content: "the image b.png:", Images: []llm.Image{img}},
 	}
 	srv, hts := newServer(t)
-	client := &llm.Client{Providers: map[string]spec.Provider{"p": {BaseURL: hts.URL}}, Keys: keys{"p": testKey}}
+	client := &llm.Client{Providers: map[string]spec.Provider{"p": {BaseURL: hts.URL}}, Keys: testkit.Keys{"p": testkit.TestKey}}
 	if _, err := client.Complete(t.Context(), llm.ChatRequest{Provider: "p", Model: "m", Messages: messages}); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +82,7 @@ func TestAModelThatCannotSeeGetsADescriptionWithContext(t *testing.T) {
 		`{"error":{"message":"this model does not support image input"}}`,
 		`{"choices":[{"message":{"role":"assistant","content":"A login form; the Submit button is disabled and red text says Password required."},"finish_reason":"stop"}]}`,
 	}
-	client := &llm.Client{Providers: map[string]spec.Provider{"p": {BaseURL: hts.URL}}, Keys: keys{"p": testKey}, Vision: []string{"p/seer"}}
+	client := &llm.Client{Providers: map[string]spec.Provider{"p": {BaseURL: hts.URL}}, Keys: testkit.Keys{"p": testkit.TestKey}, Vision: []string{"p/seer"}}
 	img := llm.Image{MediaType: "image/png", Data: pngOf(t, 8, 8)}
 	req := llm.ChatRequest{Provider: "p", Model: "blind-" + t.Name(), Messages: []llm.Message{{Role: "user", Content: "why can't I log in?", Images: []llm.Image{img}}}}
 	if _, err := client.Complete(t.Context(), req); err != nil {
@@ -118,12 +120,12 @@ func TestReadFileShowsImages(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "shot.png"), pngOf(t, 10, 10), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tools, err := llm.WorkspaceTools(dir)
+	tools, err := toolloop.WorkspaceTools(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tool := range tools {
-		if tool.Name != llm.ReadFileToolName {
+		if tool.Name != toolloop.ReadFileToolName {
 			continue
 		}
 		text, images, err := tool.Call(t.Context(), json.RawMessage(`{"path":"shot.png"}`))

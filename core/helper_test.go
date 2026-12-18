@@ -13,7 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 type hostFixture struct {
@@ -80,11 +80,11 @@ func writeLine(conn net.Conn, value any) error {
 }
 
 func appendReceipt(host *Host, stage string) error {
-	marker, ok := coding.StageMarker(host)
+	marker, ok := workflow.StageMarker(host)
 	if !ok {
 		return fmt.Errorf("no stage marker")
 	}
-	host.AppendEntry(coding.WorkerReceiptType, map[string]any{
+	host.AppendEntry(workflow.WorkerReceiptType, map[string]any{
 		"runId":    marker.ID,
 		"stage":    stage,
 		"artifact": marker.ID + "-" + stage + ".md",

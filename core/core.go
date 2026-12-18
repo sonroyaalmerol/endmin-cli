@@ -19,8 +19,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -447,7 +450,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		hostOpts.Previews = c.opts.previews.For(run.id, append([]string{cwd}, addDirs...))
 	}
 	if c.opts.settings != nil {
-		client := llm.NewWebClient()
+		client := toolloop.NewWebClient()
 		client.Env = settings.EnvFunc(c.opts.settings, c.settingEnv())
 		hostOpts.ModelConfig = c.liveModelConfig
 		hostOpts.Secrets = c.opts.settings
@@ -532,11 +535,11 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, default
 	return run, nil
 }
 
-func (c *Core) runner() Runner {
+func (c *Core) runner() adapter.Runner {
 	if c.opts.runner != nil {
 		return c.opts.runner
 	}
-	var base Runner
+	var base adapter.Runner
 	if env := c.env(); env != nil {
 		base = ExecRunner(env)
 	}
@@ -545,7 +548,7 @@ func (c *Core) runner() Runner {
 	// mutating the process PATH.
 	if agyPath := strings.TrimSpace(c.opts.agyPath); agyPath != "" {
 		if base == nil {
-			base = coding.ExecRunner{}
+			base = execrun.Runner{}
 		}
 		return agyPathRunner{base: base, agyPath: agyPath}
 	}
@@ -555,11 +558,11 @@ func (c *Core) runner() Runner {
 // agyPathRunner points every `agy` invocation at the configured binary path and
 // forwards every other command unchanged to base.
 type agyPathRunner struct {
-	base    Runner
+	base    adapter.Runner
 	agyPath string
 }
 
-func (r agyPathRunner) Run(ctx context.Context, name string, args []string, opts coding.RunOpts, onLine func(string)) (coding.Result, error) {
+func (r agyPathRunner) Run(ctx context.Context, name string, args []string, opts adapter.RunOpts, onLine func(string)) (adapter.Result, error) {
 	if name == "agy" {
 		name = r.agyPath
 	}
@@ -573,7 +576,7 @@ func (c *Core) AgyCatalog() *spec.AgyCatalog {
 	c.agyCatalogOnce.Do(func() {
 		runner := c.runner()
 		if runner == nil {
-			runner = coding.ExecRunner{}
+			runner = execrun.Runner{}
 		}
 		c.agyCatalog = coding.NewAgyCatalog(runner)
 	})
@@ -1225,7 +1228,7 @@ var (
 // ErrPrimaryModel reports that the primary model pool has no runnable model, so
 // the run cannot start at all.
 type ErrPrimaryModel struct {
-	Attempts []llm.FailoverAttempt
+	Attempts []failover.Attempt
 }
 
 func (e *ErrPrimaryModel) Error() string {
@@ -1234,7 +1237,7 @@ func (e *ErrPrimaryModel) Error() string {
 	}
 	msg := "Primary model: no runnable model"
 	if len(e.Attempts) > 0 {
-		msg += " — " + llm.FailoverFmtAttempts(e.Attempts)
+		msg += " — " + failover.FmtAttempts(e.Attempts)
 	}
 	return msg
 }
@@ -1289,9 +1292,9 @@ type options struct {
 	env                []string
 	envSet             bool
 	starter            acp.Starter
-	runner             Runner
+	runner             adapter.Runner
 	noInstalls         bool
-	doer               Doer
+	doer               llm.Doer
 	metrics            *metrics.Collector
 	pricing            spec.ModelInfoer
 }
@@ -1418,7 +1421,7 @@ func WithStarter(starter acp.Starter) Option {
 	return func(o *options) { o.starter = starter }
 }
 
-func WithRunner(runner Runner) Option {
+func WithRunner(runner adapter.Runner) Option {
 	return func(o *options) { o.runner = runner }
 }
 
@@ -1430,7 +1433,7 @@ func WithModelInput(stages ...modelio.Middleware) Option {
 	}
 }
 
-func WithDoer(doer Doer) Option {
+func WithDoer(doer llm.Doer) Option {
 	return func(o *options) { o.doer = doer }
 }
 
@@ -1496,8 +1499,8 @@ const (
 	ModeAcceptEdits = "accept-edits"
 )
 
-func stageOf(entries []coding.Entry) (int, bool) {
-	marker, ok := coding.StageMarker(entrySet(entries))
+func stageOf(entries []spec.Entry) (int, bool) {
+	marker, ok := endminworkflow.StageMarker(entrySet(entries))
 	if !ok {
 		return 0, false
 	}
@@ -1509,19 +1512,19 @@ func stageLabel(stage int, live bool) string {
 		return ""
 	}
 	switch stage {
-	case coding.StageResearch:
+	case endminworkflow.StageResearch:
 		return "research"
-	case coding.StageDesign:
+	case endminworkflow.StageDesign:
 		return "design"
-	case coding.StagePlan:
+	case endminworkflow.StagePlan:
 		return "plan"
-	case coding.StageExecute:
+	case endminworkflow.StageExecute:
 		return "execute"
 	}
 	return ""
 }
 
-type entrySet []coding.Entry
+type entrySet []spec.Entry
 
 func (e entrySet) CustomEntries(customType string) []json.RawMessage {
 	var out []json.RawMessage
