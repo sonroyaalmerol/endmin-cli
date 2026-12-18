@@ -103,8 +103,10 @@ func (s *ConfigService) appendAPIModels(ctx context.Context, cfg spec.ModelConfi
 		}
 		ids := listing.Models
 		// A provider that does not list its models, as MiniMax, has them
-		// in models.dev; one that turns the key down has not.
-		if len(ids) == 0 && listing.Err != "HTTP 401" && listing.Err != "HTTP 403" {
+		// in models.dev; one that turns the key down has not. The Claude OAuth
+		// token may be refused by the list endpoint while the subscription
+		// still serves its models, so claude-oauth always takes the fallback.
+		if len(ids) == 0 && (listing.Provider == spec.ProviderClaudeOAuth || (listing.Err != "HTTP 401" && listing.Err != "HTTP 403")) {
 			if chat := known.Chat(listing.Provider); len(chat) > 0 {
 				ids, listing.Err = chat, ""
 			}

@@ -19,6 +19,7 @@ import (
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -1230,6 +1231,67 @@ func TestAProviderThatListsNoModelsHasThoseOfModelsDev(t *testing.T) {
 	models := catalogOf(t, "minimax", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })
 	if len(models) == 0 || models[0].Provider != "minimax" || models[0].Name == "" {
 		t.Fatalf("models = %+v", models)
+	}
+}
+
+func TestClaudeOAuthFallsBackToModelsDevEvenWhenListingIsRefused(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(fmt.Sprintf("HTTP %d", status), func(t *testing.T) {
+			models := catalogOf(t, spec.ProviderClaudeOAuth, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+			})
+			want := modelsdev.Default().Chat(spec.ProviderClaudeOAuth)
+			if len(want) == 0 {
+				t.Fatal("models.dev knows no claude-oauth models")
+			}
+			ids := make([]string, 0, len(models))
+			for _, model := range models {
+				ids = append(ids, model.ID)
+				if model.Provider != spec.ProviderClaudeOAuth {
+					t.Fatalf("provider = %q, want %q", model.Provider, spec.ProviderClaudeOAuth)
+				}
+				if model.Name == "" {
+					t.Fatalf("model %s has no name from models.dev", model.ID)
+				}
+			}
+			for _, id := range want {
+				if !slices.Contains(ids, spec.ProviderClaudeOAuth+"/"+id) {
+					t.Fatalf("ids = %v, missing models.dev's %s", ids, id)
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeOAuthLiveListingWinsOverModelsDev(t *testing.T) {
+	models := catalogOf(t, spec.ProviderClaudeOAuth, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `{"data":[{"id":"claude-live-only"}]}`)
+	})
+	if len(models) != 1 || models[0].ID != spec.ProviderClaudeOAuth+"/claude-live-only" || models[0].Provider != spec.ProviderClaudeOAuth {
+		t.Fatalf("models = %+v, want only the live claude-live-only", models)
+	}
+}
+
+func TestAForbiddenAPIKeyProviderStillReportsTheFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	store := open(t, t.TempDir())
+	doc := fmt.Sprintf(`{"providers":{"anthropic":{"baseURL":%q,"apiKeyEnv":"THE_KEY"}}}`, server.URL)
+	if err := store.SetModelConfig([]byte(doc)); err != nil {
+		t.Fatal(err)
+	}
+	s := settings.NewConfigService(store, t.TempDir(), t.TempDir(), nil)
+	s.Getenv = func(name string) string {
+		if name == "THE_KEY" {
+			return "sk-test"
+		}
+		return ""
+	}
+	models, err := s.Catalog(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "anthropic: HTTP 403") {
+		t.Fatalf("Catalog = %v, %v, want the anthropic HTTP 403 failure", models, err)
 	}
 }
 
