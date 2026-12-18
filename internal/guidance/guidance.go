@@ -196,7 +196,7 @@ func (g *Guide) Skills() []Skill {
 	if g == nil {
 		return nil
 	}
-	all := discover(g.roots())
+	all := withBuiltins(discover(g.roots()))
 	if _, allow := g.selection(); allow != nil {
 		all = slices.DeleteFunc(all, func(s Skill) bool { return !slices.Contains(allow, s.Name) })
 	}
@@ -347,7 +347,7 @@ func (g *Guide) agentFiles() []string {
 func (g *Guide) catalog(paths bool) string {
 	var visible []Skill
 	for _, s := range g.Skills() {
-		if !s.ModelHidden {
+		if !s.ModelHidden && !(paths && s.Builtin()) {
 			visible = append(visible, s)
 		}
 	}
@@ -413,6 +413,12 @@ func (g *Guide) Read(name, path string) (string, error) {
 	}
 	if path == "" {
 		path = skillFile
+	}
+	if s.Builtin() {
+		if filepath.Clean(filepath.FromSlash(path)) != skillFile {
+			return "", fmt.Errorf("the skill %s comes with endmin and has no other files", s.Name)
+		}
+		return "<skill_content name=\"" + s.Name + "\">\n" + strings.TrimSpace(s.text().String()) + "\n</skill_content>", nil
 	}
 	file := filepath.Join(s.Dir, filepath.FromSlash(path))
 	resolved, err := filepath.EvalSymlinks(file)

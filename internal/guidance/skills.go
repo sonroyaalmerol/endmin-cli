@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -44,7 +46,14 @@ type Skill struct {
 	// Arguments name the positional arguments of a slash command, so the
 	// body can use $name.
 	Arguments []string
+
+	// text is the body of a skill that comes with the harness, which has no
+	// folder.
+	text func() prompt.Text
 }
+
+// Builtin says whether the skill comes with the harness.
+func (s Skill) Builtin() bool { return s.text != nil }
 
 type root struct {
 	dir      string

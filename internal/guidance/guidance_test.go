@@ -63,7 +63,9 @@ func newFixture(t *testing.T) fixture {
 func names(skills []Skill) string {
 	var out []string
 	for _, s := range skills {
-		out = append(out, s.Name+"="+s.Description)
+		if !s.Builtin() {
+			out = append(out, s.Name+"="+s.Description)
+		}
 	}
 	return strings.Join(out, "; ")
 }
@@ -185,7 +187,9 @@ func TestTheSkillSelectionFollowsTheSettings(t *testing.T) {
 	names := func() []string {
 		var out []string
 		for _, s := range guide.Skills() {
-			out = append(out, s.Name)
+			if !s.Builtin() {
+				out = append(out, s.Name)
+			}
 		}
 		return out
 	}
@@ -289,5 +293,25 @@ func TestSkillsOfEveryFolderUpToTheRoot(t *testing.T) {
 	skill(t, filepath.Join(f.repo, "svc", ".claude", "skills"), "svc-deploy", "name: svc-deploy\ndescription: Deploys the service")
 	if _, ok := f.guide.Skill("svc-deploy"); !ok {
 		t.Fatal("a skill of the folder the session works in was not found")
+	}
+}
+
+func TestBuiltinSkillsRunAndGiveWayToTheUsers(t *testing.T) {
+	home := t.TempDir()
+	guide := New(Config{Home: home})
+	s, ok := guide.Skill("unslop")
+	if !ok || !s.Builtin() || !s.ModelHidden {
+		t.Fatalf("unslop = %+v, %v", s, ok)
+	}
+	body, ok := guide.Invoke("unslop", "the README")
+	if !ok || !strings.Contains(body, "Straight quotes.") || !strings.Contains(body, "ARGUMENTS: the README") {
+		t.Fatalf("invoked:\n%s", body)
+	}
+	if _, err := guide.Read("unslop", "other.md"); err == nil {
+		t.Fatal("a built-in skill served a file it does not have")
+	}
+	skill(t, filepath.Join(home, ".agents", "skills"), "unslop", "name: unslop\ndescription: mine")
+	if s, _ := guide.Skill("unslop"); s.Builtin() || s.Description != "mine" {
+		t.Fatalf("the user's own unslop lost to the built-in: %+v", s)
 	}
 }
