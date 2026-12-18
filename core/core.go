@@ -1114,7 +1114,7 @@ func (r *Run) attachRuntime(ctx context.Context, rt *agent.Runtime) error {
 		defer cancel()
 		return errors.Join(ErrClosed, rt.Close(closeCtx))
 	}
-	sub := rt.Subscribe()
+	sub := rt.SubscribeStream()
 	r.runtimeSub = append(r.runtimeSub, sub)
 	r.runtimes = append(r.runtimes, rt)
 	r.mu.Unlock()

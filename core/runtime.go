@@ -619,7 +619,7 @@ func (h *Host) subscribe(hr *hostRuntime, rt *agent.Runtime) {
 	if rt == nil {
 		return
 	}
-	sub := rt.Subscribe()
+	sub := rt.SubscribeStream()
 	hr.setSub(sub)
 	if !h.spawn(func() {
 		defer base.Recover(func(err error) { h.emitError(h.SessionID(), err.Error()) })

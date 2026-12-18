@@ -1288,3 +1288,23 @@ func TestResolveUnderMatchesAFullResolve(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamDrainsBurstInOrder(t *testing.T) {
+	b := base.NewBus[int](1)
+	stream := b.SubscribeStream()
+	defer stream.Unsubscribe()
+	slow := b.SubscribeStream()
+	for i := range 5000 {
+		b.Publish(i)
+	}
+	b.Close()
+	slow.Unsubscribe()
+	for i := range 5000 {
+		if got, ok := <-stream.Events(); !ok || got != i {
+			t.Fatalf("got %d open=%t, want %d", got, ok, i)
+		}
+	}
+	if _, ok := <-stream.Events(); ok {
+		t.Fatal("stream still open")
+	}
+}

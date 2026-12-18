@@ -325,6 +325,9 @@ func (r *Runtime) Subscribe() *Subscription {
 	return r.bus.Subscribe()
 }
 
+// SubscribeStream is for active consumers that must receive every text chunk.
+func (r *Runtime) SubscribeStream() *Subscription { return r.bus.SubscribeStream() }
+
 func (r *Runtime) Session(id string) (*Session, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

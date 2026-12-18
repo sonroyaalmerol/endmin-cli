@@ -51,7 +51,7 @@ func (r *Run) Attach() ([]Event, *Subscription) {
 	if len(r.stretch) > 0 {
 		events[len(events)-1].Data = agent.TextChunk{Content: acp.TextBlock(string(r.stretch))}
 	}
-	return events, r.bus.Subscribe()
+	return events, r.bus.SubscribeStream()
 }
 
 // record keeps event for Attach. Text streamed in pieces is kept as one
