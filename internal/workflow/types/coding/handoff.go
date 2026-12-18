@@ -364,7 +364,7 @@ func (e *Engine) reviseStage(marker spec.Marker, reason string) error {
 	}); err != nil {
 		return err
 	}
-	if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(workflow.ReviseNoteFmt, workflow.Stages[marker.Stage].Label, reason)); err != nil {
+	if _, err := e.store.AppendNote(marker.ID, workflow.OverridesNote, fmt.Sprintf(workflow.ReviseNoteFmt, workflow.Stages[marker.Stage].Label, reason)); err != nil {
 		return err
 	}
 	e.host.SendUserMessage(e.reviseText(marker, reason), spec.SendOpts{})

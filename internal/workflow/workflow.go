@@ -250,6 +250,10 @@ func BindStageWorker(marker spec.Marker, params *WorkerParams) *Block {
 // there: a stored copy with that hash is unedited and may be upgraded.
 const briefBucket = "briefs"
 
+// OverridesNote is the run note that holds what the operator said while the
+// run was paused or escalated.
+const OverridesNote = "overrides.md"
+
 // shippedBriefs are the briefs shipped before the store recorded what it
 // seeded, so those stores can still tell a stock copy from an edited one.
 var shippedBriefs = map[string][]string{
@@ -420,7 +424,7 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 			}
 		case base == RedoNote(stage):
 			redo = p
-		case base == "overrides.md":
+		case base == OverridesNote:
 			overrides = append(overrides, p)
 		case base == "fast-stop.md":
 			fastStop = p

@@ -447,7 +447,7 @@ func (e *Engine) beginOnInput(marker specpkg.Marker, ev adapter.InputEvent) (ada
 	if !operatorText(ev, text) || len(e.host.CustomEntries(workflow.StageStartedType)) > 0 || e.host.Current() == nil {
 		return adapter.InputResult{}, false
 	}
-	if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
+	if _, err := e.store.AppendNote(marker.ID, workflow.OverridesNote, fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
 		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
 		return adapter.InputResult{}, false
 	}
@@ -471,7 +471,7 @@ func (e *Engine) resumeOnInput(marker specpkg.Marker, ev adapter.InputEvent) {
 	if err != nil || !(saved.Escalated || (saved.Paused && saved.Outcome != "")) {
 		return
 	}
-	if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
+	if _, err := e.store.AppendNote(marker.ID, workflow.OverridesNote, fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
 		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
 		return
 	}
