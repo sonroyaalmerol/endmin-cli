@@ -147,8 +147,16 @@ func serveOnce(args []string) (err error) {
 		agyPath = settings.FindAgy(agyPath)
 	}
 	serveCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go servePprof(serveCtx, logger)
+	var profiles sync.WaitGroup
+	profiles.Add(1)
+	go func() {
+		defer profiles.Done()
+		servePprof(serveCtx, logger)
+	}()
+	defer func() {
+		cancel()
+		profiles.Wait()
+	}()
 	place := &tailnetPlace{ctx: serveCtx, store: store, agentDir: agentDir, log: logger}
 	defer base.JoinErr(&err, func() error {
 		cancel()

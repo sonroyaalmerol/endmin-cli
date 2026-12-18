@@ -869,7 +869,7 @@ func (b *antigravityBackend) withAgyAccount(ctx context.Context, agentDir, chose
 		return nil, fmt.Errorf("resolve the agent directory: %w", err)
 	}
 	if ctx == nil {
-		ctx = context.Background()
+		return nil, fmt.Errorf("backend: %s: nil context", b.name)
 	}
 	key := slug
 	if key == "" {

@@ -299,13 +299,19 @@ func (h *Host) answerForUser(ctx context.Context, request uiRequest) (uiAnswer, 
 		return uiAnswer{}, false
 	}
 	askCtx, stop := context.WithCancel(ctx)
-	defer stop()
+	var watcher sync.WaitGroup
+	watcher.Add(1)
 	go func() {
+		defer watcher.Done()
 		select {
 		case <-back:
 			stop()
 		case <-askCtx.Done():
 		}
+	}()
+	defer func() {
+		stop()
+		watcher.Wait()
 	}()
 	choice, reason, err := h.askPrimary(askCtx, request)
 	select {
