@@ -31,8 +31,8 @@ tools it does not allow and says why: change course instead of retrying.
 - End the stage with {{tool "workflow_handoff"}} (`markdown`, `outcome`), then end your turn: the
   harness opens the next stage. A refused handoff names every problem; fix them and call
   it again.
-- Outcomes: Research `advance`, `fast`, `done` (nothing to change) or `blocked`; Design and
-  Plan `advance` or `blocked`; Execute `done` or `blocked`. `blocked` means the approach
+- Outcomes: Research {{outcomes "research"}}, where `done` means nothing to change; Design
+  {{outcomes "design"}}; Plan {{outcomes "plan"}}; Execute {{outcomes "execute"}}. `blocked` means the approach
   cannot work: record the evidence, and a recovery pass looks for another one.
 - `fast` (Research only) skips Design and Plan. Use it whenever the change is small and
   concrete: root cause and change known, at most about {{.FastFiles}} files, no new interfaces, schemas or

@@ -8,7 +8,4 @@ Build on what the design found: read only what it does not say, such as exact ca
 
 Save `plan.md` (about {{.HandoffKiB}} KiB; a longer one is accepted, with a warning): the ordered steps with paths, lines, acceptance criteria and checks, and whatever of the design Execute needs, since it gets only this handoff. Reference paths, symbols and short specifications instead of pasting code, and never merge distinct steps to save space. Outcome: `advance`; `blocked` only when the design cannot be planned, with the reason.
 
-## Output
-
-- Headings: Steps, Verification, Risks
-- Outcomes: advance, blocked
+{{output "plan"}}

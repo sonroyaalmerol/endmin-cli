@@ -32,7 +32,4 @@ Structure the chosen approach into small increments that a human can review inde
 
 Save `design.md` (about {{.HandoffKiB}} KiB; a longer one is accepted, with a warning) with the chosen design, the decisions, its increments and their ordering, the paths, lines and signatures from research that Plan needs (Plan gets only this handoff), risks, and acceptance criteria. Do not plan individual edits or change project files. Outcome: `advance`; `blocked` only when research lacks evidence required for any safe design, naming exactly what Research must establish.
 
-## Output
-
-- Headings: Approach, Decisions, Alternatives, Risks, Acceptance criteria
-- Outcomes: advance, blocked
+{{output "design"}}

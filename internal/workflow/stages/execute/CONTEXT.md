@@ -18,7 +18,4 @@ When the work taught something the next run needs and the project does not tell,
 
 Finish with {{tool "workflow_handoff"}} (about {{.HandoffKiB}} KiB; a longer one is accepted, with a warning): what changed, exact files, checks and results, review findings and how each was resolved, deviations (every accepted regression, and each `TODO`, stub or silent error handler that stays, with its file), remaining risks, and the commits. Outcome: `done` after an implemented, reviewed, verified change: a reviewer of its own then checks the whole change against the task and the plan, and when it finds work left the handoff comes back with its findings, which you fix through the worker or answer under `## Deviations`; `blocked` when the approach cannot be implemented safely or no implementation model is available: have the worker undo its partial edits, and record the evidence and what another approach must solve.
 
-## Output
-
-- Headings: Changes, Checks, Deviations, Remaining risks
-- Outcomes: done, blocked
+{{output "execute"}}

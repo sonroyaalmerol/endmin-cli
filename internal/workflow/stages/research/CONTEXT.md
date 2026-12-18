@@ -12,7 +12,4 @@ Save `research.md`: findings, evidence by path and line with the signatures that
 
 Outcome: `fast` when the change is small and concrete (see the routing prompt), with a `## Plan` heading of files, exact changes and checks; `done` when the task needs no change; `advance` when an approach must still be chosen; `blocked` only when nothing can be found out.
 
-## Output
-
-- Headings: Findings, Evidence, Open questions
-- Outcomes: advance, fast, done, blocked
+{{output "research"}}
