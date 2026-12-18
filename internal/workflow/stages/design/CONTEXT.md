@@ -15,6 +15,17 @@ A design is only as good as the choices under it, and the user knows things no f
 
 Record every decision under `## Decisions`, one line each: the question, the answer, and who decided it (the user, or you and why). A task with nothing open says so in a line.
 
+## Decide each abstraction
+
+Every interface, type, package, layer, generic helper, option or extension point the design adds is a decision, and so is every one it leaves out. Weigh each one on the code as it is, not on futures nobody asked for:
+
+1. **Reuse first.** When the project already has an abstraction for this, from research or {{tool "code_impact"}}, use it. Add a new one only when the existing one would have to be bent to fit: a flag, a special case or a method only one caller uses. Then say whether to change it or to leave it and write the new code beside it.
+2. **Abstract only what varies today.** Add an abstraction when two or more concrete uses exist in this change or the code already there, or when it marks a real boundary: I/O, a process, a network or an outside service, or a seam a test in this change needs. One use plus "we might need it later" is not enough: write the concrete code, and name the point at which it would be worth abstracting.
+3. **Make it pay for itself.** An abstraction is right when its callers get simpler and the code behind it can change without them changing. When a reader has to open it to understand any caller, or it only forwards to one thing, it is wrong: inline it.
+4. **Mind what it costs to undo.** An abstraction others will depend on, such as an exported API, a data format or a plugin point, is hard to take back. Choosing one of those is an open decision to settle with the user as described above. Internal ones you decide yourself.
+
+Put each one in `## Decisions` as its own line: what it is, abstract or concrete, and the rule above that decided it. Show in Alternatives the shape you rejected: more abstract or less.
+
 ## Increments
 
 Structure the chosen approach into small increments that a human can review independently: each increment covers one cohesive concern, names the interfaces and dependency order between increments, and keeps its diff limited to a few closely related files. Avoid monolithic designs that only work as one indivisible change. Place new files in a nested layout: directories grouped by subject, named so that the path alone says what each file is for, never a file added to a directory that is already crowded.
