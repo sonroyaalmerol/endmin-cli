@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -141,5 +143,41 @@ func TestTheLinesOfANewFileCanBeCited(t *testing.T) {
 	cited := DiffCitations(newFileDiff("cache/cache.go", []byte("package cache\n\nfunc Get() int { return 1 }\n")))
 	if !cited["cache/cache.go:1"] || !cited["cache/cache.go:3"] || cited["cache/cache.go:4"] {
 		t.Fatalf("lines 1 to 3 of the new file should be citable and no more, got %v", cited)
+	}
+}
+
+func TestTheReviewerJudgesWhereThePrinciplesMayBeBroken(t *testing.T) {
+	e, marker, calls := verifying(t, spec.OutcomeApprove)
+	e.impl.deps.rules.begin(t.Context(), marker.ID, e.host.Cwd())
+	writeFile(t, e.host.Cwd(), "cache/load.go", "package cache\n\nfunc load() {\n\tdefer func() { recover() }()\n}\n")
+	e.host.AppendEntry(workflow.WorkerReceiptType, map[string]any{"runId": marker.ID, "stage": "implement", "artifact": "report.md", "model": "m"})
+	handOff(t, e, doneHandoff)
+	prompt := (*calls)[0].prompt
+	if !strings.Contains(prompt, "cache/load.go:4 principle fix-root-causes") || !strings.Contains(prompt, "# Fix Root Causes") {
+		t.Fatalf("the reviewer was not given the candidate and its principle:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "# Attack the Premise") {
+		t.Fatalf("the reviewer got a principle no candidate names:\n%s", prompt)
+	}
+}
+
+func TestTheSecondReturnAsksToTestThePremise(t *testing.T) {
+	e, _, _ := verifying(t, spec.OutcomeChanges, spec.OutcomeChanges)
+	if res := handOff(t, e, doneHandoff); strings.Contains(res.Text, "Attack the Premise") {
+		t.Fatalf("the first return already questions the premise: %s", res.Text)
+	}
+	if res := handOff(t, e, doneHandoff); !strings.Contains(res.Text, "# Attack the Premise") {
+		t.Fatalf("the second return should ask to test the premise: %s", res.Text)
+	}
+}
+
+func writeFile(t *testing.T, dir, name, text string) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

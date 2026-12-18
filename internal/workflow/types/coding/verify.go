@@ -8,10 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -54,7 +57,7 @@ func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome 
 	if diff == "" {
 		return "", markdown, nil
 	}
-	verdict, report, err := e.verify(ctx, marker.ID, e.verifyPrompt(marker.ID), VerifyInput{Handoff: markdown, Diff: diff}, onUpdate)
+	verdict, report, err := e.verify(ctx, marker.ID, e.verifyPrompt(marker.ID)+e.principleCandidates(ctx, marker.ID), VerifyInput{Handoff: markdown, Diff: diff}, onUpdate)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", "", err
@@ -82,10 +85,43 @@ func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome 
 			return "", withVerification(markdown, fmt.Sprintf(VerifyUnresolvedFmt, MaxVerifyReturns, report)), nil
 		}
 		e.host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyVerifyReturnFmt, returns, MaxVerifyReturns))
-		return fmt.Sprintf(VerifyReturnFmt, returns, MaxVerifyReturns, report), "", nil
+		refusal := fmt.Sprintf(VerifyReturnFmt, returns, MaxVerifyReturns, report)
+		if returns >= premiseReturns {
+			refusal += fmt.Sprintf(VerifyPremiseFmt, strings.TrimSpace(principles.Text(principles.AttackPremise).String()))
+		}
+		return refusal, "", nil
 	}
 	e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyVerifySkippedFmt, VerifyNoVerdict))
 	return "", withVerification(markdown, fmt.Sprintf(VerifySkippedFmt, VerifyNoVerdict+"\n\n"+report)), nil
+}
+
+// premiseReturns is how many returns from verification mean that as many
+// fixes failed the same gate, which is when the premise they share is
+// suspect.
+const premiseReturns = 2
+
+// principleCandidates are the places of the run's change that a fixed check
+// found may break a principle, with the text of each principle they name, for
+// the reviewer to judge; empty without any.
+func (e *Engine) principleCandidates(ctx context.Context, runID string) string {
+	var found []codecheck.Finding
+	var named []string
+	for _, f := range e.impl.deps.rules.findings(ctx, runID) {
+		if name := f.Principle(); name != "" {
+			found = append(found, f)
+			if !slices.Contains(named, name) {
+				named = append(named, name)
+			}
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	texts := make([]string, len(named))
+	for i, name := range named {
+		texts[i] = strings.TrimSpace(principles.Text(name).String())
+	}
+	return fmt.Sprintf(VerifyPrinciplesFmt, codecheck.List(found), strings.Join(texts, "\n\n"))
 }
 
 // reviewHandoff is the engine's verifier: the review worker, on the Reviewer
