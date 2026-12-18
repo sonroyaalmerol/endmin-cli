@@ -58,10 +58,17 @@ type MCPTool struct {
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
 	Annotations MCPAnnotations  `json:"annotations,omitzero"`
+	Meta        MCPToolMeta     `json:"_meta,omitzero"`
 }
 
 type MCPAnnotations struct {
 	ReadOnly bool `json:"readOnlyHint,omitempty"`
+}
+
+// MCPToolMeta carries client hints. agy serves client MCP tools only through
+// call_mcp_tool unless a tool asks to be loaded as a function of its own.
+type MCPToolMeta struct {
+	AlwaysLoad bool `json:"antigravity/alwaysLoad,omitempty"`
 }
 
 type MCPResult struct {

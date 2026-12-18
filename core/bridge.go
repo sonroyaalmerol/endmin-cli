@@ -231,6 +231,7 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 	tools := make([]coding.MCPTool, 0, len(names))
 	for _, name := range names {
 		if spec, ok := specs[name]; ok {
+			spec.Meta.AlwaysLoad = slices.Contains(eagerToolNames, name)
 			tools = append(tools, spec)
 			b.schemas.Store(name, spec.InputSchema)
 		}

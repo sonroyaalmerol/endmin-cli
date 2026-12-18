@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -337,8 +338,13 @@ func TestAgentSpecDescribesWorkflowMCPServer(t *testing.T) {
 			t.Fatalf("agent body lacks %q:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "mcp_workflow_") {
-		t.Fatalf("agent body names a legacy tool prefix:\n%s", body)
+	if !strings.Contains(body, "`mcp_workflow_<tool>`") {
+		t.Fatalf("agent body does not name the eager tools' prefix:\n%s", body)
+	}
+	for _, name := range eagerToolNames {
+		if !strings.Contains(body, name) {
+			t.Fatalf("agent body does not name the eager tool %s:\n%s", name, body)
+		}
 	}
 }
 
@@ -587,4 +593,35 @@ func TestACommandOfTheModelInExecuteChangesNothing(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(host.Cwd(), "new.txt")); !os.IsNotExist(err) {
 		t.Fatalf("a new file stayed: %v", err)
 	}
+}
+
+func TestBridgeLoadsOnlyTheHotToolsEagerly(t *testing.T) {
+	f := newFixture(t, nil)
+	var eager []string
+	eagerBytes := 0
+	for _, tool := range (&bridgeHandler{host: f.host}).Tools() {
+		if !tool.Meta.AlwaysLoad {
+			continue
+		}
+		eager = append(eager, tool.Name)
+		data, err := json.Marshal(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"_meta":{"antigravity/alwaysLoad":true}`) {
+			t.Fatalf("eager tool %s lacks the agy hint: %s", tool.Name, data)
+		}
+		eagerBytes += len(data)
+	}
+	slices.Sort(eager)
+	want := slices.Sorted(slices.Values(eagerToolNames))
+	if !slices.Equal(eager, want) {
+		t.Fatalf("eager tools = %v, want %v", eager, want)
+	}
+	// agy drops eager schemas past its 20,000-token customization budget,
+	// which skills and rules share; stay well inside it.
+	if eagerBytes > 40_000 {
+		t.Fatalf("eager tool schemas take %d bytes, past the budget", eagerBytes)
+	}
+	t.Logf("eager tool schemas: %d bytes", eagerBytes)
 }
