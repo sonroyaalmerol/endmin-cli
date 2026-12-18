@@ -495,8 +495,7 @@ func BuiltinPresets() []Preset {
 			"When unsure, take the safest option, record it in the handoff, and continue."),
 		family("google", []string{"google/*", "*gemini*"},
 			"A summary is not completion; always finish by calling workflow_handoff.",
-			"The stage contract and its do-not rules override any generic planning or approval instructions; never wait for user approval.",
-			"Call endmin tools using their exact names and argument keys from ## Tool arguments."),
+			"The stage contract and its do-not rules override any generic planning or approval instructions; never wait for user approval."),
 	}
 }
 

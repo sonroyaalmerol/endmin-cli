@@ -477,7 +477,7 @@ func TestGooglePresetGuidance(t *testing.T) {
 			t.Fatalf("%s/%s preset = %q, want google", tc.provider, tc.id, preset.Name)
 		}
 		lines := strings.Join(preset.KickoffExtra, "\n")
-		for _, want := range []string{"workflow_handoff", "never wait for user approval", "## Tool arguments"} {
+		for _, want := range []string{"workflow_handoff", "never wait for user approval"} {
 			if !strings.Contains(lines, want) {
 				t.Fatalf("%s/%s google preset lacks %q: %q", tc.provider, tc.id, want, preset.KickoffExtra)
 			}
