@@ -4,6 +4,7 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,7 +50,8 @@ const (
 	ErrOp           = "memory: op must be set or delete."
 	ErrInstructions = "memory: the instructions are the user's own, which only they change with /instructions. Keep a rule instead."
 	ErrCategory     = "memory: a rule needs a category: code, design, workflow, systems or decisions."
-	ErrPayload      = "memory: the payload does not match the target."
+	ErrRulePayload  = `memory: a rule payload is an object {"name", "category", "content", "globs"}, and needs a name.`
+	ErrTopicPayload = `memory: a topic payload is an object {"slug", "title", "content"}, and needs a slug.`
 )
 
 type memoryReadParams struct {
@@ -60,6 +62,7 @@ type memoryReadParams struct {
 
 type memoryRulePayload struct {
 	Name     string   `json:"name,omitempty"`
+	Slug     string   `json:"slug,omitempty"`
 	Category string   `json:"category,omitempty"`
 	Globs    []string `json:"globs,omitempty"`
 	Content  string   `json:"content,omitempty"`
@@ -67,6 +70,7 @@ type memoryRulePayload struct {
 
 type memoryTopicPayload struct {
 	Slug    string `json:"slug,omitempty"`
+	Name    string `json:"name,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Content string `json:"content,omitempty"`
 }
@@ -232,12 +236,12 @@ func writeMemoryTarget(store *memory.Store, scope, target, op string, payload js
 	switch target {
 	case memoryTargetRules:
 		var rule memoryRulePayload
-		if err := json.Unmarshal(payload, &rule); err != nil {
-			return "", errors.New(ErrPayload)
+		if err := decodePayload(payload, &rule); err != nil {
+			return "", errors.New(ErrRulePayload)
 		}
-		name := strings.TrimSpace(rule.Name)
+		name := strings.TrimSpace(cmp.Or(rule.Name, rule.Slug))
 		if name == "" {
-			return "", errors.New(ErrPayload)
+			return "", errors.New(ErrRulePayload)
 		}
 		if op == memoryOpDelete {
 			if err := store.DeleteRule(scope, name); err != nil {
@@ -259,12 +263,12 @@ func writeMemoryTarget(store *memory.Store, scope, target, op string, payload js
 		return detail + ".", nil
 	}
 	var topic memoryTopicPayload
-	if err := json.Unmarshal(payload, &topic); err != nil {
-		return "", errors.New(ErrPayload)
+	if err := decodePayload(payload, &topic); err != nil {
+		return "", errors.New(ErrTopicPayload)
 	}
-	slug := memory.Slug(topic.Slug)
+	slug := memory.Slug(cmp.Or(topic.Slug, topic.Name))
 	if slug == "" {
-		return "", errors.New(ErrPayload)
+		return "", errors.New(ErrTopicPayload)
 	}
 	if op == memoryOpDelete {
 		if err := store.DeleteTopic(scope, slug); err != nil {
@@ -277,6 +281,16 @@ func writeMemoryTarget(store *memory.Store, scope, target, op string, payload js
 		return "", err
 	}
 	return fmt.Sprintf("Saved the %s topic %q; it is now in the memory index.", scope, slug), nil
+}
+
+// decodePayload takes the payload as an object or as that object encoded in a
+// JSON string, which the schema allows and models send.
+func decodePayload(payload json.RawMessage, into any) error {
+	var text string
+	if json.Unmarshal(payload, &text) == nil {
+		payload = json.RawMessage(text)
+	}
+	return json.Unmarshal(payload, into)
 }
 
 // WorkerRead is the worker-facing read-only memory tool. Workers never get

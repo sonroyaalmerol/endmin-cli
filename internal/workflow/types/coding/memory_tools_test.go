@@ -67,6 +67,28 @@ func TestMemoryToolsReadAndWriteTheStore(t *testing.T) {
 	}
 }
 
+// TestMemoryWriteTakesAPayloadEncodedInAString: models send the payload object
+// as a JSON string, which the schema allows.
+func TestMemoryWriteTakesAPayloadEncodedInAString(t *testing.T) {
+	e := newEnv(t)
+	for _, args := range []string{
+		`{"scope":"repo","target":"topic","op":"set","payload":"{\"slug\": \"hindsight-engine\", \"title\": \"Hindsight\", \"content\": \"Rules load disabled.\"}"}`,
+		`{"scope":"repo","target":"topic","payload":"{\"name\": \"package-layout\", \"content\": \"Nested by owner.\"}"}`,
+		`{"scope":"repo","target":"rule","payload":"{\"slug\": \"layout\", \"category\": \"code\", \"content\": \"Nest packages.\"}"}`,
+	} {
+		res, err := e.execute(coding.ToolMemoryWrite, args)
+		must(t, err)
+		if res.IsError {
+			t.Fatalf("write %s = %+v", args, res)
+		}
+	}
+	res, err := e.execute(coding.ToolMemoryRead, `{"scope":"repo","target":"index"}`)
+	must(t, err)
+	if !strings.Contains(res.Text, "hindsight-engine") || !strings.Contains(res.Text, "package-layout") {
+		t.Fatalf("index = %q, want both topics", res.Text)
+	}
+}
+
 func TestMemoryToolsRejectBadArguments(t *testing.T) {
 	e := newEnv(t)
 	cases := []struct {
@@ -80,6 +102,8 @@ func TestMemoryToolsRejectBadArguments(t *testing.T) {
 		{coding.ToolMemoryRead, `{"scope":"repo","target":"topic","topic":"missing"}`, `no repo topic named "missing"`},
 		{coding.ToolMemoryWrite, `{"scope":"repo","target":"index","payload":"x"}`, memorytool.ErrTarget},
 		{coding.ToolMemoryWrite, `{"scope":"repo","target":"topic","op":"append","payload":{"slug":"x"}}`, memorytool.ErrOp},
+		{coding.ToolMemoryWrite, `{"scope":"repo","target":"topic","payload":{"content":"no slug"}}`, memorytool.ErrTopicPayload},
+		{coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":"not json"}`, memorytool.ErrRulePayload},
 		{coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"x","category":"code","content":"` + strings.Repeat("a", memory.MaxRuleContentBytes+1) + `"}}`, "larger than"},
 	}
 	for _, tc := range cases {
