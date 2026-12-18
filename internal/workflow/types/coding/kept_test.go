@@ -100,13 +100,22 @@ func TestChangesOutsideThePlanAreExplained(t *testing.T) {
 	if again := e.checkPlanned(t.Context(), marker.ID); again != "" {
 		t.Fatalf("the same file was reported twice: %q", again)
 	}
-	if problem := e.unexplained(marker, "## Changes\nx\n## Deviations\nNone.\n"); !strings.Contains(problem, "internal/other.go") {
+	if problem := e.unexplained(marker, workflow.OutcomeDone, "## Changes\nx\n## Deviations\nNone.\n"); !strings.Contains(problem, "internal/other.go") {
 		t.Fatalf("an unexplained change was accepted: %q", problem)
 	}
-	if problem := e.unexplained(marker, "## Deviations\n- internal/other.go: the cache needed a helper.\n## Remaining risks\nnone\n"); problem != "" {
+	if problem := e.unexplained(marker, workflow.OutcomeDone, "## Deviations\n- internal/other.go: the cache needed a helper.\n## Remaining risks\nnone\n"); problem != "" {
 		t.Fatal(problem)
 	}
-	if problem := e.unexplained(Marker{ID: marker.ID, Stage: workflow.StagePlan}, ""); problem != "" {
+	if problem := e.unexplained(marker, workflow.OutcomeDone, "## Deviations\n- `internal/`: helpers the cache needed.\n"); problem != "" {
+		t.Fatalf("a directory that holds the file: %q", problem)
+	}
+	if problem := e.unexplained(marker, workflow.OutcomeDone, "## Deviations\n- internal/cache.go grew a helper.\n"); problem == "" {
+		t.Fatal("a file in the same directory explained another")
+	}
+	if problem := e.unexplained(marker, workflow.OutcomeBlocked, ""); problem != "" {
+		t.Fatalf("a blocked handoff is held to explaining: %q", problem)
+	}
+	if problem := e.unexplained(Marker{ID: marker.ID, Stage: workflow.StagePlan}, workflow.OutcomeDone, ""); problem != "" {
 		t.Fatal("another stage is held to Execute's rule")
 	}
 }

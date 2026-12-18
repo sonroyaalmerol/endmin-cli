@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	slashpath "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -39,7 +40,7 @@ const (
 	unplannedFmt      = "\n\nThe implementer changed files the plan does not name: %s. Before Execute hands off, say under ## Deviations why each was changed, or have refine_worker undo it."
 	baselineFailedFmt = "\n\nWhat the project held before the implementer ran could not be noted (%v), so files changed before the run may be counted as its changes."
 	touchedFailedFmt  = "\n\nWhat the implementer changed could not be noted (%v), so files changed meanwhile outside the run may be counted as its changes."
-	unexplainedFmt    = "Not saved: the handoff does not explain changes outside the plan. Name each of these files under ## Deviations with why it changed, or undo it with refine_worker first: %s"
+	unexplainedFmt    = "Not saved: the handoff does not explain changes outside the plan. Name each of these files, or a directory that holds them such as `internal/ui/`, under ## Deviations with why it changed, or undo it with refine_worker first: %s"
 )
 
 // Changed puts back what a call of the stage's model changed and may not
@@ -254,6 +255,26 @@ func named(plan, file string) bool {
 	return strings.Contains(plan, file) || strings.Contains(plan, filepath.Base(file))
 }
 
+// namedDir says whether text names a directory that holds file, written as a
+// path of its own that ends in a slash, such as `internal/ui/`.
+func namedDir(text, file string) bool {
+	for dir := slashpath.Dir(file); dir != "." && dir != "/"; dir = slashpath.Dir(dir) {
+		for at := 0; ; {
+			i := strings.Index(text[at:], dir+"/")
+			if i < 0 {
+				break
+			}
+			start, end := at+i, at+i+len(dir)+1
+			if (start == 0 || strings.ContainsRune(" \t\n`(,", rune(text[start-1]))) &&
+				(end == len(text) || strings.ContainsRune(" \t\n`),.;:*", rune(text[end]))) {
+				return true
+			}
+			at = end
+		}
+	}
+	return false
+}
+
 func (e *Engine) unplanned(run string) []string {
 	data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(run), unplannedNote))
 	if err != nil {
@@ -263,15 +284,16 @@ func (e *Engine) unplanned(run string) []string {
 }
 
 // unexplained says what an Execute handoff leaves unexplained of the changes
-// outside the plan.
-func (e *Engine) unexplained(marker Marker, markdown string) string {
-	if marker.Stage != workflow.StageExecute {
+// outside the plan. A blocked handoff explains nothing: it is the way out
+// when the run cannot go on.
+func (e *Engine) unexplained(marker Marker, outcome workflow.Outcome, markdown string) string {
+	if marker.Stage != workflow.StageExecute || outcome == workflow.OutcomeBlocked {
 		return ""
 	}
 	deviations := section(markdown, "Deviations")
 	var missing []string
 	for _, file := range e.unplanned(marker.ID) {
-		if !named(deviations, file) {
+		if !named(deviations, file) && !namedDir(deviations, file) {
 			missing = append(missing, file)
 		}
 	}

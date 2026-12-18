@@ -1186,7 +1186,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fastReturnLabel(saved)); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
-	if problem := e.unexplained(marker, p.Markdown); problem != "" {
+	if problem := e.unexplained(marker, outcome, p.Markdown); problem != "" {
 		return ToolResult{Text: problem, IsError: true}, nil
 	}
 	problem, commitNote := e.commitProblem(ctx, marker, outcome, p.Markdown)
