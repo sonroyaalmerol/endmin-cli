@@ -129,8 +129,8 @@ func Tool(deps Deps) toolkit.Tool {
 	a := &applier{deps: deps}
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:  Name,
-			Label: "Apply a change plan",
+			Name:        Name,
+			Label:       "Apply a change plan",
 			Description: description.Text().String(),
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["title","steps"],"properties":{` +
 				`"title":{"type":"string","description":"What the plan achieves, in one line"},` +
