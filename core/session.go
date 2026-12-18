@@ -95,7 +95,7 @@ func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool
 		Cwd:          h.opts.Cwd,
 		AddDirs:      slices.Clone(h.addDirs),
 		McpServers:   []acp.McpServer{h.bridge.server()},
-		SystemPrompt: h.withMemory(h.driver.systemPrompt()+h.primaryGuidance()+h.carriedFor(live)+h.signaturesFor(), nil),
+		SystemPrompt: h.withMemory(h.driver.systemPrompt()+h.primaryGuidance()+h.carriedFor(live), nil),
 		Mode:         modeForStage(stage, live),
 		Effort:       h.sess.desiredEffort(),
 	}
@@ -196,8 +196,10 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 			if err != nil {
 				return llm.FailoverWith(llm.FailoverStartFailed, err)
 			}
-			options.Model = wire
-			session, err := hr.newSession(ctx, options)
+			attempt := options
+			attempt.Model = wire
+			attempt.SystemPrompt += h.signaturesFor(hr, model)
+			session, err := hr.newSession(ctx, attempt)
 			if err != nil {
 				return llm.FailoverWith(llm.FailoverStartFailed, err)
 			}
@@ -226,8 +228,10 @@ func (h *Host) openSession(ctx context.Context, options agent.SessionOptions, mo
 	if err != nil {
 		return nil, nil, err
 	}
-	options.Model = wire
-	session, err := hr.newSession(ctx, options)
+	attempt := options
+	attempt.Model = wire
+	attempt.SystemPrompt += h.signaturesFor(hr, model)
+	session, err := hr.newSession(ctx, attempt)
 	return hr, session, err
 }
 

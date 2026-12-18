@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -22,9 +25,66 @@ func TestToolSignaturesNameRequiredArgumentsFirstAndTheirChoices(t *testing.T) {
 
 func TestOnlyAgySessionsGetToolSignatures(t *testing.T) {
 	f := newFixture(t, nil)
-	f.host.sess.setModel("zai/glm-5")
-	if got := f.host.signaturesFor(); got != "" {
+	if got := f.host.signaturesFor(&hostRuntime{key: "api"}, "zai/glm-5"); got != "" {
 		t.Fatalf("an API model got signatures: %q", got)
+	}
+	if got := f.host.signaturesFor(nil, "antigravity/gemini-4-neon-high"); !strings.Contains(got, toolSignaturesHead) {
+		t.Fatalf("an antigravity model key got no signatures: %q", got)
+	}
+	if got := f.host.signaturesFor(&hostRuntime{key: "custom", profile: &agent.AgyProfile{}}, "gemini-4-neon-high"); !strings.Contains(got, toolSignaturesHead) {
+		t.Fatalf("a bare agy model id on a profiled runtime got no signatures: %q", got)
+	}
+	if got := f.host.signaturesFor(&hostRuntime{key: workflowDefaultRuntimeKey, resolved: spec.DriverProvider}, "gemini-4-neon-high"); !strings.Contains(got, toolSignaturesHead) {
+		t.Fatalf("a bare agy model id on a resolved agy runtime got no signatures: %q", got)
+	}
+}
+
+func TestAMixedFailoverGivesToolSignaturesOnlyToTheAgyAttempt(t *testing.T) {
+	mgr := newStaticRuntimeManager(t, poolDefaultKey, "api", "antigravity")
+	mgr.hosts["api"].SetScript(testkit.Script{NewSessionErr: "api down", NewSessionFail: 1})
+	host := newPoolHost(t, mgr)
+	host.opts.Models = coding.ModelConfig{Roles: map[spec.Role][]string{
+		spec.Primary: {"zai/glm-5", "antigravity/gemini-4-neon"},
+	}}
+	if _, err := host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
+		t.Fatal(err)
+	}
+	apiSessions := mgr.hosts["api"].Fake().NewSessions()
+	if len(apiSessions) == 0 {
+		t.Fatal("the api runtime started no session")
+	}
+	if got := apiSessions[len(apiSessions)-1].Meta.Antigravity.SystemPrompt.Append; strings.Contains(got, toolSignaturesHead) {
+		t.Fatalf("the api attempt got tool signatures:\n%s", got)
+	}
+	agySessions := mgr.hosts["antigravity"].Fake().NewSessions()
+	if len(agySessions) == 0 {
+		t.Fatal("the failover never reached the agy runtime")
+	}
+	got := agySessions[len(agySessions)-1].Meta.Antigravity.SystemPrompt.Append
+	if strings.Count(got, toolSignaturesHead) != 1 {
+		t.Fatalf("the agy attempt got %d tool signature lists, want 1:\n%s", strings.Count(got, toolSignaturesHead), got)
+	}
+}
+
+func TestAFailedAgyAttemptDoesNotLeakToolSignaturesToTheApiAttempt(t *testing.T) {
+	mgr := newStaticRuntimeManager(t, poolDefaultKey, "api", "antigravity")
+	mgr.hosts["antigravity"].SetScript(testkit.Script{NewSessionErr: "agy down", NewSessionFail: 1})
+	host := newPoolHost(t, mgr)
+	host.opts.Models = coding.ModelConfig{Roles: map[spec.Role][]string{
+		spec.Primary: {"antigravity/gemini-4-neon", "zai/glm-5"},
+	}}
+	if _, err := host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(mgr.hosts["antigravity"].Fake().NewSessions()); got == 0 {
+		t.Fatal("the agy attempt was never made")
+	}
+	apiSessions := mgr.hosts["api"].Fake().NewSessions()
+	if len(apiSessions) == 0 {
+		t.Fatal("the failover never reached the api runtime")
+	}
+	if got := apiSessions[len(apiSessions)-1].Meta.Antigravity.SystemPrompt.Append; strings.Contains(got, toolSignaturesHead) {
+		t.Fatalf("the api attempt inherited tool signatures from the failed agy attempt:\n%s", got)
 	}
 }
 

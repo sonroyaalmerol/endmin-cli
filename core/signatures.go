@@ -75,9 +75,19 @@ func signatureArgs(schema json.RawMessage) string {
 
 // signaturesFor is the tool argument list a new session of the model in use
 // needs: only agy hides the arguments from the model.
-func (h *Host) signaturesFor() string {
-	if !spec.IsAntigravity(h.sess.desiredModel()) {
+func (h *Host) signaturesFor(hr *hostRuntime, model string) string {
+	if !isAgyRuntime(hr, model) {
 		return ""
 	}
 	return toolSignatures(h.bridge.tools.Tools())
+}
+
+// isAgyRuntime reports whether a session on model served by hr runs on agy. The
+// model itself only names it while the session is still addressed by its key:
+// the runtime that answers it knows, by its profile or by its provider.
+func isAgyRuntime(hr *hostRuntime, model string) bool {
+	if hr != nil && (hr.profileOf() != nil || runtimeProvider(hr) == spec.DriverProvider) {
+		return true
+	}
+	return spec.IsAntigravity(model)
 }
