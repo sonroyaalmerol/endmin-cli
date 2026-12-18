@@ -31,46 +31,28 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build binaries
-        run: |
-          go build -tags kustomize_disable_go_plugin_support ./cmd/endmin-cli
+      - uses: go-task/setup-task@v2
+        with:
+          version: '3.48.0'
+      - run: task ci
 
-      - name: Check pipeline stdlib-only invariant
-        if: runner.os == 'Linux'
-        run: |
-          pipeline=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/spec |
-            grep -v '^$' | grep -v '^github.com/sonroyaalmerol/endmin-cli/internal/spec$' || true)
-          if [ -n "$pipeline" ]; then
-            printf 'forbidden dependencies in internal/spec:\n%s\n' "$pipeline" >&2
-            exit 1
-          fi
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      - name: Vet
-        run: go vet ./...
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
 
-      - name: Test (with acpcheck)
-        run: go test -count=1 -tags acpcheck ./...
-
-      - name: Test without the git program (go-git)
-        env:
-          ENDMIN_GIT: go
-        run: go test -count=1 ./internal/gitx/... ./internal/snapshots/... ./internal/codecheck/... ./internal/memory/... ./internal/workflow/... ./internal/llm/... ./core/...
-
-      - name: Cross-compile release targets
-        if: runner.os == 'Linux'
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          set -euo pipefail
-          targets=(
-            "linux amd64"
-            "linux arm64"
-            "darwin amd64"
-            "darwin arm64"
-            "windows amd64"
-            "windows arm64"
-          )
-          for target in "${targets[@]}"; do
-            read -r goos goarch <<< "$target"
-            GOOS="$goos" GOARCH="$goarch" go build -tags kustomize_disable_go_plugin_support -o /dev/null ./cmd/endmin-cli
-          done
+      - uses: go-task/setup-task@v2
+        with:
+          version: '3.48.0'
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.15.2
+          install-only: true
+      - run: task snapshot

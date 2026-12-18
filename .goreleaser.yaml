@@ -1,0 +1,33 @@
+version: 2
+project_name: endmin
+
+builds:
+  - main: ./cmd/endmin-cli
+    binary: endmin-cli
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+      - -tags=kustomize_disable_go_plugin_support
+    ldflags:
+      - -s -w -X main.version=v{{ .Version }}
+
+archives:
+  - name_template: 'endmin-v{{ .Version }}-{{ .Os }}-{{ .Arch }}'
+    wrap_in_directory: true
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [README.md]
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  use: github-native
+
+release:
+  name_template: 'v{{ .Version }}'

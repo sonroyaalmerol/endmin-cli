@@ -139,6 +139,10 @@ One limit: a random string with nothing around it to say what it is, such as a b
 
 ## Testing
 
+With Task v3 installed, run `task ci` for the same build, vet and test commands as the Linux and Windows jobs. Run `task --list` for individual checks.
+
+On Linux, `task snapshot` uses GoReleaser v2, `sha256sum`, `jq`, `tar` and `unzip` to rebuild `dist/` and verify archives for Linux, macOS and Windows on amd64 and arm64. It clears previous output in that directory and never publishes. Pushing a version tag such as `v1.2.3` runs `task release` in GitHub Actions with write access to releases.
+
 ```sh
 go test ./...
 go test -tags acpcheck ./...
