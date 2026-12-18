@@ -129,13 +129,23 @@ func appContainerProcess(path string, argv []string, sid *windows.SID) (code int
 		if err := os.Setenv("ENDMIN_SANDBOX_CWD", cwd); err != nil {
 			return 0, err
 		}
+		// The host may be a Git Bash or CI profile whose module path points at
+		// directories the AppContainer cannot read; module auto-discovery then
+		// fails or stalls for tens of seconds.
+		if modules := powershellModulePath(path, os.Getenv("SystemRoot")); modules != "" {
+			if err := os.Setenv("PSModulePath", modules); err != nil {
+				return 0, err
+			}
+		}
 		for i, arg := range argv {
 			if (strings.EqualFold(arg, "-Command") || strings.EqualFold(arg, "-c")) && i+1 < len(argv) {
 				// PowerShell can enumerate ancestors while resolving an absolute
 				// path. A drive rooted at the workspace avoids granting access to
-				// the user's profile or other parent directories.
+				// the user's profile or other parent directories. Importing the
+				// built-in module directly skips command auto-discovery.
 				const setup = `try {
  [System.IO.Directory]::SetCurrentDirectory($env:ENDMIN_SANDBOX_CWD)
+ Import-Module Microsoft.PowerShell.Management -ErrorAction Stop
  $null = New-PSDrive -Name Endmin -PSProvider FileSystem -Root $env:ENDMIN_SANDBOX_CWD -Scope Global -ErrorAction Stop
  Set-Location -LiteralPath 'Endmin:\' -ErrorAction Stop
  } catch { [Console]::Error.WriteLine("Cannot enter sandbox workspace $env:ENDMIN_SANDBOX_CWD ($($_.InvocationInfo.Line)): $_"); exit 125 }; `
@@ -168,4 +178,26 @@ func appContainerProcess(path string, argv []string, sid *windows.SID) (code int
 		return 0, err
 	}
 	return int(result), nil
+}
+
+// Only the modules shipped beside the PowerShell that was launched are
+// readable inside the AppContainer, so auto-discovery must not search the
+// host's own module directories.
+func powershellModulePath(exe, systemRoot string) string {
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		resolved = exe
+	}
+	sibling := filepath.Join(filepath.Dir(resolved), "Modules")
+	if info, err := os.Stat(sibling); err == nil && info.IsDir() {
+		return sibling
+	}
+	if !strings.EqualFold(filepath.Base(exe), "powershell.exe") || systemRoot == "" {
+		return ""
+	}
+	legacy := filepath.Join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules")
+	if info, err := os.Stat(legacy); err == nil && info.IsDir() {
+		return legacy
+	}
+	return ""
 }
