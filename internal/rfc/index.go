@@ -126,8 +126,8 @@ func ParseIndex(r io.Reader) (*Index, error) {
 			if err := decoder.DecodeElement(&raw, &start); err != nil {
 				return nil, fmt.Errorf("rfc index: %w", err)
 			}
-			if rfcs := numbers(raw.IsAlso); len(rfcs) > 0 {
-				x.groups[strings.ToUpper(raw.DocID)] = rfcs
+			if also := numbers(raw.IsAlso); len(also) > 0 {
+				x.groups[strings.ToUpper(raw.DocID)] = also
 			}
 		case "rfc-not-issued-entry":
 			var raw xmlEntry

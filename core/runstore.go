@@ -17,7 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/cborx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/cbor"
 )
 
 // WithRunStore keeps every run, its events and where its session stands,
@@ -139,7 +139,7 @@ func (r *Run) flush(log *runLog, live bool) error {
 	r.histMu.Unlock()
 	var buf []byte
 	for _, event := range events {
-		data, err := cborx.Marshal(event)
+		data, err := cbor.Marshal(event)
 		if err != nil {
 			r.core.opts.logger.Warn("core: keep an event", "run", r.id, "type", event.Type, "error", err)
 			continue
@@ -162,7 +162,7 @@ func (r *Run) saveMeta(log *runLog, live bool) error {
 		meta.Checkpoint = r.Checkpoint()
 		meta.Busy = r.Activity().Busy
 	}
-	data, err := cborx.Marshal(meta)
+	data, err := cbor.Marshal(meta)
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ func (r *Run) saveMeta(log *runLog, live bool) error {
 	}
 	log.meta = data
 	meta.Updated = time.Now()
-	stamped, err := cborx.Marshal(meta)
+	stamped, err := cbor.Marshal(meta)
 	if err != nil {
 		return err
 	}
@@ -225,7 +225,7 @@ func readMeta(dir string) (runMeta, error) {
 		return runMeta{}, err
 	}
 	var meta runMeta
-	if err := cborx.Unmarshal(data, &meta); err != nil {
+	if err := cbor.Unmarshal(data, &meta); err != nil {
 		return runMeta{}, fmt.Errorf("%s: %w", dir, err)
 	}
 	return meta, nil
@@ -237,7 +237,7 @@ type storedEvent struct {
 	Type      string    `json:"type"`
 	SessionID string    `json:"sessionId,omitempty"`
 	Time      time.Time `json:"time"`
-	Data      cborx.Raw `json:"data,omitempty"`
+	Data      cbor.Raw  `json:"data,omitempty"`
 	Seq       uint64    `json:"seq,omitempty"`
 }
 
@@ -254,7 +254,7 @@ func readEvents(dir string) ([]Event, error) {
 			return
 		}
 	}()
-	dec := cborx.NewDecoder(bufio.NewReader(file))
+	dec := cbor.NewDecoder(bufio.NewReader(file))
 	var out []Event
 	for {
 		var kept storedEvent
@@ -432,9 +432,9 @@ func textOf(data any) (acp.ContentBlock, bool) {
 	switch value := data.(type) {
 	case agent.TextChunk:
 		return value.Content, true
-	case cborx.Raw:
+	case cbor.Raw:
 		var chunk agent.TextChunk
-		if cborx.Unmarshal(value, &chunk) != nil {
+		if cbor.Unmarshal(value, &chunk) != nil {
 			return acp.ContentBlock{}, false
 		}
 		return chunk.Content, true

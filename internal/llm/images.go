@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // decodes WebP images
 )
@@ -209,10 +210,7 @@ func clipText(text string, size int) string {
 	if len(text) <= size {
 		return text
 	}
-	for size > 0 && text[size]&0xC0 == 0x80 {
-		size--
-	}
-	return text[:size] + "…"
+	return base.Head(text, size) + "…"
 }
 
 // describe is what img shows, from the first vision model that can say.

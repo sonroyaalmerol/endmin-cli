@@ -3,8 +3,8 @@ package adapter
 import (
 	"encoding/json"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/command"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 

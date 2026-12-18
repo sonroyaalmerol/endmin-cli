@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 )
 
 // PlatformKubernetes is the platform of a cluster, which is reached through a

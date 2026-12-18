@@ -7,15 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/anthropic"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/toolargs"
 	"io"
 	"net"
 	"net/http"
@@ -84,7 +83,7 @@ type Tool struct {
 
 // Call runs the tool, with the images it returns when it can return some.
 func (t Tool) Call(ctx context.Context, args json.RawMessage) (string, []Image, error) {
-	args = toolargs.Fit(args, t.Parameters)
+	args = edit.Fit(args, t.Parameters)
 	if t.RunImages != nil {
 		return t.RunImages(ctx, args)
 	}
@@ -180,13 +179,13 @@ type Loop struct {
 	emitting sync.Mutex
 
 	// ledger is what this model saw of the files.
-	ledger *seen.Ledger
+	ledger *edit.Ledger
 }
 
 // prepare builds the tools of the loop, each behind the gate, and the one that
 // submits the report.
 func (l *Loop) prepare() (spec.Schema, map[string]Tool, []ToolSpec, error) {
-	l.ledger = seen.New(glossary.Names{Root: l.Workspace})
+	l.ledger = edit.New(glossary.Names{Root: l.Workspace})
 	if l.Client == nil {
 		return spec.Schema{}, nil, nil, ErrNoClient
 	}
@@ -461,7 +460,7 @@ func runCacheKey() string {
 }
 
 func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.Schema, call ToolCall, repairs *int) (spec.StageOutput, bool, string, []Image, error) {
-	ctx = seen.With(ctx, l.ledger)
+	ctx = edit.With(ctx, l.ledger)
 	started := time.Now()
 	record := func(status, text string) {
 		l.metrics().RecordToolCall(ctx, metrics.ToolRecord{Name: call.Name, Status: status, Duration: time.Since(started), ResultBytes: int64(len(text))})

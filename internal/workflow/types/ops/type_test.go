@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/command"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote/remotetest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote/remotetest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"

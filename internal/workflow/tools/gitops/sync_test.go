@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/manifests"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/kube/manifests"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -75,7 +75,7 @@ func TestAfterAPushTheUserDecidesAboutASync(t *testing.T) {
 
 	user.wanted = []string{optionPush, optionSync}
 	out = publish("replicas: 2", "replicas: 3")
-	head := git(t, bare, "rev-parse", "main")
+	head := runGit(t, bare, "rev-parse", "main")
 	if out.IsError || !slices.Equal(cluster.synced, []string{"comet"}) || !strings.Contains(out.Text, "was asked to sync") || !strings.Contains(out.Text, "revision "+head) {
 		t.Fatalf("agreed: %+v, synced %v", out, cluster.synced)
 	}

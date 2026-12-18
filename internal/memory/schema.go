@@ -20,6 +20,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // Scopes. User memory applies to every repository; repo memory is keyed by the
@@ -158,17 +160,6 @@ type Observation struct {
 	Timestamp time.Time `json:"timestamp,omitempty"`
 }
 
-func clipRunes(text string, limit int) string {
-	if limit <= 0 || len(text) <= limit {
-		return text
-	}
-	cut := limit
-	for cut > 0 && text[cut]&0xC0 == 0x80 {
-		cut--
-	}
-	return text[:cut]
-}
-
 // normalizeRule fills defaults and validates one rule against the caps.
 func normalizeRule(rule Rule) (Rule, error) {
 	rule.Name = strings.TrimSpace(rule.Name)
@@ -207,7 +198,7 @@ func normalizeTopic(topic Topic) (Topic, error) {
 		return Topic{}, fmt.Errorf("%w: topic %q is larger than %d bytes", ErrTooLarge, topic.Slug, MaxTopicBytes)
 	}
 	if title := strings.TrimSpace(topic.Title); title != "" {
-		topic.Title = clipRunes(title, 120)
+		topic.Title = base.Head(title, 120)
 	} else {
 		topic.Title = topic.Slug
 	}

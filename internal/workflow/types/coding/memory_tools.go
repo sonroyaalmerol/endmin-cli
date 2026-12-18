@@ -5,15 +5,16 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memories"
+	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 )
 
 // The memory tools as this workflow names them.
 const (
-	ToolMemoryRead  = memories.ReadName
-	ToolMemoryWrite = memories.WriteName
+	ToolMemoryRead  = memorytool.ReadName
+	ToolMemoryWrite = memorytool.WriteName
 )
 
 // workerMemoryBlock renders the read-only worker memory slice for a delegated
@@ -41,7 +42,7 @@ func implementerTools(cwd string, store *memory.Store, env []string) []llm.Tool 
 	tools := implementerCodeTools(cwd, env)
 	if store != nil {
 		// The implementer can read the rules that apply to the files it changes.
-		tools = append(tools, memories.WorkerRead(store))
+		tools = append(tools, memorytool.WorkerRead(store))
 	}
 	return tools
 }
@@ -49,7 +50,7 @@ func implementerTools(cwd string, store *memory.Store, env []string) []llm.Tool 
 // handoffSummary is what the journal keeps of a finished run: the start of its
 // handoff, as a consolidation has nothing else to learn from.
 func handoffSummary(markdown string) string {
-	return clipRunes(strings.TrimSpace(markdown), memoryJournalSummaryBytes)
+	return base.Head(strings.TrimSpace(markdown), memoryJournalSummaryBytes)
 }
 
 // handoffPaths collects the files under root that a handoff names, so
@@ -81,15 +82,3 @@ const (
 	// memoryJournalPathLimit bounds the paths one journal entry records.
 	memoryJournalPathLimit = 16
 )
-
-// clipRunes keeps at most limit bytes of text, cutting on a rune boundary.
-func clipRunes(text string, limit int) string {
-	if limit <= 0 || len(text) <= limit {
-		return text
-	}
-	cut := limit
-	for cut > 0 && text[cut]&0xC0 == 0x80 {
-		cut--
-	}
-	return text[:cut]
-}

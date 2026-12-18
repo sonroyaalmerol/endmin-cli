@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 )
 
 const week = 7 * 24 * time.Hour
@@ -43,7 +43,7 @@ func TestACompressedSessionListsAndResumes(t *testing.T) {
 	if err != nil || freed.Compressed != 1 {
 		t.Fatalf("tidy = %+v, %v", freed, err)
 	}
-	packed := path + housekeep.Suffix
+	packed := path + storage.Suffix
 	if _, err := os.Stat(path); err == nil {
 		t.Fatal("the plain session is still there")
 	}
@@ -54,7 +54,7 @@ func TestACompressedSessionListsAndResumes(t *testing.T) {
 	if got := after[0]; got.Path != packed || got.Title != "título final" || got.ID != before[0].ID || !got.Modified.Equal(before[0].Modified) {
 		t.Fatalf("listed %+v, before %+v", got, before[0])
 	}
-	if again, err := store.Tidy(t.Context(), later, week, 0); err != nil || again != (housekeep.Freed{}) {
+	if again, err := store.Tidy(t.Context(), later, week, 0); err != nil || again != (storage.Freed{}) {
 		t.Fatalf("tidied twice: %+v, %v", again, err)
 	}
 	// Whoever listed it before it was compressed has the plain path.
@@ -67,7 +67,7 @@ func TestACompressedSessionListsAndResumes(t *testing.T) {
 	if err != nil || len(log.Blocks) != 1 || journal.Path() != path {
 		t.Fatalf("open: %+v, %v", log, err)
 	}
-	if freed, err := store.Tidy(t.Context(), later, week, week); err != nil || freed != (housekeep.Freed{}) {
+	if freed, err := store.Tidy(t.Context(), later, week, week); err != nil || freed != (storage.Freed{}) {
 		t.Fatalf("an open session was tidied: %+v, %v", freed, err)
 	}
 	if err := journal.AppendBlock(json.RawMessage(`{"text":"more"}`)); err != nil {
@@ -88,7 +88,7 @@ func TestSessionsAreDeletedOnlyWithALimit(t *testing.T) {
 	store := &settings.SessionStore{Dir: t.TempDir()}
 	path := savedSession(t, store, "old")
 	later := time.Now().Add(1000 * week)
-	if freed, err := store.Tidy(t.Context(), later, 0, 0); err != nil || freed != (housekeep.Freed{}) {
+	if freed, err := store.Tidy(t.Context(), later, 0, 0); err != nil || freed != (storage.Freed{}) {
 		t.Fatalf("without a limit: %+v, %v", freed, err)
 	}
 	if freed, err := store.Tidy(t.Context(), later, week, 2*week); err != nil || freed.Removed != 1 {

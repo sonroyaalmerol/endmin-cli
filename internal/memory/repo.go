@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 )
 
 // RepoIDLen is the number of hex characters in a repository identity. 16 hex
@@ -28,7 +28,7 @@ func ResolveRepoID(ctx context.Context, cwd string) (RepoIdentity, error) {
 	if err != nil {
 		return RepoIdentity{}, err
 	}
-	common, err := gitx.Open(abs).CommonDir(ctx)
+	common, err := git.Open(abs).CommonDir(ctx)
 	if err != nil {
 		return RepoIdentity{ID: identityID("dir:" + abs), CanonicalRoot: abs}, nil
 	}

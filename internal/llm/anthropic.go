@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/anthropic"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"strings"

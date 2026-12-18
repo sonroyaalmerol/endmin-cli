@@ -16,8 +16,8 @@ import (
 	"github.com/pkg/sftp"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/backup"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 )
 

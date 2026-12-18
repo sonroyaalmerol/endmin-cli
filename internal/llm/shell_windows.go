@@ -3,7 +3,7 @@
 package llm
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"os"
 	"os/exec"
 	"path/filepath"

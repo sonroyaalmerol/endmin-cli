@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
-	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/tui"
-	"github.com/sonroyaalmerol/endmin-cli/internal/view"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/desktop"
+	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
 // runSetup goes through the daemon's setup in plain text, line by line, such

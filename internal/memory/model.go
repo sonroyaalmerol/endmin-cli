@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // Completer is the one-shot JSON completion a model-backed consolidation needs.
@@ -54,7 +56,7 @@ func (c *ModelConsolidator) Consolidate(ctx context.Context, req ConsolidateRequ
 	if err != nil {
 		return ConsolidatePlan{}, err
 	}
-	prompt := "Current topics, index and pending observations:\n" + clipRunes(string(payload), ConsolidatePromptBytes)
+	prompt := "Current topics, index and pending observations:\n" + base.Head(string(payload), ConsolidatePromptBytes)
 	var last error
 	for _, model := range c.Models {
 		reply, err := c.Completer.CompleteJSON(ctx, model, ConsolidateSystem, prompt)

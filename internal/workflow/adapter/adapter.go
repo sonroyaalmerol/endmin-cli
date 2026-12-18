@@ -14,15 +14,15 @@ import (
 	"io/fs"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/github"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 

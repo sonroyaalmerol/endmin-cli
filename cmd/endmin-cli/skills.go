@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/github"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/skillsource"
 )

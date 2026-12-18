@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/backup"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 )

@@ -8,7 +8,7 @@ import (
 	"unicode"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/merge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 )
 
 // near is how close to a real change a formatter may have moved lines.
@@ -16,7 +16,7 @@ const near = 3
 
 // reformatted finds changes of nothing but white space. Those beside a real
 // change follow from it, and what gofmt demands is nobody's choice.
-func (c *check) reformatted(hunks []merge.Hunk, after string) {
+func (c *check) reformatted(hunks []edit.Hunk, after string) {
 	only := make([]bool, len(hunks))
 	for i, h := range hunks {
 		was := squeeze(c.old[h.From:h.FromEnd])

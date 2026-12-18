@@ -8,9 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -776,14 +776,14 @@ func readInfo(path string, entry fs.DirEntry) (SessionInfo, error) {
 		Created:  header.Created,
 		Modified: stat.ModTime(),
 		Size:     stat.Size(),
-		InUse:    journalInUse(strings.TrimSuffix(path, housekeep.Suffix)),
+		InUse:    journalInUse(strings.TrimSuffix(path, storage.Suffix)),
 	}, nil
 }
 
 var nameMarker = []byte(`"` + recordName + `"`)
 
 func readTitle(path, fallback string) string {
-	file, err := housekeep.Open(path)
+	file, err := storage.Open(path)
 	if err != nil {
 		return fallback
 	}
@@ -822,7 +822,7 @@ func readTitle(path, fallback string) string {
 }
 
 func readHeader(path string) (SessionHeader, error) {
-	file, err := housekeep.Open(path)
+	file, err := storage.Open(path)
 	if err != nil {
 		return SessionHeader{}, err
 	}

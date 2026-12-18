@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/anthropic"
-	"github.com/sonroyaalmerol/endmin-cli/internal/oauth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -79,10 +79,10 @@ func TestClaudeOAuthSignInStoresTheGrant(t *testing.T) {
 	if got, ok, err := s.Store.Secret(settings.ProviderSecretName(spec.ProviderClaudeOAuth)); err != nil || !ok || got != "sk-ant-oat01-access" {
 		t.Fatalf("secret = %q, %v, %v", got, ok, err)
 	}
-	captured := make(chan oauth.Grant, 1)
-	settings.SetRenewer(t, spec.ProviderClaudeOAuth, func(_ context.Context, g oauth.Grant) (oauth.Grant, error) {
+	captured := make(chan auth.Grant, 1)
+	settings.SetRenewer(t, spec.ProviderClaudeOAuth, func(_ context.Context, g auth.Grant) (auth.Grant, error) {
 		captured <- g
-		return oauth.Grant{Access: "renewed", Refresh: g.Refresh, Expires: time.Now().Add(time.Hour)}, nil
+		return auth.Grant{Access: "renewed", Refresh: g.Refresh, Expires: time.Now().Add(time.Hour)}, nil
 	})
 	if err := s.Store.Renew(t.Context(), spec.ProviderClaudeOAuth); err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestClaudeOAuthExplainsAnEndedCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = login.Complete(t.Context(), "the-code#"+claudeState(t, link))
-	if err == nil || !errors.Is(err, oauth.ErrEnded) || !strings.Contains(login.Explain(err), "no longer takes") {
+	if err == nil || !errors.Is(err, auth.ErrEnded) || !strings.Contains(login.Explain(err), "no longer takes") {
 		t.Fatalf("an ended code: %v", err)
 	}
 }
@@ -153,7 +153,7 @@ func TestClaudeOAuthTokenPasteStoresTheSecretAndDropsTheGrant(t *testing.T) {
 	if err != nil || link != "https://claude.ai/" {
 		t.Fatalf("link = %q, err = %v", link, err)
 	}
-	if err := s.Store.SetGrant(spec.ProviderClaudeOAuth, oauth.Grant{Access: "old-access", Refresh: "old-refresh", Expires: time.Now().Add(time.Hour)}); err != nil {
+	if err := s.Store.SetGrant(spec.ProviderClaudeOAuth, auth.Grant{Access: "old-access", Refresh: "old-refresh", Expires: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := login.Complete(t.Context(), " sk-ant-oat01-pasted\n"); err != nil {

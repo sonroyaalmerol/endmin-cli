@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memories"
+	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -18,7 +18,7 @@ func TestMemoryToolsReadAndWriteTheStore(t *testing.T) {
 
 	must(t, e.memory.SetInstructions(memory.ScopeRepo, "Always run gofmt."))
 	// They are the user's own.
-	if _, err := e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"instructions","payload":"anything goes"}`); err == nil || !strings.Contains(err.Error(), memories.ErrInstructions) {
+	if _, err := e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"instructions","payload":"anything goes"}`); err == nil || !strings.Contains(err.Error(), memorytool.ErrInstructions) {
 		t.Fatalf("a model could replace the instructions: %v", err)
 	}
 
@@ -74,12 +74,12 @@ func TestMemoryToolsRejectBadArguments(t *testing.T) {
 		args string
 		want string
 	}{
-		{coding.ToolMemoryRead, `{"scope":"global","target":"index"}`, memories.ErrScope},
-		{coding.ToolMemoryRead, `{"scope":"repo","target":"everything"}`, memories.ErrTarget},
-		{coding.ToolMemoryRead, `{"scope":"repo","target":"topic"}`, memories.ErrTopicSlug},
+		{coding.ToolMemoryRead, `{"scope":"global","target":"index"}`, memorytool.ErrScope},
+		{coding.ToolMemoryRead, `{"scope":"repo","target":"everything"}`, memorytool.ErrTarget},
+		{coding.ToolMemoryRead, `{"scope":"repo","target":"topic"}`, memorytool.ErrTopicSlug},
 		{coding.ToolMemoryRead, `{"scope":"repo","target":"topic","topic":"missing"}`, `no repo topic named "missing"`},
-		{coding.ToolMemoryWrite, `{"scope":"repo","target":"index","payload":"x"}`, memories.ErrTarget},
-		{coding.ToolMemoryWrite, `{"scope":"repo","target":"topic","op":"append","payload":{"slug":"x"}}`, memories.ErrOp},
+		{coding.ToolMemoryWrite, `{"scope":"repo","target":"index","payload":"x"}`, memorytool.ErrTarget},
+		{coding.ToolMemoryWrite, `{"scope":"repo","target":"topic","op":"append","payload":{"slug":"x"}}`, memorytool.ErrOp},
 		{coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"x","category":"code","content":"` + strings.Repeat("a", memory.MaxRuleContentBytes+1) + `"}}`, "larger than"},
 	}
 	for _, tc := range cases {

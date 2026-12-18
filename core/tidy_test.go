@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfcs"
+	rfctool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -79,13 +79,13 @@ func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 	}
 }
 
-func TestTidyRemovesRFCsNoOneReadsForAMonth(t *testing.T) {
+func TestTidyRemovesRFCNoOneReadsForAMonth(t *testing.T) {
 	dir := t.TempDir()
 	c, err := New(WithAgentDir(dir), WithHome(t.TempDir()), WithRunner(&agyRecorder{}), WithLogger(slog.New(slog.DiscardHandler)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	texts := rfc.TextDir(rfcs.Dir(dir))
+	texts := rfc.TextDir(rfctool.Dir(dir))
 	if err := os.MkdirAll(texts, 0o700); err != nil {
 		t.Fatal(err)
 	}

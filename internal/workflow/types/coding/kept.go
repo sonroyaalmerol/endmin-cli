@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
@@ -300,7 +300,7 @@ func section(markdown, heading string) string {
 // changedFiles are the files of the project that differ from its last commit,
 // by their path in it.
 func (e *Engine) changedFiles(ctx context.Context) ([]string, error) {
-	entries, err := gitx.Open(e.host.Cwd()).Status(ctx)
+	entries, err := git.Open(e.host.Cwd()).Status(ctx)
 	if err != nil {
 		return nil, err
 	}

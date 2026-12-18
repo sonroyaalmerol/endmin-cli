@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/view"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
 // fakePlainScreen is a screen plain can follow: tests send patches to it and

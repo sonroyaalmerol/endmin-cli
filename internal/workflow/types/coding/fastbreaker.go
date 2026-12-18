@@ -18,8 +18,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
-	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -477,7 +477,7 @@ func (e *Engine) captureFastBaseline(ctx context.Context, id string) {
 
 // fastStatus is git status of the project, as fast entries.
 func (e *Engine) fastStatus(ctx context.Context, cwd string) ([]fastStatusEntry, error) {
-	status, err := gitx.Open(cwd, gitx.WithEnv(e.cfg.Env)).Status(ctx)
+	status, err := git.Open(cwd, git.WithEnv(e.cfg.Env)).Status(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1144,13 +1144,13 @@ func (e *Engine) fastChanges(ctx context.Context, id string) string {
 	} else if len(changes) == 0 {
 		b.add("Diff stat: no changes since the baseline\nChanged paths: none since the baseline\n")
 	} else {
-		stats := make([]gitx.FileStat, len(changes))
+		stats := make([]git.FileStat, len(changes))
 		lines := make([]string, len(changes))
 		for i, change := range changes {
-			stats[i] = gitx.FileStat{Path: change.Path, Added: change.Added, Deleted: change.Removed, Binary: change.Binary}
+			stats[i] = git.FileStat{Path: change.Path, Added: change.Added, Deleted: change.Removed, Binary: change.Binary}
 			lines[i] = fastRenderEntry(fastStatusEntry{code: string(change.Status), path: change.Path}) + attrib.label(change.Path)
 		}
-		b.addf("Diff stat:\n%s\n", clipFastText(strings.TrimSpace(gitx.StatText(stats)), fastExcerptBytes))
+		b.addf("Diff stat:\n%s\n", clipFastText(strings.TrimSpace(git.StatText(stats)), fastExcerptBytes))
 		b.addf("Changed paths:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
 	}
 	status, err := e.fastStatus(ctx, cwd)

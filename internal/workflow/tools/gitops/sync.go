@@ -9,7 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/manifests"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/kube/manifests"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -35,9 +35,9 @@ func (c cloudflareAPI) Do(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 }
 
-func way(t *testing.T, s *settings.ConfigService, name string) settings.OAuthLogin {
+func way(t *testing.T, s *settings.ConfigService, name string) settings.SignIn {
 	t.Helper()
-	for _, login := range s.OAuthLogins() {
+	for _, login := range s.SignIns() {
 		if login.Name() == name {
 			return login
 		}
@@ -73,7 +73,7 @@ func TestTryProviderShapesAClaudeOAuthToken(t *testing.T) {
 	}
 }
 
-func TestSigningInToCloudflareWithAToken(t *testing.T) {
+func TestSignInToCloudflareWithAToken(t *testing.T) {
 	s := newService(t)
 	s.Doer = cloudflareAPI{accounts: `[{"id":"acc1","name":"Me"}]`}
 	login := way(t, s, "cloudflare-models")
@@ -139,7 +139,7 @@ func TestAnAccountIsChosenAndAMissingPermissionIsNamed(t *testing.T) {
 
 func TestTheBrowserSignInNeedsAClient(t *testing.T) {
 	s := newService(t)
-	for _, login := range s.OAuthLogins() {
+	for _, login := range s.SignIns() {
 		if login.Name() == "cloudflare" {
 			t.Fatal("it is offered without a client")
 		}

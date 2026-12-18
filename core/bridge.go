@@ -14,13 +14,12 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/toolargs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"time"
 )
 
@@ -244,10 +243,10 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 
 func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (coding.MCPResult, error) {
 	if ledger := b.host.files.Load(); ledger != nil {
-		ctx = seen.With(ctx, ledger)
+		ctx = edit.With(ctx, ledger)
 	}
 	if schema, ok := b.schemas.Load(name); ok {
-		args = toolargs.Fit(args, schema.(json.RawMessage))
+		args = edit.Fit(args, schema.(json.RawMessage))
 	}
 	engine := b.host.hindsightEngine()
 	session := b.host.SessionID()

@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 )
 
 // Persistent memory injection.
@@ -47,7 +47,7 @@ type memoryTrack struct {
 // receives the block again.
 func (h *Host) resetMemory() {
 	// A new session has seen none of the files.
-	h.files.Store(seen.New(glossary.Names{Root: h.opts.Cwd}))
+	h.files.Store(edit.New(glossary.Names{Root: h.opts.Cwd}))
 	if h.mem == nil {
 		return
 	}

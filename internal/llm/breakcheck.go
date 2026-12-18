@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 )
 
 const GoBreakCheckToolName = "go_break_check"
@@ -67,9 +67,9 @@ func goBreakCheckTool(w workspace) Tool {
 			}
 			broken, err := applyBreak(original, args.Old, args.New, args.Path)
 			if errors.Is(err, errNoBreak) {
-				if result, stale := seen.From(ctx).Edit(resolved, args.Path, strings.ReplaceAll(string(original), "\r\n", "\n"), args.Old, args.New); stale == nil {
+				if result, stale := edit.From(ctx).Edit(resolved, args.Path, strings.ReplaceAll(string(original), "\r\n", "\n"), args.Old, args.New); stale == nil {
 					broken, err = []byte(result.Text), nil
-				} else if !errors.Is(stale, seen.ErrUnknown) {
+				} else if !errors.Is(stale, edit.ErrUnknown) {
 					err = stale
 				}
 			}

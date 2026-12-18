@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -707,7 +707,7 @@ func TestSearchToolsReturnWalkErrors(t *testing.T) {
 }
 
 func TestGitInspectRejectsOptionInjection(t *testing.T) {
-	g := gitx.Open(t.TempDir())
+	g := git.Open(t.TempDir())
 	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "diff", Ref: "--output=/tmp/x"}); err == nil || !strings.Contains(err.Error(), "option") {
 		t.Fatalf("a ref that is an option was accepted: %v", err)
 	}

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -28,8 +28,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memories"
+	glossarytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
+	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -253,8 +253,8 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return result, err
 	case ToolWorkflowEvidence:
 		return e.workflowEvidence(ctx, params)
-	case glossaries.Name:
-		return glossaries.Run(ctx, glossaries.Deps{Root: glossary.Root(projectRoot(e.host)), Env: e.cfg.Env, Judge: llm.NewScopeChecker(e.cfg.ModelConfig(), e.host), Asker: e.asker()}, params, onUpdate)
+	case glossarytool.Name:
+		return glossarytool.Run(ctx, glossarytool.Deps{Root: glossary.Root(projectRoot(e.host)), Env: e.cfg.Env, Judge: llm.NewScopeChecker(e.cfg.ModelConfig(), e.host), Asker: e.asker()}, params, onUpdate)
 	case design.Name:
 		text, images, err := e.studio.Tool().Call(ctx, params)
 		if err != nil {
@@ -275,9 +275,9 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		e.look.Browsed(string(params))
 		return ToolResult{Text: text, Images: images}, nil
 	case ToolMemoryRead:
-		return memories.Read(e.cfg.Memory, params)
+		return memorytool.Read(e.cfg.Memory, params)
 	case ToolMemoryWrite:
-		return memories.Write(ctx, e.cfg.Memory, params)
+		return memorytool.Write(ctx, e.cfg.Memory, params)
 	case ToolGetSymbols:
 		return e.getSymbols(ctx, params)
 	case ToolCodeSymbols:
@@ -374,7 +374,7 @@ func reviewWorkerCall(p DiscoverParams) bool {
 }
 
 func (e *Engine) inGit(ctx context.Context, cwd string) bool {
-	_, err := gitx.Open(cwd).Head(ctx)
+	_, err := git.Open(cwd).Head(ctx)
 	return err == nil
 }
 
@@ -598,9 +598,9 @@ func ToolSets(desc Description) (all, active []string) {
 	return all, active
 }
 
-var exposedToolNames = []string{browser.Name, design.Name, glossaries.Name, ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
+var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
 
-var ownToolNames = []string{browser.Name, design.Name, glossaries.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
+var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
 
 func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
@@ -833,19 +833,19 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowEvidence),
 		},
-		glossaries.Spec(),
+		glossarytool.Spec(),
 		{
 			Name:          ToolMemoryRead,
 			ExecutionMode: adapter.ExecutionParallel,
-			Label:         memories.ReadLabel,
-			Description:   memories.ReadDesc,
-			Parameters:    json.RawMessage(memories.ReadSchema),
+			Label:         memorytool.ReadLabel,
+			Description:   memorytool.ReadDesc,
+			Parameters:    json.RawMessage(memorytool.ReadSchema),
 		},
 		{
 			Name:        ToolMemoryWrite,
-			Label:       memories.WriteLabel,
-			Description: memories.WriteDesc,
-			Parameters:  json.RawMessage(memories.WriteSchema),
+			Label:       memorytool.WriteLabel,
+			Description: memorytool.WriteDesc,
+			Parameters:  json.RawMessage(memorytool.WriteSchema),
 		},
 		{
 			Name:          ToolGetSymbols,

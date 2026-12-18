@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 )
 
 type headerRecord struct {
@@ -129,7 +129,7 @@ func (s *SessionStore) Create(cwd string, addDirs []string, title string) (*Sess
 }
 
 func OpenSessionStore(path string) (*SessionJournal, SessionLog, error) {
-	path = strings.TrimSuffix(path, housekeep.Suffix)
+	path = strings.TrimSuffix(path, storage.Suffix)
 	unlock, err := lockJournal(path)
 	if err != nil {
 		return nil, SessionLog{}, err
@@ -161,9 +161,9 @@ func OpenSessionStore(path string) (*SessionJournal, SessionLog, error) {
 }
 
 func ReadSession(path string) (SessionLog, error) {
-	data, err := housekeep.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) && !housekeep.Compressed(path) {
-		data, err = housekeep.ReadFile(path + housekeep.Suffix)
+	data, err := storage.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) && !storage.Compressed(path) {
+		data, err = storage.ReadFile(path + storage.Suffix)
 	}
 	if err != nil {
 		return SessionLog{}, err

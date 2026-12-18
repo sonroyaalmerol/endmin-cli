@@ -4,7 +4,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // A workflow switch starts a new agent session, which would know nothing of
@@ -100,10 +101,7 @@ func clipBytes(text string, size int) string {
 	if len(text) <= size {
 		return text
 	}
-	for size > 0 && !utf8.RuneStart(text[size]) {
-		size--
-	}
-	return text[:size] + "…"
+	return base.Head(text, size) + "…"
 }
 
 // carriedText is the conversation the session started with after a workflow

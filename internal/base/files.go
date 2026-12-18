@@ -13,6 +13,9 @@ import (
 	"strings"
 )
 
+// WriteFileAtomic installs data at path through a synced temporary file and
+// renames it into place. internal/spec's writeAtomic mirrors it because spec
+// keeps to the standard library.
 func WriteFileAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)

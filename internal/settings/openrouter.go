@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/comeback"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -28,7 +28,7 @@ const (
 type openRouterLogin struct {
 	s        *ConfigService
 	verifier string
-	back     *comeback.Return
+	back     *auth.Return
 	// keys is where codes become keys; empty is OpenRouter's.
 	keys string
 }
@@ -42,7 +42,7 @@ func (*openRouterLogin) Explain(err error) string { return err.Error() }
 
 func (l *openRouterLogin) Start(ctx context.Context) (string, error) {
 	l.verifier = oauth2.GenerateVerifier()
-	back, redirect, err := comeback.ListenAnywhere(ctx, "OpenRouter")
+	back, redirect, err := auth.ListenAnywhere(ctx, "OpenRouter")
 	if err != nil {
 		// Nothing comes back here: the user pastes where the browser ended.
 		back, redirect = nil, "http://localhost:3000/"

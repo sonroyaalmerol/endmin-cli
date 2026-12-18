@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )

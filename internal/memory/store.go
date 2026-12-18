@@ -643,7 +643,7 @@ func hookOf(content string) string {
 		if trimmed == "" {
 			continue
 		}
-		return clipRunes(trimmed, 140)
+		return base.Head(trimmed, 140)
 	}
 	return ""
 }

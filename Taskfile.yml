@@ -39,7 +39,7 @@ tasks:
     env:
       ENDMIN_GIT: go
     cmds:
-      - go test -count=1 ./internal/gitx/... ./internal/snapshots/... ./internal/codecheck/... ./internal/memory/... ./internal/workflow/... ./internal/llm/... ./core/...
+      - go test -count=1 ./internal/git/... ./internal/git/snapshots/... ./internal/codecheck/... ./internal/memory/... ./internal/workflow/... ./internal/llm/... ./core/...
 
   ci:
     desc: Run the host build and CI checks

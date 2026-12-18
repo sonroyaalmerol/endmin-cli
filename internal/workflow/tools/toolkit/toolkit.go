@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/toolargs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -98,7 +98,7 @@ func (d *Driver) Execute(ctx context.Context, name, _ string, params json.RawMes
 		update = func(string) {}
 	}
 	redact := d.redact()
-	params = toolargs.Fit(params, tool.Spec.Parameters)
+	params = edit.Fit(params, tool.Spec.Parameters)
 	result, err := tool.Run(ctx, params, func(text string) { update(redact(text)) })
 	if result.IsError && strings.HasPrefix(result.Text, invalidArguments) {
 		// Some agents do not show their model the schema; without it the

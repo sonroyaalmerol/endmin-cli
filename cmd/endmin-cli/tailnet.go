@@ -14,11 +14,11 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon"
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/tailnet"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tailnet"
-	"github.com/sonroyaalmerol/endmin-cli/internal/web"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/web"
 )
 
 // tailnetPlace is the daemon's place on the tailnet, which the user can turn

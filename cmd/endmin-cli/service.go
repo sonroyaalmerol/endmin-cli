@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/client"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/client"
 )
 
 // serviceName names the daemon to the system's service manager.

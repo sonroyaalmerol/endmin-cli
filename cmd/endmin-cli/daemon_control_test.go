@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 )
 
 func writeDaemonLog(t *testing.T, content string) string {

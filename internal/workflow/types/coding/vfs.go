@@ -16,7 +16,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
@@ -353,7 +353,7 @@ func discoveryRoot(ctx context.Context, runner Runner, cwd string) string {
 	if runner == nil {
 		return abs
 	}
-	root, err := gitx.Open(cwd).Toplevel(ctx)
+	root, err := git.Open(cwd).Toplevel(ctx)
 	if err != nil || root == "" {
 		return abs
 	}

@@ -8,7 +8,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
@@ -499,8 +499,8 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 			return ToolResult{}, lastRunErr
 		}
 	}
-	entries, statusErr := gitx.Open(cwd).Status(ctx)
-	changed := strings.TrimSpace(gitx.StatusText("", entries))
+	entries, statusErr := git.Open(cwd).Status(ctx)
+	changed := strings.TrimSpace(git.StatusText("", entries))
 	switch {
 	case statusErr != nil:
 		// Saying there are no changes would be wrong: nobody knows.

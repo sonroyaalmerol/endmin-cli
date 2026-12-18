@@ -4,6 +4,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // Render modes. A main session gets the full block; a worker gets a smaller,
@@ -134,7 +136,7 @@ func writeRules(body *builder, budget *renderBudget, user, repo []Rule, matchedP
 				if budget.rules < 96 {
 					return
 				}
-				line = clipRunes(line, budget.rules-1) + "\n"
+				line = base.Head(line, budget.rules-1) + "\n"
 			}
 			if first {
 				body.write("### " + title + "\n")
@@ -174,10 +176,10 @@ func writeIndex(body *builder, budget *renderBudget, user, repo []IndexEntry, mo
 			}
 			line := "- " + entry.Slug
 			if entry.Title != "" && entry.Title != entry.Slug {
-				line += " — " + clipRunes(entry.Title, 100)
+				line += " — " + base.Head(entry.Title, 100)
 			}
 			if entry.Hook != "" {
-				line += ": " + clipRunes(entry.Hook, 140)
+				line += ": " + base.Head(entry.Hook, 140)
 			}
 			if len(line)+1 > budget.index {
 				return
@@ -202,7 +204,7 @@ func trimSections(text string, limit int) string {
 	if limit <= 0 {
 		return ""
 	}
-	text = clipRunes(text, limit)
+	text = base.Head(text, limit)
 	if idx := strings.LastIndex(text, "\n"); idx >= 0 {
 		text = text[:idx+1]
 	}

@@ -10,7 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -114,7 +115,7 @@ func (e *Engine) verifyPrompt(runID string) string {
 		if err != nil {
 			return ""
 		}
-		return clipRunes(strings.TrimSpace(string(data)), verifyContextBytes)
+		return base.Head(strings.TrimSpace(string(data)), verifyContextBytes)
 	}
 	task := read(filepath.Join(e.store.RunDir(runID), "task.md"))
 	plan := read(e.store.ArtifactPath(runID, workflow.StagePlan))
@@ -132,7 +133,7 @@ func (e *Engine) runDiff(ctx context.Context, runID string) (string, error) {
 		return "", err
 	}
 	cwd := e.host.Cwd()
-	g := gitx.Open(cwd, gitx.WithEnv(e.cfg.Env))
+	g := git.Open(cwd, git.WithEnv(e.cfg.Env))
 	untracked, err := g.Untracked(ctx, files...)
 	if err != nil {
 		return "", err
@@ -149,7 +150,7 @@ func (e *Engine) runDiff(ctx context.Context, runID string) (string, error) {
 	}
 	var diff string
 	if len(tracked) > 0 {
-		if diff, err = g.Diff(ctx, gitx.DiffOptions{From: "HEAD", Paths: tracked}); err != nil {
+		if diff, err = g.Diff(ctx, git.DiffOptions{From: "HEAD", Paths: tracked}); err != nil {
 			return "", err
 		}
 	}
@@ -164,7 +165,7 @@ func (e *Engine) runDiff(ctx context.Context, runID string) (string, error) {
 		diff += newFileDiff(file, data)
 	}
 	if len(diff) > verifyDiffBytes {
-		return clipRunes(diff, verifyDiffBytes) + "\n" + VerifyDiffCut, nil
+		return base.Head(diff, verifyDiffBytes) + "\n" + VerifyDiffCut, nil
 	}
 	return diff, nil
 }
@@ -192,7 +193,7 @@ func withVerification(markdown, text string) string {
 	if room <= 0 {
 		return markdown
 	}
-	return markdown + "\n\n" + verificationHead + "\n" + clipRunes(nested(strings.TrimSpace(text)), room)
+	return markdown + "\n\n" + verificationHead + "\n" + base.Head(nested(strings.TrimSpace(text)), room)
 }
 
 // nested puts the top headings of a report under the section it is added to,

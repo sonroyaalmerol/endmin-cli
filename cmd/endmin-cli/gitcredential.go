@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/client"
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
-	setupsteps "github.com/sonroyaalmerol/endmin-cli/internal/setup/steps"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/client"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
+	setupsteps "github.com/sonroyaalmerol/endmin-cli/internal/ui/setup/steps"
 )
 
 // gitCredentialCommand is what git runs to sign in (see gitcredentials(7)).
@@ -26,7 +26,7 @@ const gitCredentialCommand = "git-credential"
 // the daemon, after the user's own helpers had their turn. The setting goes
 // by the environment, so nothing is written to the user's git configuration.
 func signInGit(ctx context.Context, agentDir string, credentials *setupsteps.Credentials) error {
-	gitx.Credentials = func(host string) (user, password string, ok bool) {
+	git.Credentials = func(host string) (user, password string, ok bool) {
 		user, password, err := credentials.Get(ctx, host, "")
 		return user, password, err == nil
 	}

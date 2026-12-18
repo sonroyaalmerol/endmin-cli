@@ -20,8 +20,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
-	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -309,7 +309,7 @@ func writeTool(w workspace) Tool {
 			if err := os.MkdirAll(filepath.Dir(resolved), 0o755); err != nil {
 				return "", err
 			}
-			ledger := seen.From(ctx)
+			ledger := edit.From(ctx)
 			result, err := ledger.Write(resolved, parsed.Path, string(before), parsed.Content)
 			if err != nil {
 				return "", err
@@ -565,7 +565,7 @@ type gitInspectArgs struct {
 }
 
 // gitInspectTool answers the read-only git questions workers otherwise ask
-// through bash: status, diff, log and show, through gitx, which never runs a
+// through bash: status, diff, log and show, through git, which never runs a
 // shell or a program the repository configures.
 func gitInspectTool(w workspace) Tool {
 	return Tool{
@@ -580,7 +580,7 @@ func gitInspectTool(w workspace) Tool {
 			if err := DecodeArgs(raw, &args); err != nil {
 				return "", err
 			}
-			out, err := gitInspect(ctx, gitx.Open(w.root, gitx.WithEnv(w.env)), args)
+			out, err := gitInspect(ctx, git.Open(w.root, git.WithEnv(w.env)), args)
 			if err != nil {
 				return "", err
 			}
@@ -593,7 +593,7 @@ func gitInspectTool(w workspace) Tool {
 	}
 }
 
-func gitInspect(ctx context.Context, g *gitx.Git, args gitInspectArgs) (string, error) {
+func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs) (string, error) {
 	ref := strings.TrimSpace(args.Ref)
 	if strings.HasPrefix(ref, "-") {
 		return "", errors.New("ref must name a commit, not an option")
@@ -605,12 +605,12 @@ func gitInspect(ctx context.Context, g *gitx.Git, args gitInspectArgs) (string, 
 			branch = "HEAD (no commits yet)"
 		}
 		entries, err := g.Status(ctx, args.Paths...)
-		return gitx.StatusText(branch, entries), err
+		return git.StatusText(branch, entries), err
 	case "diff":
-		opts := gitx.DiffOptions{From: ref, Cached: args.Staged, Paths: args.Paths}
+		opts := git.DiffOptions{From: ref, Cached: args.Staged, Paths: args.Paths}
 		if args.Stat {
 			stats, err := g.DiffStat(ctx, opts)
-			return gitx.StatText(stats), err
+			return git.StatText(stats), err
 		}
 		return g.Diff(ctx, opts)
 	case "log":

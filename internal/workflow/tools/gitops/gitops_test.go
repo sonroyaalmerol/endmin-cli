@@ -23,7 +23,7 @@ func (a *approver) Select(_ context.Context, title string, _ []string) (string, 
 	return a.answer, true
 }
 
-func git(t *testing.T, dir string, args ...string) string {
+func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
@@ -43,9 +43,9 @@ func remoteRepo(t *testing.T) (bare, clone string) {
 	t.Helper()
 	dir := t.TempDir()
 	bare = filepath.Join(dir, "k8s-apps.git")
-	git(t, dir, "init", "--bare", "--initial-branch=main", bare)
+	runGit(t, dir, "init", "--bare", "--initial-branch=main", bare)
 	clone = filepath.Join(dir, "mine")
-	git(t, dir, "clone", bare, clone)
+	runGit(t, dir, "clone", bare, clone)
 	for name, text := range map[string]string{"apps/comet/deployment.yaml": deployment, "apps/comet/kustomization.yaml": "resources: [deployment.yaml]\n"} {
 		path := filepath.Join(clone, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -55,9 +55,9 @@ func remoteRepo(t *testing.T) (bare, clone string) {
 			t.Fatal(err)
 		}
 	}
-	git(t, clone, "add", ".")
-	git(t, clone, "commit", "-m", "init")
-	git(t, clone, "push", "origin", "main")
+	runGit(t, clone, "add", ".")
+	runGit(t, clone, "commit", "-m", "init")
+	runGit(t, clone, "push", "origin", "main")
 	return bare, clone
 }
 
@@ -107,17 +107,17 @@ func TestATechnicianChangesARepositoryOnlyThroughAnApprovedPush(t *testing.T) {
 		t.Fatalf("git diff = %+v", out)
 	}
 
-	before := git(t, bare, "rev-parse", "main")
+	before := runGit(t, bare, "rev-parse", "main")
 	out = call(t, tools, PublishName, map[string]any{"checkout": "k8s-apps", "message": "comet: two replicas"})
-	if !out.IsError || git(t, bare, "rev-parse", "main") != before || len(ask.asked) != 1 || !strings.Contains(ask.asked[0], "+  replicas: 2") {
+	if !out.IsError || runGit(t, bare, "rev-parse", "main") != before || len(ask.asked) != 1 || !strings.Contains(ask.asked[0], "+  replicas: 2") {
 		t.Fatalf("a declined push = %+v, asked %q", out, ask.asked)
 	}
 	ask.answer = optionPush
 	out = call(t, tools, PublishName, map[string]any{"checkout": "k8s-apps", "message": "comet: two replicas"})
-	if out.IsError || git(t, bare, "log", "-1", "--format=%s", "main") != "comet: two replicas" {
+	if out.IsError || runGit(t, bare, "log", "-1", "--format=%s", "main") != "comet: two replicas" {
 		t.Fatalf("an approved push = %+v", out)
 	}
-	if git(t, clone, "status", "--porcelain") != "" {
+	if runGit(t, clone, "status", "--porcelain") != "" {
 		t.Fatal("the user's own clone was changed")
 	}
 	if out := call(t, tools, CheckoutName, map[string]any{"repo": bare}); out.IsError {

@@ -1,0 +1,275 @@
+package git
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var identity = []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
+
+// fixture is a repository made with the git program, with every kind of
+// change: staged, unstaged, new, deleted, ignored.
+func fixture(t *testing.T) string {
+	t.Helper()
+	if !Installed() {
+		t.Skip("comparing with git needs git")
+	}
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), identity...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write := func(name, text string) {
+		t.Helper()
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	write("a.txt", "one\ntwo\nthree\n")
+	write("dir/b.txt", "bee\n")
+	write("gone.txt", "soon gone\n")
+	write(".gitignore", "*.log\n")
+	git("add", ".")
+	git("commit", "-q", "-m", "feat: first")
+	write("a.txt", "one\n2\nthree\nfour\n")
+	git("add", "a.txt")
+	write("dir/b.txt", "bee\nsea\n")
+	write("dir/new.txt", "new\n")
+	write("run.log", "ignored\n")
+	if err := os.Remove(filepath.Join(dir, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	git("tag", "v1", "HEAD")
+	return dir
+}
+
+func both(dir string) (cli, gogit *Git) {
+	cli = Open(dir, WithEnv(append(os.Environ(), identity...)))
+	cli.cli = true
+	gogit = Open(dir, WithEnv(append(os.Environ(), identity...)))
+	gogit.cli = false
+	return cli, gogit
+}
+
+func same[T any](t *testing.T, what string, a, b T, errA, errB error) {
+	t.Helper()
+	if errA != nil || errB != nil {
+		t.Fatalf("%s: git %v, go-git %v", what, errA, errB)
+	}
+	if !reflect.DeepEqual(a, b) {
+		t.Errorf("%s:\n git    %#v\n go-git %#v", what, a, b)
+	}
+}
+
+func TestGoGitAnswersAsGitDoes(t *testing.T) {
+	dir := fixture(t)
+	cli, gogit := both(dir)
+	ctx := context.Background()
+
+	a, errA := cli.Toplevel(ctx)
+	b, errB := gogit.Toplevel(ctx)
+	resolved, _ := filepath.EvalSymlinks(a)
+	other, _ := filepath.EvalSymlinks(b)
+	same(t, "toplevel", resolved, other, errA, errB)
+
+	cd1, errA := cli.CommonDir(ctx)
+	cd2, errB := gogit.CommonDir(ctx)
+	r1, _ := filepath.EvalSymlinks(cd1)
+	r2, _ := filepath.EvalSymlinks(cd2)
+	same(t, "common dir", r1, r2, errA, errB)
+
+	h1, errA := cli.Head(ctx)
+	h2, errB := gogit.Head(ctx)
+	same(t, "head", h1, h2, errA, errB)
+
+	b1, errA := cli.Branch(ctx)
+	b2, errB := gogit.Branch(ctx)
+	same(t, "branch", b1, b2, errA, errB)
+
+	s1, errA := cli.Status(ctx)
+	s2, errB := gogit.Status(ctx)
+	same(t, "status", s1, s2, errA, errB)
+
+	s1, errA = cli.Status(ctx, "dir")
+	s2, errB = gogit.Status(ctx, "dir")
+	same(t, "status of dir", s1, s2, errA, errB)
+
+	u1, errA := cli.Untracked(ctx)
+	u2, errB := gogit.Untracked(ctx)
+	same(t, "untracked", u1, u2, errA, errB)
+
+	f1, errA := cli.Files(ctx)
+	f2, errB := gogit.Files(ctx)
+	slices.Sort(f1)
+	same(t, "files", f1, f2, errA, errB)
+
+	for _, opts := range []DiffOptions{{}, {Cached: true}, {From: "HEAD"}, {From: "HEAD", Paths: []string{"dir"}}} {
+		d1, errA := cli.DiffStat(ctx, opts)
+		d2, errB := gogit.DiffStat(ctx, opts)
+		same(t, "diff stat "+opts.From+" "+strings.Join(opts.Paths, ","), d1, d2, errA, errB)
+		text, err := gogit.Diff(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d2) > 0 && !strings.Contains(text, "diff --git a/") {
+			t.Errorf("go-git diff %+v: %q", opts, text)
+		}
+	}
+
+	l1, errA := cli.Log(ctx, "", 5)
+	l2, errB := gogit.Log(ctx, "", 5)
+	same(t, "log", l1, l2, errA, errB)
+
+	c1, errA := cli.FileAt(ctx, "HEAD", "dir/b.txt")
+	c2, errB := gogit.FileAt(ctx, "HEAD", "dir/b.txt")
+	same(t, "file at HEAD", string(c1), string(c2), errA, errB)
+
+	show, err := gogit.Show(ctx, "HEAD", true)
+	if err != nil || !strings.Contains(show, "feat: first") || !strings.Contains(show, "a.txt") {
+		t.Errorf("show = %q, %v", show, err)
+	}
+}
+
+// Commit commits the files it names and nothing else that is staged, in
+// both backends alike.
+func TestCommitTakesOnlyTheFilesItNames(t *testing.T) {
+	for _, useCLI := range []bool{true, false} {
+		dir := fixture(t)
+		cli, gogit := both(dir)
+		g := gogit
+		if useCLI {
+			g = cli
+		}
+		ctx := context.Background()
+		if _, err := g.Commit(ctx, "fix: take b and the new file", "dir/b.txt", "dir/new.txt", "gone.txt"); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		log, err := cli.Log(ctx, "", 1)
+		if err != nil || log[0].Subject != "fix: take b and the new file" {
+			t.Fatalf("cli=%v log %+v %v", useCLI, log, err)
+		}
+		status, err := cli.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []Entry{{X: 'M', Y: ' ', Path: "a.txt"}}
+		if !reflect.DeepEqual(status, want) {
+			t.Errorf("cli=%v status after commit: %+v", useCLI, status)
+		}
+	}
+}
+
+// git before 2.31 rejects --path-format and answers relative to the
+// directory it ran in.
+func TestCommonDirOnOldGit(t *testing.T) {
+	dir := t.TempDir()
+	calls := 0
+	g := Open(filepath.Join(dir, "sub"), WithExec(func(_ context.Context, _ string, _ []string, _ []byte, args ...string) ([]byte, error) {
+		calls++
+		if slices.Contains(args, "--path-format=absolute") {
+			return nil, os.ErrInvalid
+		}
+		return []byte("../.git\n"), nil
+	}))
+	got, err := g.CommonDir(context.Background())
+	if err != nil || got != filepath.Join(dir, ".git") || calls != 2 {
+		t.Fatalf("CommonDir = %q, %v after %d calls", got, err, calls)
+	}
+}
+
+// Clone, commit, push and fetch work the same with git and go-git, against a
+// remote on disk.
+func TestRemoteWorkAsGitDoes(t *testing.T) {
+	if !Installed() {
+		t.Skip("comparing with git needs git")
+	}
+	for _, useCLI := range []bool{true, false} {
+		// Clone picks its backend too: one clone by git on Windows has CRLF
+		// files, which go-git sees as changed.
+		backend := "go"
+		if useCLI {
+			backend = "cli"
+		}
+		t.Setenv(ModeEnv, backend)
+		remote := t.TempDir()
+		seed := fixture(t)
+		run := func(dir string, args ...string) {
+			t.Helper()
+			cmd := exec.Command("git", args...)
+			cmd.Dir, cmd.Env = dir, append(os.Environ(), identity...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v %s", args, err, out)
+			}
+		}
+		run(remote, "init", "-q", "--bare", "-b", "main")
+		run(seed, "push", "-q", remote, "main")
+		run(seed, "push", "-q", remote, "main:feature")
+		ctx := context.Background()
+		dir := filepath.Join(t.TempDir(), "clone")
+		var opts []Option
+		if useCLI {
+			opts = append(opts, WithExec(runGit), WithEnv(append(os.Environ(), identity...)))
+		}
+		if err := Clone(ctx, remote, dir, "", opts...); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		g := Open(dir, append(opts, WithEnv(append(os.Environ(), identity...)))...)
+		g.cli = useCLI
+		if head := g.RemoteHead(ctx); head != "origin/main" {
+			t.Errorf("cli=%v remote head = %q", useCLI, head)
+		}
+		if err := g.Checkout(ctx, "feature"); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		if branch, err := g.Branch(ctx); err != nil || branch != "feature" {
+			t.Fatalf("cli=%v branch = %q, %v", useCLI, branch, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pushed.txt"), []byte("pushed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.AddAll(ctx); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		commit, err := g.CommitStaged(ctx, "feat: push it")
+		if err != nil {
+			t.Fatal(useCLI, err)
+		}
+		if files, err := g.CommitFiles(ctx, commit); err != nil || !slices.Equal(files, []string{"pushed.txt"}) {
+			t.Errorf("cli=%v commit files = %v, %v", useCLI, files, err)
+		}
+		if on, err := g.OnRemote(ctx, commit); err != nil || len(on) != 0 {
+			t.Errorf("cli=%v an unpushed commit is on %v, %v", useCLI, on, err)
+		}
+		if err := g.Push(ctx, "origin", "HEAD:refs/heads/feature"); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		if err := g.Fetch(ctx, "origin"); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		if on, err := g.OnRemote(ctx, commit); err != nil || !slices.Contains(on, "origin/feature") {
+			t.Errorf("cli=%v a pushed commit is on %v, %v", useCLI, on, err)
+		}
+		cmd := exec.Command("git", "--git-dir", remote, "log", "-1", "--format=%s", "feature")
+		if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != "feat: push it" {
+			t.Errorf("cli=%v the remote has %q, %v", useCLI, out, err)
+		}
+	}
+	if !ValidBranch("feature/x") || ValidBranch("not a branch..") || ValidBranch("-x") {
+		t.Error("ValidBranch")
+	}
+}

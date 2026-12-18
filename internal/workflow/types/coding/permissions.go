@@ -11,7 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
 )
 
 // Which tool each stage of a run may use is said here and nowhere else: the
@@ -51,7 +51,7 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: executing, Tools: []string{"bash", llm.GoCheckToolName}, Changes: access.Always},
 	// Looking and drawing change nothing in the project; saving does.
 	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign, Leaves: executing},
-	access.Rule[gate]{In: access.Every, Tools: []string{glossaries.Name}, Check: onlyExecuteChanges(glossaries.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossaries.Changes, Leaves: executing},
+	access.Rule[gate]{In: access.Every, Tools: []string{glossary.Name}, Check: onlyExecuteChanges(glossary.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossary.Changes, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: append(append([]string{
 		ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolMemoryRead, ToolMemoryWrite, browser.Name,
 	}, codeTools...), append(EveryStage, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowHandoff, ToolWorkflowControl)...)},

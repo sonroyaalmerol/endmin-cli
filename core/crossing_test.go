@@ -13,7 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfcs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
@@ -35,7 +35,7 @@ func TestEveryWorkflowBorrowsWhatTheOthersLend(t *testing.T) {
 		for _, tool := range typ.Describe(spec.ModelConfig{}).Tools {
 			names = append(names, tool.Name)
 		}
-		for _, want := range []string{borrowed, rfcs.Name} {
+		for _, want := range []string{borrowed, rfc.Name} {
 			if !slices.Contains(names, want) || !slices.Contains(typ.Tools, want) {
 				t.Errorf("%s offers %v, without %s", name, names, want)
 			}

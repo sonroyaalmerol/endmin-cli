@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 )
 
 const jobFile = "package jobs\n\n// Run starts a job stream.\nfunc Run(s *JobStream) error {\n\tif s == nil {\n\t\treturn errNil\n\t}\n\treturn s.start()\n}\n"
@@ -32,7 +32,7 @@ func converse(t *testing.T) *conversation {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &conversation{t: t, root: root, tools: map[string]llm.Tool{}, ctx: seen.With(t.Context(), seen.New(glossary.Names{Root: root}))}
+	c := &conversation{t: t, root: root, tools: map[string]llm.Tool{}, ctx: edit.With(t.Context(), edit.New(glossary.Names{Root: root}))}
 	for _, tool := range list {
 		c.tools[tool.Name] = tool
 	}

@@ -16,14 +16,14 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfcs"
+	rfctool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -103,26 +103,26 @@ func (c *Core) tidyWhenDue(ctx context.Context, now time.Time) error {
 	return errors.Join(err, unlock())
 }
 
-// keepRFCs is how long the text of an RFC no one reads is kept.
-const keepRFCs = 30 * 24 * time.Hour
+// keepRFC is how long the text of an RFC no one reads is kept.
+const keepRFC = 30 * 24 * time.Hour
 
-func (c *Core) tidy(ctx context.Context, now time.Time) (housekeep.Freed, error) {
+func (c *Core) tidy(ctx context.Context, now time.Time) (storage.Freed, error) {
 	dir := c.opts.agentDir
 	keepLogs, keepHistory := defaultKeepLogs, time.Duration(0)
 	if c.opts.settings != nil {
 		keepLogs, keepHistory = c.settingDuration("storage.keep_logs"), c.settingDuration("storage.keep_history")
 	}
-	logs := func(dir, pattern string) housekeep.Rule {
-		return housekeep.Rule{Dir: dir, Pattern: pattern, Compress: compressLogs, Keep: keepLogs}
+	logs := func(dir, pattern string) storage.Rule {
+		return storage.Rule{Dir: dir, Pattern: pattern, Compress: compressLogs, Keep: keepLogs}
 	}
-	freed, err := housekeep.Sweep(ctx, now,
+	freed, err := storage.Sweep(ctx, now,
 		logs(worker.LogDirectory(dir), "*.log"),
 		// Not compressed: a session that idles for days still reads its own.
-		housekeep.Rule{Dir: agent.AgyLogDir(dir), Pattern: "*.log", Keep: keepLogs},
+		storage.Rule{Dir: agent.AgyLogDir(dir), Pattern: "*.log", Keep: keepLogs},
 		logs(dir, "endmin-cli-*.log"),
 		// Pictures are compressed already.
-		housekeep.Rule{Dir: coding.ScreenshotDir(dir), Pattern: "*.png", Keep: keepLogs},
-		housekeep.Rule{Dir: rfc.TextDir(rfcs.Dir(dir)), Pattern: "rfc*.txt", Keep: keepRFCs},
+		storage.Rule{Dir: coding.ScreenshotDir(dir), Pattern: "*.png", Keep: keepLogs},
+		storage.Rule{Dir: rfc.TextDir(rfctool.Dir(dir)), Pattern: "rfc*.txt", Keep: keepRFC},
 	)
 	sessions := &settings.SessionStore{Dir: filepath.Join(dir, "sessions")}
 	tidied, sessionsErr := sessions.Tidy(ctx, now, compressSessions, keepHistory)

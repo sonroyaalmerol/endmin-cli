@@ -9,14 +9,14 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 )
 
 // Tracker knows the files as they were before a worker changed them, so that
 // the user's own uncommitted work is never held against the worker.
 type Tracker struct {
 	root string
-	git  *gitx.Git
+	git  *git.Git
 
 	head   string            // the commit at the start
 	before map[string]string // files that differed from it already
@@ -25,7 +25,7 @@ type Tracker struct {
 // Track records how the project at root is now. Without Git, or a commit, it
 // returns nil, which finds nothing.
 func Track(ctx context.Context, root string) *Tracker {
-	t := &Tracker{root: root, git: gitx.Open(root), before: map[string]string{}}
+	t := &Tracker{root: root, git: git.Open(root), before: map[string]string{}}
 	head, err := t.git.Head(ctx)
 	if err != nil {
 		return nil
@@ -47,7 +47,7 @@ func Track(ctx context.Context, root string) *Tracker {
 
 // changed are the code files that differ from a commit or are not in Git.
 func (t *Tracker) changed(ctx context.Context, commit string) ([]string, error) {
-	differ, err := t.git.DiffStat(ctx, gitx.DiffOptions{From: commit, Relative: true})
+	differ, err := t.git.DiffStat(ctx, git.DiffOptions{From: commit, Relative: true})
 	if err != nil {
 		return nil, err
 	}

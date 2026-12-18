@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/client"
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
-	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/client"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/desktop"
 )
 
 const remoteUsage = "use the daemon of another machine: its name on your tailnet, or host:port"

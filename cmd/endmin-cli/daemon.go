@@ -21,19 +21,19 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/app"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon"
-	"github.com/sonroyaalmerol/endmin-cli/internal/github"
-	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelsdev"
-	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/setup"
-	setupsteps "github.com/sonroyaalmerol/endmin-cli/internal/setup/steps"
 	"github.com/sonroyaalmerol/endmin-cli/internal/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/web"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
+	setupsteps "github.com/sonroyaalmerol/endmin-cli/internal/ui/setup/steps"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/web"
 )
 
 // errRestart asks the daemon to start again, as the web config page does to
@@ -636,7 +636,7 @@ func warnAddress(logger *slog.Logger, addr string) {
 func daemonLog(agentDir string) (io.WriteCloser, error) {
 	path := filepath.Join(agentDir, "daemon.log")
 	// On Windows the daemon may still hold it; a later start rotates it.
-	rotateErr := housekeep.Rotate(path, maxLogSize, time.Now())
+	rotateErr := storage.Rotate(path, maxLogSize, time.Now())
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, errors.Join(err, rotateErr)

@@ -21,15 +21,15 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/execrun"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/cloudflares"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memories"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
@@ -160,7 +160,7 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		tools = slices.Insert(tools, 0, handOver)
 	}
 	tools = append(tools, changeplan.Tool(p.plans), p.store, p.secrets, p.makes)
-	return append(tools, memories.Tools(deps.Memory)...)
+	return append(tools, memory.Tools(deps.Memory)...)
 }
 
 // parts are the tools of ops, put together once for a session.
@@ -178,10 +178,10 @@ func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts
 	if home, err := os.UserHomeDir(); err == nil {
 		sshConfig = filepath.Join(home, ".ssh", "config")
 	}
-	account := cloudflares.New(deps)
-	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Systems: map[string]string{cloudflares.Target: cloudflares.Introduction}, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
+	account := cloudflare.New(deps)
+	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Systems: map[string]string{cloudflare.Target: cloudflare.Introduction}, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
 	keeper := backups.NewKeeper(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backups.DefaultRepository(deps.AgentDir), Setting: deps.Setting})
-	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper, Systems: map[string]changeplan.System{cloudflares.Target: account}}
+	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper, Systems: map[string]changeplan.System{cloudflare.Target: account}}
 	if done != nil {
 		plans.Applied, done.targets = done.applied, kit.Targets
 	}

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -58,7 +58,7 @@ func projectFacts(ctx context.Context, cwd string, env []string) string {
 	b.Addf("Project: %s\n", cwd)
 	ctx, cancel := context.WithTimeout(ctx, gitFacts)
 	defer cancel()
-	g := gitx.Open(cwd, gitx.WithEnv(append(os.Environ(), env...)))
+	g := git.Open(cwd, git.WithEnv(append(os.Environ(), env...)))
 	if branch, err := g.Branch(ctx); err == nil && branch != "" {
 		at := ""
 		if commits, err := g.Log(ctx, "", 1); err == nil && len(commits) == 1 {

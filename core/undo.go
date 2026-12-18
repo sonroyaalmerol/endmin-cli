@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -162,7 +162,7 @@ func (h *Host) recordChanges(ctx context.Context, tool string, args json.RawMess
 			return func() {}
 		}
 		file = named.Path
-	case "", glossaries.Name, llm.BashToolName, llm.GoCheckToolName, coding.ToolWorkflowCheck:
+	case "", glossary.Name, llm.BashToolName, llm.GoCheckToolName, coding.ToolWorkflowCheck:
 	default:
 		return func() {}
 	}

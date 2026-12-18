@@ -192,6 +192,8 @@ func violationText(violations []Violation) string {
 	return strings.Join(details, "; ")
 }
 
+// writeAtomic mirrors base.WriteFileAtomic, which package spec cannot import
+// because it keeps to the standard library.
 func writeAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)
@@ -201,11 +203,14 @@ func writeAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	}
 	tmp := f.Name()
 	defer func() {
-		if err != nil {
+		if err != nil && tmp != "" {
 			err = errors.Join(err, os.Remove(tmp))
 		}
 	}()
 	if _, err = f.Write(data); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	if err = f.Sync(); err != nil {
 		return errors.Join(err, f.Close())
 	}
 	if err = f.Chmod(perm); err != nil {
@@ -214,5 +219,12 @@ func writeAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err = os.Rename(tmp, path); err != nil {
+		return err
+	}
+	tmp = ""
+	if err = syncDir(dir); err != nil {
+		return err
+	}
+	return nil
 }

@@ -13,9 +13,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/execrun"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
-	"github.com/sonroyaalmerol/endmin-cli/internal/programs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/programs"
 )
 
 // When a command's program is not installed, the user is asked whether to

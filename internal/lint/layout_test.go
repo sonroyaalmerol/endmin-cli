@@ -14,36 +14,36 @@ const module = "github.com/sonroyaalmerol/endmin-cli/"
 // layers lists, for the packages others build on, what they must not import.
 // A prefix covers everything below it.
 var layers = map[string][]string{
-	"internal/base":            {"internal/", "agent", "core", "acp"},
-	"internal/spec":            {"internal/", "agent", "core", "acp"},
-	"internal/modelio":         {"internal/", "agent", "core", "acp"},
-	"internal/secrets":         {"internal/workflow", "internal/command", "agent", "core"},
-	"internal/command":         {"internal/workflow", "agent", "core"},
-	"internal/llm":             {"internal/workflow", "agent", "core"},
-	"agent":                    {"internal/workflow", "core"},
-	"internal/guidance":        {"internal/workflow", "internal/command", "agent", "core"},
-	"internal/programs":        {"internal/", "agent", "core"},
-	"internal/desktop":         {"internal/workflow", "internal/command", "agent", "core"},
-	"internal/risk":            {"internal/", "agent", "core"},
-	"internal/cloudflare":      {"internal/workflow", "internal/command", "internal/settings", "internal/llm", "agent", "core"},
-	"internal/rfc":             {"internal/workflow", "internal/command", "agent", "core"},
-	"internal/housekeep":       {"internal/workflow", "internal/command", "internal/settings", "agent", "core"},
-	"internal/snapshots":       {"internal/workflow", "internal/command", "internal/settings", "agent", "core"},
-	"internal/registry":        {"internal/", "agent", "core"},
-	"internal/upgrades":        {"internal/workflow", "internal/command", "agent", "core"},
-	"internal/manifests":       {"internal/workflow", "internal/command", "agent", "core"},
-	"internal/workflow":        {"core", "internal/app", "internal/tui", "internal/web"},
-	"internal/workflow/tools":  {"internal/workflow/types"},
-	"internal/workflow/worker": {"internal/workflow/types"},
-	"core":                     {"internal/app", "internal/daemon", "internal/tui", "internal/web"},
-	"internal/app":             {"internal/daemon", "internal/tui", "internal/web"},
+	"internal/base":               {"internal/", "agent", "core", "acp"},
+	"internal/spec":               {"internal/", "agent", "core", "acp"},
+	"internal/modelio":            {"internal/", "agent", "core", "acp"},
+	"internal/secrets":            {"internal/workflow", "internal/ops/command", "agent", "core"},
+	"internal/ops/command":        {"internal/workflow", "agent", "core"},
+	"internal/llm":                {"internal/workflow", "agent", "core"},
+	"agent":                       {"internal/workflow", "core"},
+	"internal/guidance":           {"internal/workflow", "internal/ops/command", "agent", "core"},
+	"internal/ops/programs":       {"internal/", "agent", "core"},
+	"internal/ui/desktop":         {"internal/workflow", "internal/ops/command", "agent", "core"},
+	"internal/risk":               {"internal/", "agent", "core"},
+	"internal/auth/cloudflare":    {"internal/workflow", "internal/ops/command", "internal/settings", "internal/llm", "agent", "core"},
+	"internal/rfc":                {"internal/workflow", "internal/ops/command", "agent", "core"},
+	"internal/storage":            {"internal/workflow", "internal/ops/command", "internal/settings", "agent", "core"},
+	"internal/git/snapshots":      {"internal/workflow", "internal/ops/command", "internal/settings", "agent", "core"},
+	"internal/ops/kube/registry":  {"internal/", "agent", "core"},
+	"internal/ops/kube/upgrades":  {"internal/workflow", "internal/ops/command", "agent", "core"},
+	"internal/ops/kube/manifests": {"internal/workflow", "internal/ops/command", "agent", "core"},
+	"internal/workflow":           {"core", "internal/ui/app", "internal/ui/tui", "internal/ui/web"},
+	"internal/workflow/tools":     {"internal/workflow/types"},
+	"internal/workflow/worker":    {"internal/workflow/types"},
+	"core":                        {"internal/ui/app", "internal/ui/daemon", "internal/ui/tui", "internal/ui/web"},
+	"internal/ui/app":             {"internal/ui/daemon", "internal/ui/tui", "internal/ui/web"},
 	// A frontend draws what the daemon says and knows nothing of what it is
 	// about, so that a new feature needs no change to any of them.
-	"internal/view":          {"internal/app", "internal/daemon", "internal/settings", "internal/setup", "internal/llm", "agent", "core"},
-	"internal/tui":           {"internal/app", "internal/daemon", "internal/settings", "internal/setup", "internal/llm", "agent", "core"},
-	"internal/web":           {"internal/daemon", "internal/settings", "internal/setup", "internal/llm", "agent", "core"},
-	"internal/daemon/wire":   {"internal/app", "internal/settings", "internal/setup", "internal/llm", "agent", "core"},
-	"internal/daemon/client": {"internal/app", "internal/settings", "internal/setup", "internal/llm", "agent", "core"},
+	"internal/ui/view":          {"internal/ui/app", "internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
+	"internal/ui/tui":           {"internal/ui/app", "internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
+	"internal/ui/web":           {"internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
+	"internal/ui/daemon/wire":   {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
+	"internal/ui/daemon/client": {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
 }
 
 func TestPackagesAreDescribedAndPointOneWay(t *testing.T) {
@@ -84,6 +84,46 @@ func TestPackagesAreDescribedAndPointOneWay(t *testing.T) {
 						t.Errorf("%s imports %s; %s is what others build on and must not", path, target, layer)
 					}
 				}
+			}
+		}
+	}
+}
+
+func TestLayersNamePackagesThatExist(t *testing.T) {
+	cmd := exec.Command("go", "list", "./...")
+	cmd.Dir = "../.."
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		pkgs[strings.TrimPrefix(line, module)] = true
+	}
+	exists := func(name string) bool {
+		if pkgs[name] {
+			return true
+		}
+		for path := range pkgs {
+			if within(path, name) {
+				return true
+			}
+		}
+		return false
+	}
+	for layer := range layers {
+		if !exists(layer) {
+			t.Errorf("layer %q names no package", layer)
+		}
+	}
+	for layer, forbidden := range layers {
+		for _, above := range forbidden {
+			name := strings.TrimSuffix(above, "/")
+			if name == "internal" || name == "acp" || name == "agent" || name == "core" {
+				continue
+			}
+			if !exists(name) {
+				t.Errorf("layer %q forbids %q, which names no package", layer, above)
 			}
 		}
 	}

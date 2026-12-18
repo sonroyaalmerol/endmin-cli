@@ -38,7 +38,7 @@ A terminal of another release than the daemon replaces it with its own, which ta
 
 ## Getting started
 
-`internal/setup` takes the user through what is missing, one question at a time, and `internal/setup/steps` has the steps. A step finds out by itself whether it is done, also when it is done elsewhere. When something cannot go on without one, such as `git push` without a sign-in, every screen asks, whoever answers first answers for all, and it goes on.
+`internal/ui/setup` takes the user through what is missing, one question at a time, and `internal/ui/setup/steps` has the steps. A step finds out by itself whether it is done, also when it is done elsewhere. When something cannot go on without one, such as `git push` without a sign-in, every screen asks, whoever answers first answers for all, and it goes on.
 
 GitHub is signed in to with a token whose page comes filled in, or by a code in the browser with an OAuth app in `github.client_id`. Where GitHub's own program `gh` is there and signed in, its sign-in is used; it is never needed. Agents reach GitHub through the `github` tool, and git through a credential helper that is set for the daemon's own processes only. Passwords go to programs of this machine, never over the network.
 
@@ -55,7 +55,7 @@ On `web.addr` the web UI answers this machine only. `web.remote_config_writes` l
 
 ## A screen is made of components
 
-Like a web page, a screen is a document: the daemon sends what is on it, and each thing that can be done there names the action to send back. `internal/view` is the vocabulary:
+Like a web page, a screen is a document: the daemon sends what is on it, and each thing that can be done there names the action to send back. `internal/ui/view` is the vocabulary:
 
 - **Slots** are the places of a screen: `top`, `log`, `aside`, `doing`, `write`, `foot`, `dialog` and `page`.
 - **Nodes** are what is in them: text, Markdown, code, a diff, a block that folds, a table, a chart, a list to pick from, a field, the composer. A node says what something is and means (`tone: warning`), never how it looks.
@@ -68,7 +68,7 @@ What a frontend does by itself is what would feel slow over a distance: typing, 
 
 ## Writing a frontend
 
-Frontends speak CBOR to the daemon over any stream: the unix socket `<agent-dir>/daemon.sock`, or port 7879 on the tailnet, compressed. `internal/daemon/wire` defines it, and it is small:
+Frontends speak CBOR to the daemon over any stream: the unix socket `<agent-dir>/daemon.sock`, or port 7879 on the tailnet, compressed. `internal/ui/daemon/wire` defines it, and it is small:
 
 1. `hello` with the version.
 2. `screen.open` with a name for the screen and, coming back, the number of the last patch it has.
@@ -77,4 +77,4 @@ Frontends speak CBOR to the daemon over any stream: the unix socket `<agent-dir>
 
 Nothing is asked and waited for, so a slow link delays what comes but holds nothing up, and the daemon joins what gathers while a link is busy. After a link dropped, the frontend opens the screen again and gets what it missed, and sends the events it has no answer for again; the daemon takes none twice.
 
-`internal/daemon/client` does all of that in Go: a frontend takes `Patches`, applies them to a `view.Screen`, draws it, and calls `Do`. `cmd/endmin-cli/setup.go` is a whole one in some two hundred lines of plain text. The web UI (`internal/web`) is the same with HTML over server-sent events, where the browser's own way to reconnect does the rest.
+`internal/ui/daemon/client` does all of that in Go: a frontend takes `Patches`, applies them to a `view.Screen`, draws it, and calls `Do`. `cmd/endmin-cli/setup.go` is a whole one in some two hundred lines of plain text. The web UI (`internal/ui/web`) is the same with HTML over server-sent events, where the browser's own way to reconnect does the rest.

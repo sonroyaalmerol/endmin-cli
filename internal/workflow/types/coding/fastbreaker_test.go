@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -530,7 +530,7 @@ func TestFastStopReportAttributesEditWindow(t *testing.T) {
 	e := newEnv(t)
 	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
-	fastTool(t, e, glossaries.Name, map[string]any{"action": "rename", "file_path": "edit.go"})
+	fastTool(t, e, glossary.Name, map[string]any{"action": "rename", "file_path": "edit.go"})
 	must(t, os.WriteFile(filepath.Join(e.project, "edit.go"), []byte("one\n"), 0o600))
 	fastTool(t, e, "read", map[string]any{"path": "edit.go"})
 	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
@@ -589,7 +589,7 @@ func TestFastStopReportFallsBackWithoutWindows(t *testing.T) {
 	must(t, e.store.Remove(filepath.Join(e.store.RunDir(id), "fast-windows.json")))
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Touched reported.go with a new helper.\n"), 0o600))
-	fastTool(t, e, glossaries.Name, map[string]any{"action": "rename", "file_path": "touched.go"})
+	fastTool(t, e, glossary.Name, map[string]any{"action": "rename", "file_path": "touched.go"})
 	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	for _, want := range []string{

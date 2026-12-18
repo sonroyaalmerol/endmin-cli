@@ -17,13 +17,13 @@ import (
 	"github.com/mattn/go-isatty"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
-	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
-	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/tui"
-	"github.com/sonroyaalmerol/endmin-cli/internal/view"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/desktop"
+	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
 var version = "dev"
@@ -193,7 +193,7 @@ func openTUILog(agentDir string) (*os.File, error) {
 	}
 	path := filepath.Join(agentDir, "endmin-cli.log")
 	// On Windows another endmin-cli may hold it open; a later start rotates it.
-	rotateErr := housekeep.Rotate(path, maxLogSize, time.Now())
+	rotateErr := storage.Rotate(path, maxLogSize, time.Now())
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, errors.Join(err, rotateErr)

@@ -2,7 +2,7 @@
 
 package llm
 
-import "github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
+import "github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 
 // shellCommand returns the argv prefix that runs command. Platforms that are
 // neither Unix nor Windows only provide bash in practice, so the POSIX form is

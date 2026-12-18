@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets/scan"
-	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
 )
 
 // CmdGitInit is the slash command that makes a directory without Git a

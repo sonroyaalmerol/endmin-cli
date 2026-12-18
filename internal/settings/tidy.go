@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/housekeep"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 )
 
 // Tidy compresses the sessions that did not change for the time compress, and
 // deletes those that did not for keep; 0 is never. One that is open stays.
-func (s *SessionStore) Tidy(ctx context.Context, now time.Time, compress, keep time.Duration) (housekeep.Freed, error) {
+func (s *SessionStore) Tidy(ctx context.Context, now time.Time, compress, keep time.Duration) (storage.Freed, error) {
 	var (
-		freed housekeep.Freed
+		freed storage.Freed
 		errs  []error
 	)
 	paths, err := s.journals()
@@ -27,14 +27,14 @@ func (s *SessionStore) Tidy(ctx context.Context, now time.Time, compress, keep t
 		if ctx.Err() != nil {
 			return freed, errors.Join(append(errs, ctx.Err())...)
 		}
-		plain := strings.TrimSuffix(path, housekeep.Suffix)
+		plain := strings.TrimSuffix(path, storage.Suffix)
 		info, err := os.Stat(path)
 		if err != nil {
 			continue
 		}
 		age := now.Sub(info.ModTime())
 		old := keep > 0 && age > keep
-		if !old && (compress <= 0 || age <= compress || housekeep.Compressed(path)) {
+		if !old && (compress <= 0 || age <= compress || storage.Compressed(path)) {
 			continue
 		}
 		unlock, err := lockJournal(plain)
@@ -51,7 +51,7 @@ func (s *SessionStore) Tidy(ctx context.Context, now time.Time, compress, keep t
 			}
 		} else {
 			var size int64
-			if size, err = housekeep.Compress(path, []byte(readTitle(path, ""))); err == nil {
+			if size, err = storage.Compress(path, []byte(readTitle(path, ""))); err == nil {
 				freed.Compressed++
 				freed.Bytes += info.Size() - size
 			}
@@ -93,7 +93,7 @@ func (s *SessionStore) journals() ([]string, error) {
 }
 
 func isJournal(name string) bool {
-	return strings.HasSuffix(strings.TrimSuffix(name, housekeep.Suffix), journalSuffix)
+	return strings.HasSuffix(strings.TrimSuffix(name, storage.Suffix), journalSuffix)
 }
 
 func removeIfThere(path string) error {
@@ -107,7 +107,7 @@ func removeIfThere(path string) error {
 // compressed one is. The caller holds its lock. With both, the plain one is
 // the original: compressing it was cut short.
 func unpackJournal(path string) error {
-	packed := path + housekeep.Suffix
+	packed := path + storage.Suffix
 	if _, err := os.Stat(packed); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -117,6 +117,6 @@ func unpackJournal(path string) error {
 	if _, err := os.Stat(path); err == nil {
 		return removeIfThere(packed)
 	}
-	_, err := housekeep.Unpack(packed)
+	_, err := storage.Unpack(packed)
 	return err
 }

@@ -9,18 +9,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/anthropic"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
-	"github.com/sonroyaalmerol/endmin-cli/internal/oauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
-// OAuthLogin is a sign-in on a provider's own web page: the user opens a
+// SignIn is a sign-in on a provider's own web page: the user opens a
 // link and brings back what the page gives them. A frontend shows every one
 // the same way, so a provider that gets one only has to be added to
-// OAuthLogins.
-type OAuthLogin interface {
+// SignIns.
+type SignIn interface {
 	// Name is the provider's name, as in /login NAME. Further ways to sign in
 	// to the same provider are NAME-WAY.
 	Name() string
@@ -54,9 +54,9 @@ type AccountChoice struct {
 	Pick  func(ctx context.Context) (account string, err error)
 }
 
-// OAuthLogins are the sign-ins that work here.
-func (s *ConfigService) OAuthLogins() []OAuthLogin {
-	var out []OAuthLogin
+// SignIns are the sign-ins that work here.
+func (s *ConfigService) SignIns() []SignIn {
+	var out []SignIn
 	if s.AgyLoginAvailable() {
 		out = append(out, agyLogin{s})
 	}
@@ -90,7 +90,7 @@ const (
 )
 
 // renewers get a new token for the sign-ins of a provider.
-var renewers = map[string]func(ctx context.Context, g oauth.Grant) (oauth.Grant, error){
+var renewers = map[string]func(ctx context.Context, g auth.Grant) (auth.Grant, error){
 	spec.ProviderClaudeOAuth: anthropic.OAuth{}.Renew,
 	spec.ProviderCloudflare:  cloudflare.OAuth{}.Renew,
 }
@@ -100,7 +100,7 @@ func grantName(secret string) string {
 	return grantPrefix + strings.TrimPrefix(secret, secretPrefix)
 }
 
-func (s *Store) grant(provider string) (g oauth.Grant, ok bool, err error) {
+func (s *Store) grant(provider string) (g auth.Grant, ok bool, err error) {
 	err = s.db.View(func(tx *base.Tx) error {
 		raw, have := tx.Get(nsSecrets, grantPrefix+provider)
 		if !have {
@@ -116,7 +116,7 @@ func (s *Store) grant(provider string) (g oauth.Grant, ok bool, err error) {
 }
 
 // SetGrant keeps a sign-in of a provider. Its token is the provider's key.
-func (s *Store) SetGrant(provider string, g oauth.Grant) error {
+func (s *Store) SetGrant(provider string, g auth.Grant) error {
 	name := ProviderSecretName(provider)
 	if err := checkSecretName(name); err != nil {
 		return err
@@ -163,7 +163,7 @@ func (s *Store) Renew(ctx context.Context, provider string) (err error) {
 	switch {
 	case err == nil:
 		return s.SetGrant(provider, renewed)
-	case time.Until(g.Expires) > 0 && !errors.Is(err, oauth.ErrEnded):
+	case time.Until(g.Expires) > 0 && !errors.Is(err, auth.ErrEnded):
 		// What there is still works, and the next one tries again.
 		return nil
 	}
@@ -187,11 +187,11 @@ var (
 // cloudflareLogins are the ways to sign in to Cloudflare: with a token made
 // on its page, for models or for work on the account as well, and in the
 // browser where an OAuth client is set.
-func (s *ConfigService) cloudflareLogins() []OAuthLogin {
+func (s *ConfigService) cloudflareLogins() []SignIn {
 	if s.Store == nil {
 		return nil
 	}
-	out := []OAuthLogin{
+	out := []SignIn{
 		&cloudflareToken{cloudflareLogin: cloudflareLogin{s}},
 		&cloudflareToken{cloudflareLogin: cloudflareLogin{s}, ops: true},
 	}
@@ -203,7 +203,7 @@ func (s *ConfigService) cloudflareLogins() []OAuthLogin {
 	if own, err := s.Store.String(CloudflareScopesSetting); err == nil && strings.TrimSpace(own) != "" {
 		scopes = strings.Fields(strings.ReplaceAll(own, ",", " "))
 	}
-	return append([]OAuthLogin{&cloudflareBrowser{cloudflareLogin: cloudflareLogin{s}, oauth: cloudflare.OAuth{Client: strings.TrimSpace(client), Scopes: scopes, Doer: s.Doer}}}, out...)
+	return append([]SignIn{&cloudflareBrowser{cloudflareLogin: cloudflareLogin{s}, oauth: cloudflare.OAuth{Client: strings.TrimSpace(client), Scopes: scopes, Doer: s.Doer}}}, out...)
 }
 
 type cloudflareLogin struct{ s *ConfigService }

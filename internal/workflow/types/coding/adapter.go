@@ -1,7 +1,7 @@
 package coding
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/execrun"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets/scan"
 )
 
@@ -70,7 +71,7 @@ func errorText(result string) string {
 // ErrorLine picks the line that says why a call failed and returns its
 // normalized signature, capped at maxSigBytes.
 func ErrorLine(result string) string {
-	return truncate(Normalize(errorText(result)), maxSigBytes)
+	return base.Head(Normalize(errorText(result)), maxSigBytes)
 }
 
 // MainArg returns the argument that says what a tool call does, falling back
@@ -88,9 +89,9 @@ func MainArg(_ string, args json.RawMessage) string {
 	}
 	var buf bytes.Buffer
 	if err := json.Compact(&buf, args); err == nil {
-		return truncate(buf.String(), 200)
+		return base.Head(buf.String(), 200)
 	}
-	return truncate(string(args), 200)
+	return base.Head(string(args), 200)
 }
 
 // ArgPattern turns a normalised argument into an anchored pattern that matches
@@ -103,15 +104,4 @@ func ArgPattern(mainArg string) string {
 // rule.
 func Clean(text string) bool {
 	return len(scan.Scan("hindsight", text)) == 0
-}
-
-func truncate(text string, limit int) string {
-	if limit <= 0 || len(text) <= limit {
-		return text
-	}
-	cut := limit
-	for cut > 0 && text[cut]&0xC0 == 0x80 {
-		cut--
-	}
-	return text[:cut]
 }

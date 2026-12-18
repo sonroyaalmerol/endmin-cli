@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // Verdict is what one Check tells the caller before a tool call runs.
@@ -81,9 +83,9 @@ func (e *Engine) Check(session, tool string, args json.RawMessage) Verdict {
 	}
 	note := "hindsight " + best.ID
 	if best.Hint != "" {
-		note += ": " + truncate(best.Hint, maxNoteBytes)
+		note += ": " + base.Head(best.Hint, maxNoteBytes)
 	}
-	return Verdict{Notes: []string{truncate(note, maxNoteBytes)}, Refuse: best.Action == ActionRefuse}
+	return Verdict{Notes: []string{base.Head(note, maxNoteBytes)}, Refuse: best.Action == ActionRefuse}
 }
 
 // Observe records the outcome of a tool call and returns any warning notes the
@@ -131,7 +133,7 @@ func (e *Engine) Observe(session, tool string, args json.RawMessage, result stri
 				Tool:       tool,
 				ArgPattern: ArgPattern(raw),
 				Signature:  sig,
-				Hint:       truncate("same call failed repeatedly: "+sig, maxNoteBytes),
+				Hint:       base.Head("same call failed repeatedly: "+sig, maxNoteBytes),
 				Source:     SourceRepeat,
 			}) || dirty
 		}
@@ -263,7 +265,7 @@ func (e *Engine) mineFix(h *history, tool, raw string) bool {
 			Tool:       tool,
 			ArgPattern: ArgPattern(prev.rawArg),
 			Signature:  prev.sig,
-			Hint:       truncate(fmt.Sprintf("earlier `%s` failed with `%s`; instead this worked: `%s`", prev.rawArg, prev.sig, raw), maxNoteBytes),
+			Hint:       base.Head(fmt.Sprintf("earlier `%s` failed with `%s`; instead this worked: `%s`", prev.rawArg, prev.sig, raw), maxNoteBytes),
 			Source:     SourceFix,
 		})
 	}

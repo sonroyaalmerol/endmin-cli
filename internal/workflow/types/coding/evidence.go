@@ -8,10 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
-	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"io/fs"
@@ -216,11 +216,11 @@ func clipText(text string, limit int) string {
 	if limit <= 0 || len(text) <= limit {
 		return text
 	}
-	return text[:limit] + "\n[truncated]"
+	return base.Head(text, limit) + "\n[truncated]"
 }
 
 func (e *Engine) gitHead(ctx context.Context, cwd string) string {
-	head, err := gitx.Open(cwd).Head(ctx)
+	head, err := git.Open(cwd).Head(ctx)
 	if err != nil {
 		return ""
 	}
@@ -232,7 +232,7 @@ func (e *Engine) treeState(ctx context.Context, cwd string) (string, string) {
 	if head == "" {
 		return "", ""
 	}
-	g := gitx.Open(cwd)
+	g := git.Open(cwd)
 	var listed base.TextBuffer
 	if entries, err := g.Status(ctx); err == nil {
 		for _, entry := range entries {
@@ -240,7 +240,7 @@ func (e *Engine) treeState(ctx context.Context, cwd string) (string, string) {
 		}
 	}
 	status := e.withoutAgentDir(cwd, listed.String())
-	diff, err := g.Diff(ctx, gitx.DiffOptions{From: "HEAD"})
+	diff, err := g.Diff(ctx, git.DiffOptions{From: "HEAD"})
 	if err != nil {
 		diff = ""
 	}
@@ -712,11 +712,11 @@ func ReviewDiff(ctx context.Context, runner Runner, cwd string, paths []string) 
 	if len(paths) == 0 || len(paths) > reviewMaxPaths || slices.ContainsFunc(paths, func(path string) bool { return !SourcePath(path) }) {
 		return "", errors.New(ErrReviewPaths)
 	}
-	root, err := gitx.Open(cwd).Toplevel(ctx)
+	root, err := git.Open(cwd).Toplevel(ctx)
 	if err != nil || root == "" {
 		return "", errors.New(ErrReviewWorktree)
 	}
-	g := gitx.Open(root)
+	g := git.Open(root)
 	untracked, err := g.Untracked(ctx, paths...)
 	if err != nil {
 		return "", err
@@ -724,7 +724,7 @@ func ReviewDiff(ctx context.Context, runner Runner, cwd string, paths []string) 
 	if len(untracked) > 0 {
 		return "", errors.New(ErrReviewUntracked)
 	}
-	diff, err := g.Diff(ctx, gitx.DiffOptions{From: "HEAD", Paths: paths})
+	diff, err := g.Diff(ctx, git.DiffOptions{From: "HEAD", Paths: paths})
 	if err != nil {
 		return "", err
 	}
@@ -740,7 +740,7 @@ func ReadChangeNote(store workflow.Store, path string) (string, error) {
 		return "", err
 	}
 	if len(data) > HandoffLimit {
-		return clipRunes(string(data), HandoffLimit) + "\n[cut short]", nil
+		return base.Head(string(data), HandoffLimit) + "\n[cut short]", nil
 	}
 	if len(data) == 0 {
 		return "", errors.New(ErrHandoffNoteSize)

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/anthropic"
-	"github.com/sonroyaalmerol/endmin-cli/internal/oauth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -53,7 +53,7 @@ func (*claudeOAuth) Explain(err error) string {
 		return "Anthropic turned this sign-in down or did not take the code; start again with /login claude-oauth."
 	case errors.Is(err, anthropic.ErrOtherSignIn):
 		return "This belongs to a different sign-in attempt; start again with /login claude-oauth."
-	case errors.Is(err, oauth.ErrEnded):
+	case errors.Is(err, auth.ErrEnded):
 		return "Anthropic no longer takes this code; start again with /login claude-oauth."
 	case errors.Is(err, context.DeadlineExceeded):
 		return "Anthropic did not answer in time."

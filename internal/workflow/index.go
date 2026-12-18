@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 )
 
 const (
@@ -79,7 +79,7 @@ func storeState(key string, st *state) {
 // worktreeSignature fingerprints the files a graph build would read, so a stale
 // cache entry is dropped instead of answering from an older tree.
 func worktreeSignature(ctx context.Context, root string, env []string) (string, string) {
-	g := gitx.Open(root, gitx.WithEnv(env))
+	g := git.Open(root, git.WithEnv(env))
 	head, err := g.Head(ctx)
 	if err != nil {
 		return "walk:" + walkSignature(root), ""

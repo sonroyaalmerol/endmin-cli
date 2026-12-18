@@ -1,0 +1,113 @@
+# The terms of this project. endmin keeps this file; the names in the code follow it.
+
+[[term]]
+id = "cborx"
+canonical = "cbor"
+definition = "the CBOR codec package: it encodes and decodes values in CBOR."
+aliases = ["cborx"]
+
+[[term]]
+id = "cloudflare"
+canonical = "cloudflare"
+definition = "the Cloudflare account a tool reads and a change plan changes, through Cloudflare's own description of its API."
+aliases = ["cloudflares"]
+
+[[term]]
+id = "driver"
+canonical = "driver"
+definition = "the workflow type that runs a session, its stages and its tool calls."
+
+[[term]]
+id = "frontend"
+canonical = "frontend"
+definition = "a user interface that draws what the daemon says, such as the terminal, web or setup UI."
+
+[[term]]
+id = "github"
+canonical = "github"
+definition = "the github tool and the GitHub API as the user: pull requests, checks, issues and everything else its REST API has."
+aliases = ["githubs"]
+
+[[term]]
+id = "glossary"
+canonical = "glossary"
+definition = "the glossary tool and a project's terms in glossary.toml: what they are called and changes to them."
+aliases = ["glossaries"]
+
+[[term]]
+id = "grant"
+canonical = "grant"
+definition = "what a browser sign-in leaves behind: access and refresh tokens with an expiry."
+
+[[term]]
+id = "handoff"
+canonical = "handoff"
+definition = "what a stage leaves behind for the next one: its outcome and a note of what it did."
+
+[[term]]
+id = "hunk"
+canonical = "hunk"
+definition = "a run of lines or words that changed."
+
+[[term]]
+id = "ledger"
+canonical = "ledger"
+definition = "what a conversation saw of the files, so an edit on an older version still lands."
+
+[[term]]
+id = "rfc"
+canonical = "rfc"
+definition = "the rfc tool: what any RFC says, read from the RFC Editor's own copies."
+aliases = ["rfcs"]
+
+[[term]]
+id = "rule"
+canonical = "rule"
+definition = "a fixed condition the harness applies to files, sweeps or tool calls without asking a model."
+
+[[term]]
+id = "run"
+canonical = "run"
+definition = "one execution of a workflow, from its start until it is done or stopped."
+
+[[term]]
+id = "screen"
+canonical = "screen"
+definition = "a classifier that takes out of a rule's findings what is wrong, never adding."
+
+[[term]]
+id = "session"
+canonical = "session"
+definition = "a conversation between the user and the assistant."
+
+[[term]]
+id = "sign-in"
+canonical = "sign-in"
+definition = "one attempt to get a provider's grant through its own web page."
+aliases = ["oauth login"]
+
+[[term]]
+id = "stage"
+canonical = "stage"
+definition = "one phase of a run, such as design or execute, with its own prompt and tools."
+
+[[term]]
+id = "step"
+canonical = "step"
+definition = "one move of a workflow or of the user, such as a tool call or a transition."
+
+[[term]]
+id = "sweep"
+canonical = "sweep"
+definition = "applying rules that compress and then delete old files."
+aliases = ["housekeep"]
+
+[[term]]
+id = "target"
+canonical = "target"
+definition = "what something points at or aims to change, such as a file, a host or a build target."
+
+[[term]]
+id = "worker"
+canonical = "worker"
+definition = "the model or process that carries out one stage of a run."

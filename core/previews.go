@@ -1,7 +1,7 @@
 package core
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 

@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/daemon/wire"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 )
 
 // maxDaemonLogRead bounds how much of the log /daemon logs reads from its end.
