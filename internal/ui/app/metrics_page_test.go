@@ -8,6 +8,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
 type fakePricing struct{ info map[string]spec.ModelInfo }
@@ -74,6 +75,9 @@ func (f *fakeMetricsSource) Events(scope metrics.CallScope) []metrics.Envelope {
 	return f.collector.Events(scope)
 }
 func (f *fakeMetricsSource) StoredRuns() ([]string, error) { return f.stored, nil }
+func (f *fakeMetricsSource) MetricHistory(time.Time) ([]metrics.Envelope, error) {
+	return append(f.collector.Events(metrics.CallScope{}), f.storedRuns...), nil
+}
 func (f *fakeMetricsSource) ReadRunMetrics(runID string) ([]metrics.Envelope, error) {
 	if f.readErr != nil {
 		return nil, f.readErr
@@ -169,4 +173,39 @@ func TestMetricsPageAppliesLoadedStoredRuns(t *testing.T) {
 	if again := p.ensureLoaded(); again != nil {
 		t.Fatalf("ensureLoaded returned a second command for a cached stored run, want the cache to serve it")
 	}
+}
+
+func TestInsightsTabReadsEveryProjectsHistory(t *testing.T) {
+	source := newFakeMetricsSource(t, true)
+	p := newMetricsPage(source)
+	p.tab = metricsTabInsights
+	if got := renderNodes(p.insightsNodes()); !strings.Contains(got, "reading the metrics history") {
+		t.Fatalf("insights before loading = %q, want a reading placeholder", got)
+	}
+	p.applyInsights(p.loadInsights()().(metricsInsightsMsg))
+	got := renderNodes(p.insightsNodes())
+	for _, want := range []string{"All projects", "anthropic/claude-sonnet-4", "bash", "Scope drift", "Environments"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("insights tab lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+func renderNodes(nodes []view.Node) string {
+	var b strings.Builder
+	var walk func([]view.Node)
+	walk = func(nodes []view.Node) {
+		for _, n := range nodes {
+			b.WriteString(n.Label + " " + n.Text + "\n")
+			for _, row := range n.Rows {
+				for _, c := range row {
+					b.WriteString(c.Text + " ")
+				}
+				b.WriteString("\n")
+			}
+			walk(n.Children)
+		}
+	}
+	walk(nodes)
+	return b.String()
 }

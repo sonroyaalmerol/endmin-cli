@@ -13,6 +13,7 @@ const (
 	metricsTabTokens
 	metricsTabLatency
 	metricsTabTools
+	metricsTabInsights
 	metricsTabCount
 )
 
@@ -21,6 +22,7 @@ var metricsTabs = [metricsTabCount]string{
 	"2 Tokens & Cache",
 	"3 Latency & Context",
 	"4 Tools & Reliability",
+	"5 Insights (all projects)",
 }
 
 const metricsTickEvery = time.Second
@@ -75,6 +77,10 @@ type metricsPage struct {
 	cache     map[string]*storedMetrics
 	loading   map[string]bool
 	loadErr   map[string]error
+
+	insights        *metrics.Insights
+	insightsErr     error
+	insightsLoading bool
 }
 
 func newMetricsPage(source MetricsSource) *metricsPage {
@@ -198,6 +204,10 @@ func (p *metricsPage) refresh() Cmd {
 	p.loadErr = map[string]error{}
 	p.stored = nil
 	p.storedErr = nil
+	p.insights, p.insightsErr = nil, nil
+	if p.tab == metricsTabInsights {
+		return Batch(p.loadStoredRuns(), p.loadInsights())
+	}
 	return p.loadStoredRuns()
 }
 

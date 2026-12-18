@@ -298,6 +298,10 @@ func (a *App) update(msg Msg) Cmd {
 		return a.metricsStoredRuns(msg)
 	case metricsRunLoadedMsg:
 		return a.metricsRunLoaded(msg)
+	case metricsInsightsMsg:
+		if a.metricsPage != nil {
+			a.metricsPage.applyInsights(msg)
+		}
 	case signInStartedMsg:
 		return a.signInStarted(msg)
 	case cameBackMsg:

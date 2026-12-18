@@ -53,6 +53,9 @@ func (p *metricsPage) nodes() []view.Node {
 		view.Action{Do: doMetrics + "refresh", Key: "r", Label: "refresh"},
 		view.Action{Do: doMetrics + "close", Key: "esc", Label: "close"})
 	out := []view.Node{tabs}
+	if p.tab == metricsTabInsights {
+		return append(out, p.insightsNodes()...)
+	}
 	if p.storedErr != nil {
 		out = append(out, text(view.Warning, "stored runs unavailable: "+p.storedErr.Error()))
 	}
@@ -94,8 +97,11 @@ func (a *App) metricsEvent(do string) Cmd {
 		return page.cycleScope()
 	case "refresh":
 		return page.refresh()
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5":
 		page.tab = int(do[0] - '1')
+	}
+	if page.tab == metricsTabInsights && page.insights == nil {
+		return page.loadInsights()
 	}
 	return nil
 }

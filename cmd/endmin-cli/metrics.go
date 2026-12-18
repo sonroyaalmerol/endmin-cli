@@ -1,0 +1,141 @@
+package main
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+)
+
+const metricsUsage = `metrics commands:
+  endmin-cli metrics insights [--agent-dir <path>] [--since <duration>] [--json]
+
+insights reads the metrics history of every project and reports which models work best in
+endmin, which tools and skills each uses and fails at, where each leaves its stage's scope, and
+how all of it differs by language, system, project, workflow and version. --since 720h reads the
+last 30 days; the history is kept as long as the storage.keep_metrics setting says.`
+
+func runMetrics(args []string, stdout io.Writer) (err error) {
+	if len(args) == 0 || args[0] != "insights" {
+		return errors.New(metricsUsage)
+	}
+	flags, agentDir := configFlags("metrics insights")
+	since := flags.Duration("since", 0, "read only the last duration of history, such as 720h")
+	asJSON := flags.Bool("json", false, "print the insights as JSON")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	dir, err := resolveAgentDir(*agentDir)
+	if err != nil {
+		return err
+	}
+	store, err := workflow.Open(dir, nil)
+	if err != nil {
+		return err
+	}
+	defer base.JoinErr(&err, store.Close)
+	var from time.Time
+	if *since > 0 {
+		from = time.Now().Add(-*since)
+	}
+	if _, err := store.FillMetricHistory(); err != nil {
+		return err
+	}
+	history, err := store.ReadMetricHistory(from)
+	if err != nil {
+		return err
+	}
+	in := metrics.BuildInsights(history)
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(in)
+	}
+	return writeInsights(stdout, in)
+}
+
+func pct(rate float64, samples int64) string {
+	if samples == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f%%", 100*rate)
+}
+
+func writeInsights(w io.Writer, in metrics.Insights) error {
+	if in.Units == 0 {
+		_, err := fmt.Fprintln(w, "No metrics history yet: it fills as runs and sessions work.")
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	var werr error
+	put := func(format string, a ...any) {
+		if werr == nil {
+			_, werr = fmt.Fprintf(tw, format, a...)
+		}
+	}
+	section := func(title string, header ...string) {
+		put("\n%s\n%s\n", title, strings.Join(header, "\t"))
+	}
+	row := func(cells ...any) {
+		parts := make([]string, len(cells))
+		for i, c := range cells {
+			parts[i] = fmt.Sprint(c)
+		}
+		put("%s\n", strings.Join(parts, "\t"))
+	}
+	put("%d runs and sessions, %s to %s\n", in.Units, in.Since.Local().Format(time.DateOnly), in.Until.Local().Format(time.DateOnly))
+
+	section("MODELS (score: handoffs 3, checks 2, tool errors 2, scope 2, failed calls 1)",
+		"model", "runs", "score", "handoff ok", "checks ok", "tool err", "drift/100", "call fail", "cut off", "tok/s", "cost", "$/handoff")
+	for _, m := range in.Models {
+		row(m.Model, m.Units, fmt.Sprintf("%.0f", m.Score()),
+			pct(m.HandoffAcceptRate(), m.HandoffsAccepted+m.HandoffsRejected), pct(m.CheckPassRate(), m.ChecksPassed+m.ChecksFailed),
+			pct(m.ToolErrorRate(), m.ToolCalls), fmt.Sprintf("%.1f", m.DriftPer100Tools()), pct(m.CallFailRate(), m.Calls),
+			pct(m.LengthStopRate(), m.Turns), fmt.Sprintf("%.0f", m.TokensPerSecond()),
+			fmt.Sprintf("$%.2f", m.CostUSD), fmt.Sprintf("$%.2f", m.CostPerHandoff()))
+	}
+
+	section("SCOPE DRIFT BY MODEL AND STAGE", "model", "stage", "drifts", "tool calls", "drift/100", "handoff ok")
+	stages := slices.DeleteFunc(slices.Clone(in.ModelStages), func(r metrics.ModelStageRow) bool { return r.ScopeDrifts == 0 })
+	slices.SortFunc(stages, func(a, b metrics.ModelStageRow) int { return cmp.Compare(b.DriftPer100Tools(), a.DriftPer100Tools()) })
+	for _, r := range stages {
+		row(r.Model, r.Stage, r.ScopeDrifts, r.ToolCalls, fmt.Sprintf("%.1f", r.DriftPer100Tools()), pct(r.HandoffAcceptRate(), r.HandoffsAccepted+r.HandoffsRejected))
+	}
+
+	section("TOOLS BY MODEL", "tool", "model", "calls", "errors", "err", "denied")
+	for _, t := range in.Tools {
+		row(t.Tool, "all", t.Calls, t.Errors, pct(t.ErrorRate(), t.Calls), t.Denied)
+		for _, m := range t.ByModel {
+			row("", m.Model, m.Calls, m.Errors, pct(m.ErrorRate(), m.Calls), m.Denied)
+		}
+	}
+
+	section("SKILLS BY MODEL", "skill", "model", "reads")
+	for _, s := range in.Skills {
+		row(s.Skill, "all", s.Reads)
+		for _, m := range s.ByModel {
+			row("", m.Key, m.Count)
+		}
+	}
+
+	section("HARNESS EVENTS", "event", "subject", "model", "stage", "count")
+	for _, e := range in.Events {
+		row(e.Kind, cmp.Or(e.Subject, "-"), e.Model, cmp.Or(e.Stage, "-"), e.Count)
+	}
+
+	section("ENVIRONMENTS", "by", "value", "runs", "score", "handoff ok", "tool err", "drift/100", "cost")
+	for _, e := range in.Environments {
+		row(e.Dimension, e.Value, e.Units, fmt.Sprintf("%.0f", e.Score()), pct(e.HandoffAcceptRate(), e.HandoffsAccepted+e.HandoffsRejected),
+			pct(e.ToolErrorRate(), e.ToolCalls), fmt.Sprintf("%.1f", e.DriftPer100Tools()), fmt.Sprintf("$%.2f", e.CostUSD))
+	}
+	return errors.Join(werr, tw.Flush())
+}

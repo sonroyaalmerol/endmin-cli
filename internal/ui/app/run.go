@@ -427,6 +427,8 @@ type MetricsSource interface {
 	Events(scope metrics.CallScope) []metrics.Envelope
 	StoredRuns() ([]string, error)
 	ReadRunMetrics(runID string) ([]metrics.Envelope, error)
+	// MetricHistory is every project's metrics since since, for insights.
+	MetricHistory(since time.Time) ([]metrics.Envelope, error)
 }
 
 type coreMetrics struct {
@@ -475,6 +477,13 @@ func (m coreMetrics) StoredRuns() ([]string, error) {
 		return nil, nil
 	}
 	return m.core.ListMetricRuns()
+}
+
+func (m coreMetrics) MetricHistory(since time.Time) ([]metrics.Envelope, error) {
+	if m.core == nil {
+		return nil, nil
+	}
+	return m.core.MetricHistory(since)
 }
 
 func (m coreMetrics) ReadRunMetrics(runID string) ([]metrics.Envelope, error) {
