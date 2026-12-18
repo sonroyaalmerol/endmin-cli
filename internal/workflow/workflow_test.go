@@ -723,6 +723,64 @@ func TestOpenKeepsExistingAndRestoresMissingContracts(t *testing.T) {
 	}
 }
 
+func TestOpenUpgradesStockBriefsAndKeepsEditedOnes(t *testing.T) {
+	const brief = "workers/discover.md"
+	legacy := []byte("discover brief, shipped before seeding was recorded\n")
+	saved := shippedBriefs
+	shippedBriefs = map[string][]string{brief: {briefHash(legacy)}}
+	t.Cleanup(func() { shippedBriefs = saved })
+
+	upgraded := fstest.MapFS{
+		"discover.md": &fstest.MapFile{Data: []byte("discover brief, upgraded\n"), Mode: 0o644},
+		"review.md":   testWorkers["review.md"],
+	}
+	cases := []struct {
+		name   string
+		before fs.FS
+		stored []byte
+		want   []byte
+	}{
+		{name: "seeded stock copy", before: testContracts(t), want: upgraded["discover.md"].Data},
+		{name: "edited seeded copy", before: testContracts(t), stored: []byte("custom"), want: []byte("custom")},
+		{name: "unrecorded shipped copy", stored: legacy, want: upgraded["discover.md"].Data},
+		{name: "unrecorded edited copy", stored: []byte("custom"), want: []byte("custom")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			store, err := Open(dir, tc.before)
+			if err != nil {
+				t.Fatalf("Open err = %v", err)
+			}
+			if tc.stored != nil {
+				if err := store.FS.WriteFile(brief, tc.stored, 0o644); err != nil {
+					t.Fatalf("WriteFile err = %v", err)
+				}
+			}
+			if err := store.Close(); err != nil {
+				t.Fatalf("Close err = %v", err)
+			}
+			tree, err := ContractFS(Stages[:], upgraded)
+			if err != nil {
+				t.Fatalf("ContractFS err = %v", err)
+			}
+			for range 2 {
+				reopened, err := Open(dir, tree)
+				if err != nil {
+					t.Fatalf("reopen err = %v", err)
+				}
+				got, err := reopened.FS.ReadFile(brief)
+				if closeErr := reopened.Close(); closeErr != nil {
+					t.Fatalf("Close err = %v", closeErr)
+				}
+				if err != nil || !bytes.Equal(got, tc.want) {
+					t.Fatalf("ReadFile = %q, %v; want %q", got, err, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // TestIndexRegexFileStripsCRLF pins Windows line-ending handling in the regex
 // indexer: every declaration pattern is anchored at `^`, and a trailing `\r`
 // would not stop the match but would leak into the recorded line text, so the

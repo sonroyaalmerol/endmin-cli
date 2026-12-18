@@ -1,6 +1,8 @@
 package workflow
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing/fstest"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/execute"
@@ -245,8 +248,27 @@ func BindStageWorker(marker spec.Marker, params *WorkerParams) *Block {
 	return nil
 }
 
+// briefBucket keeps, per brief path, the hash of the stock brief last seeded
+// there: a stored copy with that hash is unedited and may be upgraded.
+const briefBucket = "briefs"
+
+// shippedBriefs are the briefs shipped before the store recorded what it
+// seeded, so those stores can still tell a stock copy from an edited one.
+var shippedBriefs = map[string][]string{
+	"workers/discover.md": {
+		"e137c82c16ec466e35de755067d4b8988c5673efa51a4fd4232be47d1abd4859",
+	},
+	"workers/review.md": {
+		"59d066bd942d72e6b8fcff66dbd68ae3b145cbb022ff57fc4dbcda83e177bc81",
+		"938b6fb67b772d645d322dde7da5e14df3cc67b3e42b5331695141259390c541",
+		"7930729d2040028d972c74d1770022ac435f03b188fd3f4e180734decb324c1e",
+		"8e71c9b083d539efb60e630f894867e516d31fda0a87a776df35925aebeab61a",
+	},
+}
+
 // seed writes the worker briefs from contracts into the store when they are
-// missing, so an edited brief in the store survives an upgrade.
+// missing or still a stock copy of an older brief, so an upgrade brings new
+// briefs while an edited one survives it.
 func (s Store) seed(contracts fs.FS) error {
 	if contracts == nil {
 		return nil
@@ -255,6 +277,7 @@ func (s Store) seed(contracts fs.FS) error {
 		return nil
 	}
 	var entries []VFSEntry
+	stock := map[string]string{}
 	err := fs.WalkDir(contracts, "workers", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -262,21 +285,66 @@ func (s Store) seed(contracts fs.FS) error {
 		if entry.IsDir() {
 			return nil
 		}
-		rel := path
-		if _, statErr := s.FS.Stat(rel); statErr == nil {
+		data, err := fs.ReadFile(contracts, path)
+		if err != nil {
+			return err
+		}
+		sum := briefHash(data)
+		stored, err := s.FS.ReadFile(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return err
+		case briefHash(stored) == sum:
+			stock[path] = sum
+			return nil
+		case !s.stockBrief(path, briefHash(stored)):
 			return nil
 		}
-		data, readErr := fs.ReadFile(contracts, path)
-		if readErr != nil {
-			return readErr
-		}
-		entries = append(entries, VFSEntry{Path: rel, Data: data, Mode: 0o644})
+		entries = append(entries, VFSEntry{Path: path, Data: data, Mode: 0o644})
+		stock[path] = sum
 		return nil
 	})
-	if err != nil || len(entries) == 0 {
+	if err != nil {
 		return err
 	}
-	return s.FS.WriteTree(entries)
+	if err := s.FS.WriteTree(entries); err != nil {
+		return err
+	}
+	return s.FS.db.Update(func(tx *base.Tx) error {
+		for path, sum := range stock {
+			if old, ok := tx.Get(briefBucket, path); ok && string(old) == sum {
+				continue
+			}
+			if err := tx.Put(briefBucket, path, []byte(sum)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// stockBrief reports whether a stored brief with this hash is a stock copy:
+// the one last seeded at path or, before the store recorded seeding, any brief
+// ever shipped there.
+func (s Store) stockBrief(path, sum string) bool {
+	var seeded []byte
+	var recorded bool
+	if err := s.FS.db.View(func(tx *base.Tx) error {
+		seeded, recorded = tx.Get(briefBucket, path)
+		return nil
+	}); err != nil {
+		return false
+	}
+	if recorded {
+		return string(seeded) == sum
+	}
+	return slices.Contains(shippedBriefs[path], sum)
+}
+
+func briefHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 func ImpactedChecks(graph *CodeGraph, diff string, list []Check) []Check {
