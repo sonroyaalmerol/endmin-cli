@@ -249,6 +249,16 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	if schema, ok := b.schemas.Load(name); ok {
 		args = toolargs.Fit(args, schema.(json.RawMessage))
 	}
+	engine := b.host.hindsightEngine()
+	session := b.host.SessionID()
+	var notes []string
+	if engine != nil {
+		verdict := engine.Check(session, name, args)
+		if verdict.Refuse {
+			return coding.MCPResult{IsError: true, Text: strings.Join(verdict.Notes, "\n")}, nil
+		}
+		notes = verdict.Notes
+	}
 	if err := b.host.hook(ctx, "PreToolUse", name, args, false); err != nil {
 		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
@@ -259,8 +269,17 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	if err != nil {
 		return result, err
 	}
+	if engine != nil {
+		notes = append(notes, engine.Observe(session, name, args, result.Text, result.IsError)...)
+		if saveErr := engine.TakeErr(); saveErr != nil {
+			b.host.log.Warn("hindsight: save rules", "error", saveErr)
+		}
+	}
 	if len(result.Images) > 0 {
 		b.host.emit(EventToolImages, b.host.SessionID(), toolImages(name, result.Images))
+	}
+	if len(notes) > 0 {
+		result.Text += "\n\n<hindsight>\n" + strings.Join(notes, "\n") + "\n</hindsight>"
 	}
 	if memory := b.host.memoryReminder(b.host.agentSession(), name, args); memory != "" {
 		result.Text += "\n\n" + memory

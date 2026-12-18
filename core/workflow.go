@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
+	"github.com/sonroyaalmerol/endmin-cli/internal/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
@@ -306,6 +307,8 @@ type Host struct {
 	memRepo  memory.RepoIdentity
 	memMu    sync.Mutex
 	track    memoryTrack
+	// hind holds the learned tool-call rules of this repository.
+	hind *hindsight.Engine
 	// consolidating holds at most one background consolidation pass at a time.
 	consolidating bool
 
@@ -924,6 +927,7 @@ func (h *Host) Metrics() *metrics.Collector {
 // <agentDir>/memory.db, and an unreadable working tree degrades to a
 // directory-based identity instead of failing the session.
 func (h *Host) openMemory(ctx context.Context) error {
+	defer h.openHindsight()
 	if h.opts.Memory != nil {
 		// A caller-provided store stays owned by the caller: the host must not
 		// close a handle it did not open.
