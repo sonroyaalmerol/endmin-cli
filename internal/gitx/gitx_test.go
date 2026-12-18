@@ -199,6 +199,13 @@ func TestRemoteWorkAsGitDoes(t *testing.T) {
 		t.Skip("comparing with git needs git")
 	}
 	for _, useCLI := range []bool{true, false} {
+		// Clone picks its backend too: one clone by git on Windows has CRLF
+		// files, which go-git sees as changed.
+		backend := "go"
+		if useCLI {
+			backend = "cli"
+		}
+		t.Setenv(ModeEnv, backend)
 		remote := t.TempDir()
 		seed := fixture(t)
 		run := func(dir string, args ...string) {
