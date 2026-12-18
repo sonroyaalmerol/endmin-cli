@@ -650,7 +650,13 @@ func (e *Engine) startStage(ctx context.Context, marker specpkg.Marker, carry wo
 			e.host.Notify(specpkg.LevelWarning, strings.TrimSpace(fmt.Sprintf(baselineFailedFmt, err)))
 		}
 	}
-	data, err := json.Marshal(specpkg.Marker{ID: marker.ID, Stage: marker.Stage, Primary: e.host.Current()})
+	primary := e.host.Current()
+	if primary != nil && primary.ID == "" {
+		// A run resumed without a session has no model yet to inherit: the
+		// stage session picks one as any first session does.
+		primary = nil
+	}
+	data, err := json.Marshal(specpkg.Marker{ID: marker.ID, Stage: marker.Stage, Primary: primary})
 	if err != nil {
 		return false, err
 	}

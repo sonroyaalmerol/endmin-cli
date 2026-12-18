@@ -437,6 +437,20 @@ func (e *Engine) setHandoffReady(sessionID string) {
 	e.host.DropSteering()
 }
 
+// RestartsOnResume says a run resumed without its agent session starts its
+// stage again in a new one, so the host need not open a session before.
+func (e *Engine) RestartsOnResume() bool {
+	marker, ok := workflow.StageMarker(e.host)
+	if !ok {
+		return false
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil || !workflow.ValidStage(saved.Stage) {
+		return false
+	}
+	return !saved.Completed && !saved.Cancelled && !saved.Escalated && saved.Outcome == ""
+}
+
 func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 	e.resetRuntimeState()
 	e.syncSession()

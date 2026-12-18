@@ -530,8 +530,14 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		}
 		host.log.Warn("workflow: resume the agent session", "error", err)
 		sessionSpec.ResumeID = ""
-		if _, err := host.NewSession(ctx, sessionSpec); err != nil {
-			return nil, errors.Join(err, host.bridge.close(ctx))
+		stage, live := stageOf(sessionSpec.Entries)
+		host.sess.store(slices.Clone(sessionSpec.Entries), stage, live)
+		// A driver that starts its stage again opens the session it needs;
+		// one opened here would be replaced at once.
+		if !host.driver.restartsOnResume() {
+			if _, err := host.NewSession(ctx, sessionSpec); err != nil {
+				return nil, errors.Join(err, host.bridge.close(ctx))
+			}
 		}
 	} else if sessionSpec.ResumeID != "" {
 		reattached = true
@@ -1478,11 +1484,18 @@ func (h *Host) resumeRun(ctx context.Context) error {
 	if h.resume == nil {
 		return nil
 	}
-	if !h.resume.reattached {
+	before := h.SessionID()
+	// Without a session the driver starts its stage again and says so.
+	if !h.resume.reattached && before != "" {
 		h.Notify(LevelWarning, "could not reattach the agent session; continuing in a new one")
 	}
-	before := h.SessionID()
 	cont := h.driver.OnResume(ctx, adapter.ResumeEvent{Reattached: h.resume.reattached, Interrupted: h.resume.interrupted})
+	if h.SessionID() == "" {
+		// The driver did not start its stage again after all.
+		if _, err := h.NewSession(ctx, spec.NewSessionSpec{Entries: h.sess.snapshot().Entries}); err != nil {
+			return err
+		}
+	}
 	if cont {
 		if _, ok := endminworkflow.StageMarker(h); ok {
 			h.SendUserMessage(continuationPrompt, spec.SendOpts{})

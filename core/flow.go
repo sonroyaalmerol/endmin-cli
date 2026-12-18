@@ -96,6 +96,21 @@ func (f *flowDriver) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool 
 	return f.current().OnResume(ctx, ev)
 }
 
+// stageRestarter is a driver that starts its stage again in a new session
+// when a run is resumed without its agent session.
+type stageRestarter interface {
+	RestartsOnResume() bool
+}
+
+func (f *flowDriver) restartsOnResume() bool {
+	driver := f.current()
+	if guest, ok := driver.(*guestDriver); ok {
+		driver = guest.Driver
+	}
+	restarter, ok := driver.(stageRestarter)
+	return ok && restarter.RestartsOnResume()
+}
+
 func (f *flowDriver) OnSessionStart(ctx context.Context) {
 	f.current().OnSessionStart(ctx)
 }
