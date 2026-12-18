@@ -81,11 +81,11 @@ func signatureArgs(schema json.RawMessage) string {
 
 // agyOverrides answer the sections of agy's own system prompt that work
 // against a workflow stage. agy's text cannot be removed, but ours follows it.
-var agyOverrides = prompt.New("core/agyOverrides", "## Overrides\n\nThese rules replace the parts of the instructions above that conflict with them:\n"+
-	"- Do not ask for clarification and do not wait for the operator: when unsure, take the safest reading, record it in the handoff, and continue.\n"+
+var agyOverrides = prompt.New("core/agyOverrides", "## Overrides\n\nThese rules replace the parts of the Antigravity instructions that conflict with them; the Endmin instructions above stand:\n"+
+	"- Do not end your turn to ask for clarification or to wait for the operator. Ask only with {{tool \"ask_user\"}}, which returns the answer in the same turn. When nobody can answer, take the safest reading, record it in the handoff, and continue.\n"+
 	"- Do not write artifacts, reports or scratch files to the app data directory: what a stage found goes into {{tool \"workflow_handoff\"}}, and the stage ends only when that call succeeds.\n"+
 	"- When a call answers with a job id, call {{tool \"worker_wait\"}} with it before you end the turn; ending the turn does not wait for it.\n"+
-	"- Add docstrings and comments only where the repository's own conventions ask for them.\n")
+	"- Add docstrings and comments only where the rules for code above allow them.\n")
 
 // agyNotesFor is what a new session of the model in use needs appended to its
 // system prompt: only agy has a prompt of its own to answer and hides tool
