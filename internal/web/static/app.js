@@ -90,7 +90,10 @@ function follow() {
 }
 
 const atBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
-const toBottom = () => (scroller.scrollTop = scroller.scrollHeight);
+const toBottom = () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  $("newer").hidden = true;
+};
 scroller.addEventListener("scroll", () => ($("newer").hidden = atBottom()), { passive: true });
 $("newer").onclick = toBottom;
 
@@ -286,6 +289,7 @@ document.addEventListener("keydown", (event) => {
     if (pressed) event.preventDefault(), pressed.click();
     return;
   }
+  if (key === "ctrl+end" || (key === "end" && !typing)) return event.preventDefault(), toBottom();
   if (event.target === text && !complete.hidden) {
     if (key === "up" || key === "down") return event.preventDefault(), move(complete, key === "up" ? -1 : 1);
     if (key === "esc") return event.preventDefault(), (complete.hidden = true);

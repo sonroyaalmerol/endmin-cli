@@ -94,7 +94,8 @@ figure img { max-width: min(100%, 40rem); border-radius: .5rem; } figure { margi
 #keys button { font-size: .8rem; white-space: nowrap; padding: .15rem .6rem; color: var(--muted); flex: none; }
 #keys button[data-key="ctrl+g"] { display: none; }
 #slot-foot { font-size: .85rem; } .row { display: flex; gap: .75rem; min-width: 0; } .row .cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .row .end { margin-left: auto; flex: none; } .row .end ~ .end { margin-left: 0; }
-#newer { position: fixed; left: 50%; translate: -50%; bottom: 11rem; z-index: 2; box-shadow: 0 2px 12px #0006; }
+#newer { position: absolute; bottom: calc(100% + .75rem); left: 50%; translate: -50%; margin: 0; max-width: none; padding: .3rem .75rem; z-index: 2; box-shadow: 0 2px 12px #0006; white-space: nowrap; }
+body:has(#slot-page > *, #slot-dialog > *) #newer { display: none; }
 
 #complete { position: absolute; bottom: 100%; left: 1rem; right: 1rem; max-height: 40vh; overflow-y: auto; box-shadow: 0 -4px 24px #0006; }
 ul[role=listbox] { list-style: none; margin: .5rem 0; padding: .3rem; background: var(--raised); border: 1px solid var(--line); border-radius: .6rem; }
