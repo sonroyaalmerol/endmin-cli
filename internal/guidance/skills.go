@@ -14,8 +14,10 @@ import (
 const (
 	maxSkills      = 200
 	maxHeaderBytes = 16 << 10
-	maxDescRunes   = 1024
-	maxWalkDepth   = 3
+	// maxDescRunes bounds description and when_to_use together, as Claude
+	// Code does.
+	maxDescRunes = 1536
+	maxWalkDepth = 3
 	// maxInstalledDepth reaches the skills of a whole repository, which
 	// often sit deeper, such as in plugins/<name>/skills/<skill>.
 	maxInstalledDepth = 5
@@ -39,6 +41,9 @@ type Skill struct {
 	ModelHidden bool
 	// UserHidden keeps it from the slash commands (user-invocable: false).
 	UserHidden bool
+	// Arguments name the positional arguments of a slash command, so the
+	// body can use $name.
+	Arguments []string
 }
 
 type root struct {
@@ -137,13 +142,18 @@ func readSkill(path string) (Skill, bool) {
 		return Skill{}, false
 	}
 	front := frontMatter(string(data))
+	description := front["description"]
+	if description == "" {
+		description = firstLine(body(string(data)))
+	}
 	s := Skill{
 		Name:        front["name"],
-		Description: clean(front["description"]),
+		Description: clean(strings.TrimSpace(description + " " + front["when_to_use"])),
 		Path:        path,
 		Dir:         filepath.Dir(path),
-		ModelHidden: strings.EqualFold(front["disable-model-invocation"], "true"),
-		UserHidden:  strings.EqualFold(front["user-invocable"], "false"),
+		ModelHidden: isTrue(front["disable-model-invocation"]) || implicitOff(filepath.Dir(path)),
+		UserHidden:  isFalse(front["user-invocable"]),
+		Arguments:   argumentNames(front["arguments"]),
 	}
 	if s.Name == "" {
 		s.Name = filepath.Base(s.Dir)
@@ -186,6 +196,60 @@ func frontMatter(text string) map[string]string {
 		out[key] = unquote(value)
 	}
 	return out
+}
+
+func isTrue(value string) bool {
+	return slices.Contains([]string{"true", "yes", "on", "1"}, strings.ToLower(value))
+}
+
+func isFalse(value string) bool {
+	return slices.Contains([]string{"false", "no", "off", "0"}, strings.ToLower(value))
+}
+
+// argumentNames reads arguments as a space-separated string or a YAML list,
+// which frontMatter folds into "- a - b".
+func argumentNames(value string) []string {
+	var out []string
+	for _, field := range strings.FieldsFunc(value, func(r rune) bool { return r == ' ' || r == ',' || r == '[' || r == ']' }) {
+		if field = unquote(strings.TrimSpace(field)); field != "" && field != "-" {
+			out = append(out, field)
+		}
+	}
+	return out
+}
+
+var implicitOffRe = regexp.MustCompile(`(?m)^\s*allow_implicit_invocation:\s*false\s*$`)
+
+// implicitOff reads Codex's agents/openai.yaml, whose
+// policy.allow_implicit_invocation false keeps a skill from the models.
+func implicitOff(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "agents", "openai.yaml"))
+	return err == nil && len(data) < maxHeaderBytes && implicitOffRe.Match(data)
+}
+
+// body is what follows the front matter of a SKILL.md.
+func body(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	rest, ok := strings.CutPrefix(text, "---\n")
+	if !ok {
+		return text
+	}
+	if _, after, found := strings.Cut(rest, "\n---"); found {
+		_, after, _ = strings.Cut(after, "\n")
+		return after
+	}
+	return text
+}
+
+// firstLine is the first line of text with words in it, as Claude Code
+// takes for a skill without a description.
+func firstLine(text string) string {
+	for line := range strings.SplitSeq(text, "\n") {
+		if line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#")); line != "" {
+			return line
+		}
+	}
+	return ""
 }
 
 func unquote(value string) string {

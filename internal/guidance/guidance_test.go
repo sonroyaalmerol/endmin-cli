@@ -3,6 +3,7 @@ package guidance
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -224,5 +225,69 @@ func TestInstalledSkillsComeLastAndOnlyThosePicked(t *testing.T) {
 	}
 	if _, ok := guide.Skill("docx"); !ok {
 		t.Fatal("docx was picked but is not offered")
+	}
+}
+
+func TestSkillsActivateAsOtherHarnessesDo(t *testing.T) {
+	f := newFixture(t)
+	dir := filepath.Join(f.home, ".agents", "skills")
+	skill(t, dir, "fix-issue", "name: fix-issue\ndescription: Fix an issue\nwhen_to_use: When a ticket number is given\narguments: [issue, branch]")
+	write(t, filepath.Join(dir, "fix-issue", "SKILL.md"), "---\nname: fix-issue\ndescription: Fix an issue\nwhen_to_use: When a ticket number is given\narguments: [issue, branch]\n---\nFix $issue on $branch, then run ${CLAUDE_SKILL_DIR}/scripts/check.sh; all: $ARGUMENTS; first: $0; costs \\$5; missing: $7\n")
+	write(t, filepath.Join(dir, "fix-issue", "scripts", "check.sh"), "true\n")
+	skill(t, dir, "plain", "description: Plain")
+	write(t, filepath.Join(dir, "nodesc", "SKILL.md"), "---\nname: nodesc\n---\n\n# Turns drafts into posts\n\nBody.\n")
+	skill(t, dir, "quiet", "name: quiet\ndescription: Quiet")
+	write(t, filepath.Join(dir, "quiet", "agents", "openai.yaml"), "policy:\n  allow_implicit_invocation: false\n")
+
+	s, ok := f.guide.Skill("fix-issue")
+	if !ok || s.Description != "Fix an issue When a ticket number is given" || !slices.Equal(s.Arguments, []string{"issue", "branch"}) {
+		t.Fatalf("fix-issue = %+v", s)
+	}
+	if s, _ := f.guide.Skill("nodesc"); s.Description != "Turns drafts into posts" {
+		t.Errorf("description of a skill without one = %q", s.Description)
+	}
+	if s, _ := f.guide.Skill("quiet"); !s.ModelHidden {
+		t.Error("allow_implicit_invocation: false in agents/openai.yaml did not keep the skill from the models")
+	}
+
+	text, err := f.guide.Read("fix-issue", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillDir := filepath.Join(dir, "fix-issue")
+	for _, want := range []string{`<skill_content name="fix-issue">`, "Skill directory: " + skillDir, "<file>scripts/check.sh</file>", skillDir + "/scripts/check.sh"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("read_skill lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "when_to_use:") {
+		t.Errorf("read_skill kept the front matter:\n%s", text)
+	}
+
+	prompt, ok := f.guide.Invoke("fix-issue", `123 "feature x"`)
+	if !ok {
+		t.Fatal("no prompt for /fix-issue")
+	}
+	for _, want := range []string{"Fix 123 on feature x", `all: 123 "feature x"`, "first: 123", "costs $5", "missing: $7"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "ARGUMENTS: ") {
+		t.Errorf("arguments a placeholder took were added again:\n%s", prompt)
+	}
+	if prompt, _ := f.guide.Invoke("plain", "do it"); !strings.HasSuffix(prompt, "ARGUMENTS: do it") {
+		t.Errorf("arguments without a placeholder were not added:\n%s", prompt)
+	}
+}
+
+func TestSkillsOfEveryFolderUpToTheRoot(t *testing.T) {
+	f := newFixture(t)
+	if err := f.guide.SetTrust(true); err != nil {
+		t.Fatal(err)
+	}
+	skill(t, filepath.Join(f.repo, "svc", ".claude", "skills"), "svc-deploy", "name: svc-deploy\ndescription: Deploys the service")
+	if _, ok := f.guide.Skill("svc-deploy"); !ok {
+		t.Fatal("a skill of the folder the session works in was not found")
 	}
 }

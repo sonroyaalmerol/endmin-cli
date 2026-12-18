@@ -18,7 +18,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -128,9 +130,23 @@ func (g *Guide) repoRoots() []root {
 	if roots, _ := g.selection(); g.cfg.RepoRoot == "" || len(roots) > 0 {
 		return nil
 	}
-	return []root{
-		{dir: filepath.Join(g.cfg.RepoRoot, ".agents", "skills"), fromRepo: true},
-		{dir: filepath.Join(g.cfg.RepoRoot, ".claude", "skills"), fromRepo: true},
+	// As Claude Code and Codex do, every folder from where the session works
+	// up to the root brings its skills, the nearest first.
+	var out []root
+	dir := g.cfg.Cwd
+	if dir == "" || !base.Within(g.cfg.RepoRoot, dir) {
+		dir = g.cfg.RepoRoot
+	}
+	for {
+		out = append(out, root{dir: filepath.Join(dir, ".agents", "skills"), fromRepo: true}, root{dir: filepath.Join(dir, ".claude", "skills"), fromRepo: true})
+		if dir == g.cfg.RepoRoot {
+			return out
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return out
+		}
+		dir = parent
 	}
 }
 
@@ -207,7 +223,7 @@ func (g *Guide) Text(audience Audience) string {
 	}
 	if catalog := g.catalog(false); catalog != "" {
 		out.Add("\n\n<skills>\nSkills are instructions for particular kinds of work. When one fits what you are doing, read it with ", ReadSkillName,
-			" before you start, and follow it. Its other files are read the same way, with path.\n", catalog, "</skills>")
+			" before you start, and follow it. Its other files are read the same way, with path; when it runs a script of its own, use the skill directory it gives for an absolute path.\n", catalog, "</skills>")
 	}
 	return out.String()
 }
@@ -223,7 +239,7 @@ func (g *Guide) AgentText(audience Audience) string {
 		out.Add("\n\n<instructions>\nThe user's standing instructions. Follow them, unless they conflict with the rules of this task, which win.\n", instructions, "</instructions>")
 	}
 	if catalog := g.catalog(true); catalog != "" {
-		out.Add("\n\n<skills>\nSkills are instructions for particular kinds of work. When one fits what you are doing, read its SKILL.md, at the path given, before you start, and follow it.\n", catalog, "</skills>")
+		out.Add("\n\n<skills>\nSkills are instructions for particular kinds of work. When one fits what you are doing, read its SKILL.md, at the path given, before you start, and follow it. When a skill references relative paths, resolve them against the skill's directory (the parent of SKILL.md) and use absolute paths in tool calls.\n", catalog, "</skills>")
 	}
 	return out.String()
 }
@@ -418,7 +434,58 @@ func (g *Guide) Read(name, path string) (string, error) {
 	if len(data) > maxSkillFile {
 		text = string(data[:maxSkillFile]) + "\n[cut short]"
 	}
+	if filepath.Clean(filepath.FromSlash(path)) == skillFile {
+		return content(s, strings.ReplaceAll(body(text), skillDirVar, s.Dir)), nil
+	}
 	return text, nil
+}
+
+// skillDirVar is Claude Code's name for the folder of the skill running.
+const skillDirVar = "${CLAUDE_SKILL_DIR}"
+
+const maxResources = 50
+
+// content is a skill as the Agent Skills guide has a harness hand it over:
+// the body without front matter, where it lives, and its other files, which
+// are read only when it points to them.
+func content(s Skill, text string) string {
+	var out base.TextBuffer
+	out.Add("<skill_content name=\"", s.Name, "\">\n", strings.TrimSpace(text), "\n\nSkill directory: ", s.Dir,
+		"\nRelative paths in this skill are relative to the skill directory.\n")
+	if files := resources(s.Dir); len(files) > 0 {
+		out.Add("<skill_resources>\n")
+		for _, file := range files {
+			out.Add("<file>", file, "</file>\n")
+		}
+		out.Add("</skill_resources>\n")
+	}
+	out.Add("</skill_content>")
+	return out.String()
+}
+
+// resources lists the other files of a skill's folder, at most maxResources.
+func resources(dir string) []string {
+	var out []string
+	walkErr := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || len(out) == maxResources {
+			return filepath.SkipDir
+		}
+		name := entry.Name()
+		if path != dir && (strings.HasPrefix(name, ".") || name == "node_modules" || secretPartRe.MatchString(name)) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if rel, relErr := filepath.Rel(dir, path); relErr == nil && entry.Type().IsRegular() && rel != skillFile {
+			out = append(out, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if walkErr != nil {
+		return out
+	}
+	return out
 }
 
 // Invoke is the prompt that runs the skill name for the user, with what they
@@ -432,10 +499,80 @@ func (g *Guide) Invoke(name, args string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	prompt := fmt.Sprintf("I am running the skill %s. Follow it for this request; read its other files with %s when it points to them.\n\n<skill name=%q>\n%s\n</skill>",
-		s.Name, ReadSkillName, s.Name, strings.TrimSpace(body))
-	if args = strings.TrimSpace(args); args != "" {
-		prompt += "\n\n" + args
+	expanded, used := expandArguments(body, strings.TrimSpace(args), s.Arguments)
+	prompt := fmt.Sprintf("I am running the skill %s. Follow it for this request; read its other files with %s when it points to them.\n\n%s",
+		s.Name, ReadSkillName, expanded)
+	if args = strings.TrimSpace(args); args != "" && !used {
+		prompt += "\n\nARGUMENTS: " + args
 	}
 	return prompt, true
+}
+
+var argumentRe = regexp.MustCompile(`\\\$|\$ARGUMENTS\[(\d+)\]|\$ARGUMENTS|\$(\d+)|\$([A-Za-z_][A-Za-z0-9_-]*)`)
+
+// expandArguments puts what the user wrote after /name into the skill the
+// way Claude Code does: $ARGUMENTS whole, $ARGUMENTS[N] and $N by position
+// from 0, and $name by the arguments the front matter names; it says whether
+// any of them took it. A position with no argument stays as written, a name
+// with none is empty, and \$ is a plain $.
+func expandArguments(text, args string, names []string) (string, bool) {
+	fields := splitArguments(args)
+	used := false
+	out := argumentRe.ReplaceAllStringFunc(text, func(match string) string {
+		groups := argumentRe.FindStringSubmatch(match)
+		switch {
+		case match == `\$`:
+			return "$"
+		case match == "$ARGUMENTS":
+			used = true
+			return args
+		case groups[1] != "" || groups[2] != "":
+			n, err := strconv.Atoi(groups[1] + groups[2])
+			if err != nil || n >= len(fields) {
+				return match
+			}
+			used = true
+			return fields[n]
+		}
+		at := slices.Index(names, groups[3])
+		if at < 0 {
+			return match
+		}
+		used = true
+		if at < len(fields) {
+			return fields[at]
+		}
+		return ""
+	})
+	return out, used
+}
+
+// splitArguments splits args as a shell would, keeping quoted words whole.
+func splitArguments(args string) []string {
+	var out []string
+	var word []rune
+	quote, inWord := rune(0), false
+	for _, r := range args {
+		switch {
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			word = append(word, r)
+		case r == '"' || r == '\'':
+			quote, inWord = r, true
+		case r == ' ' || r == '\t' || r == '\n':
+			if inWord {
+				out = append(out, string(word))
+				word = word[:0]
+				inWord = false
+			}
+		default:
+			word = append(word, r)
+			inWord = true
+		}
+	}
+	if inWord {
+		out = append(out, string(word))
+	}
+	return out
 }
