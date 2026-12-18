@@ -237,23 +237,23 @@ func (c *ScopeChecker) call(ctx context.Context, req spec.CompleteRequest) (stri
 		if !formatUnsupported(res, err) {
 			return "", completeError(res, err)
 		}
-		schema := json.RawMessage(nil)
+		schema, name := json.RawMessage(nil), AnswersTool
 		if req.ResponseFormat != nil {
-			schema = req.ResponseFormat.Schema
+			schema, name = req.ResponseFormat.Schema, req.ResponseFormat.Name
 		}
 		req.ResponseFormat = nil
 		req.Tools = []spec.ToolSpec{{
-			Name:        AnswersTool,
-			Description: answersAbout,
+			Name:        name,
+			Description: replyTools[name],
 			Parameters:  schema,
 		}}
-		req.ToolChoice = &spec.ToolChoice{Type: "function", Name: AnswersTool}
+		req.ToolChoice = &spec.ToolChoice{Type: "function", Name: name}
 		res, err = c.Models.Complete(ctx, req)
 		if err != nil || res.StopReason == "error" {
 			return "", completeError(res, err)
 		}
 	}
-	body, ok := replyBody(res)
+	body, ok := replyBody(res, req.ToolChoice)
 	if !ok {
 		return "", errInvalidReply
 	}
@@ -293,7 +293,11 @@ func unsupportedStatusText(text string) bool {
 	return strings.Contains(lower, "response_format") || strings.Contains(lower, "json_schema") || strings.Contains(lower, "schema") || strings.Contains(lower, "tool")
 }
 
-func replyBody(res spec.CompleteResponse) (string, bool) {
+// replyTools are the tools a model without structured output replies with,
+// and what each says.
+var replyTools = map[string]string{AnswersTool: answersAbout, RewriteTool: rewriteAbout}
+
+func replyBody(res spec.CompleteResponse, choice *spec.ToolChoice) (string, bool) {
 	var blocks []string
 	for _, block := range res.Content {
 		if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
@@ -304,7 +308,7 @@ func replyBody(res spec.CompleteResponse) (string, bool) {
 		return strings.Join(blocks, ""), true
 	}
 	for _, call := range res.ToolCalls {
-		if call.Name == AnswersTool && strings.TrimSpace(call.Arguments) != "" {
+		if (choice == nil || call.Name == choice.Name) && replyTools[call.Name] != "" && strings.TrimSpace(call.Arguments) != "" {
 			return call.Arguments, true
 		}
 	}
