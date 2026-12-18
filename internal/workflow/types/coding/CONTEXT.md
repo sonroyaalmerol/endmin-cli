@@ -13,16 +13,17 @@ The workflow runs autonomously. Each stage loads only its contract, the task, th
 
 - `advance` opens the next stage in a fresh session with the same primary model and thinking level.
 - `done` ends the run: Research for audit-only tasks, or Execute after the primary has reviewed and verified the change.
-- `blocked` saves the evidence as `recovery-<n>.md` and restarts Research to find a different safe approach. After two recovery passes endmin-cli stops and asks the operator for guidance.
+- `blocked` saves the evidence as `recovery-<n>.md` and restarts Research to find a different safe approach. After two recovery passes endmin-cli stops until the operator writes.
 
 Each handoff is validated against its stage's `## Output` section before it is saved: the listed `##` headings must be present with real content and the outcome must be allowed for that stage. A stage that ends without an accepted handoff is re-opened with a repair message naming the file, headings and outcomes; after two repairs the stage records a blocked handoff and Research recovers.
 
 Conversation stays natural. Ask questions at any point; a stage answers and continues, and a message sent while it works reaches it before it hands off, so it can take it in or go back to the stage it changes; and a finished session becomes an ordinary chat with all tools. Say what you want next ("fix it", "just implement that", "go back and redesign", "pause after this", "stop the workflow"): the primary model starts a follow-up run at the stage that fits, passing the earlier findings as the new run's `context`, or redirects the active run with `workflow_control`. Durable lessons from earlier runs live in persistent memory under `ENDMIN_DIR`, never in the repository.
 
-Explicit overrides, typed in any stage session:
+Nothing needs a command to resume. When a run stops, the operator's next message continues it:
 
-- `/workflow-pause` stops after the current stage; `/workflow-continue` resumes, including after an escalation.
-- `/workflow-override <instruction>` steers the running stage and is saved to `overrides.md`, which takes precedence in every later stage.
+- A model error, such as a usage limit, stops the stage as it is: no repair, no blocked handoff, no recovery pass. The next message continues the same stage.
+- After an interrupted turn, the next turn applies the saved outcome.
+- After a pause ("pause after this") or an escalation, the next message is saved to `overrides.md`, which takes precedence in every later stage, and the run goes on: the next stage, or another recovery pass.
 - `/workflow-next` applies the saved outcome immediately.
 
 Project edits happen only in Execute, and only through the implementation worker (the Implementer models of `/scoped-models`, chosen by quota); the primary model briefs it and reviews and verifies every pass itself. Execute work that changes no file, such as a push, needs no worker. Stable stage contracts are references; `runs/<id>/` contains private working artifacts. Prefer paths and decisions over pasted logs. If a model becomes unavailable, endmin-cli offers eligible replacements or Wait. A replacement survives stage changes and is cleared when the original's quota is verified. Failed requests are never rerun automatically. Workflow sessions block automatic compaction; explicit emergency `/compact` stays within the configured dedicated compaction models and never uses the primary model.

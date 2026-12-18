@@ -128,7 +128,7 @@ func TestGuardrails_WorkflowStartEntryStageAndUsage(t *testing.T) {
 	}
 
 	must(t, e.engine.RunCommand(e.ctx, "workflow", "start another"))
-	e.expectNotify("warning", "This stage is still running. Use /workflow-override to steer it, or start the new task after it finishes.")
+	e.expectNotify("warning", "This stage is still running. Message it to steer it, or start the new task after it finishes.")
 	if runs := e.runIDs(); len(runs) != 1 {
 		t.Fatalf("runs = %v, want only %s", runs, id)
 	}
@@ -608,13 +608,14 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 		t.Fatalf("escalation must not start a recovery pass: %v", err)
 	}
 	e.expectStatus("Endmin " + id + ": needs operator guidance")
-	e.expectNotify("warning", fmt.Sprintf("The workflow is still blocked after 2 recovery passes: %s. Add guidance with /workflow-override <instruction>, then /workflow-continue.", e.store.ArtifactPath(id, 3)))
+	e.expectNotify("warning", fmt.Sprintf("The workflow is still blocked after 2 recovery passes: %s. Your next message is kept as guidance for every later stage and starts another recovery pass.", e.store.ArtifactPath(id, 3)))
 
-	must(t, e.engine.RunCommand(e.ctx, "workflow-override", "Use approach D"))
+	e.say("Use approach D")
 	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (Execute) Use approach D\n" {
 		t.Fatalf("overrides.md = %q", got)
 	}
-	must(t, e.engine.RunCommand(e.ctx, "workflow-continue", ""))
+	e.expectMessage("/workflow-next", true)
+	must(t, e.engine.RunCommand(e.ctx, "workflow-next", ""))
 	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-3.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked thrice")+"\n" {
 		t.Fatalf("recovery-3.md = %q", got)
 	}
@@ -630,25 +631,16 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	}
 }
 
-func TestGuardrails_WorkflowPauseContinue(t *testing.T) {
+func TestGuardrails_TheNextMessageEndsAPause(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
-	must(t, e.engine.RunCommand(e.ctx, "workflow-pause", ""))
+	_, err := e.execute("workflow_control", `{"action":"pause"}`)
+	must(t, err)
+	e.say("what did you find so far?")
 	if st := e.readState(id); !st.Paused {
-		t.Fatalf("state after pause = %+v", st)
+		t.Fatalf("a message before the stage ends must keep the pause: %+v", st)
 	}
-	e.expectStatus("Endmin " + id + ": Research (pausing)")
-	e.expectNotify("info", "The workflow will pause after Research. Use /workflow-continue to resume.")
 
-	must(t, e.engine.RunCommand(e.ctx, "workflow-continue", ""))
-	if st := e.readState(id); st.Paused {
-		t.Fatalf("state after continue = %+v", st)
-	}
-	e.expectStatus("Endmin " + id + ": Research")
-	e.expectNotify("info", "The workflow resumed; Research will advance automatically.")
-	e.expectActive("read", "discover_worker", "workflow_handoff", "workflow_control")
-
-	must(t, e.engine.RunCommand(e.ctx, "workflow-pause", ""))
 	e.advanceWithReceipt("advance")
 	session := e.fake.SessionID()
 	e.nextAuto()
@@ -656,15 +648,17 @@ func TestGuardrails_WorkflowPauseContinue(t *testing.T) {
 		t.Fatalf("an auto advance must hold while paused")
 	}
 	e.expectStatus("Endmin " + id + ": paused after Research")
-	e.expectNotify("info", "The workflow paused after Research. Add guidance with /workflow-override, then /workflow-continue.")
-	if st := e.readState(id); !st.Paused || st.Stage != workflow.StageResearch {
-		t.Fatalf("state while paused = %+v", st)
-	}
+	e.expectNotify("info", "The workflow paused after Research. Your next message continues it.")
 
-	must(t, e.engine.RunCommand(e.ctx, "workflow-continue", ""))
+	e.say("Prefer approach B")
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (Research) Prefer approach B\n" {
+		t.Fatalf("overrides.md = %q", got)
+	}
+	e.expectMessage("/workflow-next --auto", true)
+	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 	st := e.readState(id)
 	if st.Paused || st.Stage != workflow.StageDesign {
-		t.Fatalf("continue must apply the saved outcome: %+v", st)
+		t.Fatalf("the message must apply the saved outcome: %+v", st)
 	}
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Design")
@@ -732,15 +726,6 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	}
 	if got := e.fake.Statuses[len(e.fake.Statuses)-1].Text; got != "Endmin "+id+": Research" {
 		t.Fatalf("status = %q", got)
-	}
-
-	must(t, e.engine.RunCommand(e.ctx, "workflow-pause", ""))
-	must(t, e.engine.RunCommand(e.ctx, "workflow-continue", ""))
-	if len(e.fake.Statuses) != statuses+2 || e.fake.Statuses[len(e.fake.Statuses)-1].Text != "Endmin "+id+": Research" || len(e.fake.ActiveToolsLog) != toolSets {
-		t.Fatalf("only the continue command re-activates the stage: %+v %+v", e.fake.Statuses[statuses:], e.fake.ActiveToolsLog[toolSets:])
-	}
-	if st := e.readState(id); st.Paused {
-		t.Fatalf("state after continue = %+v", st)
 	}
 
 	e.advanceWithReceipt("advance")
@@ -1018,6 +1003,7 @@ func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	if count() != 0 {
 		t.Fatalf("error, aborted and interrupted settles must stay quiet: %+v", e.messages()[base:])
 	}
+	e.expectNotify("warning", "The model stopped Research with an error. Your next message continues the stage.")
 	e.fake.SetLastAssistantStop("stop")
 	e.settle()
 	e.expectMessage(e.repairMessage(), false)
@@ -1041,13 +1027,14 @@ func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	if count() != 3 {
 		t.Fatalf("an interrupted settle must not advance: %+v", e.messages()[base:])
 	}
-	e.expectNotify("warning", "The autonomous workflow stopped because the turn was interrupted. Use /workflow-continue to proceed.")
+	e.expectNotify("warning", "The autonomous workflow stopped because the turn was interrupted. Your next message continues it.")
 	e.settle()
-	if count() != 3 {
-		t.Fatalf("a saved outcome must not repair: %+v", e.messages()[base:])
+	e.expectMessage("/workflow-next --auto", true)
+	if count() != 4 {
+		t.Fatalf("the next turn must apply the saved outcome, not repair: %+v", e.messages()[base:])
 	}
 
-	must(t, e.engine.RunCommand(e.ctx, "workflow-continue", ""))
+	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 	e.beginStage()
 	base = len(e.messages())
 	e.fake.SetLastAssistantStop("stop")
@@ -1131,49 +1118,26 @@ func TestGuardrails_WorkflowBeginFailures(t *testing.T) {
 	})
 }
 
-func TestGuardrails_WorkflowOverrideCommand(t *testing.T) {
+func TestGuardrails_NoManualResumeCommands(t *testing.T) {
 	e := newEnv(t)
-	must(t, e.engine.RunCommand(e.ctx, "workflow-override", "do it"))
-	e.expectNotify("warning", "Usage (inside a workflow stage): /workflow-override <instruction>")
 	id := e.startResearch(startPrompt)
-	must(t, e.engine.RunCommand(e.ctx, "workflow-override", "   "))
-	e.expectNotify("warning", "Usage (inside a workflow stage): /workflow-override <instruction>")
-	must(t, e.engine.RunCommand(e.ctx, "workflow-override", strings.Repeat("a", workflow.HandoffBytes+1)))
-	e.expectNotify("warning", "Usage (inside a workflow stage): /workflow-override <instruction>")
-
-	must(t, e.engine.RunCommand(e.ctx, "workflow-override", "Prefer approach B"))
-	overrides := filepath.Join(e.store.RunDir(id), "overrides.md")
-	if got := e.readFile(overrides); got != "- (Research) Prefer approach B\n" {
-		t.Fatalf("overrides.md = %q", got)
+	for _, name := range []string{"workflow-pause", "workflow-continue", "workflow-override"} {
+		if err := e.engine.RunCommand(e.ctx, name, "note"); err == nil {
+			t.Fatalf("/%s must be gone", name)
+		}
 	}
-	e.expectNotify("info", "Override recorded; it applies to this and every later stage.")
-	if last := e.lastMessage(); strings.HasPrefix(last.Text, "Operator override:") {
-		t.Fatalf("an idle session must not be steered: %+v", last)
-	}
-	e.fake.SetIdle(false)
-	must(t, e.engine.RunCommand(e.ctx, "workflow-override", "Second note"))
-	if got := e.readFile(overrides); got != "- (Research) Prefer approach B\n- (Research) Second note\n" {
-		t.Fatalf("overrides.md = %q", got)
-	}
-	if last := e.lastMessage(); last.Text != "Operator override: Second note" || last.Opts.DeliverAs != "steer" || last.Opts.ExpandTemplates {
-		t.Fatalf("steer message = %+v", last)
+	e.say("Prefer approach B")
+	if _, err := e.store.Stat(filepath.Join(e.store.RunDir(id), "overrides.md")); !os.IsNotExist(err) {
+		t.Fatalf("a message to a running stage is chat, not guidance for later stages: %v", err)
 	}
 }
 
 func TestGuardrails_CommandsOutsideStage(t *testing.T) {
 	e := newEnv(t)
-	for _, name := range []string{"workflow-next", "workflow-pause", "workflow-continue"} {
-		must(t, e.engine.RunCommand(e.ctx, name, ""))
-		e.expectNotify("warning", "No workflow stage in this session.")
-	}
+	must(t, e.engine.RunCommand(e.ctx, "workflow-next", ""))
+	e.expectNotify("warning", "No workflow stage in this session.")
 	e.startResearch(startPrompt)
 	e.fake.SetSessionID("session-other")
-	must(t, e.engine.RunCommand(e.ctx, "workflow-pause", ""))
-	e.expectNotify("warning", "Cannot pause: This stage session is closed. Resume the current workflow stage instead.")
-	must(t, e.engine.RunCommand(e.ctx, "workflow-continue", ""))
-	e.expectNotify("warning", "Cannot continue: This stage session is closed. Resume the current workflow stage instead.")
-	must(t, e.engine.RunCommand(e.ctx, "workflow-override", "note"))
-	e.expectNotify("warning", "Cannot record override: This stage session is closed. Resume the current workflow stage instead.")
 	_, err := e.execute("workflow_handoff", `{"markdown":"# x","outcome":"advance"}`)
 	expectError(t, err, workflow.ErrStageSessionClosed)
 }
@@ -1767,5 +1731,33 @@ func TestGoingBackFromExecuteTellsTheStageWhatExecuteLeft(t *testing.T) {
 	}
 	if strings.Contains(note, "## Checks") {
 		t.Fatalf("the record carries more than the pass's changes:\n%s", note)
+	}
+}
+
+func TestGuardrails_AModelErrorHoldsTheStageForTheNextMessage(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageDesign)
+	base := len(e.messages())
+
+	e.fake.SetLastAssistantStop("error")
+	for range 3 {
+		e.settle()
+	}
+	if got := e.messages()[base:]; len(got) != 0 {
+		t.Fatalf("a failed model must not be nudged: %+v", got)
+	}
+	e.expectNotify("warning", "The model stopped Design with an error. Your next message continues the stage.")
+	st := e.readState(id)
+	if st.Stage != workflow.StageDesign || st.Outcome != "" || st.Recoveries != 0 || st.Escalated {
+		t.Fatalf("a model error must leave Design as it was: %+v", st)
+	}
+
+	e.fake.SetLastAssistantStop("stop")
+	e.engine.OnInput(e.ctx, coding.InputEvent{Text: "switched to gemini, go on", Source: coding.SourceInteractive})
+	e.handoff("# Design", "advance")
+	e.nextAuto()
+	if st := e.readState(id); st.Stage != workflow.StagePlan {
+		t.Fatalf("the next message must carry Design on: %+v", st)
 	}
 }

@@ -66,22 +66,19 @@ var (
 )
 
 var commandNames = map[string]bool{
-	coding.CmdWorkflow:         true,
-	coding.CmdWorkflowBegin:    true,
-	coding.CmdWorkflowNext:     true,
-	coding.CmdWorkflowPause:    true,
-	coding.CmdWorkflowContinue: true,
-	coding.CmdWorkflowOverride: true,
-	CmdSwitchWorkflow:          true,
-	CmdSecrets:                 true,
-	CmdInstructions:            true,
-	CmdMemory:                  true,
-	CmdUndo:                    true,
-	CmdRedo:                    true,
-	CmdChanges:                 true,
-	CmdAway:                    true,
-	CmdGitInit:                 true,
-	worker.LogsCommand:         true,
+	coding.CmdWorkflow:      true,
+	coding.CmdWorkflowBegin: true,
+	coding.CmdWorkflowNext:  true,
+	CmdSwitchWorkflow:       true,
+	CmdSecrets:              true,
+	CmdInstructions:         true,
+	CmdMemory:               true,
+	CmdUndo:                 true,
+	CmdRedo:                 true,
+	CmdChanges:              true,
+	CmdAway:                 true,
+	CmdGitInit:              true,
+	worker.LogsCommand:      true,
 }
 
 type BridgeCommand struct {

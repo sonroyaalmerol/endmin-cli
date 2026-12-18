@@ -332,7 +332,8 @@ func (e *Engine) OnInput(ctx context.Context, ev InputEvent) InputResult {
 
 func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult {
 	host := e.host
-	if _, live := e.syncSession(); live {
+	if marker, live := e.syncSession(); live {
+		e.resumeOnInput(marker, ev)
 		return InputResult{}
 	}
 	if e.closedMarkerBlocksRouting() {
@@ -387,11 +388,19 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 		return
 	}
 	saved, err := e.store.AssertActive(marker, session)
-	if err != nil || saved.Outcome != "" {
+	if err != nil {
+		return
+	}
+	if saved.Outcome != "" {
+		e.advanceSaved(marker, saved)
 		return
 	}
 	switch host.LastAssistantStop() {
-	case StopReasonError, StopReasonAborted:
+	case StopReasonError:
+		e.endTransition()
+		host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyModelStoppedFmt, workflow.Stages[marker.Stage].Label))
+		return
+	case StopReasonAborted:
 		return
 	}
 	if saved.FastTripped && saved.Jump != nil {
@@ -408,6 +417,51 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	}
 	e.emitTransition(true, workflow.Stages[marker.Stage].Label)
 	e.repairMissingHandoff(ctx, host, marker, saved)
+}
+
+// advanceSaved moves on from a stage whose outcome is saved but whose
+// transition never ran, as after an interrupted turn or an escalation: the
+// operator's next turn is what resumes it. A pause holds until that turn
+// lifts it.
+func (e *Engine) advanceSaved(marker specpkg.Marker, saved workflow.State) {
+	if saved.Paused {
+		return
+	}
+	next := NextAuto
+	if saved.Escalated {
+		next = NextOperator
+	}
+	e.emitTransition(true, transitionLabel(marker.Stage, saved))
+	e.host.SendUserMessage(next, specpkg.SendOpts{ExpandTemplates: true})
+}
+
+// resumeOnInput lifts an escalation, or a pause that took hold, when the
+// operator writes to a stopped stage; a pause still waiting for its stage to
+// end stays. The message is kept as guidance for every later stage, since
+// the run goes on in fresh sessions that would not see it.
+func (e *Engine) resumeOnInput(marker specpkg.Marker, ev InputEvent) {
+	text := strings.TrimSpace(ev.Text)
+	if ev.Source == SourceExtension || text == "" || strings.HasPrefix(text, "/") {
+		return
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil || !(saved.Escalated || (saved.Paused && saved.Outcome != "")) {
+		return
+	}
+	if len(text) <= workflow.HandoffBytes {
+		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
+			e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
+			return
+		}
+	}
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+		st.Paused = false
+		if st.Outcome == "" {
+			st.Escalated = false
+		}
+	}); err != nil {
+		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
+	}
 }
 
 // gatedMarker is the stage whose rules a call follows: that of the session's
@@ -864,86 +918,6 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		_, err := e.startStage(ctx, specpkg.Marker{ID: marker.ID, Stage: step.Stage}, carry)
 		return err
 	}
-}
-
-func (e *Engine) cmdWorkflowPause() error {
-	host := e.host
-	marker, ok := workflow.StageMarker(host)
-	if !ok {
-		host.Notify(specpkg.LevelWarning, workflow.NotifyNoStageInSession)
-		return nil
-	}
-	err := func() error {
-		if _, err := e.store.AssertActive(marker, host.SessionID()); err != nil {
-			return err
-		}
-		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = true }); err != nil {
-			return err
-		}
-		host.SetStatus(workflow.StatusKey, workflow.StatusPausing(marker.ID, marker.Stage))
-		host.Notify(specpkg.LevelInfo, fmt.Sprintf(NotifyWillPauseFmt, workflow.Stages[marker.Stage].Label))
-		return nil
-	}()
-	if err != nil {
-		host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotPauseFmt, err))
-	}
-	return nil
-}
-
-func (e *Engine) cmdWorkflowContinue(ctx context.Context) error {
-	host := e.host
-	marker, ok := workflow.StageMarker(host)
-	if !ok {
-		host.Notify(specpkg.LevelWarning, workflow.NotifyNoStageInSession)
-		return nil
-	}
-	err := func() error {
-		if _, err := e.store.AssertActive(marker, host.SessionID()); err != nil {
-			return err
-		}
-		saved, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = false })
-		if err != nil {
-			return err
-		}
-		e.activateStage(marker)
-		if saved.Outcome != "" {
-			e.transition(ctx, marker, false)
-			return nil
-		}
-		host.Notify(specpkg.LevelInfo, fmt.Sprintf(NotifyResumedFmt, workflow.Stages[marker.Stage].Label))
-		return nil
-	}()
-	if err != nil {
-		host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotContinueFmt, err))
-	}
-	return nil
-}
-
-func (e *Engine) cmdWorkflowOverride(args string) error {
-	host := e.host
-	marker, ok := workflow.StageMarker(host)
-	text := strings.TrimSpace(args)
-	if !ok || text == "" || len(text) > workflow.HandoffBytes {
-		host.Notify(specpkg.LevelWarning, workflow.NotifyUsageOverride)
-		return nil
-	}
-	err := func() error {
-		if _, err := e.store.AssertActive(marker, host.SessionID()); err != nil {
-			return err
-		}
-		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
-			return err
-		}
-		if !host.IsIdle() {
-			host.SendUserMessage(fmt.Sprintf(SteerOverride, text), specpkg.SendOpts{DeliverAs: DeliverAsSteer})
-		}
-		host.Notify(specpkg.LevelInfo, workflow.NotifyOverrideRecorded)
-		return nil
-	}()
-	if err != nil {
-		host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotRecordFmt, err))
-	}
-	return nil
 }
 
 type startParams struct {

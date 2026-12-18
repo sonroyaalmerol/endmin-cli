@@ -345,12 +345,6 @@ func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
 		return e.cmdWorkflowBegin(ctx, args)
 	case CmdWorkflowNext:
 		return e.cmdWorkflowNext(ctx, args)
-	case CmdWorkflowPause:
-		return e.cmdWorkflowPause()
-	case CmdWorkflowContinue:
-		return e.cmdWorkflowContinue(ctx)
-	case CmdWorkflowOverride:
-		return e.cmdWorkflowOverride(args)
 	case worker.LogsCommand:
 		return e.discover.BrowseLogs(ctx)
 	}
@@ -894,9 +888,6 @@ func commandSpecs() []CommandSpec {
 		{Name: CmdWorkflow, Description: workflow.CmdWorkflowDesc},
 		{Name: CmdWorkflowBegin, Description: workflow.CmdWorkflowBeginDesc},
 		{Name: CmdWorkflowNext, Description: workflow.CmdWorkflowNextDesc},
-		{Name: CmdWorkflowPause, Description: workflow.CmdWorkflowPauseDesc},
-		{Name: CmdWorkflowContinue, Description: workflow.CmdWorkflowContinueDesc},
-		{Name: CmdWorkflowOverride, Description: workflow.CmdWorkflowOverrideDesc},
 		worker.LogsCommandSpec,
 	}
 }

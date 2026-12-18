@@ -380,6 +380,13 @@ func (e *env) settle() {
 	e.engine.OnAgentSettled(e.ctx, coding.SettledEvent{})
 }
 
+// say is the operator writing to the session, and the turn it starts settling.
+func (e *env) say(text string) {
+	e.t.Helper()
+	e.engine.OnInput(e.ctx, coding.InputEvent{Text: text, Source: coding.SourceInteractive})
+	e.settle()
+}
+
 func (e *env) settleAborted() {
 	e.t.Helper()
 	e.engine.OnAgentSettled(e.ctx, coding.SettledEvent{Aborted: true})

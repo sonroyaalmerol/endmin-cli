@@ -50,34 +50,28 @@ const (
 	ErrRunUnderWay           = "A run is under way: finish or close it before you start another"
 
 	StatusStageFmt       = "Endmin %s: %s"
-	StatusPausingFmt     = "Endmin %s: %s (pausing)"
 	StatusPausedAfterFmt = "Endmin %s: paused after %s"
 	StatusCompleteFmt    = "Endmin %s: complete"
 	StatusEscalatedFmt   = "Endmin %s: needs operator guidance"
 	StatusClosedFmt      = "Endmin %s: closed; chat freely"
 
-	EndedWithoutHandoffFmt = "Endmin %s ended without a handoff. Add guidance with /workflow-override, then ask it to continue."
+	EndedWithoutHandoffFmt = "Endmin %s ended without a handoff. Your next message continues it."
 
-	NotifyTurnInterrupted       = "The autonomous workflow stopped because the turn was interrupted. Use /workflow-continue to proceed."
-	NotifyHaltWithoutHandoffFmt = "The workflow halted after a recovery pass without an accepted handoff: %s. Add guidance with /workflow-override <instruction>, then /workflow-continue."
+	NotifyTurnInterrupted       = "The autonomous workflow stopped because the turn was interrupted. Your next message continues it."
+	NotifyHaltWithoutHandoffFmt = "The workflow halted after a recovery pass without an accepted handoff: %s. Your next message is kept as guidance for every later stage and continues the run."
 	NotifyAutoStartResearch     = "Opening a fresh Endmin Research session."
 	NotifyVerdictHaltFmt        = "The workflow halted on the classifier verdict: %s"
-	NotifyOverrideRecorded      = "Override recorded; it applies to this and every later stage."
 	NotifyNoStageInSession      = "No workflow stage in this session."
 	NotifyNoPrimaryModel        = "No primary model is selected. Choose a model with /model, then run /workflow-begin."
-	NotifyStageStillRunning     = "This stage is still running. Use /workflow-override to steer it, or start the new task after it finishes."
+	NotifyStageStillRunning     = "This stage is still running. Message it to steer it, or start the new task after it finishes."
 	NotifyUsageWorkflow         = "Usage: /workflow <task> (up to 16 KiB)"
-	NotifyUsageOverride         = "Usage (inside a workflow stage): /workflow-override <instruction>"
 
 	ReviseHeadFmt = "The %s stage output needs revision: %s"
 	ReviseNoteFmt = "- (revise %s) %s\n"
 
-	CmdWorkflowDesc         = "Start a durable workflow in a fresh Research session"
-	CmdWorkflowBeginDesc    = "Start a pending stage with the inherited primary model"
-	CmdWorkflowNextDesc     = "Apply the saved stage outcome now (used automatically between stages)"
-	CmdWorkflowPauseDesc    = "Stop the autonomous workflow after the current stage"
-	CmdWorkflowContinueDesc = "Resume the autonomous workflow after a pause or escalation"
-	CmdWorkflowOverrideDesc = "Give the autonomous workflow an instruction that applies now and to every later stage"
+	CmdWorkflowDesc      = "Start a durable workflow in a fresh Research session"
+	CmdWorkflowBeginDesc = "Start a pending stage with the inherited primary model"
+	CmdWorkflowNextDesc  = "Apply the saved stage outcome now (used automatically between stages)"
 
 	ToolWorkflowStartLabel   = "Start coding workflow"
 	ToolWorkflowStartDesc    = "Start the autonomous workflow for a substantial coding request (including follow-ups like 'fix it' after an audit) once this turn settles. Choose the entry stage from what the user asked and what is already known: research when facts are missing (default), design when findings exist and the user wants a fix or approach chosen, plan when the approach is decided, execute when the change is concrete enough to implement now. Pass a self-contained task, never secrets or the transcript. For stages after research, pass context with the findings/decisions that stage relies on. Do not use for questions or small fixes."
@@ -93,10 +87,6 @@ func JumpNeedsBriefText(stage int) string {
 
 func StatusStage(id string, stage int) string {
 	return fmt.Sprintf(StatusStageFmt, id, Stages[stage].Label)
-}
-
-func StatusPausing(id string, stage int) string {
-	return fmt.Sprintf(StatusPausingFmt, id, Stages[stage].Label)
 }
 
 func StatusPausedAfter(id string, stage int) string {
