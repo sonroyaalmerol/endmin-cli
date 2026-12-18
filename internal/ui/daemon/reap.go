@@ -69,5 +69,5 @@ func idleFor(run *core.Run, now time.Time, idle time.Duration) bool {
 	if activity.Busy && !activity.WaitingForUser {
 		return false
 	}
-	return now.Sub(run.LastEvent()) >= idle
+	return now.Sub(run.LastActive()) >= idle
 }

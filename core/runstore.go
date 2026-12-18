@@ -209,12 +209,17 @@ func (r *Run) SetTitle(title string) {
 	r.mu.Unlock()
 }
 
-// LastEvent is when the run last published an event.
-func (r *Run) LastEvent() time.Time {
+// LastActive is when the run last worked or heard from the user. What a run
+// publishes when it is restored, such as its session starting again, does not
+// count: a run left idle stays idle across restarts of the daemon.
+func (r *Run) LastActive() time.Time {
 	r.histMu.Lock()
 	defer r.histMu.Unlock()
-	if n := len(r.history); n > 0 {
-		return r.history[n-1].Time
+	for i := len(r.history) - 1; i >= 0; i-- {
+		switch EventType(r.history[i].Type) {
+		case agent.EventTurnStart, agent.EventTurnEnd, EventUserMessage:
+			return r.history[i].Time
+		}
 	}
 	return r.info.Started
 }
