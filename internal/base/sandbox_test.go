@@ -47,8 +47,14 @@ func TestSandboxBoundaries(t *testing.T) {
 			if r := run("echo ready", "Write-Output ready"); r.Code != 0 || strings.TrimSpace(r.Stdout) != "ready" {
 				t.Fatalf("sandbox launch: %+v", r)
 			}
-			if r := run("echo value > local", "Set-Content local value"); (r.Code == 0) != (mode == "workspace-write") {
+			if r := run("echo value > local", "Get-Location; [Environment]::CurrentDirectory; Set-Content local value"); (r.Code == 0) != (mode == "workspace-write") {
 				t.Fatalf("local write: %+v", r)
+			}
+			if mode == "workspace-write" {
+				data, err := os.ReadFile(filepath.Join(root, "local"))
+				if err != nil || strings.TrimSpace(string(data)) != "value" {
+					t.Fatalf("workspace file %q: %v", data, err)
+				}
 			}
 			if r := run("sh -c 'echo value > ../outside'", "Set-Content ../outside value"); r.Code == 0 {
 				t.Fatalf("outside write: %+v", r)
