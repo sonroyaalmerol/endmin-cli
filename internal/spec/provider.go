@@ -48,6 +48,7 @@ const (
 	ProviderMoonshot    = "moonshot"
 	ProviderCloudflare  = "cloudflare"
 	ProviderAnthropic   = "anthropic"
+	ProviderClaudeOAuth = "claude-oauth"
 	ProviderGemini      = "gemini"
 	ProviderXAI         = "xai"
 	ProviderMistral     = "mistral"
@@ -158,6 +159,7 @@ func BuiltinProviders() map[string]Provider {
 			ProviderMoonshot:        openAICompatible("https://api.moonshot.ai/v1", "MOONSHOT_API_KEY"),
 			"moonshot-cn":           openAICompatible("https://api.moonshot.cn/v1", "MOONSHOT_API_KEY"),
 			ProviderAnthropic:       {BaseURL: "https://api.anthropic.com/v1", APIKeyEnv: "ANTHROPIC_API_KEY", API: DialectAnthropicMessages, Tools: BoolPtr(true)},
+			ProviderClaudeOAuth:     {BaseURL: "https://api.anthropic.com/v1", APIKeyEnv: "CLAUDE_CODE_OAUTH_TOKEN", API: DialectAnthropicMessages, Tools: BoolPtr(true)},
 			ProviderGemini:          openAICompatible("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
 			ProviderXAI:             openAICompatible("https://api.x.ai/v1", "XAI_API_KEY"),
 			ProviderMistral:         openAICompatible("https://api.mistral.ai/v1", "MISTRAL_API_KEY"),

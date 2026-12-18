@@ -989,6 +989,23 @@ func TestAnEmptyPoolUsesTheOneItInheritsFrom(t *testing.T) {
 	}
 }
 
+func TestClaudeOAuthIsABuiltinOnAnthropicsEndpoint(t *testing.T) {
+	provider, ok := LookupProvider(nil, ProviderClaudeOAuth)
+	if !ok {
+		t.Fatalf("LookupProvider(%q) missing", ProviderClaudeOAuth)
+	}
+	if provider.BaseURL != "https://api.anthropic.com/v1" || provider.APIKeyEnv != "CLAUDE_CODE_OAUTH_TOKEN" || provider.API != DialectAnthropicMessages || !provider.SupportsTools() {
+		t.Fatalf("claude-oauth = %+v, want anthropic's endpoint reading CLAUDE_CODE_OAUTH_TOKEN in the anthropic dialect with tools", provider)
+	}
+	if err := validateProviders(map[string]Provider{ProviderClaudeOAuth: {CacheRetention: CacheRetentionLong}}); err != nil {
+		t.Fatalf("a config overriding only claude-oauth's retention: %v", err)
+	}
+	anthropic, ok := LookupProvider(nil, ProviderAnthropic)
+	if !ok || anthropic.BaseURL != "https://api.anthropic.com/v1" || anthropic.APIKeyEnv != "ANTHROPIC_API_KEY" || anthropic.API != DialectAnthropicMessages || !anthropic.SupportsTools() {
+		t.Fatalf("anthropic = %+v, %v, want the API-key entry unchanged", anthropic, ok)
+	}
+}
+
 func TestSomewhatTooLongIsUsedAndMentioned(t *testing.T) {
 	schema := mustSchema(t, StageResearch)
 	long := validMarkdown(schema) + strings.Repeat("x", schema.MaxBytes)

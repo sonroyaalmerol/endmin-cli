@@ -52,18 +52,19 @@ type Catalog struct {
 
 // sources are models.dev's names of the providers endmin names otherwise.
 var sources = map[string]string{
-	spec.ProviderGemini:     "google",
-	spec.ProviderMoonshot:   "moonshotai",
-	"moonshot-cn":           "moonshotai-cn",
-	"together":              "togetherai",
-	"fireworks":             "fireworks-ai",
-	"vercel-ai-gateway":     "vercel",
-	"zai-coding":            "zai-coding-plan",
-	"zai-coding-cn":         "zhipuai-coding-plan",
-	"kimi-coding":           "kimi-code-plan-global",
-	"kimi-coding-cn":        "kimi-code-plan-cn",
-	"ant-ling":              "bailing",
-	spec.ProviderCloudflare: "cloudflare-workers-ai",
+	spec.ProviderGemini:      "google",
+	spec.ProviderMoonshot:    "moonshotai",
+	"moonshot-cn":            "moonshotai-cn",
+	"together":               "togetherai",
+	"fireworks":              "fireworks-ai",
+	"vercel-ai-gateway":      "vercel",
+	"zai-coding":             "zai-coding-plan",
+	"zai-coding-cn":          "zhipuai-coding-plan",
+	"kimi-coding":            "kimi-code-plan-global",
+	"kimi-coding-cn":         "kimi-code-plan-cn",
+	"ant-ling":               "bailing",
+	spec.ProviderCloudflare:  "cloudflare-workers-ai",
+	spec.ProviderClaudeOAuth: "anthropic",
 }
 
 // Parse reads the whole catalog of models.dev and keeps the providers endmin

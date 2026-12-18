@@ -51,6 +51,27 @@ func TestTheBuiltInSnapshotReads(t *testing.T) {
 	if cat.Fetched.IsZero() || len(cat.Chat("anthropic")) == 0 {
 		t.Fatalf("the snapshot has nothing of Anthropic, fetched %v", cat.Fetched)
 	}
+	if got := cat.Chat("claude-oauth"); !slices.Equal(got, cat.Chat("anthropic")) {
+		t.Fatalf("chat models of claude-oauth = %v, want Anthropic's %v", got, cat.Chat("anthropic"))
+	}
+}
+
+func TestClaudeOAuthTakesAnthropicsModelsAndPrices(t *testing.T) {
+	const anthropic = `{"anthropic": {"models": {
+		"claude-sonnet-4-5": {"name": "Claude Sonnet 4.5", "tool_call": true, "modalities": {"input": ["text", "image"], "output": ["text"]},
+			"limit": {"context": 200000, "output": 64000}, "cost": {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75}}
+	}}}`
+	cat, err := Parse([]byte(anthropic))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cat.Chat("claude-oauth"); !slices.Equal(got, []string{"claude-sonnet-4-5"}) {
+		t.Fatalf("chat models of claude-oauth = %v, want the anthropic catalog", got)
+	}
+	info, ok := cat.Info("claude-oauth", "claude-sonnet-4-5")
+	if !ok || info.CostIn != 3 || info.CostOut != 15 || info.CacheRead != 0.3 || info.MaxTokens != 64000 {
+		t.Fatalf("info of claude-oauth = %+v, %v, want Anthropic's prices", info, ok)
+	}
 }
 
 func TestAFresherCopyWins(t *testing.T) {

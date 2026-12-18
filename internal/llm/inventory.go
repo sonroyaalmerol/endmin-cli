@@ -377,6 +377,7 @@ var providerLabels = map[string]string{
 	spec.ProviderCloudflare:  "Cloudflare",
 	"moonshot-cn":            "Moonshot (China)",
 	spec.ProviderAnthropic:   "Anthropic",
+	spec.ProviderClaudeOAuth: "Claude OAuth",
 	spec.ProviderGemini:      "Google Gemini",
 	spec.ProviderXAI:         "xAI",
 	spec.ProviderMistral:     "Mistral",
