@@ -414,10 +414,13 @@ func (e *Engine) takeHandoffReady(sessionID string) bool {
 	return true
 }
 
+// setHandoffReady also drops the steering queued for the stage: each would
+// start a turn after the handoff, and the agent answers it by handing off again.
 func (e *Engine) setHandoffReady(sessionID string) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.handoffReady = sessionID
+	e.mu.Unlock()
+	e.host.DropSteering()
 }
 
 type (

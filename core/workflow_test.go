@@ -1584,3 +1584,23 @@ func TestAResumedSessionGetsTheModelByTheAgentsName(t *testing.T) {
 		t.Fatalf("session %v on %q, %v", session.ID(), session.Model(), err)
 	}
 }
+
+func TestQueueDropHarnessSteerKeepsTypedAndCommands(t *testing.T) {
+	q := newTestQueue()
+	q.push(queueItem{text: "scope drift", steer: true})
+	q.push(queueItem{text: "/workflow-next --auto"})
+	q.push(queueItem{text: "typed steer", steer: true, user: true})
+	q.push(queueItem{text: "scope drift again", steer: true})
+	q.dropHarnessSteer()
+	var got []string
+	for {
+		item, ok := q.next()
+		if !ok {
+			break
+		}
+		got = append(got, item.text)
+	}
+	if want := []string{"typed steer", "/workflow-next --auto"}; !slices.Equal(got, want) {
+		t.Fatalf("queue after drop = %q, want %q", got, want)
+	}
+}

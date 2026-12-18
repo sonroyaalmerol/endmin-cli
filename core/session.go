@@ -80,6 +80,10 @@ func (h *Host) SendUserMessage(text string, opts coding.SendOpts) {
 	h.sendInput(text, opts, false)
 }
 
+func (h *Host) DropSteering() {
+	h.queue.dropHarnessSteer()
+}
+
 func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool, error) {
 	if ctx == nil {
 		return false, ErrNilContext

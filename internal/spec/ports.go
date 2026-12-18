@@ -190,6 +190,9 @@ type Session interface {
 	LastAssistantStop() string
 	AppendEntry(customType string, data any)
 	SendUserMessage(text string, opts SendOpts)
+	// DropSteering forgets the harness's own queued steering; what the user
+	// typed stays.
+	DropSteering()
 	NewSession(ctx context.Context, spec NewSessionSpec) (cancelled bool, err error)
 }
 

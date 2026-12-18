@@ -271,6 +271,12 @@ func (q *runQueue) clearUser() Queue {
 	return queueFromItems(removed)
 }
 
+func (q *runQueue) dropHarnessSteer() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.items = slices.DeleteFunc(q.items, func(item queueItem) bool { return item.steer && !item.user })
+}
+
 // takeSteer takes the steering that can reach the agent within its turn, as
 // text. A message with images waits for a prompt, which can carry them.
 func (q *runQueue) takeSteer(sessionID string) []string {

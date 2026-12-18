@@ -298,3 +298,13 @@ func TestWorkflowHandoffReadResolvesStagesByName(t *testing.T) {
 		t.Fatal("an unknown stage was accepted")
 	}
 }
+
+func TestSavedHandoffDropsQueuedSteering(t *testing.T) {
+	e := newEnv(t)
+	e.startResearch(startPrompt)
+	before := e.fake.SteeringDrops
+	e.advanceWithReceipt("advance")
+	if e.fake.SteeringDrops == before {
+		t.Fatal("a saved handoff must drop the steering queued for its stage")
+	}
+}

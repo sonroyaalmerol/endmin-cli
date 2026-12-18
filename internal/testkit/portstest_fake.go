@@ -59,6 +59,8 @@ type FakePorts struct {
 	SetModels      []specpkg.ModelRef
 	ThinkingLevels []string
 	ActiveToolsLog [][]string
+	// SteeringDrops counts DropSteering calls.
+	SteeringDrops int
 
 	SelectFn     func(ctx context.Context, title string, options []string) (string, bool)
 	EditorFn     func(ctx context.Context, title, content string)
@@ -254,6 +256,12 @@ func (f *FakePorts) SendUserMessage(text string, opts specpkg.SendOpts) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Messages = append(f.Messages, SentMessage{Text: text, Opts: opts})
+}
+
+func (f *FakePorts) DropSteering() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.SteeringDrops++
 }
 
 func (f *FakePorts) NewSession(ctx context.Context, spec specpkg.NewSessionSpec) (bool, error) {
