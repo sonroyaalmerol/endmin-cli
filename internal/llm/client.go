@@ -10,6 +10,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -218,6 +219,7 @@ type preparedRequest struct {
 	compat   providerCompat
 	doer     Doer
 	alive    func()
+	oauth    bool
 }
 
 func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (preparedRequest, error) {
@@ -252,8 +254,13 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 	if err != nil {
 		return preparedRequest{}, err
 	}
+	oauth := compat.isAnthropic() && anthropic.IsOAuthToken(key)
 	if compat.isAnthropic() {
-		prepared, err := anthropicRequestFrom(req, compat, stream)
+		oauthVersion := ""
+		if oauth {
+			oauthVersion = anthropic.ClaudeCodeVersion()
+		}
+		prepared, err := anthropicRequestFrom(req, compat, stream, oauthVersion)
 		if err != nil {
 			return preparedRequest{}, err
 		}
@@ -261,12 +268,17 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 		if err != nil {
 			return preparedRequest{}, fmt.Errorf("llm: encode the request: %w", err)
 		}
-		headers.Set("x-api-key", key)
-		headers.Set("anthropic-version", anthropicVersion)
-		// The extended prompt-cache window only applies when the request asks
-		// for it, and Anthropic gates the field behind a beta header.
-		if cacheRetention(req.CacheRetention) == "long" && compat.supportsAnthropicCache {
-			headers.Set("anthropic-beta", anthropicCacheBeta)
+		cacheLong := cacheRetention(req.CacheRetention) == "long" && compat.supportsAnthropicCache
+		if oauth {
+			anthropic.ApplyOAuthHeaders(headers, key, oauthVersion, cacheLong)
+		} else {
+			headers.Set("x-api-key", key)
+			headers.Set("anthropic-version", anthropicVersion)
+			// The extended prompt-cache window only applies when the request asks
+			// for it, and Anthropic gates the field behind a beta header.
+			if cacheLong {
+				headers.Set("anthropic-beta", anthropicCacheBeta)
+			}
 		}
 	} else {
 		wire := wireRequestFrom(req, compat)
@@ -290,7 +302,7 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 	if doer == nil {
 		doer = DefaultDoer()
 	}
-	return preparedRequest{endpoint: endpoint, headers: headers, body: body, compat: compat, doer: doer, alive: req.Alive}, nil
+	return preparedRequest{endpoint: endpoint, headers: headers, body: body, compat: compat, doer: doer, alive: req.Alive, oauth: oauth}, nil
 }
 
 // conversationKey names the conversation of a request: its cache key, or what
@@ -347,13 +359,30 @@ func (c *Client) complete(ctx context.Context, req ChatRequest) (ChatResponse, e
 	started := time.Now()
 	recorder := metrics.OrNop(c.Metrics)
 	var last error
-	for attempt := 0; ; attempt++ {
+	recoveredVersion := false
+	for attempt := 0; ; {
 		response, retry, delay, err := c.attempt(ctx, prepared)
 		if err == nil {
 			recorder.RecordCall(ctx, callRecord(req, response, started, 0))
 			return response, nil
 		}
 		last = err
+		if floor, ok := claudeCodeVersionRefusal(prepared, err); ok {
+			// A version refusal is deterministic, so retry once with the
+			// required version without waiting, spending retries or recording
+			// a retry.
+			if recoveredVersion {
+				last = versionTooOldHint(err)
+				break
+			}
+			recoveredVersion = true
+			prepared, err = c.recoverVersion(ctx, req, false, floor, last)
+			if err != nil {
+				last = err
+				break
+			}
+			continue
+		}
 		if !retry || attempt >= maxRetries {
 			break
 		}
@@ -365,9 +394,40 @@ func (c *Client) complete(ctx context.Context, req ChatRequest) (ChatResponse, e
 			last = errors.Join(last, err)
 			break
 		}
+		attempt++
 	}
 	recorder.RecordCall(ctx, failedCallRecord(req, prepared, last, started, 0))
 	return ChatResponse{}, last
+}
+
+// claudeCodeVersionRefusal reports the floor Anthropic requires when an OAuth
+// request was refused for reporting too old a Claude Code version.
+func claudeCodeVersionRefusal(prepared preparedRequest, err error) (string, bool) {
+	if !prepared.oauth {
+		return "", false
+	}
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) || httpErr.Status != http.StatusBadRequest {
+		return "", false
+	}
+	return anthropic.VersionRejection([]byte(httpErr.Body))
+}
+
+// recoverVersion learns the required floor and rebuilds the request so it is
+// shaped with the newer version. A failed rebuild keeps the refusal reachable.
+func (c *Client) recoverVersion(ctx context.Context, req ChatRequest, stream bool, floor string, refusal error) (preparedRequest, error) {
+	anthropic.LearnVersionFloor(floor)
+	prepared, err := c.prepare(ctx, req, stream)
+	if err != nil {
+		return preparedRequest{}, versionTooOldHint(errors.Join(refusal, err))
+	}
+	return prepared, nil
+}
+
+// versionTooOldHint wraps a Claude Code version refusal with the escape hatch
+// an operator needs, keeping the refusal reachable for errors.As.
+func versionTooOldHint(err error) error {
+	return fmt.Errorf("%w (set %s to the required version and retry)", err, anthropic.ClaudeCodeVersionEnv)
 }
 
 func retryRecord(req ChatRequest, err error, attempt int, delay time.Duration) metrics.RetryRecord {

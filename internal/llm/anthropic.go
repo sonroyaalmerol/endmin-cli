@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"strings"
@@ -87,7 +88,7 @@ type anthropicChoice struct {
 // anthropicRequestFrom converts the provider-neutral request into Anthropic's
 // /messages shape: system messages move to the top-level system list, and
 // tool results become user messages because Anthropic has no tool role.
-func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool) (anthropicRequest, error) {
+func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, oauthVersion string) (anthropicRequest, error) {
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = defaultAnthropicMaxTokens
@@ -193,7 +194,29 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool) (
 			}
 		}
 	}
+	if oauthVersion != "" {
+		// OAuth requests must carry Claude Code's billing header and identity
+		// prompt ahead of the real system prompt, uncached so the marker stays
+		// on the block the caller rendered.
+		var injected []anthropicBlock
+		if header := anthropic.BillingHeader(oauthVersion, firstUserText(req.Messages)); header != "" {
+			injected = append(injected, anthropicBlock{Type: "text", Text: header})
+		}
+		injected = append(injected, anthropicBlock{Type: "text", Text: anthropic.IdentityPrompt})
+		out.System = append(injected, out.System...)
+	}
 	return out, nil
+}
+
+// firstUserText is the content of the first user message, which seeds the
+// OAuth billing header.
+func firstUserText(messages []Message) string {
+	for _, message := range messages {
+		if message.Role == "user" {
+			return message.Content
+		}
+	}
+	return ""
 }
 
 // anthropicThinkingBudget maps the provider-neutral reasoning effort onto

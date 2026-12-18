@@ -857,7 +857,7 @@ func TestAnthropicImagesGoInTheirBlocks(t *testing.T) {
 		{Role: "user", Content: "look", Images: []Image{img}},
 		{Role: "assistant", ToolCalls: []ToolCall{{ID: "a", Name: "read_file", Arguments: "{}"}}},
 		{Role: "tool", ToolCallID: "a", Content: "the image:", Images: []Image{img}},
-	}}, providerCompat{}, false)
+	}}, providerCompat{}, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

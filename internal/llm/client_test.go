@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -800,8 +802,10 @@ type anthropicServer struct {
 	mu       sync.Mutex
 	calls    []anthropicCall
 	reply    string
+	replies  []string
 	stream   []string
 	status   int
+	statuses []int
 	streamed bool
 }
 
@@ -831,7 +835,14 @@ func newAnthropicServer(t *testing.T) (*anthropicServer, *httptest.Server) {
 			RawBody:        string(body),
 			RequestHeaders: r.Header.Clone(),
 		})
+		index := len(srv.calls) - 1
 		reply, status, stream, chunks := srv.reply, srv.status, srv.streamed, srv.stream
+		if index < len(srv.replies) {
+			reply = srv.replies[index]
+		}
+		if index < len(srv.statuses) {
+			status = srv.statuses[index]
+		}
 		srv.mu.Unlock()
 		if stream {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -924,6 +935,266 @@ func TestAnthropicCacheRetentionLongAndNone(t *testing.T) {
 	}
 	if raw := srv.call(1).RawBody; strings.Contains(raw, "cache_control") {
 		t.Fatalf("a none retention still sent cache_control: %s", raw)
+	}
+}
+
+func TestAnthropicOAuthTokenIsShapedAsClaudeCode(t *testing.T) {
+	t.Setenv("ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION", "2.1.323")
+	srv, hts := newAnthropicServer(t)
+	client := anthropicClient(hts.URL)
+	client.Keys = keys{"anthropic": "sk-ant-oat01-abc"}
+	req := anthropicRequest()
+	req.Messages = []llm.Message{
+		{Role: "system", Content: "be brief"},
+		{Role: "user", Content: "Please inspect the repository."},
+	}
+	if _, err := client.Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	call := srv.call(0)
+	if call.Authorization != "Bearer sk-ant-oat01-abc" || call.APIKey != "" {
+		t.Fatalf("auth = %q / x-api-key %q, want Bearer with no x-api-key", call.Authorization, call.APIKey)
+	}
+	if got := call.RequestHeaders.Get("User-Agent"); got != "claude-cli/2.1.323" {
+		t.Fatalf("User-Agent = %q, want claude-cli/2.1.323", got)
+	}
+	if got := call.RequestHeaders.Get("x-app"); got != "cli" {
+		t.Fatalf("x-app = %q, want cli", got)
+	}
+	if got := call.RequestHeaders.Get("anthropic-beta"); got != "claude-code-20250219,oauth-2025-04-20" {
+		t.Fatalf("anthropic-beta = %q, want base OAuth betas without a long cache request", got)
+	}
+	system, ok := call.Body["system"].([]any)
+	if !ok || len(system) != 3 {
+		t.Fatalf("system = %v, want billing, identity and the real system block", call.Body["system"])
+	}
+	first, second, third := system[0].(map[string]any), system[1].(map[string]any), system[2].(map[string]any)
+	if first["text"] != "x-anthropic-billing-header: cc_version=2.1.323.01b; cc_entrypoint=sdk-cli; cch=28739;" {
+		t.Fatalf("first system block = %v, want the billing header", first)
+	}
+	if second["text"] != "You are Claude Code, Anthropic's official CLI for Claude." {
+		t.Fatalf("second system block = %v, want the identity prompt", second)
+	}
+	if third["text"] != "be brief" {
+		t.Fatalf("third system block = %v, want the real system prompt", third)
+	}
+	if first["cache_control"] != nil || second["cache_control"] != nil {
+		t.Fatalf("injected blocks carry cache_control: %v / %v", first, second)
+	}
+	if control, ok := third["cache_control"].(map[string]any); !ok || control["type"] != "ephemeral" {
+		t.Fatalf("real system block = %v, want the cache marker", third)
+	}
+}
+
+func TestAnthropicOAuthTokenWithLongCacheJoinsBeta(t *testing.T) {
+	t.Setenv("ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION", "2.1.323")
+	srv, hts := newAnthropicServer(t)
+	client := anthropicClient(hts.URL)
+	client.Keys = keys{"anthropic": "sk-ant-oat01-abc"}
+	req := anthropicRequest()
+	req.CacheRetention = "long"
+	if _, err := client.Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	want := "claude-code-20250219,oauth-2025-04-20,extended-cache-ttl-2025-04-11"
+	if got := srv.call(0).RequestHeaders.Get("anthropic-beta"); got != want {
+		t.Fatalf("anthropic-beta = %q, want %q", got, want)
+	}
+}
+
+func TestAnthropicAPIKeyStaysOnXAPIKey(t *testing.T) {
+	srv, hts := newAnthropicServer(t)
+	if _, err := anthropicClient(hts.URL).Complete(context.Background(), anthropicRequest()); err != nil {
+		t.Fatal(err)
+	}
+	call := srv.call(0)
+	if call.APIKey != testKey || call.Authorization != "" {
+		t.Fatalf("auth = x-api-key %q / %q, want the API key and no Bearer", call.APIKey, call.Authorization)
+	}
+	if got := call.RequestHeaders.Get("x-app"); got != "" {
+		t.Fatalf("x-app = %q, want no OAuth shaping on an API key", got)
+	}
+}
+
+func claudeCodeVersionRejection(floor string) string {
+	return `{"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.260 does not support this model; version ` + floor + ` or newer is required.","details":{"error_code":"claude_code_version_too_old"}},"request_id":"req_1"}`
+}
+
+var versionRecoverySeq atomic.Int64
+
+// nextRequiredFloor returns a floor above any earlier test's floor, because
+// the learned version floor is process-wide and only ever rises.
+func nextRequiredFloor() string {
+	return fmt.Sprintf("999.0.%d", versionRecoverySeq.Add(1))
+}
+
+// anthropicOAuthRecoveryClient returns a client with an OAuth Anthropic key
+// that records waits and metrics while draining the version override env vars.
+func anthropicOAuthRecoveryClient(t *testing.T, url, key string) (*llm.Client, *[]time.Duration, *recordingMetrics) {
+	t.Helper()
+	t.Setenv("ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION", "")
+	t.Setenv("PI_ANTHROPIC_AUTH_CLAUDE_CODE_VERSION", "")
+	waits := &[]time.Duration{}
+	rec := &recordingMetrics{}
+	client := anthropicClient(url)
+	client.Keys = keys{"anthropic": key}
+	client.Wait = func(_ context.Context, delay time.Duration) error {
+		*waits = append(*waits, delay)
+		return nil
+	}
+	client.Metrics = rec
+	return client, waits, rec
+}
+
+func TestAnthropicOAuthVersionRejectionRetriesImmediately(t *testing.T) {
+	floor := nextRequiredFloor()
+	srv, hts := newAnthropicServer(t)
+	srv.statuses = []int{http.StatusBadRequest, http.StatusOK}
+	srv.replies = []string{
+		claudeCodeVersionRejection(floor),
+		`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`,
+	}
+	client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, "sk-ant-oat01-abc")
+	response, err := client.Complete(context.Background(), anthropicRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Content != "ok" || srv.count() != 2 {
+		t.Fatalf("content = %q after %d calls, want ok after a single version recovery", response.Content, srv.count())
+	}
+	if got := srv.call(1).RequestHeaders.Get("User-Agent"); got != "claude-cli/"+floor {
+		t.Fatalf("second User-Agent = %q, want claude-cli/%s learnt from the refusal", got, floor)
+	}
+	system, ok := srv.call(1).Body["system"].([]any)
+	if !ok || len(system) == 0 {
+		t.Fatalf("second system = %v, want the injected blocks", srv.call(1).Body["system"])
+	}
+	first, _ := system[0].(map[string]any)
+	billing, _ := first["text"].(string)
+	if !strings.HasPrefix(billing, "x-anthropic-billing-header: cc_version="+floor+".") {
+		t.Fatalf("second billing header = %q, want cc_version=%s.<suffix>", billing, floor)
+	}
+	if len(*waits) != 0 {
+		t.Fatalf("waits = %v, want no backoff before the version recovery", *waits)
+	}
+	if retries := rec.retryRecords(); len(retries) != 0 {
+		t.Fatalf("retry metrics = %+v, want none for the immediate version recovery", retries)
+	}
+}
+
+func TestAnthropicOAuthSecondVersionRejectionReturnsHint(t *testing.T) {
+	floor := nextRequiredFloor()
+	srv, hts := newAnthropicServer(t)
+	srv.statuses = []int{http.StatusBadRequest, http.StatusBadRequest}
+	srv.replies = []string{claudeCodeVersionRejection(floor), claudeCodeVersionRejection(floor)}
+	client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, "sk-ant-oat01-abc")
+	_, err := client.Complete(context.Background(), anthropicRequest())
+	if err == nil || !strings.Contains(err.Error(), "ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION") {
+		t.Fatalf("err = %v, want a hint naming ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION", err)
+	}
+	var httpErr *llm.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.Status != http.StatusBadRequest {
+		t.Fatalf("err = %v, want the refusal HTTPError 400 still reachable", err)
+	}
+	if srv.count() != 2 {
+		t.Fatalf("calls = %d, want 2: only one version recovery is attempted", srv.count())
+	}
+	if len(*waits) != 0 || len(rec.retryRecords()) != 0 {
+		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.retryRecords())
+	}
+}
+
+func TestAnthropicAPIKeyVersionRejectionDoesNotRetry(t *testing.T) {
+	floor := nextRequiredFloor()
+	srv, hts := newAnthropicServer(t)
+	srv.statuses = []int{http.StatusBadRequest, http.StatusOK}
+	srv.replies = []string{claudeCodeVersionRejection(floor)}
+	client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, testKey)
+	_, err := client.Complete(context.Background(), anthropicRequest())
+	var httpErr *llm.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.Status != http.StatusBadRequest {
+		t.Fatalf("err = %v, want the raw HTTPError 400 for an API key", err)
+	}
+	if strings.Contains(err.Error(), "ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION") {
+		t.Fatalf("err = %v, want no OAuth version hint on an API key", err)
+	}
+	if srv.count() != 1 {
+		t.Fatalf("calls = %d, want 1: an API key request must not recover a Claude Code version", srv.count())
+	}
+	if len(*waits) != 0 || len(rec.retryRecords()) != 0 {
+		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.retryRecords())
+	}
+}
+
+func TestAnthropicOAuthUnrelatedBadRequestDoesNotRetry(t *testing.T) {
+	srv, hts := newAnthropicServer(t)
+	srv.statuses = []int{http.StatusBadRequest, http.StatusOK}
+	srv.replies = []string{`{"type":"error","error":{"type":"invalid_request_error","message":"model not found"}}`}
+	client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, "sk-ant-oat01-abc")
+	_, err := client.Complete(context.Background(), anthropicRequest())
+	var httpErr *llm.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.Status != http.StatusBadRequest {
+		t.Fatalf("err = %v, want the raw HTTPError 400", err)
+	}
+	if srv.count() != 1 {
+		t.Fatalf("calls = %d, want 1: a non-version 400 must not retry", srv.count())
+	}
+	if len(*waits) != 0 || len(rec.retryRecords()) != 0 {
+		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.retryRecords())
+	}
+}
+
+func TestAnthropicOAuthStreamVersionRejectionRetriesImmediately(t *testing.T) {
+	floor := nextRequiredFloor()
+	srv, hts := newAnthropicServer(t)
+	srv.statuses = []int{http.StatusBadRequest, http.StatusOK}
+	srv.replies = []string{
+		claudeCodeVersionRejection(floor),
+		`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`,
+	}
+	client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, "sk-ant-oat01-abc")
+	response, err := client.Stream(context.Background(), anthropicRequest(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Content != "ok" || srv.count() != 2 {
+		t.Fatalf("content = %q after %d calls, want ok after a single version recovery", response.Content, srv.count())
+	}
+	if got := srv.call(1).RequestHeaders.Get("User-Agent"); got != "claude-cli/"+floor {
+		t.Fatalf("second User-Agent = %q, want claude-cli/%s learnt from the refusal", got, floor)
+	}
+	system, ok := srv.call(1).Body["system"].([]any)
+	if !ok || len(system) == 0 {
+		t.Fatalf("second system = %v, want the injected blocks", srv.call(1).Body["system"])
+	}
+	first, _ := system[0].(map[string]any)
+	billing, _ := first["text"].(string)
+	if !strings.HasPrefix(billing, "x-anthropic-billing-header: cc_version="+floor+".") {
+		t.Fatalf("second billing header = %q, want cc_version=%s.<suffix>", billing, floor)
+	}
+	if len(*waits) != 0 {
+		t.Fatalf("waits = %v, want no backoff before the version recovery", *waits)
+	}
+	if retries := rec.retryRecords(); len(retries) != 0 {
+		t.Fatalf("retry metrics = %+v, want none for the immediate version recovery", retries)
+	}
+}
+
+func TestAnthropicOAuthStreamSecondVersionRejectionReturnsHint(t *testing.T) {
+	floor := nextRequiredFloor()
+	srv, hts := newAnthropicServer(t)
+	srv.statuses = []int{http.StatusBadRequest, http.StatusBadRequest}
+	srv.replies = []string{claudeCodeVersionRejection(floor), claudeCodeVersionRejection(floor)}
+	client, waits, rec := anthropicOAuthRecoveryClient(t, hts.URL, "sk-ant-oat01-abc")
+	_, err := client.Stream(context.Background(), anthropicRequest(), nil)
+	if err == nil || !strings.Contains(err.Error(), "ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION") {
+		t.Fatalf("err = %v, want a hint naming ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION", err)
+	}
+	if srv.count() != 2 {
+		t.Fatalf("calls = %d, want 2: only one version recovery is attempted", srv.count())
+	}
+	if len(*waits) != 0 || len(rec.retryRecords()) != 0 {
+		t.Fatalf("waits = %v / retries = %+v, want none", *waits, rec.retryRecords())
 	}
 }
 
