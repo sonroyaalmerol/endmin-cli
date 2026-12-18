@@ -403,3 +403,14 @@ func TestAPassThatChangedGoAfterItsLastPassingCheckIsSentBackOnce(t *testing.T) 
 		t.Fatal("a failing check counted as passing")
 	}
 }
+
+func TestCodeToolSpansConfirmCitations(t *testing.T) {
+	evidence := map[string]bool{}
+	collectSpanEvidence("internal/workflow/workflow.go:345-348 func workflow.briefHash\n"+
+		"internal/workflow/types/coding/verify.go\n  L43-87 method Engine.verifyHandoff\n[1 of 1 symbols shown]\n", evidence)
+	report := "`internal/workflow/workflow.go:345-348`, `internal/workflow/types/coding/verify.go:43-87`, `internal/workflow/types/coding/verify.go:60`"
+	want := "`internal/workflow/workflow.go:345-348`, `internal/workflow/types/coding/verify.go:43-87`, `internal/workflow/types/coding/verify.go (line unverified)`"
+	if got := VerifyCitations(report, evidence); got != want {
+		t.Fatalf("VerifyCitations = %q, want %q", got, want)
+	}
+}

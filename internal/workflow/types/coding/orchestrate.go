@@ -662,6 +662,9 @@ var (
 	citationRe   = regexp.MustCompile(`([\w./+@-]+\.[\w]+):(\d+)(?:-(\d+))?`)
 	hunkStartRe  = regexp.MustCompile(` \+(\d+)(?:,\d+)? @@`)
 	evidenceRe   = regexp.MustCompile(`(?m)^([^:\n]+:\d+):`)
+	spanRe       = regexp.MustCompile(`^([\w./+@-]+\.\w+):(\d+)-(\d+) `)
+	outlineRe    = regexp.MustCompile(`^([\w./+@-]+\.\w+)$`)
+	outlineRowRe = regexp.MustCompile(`^\s+L(\d+)-(\d+) `)
 )
 
 func SourcePath(path string) bool {
@@ -1000,7 +1003,42 @@ func scoutTools(cwd string, evidence map[string]bool, env []string) []llm.Tool {
 			},
 		},
 	}
-	return append(tools, workerCodeTools(cwd, env)...)
+	// A line the code tools show is as confirmed as one scout_read shows.
+	for _, tool := range workerCodeTools(cwd, env) {
+		run := tool.Run
+		tool.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
+			text, err := run(ctx, args)
+			citing.Lock()
+			collectSpanEvidence(text, evidence)
+			citing.Unlock()
+			return text, err
+		}
+		tools = append(tools, tool)
+	}
+	return tools
+}
+
+// collectSpanEvidence notes the first and last line of each symbol the code
+// tools show: `path:start-end kind name`, or a `path` outline of `Lstart-end`
+// rows.
+func collectSpanEvidence(text string, evidence map[string]bool) {
+	outline := ""
+	for line := range strings.Lines(text) {
+		line = strings.TrimRight(line, "\r\n")
+		if groups := spanRe.FindStringSubmatch(line); groups != nil {
+			evidence[groups[1]+":"+groups[2]] = true
+			evidence[groups[1]+":"+groups[3]] = true
+			continue
+		}
+		if groups := outlineRe.FindStringSubmatch(line); groups != nil {
+			outline = groups[1]
+			continue
+		}
+		if groups := outlineRowRe.FindStringSubmatch(line); groups != nil && outline != "" {
+			evidence[outline+":"+groups[1]] = true
+			evidence[outline+":"+groups[2]] = true
+		}
+	}
 }
 
 func collectEvidence(text string, evidence map[string]bool) {
