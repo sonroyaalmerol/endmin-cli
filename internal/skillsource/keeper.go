@@ -52,7 +52,13 @@ type Installed struct {
 // category, with the folders named skills left out; empty for a skill at
 // the top.
 func (i Installed) Group(s guidance.Skill) string {
-	rel, err := filepath.Rel(i.Root, filepath.Dir(s.Dir))
+	// Skills are found under the root with its links and short names
+	// resolved, such as RUNNER~1 on Windows.
+	root := i.Root
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	rel, err := filepath.Rel(root, filepath.Dir(s.Dir))
 	if err != nil {
 		return ""
 	}
