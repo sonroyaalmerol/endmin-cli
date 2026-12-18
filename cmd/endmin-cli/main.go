@@ -44,6 +44,7 @@ func (s *stringList) Set(value string) error {
 }
 
 func main() {
+	basepkg.SandboxMain()
 	// ssh runs this program as its askpass helper with only the prompt as
 	// an argument; the environment the ssh executor set says so.
 	if _, ok := os.LookupEnv(remote.AskpassEnv); ok && os.Getenv("SSH_ASKPASS_REQUIRE") == "force" {

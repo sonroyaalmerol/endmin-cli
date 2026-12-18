@@ -165,3 +165,5 @@ API keys can also come from the environment, for example `OPENAI_API_KEY` or `OP
 - [The daemon, its frontends and their protocol](docs/daemon.md)
 - [JSON-RPC mode and Go library](docs/rpc.md)
 - [How it is built, and how to work on it](docs/development.md)
+
+See [local command isolation, MCP servers and hooks](docs/harness.md) for optional harness settings.

@@ -304,7 +304,10 @@ func TestDaemonLogsShowsEmptyNotice(t *testing.T) {
 func TestDaemonLogsNamesMissingLogPath(t *testing.T) {
 	h := newDaemonHands(t, &fakeDaemon{logsErr: os.ErrNotExist})
 	h.write("/daemon logs")
-	h.sees("no daemon log at " + filepath.FromSlash("/home/tester/.endmin/daemon.log"))
+	want := "no daemon log at " + filepath.FromSlash("/home/tester/.endmin/daemon.log")
+	if !slices.ContainsFunc(h.scr.Slots[view.Log], func(n view.Node) bool { return n.Text == want }) {
+		t.Fatalf("missing notice %q in %+v", want, h.scr.Slots[view.Log])
+	}
 }
 
 func TestDaemonLogsSurfacesOtherError(t *testing.T) {

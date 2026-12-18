@@ -1657,3 +1657,14 @@ func envPairs(env []acp.EnvVar) []string {
 	}
 	return out
 }
+
+// DialStdioMCP connects the host's configured tools using the same handshake,
+// deadlines and shutdown path as API sessions.
+func DialStdioMCP(ctx context.Context, server acp.McpServer, cwd string, env []string) (*llm.MCPConn, []llm.MCPTool, func() error, error) {
+	a := agent{baseEnv: env}
+	s, err := a.dial(ctx, server, cwd, []string{cwd})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return s.conn, s.tools, s.close, nil
+}

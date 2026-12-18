@@ -234,6 +234,7 @@ type uiAnswer struct {
 }
 
 type Host struct {
+	harness      harness
 	pages        pages
 	asked        questions
 	runtimesMu   sync.Mutex
@@ -382,6 +383,14 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		return nil, err
 	}
 	opts.AgentDir = agentDir
+	hc, err := readHarness(os.Getenv("ENDMIN_HARNESS"))
+	if err != nil {
+		return nil, fmt.Errorf("harness configuration: %w", err)
+	}
+	ctx, err = base.WithSandbox(ctx, cwd, hc.Sandbox)
+	if err != nil {
+		return nil, err
+	}
 	if opts.UITimeout <= 0 {
 		opts.UITimeout = defaultUITimeout
 	}
@@ -457,6 +466,17 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		client = llm.NewWebClient()
 	}
 	host.passthrough = newPassthrough(host, client)
+	started := false
+	defer func() {
+		if !started {
+			if closeErr := host.harness.close(); closeErr != nil {
+				host.log.Warn("close MCP servers", "error", closeErr)
+			}
+		}
+	}()
+	if err := host.openHarness(ctx, hc); err != nil {
+		return nil, err
+	}
 	host.bridge, err = newBridge(ctx, host, BridgeServerURL, host.toolHandler())
 	if err != nil {
 		return nil, err
@@ -503,6 +523,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		defer base.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
 		host.drive(host.driverCtx)
 	})
+	started = true
 	return host, nil
 }
 
@@ -848,7 +869,7 @@ func (h *Host) Close(ctx context.Context) error {
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
 	// The agent is gone, so nothing can read what was attached any more.
-	err = errors.Join(err, h.closeRuntimes(ctx), h.attached.close())
+	err = errors.Join(err, h.closeRuntimes(ctx), h.attached.close(), h.harness.close(), h.hook(ctx, "SessionEnd", "", nil, false))
 	if h.mem != nil && h.memOwned {
 		err = errors.Join(err, h.mem.Close())
 	}

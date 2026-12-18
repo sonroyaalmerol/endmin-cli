@@ -1,0 +1,134 @@
+package base
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// Each command receives a new AppContainer identity with no network
+// capabilities. Never reuse a SID that might retain access from a prior run.
+func runRestricted(path string, argv []string, root string, write bool) (code int, err error) {
+	id, err := RandomHex(16)
+	if err != nil {
+		return 0, err
+	}
+	name, err := windows.UTF16PtrFromString("endmin." + id)
+	if err != nil {
+		return 0, err
+	}
+	userenv := windows.NewLazySystemDLL("userenv.dll")
+	create := userenv.NewProc("CreateAppContainerProfile")
+	remove := userenv.NewProc("DeleteAppContainerProfile")
+	if err := create.Find(); err != nil {
+		return 0, err
+	}
+	if err := remove.Find(); err != nil {
+		return 0, err
+	}
+	var sid *windows.SID
+
+	hr, _, _ := create.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), 0, 0, uintptr(unsafe.Pointer(&sid)))
+	if int32(hr) < 0 {
+		return 0, fmt.Errorf("create AppContainer: HRESULT %#x", uint32(hr))
+	}
+	defer func() {
+		err = errors.Join(err, windows.FreeSid(sid))
+		hr, _, _ := remove.Call(uintptr(unsafe.Pointer(name)))
+		if int32(hr) < 0 {
+			err = errors.Join(err, fmt.Errorf("delete AppContainer: HRESULT %#x", uint32(hr)))
+		}
+	}()
+	rights := windows.ACCESS_MASK(windows.FILE_GENERIC_EXECUTE | windows.FILE_GENERIC_READ)
+	if write {
+		const deleteChild = 0x0040
+		rights |= windows.FILE_GENERIC_WRITE | deleteChild
+	}
+	if err := workspaceAccess(root, sid, windows.GRANT_ACCESS, rights); err != nil {
+		return 0, fmt.Errorf("grant workspace: %w", err)
+	}
+	defer func() { err = errors.Join(err, workspaceAccess(root, sid, windows.REVOKE_ACCESS, 0)) }()
+	return appContainerProcess(path, argv, sid)
+}
+
+// Merge with the current ACL on both grant and revoke. Restoring a stale
+// descriptor would overwrite unrelated permission changes.
+func workspaceAccess(root string, sid *windows.SID, mode windows.ACCESS_MODE, rights windows.ACCESS_MASK) error {
+	sd, err := windows.GetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	if acl == nil {
+		return errors.New("workspace lacks a discretionary access list")
+	}
+	entry := windows.EXPLICIT_ACCESS{AccessPermissions: rights, AccessMode: mode, Inheritance: windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE,
+		Trustee: windows.TRUSTEE{TrusteeForm: windows.TRUSTEE_IS_SID, TrusteeValue: windows.TrusteeValueFromSID(sid)}}
+	updated, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{entry}, acl)
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, updated, nil)
+}
+
+func appContainerProcess(path string, argv []string, sid *windows.SID) (code int, err error) {
+	exe, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, err
+	}
+	line, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(argv))
+	if err != nil {
+		return 0, err
+	}
+	attrs, err := windows.NewProcThreadAttributeList(2)
+	if err != nil {
+		return 0, err
+	}
+	defer attrs.Delete()
+	const securityCapabilities = 0x00020009
+	caps := struct {
+		sid             *windows.SID
+		capabilities    *windows.SIDAndAttributes
+		count, reserved uint32
+	}{sid: sid}
+	if err := attrs.Update(securityCapabilities, unsafe.Pointer(&caps), unsafe.Sizeof(caps)); err != nil {
+		return 0, err
+	}
+	handles := [3]windows.Handle{windows.Handle(os.Stdin.Fd()), windows.Handle(os.Stdout.Fd()), windows.Handle(os.Stderr.Fd())}
+	for _, h := range handles {
+		if err := windows.SetHandleInformation(h, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
+			return 0, err
+		}
+	}
+	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), unsafe.Sizeof(handles)); err != nil {
+		return 0, err
+	}
+	var info windows.StartupInfoEx
+	info.Cb = uint32(unsafe.Sizeof(info))
+	info.Flags = windows.STARTF_USESTDHANDLES
+	info.StdInput, info.StdOutput, info.StdErr = handles[0], handles[1], handles[2]
+	info.ProcThreadAttributeList = attrs.List()
+	var proc windows.ProcessInformation
+	err = windows.CreateProcess(exe, line, nil, nil, true, windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_NO_WINDOW, nil, nil, &info.StartupInfo, &proc)
+	runtime.KeepAlive(caps)
+	runtime.KeepAlive(handles)
+	if err != nil {
+		return 0, fmt.Errorf("launch in AppContainer: %w", err)
+	}
+	defer func() { err = errors.Join(err, windows.CloseHandle(proc.Thread), windows.CloseHandle(proc.Process)) }()
+	if _, err := windows.WaitForSingleObject(proc.Process, windows.INFINITE); err != nil {
+		return 0, err
+	}
+	var result uint32
+	if err := windows.GetExitCodeProcess(proc.Process, &result); err != nil {
+		return 0, err
+	}
+	return int(result), nil
+}

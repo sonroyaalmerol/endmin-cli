@@ -34,6 +34,10 @@ type RunResult struct {
 }
 
 func RunCommand(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, capBytes int) (RunResult, error) {
+	return RunCommandInput(ctx, dir, argv, env, timeout, capBytes, nil)
+}
+
+func RunCommandInput(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, capBytes int, input []byte) (RunResult, error) {
 	if len(argv) == 0 || argv[0] == "" {
 		return RunResult{}, errors.New(ErrEmptyArg)
 	}
@@ -48,7 +52,14 @@ func RunCommand(ctx context.Context, dir string, argv []string, env []string, ti
 	}
 	stdout := &CapWriter{Limit: capBytes}
 	stderr := &CapWriter{Limit: capBytes}
-	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
+	actual, err := CommandArgs(ctx, dir, argv)
+	if err != nil {
+		return RunResult{}, err
+	}
+	cmd := exec.CommandContext(runCtx, actual[0], actual[1:]...)
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	cmd.Dir = dir
 	if env != nil {
 		cmd.Env = env
@@ -74,7 +85,7 @@ func RunCommand(ctx context.Context, dir string, argv []string, env []string, ti
 	if err := cmd.Start(); err != nil {
 		again, err := GetProgram(ctx, argv[0], err)
 		if again {
-			return RunCommand(WithProgramGetter(ctx, nil), dir, argv, env, timeout, capBytes)
+			return RunCommandInput(WithProgramGetter(ctx, nil), dir, argv, env, timeout, capBytes, input)
 		}
 		return RunResult{}, err
 	}
