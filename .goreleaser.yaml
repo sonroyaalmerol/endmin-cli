@@ -37,3 +37,6 @@ changelog:
 
 release:
   name_template: 'v{{ .Version }}'
+  # A tag pushed again, such as with --force, replaces the release it had.
+  mode: replace
+  replace_existing_artifacts: true
