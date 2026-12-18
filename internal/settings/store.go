@@ -672,6 +672,18 @@ func (s *Store) SkillRoots() []string {
 	return roots
 }
 
+// SkillSources are the GitHub URLs skills are installed from.
+func (s *Store) SkillSources() []string {
+	if s == nil {
+		return nil
+	}
+	items, err := s.List("skills.sources")
+	if err != nil || len(items) == 0 {
+		return nil
+	}
+	return items
+}
+
 func (s *Store) SkillAllowlist() []string {
 	if s == nil {
 		return nil

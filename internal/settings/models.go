@@ -801,6 +801,14 @@ var defs = []Def{
 		Kind:           KindList,
 		RemoteWritable: true,
 	},
+	{
+		Key:            "skills.sources",
+		Label:          "Skills from GitHub",
+		Section:        SectionSkills,
+		Doc:            "GitHub repositories, or folders of them such as https://github.com/<owner>/<repo>/tree/<ref>/<folder>, whose skills are used besides the ones found here. endmin keeps a copy of each and follows its branch; /skills add and endmin-cli skills add list one.",
+		Kind:           KindList,
+		RemoteWritable: true,
+	},
 }
 
 func Defs() []Def {
