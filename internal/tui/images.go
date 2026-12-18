@@ -2,16 +2,21 @@ package tui
 
 import (
 	"bytes"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
+	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	tea "charm.land/bubbletea/v2"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // In a terminal that speaks the kitty graphics protocol with Unicode
@@ -51,7 +56,7 @@ func cellBox(w, h int) (cols, rows int) {
 
 // kittyTransmit sends the image and a virtual placement of cols by rows
 // cells, which placeholder cells then show.
-func kittyTransmit(id uint32, img llm.Image, cols, rows int) string {
+func kittyTransmit(id uint32, img picture, cols, rows int) string {
 	data := img.Data
 	if img.MediaType != "image/png" {
 		if decoded, _, err := image.Decode(bytes.NewReader(img.Data)); err == nil {
@@ -61,7 +66,7 @@ func kittyTransmit(id uint32, img llm.Image, cols, rows int) string {
 			}
 		}
 	}
-	payload := llm.Image{Data: data}.Base64()
+	payload := base64.StdEncoding.EncodeToString(data)
 	var out base.TextBuffer
 	for i := 0; i < len(payload); i += kittyChunk {
 		end := min(i+kittyChunk, len(payload))
@@ -97,4 +102,72 @@ func kittyGrid(id uint32, cols, rows int) string {
 		lines = append(lines, string(line)+"\x1b[39m")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// imageSet are the images the terminal was sent.
+type imageSet struct {
+	ids  map[string]uint32
+	next []tea.Cmd
+}
+
+// rows are the cells that show an image, which is sent the first time.
+func (s *imageSet) rows(name string, img picture) []string {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data))
+	if err != nil || cfg.Width == 0 || cfg.Height == 0 {
+		return nil
+	}
+	cols, rows := cellBox(cfg.Width, cfg.Height)
+	id, ok := s.ids[name]
+	if !ok {
+		id = kittyIDs.Add(1)%0xFFFFFE + 1
+		if s.ids == nil {
+			s.ids = map[string]uint32{}
+		}
+		s.ids[name] = id
+		s.next = append(s.next, tea.Raw(kittyTransmit(id, img, cols, rows)))
+	}
+	return strings.Split(kittyGrid(id, cols, rows), "\n")
+}
+
+// take is what the terminal is to be sent for the images drawn since.
+func (s *imageSet) take() []tea.Cmd {
+	out := s.next
+	s.next = nil
+	return out
+}
+
+// picture is an image as it is in its file; the daemon makes it ready for
+// the models.
+type picture struct {
+	MediaType string
+	Data      []byte
+}
+
+var errNotPicture = errors.New("not a PNG, JPEG, GIF or WebP image")
+
+func newPicture(data []byte) (picture, error) {
+	switch kind := http.DetectContentType(data); kind {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return picture{MediaType: kind, Data: data}, nil
+	}
+	return picture{}, errNotPicture
+}
+
+func isPicture(path string) bool {
+	return slices.Contains([]string{".png", ".jpg", ".jpeg", ".gif", ".webp"}, strings.ToLower(filepath.Ext(path)))
+}
+
+func readPicture(path string) (picture, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return picture{}, err
+	}
+	if info.Size() > maxUpload {
+		return picture{}, fmt.Errorf("%s is too large", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return picture{}, err
+	}
+	return newPicture(data)
 }

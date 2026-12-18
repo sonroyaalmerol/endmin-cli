@@ -178,7 +178,7 @@ func TestSigningInWithTheBrowser(t *testing.T) {
 		t.Errorf("a denied sign-in: %v", err)
 	}
 	came := CallbackURL + "?code=the-code&state=" + s.state
-	if s.listener != nil { // another program may have the port
+	if s.back != nil { // another program may have the port
 		back := make(chan string, 1)
 		go func() {
 			got, err := s.Wait(t.Context())

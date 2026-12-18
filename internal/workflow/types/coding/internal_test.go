@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
@@ -23,36 +24,17 @@ var ImplementerOverloadBackoff = &implementerOverloadBackoff
 
 var WalkImplementer = (*ImplementWorker).walk
 
-func TestFastParseStatusZ(t *testing.T) {
-	out := " M a.txt\x00R  new\tname.txt\x00old\nname.txt\x00A  café \"quoted\".txt\x00?? quote\"file.txt\x00"
-	entries := fastParseStatusZ(out)
-	want := []fastStatusEntry{
+func TestFastUntrackedEntries(t *testing.T) {
+	entries := []fastStatusEntry{
 		{code: " M", path: "a.txt"},
 		{code: "R ", path: "new\tname.txt", orig: "old\nname.txt"},
-		{code: "A ", path: "café \"quoted\".txt"},
 		{code: "??", path: "quote\"file.txt"},
-	}
-	if !slices.Equal(entries, want) {
-		t.Fatalf("fastParseStatusZ = %#v, want %#v", entries, want)
 	}
 	if got := fastUntrackedPaths(entries); !slices.Equal(got, []string{"quote\"file.txt"}) {
 		t.Fatalf("fastUntrackedPaths = %v", got)
 	}
 	if got := fastNewUntracked(entries, []string{"quote\"file.txt"}); len(got) != 0 {
 		t.Fatalf("fastNewUntracked = %v, want none", got)
-	}
-}
-
-func TestFastParseNameStatusZ(t *testing.T) {
-	out := "M\x00a.txt\x00R100\x00old\tname.txt\x00new\nname.txt\x00A\x00café \"quoted\".txt\x00"
-	entries := fastParseNameStatusZ(out)
-	want := []fastStatusEntry{
-		{code: "M", path: "a.txt"},
-		{code: "R100", path: "new\nname.txt", orig: "old\tname.txt"},
-		{code: "A", path: "café \"quoted\".txt"},
-	}
-	if !slices.Equal(entries, want) {
-		t.Fatalf("fastParseNameStatusZ = %#v, want %#v", entries, want)
 	}
 }
 
@@ -384,5 +366,40 @@ func TestScoutRejectsHiddenAndIgnoredPaths(t *testing.T) {
 	files, err := ScoutFiles(ctx, root, "")
 	if err != nil || files != "visible.go" {
 		t.Fatalf("ScoutFiles = %q (%v)", files, err)
+	}
+}
+
+func TestAPassingCheckListsNoStackFrames(t *testing.T) {
+	frames := []workflow.Frame{{File: "a_test.go", Line: 12}, {File: "b_test.go", Line: 40}}
+	report := workflow.CheckReport{Results: []workflow.CheckResult{
+		{Name: "go-test", Passed: true, Frames: frames},
+		{Name: "go-vet", Passed: false, Frames: frames[:1]},
+	}}
+	summary := evidenceSummary(evidenceRecord{ID: "ev-1", Kind: "check"}, report, nil)
+	if got := strings.Count(summary, "- frame "); got != 1 {
+		t.Fatalf("summary lists %d frames, want only the failing check's one:\n%s", got, summary)
+	}
+}
+
+func TestAPassThatChangedGoAfterItsLastPassingCheckIsSentBackOnce(t *testing.T) {
+	g := &goChecked{}
+	g.observe(llm.LoopEvent{Kind: llm.LoopToolStart, Name: llm.EditFileToolName, Text: `{"path":"a.go","old":"x","new":"y"}`})
+	if g.problem() == nil {
+		t.Fatal("an unchecked Go edit was not sent back")
+	}
+	if g.problem() != nil {
+		t.Fatal("it was sent back twice")
+	}
+	g = &goChecked{}
+	g.observe(llm.LoopEvent{Kind: llm.LoopToolStart, Name: llm.EditFileToolName, Text: `{"path":"a.go"}`})
+	g.observe(llm.LoopEvent{Kind: llm.LoopToolResult, Name: llm.GoCheckToolName, Text: "go build ./...: pass"})
+	if g.problem() != nil {
+		t.Fatal("a checked edit was sent back")
+	}
+	g = &goChecked{}
+	g.observe(llm.LoopEvent{Kind: llm.LoopToolStart, Name: llm.EditFileToolName, Text: `{"path":"a.go"}`})
+	g.observe(llm.LoopEvent{Kind: llm.LoopToolResult, Name: llm.GoCheckToolName, Text: "go test ./...: FAIL\n--- FAIL: TestX"})
+	if g.problem() == nil {
+		t.Fatal("a failing check counted as passing")
 	}
 }

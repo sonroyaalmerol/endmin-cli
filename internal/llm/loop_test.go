@@ -570,6 +570,21 @@ func TestProviderListerFallsBackToAPITags(t *testing.T) {
 	}
 }
 
+func TestProviderListerSignsInTheAnthropicWay(t *testing.T) {
+	_, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-api-key") != "the-key" || r.Header.Get("anthropic-version") == "" || r.Header.Get("Authorization") != "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write(openAIModels("claude"))
+	})
+	cfg := spec.ModelConfig{Providers: map[string]spec.Provider{"fake": {BaseURL: srv.URL + "/v1", APIKeyEnv: "FAKE_API_KEY", API: spec.DialectAnthropicMessages}}}
+	listings := llm.NewProviderLister().Models(context.Background(), srv.Client(), cfg, stubKeys{"fake": "the-key"})
+	if len(listings) != 1 || !slices.Equal(listings[0].Models, []string{"claude"}) {
+		t.Fatalf("listings = %+v", listings)
+	}
+}
+
 func TestProviderListerInvalidateRefetches(t *testing.T) {
 	state, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(openAIModels("m1"))
@@ -780,5 +795,27 @@ func TestLoopWarnsBeforeTheLimitAndRetriesForcedSubmissions(t *testing.T) {
 	}
 	if warned(4) || !warned(5) {
 		t.Fatalf("the wrap-up notice should first appear on turn 5 of %d", turns)
+	}
+}
+
+func TestAWorkerOutOfTimeSubmitsWhatItHasBeforeTheDeadline(t *testing.T) {
+	srv, hts := newScript(t, func(index int, request map[string]any) string {
+		if request["tool_choice"] == "auto" {
+			time.Sleep(40 * time.Millisecond)
+			return testkit.LLMToolCall(fmt.Sprintf("call_%d", index), llm.ListToolName, `{"path":"."}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *llm.Loop) {
+		l.MaxTurns = 1000
+		l.Deadline = 600 * time.Millisecond
+	})
+	output, err := loop.Run(context.Background())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v; want the findings submitted before the deadline", output, err)
+	}
+	last, _ := json.Marshal(srv.request(srv.count() - 2)["messages"])
+	if !strings.Contains(string(last), "Time budget:") {
+		t.Fatal("the worker was not told its time was nearly spent")
 	}
 }

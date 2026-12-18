@@ -1,0 +1,370 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+)
+
+const (
+	modelsTimeout      = 15 * time.Second
+	modelSelectorHint  = "Enter to select · Ctrl+S to set as default · Esc to cancel"
+	modelSelectorTitle = "Model"
+	autoModelID        = "auto"
+	autoModelLabel     = "auto (primary model)"
+	autoModelDoc       = "follow the configured primary model pool"
+)
+
+type modelRow struct {
+	ID          string
+	Provider    string
+	Name        string
+	Description string
+	Unavailable bool
+}
+
+func splitModelID(id string) (string, string, bool) {
+	provider, rest, ok := strings.Cut(id, "/")
+	if !ok || provider == "" || rest == "" {
+		return "", "", false
+	}
+	return provider, rest, true
+}
+
+// listedEffort reads key as an effort variant of a listed model, as agy names
+// them: antigravity/gemini-4-neon-medium is antigravity/gemini-4-neon at
+// medium. A key that is listed itself, or names no listed effort, comes back
+// whole.
+func listedEffort(efforts map[string][]string, key string) (string, string) {
+	if _, ok := efforts[key]; ok {
+		return key, ""
+	}
+	base, effort := spec.SplitAgyEffort(key)
+	if effort != "" && slices.Contains(efforts[base], effort) {
+		return base, effort
+	}
+	return key, ""
+}
+
+// modelEfforts maps each model the backend lists with effort levels to them.
+func modelEfforts(models []core.Model) map[string][]string {
+	efforts := map[string][]string{}
+	for _, model := range models {
+		if len(model.Efforts) > 0 {
+			efforts[model.ID] = model.Efforts
+		}
+	}
+	return efforts
+}
+
+func mergeModels(backend []core.Model, catalog []settings.ConfigModel, pin string) []modelRow {
+	rows := make([]modelRow, 0, len(backend)+len(catalog)+1)
+	seen := make(map[string]bool, len(backend)+len(catalog)+1)
+	add := func(id, name, description, provider string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		prefix, _, paired := splitModelID(id)
+		switch {
+		case paired:
+			if provider == "" {
+				provider = prefix
+			}
+		default:
+			return
+		}
+		seen[id] = true
+		if name == id {
+			name = ""
+		}
+		rows = append(rows, modelRow{ID: id, Provider: provider, Name: name, Description: description})
+	}
+	for _, model := range backend {
+		add(model.ID, model.Name, model.Description, "")
+	}
+	sorted := append([]settings.ConfigModel(nil), catalog...)
+	slices.SortFunc(sorted, func(a, b settings.ConfigModel) int {
+		if order := strings.Compare(a.Provider, b.Provider); order != 0 {
+			return order
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	for _, model := range sorted {
+		add(model.ID, model.Name, model.Description, model.Provider)
+	}
+	pin = strings.TrimSpace(pin)
+	if base, _ := listedEffort(modelEfforts(backend), pin); pin != "" && !seen[base] {
+		if provider, _, paired := splitModelID(pin); paired {
+			rows = append(rows, modelRow{ID: pin, Provider: provider, Unavailable: true})
+		}
+	}
+	return rows
+}
+
+func rowsToModels(rows []modelRow) []core.Model {
+	out := make([]core.Model, 0, len(rows))
+	for _, row := range rows {
+		if row.Unavailable {
+			continue
+		}
+		out = append(out, core.Model{ID: row.ID, Name: row.Name, Description: row.Description})
+	}
+	return out
+}
+
+func (a *App) modelRows() []modelRow {
+	if len(a.rows) > 0 {
+		return a.rows
+	}
+	out := make([]modelRow, 0, len(a.models))
+	for _, model := range a.models {
+		row := modelRow{ID: model.ID, Name: model.Name, Description: model.Description}
+		if provider, _, ok := splitModelID(model.ID); ok {
+			row.Provider = provider
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func modelLabel(row modelRow) string {
+	if _, rest, ok := splitModelID(row.ID); ok {
+		return rest
+	}
+	return row.ID
+}
+
+// The kinds of model, beside those that chat.
+const (
+	kindDecision = "decision"
+	kindAgent    = "agent"
+
+	decisionDoc = "Decision model: answers the classifier's questions with probabilities and writes no text, so it can only be the classifier."
+	agentDoc    = "Agent: runs its own tools and requests, through its own login."
+)
+
+// modelKind says what a model is when it is not one that chats.
+func modelKind(id string) string {
+	switch {
+	case spec.IsDecisionModel(id):
+		return kindDecision
+	case spec.IsAntigravity(id):
+		return kindAgent
+	}
+	return ""
+}
+
+// writes says whether a model can hold a conversation, which every role but
+// the classifier needs.
+func writes(id string) bool { return !spec.IsDecisionModel(id) }
+
+func modelTag(row modelRow) string {
+	if row.Unavailable {
+		return "[unavailable]"
+	}
+	if row.Provider == "" {
+		return ""
+	}
+	if kind := modelKind(row.ID); kind != "" {
+		return "[" + row.Provider + " · " + kind + "]"
+	}
+	return "[" + row.Provider + "]"
+}
+
+func modelDoc(row modelRow) string {
+	parts := make([]string, 0, 4)
+	if row.Unavailable {
+		parts = append(parts, "Not in the current model list.")
+	}
+	if row.Name != "" {
+		parts = append(parts, row.Name+".")
+	}
+	if row.Description != "" && row.Description != row.Name {
+		parts = append(parts, strings.TrimSuffix(row.Description, ".")+".")
+	}
+	switch modelKind(row.ID) {
+	case kindDecision:
+		parts = append(parts, decisionDoc)
+	case kindAgent:
+		parts = append(parts, agentDoc)
+	}
+	return strings.Join(parts, " ")
+}
+
+// primaryChain is the configured primary pool. It is empty when the settings
+// store is unavailable, so callers fall back to the session model.
+func (a *App) primaryChain() []string {
+	svc := a.opts.Config
+	if svc == nil {
+		return nil
+	}
+	slots, err := svc.Chains()
+	if err != nil {
+		return nil
+	}
+	slot, ok := slotByRole(slots, spec.Primary)
+	if !ok {
+		return nil
+	}
+	return slot.List
+}
+
+// primaryModel is the head of the primary pool: the model the main thread
+// starts on when nothing is pinned.
+func (a *App) primaryModel() string {
+	if list := a.primaryChain(); len(list) > 0 {
+		return list[0]
+	}
+	return ""
+}
+
+func (a *App) modelSelectorItems() []DialogItem {
+	rows := a.modelRows()
+	saved, savedEffort := listedEffort(a.efforts, strings.TrimSpace(a.primaryModel()))
+	pinned, _ := listedEffort(a.efforts, a.pinned)
+	items := make([]DialogItem, 0, len(rows)+1)
+	if len(rows) > 0 {
+		items = append(items, DialogItem{
+			ID:      autoModelID,
+			Label:   autoModelLabel,
+			Doc:     autoModelDoc,
+			Current: a.pinned == "",
+			Search:  autoModelLabel + " " + autoModelDoc,
+		})
+	}
+	for _, row := range rows {
+		// The main thread needs a model that writes.
+		if !writes(row.ID) {
+			continue
+		}
+		item := DialogItem{
+			ID:      row.ID,
+			Label:   modelLabel(row),
+			Tag:     modelTag(row),
+			Doc:     modelDoc(row),
+			Current: row.ID == pinned,
+			Search:  row.ID + " " + row.Name + " " + row.Description,
+		}
+		if saved != "" && row.ID == saved {
+			item.Value = withEffort("default", savedEffort)
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
+// withEffort adds the effort a model key carries to a label.
+func withEffort(label, effort string) string {
+	if effort == "" {
+		return label
+	}
+	return label + " · " + effort
+}
+
+func modelSelectorGuidance() string {
+	return "no models — /login a provider or edit /scoped-models"
+}
+
+func (a *App) modelSelectorEmpty() string {
+	if a.modelsLoading {
+		return "loading models…"
+	}
+	if a.modelsErr == nil {
+		if len(a.modelRows()) == 0 {
+			return modelSelectorGuidance()
+		}
+		return ""
+	}
+	if errors.Is(a.modelsErr, core.ErrNoPrimaryModel) {
+		return modelSelectorGuidance()
+	}
+	return modelSelectorGuidance() + "\n" + a.modelsErr.Error()
+}
+
+func (a *App) loadModels() Cmd {
+	a.modelsGen++
+	gen := a.modelsGen
+	a.modelsLoading = true
+	a.modelsErr = nil
+	a.refreshOpenModelLists()
+	backend := a.opts.Backend
+	svc := a.opts.Config
+	pin := strings.TrimSpace(a.primaryModel())
+	if pin == "" {
+		pin = a.model
+	}
+	ctx := a.ctx
+	return func() Msg {
+		loadCtx, cancel := context.WithTimeout(ctx, modelsTimeout)
+		defer cancel()
+		var (
+			backendModels []core.Model
+			backendErr    error
+			catalog       []settings.ConfigModel
+			catalogErr    error
+			wg            sync.WaitGroup
+		)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if backend != nil {
+				backendModels, backendErr = backend.Models(loadCtx)
+			}
+		}()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if svc != nil {
+				catalog, catalogErr = svc.Catalog(loadCtx)
+			}
+		}()
+		wg.Wait()
+		rows := mergeModels(backendModels, catalog, pin)
+		joined := errors.Join(backendErr, catalogErr)
+		if len(rows) > 0 {
+			joined = nil
+		}
+		return modelsMsg{gen: gen, rows: rows, efforts: modelEfforts(backendModels), err: joined}
+	}
+}
+
+func (a *App) refreshOpenModelLists() {
+	if sel := a.selectorByID(dialogModel); sel != nil {
+		sel.SetItemsKeep(a.modelSelectorItems())
+		sel.SetEmpty(a.modelSelectorEmpty())
+		return
+	}
+	if sel := a.selectorByID(dialogScoped); sel != nil {
+		query := sel.Query()
+		sel.SetItemsKeep(a.scopedListItems())
+		sel.SetQuery(query)
+		return
+	}
+	r, ok := a.scopedSlotRole()
+	if !ok {
+		return
+	}
+	if sel := a.selectorByID(dialogScopedSlot); sel != nil {
+		sel.SetItemsKeep(a.scopedMenuItems(r))
+		return
+	}
+	if sel := a.selectorByID(dialogScopedAdd); sel != nil {
+		slot, _ := slotByRole(a.scopedSlots(), r)
+		sel.SetItemsKeep(scopedAddItems(a.scopedCandidates(r), r, slot.List, a.efforts))
+	}
+}
+
+type modelsMsg struct {
+	gen     int
+	rows    []modelRow
+	efforts map[string][]string
+	err     error
+}

@@ -31,43 +31,42 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build binaries
-        run: |
-          go build ./cmd/endmin-cli
-          go build ./cmd/endmin-web
+      - uses: go-task/setup-task@v2
+        with:
+          version: '3.48.0'
+      - run: task ci
 
-      - name: Check pipeline stdlib-only invariant
-        if: runner.os == 'Linux'
-        run: |
-          pipeline=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/spec |
-            grep -v '^$' | grep -v '^github.com/sonroyaalmerol/endmin-cli/internal/spec$' || true)
-          if [ -n "$pipeline" ]; then
-            printf 'forbidden dependencies in internal/spec:\n%s\n' "$pipeline" >&2
-            exit 1
-          fi
+  sandbox:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test -v -count=1 -run TestSandboxBoundaries ./internal/base
 
-      - name: Vet
-        run: go vet ./...
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      - name: Test (with acpcheck)
-        run: go test -count=1 -tags acpcheck ./...
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
 
-      - name: Cross-compile release targets
-        if: runner.os == 'Linux'
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          set -euo pipefail
-          targets=(
-            "linux amd64"
-            "linux arm64"
-            "darwin amd64"
-            "darwin arm64"
-            "windows amd64"
-            "windows arm64"
-          )
-          for target in "${targets[@]}"; do
-            read -r goos goarch <<< "$target"
-            GOOS="$goos" GOARCH="$goarch" go build -o /dev/null ./cmd/endmin-cli
-            GOOS="$goos" GOARCH="$goarch" go build -o /dev/null ./cmd/endmin-web
-          done
+      - uses: go-task/setup-task@v2
+        with:
+          version: '3.48.0'
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.15.2
+          install-only: true
+      - run: task snapshot

@@ -159,7 +159,7 @@ func (e *editor) empty() bool {
 
 func (e *editor) update(msg tea.KeyPressMsg) tea.Cmd {
 	e.drawn = ""
-	km := DefaultKeyMap().Editor
+	km := editorKeys
 	if key.Matches(msg, km.Newline) {
 		e.ta.InsertString("\n")
 		e.hindex = -1
@@ -175,7 +175,7 @@ func (e *editor) update(msg tea.KeyPressMsg) tea.Cmd {
 	var cmd tea.Cmd
 	e.ta, cmd = e.ta.Update(msg)
 	after := e.ta.Value()
-	if key.Matches(msg, km.KillLine, km.KillToStart, km.DeleteWord, km.DeleteWordAlt) {
+	if key.Matches(msg, km.KillLine, km.KillToStart, km.DeleteWord) {
 		if removed, ok := removedText(before, after); ok && !e.mask {
 			e.kill = removed
 		}

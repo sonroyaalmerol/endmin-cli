@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -308,11 +309,17 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 	starter := APIStarter(APIOptions{
 		// The runtime this agent runs in gates its prompts, and the bridge its
 		// tool results.
-		Client:         client,
-		Models:         models,
-		Default:        b.defaultModel(models),
-		Logger:         env.Logger,
-		ContextWindow:  cfg.ContextWindowFor,
+		Client:  client,
+		Models:  models,
+		Default: b.defaultModel(models),
+		Logger:  env.Logger,
+		ContextWindow: func(model string) int {
+			if size := cfg.ContextWindowFor(model); size > 0 {
+				return size
+			}
+			m, _ := modelsdev.Default().Key(model)
+			return m.Context
+		},
 		CacheRetention: cfg.CacheRetentionFor,
 		CacheTTL:       cfg.CacheTTLFor,
 		AssumeCache:    cfg.AssumesPromptCache,

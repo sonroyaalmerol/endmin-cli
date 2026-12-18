@@ -58,13 +58,16 @@ func (s *ConfigService) OAuthLogins() []OAuthLogin {
 	if s.AgyLoginAvailable() {
 		out = append(out, agyLogin{s})
 	}
+	if s.Store != nil {
+		out = append(out, &openRouterLogin{s: s})
+	}
 	return append(out, s.cloudflareLogins()...)
 }
 
 type agyLogin struct{ s *ConfigService }
 
 func (agyLogin) Name() string             { return "antigravity" }
-func (agyLogin) Label() string            { return "Google account (antigravity)" }
+func (agyLogin) Label() string            { return "Google account" }
 func (agyLogin) Explain(err error) string { return AgyErrorMessage(err) }
 func (agyLogin) Todo() (string, bool) {
 	return "Sign in there, then paste the code it shows.", false
@@ -288,9 +291,9 @@ func (l *cloudflareToken) Name() string {
 
 func (l *cloudflareToken) Label() string {
 	if l.ops {
-		return "Cloudflare token: models, and work on the account"
+		return "Cloudflare: AI models, and work on the account"
 	}
-	return "Cloudflare token: models only"
+	return "Cloudflare: AI models only"
 }
 
 func (l *cloudflareToken) Todo() (string, bool) {

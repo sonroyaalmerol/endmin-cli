@@ -3,7 +3,6 @@ package tui
 import (
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -212,50 +211,4 @@ func wrappedIn(source, before, after string) (string, bool) {
 func highlight(line string, from, to int) string {
 	mid := ansi.Strip(ansi.Cut(line, from, to))
 	return ansi.Cut(line, 0, from) + "\x1b[0;7m" + mid + "\x1b[0m" + ansi.Cut(line, to, ansi.StringWidth(line))
-}
-
-func (a *ui) clearSelection() { a.sel = selection{} }
-
-func (a *ui) mousePress(mouse tea.Mouse) tea.Cmd {
-	if mouse.Button != tea.MouseLeft || a.overlay.Top() != nil {
-		return nil
-	}
-	if mouse.Y < 0 || mouse.Y >= a.viewH {
-		return nil
-	}
-	top := a.viewportTop()
-	at := cell{row: top + mouse.Y, col: clamp(mouse.X, 0, max(a.width-1, 0))}
-	rows, spans, _ := a.tr.rowSpans(a.width)
-	a.sel = selection{anchor: at, end: at, top: top, rows: append(make([]string, 0, len(rows)+1), rows...),
-		spans: append([]Span(nil), spans...), items: append([]ListItem(nil), a.tr.l.Items()...)}
-	return nil
-}
-
-func (a *ui) mouseMotion(mouse tea.Mouse) tea.Cmd {
-	if !a.sel.active() {
-		return nil
-	}
-	a.sel.end = cell{
-		row: a.sel.top + clamp(mouse.Y, 0, max(a.viewH-1, 0)),
-		col: clamp(mouse.X, 0, max(a.width-1, 0)),
-	}
-	if a.sel.end != a.sel.anchor {
-		a.sel.dragged = true
-	}
-	return nil
-}
-
-func (a *ui) mouseRelease(tea.Mouse) tea.Cmd {
-	if !a.sel.active() {
-		return nil
-	}
-	done := a.sel
-	a.clearSelection()
-	if !done.dragged {
-		return a.toggleRow(done.anchor.row)
-	}
-	if text := done.text(); text != "" {
-		return a.copyText(text)
-	}
-	return nil
 }

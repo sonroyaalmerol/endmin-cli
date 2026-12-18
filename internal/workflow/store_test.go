@@ -83,6 +83,33 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if strings.Contains(recovering, "<handoff-") || strings.Contains(recovering, "an old prior run") {
 		t.Fatalf("unexpected handoff or prior run in stage 0 kickoff: %q", recovering)
 	}
+	planning, err := store.Kickoff(id, StagePlan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(planning, "blocked on the model") || strings.Contains(planning, "Recovery pass") {
+		t.Fatalf("Plan got the recovery notes, which its design already answers:\n%s", planning)
+	}
+
+	if _, err := store.AppendNote(id, RedoNote(StageDesign), "- keep it to one flag\n"); err != nil {
+		t.Fatal(err)
+	}
+	redoing, err := store.Kickoff(id, StageDesign, nil)
+	if err != nil || !strings.Contains(redoing, KickoffRedoFmt) || !strings.Contains(redoing, "keep it to one flag") {
+		t.Fatalf("the redone stage was not told why: %v\n%s", err, redoing)
+	}
+	if later, _ := store.Kickoff(id, StagePlan, nil); strings.Contains(later, "keep it to one flag") {
+		t.Fatalf("a later stage got the redo note:\n%s", later)
+	}
+	if err := store.ClearRedo(id, StageDesign); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := store.Kickoff(id, StageDesign, nil); strings.Contains(again, "keep it to one flag") {
+		t.Fatal("the redo note outlived the stage's handoff")
+	}
+	if err := store.ClearRedo(id, StageDesign); err != nil {
+		t.Fatalf("clearing a missing note = %v, want nil", err)
+	}
 }
 
 func TestGuardrails_StageReadProblem(t *testing.T) {
@@ -181,8 +208,11 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	}
 
 	resMarker := spec.Marker{ID: id, Stage: 0}
-	if got := store.StageReadProblem(project, resMarker, "internal/workflow.go"); !strings.Contains(got, "through discover_worker") || got != ErrReadResearchBlocked {
-		t.Fatalf("Research StageReadProblem(source) = %q, want %q", got, ErrReadResearchBlocked)
+	if got := store.StageReadProblem(project, resMarker, "internal/workflow.go"); got != "" {
+		t.Fatalf("Research StageReadProblem(source) = %q, want empty: Research reads the project", got)
+	}
+	if got := store.StageReadProblem(project, resMarker, filepath.Join(project, ".git", "config")); got != ErrReadResearchBlocked {
+		t.Fatalf("Research StageReadProblem(.git) = %q, want %q", got, ErrReadResearchBlocked)
 	}
 	if got := store.StageReadProblem(project, resMarker, filepath.Join(kickRun, "01_research", "output", "scout-1.md")); got != "" {
 		t.Fatalf("Research StageReadProblem(scout-1.md) = %q, want empty", got)
@@ -331,10 +361,10 @@ func TestGuardrails_StageListProblem(t *testing.T) {
 		{name: "ls outside", tool: "ls", input: outside},
 		{name: "grep outside", tool: "grep", input: outside},
 		{name: "find outside", tool: "find", input: filepath.Join(outside, "nested")},
-		{name: "ls project", tool: "ls", input: project, want: ErrListResearchBlocked},
-		{name: "ls project subdir", tool: "ls", input: filepath.Join(project, "internal"), want: ErrListResearchBlocked},
-		{name: "ls empty input defaults to cwd", tool: "ls", want: ErrListResearchBlocked},
-		{name: "grep project", tool: "grep", input: project, want: ErrListResearchBlocked},
+		{name: "ls project", tool: "ls", input: project},
+		{name: "ls project subdir", tool: "ls", input: filepath.Join(project, "internal")},
+		{name: "ls empty input defaults to cwd", tool: "ls"},
+		{name: "grep project", tool: "grep", input: project},
 		{name: "grep ancestor of project", tool: "grep", input: root, want: ErrListResearchBlocked},
 		{name: "find ancestor of project", tool: "find", input: root, want: ErrListResearchBlocked},
 		{name: "ls ancestor of project", tool: "ls", input: root},
@@ -753,29 +783,24 @@ func TestAppendMetricSerializesConcurrentWriters(t *testing.T) {
 	for err := range failures {
 		t.Fatal(err)
 	}
-	raw, err := store.ReadFile(filepath.Join(store.RunDir(id), "metrics.jsonl"))
+	got, err := store.ReadMetrics(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-	if len(lines) != writers {
-		t.Fatalf("metrics.jsonl has %d lines, want %d (one intact line per concurrent writer)", len(lines), writers)
+	if len(got) != writers {
+		t.Fatalf("ReadMetrics returned %d records, want %d (one per concurrent writer)", len(got), writers)
 	}
 	seen := make(map[int64]bool, writers)
-	for i, line := range lines {
-		var env metrics.Envelope
-		if err := json.Unmarshal([]byte(line), &env); err != nil {
-			t.Fatalf("line %d is not valid JSON (%v): %q", i, err, line)
-		}
+	for i, env := range got {
 		var call metrics.CallRecord
 		if err := json.Unmarshal(env.Data, &call); err != nil {
-			t.Fatalf("line %d data is not a CallRecord (%v): %s", i, err, env.Data)
+			t.Fatalf("record %d data is not a CallRecord (%v): %s", i, err, env.Data)
 		}
 		seen[call.PromptTokens] = true
 	}
 	for worker := range writers {
 		if !seen[int64(worker+1)] {
-			t.Fatalf("metrics.jsonl is missing the record from writer %d", worker)
+			t.Fatalf("the metrics miss the record from writer %d", worker)
 		}
 	}
 }
@@ -826,5 +851,43 @@ func TestStoreSurfacesOpenError(t *testing.T) {
 	}
 	if _, err := store.Stat(store.RunDir("run-abcdef")); err == nil {
 		t.Fatal("Stat without a store must surface the open error")
+	}
+}
+
+func TestRemovingARunRemovesItsMetrics(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendMetric(id, metrics.Envelope{Kind: "call", Data: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Remove(store.RunDir(id)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.ReadMetrics(id); err != nil || len(got) != 0 {
+		t.Fatalf("ReadMetrics after removing the run = %d records, %v; want none", len(got), err)
+	}
+}
+
+func BenchmarkAppendMetricToALongRun(b *testing.B) {
+	store := New(b.TempDir(), testContracts(b))
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: b.TempDir(), Task: "task"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	record := metrics.Envelope{Kind: "tool", Scope: metrics.CallScope{RunID: id}, Data: json.RawMessage(`{"name":"read_file","status":"ok","duration":1000,"resultBytes":4096}`)}
+	for range 2000 {
+		if err := store.AppendMetric(id, record); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if err := store.AppendMetric(id, record); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

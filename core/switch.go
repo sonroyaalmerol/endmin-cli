@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -97,7 +98,6 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 			}
 		}
 	}
-	h.needPrograms(ctx)
 	// A run starts from text alone; a message with images is answered as one,
 	// and the model starts a run itself when it takes one.
 	if h.typeHasCommand(coding.CmdWorkflow) && len(images) == 0 {
@@ -183,6 +183,23 @@ func (h *Host) finishSwitch(ctx context.Context, name, request string) error {
 // requestSwitch answers /switch-workflow. It runs beside the queue loop, so
 // the question shows at once even in the middle of a turn; the switch itself
 // is queued. A second request while the first is on screen is ignored.
+// askedWorkflow is a message that only names a workflow, such as "ops
+// workflow" or "switch to the coding workflow".
+var askedWorkflow = regexp.MustCompile(`(?i)^\s*(?:(?:switch|change|go|move)(?: over)? to |use )?(?:the )?([a-z][a-z0-9-]*) (?:workflow|mode)\s*[.!]?\s*$`)
+
+// workflowAsked is the workflow a message that only names one asks for.
+func workflowAsked(text string) (string, bool) {
+	match := askedWorkflow.FindStringSubmatch(text)
+	if match == nil {
+		return "", false
+	}
+	wt, err := LookupType(strings.ToLower(match[1]))
+	if err != nil {
+		return "", false
+	}
+	return wt.Name, true
+}
+
 func (h *Host) requestSwitch(args string) {
 	if !h.switching.CompareAndSwap(false, true) {
 		return

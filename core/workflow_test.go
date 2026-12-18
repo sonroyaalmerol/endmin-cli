@@ -212,6 +212,9 @@ func TestStagePolicyMatrix(t *testing.T) {
 	_, baseActive := coding.ToolSets(coding.Describe(coding.ModelConfig{}))
 	t.Cleanup(func() { host.SetActive(baseActive) })
 	cwd := host.Cwd()
+	if err := os.WriteFile(filepath.Join(cwd, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name   string
 		stage  int
@@ -220,9 +223,9 @@ func TestStagePolicyMatrix(t *testing.T) {
 		active []string
 		want   agent.Verdict
 	}{
-		// Research reads the project through the scout.
-		{"research read", coding.StageResearch, acp.ToolKindRead, "main.go", nil, agent.VerdictReject},
-		{"research search", coding.StageResearch, acp.ToolKindSearch, "", nil, agent.VerdictReject},
+		// Research reads the project itself.
+		{"research read", coding.StageResearch, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
+		{"research search", coding.StageResearch, acp.ToolKindSearch, "", nil, agent.VerdictAllow},
 		{"research edit", coding.StageResearch, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
 		{"design execute", coding.StageDesign, acp.ToolKindExecute, "", nil, agent.VerdictReject},
 		{"plan delete", coding.StagePlan, acp.ToolKindDelete, "main.go", nil, agent.VerdictReject},

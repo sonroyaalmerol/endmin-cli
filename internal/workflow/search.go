@@ -291,6 +291,13 @@ func FormatDecls(decls []Decl) string {
 	return strings.Join(lines, "\n")
 }
 
+// Impact results are capped: the model needs which tests to run and the
+// nearest callers, not every one of a hundred.
+const (
+	impactTestNames = 40
+	impactDecls     = 20
+)
+
 func FormatImpact(result ImpactResult) string {
 	if len(result.Decls) == 0 {
 		return "No declarations are affected."
@@ -302,14 +309,38 @@ func FormatImpact(result ImpactResult) string {
 	if len(result.Namespaces) > 0 {
 		lines = append(lines, "namespaces: "+strings.Join(result.Namespaces, ", "))
 	}
+	var files []string
+	byFile := map[string][]string{}
+	shown := 0
 	for _, decl := range result.Tests {
-		lines = append(lines, "test "+FormatDecl(decl))
-	}
-	for _, decl := range result.Decls {
-		if decl.Test {
-			continue
+		if shown == impactTestNames {
+			break
 		}
-		lines = append(lines, "decl "+FormatDecl(decl))
+		if _, ok := byFile[decl.File]; !ok {
+			files = append(files, decl.File)
+		}
+		byFile[decl.File] = append(byFile[decl.File], decl.Name)
+		shown++
+	}
+	for _, file := range files {
+		lines = append(lines, "tests "+file+": "+strings.Join(byFile[file], ", "))
+	}
+	if more := len(result.Tests) - shown; more > 0 {
+		lines = append(lines, fmt.Sprintf("… %d more tests in the packages above", more))
+	}
+	listed, hidden := 0, 0
+	for _, decl := range result.Decls {
+		switch {
+		case decl.Test:
+		case listed < impactDecls:
+			lines = append(lines, "decl "+FormatDecl(decl))
+			listed++
+		default:
+			hidden++
+		}
+	}
+	if hidden > 0 {
+		lines = append(lines, fmt.Sprintf("… %d more decls; code_callers lists the callers of one", hidden))
 	}
 	return strings.Join(lines, "\n")
 }

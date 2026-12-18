@@ -42,7 +42,11 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 		defer stop()
 	}
 
-	cmd := exec.Command(name, args...)
+	argv, err := basepkg.CommandArgs(ctx, opts.Cwd, append([]string{name}, args...))
+	if err != nil {
+		return command.Result{Code: 1}, err
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = opts.Cwd
 	cmd.Stdin = opts.Stdin
 	prepareCmd(cmd)

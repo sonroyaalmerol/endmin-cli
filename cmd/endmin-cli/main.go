@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/tui"
+	"github.com/sonroyaalmerol/endmin-cli/internal/view"
 )
 
 var version = "dev"
@@ -43,6 +44,7 @@ func (s *stringList) Set(value string) error {
 }
 
 func main() {
+	basepkg.SandboxMain()
 	// ssh runs this program as its askpass helper with only the prompt as
 	// an argument; the environment the ssh executor set says so.
 	if _, ok := os.LookupEnv(remote.AskpassEnv); ok && os.Getenv("SSH_ASKPASS_REQUIRE") == "force" {
@@ -68,6 +70,14 @@ func run(args []string) error {
 		switch args[0] {
 		case "mcp-bridge":
 			return runBridge(args[1:])
+		case "daemon":
+			return runDaemon(args[1:])
+		case "web":
+			return runWeb(args[1:])
+		case "setup":
+			return runSetup(args[1:], os.Stdin, os.Stdout)
+		case gitCredentialCommand:
+			return gitCredential(args[1:], os.Stdin, os.Stdout)
 		case "workflow":
 			return runWorkflow(args[1:])
 		case "config":
@@ -90,6 +100,9 @@ func printVersion() error {
 
 func usage() error {
 	_, err := fmt.Fprintln(os.Stderr, `usage: endmin-cli [flags] [prompt]
+       endmin-cli daemon [run|install|uninstall|status|stop] [--agent-dir <path>]
+       endmin-cli setup [--agent-dir <path>] [--remote <host>]
+       endmin-cli web [--agent-dir <path>] [--remote <host>]
        endmin-cli mcp-bridge --socket <path>
        endmin-cli workflow export [--all] [--agent-dir <path>] <run-id> <dir>
        endmin-cli workflow ls [--agent-dir <path>] <vpath>
@@ -104,16 +117,19 @@ The config subcommand reads and writes those settings; run endmin-cli config hel
 The memory subcommand reads and curates the persistent user and repo memory in
 <agent-dir>/memory.db, which never lives inside a project repository.
 The interactive UI starts when stdin and stdout are both terminals; otherwise endmin-cli speaks JSON-RPC.
+The terminal UI and the web UI are frontends of one daemon, which keeps the runs going when they
+close; the terminal UI starts the daemon when none runs. daemon install starts it at login instead,
+and web opens its web UI. Flags that change the daemon itself, such as --acp-command, go to daemon.
 
 flags:
   --rpc                    force the JSON-RPC protocol over stdin and stdout
   --tui                    force the interactive terminal UI
   -c, --continue           resume the most recent terminal session in the working directory
   -r, --resume             pick a past terminal session to resume
-  --cwd <path>             working directory for the terminal UI (default: the current directory)
+  --remote <host>          use the daemon of another machine: its name on your tailnet, or host:port
+  --cwd <path>             working directory for the terminal UI, on the daemon's machine
+                           (default: the current directory, or with --remote the home folder)
   --model <name>           default model, named <provider>/<id> (default: the settings db)
-  --acp-command <cmd>      register an ephemeral acp provider that runs cmd
-  --acp-arg <arg>          argument for --acp-command, repeatable
   --effort <name>          default effort level (default: the settings db)
   --add-dir <path>         additional working directory, repeatable (default: the settings db)`)
 	return err
@@ -220,9 +236,9 @@ func runServe(args []string) (err error) {
 	flags.String("agy", "", "path to the agy binary (default: the settings db)")
 	agentDir := flags.String("agent-dir", "", "agent state directory")
 	modelFlag := flags.String("model", "", "default model as <provider>/<id> (default: the settings db)")
-	acpCommand := flags.String("acp-command", "", "register an ephemeral acp provider that runs this command")
-	var acpArgs stringList
-	flags.Var(&acpArgs, "acp-arg", "argument for --acp-command, repeatable")
+	// Flags that change the daemon are known only to say they belong to it.
+	flags.String("acp-command", "", "register an ephemeral acp provider that runs this command (endmin-cli daemon only)")
+	flags.Var(&stringList{}, "acp-arg", "argument for --acp-command, repeatable (endmin-cli daemon only)")
 	flags.String("effort", "", "default effort level (default: the settings db)")
 	flags.Duration("permission-timeout", 0, "permission response timeout (default: the settings db)")
 	flags.Duration("cancel-grace", 0, "cancel grace period (default: the settings db)")
@@ -232,6 +248,7 @@ func runServe(args []string) (err error) {
 	rpcMode := flags.Bool("rpc", false, "force the JSON-RPC protocol over stdin and stdout")
 	tuiMode := flags.Bool("tui", false, "force the interactive terminal UI")
 	cwd := flags.String("cwd", "", "working directory for the terminal UI (default: the current directory)")
+	remote := flags.String("remote", "", remoteUsage)
 	var continueSession, resumeSession bool
 	registerResumeFlags(flags, &continueSession, &resumeSession)
 	if err := flags.Parse(args); err != nil {
@@ -244,170 +261,85 @@ func runServe(args []string) (err error) {
 	if err := checkResumeFlags(mode, continueSession, resumeSession); err != nil {
 		return err
 	}
-	agentDirPath := strings.TrimSpace(*agentDir)
-	if agentDirPath == "" {
-		agentDirPath, err = core.DefaultAgentDir()
-		if err != nil {
-			return err
-		}
-	}
-	var logOut io.Writer = os.Stderr
-	var logFile *os.File
-	if mode == serveTUI {
-		logFile, err = openTUILog(agentDirPath)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			err = errors.Join(err, logFile.Close())
-		}()
-		logOut = logFile
-	}
-	store, err := openSettings(agentDirPath, flags, logOut)
+	agentDirPath, err := resolveAgentDir(*agentDir)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		err = errors.Join(err, store.Close())
-	}()
-	logLevel, err := store.String("log.level")
-	if err != nil {
+	if err := checkFrontendFlags(flags); err != nil {
 		return err
-	}
-	logger, err := newLogger(logLevel, logOut)
-	if err != nil {
-		return err
-	}
-	// The signal context is installed before the agy lifecycle runs, so Ctrl+C or
-	// SIGTERM cancels an in-flight download, installer or update subprocess.
-	signals := serveSignals()
-	if mode == serveTUI {
-		signals = tuiSignals()
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), signals...)
-	defer stop()
-	agyPath, err := store.String("agy.path")
-	if err != nil {
-		return err
-	}
-	acpTarget := strings.TrimSpace(*acpCommand)
-	if acpTarget == "" {
-		agyPath, err = settings.EnsureAgy(ctx, agentDirPath, store, logger)
-		if err != nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			return nil
-		}
-	}
-	fileSystem, err := store.Bool("fs.advertise")
-	if err != nil {
-		return err
-	}
-	options := []core.Option{
-		core.WithLogger(logger),
-		core.WithSettings(store),
-		core.WithAgentDir(agentDirPath),
-		core.WithAgyPath(agyPath),
 	}
 	flagModel := spec.NormalizeModelKey(*modelFlag)
-	if acpTarget != "" {
-		option, err := acpOption(acpTarget, acpArgs)
-		if err != nil {
-			return err
-		}
-		options = append(options, option)
-		if flagModel == "" {
-			flagModel = defaultModelKey()
-		}
+	to := where{agentDir: agentDirPath, remote: strings.TrimSpace(*remote)}
+	if mode == serveTUI {
+		return runFrontend(flags, to, *cwd, flagModel, strings.Join(flags.Args(), " "), continueSession, resumeSession)
 	}
-	if flagModel != "" {
-		options = append(options, core.WithModel(flagModel))
-	}
-	if fileSystem {
-		options = append(options, core.WithFileSystem(true))
-	}
-	c, err := core.New(options...)
+	// JSON-RPC on stdin and stdout is one more frontend of the daemon.
+	ctx, stop := signal.NotifyContext(context.Background(), serveSignals()...)
+	defer stop()
+	connectCtx, cancel := context.WithTimeout(ctx, startWait+5*time.Second)
+	defer cancel()
+	c, err := connect(connectCtx, to, "rpc", nil)
 	if err != nil {
 		return err
 	}
-	if mode == serveTUI {
-		err = runTUI(ctx, c, store, agentDirPath, *cwd, flagModel, agyPath, strings.Join(flags.Args(), " "), continueSession, resumeSession)
-	} else {
-		done := make(chan error, 1)
-		go func() {
-			done <- core.ServeRPC(ctx, os.Stdin, os.Stdout, c, core.RPCOptions{Settings: store, Model: flagModel})
-		}()
-		select {
-		case err = <-done:
-		case <-ctx.Done():
-			timer := time.NewTimer(2 * time.Second)
-			defer timer.Stop()
-			select {
-			case err = <-done:
-			case <-timer.C:
-			}
+	defer basepkg.JoinErr(&err, c.Close)
+	return c.RPC(ctx, os.Stdin, os.Stdout, flagModel)
+}
+
+// daemonOnly are the flags that change the daemon, which a frontend cannot.
+var daemonOnly = []string{"acp-command", "acp-arg", "agy", "permission-timeout", "cancel-grace", "fs", "log-level"}
+
+func checkFrontendFlags(flags *flag.FlagSet) error {
+	var err error
+	flags.Visit(func(f *flag.Flag) {
+		if slices.Contains(daemonOnly, f.Name) && err == nil {
+			err = fmt.Errorf("--%s changes the daemon: pass it to endmin-cli daemon", f.Name)
 		}
-	}
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer shutdownCancel()
-	defer basepkg.JoinErr(&err, func() error {
-		return c.Close(shutdownCtx)
 	})
 	return err
 }
 
-func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, cwd, pin, agyPath, prompt string, cont, res bool) error {
-	if cwd == "" {
-		value, err := os.Getwd()
-		if err != nil {
-			return err
+// runFrontend runs the terminal UI on the daemon at to.
+func runFrontend(flags *flag.FlagSet, to where, cwd, pin, prompt string, cont, res bool) (err error) {
+	logFile, err := openTUILog(to.agentDir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, logFile.Close()) }()
+	ctx, stop := signal.NotifyContext(context.Background(), tuiSignals()...)
+	defer stop()
+	here, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	connectCtx, cancel := context.WithTimeout(ctx, startWait+5*time.Second)
+	defer cancel()
+	c, err := connect(connectCtx, to, "tui", slog.New(slog.NewTextHandler(logFile, nil)))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, c.Close()) }()
+	begin := view.Begin{Cwd: cwd, Pin: pin, Prompt: prompt, Continue: cont, Resume: res}
+	if cwd == "" && to.remote == "" {
+		// The folder is one of the daemon's machine, which has none of ours.
+		begin.Cwd = here
+	}
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "effort":
+			begin.Effort = f.Value.String()
+		case "add-dir":
+			begin.AddDirs = []string(*f.Value.(*stringList))
 		}
-		cwd = value
-	}
-	cfg, err := store.ModelConfig()
-	if err != nil {
-		return err
-	}
-	model := ""
-	if primary := cfg.Chain(spec.Primary); len(primary) > 0 {
-		model = primary[0]
-	}
-	effort, err := store.String("default.effort")
-	if err != nil {
-		return err
-	}
-	addDirs, err := store.List("add_dirs")
-	if err != nil {
-		return err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = ""
-	}
-	clientID := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_ID"))
-	if clientID == "" {
-		clientID = settings.AgyConsumerClientID
-	}
-	secret := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET"))
-	service := settings.NewConfigService(store, agentDir, home, settings.NewAgySource(clientID, secret, agyPath))
+	})
+	screen := c.Screen(begin)
+	defer screen.Close()
 	return tuipkg.Run(ctx, tuipkg.Options{
-		Backend:  tuipkg.CoreBackend(c),
-		Cwd:      cwd,
-		AddDirs:  addDirs,
-		Model:    model,
-		Pin:      pin,
-		Effort:   effort,
-		Prompt:   prompt,
-		Version:  version,
-		Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
-		Continue: cont,
-		Resume:   res,
-		AgentDir: agentDir,
-		Config:   service,
-		OpenURL:  desktop.OpenURL,
-		Copy:     desktop.Copy,
-		Metrics:  tuipkg.CoreMetrics(c),
+		Screen:  screen,
+		Local:   c.Local(),
+		Dir:     here,
+		OpenURL: desktop.OpenURL,
+		Copy:    desktop.Copy,
 	}, os.Stdin, os.Stdout)
 }
 

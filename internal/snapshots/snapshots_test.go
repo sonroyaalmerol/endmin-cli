@@ -30,7 +30,7 @@ type fixture struct {
 
 func git(t testing.TB, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-c", "user.name=u", "-c", "user.email=u@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd := exec.Command("git", append([]string{"-c", "user.name=u", "-c", "user.email=u@example.com", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -643,35 +643,6 @@ func TestWithHeadNeedsACommit(t *testing.T) {
 	}
 }
 
-func TestSideEnvKeepsNewObjectsOutOfTheProject(t *testing.T) {
-	f := newFixture(t)
-	f.write("a.txt", "changed\n")
-	repo, err := snapshots.Open(t.Context(), f.agent, f.root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env, err := repo.SideEnv("test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dotGit := f.dotGit()
-	run := func(args ...string) string {
-		cmd := exec.Command("git", append([]string{"-c", "user.name=u", "-c", "user.email=u@example.com"}, args...)...)
-		cmd.Dir, cmd.Env = f.root, env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	ref := run("stash", "create")
-	f.write("a.txt", "changed again\n")
-	if diff := run("diff", ref); !strings.Contains(diff, "-changed\n+changed again") {
-		t.Fatalf("diff = %s", diff)
-	}
-	f.sameGit(dotGit)
-}
-
 func TestTidyForgetsOldEditsAndGoneProjects(t *testing.T) {
 	f := newFixture(t)
 	f.turn("1", func() { f.write("a.txt", "model\n") })
@@ -871,4 +842,30 @@ func TestPutBackTakesBackWhatACallMayNotChange(t *testing.T) {
 	want := before
 	want["cover.out"], want["run.log"] = "a by-product\n", "ignored\n"
 	f.want(want)
+}
+
+// Since names what changed after a mark, whether Git tracks it or not.
+func TestSinceAMark(t *testing.T) {
+	f := newFixture(t)
+	repo, err := snapshots.Open(t.Context(), f.agent, f.root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark, err := repo.Mark(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write("a.txt", "changed\n")
+	f.write("added.txt", "fresh\n")
+	changes, err := repo.Since(t.Context(), mark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]byte{}
+	for _, c := range changes {
+		got[c.Path] = c.Status
+	}
+	if len(got) != 2 || got["a.txt"] != 'M' || got["added.txt"] != 'A' {
+		t.Fatalf("changes = %+v", changes)
+	}
 }

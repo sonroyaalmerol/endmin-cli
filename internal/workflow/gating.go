@@ -39,7 +39,7 @@ func (s Store) StageReadProblem(cwd string, marker spec.Marker, input string) st
 	if s.isRunFile(marker.ID, resolved) {
 		return ""
 	}
-	if marker.Stage > 0 && s.insideProject(marker.ID, resolved) {
+	if s.insideProject(marker.ID, resolved) {
 		return ""
 	}
 	if ValidStage(marker.Stage) && marker.Stage < StageExecute && s.external(marker.ID, resolved) {
@@ -66,6 +66,9 @@ func (s Store) StageListProblem(cwd string, marker spec.Marker, tool, input stri
 	}
 	if !ValidStage(marker.Stage) || marker.Stage != StageResearch {
 		return ErrReadStageBlocked
+	}
+	if s.insideProject(marker.ID, resolved) {
+		return ""
 	}
 	if !s.external(marker.ID, resolved) {
 		return ErrListResearchBlocked

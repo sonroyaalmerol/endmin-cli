@@ -77,6 +77,12 @@ func TestWorkflowCheckStoresCoverage(t *testing.T) {
 	testkit.RequireGit(t)
 	e := newEnv(t)
 	initGoProject(t, e.project)
+	// Coverage is of the lines the change touches.
+	retry := filepath.Join(e.project, "retry.go")
+	must(t, os.WriteFile(retry, []byte("package retry\n\nfunc F() int {\n\treturn 1\n}\n"), 0o600))
+	testkit.Git(t, e.project, "add", "retry.go")
+	testkit.Git(t, e.project, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "retry")
+	must(t, os.WriteFile(retry, []byte("package retry\n\nfunc F() int {\n\treturn 2\n}\n"), 0o600))
 	e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
 	res, err := e.execute("workflow_check", `{"scope":"all","coverage":true}`)
@@ -212,7 +218,7 @@ func TestEvidenceGateStrictRejectsUnmentionedRegression(t *testing.T) {
 	if res.IsError || !strings.Contains(res.Text, "new=1") {
 		t.Fatalf("workflow_check = %+v", res)
 	}
-	handoff := e.handoff("# Executed", "done")
+	handoff := e.handoffWithCommits("# Executed", "- test: make retry fail | retry_test.go")
 	if !handoff.IsError || !strings.Contains(handoff.Text, coding.ErrEvidenceDeviations) || !strings.Contains(handoff.Text, "TestRetry") {
 		t.Fatalf("handoff = %+v, want the unmentioned regression violation", handoff)
 	}
@@ -232,7 +238,7 @@ func TestEvidenceGateStrictAcceptsMentionedRegression(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "TestRetry fails; accepted as a pre-existing local regression."
-	handoff := e.handoff(body, "done")
+	handoff := e.handoffWithCommits(body, "- test: make retry fail | retry_test.go")
 	if handoff.IsError || !handoff.Terminate {
 		t.Fatalf("handoff = %+v", handoff)
 	}

@@ -19,6 +19,7 @@ const (
 	ScopeTimeout                  = 60 * time.Second
 	ScopeReasonMaxRunes           = 280
 	ScopeVerdictReasonUnavailable = "scope check unavailable"
+	ScopeVerdictTooUnsure         = "; accepted, as that is too unsure to redo the stage"
 
 	judgePlaceholder = "(empty reply)"
 )
@@ -68,8 +69,16 @@ func (c *ScopeChecker) Judge(ctx context.Context, task string, o spec.StageOutpu
 		c.warn()
 		return spec.VerdictAccept, ScopeVerdictReasonUnavailable, nil
 	}
-	return spec.Verdict(answers[0].Choice), answers[0].Reason, nil
+	answer := answers[0]
+	// Redoing a stage costs a whole stage, so a doubt does not.
+	if answer.Choice != string(spec.VerdictAccept) && answer.Confidence < judgeSure {
+		return spec.VerdictAccept, answer.Reason + ScopeVerdictTooUnsure, nil
+	}
+	return spec.Verdict(answer.Choice), answer.Reason, nil
 }
+
+// judgeSure is how sure a judge has to be to send a stage back.
+const judgeSure = 0.8
 
 // driftSure is how unlikely staying in scope has to be for a drift.
 const driftSure = 0.2

@@ -8,6 +8,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sonroyaalmerol/endmin-cli/internal/view"
 )
 
 // Dialogs fit the rows they are given. What the user must see to answer, the
@@ -134,7 +135,7 @@ func isControl(r rune) bool {
 
 // itemRows is an item of a numbered question, its label wrapped under itself
 // so that a long answer can be read whole before it is picked.
-func itemRows(item DialogItem, selected bool, width int, st *Styles) []string {
+func itemRows(item view.Option, selected bool, width int, st *Styles) []string {
 	arrow := "  "
 	if selected {
 		arrow = "→ "
@@ -196,4 +197,14 @@ func around(blocks [][]string, cursor, height int) []string {
 		out = append(out, block...)
 	}
 	return out[:min(len(out), height)]
+}
+
+// linkRows is a link over as many rows as it takes. Each row is a hyperlink
+// to the whole of it, so a terminal opens or copies all of it from any row.
+func linkRows(st *Styles, link string, width int) []string {
+	rows := strings.Split(ansi.Hardwrap(link, max(width, 1), true), "\n")
+	for n, row := range rows {
+		rows[n] = ansi.SetHyperlink(link, "id=signin") + st.Base.Accent.Render(row) + ansi.ResetHyperlink()
+	}
+	return rows
 }

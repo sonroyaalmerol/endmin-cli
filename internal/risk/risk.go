@@ -19,7 +19,7 @@ const (
 	Medium
 	// High changes live systems, or what others see.
 	High
-	// Extreme may lose data or access for good.
+	// Extreme may lose data or access for good, or opens this machine to anyone.
 	Extreme
 )
 
@@ -36,7 +36,7 @@ func (l Level) Covers() string {
 		"everyday choices about how to work",
 		"installing programs, running the project's checks and trusting new hosts",
 		"changing live systems, pushing and syncing",
-		"deleting data, rebooting, cutting access and trusting changed host keys",
+		"deleting data, rebooting, cutting access, trusting changed host keys and making things public",
 	}
 	return strings.Join(parts[:max(min(int(l), len(parts)), 1)], "; ")
 }

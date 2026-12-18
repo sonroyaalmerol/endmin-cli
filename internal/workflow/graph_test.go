@@ -680,3 +680,22 @@ func compareGoldenRefs(left, right goldenRef) int {
 	}
 	return cmp.Compare(left.receiver, right.receiver)
 }
+
+func TestALargeImpactListsTestsByFileAndCapsTheRest(t *testing.T) {
+	var result ImpactResult
+	for i := range 120 {
+		test := Decl{ID: fmt.Sprintf("p.TestT%d", i), Name: fmt.Sprintf("TestT%d", i), File: fmt.Sprintf("f%d_test.go", i%3), Line: i, Kind: DeclFunc, Test: true}
+		result.Tests = append(result.Tests, test)
+		result.Decls = append(result.Decls, test, Decl{ID: fmt.Sprintf("p.F%d", i), Name: fmt.Sprintf("F%d", i), File: "f.go", Line: i, Kind: DeclFunc})
+	}
+	text := FormatImpact(result)
+	if got := strings.Count(text, "\ntests "); got != 3 {
+		t.Fatalf("%d test lines, want one per file:\n%s", got, text)
+	}
+	if !strings.Contains(text, "… 80 more tests") || !strings.Contains(text, "… 100 more decls") {
+		t.Fatalf("the rest is not counted:\n%s", text)
+	}
+	if strings.Count(text, "\ndecl ") != impactDecls {
+		t.Fatalf("want %d decls listed:\n%s", impactDecls, text)
+	}
+}

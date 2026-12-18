@@ -69,6 +69,7 @@ func Type() adapter.Type {
 				Strike:    judge,
 				Memory:    deps.Memory,
 				Events:    deps.Events,
+				Setting:   deps.Setting,
 			}), nil
 		},
 	}

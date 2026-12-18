@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -50,6 +51,8 @@ type Config struct {
 	// Strike strikes out what a check of the stage found that is plainly
 	// right; nil leaves all it found.
 	Strike Striker
+	// Setting reads a setting by its key; nil reads none.
+	Setting func(key string) string
 	// Memory is the persistent user and repo memory store, opened by the host
 	// under the agent directory. A nil store degrades every memory tool to a
 	// clean error instead of failing the session.
@@ -299,7 +302,14 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 				p.RunID = marker.ID
 			}
 		}
+		var baseline error
+		if p.RunID != "" {
+			baseline = e.recordBaseline(ctx, p.RunID)
+		}
 		res, err := e.impl.Execute(ctx, p, onUpdate)
+		if err == nil && baseline != nil {
+			res.Text += fmt.Sprintf(baselineFailedFmt, baseline)
+		}
 		if err == nil && p.RunID != "" {
 			res.Text += e.checkPlanned(ctx, p.RunID)
 		}
@@ -316,6 +326,9 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			if marker, live := e.liveMarker(); live {
 				p.RunID = marker.ID
 			}
+		}
+		if lines, small := e.smallChange(ctx, p.RunID); small {
+			return ToolResult{Text: fmt.Sprintf(RefineSkippedFmt, lines)}, nil
 		}
 		res, err := e.impl.Refine(ctx, p, onUpdate)
 		e.recordImplementResult(p.RunID, err != nil || res.IsError)
@@ -352,8 +365,8 @@ func reviewWorkerCall(p DiscoverParams) bool {
 }
 
 func (e *Engine) inGit(ctx context.Context, cwd string) bool {
-	result, err := e.runner.Run(ctx, "git", []string{"rev-parse", "--verify", "HEAD"}, RunOpts{Cwd: cwd, Timeout: gitProbeTimeout, MaxBuffer: gitProbeBuffer}, nil)
-	return err == nil && result.Code == 0
+	_, err := gitx.Open(cwd).Head(ctx)
+	return err == nil
 }
 
 func (e *Engine) queuedFor(sessionID string) *queuedTask {

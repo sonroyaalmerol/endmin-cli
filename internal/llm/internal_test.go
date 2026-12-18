@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -705,16 +706,13 @@ func TestSearchToolsReturnWalkErrors(t *testing.T) {
 	}
 }
 
-func TestGitInspectArgvRejectsOptionInjection(t *testing.T) {
-	if _, err := gitInspectArgv(gitInspectArgs{Action: "diff", Ref: "--output=/tmp/x"}); err == nil {
-		t.Fatal("a ref that is an option was accepted")
+func TestGitInspectRejectsOptionInjection(t *testing.T) {
+	g := gitx.Open(t.TempDir())
+	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "diff", Ref: "--output=/tmp/x"}); err == nil || !strings.Contains(err.Error(), "option") {
+		t.Fatalf("a ref that is an option was accepted: %v", err)
 	}
-	if _, err := gitInspectArgv(gitInspectArgs{Action: "push"}); err == nil {
-		t.Fatal("an unknown action was accepted")
-	}
-	argv, err := gitInspectArgv(gitInspectArgs{Action: "diff", Paths: []string{"-p"}})
-	if err != nil || argv[len(argv)-2] != "--" {
-		t.Fatalf("paths are not separated by --: %v %v", argv, err)
+	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "push"}); err == nil || !strings.Contains(err.Error(), "unknown action") {
+		t.Fatalf("an unknown action was accepted: %v", err)
 	}
 	if _, err := goCheckArgv(goCheckArgs{Kind: "test", Packages: []string{"-exec=sh"}}); err == nil {
 		t.Fatal("a package that is a flag was accepted")
@@ -873,15 +871,52 @@ func TestAnthropicImagesGoInTheirBlocks(t *testing.T) {
 	}
 }
 
-// Other agents ask for lines as start_line and end_line.
+// Other agents ask for lines as start_line and end_line, or startLine and endLine.
 func TestReadFileTakesALineRange(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\ntwo\nthree\nfour\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	w := workspace{root: root}
-	out := mustRun(t, w, ReadFileToolName, `{"path":"a.txt","start_line":2,"end_line":3}`)
-	if !strings.Contains(out, "two") || !strings.Contains(out, "three") || strings.Contains(out, "one") || strings.Contains(out, "four") {
-		t.Fatalf("read:\n%s", out)
+	for _, args := range []string{`{"path":"a.txt","start_line":2,"end_line":3}`, `{"path":"a.txt","startLine":2,"endLine":3}`} {
+		out := mustRun(t, w, ReadFileToolName, args)
+		if !strings.Contains(out, "two") || !strings.Contains(out, "three") || strings.Contains(out, "one") || strings.Contains(out, "four") {
+			t.Fatalf("read %s:\n%s", args, out)
+		}
+	}
+}
+
+// A check run again on the same sources gives its earlier result and says so;
+// a changed source runs it anew.
+func TestGoCheckAgainOnTheSameSourcesSaysNothingChanged(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/m\n\ngo 1.22\n")
+	write("a.go", "package m\n")
+	ws, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := goCheckTool(ws)
+	run := func() string {
+		out, err := tool.Run(t.Context(), json.RawMessage(`{"kind":"vet"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if first := run(); strings.Contains(first, goCheckSame) {
+		t.Fatalf("the first run was kept: %q", first)
+	}
+	if again := run(); !strings.Contains(again, goCheckSame) {
+		t.Fatalf("the same check on the same sources ran again: %q", again)
+	}
+	write("a.go", "package m\n\nvar X = 1\n")
+	if changed := run(); strings.Contains(changed, goCheckSame) {
+		t.Fatalf("a changed source gave the kept result: %q", changed)
 	}
 }

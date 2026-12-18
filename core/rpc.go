@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-func (s *RPCServer) configStore(cmd command) (*settings.Store, bool) {
+func (s *RPCServer) configStore(cmd command) (RPCSettings, bool) {
 	if s.settings == nil {
 		s.respondError(cmd, ErrRPCNoSettings)
 		return nil, false
@@ -149,7 +149,7 @@ func (s *RPCServer) setModelConfig(cmd command) {
 	s.respondOK(cmd, modelConfigData{Doc: string(doc)})
 }
 
-func (s *RPCServer) respondEntry(cmd command, store *settings.Store, key string) {
+func (s *RPCServer) respondEntry(cmd command, store RPCSettings, key string) {
 	entry, err := store.Get(key)
 	if err != nil {
 		s.respondError(cmd, err)
@@ -374,18 +374,107 @@ func (e *encoder) failure() error {
 }
 
 type runHandle struct {
-	run *Run
-	sub *Subscription
+	run RPCRun
+	sub RPCStream
 }
+
+// RPCBackend is what the JSON-RPC server runs on: a Core in this process
+// (CoreRPC), or a daemon's.
+type RPCBackend interface {
+	StartRun(ctx context.Context, task Task) (RPCRun, error)
+	Run(id string) (RPCRun, error)
+	States() []State
+	Models(ctx context.Context) ([]Model, error)
+}
+
+// RPCRun is a run as the JSON-RPC server drives it.
+type RPCRun interface {
+	ID() string
+	Subscribe() RPCStream
+	Abort(ctx context.Context) error
+	SteerWith(ctx context.Context, text string, with Attached) error
+	FollowUpWith(ctx context.Context, text string, with Attached) error
+	ClearQueue(ctx context.Context) (Queue, error)
+	SetSteeringMode(ctx context.Context, mode string) error
+	SetFollowUpMode(ctx context.Context, mode string) error
+	RespondPermission(requestID, optionID string) error
+	RespondUI(id, value string, ok bool) error
+	SetModel(ctx context.Context, model string) error
+	SetEffort(ctx context.Context, effort string) error
+	State() State
+	Close(ctx context.Context) error
+}
+
+// RPCStream is a run's events until it ends or Unsubscribe.
+type RPCStream interface {
+	Events() <-chan Event
+	Unsubscribe()
+}
+
+// RPCSettings are the settings the JSON-RPC server reads and writes.
+type RPCSettings interface {
+	Entries() ([]settings.Entry, error)
+	Get(key string) (settings.Entry, error)
+	Set(key, raw string) error
+	Unset(key string) error
+	SecretStatuses() (map[string]string, error)
+	SecretStatus(name string) (bool, string)
+	SetSecret(name, value string) error
+	DeleteSecret(name string) error
+	ModelConfigDoc() ([]byte, error)
+	SetModelConfig(raw []byte) error
+}
+
+// CoreRPC is c as what the JSON-RPC server runs on.
+func CoreRPC(c *Core) RPCBackend { return coreRPC{c} }
+
+type coreRPC struct{ c *Core }
+
+func (b coreRPC) StartRun(ctx context.Context, task Task) (RPCRun, error) {
+	run, err := b.c.StartRun(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	return rpcRun{run}, nil
+}
+
+func (b coreRPC) Run(id string) (RPCRun, error) {
+	run, err := b.c.Run(id)
+	if err != nil {
+		return nil, err
+	}
+	return rpcRun{run}, nil
+}
+
+func (b coreRPC) States() []State {
+	runs := b.c.Runs()
+	out := make([]State, 0, len(runs))
+	for _, run := range runs {
+		out = append(out, run.State())
+	}
+	return out
+}
+
+func (b coreRPC) Models(ctx context.Context) ([]Model, error) { return b.c.Models(ctx) }
+
+type rpcRun struct{ *Run }
+
+func (r rpcRun) Subscribe() RPCStream { return r.Run.Subscribe() }
 
 type RPCOptions struct {
 	Settings *settings.Store
-	Model    string
+	// Config, when set, stands in for Settings, such as a daemon's.
+	Config RPCSettings
+	Model  string
+	// Encode turns an event into what is written, such as one whose data
+	// came from a daemon still encoded; nil writes it as it is.
+	Encode func(Event) any
 }
 
 type RPCServer struct {
-	core     *Core
-	settings *settings.Store
+	core     RPCBackend
+	settings RPCSettings
+	encode   func(Event) any
 	model    string
 	out      *encoder
 	ctx      context.Context
@@ -402,13 +491,30 @@ func ServeRPC(ctx context.Context, r io.Reader, w io.Writer, c *Core, opts RPCOp
 	if c == nil {
 		return ErrRPCNoCore
 	}
+	return ServeRPCOn(ctx, r, w, CoreRPC(c), opts)
+}
+
+// ServeRPCOn is ServeRPC on any backend.
+func ServeRPCOn(ctx context.Context, r io.Reader, w io.Writer, backend RPCBackend, opts RPCOptions) error {
+	if backend == nil {
+		return ErrRPCNoCore
+	}
 	if ctx == nil {
 		return ErrNilContext
 	}
+	var config RPCSettings = opts.Config
+	if config == nil && opts.Settings != nil {
+		config = opts.Settings
+	}
+	encode := opts.Encode
+	if encode == nil {
+		encode = func(event Event) any { return event }
+	}
 	serverCtx, cancel := context.WithCancel(ctx)
 	s := &RPCServer{
-		core:     c,
-		settings: opts.Settings,
+		core:     backend,
+		settings: config,
+		encode:   encode,
 		model:    strings.TrimSpace(opts.Model),
 		out:      newEncoder(w),
 		ctx:      serverCtx,
@@ -599,7 +705,7 @@ func (s *RPCServer) forward(handle *runHandle) {
 			if !ok {
 				return
 			}
-			if err := s.out.write(event); err != nil {
+			if err := s.out.write(s.encode(event)); err != nil {
 				s.cancel()
 				return
 			}
@@ -610,13 +716,13 @@ func (s *RPCServer) forward(handle *runHandle) {
 }
 
 func (s *RPCServer) abort(cmd command) {
-	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *Run) error {
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run RPCRun) error {
 		return run.Abort(ctx)
 	})
 }
 
 func (s *RPCServer) input(cmd command, steer bool) {
-	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *Run) error {
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run RPCRun) error {
 		text := strings.TrimSpace(cmd.text())
 		images, err := cmd.images()
 		if err != nil {
@@ -634,7 +740,7 @@ func (s *RPCServer) input(cmd command, steer bool) {
 }
 
 func (s *RPCServer) clearQueue(cmd command) {
-	s.withRun(cmd, func(run *Run) (any, error) {
+	s.withRun(cmd, func(run RPCRun) (any, error) {
 		ctx, cancel := context.WithTimeout(s.ctx, abortTimeout)
 		defer cancel()
 		return run.ClearQueue(ctx)
@@ -642,19 +748,19 @@ func (s *RPCServer) clearQueue(cmd command) {
 }
 
 func (s *RPCServer) setSteeringMode(cmd command) {
-	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *Run) error {
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run RPCRun) error {
 		return run.SetSteeringMode(ctx, cmd.Mode)
 	})
 }
 
 func (s *RPCServer) setFollowUpMode(cmd command) {
-	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *Run) error {
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run RPCRun) error {
 		return run.SetFollowUpMode(ctx, cmd.Mode)
 	})
 }
 
 func (s *RPCServer) permission(cmd command) {
-	s.withRun(cmd, func(run *Run) (any, error) {
+	s.withRun(cmd, func(run RPCRun) (any, error) {
 		if cmd.RequestID == "" {
 			return nil, ErrRPCNoRequestID
 		}
@@ -666,7 +772,7 @@ func (s *RPCServer) permission(cmd command) {
 }
 
 func (s *RPCServer) ui(cmd command) {
-	s.withRun(cmd, func(run *Run) (any, error) {
+	s.withRun(cmd, func(run RPCRun) (any, error) {
 		id := cmd.idString()
 		if id == "" {
 			return nil, ErrRPCNoUIID
@@ -683,28 +789,23 @@ func (s *RPCServer) state(cmd command) {
 		s.runsState(cmd)
 		return
 	}
-	s.withRun(cmd, func(run *Run) (any, error) {
+	s.withRun(cmd, func(run RPCRun) (any, error) {
 		return run.State(), nil
 	})
 }
 
 func (s *RPCServer) runsState(cmd command) {
-	runs := s.core.Runs()
-	states := make([]State, 0, len(runs))
-	for _, run := range runs {
-		states = append(states, run.State())
-	}
-	s.respondOK(cmd, runsData{Runs: states})
+	s.respondOK(cmd, runsData{Runs: s.core.States()})
 }
 
 func (s *RPCServer) setModel(cmd command) {
-	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *Run) error {
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run RPCRun) error {
 		return run.SetModel(ctx, cmd.Model)
 	})
 }
 
 func (s *RPCServer) setEffort(cmd command) {
-	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *Run) error {
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run RPCRun) error {
 		return run.SetEffort(ctx, cmd.Effort)
 	})
 }
@@ -721,7 +822,7 @@ func (s *RPCServer) models(cmd command) {
 }
 
 func (s *RPCServer) closeRun(cmd command) {
-	s.withRun(cmd, func(run *Run) (any, error) {
+	s.withRun(cmd, func(run RPCRun) (any, error) {
 		s.mu.Lock()
 		delete(s.runs, run.ID())
 		s.mu.Unlock()
@@ -734,14 +835,14 @@ func (s *RPCServer) closeRun(cmd command) {
 	})
 }
 
-func (s *RPCServer) lookup(cmd command) (*Run, error) {
+func (s *RPCServer) lookup(cmd command) (RPCRun, error) {
 	if strings.TrimSpace(cmd.RunID) == "" {
 		return nil, ErrRPCNoRunID
 	}
 	return s.core.Run(cmd.RunID)
 }
 
-func (s *RPCServer) withRun(cmd command, fn func(*Run) (any, error)) {
+func (s *RPCServer) withRun(cmd command, fn func(RPCRun) (any, error)) {
 	run, err := s.lookup(cmd)
 	if err != nil {
 		s.respondError(cmd, err)
@@ -755,8 +856,8 @@ func (s *RPCServer) withRun(cmd command, fn func(*Run) (any, error)) {
 	s.respondOK(cmd, data)
 }
 
-func (s *RPCServer) withRunTimeout(cmd command, timeout time.Duration, fn func(context.Context, *Run) error) {
-	s.withRun(cmd, func(run *Run) (any, error) {
+func (s *RPCServer) withRunTimeout(cmd command, timeout time.Duration, fn func(context.Context, RPCRun) error) {
+	s.withRun(cmd, func(run RPCRun) (any, error) {
 		ctx, cancel := context.WithTimeout(s.ctx, timeout)
 		defer cancel()
 		if err := fn(ctx, run); err != nil {

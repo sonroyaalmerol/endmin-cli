@@ -855,6 +855,26 @@ func SplitAgyEffort(id string) (base, effort string) {
 	return id[:cut], id[cut+1:]
 }
 
+// AgyEffortFor picks the level among a model's efforts that comes closest to
+// want without going over, or its lowest when every level does: agy refuses a
+// level the model does not list. LeastEffort is the lowest level.
+func AgyEffortFor(efforts []string, want string) string {
+	if want == "" || len(efforts) == 0 {
+		return ""
+	}
+	if want == LeastEffort {
+		return efforts[0]
+	}
+	limit := slices.Index(AgyEfforts, want)
+	best := efforts[0]
+	for _, effort := range efforts {
+		if at := slices.Index(AgyEfforts, effort); at >= 0 && at <= limit {
+			best = effort
+		}
+	}
+	return best
+}
+
 // ParseAgyModels reads `agy models`. agy lists each effort level of a model
 // as its own id, "gemini-4-neon-high  Gemini 4 Neon (High)"; those collapse
 // into one model carrying its efforts, since effort is a setting of its own.

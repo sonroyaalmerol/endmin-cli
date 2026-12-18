@@ -185,15 +185,15 @@ func PlanTransition(stage int, outcome Outcome, recoveries int, override bool) T
 	return Transition{Kind: TransitionAdvance, Stage: stage + 1}
 }
 
-func HandoffProblem(stage int, outcome Outcome, discover, implement, scoutCapped bool) string {
+// HandoffProblem is what keeps a handoff from being saved. implemented says
+// the implementation worker ran, or that the run changed no project file and
+// so had nothing for it to do.
+func HandoffProblem(stage int, outcome Outcome, implemented bool) string {
 	if outcome == OutcomeFast && stage != StageResearch {
 		return ErrFastResearchOnly
 	}
-	if stage == StageExecute && outcome != OutcomeBlocked && !implement {
+	if stage == StageExecute && outcome != OutcomeBlocked && !implemented {
 		return ErrExecuteNeedsImplement
-	}
-	if stage == StageResearch && !discover && !(outcome == OutcomeBlocked && scoutCapped) {
-		return ErrResearchNeedsDiscover
 	}
 	if (stage == StageDesign || stage == StagePlan) && outcome == OutcomeDone {
 		return ErrMidStageCannotEnd
@@ -342,12 +342,18 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 		return "", err
 	}
 	var recoveries, overrides []string
-	var fastStop string
+	var fastStop, redo string
 	for _, p := range notes {
 		base := filepath.Base(p)
 		switch {
 		case strings.HasPrefix(base, "recovery-"):
-			recoveries = append(recoveries, p)
+			// What blocked earlier passes shapes the findings and the
+			// approach; Plan and Execute build on the design that answers it.
+			if stage <= StageDesign {
+				recoveries = append(recoveries, p)
+			}
+		case base == RedoNote(stage):
+			redo = p
 		case base == "overrides.md":
 			overrides = append(overrides, p)
 		case base == "fast-stop.md":
@@ -360,6 +366,9 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	}
 	if fastStop != "" {
 		parts = append(parts, KickoffFastStopFmt)
+	}
+	if redo != "" {
+		parts = append(parts, KickoffRedoFmt)
 	}
 	if len(overrides) > 0 {
 		parts = append(parts, KickoffOverridesFmt)
@@ -384,6 +393,9 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	}
 	if fastStop != "" {
 		files = append(files, struct{ tag, path string }{"fast-stop", fastStop})
+	}
+	if redo != "" {
+		files = append(files, struct{ tag, path string }{"redo", redo})
 	}
 	if len(overrides) > 0 {
 		files = append(files, struct{ tag, path string }{"overrides", overrides[0]})
@@ -496,10 +508,7 @@ func NextStep(tool string, stage int, allowed []string) string {
 	}
 	switch stage {
 	case StageResearch:
-		if slices.Contains(allowed, ToolDiscoverWorker) {
-			return NextDiscover
-		}
-		return NextResearchOutside
+		return NextUseAllowed
 	case StageDesign, StagePlan:
 		return NextResearchHandoff
 	}

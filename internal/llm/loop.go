@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/toolargs"
 	"io"
 	"net"
 	"net/http"
@@ -82,6 +83,7 @@ type Tool struct {
 
 // Call runs the tool, with the images it returns when it can return some.
 func (t Tool) Call(ctx context.Context, args json.RawMessage) (string, []Image, error) {
+	args = toolargs.Fit(args, t.Parameters)
 	if t.RunImages != nil {
 		return t.RunImages(ctx, args)
 	}
@@ -275,9 +277,24 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 		return fmt.Sprintf("%s:%s", runID, l.Model.Provider)
 	}
 	wrapUpAt := maxTurns - max(minWrapUpTurns, maxTurns/10)
+	// A worker out of time has its findings asked for before the deadline
+	// cuts it off, so its work is not lost.
+	var timeNoticeAt, submitAt time.Time
+	if l.Deadline > 0 {
+		started := time.Now()
+		timeNoticeAt = started.Add(l.Deadline * 3 / 4)
+		submitAt = started.Add(l.Deadline * 9 / 10)
+	}
 	for turn := 0; turn < maxTurns; turn++ {
 		if turn == wrapUpAt && turn > 0 {
 			messages = append(messages, wrapUpNotice(maxTurns-turn))
+		}
+		if !submitAt.IsZero() && time.Now().After(submitAt) {
+			break
+		}
+		if !timeNoticeAt.IsZero() && time.Now().After(timeNoticeAt) {
+			messages = append(messages, timeUpNotice())
+			timeNoticeAt = time.Time{}
 		}
 		messages = l.compact(ctx, messages, budget)
 		response, err := l.call(ctx, messages, specs, nil, cacheKey())
@@ -363,6 +380,13 @@ func wrapUpNotice(left int) Message {
 	return Message{
 		Role:    "user",
 		Content: fmt.Sprintf("Turn budget: %d turns left. Stop exploring, finish the step in hand, and call %s with what you have; note anything left unverified.", left, SubmitToolName),
+	}
+}
+
+func timeUpNotice() Message {
+	return Message{
+		Role:    "user",
+		Content: fmt.Sprintf("Time budget: most of your time is spent. Stop exploring and call %s with what you have now; note anything left unverified.", SubmitToolName),
 	}
 }
 
@@ -1024,7 +1048,14 @@ func (l *ProviderLister) list(ctx context.Context, doer Doer, cfg spec.ModelConf
 	call := &listingCall{done: make(chan struct{})}
 	l.inflight[cacheKey] = call
 	l.mu.Unlock()
-	models, errText := l.fetch(ctx, doer, base, key)
+	auth := func(h http.Header) { h.Set("Authorization", "Bearer "+key) }
+	if providerConfig.API == spec.DialectAnthropicMessages {
+		auth = func(h http.Header) {
+			h.Set("x-api-key", key)
+			h.Set("anthropic-version", anthropicVersion)
+		}
+	}
+	models, errText := l.fetch(ctx, doer, base, auth)
 	fetched := l.Now()
 	entry := listingEntry{models: slices.Clone(models), err: errText, fetched: fetched}
 	if errText == "" {
@@ -1041,7 +1072,7 @@ func (l *ProviderLister) list(ctx context.Context, doer Doer, cfg spec.ModelConf
 	return ProviderListing{Provider: provider, Models: slices.Clone(models), Err: errText, Fetched: fetched}
 }
 
-func (l *ProviderLister) fetch(ctx context.Context, doer Doer, base, key string) ([]string, string) {
+func (l *ProviderLister) fetch(ctx context.Context, doer Doer, base string, key func(http.Header)) ([]string, string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.Timeout)
 	defer cancel()
 	target := strings.TrimRight(base, "/")
@@ -1080,12 +1111,12 @@ func (l *ProviderLister) fetch(ctx context.Context, doer Doer, base, key string)
 	return models, ""
 }
 
-func fetchModelList(ctx context.Context, doer Doer, target, key string) (models []string, status int, err error) {
+func fetchModelList(ctx context.Context, doer Doer, target string, auth func(http.Header)) (models []string, status int, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	auth(req.Header)
 	req.Header.Set("Accept", "application/json")
 	resp, err := doer.Do(req)
 	if err != nil {

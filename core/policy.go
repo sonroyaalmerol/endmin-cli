@@ -478,7 +478,16 @@ func (h *Host) observe(event agent.Event) {
 		}
 		return
 	}
-	if event.Type == agent.EventUsage {
+	switch event.Type {
+	case agent.EventTurnStart:
+		h.inTurn = turnUsage{started: time.Now()}
+	case agent.EventTurnEnd:
+		end, ok := event.Data.(agent.TurnEnd)
+		if ok && end.Usage != nil && !h.inTurn.metered && !h.apiSession() {
+			h.recordTurnUsage(*end.Usage, time.Since(h.inTurn.started))
+		}
+		h.inTurn = turnUsage{}
+	case agent.EventUsage:
 		usage, ok := event.Data.(acp.UsageUpdate)
 		if !ok || usage.Meta == nil {
 			return
@@ -486,7 +495,8 @@ func (h *Host) observe(event agent.Event) {
 		h.driver.OnUsage(h.driverCtx, coding.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
 		// API sessions are metered by llm.Client, which records every call it
 		// makes; recording their usage here again would double-count them.
-		if !h.apiSession() {
+		if usage.Meta.PromptTokens+usage.Meta.CompletionTokens > 0 && !h.apiSession() {
+			h.inTurn.metered = true
 			h.recordUsage(usage)
 		}
 		return
@@ -563,6 +573,36 @@ func (h *Host) recordUsage(usage acp.UsageUpdate) {
 		scope.RunID = marker.ID
 	}
 	h.metrics.RecordCall(metrics.WithScope(h.driverCtx, scope), usageCallRecord(h.sess.desiredModel(), usage))
+}
+
+// turnUsage is the agent's turn in hand: when it started, and whether its
+// usage updates already carried the turn's tokens.
+type turnUsage struct {
+	started time.Time
+	metered bool
+}
+
+// recordTurnUsage records a turn of an agent, such as agy, that reports its
+// tokens only once the turn ends.
+func (h *Host) recordTurnUsage(usage acp.PromptUsage, took time.Duration) {
+	if usage.InputTokens+usage.OutputTokens+usage.CachedReadTokens == 0 {
+		return
+	}
+	scope := metrics.CallScope{SessionID: h.SessionID(), Operation: "chat"}
+	if marker, ok := h.StageMarker(); ok {
+		scope.RunID = marker.ID
+	}
+	provider, id := metrics.SplitModelRef(h.sess.desiredModel())
+	h.metrics.RecordCall(metrics.WithScope(h.driverCtx, scope), metrics.CallRecord{
+		Provider:         provider,
+		RequestModel:     id,
+		PromptTokens:     usage.InputTokens + usage.CachedReadTokens,
+		CompletionTokens: usage.OutputTokens,
+		ReasoningTokens:  usage.ThoughtTokens,
+		CacheReadTokens:  usage.CachedReadTokens,
+		CacheWriteTokens: usage.CachedWriteTokens,
+		Duration:         took,
+	})
 }
 
 // usageCallRecord builds the call record of a usage report that never passed

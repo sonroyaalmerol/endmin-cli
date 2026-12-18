@@ -35,7 +35,7 @@ func WithHead(ctx context.Context, agentDir, cwd string, env []string, fn func(d
 		return err
 	}
 	// The project's settings decide how files are checked out.
-	config := fmt.Sprintf("[include]\n\tpath = %q\n[core]\n\tbare = true\n\tlongpaths = true\n[lfs]\n\tstorage = %q\n[gc]\n\tauto = 0\n",
+	config := fmt.Sprintf("[include]\n\tpath = %q\n[core]\n\tbare = true\n\tlongpaths = true\n[lfs]\n\tstorage = %q\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n",
 		filepath.ToSlash(filepath.Join(p.common, "config")), filepath.ToSlash(filepath.Join(p.common, "lfs")))
 	err = p.create(ctx, repo, config)
 	if err == nil {

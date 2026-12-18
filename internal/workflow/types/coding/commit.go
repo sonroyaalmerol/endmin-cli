@@ -1,0 +1,251 @@
+package coding
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+)
+
+// A run that is done is committed by the harness, never by a model: exactly
+// the files the run changed, in the commits its Execute handoff gives, each
+// small enough to read at once and written like the repository's own.
+
+const (
+	// CommitSetting turns committing finished runs off.
+	CommitSetting = "workflow.commit"
+
+	// commitLines is the most changed lines a commit may have, so that a
+	// person reads it at once; a single file that is larger goes alone.
+	commitLines = 400
+
+	commitHeading     = "Commits"
+	commitFormat      = "one line per commit under ## Commits, in the order to commit them: `- <message> | <file>, <file>`, with the message written like the repository's recent commits"
+	commitMissingFmt  = "Not saved: a done Execute splits its changes into commits a person can read one at a time. Write %s. Files changed: %s"
+	commitBadLineFmt  = "Not saved: %q under ## Commits is not `- <message> | <file>, <file>`."
+	commitAttribution = "Not saved: a commit message names no model, tool or co-author; it says only what changed: %q"
+	commitStyleFmt    = "Not saved: the repository's commits start with a type and a colon, such as %q; write %q the same way."
+	commitUnknownFmt  = "Not saved: %s under ## Commits did not change in this run."
+	commitTwiceFmt    = "Not saved: %s is in more than one commit; each file goes in exactly one."
+	commitLeftFmt     = "Not saved: every file the run changed goes in one commit; these are in none: %s"
+	commitLargeFmt    = "Not saved: the commit %q changes %d lines, more than a person reads at once (%d). Split it into smaller commits that each make one change; a file larger than that goes alone."
+	committedFmt      = "Committed the run's changes: %s"
+	commitFailedFmt   = "The run's changes were not all committed: %v"
+)
+
+var (
+	conventional = regexp.MustCompile(`^[a-z]+(\([^)]+\))?!?: \S`)
+	attribution  = regexp.MustCompile(`(?i)co-authored-by|signed-off-by|generated (with|by)|\x{1F916}|\b(by|with|via) (claude|gpt|gemini|deepseek|copilot|an? (ai|llm|model))\b`)
+)
+
+// commit is one commit of a run: its message and its files.
+type commit struct {
+	message string
+	files   []string
+}
+
+// commitsOf reads the commits under ## Commits, or the line it cannot read.
+func commitsOf(markdown string) ([]commit, string) {
+	var out []commit
+	for line := range strings.SplitSeq(section(markdown, commitHeading), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		item := strings.TrimLeft(line, "-*0123456789.) ")
+		message, list, ok := strings.Cut(item, "|")
+		message = strings.Trim(strings.TrimSpace(message), "`")
+		if !ok || message == "" {
+			return nil, line
+		}
+		var files []string
+		for file := range strings.SplitSeq(list, ",") {
+			if file = strings.Trim(strings.TrimSpace(file), "`"); file != "" {
+				files = append(files, file)
+			}
+		}
+		if len(files) == 0 {
+			return nil, line
+		}
+		out = append(out, commit{message: message, files: files})
+	}
+	return out, ""
+}
+
+// commitProblem says what keeps a done Execute handoff's commits from being
+// made as they are.
+func (e *Engine) commitProblem(ctx context.Context, marker Marker, outcome workflow.Outcome, markdown string) string {
+	if marker.Stage != workflow.StageExecute || outcome != workflow.OutcomeDone || !e.commits() || !e.inRepository(ctx) {
+		return ""
+	}
+	changed, err := e.runFiles(ctx, marker.ID)
+	if err != nil || len(changed) == 0 {
+		return ""
+	}
+	commits, bad := commitsOf(markdown)
+	if bad != "" {
+		return fmt.Sprintf(commitBadLineFmt, bad)
+	}
+	if len(commits) == 0 {
+		return fmt.Sprintf(commitMissingFmt, commitFormat, strings.Join(changed, ", "))
+	}
+	example, styled := e.conventionalStyle(ctx)
+	sizes := e.changedLines(ctx, changed)
+	placed := map[string]bool{}
+	for _, c := range commits {
+		if attribution.MatchString(c.message) {
+			return fmt.Sprintf(commitAttribution, c.message)
+		}
+		if styled && !conventional.MatchString(c.message) {
+			return fmt.Sprintf(commitStyleFmt, example, c.message)
+		}
+		lines := 0
+		for _, file := range c.files {
+			if !slices.Contains(changed, file) {
+				return fmt.Sprintf(commitUnknownFmt, file)
+			}
+			if placed[file] {
+				return fmt.Sprintf(commitTwiceFmt, file)
+			}
+			placed[file] = true
+			lines += sizes[file]
+		}
+		if lines > commitLines && len(c.files) > 1 {
+			return fmt.Sprintf(commitLargeFmt, c.message, lines, commitLines)
+		}
+	}
+	var left []string
+	for _, file := range changed {
+		if !placed[file] {
+			left = append(left, file)
+		}
+	}
+	if len(left) > 0 {
+		return fmt.Sprintf(commitLeftFmt, strings.Join(left, ", "))
+	}
+	return ""
+}
+
+// changedLines are the lines each file changed against the last commit; a
+// new file counts all its lines.
+// refineMinLines is the smallest change a separate refinement pass is worth:
+// below it, the orchestrator's own review of the diff covers it.
+const refineMinLines = 60
+
+// smallChange says whether the run's change is too small to refine, and how
+// many lines it changed. Without a baseline it cannot tell, and says no.
+func (e *Engine) smallChange(ctx context.Context, run string) (int, bool) {
+	if run == "" || e.baseline(run) == nil {
+		return 0, false
+	}
+	files, err := e.runFiles(ctx, run)
+	if err != nil {
+		return 0, false
+	}
+	total := 0
+	for _, n := range e.changedLines(ctx, files) {
+		total += n
+	}
+	return total, total < refineMinLines
+}
+
+func (e *Engine) changedLines(ctx context.Context, files []string) map[string]int {
+	sizes := map[string]int{}
+	if stats, err := gitx.Open(e.host.Cwd(), gitx.WithEnv(e.cfg.Env)).DiffStat(ctx, gitx.DiffOptions{From: "HEAD", Paths: files}); err == nil {
+		for _, st := range stats {
+			// A binary file counts as one line.
+			sizes[st.Path] = max(st.Added+st.Deleted, 1)
+		}
+	}
+	for _, file := range files {
+		if _, ok := sizes[file]; ok {
+			continue
+		}
+		if data, err := os.ReadFile(filepath.Join(e.host.Cwd(), filepath.FromSlash(file))); err == nil {
+			sizes[file] = strings.Count(string(data), "\n")
+		}
+	}
+	return sizes
+}
+
+func (e *Engine) commits() bool {
+	return e.cfg.Setting == nil || e.cfg.Setting(CommitSetting) != "false"
+}
+
+func (e *Engine) inRepository(ctx context.Context) bool {
+	_, err := gitx.Open(e.host.Cwd(), gitx.WithEnv(e.cfg.Env)).Toplevel(ctx)
+	return err == nil
+}
+
+// conventionalStyle says whether most recent commits start with a type and a
+// colon, with one of them.
+func (e *Engine) conventionalStyle(ctx context.Context) (string, bool) {
+	commits, err := gitx.Open(e.host.Cwd(), gitx.WithEnv(e.cfg.Env)).Log(ctx, "", 20)
+	if err != nil || len(commits) == 0 {
+		return "", false
+	}
+	matched, example := 0, ""
+	for _, c := range commits {
+		if subject := c.Subject; conventional.MatchString(subject) {
+			matched++
+			if example == "" {
+				example = subject
+			}
+		}
+	}
+	return example, matched*2 > len(commits)
+}
+
+// runFiles are the files the run changed: those that differ from the last
+// commit and did not hold the same before the implementer first ran.
+func (e *Engine) runFiles(ctx context.Context, run string) ([]string, error) {
+	changed, err := e.changedFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	before := e.baseline(run)
+	if before == nil {
+		return nil, nil
+	}
+	var files []string
+	for _, file := range changed {
+		if print, ok := before[file]; ok && print == e.fingerprint(file) {
+			continue
+		}
+		files = append(files, file)
+	}
+	return files, nil
+}
+
+// commitRun makes the commits a done run's Execute handoff gives, in order,
+// and says how it went.
+func (e *Engine) commitRun(ctx context.Context, marker Marker) {
+	if !e.commits() || !e.inRepository(ctx) {
+		return
+	}
+	_, markdown, err := e.store.ReadHandoff(marker.ID, workflow.StageExecute)
+	if err != nil {
+		return
+	}
+	commits, _ := commitsOf(markdown)
+	g := gitx.Open(e.host.Cwd(), gitx.WithEnv(e.cfg.Env))
+	var made []string
+	for _, c := range commits {
+		hash, err := g.Commit(ctx, c.message, c.files...)
+		if err != nil {
+			e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(commitFailedFmt, err))
+			return
+		}
+		made = append(made, hash[:min(len(hash), 7)]+" "+c.message)
+	}
+	if len(made) > 0 {
+		e.host.Notify(specpkg.LevelInfo, fmt.Sprintf(committedFmt, strings.Join(made, "; ")))
+	}
+}

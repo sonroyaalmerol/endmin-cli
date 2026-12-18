@@ -117,17 +117,20 @@ main() {
 	src_dir="${tmpdir}/endmin-${VERSION}-${os}-${arch}"
 
 	mkdir -p "$INSTALL_DIR"
-	for bin in endmin-cli endmin-web; do
-		if [ ! -f "${src_dir}/${bin}" ]; then
-			err "binary ${bin} not found in archive"
-		fi
-		tmp_bin="${INSTALL_DIR}/.${bin}.tmp.$$"
-		cp "${src_dir}/${bin}" "$tmp_bin"
-		chmod 755 "$tmp_bin"
-		mv -f "$tmp_bin" "${INSTALL_DIR}/${bin}"
-	done
+	bin=endmin-cli
+	if [ ! -f "${src_dir}/${bin}" ]; then
+		err "binary ${bin} not found in archive"
+	fi
+	tmp_bin="${INSTALL_DIR}/.${bin}.tmp.$$"
+	cp "${src_dir}/${bin}" "$tmp_bin"
+	chmod 755 "$tmp_bin"
+	mv -f "$tmp_bin" "${INSTALL_DIR}/${bin}"
+	# endmin-web became endmin-cli daemon, which serves the web UI.
+	rm -f "${INSTALL_DIR}/endmin-web"
+	# A daemon still running the old version stops; the next start runs this one.
+	"${INSTALL_DIR}/${bin}" daemon stop >/dev/null 2>&1 || true
 
-	say "Installed endmin-cli and endmin-web (${VERSION}) to ${INSTALL_DIR}"
+	say "Installed endmin-cli (${VERSION}) to ${INSTALL_DIR}"
 
 	case ":${PATH}:" in
 		*":${INSTALL_DIR}:"*) ;;

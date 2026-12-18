@@ -112,6 +112,9 @@ func askUserTool(h *Host) llm.Tool {
 			if !h.HasUI() {
 				return "", errors.New("ask_user: no operator UI is available; proceed on your own judgement")
 			}
+			if h.asksForSecrets(ctx, question) {
+				return secretsInChat, nil
+			}
 			run, stage, budget := h.questionScope()
 			if earlier, ok := h.asked.before(run, question); ok {
 				return fmt.Sprintf(askedBeforeFmt, earlier), nil

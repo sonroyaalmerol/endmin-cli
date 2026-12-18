@@ -129,6 +129,9 @@ func (c *Core) tidy(ctx context.Context, now time.Time) (housekeep.Freed, error)
 	freed.Add(tidied)
 	runs, runsErr := tidyRuns(dir, now, keepHistory)
 	freed.Removed += runs
+	kept, keptErr := c.tidyKeptRuns(now, keepHistory)
+	freed.Removed += kept
+	runsErr = errors.Join(runsErr, keptErr)
 	snapshotsErr := snapshots.Tidy(ctx, dir, c.env(), now, keepLogs, keepHistory)
 	unused, unusedErr := c.removeUnusedSessions(ctx)
 	freed.Removed += unused

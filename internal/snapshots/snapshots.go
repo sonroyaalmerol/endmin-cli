@@ -46,7 +46,7 @@ const (
 // rawConfig and rawAttributes store every file byte for byte, whatever the
 // project converts on checkout, so that undoing restores exactly what was there.
 const (
-	rawConfig     = "[core]\n\tautocrlf = false\n\tsafecrlf = false\n\tlongpaths = true\n[gc]\n\tauto = 0\n"
+	rawConfig     = "[core]\n\tautocrlf = false\n\tsafecrlf = false\n\tlongpaths = true\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n"
 	rawAttributes = "* -text -filter -ident -working-tree-encoding -eol\n"
 )
 
@@ -361,16 +361,6 @@ func (r *Repo) since() time.Time {
 }
 
 func text(out []byte) string { return strings.TrimSpace(string(out)) }
-
-// SideEnv is env for git commands in the project that create objects: those go
-// to the snapshots, and the index they use is a copy.
-func (r *Repo) SideEnv(name string) ([]string, error) {
-	copied, err := r.copyIndex(name)
-	if err != nil {
-		return nil, err
-	}
-	return append(r.project.env[:len(r.project.env):len(r.project.env)], r.side(copied)...), nil
-}
 
 func (r *Repo) side(index string) []string {
 	return []string{

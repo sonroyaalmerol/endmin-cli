@@ -21,8 +21,13 @@ import (
 )
 
 const (
-	DBName       = "settings.db"
-	SecretBrave  = "brave"
+	DBName      = "settings.db"
+	SecretBrave = "brave"
+	// SecretTailscale joins the daemon to a tailnet.
+	SecretTailscale = "tailscale.authkey"
+	// SecretGitHub signs in to GitHub, where its own program gh does not.
+	SecretGitHub = "github.token"
+	gitPrefix    = "git/"
 	secretPrefix = "provider/"
 	filePerm     = 0o600
 
@@ -394,9 +399,24 @@ func blankDoc(raw []byte) bool {
 	return trimmed == "" || trimmed == "null" || trimmed == "{}"
 }
 
+// GitSecretName is the secret that signs git in to host.
+func GitSecretName(host string) string { return gitPrefix + host }
+
+// CheckGitHost says what is wrong with the name of a git host, which may have
+// a port.
+func CheckGitHost(host string) error {
+	if host == "" || len(host) > 255 || strings.Trim(host, "abcdefghijklmnopqrstuvwxyz0123456789.-:[]") != "" {
+		return fmt.Errorf("settings: %q is no git host", host)
+	}
+	return nil
+}
+
 func checkSecretName(name string) error {
-	if name == SecretBrave {
+	if name == SecretBrave || name == SecretTailscale || name == SecretGitHub {
 		return nil
+	}
+	if host, ok := strings.CutPrefix(name, gitPrefix); ok {
+		return CheckGitHost(host)
 	}
 	rest, ok := strings.CutPrefix(name, secretPrefix)
 	if !ok {
@@ -796,4 +816,26 @@ func journalInUse(path string) bool {
 		return false
 	}
 	return locked
+}
+
+// Normalize is the value Set stores for raw, or why it would refuse it.
+func Normalize(key, raw string) (string, error) {
+	def, ok := Lookup(key)
+	if !ok {
+		return "", fmt.Errorf("settings: unknown key %q", key)
+	}
+	value, err := parse(def, raw)
+	if err != nil {
+		return "", fmt.Errorf("settings: %w", err)
+	}
+	return value, nil
+}
+
+// DefaultValue is the value key has when nothing sets it.
+func DefaultValue(key string) (string, error) {
+	def, ok := Lookup(key)
+	if !ok {
+		return "", fmt.Errorf("settings: unknown key %q", key)
+	}
+	return normalizeDefault(def)
 }

@@ -146,7 +146,7 @@ func TestMemoryCliConsolidateLeavesTheRunsForAModel(t *testing.T) {
 	agentDir := t.TempDir()
 	repo := memoryRepo(t)
 	mem := func(sub string, rest ...string) []string { return memoryArgs(sub, agentDir, repo, rest...) }
-	identity, err := memory.ResolveRepoID(repo)
+	identity, err := memory.ResolveRepoID(t.Context(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}

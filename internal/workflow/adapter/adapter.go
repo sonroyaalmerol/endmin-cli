@@ -14,11 +14,13 @@ import (
 	"io/fs"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -109,6 +111,16 @@ type Deps struct {
 	AgentLoop AgentLoop
 	// Metrics receives token, tool and failover events; nil discards them.
 	Metrics metrics.Recorder
+	// Previews shows the user what is built; nil outside a daemon.
+	Previews preview.ForRun
+	// GitHub is GitHub as the user; nil outside a daemon.
+	GitHub GitHub
+}
+
+// GitHub asks GitHub's API as the user, whom it has sign in when that is due;
+// why tells them what for, in a few words.
+type GitHub interface {
+	Call(ctx context.Context, why, method, path string, body []byte) (github.Answer, error)
 }
 
 // AgentLoop does what loop.Run does, for a model that comes as an agent

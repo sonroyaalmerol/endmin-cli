@@ -42,7 +42,7 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: research | executing, Tools: []string{ToolDiscoverWorkerName}, Check: checkScout, Elsewhere: workflow.ErrWorkerResearchOnly},
 	access.Rule[gate]{In: access.Every, Tools: ResearchListTools, Check: checkList},
 	access.Rule[gate]{In: research | executing, Tools: ResearchWebTools},
-	access.Rule[gate]{In: access.Every &^ research, Tools: []string{llm.GitInspectToolName}},
+	access.Rule[gate]{In: access.Every, Tools: []string{llm.GitInspectToolName}},
 	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always, Leaves: executing},
 	// The primary model only writes the run's own files; workers write code.
 	access.Rule[gate]{In: executing, Tools: []string{"edit", "write", "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},

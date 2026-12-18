@@ -3,6 +3,7 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -708,12 +709,16 @@ type readFileArgs struct {
 	Offset int    `json:"offset,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 	// StartLine and EndLine are how other agents' tools ask for lines.
-	StartLine int `json:"start_line,omitempty"`
-	EndLine   int `json:"end_line,omitempty"`
+	StartLine      int `json:"start_line,omitempty"`
+	EndLine        int `json:"end_line,omitempty"`
+	StartLineCamel int `json:"startLine,omitempty"`
+	EndLineCamel   int `json:"endLine,omitempty"`
 }
 
 // lines takes a range of lines as an offset and a limit.
 func (a *readFileArgs) lines() {
+	a.StartLine = cmp.Or(a.StartLine, a.StartLineCamel)
+	a.EndLine = cmp.Or(a.EndLine, a.EndLineCamel)
 	if a.Offset == 0 && a.StartLine > 0 {
 		a.Offset = a.StartLine
 	}

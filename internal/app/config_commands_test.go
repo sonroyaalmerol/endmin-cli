@@ -1,0 +1,24 @@
+package app
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestSettingItemTagsAndDoc(t *testing.T) {
+	cfg := newFakeConfig().seedDefault("fs.advertise").seedFlag("web.addr", "0.0.0.0:1", "flag")
+	entries, err := cfg.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]DialogItem{}
+	for _, entry := range entries {
+		seen[entry.Key] = settingItem(entry)
+	}
+	if got := seen["fs.advertise"]; got.Tag != "" || got.Value != "off" || !strings.Contains(got.Doc, "Default: off. Applies after a restart. Key: fs.advertise") {
+		t.Fatalf("item = %#v", got)
+	}
+	if got := seen["web.addr"]; got.Tag != "set by flag" || got.Value != "0.0.0.0:1" {
+		t.Fatalf("item = %#v", got)
+	}
+}

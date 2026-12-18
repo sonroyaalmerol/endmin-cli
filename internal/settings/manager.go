@@ -888,3 +888,12 @@ func EnsureAgy(ctx context.Context, agentDir string, store *Store, logger *slog.
 	})
 	return result.AgyPath, nil
 }
+
+// FindAgy is where agy is now: at the path set, or where it is found. It is
+// empty when agy is not here.
+func FindAgy(set string) string {
+	if set = strings.TrimSpace(set); set != "" {
+		return set
+	}
+	return NewAgyInstallManager().withDefaults().resolve(slog.New(slog.DiscardHandler))
+}

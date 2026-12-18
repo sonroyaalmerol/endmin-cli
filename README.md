@@ -21,27 +21,41 @@ irm https://raw.githubusercontent.com/sonroyaalmerol/endmin-cli/main/install.ps1
 Or build it yourself with Go:
 
 ```sh
-go build ./cmd/endmin-cli
+go build -tags kustomize_disable_go_plugin_support ./cmd/endmin-cli
 ```
+
+The tag leaves out kustomize's loader for Go plugins, which endmin never uses and which makes the binary about a fifth larger.
 
 The installers check the release checksums. Set `ENDMIN_VERSION` to pick a version and `ENDMIN_INSTALL_DIR` to pick a folder.
 
+You don't need Git installed. endmin uses it when it's there, and otherwise does the same work itself: showing what changed, `/undo`, commits, and cloning and pushing GitOps repositories.
+
 ## Getting started
 
-**1. Start it in your project.**
+New to AI coding tools? A few words first:
+
+- **A model** is the AI that reads what you write and answers. endmin has none of its own: it uses the models of an account you have, so you connect one before anything else.
+- **A provider** is the company whose models you use, such as Google, Anthropic or OpenAI. You either **sign in** with your account, or paste an **API key**, a password the provider gives you for programs like endmin, and pay for what the models do.
+- **A run** is endmin working on something you asked for. It goes on in the background, so you can close the terminal and come back to it.
+
+**1. Start it in your project folder.**
 
 ```sh
 cd your-project
 endmin-cli
 ```
 
-**2. Give it a model.** Type `/login` and pick one:
+**2. Connect a model.** The first time, endmin opens a short setup. Only the first step is needed: how endmin reaches an AI model. Not sure what to pick? Take the one marked *recommended*: you sign in with a Google account, with no key and no card. Each choice says what it is and what it costs while the cursor is on it. If you write to endmin before you have connected one, the setup opens by itself, and your message goes out as soon as a model is there.
 
-- Sign in with your Google account to use the models of Antigravity's `agy`. If `agy` is missing, endmin installs it, or you can run `/update-agy`.
-- Sign in to Cloudflare to use the models of Workers AI and, if you like, let ops work on your account. The token page opens with the permissions filled in; you create the token and paste it. With an OAuth client of your own account in the `cloudflare.client_id` setting, you sign in in the browser instead.
-- Store an API key for OpenAI, Z.ai, Ollama Cloud, OpenCode, DeepSeek, OpenRouter or another provider.
+Everything else in the setup is optional and can wait: GitHub, your name on commits, your other devices, web search, and starting with the machine. `/setup` brings it back any time, and what you skip is asked for when something needs it: a `git push` that has to sign in asks you there and then, and goes on. `/model` changes the model you talk to, `/effort` how hard it thinks.
 
-One is enough. `/model` changes the model you talk to, `/effort` how hard it thinks.
+Models can come from:
+
+- **A sign-in:** your Google account (Antigravity's models, through the `agy` program endmin installs), OpenRouter (the sign-in makes an API key you can revoke there), or Cloudflare (Workers AI).
+- **An API key** for Anthropic, OpenAI, Google Gemini, xAI, Mistral, DeepSeek, Groq, Cerebras, Together AI, Fireworks AI, Hugging Face, NVIDIA, Baseten, OpenRouter, Vercel AI Gateway, OpenCode Zen and Go, Ollama Cloud, Moonshot, MiniMax, Xiaomi MiMo, Ant Ling, and the coding subscriptions of Z.ai, Zhipu, Kimi, Qwen and Xiaomi.
+- **Any other** OpenAI- or Anthropic-compatible API, or an ACP agent, with `endmin-cli config`.
+
+What endmin knows about each model, such as its name, how much it can read at once and what it costs, comes from [models.dev](https://models.dev). A copy is built in, and the daemon fetches a fresh one once a day.
 
 **3. Say what you want.**
 
@@ -49,11 +63,11 @@ One is enough. `/model` changes the model you talk to, `/effort` how hard it thi
 
 > nginx on web-1 returns 502 since the last reboot. Find out why.
 
-endmin works out whether that is coding or ops. `/switch-workflow` changes it by hand, and the new workflow is told about the project and what the old one did: the run, its plan and report, the systems worked on and the plans applied. You also don't have to switch for a single task of the other kind: while coding, "reset the test data in the staging database" goes to an ops worker, and while deploying, "add a health check to the Dockerfile" goes to a coding worker, each with what the session knows.
+endmin works out whether that is coding or ops. `/switch-workflow`, or a message that only says "ops workflow", changes it by hand, and the new workflow is told about the project and what the old one did: the run, its plan and report, the systems worked on and the plans applied. You also don't have to switch for a single task of the other kind: while coding, "reset the test data in the staging database" goes to an ops worker, and while deploying, "add a health check to the Dockerfile" goes to a coding worker, each with what the session knows.
 
 `/changes` shows what a model changed for your last message, `/undo` takes it back and `/redo` brings it back again. It works in any folder, with or without Git (`/git-init` turns a plain folder into a repository with everything recorded so far as commits, each with its real time), and also offers to take back commits the model made. Files you edited since are left alone. The snapshots are in endmin's own folder, so nothing is added to your Git history or stash.
 
-Leaving your desk? `/afk` has the model answer the questions you would have been asked, at once, even in the middle of something. It stays within a risk limit: `low`, `medium`, `high` (the default) or `extreme`, set with the `afk.risk` setting or for one absence with `/afk medium`. Anything riskier is declined and left for you, and passwords and other secrets are never asked of a model. `/afk` again when you are back shows what was decided.
+Leaving your desk? `/afk` has the model answer the questions you would have been asked, at once, even in the middle of something. It stays within a risk limit: `low`, `medium`, `high` (the default) or `extreme`, set with the `afk.risk` setting or for one absence with `/afk medium`. Anything riskier is declined and left for you, and passwords and other secrets are never asked of a model. `/afk` again when you are back shows what was decided, and the model is told it can ask you again. Passwords, tokens and keys are never asked for in the chat either: when a model does, it is told to use the secret prompt instead.
 
 **4. Use cheaper models for the legwork, if you like.** `/scoped-models` lists the jobs below. Pick one and add one or more models to it. They are tried in order, so the second takes over when the first runs out of quota.
 
@@ -78,17 +92,24 @@ Other commands worth knowing:
 | `/instructions` | Give standing instructions to every model, or to some |
 | `/memory` | See what is remembered between sessions, and remove it |
 | `/secrets` | See what is hidden from the models, and change it |
-| `/resume` | Open an earlier session |
-| `/settings` | Change settings |
+| `/resume` | Attach to a run going on, or open an earlier session |
+| `/setup` | Set up models, GitHub, other devices and more |
+| `/settings` | Change settings, by section: models, sign-in, workflow, remote access, storage and more |
 | `/hotkeys` | Show every command and shortcut |
 
 `endmin-cli --help` lists the flags.
+
+**5. Close the terminal whenever you like.** Your runs live in a background daemon that `endmin-cli` starts by itself, and go on without the terminal, also when the daemon restarts. `endmin-cli -c` goes on with the run of your folder, and `endmin-cli web` opens the browser instead, which can do everything the terminal can. Each terminal and each tab is a place of its own; open the same run in two and both follow it.
+
+**6. Use it from anywhere.** Take the step "Your other devices" of `/setup` to put the daemon on your [Tailscale](https://tailscale.com) network. Then the web UI is at its name there, and `endmin-cli --remote <name>` is the terminal on another machine. Ask to see what is being built and endmin gives you a link that works from where you are: nobody forwards a port. Only your own Tailscale user gets in. See [the daemon](docs/daemon.md).
 
 ## Coding
 
 Small requests are answered directly. Larger ones go through research, design, plan and execute, each in a fresh session, and the result is reviewed and tested before you get it. You can type at any point to steer.
 
 In design, you are asked about the choices that shape the result and that nothing in the project settles: one question at a time, with a recommended answer first. It asks at most eight, never what it can find out by reading, and never the same thing twice in a task. Your answers go into the design, and those that hold beyond the task into memory. With `/afk`, the model takes its own recommendation.
+
+When a task is done, endmin commits what it changed in small commits you can read one at a time, each with a one-line message in the style of your repository's history and no model's name in it. Files you had changed before the task are left out. Turn it off with the `workflow.commit` setting.
 
 Drop files on the terminal or paste them with ctrl+v. Images are shown to the model. Other files and very long pastes are attached by reference, so they don't fill the context, and temporary copies are deleted when the session ends.
 
@@ -120,7 +141,7 @@ Both workflows can read any RFC from the RFC Editor's own copies instead of quot
 
 What you say that should last is kept for later sessions: how you want things done, what you changed or rejected in something it made, decisions, and facts about your systems. You don't have to ask for it, and you are told each time. Plain tasks and questions leave nothing behind.
 
-Each memory is a sentence or two, filed under this project or every project, and under code, design, ways of working, systems or decisions. Saying something again adds nothing, and changing your mind replaces what was there. `/memory` shows it all and removes what you don't want, and `/settings` has `memory.learn` to turn it off. It is kept in `~/.endmin-cli`, never in your repository. A decision model such as Clef as the classifier makes it noticeably more accurate, but any model will do.
+Each memory is a sentence or two, filed under this project or every project, and under code, design, ways of working, systems or decisions. Saying something again adds nothing, and changing your mind replaces what was there. `/memory` shows it all and removes what you don't want, and "Remember lasting instructions" in `/settings` (`memory.learn`) turns it off. It is kept in `~/.endmin-cli`, never in your repository. A decision model such as Clef as the classifier makes it noticeably more accurate, but any model will do.
 
 ## Secrets
 
@@ -141,5 +162,8 @@ API keys can also come from the environment, for example `OPENAI_API_KEY` or `OP
 
 ## More
 
+- [The daemon, its frontends and their protocol](docs/daemon.md)
 - [JSON-RPC mode and Go library](docs/rpc.md)
 - [How it is built, and how to work on it](docs/development.md)
+
+See [local command isolation, MCP servers and hooks](docs/harness.md) for optional harness settings.

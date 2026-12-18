@@ -8,17 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-)
 
-// Git runs git in the project and returns what it printed.
-type Git func(ctx context.Context, args ...string) (string, error)
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
+)
 
 // Tracker knows the files as they were before a worker changed them, so that
 // the user's own uncommitted work is never held against the worker.
 type Tracker struct {
 	root string
-	git  Git
+	git  *gitx.Git
 
 	head   string            // the commit at the start
 	before map[string]string // files that differed from it already
@@ -26,13 +24,13 @@ type Tracker struct {
 
 // Track records how the project at root is now. Without Git, or a commit, it
 // returns nil, which finds nothing.
-func Track(ctx context.Context, root string, git Git) *Tracker {
-	t := &Tracker{root: root, git: git, before: map[string]string{}}
-	head, err := git(ctx, "rev-parse", "--verify", "HEAD")
+func Track(ctx context.Context, root string) *Tracker {
+	t := &Tracker{root: root, git: gitx.Open(root), before: map[string]string{}}
+	head, err := t.git.Head(ctx)
 	if err != nil {
 		return nil
 	}
-	dirty, err := t.changed(ctx, strings.TrimSpace(head))
+	dirty, err := t.changed(ctx, head)
 	if err != nil {
 		return nil
 	}
@@ -43,21 +41,23 @@ func Track(ctx context.Context, root string, git Git) *Tracker {
 		}
 		t.before[path] = content
 	}
-	t.head = strings.TrimSpace(head)
+	t.head = head
 	return t
 }
 
 // changed are the code files that differ from a commit or are not in Git.
 func (t *Tracker) changed(ctx context.Context, commit string) ([]string, error) {
-	differ, err := t.git(ctx, "diff", "--name-only", "--no-ext-diff", "--relative", "-z", commit)
+	differ, err := t.git.DiffStat(ctx, gitx.DiffOptions{From: commit, Relative: true})
 	if err != nil {
 		return nil, err
 	}
-	added, err := t.git(ctx, "ls-files", "--others", "--exclude-standard", "-z")
+	paths, err := t.git.Untracked(ctx)
 	if err != nil {
 		return nil, err
 	}
-	paths := strings.FieldsFunc(differ+"\x00"+added, func(r rune) bool { return r == 0 })
+	for _, st := range differ {
+		paths = append(paths, st.Path)
+	}
 	return slices.DeleteFunc(paths, func(path string) bool { return !checked(path, "") }), nil
 }
 
@@ -84,9 +84,11 @@ func (t *Tracker) check(ctx context.Context, name string) []Finding {
 	before, known := t.before[name]
 	if !known {
 		// A file that the commit does not have is new, and an error here.
-		if before, err = t.git(ctx, "show", t.head+":./"+name); err != nil {
-			before = ""
+		data, err := t.git.FileAt(ctx, t.head, name)
+		if err != nil {
+			data = nil
 		}
+		before = string(data)
 	}
 	return Check(name, before, after)
 }

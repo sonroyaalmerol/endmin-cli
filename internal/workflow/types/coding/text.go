@@ -96,7 +96,8 @@ const (
 	ReplyResumingNow     = "Resuming; endmin-cli continues when this turn settles. Stop now."
 	ReplyResumed         = "Resumed; finish this stage normally."
 	ReplyStopped         = "Workflow stopped. All tools are available again; continue the conversation normally."
-	RedoNoteFmt          = "- (redo %s) %s\n"
+	RedoNoteFmt          = "- %s\n"
+	ExecuteRecordFmt     = "\n## What Execute left in the project\n\n%s\n"
 	ReplySwitchingFmt    = "Switching to %s when this turn settles. Stop now."
 	ReplyHandoffSavedFmt = "Handoff saved: %s. Stop now; endmin-cli applies outcome \"%s\" automatically when this turn settles."
 )
@@ -159,7 +160,7 @@ const (
 	ToolDiscoverWorkerLabel          = "Workflow Worker"
 	ToolDiscoverWorkerDescriptionFmt = "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (%s). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else %s; the picker can offer the other listed review models for a scoped tracked diff."
 	ToolDiscoverWorkerSnippet        = "Delegate workflow discovery to a quota-checked scout and review to the best-value listed review model."
-	ToolDiscoverWorkerGuidelines     = "Give discover_worker a focused task and exact paths when known; never send credentials or secrets. In a staged session endmin-cli fills in the stage and run automatically; read the exact handoff path returned by each pass."
+	ToolDiscoverWorkerGuidelines     = "Give discover_worker a focused task and exact paths when known; never send credentials or secrets. In a staged session endmin-cli fills in the stage and run automatically; its findings come back in the result."
 	ToolDiscoverWorkerGuideline2     = "Let discover_worker select the discovery provider before dispatch unless the user requests one. If a model request hits quota, stop without retrying or switching providers."
 	ParamDiscoverPromptDesc          = "A focused read-only task and its expected deliverable."
 	ParamDiscoverModelDescFmt        = "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model%s. Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else %s. An explicit Antigravity model or preferred reviewer makes a standalone call a review."
@@ -182,7 +183,7 @@ const (
 	ReviewEvidenceFmt        = "\n\n## Evidence\n%s"
 
 	HandoffTruncNote   = "\n\n[Handoff truncated at 4 KiB.]"
-	StageCompleteFmt   = "Endmin %s complete. Run ID: %s\nHandoff: %s"
+	StageCompleteFmt   = "Endmin %s complete. Run ID: %s\nSaved as: %s"
 	WorkerDiscovery    = "Discovery worker"
 	ReviewerWorkerFmt  = "%s reviewer"
 	WorkerAntigravity  = "Antigravity"
@@ -245,6 +246,8 @@ const (
 	TestWritingRule    = "Write each test as one claim about behaviour: drive the code through the interface its callers use, name the test after the claim, and make each failure message say what was expected and why. Cover both sides of every threshold or branch the change adds. Keep each test body straight-line, with no conditional choosing what to assert; split such cases into separate tests. Keep tests deterministic: inject clocks, timers and randomness and never sleep, not even to cover the real clock; fake the network, poll an asynchronous result against a deadline, and run concurrent code under the race detector. When a test means something only under a precondition, such as a compaction having happened, assert the precondition as well. Prove each new test can fail against the line it guards: use go_break_check when you have it, which applies the break, runs only that test and restores the file in one call; otherwise break the line with edit_file, run only that test with go_check, then reverse the edit with edit_file. Never back files up outside the workspace. Confirm the tests you ran actually ran, uncached: a name filter that matches nothing passes. Never weaken an assertion or delete a failing test to get a pass; fix the code, or report the conflict. When a behaviour change breaks an existing test, update it to the new contract and keep what it checked."
 	RefineInstructions = ImplementReviewPrompt + " Inspect the complete change with git_inspect (diff against HEAD and status, including new files). Stay within the files this run touched, keep behaviour unchanged, then run the plan's checks. Changes the run did not make, such as uncommitted edits that were there before it started, are the user's: never revert, restore or reformat them. " + TestUsefulnessRule + " Apply that to the tests this run added or changed and delete the clearly useless ones. Hold the tests you keep to this: " + TestWritingRule + " Hold the code to the rules you were given, and remove what breaks them: comments that restate the code, single-use wrappers, needless nesting, names that say nothing, unrelated edits. If nothing needs changing, make no edits and say so."
 	RefineFocusFmt     = "\n\nFocus:\n%s"
+	RefineSkippedFmt   = "Refinement skipped: the run changed %d lines, too few for a separate review pass. Review the diff yourself and finish Execute."
+	goUncheckedText    = "Go files changed after your last passing go_check. Run go_check (build, or test for the packages you changed), fix what fails, then submit."
 )
 
 const (

@@ -25,10 +25,12 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -98,6 +100,10 @@ type HostEvent struct {
 type EventSink func(HostEvent)
 
 type Options struct {
+	// Previews shows the user what the session builds; nil shows nothing.
+	Previews preview.ForRun
+	// GitHub is GitHub as the user; nil reaches none.
+	GitHub        adapter.GitHub
 	AgentDir      string
 	Cwd           string
 	AddDirs       []string
@@ -228,6 +234,7 @@ type uiAnswer struct {
 }
 
 type Host struct {
+	harness      harness
 	pages        pages
 	asked        questions
 	runtimesMu   sync.Mutex
@@ -268,6 +275,8 @@ type Host struct {
 	// vitals are the signs of life of models, tools and workers.
 	vitals vitals
 	meter  meter
+	// turn is what the watch goroutine alone knows of the agent's turn in hand.
+	inTurn turnUsage
 	status statusSender
 	perms  *permSeen
 
@@ -320,6 +329,10 @@ type Host struct {
 	// notes are for the model to read before its next prompt.
 	notesMu sync.Mutex
 	notes   string
+	// awayNote says the user left or came back; awayTold is whether the
+	// model was last told the user is away.
+	awayNote string
+	awayTold bool
 	// said is the conversation so far, and carried what of it the current
 	// session started with after a workflow switch.
 	said        conversation
@@ -370,6 +383,14 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		return nil, err
 	}
 	opts.AgentDir = agentDir
+	hc, err := readHarness(os.Getenv("ENDMIN_HARNESS"))
+	if err != nil {
+		return nil, fmt.Errorf("harness configuration: %w", err)
+	}
+	ctx, err = base.WithSandbox(ctx, cwd, hc.Sandbox)
+	if err != nil {
+		return nil, err
+	}
 	if opts.UITimeout <= 0 {
 		opts.UITimeout = defaultUITimeout
 	}
@@ -430,7 +451,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		host.runtimeOrder = append(host.runtimeOrder, primaryRuntimeKey)
 	}
 	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideReadable, llm.AskShell(host))
-	if err := host.openMemory(); err != nil {
+	if err := host.openMemory(ctx); err != nil {
 		return nil, err
 	}
 	host.guide = newGuide(host)
@@ -445,6 +466,17 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		client = llm.NewWebClient()
 	}
 	host.passthrough = newPassthrough(host, client)
+	started := false
+	defer func() {
+		if !started {
+			if closeErr := host.harness.close(); closeErr != nil {
+				host.log.Warn("close MCP servers", "error", closeErr)
+			}
+		}
+	}()
+	if err := host.openHarness(ctx, hc); err != nil {
+		return nil, err
+	}
 	host.bridge, err = newBridge(ctx, host, BridgeServerURL, host.toolHandler())
 	if err != nil {
 		return nil, err
@@ -491,6 +523,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		defer base.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
 		host.drive(host.driverCtx)
 	})
+	started = true
 	return host, nil
 }
 
@@ -576,6 +609,11 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 	if name, _, ok := parseCommand(text); ok && (name == CmdUndo || name == CmdRedo || name == CmdChanges) {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
 		h.requestChange(name)
+		return nil
+	}
+	if name, ok := workflowAsked(text); ok {
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
+		h.requestSwitch(name)
 		return nil
 	}
 	// These two open questions of their own and work during a turn, so they do
@@ -709,7 +747,16 @@ func (h *Host) SetFollowUpMode(mode string) error {
 }
 
 func (h *Host) takeSteering(sessionID string) []string {
-	texts := h.queue.takeSteer(sessionID)
+	return h.delivered(h.queue.takeSteer(sessionID))
+}
+
+// takeTyped takes everything the user typed for the turn in hand.
+func (h *Host) takeTyped(sessionID string) []string {
+	return h.delivered(h.queue.takeTyped(sessionID))
+}
+
+// delivered records texts taken from the queue as said to the agent.
+func (h *Host) delivered(texts []string) []string {
 	if len(texts) == 0 {
 		return nil
 	}
@@ -822,7 +869,7 @@ func (h *Host) Close(ctx context.Context) error {
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
 	// The agent is gone, so nothing can read what was attached any more.
-	err = errors.Join(err, h.closeRuntimes(ctx), h.attached.close())
+	err = errors.Join(err, h.closeRuntimes(ctx), h.attached.close(), h.harness.close(), h.hook(ctx, "SessionEnd", "", nil, false))
 	if h.mem != nil && h.memOwned {
 		err = errors.Join(err, h.mem.Close())
 	}
@@ -857,7 +904,7 @@ func (h *Host) Metrics() *metrics.Collector {
 // directory. Memory never lives inside the project: the only file it owns is
 // <agentDir>/memory.db, and an unreadable working tree degrades to a
 // directory-based identity instead of failing the session.
-func (h *Host) openMemory() error {
+func (h *Host) openMemory(ctx context.Context) error {
 	if h.opts.Memory != nil {
 		// A caller-provided store stays owned by the caller: the host must not
 		// close a handle it did not open.
@@ -865,7 +912,7 @@ func (h *Host) openMemory() error {
 		h.memRepo = h.mem.Repo()
 		return nil
 	}
-	identity, err := memory.ResolveRepoID(h.opts.Cwd)
+	identity, err := memory.ResolveRepoID(ctx, h.opts.Cwd)
 	if err != nil {
 		h.log.Warn("workflow: resolve the repository identity; repo memory is unavailable", "error", err)
 	} else {
@@ -1083,7 +1130,9 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 		h.driver.OnAgentSettled(ctx, coding.SettledEvent{Aborted: aborted})
 	}
 	if promptErr == nil && stop == acp.StopEndTurn && !aborted && !h.hasPendingPrompt() {
-		h.goOnAlone(session.LastAssistantText())
+		reply := session.LastAssistantText()
+		h.goOnAlone(reply)
+		h.keepSecretsOutOfChat(reply)
 	}
 	h.learnFromTurn()
 	h.maybeConsolidateMemory()

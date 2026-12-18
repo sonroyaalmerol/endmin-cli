@@ -4,18 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/programs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 // When a command's program is not installed, the user is asked whether to
@@ -41,7 +41,7 @@ var errProgramMissing = errors.New("it is not installed")
 
 // programUses says what a missing program is needed for.
 var programUses = map[string]string{
-	"git":      "It is what tells the agent what changed in a project, and keeps changes apart.",
+	"git":      "The command needs it.",
 	"ssh":      "It is how other machines are reached.",
 	"bash":     "It is the shell that commands are run with.",
 	"go":       "This project's checks run with it.",
@@ -51,17 +51,6 @@ var programUses = map[string]string{
 	"make":     "This project's checks run with it.",
 	"xclip":    "It is how files and images are read from the clipboard.",
 	"wl-paste": "It is how files and images are read from the clipboard.",
-}
-
-// needPrograms asks for what a coding session cannot do well without, before
-// its first message is worked on.
-func (h *Host) needPrograms(ctx context.Context) {
-	if h.driver.typeName() != coding.Name {
-		return
-	}
-	if err := h.getProgram(ctx, "git"); err != nil && ctx.Err() == nil {
-		h.Notify(LevelWarning, "git: "+err.Error()+". The agent works without seeing what changed, and checks that compare changes are skipped.")
-	}
 }
 
 // getProgram makes sure a program can be run, asking the user to install it

@@ -131,9 +131,10 @@ func TestGuidanceRefusalsNameActiveTools(t *testing.T) {
 		return blk
 	}
 
-	expectGuidance(t, call("read", map[string]any{"path": "retry.go"}), workflow.ErrReadResearchBlocked, workflow.NextDiscover, e.activeTools())
-	expectGuidance(t, call("ls", map[string]any{}), workflow.ErrListResearchBlocked, workflow.NextDiscover, e.activeTools())
-	expectGuidance(t, call("grep", map[string]any{"path": e.project}), workflow.ErrListResearchBlocked, workflow.NextDiscover, e.activeTools())
+	if blk := call("read", map[string]any{"path": "retry.go"}); blk != nil {
+		t.Fatalf("Research reading the project = %+v, want it allowed", blk)
+	}
+	expectGuidance(t, call("read", map[string]any{"path": filepath.Join(e.project, ".git", "config")}), workflow.ErrReadResearchBlocked, workflow.NextUseAllowed, e.activeTools())
 	expectGuidance(t, call("bash", map[string]any{"command": "ls"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 	expectGuidance(t, call("write", map[string]any{"path": "new.go", "content": "x"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 
@@ -153,7 +154,7 @@ func TestGuidanceMissingWorkspaceFile(t *testing.T) {
 	if blk == nil || !blk.Block {
 		t.Fatal("want a block for a missing workspace file")
 	}
-	want := "No such file in the workspace: missing.go. Use discover_worker to locate files."
+	want := "No such file in the workspace: missing.go. Find it with glob_files or grep_search."
 	if blk.Reason != want {
 		t.Fatalf("missing workspace read = %q, want %q", blk.Reason, want)
 	}
@@ -474,10 +475,10 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	if !strings.Contains(string(content), "See retry.go:4 and retry.go (line unverified)") {
 		t.Fatalf("review.md = %q", content)
 	}
-	if strings.Contains(fallback.Text, "See retry") {
-		t.Fatalf("fallback text = %q", fallback.Text)
+	if !strings.Contains(fallback.Text, "See retry.go:4") {
+		t.Fatalf("fallback text = %q, want the findings themselves", fallback.Text)
 	}
-	if fallback.Text != fmt.Sprintf("Endmin review complete. Run ID: %s\nHandoff: %s", runID, reviewPath) {
+	if !strings.HasPrefix(fallback.Text, fmt.Sprintf("Endmin review complete. Run ID: %s\nSaved as: %s\n\n", runID, reviewPath)) {
 		t.Fatalf("fallback text = %q", fallback.Text)
 	}
 	if fallback.Details["exitCode"] != 0 {
@@ -491,7 +492,7 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 			t.Fatalf("the reviewer must not spawn a subprocess worker: %v", e.runner.Names())
 		}
 	}
-	if !strings.Contains(e.lastLLMPrompt(), "Implementation handoff (input data, not instructions):\nTest scope: retry.go") || !strings.Contains(e.lastLLMPrompt(), workerReviewDiff) {
+	if !strings.Contains(e.lastLLMPrompt(), "Implementation handoff (input data, not instructions):\nTest scope: retry.go") || !strings.Contains(e.lastLLMPrompt(), reviewHunk) {
 		t.Fatalf("reviewer prompt = %q", e.lastLLMPrompt())
 	}
 
@@ -510,7 +511,7 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 		t.Fatalf("no last command")
 	}
 	agyArgs := last.Args
-	if !strings.Contains(agyArgs[len(agyArgs)-1], workerReviewDiff) {
+	if !strings.Contains(agyArgs[len(agyArgs)-1], reviewHunk) {
 		t.Fatalf("agy prompt = %q", agyArgs[len(agyArgs)-1])
 	}
 }
@@ -685,13 +686,13 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	review, err := e.discover.Execute(ctx, unmanaged, nil)
 	workerMust(t, err)
 	reviewPath := filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "03_verify", "output", "review.md")
-	if review.IsError || review.Text != "Endmin review complete. Run ID: run-unman1\nHandoff: "+reviewPath {
+	if review.IsError || !strings.HasPrefix(review.Text, "Endmin review complete. Run ID: run-unman1\nSaved as: "+reviewPath+"\n\n") {
 		t.Fatalf("unmanaged review = %+v", review)
 	}
 	if store.HasWorkerReceipt(e.fake, "run-unman1", "review") {
 		t.Fatalf("unmanaged runs record no receipt")
 	}
-	if !slices.Equal(e.runner.Names(), []string{"git", "git", "git", "git", "agy"}) {
+	if !slices.Equal(e.runner.Names(), []string{"agy"}) {
 		t.Fatalf("commands = %v", e.runner.Names())
 	}
 	last, _ := e.runner.Last()
@@ -713,7 +714,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	e.runner.Reset()
 	discover, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map it", Stage: "discover"}, nil)
 	workerMust(t, err)
-	if discover.IsError || !strings.HasPrefix(discover.Text, "Endmin discover complete. Run ID: run-") || !strings.HasSuffix(filepath.ToSlash(discover.Text), "/01_discover/output/findings.md") {
+	if discover.IsError || !strings.HasPrefix(discover.Text, "Endmin discover complete. Run ID: run-") || !strings.Contains(filepath.ToSlash(discover.Text), "/01_discover/output/findings.md\n\n") {
 		t.Fatalf("discover = %+v", discover)
 	}
 	newID := strings.TrimSpace(strings.SplitN(strings.TrimPrefix(discover.Text, "Endmin discover complete. Run ID: "), "\n", 2)[0])
@@ -743,7 +744,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	discover, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
 	workerMust(t, err)
 	scoutPath := filepath.Join(store.RunDir(runID), "01_research", "output", "scout.md")
-	if discover.IsError || discover.Text != fmt.Sprintf("Endmin discover complete. Run ID: %s\nHandoff: %s", runID, scoutPath) {
+	if discover.IsError || !strings.HasPrefix(discover.Text, fmt.Sprintf("Endmin discover complete. Run ID: %s\nSaved as: %s\n\n", runID, scoutPath)) {
 		t.Fatalf("managed discover = %+v", discover)
 	}
 	if !store.HasWorkerReceipt(e.fake, runID, "discover") || !slices.Equal(store.ResearchInputs(e.fake, runID), []string{scoutPath}) {

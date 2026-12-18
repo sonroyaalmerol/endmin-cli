@@ -14,9 +14,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/gitx"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
@@ -353,12 +353,8 @@ func discoveryRoot(ctx context.Context, runner Runner, cwd string) string {
 	if runner == nil {
 		return abs
 	}
-	result, err := runner.Run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 4096}, nil)
-	if err != nil || result.Code != 0 {
-		return abs
-	}
-	root := strings.TrimSpace(result.Stdout)
-	if root == "" {
+	root, err := gitx.Open(cwd).Toplevel(ctx)
+	if err != nil || root == "" {
 		return abs
 	}
 	return filepath.Clean(filepath.FromSlash(root))

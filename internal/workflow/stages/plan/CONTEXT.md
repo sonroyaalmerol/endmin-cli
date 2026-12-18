@@ -1,10 +1,12 @@
 # Plan
 
-**Inputs:** The run's `task.md`, `design.md`, earlier handoffs such as `research.md`, any run notes named in the kickoff, and project source or files outside the repository named by the task via `read_file`, `grep_search`, `glob_files` and `ls` (read-only) to confirm signatures, call sites, and test locations. Read only what the plan needs.
+**Inputs:** the task, `design.md`, which carries what Research found, any run notes in the kickoff, and the project, read-only.
 
-Turn the design into ordered, atomic, human-reviewable steps. Each step must cover one cohesive concern, keep its diff small enough for a human to review in isolation (typically a few closely related files), leave the codebase buildable with its tests passing, and name its own focused verification check. Order the steps by dependency so each one can land on its own, and record non-goals. Execute dispatches one atomic step per implementation pass, so every step must be self-contained enough to execute and review independently. Use `get_symbols` and `code_impact` on the touched files or symbols, then name the check names and affected tests in Verification. For each fact Execute must confirm, give a fallback path so Execute can adapt instead of stopping. No project edits.
+Turn the design into ordered, atomic steps a person can review one at a time. Each step covers one concern, keeps its diff to a few closely related files, leaves the code building with its tests passing, and names its own focused check. Order the steps by dependency and record non-goals. Execute sends one step per implementation pass, so each step must stand on its own.
 
-Save `plan.md` (at most 16 KiB) with the ordered work, paths, acceptance criteria, and checks. Stay within the cap by referencing file paths, symbol names, and concise specifications instead of pasting code; never merge distinct reviewable tasks into one oversized step to save space. Outcome: `advance`; `blocked` only when the design cannot be planned, with the reason.
+Build on what the design found: read only what it does not say, such as exact call sites and test locations, and run `code_impact` only for symbols it did not cover. Name the checks and the affected tests under Verification. For each fact Execute must confirm, give a fallback so it can adapt instead of stopping. No project edits.
+
+Save `plan.md` (at most 16 KiB): the ordered steps with paths, lines, acceptance criteria and checks, and whatever of the design Execute needs, since it gets only this handoff. Reference paths, symbols and short specifications instead of pasting code, and never merge distinct steps to save space. Outcome: `advance`; `blocked` only when the design cannot be planned, with the reason.
 
 ## Output
 

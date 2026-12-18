@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +24,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/githubs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/previews"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfcs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
@@ -80,15 +81,19 @@ type State struct {
 	Status   string    `json:"status"`
 	Workflow HostState `json:"workflow"`
 	Activity Activity  `json:"activity"`
+	Info     RunInfo   `json:"info"`
 }
 
 type Core struct {
 	opts options
 
-	mu     sync.Mutex
-	runs   map[string]*Run
-	order  []string
-	closed bool
+	mu      sync.Mutex
+	runs    map[string]*Run
+	order   []string
+	closed  bool
+	notices *base.Bus[RunNotice]
+
+	restoreMu sync.Mutex
 
 	// agyCatalog is the single agy model catalog of this Core. It owns the
 	// cached `agy models` result, so listing models must reuse this instance
@@ -190,6 +195,18 @@ type Run struct {
 	stop         context.CancelFunc
 	model        string
 	effort       string
+	info         RunInfo
+	title        string
+
+	// histMu orders recording and publishing, so Attach misses nothing.
+	// log keeps the run on disk; unkept are the events published before it
+	// did.
+	log     *runLog
+	unkept  []Event
+	histMu  sync.Mutex
+	history []Event
+	stretch []byte
+	seq     uint64
 
 	wg sync.WaitGroup
 
@@ -252,8 +269,9 @@ func New(opts ...Option) (*Core, error) {
 		}
 	}
 	c := &Core{
-		opts: cfg,
-		runs: make(map[string]*Run),
+		opts:    cfg,
+		runs:    make(map[string]*Run),
+		notices: base.NewBus[RunNotice](0),
 	}
 	if cfg.metrics != nil {
 		c.metrics = cfg.metrics
@@ -301,6 +319,11 @@ func DefaultAgentDir() (string, error) {
 }
 
 func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
+	return c.startRun(ctx, task, nil)
+}
+
+// startRun starts a run, or with restore a kept one again.
+func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Run, error) {
 	text := strings.TrimSpace(task.Text)
 	if text == "" && task.Resume == nil {
 		return nil, ErrEmptyTask
@@ -334,6 +357,13 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, err
 	}
 	run.stop = runCancel
+	run.info = RunInfo{Text: text, Cwd: cwd, AddDirs: slices.Clone(addDirs), Started: time.Now()}
+	if restore != nil {
+		run.id = restore.meta.ID
+		run.info = restore.meta.Info
+		run.title = restore.meta.Title
+		run.seed(restore.events)
+	}
 	cleanup := func(cause error) error {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer cancel()
@@ -409,6 +439,10 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Metrics:       c.metrics,
 		Pricing:       c.opts.pricing,
 	}
+	hostOpts.GitHub = c.opts.gitHub
+	if c.opts.previews != nil {
+		hostOpts.Previews = c.opts.previews.For(run.id, append([]string{cwd}, addDirs...))
+	}
 	if c.opts.settings != nil {
 		client := llm.NewWebClient()
 		client.Env = settings.EnvFunc(c.opts.settings, c.settingEnv())
@@ -450,6 +484,12 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	c.runs[run.id] = run
 	c.order = append(c.order, run.id)
 	c.mu.Unlock()
+	if c.opts.runStore {
+		if err := run.keep(task.Pin); err != nil {
+			c.opts.logger.Warn("core: keep a run", "run", run.id, "error", err)
+		}
+	}
+	c.notices.Publish(RunNotice{Type: RunStarted, RunID: run.id})
 	if task.Resume != nil {
 		if err := host.Resume(); err != nil {
 			return nil, cleanup(err)
@@ -577,61 +617,6 @@ func (c *Core) settingEnv() func(string) string {
 		return nil
 	}
 	return func(string) string { return "" }
-}
-
-// MinimalEnv returns the slice of the current environment that may leak into a
-// subprocess the agent did not ask for: just enough for a shell, a locale and a
-// terminal to work. Everything else (tokens, credentials, proxy settings) is
-// dropped. Windows keeps the variables a process needs to start at all, such as
-// SYSTEMROOT and COMSPEC, because dropping them makes exec fail outright.
-func MinimalEnv() []string {
-	return minimalEnv(os.Environ(), runtime.GOOS == "windows")
-}
-
-// minimalEnv is MinimalEnv with the OS injected so the Windows allowlist can be
-// exercised on any host.
-func minimalEnv(environ []string, windows bool) []string {
-	out := make([]string, 0, 8)
-	for _, entry := range environ {
-		key, _, ok := strings.Cut(entry, "=")
-		if !ok {
-			continue
-		}
-		if allowedEnvKey(key, windows) {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
-// allowedEnvKey reports whether key survives the scrub. Windows environment
-// variable names are case-insensitive, so the allowlisted names are folded to
-// their canonical upper-case spelling before the comparison.
-func allowedEnvKey(key string, windows bool) bool {
-	upper := key
-	if windows {
-		upper = strings.ToUpper(key)
-	}
-	switch upper {
-	case "PATH", "LANG", "TZ", "TERM":
-		return true
-	}
-	if strings.HasPrefix(upper, "LC_") {
-		return true
-	}
-	if !windows {
-		return false
-	}
-	switch upper {
-	case "HOME", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "USERPROFILE",
-		"HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
-		"PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES",
-		"COMMONPROGRAMFILES(X86)", "PROGRAMW6432", "TEMP", "TMP", "OS",
-		"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "SYSTEMDRIVE",
-		"ALLUSERSPROFILE", "PUBLIC", "USERNAME", "USERDOMAIN":
-		return true
-	}
-	return strings.HasPrefix(upper, "XDG_")
 }
 
 func withHomeEnv(base []string, home string) []string {
@@ -863,6 +848,7 @@ func (c *Core) Close(ctx context.Context) error {
 	for _, run := range runs {
 		err = errors.Join(err, run.Close(ctx))
 	}
+	c.notices.Close()
 	c.tidier.wg.Wait()
 	if c.metricsOpened {
 		err = errors.Join(err, c.metricsStore.Close())
@@ -873,13 +859,17 @@ func (c *Core) Close(ctx context.Context) error {
 
 func (c *Core) remove(id string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	_, known := c.runs[id]
 	delete(c.runs, id)
 	for i, existing := range c.order {
 		if existing == id {
 			c.order = append(c.order[:i], c.order[i+1:]...)
 			break
 		}
+	}
+	c.mu.Unlock()
+	if known {
+		c.notices.Publish(RunNotice{Type: RunClosed, RunID: id})
 	}
 }
 
@@ -1055,7 +1045,7 @@ func (r *Run) State() State {
 	case !activity.Busy:
 		status = StatusIdle
 	}
-	return State{RunID: r.id, Status: status, Workflow: workflowState, Activity: activity}
+	return State{RunID: r.id, Status: status, Workflow: workflowState, Activity: activity, Info: r.info}
 }
 
 func (r *Run) Close(ctx context.Context) error {
@@ -1071,6 +1061,12 @@ func (r *Run) Close(ctx context.Context) error {
 	runtimes := slices.Clone(r.runtimes)
 	subs := slices.Clone(r.runtimeSub)
 	r.mu.Unlock()
+	// Where the run stands is kept before its session closes. A run closed
+	// because the process ends goes on in the next one.
+	r.core.mu.Lock()
+	ending := r.core.closed
+	r.core.mu.Unlock()
+	keepErr := r.unkeep(ending)
 	if r.stop != nil {
 		r.stop()
 	}
@@ -1100,7 +1096,7 @@ func (r *Run) Close(ctx context.Context) error {
 	}
 	r.bus.Close()
 	r.core.remove(r.id)
-	return err
+	return errors.Join(keepErr, err)
 }
 
 func (r *Run) workflowEvent(event HostEvent) {
@@ -1118,7 +1114,7 @@ func (r *Run) attachRuntime(ctx context.Context, rt *agent.Runtime) error {
 		defer cancel()
 		return errors.Join(ErrClosed, rt.Close(closeCtx))
 	}
-	sub := rt.Subscribe()
+	sub := rt.SubscribeStream()
 	r.runtimeSub = append(r.runtimeSub, sub)
 	r.runtimes = append(r.runtimes, rt)
 	r.mu.Unlock()
@@ -1163,7 +1159,19 @@ func (r *Run) publish(event Event) {
 	for _, ext := range r.core.opts.extensions {
 		ext.OnEvent(event)
 	}
+	r.histMu.Lock()
+	r.seq++
+	event.Seq = r.seq
+	if kept, ok := replayed(event); ok {
+		r.record(kept)
+		if r.log != nil {
+			r.log.pending = append(r.log.pending, kept)
+		} else if r.core.opts.runStore {
+			r.unkept = append(r.unkept, kept)
+		}
+	}
 	r.bus.Publish(event)
+	r.histMu.Unlock()
 }
 
 func (r *Run) markFailed() {
@@ -1224,6 +1232,9 @@ type Event struct {
 	SessionID string    `json:"sessionId,omitempty"`
 	Time      time.Time `json:"time"`
 	Data      any       `json:"data,omitempty"`
+	// Seq counts the run's events from 1. A gap tells a subscriber it lost
+	// events, which it gets back by attaching again.
+	Seq uint64 `json:"seq,omitempty"`
 }
 
 type Extension interface {
@@ -1244,6 +1255,9 @@ type options struct {
 	policy             agent.PermissionPolicy
 	logger             *slog.Logger
 	extensions         []Extension
+	runStore           bool
+	previews           Previews
+	gitHub             adapter.GitHub
 	permissionTimeout  time.Duration
 	cancelGrace        time.Duration
 	model              string
@@ -1363,8 +1377,7 @@ func WithoutAntigravity() Option {
 }
 
 // WithoutACP hides and refuses every acp provider, including the ones registered
-// from the command line. It exists so a deployment can keep tenants away from
-// arbitrary agent subprocesses.
+// from the command line, so a Core never spawns an arbitrary agent subprocess.
 func WithoutACP() Option {
 	return func(o *options) { o.withoutACP = true }
 }
@@ -1437,7 +1450,7 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 // type is a package under internal/workflow that returns an adapter.Type;
 // adding it here makes it selectable with the default.workflow setting or a
 // task's workflowType.
-var builtinTypes = crossed([]Type{coding.Type(), ops.Type()}, rfcs.Lending())
+var builtinTypes = crossed([]Type{coding.Type(), ops.Type()}, rfcs.Lending(), previews.Lending(), githubs.Lending())
 
 func NormalizeType(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))

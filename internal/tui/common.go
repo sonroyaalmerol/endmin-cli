@@ -1,21 +1,19 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
-	"charm.land/glamour/v2"
-	"charm.land/lipgloss/v2"
-	"fmt"
-	"github.com/charmbracelet/x/ansi"
-	"strconv"
 	"strings"
 	"time"
+
+	"charm.land/glamour/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type Common struct {
 	Styles *Styles
-	Cwd    string
-	Home   string
-	// Quiet stops the spinners: the run shows no sign of life.
+	// Images draws images; nil where the terminal cannot.
+	Images *imageSet
+	// Quiet stops the spinners: there is no sign of life.
 	Quiet bool
 }
 
@@ -108,128 +106,6 @@ func FillBlock(text string, bg lipgloss.Style, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func FormatTokens(n int) string {
-	if n < 1000 {
-		return strconv.Itoa(n)
-	}
-	switch {
-	case n < 10000:
-		return trimZero(fmt.Sprintf("%.1fk", float64(n)/1000))
-	case n < 1000000:
-		return fmt.Sprintf("%dk", n/1000)
-	default:
-		return trimZero(fmt.Sprintf("%.1fM", float64(n)/1000000))
-	}
-}
-
-func trimZero(s string) string {
-	return strings.Replace(s, ".0", "", 1)
-}
-
-func ShortenHome(path, home string) string {
-	if home == "" {
-		return path
-	}
-	home = strings.TrimSuffix(home, "/")
-	if path == home {
-		return "~"
-	}
-	if strings.HasPrefix(path, home+"/") {
-		return "~" + strings.TrimPrefix(path, home)
-	}
-	return path
-}
-
-func ProviderModelLabel(model string) string {
-	if model == "" {
-		return "no model"
-	}
-	if index := strings.Index(model, "/"); index > 0 {
-		return "(" + model[:index] + ") " + model[index+1:]
-	}
-	return model
-}
-
-func FuzzyScore(query, candidate string) (int, bool) {
-	if query == "" {
-		return 0, true
-	}
-	q := strings.ToLower(query)
-	c := strings.ToLower(candidate)
-	score := 0
-	qi := 0
-	prev := -2
-	for ci := 0; ci < len(c) && qi < len(q); ci++ {
-		if c[ci] != q[qi] {
-			continue
-		}
-		add := 1
-		switch {
-		case ci == 0:
-			add += 20
-		case isBoundary(c[ci-1]):
-			add += 12
-		case ci == prev+1:
-			add += 6
-		}
-		if prev >= 0 && ci > prev+1 {
-			add -= 2 * (ci - prev - 1)
-		}
-		score += add
-		prev = ci
-		qi++
-	}
-	if qi < len(q) {
-		return 0, false
-	}
-	if strings.HasPrefix(c, q) {
-		score += 30
-	}
-	score -= len(c) / 4
-	return score, true
-}
-
-func isBoundary(b byte) bool {
-	switch b {
-	case '-', '_', '.', '/', ' ', '@', ':':
-		return true
-	}
-	return false
-}
-
-func RankMatches(query string, candidates []string, limit int) []string {
-	type scored struct {
-		value string
-		score int
-	}
-	matches := make([]scored, 0, len(candidates))
-	for _, candidate := range candidates {
-		score, ok := FuzzyScore(query, candidate)
-		if !ok {
-			continue
-		}
-		matches = append(matches, scored{value: candidate, score: score})
-	}
-	for i := 1; i < len(matches); i++ {
-		for j := i; j > 0; j-- {
-			if matches[j].score > matches[j-1].score ||
-				(matches[j].score == matches[j-1].score && matches[j].value < matches[j-1].value) {
-				matches[j], matches[j-1] = matches[j-1], matches[j]
-				continue
-			}
-			break
-		}
-	}
-	out := make([]string, 0, len(matches))
-	for i, match := range matches {
-		if limit > 0 && i >= limit {
-			break
-		}
-		out = append(out, match.value)
-	}
-	return out
-}
-
 type Markdown struct {
 	styles Styles
 	cache  map[int]*glamour.TermRenderer
@@ -268,36 +144,11 @@ func (m *Markdown) Render(text string, width int) string {
 
 const animTickDelay = 33 * time.Millisecond
 
-type animTickMsg struct {
-	gen int
-}
-
-func animTickCmd(gen int) tea.Cmd {
-	return tea.Tick(animTickDelay, func(time.Time) tea.Msg {
-		return animTickMsg{gen: gen}
-	})
-}
-
-func (a *ui) ensureAnim() tea.Cmd {
-	if a.animArmed || !a.needsAnim() {
-		return nil
-	}
-	a.animArmed = true
-	a.animGen++
-	return animTickCmd(a.animGen)
-}
-
-func (a *ui) needsAnim() bool {
-	return a.working() || a.tr.Backlog()
-}
+type animTickMsg struct{}
 
 var SpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 const frameDelay = 80 * time.Millisecond
-
-type Spinner struct {
-	now time.Time
-}
 
 func SpinnerFrame(now time.Time) string {
 	if now.IsZero() {
@@ -308,12 +159,4 @@ func SpinnerFrame(now time.Time) string {
 		idx += len(SpinnerFrames)
 	}
 	return SpinnerFrames[idx]
-}
-
-func (s *Spinner) Advance(now time.Time) {
-	s.now = now
-}
-
-func (s *Spinner) Render() string {
-	return SpinnerFrame(s.now)
 }

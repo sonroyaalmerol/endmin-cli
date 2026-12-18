@@ -220,3 +220,23 @@ func (f *awayFixture) prompts() []string {
 	}
 	return out
 }
+
+func TestComingBackIsNotedForTheNextPromptAndAnUndoneAbsenceSaysNothing(t *testing.T) {
+	f := newAwayFixture(t, "high")
+	f.host.requestAway("on")
+	f.host.requestAway("off")
+	if notes := f.host.takeNotes(); notes != "" {
+		t.Fatalf("notes = %q, want nothing for an absence the model never heard of", notes)
+	}
+	f.host.requestAway("on")
+	if notes := f.host.takeNotes(); !strings.Contains(notes, "The user went away") {
+		t.Fatalf("notes = %q, want the absence", notes)
+	}
+	f.host.requestAway("off")
+	if notes := f.host.takeNotes(); !strings.Contains(notes, strings.TrimSpace(backNote)[:20]) {
+		t.Fatalf("notes = %q, want the return", notes)
+	}
+	if prompts := f.prompts(); len(prompts) != 0 {
+		t.Fatalf("prompts = %q, want no turn started by a note", prompts)
+	}
+}

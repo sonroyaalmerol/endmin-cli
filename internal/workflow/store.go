@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -42,9 +43,11 @@ type Store struct {
 	states *stateCache
 }
 
-// metricMu serializes metrics appends so parallel workers never interleave a
-// line; Store values are copied freely, so the lock belongs to the package.
-var metricMu sync.Mutex
+// metricsBucket keeps each metrics envelope under its own key, run id first,
+// so an append writes one record instead of the whole history again.
+const metricsBucket = "metrics"
+
+var metricSeq atomic.Uint32
 
 // maxCachedStates bounds the run states kept decoded.
 const maxCachedStates = 64
@@ -199,20 +202,30 @@ func (s Store) AppendFile(path string, data []byte, perm fs.FileMode) error {
 	return s.FS.AppendFile(path, data, perm)
 }
 
-// AppendMetric appends one metrics envelope to the run's metrics.jsonl under a
-// mutex so parallel workers never interleave parts of a line.
+// AppendMetric stores one metrics envelope of a run.
 func (s Store) AppendMetric(runID string, record metrics.Envelope) error {
 	if !ValidRunID(runID) {
 		return fmt.Errorf("invalid run id %q", runID)
+	}
+	if err := s.ready(); err != nil {
+		return err
 	}
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
-	metricMu.Lock()
-	defer metricMu.Unlock()
-	return s.AppendFile(filepath.Join(s.RunDir(runID), "metrics.jsonl"), data, 0o600)
+	key := fmt.Sprintf("%s/%016x%08x", runID, uint64(time.Now().UnixNano()), metricSeq.Add(1))
+	return s.db.Update(func(tx *base.Tx) error {
+		return tx.Put(metricsBucket, key, data)
+	})
+}
+
+func (s Store) removeMetrics(runID string) error {
+	return s.db.Update(func(tx *base.Tx) error {
+		return tx.Scan(metricsBucket, runID+"/", func(key string, _ []byte) error {
+			return tx.Delete(metricsBucket, key)
+		})
+	})
 }
 
 // ListRuns returns the ids of stored workflow runs in sorted order.
@@ -248,36 +261,47 @@ func (s Store) ListRuns() ([]string, error) {
 	return out, nil
 }
 
-// ReadMetrics decodes a run's metrics.jsonl, skipping blank lines.
+// ReadMetrics returns a run's metrics envelopes in the order they were
+// stored, including those of a metrics.jsonl kept by an older version.
 func (s Store) ReadMetrics(runID string) ([]metrics.Envelope, error) {
 	if !ValidRunID(runID) {
 		return nil, fmt.Errorf("invalid run id %q", runID)
 	}
-	data, err := s.ReadFile(filepath.Join(s.RunDir(runID), "metrics.jsonl"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	var out []metrics.Envelope
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
+	data, err := s.ReadFile(filepath.Join(s.RunDir(runID), "metrics.jsonl"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		scanner := bufio.NewScanner(bytes.NewReader(data))
+		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			line := bytes.TrimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			var envelope metrics.Envelope
+			if err := json.Unmarshal(line, &envelope); err != nil {
+				return nil, err
+			}
+			out = append(out, envelope)
 		}
-		var envelope metrics.Envelope
-		if err := json.Unmarshal(line, &envelope); err != nil {
+		if err := scanner.Err(); err != nil {
 			return nil, err
 		}
-		out = append(out, envelope)
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	err = s.db.View(func(tx *base.Tx) error {
+		return tx.Scan(metricsBucket, runID+"/", func(_ string, value []byte) error {
+			var envelope metrics.Envelope
+			if err := json.Unmarshal(value, &envelope); err != nil {
+				return err
+			}
+			out = append(out, envelope)
+			return nil
+		})
+	})
+	return out, err
 }
 
 func (s Store) CreateExclusive(path string, data []byte, perm fs.FileMode) error {
@@ -296,6 +320,11 @@ func (s Store) Remove(path string) error {
 	}
 	if !s.FS.Contains(path) {
 		return ErrVFSOutside
+	}
+	if filepath.Dir(path) == s.RunsDir() && ValidRunID(filepath.Base(path)) {
+		if err := s.removeMetrics(filepath.Base(path)); err != nil {
+			return err
+		}
 	}
 	return s.FS.Remove(path)
 }
@@ -529,6 +558,23 @@ func (s Store) WriteNote(id, name, content string) (string, error) {
 	return target, nil
 }
 
+const redoNotePrefix = "redo-"
+
+// RedoNote names the note that says why a stage is done again. Only that
+// stage reads it, and it goes once the stage hands off.
+func RedoNote(stage int) string {
+	return redoNotePrefix + Stages[stage].Name + ".md"
+}
+
+// ClearRedo removes the redo note of a stage that has handed off.
+func (s Store) ClearRedo(id string, stage int) error {
+	err := s.Remove(filepath.Join(s.RunDir(id), RedoNote(stage)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func (s Store) AppendNote(id, name, content string) (string, error) {
 	target := filepath.Join(s.RunDir(id), name)
 	if err := s.AppendFile(target, []byte(content), 0o600); err != nil {
@@ -568,7 +614,7 @@ func (s Store) stageNotes(id string) ([]string, error) {
 	var names []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if recoveryNoteRe.MatchString(name) || name == "overrides.md" || name == "fast-stop.md" {
+		if recoveryNoteRe.MatchString(name) || name == "overrides.md" || name == "fast-stop.md" || strings.HasPrefix(name, redoNotePrefix) {
 			names = append(names, name)
 		}
 	}

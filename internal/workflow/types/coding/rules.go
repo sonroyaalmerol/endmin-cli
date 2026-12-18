@@ -32,16 +32,7 @@ func newRuleBook(runner Runner) *ruleBook {
 
 // track records the project at cwd as it is now.
 func (b *ruleBook) track(ctx context.Context, cwd string) *codecheck.Tracker {
-	return codecheck.Track(ctx, cwd, func(ctx context.Context, args ...string) (string, error) {
-		result, err := b.runner.Run(ctx, "git", args, RunOpts{Cwd: cwd, Timeout: evidenceGitTimeout, MaxBuffer: evidenceTreeBuffer}, nil)
-		if err != nil {
-			return "", err
-		}
-		if result.Code != 0 {
-			return "", errors.New(strings.TrimSpace(result.Stderr))
-		}
-		return result.Stdout, nil
-	})
+	return codecheck.Track(ctx, cwd)
 }
 
 // begin returns the tracker of one pass, and keeps that of the first pass for

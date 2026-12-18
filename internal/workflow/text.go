@@ -24,7 +24,6 @@ const (
 	NotifyFastYellowFmt      = "The fast Execute path is in the yellow zone (%s); it must summarize its state in execution.md and finish or hand off before red."
 	ErrScopeDriftFmt         = "You have left the %s stage contract: %s Return to the work this stage allows, or hand off with a valid outcome."
 	NotifyScopeDriftFmt      = "Scope drift in %s: %s"
-	ErrResearchNeedsDiscover = "Run discover_worker discovery for this run before saving the Research handoff."
 	ErrMidStageCannotEnd     = "Design and Plan cannot end the run. Use outcome advance, or blocked with the evidence for a recovery pass."
 	ErrHandoffBudget         = "Handoff rejected 5 times this turn. Stop retrying; record the blocking evidence in the handoff and use outcome blocked."
 
@@ -140,15 +139,13 @@ const (
 	ErrReadHandoffInvalid = "Expected a nonempty Markdown handoff"
 
 	ErrReadNotExist         = "That file does not exist. Check the path, or read earlier handoffs with workflow_handoff_read by stage name."
-	ErrWorkspaceNotExistFmt = "No such file in the workspace: %s. Use discover_worker to locate files."
+	ErrWorkspaceNotExistFmt = "No such file in the workspace: %s. Find it with glob_files or grep_search."
 	ErrRunNotExistFmt       = "No such file: %s. Check the path, or read earlier handoffs with workflow_handoff_read by stage name."
-	ErrReadResearchBlocked  = "Research reads repository source through discover_worker"
+	ErrReadResearchBlocked  = "Research reads the project and its own run, not .git or other runs"
 	ErrReadStageBlocked     = "That path is not readable in this stage; readable are the task, run notes, earlier handoffs and project files"
-	ErrListResearchBlocked  = "Research lists only paths outside the repository and its parent directories"
+	ErrListResearchBlocked  = "Research lists the project and paths outside it, not .git, the harness files or a whole parent of the project"
 	ErrNativeVirtual        = "This is a workflow virtual file. Use workflow_read / workflow_ls / workflow_grep with the same path."
 
-	NextDiscover        = `call discover_worker {"task":"<what you need>"}`
-	NextResearchOutside = "use read/ls on paths outside the workspace or the web tools; note in your handoff that source discovery was unavailable"
 	NextResearchHandoff = "read the research handoff with workflow_handoff_read stage research"
 	NextNoRun           = "no workflow run is open; work with the tools listed, or start a run with workflow_start for staged work"
 	NextUseAllowed      = "work with the tools listed"
@@ -160,6 +157,7 @@ const (
 	KickoffPriorHandoffFmt = "its contract, the task and the previous handoff"
 	KickoffRecoveryFmt     = "Recovery pass: earlier attempts were blocked. Their notes are below: find a different safe approach that resolves those blockers; do not repeat a rejected approach."
 	KickoffFastStopFmt     = "The fast Execute path was stopped before finishing; its note below records why, what was already changed in the working tree, and what remains."
+	KickoffRedoFmt         = "This stage is done again; why, and what to change, is below. Earlier handoffs of later stages are superseded."
 	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults; they are below."
 	// KickoffFileFmt holds a file the stage starts from: what it is, where it
 	// is kept, and what it says.

@@ -599,15 +599,7 @@ func (v *Keeper) decide(answer verdict, questions ...question) {
 // decideFor settles questions; remember keeps a "no" for later sessions,
 // which only the user's own answer does.
 func (v *Keeper) decideFor(answer verdict, remember bool, questions ...question) {
-	v.mu.Lock()
-	for _, q := range questions {
-		if q.entry.verdict == undecided {
-			q.entry.verdict = answer
-		}
-		close(q.entry.decided)
-	}
-	v.changed()
-	v.mu.Unlock()
+	// Persist the answer before waking callers that may start another session.
 	if answer == notSecret && remember {
 		values := make([]string, 0, len(questions))
 		for _, q := range questions {
@@ -617,6 +609,15 @@ func (v *Keeper) decideFor(answer verdict, remember bool, questions ...question)
 			v.log.Warn("secrets: remember the answer", "error", err)
 		}
 	}
+	v.mu.Lock()
+	for _, q := range questions {
+		if q.entry.verdict == undecided {
+			q.entry.verdict = answer
+		}
+		close(q.entry.decided)
+	}
+	v.changed()
+	v.mu.Unlock()
 }
 
 // replaceFindings puts placeholders over the findings that are hidden.

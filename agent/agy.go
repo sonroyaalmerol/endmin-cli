@@ -288,6 +288,7 @@ const (
 	defaultAgyCommand = "agy"
 
 	agyModelFlag      = "--model"
+	agyEffortFlag     = "--effort"
 	agyAddDirFlag     = "--add-dir"
 	agyModeFlag       = "--mode"
 	agySandboxFlag    = "--sandbox"
@@ -542,6 +543,7 @@ func (b *antigravityBackend) ExecuteWorker(ctx context.Context, req WorkerReques
 	if runner == nil {
 		runner = agyExecRunner{}
 	}
+	req.Effort = b.effortFor(ctx, model, req.Effort)
 	stdout, stderr, err := runner.Run(ctx, b.command(), b.workerArgs(req, model, prompt), req.Cwd, stdin)
 	result := WorkerResult{
 		Model:  model,
@@ -559,11 +561,36 @@ func (b *antigravityBackend) ExecuteWorker(ctx context.Context, req WorkerReques
 	return result, nil
 }
 
+// effortFor is the level agy accepts for model: none for an effort variant
+// such as gemini-4-neon-high, which agy refuses beside --effort, and otherwise
+// the nearest level the model lists.
+func (b *antigravityBackend) effortFor(ctx context.Context, model, want string) string {
+	if want == "" {
+		return ""
+	}
+	if _, effort := specpkg.SplitAgyEffort(model); effort != "" {
+		return ""
+	}
+	models, err := b.Models(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, m := range models {
+		if m.ID == model {
+			return specpkg.AgyEffortFor(m.Efforts, want)
+		}
+	}
+	return ""
+}
+
 // workerArgs renders the agy argv for one worker turn. The model leads so the
 // remaining flags can grow without changing how a model is addressed.
 func (b *antigravityBackend) workerArgs(req WorkerRequest, model, prompt string) []string {
 	args := make([]string, 0, 14+2*len(req.AddDirs)+len(b.provider.Args))
 	args = append(args, agyModelFlag, model)
+	if req.Effort != "" {
+		args = append(args, agyEffortFlag, req.Effort)
+	}
 	args = append(args, specpkg.AgyArgs()...)
 	args = append(args, b.provider.Args...)
 	if req.Timeout > 0 {

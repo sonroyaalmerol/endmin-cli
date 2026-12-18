@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -553,6 +556,13 @@ func (e *Engine) wantsWorkflow(text string) bool {
 }
 
 func (e *Engine) startStage(ctx context.Context, marker specpkg.Marker, carry workflow.State) (bool, error) {
+	if marker.Stage == workflow.StageExecute {
+		// What the run changes is told from this. A failure leaves no note,
+		// so the implementer's first pass tries again.
+		if err := e.recordBaseline(ctx, marker.ID); err != nil {
+			e.host.Notify(specpkg.LevelWarning, strings.TrimSpace(fmt.Sprintf(baselineFailedFmt, err)))
+		}
+	}
 	data, err := json.Marshal(specpkg.Marker{ID: marker.ID, Stage: marker.Stage, Primary: e.host.Current()})
 	if err != nil {
 		return false, err
@@ -799,6 +809,9 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 	if _, err := run.Advance(stageID(marker.Stage), specpkg.VerdictAccept); err != nil {
 		return e.reopenStage(marker, err)
 	}
+	if err := e.store.ClearRedo(marker.ID, marker.Stage); err != nil {
+		return err
+	}
 	path, _, err := e.store.ReadHandoff(marker.ID, marker.Stage)
 	if err != nil {
 		return err
@@ -813,6 +826,9 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		e.endTransition()
 		host.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
 		host.Notify(specpkg.LevelInfo, fmt.Sprintf(NotifyCompleteFmt, path))
+		if marker.Stage == workflow.StageExecute && saved.Outcome == workflow.OutcomeDone {
+			e.commitRun(ctx, marker)
+		}
 		return nil
 	case workflow.TransitionEscalate:
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Escalated = true }); err != nil {
@@ -1035,6 +1051,7 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (Tool
 	if problem := workflow.JumpProblem(marker.Stage, target, p.Brief); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
+	record := ""
 	if marker.Stage == workflow.StageExecute {
 		if saved, err := e.store.ReadState(marker.ID); err == nil && saved.Fast {
 			brief := ""
@@ -1042,14 +1059,74 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (Tool
 				brief = strings.TrimSpace(*p.Brief)
 			}
 			e.writeFastStopReport(ctx, marker, saved, target, brief, true)
+		} else if target < marker.Stage {
+			record = e.executeRecord(ctx, marker.ID)
 		}
 	}
 	if err := e.jumpLocked(marker, target, p.Brief); err != nil {
 		return ToolResult{}, err
 	}
+	if record != "" {
+		if _, err := e.store.AppendNote(marker.ID, workflow.RedoNote(target), record); err != nil {
+			return ToolResult{}, err
+		}
+	}
 	e.emitTransition(true, workflow.Stages[target].Label)
 	e.setHandoffReady(session)
 	return reply(fmt.Sprintf(ReplySwitchingFmt, workflow.Stages[target].Label), true)
+}
+
+// executeRecordBytes caps the record of what Execute left behind.
+const executeRecordBytes = 3 << 10
+
+// executeRecord is what an Execute that goes back left in the project, so the
+// stage that redoes the work does not find it out again: the files the run
+// changed, and what the last implementation pass says it changed.
+func (e *Engine) executeRecord(ctx context.Context, id string) string {
+	var parts []string
+	if e.baseline(id) != nil {
+		if files, err := e.runFiles(ctx, id); err == nil && len(files) > 0 {
+			parts = append(parts, "Files the run changed so far: "+strings.Join(files, ", ")+".")
+		}
+	}
+	if changes := strings.TrimSpace(section(e.lastImplementReport(id), "Changes")); changes != "" {
+		parts = append(parts, "The last implementation pass reported:\n"+TruncateHead(changes, executeRecordBytes).Content)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(ExecuteRecordFmt, strings.Join(parts, "\n\n"))
+}
+
+// lastImplementReport is the newest implementation report of the run.
+func (e *Engine) lastImplementReport(id string) string {
+	output := e.store.StageOutput(id, workflow.StageExecute)
+	entries, err := e.store.ReadDir(output)
+	if err != nil {
+		return ""
+	}
+	var newest fs.DirEntry
+	var newestAt time.Time
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), "implement") || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if newest == nil || info.ModTime().After(newestAt) {
+			newest, newestAt = entry, info.ModTime()
+		}
+	}
+	if newest == nil {
+		return ""
+	}
+	data, err := e.store.ReadFile(filepath.Join(output, newest.Name()))
+	if err != nil {
+		return ""
+	}
+	return string(data)
 }
 
 func (e *Engine) jumpLocked(marker specpkg.Marker, target int, brief *string) error {
@@ -1068,7 +1145,7 @@ func (e *Engine) jumpLocked(marker specpkg.Marker, target int, brief *string) er
 			return err
 		}
 	} else if text != "" {
-		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(RedoNoteFmt, workflow.Stages[target].Label, text)); err != nil {
+		if _, err := e.store.AppendNote(marker.ID, workflow.RedoNote(target), fmt.Sprintf(RedoNoteFmt, text)); err != nil {
 			return err
 		}
 	}
@@ -1100,15 +1177,21 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	if !ok {
 		return ToolResult{}, errors.New(workflow.ErrOutcomeInvalid)
 	}
-	discover := e.store.HasWorkerReceipt(host, marker.ID, string(specpkg.Scout.Spec().Stage))
-	implement := e.store.HasWorkerReceipt(host, marker.ID, string(specpkg.Implementer.Spec().Stage))
-	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement, saved.ScoutFailures >= workflow.MaxScoutFailures); problem != "" {
+	implemented := marker.Stage != workflow.StageExecute || e.store.HasWorkerReceipt(host, marker.ID, string(specpkg.Implementer.Spec().Stage))
+	if !implemented && e.baseline(marker.ID) != nil {
+		changed, err := e.runFiles(ctx, marker.ID)
+		implemented = err == nil && len(changed) == 0
+	}
+	if problem := workflow.HandoffProblem(marker.Stage, outcome, implemented); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
 	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fastReturnLabel(saved)); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
 	if problem := e.unexplained(marker, p.Markdown); problem != "" {
+		return ToolResult{Text: problem, IsError: true}, nil
+	}
+	if problem := e.commitProblem(ctx, marker, outcome, p.Markdown); problem != "" {
 		return ToolResult{Text: problem, IsError: true}, nil
 	}
 	path, violations, err := e.acceptHandoff(ctx, marker, outcome, p.Markdown)

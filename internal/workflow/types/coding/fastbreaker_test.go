@@ -3,13 +3,15 @@ package coding_test
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -78,8 +80,8 @@ func expectFastTrip(t *testing.T, e *env, id, reason string, target int) workflo
 		t.Fatalf("state after the trip = %+v, want tripped with jump %d", st, target)
 	}
 	brief := fmt.Sprintf(workflow.FastStopBriefFmt, reason, fastStopPath(e, id))
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); !strings.Contains(got, brief) {
-		t.Fatalf("overrides.md = %q, want the trip brief %q", got, brief)
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(target))); !strings.Contains(got, brief) {
+		t.Fatalf("redo note = %q, want the trip brief %q", got, brief)
 	}
 	expectBlock(t, fastToolCall(e), fastStoppedReason(e, id, reason, target))
 	return st
@@ -282,65 +284,53 @@ func TestFastBreakerSettleAfterTripSendsNextAuto(t *testing.T) {
 	e.expectMessage("/workflow-next --auto", true)
 }
 
+// fastGitState is the project before a fast Execute: files Git does not track
+// (?? name) and tracked files changed since the commit ( M name), in git
+// status --porcelain -z form; fail leaves it without Git.
 type fastGitState struct {
-	stash    string
-	status   string
-	diffStat string
-	diffName string
-	fail     bool
+	status string
+	fail   bool
 }
 
 func useFastGit(e *env, state *fastGitState) {
-	testkit.InitGit(e.t, e.project)
-	e.runner.Handler = func(call Call) (coding.Result, error) {
-		if call.Name != "git" || len(call.Args) == 0 {
-			return e.route(call)
+	if state.fail {
+		must(e.t, os.RemoveAll(filepath.Join(e.project, ".git")))
+		return
+	}
+	var commit, changed []string
+	for _, entry := range strings.Split(state.status, "\x00") {
+		if len(entry) < 4 {
+			continue
 		}
-		args := call.Args
-		if len(args) >= 2 && args[0] == "-c" && args[1] == "core.quotePath=false" {
-			args = args[2:]
+		name := entry[3:]
+		path := filepath.Join(e.project, filepath.FromSlash(name))
+		_, err := os.Stat(path)
+		if err != nil {
+			must(e.t, os.WriteFile(path, []byte(name+"\n"), 0o600))
 		}
-		if len(args) == 0 {
-			return e.route(call)
+		if entry[:2] == " M" {
+			if err != nil {
+				commit = append(commit, name)
+			}
+			changed = append(changed, path)
 		}
-		switch {
-		case slices.Equal(args, []string{"stash", "create"}):
-			if state.fail {
-				return coding.Result{Code: 1, Stderr: "cannot stash"}, nil
-			}
-			return OK(state.stash), nil
-		case slices.Equal(args, []string{"rev-parse", "HEAD"}):
-			if state.fail {
-				return coding.Result{Code: 128, Stderr: "not a git repository"}, nil
-			}
-			return OK("head123\n"), nil
-		case args[0] == "status":
-			if state.fail {
-				return coding.Result{Code: 128, Stderr: "not a git repository"}, nil
-			}
-			return OK(state.status), nil
-		case args[0] == "diff" && slices.Contains(args, "--stat"):
-			if state.fail {
-				return coding.Result{Code: 128, Stderr: "bad revision"}, nil
-			}
-			return OK(state.diffStat), nil
-		case args[0] == "diff" && slices.Contains(args, "--name-status"):
-			if state.fail {
-				return coding.Result{Code: 128, Stderr: "bad revision"}, nil
-			}
-			return OK(state.diffName), nil
-		}
-		return e.route(call)
+	}
+	if len(commit) > 0 {
+		testkit.Git(e.t, e.project, append([]string{"add", "--"}, commit...)...)
+		testkit.Git(e.t, e.project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "tracked")
+	}
+	for _, path := range changed {
+		must(e.t, os.WriteFile(path, []byte("changed before the run\n"), 0o600))
 	}
 }
 
 func TestFastExecuteStartCapturesBaseline(t *testing.T) {
 	e := newEnv(t)
-	git := &fastGitState{stash: "stash123\n", status: "?? old.txt\x00 M retry.go\x00"}
+	git := &fastGitState{status: "?? old.txt\x00 M retry.go\x00"}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	data := e.readFile(filepath.Join(e.store.RunDir(id), "fast-baseline.json"))
-	if !strings.Contains(data, `"stash123"`) || !strings.Contains(data, "old.txt") {
-		t.Fatalf("baseline = %q, want the stash ref and the untracked file", data)
+	if !regexp.MustCompile(`"ref":"[0-9a-f]{40}"`).MatchString(data) || !strings.Contains(data, "old.txt") {
+		t.Fatalf("baseline = %q, want the snapshot and the untracked file", data)
 	}
 	if !strings.Contains(data, `"capturedAt"`) {
 		t.Fatalf("baseline = %q, want the capture time", data)
@@ -352,14 +342,10 @@ func TestFastExecuteStartCapturesBaseline(t *testing.T) {
 
 func TestFastStopReportForForcedTrip(t *testing.T) {
 	e := newEnv(t)
-	git := &fastGitState{
-		stash:    "base123\n",
-		status:   "?? old.txt\x00 M retry.go\x00",
-		diffStat: " retry.go | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n",
-		diffName: "M\x00retry.go\x00",
-	}
+	git := &fastGitState{status: "?? old.txt\x00 M retry.go\x00"}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
-	git.status = "?? old.txt\x00?? new.go\x00 M retry.go\x00"
+	must(t, os.WriteFile(filepath.Join(e.project, "retry.go"), []byte("changed in the run\n"), 0o600))
+	must(t, os.WriteFile(filepath.Join(e.project, "new.go"), []byte("package retry\n"), 0o600))
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Model: x\n\nChanged retry.go and added the backoff.\n"), 0o600))
 	must(t, e.store.WriteFile(e.store.ArtifactPath(id, workflow.StageExecute), []byte("Notes: retry.go compiles, the retry test still fails.\n"), 0o600))
@@ -378,7 +364,8 @@ func TestFastStopReportForForcedTrip(t *testing.T) {
 		e.store.ArtifactPath(id, workflow.StagePlan),
 		"## Work already done",
 		"Changed retry.go and added the backoff.",
-		"Baseline: base123",
+		"Baseline: ",
+		"retry.go | 2 +-",
 		"M\tretry.go",
 		"New untracked files since the baseline:\nnew.go",
 		"Notes: retry.go compiles, the retry test still fails.",
@@ -391,14 +378,14 @@ func TestFastStopReportForForcedTrip(t *testing.T) {
 	if strings.Contains(report, "old.txt") {
 		t.Fatalf("fast-stop.md lists a pre-existing untracked file:\n%s", report)
 	}
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); !strings.Contains(got, fastStopPath(e, id)) {
-		t.Fatalf("overrides.md = %q, want the report path", got)
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageDesign))); !strings.Contains(got, fastStopPath(e, id)) {
+		t.Fatalf("redo note = %q, want the report path", got)
 	}
 }
 
 func TestFastStopReportOnAgentControlJump(t *testing.T) {
 	e := newEnv(t)
-	id := startFastExecuteWith(t, e, func() { useFastGit(e, &fastGitState{stash: "base123\n"}) })
+	id := startFastExecuteWith(t, e, func() { useFastGit(e, &fastGitState{}) })
 	brief := "Keep the retry change, then plan the verification."
 	res, err := e.execute("workflow_control", fmt.Sprintf(`{"action":"jump","stage":"plan","brief":%q}`, brief))
 	must(t, err)
@@ -439,7 +426,7 @@ func TestFastStopReportSurvivesGitFailures(t *testing.T) {
 
 func TestFastImplementReportsRespectBaselineCapture(t *testing.T) {
 	e := newEnv(t)
-	id := startFastExecuteWith(t, e, func() { useFastGit(e, &fastGitState{stash: "base123\n"}) })
+	id := startFastExecuteWith(t, e, func() { useFastGit(e, &fastGitState{}) })
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	old := filepath.Join(output, "implement-old.md")
 	stale := time.Now().Add(-2 * time.Hour)
@@ -464,7 +451,7 @@ func TestFastStopReportDetectsBaselineUntrackedChanges(t *testing.T) {
 	for name, data := range map[string]string{edited: "one\n", gone: "two\n", same: "three\n"} {
 		must(t, os.WriteFile(filepath.Join(e.project, name), []byte(data), 0o600))
 	}
-	git := &fastGitState{stash: "base123\n", status: "?? edited.txt\x00?? gone.txt\x00?? same.txt\x00"}
+	git := &fastGitState{status: "?? edited.txt\x00?? gone.txt\x00?? same.txt\x00"}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	must(t, os.WriteFile(filepath.Join(e.project, edited), []byte("changed\n"), 0o600))
 	must(t, os.Remove(filepath.Join(e.project, gone)))
@@ -490,7 +477,7 @@ func TestFastStopReportNotesTruncatedWindow(t *testing.T) {
 	for i := 0; i <= 2000; i++ {
 		fmt.Fprintf(&status, "?? dirty-%04d.txt\x00", i)
 	}
-	git := &fastGitState{stash: "base123\n", status: status.String()}
+	git := &fastGitState{status: status.String()}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
@@ -502,7 +489,7 @@ func TestFastStopReportNotesTruncatedWindow(t *testing.T) {
 
 func TestFastStopReportMismatchedHashAlgorithm(t *testing.T) {
 	e := newEnv(t)
-	git := &fastGitState{stash: "base123\n", status: "?? note.txt\x00"}
+	git := &fastGitState{status: "?? note.txt\x00"}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	path := filepath.Join(e.store.RunDir(id), "fast-baseline.json")
 	var baseline map[string]any
@@ -527,12 +514,10 @@ func fastTool(t *testing.T, e *env, tool string, input map[string]any) {
 
 func TestFastStopReportAttributesShellWindow(t *testing.T) {
 	e := newEnv(t)
-	git := &fastGitState{stash: "base123\n"}
+	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	fastTool(t, e, "bash", map[string]any{"command": "make"})
 	must(t, os.WriteFile(filepath.Join(e.project, "shell.go"), []byte("one\n"), 0o600))
-	git.status = "?? shell.go\x00"
-	git.diffName = "A\x00shell.go\x00"
 	fastTool(t, e, "bash", map[string]any{"command": "make"})
 	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
@@ -543,12 +528,10 @@ func TestFastStopReportAttributesShellWindow(t *testing.T) {
 
 func TestFastStopReportAttributesEditWindow(t *testing.T) {
 	e := newEnv(t)
-	git := &fastGitState{stash: "base123\n"}
+	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	fastTool(t, e, glossaries.Name, map[string]any{"action": "rename", "file_path": "edit.go"})
 	must(t, os.WriteFile(filepath.Join(e.project, "edit.go"), []byte("one\n"), 0o600))
-	git.status = "?? edit.go\x00"
-	git.diffName = "A\x00edit.go\x00"
 	fastTool(t, e, "read", map[string]any{"path": "edit.go"})
 	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
@@ -559,14 +542,12 @@ func TestFastStopReportAttributesEditWindow(t *testing.T) {
 
 func TestFastStopReportAttributesImplementWindow(t *testing.T) {
 	e := newEnv(t)
-	git := &fastGitState{stash: "base123\n"}
+	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Refined the scheduler.\n"), 0o600))
 	fastTool(t, e, "implement_worker", map[string]any{"prompt": "Edit the scheduler"})
 	must(t, os.WriteFile(filepath.Join(e.project, "impl.go"), []byte("one\n"), 0o600))
-	git.status = "?? impl.go\x00"
-	git.diffName = "A\x00impl.go\x00"
 	fastTool(t, e, "read", map[string]any{"path": "impl.go"})
 	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
@@ -577,12 +558,10 @@ func TestFastStopReportAttributesImplementWindow(t *testing.T) {
 
 func TestFastStopReportAttributesMixedWindow(t *testing.T) {
 	e := newEnv(t)
-	git := &fastGitState{stash: "base123\n"}
+	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
 	fastTool(t, e, "bash", map[string]any{"command": "make"})
 	must(t, os.WriteFile(filepath.Join(e.project, "mixed.go"), []byte("one\n"), 0o600))
-	git.status = "?? mixed.go\x00"
-	git.diffName = "A\x00mixed.go\x00"
 	fastTool(t, e, "read", map[string]any{"path": "mixed.go"})
 	must(t, os.WriteFile(filepath.Join(e.project, "mixed.go"), []byte("two\n"), 0o600))
 	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
@@ -595,8 +574,18 @@ func TestFastStopReportAttributesMixedWindow(t *testing.T) {
 
 func TestFastStopReportFallsBackWithoutWindows(t *testing.T) {
 	e := newEnv(t)
-	git := &fastGitState{stash: "base123\n", diffName: "M\x00touched.go\x00M\x00reported.go\x00M\x00other.go\x00"}
-	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
+	names := []string{"touched.go", "reported.go", "other.go"}
+	id := startFastExecuteWith(t, e, func() {
+		useFastGit(e, &fastGitState{})
+		for _, name := range names {
+			must(t, os.WriteFile(filepath.Join(e.project, name), []byte("package retry\n"), 0o600))
+		}
+		testkit.Git(t, e.project, "add", ".")
+		testkit.Git(t, e.project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "files")
+	})
+	for _, name := range names {
+		must(t, os.WriteFile(filepath.Join(e.project, name), []byte("package retry\n\nvar x = 1\n"), 0o600))
+	}
 	must(t, e.store.Remove(filepath.Join(e.store.RunDir(id), "fast-windows.json")))
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Touched reported.go with a new helper.\n"), 0o600))

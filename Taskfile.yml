@@ -1,0 +1,66 @@
+version: '3'
+
+tasks:
+  default:
+    cmds: [task --list]
+
+  build:
+    desc: Build endmin-cli for this machine
+    cmds:
+      - go build -tags kustomize_disable_go_plugin_support ./cmd/endmin-cli
+
+  compact:
+    desc: Build the optimized release binary for this machine without publishing
+    cmds:
+      - goreleaser build --clean --snapshot --single-target --output ./endmin-cli{{exeExt}}
+
+  spec:
+    platforms: [linux]
+    desc: Check that internal/spec depends only on the standard library
+    cmds:
+      - |
+        deps=$(go list -deps -f '{{`{{if not .Standard}}{{.ImportPath}}{{end}}`}}' ./internal/spec) || exit 1
+        extra=$(printf '%s\n' "$deps" | grep -vxF github.com/sonroyaalmerol/endmin-cli/internal/spec || true)
+        if [ -n "$extra" ]; then
+          printf 'Forbidden dependencies in internal/spec\n%s\n' "$extra" >&2
+          exit 1
+        fi
+
+  vet:
+    desc: Run go vet
+    cmds: [go vet ./...]
+
+  test:
+    desc: Run all tests with ACP checks
+    cmds: [go test -count=1 -tags acpcheck ./...]
+
+  test:go-git:
+    desc: Test the pure Go Git backend
+    env:
+      ENDMIN_GIT: go
+    cmds:
+      - go test -count=1 ./internal/gitx/... ./internal/snapshots/... ./internal/codecheck/... ./internal/memory/... ./internal/workflow/... ./internal/llm/... ./core/...
+
+  ci:
+    desc: Run the host build and CI checks
+    cmds:
+      - task: build
+      - task: spec
+      - task: vet
+      - task: test
+      - task: test:go-git
+
+  snapshot:
+    desc: Build and checksum all six release archives locally without publishing
+    cmds:
+      - goreleaser check
+      - goreleaser release --snapshot --clean --parallelism 2
+      - sh scripts/check-archives.sh
+
+  release:
+    desc: Publish the checked-out version tag to GitHub
+    preconditions:
+      - test -n "$GITHUB_TOKEN"
+      - git describe --tags --exact-match --match 'v*' HEAD
+    cmds:
+      - goreleaser release --clean --parallelism 2

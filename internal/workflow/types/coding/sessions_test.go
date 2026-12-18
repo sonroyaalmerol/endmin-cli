@@ -155,9 +155,6 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
 	e.expectNotify("warning", "Cannot advance the workflow: This stage has not saved a handoff yet")
 
-	_, err := e.execute("workflow_handoff", `{"markdown":"# Findings","outcome":"advance"}`)
-	expectError(t, err, workflow.ErrResearchNeedsDiscover)
-	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	res := e.handoff("# Findings", "advance")
 	want := fmt.Sprintf(`Handoff saved: %s. Stop now; endmin-cli applies outcome "advance" automatically when this turn settles.`, e.store.ArtifactPath(id, 0))
 	if res.Text != want || !res.Terminate || res.IsError {
@@ -207,6 +204,7 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	}
 	e.expectStatus("Endmin " + id + ": Execute")
 	e.expectActive("read", "bash", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
+	must(t, os.WriteFile(filepath.Join(e.project, "changed.go"), []byte("package retry\n"), 0o600))
 	_, err = e.execute("workflow_handoff", `{"markdown":"# Executed","outcome":"done"}`)
 	expectError(t, err, workflow.ErrExecuteNeedsImplement)
 	e.handoff("# Blocked on purpose", "blocked")
@@ -762,8 +760,8 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	if res.Text != "Switching to Research when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("jump back = %+v", res)
 	}
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (redo Research) Redo with focus\n" {
-		t.Fatalf("overrides.md = %q", got)
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageResearch))); got != "- Redo with focus\n" {
+		t.Fatalf("redo note = %q", got)
 	}
 	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageResearch {
 		t.Fatalf("jump = %v, want 0", st.Jump)
@@ -822,7 +820,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 		}
 	}
 
-	expectBlock("read", map[string]any{"path": "retry.go"}, workflow.ErrReadResearchBlocked)
+	expectPass("read", map[string]any{"path": "retry.go"})
 	expectBlock("read", map[string]any{"path": researchFile}, workflow.ErrNativeVirtual)
 	expectBlock("read", map[string]any{"path": "@" + researchFile}, workflow.ErrNativeVirtual)
 	expectBlock("read", map[string]any{"path": e.store.ContractPath(0)}, workflow.ErrNativeVirtual)
@@ -838,9 +836,9 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectPass("grep", map[string]any{"path": outsideDir})
 	expectPass("find", map[string]any{"path": outsideDir})
 	expectPass("ls", map[string]any{"path": outsideDir})
-	expectBlock("grep", map[string]any{"path": e.project}, workflow.ErrListResearchBlocked)
+	expectPass("grep", map[string]any{"path": e.project})
 	expectBlock("find", map[string]any{"path": filepath.Dir(e.project)}, workflow.ErrListResearchBlocked)
-	expectBlock("ls", map[string]any{}, workflow.ErrListResearchBlocked)
+	expectPass("ls", map[string]any{})
 	expectBlock("grep", map[string]any{"path": 5}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("bash", map[string]any{"command": "ls"}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("edit", map[string]any{"path": "retry.go"}, workflow.ErrPreExecuteToolBlocked)
@@ -1448,13 +1446,6 @@ func TestGuardrails_ScoutFailureCapResetsOnNewResearchPass(t *testing.T) {
 	}
 }
 
-func TestGuardrails_ScoutBlockedHandoffNeedsDiscoverBeforeCap(t *testing.T) {
-	e := newEnv(t)
-	e.startResearch(startPrompt)
-	_, err := e.execute("workflow_handoff", `{"markdown":"# Blocked","outcome":"blocked"}`)
-	expectError(t, err, workflow.ErrResearchNeedsDiscover)
-}
-
 func TestGuardrails_ScoutCallCapResetsOnNewResearchPass(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
@@ -1694,4 +1685,87 @@ func TestWhatAStageOffersItsGateAllows(t *testing.T) {
 func kickoffText(message string) string {
 	text, _, _ := strings.Cut(message, "\n\n<stage-contract")
 	return text
+}
+
+func TestAnExecuteThatChangedNoFileEndsWithoutTheImplementer(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	e.beginStage()
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	e.beginStage()
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	e.beginStage()
+	if marker := e.marker(); marker.Stage != workflow.StageExecute {
+		t.Fatalf("marker = %+v, want Execute", marker)
+	}
+	if _, err := e.execute("workflow_handoff", `{"markdown":"## Changes\n- none\n## Checks\n- none\n## Deviations\n- none\n## Remaining risks\n- none","outcome":"done"}`); err != nil {
+		t.Fatalf("a done Execute that changed no file was refused: %v", err)
+	}
+}
+
+func TestASmallChangeIsNotRefined(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	for range 3 {
+		e.advanceWithReceipt("advance")
+		e.nextAuto()
+		e.beginStage()
+	}
+	must(t, os.WriteFile(filepath.Join(e.project, "small.go"), []byte("package retry\n\nvar small = 1\n"), 0o600))
+	res, err := e.execute("refine_worker", `{}`)
+	if err != nil || !strings.HasPrefix(res.Text, "Refinement skipped") {
+		t.Fatalf("refine_worker = %+v, %v; want it skipped for a three-line change", res, err)
+	}
+}
+
+func TestARedoNoteGoesOnceTheRedoneStageHandsOff(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	e.beginStage()
+	_, err := e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Look at the retry path too"}`)
+	must(t, err)
+	note := filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageResearch))
+	e.nextAuto()
+	e.beginStage()
+	if got := e.readFile(note); !strings.Contains(got, "Look at the retry path too") {
+		t.Fatalf("redo note = %q", got)
+	}
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	if _, err := e.store.Stat(note); !os.IsNotExist(err) {
+		t.Fatalf("the redo note outlived Research's handoff: %v", err)
+	}
+}
+
+func TestGoingBackFromExecuteTellsTheStageWhatExecuteLeft(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	for range 3 {
+		e.advanceWithReceipt("advance")
+		e.nextAuto()
+		e.beginStage()
+	}
+	must(t, os.WriteFile(filepath.Join(e.project, "backoff.go"), []byte("package retry\n"), 0o600))
+	output := e.store.StageOutput(id, workflow.StageExecute)
+	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("## Changes\n- backoff.go: added the backoff.\n\n## Checks\n- pass\n"), 0o600))
+	_, err := e.execute("workflow_control", `{"action":"jump","stage":"design","brief":"The backoff needs a cap the design never chose"}`)
+	must(t, err)
+	note := e.readFile(filepath.Join(e.store.RunDir(id), workflow.RedoNote(workflow.StageDesign)))
+	for _, want := range []string{"The backoff needs a cap", "Files the run changed so far: backoff.go.", "backoff.go: added the backoff."} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("redo note lacks %q:\n%s", want, note)
+		}
+	}
+	if strings.Contains(note, "## Checks") {
+		t.Fatalf("the record carries more than the pass's changes:\n%s", note)
+	}
 }

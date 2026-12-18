@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -94,10 +95,42 @@ func (c *WebClient) Search(ctx context.Context, query string, count int) (string
 		return "", ErrWebEmptyQuery
 	}
 	count = clampCount(count)
-	if c.env(WebBraveKeyEnv) != "" {
-		return c.braveSearch(ctx, trimmed, count)
+	out, err := c.search(ctx, trimmed, count)
+	// Models write queries as for a search engine with operators: quotes,
+	// OR, site: and the like often find nothing. The plain words may.
+	if errors.Is(err, ErrWebNoResults) {
+		if plain := plainQuery(trimmed); plain != "" && plain != trimmed {
+			if out, err = c.search(ctx, plain, count); err == nil {
+				out = fmt.Sprintf(webPlainFmt, trimmed, plain) + out
+			}
+		}
 	}
-	return c.ddgSearch(ctx, trimmed, count)
+	return out, err
+}
+
+const webPlainFmt = "Nothing matched %q, so these are the results for its plain words, %q:\n\n"
+
+func (c *WebClient) search(ctx context.Context, query string, count int) (string, error) {
+	if c.env(WebBraveKeyEnv) != "" {
+		return c.braveSearch(ctx, query, count)
+	}
+	return c.ddgSearch(ctx, query, count)
+}
+
+// plainQuery is a query without quotes, operators and repeated words.
+func plainQuery(query string) string {
+	var words []string
+	for word := range strings.FieldsSeq(strings.NewReplacer(`"`, " ", "(", " ", ")", " ", "“", " ", "”", " ").Replace(query)) {
+		upper := strings.ToUpper(word)
+		if upper == "OR" || upper == "AND" || upper == "NOT" || strings.Contains(word, ":") || strings.HasPrefix(word, "-") {
+			continue
+		}
+		word = strings.TrimPrefix(word, "+")
+		if word != "" && !slices.Contains(words, word) {
+			words = append(words, word)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 func (c *WebClient) Fetch(ctx context.Context, rawURL string) (text string, err error) {

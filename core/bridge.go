@@ -15,6 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/toolargs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -146,6 +147,8 @@ type bridgeHandler struct {
 	host *Host
 	// deciding keeps the workflow's decisions on calls one at a time.
 	deciding sync.Mutex
+	// schemas are the arguments of the tools last listed, by name.
+	schemas sync.Map
 }
 
 func (b *bridgeHandler) Parallel(name string) bool {
@@ -229,7 +232,11 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 	for _, name := range names {
 		if spec, ok := specs[name]; ok {
 			tools = append(tools, spec)
+			b.schemas.Store(name, spec.InputSchema)
 		}
+	}
+	for _, ext := range b.host.harness.tools {
+		tools = append(tools, ext.spec)
 	}
 	return tools
 }
@@ -238,7 +245,16 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	if ledger := b.host.files.Load(); ledger != nil {
 		ctx = seen.With(ctx, ledger)
 	}
+	if schema, ok := b.schemas.Load(name); ok {
+		args = toolargs.Fit(args, schema.(json.RawMessage))
+	}
+	if err := b.host.hook(ctx, "PreToolUse", name, args, false); err != nil {
+		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
+	}
 	result, err := b.call(ctx, name, args, progress)
+	if hookErr := b.host.hook(ctx, "PostToolUse", name, args, err != nil || result.IsError); hookErr != nil {
+		b.host.log.Warn("post-tool hook", "error", hookErr)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -257,6 +273,19 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 	}
 	if res, busy := b.busy(name); busy {
 		return res, nil
+	}
+	for _, ext := range b.host.harness.tools {
+		if ext.spec.Name == name {
+			callCtx, cancel := context.WithTimeout(ctx, b.host.callBudgetValue())
+			defer cancel()
+			return ext.conn.CallTool(callCtx, ext.remote, args)
+		}
+	}
+	if name == coding.ToolWorkflowHandoff {
+		// A stage does not end before it heard what the user wrote meanwhile.
+		if texts := b.host.takeTyped(b.host.SessionID()); len(texts) > 0 {
+			return coding.MCPResult{IsError: true, Text: fmt.Sprintf(handoffHeldFmt, strings.Join(texts, "\n\n"))}, nil
+		}
 	}
 	if name == WaitToolName {
 		return b.wait(ctx, args, progress)
