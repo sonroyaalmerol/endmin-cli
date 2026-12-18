@@ -10,20 +10,25 @@ import (
 )
 
 // toolSignaturesHead opens the list of tool arguments given to agents, such as
-// agy, that show a model only tool names and make it read a schema file to
-// learn the arguments: one file read, and one turn, per tool otherwise.
-const toolSignaturesHead = "\n\n## Tool arguments\n\nThe arguments of the endmin tools, so you need not read their schema files (? marks an optional one):\n"
+// agy, that show a model only the names of the tools it reaches through
+// call_mcp_tool and make it read a schema file to learn the arguments: one
+// file read, and one turn, per tool otherwise.
+const toolSignaturesHead = "\n\n## Tool arguments\n\nThe arguments of the endmin tools you call through call_mcp_tool, so you need not read their schema files (? marks an optional one):\n"
 
 // maxEnumShown is how many choices of an argument are spelled out.
 const maxEnumShown = 8
 
 func toolSignatures(tools []coding.MCPTool) string {
-	if len(tools) == 0 {
-		return ""
-	}
 	lines := make([]string, 0, len(tools))
 	for _, tool := range tools {
+		// A tool agy loads as a function shows the model its own schema.
+		if tool.Meta.AlwaysLoad {
+			continue
+		}
 		lines = append(lines, "- "+tool.Name+"("+signatureArgs(tool.InputSchema)+")")
+	}
+	if len(lines) == 0 {
+		return ""
 	}
 	return toolSignaturesHead + strings.Join(lines, "\n") + "\n"
 }

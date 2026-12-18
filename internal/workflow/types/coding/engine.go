@@ -430,6 +430,7 @@ type (
 	ModelConfig      = spec.ModelConfig
 	MCPHandler       = llm.MCPHandler
 	MCPTool          = llm.MCPTool
+	MCPToolMeta      = llm.MCPToolMeta
 	MCPResult        = llm.MCPResult
 	MCPServerInfo    = llm.MCPServerInfo
 )
