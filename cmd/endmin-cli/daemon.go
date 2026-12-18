@@ -148,6 +148,7 @@ func serveOnce(args []string) (err error) {
 	}
 	serveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	go servePprof(serveCtx, logger)
 	place := &tailnetPlace{ctx: serveCtx, store: store, agentDir: agentDir, log: logger}
 	defer base.JoinErr(&err, func() error {
 		cancel()
