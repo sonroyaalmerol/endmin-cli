@@ -63,6 +63,7 @@ const (
 	ErrWorkflowQueued         = "A workflow is already queued."
 	ErrTaskInvalid            = "The workflow requires a nonempty task."
 	ErrRecoveryUncommittedFmt = "Not saved: this recovery pass follows an Execute that did not finish, and the run's %d changed files are not committed yet. Hand off advance, or fast with a ## Plan, so Execute can finish them and commit."
+	ErrBlockedWithCommits     = "Not saved: outcome blocked commits nothing, yet this handoff lists commits under ## Commits. If the change is complete and its checks pass, hand off done; if the approach cannot work, drop ## Commits and give the evidence under Remaining risks."
 	NoteTaskLongFmt           = "The task is %d bytes, over its limit of %d. It was accepted as it is; keep the next one within the limit and point to files instead of quoting them."
 	NeedsContextFmt           = "Starting at %s needs context: the findings and decisions it relies on."
 	ErrNoGitHead              = "This workspace has no Git HEAD for the workflow; handle the request directly instead."

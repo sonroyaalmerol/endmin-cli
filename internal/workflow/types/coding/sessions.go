@@ -1164,6 +1164,15 @@ func (e *Engine) unfinishedRecovery(ctx context.Context, marker specpkg.Marker, 
 	return fmt.Sprintf(ErrRecoveryUncommittedFmt, len(files))
 }
 
+// blockedWithCommits keeps an Execute from ending blocked while its handoff
+// lists the commits only a done Execute makes: the two contradict each other.
+func blockedWithCommits(marker specpkg.Marker, outcome workflow.Outcome, markdown string) string {
+	if marker.Stage != workflow.StageExecute || outcome != workflow.OutcomeBlocked || strings.TrimSpace(section(markdown, commitHeading)) == "" {
+		return ""
+	}
+	return ErrBlockedWithCommits
+}
+
 type handoffParams struct {
 	Markdown string `json:"markdown"`
 	Outcome  string `json:"outcome"`
@@ -1199,15 +1208,26 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fastReturnLabel(saved)); problem != "" {
 		return adapter.ToolResult{}, errors.New(problem)
 	}
-	if problem := e.unfinishedRecovery(ctx, marker, saved, outcome); problem != "" {
+	// Every refusal counts toward the cap, so a model that never writes a
+	// handoff the checks take still ends the stage.
+	refuse := func(problem string) (adapter.ToolResult, error) {
+		if e.bumpHandoffReject(marker, attempt) >= handoffRejectCap {
+			return adapter.ToolResult{}, ErrHandoffBudget
+		}
 		return adapter.ToolResult{Text: problem, IsError: true}, nil
 	}
+	if problem := e.unfinishedRecovery(ctx, marker, saved, outcome); problem != "" {
+		return refuse(problem)
+	}
+	if problem := blockedWithCommits(marker, outcome, p.Markdown); problem != "" {
+		return refuse(problem)
+	}
 	if problem := e.unexplained(marker, outcome, p.Markdown); problem != "" {
-		return adapter.ToolResult{Text: problem, IsError: true}, nil
+		return refuse(problem)
 	}
 	problem, commitNote := e.commitProblem(ctx, marker, outcome, p.Markdown)
 	if problem != "" {
-		return adapter.ToolResult{Text: problem, IsError: true}, nil
+		return refuse(problem)
 	}
 	violations, err := e.gateHandoff(ctx, marker, outcome, p.Markdown)
 	if err != nil {

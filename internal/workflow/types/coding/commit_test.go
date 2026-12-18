@@ -235,3 +235,17 @@ func TestARecoveryPassCannotEndARunWithUncommittedChanges(t *testing.T) {
 		t.Fatalf("a first Research may end the run: %q", got)
 	}
 }
+
+func TestABlockedExecuteCannotListCommits(t *testing.T) {
+	execute := spec.Marker{ID: "run-x", Stage: workflow.StageExecute}
+	listed := "## Changes\nAll steps done.\n\n## Commits\n- refactor: nest packages | internal/\n"
+	if got := blockedWithCommits(execute, workflow.OutcomeBlocked, listed); got != ErrBlockedWithCommits {
+		t.Fatalf("blocked with commits = %q", got)
+	}
+	if got := blockedWithCommits(execute, workflow.OutcomeDone, listed); got != "" {
+		t.Fatalf("done with commits = %q", got)
+	}
+	if got := blockedWithCommits(execute, workflow.OutcomeBlocked, "## Changes\nStuck.\n"); got != "" {
+		t.Fatalf("blocked without commits = %q", got)
+	}
+}
