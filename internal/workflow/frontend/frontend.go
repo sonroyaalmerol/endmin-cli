@@ -11,6 +11,7 @@ package frontend
 import (
 	_ "embed"
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"io/fs"
 	"maps"
 	"os"
@@ -24,10 +25,17 @@ import (
 )
 
 //go:embed frontend.md
-var rules string
+var rulesText string
 
 //go:embed fresh.md
-var freshRules string
+var freshText string
+
+// rules are what a model is told before it works on UI; freshRules follow
+// for a project with no UI of its own yet.
+var (
+	rules      = prompt.New("frontend/frontend.md", rulesText)
+	freshRules = prompt.New("frontend/fresh.md", freshText)
+)
 
 // Components are what a component library is expected to have.
 var Components = []string{
@@ -231,7 +239,7 @@ func (p Project) Guidance(task string) string {
 		return ""
 	}
 	var b base.TextBuffer
-	b.Add(rules)
+	b.Add(rules.Text().String())
 	b.Add("\n### What the project has\n\n")
 	if len(p.Libraries) > 0 {
 		b.Add("Component libraries it depends on: " + strings.Join(p.Libraries, ", ") + ". Use their components.\n")
@@ -257,7 +265,7 @@ func (p Project) Guidance(task string) string {
 		}
 	}
 	if p.Fresh(task) {
-		b.Add("\n" + freshRules + "\nComponents the project has none of its own for: " + strings.Join(p.Missing(), ", ") + ".\n")
+		b.Add("\n" + freshRules.Text().String() + "\nComponents the project has none of its own for: " + strings.Join(p.Missing(), ", ") + ".\n")
 	}
 	return b.String()
 }

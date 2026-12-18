@@ -53,7 +53,7 @@ func TestImplementersAndThePrimaryKnowTheRules(t *testing.T) {
 	if prompt := coding.ImplementerPrompt("task", "plan", "step"); !strings.Contains(prompt, rule) {
 		t.Fatal("the implementer is not told the rules")
 	}
-	if !strings.Contains(coding.Type().Prompt, rule) {
+	if !strings.Contains(coding.Type().Prompt.String(), rule) {
 		t.Fatal("the primary model is not told the rules")
 	}
 }

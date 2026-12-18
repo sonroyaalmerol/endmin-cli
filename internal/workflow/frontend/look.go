@@ -3,6 +3,8 @@ package frontend
 import (
 	"encoding/json"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -68,6 +70,6 @@ func (l *Look) Check() error {
 	l.asked = true
 	files := l.changed[:min(len(l.changed), 5)]
 	return errors.Join(ErrNotSeen, errors.New("changed: "+strings.Join(files, ", ")+
-		". Start the app, open the changed pages with the browser tool, and take screenshots at widths 1280 and 390. Judge them as a designer would, fix what is wrong, look again, and then submit. "+
+		". Start the app, open the changed pages with the browser tool, and take screenshots at widths "+strconv.Itoa(browser.DesktopWidth)+" and "+strconv.Itoa(browser.PhoneWidth)+". Judge them as a designer would, fix what is wrong, look again, and then submit. "+
 		"Only if it truly cannot be run or opened, submit again with the exact error you got"))
 }

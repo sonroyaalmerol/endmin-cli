@@ -162,7 +162,7 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 func (h *Host) useType(wt Type, driver Driver) Driver {
 	prompt := h.opts.SystemPrompt
 	if prompt == "" {
-		prompt = wt.Prompt
+		prompt = wt.Prompt.String()
 	}
 	sets := wt.ToolSets
 	if sets == nil {

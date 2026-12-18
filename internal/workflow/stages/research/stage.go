@@ -5,7 +5,11 @@
 // it, so it depends on nothing.
 package research
 
-import _ "embed"
+import (
+	_ "embed"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+)
 
 const (
 	// Name identifies the stage in run state, handoff schemas and tools.
@@ -16,7 +20,10 @@ const (
 	Artifact = "research.md"
 )
 
-// Contract is the stage contract the model reads when the stage starts.
+// contract is the stage contract the model reads when the stage starts.
 //
 //go:embed CONTEXT.md
-var Contract string
+var contract string
+
+// Contract is the stage contract as a prompt source.
+var Contract = prompt.New("stages/research/CONTEXT.md", contract)

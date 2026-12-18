@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -96,7 +97,7 @@ func (b *Browser) Tool() toolloop.Tool {
 				`"ref":{"type":"string","description":"click, fill, select, press: the element's ref from the last snapshot; snapshot, screenshot: only this element's part"},` +
 				`"text":{"type":"string","description":"fill: the text to type; wait: the text to wait for"},` +
 				`"values":{"type":"array","items":{"type":"string"},"description":"select: the options to choose"},` +
-				`"width":{"type":"integer","minimum":320,"maximum":2560,"description":"open, screenshot: the page's width in pixels, such as 1280 for a desktop or 390 for a phone"},` +
+				`"width":{"type":"integer","minimum":320,"maximum":2560,"description":"open, screenshot: the page's width in pixels, such as ` + strconv.Itoa(DesktopWidth) + ` for a desktop or ` + strconv.Itoa(PhoneWidth) + ` for a phone"},` +
 				`"theme":{"type":"string","enum":["light","dark"],"description":"open, screenshot: the color scheme the page is asked for"},` +
 				`"key":{"type":"string","description":"press: a key such as Enter or Control+A"},` +
 				`"submit":{"type":"boolean","description":"fill: press Enter after typing"}}}`),

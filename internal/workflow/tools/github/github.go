@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -33,8 +34,8 @@ const Name = "github"
 const maxText = 20000
 
 // Prompt tells a model when to use the tool.
-const Prompt = "\n\nGitHub: the github tool works on GitHub as the user: it opens pull requests, shows why checks fail, and reads and changes anything else its REST API has. " +
-	"Use it rather than gh, curl or a web page; it needs neither a program nor a token, and asks the user to sign in when that is due. git push and clone sign in by themselves the same way."
+var Prompt = prompt.New("tools/github", "GitHub: the github tool works on GitHub as the user: it opens pull requests, shows why checks fail, and reads and changes anything else its REST API has. "+
+	"Use it rather than gh, curl or a web page; it needs neither a program nor a token, and asks the user to sign in when that is due. git push and clone sign in by themselves the same way.")
 
 var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 	`"action":{"type":"string","enum":["open_pull_request","checks","api"],"description":` +
@@ -50,7 +51,7 @@ var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"req
 
 // Lending gives every workflow the tool.
 func Lending() adapter.Lending {
-	return adapter.Lending{Tool: Tool, Prompt: Prompt}
+	return adapter.Lending{Tool: Tool, Prompt: Prompt.Text()}
 }
 
 type args struct {

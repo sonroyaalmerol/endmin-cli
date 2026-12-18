@@ -2,6 +2,7 @@ package coding
 
 import (
 	"embed"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"io/fs"
 	"sync"
 
@@ -14,26 +15,30 @@ import (
 // Name identifies the coding workflow in settings and run state.
 const Name = "coding"
 
-// prompt is the routing system prompt of every coding session.
-//
 //go:embed prompt.md
-var prompt string
+var routing string
 
-// workers holds the briefs of the coding workflow's worker sessions.
-//
+// routingPrompt is the routing system prompt of every coding session.
+var routingPrompt = prompt.New("coding/prompt.md", routing)
+
 //go:embed workers
 var workers embed.FS
 
-// Contracts is the coding workflow's contract tree: the four stage contracts
-// and its worker briefs, laid out as the run store serves them.
-var Contracts = sync.OnceValue(func() fs.FS {
+// workerBriefs are the briefs of the coding workflow's worker sessions.
+var workerBriefs = func() map[string]*prompt.Source {
 	briefs, err := fs.Sub(workers, "workers")
 	if err != nil {
 		panic(err) // the embedded folder is always there
 	}
-	tree, err := workflow.ContractFS(workflow.Stages[:], briefs)
+	return prompt.NewFS("coding/workers", briefs)
+}()
+
+// Contracts is the coding workflow's contract tree: the four stage contracts
+// and its worker briefs, laid out as the run store serves them.
+var Contracts = sync.OnceValue(func() fs.FS {
+	tree, err := workflow.ContractFS(workflow.Stages[:], workerBriefs)
 	if err != nil {
-		panic(err) // reading embedded files cannot fail
+		panic(err) // every prompt renders: the prompt tests make sure
 	}
 	return tree
 })
@@ -45,7 +50,7 @@ func Type() adapter.Type {
 		Name:        Name,
 		Title:       "Coding",
 		Description: "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops.",
-		Prompt:      prompt + "\n" + codecheck.Rules,
+		Prompt:      prompt.Join(routingPrompt.Text(), codecheck.Rules.Text()),
 		Contracts:   Contracts(),
 		Describe:    Describe,
 		Tools:       ExposedToolNames(),

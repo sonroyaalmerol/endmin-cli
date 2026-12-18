@@ -115,7 +115,7 @@ func (s *Studio) files(ctx context.Context, d *drawing) ([]file, string, error) 
 	if !d.logo() {
 		return files, "", nil
 	}
-	sizes := []int{16, 32, 48, 180, 192, 512}
+	sizes := []int{SmallestIcon, 32, 48, 180, 192, 512}
 	pictures := make([]picture, len(sizes))
 	for i, size := range sizes {
 		pictures[i] = picture{mark, size, size}

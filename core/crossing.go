@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"slices"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -42,7 +43,7 @@ func borrowing(t Type, lent []adapter.Lending) Type {
 		spec := l.Tool(adapter.Deps{}).Spec
 		specs = append(specs, spec)
 		t.Tools = append(t.Tools, spec.Name)
-		t.Prompt += l.Prompt
+		t.Prompt = prompt.Join(t.Prompt, l.Prompt)
 		t.Description += l.Purpose
 	}
 	describe := t.Describe

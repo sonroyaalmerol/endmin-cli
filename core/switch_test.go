@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -77,7 +78,7 @@ func withOpsType(t *testing.T) *opsDriver {
 		Name:        "ops",
 		Title:       "Ops",
 		Description: "Operating servers and services.",
-		Prompt:      opsPrompt,
+		Prompt:      prompt.New("test/ops", opsPrompt).Text(),
 		Describe:    func(spec.ModelConfig) adapter.Description { return adapter.Description{} },
 		New:         func(adapter.Deps) (adapter.Driver, error) { return driver, nil },
 	}}

@@ -21,9 +21,8 @@ import (
 // model asks for the next with read_more.
 
 const (
-	// pageBytes is how much of a result one part holds, with room left for
-	// what is said around it under agy's 10 KiB.
-	pageBytes = 9000
+	// pageBytes is how much of a result one part holds.
+	pageBytes = workflow.ReadMorePartBytes
 	// keptResults is how many long results wait for their next parts.
 	keptResults = 16
 

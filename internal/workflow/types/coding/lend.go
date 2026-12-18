@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"strings"
 	"sync"
 
@@ -18,10 +19,6 @@ import (
 const TaskName = "coding_task"
 
 const (
-	lentPrompt = "\n\n## Changes to the project's code\n\n" +
-		"When the work needs a change in the project's own files, such as its Dockerfile, its manifests or Helm chart in the repository, its configuration or a fix in its code, hand it to coding_task instead of editing the files yourself. " +
-		"A coding worker makes the change by the rules of the coding workflow and runs the checks you name; /undo takes it back. Give it the whole change and how to check it. " +
-		"For a feature or a larger change, suggest that the user switch to the coding workflow with /switch-workflow coding; what this session did goes along."
 	lentPurpose      = " Small changes to the project's own files that the work needs, such as its Dockerfile or manifests, are made from here too; features are coding work."
 	lentInstructions = "Make the whole change of the task above in the project, then run the checks it names."
 	lentDescription  = "Hand a change of the project's own files to a coding worker: its Dockerfile, manifests or chart in the repository, configuration, or a fix in its code. It edits the working tree, runs the checks you name, and reports Changes and Checks; /undo takes it back."
@@ -29,9 +26,14 @@ const (
 
 var lentSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task"],"properties":{"task":{"type":"string","description":"The whole change: what, where, why, and how to check it. The worker sees nothing else."}}}`)
 
+var lentPrompt = prompt.New("coding/lend", "## Changes to the project's code\n\n"+
+	"When the work needs a change in the project's own files, such as its Dockerfile, its manifests or Helm chart in the repository, its configuration or a fix in its code, hand it to {{tool \"coding_task\"}} instead of editing the files yourself. "+
+	"A coding worker makes the change by the rules of the coding workflow and runs the checks you name; /undo takes it back. Give it the whole change and how to check it. "+
+	"For a feature or a larger change, suggest that the user switch to the coding workflow with /switch-workflow coding; what this session did goes along.")
+
 // Lending is what coding does for sessions of other workflows.
 func Lending() *adapter.Lending {
-	return &adapter.Lending{Tool: lent, Prompt: lentPrompt, Purpose: lentPurpose}
+	return &adapter.Lending{Tool: lent, Prompt: lentPrompt.Text(), Purpose: lentPurpose}
 }
 
 // lent is coding_task: one implementation pass without a run, in the

@@ -11,6 +11,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"io/fs"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
@@ -37,7 +38,7 @@ type Type struct {
 	// reads when it decides whether a request fits another type better.
 	Description string
 	// Prompt is the routing system prompt every session of this type starts with.
-	Prompt string
+	Prompt prompt.Text
 	// Contracts is the tree the run store serves to the type's sessions; build
 	// it with workflow.ContractFS.
 	Contracts fs.FS
@@ -65,7 +66,7 @@ type Lending struct {
 	// {"task": "..."}; the host adds what the session knows to the task.
 	Tool func(Deps) Tool
 	// Prompt tells the borrowing model when to use it.
-	Prompt string
+	Prompt prompt.Text
 	// Purpose says, in a sentence for the router, what work the borrowing
 	// type can now do without a switch.
 	Purpose string
@@ -202,6 +203,12 @@ var nativeToolNames = map[string]string{
 	"run_shell_command":          "bash",
 	"run_command":                "bash",
 	"shell":                      "bash",
+}
+
+func init() {
+	for alias, kind := range nativeToolNames {
+		prompt.Tools(alias, kind)
+	}
 }
 
 // NativeToolName is the kind of an agent's built-in tool, such as bash for

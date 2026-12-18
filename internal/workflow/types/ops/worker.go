@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"os"
 	"strings"
 	"time"
@@ -26,22 +27,29 @@ const (
 	workerDeadline = 45 * time.Minute
 )
 
-// workerPrompt is what every technician is told; the platform notes follow.
-//
 //go:embed worker.md
-var workerPrompt string
+var workerText string
 
 //go:embed platforms/linux.md
-var linuxNotes string
+var linuxText string
 
 //go:embed platforms/windows.md
-var windowsNotes string
+var windowsText string
 
 //go:embed platforms/network.md
-var networkNotes string
+var networkText string
 
 //go:embed platforms/kubernetes.md
-var kubernetesNotes string
+var kubernetesText string
+
+// workerPrompt is what every technician is told; the platform notes follow.
+var (
+	workerPrompt    = prompt.New("ops/worker.md", workerText)
+	linuxNotes      = prompt.New("ops/platforms/linux.md", linuxText)
+	windowsNotes    = prompt.New("ops/platforms/windows.md", windowsText)
+	networkNotes    = prompt.New("ops/platforms/network.md", networkText)
+	kubernetesNotes = prompt.New("ops/platforms/kubernetes.md", kubernetesText)
+)
 
 // technicians are the workers, one for each platform a survey can find.
 var technicians = worker.Team{

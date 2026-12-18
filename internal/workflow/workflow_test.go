@@ -7,12 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -639,9 +643,24 @@ func TestGuardrails_IsVague(t *testing.T) {
 }
 
 // testWorkers stands in for a workflow type's worker briefs.
-var testWorkers = fstest.MapFS{
+var testWorkers = prompt.NewFS("test/workers", fstest.MapFS{
 	"discover.md": &fstest.MapFile{Data: []byte("discover brief\n"), Mode: 0o644},
 	"review.md":   &fstest.MapFile{Data: []byte("review brief\n"), Mode: 0o644},
+})
+
+// These tests link no workflow type, which registers the tools the stage
+// contracts name; the prompt tests of core check those against the real ones.
+func init() {
+	named := regexp.MustCompile(`\{\{tool "([^"]+)"\}\}`)
+	for _, stage := range Stages {
+		raw, err := os.ReadFile(filepath.Join("stages", stage.Name, "CONTEXT.md"))
+		if err != nil {
+			panic(err)
+		}
+		for _, m := range named.FindAllStringSubmatch(string(raw), -1) {
+			prompt.Tools(m[1])
+		}
+	}
 }
 
 // testContracts is a contract tree laid out the way a workflow type hands it
@@ -659,7 +678,7 @@ func embeddedContracts(t *testing.T) map[string][]byte {
 	t.Helper()
 	out := make(map[string][]byte)
 	for name, file := range testWorkers {
-		out["workers/"+name] = file.Data
+		out["workers/"+name] = []byte(file.Text().String())
 	}
 	return out
 }
@@ -730,19 +749,20 @@ func TestOpenUpgradesStockBriefsAndKeepsEditedOnes(t *testing.T) {
 	shippedBriefs = map[string][]string{brief: {briefHash(legacy)}}
 	t.Cleanup(func() { shippedBriefs = saved })
 
-	upgraded := fstest.MapFS{
+	upgradedFS := fstest.MapFS{
 		"discover.md": &fstest.MapFile{Data: []byte("discover brief, upgraded\n"), Mode: 0o644},
-		"review.md":   testWorkers["review.md"],
+		"review.md":   &fstest.MapFile{Data: []byte("review brief\n"), Mode: 0o644},
 	}
+	upgraded := prompt.NewFS("test/upgraded", upgradedFS)
 	cases := []struct {
 		name   string
 		before fs.FS
 		stored []byte
 		want   []byte
 	}{
-		{name: "seeded stock copy", before: testContracts(t), want: upgraded["discover.md"].Data},
+		{name: "seeded stock copy", before: testContracts(t), want: upgradedFS["discover.md"].Data},
 		{name: "edited seeded copy", before: testContracts(t), stored: []byte("custom"), want: []byte("custom")},
-		{name: "unrecorded shipped copy", stored: legacy, want: upgraded["discover.md"].Data},
+		{name: "unrecorded shipped copy", stored: legacy, want: upgradedFS["discover.md"].Data},
 		{name: "unrecorded edited copy", stored: []byte("custom"), want: []byte("custom")},
 	}
 	for _, tc := range cases {

@@ -121,7 +121,7 @@ func TestMistakesSayWhatToDoInstead(t *testing.T) {
 
 func TestEveryWorkflowGetsTheTool(t *testing.T) {
 	lending := Lending()
-	if lending.Tool(adapter.Deps{}).Spec.Name != Name || !strings.Contains(lending.Prompt, "rfc tool") {
+	if lending.Tool(adapter.Deps{}).Spec.Name != Name || !strings.Contains(lending.Prompt.String(), "rfc tool") {
 		t.Fatal("the lending does not carry the tool")
 	}
 }

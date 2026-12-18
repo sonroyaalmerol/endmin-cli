@@ -289,30 +289,10 @@ func bridgeToolName(value string) (string, bool) {
 	return "", false
 }
 
-var agyNativeTools = []string{
-	"read_file",
-	"run_command",
-	"update_steps",
-	"send_message",
-	"schedule",
-	"invoke_subagent",
-	"define_subagent",
-	"manage_subagents",
-	"write_file",
-	"edit_file",
-	"search_web",
-	"run_workflow",
-	"swarm",
-	"ask_question",
-	"generate_image",
-}
-
-var agyResidualTools = []string{"manage_task", "list_resources", "read_resource"}
-
 func nativeAgyTool(call acp.ToolCallUpdate) (string, bool) {
 	for _, candidate := range []string{call.Name, call.Title} {
 		name := normalizeAgyTool(candidate)
-		if name != "" && slices.Contains(agyNativeTools, name) {
+		if name != "" && slices.Contains(agent.AgyNativeTools, name) {
 			return name, true
 		}
 	}
@@ -322,7 +302,7 @@ func nativeAgyTool(call acp.ToolCallUpdate) (string, bool) {
 func residualAgyTool(call acp.ToolCallUpdate) string {
 	for _, candidate := range []string{call.Name, call.Title} {
 		name := normalizeAgyTool(candidate)
-		if name != "" && slices.Contains(agyResidualTools, name) {
+		if name != "" && slices.Contains(agent.AgyResidualTools, name) {
 			return name
 		}
 	}

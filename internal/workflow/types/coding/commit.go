@@ -25,7 +25,7 @@ const (
 
 	// commitLines is the most changed lines a commit may have, so that a
 	// person reads it at once; a single file that is larger goes alone.
-	commitLines = 400
+	commitLines = workflow.CommitLines
 
 	commitHeading     = "Commits"
 	commitFormat      = "one line per commit under ## Commits, in the order to commit them: `- <message> | <file>, <file>`, with the message written like the repository's recent commits. An entry may be a directory (`internal/ui/`) or a glob (`internal/*/doc.go`) for every changed file under it; a file named outright goes in its own commit, and otherwise the narrowest entry takes it"

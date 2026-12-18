@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"image"
 	"os"
 	"path/filepath"
@@ -31,7 +32,10 @@ const (
 )
 
 //go:embed guide.md
-var guide string
+var guideText string
+
+// guide is how to draw a mark, told before a model draws one.
+var guide = prompt.New("design/guide.md", guideText)
 
 var aboutDesign = regexp.MustCompile(`(?i)\b(logos?|logotypes?|wordmarks?|lockups?|monograms?|favicons?|brand(ing)?( mark| identity| assets?)?|app icons?|icon set|svg|vector (art|graphics?|drawings?)|emblems?|mascots?)\b`)
 
@@ -41,7 +45,7 @@ func Guidance(task string) string {
 	if !aboutDesign.MatchString(task) {
 		return ""
 	}
-	return strings.TrimSpace(guide)
+	return strings.TrimSpace(guide.Text().String())
 }
 
 // Deps are what the tool needs.
@@ -234,7 +238,7 @@ func (s *Studio) draw(ctx context.Context, specs []Spec) (string, []llm.Image, e
 	}
 	if s.deps.Teach && !s.taught {
 		s.taught = true
-		text.Add("\n" + strings.TrimSpace(guide) + "\n")
+		text.Add("\n" + strings.TrimSpace(guide.Text().String()) + "\n")
 	}
 	text.Add("\nNow judge the picture. Start with the 16 pixel version: can you tell what it is? ")
 	if len(drawings) > 1 {

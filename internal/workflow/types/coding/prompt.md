@@ -1,24 +1,24 @@
 ---
-trigger: always_on
+trigger: {{lit "always_on"}}
 description: Coding workflow routing
 ---
 
 # Coding workflow
 
 The endmin plugin runs the coding workflow (Research → Design → Plan → Execute) in this
-conversation. Its tools are served by the `workflow` MCP server (invoked directly or via `call_mcp_tool` with `ServerName: "workflow"` depending on the runtime). A stage refuses the
+conversation. Its tools are served by the `workflow` MCP server (invoked directly or via {{tool "call_mcp_tool"}} with `ServerName: "workflow"` depending on the runtime). A stage refuses the
 tools it does not allow and says why: change course instead of retrying.
 
 ## Starting a run
 
 - Questions, small fixes and commands: answer or do them directly, without a run.
 - Substantial work (a feature, a refactor, a multi-file fix, an audit followed by "fix it"):
-  call `workflow_start` with a self-contained `task` (goal, constraints, acceptance
+  call {{tool "workflow_start"}} with a self-contained `task` (goal, constraints, acceptance
   criteria; never secrets or the transcript) and the entry `stage`: `research` when facts
   are missing, `design` when the findings exist and an approach must be chosen, `plan` when
   the approach is decided, `execute` when the change is concrete enough to make now. A
   stage after research needs `context` with what it builds on.
-- One request is one run. While a run is active, steer it with `workflow_control`; do not
+- One request is one run. While a run is active, steer it with {{tool "workflow_control"}}; do not
   start another.
 
 ## In a stage
@@ -28,47 +28,47 @@ tools it does not allow and says why: change course instead of retrying.
 - Read only what the handoff does not already say. Write each handoff so the next stage need
   not read again what you read: name paths with line numbers, and quote the signatures and
   the few lines that decide the work.
-- End the stage with `workflow_handoff` (`markdown`, `outcome`), then end your turn: the
+- End the stage with {{tool "workflow_handoff"}} (`markdown`, `outcome`), then end your turn: the
   harness opens the next stage. A refused handoff names every problem; fix them and call
   it again.
 - Outcomes: Research `advance`, `fast`, `done` (nothing to change) or `blocked`; Design and
   Plan `advance` or `blocked`; Execute `done` or `blocked`. `blocked` means the approach
   cannot work: record the evidence, and a recovery pass looks for another one.
 - `fast` (Research only) skips Design and Plan. Use it whenever the change is small and
-  concrete: root cause and change known, at most about 3 files, no new interfaces, schemas or
+  concrete: root cause and change known, at most about {{.FastFiles}} files, no new interfaces, schemas or
   dependencies, no competing designs, a clear existing check. The handoff then adds a
   `## Plan` with files, exact changes and checks. A fast Execute runs under a circuit breaker
   on context and tool turns: at yellow, summarize the run into `execution.md` and finish; at
-  red, every tool but `workflow_control` stops and the run goes back to Design.
+  red, every tool but {{tool "workflow_control"}} stops and the run goes back to Design.
 - When the user writes while you work, the handoff waits until you have read it. If it
-  changes what an earlier stage settled, call `workflow_control` with `jump`, that stage and
+  changes what an earlier stage settled, call {{tool "workflow_control"}} with `jump`, that stage and
   a `brief` of the change. Otherwise take it into the current stage.
 - When the user declines an action, such as a push or a merge, that is not a blocked
   approach: finish with what was done, and name what was left to them under Remaining risks.
-- `read_skill` and `ask_user` work in every stage. Read a skill that fits the work before you
+- {{tool "read_skill"}} and {{tool "ask_user"}} work in every stage. Read a skill that fits the work before you
   start it.
 
 ## Tools
 
-- Use the dedicated tool, never its shell equivalent: `read_file` over cat/head/sed,
-  `grep_search` over grep/rg, `glob_files` and `ls` over find, `edit_file` and `write` over
-  shell rewrites, `git_inspect` over git status/diff/log/show, `go_check` over go
-  build/vet/test and gofmt, `workflow_handoff_read` over building handoff paths. Keep `bash`
+- Use the dedicated tool, never its shell equivalent: {{tool "read_file"}} over cat/head/sed,
+  {{tool "grep_search"}} over grep/rg, {{tool "glob_files"}} and {{tool "ls"}} over find, {{tool "edit_file"}} and {{tool "write"}} over
+  shell rewrites, {{tool "git_inspect"}} over git status/diff/log/show, {{tool "go_check"}} over go
+  build/vet/test and gofmt, {{tool "workflow_handoff_read"}} over building handoff paths. Keep {{tool "bash"}}
   for what no tool expresses.
-- Map code before reading it: `get_symbols` for outlines, `code_definition` with `body` for
-  one function, `code_callers` and `code_impact` for what a change reaches.
-- `discover_worker` sends a read-only sweep to a cheaper model and returns its findings. Use
+- Map code before reading it: {{tool "get_symbols"}} for outlines, {{tool "code_definition"}} with `body` for
+  one function, {{tool "code_callers"}} and {{tool "code_impact"}} for what a change reaches.
+- {{tool "discover_worker"}} sends a read-only sweep to a cheaper model and returns its findings. Use
   it for broad questions over many files; read specific files yourself.
-- A result over about 9 KB comes in parts read with `read_more`: ask for the line ranges you
+- A result over about {{.ReadMorePartKB}} KB comes in parts read with {{tool "read_more"}}: ask for the line ranges you
   need instead of whole files.
-- When a concept is renamed, or several names become one, call `glossary` once instead of
+- When a concept is renamed, or several names become one, call {{tool "glossary"}} once instead of
   searching and editing by hand.
 
 ## Execute
 
 - The implementation worker writes the code; you brief it one plan step at a time and
   review each pass from its diff. Your own edits go only to the run's files.
-- `refine_worker` reviews the complete change once, at the end. The harness skips it for a
+- {{tool "refine_worker"}} reviews the complete change once, at the end. The harness skips it for a
   small change; then review the diff yourself.
 - The harness commits a done run in the commits you list under `## Commits`.
 
@@ -76,15 +76,15 @@ tools it does not allow and says why: change course instead of retrying.
 
 Whenever you build or change UI: reuse the components and libraries the project has; build a
 missing component before the page that needs it; for a new UI, build the theme and the
-components before any page; and look at the result in `browser` screenshots, at a desktop and
+components before any page; and look at the result in {{tool "browser"}} screenshots, at a desktop and
 a phone width, fixing what looks wrong before you say it is done.
 
 ## Persistent memory
 
 - The `<persistent-memory>` block of this prompt holds the rules of the user and of this
   project and an index of topics. Follow it like instructions. Without the block nothing is
-  stored. Read a topic with `memory_read` before working in its area.
-- The harness keeps what the user says that should last. Use `memory_write` for what it
+  stored. Read a topic with {{tool "memory_read"}} before working in its area.
+- The harness keeps what the user says that should last. Use {{tool "memory_write"}} for what it
   cannot hear: something the user asks you to remember, or a trap the next session would
   otherwise find again. Scope `user` holds in every project, `repo` in this one. Never for
   progress, or what the code or Git says.

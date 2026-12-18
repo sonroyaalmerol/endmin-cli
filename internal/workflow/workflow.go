@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"io/fs"
 	"path"
 	"path/filepath"
@@ -49,7 +50,7 @@ type StageSpec struct {
 	Label    string
 	Folder   string
 	Artifact string
-	Contract string
+	Contract *prompt.Source
 }
 
 // Stages is the stage sequence the run store, run state and stage indices
@@ -67,7 +68,7 @@ var StageNames = []string{research.Name, design.Name, plan.Name, execute.Name}
 
 // numbered places a stage at position n of a sequence: its folder is the
 // two-digit position and the stage name, such as 01_research.
-func numbered(n int, name, label, artifact, contract string) StageSpec {
+func numbered(n int, name, label, artifact string, contract *prompt.Source) StageSpec {
 	return StageSpec{
 		Name:     name,
 		Label:    label,
@@ -78,28 +79,25 @@ func numbered(n int, name, label, artifact, contract string) StageSpec {
 }
 
 // ContractFS lays out the contracts a run store serves to a workflow's
-// sessions: stages/<folder>/CONTEXT.md for each stage, and the worker briefs
-// under workers/. workers may be nil when the workflow has none.
-func ContractFS(stages []StageSpec, workers fs.FS) (fs.FS, error) {
+// sessions, rendered: stages/<folder>/CONTEXT.md for each stage, and the
+// worker briefs under workers/.
+func ContractFS(stages []StageSpec, workers map[string]*prompt.Source) (fs.FS, error) {
 	tree := fstest.MapFS{}
 	for _, stage := range stages {
-		tree[path.Join("stages", stage.Folder, "CONTEXT.md")] = &fstest.MapFile{Data: []byte(stage.Contract), Mode: 0o644}
-	}
-	if workers == nil {
-		return tree, nil
-	}
-	err := fs.WalkDir(workers, ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		data, err := fs.ReadFile(workers, name)
+		text, err := stage.Contract.Render()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		tree[path.Join("workers", name)] = &fstest.MapFile{Data: data, Mode: 0o644}
-		return nil
-	})
-	return tree, err
+		tree[path.Join("stages", stage.Folder, "CONTEXT.md")] = &fstest.MapFile{Data: []byte(text), Mode: 0o644}
+	}
+	for name, brief := range workers {
+		text, err := brief.Render()
+		if err != nil {
+			return nil, err
+		}
+		tree[path.Join("workers", name)] = &fstest.MapFile{Data: []byte(text), Mode: 0o644}
+	}
+	return tree, nil
 }
 
 var runIDPattern = regexp.MustCompile(`^run-[A-Za-z0-9]{6}$`)
@@ -534,6 +532,10 @@ const TodoTool = "todo"
 
 // ReadMoreTool reads the next part of a tool result that came in parts.
 const ReadMoreTool = "read_more"
+
+// ReadMorePartBytes is how much of a long result one part holds, read with
+// read_more, with room left for what is said around it under agy's 10 KiB.
+const ReadMorePartBytes = 9000
 
 // designQuestions is how many questions the Design stage may ask the user in
 // one pass: enough for the choices that shape a design, too few to make the

@@ -40,10 +40,10 @@ func TestEveryWorkflowBorrowsWhatTheOthersLend(t *testing.T) {
 				t.Errorf("%s offers %v, without %s", name, names, want)
 			}
 		}
-		if !strings.Contains(typ.Prompt, "rfc tool") {
+		if !strings.Contains(typ.Prompt.String(), "rfc tool") {
 			t.Errorf("the %s model is not told about the rfc tool", name)
 		}
-		if !strings.Contains(typ.Prompt, borrowed) || !strings.Contains(typ.Description, "from here too") {
+		if !strings.Contains(typ.Prompt.String(), borrowed) || !strings.Contains(typ.Description, "from here too") {
 			t.Errorf("the %s model and the router are not told about %s", name, borrowed)
 		}
 	}

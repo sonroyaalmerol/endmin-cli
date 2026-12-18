@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -21,10 +22,10 @@ import (
 const Name = "preview"
 
 // Prompt tells a model when to use the tool.
-const Prompt = "\n\nPreviews: the user may be on another machine, where your localhost is not theirs. " +
-	"Whenever there is something to open in a browser, such as a dev server you started, a page, a report or a prototype, " +
-	"open it with the preview tool and give the user the link it returns, never a localhost address you made up. " +
-	"Do not bind servers to 0.0.0.0, set up tunnels or ask the user to forward ports: the tool takes care of how they reach it."
+var Prompt = prompt.New("tools/preview", "Previews: the user may be on another machine, where your localhost is not theirs. "+
+	"Whenever there is something to open in a browser, such as a dev server you started, a page, a report or a prototype, "+
+	"open it with the preview tool and give the user the link it returns, never a localhost address you made up. "+
+	"Do not bind servers to {{lit \"0.0.0.0\"}}, set up tunnels or ask the user to forward ports: the tool takes care of how they reach it.")
 
 var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 	`"action":{"type":"string","enum":["open","list","stop"],"description":"open: show target and get its links. list: what is shown, with links for where the user is now. stop: end the preview of target, or all without one"},` +
@@ -33,7 +34,7 @@ var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"req
 
 // Lending gives every workflow the tool.
 func Lending() adapter.Lending {
-	return adapter.Lending{Tool: Tool, Prompt: Prompt}
+	return adapter.Lending{Tool: Tool, Prompt: Prompt.Text()}
 }
 
 type args struct {

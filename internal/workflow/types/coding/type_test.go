@@ -13,7 +13,7 @@ import (
 )
 
 func TestCodingPromptDescribesWorkflowMCPServer(t *testing.T) {
-	prompt := coding.Type().Prompt
+	prompt := coding.Type().Prompt.String()
 	for _, want := range []string{"`workflow` MCP server", "call_mcp_tool"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("coding prompt lacks %q:\n%s", want, prompt)
@@ -27,10 +27,10 @@ func TestCodingPromptDescribesWorkflowMCPServer(t *testing.T) {
 func TestContractsServeTheStagePackagesAndWorkerBriefs(t *testing.T) {
 	tree := coding.Type().Contracts
 	want := map[string]string{
-		"stages/01_research/CONTEXT.md": research.Contract,
-		"stages/02_design/CONTEXT.md":   design.Contract,
-		"stages/03_plan/CONTEXT.md":     plan.Contract,
-		"stages/04_execute/CONTEXT.md":  execute.Contract,
+		"stages/01_research/CONTEXT.md": research.Contract.Text().String(),
+		"stages/02_design/CONTEXT.md":   design.Contract.Text().String(),
+		"stages/03_plan/CONTEXT.md":     plan.Contract.Text().String(),
+		"stages/04_execute/CONTEXT.md":  execute.Contract.Text().String(),
 	}
 	for name, contract := range want {
 		data, err := fs.ReadFile(tree, name)
@@ -38,7 +38,7 @@ func TestContractsServeTheStagePackagesAndWorkerBriefs(t *testing.T) {
 			t.Fatalf("ReadFile(%q) err = %v", name, err)
 		}
 		if string(data) != contract {
-			t.Fatalf("%s is not the stage package's contract", name)
+			t.Fatalf("%s is not the stage package's contract, rendered", name)
 		}
 	}
 	for _, brief := range []string{"workers/discover.md", "workers/review.md"} {

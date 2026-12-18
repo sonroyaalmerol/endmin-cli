@@ -579,7 +579,7 @@ func ImplementerPrompt(task, plan, instructions string) string {
 	parts := []string{
 		implementerPromptRole,
 		implementerPromptRules,
-		strings.TrimSpace(codecheck.Rules),
+		strings.TrimSpace(codecheck.Rules.Text().String()),
 		fmt.Sprintf(implementerPromptTaskFmt, strings.TrimSpace(task)),
 		fmt.Sprintf(implementerPromptPlanFmt, strings.TrimSpace(plan)),
 		fmt.Sprintf(implementerPromptInstructionsFmt, strings.TrimSpace(instructions)),

@@ -11,6 +11,7 @@ package codecheck
 import (
 	_ "embed"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,10 +21,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 )
 
-// Rules are what a model is told before it writes code.
-//
 //go:embed rules.md
-var Rules string
+var rules string
+
+// Rules are what a model is told before it writes code.
+var Rules = prompt.New("codecheck/rules.md", rules)
 
 // Finding is one place that breaks a rule.
 type Finding struct {

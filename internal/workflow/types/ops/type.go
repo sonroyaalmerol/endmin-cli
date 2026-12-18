@@ -14,6 +14,7 @@ package ops
 import (
 	"context"
 	_ "embed"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,10 +39,11 @@ import (
 // Name identifies the ops workflow in settings and run state.
 const Name = "ops"
 
-// prompt is the system prompt of every ops session.
-//
 //go:embed prompt.md
-var prompt string
+var routing string
+
+// routingPrompt is the system prompt of every ops session.
+var routingPrompt = prompt.New("ops/prompt.md", routing)
 
 // blocked are the agent's own tools an ops session refuses: commands and
 // file changes go through the ops tools, where they are vetted and logged.
@@ -57,7 +59,7 @@ func Type() adapter.Type {
 		Name:        Name,
 		Title:       "Ops",
 		Description: "Operating live systems: inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl, the Cloudflare API and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply.",
-		Prompt:      prompt,
+		Prompt:      routingPrompt.Text(),
 		Describe: func(models spec.ModelConfig) adapter.Description {
 			return toolkit.Describe(build(nil, adapter.Deps{Models: models.Now}, nil, nil))
 		},
