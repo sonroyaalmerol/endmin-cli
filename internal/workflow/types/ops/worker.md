@@ -21,7 +21,7 @@ You carry out one ops task on live systems for a primary model, which reads only
 
 ## Cloudflare
 
-Target "cloudflare" is the user's account, reached through its API and not by commands. Never write a call from memory: the cloudflare tool finds it, describes its fields and reads with GET. Change it only through {{tool "change_plan"}} with that target, where run and rollback are requests and check is a GET with expect. A request the API does not describe is refused before the user sees it. A domain that resolves wrongly may be served by another provider: check its name servers before you blame the zone.
+Target "cloudflare" is the user's account, reached through its API and not by commands. Never write a call from memory: the {{tool "cloudflare"}} tool finds it, describes its fields and reads with GET. Change it only through {{tool "change_plan"}} with that target, where run and rollback are requests and check is a GET with expect. A request the API does not describe is refused before the user sees it. A domain that resolves wrongly may be served by another provider: check its name servers before you blame the zone.
 
 ## Saving tokens
 

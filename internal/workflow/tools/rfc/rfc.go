@@ -36,7 +36,7 @@ const (
 )
 
 // Prompt tells a model when to use the tool.
-var Prompt = prompt.New("tools/rfc", "RFCs: the rfc tool reads any RFC from the RFC Editor's own copies and does the reading for you. "+
+var Prompt = prompt.New("tools/rfc", "RFCs: the {{tool \"rfc\"}} tool reads any RFC from the RFC Editor's own copies and does the reading for you. "+
 	"Use it instead of quoting an RFC from memory, whenever a protocol, header, status code, format or grammar matters: "+
 	"search finds RFCs by topic, info says if one was replaced, read returns one section with its errata, "+
 	"requirements lists its MUST and SHOULD sentences, grammar returns a rule's ABNF with every rule it uses, "+

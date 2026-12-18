@@ -30,6 +30,7 @@ func TestCheckRefusesFactsWrittenByHand(t *testing.T) {
 	for text, want := range map[string]string{
 		"Call probe_tool first.":      "probe_tool",
 		"Read with `read` first.":     "{{tool \"read\"}}",
+		"Open it with the Read tool.": "\"Read tool\"",
 		"At most 8 passes.":           `"8"`,
 		"After two recovery passes.":  `"two"`,
 		"Up to sixteen KiB, or 16KiB": `"16KiB"`,

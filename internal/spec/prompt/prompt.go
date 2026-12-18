@@ -257,6 +257,7 @@ var (
 	snakeRe    = regexp.MustCompile(`\S*\w_\w\S*`)
 	numberRe   = regexp.MustCompile(`(?i)\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|twice|thrice)\b`)
 	codeSpanRe = regexp.MustCompile("`([^`\n]+)`")
+	toolWordRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9]*) tool\b`)
 )
 
 // Check says what in the source states a harness fact by hand instead of
@@ -270,6 +271,11 @@ func (s *Source) Check() []string {
 	for _, m := range codeSpanRe.FindAllStringSubmatch(prose, -1) {
 		if tools[m[1]] {
 			problems = append(problems, fmt.Sprintf("%s names the tool %s by hand: write {{tool %q}}", s.name, m[0], m[1]))
+		}
+	}
+	for _, m := range toolWordRe.FindAllStringSubmatch(prose, -1) {
+		if name := strings.ToLower(m[1]); tools[name] {
+			problems = append(problems, fmt.Sprintf("%s names the tool %q by hand: write {{tool %q}}", s.name, m[0], name))
 		}
 	}
 	for _, word := range snakeRe.FindAllString(prose, -1) {

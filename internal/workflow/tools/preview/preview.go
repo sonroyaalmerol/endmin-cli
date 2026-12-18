@@ -24,7 +24,7 @@ const Name = "preview"
 // Prompt tells a model when to use the tool.
 var Prompt = prompt.New("tools/preview", "Previews: the user may be on another machine, where your localhost is not theirs. "+
 	"Whenever there is something to open in a browser, such as a dev server you started, a page, a report or a prototype, "+
-	"open it with the preview tool and give the user the link it returns, never a localhost address you made up. "+
+	"open it with the {{tool \"preview\"}} tool and give the user the link it returns, never a localhost address you made up. "+
 	"Do not bind servers to {{lit \"0.0.0.0\"}}, set up tunnels or ask the user to forward ports: the tool takes care of how they reach it.")
 
 var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +

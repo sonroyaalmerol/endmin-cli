@@ -36,7 +36,7 @@ const Name = "github"
 const maxText = 20000
 
 // Prompt tells a model when to use the tool.
-var Prompt = prompt.New("tools/github", "GitHub: the github tool works on GitHub as the user: it opens pull requests, shows why checks fail, and reads and changes anything else its REST API has. "+
+var Prompt = prompt.New("tools/github", "GitHub: the {{tool \"github\"}} tool works on GitHub as the user: it opens pull requests, shows why checks fail, and reads and changes anything else its REST API has. "+
 	"Use it rather than gh, curl or a web page; it needs neither a program nor a token, and asks the user to sign in when that is due. git push and clone sign in by themselves the same way.")
 
 var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
