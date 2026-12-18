@@ -49,159 +49,23 @@ func squeeze(lines []line) string {
 	return strings.Join(words, "")
 }
 
-var (
-	// why are words of a comment that gives a reason rather than a summary.
-	why    = regexp.MustCompile(`(?i)\b(because|since|so that|so it|so the|otherwise|avoid|until|unless|must|never|always|only|even|without|instead|despite|although|but|note|caution|warning|workaround|hack|see|cf|e\.g|i\.e|http|issue|bug|safe|race|order matters|deliberate|intentional|on purpose|not)\b|#\d+`)
-	pragma = regexp.MustCompile(`^\s*(//|#|/\*|--)?\s*(go:|nolint|noqa|eslint|prettier|pylint|type:|ts-|@ts|istanbul|c8 |clang-format|lint:|region|endregion|pragma|!|\+build|-\*-|shellcheck|rubocop|swiftlint|ktlint|noinspection|fmt:|rustfmt|SPDX|Copyright)`)
-	banner = regexp.MustCompile(`^[\s/#*-]*([-=*#~_]{4,}).*$|^[\s/#*-]*(end of|end)\s+\w+[\s/#*-]*$`)
-	// dead is code in a comment.
-	dead     = regexp.MustCompile(`^[\w.]+(\([^)]*\))?[\w.,\s\[\]]*\s(:=|\+=|=)\s.*[);{\]]$|^(return|if|for|while|const|let|var)\b.*[;{]$|^[\w.]+\(.*\);$`)
-	declares = regexp.MustCompile(`^\s*(export\s+|default\s+|public\s+|private\s+|protected\s+|internal\s+|static\s+|abstract\s+|final\s+|async\s+|pub(\([a-z]+\))?\s+|unsafe\s+|override\s+|open\s+|sealed\s+|data\s+|@\w+.*)*(func|function|def|fn|fun|class|struct|interface|type|enum|trait|impl|module|namespace|package|object|protocol|extension|record|const|var|let|static|val|@\w+|template|using|typedef|union)\b|^\s*[A-Z]\w*(\s+\S+)?$|^\s*[\w<>\[\],.\s*&:]+\s+\w+\s*\([^;]*\)\s*(const\s*)?\{?\s*$|^\s*("\w+"|\w+)\s*:`)
-	wordRe   = regexp.MustCompile(`[A-Za-z][a-z]*|[A-Z]+`)
-)
+var pragma = regexp.MustCompile(`^\s*(//|#|/\*|--)?\s*(go:|nolint|noqa|eslint|prettier|pylint|type:|ts-|@ts|istanbul|c8 |clang-format|lint:|region|endregion|pragma|!|\+build|-\*-|shellcheck|rubocop|swiftlint|ktlint|noinspection|fmt:|rustfmt|SPDX|Copyright|@license|@generated)`)
 
-var fillers = words(`a an the of to and or for in is are be if we it its this that these those now then new all each every with from on by into our your let us here just simply first next finally current given some any as at will can up out over do does using use used via when while`)
-
-// generic are verbs that say what any code does.
-var generic = words(`create make get set return call check initialize initialise init loop iterate go increment decrement add update define declare import open close start stop run print log handle parse convert append push assign store save read write delete remove build compute calculate process execute perform invoke instantiate fetch load send validate verify generate render display show apply reset clear copy find look filter map sort combine merge join split format`)
-
-func words(list string) map[string]bool {
-	out := map[string]bool{}
-	for _, word := range strings.Fields(list) {
-		out[word] = true
-	}
-	return out
-}
-
-// tokens are the lower case words of a text, with names taken apart.
-func tokens(text string) []string {
-	var out []string
-	for _, word := range wordRe.FindAllString(text, -1) {
-		out = append(out, strings.ToLower(word))
-	}
-	return out
-}
-
-// same compares words without their endings.
-func same(a, b string) bool {
-	stem := func(s string) string {
-		for _, ending := range []string{"ing", "ies", "es", "ed", "s", "e", "y"} {
-			if len(s) > len(ending)+2 && strings.HasSuffix(s, ending) {
-				return s[:len(s)-len(ending)]
-			}
-		}
-		return s
-	}
-	x, y := stem(a), stem(b)
-	return x == y || len(x) >= 4 && strings.HasPrefix(y, x) || len(y) >= 3 && strings.HasPrefix(x, y)
-}
-
-// comments finds those that restate the code, and banners.
+// comments finds every comment the change adds: what a comment says belongs
+// in a name, a type or a test, where it cannot go stale. Directives for tools,
+// license headers and comments that moved with their code are left alone, and
+// placeholders are found as such.
 func (c *check) comments() {
-	hadBanners := slices.ContainsFunc(c.old, func(l line) bool { return l.alone && banner.MatchString(l.text) })
-	var comments, code int
-	declared := false // whether the comment lines above belong to a declaration
-	documents := func(i int) bool {
-		for i < len(c.now) && c.now[i].alone {
-			i++
-		}
-		return i == len(c.now) || declares.MatchString(c.now[i].code)
-	}
 	for i, l := range c.now {
-		if !c.added[i] {
+		text := strings.TrimSpace(l.comment)
+		if !c.added[i] || text == "" || pragma.MatchString(l.comment) || todo.MatchString(text) || stand.MatchString(text) || strings.Contains(c.before, text) {
 			continue
 		}
-		if l.comment == "" {
-			if !l.blank() {
-				code++
-			}
+		if i > 0 && c.added[i-1] && c.now[i-1].alone && l.alone && strings.TrimSpace(c.now[i-1].comment) != "" {
 			continue
 		}
-		if l.alone {
-			if i == 0 || !c.now[i-1].alone {
-				declared = documents(i)
-			}
-			if !declared {
-				comments++
-			}
-		} else {
-			code++
-		}
-		if pragma.MatchString(l.comment) {
-			continue
-		}
-		if l.alone && banner.MatchString(l.text) {
-			if !hadBanners {
-				c.report(i, RuleComment, "a banner says nothing that the code below does not; remove it")
-			}
-			continue
-		}
-		if text := strings.TrimSpace(strings.TrimLeft(l.comment, "/#-* ")); l.alone && !declared && dead.MatchString(text) {
-			c.report(i, RuleComment, "this is code in a comment; delete it, the history of the project keeps it")
-			continue
-		}
-		// One line of several is a longer explanation.
-		if l.alone && (i > 0 && c.now[i-1].alone || i+1 < len(c.now) && c.now[i+1].alone) {
-			continue
-		}
-		target := l.code
-		if l.alone {
-			next := i + 1
-			for next < len(c.now) && c.now[next].blank() {
-				next++
-			}
-			if next == len(c.now) || next > i+1 || declares.MatchString(c.now[next].code) {
-				continue
-			}
-			target = c.now[next].text
-		}
-		if restates(l.comment, target) {
-			c.report(i, RuleComment, "%q restates the code; remove it, or say why the code is there", strings.TrimSpace(l.comment))
-		}
+		c.report(i, RuleComment, "a comment; say it in code instead, with a name, a type or a test, and delete the comment")
 	}
-	habit := 0.0
-	if len(c.old) > 40 {
-		alone := 0
-		for _, l := range c.old {
-			if l.alone {
-				alone++
-			}
-		}
-		habit = float64(alone) / float64(len(c.old))
-	}
-	if share := float64(comments) / float64(max(code, 1)); comments >= 10 && share > 0.35 && share > 2*habit {
-		c.report(slices.Index(c.added, true), RuleComment, "%d lines of comments for %d lines of code; keep those that say something the code cannot", comments, code)
-	}
-}
-
-func restates(comment, code string) bool {
-	if why.MatchString(comment) || strings.Contains(comment, "?") {
-		return false
-	}
-	said := tokens(comment)
-	if len(said) < 2 || len(said) > 12 {
-		return false
-	}
-	have := tokens(code)
-	if len(have) == 0 {
-		return false
-	}
-	content, verbs := 0, 0
-	for _, word := range said {
-		if fillers[word] {
-			continue
-		}
-		found := slices.ContainsFunc(have, func(h string) bool { return same(word, h) })
-		switch {
-		case found:
-			content++
-		case generic[word] || slices.ContainsFunc([]string{"ing", "es", "s"}, func(end string) bool { return generic[strings.TrimSuffix(word, end)] }):
-			verbs++
-		default:
-			return false
-		}
-	}
-	return content > 0
 }
 
 var (
@@ -240,7 +104,7 @@ var swallows = []*regexp.Regexp{
 	regexp.MustCompile(`\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*\{\s*\}\s*\)`),
 }
 
-// swallowed finds error handlers that do nothing and do not say why.
+// swallowed finds error handlers that do nothing.
 func (c *check) swallowed() {
 	if c.test {
 		return
@@ -268,13 +132,8 @@ func (c *check) swallowed() {
 	for _, pattern := range swallows {
 		for _, match := range pattern.FindAllStringIndex(text, -1) {
 			from, to := at(match[0]), at(match[1]-1)
-			explained, isNew := false, false
-			for i := from; i <= to; i++ {
-				explained = explained || strings.TrimSpace(c.now[i].comment) != ""
-				isNew = isNew || c.added[i]
-			}
-			if isNew && !explained {
-				c.report(from, RuleError, "this handler drops the error; handle it, pass it on, or say in a comment why it can be ignored")
+			if slices.Contains(c.added[from:to+1], true) {
+				c.report(from, RuleError, "this handler drops the error; handle it or pass it on")
 			}
 		}
 	}

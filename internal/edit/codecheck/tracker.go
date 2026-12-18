@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 )
@@ -20,6 +21,15 @@ type Tracker struct {
 
 	head   string            // the commit at the start
 	before map[string]string // files that differed from it already
+	heard  atomic.Pointer[Heard]
+}
+
+// Hear takes what the user said in this run, for the project not to repeat.
+func (t *Tracker) Hear(texts ...string) {
+	if t != nil {
+		heard := Hear(texts...)
+		t.heard.Store(&heard)
+	}
 }
 
 // Track records how the project at root is now. Without Git, or a commit, it
@@ -45,7 +55,7 @@ func Track(ctx context.Context, root string) *Tracker {
 	return t
 }
 
-// changed are the code files that differ from a commit or are not in Git.
+// changed are the files that differ from a commit or are not in Git.
 func (t *Tracker) changed(ctx context.Context, commit string) ([]string, error) {
 	differ, err := t.git.DiffStat(ctx, git.DiffOptions{From: commit, Relative: true})
 	if err != nil {
@@ -58,7 +68,7 @@ func (t *Tracker) changed(ctx context.Context, commit string) ([]string, error) 
 	for _, st := range differ {
 		paths = append(paths, st.Path)
 	}
-	return slices.DeleteFunc(paths, func(path string) bool { return !checked(path, "") }), nil
+	return slices.DeleteFunc(paths, skipped), nil
 }
 
 // read returns a file of the project; one that is gone, or too large to be
@@ -76,21 +86,20 @@ func (t *Tracker) read(path string) (string, error) {
 	return string(content), err
 }
 
-func (t *Tracker) check(ctx context.Context, name string) []Finding {
+// check finds what the change of one file breaks, and whether the change
+// made the file.
+func (t *Tracker) check(ctx context.Context, name string, heard Heard) (found []Finding, made bool) {
 	after, err := t.read(name)
 	if err != nil || after == "" {
-		return nil
+		return nil, false
 	}
 	before, known := t.before[name]
 	if !known {
-		// A file that the commit does not have is new, and an error here.
 		original, err := t.git.FileAt(ctx, t.head, name)
-		if err != nil {
-			original = nil
-		}
+		made = err != nil
 		before = string(original)
 	}
-	return Check(name, before, after)
+	return append(Check(name, before, after), instructions(name, before, after, heard)...), made
 }
 
 // Findings returns what the whole change breaks now.
@@ -104,9 +113,18 @@ func (t *Tracker) Findings(ctx context.Context) []Finding {
 	}
 	paths = slices.AppendSeq(paths, maps.Keys(t.before))
 	slices.Sort(paths)
-	var found []Finding
-	for _, name := range slices.Compact(paths) {
-		found = append(found, t.check(ctx, name)...)
+	var heard Heard
+	if said := t.heard.Load(); said != nil {
+		heard = *said
 	}
-	return found
+	var found []Finding
+	var made []string
+	for _, name := range slices.Compact(paths) {
+		more, isNew := t.check(ctx, name, heard)
+		found = append(found, more...)
+		if isNew {
+			made = append(made, name)
+		}
+	}
+	return append(found, layout(t.root, made)...)
 }

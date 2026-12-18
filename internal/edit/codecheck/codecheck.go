@@ -1,7 +1,8 @@
 // Package codecheck checks what models write against the rules they are told
-// to write by, as far as that can be decided without another model: comments
-// that restate the code, placeholders, swallowed errors, deep nesting, names
-// that say nothing, lines that were only reformatted, and style that differs
+// to write by, as far as that can be decided without another model: comments,
+// placeholders, swallowed errors, deep nesting, names that say nothing, facts
+// written where they are used, flat layouts, the user's instructions written
+// into the project, lines that were only reformatted, and style that differs
 // from the rest of the file.
 //
 // Only lines that a change adds count, and a file is measured against itself:
@@ -40,14 +41,21 @@ func (f Finding) String() string {
 	return fmt.Sprintf("%s:%d %s: %s", f.Path, f.Line, f.Rule, f.Text)
 }
 
-// Must says whether the finding is to be fixed or explained: work left undone
-// and errors nobody hears of are no matter of taste.
-func (f Finding) Must() bool { return f.Rule == RulePlaceholder || f.Rule == RuleError }
+// Must says whether the finding is to be fixed or explained: work left undone,
+// errors nobody hears of, comments and the user's words in the project are no
+// matter of taste.
+func (f Finding) Must() bool {
+	switch f.Rule {
+	case RulePlaceholder, RuleError, RuleComment, RuleInstruction:
+		return true
+	}
+	return false
+}
 
 // Note is what a tool adds to its result after it changed a file; empty when
 // the change breaks no rule.
 func Note(path, before, after string) string {
-	found := Check(path, before, after)
+	found := append(Check(path, before, after), instructions(path, before, after, nil)...)
 	if len(found) == 0 {
 		return ""
 	}
@@ -87,6 +95,9 @@ const (
 	RuleName        = "name"
 	RuleDiff        = "minimal diff"
 	RuleStyle       = "surrounding style"
+	RuleLiteral     = "stale literal"
+	RuleLayout      = "layout"
+	RuleInstruction = "user instruction"
 )
 
 const (
@@ -159,6 +170,8 @@ type line struct {
 	// quotes are those of the strings on the line that could as well have been
 	// written with the other kind.
 	quotes string
+	// literals are the strings that start and end on the line.
+	literals []string
 }
 
 func (l line) blank() bool { return strings.TrimSpace(l.code) == "" }
@@ -185,6 +198,7 @@ func Check(path, before, after string) []Finding {
 	c.swallowed()
 	c.nesting()
 	c.names()
+	c.literals()
 	c.style()
 	slices.SortStableFunc(c.found, func(a, b Finding) int { return a.Line - b.Line })
 	return c.found
@@ -216,6 +230,7 @@ func scan(text string, kind family) []line {
 	inBlock, inQuote, inText := false, byte(0), ""
 	for n, source := range raw {
 		l := line{text: source, inString: inQuote != 0 || inText != ""}
+		opened := -1
 		for l.indent < len(source) && (source[l.indent] == ' ' || source[l.indent] == '\t') {
 			l.indent++
 		}
@@ -255,6 +270,9 @@ func scan(text string, kind family) []line {
 				if rest[0] == inQuote {
 					code.Add(rest[:1])
 					inQuote = 0
+					if opened >= 0 {
+						l.literals = append(l.literals, source[opened:i])
+					}
 				}
 				i++
 			case kind.block[0] != "" && strings.HasPrefix(rest, kind.block[0]):
@@ -273,6 +291,7 @@ func scan(text string, kind family) []line {
 					i++
 				default:
 					inQuote = rest[0]
+					opened = i + 1
 					if swappable(source, i) {
 						l.quotes += rest[:1]
 					}

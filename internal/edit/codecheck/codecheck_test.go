@@ -27,6 +27,14 @@ func TestCheckFindsWhatBreaksARule(t *testing.T) {
 		"a comment behind the line":        {"a.ts", "", "save(user); // save the user\n", RuleComment},
 		"a banner":                         {"a.py", "", "x = 1\n# ------ Helpers ------\ny = 2\n", RuleComment},
 		"code in a comment":                {"a.js", "", "f();\n// const total = sum(items);\ng();\n", RuleComment},
+		"a comment with a reason":          {"a.go", "", "package a\n\nfunc f() {\n\t// the lock must be held while the counter changes\n\tcounter++\n}\n", RuleComment},
+		"documentation of a declaration":   {"a.go", "", "package a\n\n// loadUser loads the user\n// from the store.\nfunc loadUser() {}\n", RuleComment},
+		"a handler that says why":          {"a.ts", "", "try {\n  load();\n} catch {\n  // the cache is optional\n}\n", RuleError + "," + RuleComment},
+		"a placeholder as a word":          {"a.go", "", "package a\n\nfunc f() {\n\t// placeholders keep secrets away from the model\n\tredact()\n}\n", RuleComment},
+		"a number where it is used":        {"a.go", "", "package a\n\nfunc f() {\n\ttime.Sleep(30 * time.Second)\n}\n", RuleLiteral},
+		"a version where it is used":       {"a.py", "", "def f():\n    return fetch(name, \"1.4.2\")\n", RuleLiteral},
+		"an address where it is used":      {"a.ts", "", "load(\"https://api.example.com/v1\");\n", RuleLiteral},
+		"a string said three times":        {"a.go", "", "package a\n\nfunc f() {\n\tg(\"user-id\")\n\th(\"user-id\")\n\tk(\"user-id\")\n}\n", RuleLiteral},
 		"a TODO":                           {"a.go", "", "package a\n\n// TODO: retry\nvar x = 1\n", RulePlaceholder},
 		"code left out":                    {"a.js", "", "f();\n// ... rest of the code\n", RulePlaceholder},
 		"a stub":                           {"a.rs", "", "fn load() {\n    todo!()\n}\n", RulePlaceholder},
@@ -52,11 +60,15 @@ func TestCheckFindsWhatBreaksARule(t *testing.T) {
 
 func TestCheckLeavesSoundCodeAlone(t *testing.T) {
 	for name, test := range map[string]struct{ path, before, after string }{
-		"a comment with a reason":           {"a.go", "", "package a\n\nfunc f() {\n\t// the lock must be held while the counter changes\n\tcounter++\n}\n"},
-		"documentation of a declaration":    {"a.go", "", "package a\n\n// loadUser loads the user.\nfunc loadUser() {}\n"},
-		"a handler that says why":           {"a.ts", "", "try {\n  load();\n} catch {\n  // the cache is optional\n}\n"},
+		"a directive for a tool":            {"a.go", "", "package a\n\n//go:embed rules.md\nvar rules string\n"},
+		"a comment that moved":              {"a.go", "package a\n\n// the lock must be held\nvar x = g()\n", "package a\n\nvar y = g()\n\n// the lock must be held\nvar x = g()\n"},
+		"a number named once":               {"a.go", "", "package a\n\nconst (\n\ttimeout = 30\n\tsize    = 1 << 20\n)\n\nconst limit = 500\n"},
+		"a number in a key":                 {"a.ts", "", "const options = {\n  retries: 5,\n};\n"},
+		"counts and modes":                  {"a.go", "", "package a\n\nfunc f() {\n\tg(0, 1, 2, 0o644, 0xff, parts[3])\n}\n"},
+		"a version named once":              {"a.py", "", "VERSION = \"1.4.2\"\n"},
+		"a format said three times":         {"a.go", "", "package a\n\nfunc f() {\n\tg(\"%s: %w\")\n\th(\"%s: %w\")\n\tk(\"%s: %w\")\n}\n"},
+		"numbers in a test":                 {"a_test.go", "", "package a\n\nfunc TestF(t *testing.T) {\n\tif f(42) != 7 {\n\t}\n}\n"},
 		"the idiom of Go for file contents": {"a.go", "", "package a\n\nfunc f() {\n\tdata, err := os.ReadFile(name)\n}\n"},
-		"a placeholder as a word":           {"a.go", "", "package a\n\nfunc f() {\n\t// placeholders keep secrets away from the model\n\tredact()\n}\n"},
 		"context.TODO":                      {"a.go", "", "package a\n\nfunc f() { g(context.TODO()) }\n"},
 		"a TODO the file had":               {"a.go", "package a\n\n// TODO: retry\nvar x = 1\n", "package a\n\nvar y = 2\n\n// TODO: retry\nvar x = 1\n"},
 		"words in a Python string":          {"a.py", "", "def f():\n    \"\"\"Don't do this.\n    # TODO: not a comment\n    data = 1\n    \"\"\"\n"},
@@ -124,11 +136,75 @@ func TestTrackerLeavesTheUsersWorkAlone(t *testing.T) {
 	}
 	write("b.go", "package a\n\n// TODO: one\nvar y = 1\n")
 	write("c.go", "package a\n\n// TODO: two\nvar z = 1\n")
+	tracker.Hear("please make the loader retry three times before it gives up on the server")
 	run("add", ".")
 	run("commit", "-qm", "by the worker")
 	found := tracker.Findings(t.Context())
 	if len(found) != 2 || found[0].Path != "b.go" || found[1].Path != "c.go" {
 		t.Fatalf("found %v, want b.go and c.go although they are committed", found)
+	}
+	write("NOTES.md", "# Notes\n\nThe loader should retry three times before it gives up on the server.\n")
+	if found := tracker.Findings(t.Context()); len(found) != 3 || found[0].Rule != RuleInstruction || found[0].Path != "NOTES.md" {
+		t.Fatalf("found %v, want the user's words in NOTES.md", found)
+	}
+}
+
+func TestInstructionsStayOutOfTheProject(t *testing.T) {
+	heard := Hear("Add a cache to the loader. Always use snake case for new database columns from now on.")
+	for name, test := range map[string]struct {
+		path, before, after string
+		want                int
+	}{
+		"a file for agents":             {"AGENTS.md", "", "Use snake case.\n", 1},
+		"rules for an editor":           {".cursor/rules/style.mdc", "", "Use snake case.\n", 1},
+		"what the user asked":           {"cache.go", "", "package a\n\nvar s = \"as requested by the user\"\n", 1},
+		"the user's words copied":       {"README.md", "# A\n", "# A\n\nAlways use snake case for new database columns from now on.\n", 1},
+		"words the project already had": {"README.md", "Always use snake case for new database columns from now on.\n", "# A\n\nAlways use snake case for new database columns from now on.\n", 0},
+		"a change of its own words":     {"README.md", "# A\n", "# A\n\nThe loader keeps a cache of the last answers.\n", 0},
+		"a vendored file":               {"vendor/x/AGENTS.md", "", "Use snake case.\n", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if found := instructions(test.path, test.before, test.after, heard); len(found) != test.want {
+				t.Errorf("found %v, want %d", found, test.want)
+			}
+		})
+	}
+}
+
+func TestLayoutAsksForNesting(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string) {
+		t.Helper()
+		full := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("package a\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"flat/a.go", "flat/b.go", "flat/c.go", "flat/d.go", "flat/e.go", "flat/f.go", "flat/g.go", "flat/h.go", "flat/i.go", "flat/j.go", "flat/k.go", "flat/k_test.go"} {
+		write(name)
+	}
+	for _, name := range []string{"api/user_store.go", "api/user_handler.go", "api/userRoutes.go", "api/order.go", "utils/strings.go", "nested/user/store.go"} {
+		write(name)
+	}
+	for name, test := range map[string]struct {
+		added []string
+		want  int
+	}{
+		"a crowded directory":           {[]string{"flat/k.go"}, 1},
+		"a test in a crowded directory": {[]string{"flat/k_test.go"}, 0},
+		"files that share a word":       {[]string{"api/user_store.go"}, 1},
+		"a file beside them":            {[]string{"api/order.go"}, 0},
+		"a directory that says nothing": {[]string{"utils/strings.go"}, 1},
+		"a nested file":                 {[]string{"nested/user/store.go"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if found := layout(dir, test.added); len(found) != test.want {
+				t.Errorf("found %v, want %d", found, test.want)
+			}
+		})
 	}
 }
 
