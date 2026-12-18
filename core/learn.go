@@ -62,8 +62,8 @@ Leave out:
 Most messages hold nothing to keep: answer with empty lists then. Few good memories are worth more than many.
 
 Each memory has a scope. Ask: if the user opened an unrelated project tomorrow, should the assistant still act on this?
-- Yes: "user". Their taste, their way of working, their own machines and accounts.
-- No, or it is not clear: "repo". This project's code, conventions, design, servers and releases. What they say about "this", "our" or "the" code or tool is about the project.
+- Yes: "user". Their taste, their way of working, and the systems they run: machines, hosts, clusters and accounts, which belong to them and not to one folder.
+- No, or it is not clear: "repo". This project's code, conventions, design and releases. What they say about "this", "our" or "the" code or tool is about the project.
 
 Each memory has one category:
 {{memoryCategories}}
