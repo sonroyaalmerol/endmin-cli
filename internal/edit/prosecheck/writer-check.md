@@ -1,0 +1,1 @@
+The harness finds what it can of this on every edit and names the rule by its number. Fix what it names. Before the run is committed, a reviewer rewrites what still breaks a rule; a finding that is wrong for the text stays as it is.
