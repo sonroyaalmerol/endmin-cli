@@ -167,6 +167,7 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 		Previews:  h.opts.Previews,
 		GitHub:    h.opts.GitHub,
 		Events: func(kind string, data any) {
+			h.recordWorkflowEvent(data)
 			h.emit(EventType(kind), h.SessionID(), data)
 		},
 	})

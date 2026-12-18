@@ -71,19 +71,15 @@ func Replay(envelopes []Envelope) MetricsSnapshot {
 			if json.Unmarshal(env.Data, &r) != nil {
 				continue
 			}
-			totals.ToolCalls++
-			switch r.Status {
-			case "error":
-				totals.ToolErrors++
-			case "denied":
-				totals.ToolDenied++
+			addTool(&totals, r)
+			emitTool(sink, r, scope)
+		case "event":
+			var r HarnessEvent
+			if json.Unmarshal(env.Data, &r) != nil {
+				continue
 			}
-			totals.ToolResultBytes += r.ResultBytes
-			totals.TotalToolDuration += r.Duration
-			attrs := Attrs{Stage: scope.Stage, Role: scope.Role, ToolStatus: r.Status}
-			sink.IncCounter(NameToolCalls, "{call}", 1, attrs)
-			sink.ObserveHistogram(NameToolResultBytes, "By", float64(r.ResultBytes), attrs)
-			sink.ObserveHistogram(NameToolDuration, "s", r.Duration.Seconds(), attrs)
+			totals.HarnessEvents++
+			emitEvent(sink, r, scope)
 		case "cache_transition":
 			var r CacheTransition
 			if json.Unmarshal(env.Data, &r) != nil {

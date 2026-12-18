@@ -21,13 +21,30 @@ type CallScope struct {
 
 type scopeKey struct{}
 
+type liveKey struct{}
+
+// WithLiveScope adds a scope read at each record instead of once, for what
+// changes under a long call, such as the stage of a workflow run. Fields set
+// with WithScope win over it.
+func WithLiveScope(ctx context.Context, live func() CallScope) context.Context {
+	if ctx == nil {
+		ctx = baseContext{}
+	}
+	if live == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, liveKey{}, live)
+}
+
 // WithScope merges the non-empty fields of scope onto the scope already in ctx,
 // so an inner caller cannot drop the run or session an outer one set.
 func WithScope(ctx context.Context, scope CallScope) context.Context {
 	if ctx == nil {
 		ctx = baseContext{}
 	}
-	return context.WithValue(ctx, scopeKey{}, ScopeFromContext(ctx).merge(scope))
+	// Only the fixed scope is merged: folding the live one in would fix it.
+	fixed, _ := ctx.Value(scopeKey{}).(CallScope)
+	return context.WithValue(ctx, scopeKey{}, fixed.merge(scope))
 }
 
 // baseContext is the nil-safe parent WithScope uses, so a nil ctx needs no
@@ -46,6 +63,9 @@ func ScopeFromContext(ctx context.Context) CallScope {
 		return CallScope{}
 	}
 	scope, _ := ctx.Value(scopeKey{}).(CallScope)
+	if live, ok := ctx.Value(liveKey{}).(func() CallScope); ok {
+		return live().merge(scope)
+	}
 	return scope
 }
 

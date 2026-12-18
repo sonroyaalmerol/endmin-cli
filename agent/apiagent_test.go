@@ -72,6 +72,14 @@ func (m *recordingMetrics) RecordCacheTransition(ctx context.Context, r metrics.
 	m.add(ctx, "cache", r)
 }
 
+func (m *recordingMetrics) RecordEvent(ctx context.Context, r metrics.HarnessEvent) {
+	m.add(ctx, "event", r)
+}
+
+func (m *recordingMetrics) RecordRunInfo(ctx context.Context, r metrics.RunInfo) {
+	m.add(ctx, "run", r)
+}
+
 func (m *recordingMetrics) Events(kind string) []metricEvent {
 	m.mu.Lock()
 	defer m.mu.Unlock()

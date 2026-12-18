@@ -17,6 +17,7 @@ type MetricsRecorder struct {
 	failover    []metrics.FailoverRecord
 	compactions []metrics.CompactionRecord
 	tools       []metrics.ToolRecord
+	events      []metrics.HarnessEvent
 	scopes      []metrics.CallScope
 }
 
@@ -63,6 +64,25 @@ func (m *MetricsRecorder) RecordCacheTransition(ctx context.Context, _ metrics.C
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.recordScope(ctx)
+}
+
+func (m *MetricsRecorder) RecordEvent(ctx context.Context, r metrics.HarnessEvent) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordScope(ctx)
+	m.events = append(m.events, r)
+}
+
+func (m *MetricsRecorder) RecordRunInfo(ctx context.Context, _ metrics.RunInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordScope(ctx)
+}
+
+func (m *MetricsRecorder) EventRecords() []metrics.HarnessEvent {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.events)
 }
 
 func (m *MetricsRecorder) CompactionRecords() []metrics.CompactionRecord {

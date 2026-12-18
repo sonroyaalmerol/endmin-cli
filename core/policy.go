@@ -32,6 +32,10 @@ type PolicyViolation struct {
 func (p *StagePolicy) Decide(ctx context.Context, req agent.PermissionRequest) (agent.Decision, error) {
 	p.host.markPermission(req.Request.ToolCall.ToolCallID)
 	decision := p.check(ctx, req.Request.ToolCall, req.Paths, req.Denied)
+	if decision.Verdict == agent.VerdictReject {
+		name, _ := canonicalCall(req.Request.ToolCall)
+		p.host.recordEvent(metrics.EventPolicyBlock, name, decision.Reason)
+	}
 	if decision.Verdict == agent.VerdictDefer && p.host.Away() {
 		return p.host.decidePermission(ctx, req), nil
 	}
@@ -454,6 +458,7 @@ func (h *Host) observe(event agent.Event) {
 		h.statusChanged()
 	}
 	h.notePermission(event)
+	h.observeNativeCall(event)
 	if event.Type == agent.EventMessageChunk {
 		if chunk, ok := event.Data.(agent.TextChunk); ok && chunk.Content.Type == "text" {
 			h.said.said(chunk.Content.Text)
@@ -464,6 +469,7 @@ func (h *Host) observe(event agent.Event) {
 	case agent.EventTurnStart:
 		h.inTurn = turnUsage{started: time.Now()}
 	case agent.EventTurnEnd:
+		h.recordTurnEnd(event)
 		end, ok := event.Data.(agent.TurnEnd)
 		if ok && end.Usage != nil && !h.inTurn.metered && !h.apiSession() {
 			h.recordTurnUsage(*end.Usage, time.Since(h.inTurn.started))
@@ -526,6 +532,7 @@ func (h *Host) observe(event agent.Event) {
 		return
 	}
 	name, _ := canonicalCall(call)
+	h.recordEvent(metrics.EventPolicyBlock, name, decision.Reason)
 	h.emit(EventPolicyViolation, event.SessionID, PolicyViolation{ToolCall: call, Reason: decision.Reason})
 	if h.opts.BypassToolGuard {
 		return
@@ -550,11 +557,8 @@ func (h *Host) apiSession() bool {
 // recordUsage emits the call record of a session that is not metered by
 // llm.Client, such as an agy or acp session.
 func (h *Host) recordUsage(usage acp.UsageUpdate) {
-	scope := metrics.CallScope{SessionID: h.SessionID(), Operation: "chat"}
-	if marker, ok := h.StageMarker(); ok {
-		scope.RunID = marker.ID
-	}
-	h.metrics.RecordCall(metrics.WithScope(h.driverCtx, scope), usageCallRecord(h.sess.desiredModel(), usage))
+	ctx := metrics.WithScope(h.metricsCtx(h.driverCtx), metrics.CallScope{Operation: "chat"})
+	h.metrics.RecordCall(ctx, usageCallRecord(h.sess.desiredModel(), usage))
 }
 
 // turnUsage is the agent's turn in hand: when it started, and whether its
@@ -570,12 +574,9 @@ func (h *Host) recordTurnUsage(usage acp.PromptUsage, took time.Duration) {
 	if usage.InputTokens+usage.OutputTokens+usage.CachedReadTokens == 0 {
 		return
 	}
-	scope := metrics.CallScope{SessionID: h.SessionID(), Operation: "chat"}
-	if marker, ok := h.StageMarker(); ok {
-		scope.RunID = marker.ID
-	}
+	ctx := metrics.WithScope(h.metricsCtx(h.driverCtx), metrics.CallScope{Operation: "chat"})
 	provider, id := metrics.SplitModelRef(h.sess.desiredModel())
-	h.metrics.RecordCall(metrics.WithScope(h.driverCtx, scope), metrics.CallRecord{
+	h.metrics.RecordCall(ctx, metrics.CallRecord{
 		Provider:         provider,
 		RequestModel:     id,
 		PromptTokens:     usage.InputTokens + usage.CachedReadTokens,

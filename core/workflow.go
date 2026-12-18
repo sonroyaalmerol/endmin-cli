@@ -278,6 +278,12 @@ type Host struct {
 	metrics       *metrics.Collector
 	metricsStore  endminworkflow.Store
 	metricsOpened bool
+	// native times the agent's own tool calls; see observeNativeCall.
+	native nativeCalls
+	// infoNoted are the runs and sessions whose environment was recorded.
+	infoNoted sync.Map
+	infoOnce  sync.Once
+	info      metrics.RunInfo
 
 	// dirsMu guards the directories and workspace tools, which follow the
 	// add_dirs and shell guard settings; see workspaceSets.
@@ -1105,7 +1111,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 		}
 		return nil
 	}
-	stop, promptErr := session.Prompt(ctx, h.promptBlocks(ctx, text, images))
+	stop, promptErr := session.Prompt(h.metricsCtx(ctx), h.promptBlocks(ctx, text, images))
 	terminate := h.queue.takeTerminate()
 	violation := h.queue.takeViolation()
 	aborted := h.queue.takeAborted()
@@ -1153,7 +1159,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 				break
 			}
 		}
-		stop, promptErr = session.Prompt(ctx, h.promptBlocks(ctx, prompt, images))
+		stop, promptErr = session.Prompt(h.metricsCtx(ctx), h.promptBlocks(ctx, prompt, images))
 		terminate = h.queue.takeTerminate()
 		violation = h.queue.takeViolation()
 		aborted = h.queue.takeAborted() || aborted

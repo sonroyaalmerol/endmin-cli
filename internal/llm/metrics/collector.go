@@ -33,6 +33,15 @@ const (
 	costWasted        = "wasted"
 
 	perMillion = 1_000_000.0
+
+	kindRunInfo = "run_info"
+)
+
+// Tool call statuses.
+const (
+	ToolOK     = "ok"
+	ToolError  = "error"
+	ToolDenied = "denied"
 )
 
 // Option configures a Collector.
@@ -49,7 +58,8 @@ func WithSink(sink Sink) Option {
 	return func(c *Collector) { c.sink = sink }
 }
 
-// WithRunWriter persists scoped records as per-run JSONL.
+// WithRunWriter persists the records of a run or a session; those of a
+// session outside a run go with an empty run id.
 func WithRunWriter(w RunWriter) Option {
 	return func(c *Collector) { c.writer = w }
 }
@@ -149,7 +159,16 @@ type Collector struct {
 	events     []Envelope
 	// evHead is the ring slot holding the oldest retained envelope once full.
 	evHead int
+	// lastModel is the model of the last call of each session or worker, which
+	// made the tool calls and drew the events that follow it.
+	lastModel map[string]modelRef
 }
+
+type modelRef struct{ provider, model string }
+
+// maxLastModels bounds lastModel; it is cleared when full, which only costs a
+// tool call recorded before its session's next model call its model.
+const maxLastModels = 1024
 
 // NewCollector builds a Collector with the given options.
 func NewCollector(opts ...Option) *Collector {
@@ -162,6 +181,7 @@ func NewCollector(opts ...Option) *Collector {
 		gauges:     map[gaugeKey]float64{},
 		runs:       map[string]*ScopeSnapshot{},
 		sessions:   map[string]*ScopeSnapshot{},
+		lastModel:  map[string]modelRef{},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -196,7 +216,7 @@ func (c *Collector) record(scope CallScope, env Envelope, update func(*ScopeSnap
 	if c.sink != nil {
 		emit(c.sink)
 	}
-	if scope.RunID != "" {
+	if scope.RunID != "" || scope.SessionID != "" {
 		c.write(scope.RunID, env)
 	}
 }
@@ -246,6 +266,7 @@ func (c *Collector) RecordCall(ctx context.Context, r CallRecord) {
 	if r.TTFT > 0 && r.Duration > r.TTFT && r.CompletionTokens > 0 {
 		tpot = (r.Duration - r.TTFT).Seconds() / float64(r.CompletionTokens)
 	}
+	c.noteModel(scope, r.Provider, r.RequestModel)
 	attrs := callAttrs(r, scope)
 	env := envelope("call", scope, c.now(), r)
 	c.record(scope, env, func(s *ScopeSnapshot) {
@@ -322,22 +343,103 @@ func (c *Collector) RecordToolCall(ctx context.Context, r ToolRecord) {
 		return
 	}
 	scope := ScopeFromContext(ctx)
-	attrs := Attrs{Stage: scope.Stage, Role: scope.Role, ToolStatus: r.Status}
+	if r.Model == "" {
+		r.Provider, r.Model = c.modelOf(scope)
+	}
 	env := envelope("tool", scope, c.now(), r)
 	c.record(scope, env, func(s *ScopeSnapshot) {
-		s.ToolCalls++
-		switch r.Status {
-		case "error":
-			s.ToolErrors++
-		case "denied":
-			s.ToolDenied++
-		}
-		s.ToolResultBytes += r.ResultBytes
-		s.TotalToolDuration += r.Duration
+		addTool(s, r)
 	}, func(s Sink) {
-		s.IncCounter(NameToolCalls, "{call}", 1, attrs)
-		s.ObserveHistogram(NameToolResultBytes, "By", float64(r.ResultBytes), attrs)
-		s.ObserveHistogram(NameToolDuration, "s", r.Duration.Seconds(), attrs)
+		emitTool(s, r, scope)
+	})
+}
+
+// RecordEvent records one thing the harness observed of a model's work.
+func (c *Collector) RecordEvent(ctx context.Context, r HarnessEvent) {
+	if c == nil || r.Kind == "" {
+		return
+	}
+	scope := ScopeFromContext(ctx)
+	if r.Model == "" {
+		r.Provider, r.Model = c.modelOf(scope)
+	}
+	env := envelope("event", scope, c.now(), r)
+	c.record(scope, env, func(s *ScopeSnapshot) {
+		s.HarnessEvents++
+	}, func(s Sink) {
+		emitEvent(s, r, scope)
+	})
+}
+
+// RecordRunInfo records the environment of the run or session in ctx. It adds
+// to no series: it is the key the insights split every other record by.
+func (c *Collector) RecordRunInfo(ctx context.Context, r RunInfo) {
+	if c == nil {
+		return
+	}
+	scope := ScopeFromContext(ctx)
+	env := envelope(kindRunInfo, scope, c.now(), r)
+	c.record(scope, env, func(*ScopeSnapshot) {}, func(Sink) {})
+}
+
+// modelKey is whose model a scope's records belong to: its session, or for a
+// worker without one, the worker's run, stage and role.
+func modelKey(scope CallScope) string {
+	if scope.SessionID != "" {
+		return "s/" + scope.SessionID
+	}
+	return "w/" + scope.RunID + "/" + scope.Stage + "/" + scope.Role
+}
+
+func (c *Collector) noteModel(scope CallScope, provider, model string) {
+	if model == "" {
+		return
+	}
+	c.mu.Lock()
+	if len(c.lastModel) >= maxLastModels {
+		clear(c.lastModel)
+	}
+	c.lastModel[modelKey(scope)] = modelRef{provider: provider, model: model}
+	c.mu.Unlock()
+}
+
+func (c *Collector) modelOf(scope CallScope) (string, string) {
+	c.mu.RLock()
+	ref := c.lastModel[modelKey(scope)]
+	c.mu.RUnlock()
+	return ref.provider, ref.model
+}
+
+func addTool(s *ScopeSnapshot, r ToolRecord) {
+	s.ToolCalls++
+	switch r.Status {
+	case ToolError:
+		s.ToolErrors++
+	case ToolDenied:
+		s.ToolDenied++
+	}
+	s.ToolResultBytes += r.ResultBytes
+	s.TotalToolDuration += r.Duration
+	if r.Skill != "" {
+		s.SkillReads++
+	}
+}
+
+func emitTool(s Sink, r ToolRecord, scope CallScope) {
+	attrs := Attrs{Stage: scope.Stage, Role: scope.Role, ToolStatus: r.Status}
+	s.ObserveHistogram(NameToolResultBytes, "By", float64(r.ResultBytes), attrs)
+	s.ObserveHistogram(NameToolDuration, "s", r.Duration.Seconds(), attrs)
+	attrs.Provider, attrs.RequestModel, attrs.ToolName = r.Provider, r.Model, r.Name
+	s.IncCounter(NameToolCalls, "{call}", 1, attrs)
+	if r.Skill != "" {
+		s.IncCounter(NameSkillReads, "{read}", 1, Attrs{Provider: r.Provider, RequestModel: r.Model, Skill: r.Skill, Stage: scope.Stage, Role: scope.Role})
+	}
+}
+
+func emitEvent(s Sink, r HarnessEvent, scope CallScope) {
+	s.IncCounter(NameHarnessEvents, "{event}", 1, Attrs{
+		Provider: r.Provider, RequestModel: r.Model, EventKind: r.Kind, EventSubject: r.Subject,
+		Stage: scope.Stage, Role: scope.Role,
 	})
 }
 
@@ -419,6 +521,10 @@ func compareAttrs(a, b Attrs) int {
 		strings.Compare(a.CompactionTrigger, b.CompactionTrigger),
 		strings.Compare(a.CacheTransition, b.CacheTransition),
 		strings.Compare(a.ToolStatus, b.ToolStatus),
+		strings.Compare(a.ToolName, b.ToolName),
+		strings.Compare(a.Skill, b.Skill),
+		strings.Compare(a.EventKind, b.EventKind),
+		strings.Compare(a.EventSubject, b.EventSubject),
 	)
 }
 

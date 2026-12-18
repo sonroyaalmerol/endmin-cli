@@ -158,6 +158,8 @@ func (m *workerMetrics) RecordToolCall(ctx context.Context, _ metrics.ToolRecord
 	defer m.mu.Unlock()
 	m.scope(ctx)
 }
+func (m *workerMetrics) RecordEvent(context.Context, metrics.HarnessEvent) {}
+func (m *workerMetrics) RecordRunInfo(context.Context, metrics.RunInfo)    {}
 func (m *workerMetrics) RecordCacheTransition(context.Context, metrics.CacheTransition) {
 }
 

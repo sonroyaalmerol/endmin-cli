@@ -477,7 +477,10 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 	ctx = edit.With(ctx, l.ledger)
 	started := time.Now()
 	record := func(status, text string) {
-		l.metrics().RecordToolCall(ctx, metrics.ToolRecord{Name: call.Name, Status: status, Duration: time.Since(started), ResultBytes: int64(len(text))})
+		l.metrics().RecordToolCall(ctx, metrics.ToolRecord{
+			Name: call.Name, Status: status, Duration: time.Since(started), ResultBytes: int64(len(text)),
+			Provider: l.Model.Provider, Model: l.Model.ID, Skill: SkillOf(call.Name, []byte(call.Arguments)),
+		})
 	}
 	if call.Name == SubmitToolName {
 		output, done, text, err := l.submit(schema, call, repairs)

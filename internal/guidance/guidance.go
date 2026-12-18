@@ -32,7 +32,7 @@ import (
 )
 
 // ReadSkillName is the tool that reads a skill.
-const ReadSkillName = "read_skill"
+const ReadSkillName = toolloop.ReadSkillName
 
 const maxRepoInstructions = 16 << 10
 

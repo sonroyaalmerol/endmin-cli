@@ -3,10 +3,12 @@ package core
 import (
 	"context"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
@@ -116,7 +118,7 @@ func (h *Host) skillPrompt(text string) (string, bool) {
 	// $name runs a skill as in Codex; /name as in Claude Code.
 	if strings.HasPrefix(trimmed, "$") {
 		name, args, _ := strings.Cut(trimmed[1:], " ")
-		return h.guide.Invoke(name, args)
+		return h.invokeSkill(name, args)
 	}
 	if !strings.HasPrefix(trimmed, "/") {
 		return "", false
@@ -125,7 +127,16 @@ func (h *Host) skillPrompt(text string) (string, bool) {
 	if _, _, command := parseCommand(trimmed); command || h.typeHasCommand(name) {
 		return "", false
 	}
-	return h.guide.Invoke(name, args)
+	return h.invokeSkill(name, args)
+}
+
+// invokeSkill is the prompt of the skill the user ran, recorded as run.
+func (h *Host) invokeSkill(name, args string) (string, bool) {
+	text, ok := h.guide.Invoke(name, args)
+	if ok {
+		h.recordEvent(metrics.EventSkillInvoked, name, "")
+	}
+	return text, ok
 }
 
 // requestInstructions opens /instructions beside the queue loop, so it works

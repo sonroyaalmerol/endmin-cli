@@ -906,6 +906,22 @@ const (
 	scopeCallIDs    = 32
 )
 
+// EventScopeDrift is a check that found the agent off its stage's work.
+const EventScopeDrift = "scope_drift"
+
+// What a scope drift led to: a steer back to the stage, or, enforced after
+// repeated drifts, the stage sent back for revision.
+const (
+	ScopeDriftSteered = "steered"
+	ScopeDriftRevised = "revised"
+)
+
+type ScopeDriftData struct {
+	Stage  string `json:"stage"`
+	Mode   string `json:"mode"`
+	Reason string `json:"reason"`
+}
+
 type scopeTurnState struct {
 	stage int
 	calls []string
@@ -963,9 +979,11 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev adap
 		e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
 	}
 	if !e.recordScopeDrift(marker, cfg.Mode) {
+		e.emit(EventScopeDrift, ScopeDriftData{Stage: stageName(marker.Stage), Mode: ScopeDriftSteered, Reason: reason})
 		e.host.SendUserMessage(steer, spec.SendOpts{DeliverAs: DeliverAsSteer})
 		return nil
 	}
+	e.emit(EventScopeDrift, ScopeDriftData{Stage: stageName(marker.Stage), Mode: ScopeDriftRevised, Reason: reason})
 	if err := e.reviseStage(marker, reason); err != nil {
 		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
 	}
@@ -1001,6 +1019,7 @@ func (e *Engine) checkScopeLater(ctx context.Context, label, stage, contract, ca
 			e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
 		}
 		e.recordScopeDrift(marker, spec.ScopeWarn)
+		e.emit(EventScopeDrift, ScopeDriftData{Stage: stage, Mode: ScopeDriftSteered, Reason: reason})
 		e.host.SendUserMessage(fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason), spec.SendOpts{DeliverAs: DeliverAsSteer})
 	})
 }

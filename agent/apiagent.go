@@ -1389,7 +1389,7 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 	binding, ok := s.tool(call.Name)
 	if !ok {
 		text = "error: unknown tool " + call.Name
-		s.recordToolCall(ctx, call.Name, "error", started, text)
+		s.recordToolCall(ctx, call, "error", started, text)
 		return text, nil, true
 	}
 	server := binding.server
@@ -1410,7 +1410,7 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 	if err != nil {
 		text = "error: " + err.Error()
 		s.emitToolResult(call.ID, title, kind, input, text, true)
-		s.recordToolCall(ctx, call.Name, "error", started, text)
+		s.recordToolCall(ctx, call, "error", started, text)
 		return text, nil, ctx.Err() == nil
 	}
 	text = toolloop.ClipToolText(result.Text)
@@ -1419,7 +1419,7 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 	if result.IsError {
 		status = "error"
 	}
-	s.recordToolCall(ctx, call.Name, status, started, text)
+	s.recordToolCall(ctx, call, status, started, text)
 	return text, result.Images, true
 }
 
@@ -1428,18 +1428,25 @@ func (s *session) refuseCut(ctx context.Context, call llm.ToolCall) {
 	binding, _ := s.tool(call.Name)
 	title := "mcp_" + binding.server + "_" + call.Name
 	s.emitToolResult(call.ID, title, toolKind(call.Name), bridgeInput(binding.server, call.Name, json.RawMessage(`{}`)), cutCallText, true)
-	s.recordToolCall(ctx, call.Name, "error", time.Now(), cutCallText)
+	s.recordToolCall(ctx, call, "error", time.Now(), cutCallText)
 	s.mu.Lock()
 	s.history = append(s.history, llm.Message{Role: "tool", ToolCallID: call.ID, Content: cutCallText})
 	s.mu.Unlock()
 }
 
-func (s *session) recordToolCall(ctx context.Context, name, status string, started time.Time, text string) {
+func (s *session) recordToolCall(ctx context.Context, call llm.ToolCall, status string, started time.Time, text string) {
+	s.mu.Lock()
+	model := s.model
+	s.mu.Unlock()
+	provider, id := metrics.SplitModelRef(model)
 	s.recorder().RecordToolCall(s.scopeContext(ctx), metrics.ToolRecord{
-		Name:        name,
+		Name:        call.Name,
 		Status:      status,
 		Duration:    time.Since(started),
 		ResultBytes: int64(len(text)),
+		Provider:    provider,
+		Model:       id,
+		Skill:       toolloop.SkillOf(call.Name, []byte(call.Arguments)),
 	})
 }
 

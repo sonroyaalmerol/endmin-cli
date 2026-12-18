@@ -793,3 +793,18 @@ func goCheckReport(command string, result base.RunResult) string {
 	}
 	return fmt.Sprintf("%s: fail (exit %d)\n%s", command, result.Code, strings.Join(lines, "\n"))
 }
+
+// ReadSkillName is the tool that reads a skill.
+const ReadSkillName = "read_skill"
+
+// SkillOf is the skill a read_skill call reads, empty for any other call.
+func SkillOf(tool string, args []byte) string {
+	if tool != ReadSkillName {
+		return ""
+	}
+	var in struct{ Name string }
+	if DecodeArgs(args, &in) != nil {
+		return ""
+	}
+	return strings.TrimSpace(in.Name)
+}

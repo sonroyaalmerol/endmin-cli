@@ -96,8 +96,8 @@ func closeTo(got, want float64) bool { return math.Abs(got-want) < 1e-9 }
 
 func TestCatalogDeclaresEveryMetricWithoutHighCardinalityLabels(t *testing.T) {
 	defs := metrics.Catalog()
-	if len(defs) != 18 {
-		t.Fatalf("Catalog() has %d metrics, want 18 covering OTel GenAI and cost optimization", len(defs))
+	if len(defs) != 20 {
+		t.Fatalf("Catalog() has %d metrics, want 20 covering OTel GenAI, cost optimization and harness insights", len(defs))
 	}
 	seen := map[string]bool{}
 	for _, def := range defs {
@@ -370,7 +370,7 @@ func TestRunWriterPersistsScopedEnvelopesAndSurvivesWriteErrors(t *testing.T) {
 	c.RecordCompaction(scoped, metrics.CompactionRecord{Trigger: "overflow", TokensBefore: 900, TokensAfter: 300})
 
 	if len(writer.appends) != 2 {
-		t.Fatalf("writer received %d envelopes, want 2 for the scoped call and compaction (unscoped calls have no run to append to)", len(writer.appends))
+		t.Fatalf("writer received %d envelopes, want 2 for the scoped call and compaction (a call with neither run nor session has nothing to belong to)", len(writer.appends))
 	}
 	first := writer.appends[0]
 	if first.runID != "run-1" || first.env.Kind != "call" || first.env.Scope.SessionID != "sess-1" {

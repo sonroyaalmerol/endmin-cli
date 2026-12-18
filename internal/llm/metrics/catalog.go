@@ -31,6 +31,8 @@ const (
 	NameToolCalls          = "endmin.gen_ai.tool_calls"
 	NameToolResultBytes    = "endmin.gen_ai.tool_result_bytes"
 	NameToolDuration       = "endmin.gen_ai.tool_duration"
+	NameSkillReads         = "endmin.gen_ai.skill_reads"
+	NameHarnessEvents      = "endmin.harness.events"
 )
 
 // MetricDef describes one metric the catalog declares.
@@ -139,8 +141,8 @@ var catalog = []MetricDef{
 	},
 	{
 		Name: NameToolCalls, Unit: "{call}", Kind: InstrumentCounter,
-		Description: "Count of tool calls made by a model.",
-		LabelKeys:   []string{"endmin.stage", "endmin.role", "endmin.tool_status"},
+		Description: "Count of tool calls made by a model, by tool and outcome.",
+		LabelKeys:   []string{"gen_ai.provider.name", "gen_ai.request.model", "gen_ai.tool.name", "endmin.stage", "endmin.role", "endmin.tool_status"},
 	},
 	{
 		Name: NameToolResultBytes, Unit: "By", Kind: InstrumentHistogram,
@@ -153,6 +155,16 @@ var catalog = []MetricDef{
 		Description: "Duration of a tool call.",
 		LabelKeys:   []string{"endmin.stage", "endmin.role", "endmin.tool_status"},
 		Buckets:     latencyBuckets,
+	},
+	{
+		Name: NameSkillReads, Unit: "{read}", Kind: InstrumentCounter,
+		Description: "Count of skills a model read with read_skill.",
+		LabelKeys:   []string{"gen_ai.provider.name", "gen_ai.request.model", "endmin.skill", "endmin.stage", "endmin.role"},
+	},
+	{
+		Name: NameHarnessEvents, Unit: "{event}", Kind: InstrumentCounter,
+		Description: "Count of what the harness observed of a model's work: scope drifts, policy blocks, handoffs accepted and rejected, check results, verdicts, skills run and turn stop reasons.",
+		LabelKeys:   []string{"gen_ai.provider.name", "gen_ai.request.model", "endmin.event.kind", "endmin.event.subject", "endmin.stage", "endmin.role"},
 	},
 }
 

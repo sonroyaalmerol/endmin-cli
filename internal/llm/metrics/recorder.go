@@ -15,6 +15,8 @@ type Recorder interface {
 	RecordCompaction(ctx context.Context, r CompactionRecord)
 	RecordToolCall(ctx context.Context, r ToolRecord)
 	RecordCacheTransition(ctx context.Context, r CacheTransition)
+	RecordEvent(ctx context.Context, r HarnessEvent)
+	RecordRunInfo(ctx context.Context, r RunInfo)
 }
 
 // RunWriter persists one envelope for the run named by its scope.
@@ -30,6 +32,8 @@ func (nopRecorder) RecordFailover(context.Context, FailoverRecord)         {}
 func (nopRecorder) RecordCompaction(context.Context, CompactionRecord)     {}
 func (nopRecorder) RecordToolCall(context.Context, ToolRecord)             {}
 func (nopRecorder) RecordCacheTransition(context.Context, CacheTransition) {}
+func (nopRecorder) RecordEvent(context.Context, HarnessEvent)              {}
+func (nopRecorder) RecordRunInfo(context.Context, RunInfo)                 {}
 
 var nop Recorder = nopRecorder{}
 

@@ -35,12 +35,16 @@ type Attrs struct {
 	CompactionTrigger string
 	CacheTransition   string
 	ToolStatus        string
+	ToolName          string
+	Skill             string
+	EventKind         string
+	EventSubject      string
 }
 
 // Labels returns the non-empty attributes under their canonical OTel GenAI and
 // endmin names.
 func (a Attrs) Labels() map[string]string {
-	out := make(map[string]string, 14)
+	out := make(map[string]string, 18)
 	put := func(key, value string) {
 		if value != "" {
 			out[key] = value
@@ -60,6 +64,10 @@ func (a Attrs) Labels() map[string]string {
 	put("endmin.compaction_trigger", a.CompactionTrigger)
 	put("endmin.cache_transition", a.CacheTransition)
 	put("endmin.tool_status", a.ToolStatus)
+	put("gen_ai.tool.name", a.ToolName)
+	put("endmin.skill", a.Skill)
+	put("endmin.event.kind", a.EventKind)
+	put("endmin.event.subject", a.EventSubject)
 	return out
 }
 
@@ -114,12 +122,67 @@ type CompactionRecord struct {
 	MessagesAfter  int    `json:"messagesAfter,omitempty"`
 }
 
-// ToolRecord is one tool call made during a turn.
+// ToolRecord is one tool call made during a turn. An empty model is filled
+// from the last call of the same session or worker.
 type ToolRecord struct {
 	Name        string        `json:"name"`
 	Status      string        `json:"status,omitempty"`
 	Duration    time.Duration `json:"duration"`
 	ResultBytes int64         `json:"resultBytes,omitempty"`
+	Provider    string        `json:"provider,omitempty"`
+	Model       string        `json:"model,omitempty"`
+	// Skill is the skill a read_skill call read.
+	Skill string `json:"skill,omitempty"`
+}
+
+// Harness event kinds: what the workflow did to or said of the model's work.
+const (
+	EventScopeDrift      = "scope_drift"
+	EventPolicyBlock     = "policy_block"
+	EventHandoffAccepted = "handoff_accepted"
+	EventHandoffRejected = "handoff_rejected"
+	EventCheck           = "check"
+	EventVerdict         = "verdict"
+	EventSkillInvoked    = "skill_invoked"
+	EventTurnEnd         = "turn_end"
+)
+
+// Check event subjects.
+const (
+	CheckPassed = "passed"
+	CheckFailed = "failed"
+)
+
+// HarnessEvent is one thing the harness observed of a model's work, such as a
+// scope drift in a stage or a handoff it refused. Subject is the bounded detail
+// that splits a kind: the outcome, the blocked tool, the stop reason.
+type HarnessEvent struct {
+	Kind     string `json:"kind"`
+	Subject  string `json:"subject,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+// RunInfo is the environment a run works in, recorded once at its start so
+// every other record of the run can be split by it.
+type RunInfo struct {
+	OS       string `json:"os,omitempty"`
+	Arch     string `json:"arch,omitempty"`
+	Shell    string `json:"shell,omitempty"`
+	Version  string `json:"version,omitempty"`
+	Workflow string `json:"workflow,omitempty"`
+	// Project is the folder the run works in.
+	Project   string   `json:"project,omitempty"`
+	Languages []string `json:"languages,omitempty"`
+}
+
+// PrimaryLanguage is the language with the most files in the workspace.
+func (r RunInfo) PrimaryLanguage() string {
+	if len(r.Languages) == 0 {
+		return ""
+	}
+	return r.Languages[0]
 }
 
 // CacheTransition is one change in prompt cache state.
@@ -185,6 +248,8 @@ type ScopeSnapshot struct {
 	ToolErrors            int64              `json:"toolErrors"`
 	ToolDenied            int64              `json:"toolDenied"`
 	ToolResultBytes       int64              `json:"toolResultBytes"`
+	SkillReads            int64              `json:"skillReads"`
+	HarnessEvents         int64              `json:"harnessEvents"`
 	CacheColdToWarm       int64              `json:"cacheColdToWarm"`
 	CacheWarmHit          int64              `json:"cacheWarmHit"`
 	CacheWarmToCold       int64              `json:"cacheWarmToCold"`

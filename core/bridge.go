@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -265,7 +266,12 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	if err := b.host.hook(ctx, "PreToolUse", name, args, false); err != nil {
 		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
+	started := time.Now()
 	result, err := b.call(ctx, name, args, progress)
+	// An API session records its calls itself, as it makes them.
+	if !b.host.apiSession() {
+		b.host.recordTool(name, args, err != nil || result.IsError, started, len(result.Text))
+	}
 	if hookErr := b.host.hook(ctx, "PostToolUse", name, args, err != nil || result.IsError); hookErr != nil {
 		b.host.log.Warn("post-tool hook", "error", hookErr)
 	}
@@ -323,7 +329,9 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 		return mcp.Result{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
 	}
 	if !b.host.toolActive(name) {
-		return mcp.Result{IsError: true, Text: b.host.inactiveTool(name)}, nil
+		text := b.host.inactiveTool(name)
+		b.host.recordEvent(metrics.EventPolicyBlock, name, text)
+		return mcp.Result{IsError: true, Text: text}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {
@@ -331,6 +339,7 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 	}
 	block, rewritten := b.decide(ctx, name, input)
 	if block != nil && block.Block {
+		b.host.recordEvent(metrics.EventPolicyBlock, name, block.Reason)
 		return mcp.Result{IsError: true, Text: block.Reason}, nil
 	}
 	params := args
