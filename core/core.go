@@ -1481,12 +1481,6 @@ const (
 )
 
 func modeForStage(stage int, live bool) string {
-	if !live {
-		return ModeDefault
-	}
-	if stage < coding.StageExecute {
-		return ModePlan
-	}
 	return ModeDefault
 }
 

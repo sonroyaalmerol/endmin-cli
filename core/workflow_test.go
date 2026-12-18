@@ -84,8 +84,11 @@ func TestCommandInterception(t *testing.T) {
 		t.Fatal("the previous ACP session was not closed")
 	}
 	modes := modeIDs(f.fake.ModeCalls())
-	if !slices.Contains(modes, ModePlan) {
-		t.Fatalf("modes = %v, want plan for the research stage", modes)
+	if len(modes) == 0 || !slices.Contains(modes, ModeDefault) {
+		t.Fatalf("modes = %v, want a session set to %s", modes, ModeDefault)
+	}
+	if slices.Contains(modes, ModePlan) {
+		t.Fatalf("modes = %v, want no stage session in %s", modes, ModePlan)
 	}
 	if f.errs.First() != nil {
 		t.Fatal(f.errs.First())
@@ -159,7 +162,7 @@ func TestFullRunStageOrder(t *testing.T) {
 		t.Fatalf("stage order = %v, want %v", order, want)
 	}
 	modes := modeIDs(f.fake.ModeCalls())
-	wantModes := []string{ModeDefault, ModePlan, ModePlan, ModePlan, ModeDefault}
+	wantModes := []string{ModeDefault, ModeDefault, ModeDefault, ModeDefault, ModeDefault}
 	if fmt.Sprint(modes) != fmt.Sprint(wantModes) {
 		t.Fatalf("modes = %v, want %v", modes, wantModes)
 	}
@@ -1423,6 +1426,8 @@ func (m *staticRuntimeManager) Resolve(modelKey string) (string, string, error) 
 		return "acp:claude", "", nil
 	case len(modelKey) > len("antigravity/") && modelKey[:len("antigravity/")] == "antigravity/":
 		return "antigravity", modelKey[len("antigravity/"):], nil
+	case strings.HasPrefix(modelKey, "gemini-"):
+		return "antigravity", modelKey, nil
 	case len(modelKey) > len("zai/") && modelKey[:len("zai/")] == "zai/":
 		return "api", modelKey, nil
 	case len(modelKey) > len("claude/") && modelKey[:len("claude/")] == "claude/":
