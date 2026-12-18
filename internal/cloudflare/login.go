@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/comeback"
+	"github.com/sonroyaalmerol/endmin-cli/internal/oauth"
 	"golang.org/x/oauth2"
 )
 
@@ -66,16 +67,11 @@ var (
 	// ErrDenied says the user or Cloudflare said no.
 	ErrDenied = errors.New("cloudflare: the sign-in was turned down")
 	// ErrEnded says a sign-in can no longer be renewed.
-	ErrEnded = errors.New("cloudflare: the sign-in has ended")
+	ErrEnded = oauth.ErrEnded
 )
 
 // Grant is a sign-in in the browser.
-type Grant struct {
-	Client  string    `json:"client"`
-	Access  string    `json:"access"`
-	Refresh string    `json:"refresh"`
-	Expires time.Time `json:"expires"`
-}
+type Grant = oauth.Grant
 
 // OAuth is an OAuth client of Cloudflare. It has no secret, as an app on a
 // user's machine could not keep one.
