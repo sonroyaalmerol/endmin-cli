@@ -5,10 +5,12 @@
 // A prompt is written as a Source: a text/template. The packages that own a
 // harness fact register it, a tool with Tools, a number or word with Value,
 // a derived text with Func, and the template names it: {{tool "read_file"}},
-// {{.MaxRecoveries}}, {{output "execute"}}. Rendering fails on a tool or value
+// {{arg "workflow_check" "scope" "all"}}, {{val "workflow_handoff" "outcome" "done"}},
+// {{.MaxRecoveries}},
+// {{output "execute"}}. Rendering fails on a tool or value
 // nobody registered. Check refuses a source that writes such a fact by hand:
 // a digit, a number word or a snake_case name outside a template action, and
-// a backticked registered tool name. Prose that only looks like one says so
+// a registered tool name, backticked or as "the github tool". Prose that only looks like one says so
 // with {{lit "..."}}.
 //
 // What a model reads is a Text, which only rendering makes, so code cannot
@@ -239,6 +241,25 @@ func (s *Source) execute(data map[string]any) (string, error) {
 		return "`" + name + "`", nil
 	}
 	funcs["lit"] = func(text string) string { return text }
+	funcs["arg"] = func(tool, name string, value ...any) (string, error) {
+		if !tools[tool] {
+			return "", fmt.Errorf("no session is offered a tool named %q", tool)
+		}
+		if len(value) == 0 {
+			return "`" + name + "`", nil
+		}
+		given, err := json.Marshal(value[0])
+		if err != nil {
+			return "", err
+		}
+		return "`" + name + ": " + string(given) + "`", nil
+	}
+	funcs["val"] = func(tool, _ string, value any) (string, error) {
+		if !tools[tool] {
+			return "", fmt.Errorf("no session is offered a tool named %q", tool)
+		}
+		return "`" + fmt.Sprint(value) + "`", nil
+	}
 	tmpl, err := template.New(s.name).Option("missingkey=error").Funcs(funcs).Parse(s.text)
 	if err != nil {
 		return "", fmt.Errorf("prompt %s: %w", s.name, err)
@@ -258,6 +279,7 @@ var (
 	numberRe   = regexp.MustCompile(`(?i)\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|twice|thrice)\b`)
 	codeSpanRe = regexp.MustCompile("`([^`\n]+)`")
 	toolCallRe = regexp.MustCompile(`\btool\s+"([^"]+)"`)
+	argCallRe  = regexp.MustCompile(`\b(?:arg|val)\s+"([^"]+)"\s+"([^"]+)"(?:\s+("[^"]*"|[^\s}]+))?`)
 	toolWordRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9]*) tool\b`)
 )
 
@@ -273,6 +295,25 @@ func (s *Source) Tools() []string {
 		}
 	}
 	return names
+}
+
+// Arg is an argument of a tool that a source names, with the value it gives
+// as JSON, or none.
+type Arg struct {
+	Tool, Name string
+	Value      json.RawMessage
+}
+
+// Args are the tool arguments and values the source names, so a test can hold them to
+// the tool's schema.
+func (s *Source) Args() []Arg {
+	var args []Arg
+	for _, action := range actionRe.FindAllString(s.text, -1) {
+		for _, m := range argCallRe.FindAllStringSubmatch(action, -1) {
+			args = append(args, Arg{Tool: m[1], Name: m[2], Value: json.RawMessage(m[3])})
+		}
+	}
+	return args
 }
 
 // Check says what in the source states a harness fact by hand instead of

@@ -1,6 +1,8 @@
 package core
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -40,4 +42,64 @@ func TestEveryOfferedToolIsKnownToPrompts(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestEveryPromptArgumentFitsItsTool: an argument a prompt names is one the
+// tool's schema has, and a value it gives is one the schema takes.
+func TestEveryPromptArgumentFitsItsTool(t *testing.T) {
+	schemas := map[string]json.RawMessage{}
+	for _, typ := range builtinTypes {
+		for _, tool := range typ.Describe(spec.ModelConfig{}).Tools {
+			schemas[tool.Name] = tool.Parameters
+		}
+	}
+	for _, source := range prompt.Sources() {
+		for _, arg := range source.Args() {
+			raw, ok := schemas[arg.Tool]
+			if !ok {
+				t.Errorf("%s gives %s an argument, but no workflow describes that tool", source.Name(), arg.Tool)
+				continue
+			}
+			var schema struct {
+				Properties map[string]struct {
+					Type any   `json:"type"`
+					Enum []any `json:"enum"`
+				} `json:"properties"`
+			}
+			if err := json.Unmarshal(raw, &schema); err != nil {
+				t.Fatal(err)
+			}
+			property, ok := schema.Properties[arg.Name]
+			if !ok {
+				t.Errorf("%s names %s of %s, which its schema does not have", source.Name(), arg.Name, arg.Tool)
+				continue
+			}
+			if len(arg.Value) == 0 {
+				continue
+			}
+			var value any
+			if err := json.Unmarshal(arg.Value, &value); err != nil {
+				t.Errorf("%s gives %s of %s the value %s, which is no JSON", source.Name(), arg.Name, arg.Tool, arg.Value)
+				continue
+			}
+			if len(property.Enum) > 0 && !slices.Contains(property.Enum, value) {
+				t.Errorf("%s gives %s of %s the value %v, not one of %v", source.Name(), arg.Name, arg.Tool, value, property.Enum)
+			}
+			if kind, ok := property.Type.(string); ok && kind != jsonKind(value) {
+				t.Errorf("%s gives %s of %s the value %v, not a %s", source.Name(), arg.Name, arg.Tool, value, kind)
+			}
+		}
+	}
+}
+
+func jsonKind(value any) string {
+	switch value.(type) {
+	case bool:
+		return "boolean"
+	case float64:
+		return "number"
+	case string:
+		return "string"
+	}
+	return "object"
 }

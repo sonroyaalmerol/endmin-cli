@@ -1,6 +1,7 @@
 package prompt
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -81,5 +82,30 @@ func TestToolsAreTheToolsASourceNames(t *testing.T) {
 	source := New("probe-tools", "Use {{tool \"read\"}}, then {{tool \"probe_tool\"}}, then {{tool \"read\"}} again; the read tool in prose is not one.")
 	if got := source.Tools(); strings.Join(got, ",") != "read,probe_tool" {
 		t.Fatalf("Tools = %v", got)
+	}
+}
+
+func TestArgNamesAnArgumentOfARegisteredTool(t *testing.T) {
+	Tools("probe_tool")
+	source := New("probe-args", `Call {{tool "probe_tool"}} with {{arg "probe_tool" "scope" "all"}} and {{arg "probe_tool" "deep" true}}, or {{arg "probe_tool" "focus"}}; {{val "probe_tool" "scope" "all"}} is one.`)
+	got, err := source.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "Call `probe_tool` with `scope: \"all\"` and `deep: true`, or `focus`; `all` is one." {
+		t.Fatalf("rendered %q", got)
+	}
+	want := []Arg{{"probe_tool", "scope", json.RawMessage(`"all"`)}, {"probe_tool", "deep", json.RawMessage(`true`)}, {"probe_tool", "focus", nil}, {"probe_tool", "scope", json.RawMessage(`"all"`)}}
+	args := source.Args()
+	if len(args) != len(want) {
+		t.Fatalf("Args = %v", args)
+	}
+	for i := range want {
+		if args[i].Tool != want[i].Tool || args[i].Name != want[i].Name || string(args[i].Value) != string(want[i].Value) {
+			t.Errorf("Args[%d] = %+v, want %+v", i, args[i], want[i])
+		}
+	}
+	if _, err := New("probe-args-gone", `{{arg "gone_tool" "scope"}}`).Render(); err == nil {
+		t.Error("an argument of an unregistered tool rendered")
 	}
 }
