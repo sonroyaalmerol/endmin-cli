@@ -168,16 +168,23 @@ type session struct {
 type toolBinding struct {
 	name   string
 	server string
-	conn   *mcp.Conn
+	link   *serverConnection
 	// parallel is for a tool its server says only reads.
 	parallel bool
 }
 
 type serverConnection struct {
-	name   string
+	name  string
+	tools []mcp.Tool
+	// redial starts the server again after its connection closed.
+	redial func(ctx context.Context) (*mcp.Conn, func() error, error)
+	log    *slog.Logger
+
+	// mu guards conn, closer and closed.
+	mu     sync.Mutex
 	conn   *mcp.Conn
-	tools  []mcp.Tool
 	closer func() error
+	closed bool
 	once   sync.Once
 	err    error
 }
@@ -389,7 +396,7 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 			if _, exists := s.tools[tool.Name]; exists {
 				continue
 			}
-			s.tools[tool.Name] = toolBinding{name: tool.Name, server: server.name, conn: server.conn, parallel: tool.Annotations.ReadOnly}
+			s.tools[tool.Name] = toolBinding{name: tool.Name, server: server.name, link: server, parallel: tool.Annotations.ReadOnly}
 			s.toolList = append(s.toolList, llm.ToolSpec{
 				Name:        tool.Name,
 				Description: tool.Description,
@@ -663,29 +670,34 @@ func (a *agent) dial(ctx context.Context, server acp.McpServer, cwd string, root
 			return execDial(ctx, server, cwd, a.baseEnv)
 		}
 	}
-	r, w, closer, err := dial(ctx, server, cwd)
+	// The connection lives as long as ctx; start only bounds the handshake.
+	connect := func(start context.Context) (*mcp.Conn, []mcp.Tool, func() error, error) {
+		r, w, closer, err := dial(ctx, server, cwd)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("mcp server %s: %w", server.Name, err)
+		}
+		conn := mcp.NewConn(ctx, r, w, mcp.ServerInfo{Name: agentName, Version: agentVersion})
+		conn.SetRoots(roots)
+		start, cancel := context.WithTimeout(start, mcpTimeout)
+		defer cancel()
+		if err := conn.Initialize(start); err != nil {
+			return nil, nil, nil, errors.Join(fmt.Errorf("mcp server %s: %w", server.Name, err), closer(), conn.Close())
+		}
+		tools, err := conn.ListTools(start)
+		if err != nil {
+			return nil, nil, nil, errors.Join(fmt.Errorf("mcp server %s: %w", server.Name, err), closer(), conn.Close())
+		}
+		return conn, tools, closer, nil
+	}
+	conn, tools, closer, err := connect(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("mcp server %s: %w", server.Name, err)
+		return nil, err
 	}
-	conn := mcp.NewConn(ctx, r, w, mcp.ServerInfo{Name: agentName, Version: agentVersion})
-	conn.SetRoots(roots)
-	startCtx, cancel := context.WithTimeout(ctx, mcpTimeout)
-	defer cancel()
-	if err := conn.Initialize(startCtx); err != nil {
-		return nil, errors.Join(fmt.Errorf("mcp server %s: %w", server.Name, err), closer(), conn.Close())
+	redial := func(start context.Context) (*mcp.Conn, func() error, error) {
+		conn, _, closer, err := connect(start)
+		return conn, closer, err
 	}
-	tools, err := conn.ListTools(startCtx)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("mcp server %s: %w", server.Name, err), closer(), conn.Close())
-	}
-	return &serverConnection{name: server.Name, conn: conn, tools: tools, closer: closer}, nil
-}
-
-func (s *serverConnection) close() error {
-	s.once.Do(func() {
-		s.err = errors.Join(s.closer(), s.conn.Close())
-	})
-	return s.err
+	return &serverConnection{name: server.Name, tools: tools, redial: redial, log: a.log, conn: conn, closer: closer}, nil
 }
 
 func (s *session) begin(cancel context.CancelFunc) error {
@@ -1394,7 +1406,7 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 	}); err != nil {
 		s.logger.Debug("apiagent: session update", "error", err)
 	}
-	result, err := binding.conn.CallTool(ctx, call.Name, args)
+	result, err := binding.link.call(ctx, call.Name, args, binding.parallel)
 	if err != nil {
 		text = "error: " + err.Error()
 		s.emitToolResult(call.ID, title, kind, input, text, true)
