@@ -201,8 +201,8 @@ type overrideEntry struct {
 }
 
 var (
-	makeTargetRe  = regexp.MustCompile(`^([A-Za-z0-9_.-]+)\s*:`)
-	taskTargetRe  = regexp.MustCompile(`^\s{2}([A-Za-z0-9_.-]+)\s*:`)
+	makeTargetRe  = regexp.MustCompile(`^([A-Za-z0-9_.-]+)\s*:(?:[^=:]|$)`)
+	taskTargetRe  = regexp.MustCompile(`^\s{2}([A-Za-z0-9_.-]+)\s*:(?:\s|$)`)
 	overrideKinds = []string{CheckBuild, CheckTest, CheckLint, CheckTrace}
 )
 
@@ -212,7 +212,7 @@ func DetectChecks(root string) ([]Check, error) {
 	}
 	var list []Check
 	add := func(check Check) {
-		if len(list) >= MaxChecks {
+		if len(list) >= MaxChecks || slices.ContainsFunc(list, func(c Check) bool { return c.Name == check.Name }) {
 			return
 		}
 		check.Source = CheckSourceAuto
@@ -347,28 +347,41 @@ func exists(path string) bool {
 	return err == nil
 }
 
+// SelectChecks picks checks by name. A name no check has may also be a kind
+// (build, test, lint) or the last part of names like go-vet, so a model's
+// "build" or "vet" runs what it means.
 func SelectChecks(list []Check, names []string) ([]Check, error) {
 	if len(names) == 0 {
 		return list, nil
 	}
-	wanted := make(map[string]bool, len(names))
-	for _, name := range names {
-		wanted[strings.TrimSpace(name)] = true
-	}
-	var out []Check
-	for _, check := range list {
-		if wanted[check.Name] {
-			out = append(out, check)
-			delete(wanted, check.Name)
+	picked := make([]bool, len(list))
+	var missing []string
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if i := slices.IndexFunc(list, func(c Check) bool { return c.Name == name }); i >= 0 {
+			picked[i] = true
+			continue
 		}
-	}
-	if len(wanted) > 0 {
-		missing := make([]string, 0, len(wanted))
-		for name := range wanted {
+		found := false
+		for i, check := range list {
+			if check.Kind == name || strings.HasSuffix(check.Name, "-"+name) {
+				picked[i] = true
+				found = true
+			}
+		}
+		if !found && !slices.Contains(missing, name) {
 			missing = append(missing, name)
 		}
+	}
+	if len(missing) > 0 {
 		slices.Sort(missing)
 		return nil, fmt.Errorf("%w: %s", ErrUnknownCheck, strings.Join(missing, ", "))
+	}
+	var out []Check
+	for i, check := range list {
+		if picked[i] {
+			out = append(out, check)
+		}
 	}
 	return out, nil
 }

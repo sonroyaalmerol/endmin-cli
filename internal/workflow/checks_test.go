@@ -198,6 +198,18 @@ func TestDetectMakeTargets(t *testing.T) {
 	}
 }
 
+func TestDetectTaskfileNamespacedTargetsOnce(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "Taskfile.yml"), "version: '3'\ntasks:\n  build:\n    cmds: [go build]\n  test:\n    cmds: [go test ./...]\n  test:go-git:\n    cmds: [go test ./git/...]\n")
+	list, err := workflow.DetectChecks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(names(list), []string{"task-build", "task-test"}) {
+		t.Fatalf("checks = %v", names(list))
+	}
+}
+
 func TestDetectOverrideRejectsInvalid(t *testing.T) {
 	for name, body := range map[string]string{
 		"not an array":    `{"name":"a"}`,
@@ -225,6 +237,22 @@ func TestSelectRejectsUnknown(t *testing.T) {
 	got, err := workflow.SelectChecks(list, []string{"go-test"})
 	if err != nil || len(got) != 1 || got[0].Name != "go-test" {
 		t.Fatalf("select = %v %v", got, err)
+	}
+}
+
+func TestSelectTakesKindsAndShortNames(t *testing.T) {
+	list := []workflow.Check{
+		{Name: "go-build", Kind: workflow.CheckBuild},
+		{Name: "go-vet", Kind: workflow.CheckLint},
+		{Name: "go-test", Kind: workflow.CheckTest},
+		{Name: "task-build", Kind: workflow.CheckBuild},
+	}
+	got, err := workflow.SelectChecks(list, []string{"build", "vet", "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(names(got), []string{"go-build", "go-vet", "go-test", "task-build"}) {
+		t.Fatalf("select = %v", names(got))
 	}
 }
 
