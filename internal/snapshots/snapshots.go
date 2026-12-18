@@ -46,7 +46,7 @@ const (
 // rawConfig and rawAttributes store every file byte for byte, whatever the
 // project converts on checkout, so that undoing restores exactly what was there.
 const (
-	rawConfig     = "[core]\n\tautocrlf = false\n\tsafecrlf = false\n\tlongpaths = true\n[gc]\n\tauto = 0\n"
+	rawConfig     = "[core]\n\tautocrlf = false\n\tsafecrlf = false\n\tlongpaths = true\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n"
 	rawAttributes = "* -text -filter -ident -working-tree-encoding -eol\n"
 )
 

@@ -53,7 +53,7 @@ func (c command) git(ctx context.Context, args ...string) ([]byte, error) {
 		return runPlumb(ctx, c, args)
 	}
 	// Neither hooks nor a monitor the user configured for their own work.
-	argv := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"}, args...)
+	argv := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)
 	cmd := exec.CommandContext(ctx, "git", argv...)
 	cmd.Dir, cmd.Env = c.dir, c.env
 	if c.stdin != nil {
