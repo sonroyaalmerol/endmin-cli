@@ -37,3 +37,20 @@ func TestUndoneWorkMustBeNamedInDeviations(t *testing.T) {
 		t.Fatalf("an explained TODO is held back: %v", got)
 	}
 }
+
+func TestTheUsersWordsMustStayOutOfTheProject(t *testing.T) {
+	testkit.RequireGit(t)
+	repo := testkit.GitRepo(t)
+	deps := Deps{Runner: execrun.Runner{}, rules: newRuleBook(execrun.Runner{})}
+	e := &Engine{impl: &ImplementWorker{deps: deps}}
+	marker := spec.Marker{ID: "run-1"}
+	deps.rules.begin(t.Context(), marker.ID, repo, "Add retries to the loader, and from now on always prefer small pure functions over methods.")
+	note := "# Style\n\nFrom now on always prefer small pure functions over methods.\n"
+	if err := os.WriteFile(filepath.Join(repo, "STYLE.md"), []byte(note), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := e.rulesGate(t.Context(), marker, "## Deviations\nnone\n")
+	if len(got) != 1 || !strings.Contains(got[0].Detail, "STYLE.md:1 user instruction") {
+		t.Fatalf("violations = %v, want the user's words in STYLE.md", got)
+	}
+}

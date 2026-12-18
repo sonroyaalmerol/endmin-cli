@@ -412,7 +412,11 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		prompt += "\n\n" + advice
 	}
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
-	return w.pass(ctx, passInput{runID: params.RunID, run: run, cwd: cwd, prompt: prompt, brief: brief, next: next, deadline: params.deadline}, onUpdate)
+	said := []string{string(taskBytes)}
+	if overrides, err := store.ReadFile(filepath.Join(run, workflow.OverridesNote)); err == nil {
+		said = append(said, string(overrides))
+	}
+	return w.pass(ctx, passInput{runID: params.RunID, run: run, cwd: cwd, prompt: prompt, brief: brief, said: said, next: next, deadline: params.deadline}, onUpdate)
 }
 
 // passInput is one implementation pass: of a run, or lent to another
@@ -420,6 +424,7 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 type passInput struct {
 	runID, run, cwd string
 	prompt, brief   string
+	said            []string
 	next            string
 	deadline        time.Duration
 }
@@ -448,7 +453,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 		result     ImplementResult
 		lastRunErr error
 	)
-	pass := w.deps.rules.begin(ctx, rulesID, cwd)
+	pass := w.deps.rules.begin(ctx, rulesID, cwd, in.said...)
 	try := func(candidate string) error {
 		feed = w.deps.Monitor.Start(spec.Implementer, candidate, onUpdate, notes...)
 		model = candidate

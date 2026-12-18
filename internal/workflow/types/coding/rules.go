@@ -16,7 +16,7 @@ const (
 	rulesSentBackFmt = "The change breaks rules for code. Fix these, or say in the report why one stays, then submit again:\n%s"
 	rulesOpenFmt     = "\n\nRules for code this pass still breaks; send back what its report does not explain:\n%s"
 	rulesCheckFmt    = "\n\nRules for code the change of this run breaks:\n%s"
-	rulesGateFmt     = "the change leaves work undone or drops errors; fix it, or name the file under ## " + deviationsHeading + " with the reason:\n%s"
+	rulesGateFmt     = "the change breaks rules for code that are no matter of taste: work left undone, dropped errors, comments, or the user's instructions written into the project; fix it, or name the file under ## " + deviationsHeading + " with the reason:\n%s"
 )
 
 // ruleBook knows how the project was before each run changed it.
@@ -37,14 +37,16 @@ func (b *ruleBook) track(ctx context.Context, cwd string) *codecheck.Tracker {
 }
 
 // begin returns the tracker of one pass, and keeps that of the first pass for
-// the whole run.
-func (b *ruleBook) begin(ctx context.Context, runID, cwd string) *codecheck.Tracker {
+// the whole run. said is what the user said in the run so far.
+func (b *ruleBook) begin(ctx context.Context, runID, cwd string, said ...string) *codecheck.Tracker {
 	pass := b.track(ctx, cwd)
+	pass.Hear(said...)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.runs[runID] == nil {
 		b.runs[runID] = pass
 	}
+	b.runs[runID].Hear(said...)
 	return pass
 }
 

@@ -49,7 +49,7 @@ func TestARuleBrokenByTheImplementerComesBack(t *testing.T) {
 }
 
 func TestImplementersAndThePrimaryKnowTheRules(t *testing.T) {
-	const rule = "Comments say why, not what"
+	const rule = "**No comments.**"
 	if prompt := coding.ImplementerPrompt("task", "plan", "step"); !strings.Contains(prompt, rule) {
 		t.Fatal("the implementer is not told the rules")
 	}
