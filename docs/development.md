@@ -11,6 +11,7 @@
   - `internal/base`: shared OS utilities: atomic files, locks, process trees, the embedded append-only store, scratch dirs, path and network guards.
   - `internal/base/cbor`: the one CBOR codec, for the protocol and saved runs.
   - `internal/spec`: stage graph, schemas, model config and ports. Standard library only.
+    - `internal/spec/prompt`: every instruction a model reads, as templates that name the harness's facts instead of copying them. See Prompts.
   - `internal/lint`: checks the source of this repository: the rules in its tests, and the layout of the packages.
   - `internal/testkit`: the fakes the tests share: an agent process, a host, model replies, API keys, a metrics recorder and scratch repositories.
 - **Providers and models**
@@ -90,6 +91,18 @@
 `internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports the workflow types, through the one registry line in `core/core.go`. `internal/ops/command`, `internal/secrets` and `internal/llm/modelio` know nothing of workflows, and `workflow/tools` nothing of the types that use it. `internal/lint` fails the tests when a package points the wrong way or lacks a description.
 
 **Adding a workflow type.** A new type, such as a sysadmin or R&D workflow, is a package under `internal/workflow/types` whose `Type()` returns an `adapter.Type`: a name, a routing prompt, a contract tree built with `workflow.ContractFS` from the stages it reuses and its own worker briefs, and a `New` that builds its `adapter.Driver`. Add it to `builtinTypes` in `core/core.go`, and it is selectable with the `default.workflow` setting, a task's `workflowType`, or `/switch-workflow <type>` in a session (with no type it lists them). Give it a one-sentence `Description`: the classifier model reads it to decide where a request belongs. A session's first message moves to a clearly better type by itself, with a notice saying why and how to go back; a later message asks first, because a switch starts a fresh agent session without the conversation so far, and a type the user turned down is not offered again. Neither happens when the caller chose the type or the session is not interactive. The footer always names the current type. `/switch-workflow` works before the first message and during a run, where it offers to stop the run and carry the request over. Every switch restarts the agent process, because agents such as agy read the tool list once per process. The run store and run state still assume the four standard stages, in that order; a type with a different sequence needs those generalised first.
+
+## Prompts
+
+What a prompt says about the harness comes from the code that decides it, so changing the code changes the prompt. Every change that adds or edits a prompt, a tool, or a limit a prompt mentions follows these rules; the tests fail otherwise.
+
+- A prompt is a `prompt.Source`, made with `prompt.New` (or `prompt.NewFS` for a folder of Markdown). An embedded `.md` that skips it fails `internal/lint`.
+- What a model is given as instructions is a `prompt.Text`, which only a source makes: an agent session's system prompt, a worker loop's, a completion's, a workflow type's routing prompt and its lending prompt. A plain string does not compile there.
+- A source names facts, never copies them: `{{tool "read_file"}}` for a tool, `{{.MaxRecoveries}}` for a value, `{{output "execute"}}`, `{{outcomes "research"}}` and `{{handoff "plan"}}` for a stage's schema and path, `{{secret "NAME"}}` for a placeholder. The package that defines a fact registers it, next to it, in its `prompts.go`: `prompt.Tools`, `prompt.Value` or `prompt.Func`. A source that names something nobody registered does not render.
+- `core`'s prompt tests render every source and check it. They refuse a digit, a number word, or a snake_case name outside a template action, and a backticked tool name written by hand. Prose that only looks like one says so with `{{lit "..."}}`, which a reviewer sees. They also fail when a workflow offers a tool no package registers.
+- A value that changes with each use, such as the user's away limit or a catalog of skills, is a key of the source, declared in `prompt.New` and given with `With`.
+- Text the harness passes on but did not write (memory, skills, the user's words, an operator's own system prompt) is `prompt.Content`. Harness text never goes through it, since nothing checks it.
+- `prompt.Text` renders when it is read, so a prompt built while packages still register their facts sees them all.
 
 ## Pipeline
 
