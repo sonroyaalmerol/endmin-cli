@@ -340,7 +340,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		if err == nil && p.RunID != "" {
 			res.Text += e.checkPlanned(ctx, p.RunID)
 		}
-		if calls, ok := e.recordImplementResult(p.RunID, err != nil || res.IsError); ok && err == nil {
+		if calls, ok := e.recordImplementResult(p.RunID, res, err); ok && err == nil {
 			res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)
 		}
 		return res, err
@@ -360,7 +360,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		pass := e.watchPass(ctx, p.RunID)
 		res, err := e.impl.Refine(ctx, p, onUpdate)
 		pass.done(ctx)
-		e.recordImplementResult(p.RunID, err != nil || res.IsError)
+		e.recordImplementResult(p.RunID, res, err)
 		return res, err
 	}
 	return adapter.ToolResult{}, fmt.Errorf(ErrUnknownToolFmt, tool)

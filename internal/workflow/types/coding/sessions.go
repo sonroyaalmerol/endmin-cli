@@ -264,13 +264,25 @@ func (e *Engine) reservePass(id string, count func(*workflow.State) *int, limit 
 
 // recordImplementResult updates the failure streak of the live Execute stage
 // and reports how many passes it has used.
-func (e *Engine) recordImplementResult(id string, failed bool) (int, bool) {
+// runTransition is where a saved handoff goes. Execute blocked because no
+// implementation model could run goes to the user: a recovery pass would
+// design the same change again and block on the same models.
+func runTransition(stage int, saved workflow.State, override bool) workflow.Transition {
+	step := workflow.PlanTransition(stage, saved.Outcome, saved.Recoveries, override)
+	if step.Kind == workflow.TransitionRecover && stage == workflow.StageExecute && saved.NoImplementer && !override {
+		return workflow.Transition{Kind: workflow.TransitionEscalate}
+	}
+	return step
+}
+
+func (e *Engine) recordImplementResult(id string, res adapter.ToolResult, callErr error) (int, bool) {
 	marker, live := e.liveMarker()
 	if !live || marker.Stage != workflow.StageExecute || marker.ID != id {
 		return 0, false
 	}
 	st, err := e.store.UpdateState(id, func(s *workflow.State) {
-		if failed {
+		s.NoImplementer = callErr == nil && res.Details[DetailNoModel] == true
+		if callErr != nil || res.IsError {
 			s.ImplementFailures++
 			return
 		}
@@ -892,7 +904,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		return err
 	}
 	recoveries := saved.Recoveries
-	step := workflow.PlanTransition(marker.Stage, saved.Outcome, recoveries, !auto && saved.Escalated)
+	step := runTransition(marker.Stage, saved, !auto && saved.Escalated)
 	switch step.Kind {
 	case workflow.TransitionFinish:
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Completed = true; st.Escalated = false }); err != nil {
@@ -911,7 +923,11 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		}
 		e.endTransition()
 		host.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
-		host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyEscalatedFmt, workflow.MaxRecoveries, path))
+		if saved.NoImplementer {
+			host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyNoImplementerFmt, path))
+		} else {
+			host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyEscalatedFmt, workflow.MaxRecoveries, path))
+		}
 		return nil
 	case workflow.TransitionRecover:
 		if _, err := e.store.CopyRecovery(marker.ID, recoveries+1, path); err != nil {

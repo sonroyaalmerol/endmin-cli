@@ -521,7 +521,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 	}
 	if walkErr != nil {
 		if len(failures) == 0 {
-			details := map[string]any{}
+			details := map[string]any{DetailNoModel: true}
 			if len(notes) > 0 {
 				details["notes"] = notes
 			}

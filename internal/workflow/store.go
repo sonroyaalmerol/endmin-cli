@@ -463,6 +463,7 @@ type State struct {
 	FastSent          bool     `json:"fastSent,omitempty"`
 	FastTouched       []string `json:"fastTouched,omitempty"`
 	NoFast            bool     `json:"noFast,omitempty"`
+	NoImplementer     bool     `json:"noImplementer,omitempty"`
 }
 
 func (s Store) ReadState(id string) (State, error) {

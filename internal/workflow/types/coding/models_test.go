@@ -163,3 +163,18 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 		t.Fatalf("an Antigravity key runs agy: %q", call.Args)
 	}
 }
+
+func TestImplementWorkerMarksAPassWithNoModel(t *testing.T) {
+	e := workerNewEnv(t)
+	e.useModels(spec.ModelConfig{Roles: map[spec.Role][]string{spec.Implementer: {"zai/glm-5.4"}}})
+	e.t.Setenv(spec.APIKeyEnvName("zai"), "")
+	store := workflow.New(e.agentDir, coding.Contracts())
+	run := store.RunDir("run-nomdl")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
+	res, err := e.impl.Execute(context.Background(), coding.ImplementParams{Prompt: "Only step 1", RunID: "run-nomdl"}, nil)
+	workerMust(t, err)
+	if !res.IsError || res.Details[coding.DetailNoModel] != true {
+		t.Fatalf("res = %+v, want a failed pass marked as finding no model", res)
+	}
+}

@@ -81,7 +81,7 @@ func transitionLabel(stage int, saved workflow.State) string {
 	if !workflow.ValidStage(stage) {
 		return ""
 	}
-	switch step := workflow.PlanTransition(stage, saved.Outcome, saved.Recoveries, false); step.Kind {
+	switch step := runTransition(stage, saved, false); step.Kind {
 	case workflow.TransitionAdvance:
 		if workflow.ValidStage(step.Stage) {
 			return workflow.Stages[step.Stage].Label

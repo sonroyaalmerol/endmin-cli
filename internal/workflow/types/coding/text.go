@@ -78,6 +78,7 @@ const (
 	NotifySwitchingFmt     = "Switching to %s as requested."
 	NotifyPausedFmt        = "The workflow paused after %s. Your next message continues it."
 	NotifyCompleteFmt      = "Workflow complete: %s"
+	NotifyNoImplementerFmt = "Execute is blocked: no implementation model could run: %s. Set one up or wait until one is free; your next message starts another recovery pass."
 	NotifyEscalatedFmt     = "The workflow is still blocked after %d recovery passes: %s. Your next message is kept as guidance for every later stage and starts another recovery pass."
 	NotifyRecoveryFmt      = "%s was blocked. Starting recovery pass %d in Research."
 	NotifyModelStoppedFmt  = "The model stopped %s with an error. Your next message continues the stage."
@@ -216,6 +217,9 @@ const (
 	ParamImplementPromptDesc       = "Focused instructions for this pass: name the single plan step or targeted fix to implement and its scope. Do not bundle all plan tasks or several unrelated steps into one prompt."
 	ParamImplementRunIDDesc        = "Filled in automatically in the Execute stage."
 
+	// DetailNoModel marks the result of an implementation pass that found no
+	// model to run, so a blocked Execute goes to the user, not to recovery.
+	DetailNoModel               = "noModel"
 	NoImplementationModelFmt    = "No implementation model is available right now (%s). End Execute with outcome blocked and record this; do not edit code yourself."
 	ImplementerOverloadRetryFmt = "implementer: %s is overloaded; retrying in %s"
 	ErrImplementerTimedOut      = "Implementation worker timed out."
