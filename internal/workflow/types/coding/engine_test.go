@@ -1125,3 +1125,26 @@ func TestOnlyChangesAreCheckedForDrift(t *testing.T) {
 		t.Fatalf("reads were checked %d times", turn.count())
 	}
 }
+
+func TestAReviewTheHarnessAsksForVerifiesTheHandoffAndDiffItIsGiven(t *testing.T) {
+	e := workerNewEnv(t)
+	e.stagedRun(true)
+	e.set(func() {
+		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\nThe cache ignores its key.\n"
+		e.llmOutcome = "changes"
+		e.failedReview = true
+	})
+	diff := "diff --git a/cache.go b/cache.go\nnew file mode 100644\n--- /dev/null\n+++ b/cache.go\n@@ -0,0 +1,1 @@\n+package cache\n"
+	params := coding.DiscoverParams{Prompt: "Verify it", Stage: "review", RunID: runID, Verify: &coding.VerifyInput{Handoff: "UNSAVED HANDOFF", Diff: diff}}
+	for round := 0; round <= coding.ReviewChangeLimit; round++ {
+		res, err := e.discover.Execute(context.Background(), params, nil)
+		workerMust(t, err)
+		if res.IsError || res.Details["outcome"] != spec.OutcomeChanges || strings.Contains(res.Text, coding.ReviewLoopStopText) {
+			t.Fatalf("verification %d should report its outcome and leave the implementer's review loop alone, got %+v", round, res)
+		}
+	}
+	prompt := e.lastLLMPrompt()
+	if !strings.Contains(prompt, "UNSAVED HANDOFF") || strings.Contains(prompt, "Test scope: retry.go") || !strings.Contains(prompt, "+package cache") {
+		t.Fatalf("the reviewer should verify the handoff and diff it was given, not the saved ones, got %q", prompt)
+	}
+}
