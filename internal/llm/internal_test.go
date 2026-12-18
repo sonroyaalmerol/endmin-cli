@@ -920,3 +920,28 @@ func TestGoCheckAgainOnTheSameSourcesSaysNothingChanged(t *testing.T) {
 		t.Fatalf("a changed source gave the kept result: %q", changed)
 	}
 }
+
+func TestAnthropicStreamAsksForTheModelCeiling(t *testing.T) {
+	msgs := []Message{{Role: "user", Content: "hi"}}
+	streamed, err := anthropicRequestFrom(ChatRequest{Provider: "claude-oauth", Model: "claude-opus-5-5", Messages: msgs}, providerCompat{}, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if streamed.MaxTokens != 128000 {
+		t.Fatalf("streamed max_tokens = %d, want the model's 128000", streamed.MaxTokens)
+	}
+	whole, err := anthropicRequestFrom(ChatRequest{Provider: "claude-oauth", Model: "claude-opus-5-5", Messages: msgs}, providerCompat{}, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if whole.MaxTokens != defaultAnthropicMaxTokens {
+		t.Fatalf("unstreamed max_tokens = %d, want %d", whole.MaxTokens, defaultAnthropicMaxTokens)
+	}
+	set, err := anthropicRequestFrom(ChatRequest{Provider: "claude-oauth", Model: "claude-opus-5-5", Messages: msgs, MaxTokens: 500}, providerCompat{}, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set.MaxTokens != 500 {
+		t.Fatalf("explicit max_tokens = %d, want 500", set.MaxTokens)
+	}
+}

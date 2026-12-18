@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelsdev"
 	"io"
 	"strings"
 )
@@ -17,6 +18,8 @@ const (
 	anthropicVersion      = "2023-06-01"
 	// defaultAnthropicMaxTokens is a documented requirement rather than an
 	// optional cap: /messages rejects a request without a positive max_tokens.
+	// A streamed request asks for the model's own ceiling instead, so a long
+	// reply is never cut off by a limit of ours.
 	defaultAnthropicMaxTokens = 8192
 )
 
@@ -85,13 +88,24 @@ type anthropicChoice struct {
 	Name string `json:"name,omitempty"`
 }
 
+// anthropicCeiling is the most a model may write in one reply. Only a stream
+// asks for it: Anthropic refuses an unstreamed request that could run that long.
+func anthropicCeiling(provider, model string, stream bool) int {
+	if stream {
+		if m, ok := modelsdev.Default().Model(provider, model); ok && m.Output > 0 {
+			return m.Output
+		}
+	}
+	return defaultAnthropicMaxTokens
+}
+
 // anthropicRequestFrom converts the provider-neutral request into Anthropic's
 // /messages shape: system messages move to the top-level system list, and
 // tool results become user messages because Anthropic has no tool role.
 func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, oauthVersion string) (anthropicRequest, error) {
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
-		maxTokens = defaultAnthropicMaxTokens
+		maxTokens = anthropicCeiling(req.Provider, req.Model, stream)
 	}
 	out := anthropicRequest{Model: req.Model, MaxTokens: maxTokens, Stream: stream}
 	for _, message := range req.Messages {
