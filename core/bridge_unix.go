@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 )
 
-const bridgeDirPattern = "endmin-cli-bridge-"
+// bridgeDirPattern leaves out the binary name, so a command that kills a build
+// of it by path, such as pkill -f /tmp/endmin-cli, spares the bridges.
+const bridgeDirPattern = "endmin-tools-"
 
 // listenBridge creates a Unix domain socket inside a private temporary
 // directory. Filesystem permissions (0o700 dir) are the only access control
