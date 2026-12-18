@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
@@ -585,6 +586,7 @@ func ImplementerPrompt(task, plan, instructions string) string {
 		implementerPromptRole,
 		implementerPromptRules,
 		strings.TrimSpace(codecheck.Rules.Text().String()),
+		strings.TrimSpace(prosecheck.WriterRules().String()),
 		fmt.Sprintf(implementerPromptTaskFmt, strings.TrimSpace(task)),
 		fmt.Sprintf(implementerPromptPlanFmt, strings.TrimSpace(plan)),
 		fmt.Sprintf(implementerPromptInstructionsFmt, strings.TrimSpace(instructions)),

@@ -27,6 +27,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
@@ -55,6 +56,9 @@ type Config struct {
 	// Strike strikes out what a check of the stage found that is plainly
 	// right; nil leaves all it found.
 	Strike Striker
+	// Rewrite rewrites what a check of the run's prose found; nil leaves the
+	// prose as the fixes that need no judgement made it.
+	Rewrite Rewriter
 	// Setting reads a setting by its key; nil reads none.
 	Setting func(key string) string
 	// Memory is the persistent user and repo memory store, opened by the host
@@ -80,6 +84,12 @@ func (c Config) ModelConfig() spec.ModelConfig {
 type Striker interface {
 	ByProducts(ctx context.Context, command string, files []string) ([]bool, error)
 	Planned(ctx context.Context, plan string, files []string) ([]bool, error)
+}
+
+// Rewriter has a reviewer rewrite passages under rules, keeping only what
+// check lets through.
+type Rewriter interface {
+	Rewrite(ctx context.Context, rules prompt.Text, passages []classifier.Passage, check func(old, rewritten string) error, unchanged func(error) bool) ([]string, error)
 }
 
 type ScopeJudge interface {

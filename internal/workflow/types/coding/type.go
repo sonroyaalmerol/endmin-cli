@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -50,7 +51,7 @@ func Type() adapter.Type {
 		Name:        Name,
 		Title:       "Coding",
 		Description: "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops.",
-		Prompt:      prompt.Join(routingPrompt.Text(), codecheck.Rules.Text()),
+		Prompt:      prompt.Join(routingPrompt.Text(), codecheck.Rules.Text(), prosecheck.WriterRules()),
 		Contracts:   Contracts(),
 		Describe:    Describe,
 		Tools:       ExposedToolNames(),
@@ -72,6 +73,7 @@ func Type() adapter.Type {
 				Scope:     judge,
 				ScopeTurn: judge,
 				Strike:    judge,
+				Rewrite:   judge,
 				Memory:    deps.Memory,
 				Events:    deps.Events,
 				Setting:   deps.Setting,

@@ -626,6 +626,15 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "workflow.unslop",
+		Label:          "Unslop before commit",
+		Section:        SectionWorkflow,
+		Doc:            "Before a coding run is committed, check the documents it wrote and its commit messages against the unslop rules. Fixes that need no judgement, such as straight quotes, are made at once; a Reviewer model rewrites the rest, and a rewrite is kept only when it keeps every code span, link and number and breaks fewer rules.",
+		Kind:           KindBool,
+		Default:        "true",
+		RemoteWritable: true,
+	},
+	{
 		Key:            "afk.risk",
 		Label:          "Most a model approves while away",
 		Section:        SectionAwayPermissions,

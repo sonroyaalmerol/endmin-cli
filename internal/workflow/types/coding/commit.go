@@ -321,6 +321,7 @@ func (e *Engine) commitRun(ctx context.Context, marker specpkg.Marker) {
 			commits = placed
 		}
 	}
+	commits = e.unslop(ctx, commits)
 	g := git.Open(e.host.Cwd(), git.WithEnv(e.cfg.Env))
 	var made []string
 	for _, c := range commits {
