@@ -1151,6 +1151,19 @@ func (e *Engine) jumpLocked(marker specpkg.Marker, target int, brief *string) er
 	return err
 }
 
+// unfinishedRecovery keeps a recovery pass from ending a run whose changes
+// are still uncommitted: only a done Execute commits them.
+func (e *Engine) unfinishedRecovery(ctx context.Context, marker specpkg.Marker, saved workflow.State, outcome workflow.Outcome) string {
+	if marker.Stage != workflow.StageResearch || outcome != workflow.OutcomeDone || saved.Recoveries == 0 {
+		return ""
+	}
+	files, err := e.ownFiles(ctx, marker.ID)
+	if err != nil || len(files) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(ErrRecoveryUncommittedFmt, len(files))
+}
+
 type handoffParams struct {
 	Markdown string `json:"markdown"`
 	Outcome  string `json:"outcome"`
@@ -1185,6 +1198,9 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	}
 	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fastReturnLabel(saved)); problem != "" {
 		return ToolResult{}, errors.New(problem)
+	}
+	if problem := e.unfinishedRecovery(ctx, marker, saved, outcome); problem != "" {
+		return ToolResult{Text: problem, IsError: true}, nil
 	}
 	if problem := e.unexplained(marker, outcome, p.Markdown); problem != "" {
 		return ToolResult{Text: problem, IsError: true}, nil

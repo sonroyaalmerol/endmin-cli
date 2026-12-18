@@ -214,3 +214,23 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	}
 	return string(out)
 }
+
+func TestARecoveryPassCannotEndARunWithUncommittedChanges(t *testing.T) {
+	e, marker, write := inRepository(t)
+	ctx := t.Context()
+	research := Marker{ID: marker.ID, Stage: workflow.StageResearch}
+	recovering := workflow.State{Stage: workflow.StageResearch, Recoveries: 1}
+	if got := e.unfinishedRecovery(ctx, research, recovering, workflow.OutcomeDone); got != "" {
+		t.Fatalf("nothing changed yet: %q", got)
+	}
+	write("cache/cache.go", "package cache\n")
+	if got := e.unfinishedRecovery(ctx, research, recovering, workflow.OutcomeDone); !strings.Contains(got, "1 changed files") {
+		t.Fatalf("a recovery that ends uncommitted work: %q", got)
+	}
+	if got := e.unfinishedRecovery(ctx, research, recovering, workflow.OutcomeAdvance); got != "" {
+		t.Fatalf("advance goes on to Execute: %q", got)
+	}
+	if got := e.unfinishedRecovery(ctx, research, workflow.State{Stage: workflow.StageResearch}, workflow.OutcomeDone); got != "" {
+		t.Fatalf("a first Research may end the run: %q", got)
+	}
+}
