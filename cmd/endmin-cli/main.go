@@ -84,6 +84,8 @@ func run(args []string) error {
 			return runConfig(args[1:], os.Stdin, os.Stdout)
 		case "memory":
 			return runMemory(args[1:], os.Stdin, os.Stdout)
+		case "skills":
+			return runSkills(args[1:], os.Stdin, os.Stdout)
 		case "version":
 			return printVersion()
 		case "help", "-h", "--help":
@@ -109,6 +111,7 @@ func usage() error {
        endmin-cli workflow cat [--agent-dir <path>] <vpath>
        endmin-cli config ls|get|set|unset|secret|models|import [--agent-dir <path>]
        endmin-cli memory show|set-instructions|set-rule|consolidate|clear [--agent-dir <path>]
+       endmin-cli skills ls|add|rm|update [--agent-dir <path>] [GitHub URL]
        endmin-cli version
 
 The settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).

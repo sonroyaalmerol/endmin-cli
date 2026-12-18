@@ -31,6 +31,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/setup"
 	setupsteps "github.com/sonroyaalmerol/endmin-cli/internal/setup/steps"
+	"github.com/sonroyaalmerol/endmin-cli/internal/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
@@ -161,6 +162,7 @@ func serveOnce(args []string) (err error) {
 	agySource := settings.NewAgySource(agyClientID(), strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET")), agyPath)
 	var moved func()
 	gh := &github.GitHub{Store: store}
+	skillKeeper := newSkillKeeper(agentDir, store, gh)
 	config := settings.NewConfigService(store, agentDir, home, agySource)
 	steps := setupsteps.Deps{Config: config, GitHub: gh, Tailnet: place}
 	if service := (service{agentDir: agentDir}); service.possible() {
@@ -205,6 +207,7 @@ func serveOnce(args []string) (err error) {
 	options := []core.Option{
 		core.WithPreviews(previews),
 		core.WithGitHub(credentials),
+		core.WithSkillSources(skillKeeper),
 		core.WithLogger(logger),
 		core.WithSettings(store),
 		core.WithAgentDir(agentDir),
@@ -331,6 +334,8 @@ func serveOnce(args []string) (err error) {
 		})
 	}
 	agyNudge := make(chan struct{}, 1)
+	skillsNudge := make(chan struct{}, 1)
+	wg.Go(func() { skillKeeper.Keep(serveCtx, skillsNudge, logger) })
 	if acpTarget == "" {
 		// agy installs and updates while frontends are in already, now and
 		// then and whenever its settings change. Another agy than the one in
@@ -356,7 +361,7 @@ func serveOnce(args []string) (err error) {
 	wg.Go(func() {
 		settings.Watch(serveCtx, store, settings.WatchInterval, logger, func(keys []string) {
 			applySettings(keys, settingsTargets{
-				store: store, logger: logger, level: level, tailnet: place, web: ui, agy: agyNudge,
+				store: store, logger: logger, level: level, tailnet: place, web: ui, agy: agyNudge, skills: skillsNudge,
 			})
 		})
 	})
@@ -415,12 +420,13 @@ type settingsTargets struct {
 	tailnet *tailnetPlace
 	web     *webServer
 	agy     chan<- struct{}
+	skills  chan<- struct{}
 }
 
 // applySettings hands each changed setting to the part that holds it. The
 // other settings are read where they are used, so they need nothing here.
 func applySettings(keys []string, t settingsTargets) {
-	rejoin, agy := false, false
+	rejoin, agy, skills := false, false, false
 	for _, key := range keys {
 		switch {
 		case key == "log.level":
@@ -448,6 +454,14 @@ func applySettings(keys []string, t settingsTargets) {
 			}
 		case strings.HasPrefix(key, "agy."):
 			agy = true
+		case key == skillsource.Setting:
+			skills = true
+		}
+	}
+	if skills && t.skills != nil {
+		select {
+		case t.skills <- struct{}{}:
+		default:
 		}
 	}
 	if rejoin && t.tailnet != nil {
