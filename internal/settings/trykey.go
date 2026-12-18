@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -47,7 +48,11 @@ func (s *ConfigService) TryProvider(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	if provider.API == spec.DialectAnthropicMessages && anthropic.IsOAuthToken(key) {
+		anthropic.ApplyOAuthHeaders(req.Header, key, anthropic.ClaudeCodeVersion(), false)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	resp, err := s.Doer.Do(req)
 	if err != nil {
 		return err

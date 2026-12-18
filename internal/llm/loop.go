@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
@@ -1051,9 +1052,15 @@ func (l *ProviderLister) list(ctx context.Context, doer Doer, cfg spec.ModelConf
 	l.mu.Unlock()
 	auth := func(h http.Header) { h.Set("Authorization", "Bearer "+key) }
 	if providerConfig.API == spec.DialectAnthropicMessages {
-		auth = func(h http.Header) {
-			h.Set("x-api-key", key)
-			h.Set("anthropic-version", anthropicVersion)
+		if anthropic.IsOAuthToken(key) {
+			auth = func(h http.Header) {
+				anthropic.ApplyOAuthHeaders(h, key, anthropic.ClaudeCodeVersion(), false)
+			}
+		} else {
+			auth = func(h http.Header) {
+				h.Set("x-api-key", key)
+				h.Set("anthropic-version", anthropicVersion)
+			}
 		}
 	}
 	models, errText := l.fetch(ctx, doer, base, auth)

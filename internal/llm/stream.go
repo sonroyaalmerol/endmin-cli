@@ -135,7 +135,8 @@ func (c *Client) stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 	recorder := metrics.OrNop(c.Metrics)
 	var last error
 	var lastTTFT time.Duration
-	for attempt := 0; ; attempt++ {
+	recoveredVersion := false
+	for attempt := 0; ; {
 		response, ttft, retry, delay, err := c.streamAttempt(ctx, prepared, onDelta, started)
 		if err == nil {
 			recorder.RecordCall(ctx, callRecord(req, response, started, ttft))
@@ -143,6 +144,22 @@ func (c *Client) stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 		}
 		last = err
 		lastTTFT = ttft
+		if floor, ok := claudeCodeVersionRefusal(prepared, err); ok {
+			// A version refusal is deterministic, so retry once with the
+			// required version without waiting, spending retries or recording
+			// a retry.
+			if recoveredVersion {
+				last = versionTooOldHint(err)
+				break
+			}
+			recoveredVersion = true
+			prepared, err = c.recoverVersion(ctx, req, true, floor, last)
+			if err != nil {
+				last = err
+				break
+			}
+			continue
+		}
 		if !retry || attempt >= maxRetries {
 			break
 		}
@@ -154,6 +171,7 @@ func (c *Client) stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 			last = errors.Join(last, err)
 			break
 		}
+		attempt++
 	}
 	recorder.RecordCall(ctx, failedCallRecord(req, prepared, last, started, lastTTFT))
 	return ChatResponse{}, last

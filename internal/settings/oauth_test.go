@@ -46,6 +46,33 @@ func way(t *testing.T, s *settings.ConfigService, name string) settings.OAuthLog
 	return nil
 }
 
+type oauthHeaderAPI struct{ checked bool }
+
+func (a *oauthHeaderAPI) Do(req *http.Request) (*http.Response, error) {
+	ok := req.Header.Get("Authorization") == "Bearer sk-ant-oat01-abc" &&
+		req.Header.Get("x-api-key") == "" &&
+		req.Header.Get("anthropic-beta") == "claude-code-20250219,oauth-2025-04-20" &&
+		strings.HasPrefix(req.Header.Get("User-Agent"), "claude-cli/")
+	a.checked = ok
+	status := http.StatusOK
+	if !ok {
+		status = http.StatusUnauthorized
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: req}, nil
+}
+
+func TestTryProviderShapesAClaudeOAuthToken(t *testing.T) {
+	s := newService(t)
+	api := &oauthHeaderAPI{}
+	s.Doer = api
+	if err := s.Login(spec.ProviderClaudeOAuth, "sk-ant-oat01-abc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TryProvider(t.Context(), spec.ProviderClaudeOAuth); err != nil || !api.checked {
+		t.Fatalf("TryProvider = %v, headers shaped = %v; want the OAuth headers and a pass", err, api.checked)
+	}
+}
+
 func TestSigningInToCloudflareWithAToken(t *testing.T) {
 	s := newService(t)
 	s.Doer = cloudflareAPI{accounts: `[{"id":"acc1","name":"Me"}]`}

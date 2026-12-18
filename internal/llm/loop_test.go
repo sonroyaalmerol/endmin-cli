@@ -585,6 +585,27 @@ func TestProviderListerSignsInTheAnthropicWay(t *testing.T) {
 	}
 }
 
+func TestProviderListerSignsInTheOAuthWay(t *testing.T) {
+	t.Setenv("ENDMIN_ANTHROPIC_CLAUDE_CODE_VERSION", "2.1.323")
+	_, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		ok := r.Header.Get("Authorization") == "Bearer sk-ant-oat01-abc" &&
+			r.Header.Get("x-api-key") == "" &&
+			r.Header.Get("anthropic-version") == "2023-06-01" &&
+			r.Header.Get("anthropic-beta") == "claude-code-20250219,oauth-2025-04-20" &&
+			r.Header.Get("User-Agent") == "claude-cli/2.1.323"
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write(openAIModels("claude"))
+	})
+	cfg := spec.ModelConfig{Providers: map[string]spec.Provider{"fake": {BaseURL: srv.URL + "/v1", APIKeyEnv: "FAKE_API_KEY", API: spec.DialectAnthropicMessages}}}
+	listings := llm.NewProviderLister().Models(context.Background(), srv.Client(), cfg, stubKeys{"fake": "sk-ant-oat01-abc"})
+	if len(listings) != 1 || !slices.Equal(listings[0].Models, []string{"claude"}) {
+		t.Fatalf("listings = %+v", listings)
+	}
+}
+
 func TestProviderListerInvalidateRefetches(t *testing.T) {
 	state, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(openAIModels("m1"))
