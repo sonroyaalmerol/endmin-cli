@@ -890,9 +890,9 @@ type ScoutParams struct {
 
 func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params ScoutParams) (Result, *spec.StageOutput, error) {
 	cwd := discoveryRoot(ctx, runner, params.Cwd)
-	stage := spec.StageDiscover
+	stage, systemPrompt := spec.StageDiscover, ScoutSystemPrompt
 	if params.Review {
-		stage = spec.StageReview
+		stage, systemPrompt = spec.StageReview, ReviewerSystemPrompt
 	}
 	if _, ok := spec.LookupSchema(stage); !ok {
 		return Result{}, nil, fmt.Errorf("%w: %s", llm.ErrUnknownStage, stage)
@@ -910,7 +910,7 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 		Client:       params.Client,
 		Model:        params.Model,
 		Stage:        stage,
-		SystemPrompt: ScoutSystemPrompt,
+		SystemPrompt: systemPrompt,
 		Prompt:       params.Task,
 		Workspace:    cwd,
 		Mount:        params.Mount,
