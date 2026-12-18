@@ -110,6 +110,7 @@ const (
 	ViolationEmptySection   ViolationCode = "empty_section"
 	ViolationOutcome        ViolationCode = "outcome"
 	ViolationTranscript     ViolationCode = "transcript"
+	ViolationGarbled        ViolationCode = "garbled"
 )
 
 type Violation struct {

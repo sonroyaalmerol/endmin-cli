@@ -87,6 +87,12 @@ func (s Schema) Validate(o StageOutput) []Violation {
 			Detail: "output contains only tool transcripts",
 		})
 	}
+	if problems := garbled(markdown); len(problems) > 0 {
+		violations = append(violations, Violation{
+			Code:   ViolationGarbled,
+			Detail: "output reads as garbled: " + strings.Join(problems, "; ") + ". Write it again from what was done, each fact once",
+		})
+	}
 	return violations
 }
 
