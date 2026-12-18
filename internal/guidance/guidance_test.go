@@ -315,3 +315,14 @@ func TestBuiltinSkillsRunAndGiveWayToTheUsers(t *testing.T) {
 		t.Fatalf("the user's own unslop lost to the built-in: %+v", s)
 	}
 }
+
+func TestThePrinciplesRunAsSkills(t *testing.T) {
+	guide := New(Config{Home: t.TempDir()})
+	body, ok := guide.Invoke("principle-attack-the-premise", "")
+	if !ok || !strings.Contains(body, "# Attack the Premise") || !strings.Contains(body, "When two or more fixes") {
+		t.Fatalf("invoked:\n%s", body)
+	}
+	if s, _ := guide.Skill("principle-fix-root-causes"); !strings.HasPrefix(s.Description, "Apply when debugging.") {
+		t.Fatalf("description %q", s.Description)
+	}
+}
