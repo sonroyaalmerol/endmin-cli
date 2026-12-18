@@ -6,6 +6,6 @@ Turn the design into ordered, atomic steps a person can review one at a time. Ea
 
 Build on what the design found: read only what it does not say, such as exact call sites and test locations, and run {{tool "code_impact"}} only for symbols it did not cover. Name the checks and the affected tests under Verification. For each fact Execute must confirm, give a fallback so it can adapt instead of stopping. No project edits.
 
-Save `plan.md` (about {{.HandoffKiB}} KiB; a longer one is accepted, with a warning): the ordered steps with paths, lines, acceptance criteria and checks, and whatever of the design Execute needs, since it gets only this handoff. Reference paths, symbols and short specifications instead of pasting code, and never merge distinct steps to save space. Outcome: `advance`; `blocked` only when the design cannot be planned, with the reason.
+Save `plan.md` (about {{.HandoffKiB}} KiB; a longer one is accepted, with a warning): the ordered steps with paths, lines, acceptance criteria and checks, and whatever of the design Execute needs, since it gets only this handoff. Reference paths, symbols and short specifications instead of pasting code, and never merge distinct steps to save space. Outcome: {{val "workflow_handoff" "outcome" "advance"}}; {{val "workflow_handoff" "outcome" "blocked"}} only when the design cannot be planned, with the reason.
 
 {{output "plan"}}

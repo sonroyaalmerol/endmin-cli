@@ -10,6 +10,6 @@ On a recovery pass, investigate what the earlier blocker needs (ownership, call 
 
 Save `research.md`: findings, evidence by path and line with the signatures that matter, constraints, unknowns. Keep it short. No design commitment and no project edits.
 
-Outcome: `fast` when the change is small and concrete (see the routing prompt), with a `## Plan` heading of files, exact changes and checks; `done` when the task needs no change; `advance` when an approach must still be chosen; `blocked` only when nothing can be found out.
+Outcome: {{val "workflow_handoff" "outcome" "fast"}} when the change is small and concrete (see the routing prompt), with a `## Plan` heading of files, exact changes and checks; {{val "workflow_handoff" "outcome" "done"}} when the task needs no change; {{val "workflow_handoff" "outcome" "advance"}} when an approach must still be chosen; {{val "workflow_handoff" "outcome" "blocked"}} only when nothing can be found out.
 
 {{output "research"}}
