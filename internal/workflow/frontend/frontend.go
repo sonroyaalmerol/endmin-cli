@@ -35,6 +35,7 @@ var freshText string
 var (
 	rules      = prompt.New("frontend/frontend.md", rulesText)
 	freshRules = prompt.New("frontend/fresh.md", freshText)
+	lookAgain  = prompt.New("frontend/look-again", `changed: {{.Files}}. Start the app, open the changed pages with the {{tool "browser"}} tool, and take screenshots at widths {{.DesktopWidth}} and {{.PhoneWidth}}. Judge them as a designer would, fix what is wrong, look again, and then submit. Only if it truly cannot be run or opened, submit again with the exact error you got`, "Files")
 )
 
 // Components are what a component library is expected to have.

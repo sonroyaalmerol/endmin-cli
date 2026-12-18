@@ -34,6 +34,9 @@ import (
 // Name is the tool's name.
 const Name = "browser"
 
+// ActionScreenshot is the action that shows the model the page.
+const ActionScreenshot = "screenshot"
+
 const (
 	actionTimeout   = 15 * time.Second
 	navigateTimeout = 45 * time.Second
@@ -133,7 +136,7 @@ func (b *Browser) run(ctx context.Context, raw json.RawMessage) (string, []llm.I
 	if err := b.show(args.Width, args.Theme); err != nil {
 		return "", nil, err
 	}
-	if args.Action == "screenshot" {
+	if args.Action == ActionScreenshot {
 		return b.screenshot(args.Ref)
 	}
 	text, err := b.act(ctx, args.Action, args.URL, args.Ref, args.Text, args.Key, args.Values, args.Submit)
