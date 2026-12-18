@@ -42,11 +42,12 @@ const (
 
 var (
 	availabilityFailureRe = regexp.MustCompile(`(?i)\b(?:401|402|403|404|408|429|50[0234]|quota|rate[- ]limit(?:ed)?|resource[_ -]exhausted|insufficient balance|no resource package|model (?:not found|unavailable)|authentication|unauthori[sz]ed|service unavailable|timed? ?out|connection (?:closed|refused|reset))\b`)
-	quotaFailureRe        = regexp.MustCompile(`(?i)\b(?:402|quota|rate[- ]limit(?:ed)?|resource[_ -]exhausted|insufficient balance|no resource package)\b`)
+	quotaFailureRe        = regexp.MustCompile(`(?i)\b(?:402|quota|rate[- ]limit(?:ed)?|resource[_ -]exhausted|insufficient balance|no resource package|usage limit)\b`)
 
 	noKeyTextRe         = regexp.MustCompile(`(?i)\bno (?:api[ _-]?)?(?:key|token|credential)\b|\bmissing (?:api[ _-]?)?(?:key|token|credential)\b|\bcredential(?:s)? (?:missing|unavailable|not configured)\b|\bkey (?:is )?not configured\b|\bnot authenticated\b`)
 	authTextRe          = regexp.MustCompile(`(?i)\b(?:401|403)\b|\bunauthori[sz]ed\b|\bforbidden\b|\bauthentication\b|\binvalid (?:api[ _-]?)?key\b|\bincorrect (?:api[ _-]?)?key\b`)
-	quotaTextRe         = regexp.MustCompile(`(?i)\b(?:402|quota|insufficient balance|resource[_ -]exhausted|no resource package|payment required|credit balance)\b`)
+	quotaTextRe         = regexp.MustCompile(`(?i)\b(?:402|quota|insufficient balance|resource[_ -]exhausted|no resource package|payment required|credit balance|usage limit)\b`)
+	resetsInRe          = regexp.MustCompile(`(?i)\bresets? in ((?:\d+h)?(?:\d+m)?(?:\d+(?:\.\d+)?s)?)\b`)
 	rateLimitTextRe     = regexp.MustCompile(`(?i)\b429\b|\brate[- ]limit(?:ed|ing)?\b|\btoo many requests\b|\bthrottl`)
 	rejectTextRe        = regexp.MustCompile(`(?i)\bmodel not found\b|\bmodel (?:is )?unavailable\b|\bmodel .* not (?:found|supported|available)\b|\bnot available on\b[^\n]*\bplan\b`)
 	requestRejectTextRe = regexp.MustCompile(`(?i)\bcontext length\b|\bmaximum context length\b|\bcontext_length_exceeded\b|\bmax[ _-]tokens\b|\binvalid[_ ]params\b|\bdoes not support\b|\bunsupported\b`)
@@ -195,6 +196,20 @@ func FailoverLabel(kind FailoverKind) string {
 	return ""
 }
 
+// FailoverResetIn is how long a failure says to wait, such as agy's "Resets in
+// 4h20m21s"; zero when it does not say.
+func FailoverResetIn(text string) time.Duration {
+	match := resetsInRe.FindStringSubmatch(text)
+	if match == nil || match[1] == "" {
+		return 0
+	}
+	wait, err := time.ParseDuration(match[1])
+	if err != nil || wait < 0 {
+		return 0
+	}
+	return wait
+}
+
 func FailoverQuotaFailure(text string) bool {
 	return quotaFailureRe.MatchString(text)
 }
@@ -292,7 +307,7 @@ func FailoverWalk(ctx context.Context, o FailoverWalkOptions) (string, error) {
 		if reason == "" {
 			reason = err.Error()
 		}
-		o.Ledger.Mark(model, kind, 0)
+		o.Ledger.Mark(model, kind, FailoverResetIn(err.Error()))
 		attempts = append(attempts, FailoverAttempt{Model: model, Reason: reason})
 		notifySkip(o.OnSkip, model, reason)
 		recordFailover(ctx, recorder, o.List, seen, model, reason)

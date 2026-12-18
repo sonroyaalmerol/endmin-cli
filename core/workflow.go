@@ -1080,7 +1080,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 		}
 		kind := llm.FailoverClassifyText(failure)
 		current := session.Model()
-		h.ledger.Mark(current, kind, 0)
+		h.ledger.Mark(current, kind, llm.FailoverResetIn(failure))
 		active := h.activeRuntime()
 		var next string
 		var ok bool

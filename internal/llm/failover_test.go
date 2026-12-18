@@ -718,3 +718,45 @@ func TestAPIRunnableRejectsNonAPITransportKinds(t *testing.T) {
 		t.Fatalf("an explicit api provider with a key must be runnable: %q", reason)
 	}
 }
+
+func TestAnAgyUsageLimitIsAQuotaFailureThatSaysWhenItResets(t *testing.T) {
+	notice := "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h20m21s."
+	if got := llm.FailoverClassifyText(notice); got != llm.FailoverQuota {
+		t.Fatalf("kind = %v, want quota", got)
+	}
+	if !llm.FailoverQuotaFailure(notice) {
+		t.Fatal("not a quota failure")
+	}
+	if got, want := llm.FailoverResetIn(notice), 4*time.Hour+20*time.Minute+21*time.Second; got != want {
+		t.Fatalf("reset in = %v, want %v", got, want)
+	}
+	if got := llm.FailoverResetIn("quota exceeded"); got != 0 {
+		t.Fatalf("reset in = %v, want 0", got)
+	}
+}
+
+func TestTheWalkBenchesAModelUntilItsLimitResets(t *testing.T) {
+	now := time.Unix(0, 0)
+	ledger := llm.NewFailoverLedger(func() time.Time { return now })
+	_, err := llm.FailoverWalk(context.Background(), llm.FailoverWalkOptions{
+		List:   []string{"a", "b"},
+		Ledger: ledger,
+		Try: func(model string) error {
+			if model == "a" {
+				return errors.New("usage limit reached. Resets in 2h")
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	if !ledger.Dead("a") {
+		t.Fatal("a is usable an hour into a two-hour limit")
+	}
+	now = now.Add(time.Hour + time.Second)
+	if ledger.Dead("a") {
+		t.Fatal("a is still benched after its limit reset")
+	}
+}
