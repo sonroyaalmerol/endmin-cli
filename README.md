@@ -117,6 +117,8 @@ For web frontends, the agent is told which components your project already has, 
 
 Put project rules in `AGENTS.md` or `CLAUDE.md`, and skills in `.agents/skills` or `.claude/skills`. You are asked once whether a repository may instruct the models.
 
+Skills published on GitHub install with `/skills add obra/superpowers` (or any repository or folder URL, such as `https://github.com/cursor/plugins/tree/main/pstack`), or `endmin-cli skills add <url>`. endmin finds every skill in it, lets you tick the ones to use, a folder at a time if you like, and follows the branch from then on. The URLs live in the `skills.sources` setting, so your skills move with your settings.
+
 ## Ops
 
 Ask about a server, a network device or a Kubernetes cluster and endmin works on it over ssh or with kubectl. It supports Linux, Windows, common firewalls, plain Kubernetes, Helm, Argo CD and Flux.
