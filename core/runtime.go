@@ -205,7 +205,7 @@ func (m *runtimeManager) Start(ctx context.Context, runtimeKey string, modelKey 
 	if err != nil {
 		return RuntimeHandle{}, err
 	}
-	spec, err := b.PrepareRuntime(ctx, m.runtimeEnv())
+	spec, err := b.PrepareRuntime(ctx, m.runtimeEnv(ctx, b.Name()))
 	if err != nil {
 		return RuntimeHandle{}, err
 	}
@@ -241,7 +241,7 @@ func (m *runtimeManager) StartWorker(ctx context.Context, modelKey, cwd string, 
 	if err != nil {
 		return RuntimeHandle{}, "", err
 	}
-	env := m.runtimeEnv()
+	env := m.runtimeEnv(ctx, b.Name())
 	env.RunID, env.AgentSpec, env.Cwd, env.AddDirs = m.runID+id, agentSpec, cwd, nil
 	spec, err := b.PrepareRuntime(ctx, env)
 	if err != nil {
@@ -387,8 +387,9 @@ func (c *Core) probeEnv(dir string) agent.RuntimeEnv {
 }
 
 // runtimeEnv is what a backend may need to prepare this run's runtime.
-func (m *runtimeManager) runtimeEnv() agent.RuntimeEnv {
+func (m *runtimeManager) runtimeEnv(ctx context.Context, provider string) agent.RuntimeEnv {
 	return agent.RuntimeEnv{
+		Account:     llm.AccountFor(ctx, provider),
 		RunID:       m.runID,
 		AgentDir:    m.core.opts.agentDir,
 		Home:        m.core.opts.home,
@@ -802,6 +803,7 @@ func (h *Host) serves(hr *hostRuntime, modelKey string) bool {
 // bare id. An empty model key starts a default runtime through the manager, which
 // is what the first session of a run needs before the run has picked a model.
 func (h *Host) runtimeForModel(ctx context.Context, modelKey string) (*hostRuntime, string, error) {
+	ctx = h.accountCtx(ctx)
 	if h.opts.Runtimes == nil {
 		hr := h.primaryRuntime()
 		if hr == nil {
@@ -831,7 +833,7 @@ func (h *Host) runtimeForModel(ctx context.Context, modelKey string) (*hostRunti
 // spawning a second process.
 func (h *Host) defaultRuntime(ctx context.Context) (*hostRuntime, error) {
 	hr := h.ensureRuntime(workflowDefaultRuntimeKey, h.managerStart(workflowDefaultRuntimeKey))
-	return h.startRuntime(ctx, hr, "")
+	return h.startRuntime(h.accountCtx(ctx), hr, "")
 }
 
 func (h *Host) activeRuntime() *hostRuntime {

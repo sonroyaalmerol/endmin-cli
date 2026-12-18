@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"math"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -669,6 +671,95 @@ func TestWhatASessionHandsItsModelPassesTheGate(t *testing.T) {
 	blocks := []acp.ContentBlock{acp.TextBlock("log in with s3cret")}
 	if got := runtime.gateBlocks(t.Context(), "", blocks); got[0].Text != "log in with hidden" || blocks[0].Text != "log in with s3cret" {
 		t.Errorf("prompt = %q; the caller's blocks = %q", got[0].Text, blocks[0].Text)
+	}
+}
+
+func TestAgyPrepareRuntimeRefusesAnotherHeldAccount(t *testing.T) {
+	dir := t.TempDir()
+	for _, slug := range []string{"a", "b"} {
+		path := AgyAccountTokenPath(dir, slug)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(`{"token":{"access_token":"`+slug+`"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backend := newAntigravityBackend("antigravity", spec.Provider{}, spec.ModelConfig{}, BackendPolicy{}, dir, "", nil)
+	env := RuntimeEnv{
+		RunID:     "run-a",
+		AgentDir:  dir,
+		Home:      t.TempDir(),
+		Account:   "a",
+		AgentSpec: AgyAgentSpec{Name: AgyAgentName, Description: "test agent", Server: "workflow"},
+	}
+	first, err := backend.PrepareRuntime(context.Background(), env)
+	if err != nil {
+		t.Fatalf("PrepareRuntime for a err = %v", err)
+	}
+	defer first.Cleanup()
+	base, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := agyGuardFor(base)
+	guard.mu.Lock()
+	before := guard.active
+	guard.mu.Unlock()
+	if before != 1 {
+		t.Fatalf("held count = %d, want 1 for a", before)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	env.RunID = "run-b"
+	env.Home = t.TempDir()
+	env.Account = "b"
+	_, err = backend.PrepareRuntime(ctx, env)
+	var inUse *AgyAccountInUseError
+	if !errors.As(err, &inUse) {
+		t.Fatalf("PrepareRuntime for b err = %v, want an AgyAccountInUseError", err)
+	}
+	if inUse.Held != "a" || inUse.Requested != "b" {
+		t.Fatalf("in use error = %+v, want held a and requested b", inUse)
+	}
+	guard.mu.Lock()
+	after := guard.active
+	guard.mu.Unlock()
+	if after != before {
+		t.Fatalf("held count after refused b = %d, want %d unchanged", after, before)
+	}
+}
+
+type rateLimitedCompleter struct{}
+
+func (rateLimitedCompleter) Complete(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
+}
+
+type twoAccountSource struct{}
+
+func (twoAccountSource) APIKey(context.Context, string) (string, error) { return "key-default", nil }
+
+func (twoAccountSource) Accounts(string) ([]string, error) { return []string{"default", "work"}, nil }
+
+func (twoAccountSource) Credential(_ context.Context, _, account string) (llm.Credential, error) {
+	return llm.Credential{Key: "key-" + account, Account: account}, nil
+}
+
+func TestCompleteWithFailoverReportsAccountsExhaustedPerAccount(t *testing.T) {
+	s := &session{id: "session-1", logger: slog.New(slog.DiscardHandler)}
+	_, _, err := s.completeWithFailover(t.Context(), APIOptions{Client: rateLimitedCompleter{}, Accounts: twoAccountSource{}}, nil, nil, "", "openai/gpt-5", contextSize(nil, "openai/gpt-5"))
+	var exhausted *failover.ExhaustedError
+	if !errors.As(err, &exhausted) {
+		t.Fatalf("err = %v, want *failover.ExhaustedError", err)
+	}
+	if len(exhausted.Attempts) != 1 || exhausted.Attempts[0].Model != "openai/gpt-5" {
+		t.Fatalf("attempts = %+v, want one attempt for openai/gpt-5", exhausted.Attempts)
+	}
+	for _, want := range []string{"default rate limited", "work rate limited"} {
+		if !strings.Contains(exhausted.Attempts[0].Reason, want) {
+			t.Fatalf("attempt reason = %q, want it to carry %q", exhausted.Attempts[0].Reason, want)
+		}
 	}
 }
 

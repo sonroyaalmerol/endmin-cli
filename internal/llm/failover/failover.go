@@ -174,6 +174,19 @@ func statusKind(status int) Kind {
 	return None
 }
 
+func FailureText(err error, kind Kind) (reason, message string) {
+	reason = Label(kind)
+	if reason == "" {
+		reason = err.Error()
+	}
+	message = reason
+	var accountsErr *AccountsExhaustedError
+	if errors.As(err, &accountsErr) {
+		message = accountsErr.Error()
+	}
+	return reason, message
+}
+
 func Label(kind Kind) string {
 	switch kind {
 	case NoKey:
@@ -305,13 +318,10 @@ func Walk(ctx context.Context, o WalkOptions) (string, error) {
 		if kind == None {
 			return "", err
 		}
-		reason := Label(kind)
-		if reason == "" {
-			reason = err.Error()
-		}
+		reason, message := FailureText(err, kind)
 		o.Ledger.Mark(model, kind, ResetIn(err.Error()))
-		attempts = append(attempts, Attempt{Model: model, Reason: reason})
-		notifySkip(o.OnSkip, model, reason)
+		attempts = append(attempts, Attempt{Model: model, Reason: message})
+		notifySkip(o.OnSkip, model, message)
 		recordFailover(ctx, recorder, o.List, seen, model, reason)
 	}
 	return "", &ExhaustedError{Slot: o.Slot, Attempts: attempts}

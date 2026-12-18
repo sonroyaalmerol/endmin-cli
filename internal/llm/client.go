@@ -189,9 +189,10 @@ type Client struct {
 	Providers map[string]spec.Provider
 	// Vision are the models that describe images, in order, for a model
 	// whose provider refused them.
-	Vision []string
-	Keys   KeySource
-	Doer   Doer
+	Vision   []string
+	Keys     KeySource
+	Accounts AccountSource
+	Doer     Doer
 	// Gate is what every message passes on its way out. Loops on this client
 	// pass their tool results through it too, where the source is known.
 	Gate *modelio.Gate
@@ -239,9 +240,26 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 	if strings.TrimSpace(req.Model) == "" {
 		return preparedRequest{}, fmt.Errorf("%w: the model id is empty", ErrInvalidRequest)
 	}
-	key, err := c.key(ctx, req.Provider)
-	if err != nil {
-		return preparedRequest{}, err
+	baseURL := provider.BaseURL
+	var key string
+	if c.Accounts != nil {
+		cred, err := c.Accounts.Credential(ctx, req.Provider, AccountFor(ctx, req.Provider))
+		if err != nil {
+			return preparedRequest{}, err
+		}
+		key = strings.TrimSpace(cred.Key)
+		if key == "" {
+			return preparedRequest{}, fmt.Errorf("%w: %s", ErrNoKey, req.Provider)
+		}
+		if strings.TrimSpace(cred.BaseURL) != "" {
+			baseURL = cred.BaseURL
+		}
+	} else {
+		var err error
+		key, err = c.key(ctx, req.Provider)
+		if err != nil {
+			return preparedRequest{}, err
+		}
 	}
 	compat := resolveCompat(req.Provider, provider, req.Model)
 	headers := make(http.Header)
@@ -250,7 +268,7 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 	if compat.isAnthropic() {
 		path = AnthropicMessagesPath
 	}
-	endpoint, err := joinEndpoint(provider.BaseURL, path)
+	endpoint, err := joinEndpoint(baseURL, path)
 	if err != nil {
 		return preparedRequest{}, err
 	}
@@ -1187,6 +1205,17 @@ func (r KeyResolver) APIKey(ctx context.Context, provider string) (string, error
 		return "", fmt.Errorf("%w: %w", ErrUnknownProvider, err)
 	}
 	if r.Secrets != nil {
+		if accounts, ok := r.Secrets.(AccountSource); ok {
+			cred, err := accounts.Credential(ctx, name, AccountFor(ctx, name))
+			if err != nil {
+				return "", err
+			}
+			key := strings.TrimSpace(cred.Key)
+			if key == "" {
+				return "", fmt.Errorf("%w: %s", ErrNoKey, name)
+			}
+			return key, nil
+		}
 		if renewer, ok := r.Secrets.(Renewer); ok {
 			if err := renewer.Renew(ctx, name); err != nil {
 				return "", fmt.Errorf("llm: the key of %s: %w", name, err)

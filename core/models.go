@@ -231,6 +231,9 @@ func (h *Host) keys() llm.KeyResolver {
 func (h *Host) client() *llm.Client {
 	client := llm.NewClient(h.models(), h.keys(), h.opts.Doer, h.toModel)
 	client.Metrics = h.metrics
+	if source, ok := h.opts.Secrets.(llm.AccountSource); ok {
+		client.Accounts = source
+	}
 	return client
 }
 

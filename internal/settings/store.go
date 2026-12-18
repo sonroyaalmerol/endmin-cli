@@ -40,6 +40,7 @@ const (
 	modelDocKey            = "modelconfig"
 	migratedMeta           = "migrated_v1"
 	migratedBuiltinEnvMeta = "migrated_builtin_env_v2"
+	migratedAccountsMeta   = "migrated_accounts_v3"
 )
 
 type Source int
@@ -271,14 +272,41 @@ func ProviderSecretName(provider string) string {
 	return secretPrefix + provider
 }
 
+func AccountSecretName(provider, slug string) string {
+	return secretPrefix + provider + "/" + slug
+}
+
+func canonicalSecretName(name string) string {
+	provider, slug, ok := splitAccountSecret(name)
+	if !ok {
+		return name
+	}
+	return AccountSecretName(provider, slug)
+}
+
+func splitAccountSecret(name string) (provider, slug string, ok bool) {
+	rest, found := strings.CutPrefix(name, secretPrefix)
+	if !found {
+		return "", "", false
+	}
+	if head, tail, has := strings.Cut(rest, "/"); has {
+		if strings.Contains(tail, "/") {
+			return "", "", false
+		}
+		return head, tail, true
+	}
+	return rest, DefaultAccount, true
+}
+
 func (s *Store) Secret(name string) (string, bool, error) {
 	if err := checkSecretName(name); err != nil {
 		return "", false, err
 	}
+	canonical := canonicalSecretName(name)
 	var value string
 	found := false
 	err := s.db.View(func(tx *base.Tx) error {
-		raw, ok := tx.Get(nsSecrets, name)
+		raw, ok := tx.Get(nsSecrets, canonical)
 		if ok {
 			value = string(raw)
 			found = true
@@ -298,12 +326,19 @@ func (s *Store) SetSecret(name, value string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("settings: secret %s must not be empty", name)
 	}
+	canonical := canonicalSecretName(name)
+	provider, slug, isAccount := splitAccountSecret(canonical)
 	if err := s.db.Update(func(tx *base.Tx) error {
-		// A key set by hand takes the place of a sign-in.
-		if err := tx.Delete(nsSecrets, grantName(name)); err != nil {
+		if err := tx.Delete(nsSecrets, grantName(canonical)); err != nil {
 			return err
 		}
-		return tx.Put(nsSecrets, name, []byte(value))
+		if err := tx.Put(nsSecrets, canonical, []byte(value)); err != nil {
+			return err
+		}
+		if !isAccount {
+			return nil
+		}
+		return upsertAccount(tx, provider, slug, "", AccountKindKey)
 	}); err != nil {
 		return fmt.Errorf("settings: write secret %s: %w", name, err)
 	}
@@ -314,11 +349,24 @@ func (s *Store) DeleteSecret(name string) error {
 	if err := checkSecretName(name); err != nil {
 		return err
 	}
+	canonical := canonicalSecretName(name)
+	provider, slug, isAccount := splitAccountSecret(canonical)
 	if err := s.db.Update(func(tx *base.Tx) error {
-		if err := tx.Delete(nsSecrets, grantName(name)); err != nil {
+		if err := tx.Delete(nsSecrets, grantName(canonical)); err != nil {
 			return err
 		}
-		return tx.Delete(nsSecrets, name)
+		if err := tx.Delete(nsSecrets, canonical); err != nil {
+			return err
+		}
+		if !isAccount {
+			return nil
+		}
+		rec, ok, err := readAccountRecord(tx, provider)
+		if err != nil || !ok || findAccount(rec, slug) < 0 {
+			return err
+		}
+		removeAccountEntry(&rec, slug)
+		return writeAccountRecord(tx, provider, rec)
 	}); err != nil {
 		return fmt.Errorf("settings: delete secret %s: %w", name, err)
 	}
@@ -340,6 +388,9 @@ func (s *Store) SecretNames() ([]string, error) {
 	names := []string{}
 	err := s.db.View(func(tx *base.Tx) error {
 		return tx.Scan(nsSecrets, "", func(key string, _ []byte) error {
+			if strings.HasPrefix(key, accountsPrefix) {
+				return nil
+			}
 			names = append(names, key)
 			return nil
 		})
@@ -460,13 +511,19 @@ func checkSecretName(name string) error {
 	if rest == "" {
 		return fmt.Errorf("settings: secret %q names no provider", name)
 	}
-	for _, r := range rest {
-		switch {
-		case r >= 'a' && r <= 'z':
-		case r >= '0' && r <= '9':
-		case r == '_' || r == '-':
-		default:
-			return fmt.Errorf("settings: secret %q must use lowercase letters, digits, _ or -", name)
+	parts := strings.Split(rest, "/")
+	if len(parts) > 2 {
+		return fmt.Errorf("settings: secret %q names more than one account", name)
+	}
+	if parts[0] == "" {
+		return fmt.Errorf("settings: secret %q names no provider", name)
+	}
+	if !validSecretSegment(parts[0]) {
+		return fmt.Errorf("settings: secret %q must use lowercase letters, digits, _ or -", name)
+	}
+	if len(parts) == 2 {
+		if err := CheckAccountSlug(parts[1]); err != nil {
+			return fmt.Errorf("settings: secret %q: %w", name, err)
 		}
 	}
 	return nil

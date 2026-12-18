@@ -170,6 +170,9 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 			h.recordWorkflowEvent(data)
 			h.emit(EventType(kind), h.SessionID(), data)
 		},
+		OnAccount: func(provider, from, to, reason string) {
+			h.emit(EventAccountUpdate, h.SessionID(), AccountUpdate{Provider: provider, Account: to, From: from, Reason: reason})
+		},
 	})
 }
 

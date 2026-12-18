@@ -42,6 +42,17 @@ func (a *App) quotaModels() []string {
 func (a *App) refreshQuota(due, explicit bool) Cmd {
 	models := a.quotaModels()
 	key := strings.Join(models, ",")
+	seen := make([]string, 0, 2)
+	for _, model := range models {
+		provider, _, ok := splitModelID(model)
+		if !ok || slices.Contains(seen, provider) {
+			continue
+		}
+		seen = append(seen, provider)
+		if choice := a.accountFor(provider); choice != "" {
+			key += "|" + provider + "=" + choice
+		}
+	}
 	if key == a.quotaKey && !due && !explicit {
 		return nil
 	}

@@ -15,6 +15,14 @@ import (
 	"text/tabwriter"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+)
+
+const (
+	statusColumn     = "STATUS"
+	helpCommand      = "help"
+	helpCommandShort = "-h"
+	helpCommandLong  = "--help"
 )
 
 const configUsage = `config commands:
@@ -25,6 +33,11 @@ const configUsage = `config commands:
   endmin-cli config secret ls [--agent-dir <path>]
   endmin-cli config secret set [--agent-dir <path>] <name>
   endmin-cli config secret rm [--agent-dir <path>] <name>
+  endmin-cli config account ls [--agent-dir <path>] [PROVIDER]
+  endmin-cli config account add [--agent-dir <path>] PROVIDER NAME
+  endmin-cli config account default [--agent-dir <path>] PROVIDER NAME
+  endmin-cli config account use [--agent-dir <path>] PROVIDER NAME
+  endmin-cli config account rm [--agent-dir <path>] PROVIDER NAME
   endmin-cli config models export [--agent-dir <path>] [file|-]
   endmin-cli config models import [--agent-dir <path>] <file|->
   endmin-cli config import [--force] [--agent-dir <path>]
@@ -32,6 +45,7 @@ const configUsage = `config commands:
 The settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
 config set writes a value to the db; the apply column tells whether a running process needs a restart.
 secret set reads the value from stdin and never prints it back.
+account add reads the key from stdin; add an account for a sign-in provider with /login PROVIDER --add.
 config import copies the legacy model config, keys/ files and environment overrides into the db.`
 
 func runConfig(args []string, stdin io.Reader, stdout io.Writer) error {
@@ -49,11 +63,13 @@ func runConfig(args []string, stdin io.Reader, stdout io.Writer) error {
 		return runConfigUnset(args[1:], stdout)
 	case "secret":
 		return runConfigSecret(args[1:], stdin, stdout)
+	case "account":
+		return runConfigAccount(args[1:], stdin, stdout)
 	case "models":
 		return runConfigModels(args[1:], stdin, stdout)
 	case "import":
 		return runConfigImport(args[1:], stdout)
-	case "help", "-h", "--help":
+	case helpCommand, helpCommandShort, helpCommandLong:
 		return errors.New(configUsage)
 	}
 	return fmt.Errorf("config: unknown subcommand %q\n%s", args[0], configUsage)
@@ -110,7 +126,7 @@ func runConfigLs(args []string, stdout io.Writer) error {
 		if _, err := fmt.Fprintln(stdout); err != nil {
 			return err
 		}
-		return writeTable(stdout, []string{"SECRET", "STATUS"}, rows)
+		return writeTable(stdout, []string{"SECRET", statusColumn}, rows)
 	})
 }
 
@@ -227,7 +243,7 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 			for _, name := range slices.Sorted(maps.Keys(statuses)) {
 				rows = append(rows, []string{name, statuses[name]})
 			}
-			return writeTable(stdout, []string{"SECRET", "STATUS"}, rows)
+			return writeTable(stdout, []string{"SECRET", statusColumn}, rows)
 		})
 	case "set":
 		if len(rest) != 1 {
@@ -258,10 +274,181 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 			_, err := fmt.Fprintf(stdout, "%s removed\n", name)
 			return err
 		})
-	case "help", "-h", "--help":
+	case helpCommand, helpCommandShort, helpCommandLong:
 		return errors.New("config secret: usage: endmin-cli config secret ls|set <name>|rm <name>")
 	}
 	return fmt.Errorf("config secret: unknown subcommand %q", args[0])
+}
+
+const configAccountUsage = "config account: usage: endmin-cli config account ls|add|default|use|rm [--agent-dir <path>]"
+
+func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(configAccountUsage)
+	}
+	flags, agentDir := configFlags("config account")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	rest := flags.Args()
+	switch args[0] {
+	case "ls":
+		if len(rest) > 1 {
+			return errors.New("config account ls: usage: endmin-cli config account ls [--agent-dir <path>] [PROVIDER]")
+		}
+		provider := ""
+		if len(rest) == 1 {
+			provider = rest[0]
+		}
+		dir, err := resolveAgentDir(*agentDir)
+		if err != nil {
+			return err
+		}
+		return withConfigStore(dir, func(store *settings.Store) error {
+			rows, err := configAccountRows(store, dir, provider)
+			if err != nil {
+				return err
+			}
+			return writeTable(stdout, []string{"PROVIDER", "ACCOUNT", "DEFAULT", statusColumn}, rows)
+		})
+	case "add":
+		if len(rest) != 2 {
+			return errors.New("config account add: usage: endmin-cli config account add [--agent-dir <path>] PROVIDER NAME")
+		}
+		provider, slug := rest[0], rest[1]
+		raw, err := io.ReadAll(stdin)
+		if err != nil {
+			return fmt.Errorf("config account add: read stdin: %w", err)
+		}
+		value := strings.TrimSpace(string(raw))
+		return withConfigStore(*agentDir, func(store *settings.Store) error {
+			if err := settings.CheckAccountSlug(slug); err != nil {
+				return err
+			}
+			cfg, err := store.ModelConfig()
+			if err != nil {
+				return err
+			}
+			if _, ok := spec.LookupProvider(cfg.Providers, provider); !ok {
+				return fmt.Errorf("config account add: unknown provider %q", provider)
+			}
+			if configSignInProvider(provider) {
+				return fmt.Errorf("sign in to %s with /login %s --add %s", provider, provider, slug)
+			}
+			if _, exists, err := store.Account(provider, slug); err != nil {
+				return err
+			} else if exists {
+				return fmt.Errorf("config account add: %s already has an account %q", provider, slug)
+			}
+			if value == "" {
+				return fmt.Errorf("config account add: the %s key must not be empty", provider)
+			}
+			if err := store.SetSecret(settings.AccountSecretName(provider, slug), value); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(stdout, "added %s %s\n", provider, slug)
+			return err
+		})
+	case "default", "use":
+		if len(rest) != 2 {
+			return fmt.Errorf("config account %s: usage: endmin-cli config account %s [--agent-dir <path>] PROVIDER NAME", args[0], args[0])
+		}
+		provider, slug := rest[0], rest[1]
+		return withConfigStore(*agentDir, func(store *settings.Store) error {
+			if err := store.SetDefaultAccount(provider, slug); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(stdout, "%s default account is %s\n", provider, slug)
+			return err
+		})
+	case "rm":
+		if len(rest) != 2 {
+			return errors.New("config account rm: usage: endmin-cli config account rm [--agent-dir <path>] PROVIDER NAME")
+		}
+		provider, slug := rest[0], rest[1]
+		return withConfigStore(*agentDir, func(store *settings.Store) error {
+			if err := store.ForgetAccount(provider, slug); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(stdout, "removed %s %s\n", provider, slug)
+			return err
+		})
+	case helpCommand, helpCommandShort, helpCommandLong:
+		return errors.New(configAccountUsage)
+	}
+	return fmt.Errorf("config account: unknown subcommand %q", args[0])
+}
+
+type configAccountRow struct {
+	provider  string
+	slug      string
+	isDefault bool
+	status    string
+}
+
+func configAccountRows(store *settings.Store, agentDir, provider string) ([][]string, error) {
+	providers := []string{provider}
+	if provider == "" {
+		var err error
+		providers, err = store.AccountProviders()
+		if err != nil {
+			return nil, err
+		}
+	}
+	svc := &settings.ConfigService{Store: store, AgentDir: agentDir}
+	rows := []configAccountRow{}
+	for _, name := range providers {
+		accounts, err := svc.Accounts(name)
+		if err != nil {
+			return nil, err
+		}
+		for _, account := range accounts {
+			status := "not configured"
+			if name == spec.ProviderAntigravity {
+				status = "not connected"
+				if account.Connected {
+					status = "connected"
+				}
+			} else if account.Connected {
+				status = account.Hint
+			}
+			rows = append(rows, configAccountRow{
+				provider:  name,
+				slug:      account.Slug,
+				isDefault: account.Default,
+				status:    status,
+			})
+		}
+	}
+	slices.SortFunc(rows, func(a, b configAccountRow) int {
+		if c := strings.Compare(a.provider, b.provider); c != 0 {
+			return c
+		}
+		if a.isDefault != b.isDefault {
+			if a.isDefault {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.slug, b.slug)
+	})
+	out := make([][]string, 0, len(rows))
+	for _, row := range rows {
+		mark := ""
+		if row.isDefault {
+			mark = "*"
+		}
+		out = append(out, []string{row.provider, row.slug, mark, row.status})
+	}
+	return out, nil
+}
+
+func configSignInProvider(provider string) bool {
+	switch provider {
+	case spec.ProviderAntigravity, spec.ProviderClaudeOAuth, spec.ProviderCloudflare, spec.ProviderOpenRouter:
+		return true
+	}
+	return false
 }
 
 func runConfigModels(args []string, stdin io.Reader, stdout io.Writer) error {
@@ -325,7 +512,7 @@ func runConfigModels(args []string, stdin io.Reader, stdout io.Writer) error {
 			_, err := fmt.Fprintln(stdout, "model config imported")
 			return err
 		})
-	case "help", "-h", "--help":
+	case helpCommand, helpCommandShort, helpCommandLong:
 		return errors.New("config models: usage: endmin-cli config models export|import [--agent-dir <path>] [file|-]")
 	}
 	return fmt.Errorf("config models: unknown subcommand %q", args[0])

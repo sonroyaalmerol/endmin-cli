@@ -60,7 +60,8 @@ type Config struct {
 	MaxTurns  int
 	Deadline  time.Duration
 	// Metrics receives failover, compaction and tool events; nil discards them.
-	Metrics metrics.Recorder
+	Metrics   metrics.Recorder
+	OnAccount func(provider, from, to, reason string)
 }
 
 // Chain are the models that can be workers in role's pool, or in the first
@@ -113,10 +114,25 @@ func Run(ctx context.Context, cfg Config, task string, update adapter.Update) (o
 		Ledger:  cfg.Ledger,
 		Metrics: cfg.Metrics,
 		Try: func(key string) (err error) {
-			feed := monitor.Start(cfg.Role, key, update, skipped...)
-			output, err = RunLoop(ctx, cfg.AgentLoop, feed, loopFor(cfg, key, task, feed.progress))
-			feed.Finish(Outcome(err))
-			return err
+			provider, _, _ := strings.Cut(key, "/")
+			return failover.WalkAccounts(ctx, failover.AccountWalkOptions{
+				Provider: provider,
+				Model:    key,
+				Source:   cfg.Client.Accounts,
+				Metrics:  cfg.Metrics,
+				OnSwitch: func(from, to, reason string) {
+					if cfg.OnAccount != nil {
+						cfg.OnAccount(provider, from, to, reason)
+					}
+				},
+				Try: func(attemptCtx context.Context, _ string) error {
+					feed := monitor.Start(cfg.Role, key, update, skipped...)
+					var runErr error
+					output, runErr = RunLoop(attemptCtx, cfg.AgentLoop, feed, loopFor(cfg, key, task, feed.progress))
+					feed.Finish(Outcome(runErr))
+					return runErr
+				},
+			})
 		},
 		OnSkip: func(key, reason string) { skipped = append(skipped, key+": "+reason) },
 	}

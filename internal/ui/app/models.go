@@ -230,6 +230,7 @@ func (a *App) modelSelectorItems() []DialogItem {
 	rows := a.modelRows()
 	saved, savedEffort := listedEffort(a.efforts, strings.TrimSpace(a.primaryModel()))
 	pinned, _ := listedEffort(a.efforts, a.pinned)
+	accountLabels := map[string]string{}
 	items := make([]DialogItem, 0, len(rows)+1)
 	if len(rows) > 0 {
 		items = append(items, DialogItem{
@@ -256,9 +257,42 @@ func (a *App) modelSelectorItems() []DialogItem {
 		if saved != "" && row.ID == saved {
 			item.Value = withEffort("default", savedEffort)
 		}
+		provider := row.Provider
+		if provider == "" {
+			provider, _, _ = splitModelID(row.ID)
+		}
+		label, cached := accountLabels[provider]
+		if !cached {
+			label = a.modelAccountLabel(provider)
+			accountLabels[provider] = label
+		}
+		if label != "" {
+			if item.Value != "" {
+				item.Value += " · "
+			}
+			item.Value += "account " + label
+		}
 		items = append(items, item)
 	}
 	return items
+}
+
+func (a *App) modelAccountLabel(provider string) string {
+	svc := a.opts.Config
+	if svc == nil {
+		return ""
+	}
+	accounts, err := svc.Accounts(provider)
+	if err != nil || len(accounts) <= 1 {
+		return ""
+	}
+	if choice := a.accountFor(provider); choice != "" {
+		return choice
+	}
+	if slug := defaultSlugOf(accounts); slug != "" {
+		return slug
+	}
+	return accounts[0].Slug
 }
 
 // withEffort adds the effort a model key carries to a label.

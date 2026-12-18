@@ -11,7 +11,7 @@ import (
 )
 
 func (a *App) configUnavailable() Cmd {
-	a.notice("warning", "settings are not available")
+	a.notice(levelWarning, "settings are not available")
 	return nil
 }
 
@@ -62,7 +62,7 @@ func (a *App) reloadCommand() Cmd {
 	if svc := a.opts.Config; svc != nil {
 		entries, err := svc.Settings()
 		if err != nil {
-			a.notice("error", "reload: "+err.Error())
+			a.notice(levelError, "reload: "+err.Error())
 			return nil
 		}
 		for _, entry := range entries {
@@ -85,8 +85,10 @@ func (a *App) reloadCommand() Cmd {
 }
 
 const (
-	agyProvider = "antigravity"
-	loginAPIKey = "api-key"
+	agyProvider        = "antigravity"
+	loginAPIKey        = "api-key"
+	providersPrefix    = "providers: "
+	scopedModelsPrefix = "scoped models: "
 )
 
 func providerLabel(status settings.ProviderStatus) string {
@@ -124,16 +126,7 @@ func providerStatusValue(status settings.ProviderStatus) string {
 	return "✓ " + providerSourceText(status)
 }
 
-func (a *App) providersCommand() Cmd {
-	svc := a.opts.Config
-	if svc == nil {
-		return a.configUnavailable()
-	}
-	statuses, err := svc.Providers()
-	if err != nil {
-		a.notice("error", "providers: "+err.Error())
-		return nil
-	}
+func sortProviderStatuses(statuses []settings.ProviderStatus) {
 	slices.SortStableFunc(statuses, func(left, right settings.ProviderStatus) int {
 		switch {
 		case left.Configured == right.Configured:
@@ -144,6 +137,19 @@ func (a *App) providersCommand() Cmd {
 			return 1
 		}
 	})
+}
+
+func (a *App) providersCommand() Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	statuses, err := svc.Providers()
+	if err != nil {
+		a.notice(levelError, providersPrefix+err.Error())
+		return nil
+	}
+	sortProviderStatuses(statuses)
 	rows := make([]blockRow, 0, len(statuses)+2)
 	for _, status := range statuses {
 		mark := "•"
@@ -156,21 +162,77 @@ func (a *App) providersCommand() Cmd {
 			value: providerSourceText(status),
 			good:  status.Configured,
 		})
+		if status.Name == agyProvider {
+			continue
+		}
+		if accounts, err := svc.Accounts(status.Name); err == nil && len(accounts) > 1 {
+			rows = append(rows, blockRow{
+				mark:  " ",
+				label: "",
+				value: "account: " + accountListText(accounts),
+				good:  status.Configured,
+			})
+		}
 	}
-	identity := svc.AgyIdentity()
-	if identity == "" && svc.AgyConnected() {
-		identity = "connected"
-	}
-	agyMark := "•"
-	agyValue := identity
-	if agyValue == "" {
-		agyValue = "not signed in"
+	agyAccounts, agyErr := svc.Accounts(agyProvider)
+	if agyErr == nil && len(agyAccounts) > 0 {
+		for _, account := range agyAccounts {
+			value := account.Slug
+			if account.Default {
+				value += " (default)"
+			}
+			if account.Name != "" {
+				value += " · " + account.Name
+			}
+			mark := "•"
+			if account.Connected {
+				mark = "✓"
+			} else {
+				value += " · not connected"
+			}
+			rows = append(rows, blockRow{mark: mark, label: agyProvider, value: value, good: account.Connected})
+		}
 	} else {
-		agyMark = "✓"
+		identity := svc.AgyIdentity("")
+		if identity == "" && svc.AgyConnected("") {
+			identity = "connected"
+		}
+		agyMark := "•"
+		agyValue := identity
+		if agyValue == "" {
+			agyValue = "not signed in"
+		} else {
+			agyMark = "✓"
+		}
+		rows = append(rows, blockRow{mark: agyMark, label: agyProvider, value: agyValue, good: agyMark == "✓"})
 	}
-	rows = append(rows, blockRow{mark: agyMark, label: agyProvider, value: agyValue, good: agyMark == "✓"})
 	a.tr.PushTable("Providers", rows)
 	return nil
+}
+
+type accountArgs struct {
+	provider string
+	add      bool
+	name     string
+}
+
+func parseAccountArgs(arg string) accountArgs {
+	fields := strings.Fields(arg)
+	if len(fields) == 0 {
+		return accountArgs{}
+	}
+	args := accountArgs{provider: fields[0]}
+	for i := 1; i < len(fields); i++ {
+		if fields[i] != "--add" {
+			continue
+		}
+		args.add = true
+		if i+1 < len(fields) {
+			args.name = fields[i+1]
+		}
+		break
+	}
+	return args
 }
 
 func (a *App) loginCommand(arg string) Cmd {
@@ -178,12 +240,16 @@ func (a *App) loginCommand(arg string) Cmd {
 	if svc == nil {
 		return a.configUnavailable()
 	}
-	if name := strings.TrimSpace(arg); name != "" {
-		return a.loginProvider(name)
+	args := parseAccountArgs(arg)
+	if args.add {
+		return a.addAccount(args.provider, args.name)
+	}
+	if args.provider != "" {
+		return a.loginProvider(args.provider)
 	}
 	statuses, err := svc.Providers()
 	if err != nil {
-		a.notice("error", "providers: "+err.Error())
+		a.notice(levelError, providersPrefix+err.Error())
 		return nil
 	}
 	if logins := svc.SignIns(); len(logins) > 0 {
@@ -234,53 +300,25 @@ func (a *App) openLoginProviders(statuses []settings.ProviderStatus) {
 }
 
 func (a *App) loginProvider(name string) Cmd {
-	svc := a.opts.Config
-	if svc == nil {
-		return a.configUnavailable()
+	return a.signInAccount(name, a.accountReplaceSlug(settings.SignInProvider(name)))
+}
+
+func (a *App) accountReplaceSlug(provider string) string {
+	if choice := a.accountFor(provider); choice != "" {
+		return choice
 	}
-	if ways := signInWays(svc.SignIns(), name); len(ways) > 0 {
-		return a.signInTo(ways)
-	}
-	if name == agyProvider {
-		return a.agyToken()
-	}
-	label := name
-	env := ""
-	if statuses, err := svc.Providers(); err == nil {
-		for _, status := range statuses {
-			if status.Name == name {
-				label = providerLabel(status)
-				env = status.EnvVar
-			}
-		}
-	}
-	state := askState{
-		prompt: label + " API key",
-		secret: true,
-		onSubmit: func(key string) Cmd {
-			return func() Msg {
-				if err := svc.Login(name, key); err != nil {
-					return configResultMsg{level: "error", text: "login: " + err.Error()}
-				}
-				return configResultMsg{level: "success", text: "logged in to " + label, next: a.loadModels}
-			}
-		},
-	}
-	if env != "" {
-		state.hint = "$" + env
-	}
-	return a.openAsk(state, "")
+	return a.defaultAccountSlug(provider)
 }
 
 // agyToken takes agy's own token where signing in does not work.
-func (a *App) agyToken() Cmd {
+func (a *App) agyToken(account string) Cmd {
 	svc := a.opts.Config
 	a.ask("paste the "+agyProvider+" token", true, "", func(raw string) Cmd {
 		return func() Msg {
-			if err := svc.AgySaveToken(raw); err != nil {
-				return configResultMsg{level: "error", text: settings.AgyErrorMessage(err)}
+			if err := svc.AgySaveToken(raw, account); err != nil {
+				return configResultMsg{level: levelError, text: settings.AgyErrorMessage(err)}
 			}
-			return configResultMsg{level: "success", text: "saved the " + agyProvider + " token", next: a.loadModels}
+			return configResultMsg{level: levelSuccess, text: "saved the " + agyProvider + " token", next: a.loadModels}
 		}
 	})
 	return nil
@@ -296,14 +334,20 @@ func (a *App) logoutCommand(arg string) Cmd {
 	}
 	stored, err := svc.StoredProviders()
 	if err != nil {
-		a.notice("error", "providers: "+err.Error())
+		a.notice(levelError, providersPrefix+err.Error())
 		return nil
 	}
 	items := make([]DialogItem, 0, len(stored)+1)
 	for _, name := range stored {
 		items = append(items, DialogItem{ID: name, Label: name})
 	}
-	if svc.AgyIdentity() != "" || svc.AgyConnected() {
+	agyListed := svc.AgyIdentity("") != "" || svc.AgyConnected("")
+	if !agyListed {
+		if accounts, err := svc.Accounts(agyProvider); err == nil && len(accounts) > 0 {
+			agyListed = true
+		}
+	}
+	if agyListed {
 		items = append(items, DialogItem{ID: agyProvider, Label: agyProvider})
 	}
 	if len(items) == 0 {
@@ -322,14 +366,8 @@ func (a *App) logoutProvider(name string) Cmd {
 		return a.configUnavailable()
 	}
 	return func() Msg {
-		var err error
-		if name == agyProvider {
-			err = svc.AgyLogout()
-		} else {
-			err = svc.Logout(name)
-		}
-		if err != nil {
-			return configResultMsg{level: "error", text: "logout: " + err.Error()}
+		if err := svc.Logout(name); err != nil {
+			return configResultMsg{level: levelError, text: "logout: " + err.Error()}
 		}
 		text := "logged out " + name
 		if name != agyProvider {
@@ -341,7 +379,7 @@ func (a *App) logoutProvider(name string) Cmd {
 				}
 			}
 		}
-		return configResultMsg{level: "success", text: text, next: a.loadModels}
+		return configResultMsg{level: levelSuccess, text: text, next: a.loadModels}
 	}
 }
 
@@ -434,7 +472,7 @@ func (a *App) scopedModelsCommand(arg string) Cmd {
 	}
 	slots, err := svc.Chains()
 	if err != nil {
-		a.notice("error", "scoped models: "+err.Error())
+		a.notice(levelError, scopedModelsPrefix+err.Error())
 		return nil
 	}
 	a.openScopedList(slots, "")
@@ -469,7 +507,7 @@ func (a *App) returnToScopedList(cursor string) Cmd {
 	}
 	slots, err := svc.Chains()
 	if err != nil {
-		a.notice("error", "scoped models: "+err.Error())
+		a.notice(levelError, scopedModelsPrefix+err.Error())
 		return nil
 	}
 	if sel := a.selectorByID(dialogScoped); sel != nil {
@@ -527,7 +565,7 @@ func (a *App) openScopedMenu(r spec.Role) Cmd {
 	}
 	slots, err := svc.Chains()
 	if err != nil {
-		a.notice("error", "scoped models: "+err.Error())
+		a.notice(levelError, scopedModelsPrefix+err.Error())
 		return nil
 	}
 	a.scopedName = r.String()
@@ -551,7 +589,7 @@ func (a *App) scopedAction(r spec.Role, action string) Cmd {
 	}
 	slots, err := svc.Chains()
 	if err != nil {
-		a.notice("error", "scoped models: "+err.Error())
+		a.notice(levelError, scopedModelsPrefix+err.Error())
 		return nil
 	}
 	slot, _ := slotByRole(slots, r)
@@ -564,7 +602,7 @@ func (a *App) scopedAction(r spec.Role, action string) Cmd {
 		return a.chooseScopedEntry(r, slot, action)
 	case scopedReset:
 		if err := svc.ResetChain(r.String()); err != nil {
-			a.notice("error", "scoped models: "+err.Error())
+			a.notice(levelError, scopedModelsPrefix+err.Error())
 			return nil
 		}
 		return a.scopedSaved("reset "+r.String(), r)
@@ -652,7 +690,7 @@ func (a *App) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) Cmd {
 				value = strings.TrimSpace(value)
 				if !validScopedKey(value) || !scopedAllows(r, value) {
 					return func() Msg {
-						return configResultMsg{level: "error", text: scopedKeyError(r, value), next: func() Cmd {
+						return configResultMsg{level: levelError, text: scopedKeyError(r, value), next: func() Cmd {
 							return a.openScopedMenu(r)
 						}}
 					}
@@ -739,7 +777,7 @@ func (a *App) setChainList(r spec.Role, list []string) Cmd {
 		return a.configUnavailable()
 	}
 	if err := svc.SetChain(r.String(), list); err != nil {
-		a.notice("error", "scoped models: "+err.Error())
+		a.notice(levelError, scopedModelsPrefix+err.Error())
 		return nil
 	}
 	return a.scopedSaved("saved "+r.String(), r)
@@ -749,7 +787,7 @@ func (a *App) setChainList(r spec.Role, list []string) Cmd {
 // editing the same chain.
 func (a *App) scopedSaved(text string, r spec.Role) Cmd {
 	return func() Msg {
-		return configResultMsg{level: "success", text: text, next: func() Cmd {
+		return configResultMsg{level: levelSuccess, text: text, next: func() Cmd {
 			return a.openScopedMenu(r)
 		}}
 	}
@@ -761,11 +799,11 @@ func (a *App) resetAllChains() Cmd {
 		return a.configUnavailable()
 	}
 	if err := svc.ResetAllChains(); err != nil {
-		a.notice("error", "scoped models: "+err.Error())
+		a.notice(levelError, scopedModelsPrefix+err.Error())
 		return nil
 	}
 	return func() Msg {
-		return configResultMsg{level: "success", text: "reset all scoped models"}
+		return configResultMsg{level: levelSuccess, text: "reset all scoped models"}
 	}
 }
 

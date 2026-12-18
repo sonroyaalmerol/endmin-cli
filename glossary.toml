@@ -1,6 +1,12 @@
 # The terms of this project. endmin keeps this file; the names in the code follow it.
 
 [[term]]
+id = "account"
+canonical = "account"
+definition = "one credential of a provider: a named key or sign-in, chosen per call and switchable per session"
+aliases = ["profile", "login"]
+
+[[term]]
 id = "cborx"
 canonical = "cbor"
 definition = "the CBOR codec package: it encodes and decodes values in CBOR."

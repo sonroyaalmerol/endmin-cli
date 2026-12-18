@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
 )
 
@@ -37,6 +39,8 @@ func (p *place) Status() (bool, string, string) {
 type home struct {
 	engine *setup.Engine
 	store  *settings.Store
+	cfg    *settings.ConfigService
+	api    string
 	gh     *github.GitHub
 	net    *place
 }
@@ -76,8 +80,9 @@ func newHome(t *testing.T, program string) *home {
 	if err := store.SetModelConfig(doc); err != nil {
 		t.Fatal(err)
 	}
-	h := &home{store: store, gh: &github.GitHub{Store: store, Program: program, API: api.URL}, net: &place{}}
-	h.engine = setup.New(t.Context(), dir, All(Deps{Config: settings.NewConfigService(store, dir, dir, nil), GitHub: h.gh, Tailnet: h.net}), nil, nil)
+	cfg := settings.NewConfigService(store, dir, dir, nil)
+	h := &home{store: store, cfg: cfg, api: api.URL, gh: &github.GitHub{Store: store, Program: program, API: api.URL}, net: &place{}}
+	h.engine = setup.New(t.Context(), dir, All(Deps{Config: cfg, GitHub: h.gh, Tailnet: h.net}), nil, nil)
 	t.Cleanup(func() { _ = h.engine.Close() })
 	return h
 }
@@ -177,45 +182,6 @@ func TestClaudeSignInWaysAreOfferedAndHideTheirKeyRow(t *testing.T) {
 	if opt, ok := byID["key:claude-oauth"]; ok {
 		t.Errorf("key row for claude-oauth should be hidden, got %+v", opt)
 	}
-}
-
-func TestHasSignInFor(t *testing.T) {
-	claudeAndCloudflare := []settings.SignIn{
-		namedLogin{name: "claude-oauth"},
-		namedLogin{name: "claude-oauth-token"},
-		namedLogin{name: "cloudflare"},
-		namedLogin{name: "cloudflare-models"},
-		namedLogin{name: "cloudflare-ops"},
-	}
-	for _, tc := range []struct {
-		provider string
-		want     bool
-	}{
-		{"claude-oauth", true},
-		{"claude-oauth-token", true},
-		{"cloudflare", true},
-		{"anthropic", false},
-		{"openrouter", false},
-	} {
-		if got := hasSignInFor(claudeAndCloudflare, tc.provider); got != tc.want {
-			t.Errorf("hasSignInFor(%q) = %v, want %v", tc.provider, got, tc.want)
-		}
-	}
-	onlyToken := []settings.SignIn{namedLogin{name: "claude-oauth-token"}}
-	if !hasSignInFor(onlyToken, "claude-oauth") {
-		t.Error("hasSignInFor(claude-oauth) missed a way that only shares its prefix")
-	}
-}
-
-type namedLogin struct{ name string }
-
-func (n namedLogin) Name() string                        { return n.name }
-func (namedLogin) Label() string                         { return "Example" }
-func (namedLogin) Explain(err error) string              { return err.Error() }
-func (namedLogin) Todo() (string, bool)                  { return "", false }
-func (namedLogin) Start(context.Context) (string, error) { return "", nil }
-func (namedLogin) Complete(context.Context, string) (settings.SignedIn, error) {
-	return settings.SignedIn{}, nil
 }
 
 func TestGitHubIsSignedInWithACode(t *testing.T) {
@@ -328,6 +294,180 @@ func TestTheTailnetIsJoinedWithOneLink(t *testing.T) {
 	}
 	h.net.up.Store(true)
 	waitFor(t, "the tailnet", func() bool { return h.step(Tailscale).Detail == "at box.tail.ts.net" })
+}
+
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestASecondAccountCanBeAddedDuringSetup(t *testing.T) {
+	h := newHome(t, "no-such-gh")
+	doc, err := json.Marshal(spec.ModelConfig{Providers: map[string]spec.Provider{
+		spec.ProviderOpenAI:     {BaseURL: h.api + "/v1"},
+		spec.ProviderOpenRouter: {BaseURL: h.api + "/v1"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetModelConfig(doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetSecret(settings.AccountSecretName(spec.ProviderOpenRouter, settings.DefaultAccount), "good-key"); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.Doer = doerFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "openrouter.ai" {
+			return http.DefaultClient.Do(r)
+		}
+		if err := r.Body.Close(); err != nil {
+			return nil, err
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"key":"second-key"}`)),
+		}, nil
+	})
+	if err := h.engine.Start(Models); err != nil {
+		t.Fatal(err)
+	}
+	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
+	var add setup.Option
+	for _, option := range q.Options {
+		if option.ID == signInAddPrefix+spec.ProviderOpenRouter {
+			add = option
+		}
+	}
+	if add.Label != "Add another account" || !strings.Contains(add.Note, "OpenRouter") || add.Doc == "" {
+		t.Fatalf("option %q = %+v, want an option to add a second OpenRouter account", signInAddPrefix+spec.ProviderOpenRouter, add)
+	}
+	h.answer(t, Models, "How should endmin reach an AI model", "", signInAddPrefix+spec.ProviderOpenRouter)
+	h.answer(t, Models, "Account name", "", "   ")
+	h.answer(t, Models, "Account name", "letter or digit", settings.DefaultAccount)
+	h.answer(t, Models, "Account name", "already", "work")
+	h.answer(t, Models, "Sign in: OpenRouter", "", "https://openrouter.ai/callback?code=the-code")
+	h.answer(t, Models, "Which model should lead", "", spec.ProviderOpenRouter+"/large")
+	waitFor(t, "models", func() bool { return h.step(Models).State == setup.Done })
+	accounts, err := h.cfg.Accounts(spec.ProviderOpenRouter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) != 2 || accounts[0].Slug != settings.DefaultAccount || !accounts[0].Default || accounts[1].Slug != "work" || accounts[1].Default {
+		t.Fatalf("accounts = %+v, want the default first and work second", accounts)
+	}
+	if key, ok, err := h.store.Secret(settings.AccountSecretName(spec.ProviderOpenRouter, settings.DefaultAccount)); err != nil || !ok || key != "good-key" {
+		t.Errorf("default key = %q, %v, %v, want the first account's key kept", key, ok, err)
+	}
+	if key, ok, err := h.store.Secret(settings.AccountSecretName(spec.ProviderOpenRouter, "work")); err != nil || !ok || key != "second-key" {
+		t.Errorf("work key = %q, %v, %v, want the key the sign-in made", key, ok, err)
+	}
+}
+
+func TestAClaudeAccountIsAddedUnderClaudeOAuthDuringSetup(t *testing.T) {
+	h := newHome(t, "no-such-gh")
+	if err := h.store.SetSecret(settings.AccountSecretName(spec.ProviderClaudeOAuth, settings.DefaultAccount), "first-token"); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.Doer = doerFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Body != nil {
+			if err := r.Body.Close(); err != nil {
+				return nil, err
+			}
+		}
+		switch r.URL.Host {
+		case "console.anthropic.com":
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"access_token":"second-access","refresh_token":"second-refresh","expires_in":3600}`)),
+			}, nil
+		case "api.anthropic.com":
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"claude-live"}]}`)),
+			}, nil
+		default:
+			return http.DefaultClient.Do(r)
+		}
+	})
+	if err := h.engine.Start(Models); err != nil {
+		t.Fatal(err)
+	}
+	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
+	addID := signInAddPrefix + spec.ProviderClaudeOAuth
+	var add setup.Option
+	var addCount int
+	for _, option := range q.Options {
+		if strings.HasPrefix(option.ID, signInAddPrefix) {
+			addCount++
+			add = option
+		}
+	}
+	if addCount != 1 || add.ID != addID {
+		t.Fatalf("add options = %d, %+v, want only %q", addCount, add, addID)
+	}
+	if add.Label != "Add another account" || !strings.Contains(add.Note, "Claude OAuth") || add.Doc == "" {
+		t.Fatalf("option %q = %+v, want an option to add a second Claude OAuth account", addID, add)
+	}
+	h.answer(t, Models, "How should endmin reach an AI model", "", addID)
+	h.answer(t, Models, "Account name", "", settings.DefaultAccount)
+	h.answer(t, Models, "Account name", "already", "work")
+	h.answer(t, Models, "Sign in: Claude subscription", "", "the-code")
+	h.answer(t, Models, "Which model should lead", "", spec.ProviderClaudeOAuth+"/claude-live")
+	waitFor(t, "models", func() bool { return h.step(Models).State == setup.Done })
+	accounts, err := h.cfg.Accounts(spec.ProviderClaudeOAuth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) != 2 || accounts[0].Slug != settings.DefaultAccount || !accounts[0].Default || accounts[1].Slug != "work" || accounts[1].Default {
+		t.Fatalf("accounts = %+v, want the default first and work second", accounts)
+	}
+	if token, ok, err := h.store.Secret(settings.AccountSecretName(spec.ProviderClaudeOAuth, "work")); err != nil || !ok || token != "second-access" {
+		t.Errorf("work account = %q, %v, %v, want the token from the second sign-in", token, ok, err)
+	}
+	if accounts, err := h.cfg.Accounts("claude"); err != nil || len(accounts) != 0 {
+		t.Errorf("accounts under claude = %+v, %v, want none there", accounts, err)
+	}
+}
+
+func TestAProviderWithNoAccountOffersNoAddOption(t *testing.T) {
+	h := newHome(t, "no-such-gh")
+	if err := h.engine.Start(Models); err != nil {
+		t.Fatal(err)
+	}
+	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
+	var signedIn bool
+	for _, option := range q.Options {
+		if strings.HasPrefix(option.ID, signInAddPrefix) {
+			t.Errorf("option %+v offered although its provider has no account", option)
+		}
+		if option.ID == signInPrefix+spec.ProviderOpenRouter {
+			signedIn = true
+		}
+	}
+	if !signedIn {
+		t.Fatalf("options = %+v, want the OpenRouter sign-in among them", q.Options)
+	}
+}
+
+func TestAProviderWithSeveralAccountsOffersNoAddOption(t *testing.T) {
+	h := newHome(t, "no-such-gh")
+	if err := h.store.SetSecret(settings.AccountSecretName(spec.ProviderOpenRouter, settings.DefaultAccount), "first-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.SetSecret(settings.AccountSecretName(spec.ProviderOpenRouter, "work"), "second-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.Start(Models); err != nil {
+		t.Fatal(err)
+	}
+	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
+	for _, option := range q.Options {
+		if strings.HasPrefix(option.ID, signInAddPrefix) {
+			t.Errorf("option %+v offered although its provider already has several accounts", option)
+		}
+	}
 }
 
 func TestASignInThatEndedIsRenewedWhereItIsNeeded(t *testing.T) {

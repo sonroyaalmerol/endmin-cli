@@ -326,6 +326,7 @@ func TestRetiredKeysAreUnknown(t *testing.T) {
 func TestSecretsAreMasked(t *testing.T) {
 	store := open(t, t.TempDir())
 	const value = "sk-live-0123456789"
+	const workValue = "sk-work-00001234"
 	if err := store.SetSecret("provider/openai", value); err != nil {
 		t.Fatalf("SetSecret err = %v", err)
 	}
@@ -333,9 +334,24 @@ func TestSecretsAreMasked(t *testing.T) {
 	if err != nil || !ok || got != value {
 		t.Fatalf("Secret = %q, %v, %v", got, ok, err)
 	}
+	got, ok, err = store.Secret("provider/openai/default")
+	if err != nil || !ok || got != value {
+		t.Fatalf("Secret(default) = %q, %v, %v", got, ok, err)
+	}
 	set, hint := store.SecretStatus("provider/openai")
 	if !set || hint == value || !strings.HasSuffix(hint, "6789") {
 		t.Fatalf("SecretStatus = %v, %q", set, hint)
+	}
+	if err := store.SetSecret("provider/openai/work", workValue); err != nil {
+		t.Fatalf("SetSecret(work) err = %v", err)
+	}
+	got, ok, err = store.Secret("provider/openai/work")
+	if err != nil || !ok || got != workValue {
+		t.Fatalf("Secret(work) = %q, %v, %v", got, ok, err)
+	}
+	set, hint = store.SecretStatus("provider/openai/work")
+	if !set || hint == workValue || !strings.HasSuffix(hint, "1234") {
+		t.Fatalf("work SecretStatus = %v, %q", set, hint)
 	}
 	if err := store.SetSecret("brave", "short"); err != nil {
 		t.Fatalf("SetSecret err = %v", err)
@@ -348,8 +364,20 @@ func TestSecretsAreMasked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SecretNames err = %v", err)
 	}
-	if len(names) != 2 {
+	wantNames := []string{"provider/openai/default", "provider/openai/work", "brave"}
+	if len(names) != len(wantNames) || !slices.Contains(names, wantNames[0]) || !slices.Contains(names, wantNames[1]) || !slices.Contains(names, wantNames[2]) {
 		t.Fatalf("SecretNames = %v", names)
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, "accounts/") {
+			t.Fatalf("SecretNames returned the account record %q", name)
+		}
+	}
+	if err := store.DeleteSecret("provider/openai/work"); err != nil {
+		t.Fatalf("DeleteSecret(work) err = %v", err)
+	}
+	if got, ok, err := store.Secret("provider/openai"); err != nil || !ok || got != value {
+		t.Fatalf("deleting work touched the default: %q, %v, %v", got, ok, err)
 	}
 	if err := store.DeleteSecret("provider/openai"); err != nil {
 		t.Fatalf("DeleteSecret err = %v", err)
@@ -357,7 +385,7 @@ func TestSecretsAreMasked(t *testing.T) {
 	if set, _ := store.SecretStatus("provider/openai"); set {
 		t.Fatal("the secret must be gone")
 	}
-	for _, name := range []string{"nope", "provider/", "provider/UPPER", "provider/a b"} {
+	for _, name := range []string{"nope", "provider/", "provider/UPPER", "provider/a b", "provider/openai/", "provider/openai/work/extra", "provider/openai/UPPER", "provider/openai/" + strings.Repeat("a", 33)} {
 		if err := store.SetSecret(name, "x"); err == nil {
 			t.Fatalf("SetSecret(%q) must fail", name)
 		}
@@ -931,11 +959,22 @@ func TestLoginLogoutRoundTrip(t *testing.T) {
 	if err := s.Login("not-a-provider", "key"); err == nil {
 		t.Fatal("Login accepted an unknown provider")
 	}
+	if err := s.Store.SetSecret(settings.AccountSecretName("zai", "work"), "sk-work-value"); err != nil {
+		t.Fatalf("SetSecret work: %v", err)
+	}
+	if accounts, err := s.Store.Accounts("zai"); err != nil || !slices.Equal(accounts, []string{"default", "work"}) {
+		t.Fatalf("accounts = %v, %v", accounts, err)
+	}
 	if err := s.Logout("zai"); err != nil {
 		t.Fatalf("Logout: %v", err)
 	}
-	if ok, _ := s.Store.SecretStatus(settings.ProviderSecretName("zai")); ok {
-		t.Fatal("Logout kept the secret")
+	for _, slug := range []string{"default", "work"} {
+		if ok, _ := s.Store.SecretStatus(settings.AccountSecretName("zai", slug)); ok {
+			t.Fatalf("Logout kept account %s", slug)
+		}
+	}
+	if accounts, err := s.Store.Accounts("zai"); err != nil || len(accounts) != 0 {
+		t.Fatalf("accounts after logout = %v, %v", accounts, err)
 	}
 }
 
@@ -946,6 +985,9 @@ func TestStoredProviders(t *testing.T) {
 	}
 	if err := s.Login("openai", "two"); err != nil {
 		t.Fatalf("Login openai: %v", err)
+	}
+	if err := s.Store.SetSecret(settings.AccountSecretName("zai", "work"), "three"); err != nil {
+		t.Fatalf("SetSecret zai/work: %v", err)
 	}
 	names, err := s.StoredProviders()
 	if err != nil {
@@ -968,6 +1010,15 @@ func TestProvidersReportSources(t *testing.T) {
 	})
 	if err := store.SetSecret(settings.ProviderSecretName("zai"), "secret-value"); err != nil {
 		t.Fatalf("set secret: %v", err)
+	}
+	if err := store.SetSecret(settings.AccountSecretName("zai", "work"), "work-value"); err != nil {
+		t.Fatalf("set work secret: %v", err)
+	}
+	if err := store.SetDefaultAccount("zai", "work"); err != nil {
+		t.Fatalf("set default account: %v", err)
+	}
+	if err := store.DeleteSecret(settings.AccountSecretName("zai", "default")); err != nil {
+		t.Fatalf("delete old default account: %v", err)
 	}
 	agentDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(agentDir, "keys"), 0o700); err != nil {

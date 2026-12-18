@@ -403,6 +403,63 @@ func TestWalkExhaustionListsEveryAttempt(t *testing.T) {
 	}
 }
 
+func TestWalkExhaustionNamesEveryFailedAccount(t *testing.T) {
+	accountsErr := &failover.AccountsExhaustedError{
+		Provider: "openai",
+		Failures: []failover.AccountFailure{
+			{Account: "default", Reason: "rate limited"},
+			{Account: "work", Reason: "no API key"},
+		},
+		Last: llm.ErrNoKey,
+	}
+	_, err := failover.Walk(t.Context(), failover.WalkOptions{
+		Slot: "execute",
+		List: []string{"openai/a"},
+		Try:  func(string) error { return accountsErr },
+	})
+	var exhausted *failover.ExhaustedError
+	if !errors.As(err, &exhausted) {
+		t.Fatalf("err = %v, want ExhaustedError", err)
+	}
+	want := []failover.Attempt{{Model: "openai/a", Reason: accountsErr.Error()}}
+	if fmt.Sprint(exhausted.Attempts) != fmt.Sprint(want) {
+		t.Fatalf("Attempts = %v, want %v", exhausted.Attempts, want)
+	}
+}
+
+func TestWalkKeepsTheMetricReasonForExhaustedAccounts(t *testing.T) {
+	accountsErr := &failover.AccountsExhaustedError{
+		Provider: "openai",
+		Failures: []failover.AccountFailure{
+			{Account: "default", Reason: "rate limited"},
+			{Account: "work", Reason: "rate limited"},
+		},
+		Last: &llm.HTTPError{Status: 429},
+	}
+	rec := &testkit.MetricsRecorder{}
+	model, err := failover.Walk(t.Context(), failover.WalkOptions{
+		Slot:    "execute",
+		List:    []string{"openai/a", "openai/b"},
+		Metrics: rec,
+		Try: func(model string) error {
+			if model == "openai/a" {
+				return accountsErr
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Walk: %v", err)
+	}
+	if model != "openai/b" {
+		t.Fatalf("model = %q, want openai/b", model)
+	}
+	records := rec.FailoverRecords()
+	if len(records) != 1 || records[0].Reason != "rate limited" {
+		t.Fatalf("failover records = %+v, want one with the rate limited reason", records)
+	}
+}
+
 var (
 	piListed = []spec.Model{
 		{Provider: "zai", ID: "glm-5.4", Name: "GLM-5.4"},

@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -686,5 +687,230 @@ func TestTheWorkspaceFollowsTheAddDirsSetting(t *testing.T) {
 	}
 	if !slices.Contains(f.host.sessionDirs(), base.ResolveLenient(extra)) && !slices.Contains(f.host.sessionDirs(), extra) {
 		t.Fatalf("session dirs = %v, want %s", f.host.sessionDirs(), extra)
+	}
+}
+
+type quotaDoer func(*http.Request) (*http.Response, error)
+
+func (f quotaDoer) Do(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestQuotaAsksTheChosenAccountAndCachesPerAccount(t *testing.T) {
+	store, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := store.SetSecret(settings.AccountSecretName("ollama-cloud", "default"), "key-default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetSecret(settings.AccountSecretName("ollama-cloud", "work"), "key-work"); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var asked []string
+	doer := quotaDoer(func(req *http.Request) (*http.Response, error) {
+		key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		mu.Lock()
+		asked = append(asked, key)
+		mu.Unlock()
+		remaining := 75.0
+		if key == "key-work" {
+			remaining = 25.0
+		}
+		body := fmt.Sprintf(`{"included":{"session":{"remaining_percent":%g,"resets_at":"2026-01-01T00:00:00Z"}}}`, remaining)
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: req}, nil
+	})
+	c := newEnvCore(t, WithSettings(store), WithDoer(doer))
+	models := []string{"ollama-cloud/glm-4.6"}
+	first, err := c.Quota(t.Context(), models, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 1 || len(first[0].Buckets) == 0 || first[0].Buckets[0].Remaining != 0.75 {
+		t.Fatalf("default quota = %+v, want the default account's 0.75", first)
+	}
+	if err := c.UseAccount("ollama-cloud", "work"); err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.Quota(t.Context(), models, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second) != 1 || len(second[0].Buckets) == 0 || second[0].Buckets[0].Remaining != 0.25 {
+		t.Fatalf("work quota = %+v, want the work account's 0.25, not the cached default", second)
+	}
+	if _, err := c.Quota(t.Context(), models, false); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	got := append([]string(nil), asked...)
+	mu.Unlock()
+	if !slices.Equal(got, []string{"key-default", "key-work"}) {
+		t.Fatalf("quota asked with keys %v, want [key-default key-work] once each", got)
+	}
+}
+
+func TestQuotaCacheKeyFollowsTheDefaultAccount(t *testing.T) {
+	store, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := store.SetSecret(settings.AccountSecretName("ollama-cloud", "default"), "key-default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetSecret(settings.AccountSecretName("ollama-cloud", "work"), "key-work"); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var asked []string
+	doer := quotaDoer(func(req *http.Request) (*http.Response, error) {
+		key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		mu.Lock()
+		asked = append(asked, key)
+		mu.Unlock()
+		remaining := 75.0
+		if key == "key-work" {
+			remaining = 25.0
+		}
+		body := fmt.Sprintf(`{"included":{"session":{"remaining_percent":%g,"resets_at":"2026-01-01T00:00:00Z"}}}`, remaining)
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: req}, nil
+	})
+	c := newEnvCore(t, WithSettings(store), WithDoer(doer))
+	models := []string{"ollama-cloud/glm-4.6"}
+	if _, err := c.Quota(t.Context(), models, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetDefaultAccount("ollama-cloud", "work"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Quota(t.Context(), models, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[0].Buckets) == 0 || got[0].Buckets[0].Remaining != 0.25 {
+		t.Fatalf("quota after the default changed = %+v, want the new default work's 0.25", got)
+	}
+	mu.Lock()
+	keys := append([]string(nil), asked...)
+	mu.Unlock()
+	if !slices.Equal(keys, []string{"key-default", "key-work"}) {
+		t.Fatalf("quota asked with keys %v, want [key-default key-work] after the default change", keys)
+	}
+}
+
+func TestTheHostClientCarriesTheAccountSource(t *testing.T) {
+	source := &accountSourceStub{}
+	f := newFixture(t, func(opts *Options) { opts.Secrets = source })
+	if f.host.client().Accounts == nil {
+		t.Fatal("client.Accounts = nil, want the host's account source")
+	}
+}
+
+func TestTheHostClientLeavesAccountsNilWithoutAnAccountSource(t *testing.T) {
+	f := newFixture(t, func(opts *Options) { opts.Secrets = secretSourceStub{} })
+	if f.host.client().Accounts != nil {
+		t.Fatalf("client.Accounts = %T, want nil when the secrets are not an llm.AccountSource", f.host.client().Accounts)
+	}
+}
+
+func TestUseAccountUpdatesLiveHostsAndEmitsTheChoice(t *testing.T) {
+	log := &eventLog{}
+	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
+	c := &Core{runs: map[string]*Run{"r1": {id: "r1", host: f.host}}, order: []string{"r1"}}
+	if err := c.UseAccount("antigravity", "work"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.host.accountFor("antigravity"); got != "work" {
+		t.Fatalf("host account = %q, want work", got)
+	}
+	if got := llm.AccountFor(f.host.accountCtx(context.Background()), "antigravity"); got != "work" {
+		t.Fatalf("AccountFor = %q, want work through the host's chooser", got)
+	}
+	event, ok := log.first(EventAccountUpdate)
+	if !ok {
+		t.Fatal("no account_update event was emitted")
+	}
+	update, ok := event.Data.(AccountUpdate)
+	if !ok || update.Provider != "antigravity" || update.Account != "work" || update.From != "" || update.Reason != "" {
+		t.Fatalf("account_update data = %#v, want provider antigravity, account work, from empty, no reason", event.Data)
+	}
+}
+
+func TestClearingAnAccountReturnsTheHostToDefault(t *testing.T) {
+	log := &eventLog{}
+	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
+	c := &Core{runs: map[string]*Run{"r1": {id: "r1", host: f.host}}, order: []string{"r1"}}
+	if err := c.UseAccount("antigravity", "work"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.UseAccount("antigravity", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.host.accountFor("antigravity"); got != "" {
+		t.Fatalf("host account = %q, want the default after clearing", got)
+	}
+	events := log.all()
+	var updates []AccountUpdate
+	for _, event := range events {
+		if event.Type != EventAccountUpdate {
+			continue
+		}
+		if update, ok := event.Data.(AccountUpdate); ok {
+			updates = append(updates, update)
+		}
+	}
+	if len(updates) != 2 || updates[1].Account != "" || updates[1].From != "work" {
+		t.Fatalf("account updates = %+v, want a clear from work to the default", updates)
+	}
+}
+
+func TestUseAccountTellsALiveAgySessionToSwitchOnTheNextSession(t *testing.T) {
+	log := &eventLog{}
+	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
+	hr := f.host.primaryRuntime()
+	hr.mu.Lock()
+	hr.key = spec.DriverProvider + ":gemini-4-neon-high"
+	hr.mu.Unlock()
+	c := &Core{runs: map[string]*Run{"r1": {id: "r1", host: f.host}}, order: []string{"r1"}}
+	if err := c.UseAccount("antigravity", "work"); err != nil {
+		t.Fatal(err)
+	}
+	log.find(t, "antigravity uses work from /new on")
+}
+
+func TestANewHostTakesTheAccountsFromItsOptions(t *testing.T) {
+	f := newFixture(t, func(opts *Options) { opts.Accounts = map[string]string{"antigravity": "work"} })
+	if got := f.host.accountFor("antigravity"); got != "work" {
+		t.Fatalf("host account = %q, want work from the options", got)
+	}
+}
+
+func TestAnAccountChosenWhileARunStartsReachesTheNewHost(t *testing.T) {
+	t.Setenv("PATH", testkit.WriteAgyStub(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fakeHost := testkit.NewACPHost()
+	fakeHost.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	var c *Core
+	starter := func(ctx context.Context, cfg acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+		if err := c.UseAccount("antigravity", "work"); err != nil {
+			return nil, nil, nil, err
+		}
+		return fakeHost.Starter()(ctx, cfg, args)
+	}
+	c, _ = newScratchCore(t, WithStarter(starter), WithModel("antigravity/next"))
+	run, err := c.StartRun(context.Background(), Task{Text: "hello", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := run.host.accountFor("antigravity"); got != "work" {
+		t.Fatalf("new run's host account = %q, want work chosen during startup", got)
 	}
 }

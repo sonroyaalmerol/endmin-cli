@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -133,6 +134,43 @@ func TestAbortCancelsTurn(t *testing.T) {
 	}
 	if data.StopReason != acp.StopCancelled {
 		t.Fatalf("stop reason = %q, want cancelled", data.StopReason)
+	}
+}
+
+func TestAnApiAgentAccountUpdateBecomesACoreEvent(t *testing.T) {
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	c := newCore(t, starter)
+	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, run, 5*time.Second, "turn_start", eventType("turn_start"))
+	fake := starter.Fake()
+	if fake == nil {
+		t.Fatal("fake agent was not started")
+	}
+	testkit.WaitFor(t, 5*time.Second, func() bool { return len(fake.Prompts()) > 0 }, "the first prompt")
+	sessionID := fake.Prompts()[0].SessionID
+	update := json.RawMessage(`{"sessionUpdate":"account_update","provider":"openai","account":"work","from":"default","reason":"rate limit"}`)
+	if err := fake.Notify(acp.MethodSessionUpdate, struct {
+		SessionID string          `json:"sessionId"`
+		Update    json.RawMessage `json:"update"`
+	}{SessionID: sessionID, Update: update}); err != nil {
+		t.Fatal(err)
+	}
+	event := waitEvent(t, run, 5*time.Second, "account_update", eventType("account_update"))
+	got, ok := event.Data.(core.AccountUpdate)
+	if !ok || got.Provider != "openai" || got.Account != "work" || got.From != "default" || got.Reason != "rate limit" {
+		t.Fatalf("account_update data = %#v, want provider openai, account work, from default, reason rate limit", event.Data)
+	}
+	if event.SessionID != sessionID {
+		t.Fatalf("account_update session = %q, want %q", event.SessionID, sessionID)
+	}
+	raw := waitEvent(t, run, 5*time.Second, "session_update", eventType("session_update"))
+	data, ok := raw.Data.(agent.SessionUpdateData)
+	if !ok || data.Kind != acp.UpdateAccount {
+		t.Fatalf("session_update data = %#v, want the forwarded account_update", raw.Data)
 	}
 }
 

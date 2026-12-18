@@ -121,7 +121,7 @@ func TestConfigSecretsAreMasked(t *testing.T) {
 	if !ok {
 		t.Fatalf("get_config secrets = %v", data["secrets"])
 	}
-	if secrets["provider/openai"] != "…9876" {
+	if secrets["provider/openai/default"] != "…9876" {
 		t.Fatalf("get_config secrets = %v", secrets)
 	}
 	if strings.Contains(mustJSON(t, config), secret) {

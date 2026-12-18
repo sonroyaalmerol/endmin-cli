@@ -34,6 +34,7 @@ type SignIn interface {
 	Complete(ctx context.Context, code string) (SignedIn, error)
 	// Explain says in words for the user what went wrong.
 	Explain(err error) string
+	For(account string) SignIn
 }
 
 // SelfReturning is a sign-in whose page can come back to this machine by
@@ -58,7 +59,7 @@ type AccountChoice struct {
 func (s *ConfigService) SignIns() []SignIn {
 	var out []SignIn
 	if s.AgyLoginAvailable() {
-		out = append(out, agyLogin{s})
+		out = append(out, agyLogin{s: s})
 	}
 	if s.Store != nil {
 		out = append(out, &openRouterLogin{s: s}, &claudeOAuth{s: s}, &claudeOAuthToken{s: s})
@@ -66,7 +67,31 @@ func (s *ConfigService) SignIns() []SignIn {
 	return append(out, s.cloudflareLogins()...)
 }
 
-type agyLogin struct{ s *ConfigService }
+func SignInProvider(name string) string {
+	switch {
+	case strings.HasPrefix(name, spec.ProviderCloudflare):
+		return spec.ProviderCloudflare
+	case strings.HasPrefix(name, spec.ProviderClaudeOAuth):
+		return spec.ProviderClaudeOAuth
+	default:
+		return name
+	}
+}
+
+func SignInWays(logins []SignIn, provider string) []SignIn {
+	var ways []SignIn
+	for _, login := range logins {
+		if login.Name() == provider || strings.HasPrefix(login.Name(), provider+"-") {
+			ways = append(ways, login)
+		}
+	}
+	return ways
+}
+
+type agyLogin struct {
+	s       *ConfigService
+	account string
+}
 
 func (agyLogin) Name() string             { return "antigravity" }
 func (agyLogin) Label() string            { return "Google account" }
@@ -75,10 +100,12 @@ func (agyLogin) Todo() (string, bool) {
 	return "Sign in there, then paste the code it shows.", false
 }
 
+func (l agyLogin) For(account string) SignIn { return agyLogin{s: l.s, account: account} }
+
 func (l agyLogin) Start(context.Context) (string, error) { return l.s.AgyStart() }
 
 func (l agyLogin) Complete(ctx context.Context, code string) (SignedIn, error) {
-	account, err := l.s.AgyComplete(ctx, code)
+	account, err := l.s.AgyComplete(ctx, code, l.account)
 	return SignedIn{Account: account}, err
 }
 
@@ -100,9 +127,14 @@ func grantName(secret string) string {
 	return grantPrefix + strings.TrimPrefix(secret, secretPrefix)
 }
 
-func (s *Store) grant(provider string) (g auth.Grant, ok bool, err error) {
+func (s *Store) grant(provider, account string) (g auth.Grant, ok bool, err error) {
+	slug := account
+	if slug == "" {
+		slug = DefaultAccount
+	}
+	name := grantName(AccountSecretName(provider, slug))
 	err = s.db.View(func(tx *base.Tx) error {
-		raw, have := tx.Get(nsSecrets, grantPrefix+provider)
+		raw, have := tx.Get(nsSecrets, name)
 		if !have {
 			return nil
 		}
@@ -115,9 +147,15 @@ func (s *Store) grant(provider string) (g auth.Grant, ok bool, err error) {
 	return g, ok, nil
 }
 
-// SetGrant keeps a sign-in of a provider. Its token is the provider's key.
-func (s *Store) SetGrant(provider string, g auth.Grant) error {
-	name := ProviderSecretName(provider)
+func (s *Store) SetGrant(provider, account string, g auth.Grant) error {
+	slug := account
+	if slug == "" {
+		slug = DefaultAccount
+	}
+	if err := CheckAccountSlug(slug); err != nil {
+		return err
+	}
+	name := AccountSecretName(provider, slug)
 	if err := checkSecretName(name); err != nil {
 		return err
 	}
@@ -129,31 +167,39 @@ func (s *Store) SetGrant(provider string, g auth.Grant) error {
 		if err := tx.Put(nsSecrets, name, []byte(g.Access)); err != nil {
 			return err
 		}
-		return tx.Put(nsSecrets, grantPrefix+provider, raw)
+		if err := tx.Put(nsSecrets, grantName(name), raw); err != nil {
+			return err
+		}
+		return upsertAccount(tx, provider, slug, "", AccountKindGrant)
 	}); err != nil {
 		return fmt.Errorf("settings: keep the sign-in of %s: %w", provider, err)
 	}
 	return nil
 }
 
-// Renew renews the token of a provider when it is about to end. Every
-// process of the user shares it, and a refresh token works only once, so one
-// of them renews while the others wait.
-func (s *Store) Renew(ctx context.Context, provider string) (err error) {
+func (s *Store) Renew(ctx context.Context, provider string) error {
+	return s.RenewAccount(ctx, provider, "")
+}
+
+func (s *Store) RenewAccount(ctx context.Context, provider, account string) (err error) {
 	renewer := renewers[provider]
 	if renewer == nil {
 		return nil
 	}
-	g, ok, err := s.grant(provider)
+	slug, err := s.resolveAccount(provider, account)
+	if err != nil {
+		return err
+	}
+	g, ok, err := s.grant(provider, slug)
 	if err != nil || !ok || time.Until(g.Expires) > renewBefore {
 		return err
 	}
-	unlock, err := base.LockFile(filepath.Join(s.agentDir, "."+provider+"-sign-in.lock"))
+	unlock, err := base.LockFile(filepath.Join(s.agentDir, "."+provider+"-"+slug+"-sign-in.lock"))
 	if err != nil {
 		return fmt.Errorf("settings: renew the sign-in of %s: %w", provider, err)
 	}
 	defer base.JoinErr(&err, unlock)
-	g, ok, err = s.grant(provider)
+	g, ok, err = s.grant(provider, slug)
 	if err != nil || !ok || time.Until(g.Expires) > renewBefore {
 		return err
 	}
@@ -162,9 +208,8 @@ func (s *Store) Renew(ctx context.Context, provider string) (err error) {
 	renewed, err := renewer(ctx, g)
 	switch {
 	case err == nil:
-		return s.SetGrant(provider, renewed)
+		return s.SetGrant(provider, slug, renewed)
 	case time.Until(g.Expires) > 0 && !errors.Is(err, auth.ErrEnded):
-		// What there is still works, and the next one tries again.
 		return nil
 	}
 	return fmt.Errorf("settings: sign in again with /login %s: %w", provider, err)
@@ -192,8 +237,8 @@ func (s *ConfigService) cloudflareLogins() []SignIn {
 		return nil
 	}
 	out := []SignIn{
-		&cloudflareToken{cloudflareLogin: cloudflareLogin{s}},
-		&cloudflareToken{cloudflareLogin: cloudflareLogin{s}, ops: true},
+		&cloudflareToken{cloudflareLogin: cloudflareLogin{s: s}},
+		&cloudflareToken{cloudflareLogin: cloudflareLogin{s: s}, ops: true},
 	}
 	client, err := s.Store.String(CloudflareClientSetting)
 	if err != nil || strings.TrimSpace(client) == "" {
@@ -203,10 +248,20 @@ func (s *ConfigService) cloudflareLogins() []SignIn {
 	if own, err := s.Store.String(CloudflareScopesSetting); err == nil && strings.TrimSpace(own) != "" {
 		scopes = strings.Fields(strings.ReplaceAll(own, ",", " "))
 	}
-	return append([]SignIn{&cloudflareBrowser{cloudflareLogin: cloudflareLogin{s}, oauth: cloudflare.OAuth{Client: strings.TrimSpace(client), Scopes: scopes, Doer: s.Doer}}}, out...)
+	return append([]SignIn{&cloudflareBrowser{cloudflareLogin: cloudflareLogin{s: s}, oauth: cloudflare.OAuth{Client: strings.TrimSpace(client), Scopes: scopes, Doer: s.Doer}}}, out...)
 }
 
-type cloudflareLogin struct{ s *ConfigService }
+type cloudflareLogin struct {
+	s       *ConfigService
+	account string
+}
+
+func (l cloudflareLogin) slug() string {
+	if l.account == "" {
+		return DefaultAccount
+	}
+	return l.account
+}
 
 func (cloudflareLogin) Explain(err error) string {
 	switch {
@@ -229,7 +284,7 @@ func (cloudflareLogin) Explain(err error) string {
 }
 
 // accounts finds out which account is meant, and connects to it with save.
-func (l cloudflareLogin) accounts(ctx context.Context, token string, ops bool, save func() error) (SignedIn, error) {
+func (l cloudflareLogin) accounts(ctx context.Context, token string, ops bool, kind string, save func(slug string) error) (SignedIn, error) {
 	ctx, cancel := context.WithTimeout(ctx, signInWait)
 	defer cancel()
 	l.s.defaults()
@@ -238,6 +293,7 @@ func (l cloudflareLogin) accounts(ctx context.Context, token string, ops bool, s
 	if err != nil {
 		return SignedIn{}, err
 	}
+	slug := l.slug()
 	connect := func(a cloudflare.Account) func(context.Context) (string, error) {
 		return func(ctx context.Context) (string, error) {
 			ctx, cancel := context.WithTimeout(ctx, signInWait)
@@ -257,8 +313,14 @@ func (l cloudflareLogin) accounts(ctx context.Context, token string, ops bool, s
 			}
 			provider := cfg.Providers[spec.ProviderCloudflare]
 			provider.BaseURL = cloudflare.ModelsURL(a.ID)
-			if err := save(); err != nil {
+			if err := save(slug); err != nil {
 				return "", err
+			}
+			if err := l.s.Store.UpdateAccount(spec.ProviderCloudflare, slug, a.Name, kind, provider.BaseURL); err != nil {
+				return "", err
+			}
+			if slug != DefaultAccount {
+				return label, nil
 			}
 			if provider.BaseURL != cfg.Providers[spec.ProviderCloudflare].BaseURL {
 				label += ". Its models are there from the next session on, such as with /new"
@@ -309,12 +371,20 @@ func (l *cloudflareToken) Todo() (string, bool) {
 
 func (l *cloudflareToken) Start(context.Context) (string, error) { return cloudflare.TokenURL(l.ops) }
 
+func (l *cloudflareToken) For(account string) SignIn {
+	bound := *l
+	bound.account = account
+	return &bound
+}
+
 func (l *cloudflareToken) Complete(ctx context.Context, code string) (SignedIn, error) {
 	token := strings.TrimSpace(code)
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
 		return SignedIn{}, cloudflare.ErrRefused
 	}
-	return l.accounts(ctx, token, l.ops, func() error { return l.s.Login(spec.ProviderCloudflare, token) })
+	return l.accounts(ctx, token, l.ops, AccountKindKey, func(slug string) error {
+		return l.s.LoginAccount(spec.ProviderCloudflare, slug, token)
+	})
 }
 
 // cloudflareBrowser signs in with OAuth.
@@ -328,6 +398,12 @@ func (*cloudflareBrowser) Name() string  { return spec.ProviderCloudflare }
 func (*cloudflareBrowser) Label() string { return "Cloudflare in the browser" }
 func (*cloudflareBrowser) Todo() (string, bool) {
 	return "Sign in there and this goes on by itself. If the page cannot reach this machine, paste the address it ended at.", false
+}
+
+func (l *cloudflareBrowser) For(account string) SignIn {
+	bound := *l
+	bound.account = account
+	return &bound
 }
 
 func (l *cloudflareBrowser) Start(ctx context.Context) (link string, err error) {
@@ -344,5 +420,7 @@ func (l *cloudflareBrowser) Complete(ctx context.Context, code string) (SignedIn
 	if err != nil {
 		return SignedIn{}, err
 	}
-	return l.accounts(ctx, grant.Access, true, func() error { return l.s.Store.SetGrant(spec.ProviderCloudflare, grant) })
+	return l.accounts(ctx, grant.Access, true, AccountKindGrant, func(slug string) error {
+		return l.s.Store.SetGrant(spec.ProviderCloudflare, slug, grant)
+	})
 }

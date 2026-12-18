@@ -22,6 +22,7 @@ import (
 	"unicode"
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -130,7 +131,7 @@ func normalizeTools(tools []string) ([]string, error) {
 // Install renders the agent definition into the shared agent directory and links
 // the agy app data. Concurrent endmin-cli processes share that directory, so the
 // symlink replacement and the agent file write happen under an exclusive lock.
-func InstallAgyAgent(agentDir, home string, spec AgyAgentSpec, runID string) (profile AgyProfile, err error) {
+func InstallAgyAgent(agentDir, home, account string, spec AgyAgentSpec, runID string) (profile AgyProfile, err error) {
 	data, err := RenderAgyAgent(spec)
 	if err != nil {
 		return AgyProfile{}, err
@@ -152,60 +153,197 @@ func InstallAgyAgent(agentDir, home string, spec AgyAgentSpec, runID string) (pr
 	if err != nil {
 		return AgyProfile{}, fmt.Errorf("agyagent: resolve the home directory: %w", err)
 	}
-	installDir := filepath.Join(base, "agy")
-	if err := os.MkdirAll(installDir, 0o700); err != nil {
-		return AgyProfile{}, fmt.Errorf("agyagent: create %s: %w", installDir, err)
-	}
-	unlock, err := basepkg.LockFile(filepath.Join(installDir, "install.lock"))
-	if err != nil {
-		return AgyProfile{}, fmt.Errorf("agyagent: lock %s: %w", installDir, err)
-	}
-	defer func() {
-		err = errors.Join(err, unlock())
-	}()
-	geminiDir := filepath.Join(base, "agy", "gemini")
-	agentsDir := filepath.Join(geminiDir, "config", "agents", spec.Name)
-	logsDir := AgyLogDir(base)
-	for _, dir := range []string{agentsDir, logsDir} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return AgyProfile{}, fmt.Errorf("agyagent: create %s: %w", dir, err)
+	err = lockAgyInstall(base, func(geminiDir string) error {
+		agentsDir := filepath.Join(geminiDir, "config", "agents", spec.Name)
+		logsDir := AgyLogDir(base)
+		for _, dir := range []string{agentsDir, logsDir} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return fmt.Errorf("agyagent: create %s: %w", dir, err)
+			}
 		}
-	}
-	profile = AgyProfile{
-		Name:      spec.Name,
-		GeminiDir: geminiDir,
-		AgentFile: filepath.Join(agentsDir, "agent.md"),
-		LogFile:   filepath.Join(logsDir, "acp-"+runID+".log"),
-	}
-	warnings, err := linkAppData(filepath.Join(geminiDir, "antigravity-cli"), filepath.Join(homeAbs, ".gemini", "antigravity-cli"))
+		profile = AgyProfile{
+			Name:      spec.Name,
+			GeminiDir: geminiDir,
+			AgentFile: filepath.Join(agentsDir, "agent.md"),
+			LogFile:   filepath.Join(logsDir, "acp-"+runID+".log"),
+		}
+		slug := strings.TrimSpace(account)
+		fallback := ""
+		if slug == "" {
+			slug = agyAccountDefault
+			fallback = filepath.Join(homeAbs, ".gemini", agyAppDirName)
+		}
+		warnings, err := linkAgyAppData(base, homeAbs, slug, fallback)
+		if err != nil {
+			return err
+		}
+		profile.Warnings = warnings
+		if err := basepkg.WriteFileAtomic(profile.AgentFile, data, 0o600); err != nil {
+			return fmt.Errorf("agyagent: write %s: %w", profile.AgentFile, err)
+		}
+		installed, err := os.ReadFile(profile.AgentFile)
+		if err != nil {
+			return fmt.Errorf("agyagent: verify %s: %w", profile.AgentFile, err)
+		}
+		if !bytes.Equal(installed, data) {
+			return fmt.Errorf("agyagent: %s does not match the rendered agent", profile.AgentFile)
+		}
+		return nil
+	})
 	if err != nil {
 		return AgyProfile{}, err
 	}
-	profile.Warnings = warnings
-	if err := basepkg.WriteFileAtomic(profile.AgentFile, data, 0o600); err != nil {
-		return AgyProfile{}, fmt.Errorf("agyagent: write %s: %w", profile.AgentFile, err)
-	}
-	installed, err := os.ReadFile(profile.AgentFile)
-	if err != nil {
-		return AgyProfile{}, fmt.Errorf("agyagent: verify %s: %w", profile.AgentFile, err)
-	}
-	if !bytes.Equal(installed, data) {
-		return AgyProfile{}, fmt.Errorf("agyagent: %s does not match the rendered agent", profile.AgentFile)
-	}
 	return profile, nil
+}
+
+func agyGeminiDir(base string) string {
+	return filepath.Join(base, agyDataDirName, agyGeminiDirName)
+}
+
+func lockAgyInstall(base string, run func(geminiDir string) error) (err error) {
+	installDir := filepath.Join(base, agyDataDirName)
+	if err := os.MkdirAll(installDir, 0o700); err != nil {
+		return fmt.Errorf("agyagent: create %s: %w", installDir, err)
+	}
+	unlock, err := basepkg.LockFile(filepath.Join(installDir, agyInstallLock))
+	if err != nil {
+		return fmt.Errorf("agyagent: lock %s: %w", installDir, err)
+	}
+	defer basepkg.JoinErr(&err, unlock)
+	return run(agyGeminiDir(base))
+}
+
+const (
+	agyDataDirName    = "agy"
+	agyGeminiDirName  = "gemini"
+	agyAppDirName     = "antigravity-cli"
+	agyInstallLock    = "install.lock"
+	agyAccountDefault = "default"
+	agyTokenFile      = "antigravity-oauth-token"
+)
+
+func AgyAccountDir(agentDir, slug string) string {
+	return filepath.Join(agentDir, agyDataDirName, "accounts", slug)
+}
+
+func AgyAccountTokenPath(agentDir, slug string) string {
+	return filepath.Join(AgyAccountDir(agentDir, slug), agyTokenFile)
+}
+
+func linkAgyAppData(base, home, slug, fallback string) ([]string, error) {
+	link := filepath.Join(agyGeminiDir(base), agyAppDirName)
+	tokenPath := AgyAccountTokenPath(base, slug)
+	if _, err := os.Stat(tokenPath); err == nil {
+		target, err := prepareAgyAccountData(base, home, slug)
+		if err != nil {
+			return nil, err
+		}
+		return linkAppData(link, target)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("agyagent: inspect %s: %w", tokenPath, err)
+	}
+	if fallback == "" {
+		if err := removeAgySymlink(link); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %s has no token at %s", llm.ErrNoKey, slug, tokenPath)
+	}
+	return linkAppData(link, fallback)
+}
+
+func removeAgySymlink(link string) error {
+	info, err := os.Lstat(link)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("agyagent: inspect %s: %w", link, err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	if err := os.Remove(link); err != nil {
+		return fmt.Errorf("agyagent: remove %s: %w", link, err)
+	}
+	return nil
+}
+
+func prepareAgyAccountData(base, home, slug string) (string, error) {
+	tokenPath := AgyAccountTokenPath(base, slug)
+	data, err := os.ReadFile(tokenPath)
+	if err != nil {
+		return "", fmt.Errorf("agyagent: read %s: %w", tokenPath, err)
+	}
+	accountDir := filepath.Join(AgyAccountDir(base, slug), agyAppDirName)
+	if err := os.MkdirAll(accountDir, 0o700); err != nil {
+		return "", fmt.Errorf("agyagent: create %s: %w", accountDir, err)
+	}
+	if err := basepkg.WriteFileAtomic(filepath.Join(accountDir, agyTokenFile), data, 0o600); err != nil {
+		return "", fmt.Errorf("agyagent: copy %s: %w", tokenPath, err)
+	}
+	if strings.TrimSpace(home) != "" {
+		if err := linkAgyHomeEntries(filepath.Join(home, ".gemini", agyAppDirName), accountDir); err != nil {
+			return "", err
+		}
+	}
+	return accountDir, nil
+}
+
+func linkAgyHomeEntries(homeDir, accountDir string) error {
+	entries, err := os.ReadDir(homeDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("agyagent: read %s: %w", homeDir, err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == agyTokenFile {
+			continue
+		}
+		target := filepath.Join(homeDir, name)
+		link := filepath.Join(accountDir, name)
+		info, err := os.Lstat(link)
+		switch {
+		case err == nil && info.Mode()&os.ModeSymlink != 0:
+			current, readErr := os.Readlink(link)
+			if readErr != nil {
+				return fmt.Errorf("agyagent: read %s: %w", link, readErr)
+			}
+			if current == target {
+				continue
+			}
+			if err := os.Remove(link); err != nil {
+				return fmt.Errorf("agyagent: replace %s: %w", link, err)
+			}
+			if err := linkDir(target, link); err != nil {
+				return fmt.Errorf("agyagent: link %s: %w", link, err)
+			}
+		case err == nil:
+			continue
+		case errors.Is(err, fs.ErrNotExist):
+			if err := linkDir(target, link); err != nil {
+				return fmt.Errorf("agyagent: link %s: %w", link, err)
+			}
+		default:
+			return fmt.Errorf("agyagent: inspect %s: %w", link, err)
+		}
+	}
+	return nil
 }
 
 // AgyToolSchemaDir is where agy keeps the full schema of each MCP tool it was
 // given, one JSON file per tool under a directory named for the server. The
 // model reads a tool's schema there before it first calls the tool.
 func AgyToolSchemaDir(agentDir string) string {
-	return filepath.Join(agentDir, "agy", "gemini", "antigravity-cli", "mcp")
+	return filepath.Join(agyGeminiDir(agentDir), agyAppDirName, "mcp")
 }
 
 // AgyStepDir is where agy keeps the output of a session's tool calls when it
 // is too long to show the model whole, and points the model at the file.
 func AgyStepDir(agentDir, sessionID string) string {
-	return filepath.Join(agentDir, "agy", "gemini", "antigravity-cli", "brain", sessionID, ".system_generated")
+	return filepath.Join(agyGeminiDir(agentDir), agyAppDirName, "brain", sessionID, ".system_generated")
 }
 
 func linkAppData(link, target string) ([]string, error) {
@@ -310,8 +448,10 @@ type antigravityBackend struct {
 	provider specpkg.Provider
 	cfg      specpkg.ModelConfig
 	policy   BackendPolicy
+	agentDir string
 	agyPath  string
 	runner   BackendCommandRunner
+	accounts llm.AccountSource
 	// lookPath answers whether the agy binary is runnable. It is a field so tests
 	// can answer without touching the machine.
 	lookPath func(string) (string, error)
@@ -333,6 +473,7 @@ func newAntigravityBackend(
 	provider specpkg.Provider,
 	cfg specpkg.ModelConfig,
 	policy BackendPolicy,
+	agentDir string,
 	agyPath string,
 	runner BackendCommandRunner,
 ) *antigravityBackend {
@@ -341,6 +482,7 @@ func newAntigravityBackend(
 		provider: provider,
 		cfg:      cfg,
 		policy:   policy,
+		agentDir: agentDir,
 		agyPath:  agyPath,
 		runner:   runner,
 	}
@@ -458,7 +600,7 @@ func (b *antigravityBackend) Runnable(_ context.Context, modelID string) (bool, 
 
 // PrepareRuntime describes the agy runtime. When the run has an id, a fresh
 // agent profile is installed so the subprocess loads endmin's agent definition.
-func (b *antigravityBackend) PrepareRuntime(_ context.Context, env RuntimeEnv) (RuntimeSpec, error) {
+func (b *antigravityBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (RuntimeSpec, error) {
 	if ok, why := b.allowed(); !ok {
 		return RuntimeSpec{}, fmt.Errorf("backend: %s: %s", b.name, why)
 	}
@@ -475,7 +617,19 @@ func (b *antigravityBackend) PrepareRuntime(_ context.Context, env RuntimeEnv) (
 	if strings.TrimSpace(env.RunID) == "" {
 		return spec, nil
 	}
-	profile, err := InstallAgyAgent(env.AgentDir, env.Home, env.AgentSpec, env.RunID)
+	chosen := strings.TrimSpace(env.Account)
+	if chosen == "" {
+		chosen = llm.AccountFor(ctx, b.name)
+	}
+	var profile AgyProfile
+	release, err := b.withAgyAccount(ctx, env.AgentDir, chosen, agyAcquireImmediate, func(_, slug string) error {
+		installed, installErr := InstallAgyAgent(env.AgentDir, env.Home, slug, env.AgentSpec, env.RunID)
+		if installErr != nil {
+			return installErr
+		}
+		profile = installed
+		return nil
+	})
 	if err != nil {
 		return RuntimeSpec{}, fmt.Errorf("backend: %s: %w", b.name, err)
 	}
@@ -492,6 +646,7 @@ func (b *antigravityBackend) PrepareRuntime(_ context.Context, env RuntimeEnv) (
 	logFile := profile.LogFile
 	logger := env.Logger
 	spec.Cleanup = func() {
+		defer release()
 		if strings.TrimSpace(logFile) == "" {
 			return
 		}
@@ -545,6 +700,16 @@ func (b *antigravityBackend) ExecuteWorker(ctx context.Context, req WorkerReques
 		runner = agyExecRunner{}
 	}
 	req.Effort = b.effortFor(ctx, model, req.Effort)
+	release, err := b.withAgyAccount(ctx, b.agentDir, llm.AccountFor(ctx, b.name), agyAcquireBlocking, func(base, slug string) error {
+		if base == "" || slug == "" {
+			return nil
+		}
+		return pinAgyAccount(base, slug)
+	})
+	if err != nil {
+		return WorkerResult{Model: model}, fmt.Errorf("backend: %s: %w", b.name, err)
+	}
+	defer release()
 	stdout, stderr, err := runner.Run(ctx, b.command(), b.workerArgs(req, model, prompt), req.Cwd, stdin)
 	result := WorkerResult{
 		Model:  model,
@@ -560,6 +725,172 @@ func (b *antigravityBackend) ExecuteWorker(ctx context.Context, req WorkerReques
 		return result, err
 	}
 	return result, nil
+}
+
+type AgyAccountInUseError struct {
+	Held      string
+	Requested string
+}
+
+func (e *AgyAccountInUseError) Error() string {
+	return fmt.Sprintf("antigravity account %q is in use by another session; it frees when that run ends, so %q cannot start now", e.Held, e.Requested)
+}
+
+type agyAcquire int
+
+const (
+	agyAcquireBlocking agyAcquire = iota
+	agyAcquireImmediate
+)
+
+type agyLinkGuard struct {
+	mu      sync.Mutex
+	linked  string
+	active  int
+	changed chan struct{}
+}
+
+var agyLinkGuards = struct {
+	sync.Mutex
+	byBase map[string]*agyLinkGuard
+}{byBase: make(map[string]*agyLinkGuard)}
+
+func agyGuardFor(base string) *agyLinkGuard {
+	agyLinkGuards.Lock()
+	defer agyLinkGuards.Unlock()
+	guard, ok := agyLinkGuards.byBase[base]
+	if !ok {
+		guard = &agyLinkGuard{changed: make(chan struct{})}
+		agyLinkGuards.byBase[base] = guard
+	}
+	return guard
+}
+
+func (g *agyLinkGuard) tryAcquire(slug string, pin func() error) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.take(slug, pin)
+}
+
+func (g *agyLinkGuard) take(slug string, pin func() error) (string, error) {
+	if g.active == 0 || g.linked == slug {
+		if err := pin(); err != nil {
+			return "", err
+		}
+		g.linked = slug
+		g.active++
+		return "", nil
+	}
+	return g.linked, nil
+}
+
+func (g *agyLinkGuard) acquire(ctx context.Context, slug string, pin func() error) error {
+	for {
+		g.mu.Lock()
+		held, err := g.take(slug, pin)
+		if err != nil || held == "" {
+			g.mu.Unlock()
+			return err
+		}
+		changed := g.changed
+		g.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (g *agyLinkGuard) release() {
+	g.mu.Lock()
+	g.active--
+	if g.active == 0 {
+		close(g.changed)
+		g.changed = make(chan struct{})
+	}
+	g.mu.Unlock()
+}
+
+func pinAgyAccount(base, slug string) error {
+	return lockAgyInstall(base, func(geminiDir string) error {
+		if err := os.MkdirAll(geminiDir, 0o700); err != nil {
+			return fmt.Errorf("agyagent: create %s: %w", geminiDir, err)
+		}
+		_, err := linkAgyAppData(base, "", slug, "")
+		return err
+	})
+}
+
+func (b *antigravityBackend) resolveAccount(chosen string) (string, error) {
+	chosen = strings.TrimSpace(chosen)
+	if b.accounts != nil {
+		accounts, err := b.accounts.Accounts(b.name)
+		if err != nil {
+			return "", fmt.Errorf("list the accounts: %w", err)
+		}
+		def := ""
+		matched := false
+		for _, account := range accounts {
+			account = strings.TrimSpace(account)
+			if account == "" {
+				continue
+			}
+			if def == "" {
+				def = account
+			}
+			if chosen != "" && account == chosen {
+				matched = true
+			}
+		}
+		if def != "" {
+			if matched {
+				return chosen, nil
+			}
+			return def, nil
+		}
+	}
+	return chosen, nil
+}
+
+func (b *antigravityBackend) withAgyAccount(ctx context.Context, agentDir, chosen string, mode agyAcquire, pin func(base, slug string) error) (func(), error) {
+	slug, err := b.resolveAccount(chosen)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(agentDir) == "" {
+		if err := pin("", slug); err != nil {
+			return nil, err
+		}
+		return func() {}, nil
+	}
+	base, err := filepath.Abs(agentDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the agent directory: %w", err)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	key := slug
+	if key == "" {
+		key = agyAccountDefault
+	}
+	guard := agyGuardFor(base)
+	pinFn := func() error { return pin(base, slug) }
+	if mode == agyAcquireBlocking {
+		if err := guard.acquire(ctx, key, pinFn); err != nil {
+			return nil, err
+		}
+		return guard.release, nil
+	}
+	held, err := guard.tryAcquire(key, pinFn)
+	if err != nil {
+		return nil, err
+	}
+	if held != "" {
+		return nil, &AgyAccountInUseError{Held: held, Requested: key}
+	}
+	return guard.release, nil
 }
 
 // effortFor is the level agy accepts for model: none for an effort variant
@@ -695,6 +1026,16 @@ func (b *antigravityBackend) Quota(ctx context.Context) ([]QuotaGroup, error) {
 	if ok, why := b.allowed(); !ok {
 		return nil, fmt.Errorf("backend: %s: %s", b.name, why)
 	}
+	release, err := b.withAgyAccount(ctx, b.agentDir, llm.AccountFor(ctx, b.name), agyAcquireBlocking, func(base, slug string) error {
+		if base == "" || slug == "" {
+			return nil
+		}
+		return pinAgyAccount(base, slug)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("backend: %s: %w", b.name, err)
+	}
+	defer release()
 	out, err := agyCatalogRunner{backend: b}.RunCommand(ctx, "", specpkg.AgyArgs("usage", "--json"))
 	if err != nil {
 		return nil, fmt.Errorf("backend: %s: agy usage: %w", b.name, err)
@@ -766,7 +1107,7 @@ func quotaSlug(name string) string {
 }
 
 // AgyLogDir is where the agy processes of sessions write their logs.
-func AgyLogDir(agentDir string) string { return filepath.Join(agentDir, "agy", "logs") }
+func AgyLogDir(agentDir string) string { return filepath.Join(agentDir, agyDataDirName, "logs") }
 
 var agySessionID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
@@ -776,7 +1117,7 @@ func AgyConversationUnchanged(agentDir, sessionID string, after time.Time) bool 
 	if !agySessionID.MatchString(sessionID) {
 		return false
 	}
-	path := filepath.Join(agentDir, "agy", "gemini", "antigravity-cli", "conversations", sessionID+".db")
+	path := filepath.Join(agyGeminiDir(agentDir), agyAppDirName, "conversations", sessionID+".db")
 	info, err := os.Stat(path)
 	if err != nil || info.ModTime().After(after) {
 		return false

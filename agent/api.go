@@ -307,7 +307,7 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 	keys := b.keys(cfg, env.AgentDir, env.Secrets)
 	client := llm.NewClient(cfg, keys, b.httpClient(env.Doer), nil)
 	client.Metrics = env.Metrics
-	starter := APIStarter(APIOptions{
+	options := APIOptions{
 		// The runtime this agent runs in gates its prompts, and the bridge its
 		// tool results.
 		Client:  client,
@@ -327,7 +327,12 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 		CacheLearner:   CacheLearnerFor(b.agentDir),
 		Metrics:        env.Metrics,
 		RunID:          env.RunID,
-	})
+	}
+	if source, ok := keys.Secrets.(llm.AccountSource); ok {
+		client.Accounts = source
+		options.Accounts = source
+	}
+	starter := APIStarter(options)
 	return RuntimeSpec{
 		Key:          apiRuntimeKey,
 		Path:         apiRuntimePath,
@@ -417,12 +422,26 @@ func (b *apiBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 		ctx, cancel = context.WithTimeout(ctx, req.Timeout)
 		defer cancel()
 	}
-	client := llm.NewClient(b.cfg, b.keys(b.cfg, b.agentDir, nil), b.httpClient(nil), req.Gate)
-	response, err := client.Complete(ctx, llm.ChatRequest{
+	keys := b.keys(b.cfg, b.agentDir, nil)
+	source, _ := keys.Secrets.(llm.AccountSource)
+	client := llm.NewClient(b.cfg, keys, b.httpClient(nil), req.Gate)
+	client.Accounts = source
+	request := llm.ChatRequest{
 		Provider:  b.name,
 		Model:     strings.TrimPrefix(key, b.name+"/"),
 		Messages:  []llm.Message{{Role: "user", Content: prompt}},
 		MaxTokens: b.cfg.MaxTokensFor(key),
+	}
+	var response llm.ChatResponse
+	err = failover.WalkAccounts(ctx, failover.AccountWalkOptions{
+		Provider: b.name,
+		Model:    key,
+		Source:   source,
+		Try: func(attemptCtx context.Context, _ string) error {
+			var completeErr error
+			response, completeErr = client.Complete(attemptCtx, request)
+			return completeErr
+		},
 	})
 	if err != nil {
 		return WorkerResult{Model: key}, err

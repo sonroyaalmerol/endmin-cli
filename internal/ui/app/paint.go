@@ -276,6 +276,7 @@ func (a *App) footNodes() []view.Node {
 	if a.effort != "" {
 		model += " • " + a.effort
 	}
+	model += a.accountFootSuffix()
 	if a.model == "" && a.modelStep() != "" {
 		used.Children = append(used.Children, view.Node{Kind: view.Text, Text: "no AI model yet · /setup", Tone: view.Warning, End: true, Do: "/setup"})
 	} else {

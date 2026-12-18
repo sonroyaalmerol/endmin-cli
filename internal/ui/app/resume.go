@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -192,6 +194,20 @@ func (a *App) resetSession() {
 	a.statuses, a.widgets = map[string]string{}, map[string][]string{}
 	a.resetWorkflow()
 	a.sessionName, a.pendingName = "", ""
+	a.resetAccounts()
+}
+
+func (a *App) resetAccounts() {
+	var errs []error
+	for _, provider := range slices.Sorted(maps.Keys(a.accountChoice)) {
+		if err := a.useBackendAccount(provider, ""); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	a.accountChoice = map[string]string{}
+	if err := errors.Join(errs...); err != nil {
+		a.notice(levelError, accountsPrefix+err.Error())
+	}
 }
 
 func (a *App) openResumeSelector(all bool) {

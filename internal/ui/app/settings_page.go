@@ -18,10 +18,11 @@ const (
 	settingsListHint = "enter remove or add · esc back"
 
 	// Rows that open another dialog instead of holding a value.
-	linkModel  = "open:model"
-	linkPools  = "open:pools"
-	linkLogin  = "open:login"
-	linkLogout = "open:logout"
+	linkModel    = "open:model"
+	linkAccounts = "open:accounts"
+	linkPools    = "open:pools"
+	linkLogin    = "open:login"
+	linkLogout   = "open:logout"
 
 	settingReset = "reset:"
 	listAdd      = "add:"
@@ -107,15 +108,20 @@ func (a *App) settingsLinks() []DialogItem {
 		}
 	}
 	signedIn := 0
+	accounts := 0
 	if statuses, err := a.opts.Config.Providers(); err == nil {
 		for _, status := range statuses {
 			if status.Configured {
 				signedIn++
 			}
+			if list, err := a.opts.Config.Accounts(status.Name); err == nil {
+				accounts += len(list)
+			}
 		}
 	}
 	return []DialogItem{
 		{ID: linkModel, Label: "Model", Value: model, Doc: "The model the main thread runs on. Ctrl+S there saves it as the default.", Search: "model primary /model"},
+		{ID: linkAccounts, Label: "Accounts", Value: count(accounts, "account"), Doc: "The accounts of each provider. Switch one for this session, make one the default, rename, sign in again or forget it. /account", Search: "accounts account /account"},
 		{ID: linkPools, Label: "Models by role", Value: count(pools, "role") + " set", Doc: "Which models each role, such as the scout or the reviewer, runs on, in the order they are tried.", Search: "scoped models pools roles /scoped-models"},
 		{ID: linkLogin, Label: "Sign in", Value: count(signedIn, "provider"), Doc: "Sign in to a model provider, or store its API key.", Search: "login provider api key /login"},
 		{ID: linkLogout, Label: "Sign out", Doc: "Forget a provider's stored key or sign-in.", Search: "logout provider /logout"},
@@ -160,6 +166,8 @@ func (a *App) pickSetting(key, query string) Cmd {
 		a.overlay.Clear()
 		a.pick = pickState{}
 		a.openModelSelector()
+	case linkAccounts:
+		a.openAccountProviders(func() Cmd { return a.openSettingsList(query, key) })
 	case linkPools:
 		cmd = a.scopedModelsCommand("")
 	case linkLogin:

@@ -926,6 +926,179 @@ func TestPromptRecordsFailover(t *testing.T) {
 	}
 }
 
+func TestAccountFailoverKeepsTheModelAndReportsTheSwitch(t *testing.T) {
+	source := &accountSecretSource{
+		accounts: map[string][]string{"openai": {"default", "work"}},
+		keys: map[string]string{
+			"openai/default": "key-default",
+			"openai/work":    "key-work",
+		},
+	}
+	comp := &fakeCompleter{hook: func(ctx context.Context, req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		if llm.AccountFor(ctx, req.Provider) == "work" {
+			return llm.ChatResponse{Content: "from work", FinishReason: "stop"}, nil
+		}
+		return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
+	}}
+	rec := &recordingMetrics{}
+	rt := apiagentNewRuntime(t, agent.APIOptions{
+		Client:   comp,
+		Accounts: source,
+		Models:   []string{"openai/gpt-5", "zai/glm-5"},
+		Default:  "openai/gpt-5",
+		Metrics:  rec,
+		RunID:    "run-1",
+	}, &fakeMCP{tools: testTools()})
+	sub := rt.Subscribe()
+	defer sub.Unsubscribe()
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal([]string{"zai/glm-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.SetConfig(t.Context(), "model_fallbacks", string(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	requests := comp.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("requests = %d, want 2 on the same model across two accounts", len(requests))
+	}
+	for i, req := range requests {
+		if req.Provider != "openai" || req.Model != "gpt-5" {
+			t.Fatalf("request %d = %s/%s, want openai/gpt-5 without switching models", i+1, req.Provider, req.Model)
+		}
+	}
+	if failovers := rec.Events("failover"); len(failovers) != 0 {
+		t.Fatalf("failover records = %d, want none while another account succeeds", len(failovers))
+	}
+	retries := rec.Events("retry")
+	if len(retries) != 1 {
+		t.Fatalf("retry records = %d, want 1 for the account switch", len(retries))
+	}
+	if record, ok := retries[0].data.(metrics.RetryRecord); !ok || record.Reason != "account" || record.Attempt != 1 || record.Provider != "openai" {
+		t.Fatalf("retry record = %+v, want an account retry for openai", retries[0].data)
+	}
+	var accounts []acp.AccountUpdate
+	for _, event := range drain(sub) {
+		if event.Type != agent.EventSessionUpdate {
+			continue
+		}
+		data, ok := event.Data.(agent.SessionUpdateData)
+		if !ok || data.Kind != acp.UpdateAccount {
+			continue
+		}
+		var update acp.AccountUpdate
+		if err := json.Unmarshal(data.Update, &update); err != nil {
+			t.Fatal(err)
+		}
+		accounts = append(accounts, update)
+	}
+	if len(accounts) != 1 {
+		t.Fatalf("account updates = %d, want 1", len(accounts))
+	}
+	want := acp.AccountUpdate{SessionUpdate: acp.UpdateAccount, Provider: "openai", Account: "work", From: "default", Reason: "rate limited"}
+	if accounts[0] != want {
+		t.Fatalf("account update = %+v, want %+v", accounts[0], want)
+	}
+}
+
+func TestAccountFailoverMarksTheModelAfterEveryAccountFails(t *testing.T) {
+	source := &accountSecretSource{
+		accounts: map[string][]string{"openai": {"default", "work"}},
+		keys: map[string]string{
+			"openai/default": "key-default",
+			"openai/work":    "key-work",
+		},
+	}
+	var calls []string
+	comp := &fakeCompleter{hook: func(ctx context.Context, req llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		calls = append(calls, req.Provider+"/"+req.Model+"@"+llm.AccountFor(ctx, req.Provider))
+		if req.Provider == "openai" {
+			return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
+		}
+		return llm.ChatResponse{Content: "from fallback", FinishReason: "stop"}, nil
+	}}
+	rec := &recordingMetrics{}
+	rt := apiagentNewRuntime(t, agent.APIOptions{
+		Client:   comp,
+		Accounts: source,
+		Models:   []string{"openai/gpt-5", "zai/glm-5"},
+		Default:  "openai/gpt-5",
+		Metrics:  rec,
+		RunID:    "run-1",
+	}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal([]string{"zai/glm-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.SetConfig(t.Context(), "model_fallbacks", string(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	wantCalls := []string{"openai/gpt-5@default", "openai/gpt-5@work", "zai/glm-5@"}
+	if !slices.Equal(calls, wantCalls) {
+		t.Fatalf("calls = %v, want %v", calls, wantCalls)
+	}
+	failovers := rec.Events("failover")
+	if len(failovers) != 1 {
+		t.Fatalf("failover records = %d, want 1 after both accounts failed", len(failovers))
+	}
+	if record, ok := failovers[0].data.(metrics.FailoverRecord); !ok || record.FromProvider != "openai" || record.FromModel != "gpt-5" || record.ToProvider != "zai" || record.ToModel != "glm-5" || record.Reason != "rate limited" {
+		t.Fatalf("failover record = %+v, want openai/gpt-5 to zai/glm-5 rate limited", failovers[0].data)
+	}
+}
+
+func TestAccountFailoverNamesEveryFailedAccountWhenNoFallbackWorks(t *testing.T) {
+	source := &accountSecretSource{
+		accounts: map[string][]string{"openai": {"default", "work"}},
+		keys: map[string]string{
+			"openai/default": "key-default",
+			"openai/work":    "key-work",
+		},
+	}
+	comp := &fakeCompleter{hook: func(context.Context, llm.ChatRequest, int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{
+		Client:   comp,
+		Accounts: source,
+		Models:   []string{"openai/gpt-5"},
+		Default:  "openai/gpt-5",
+	}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err == nil {
+		t.Fatal("Prompt succeeded, want every account to fail")
+	}
+	var rpcErr *acp.RPCError
+	if !errors.As(err, &rpcErr) {
+		t.Fatalf("err = %v, want *acp.RPCError", err)
+	}
+	if rpcErr.Code != acp.CodeInternalError {
+		t.Fatalf("rpc code = %d, want %d", rpcErr.Code, acp.CodeInternalError)
+	}
+	for _, want := range []string{"default rate limited", "work rate limited"} {
+		if !strings.Contains(rpcErr.Message, want) {
+			t.Fatalf("rpc message = %q, want it to carry %q", rpcErr.Message, want)
+		}
+	}
+}
+
 func TestPromptRecordsCacheTransitions(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(1_000_000, 0)}
 	usages := []string{cachedUsage, cachedUsage, uncachedUsage}

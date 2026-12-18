@@ -149,6 +149,7 @@ type Options struct {
 	Models       spec.ModelConfig
 	ModelConfig  func() (spec.ModelConfig, error)
 	Secrets      llm.SecretSource
+	Accounts     map[string]string
 	Skills       SkillSettings
 	// SkillSources installs skills from GitHub for /skills; nil has none.
 	SkillSources *skillsource.Keeper
@@ -295,6 +296,9 @@ type Host struct {
 	driverCtx    context.Context
 	driverCancel context.CancelFunc
 	driverDone   chan struct{}
+
+	accountsMu sync.RWMutex
+	accounts   map[string]string
 
 	queue *runQueue
 	sess  *sessionState
@@ -473,6 +477,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		perms:         &permSeen{callIDs: map[string]struct{}{}},
 		ledger:        failover.NewLedger(nil),
 		now:           time.Now,
+		accounts:      maps.Clone(opts.Accounts),
 	}
 	host.vault = newVault(host)
 	host.toModel = modelio.NewGate(append([]modelio.Middleware{host.vault}, opts.ToModel...)...)
@@ -526,6 +531,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	}
 	ctx = base.WithProgramGetter(ctx, host.getProgram)
 	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
+	host.driverCtx = llm.WithAccounts(host.driverCtx, host.accountFor)
 	sessionSpec := spec.NewSessionSpec{}
 	if opts.Resume != nil {
 		sessionSpec.Entries = opts.Resume.Entries
@@ -583,6 +589,40 @@ func (h *Host) emit(kind EventType, sessionID string, data any) {
 
 func (h *Host) emitError(sessionID, message string) {
 	h.emit(EventError, sessionID, ErrorData{Message: message})
+}
+
+func (h *Host) accountFor(provider string) string {
+	h.accountsMu.RLock()
+	defer h.accountsMu.RUnlock()
+	return h.accounts[provider]
+}
+
+func (h *Host) setAccountChoice(provider, account string) {
+	h.accountsMu.Lock()
+	defer h.accountsMu.Unlock()
+	if account == "" {
+		delete(h.accounts, provider)
+		return
+	}
+	if h.accounts == nil {
+		h.accounts = map[string]string{}
+	}
+	h.accounts[provider] = account
+}
+
+func (h *Host) setAccounts(accounts map[string]string) {
+	h.accountsMu.Lock()
+	defer h.accountsMu.Unlock()
+	h.accounts = maps.Clone(accounts)
+}
+
+func (h *Host) accountCtx(ctx context.Context) context.Context {
+	return llm.WithAccounts(ctx, h.accountFor)
+}
+
+func (h *Host) liveAgySession() bool {
+	hr := h.activeRuntime()
+	return hr != nil && runtimeProvider(hr) == spec.DriverProvider
 }
 
 func (h *Host) Contains(path string) bool {
@@ -1111,7 +1151,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 		}
 		return nil
 	}
-	stop, promptErr := session.Prompt(h.metricsCtx(ctx), h.promptBlocks(ctx, text, images))
+	stop, promptErr := session.Prompt(h.metricsCtx(h.accountCtx(ctx)), h.promptBlocks(ctx, text, images))
 	terminate := h.queue.takeTerminate()
 	violation := h.queue.takeViolation()
 	aborted := h.queue.takeAborted()
@@ -1159,7 +1199,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 				break
 			}
 		}
-		stop, promptErr = session.Prompt(h.metricsCtx(ctx), h.promptBlocks(ctx, prompt, images))
+		stop, promptErr = session.Prompt(h.metricsCtx(h.accountCtx(ctx)), h.promptBlocks(ctx, prompt, images))
 		terminate = h.queue.takeTerminate()
 		violation = h.queue.takeViolation()
 		aborted = h.queue.takeAborted() || aborted
@@ -1444,6 +1484,13 @@ type AgentFallback struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+type AccountUpdate struct {
+	Provider string `json:"provider"`
+	Account  string `json:"account"`
+	From     string `json:"from,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
 const (
 	EventError       EventType = "error"
 	EventStageUpdate EventType = "stage_update"
@@ -1452,6 +1499,7 @@ const (
 	EventWorkflowUpdate  EventType = "workflow_update"
 	EventSessionStart    EventType = "session_start"
 	EventModelUpdate     EventType = "model_update"
+	EventAccountUpdate   EventType = "account_update"
 	EventEffortUpdate    EventType = "effort_update"
 	EventToolsUpdate     EventType = "tools_update"
 	EventPolicyViolation EventType = "policy_violation"

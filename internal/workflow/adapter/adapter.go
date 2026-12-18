@@ -101,7 +101,8 @@ type Deps struct {
 	// opened.
 	Memory *memory.Store
 	// Events forwards a driver event to the host's clients.
-	Events func(kind string, data any)
+	Events    func(kind string, data any)
+	OnAccount func(provider, from, to, reason string)
 	// Vault holds the secrets the user typed in this session.
 	Vault secrets.Vault
 	// ToModel is what everything the type hands a model directly, such as a

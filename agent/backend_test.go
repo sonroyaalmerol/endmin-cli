@@ -36,6 +36,80 @@ func (s secretSource) Secret(name string) (string, bool, error) {
 	return value, ok, nil
 }
 
+type accountSecretSource struct {
+	accounts map[string][]string
+	keys     map[string]string
+}
+
+func (s *accountSecretSource) Secret(name string) (string, bool, error) {
+	value, ok := s.keys[name]
+	return value, ok, nil
+}
+
+func (s *accountSecretSource) Accounts(provider string) ([]string, error) {
+	return slices.Clone(s.accounts[provider]), nil
+}
+
+func (s *accountSecretSource) APIKey(ctx context.Context, provider string) (string, error) {
+	cred, err := s.Credential(ctx, provider, llm.AccountFor(ctx, provider))
+	if err != nil {
+		return "", err
+	}
+	return cred.Key, nil
+}
+
+func (s *accountSecretSource) Credential(_ context.Context, provider, account string) (llm.Credential, error) {
+	slug := account
+	if slug == "" {
+		if names := s.accounts[provider]; len(names) > 0 {
+			slug = names[0]
+		}
+	}
+	value, ok := s.keys[provider+"/"+slug]
+	if !ok {
+		return llm.Credential{}, fmt.Errorf("%w: %s", llm.ErrNoKey, provider)
+	}
+	return llm.Credential{Key: value, Account: slug}, nil
+}
+
+type accountDoer struct {
+	mu       sync.Mutex
+	statuses map[string]int
+	auths    []string
+}
+
+func (d *accountDoer) Do(req *http.Request) (*http.Response, error) {
+	if _, err := io.ReadAll(req.Body); err != nil {
+		return nil, err
+	}
+	if err := req.Body.Close(); err != nil {
+		return nil, err
+	}
+	auth := req.Header.Get("Authorization")
+	d.mu.Lock()
+	d.auths = append(d.auths, auth)
+	status := d.statuses[auth]
+	d.mu.Unlock()
+	if status == 0 {
+		status = http.StatusOK
+	}
+	body := `{"choices":[{"message":{"role":"assistant","content":"account ok"},"finish_reason":"stop"}]}`
+	if status != http.StatusOK {
+		body = `{"error":{"message":"unauthorized"}}`
+	}
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}, nil
+}
+
+func (d *accountDoer) Auths() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.auths)
+}
+
 // runnerCall records one fake subprocess invocation.
 type runnerCall struct {
 	Name  string
@@ -488,17 +562,25 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 
 		dir := t.TempDir()
 		home := t.TempDir()
+		tokenPath := agent.AgyAccountTokenPath(dir, "work")
+		if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
+			t.Fatalf("seed account token: %v", err)
+		}
+		if err := os.WriteFile(tokenPath, []byte(`{"token":{"access_token":"work"}}`), 0o600); err != nil {
+			t.Fatalf("seed account token: %v", err)
+		}
 		spec, err = b.PrepareRuntime(ctx, agent.RuntimeEnv{
 			RunID:     "run-1",
 			AgentDir:  dir,
 			Home:      home,
+			Account:   "work",
 			AgentSpec: agySpec(),
 		})
 		if err != nil {
 			t.Fatalf("PrepareRuntime with a run err = %v", err)
 		}
-		if spec.Agent != "endmin" || spec.GeminiDir == "" || spec.LogFile == "" || spec.Cleanup == nil {
-			t.Fatalf("installed runtime spec = %+v", spec)
+		if spec.Agent != "endmin" || spec.GeminiDir != filepath.Join(dir, "agy", "gemini") || spec.LogFile == "" || spec.Cleanup == nil {
+			t.Fatalf("installed runtime spec = %+v, want the shared agy gemini dir", spec)
 		}
 		if err := os.WriteFile(spec.LogFile, []byte("log"), 0o600); err != nil {
 			t.Fatalf("seed log file: %v", err)
@@ -560,6 +642,9 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 				t.Errorf("agy argv %q is missing %q", args, want)
 			}
 		}
+		if strings.Contains(args, "--gemini-dir") {
+			t.Errorf("agy argv %q must not pass --gemini-dir to print mode", args)
+		}
 	})
 
 	t.Run("execute antigravity worker failure", func(t *testing.T) {
@@ -607,6 +692,117 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 			t.Fatal("an empty worker prompt must be refused")
 		}
 	})
+
+	t.Run("execute antigravity worker pinned account", func(t *testing.T) {
+		dir := t.TempDir()
+		tokenPath := agent.AgyAccountTokenPath(dir, "work")
+		if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tokenPath, []byte(`{"token":{"access_token":"work"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pinned := agent.NewBackendRegistry(agent.BackendDeps{
+			Config:   cfg,
+			AgentDir: dir,
+			LookPath: lookupFound,
+			Runner:   agy,
+		})
+		b, ok := pinned.Backend("antigravity")
+		if !ok {
+			t.Fatal("Backend(antigravity) is missing")
+		}
+		if _, err := b.ExecuteWorker(llm.WithAccount(ctx, "antigravity", "work"), agent.WorkerRequest{
+			Model:  "antigravity/gemini-3",
+			Prompt: "summarize",
+		}); err != nil {
+			t.Fatalf("ExecuteWorker err = %v", err)
+		}
+		link := filepath.Join(dir, "agy", "gemini", "antigravity-cli")
+		current, err := os.Readlink(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(dir, "agy", "accounts", "work", "antigravity-cli")
+		if current != want {
+			t.Fatalf("app data link = %q, want %q", current, want)
+		}
+		calls := agy.Calls()
+		if last := calls[len(calls)-1]; slices.Contains(last.Args, "--gemini-dir") {
+			t.Fatalf("agy argv %v must not pass --gemini-dir", last.Args)
+		}
+	})
+}
+
+func TestAPIWorkerWalksAccounts(t *testing.T) {
+	cfg := specpkg.ModelConfig{
+		MaxTokens: map[string]int{"zai/model-x": 256},
+		Providers: map[string]specpkg.Provider{
+			"zai": {Models: []string{"model-x"}},
+		},
+	}
+	source := &accountSecretSource{
+		accounts: map[string][]string{"zai": {"default", "work"}},
+		keys: map[string]string{
+			"zai/default": "key-default",
+			"zai/work":    "key-work",
+		},
+	}
+	httpDoer := &accountDoer{statuses: map[string]int{"Bearer key-default": http.StatusUnauthorized}}
+	registry := agent.NewBackendRegistry(agent.BackendDeps{
+		Config:  cfg,
+		Secrets: source,
+		Doer:    httpDoer,
+	})
+	b, ok := registry.Backend("zai")
+	if !ok {
+		t.Fatal("Backend(zai) is missing")
+	}
+	result, err := b.ExecuteWorker(context.Background(), agent.WorkerRequest{Model: "zai/model-x", Prompt: "hello"})
+	if err != nil {
+		t.Fatalf("ExecuteWorker err = %v, want the second account to succeed", err)
+	}
+	if result.Text != "account ok" || result.Model != "zai/model-x" {
+		t.Fatalf("worker result = %+v, want account ok from zai/model-x", result)
+	}
+	want := []string{"Bearer key-default", "Bearer key-work"}
+	if got := httpDoer.Auths(); !slices.Equal(got, want) {
+		t.Fatalf("auth headers = %v, want %v", got, want)
+	}
+}
+
+func TestAPIWorkerPinnedAccountDoesNotWalk(t *testing.T) {
+	cfg := specpkg.ModelConfig{
+		MaxTokens: map[string]int{"zai/model-x": 256},
+		Providers: map[string]specpkg.Provider{
+			"zai": {Models: []string{"model-x"}},
+		},
+	}
+	source := &accountSecretSource{
+		accounts: map[string][]string{"zai": {"default", "work"}},
+		keys: map[string]string{
+			"zai/default": "key-default",
+			"zai/work":    "key-work",
+		},
+	}
+	httpDoer := &accountDoer{statuses: map[string]int{"Bearer key-work": http.StatusUnauthorized}}
+	registry := agent.NewBackendRegistry(agent.BackendDeps{
+		Config:  cfg,
+		Secrets: source,
+		Doer:    httpDoer,
+	})
+	b, ok := registry.Backend("zai")
+	if !ok {
+		t.Fatal("Backend(zai) is missing")
+	}
+	ctx := llm.WithAccount(context.Background(), "zai", "work")
+	if _, err := b.ExecuteWorker(ctx, agent.WorkerRequest{Model: "zai/model-x", Prompt: "hello"}); err == nil {
+		t.Fatal("ExecuteWorker err = nil, want the pinned account's failure")
+	}
+	want := []string{"Bearer key-work"}
+	if got := httpDoer.Auths(); !slices.Equal(got, want) {
+		t.Fatalf("auth headers = %v, want only the pinned account %v", got, want)
+	}
 }
 
 // agySpec is the agent definition the antigravity backend installs.

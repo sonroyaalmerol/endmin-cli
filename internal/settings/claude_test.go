@@ -153,7 +153,7 @@ func TestClaudeOAuthTokenPasteStoresTheSecretAndDropsTheGrant(t *testing.T) {
 	if err != nil || link != "https://claude.ai/" {
 		t.Fatalf("link = %q, err = %v", link, err)
 	}
-	if err := s.Store.SetGrant(spec.ProviderClaudeOAuth, auth.Grant{Access: "old-access", Refresh: "old-refresh", Expires: time.Now().Add(time.Hour)}); err != nil {
+	if err := s.Store.SetGrant(spec.ProviderClaudeOAuth, "", auth.Grant{Access: "old-access", Refresh: "old-refresh", Expires: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := login.Complete(t.Context(), " sk-ant-oat01-pasted\n"); err != nil {
@@ -167,9 +167,28 @@ func TestClaudeOAuthTokenPasteStoresTheSecretAndDropsTheGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range names {
-		if name == "oauth/"+spec.ProviderClaudeOAuth {
+		if name == "oauth/"+spec.ProviderClaudeOAuth+"/"+settings.DefaultAccount {
 			t.Fatal("the old grant is still kept")
 		}
+	}
+}
+
+func TestAClaudeSignInBoundToWorkLeavesTheDefaultAccountUntouched(t *testing.T) {
+	s := newService(t)
+	s.Doer = &claudeTokenAPI{}
+	login := way(t, s, spec.ProviderClaudeOAuth).For("work")
+	link, err := login.Start(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := login.Complete(t.Context(), "the-code#"+claudeState(t, link)); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := s.Store.Secret(settings.AccountSecretName(spec.ProviderClaudeOAuth, "work")); err != nil || !ok || got != "sk-ant-oat01-access" {
+		t.Fatalf("work secret = %q, %v, %v, want the new access token", got, ok, err)
+	}
+	if _, ok, err := s.Store.Secret(settings.AccountSecretName(spec.ProviderClaudeOAuth, settings.DefaultAccount)); err != nil || ok {
+		t.Fatalf("default secret = %v, %v, want untouched and absent", ok, err)
 	}
 }
 

@@ -18,6 +18,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -186,6 +189,14 @@ func (t AgyTokenFile) Marshal() ([]byte, error) {
 		return nil, err
 	}
 	return append(data, '\n'), nil
+}
+
+func AgyTokenEmail(raw []byte) string {
+	var token AgyTokenFile
+	if json.Unmarshal(raw, &token) != nil {
+		return ""
+	}
+	return AgyEmail(token.IDToken)
 }
 
 func AgyEmail(idToken string) string {
@@ -396,7 +407,7 @@ func (s *ConfigService) AgyStart() (string, error) {
 	return AgyAuthCodeURL(creds, pending), nil
 }
 
-func (s *ConfigService) AgyComplete(ctx context.Context, code string) (string, error) {
+func (s *ConfigService) AgyComplete(ctx context.Context, code, account string) (string, error) {
 	s.defaults()
 	if s.OAuth == nil {
 		return "", errAgyUnavailable
@@ -429,21 +440,26 @@ func (s *ConfigService) AgyComplete(ctx context.Context, code string) (string, e
 	if err != nil {
 		return "", fmt.Errorf("configops: encode the antigravity token: %w", err)
 	}
-	path, err := s.agyPath()
+	slug, err := s.agyAccount(account)
 	if err != nil {
 		return "", err
 	}
+	path := agent.AgyAccountTokenPath(s.AgentDir, slug)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", fmt.Errorf("configops: prepare the token folder: %w", err)
 	}
 	if err := base.WriteFileAtomic(path, data, 0o600); err != nil {
 		return "", fmt.Errorf("configops: save the token: %w", err)
 	}
+	email := AgyEmail(token.IDToken)
+	if err := s.saveAgyAccount(slug, email); err != nil {
+		return "", err
+	}
 	s.clearAgyPending(pending.State, nil)
-	return AgyEmail(token.IDToken), nil
+	return email, nil
 }
 
-func (s *ConfigService) AgySaveToken(raw string) error {
+func (s *ConfigService) AgySaveToken(raw, account string) error {
 	value := strings.TrimSpace(raw)
 	switch {
 	case value == "":
@@ -451,32 +467,45 @@ func (s *ConfigService) AgySaveToken(raw string) error {
 	case len(value) > maxAgyToken:
 		return fmt.Errorf("configops: the token exceeds the 64 KiB limit")
 	}
-	path, err := s.agyPath()
+	slug, err := s.agyAccount(account)
 	if err != nil {
 		return err
 	}
+	path := agent.AgyAccountTokenPath(s.AgentDir, slug)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("configops: prepare the token folder: %w", err)
 	}
 	if err := base.WriteFileAtomic(path, []byte(value), 0o600); err != nil {
 		return fmt.Errorf("configops: save the token: %w", err)
 	}
+	return s.saveAgyAccount(slug, AgyTokenEmail([]byte(value)))
+}
+
+func (s *ConfigService) saveAgyAccount(slug, name string) error {
+	if s.Store == nil {
+		return nil
+	}
+	if err := s.Store.UpdateAccount(spec.ProviderAntigravity, slug, name, AccountKindGrant, ""); err != nil {
+		return fmt.Errorf("configops: save the antigravity account: %w", err)
+	}
 	return nil
 }
 
-func (s *ConfigService) AgyConnected() bool {
-	if strings.TrimSpace(s.Home) == "" {
+func (s *ConfigService) AgyConnected(account string) bool {
+	path, err := s.agyPath(account)
+	if err != nil {
 		return false
 	}
-	_, err := os.Stat(AgyTokenPath(s.Home))
+	_, err = os.Stat(path)
 	return err == nil
 }
 
-func (s *ConfigService) AgyIdentity() string {
-	if strings.TrimSpace(s.Home) == "" {
+func (s *ConfigService) AgyIdentity(account string) string {
+	path, err := s.agyPath(account)
+	if err != nil {
 		return ""
 	}
-	file, err := os.Open(AgyTokenPath(s.Home))
+	file, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
@@ -485,30 +514,48 @@ func (s *ConfigService) AgyIdentity() string {
 	if err != nil || closeErr != nil {
 		return ""
 	}
-	var payload struct {
-		IDToken string `json:"id_token"`
-	}
-	if json.Unmarshal(data, &payload) != nil {
-		return ""
-	}
-	return AgyEmail(payload.IDToken)
+	return AgyTokenEmail(data)
 }
 
-func (s *ConfigService) AgyLogout() error {
-	if strings.TrimSpace(s.Home) == "" {
+func (s *ConfigService) AgyLogout(account string) error {
+	path, err := s.agyPath(account)
+	if errors.Is(err, errAgyUnavailable) {
 		return nil
 	}
-	if err := os.Remove(AgyTokenPath(s.Home)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("configops: remove the antigravity token: %w", err)
 	}
 	return nil
 }
 
-func (s *ConfigService) agyPath() (string, error) {
-	if strings.TrimSpace(s.Home) == "" {
+func (s *ConfigService) agyPath(account string) (string, error) {
+	slug, err := s.agyAccount(account)
+	if err != nil {
+		return "", err
+	}
+	return agent.AgyAccountTokenPath(s.AgentDir, slug), nil
+}
+
+func (s *ConfigService) agyAccount(account string) (string, error) {
+	if strings.TrimSpace(s.AgentDir) == "" {
 		return "", errAgyUnavailable
 	}
-	return AgyTokenPath(s.Home), nil
+	if account != "" {
+		return account, nil
+	}
+	if s.Store != nil {
+		rec, ok, err := s.Store.Account(spec.ProviderAntigravity, "")
+		if err != nil {
+			return "", err
+		}
+		if ok && rec.Slug != "" {
+			return rec.Slug, nil
+		}
+	}
+	return DefaultAccount, nil
 }
 
 func (s *ConfigService) agyPending() (AgyPending, bool) {

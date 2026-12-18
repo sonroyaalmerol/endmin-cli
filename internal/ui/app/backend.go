@@ -18,6 +18,7 @@ type Backend interface {
 	StartRun(ctx context.Context, task core.Task) (Runner, error)
 	Models(ctx context.Context) ([]core.Model, error)
 	Quota(ctx context.Context, models []string, fresh bool) ([]core.Quota, error)
+	UseAccount(provider, account string) error
 	// Live are the runs going on, and Attach is one of them.
 	Live() []core.State
 	Attach(ctx context.Context, runID string) (Runner, error)

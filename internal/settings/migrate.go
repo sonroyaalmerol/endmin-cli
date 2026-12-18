@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -21,10 +23,13 @@ const (
 	modelDocLabel         = "docs/" + modelDocKey
 	legacyDefaultModelKey = "default.model"
 	legacyKeysDir         = "keys"
+	emptyItemNote         = ": empty"
+	notRegularFileNote    = ": not a regular file"
 )
 
 type Legacy struct {
 	AgentDir string
+	Home     string
 	Env      func(string) string
 	Logger   *slog.Logger
 }
@@ -39,11 +44,15 @@ func (s *Store) MigrateLegacy(ctx context.Context, legacy Legacy, force bool) (R
 	if err := ctx.Err(); err != nil {
 		return report, fmt.Errorf("settings: migrate: %w", err)
 	}
-	done, err := s.migratedLegacy()
+	done, err := s.migrationDone(migratedMeta)
 	if err != nil {
 		return report, err
 	}
-	builtinDone, err := s.migratedBuiltinEnv()
+	builtinDone, err := s.migrationDone(migratedBuiltinEnvMeta)
+	if err != nil {
+		return report, err
+	}
+	accountsDone, err := s.migrationDone(migratedAccountsMeta)
 	if err != nil {
 		return report, err
 	}
@@ -52,32 +61,35 @@ func (s *Store) MigrateLegacy(ctx context.Context, legacy Legacy, force bool) (R
 		env = os.Getenv
 	}
 	run := &legacyImport{store: s, legacy: legacy, env: env, force: force, report: &report}
-	if done && !force {
-		if builtinDone {
-			return report, nil
+	if !done || force {
+		if err := run.importModelConfig(); err != nil {
+			return report, err
 		}
+		if err := run.importKeyFiles(); err != nil {
+			return report, err
+		}
+		if err := run.importEnv(); err != nil {
+			return report, err
+		}
+		if err := s.markMigrated(migratedMeta); err != nil {
+			return report, err
+		}
+		if err := s.markMigrated(migratedBuiltinEnvMeta); err != nil {
+			return report, err
+		}
+	} else if !builtinDone || force {
 		if err := run.importBuiltinEnv(); err != nil {
 			return report, err
 		}
-		if err := s.markBuiltinEnvMigrated(); err != nil {
+		if err := s.markMigrated(migratedBuiltinEnvMeta); err != nil {
 			return report, err
 		}
-		return report, nil
 	}
-	if err := run.importModelConfig(); err != nil {
-		return report, err
-	}
-	if err := run.importKeyFiles(); err != nil {
-		return report, err
-	}
-	if err := run.importEnv(); err != nil {
-		return report, err
-	}
-	if err := s.markLegacyMigrated(); err != nil {
-		return report, err
-	}
-	if err := s.markBuiltinEnvMigrated(); err != nil {
-		return report, err
+	if !accountsDone || force {
+		run.importAccounts()
+		if err := s.markMigrated(migratedAccountsMeta); err != nil {
+			return report, err
+		}
 	}
 	return report, nil
 }
@@ -142,7 +154,7 @@ func (m *legacyImport) importKeyFiles() error {
 		name := entry.Name()
 		label := legacyKeysDir + "/" + name
 		if entry.IsDir() {
-			m.skip(label + ": not a regular file")
+			m.skip(label + notRegularFileNote)
 			continue
 		}
 		info, err := entry.Info()
@@ -151,7 +163,7 @@ func (m *legacyImport) importKeyFiles() error {
 			continue
 		}
 		if !info.Mode().IsRegular() {
-			m.skip(label + ": not a regular file")
+			m.skip(label + notRegularFileNote)
 			continue
 		}
 		if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm&0o077 != 0 {
@@ -169,7 +181,7 @@ func (m *legacyImport) importKeyFiles() error {
 		}
 		value := strings.TrimSpace(string(data))
 		if value == "" {
-			m.skip(label + ": empty")
+			m.skip(label + emptyItemNote)
 			continue
 		}
 		if err := m.setSecret(secretPrefix+name, value); err != nil {
@@ -280,6 +292,130 @@ func (m *legacyImport) setSecret(name, value string) error {
 	return nil
 }
 
+type legacyAccountItem struct {
+	name     string
+	provider string
+	value    []byte
+}
+
+func (m *legacyImport) importAccounts() {
+	m.migrateAccounts(secretPrefix, AccountKindKey)
+	m.migrateAccounts(grantPrefix, AccountKindGrant)
+	m.adoptAgyToken()
+}
+
+func (m *legacyImport) migrateAccounts(prefix, kind string) {
+	var items []legacyAccountItem
+	err := m.store.db.View(func(tx *base.Tx) error {
+		return tx.Scan(nsSecrets, prefix, func(key string, value []byte) error {
+			rest := strings.TrimPrefix(key, prefix)
+			if rest == "" || strings.Contains(rest, "/") {
+				return nil
+			}
+			items = append(items, legacyAccountItem{name: key, provider: rest, value: bytes.Clone(value)})
+			return nil
+		})
+	})
+	if err != nil {
+		m.skip(fmt.Sprintf("account migration: %v", err))
+		return
+	}
+	for _, item := range items {
+		label := nsSecrets + "/" + item.name
+		if err := checkSecretName(secretPrefix + item.provider); err != nil {
+			m.skip(fmt.Sprintf("%s: %v", label, err))
+			continue
+		}
+		if len(bytes.TrimSpace(item.value)) == 0 {
+			m.skip(label + emptyItemNote)
+			continue
+		}
+		imported, err := m.migrateAccount(prefix, item, kind)
+		if err != nil {
+			m.skip(fmt.Sprintf("%s: %v", label, err))
+			continue
+		}
+		if imported {
+			m.report.Imported = append(m.report.Imported, label)
+		}
+	}
+}
+
+func (m *legacyImport) migrateAccount(prefix string, item legacyAccountItem, kind string) (bool, error) {
+	newName := prefix + item.provider + "/" + DefaultAccount
+	imported := false
+	err := m.store.db.Update(func(tx *base.Tx) error {
+		if _, exists := tx.Get(nsSecrets, newName); exists {
+			return nil
+		}
+		if err := tx.Put(nsSecrets, newName, item.value); err != nil {
+			return err
+		}
+		back, ok := tx.Get(nsSecrets, newName)
+		if !ok || !bytes.Equal(back, item.value) {
+			return fmt.Errorf("settings: read back %s after writing it", newName)
+		}
+		if err := tx.Delete(nsSecrets, item.name); err != nil {
+			return err
+		}
+		if err := upsertAccount(tx, item.provider, DefaultAccount, "", kind); err != nil {
+			return err
+		}
+		imported = true
+		return nil
+	})
+	return imported, err
+}
+
+func (m *legacyImport) adoptAgyToken() {
+	if strings.TrimSpace(m.legacy.Home) == "" || strings.TrimSpace(m.legacy.AgentDir) == "" {
+		return
+	}
+	label := filepath.ToSlash(filepath.Join("agy", "accounts", DefaultAccount, agyTokenFileName))
+	source := AgyTokenPath(m.legacy.Home)
+	info, err := os.Stat(source)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		m.skip(fmt.Sprintf("%s: %v", label, err))
+		return
+	}
+	if !info.Mode().IsRegular() {
+		m.skip(label + notRegularFileNote)
+		return
+	}
+	target := agent.AgyAccountTokenPath(m.legacy.AgentDir, DefaultAccount)
+	if _, err := os.Stat(target); err == nil {
+		return
+	} else if !errors.Is(err, os.ErrNotExist) {
+		m.skip(fmt.Sprintf("%s: %v", label, err))
+		return
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		m.skip(fmt.Sprintf("%s: %v", label, err))
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		m.skip(fmt.Sprintf("%s: %v", label, err))
+		return
+	}
+	if err := base.WriteFileAtomic(target, data, 0o600); err != nil {
+		m.skip(fmt.Sprintf("%s: %v", label, err))
+		return
+	}
+	name := AgyTokenEmail(data)
+	err = m.store.db.Update(func(tx *base.Tx) error {
+		return upsertAccount(tx, spec.ProviderAntigravity, DefaultAccount, name, AccountKindGrant)
+	})
+	if err != nil {
+		m.skip(fmt.Sprintf("%s: %v", label, errors.Join(err, os.Remove(target))))
+		return
+	}
+	m.report.Imported = append(m.report.Imported, label)
+}
+
 func (m *legacyImport) skip(reason string) {
 	m.report.Skipped = append(m.report.Skipped, reason)
 	if m.legacy.Logger != nil {
@@ -287,36 +423,16 @@ func (m *legacyImport) skip(reason string) {
 	}
 }
 
-func (s *Store) migratedLegacy() (bool, error) {
+func (s *Store) migrationDone(meta string) (bool, error) {
 	done := false
 	err := s.db.View(func(tx *base.Tx) error {
-		_, done = tx.Get(nsMeta, migratedMeta)
+		_, done = tx.Get(nsMeta, meta)
 		return nil
 	})
 	if err != nil {
 		return false, fmt.Errorf("settings: read the migration marker: %w", err)
 	}
 	return done, nil
-}
-
-func (s *Store) markLegacyMigrated() error {
-	return s.markMigrated(migratedMeta)
-}
-
-func (s *Store) migratedBuiltinEnv() (bool, error) {
-	done := false
-	err := s.db.View(func(tx *base.Tx) error {
-		_, done = tx.Get(nsMeta, migratedBuiltinEnvMeta)
-		return nil
-	})
-	if err != nil {
-		return false, fmt.Errorf("settings: read the builtin env migration marker: %w", err)
-	}
-	return done, nil
-}
-
-func (s *Store) markBuiltinEnvMigrated() error {
-	return s.markMigrated(migratedBuiltinEnvMeta)
 }
 
 func (s *Store) markMigrated(key string) error {

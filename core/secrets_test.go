@@ -1,12 +1,49 @@
 package core
 
 import (
+	"context"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"strings"
 	"sync"
 	"testing"
 )
+
+type secretSourceStub struct{}
+
+func (secretSourceStub) Secret(string) (string, bool, error) { return "", false, nil }
+
+type accountSourceStub struct {
+	keys     map[string]string
+	accounts map[string][]string
+}
+
+func (s *accountSourceStub) Secret(name string) (string, bool, error) {
+	value, ok := s.keys[name]
+	return value, ok, nil
+}
+
+func (s *accountSourceStub) APIKey(ctx context.Context, provider string) (string, error) {
+	cred, err := s.Credential(ctx, provider, "")
+	return cred.Key, err
+}
+
+func (s *accountSourceStub) Accounts(provider string) ([]string, error) {
+	return s.accounts[provider], nil
+}
+
+func (s *accountSourceStub) Credential(_ context.Context, provider, account string) (llm.Credential, error) {
+	if account == "" {
+		account = "default"
+	}
+	value, ok := s.keys[settings.AccountSecretName(provider, account)]
+	if !ok {
+		return llm.Credential{}, llm.ErrNoKey
+	}
+	return llm.Credential{Key: value, Account: account}, nil
+}
 
 // secretAnswerer types value into every secret prompt and counts them.
 type secretAnswerer struct {
@@ -64,6 +101,27 @@ func TestVaultTakesASecretFromTheEnvironmentWithoutAsking(t *testing.T) {
 	}
 	if value, ok := vault.Value("api_token"); !ok || value != "token-from-env" || answers.asked != 0 {
 		t.Fatalf("Value = %q %v, asked %d", value, ok, answers.asked)
+	}
+}
+
+func TestVaultProtectsEveryAccountAndTheLegacySecret(t *testing.T) {
+	source := &accountSourceStub{
+		keys: map[string]string{
+			settings.ProviderSecretName("ollama-cloud"): "legacy-ollama-value",
+			settings.AccountSecretName("zai", "work"):   "work-zai-value",
+			settings.AccountSecretName("zai", "me"):     "me-zai-value",
+		},
+		accounts: map[string][]string{"zai": {"default", "work", "me"}},
+	}
+	f := newFixture(t, func(opts *Options) { opts.Secrets = source })
+	got := f.host.vault.Redact("a legacy-ollama-value b work-zai-value c me-zai-value")
+	for _, secret := range []string{"legacy-ollama-value", "work-zai-value", "me-zai-value"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("Redact = %q, want %q hidden", got, secret)
+		}
+	}
+	if !strings.Contains(got, secrets.Placeholder("ollama_cloud_api_key")) || !strings.Contains(got, secrets.Placeholder("zai_api_key")) {
+		t.Fatalf("Redact = %q, want the provider placeholders", got)
 	}
 }
 

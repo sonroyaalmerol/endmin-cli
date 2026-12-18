@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -574,6 +576,125 @@ func TestMigrateLegacyHonoursACancelledContext(t *testing.T) {
 	store := open(t, t.TempDir())
 	if _, err := store.MigrateLegacy(ctx, settings.Legacy{}, false); err == nil {
 		t.Fatal("MigrateLegacy must fail on a cancelled context")
+	}
+}
+
+func TestMigrateLegacyMovesProviderSecretsToAccounts(t *testing.T) {
+	dir := t.TempDir()
+	putRawRecord(t, dir, "secrets", "provider/openai", []byte("sk-legacy"))
+	putRawRecord(t, dir, "secrets", "oauth/cloudflare", []byte(`{"access":"cf-token"}`))
+	store := open(t, dir)
+	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: envMap{}.get}, false)
+	if err != nil {
+		t.Fatalf("MigrateLegacy err = %v", err)
+	}
+	assertSecret(t, store, "provider/openai/default", "sk-legacy")
+	assertSecret(t, store, "provider/openai", "sk-legacy")
+	if _, ok := rawRecord(t, dir, "secrets", "provider/openai"); ok {
+		t.Fatal("the old provider secret key is still present")
+	}
+	if got, ok := rawRecord(t, dir, "secrets", "oauth/cloudflare/default"); !ok || got != `{"access":"cf-token"}` {
+		t.Fatalf("migrated grant = %q, %v, want the old grant value", got, ok)
+	}
+	if _, ok := rawRecord(t, dir, "secrets", "oauth/cloudflare"); ok {
+		t.Fatal("the old grant key is still present")
+	}
+	openai, err := store.AccountList("openai")
+	if err != nil || len(openai) != 1 || openai[0].Slug != "default" || openai[0].Kind != settings.AccountKindKey {
+		t.Fatalf("openai accounts = %+v, %v, want default key account", openai, err)
+	}
+	cloudflare, err := store.AccountList("cloudflare")
+	if err != nil || len(cloudflare) != 1 || cloudflare[0].Slug != "default" || cloudflare[0].Kind != settings.AccountKindGrant {
+		t.Fatalf("cloudflare accounts = %+v, %v, want default grant account", cloudflare, err)
+	}
+	if account, ok, err := store.Account("openai", ""); err != nil || !ok || account.Slug != "default" {
+		t.Fatalf("openai account = %+v, %v, %v, want default", account, ok, err)
+	}
+	for _, label := range []string{"secrets/provider/openai", "secrets/oauth/cloudflare"} {
+		if !contains(report.Imported, label) {
+			t.Fatalf("Report.Imported = %v, want %s", report.Imported, label)
+		}
+	}
+	if slugs, err := store.Accounts("openai"); err != nil || len(slugs) != 1 || slugs[0] != "default" {
+		t.Fatalf("openai slugs = %v, %v, want [default]", slugs, err)
+	}
+	again, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: envMap{}.get}, false)
+	if err != nil {
+		t.Fatalf("second MigrateLegacy err = %v", err)
+	}
+	if len(again.Imported) != 0 || len(again.Skipped) != 0 {
+		t.Fatalf("second run = %+v, want an empty report", again)
+	}
+}
+
+func TestMigrateLegacyAdoptsTheAgyToken(t *testing.T) {
+	agentDir := t.TempDir()
+	home := t.TempDir()
+	idToken := "header." + base64.RawURLEncoding.EncodeToString([]byte(`{"email":"me@example.test"}`)) + ".signature"
+	body, err := settings.AgyTokenFile{
+		Token:      settings.AgyToken{AccessToken: "access", RefreshToken: "refresh"},
+		AuthMethod: "oauth",
+		IDToken:    idToken,
+	}.Marshal()
+	if err != nil {
+		t.Fatalf("marshal token: %v", err)
+	}
+	writeLegacy(t, home, filepath.Join(".gemini", "antigravity-cli", "antigravity-oauth-token"), string(body), 0o600)
+	store := open(t, agentDir)
+	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: agentDir, Home: home, Env: envMap{}.get}, false)
+	if err != nil {
+		t.Fatalf("MigrateLegacy err = %v", err)
+	}
+	target := filepath.Join(agentDir, "agy", "accounts", "default", "antigravity-oauth-token")
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != string(body) {
+		t.Fatalf("copied token = %q, %v, want the source content", got, err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatalf("stat copied token: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
+		t.Fatalf("copied token mode = %04o, want 0600", info.Mode().Perm())
+	}
+	source := settings.AgyTokenPath(home)
+	if got, err := os.ReadFile(source); err != nil || string(got) != string(body) {
+		t.Fatalf("source token = %q, %v, want it left in place", got, err)
+	}
+	account, ok, err := store.Account("antigravity", "")
+	if err != nil || !ok || account.Slug != "default" || account.Name != "me@example.test" || account.Kind != settings.AccountKindGrant {
+		t.Fatalf("antigravity account = %+v, %v, %v, want default grant named me@example.test", account, ok, err)
+	}
+	if !contains(report.Imported, "agy/accounts/default/antigravity-oauth-token") {
+		t.Fatalf("Report.Imported = %v, want the adopted agy token", report.Imported)
+	}
+	again, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: agentDir, Home: home, Env: envMap{}.get}, false)
+	if err != nil {
+		t.Fatalf("second MigrateLegacy err = %v", err)
+	}
+	if len(again.Imported) != 0 || len(again.Skipped) != 0 {
+		t.Fatalf("second run = %+v, want an empty report", again)
+	}
+}
+
+func TestMigrateLegacySkipsAgyAdoptionWithoutAToken(t *testing.T) {
+	agentDir := t.TempDir()
+	home := t.TempDir()
+	store := open(t, agentDir)
+	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: agentDir, Home: home, Env: envMap{}.get}, false)
+	if err != nil {
+		t.Fatalf("MigrateLegacy err = %v", err)
+	}
+	if len(report.Imported) != 0 || len(report.Skipped) != 0 {
+		t.Fatalf("report = %+v, want nothing imported", report)
+	}
+	accounts, err := store.AccountList("antigravity")
+	if err != nil || len(accounts) != 0 {
+		t.Fatalf("antigravity accounts = %+v, %v, want none", accounts, err)
+	}
+	target := filepath.Join(agentDir, "agy", "accounts", "default", "antigravity-oauth-token")
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("copied token stat = %v, want not exist", err)
 	}
 }
 

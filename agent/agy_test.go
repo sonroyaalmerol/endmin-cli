@@ -21,6 +21,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -116,7 +117,7 @@ func TestInstallReplacesStaleSymlink(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	profile, err := agent.InstallAgyAgent(agentDir, home, testSpec(), "run-2")
+	profile, err := agent.InstallAgyAgent(agentDir, home, "", testSpec(), "run-2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +130,76 @@ func TestInstallReplacesStaleSymlink(t *testing.T) {
 	}
 }
 
+func TestInstallLinksTheChosenAccountToken(t *testing.T) {
+	agentDir := t.TempDir()
+	home := t.TempDir()
+	const token = `{"token":{"access_token":"work-token"}}`
+	workToken := agent.AgyAccountTokenPath(agentDir, "work")
+	if err := os.MkdirAll(filepath.Dir(workToken), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workToken, []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	homeApp := filepath.Join(home, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(homeApp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(homeApp, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(homeApp, "antigravity-oauth-token"), []byte("home-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := agent.InstallAgyAgent(agentDir, home, "work", testSpec(), "run-work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountApp := filepath.Join(agentDir, "agy", "accounts", "work", "antigravity-cli")
+	link := filepath.Join(profile.GeminiDir, "antigravity-cli")
+	current, err := os.Readlink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current != accountApp {
+		t.Fatalf("symlink = %q, want %q", current, accountApp)
+	}
+	accountToken := filepath.Join(accountApp, "antigravity-oauth-token")
+	copied, err := os.ReadFile(accountToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(copied) != token {
+		t.Fatalf("account token = %q, want %q", copied, token)
+	}
+	info, err := os.Lstat(accountToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Fatalf("account token mode = %v, want a regular 0600 file", info.Mode())
+	}
+	settingsLink, err := os.Readlink(filepath.Join(accountApp, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settingsLink != settingsPath {
+		t.Fatalf("settings link = %q, want %q", settingsLink, settingsPath)
+	}
+	profile, err = agent.InstallAgyAgent(agentDir, home, "", testSpec(), "run-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err = os.Readlink(filepath.Join(profile.GeminiDir, "antigravity-cli"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current != homeApp {
+		t.Fatalf("default symlink = %q, want %q", current, homeApp)
+	}
+}
+
 func TestInstallRejectsRealPath(t *testing.T) {
 	agentDir := t.TempDir()
 	home := t.TempDir()
@@ -136,7 +207,7 @@ func TestInstallRejectsRealPath(t *testing.T) {
 	if err := os.MkdirAll(link, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.InstallAgyAgent(agentDir, home, testSpec(), "run-3"); err == nil {
+	if _, err := agent.InstallAgyAgent(agentDir, home, "", testSpec(), "run-3"); err == nil {
 		t.Fatal("expected an error")
 	}
 }
@@ -144,7 +215,7 @@ func TestInstallRejectsRealPath(t *testing.T) {
 func TestInstallAllowsDanglingSymlink(t *testing.T) {
 	agentDir := t.TempDir()
 	home := t.TempDir()
-	profile, err := agent.InstallAgyAgent(agentDir, home, testSpec(), "run-4")
+	profile, err := agent.InstallAgyAgent(agentDir, home, "", testSpec(), "run-4")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +225,7 @@ func TestInstallAllowsDanglingSymlink(t *testing.T) {
 }
 
 func TestInstallRejectsInvalidRunID(t *testing.T) {
-	if _, err := agent.InstallAgyAgent(t.TempDir(), t.TempDir(), testSpec(), "../escape"); err == nil {
+	if _, err := agent.InstallAgyAgent(t.TempDir(), t.TempDir(), "", testSpec(), "../escape"); err == nil {
 		t.Fatal("expected an error")
 	}
 }
@@ -168,7 +239,7 @@ func TestInstallConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range agents {
 		wg.Go(func() {
-			profiles[i], errs[i] = agent.InstallAgyAgent(agentDir, home, testSpec(), fmt.Sprintf("run-%d", i))
+			profiles[i], errs[i] = agent.InstallAgyAgent(agentDir, home, "", testSpec(), fmt.Sprintf("run-%d", i))
 		})
 	}
 	wg.Wait()
@@ -204,6 +275,300 @@ func TestInstallConcurrent(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(agentDir, "agy", "install.lock")); err != nil {
 		t.Fatalf("install lock: %v", err)
+	}
+}
+
+type hookedAgyAccounts struct {
+	*accountSecretSource
+	mu      sync.Mutex
+	calls   int
+	entered chan struct{}
+	proceed chan struct{}
+}
+
+func (s *hookedAgyAccounts) Accounts(provider string) ([]string, error) {
+	s.mu.Lock()
+	s.calls++
+	call := s.calls
+	s.mu.Unlock()
+	if call == 2 {
+		s.entered <- struct{}{}
+		<-s.proceed
+	}
+	return s.accountSecretSource.Accounts(provider)
+}
+
+type agyWorkerRunner struct {
+	dir          string
+	mu           sync.Mutex
+	calls        int
+	active       int
+	maxActive    int
+	targets      []string
+	firstStart   chan struct{}
+	firstRelease chan struct{}
+	secondStart  chan struct{}
+}
+
+func (r *agyWorkerRunner) Run(_ context.Context, _ string, _ []string, _ string, _ string) (string, string, error) {
+	target, err := os.Readlink(filepath.Join(r.dir, "agy", "gemini", "antigravity-cli"))
+	if err != nil {
+		target = err.Error()
+	}
+	r.mu.Lock()
+	r.calls++
+	call := r.calls
+	r.active++
+	if r.active > r.maxActive {
+		r.maxActive = r.active
+	}
+	r.targets = append(r.targets, target)
+	r.mu.Unlock()
+	if call == 1 && r.firstStart != nil {
+		close(r.firstStart)
+		if r.firstRelease != nil {
+			<-r.firstRelease
+		}
+	}
+	if call == 2 && r.secondStart != nil {
+		close(r.secondStart)
+	}
+	r.mu.Lock()
+	r.active--
+	r.mu.Unlock()
+	return "ok", "", nil
+}
+
+func (r *agyWorkerRunner) Calls() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
+}
+
+func (r *agyWorkerRunner) Targets() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.targets)
+}
+
+func (r *agyWorkerRunner) MaxActive() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.maxActive
+}
+
+func createAgyTestToken(t *testing.T, agentDir, slug string) {
+	t.Helper()
+	path := agent.AgyAccountTokenPath(agentDir, slug)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"token":{"access_token":"`+slug+`"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func executeAgyTestWorker(b agent.Backend, ctx context.Context) error {
+	_, err := b.ExecuteWorker(ctx, agent.WorkerRequest{Model: "antigravity/gemini-3", Prompt: "hi"})
+	return err
+}
+
+func awaitAgyTest[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
+}
+
+func TestAGyWorkerWaitsForAnotherAccountToFinish(t *testing.T) {
+	dir := t.TempDir()
+	createAgyTestToken(t, dir, "work")
+	createAgyTestToken(t, dir, "me")
+	source := &hookedAgyAccounts{
+		accountSecretSource: &accountSecretSource{accounts: map[string][]string{"antigravity": {"work", "me"}}},
+		entered:             make(chan struct{}),
+		proceed:             make(chan struct{}),
+	}
+	runner := &agyWorkerRunner{dir: dir, firstStart: make(chan struct{}), firstRelease: make(chan struct{})}
+	registry := agent.NewBackendRegistry(agent.BackendDeps{Secrets: source, AgentDir: dir, Runner: runner})
+	b, ok := registry.Backend("antigravity")
+	if !ok {
+		t.Fatal("Backend(antigravity) is missing")
+	}
+	firstCtx := llm.WithAccount(context.Background(), "antigravity", "work")
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- executeAgyTestWorker(b, firstCtx) }()
+	awaitAgyTest(t, runner.firstStart, "the work account to start")
+	secondCtx, cancelSecond := context.WithCancel(llm.WithAccount(context.Background(), "antigravity", "me"))
+	secondDone := make(chan error, 1)
+	go func() { secondDone <- executeAgyTestWorker(b, secondCtx) }()
+	awaitAgyTest(t, source.entered, "the second worker to resolve its account")
+	cancelSecond()
+	close(source.proceed)
+	err := awaitAgyTest(t, secondDone, "the waiting worker to stop")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiting worker err = %v, want context.Canceled", err)
+	}
+	if got := runner.Calls(); got != 1 {
+		t.Fatalf("runner calls = %d, want 1 while work is active", got)
+	}
+	link := filepath.Join(dir, "agy", "gemini", "antigravity-cli")
+	workTarget := filepath.Join(dir, "agy", "accounts", "work", "antigravity-cli")
+	if target, err := os.Readlink(link); err != nil || target != workTarget {
+		t.Fatalf("link = %q, %v, want %q while work is active", target, err, workTarget)
+	}
+	close(runner.firstRelease)
+	if err := awaitAgyTest(t, firstDone, "the work worker to finish"); err != nil {
+		t.Fatalf("work worker err = %v", err)
+	}
+	meCtx := llm.WithAccount(context.Background(), "antigravity", "me")
+	if err := executeAgyTestWorker(b, meCtx); err != nil {
+		t.Fatalf("me worker err = %v", err)
+	}
+	meTarget := filepath.Join(dir, "agy", "accounts", "me", "antigravity-cli")
+	if got := runner.Targets(); !slices.Equal(got, []string{workTarget, meTarget}) {
+		t.Fatalf("link targets = %v, want %v", got, []string{workTarget, meTarget})
+	}
+	if got := runner.MaxActive(); got != 1 {
+		t.Fatalf("max active agy runs = %d, want 1", got)
+	}
+}
+
+func TestAGyWorkerAllowsTwoRunsOnTheSameAccount(t *testing.T) {
+	dir := t.TempDir()
+	createAgyTestToken(t, dir, "work")
+	source := &accountSecretSource{accounts: map[string][]string{"antigravity": {"work", "me"}}}
+	runner := &agyWorkerRunner{dir: dir, firstStart: make(chan struct{}), firstRelease: make(chan struct{}), secondStart: make(chan struct{})}
+	registry := agent.NewBackendRegistry(agent.BackendDeps{Secrets: source, AgentDir: dir, Runner: runner})
+	b, ok := registry.Backend("antigravity")
+	if !ok {
+		t.Fatal("Backend(antigravity) is missing")
+	}
+	ctx := llm.WithAccount(context.Background(), "antigravity", "work")
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- executeAgyTestWorker(b, ctx) }()
+	awaitAgyTest(t, runner.firstStart, "the first work worker to start")
+	secondDone := make(chan error, 1)
+	go func() { secondDone <- executeAgyTestWorker(b, ctx) }()
+	awaitAgyTest(t, runner.secondStart, "the second work worker to start")
+	close(runner.firstRelease)
+	if err := awaitAgyTest(t, firstDone, "the first work worker to finish"); err != nil {
+		t.Fatalf("first work worker err = %v", err)
+	}
+	if err := awaitAgyTest(t, secondDone, "the second work worker to finish"); err != nil {
+		t.Fatalf("second work worker err = %v", err)
+	}
+	if got := runner.MaxActive(); got != 2 {
+		t.Fatalf("max active agy runs = %d, want 2 for two runs on work", got)
+	}
+	workTarget := filepath.Join(dir, "agy", "accounts", "work", "antigravity-cli")
+	if got := runner.Targets(); !slices.Equal(got, []string{workTarget, workTarget}) {
+		t.Fatalf("link targets = %v, want %v", got, []string{workTarget, workTarget})
+	}
+}
+
+func TestAGyWorkerUsesTheDefaultAccountWhenUnset(t *testing.T) {
+	dir := t.TempDir()
+	createAgyTestToken(t, dir, "work")
+	createAgyTestToken(t, dir, "me")
+	source := &accountSecretSource{accounts: map[string][]string{"antigravity": {"work", "me"}}}
+	runner := &agyWorkerRunner{dir: dir}
+	registry := agent.NewBackendRegistry(agent.BackendDeps{Secrets: source, AgentDir: dir, Runner: runner})
+	b, ok := registry.Backend("antigravity")
+	if !ok {
+		t.Fatal("Backend(antigravity) is missing")
+	}
+	if err := executeAgyTestWorker(b, context.Background()); err != nil {
+		t.Fatalf("worker err = %v", err)
+	}
+	workTarget := filepath.Join(dir, "agy", "accounts", "work", "antigravity-cli")
+	if got := runner.Targets(); !slices.Equal(got, []string{workTarget}) {
+		t.Fatalf("link targets = %v, want %v", got, []string{workTarget})
+	}
+}
+
+func TestAGyWorkerUsesTheDefaultAccountForAnUnknownChoice(t *testing.T) {
+	dir := t.TempDir()
+	createAgyTestToken(t, dir, "work")
+	createAgyTestToken(t, dir, "me")
+	source := &accountSecretSource{accounts: map[string][]string{"antigravity": {"work", "me"}}}
+	runner := &agyWorkerRunner{dir: dir}
+	registry := agent.NewBackendRegistry(agent.BackendDeps{Secrets: source, AgentDir: dir, Runner: runner})
+	b, ok := registry.Backend("antigravity")
+	if !ok {
+		t.Fatal("Backend(antigravity) is missing")
+	}
+	ctx := llm.WithAccount(context.Background(), "antigravity", "ghost")
+	if err := executeAgyTestWorker(b, ctx); err != nil {
+		t.Fatalf("worker err = %v", err)
+	}
+	workTarget := filepath.Join(dir, "agy", "accounts", "work", "antigravity-cli")
+	if got := runner.Targets(); !slices.Equal(got, []string{workTarget}) {
+		t.Fatalf("link targets = %v, want %v", got, []string{workTarget})
+	}
+}
+
+func TestAGyRuntimeUsesTheDefaultAccountWhenUnset(t *testing.T) {
+	dir := t.TempDir()
+	createAgyTestToken(t, dir, "work")
+	createAgyTestToken(t, dir, "me")
+	source := &accountSecretSource{accounts: map[string][]string{"antigravity": {"work", "me"}}}
+	registry := agent.NewBackendRegistry(agent.BackendDeps{Secrets: source, AgentDir: dir})
+	b, ok := registry.Backend("antigravity")
+	if !ok {
+		t.Fatal("Backend(antigravity) is missing")
+	}
+	spec, err := b.PrepareRuntime(context.Background(), agent.RuntimeEnv{
+		RunID:     "run-default",
+		AgentDir:  dir,
+		Home:      t.TempDir(),
+		AgentSpec: agySpec(),
+	})
+	if err != nil {
+		t.Fatalf("PrepareRuntime err = %v", err)
+	}
+	defer spec.Cleanup()
+	link := filepath.Join(dir, "agy", "gemini", "antigravity-cli")
+	workTarget := filepath.Join(dir, "agy", "accounts", "work", "antigravity-cli")
+	if target, err := os.Readlink(link); err != nil || target != workTarget {
+		t.Fatalf("link = %q, %v, want %q", target, err, workTarget)
+	}
+}
+
+func TestAGyWorkerRejectsAMissingAccountToken(t *testing.T) {
+	dir := t.TempDir()
+	createAgyTestToken(t, dir, "work")
+	source := &accountSecretSource{accounts: map[string][]string{"antigravity": {"work", "me"}}}
+	runner := &agyWorkerRunner{dir: dir}
+	registry := agent.NewBackendRegistry(agent.BackendDeps{Secrets: source, AgentDir: dir, Runner: runner})
+	b, ok := registry.Backend("antigravity")
+	if !ok {
+		t.Fatal("Backend(antigravity) is missing")
+	}
+	workCtx := llm.WithAccount(context.Background(), "antigravity", "work")
+	if err := executeAgyTestWorker(b, workCtx); err != nil {
+		t.Fatalf("work worker err = %v", err)
+	}
+	link := filepath.Join(dir, "agy", "gemini", "antigravity-cli")
+	workTarget := filepath.Join(dir, "agy", "accounts", "work", "antigravity-cli")
+	if target, err := os.Readlink(link); err != nil || target != workTarget {
+		t.Fatalf("link = %q, %v, want %q", target, err, workTarget)
+	}
+	meCtx := llm.WithAccount(context.Background(), "antigravity", "me")
+	err := executeAgyTestWorker(b, meCtx)
+	if !errors.Is(err, llm.ErrNoKey) {
+		t.Fatalf("missing token err = %v, want llm.ErrNoKey", err)
+	}
+	if got := runner.Calls(); got != 1 {
+		t.Fatalf("runner calls = %d, want 1 because the missing token stops the run", got)
+	}
+	if _, err := os.Lstat(link); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("link after missing token = %v, want it removed", err)
 	}
 }
 

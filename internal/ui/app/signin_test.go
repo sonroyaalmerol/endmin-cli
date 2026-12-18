@@ -15,7 +15,7 @@ func TestOneProviderWithSeveralWaysIsListedOnce(t *testing.T) {
 	if len(items) != 2 || items[1].ID != "cloudflare" || items[1].Label != "Sign in: Cloudflare" {
 		t.Fatalf("items = %+v", items)
 	}
-	if got := signInWays(ways, "cloudflare"); len(got) != 2 {
+	if got := settings.SignInWays(ways, "cloudflare"); len(got) != 2 {
 		t.Fatalf("%d ways", len(got))
 	}
 }
@@ -27,8 +27,8 @@ func TestClaudeWaysAreGroupedUnderOneSignIn(t *testing.T) {
 		t.Fatalf("items = %+v, want Claude listed once first", items)
 	}
 	for provider, want := range map[string]int{"claude": 2, "claude-oauth": 2, "claude-oauth-token": 1, "anthropic": 0} {
-		if got := len(signInWays(ways, provider)); got != want {
-			t.Errorf("signInWays(%q) = %d, want %d", provider, got, want)
+		if got := len(settings.SignInWays(ways, provider)); got != want {
+			t.Errorf("SignInWays(%q) = %d, want %d", provider, got, want)
 		}
 	}
 }
@@ -40,6 +40,7 @@ func (n named) Label() string                       { return n.name }
 func (named) Todo() (string, bool)                  { return "", true }
 func (named) Explain(err error) string              { return err.Error() }
 func (named) Start(context.Context) (string, error) { return longLink, nil }
+func (n named) For(string) settings.SignIn          { return n }
 func (named) Complete(context.Context, string) (settings.SignedIn, error) {
 	return settings.SignedIn{}, nil
 }

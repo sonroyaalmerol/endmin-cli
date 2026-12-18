@@ -129,13 +129,14 @@ type App struct {
 	stage    string
 	// workflow is the type the session runs, or will start in; workflowPick
 	// is set when the user chose it for the session not started yet.
-	workflow     string
-	workflowPick string
-	quota        []core.Quota
-	efforts      map[string][]string
-	quotaWarned  map[string]int
-	quotaKey     string
-	workerModel  string
+	workflow      string
+	workflowPick  string
+	quota         []core.Quota
+	efforts       map[string][]string
+	quotaWarned   map[string]int
+	quotaKey      string
+	workerModel   string
+	accountChoice map[string]string
 
 	mouse bool
 	// lastEventLocal says whether the frontend of the event being taken
@@ -161,6 +162,7 @@ func New(ctx context.Context, opts Options) *App {
 		a.model, a.primary = a.pinned, a.pinned
 	}
 	a.statuses, a.widgets, a.sessionModels = map[string]string{}, map[string][]string{}, map[string]string{}
+	a.accountChoice = map[string]string{}
 	a.ctx, a.cancel = context.WithCancel(ctx)
 	if a.opts.Files == nil {
 		a.opts.Files = defaultFiles
@@ -403,6 +405,8 @@ func (a *App) local(name, arg string) Cmd {
 		return a.settingsCommand()
 	case "/providers":
 		return a.providersCommand()
+	case "/account":
+		return a.accountCommand(arg)
 	case "/login":
 		return a.loginCommand(arg)
 	case "/logout":

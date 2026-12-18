@@ -30,7 +30,8 @@ type openRouterLogin struct {
 	verifier string
 	back     *auth.Return
 	// keys is where codes become keys; empty is OpenRouter's.
-	keys string
+	keys    string
+	account string
 }
 
 func (*openRouterLogin) Name() string  { return spec.ProviderOpenRouter }
@@ -39,6 +40,12 @@ func (*openRouterLogin) Todo() (string, bool) {
 	return "Sign in there and this goes on by itself. If the page cannot reach this machine, paste the address it ended at.", false
 }
 func (*openRouterLogin) Explain(err error) string { return err.Error() }
+
+func (l *openRouterLogin) For(account string) SignIn {
+	bound := *l
+	bound.account = account
+	return &bound
+}
 
 func (l *openRouterLogin) Start(ctx context.Context) (string, error) {
 	l.verifier = oauth2.GenerateVerifier()
@@ -72,7 +79,7 @@ func (l *openRouterLogin) Complete(ctx context.Context, came string) (SignedIn, 
 	if err != nil {
 		return SignedIn{}, err
 	}
-	if err := l.s.Login(spec.ProviderOpenRouter, key); err != nil {
+	if err := l.s.LoginAccount(spec.ProviderOpenRouter, l.account, key); err != nil {
 		return SignedIn{}, err
 	}
 	return SignedIn{Account: "OpenRouter"}, nil

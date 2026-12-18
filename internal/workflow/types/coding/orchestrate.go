@@ -161,6 +161,9 @@ func (d Deps) client() *llm.Client {
 	}
 	client := llm.NewClient(d.Config.ModelConfig(), llm.KeyResolver{Providers: d.Config.ModelConfig().Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets}, d.Doer, d.Config.ToModel)
 	client.Metrics = d.Config.Metrics
+	if source, ok := d.Config.Secrets.(llm.AccountSource); ok {
+		client.Accounts = source
+	}
 	return client
 }
 

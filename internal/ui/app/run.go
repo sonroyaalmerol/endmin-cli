@@ -505,12 +505,16 @@ type Config interface {
 	Catalog(ctx context.Context) ([]settings.ConfigModel, error)
 	StoredProviders() ([]string, error)
 	Login(provider, key string) error
+	LoginAccount(provider, slug, key string) error
+	Accounts(provider string) ([]settings.AccountStatus, error)
+	SetDefaultAccount(provider, slug string) error
+	RenameAccount(provider, oldSlug, newSlug string) error
+	ForgetAccount(provider, slug string) error
 	Logout(provider string) error
 	SignIns() []settings.SignIn
-	AgySaveToken(raw string) error
-	AgyConnected() bool
-	AgyIdentity() string
-	AgyLogout() error
+	AgySaveToken(raw, account string) error
+	AgyConnected(account string) bool
+	AgyIdentity(account string) string
 	AgyUpdateNow(ctx context.Context) (settings.AgyUpdate, error)
 }
 

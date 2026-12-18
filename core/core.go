@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -91,11 +92,12 @@ type State struct {
 type Core struct {
 	opts options
 
-	mu      sync.Mutex
-	runs    map[string]*Run
-	order   []string
-	closed  bool
-	notices *base.Bus[RunNotice]
+	mu       sync.Mutex
+	runs     map[string]*Run
+	order    []string
+	closed   bool
+	accounts map[string]string
+	notices  *base.Bus[RunNotice]
 
 	restoreMu sync.Mutex
 
@@ -168,20 +170,91 @@ func (c *Core) Quota(ctx context.Context, models []string, fresh bool) ([]Quota,
 }
 
 func (c *Core) quotaGroups(ctx context.Context, provider string, source agent.QuotaSource, fresh bool) ([]agent.QuotaGroup, error) {
+	account := c.quotaAccount(provider)
+	key := provider + "/" + account
+	if account == "" {
+		key = provider + "/" + settings.DefaultAccount
+	}
 	c.quotaMu.Lock()
 	defer c.quotaMu.Unlock()
-	if report, ok := c.quota[provider]; ok && !fresh && time.Since(report.fetched) < quotaTTL {
+	if report, ok := c.quota[key]; ok && !fresh && time.Since(report.fetched) < quotaTTL {
 		return report.groups, nil
 	}
-	groups, err := source.Quota(ctx)
+	groups, err := source.Quota(llm.WithAccount(ctx, provider, account))
 	if err != nil {
 		return nil, err
 	}
 	if c.quota == nil {
 		c.quota = map[string]quotaReport{}
 	}
-	c.quota[provider] = quotaReport{groups: groups, fetched: time.Now()}
+	c.quota[key] = quotaReport{groups: groups, fetched: time.Now()}
 	return groups, nil
+}
+
+func (c *Core) quotaAccount(provider string) string {
+	choice := c.accountChoice(provider)
+	source, ok := c.secrets().(llm.AccountSource)
+	if !ok {
+		return choice
+	}
+	accounts, err := source.Accounts(provider)
+	if err != nil || len(accounts) == 0 {
+		return choice
+	}
+	if choice != "" && slices.Contains(accounts, choice) {
+		return choice
+	}
+	return accounts[0]
+}
+
+func (c *Core) accountChoice(provider string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.accounts[provider]
+}
+
+func (c *Core) accountsSnapshot() map[string]string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return maps.Clone(c.accounts)
+}
+
+func (c *Core) UseAccount(provider, account string) error {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return fmt.Errorf("%w: empty provider", ErrInvalidOption)
+	}
+	account = strings.TrimSpace(account)
+	c.mu.Lock()
+	old := c.accounts[provider]
+	if account == "" {
+		delete(c.accounts, provider)
+	} else {
+		if c.accounts == nil {
+			c.accounts = map[string]string{}
+		}
+		c.accounts[provider] = account
+	}
+	runs := make([]*Run, 0, len(c.order))
+	for _, id := range c.order {
+		if run := c.runs[id]; run != nil && run.host != nil {
+			runs = append(runs, run)
+		}
+	}
+	c.mu.Unlock()
+	for _, run := range runs {
+		host := run.host
+		host.setAccountChoice(provider, account)
+		host.emit(EventAccountUpdate, host.SessionID(), AccountUpdate{Provider: provider, Account: account, From: old})
+		if provider == spec.ProviderAntigravity && host.liveAgySession() {
+			label := account
+			if label == "" {
+				label = "default"
+			}
+			host.Notify(LevelInfo, fmt.Sprintf("%s uses %s from /new on", provider, label))
+		}
+	}
+	return nil
 }
 
 type Run struct {
@@ -455,6 +528,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		Pricing:       c.opts.pricing,
 	}
 	hostOpts.GitHub = c.opts.gitHub
+	hostOpts.Accounts = c.accountsSnapshot()
 	if c.opts.previews != nil {
 		hostOpts.Previews = c.opts.previews.For(run.id, append([]string{cwd}, addDirs...))
 	}
@@ -499,6 +573,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	}
 	c.runs[run.id] = run
 	c.order = append(c.order, run.id)
+	host.setAccounts(c.accounts)
 	c.mu.Unlock()
 	if c.opts.runStore {
 		if err := run.keep(task.Pin); err != nil {
@@ -1162,11 +1237,26 @@ func (r *Run) forwardFrom(ctx context.Context, sub *agent.Subscription) {
 			if event, ok = r.waits.fold(event); !ok {
 				continue
 			}
+			if event.Type == agent.EventSessionUpdate {
+				r.publishAccountUpdate(event)
+			}
 			r.publishEvent(event.Type, event.SessionID, event.Time, event.Data)
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+func (r *Run) publishAccountUpdate(event agent.Event) {
+	data, ok := event.Data.(agent.SessionUpdateData)
+	if !ok || data.Kind != acp.UpdateAccount {
+		return
+	}
+	var update acp.AccountUpdate
+	if err := json.Unmarshal(data.Update, &update); err != nil {
+		return
+	}
+	r.publishEvent(EventAccountUpdate, event.SessionID, event.Time, AccountUpdate{Provider: update.Provider, Account: update.Account, From: update.From, Reason: update.Reason})
 }
 
 func (r *Run) publishEvent(kind agent.EventType, sessionID string, at time.Time, data any) {

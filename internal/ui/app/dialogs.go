@@ -178,10 +178,12 @@ func (a *Ask) node() view.Node {
 
 // What is done with a dialog, after its name.
 const (
-	doPick   = "pick"
-	doAnswer = "answer"
-	doClose  = "close"
-	doKey    = "key:"
+	doPick    = "pick"
+	doAnswer  = "answer"
+	doClose   = "close"
+	doKey     = "key:"
+	doSave    = "save"
+	doAccount = "account"
 )
 
 func dialogName(seq int) string { return "dialog-" + itoa(seq) }
@@ -210,8 +212,10 @@ func (a *App) dialogEvent(ev view.Event) (Cmd, bool) {
 				return nil, true
 			}
 			return a.selectedDialog(top, top.cursor), true
-		case do == doKey+"save":
+		case do == doKey+doSave:
 			return a.saveSelectorDefault(), true
+		case do == doKey+doAccount:
+			return a.modelAccountAction(), true
 		case do == doKey+"away":
 			return a.goAway(), true
 		case do == doKey+"scope":
@@ -257,8 +261,11 @@ func (a *App) dialogActions(s *Selector) []view.Action {
 		add(doKey+key.key, key.key, key.label)
 	}
 	switch {
-	case s.id == dialogModel || s.id == dialogEffort:
-		add(doKey+"save", "ctrl+s", "save as default")
+	case s.id == dialogModel:
+		add(doKey+doSave, "ctrl+s", "save as default")
+		add(doKey+doAccount, "ctrl+a", doAccount)
+	case s.id == dialogEffort:
+		add(doKey+doSave, "ctrl+s", "save as default")
 	case s.id == dialogResume:
 		add(doKey+"scope", "tab", "this folder or all")
 	case fromAgent(s.id):

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -153,8 +155,33 @@ func TestTheBrowserSignInNeedsAClient(t *testing.T) {
 	}
 }
 
+func TestSignInProviderMapsWaysToTheirAccountProvider(t *testing.T) {
+	for name, want := range map[string]string{
+		"cloudflare-models":  "cloudflare",
+		"cloudflare":         "cloudflare",
+		"claude-oauth-token": "claude-oauth",
+		"claude-oauth":       "claude-oauth",
+		"antigravity":        "antigravity",
+		"openai":             "openai",
+	} {
+		if got := settings.SignInProvider(name); got != want {
+			t.Errorf("SignInProvider(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestASignInIsRenewedBeforeItEnds(t *testing.T) {
-	s := newService(t).Store
+	dir := t.TempDir()
+	store, err := settings.Open(dir)
+	if err != nil {
+		t.Fatalf("open settings: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close settings: %v", err)
+		}
+	})
+	s := settings.NewConfigService(store, dir, t.TempDir(), nil).Store
 	name := settings.ProviderSecretName("cloudflare")
 	calls := 0
 	var fail error
@@ -163,18 +190,24 @@ func TestASignInIsRenewedBeforeItEnds(t *testing.T) {
 		if fail != nil {
 			return g, fail
 		}
-		return cloudflare.Grant{Access: "second", Refresh: g.Refresh + "+", Expires: time.Now().Add(time.Hour)}, nil
+		return cloudflare.Grant{Access: "second-" + g.Refresh, Refresh: g.Refresh + "+", Expires: time.Now().Add(time.Hour)}, nil
 	})
 	keys := llm.KeyResolver{Secrets: s}
 	key := func() (string, error) { return keys.APIKey(t.Context(), "cloudflare") }
-	if err := s.SetGrant("cloudflare", cloudflare.Grant{Access: "first", Refresh: "r", Expires: time.Now().Add(time.Hour)}); err != nil {
+	keyOn := func(account string) (string, error) {
+		return keys.APIKey(llm.WithAccount(t.Context(), "cloudflare", account), "cloudflare")
+	}
+	if err := s.SetGrant("cloudflare", settings.DefaultAccount, cloudflare.Grant{Access: "first", Refresh: "r", Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGrant("cloudflare", "work", cloudflare.Grant{Access: "work-first", Refresh: "w", Expires: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := key(); got != "first" || err != nil || calls != 0 {
 		t.Fatalf("%q, %v, %d renewals", got, err, calls)
 	}
 	ending := cloudflare.Grant{Access: "first", Refresh: "r", Expires: time.Now().Add(time.Minute)}
-	if err := s.SetGrant("cloudflare", ending); err != nil {
+	if err := s.SetGrant("cloudflare", settings.DefaultAccount, ending); err != nil {
 		t.Fatal(err)
 	}
 	fail = errors.New("no network")
@@ -182,16 +215,19 @@ func TestASignInIsRenewedBeforeItEnds(t *testing.T) {
 		t.Fatalf("a token that still works is not used: %q, %v", got, err)
 	}
 	fail = nil
-	if got, err := key(); got != "second" || err != nil {
+	if got, err := key(); got != "second-r" || err != nil {
 		t.Fatalf("%q, %v", got, err)
 	}
 	ending.Expires = time.Now().Add(-time.Minute)
-	if err := s.SetGrant("cloudflare", ending); err != nil {
+	if err := s.SetGrant("cloudflare", settings.DefaultAccount, ending); err != nil {
 		t.Fatal(err)
 	}
 	fail = cloudflare.ErrEnded
 	if _, err := key(); err == nil || !strings.Contains(err.Error(), "/login cloudflare") {
 		t.Fatalf("an ended sign-in: %v", err)
+	}
+	if got, ok, err := s.Secret(settings.AccountSecretName("cloudflare", "work")); err != nil || !ok || got != "work-first" {
+		t.Fatalf("work account after default renewals = %q, %v, %v, want untouched", got, ok, err)
 	}
 	// A token by hand takes its place.
 	if err := s.SetSecret(name, "by-hand"); err != nil {
@@ -199,5 +235,90 @@ func TestASignInIsRenewedBeforeItEnds(t *testing.T) {
 	}
 	if got, err := key(); got != "by-hand" || err != nil {
 		t.Fatalf("%q, %v", got, err)
+	}
+	fail = nil
+	if err := s.SetGrant("cloudflare", "work", cloudflare.Grant{Access: "work-first", Refresh: "w", Expires: time.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := keyOn("work"); got != "second-w" || err != nil {
+		t.Fatalf("work after renewal = %q, %v", got, err)
+	}
+	if got, ok, err := s.Secret(name); err != nil || !ok || got != "by-hand" {
+		t.Fatalf("default account after work renewal = %q, %v, %v, want by-hand", got, ok, err)
+	}
+	for _, lock := range []string{".cloudflare-default-sign-in.lock", ".cloudflare-work-sign-in.lock"} {
+		if _, err := os.Stat(filepath.Join(dir, lock)); err != nil {
+			t.Fatalf("lock %s: %v", lock, err)
+		}
+	}
+}
+
+func TestCredentialResolvesTheDefaultAndNamedAccounts(t *testing.T) {
+	svc := newService(t)
+	store := svc.Store
+	var source llm.AccountSource = store
+	if err := store.SetSecret(settings.AccountSecretName("openai", "default"), "sk-default-abcd"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetSecret(settings.AccountSecretName("openai", "work"), "sk-work-wxyz"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateAccount("openai", "work", "work@example.test", settings.AccountKindKey, "https://work.example.test/v1"); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := source.Credential(t.Context(), "openai", "")
+	if err != nil || cred.Key != "sk-default-abcd" || cred.Account != "default" || cred.BaseURL != "" {
+		t.Fatalf("default credential = %+v, %v, want sk-default-abcd on default", cred, err)
+	}
+	cred, err = source.Credential(t.Context(), "openai", "work")
+	if err != nil || cred.Key != "sk-work-wxyz" || cred.Account != "work" || cred.BaseURL != "https://work.example.test/v1" {
+		t.Fatalf("work credential = %+v, %v, want sk-work-wxyz with the account base URL", cred, err)
+	}
+	if err := store.SetDefaultAccount("openai", "work"); err != nil {
+		t.Fatal(err)
+	}
+	cred, err = source.Credential(t.Context(), "openai", "")
+	if err != nil || cred.Key != "sk-work-wxyz" || cred.Account != "work" {
+		t.Fatalf("credential after default change = %+v, %v, want work", cred, err)
+	}
+	if _, err := source.Credential(t.Context(), "openai", "missing"); !errors.Is(err, llm.ErrNoKey) {
+		t.Fatalf("missing account error = %v, want llm.ErrNoKey", err)
+	}
+}
+
+func TestACloudflareSignInBoundToWorkKeepsTheDefaultBaseURL(t *testing.T) {
+	s := newService(t)
+	cfg, err := s.Store.ModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeBase := cfg.Providers["cloudflare"].BaseURL
+	s.Doer = cloudflareAPI{accounts: `[{"id":"acc1","name":"Me"},{"id":"acc2","name":"Work"}]`}
+	done, err := way(t, s, "cloudflare-models").For("work").Complete(t.Context(), "good-token")
+	if err != nil || len(done.Choices) != 2 {
+		t.Fatalf("%+v, %v", done, err)
+	}
+	label, err := done.Choices[1].Pick(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(label, "next session") {
+		t.Fatalf("work sign-in label = %q, must not promise a provider switch", label)
+	}
+	if cfg, err = s.Store.ModelConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Providers["cloudflare"].BaseURL != beforeBase {
+		t.Fatalf("default provider base URL = %q, want %q unchanged", cfg.Providers["cloudflare"].BaseURL, beforeBase)
+	}
+	account, ok, err := s.Store.Account("cloudflare", "work")
+	if err != nil || !ok || account.Name != "Work" || account.Kind != settings.AccountKindKey || account.BaseURL != cloudflare.ModelsURL("acc2") {
+		t.Fatalf("work account = %+v, %v, %v, want Work key with acc2 BaseURL", account, ok, err)
+	}
+	if got, ok, err := s.Store.Secret(settings.AccountSecretName("cloudflare", "work")); err != nil || !ok || got != "good-token" {
+		t.Fatalf("work secret = %q, %v, %v, want good-token", got, ok, err)
+	}
+	if _, ok, err := s.Store.Secret(settings.ProviderSecretName("cloudflare")); err != nil || ok {
+		t.Fatalf("default secret = %v, %v, want absent", ok, err)
 	}
 }

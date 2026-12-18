@@ -505,6 +505,8 @@ func updateKindName(value []byte) string {
 		return UpdateConfigOption
 	case UpdateCompaction:
 		return UpdateCompaction
+	case UpdateAccount:
+		return UpdateAccount
 	}
 	return string(value)
 }
@@ -664,6 +666,14 @@ type ConfigOptionUpdate struct {
 	ConfigOptions []ConfigOption `json:"configOptions"`
 }
 
+type AccountUpdate struct {
+	SessionUpdate string `json:"sessionUpdate"`
+	Provider      string `json:"provider"`
+	Account       string `json:"account"`
+	From          string `json:"from,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
 const (
 	UpdateAgentMessageChunk = "agent_message_chunk"
 	UpdateAgentThoughtChunk = "agent_thought_chunk"
@@ -677,6 +687,7 @@ const (
 	UpdateSessionInfo       = "session_info_update"
 	UpdateConfigOption      = "config_option_update"
 	UpdateCompaction        = "compaction_update"
+	UpdateAccount           = "account_update"
 )
 
 func (u SessionUpdate) AgentMessageChunk() (MessageChunk, bool) {

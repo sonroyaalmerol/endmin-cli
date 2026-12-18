@@ -14,17 +14,18 @@ import (
 )
 
 type fakeBackend struct {
-	live       []core.State
-	stored     []core.StoredRun
-	mu         sync.Mutex
-	startCalls []core.Task
-	startErr   error
-	run        *fakeRun
-	models     []core.Model
-	modelsErr  error
-	modelsCall int
-	quota      []core.Quota
-	quotaAsked [][]string
+	live         []core.State
+	stored       []core.StoredRun
+	mu           sync.Mutex
+	startCalls   []core.Task
+	startErr     error
+	run          *fakeRun
+	models       []core.Model
+	modelsErr    error
+	modelsCall   int
+	quota        []core.Quota
+	quotaAsked   [][]string
+	accountCalls [][2]string
 }
 
 func (b *fakeBackend) StartRun(ctx context.Context, task core.Task) (Runner, error) {
@@ -55,6 +56,13 @@ func (b *fakeBackend) Quota(ctx context.Context, models []string, fresh bool) ([
 		}
 	}
 	return out, nil
+}
+
+func (b *fakeBackend) UseAccount(provider, account string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.accountCalls = append(b.accountCalls, [2]string{provider, account})
+	return nil
 }
 
 func (b *fakeBackend) Live() []core.State { return b.live }
@@ -287,6 +295,7 @@ type fakeConfig struct {
 	catalog     []settings.ConfigModel
 	catalogErr  error
 	stored      []string
+	accounts    map[string][]settings.AccountStatus
 	token       string
 	identity    string
 	connected   bool
@@ -298,7 +307,43 @@ type fakeConfig struct {
 }
 
 func newFakeConfig() *fakeConfig {
-	return &fakeConfig{entries: map[string]settings.Entry{}}
+	return &fakeConfig{entries: map[string]settings.Entry{}, accounts: map[string][]settings.AccountStatus{}}
+}
+
+func (f *fakeConfig) seedAccount(provider, slug, name string, connected, isDefault bool) *fakeConfig {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.accounts == nil {
+		f.accounts = map[string][]settings.AccountStatus{}
+	}
+	list := f.accounts[provider]
+	if isDefault {
+		for i := range list {
+			list[i].Default = false
+		}
+	}
+	found := -1
+	for i := range list {
+		if list[i].Slug == slug {
+			found = i
+			break
+		}
+	}
+	if found >= 0 {
+		list[found].Name = name
+		list[found].Connected = connected
+		if isDefault {
+			list[found].Default = true
+		}
+		f.accounts[provider] = list
+		return f
+	}
+	status := settings.AccountStatus{Slug: slug, Name: name, Connected: connected, Default: isDefault}
+	if !slices.ContainsFunc(list, func(account settings.AccountStatus) bool { return account.Default }) {
+		status.Default = true
+	}
+	f.accounts[provider] = append(list, status)
+	return f
 }
 
 func (f *fakeConfig) seed(key, value string) *fakeConfig {
@@ -442,12 +487,126 @@ func (f *fakeConfig) StoredProviders() ([]string, error) {
 	return append([]string(nil), f.stored...), nil
 }
 
+func (f *fakeConfig) stubSecretHint(key string) string {
+	key = strings.TrimSpace(key)
+	if len(key) <= 4 {
+		return key
+	}
+	return key[len(key)-4:]
+}
+
 func (f *fakeConfig) Login(provider, key string) error {
+	return f.LoginAccount(provider, settings.DefaultAccount, key)
+}
+
+func (f *fakeConfig) LoginAccount(provider, slug, key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("login " + provider)
-	f.stored = append(f.stored, provider)
-	slices.Sort(f.stored)
+	call := "login " + provider
+	if slug != "" && slug != settings.DefaultAccount {
+		call += " " + slug
+	}
+	f.record(call)
+	if f.accounts == nil {
+		f.accounts = map[string][]settings.AccountStatus{}
+	}
+	if slug == "" {
+		slug = settings.DefaultAccount
+	}
+	list := f.accounts[provider]
+	hasDefault := slices.ContainsFunc(list, func(account settings.AccountStatus) bool { return account.Default })
+	found := false
+	for i := range list {
+		if list[i].Slug == slug {
+			list[i].Connected = true
+			list[i].Hint = f.stubSecretHint(key)
+			found = true
+		}
+	}
+	if !found {
+		list = append(list, settings.AccountStatus{Slug: slug, Connected: true, Hint: f.stubSecretHint(key), Default: !hasDefault})
+	}
+	f.accounts[provider] = list
+	if !slices.Contains(f.stored, provider) {
+		f.stored = append(f.stored, provider)
+		slices.Sort(f.stored)
+	}
+	return nil
+}
+
+func (f *fakeConfig) Accounts(provider string) ([]settings.AccountStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	list := append([]settings.AccountStatus(nil), f.accounts[provider]...)
+	slices.SortStableFunc(list, func(a, b settings.AccountStatus) int {
+		switch {
+		case a.Default == b.Default:
+			return 0
+		case a.Default:
+			return -1
+		}
+		return 1
+	})
+	return list, nil
+}
+
+func (f *fakeConfig) SetDefaultAccount(provider, slug string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("setdefault " + provider + " " + slug)
+	list := f.accounts[provider]
+	found := false
+	for i := range list {
+		if list[i].Slug == slug {
+			list[i].Default = true
+			found = true
+		} else {
+			list[i].Default = false
+		}
+	}
+	if !found {
+		return fmt.Errorf("no account %s for %s", slug, provider)
+	}
+	f.accounts[provider] = list
+	return nil
+}
+
+func (f *fakeConfig) RenameAccount(provider, oldSlug, newSlug string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("rename " + provider + " " + oldSlug + " " + newSlug)
+	list := f.accounts[provider]
+	if slices.ContainsFunc(list, func(account settings.AccountStatus) bool { return account.Slug == newSlug }) {
+		return fmt.Errorf("account %s already exists", newSlug)
+	}
+	for i := range list {
+		if list[i].Slug == oldSlug {
+			list[i].Slug = newSlug
+			f.accounts[provider] = list
+			return nil
+		}
+	}
+	return fmt.Errorf("no account %s for %s", oldSlug, provider)
+}
+
+func (f *fakeConfig) ForgetAccount(provider, slug string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("forget " + provider + " " + slug)
+	list := f.accounts[provider]
+	wasDefault := false
+	kept := make([]settings.AccountStatus, 0, len(list))
+	for _, account := range list {
+		if account.Slug == slug {
+			wasDefault = account.Default
+			continue
+		}
+		kept = append(kept, account)
+	}
+	if wasDefault && len(kept) > 0 {
+		kept[0].Default = true
+	}
+	f.accounts[provider] = kept
 	return nil
 }
 
@@ -462,6 +621,7 @@ func (f *fakeConfig) Logout(provider string) error {
 		}
 	}
 	f.stored = kept
+	delete(f.accounts, provider)
 	return nil
 }
 
@@ -470,10 +630,10 @@ func (f *fakeConfig) SignIns() []settings.SignIn {
 	defer f.mu.Unlock()
 	var out []settings.SignIn
 	if f.agyReady {
-		out = append(out, fakeLogin{f})
+		out = append(out, fakeLogin{f: f})
 	}
 	if f.claudeReady {
-		out = append(out, fakeNamedLogin{f, "claude-oauth", "Claude subscription", false}, fakeNamedLogin{f, "claude-oauth-token", "Claude OAuth token", true})
+		out = append(out, fakeNamedLogin{f: f, name: "claude-oauth", text: "Claude subscription"}, fakeNamedLogin{f: f, name: "claude-oauth-token", text: "Claude OAuth token", secret: true})
 	}
 	return out
 }
@@ -483,11 +643,16 @@ type fakeNamedLogin struct {
 	f          *fakeConfig
 	name, text string
 	secret     bool
+	account    string
 }
 
 func (l fakeNamedLogin) Name() string           { return l.name }
 func (l fakeNamedLogin) Label() string          { return l.text }
 func (fakeNamedLogin) Explain(err error) string { return err.Error() }
+func (l fakeNamedLogin) For(account string) settings.SignIn {
+	l.account = account
+	return l
+}
 func (l fakeNamedLogin) Todo() (string, bool) {
 	return "Sign in there, then paste the code it shows.", l.secret
 }
@@ -495,21 +660,32 @@ func (l fakeNamedLogin) Start(context.Context) (string, error) {
 	l.f.mu.Lock()
 	defer l.f.mu.Unlock()
 	l.f.record(l.name + "start")
+	if l.account != "" {
+		l.f.record(l.name + " account " + l.account)
+	}
 	return l.f.agyURL, nil
 }
 func (l fakeNamedLogin) Complete(_ context.Context, code string) (settings.SignedIn, error) {
 	l.f.mu.Lock()
 	defer l.f.mu.Unlock()
 	l.f.record(l.name + "complete " + code)
+	l.f.recordSignIn(settings.SignInProvider(l.name), l.account, "")
 	return settings.SignedIn{}, nil
 }
 
 // fakeLogin is a sign-in of any provider.
-type fakeLogin struct{ f *fakeConfig }
+type fakeLogin struct {
+	f       *fakeConfig
+	account string
+}
 
 func (fakeLogin) Name() string             { return "antigravity" }
 func (fakeLogin) Label() string            { return "Example account" }
 func (fakeLogin) Explain(err error) string { return err.Error() }
+func (l fakeLogin) For(account string) settings.SignIn {
+	l.account = account
+	return l
+}
 
 func (fakeLogin) Todo() (string, bool) {
 	return "Sign in there, then paste the code it shows.", false
@@ -519,6 +695,9 @@ func (l fakeLogin) Start(context.Context) (string, error) {
 	l.f.mu.Lock()
 	defer l.f.mu.Unlock()
 	l.f.record("agystart")
+	if l.account != "" {
+		l.f.record("agyaccount " + l.account)
+	}
 	return l.f.agyURL, nil
 }
 
@@ -526,10 +705,40 @@ func (l fakeLogin) Complete(_ context.Context, code string) (settings.SignedIn, 
 	l.f.mu.Lock()
 	defer l.f.mu.Unlock()
 	l.f.record("agycomplete " + code)
+	l.f.recordSignIn("antigravity", l.account, l.f.agyEmail)
 	return settings.SignedIn{Account: l.f.agyEmail}, nil
 }
 
-func (f *fakeConfig) AgySaveToken(raw string) error {
+func (f *fakeConfig) recordSignIn(provider, slug, name string) {
+	if f.accounts == nil {
+		f.accounts = map[string][]settings.AccountStatus{}
+	}
+	if slug == "" {
+		slug = settings.DefaultAccount
+	}
+	list := f.accounts[provider]
+	hasDefault := slices.ContainsFunc(list, func(account settings.AccountStatus) bool { return account.Default })
+	found := false
+	for i := range list {
+		if list[i].Slug == slug {
+			list[i].Connected = true
+			if name != "" {
+				list[i].Name = name
+			}
+			found = true
+		}
+	}
+	if !found {
+		list = append(list, settings.AccountStatus{Slug: slug, Name: name, Connected: true, Default: !hasDefault})
+	}
+	f.accounts[provider] = list
+	if !slices.Contains(f.stored, provider) {
+		f.stored = append(f.stored, provider)
+		slices.Sort(f.stored)
+	}
+}
+
+func (f *fakeConfig) AgySaveToken(raw, account string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("agytoken")
@@ -541,7 +750,7 @@ func (f *fakeConfig) AgySaveToken(raw string) error {
 	return nil
 }
 
-func (f *fakeConfig) AgyConnected() bool {
+func (f *fakeConfig) AgyConnected(account string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.connected
@@ -551,18 +760,8 @@ func (f *fakeConfig) AgyUpdateNow(context.Context) (settings.AgyUpdate, error) {
 	return f.agyUpdate, nil
 }
 
-func (f *fakeConfig) AgyIdentity() string {
+func (f *fakeConfig) AgyIdentity(account string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.identity
-}
-
-func (f *fakeConfig) AgyLogout() error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.record("agylogout")
-	f.token = ""
-	f.identity = ""
-	f.connected = false
-	return nil
 }

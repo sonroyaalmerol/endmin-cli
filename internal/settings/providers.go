@@ -50,9 +50,11 @@ const (
 // so a status row always names the binary a user has to install.
 const defaultAntigravityCommand = "agy"
 
+const errStoreRequired = "configops: the settings store is required"
+
 func (s *ConfigService) Providers() ([]ProviderStatus, error) {
 	if s.Store == nil {
-		return nil, fmt.Errorf("configops: the settings store is required")
+		return nil, fmt.Errorf(errStoreRequired)
 	}
 	cfg, err := s.Store.ModelConfig()
 	if err != nil {
@@ -100,8 +102,14 @@ func (s *ConfigService) Providers() ([]ProviderStatus, error) {
 }
 
 func (s *ConfigService) providerSource(name, envVar string) string {
-	if ok, _ := s.Store.SecretStatus(ProviderSecretName(name)); ok {
-		return sourceSecret
+	if s.Store != nil {
+		secretName := ProviderSecretName(name)
+		if account, ok, err := s.Store.Account(name, ""); err == nil && ok {
+			secretName = AccountSecretName(name, account.Slug)
+		}
+		if ok, _ := s.Store.SecretStatus(secretName); ok {
+			return sourceSecret
+		}
 	}
 	getenv := s.Getenv
 	if getenv == nil {
@@ -149,6 +157,10 @@ func (s *ConfigService) commandAvailable(command string) bool {
 }
 
 func (s *ConfigService) Login(provider, key string) error {
+	return s.LoginAccount(provider, DefaultAccount, key)
+}
+
+func (s *ConfigService) LoginAccount(provider, slug, key string) error {
 	value := strings.TrimSpace(key)
 	if value == "" {
 		return fmt.Errorf("configops: the %s key must not be empty", provider)
@@ -156,14 +168,97 @@ func (s *ConfigService) Login(provider, key string) error {
 	if !s.knownProvider(provider) {
 		return fmt.Errorf("configops: unknown provider %q", provider)
 	}
-	return s.Store.SetSecret(ProviderSecretName(provider), value)
+	if slug == "" {
+		slug = DefaultAccount
+	}
+	return s.Store.SetSecret(AccountSecretName(provider, slug), value)
+}
+
+type AccountStatus struct {
+	Slug      string
+	Name      string
+	Default   bool
+	Connected bool
+	Hint      string
+	BaseURL   string
+}
+
+func (s *ConfigService) Accounts(provider string) ([]AccountStatus, error) {
+	if s.Store == nil {
+		return nil, fmt.Errorf(errStoreRequired)
+	}
+	list, err := s.Store.AccountList(provider)
+	if err != nil {
+		return nil, err
+	}
+	current, hasDefault, err := s.Store.Account(provider, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AccountStatus, 0, len(list))
+	for _, account := range list {
+		status := AccountStatus{
+			Slug:    account.Slug,
+			Name:    account.Name,
+			Default: hasDefault && current.Slug == account.Slug,
+			BaseURL: account.BaseURL,
+		}
+		if provider == spec.ProviderAntigravity {
+			status.Connected = s.AgyConnected(account.Slug)
+			if status.Name == "" {
+				status.Name = s.AgyIdentity(account.Slug)
+			}
+		} else {
+			status.Connected, status.Hint = s.Store.SecretStatus(AccountSecretName(provider, account.Slug))
+		}
+		out = append(out, status)
+	}
+	return out, nil
+}
+
+func (s *ConfigService) SetDefaultAccount(provider, slug string) error {
+	if !s.knownProvider(provider) {
+		return fmt.Errorf("configops: unknown provider %q", provider)
+	}
+	return s.Store.SetDefaultAccount(provider, slug)
+}
+
+func (s *ConfigService) RenameAccount(provider, oldSlug, newSlug string) error {
+	if !s.knownProvider(provider) {
+		return fmt.Errorf("configops: unknown provider %q", provider)
+	}
+	return s.Store.RenameAccount(provider, oldSlug, newSlug)
+}
+
+func (s *ConfigService) ForgetAccount(provider, slug string) error {
+	if !s.knownProvider(provider) {
+		return fmt.Errorf("configops: unknown provider %q", provider)
+	}
+	if provider == spec.ProviderAntigravity {
+		if err := s.AgyLogout(slug); err != nil {
+			return err
+		}
+	}
+	return s.Store.ForgetAccount(provider, slug)
 }
 
 func (s *ConfigService) Logout(provider string) error {
 	if !s.knownProvider(provider) {
 		return fmt.Errorf("configops: unknown provider %q", provider)
 	}
-	return s.Store.DeleteSecret(ProviderSecretName(provider))
+	accounts, err := s.Store.AccountList(provider)
+	if err != nil {
+		return err
+	}
+	if len(accounts) == 0 {
+		return s.Store.DeleteSecret(ProviderSecretName(provider))
+	}
+	for _, account := range accounts {
+		if err := s.Store.ForgetAccount(provider, account.Slug); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *ConfigService) StoredProviders() ([]string, error) {
@@ -171,12 +266,20 @@ func (s *ConfigService) StoredProviders() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
 	out := []string{}
 	for name := range statuses {
-		provider, ok := strings.CutPrefix(name, "provider/")
+		provider, ok := strings.CutPrefix(name, secretPrefix)
 		if !ok || provider == "" {
 			continue
 		}
+		if head, _, cut := strings.Cut(provider, "/"); cut {
+			provider = head
+		}
+		if provider == "" || seen[provider] {
+			continue
+		}
+		seen[provider] = true
 		out = append(out, provider)
 	}
 	slices.Sort(out)
@@ -283,7 +386,7 @@ func (s *ConfigService) saveProvider(name string, provider spec.Provider) error 
 
 func (s *ConfigService) requireStore() error {
 	if s.Store == nil {
-		return fmt.Errorf("configops: the settings store is required")
+		return fmt.Errorf(errStoreRequired)
 	}
 	return nil
 }
@@ -371,7 +474,7 @@ func (s *ConfigService) defaults() {
 
 func (s *ConfigService) Settings() ([]Entry, error) {
 	if s.Store == nil {
-		return nil, fmt.Errorf("configops: the settings store is required")
+		return nil, fmt.Errorf(errStoreRequired)
 	}
 	return s.Store.Entries()
 }
@@ -382,7 +485,7 @@ func (s *ConfigService) Set(key, value string) error {
 		return fmt.Errorf("configops: unknown setting %q", key)
 	}
 	if s.Store == nil {
-		return fmt.Errorf("configops: the settings store is required")
+		return fmt.Errorf(errStoreRequired)
 	}
 	return s.Store.Set(key, value)
 }
@@ -392,7 +495,7 @@ func (s *ConfigService) Unset(key string) error {
 		return fmt.Errorf("configops: unknown setting %q", key)
 	}
 	if s.Store == nil {
-		return fmt.Errorf("configops: the settings store is required")
+		return fmt.Errorf(errStoreRequired)
 	}
 	return s.Store.Unset(key)
 }

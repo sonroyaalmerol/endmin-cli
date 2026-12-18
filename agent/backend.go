@@ -102,6 +102,7 @@ type RuntimeEnv struct {
 	Cwd      string
 	AddDirs  []string
 	Env      []string
+	Account  string
 	// AgentSpec is the agent definition the antigravity backend installs for
 	// this run. It lives here so the backend needs no reference to the workflow
 	// package that renders it, keeping the import graph acyclic.
@@ -314,7 +315,10 @@ func buildRegistry(deps BackendDeps, cfg spec.ModelConfig) *registryState {
 		case spec.ProviderKindAPI:
 			b = newAPIBackend(name, provider, cfg, deps.Policy, deps.AgentDir, deps.Secrets, deps.Doer, deps.APICatalog)
 		case spec.ProviderKindAntigravity:
-			agy := newAntigravityBackend(name, provider, cfg, deps.Policy, deps.AgyPath, deps.Runner)
+			agy := newAntigravityBackend(name, provider, cfg, deps.Policy, deps.AgentDir, deps.AgyPath, deps.Runner)
+			if source, ok := deps.Secrets.(llm.AccountSource); ok {
+				agy.accounts = source
+			}
 			agy.lookPath = lookPath
 			agy.catalogFunc = deps.AgyCatalog
 			b = agy

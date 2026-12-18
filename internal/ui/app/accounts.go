@@ -1,0 +1,559 @@
+package app
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+)
+
+const (
+	dialogAccounts = "accounts"
+
+	accountUsage      = "usage: /account [provider [account]]"
+	accountNamePrompt = "Account name"
+
+	accountDefaultFieldCount = 3
+
+	accountActionDefault = "default"
+	accountActionRename  = "rename"
+	accountActionSignIn  = "signin"
+	accountActionForget  = "forget"
+
+	levelInfo    = "info"
+	levelError   = "error"
+	levelWarning = "warning"
+	levelSuccess = "success"
+
+	accountsPrefix      = "accounts: "
+	accountActionPrefix = "account: "
+	unknownProviderMsg  = "unknown provider "
+)
+
+func (a *App) accountFor(provider string) string {
+	return a.accountChoice[provider]
+}
+
+func (a *App) accountFootSuffix() string {
+	provider, _, ok := splitModelID(a.model)
+	if !ok {
+		return ""
+	}
+	choice := a.accountFor(provider)
+	if choice == "" {
+		return ""
+	}
+	return " · " + provider + " " + choice + " (switched from " + a.defaultAccountSlug(provider) + ")"
+}
+
+func (a *App) defaultAccountSlug(provider string) string {
+	if svc := a.opts.Config; svc != nil {
+		if accounts, err := svc.Accounts(provider); err == nil {
+			if slug := defaultSlugOf(accounts); slug != "" {
+				return slug
+			}
+		}
+	}
+	return settings.DefaultAccount
+}
+
+func providerAccountLabel(status settings.AccountStatus) string {
+	if status.Name != "" {
+		return status.Name
+	}
+	return status.Slug
+}
+
+func defaultSlugOf(accounts []settings.AccountStatus) string {
+	for _, account := range accounts {
+		if account.Default {
+			return account.Slug
+		}
+	}
+	return ""
+}
+
+func accountBySlug(accounts []settings.AccountStatus, slug string) (settings.AccountStatus, bool) {
+	for _, account := range accounts {
+		if account.Slug == slug {
+			return account, true
+		}
+	}
+	return settings.AccountStatus{}, false
+}
+
+func findAccountByName(accounts []settings.AccountStatus, name string) (settings.AccountStatus, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return settings.AccountStatus{}, false
+	}
+	if strings.EqualFold(name, settings.DefaultAccount) {
+		for _, account := range accounts {
+			if account.Default {
+				return account, true
+			}
+		}
+	}
+	for _, account := range accounts {
+		if account.Slug == name {
+			return account, true
+		}
+	}
+	for _, account := range accounts {
+		if account.Name != "" && strings.EqualFold(account.Name, name) {
+			return account, true
+		}
+	}
+	return settings.AccountStatus{}, false
+}
+
+func accountListText(accounts []settings.AccountStatus) string {
+	labels := make([]string, 0, len(accounts))
+	for _, account := range accounts {
+		label := providerAccountLabel(account)
+		if account.Default && label != settings.DefaultAccount {
+			label += " (default)"
+		}
+		labels = append(labels, label)
+	}
+	return strings.Join(labels, ", ")
+}
+
+func (a *App) providerDisplayLabel(provider string) string {
+	if status, ok := a.knownProviderStatus(provider); ok {
+		return providerLabel(status)
+	}
+	return provider
+}
+
+func (a *App) knownProviderStatus(provider string) (settings.ProviderStatus, bool) {
+	svc := a.opts.Config
+	if svc == nil {
+		return settings.ProviderStatus{}, false
+	}
+	statuses, err := svc.Providers()
+	if err != nil {
+		return settings.ProviderStatus{}, false
+	}
+	for _, status := range statuses {
+		if status.Name == provider {
+			return status, true
+		}
+	}
+	return settings.ProviderStatus{}, false
+}
+
+func (a *App) useBackendAccount(provider, account string) error {
+	if a.opts.Backend == nil {
+		return nil
+	}
+	return a.opts.Backend.UseAccount(provider, account)
+}
+
+func (a *App) setAccountChoice(provider, account string) {
+	if account == "" || account == a.defaultAccountSlug(provider) {
+		delete(a.accountChoice, provider)
+		return
+	}
+	a.accountChoice[provider] = account
+}
+
+func (a *App) rechooseAccount(provider, from, to string) {
+	if a.accountChoice[provider] != from {
+		return
+	}
+	if to == "" {
+		delete(a.accountChoice, provider)
+	} else {
+		a.accountChoice[provider] = to
+	}
+	if err := a.useBackendAccount(provider, to); err != nil {
+		a.notice(levelError, accountActionPrefix+err.Error())
+	}
+}
+
+func (a *App) accountCommand(arg string) Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	fields := strings.Fields(arg)
+	if len(fields) > 0 && fields[0] == "--default" {
+		if len(fields) != accountDefaultFieldCount {
+			a.notice(levelWarning, accountUsage)
+			return nil
+		}
+		return a.defaultAccountCommand(fields[1], fields[2])
+	}
+	switch {
+	case len(fields) == 0:
+		a.openAccountProviders(nil)
+		return nil
+	case len(fields) == 1:
+		return a.openProviderAccounts(fields[0], nil)
+	default:
+		return a.useAccountNamed(fields[0], fields[1])
+	}
+}
+
+func (a *App) openAccountProviders(back func() Cmd) {
+	svc := a.opts.Config
+	if svc == nil {
+		a.configUnavailable()
+		return
+	}
+	statuses, err := svc.Providers()
+	if err != nil {
+		a.notice(levelError, accountsPrefix+err.Error())
+		return
+	}
+	sortProviderStatuses(statuses)
+	items := make([]DialogItem, 0, len(statuses))
+	for _, status := range statuses {
+		accounts, err := svc.Accounts(status.Name)
+		if err != nil || len(accounts) == 0 {
+			continue
+		}
+		items = append(items, DialogItem{
+			ID:     status.Name,
+			Label:  providerLabel(status),
+			Tag:    "[" + status.Name + "]",
+			Value:  accountListText(accounts),
+			Doc:    "Choose an account of " + providerLabel(status) + ".",
+			Search: status.Name + " " + status.Label,
+		})
+	}
+	if len(items) == 0 {
+		a.notice("info", "no provider has an account yet")
+		return
+	}
+	a.chooseDialog(dialogAccounts, "Accounts", items, true, false, func(item DialogItem) Cmd {
+		return a.openProviderAccounts(item.ID, back)
+	})
+	a.pick.onClose = back
+}
+
+func (a *App) openProviderAccounts(provider string, back func() Cmd) Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	status, ok := a.knownProviderStatus(provider)
+	if !ok {
+		a.notice(levelWarning, unknownProviderMsg+provider)
+		return nil
+	}
+	accounts, err := svc.Accounts(provider)
+	if err != nil {
+		a.notice(levelError, accountsPrefix+err.Error())
+		return nil
+	}
+	selected := a.accountFor(provider)
+	if selected == "" {
+		selected = defaultSlugOf(accounts)
+	}
+	items := make([]DialogItem, 0, len(accounts))
+	for _, account := range accounts {
+		items = append(items, accountDialogItem(account, selected))
+	}
+	label := providerLabel(status)
+	a.chooseDialog(dialogAccounts, "Accounts: "+label, items, true, false, func(item DialogItem) Cmd {
+		account, ok := accountBySlug(accounts, item.ID)
+		if !ok {
+			return nil
+		}
+		return a.pickAccount(provider, account, back)
+	})
+	a.pick.keys = a.accountKeys(provider, back)
+	a.pick.onClose = back
+	if sel := a.topSelector(); sel != nil {
+		sel.SetEmpty("no accounts yet · ctrl+a adds one")
+		if selected != "" {
+			sel.SetCursorID(selected)
+		}
+	}
+	return nil
+}
+
+func accountDialogItem(account settings.AccountStatus, selected string) DialogItem {
+	label := providerAccountLabel(account)
+	item := DialogItem{
+		ID:      account.Slug,
+		Label:   label,
+		Current: account.Slug == selected,
+		Search:  account.Slug + " " + account.Name,
+	}
+	if account.Name != "" && account.Name != account.Slug {
+		item.Tag = "[" + account.Slug + "]"
+	}
+	var parts []string
+	if account.Default && label != settings.DefaultAccount {
+		parts = append(parts, "default")
+	}
+	if account.Hint != "" {
+		parts = append(parts, account.Hint)
+	}
+	if !account.Connected {
+		parts = append(parts, "not connected")
+	}
+	if account.BaseURL != "" {
+		parts = append(parts, "models: "+account.BaseURL)
+	}
+	item.Value = strings.Join(parts, " · ")
+	doc := "Account " + account.Slug
+	if account.Name != "" {
+		doc = account.Name + " · account " + account.Slug
+	}
+	if account.Default && label != settings.DefaultAccount {
+		doc += " · default"
+	}
+	if account.Connected {
+		doc += " · connected"
+	} else {
+		doc += " · not connected"
+	}
+	if account.BaseURL != "" {
+		doc += " · " + account.BaseURL
+	}
+	item.Doc = doc
+	return item
+}
+
+func (a *App) accountKeys(provider string, back func() Cmd) []pickKey {
+	return []pickKey{
+		{key: "ctrl+a", label: "add account", do: func() Cmd { return a.addAccount(provider, "") }},
+		{key: "ctrl+d", label: "make default", do: func() Cmd { return a.accountAction(provider, accountActionDefault, back) }},
+		{key: "ctrl+r", label: "rename", do: func() Cmd { return a.accountAction(provider, accountActionRename, back) }},
+		{key: "ctrl+l", label: "sign in again", do: func() Cmd { return a.accountAction(provider, accountActionSignIn, back) }},
+		{key: "ctrl+x", label: "forget", do: func() Cmd { return a.accountAction(provider, accountActionForget, back) }},
+	}
+}
+
+func (a *App) accountAction(provider, action string, back func() Cmd) Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	sel := a.topSelector()
+	if sel == nil {
+		return nil
+	}
+	item, ok := sel.Selected()
+	if !ok {
+		a.notice("info", "no accounts to change")
+		return nil
+	}
+	slug := item.ID
+	reopen := func() Cmd { return a.openProviderAccounts(provider, back) }
+	switch action {
+	case accountActionDefault:
+		return a.makeDefaultAccount(provider, slug, reopen)
+	case accountActionRename:
+		a.renameAccountPrompt(provider, slug, back)
+		return nil
+	case accountActionSignIn:
+		return a.signInAccount(provider, slug)
+	case accountActionForget:
+		if err := svc.ForgetAccount(provider, slug); err != nil {
+			a.notice(levelError, accountsPrefix+err.Error())
+			return reopen()
+		}
+		a.rechooseAccount(provider, slug, "")
+		a.notice(levelSuccess, "forgot the "+slug+" account of "+a.providerDisplayLabel(provider))
+		return reopen()
+	}
+	return nil
+}
+
+func (a *App) renameAccountPrompt(provider, slug string, back func() Cmd) {
+	reopen := func() Cmd { return a.openProviderAccounts(provider, back) }
+	a.ask("New name for "+slug, false, "", func(value string) Cmd {
+		svc := a.opts.Config
+		newSlug := settings.AccountSlug(value)
+		if msg := a.checkAccountSlug(svc, provider, newSlug, slug); msg != "" {
+			a.notice(levelWarning, msg)
+			return reopen()
+		}
+		if newSlug == slug {
+			return reopen()
+		}
+		if err := svc.RenameAccount(provider, slug, newSlug); err != nil {
+			a.notice(levelError, accountsPrefix+err.Error())
+			return reopen()
+		}
+		a.rechooseAccount(provider, slug, newSlug)
+		a.notice(levelSuccess, "renamed "+slug+" to "+newSlug)
+		return reopen()
+	})
+}
+
+func (a *App) checkAccountSlug(svc Config, provider, slug, ignore string) string {
+	if slug == "" {
+		return "the account name must hold letters or numbers"
+	}
+	if slug == ignore {
+		return ""
+	}
+	accounts, err := svc.Accounts(provider)
+	if err != nil {
+		return ""
+	}
+	if slices.ContainsFunc(accounts, func(account settings.AccountStatus) bool { return account.Slug == slug }) {
+		return "there is already an account named " + slug
+	}
+	return ""
+}
+
+func (a *App) makeDefaultAccount(provider, slug string, reopen func() Cmd) Cmd {
+	svc := a.opts.Config
+	if err := svc.SetDefaultAccount(provider, slug); err != nil {
+		a.notice(levelError, accountsPrefix+err.Error())
+		return reopen()
+	}
+	a.rechooseAccount(provider, slug, "")
+	a.notice(levelSuccess, slug+" is now the default account of "+a.providerDisplayLabel(provider))
+	return reopen()
+}
+
+func (a *App) pickAccount(provider string, account settings.AccountStatus, back func() Cmd) Cmd {
+	backendArg := account.Slug
+	if account.Default {
+		backendArg = ""
+	}
+	if err := a.useBackendAccount(provider, backendArg); err != nil {
+		a.notice(levelError, accountActionPrefix+err.Error())
+		return nil
+	}
+	a.setAccountChoice(provider, backendArg)
+	a.notice(levelSuccess, "using "+a.providerDisplayLabel(provider)+" "+providerAccountLabel(account))
+	cmds := []Cmd{a.loadModels(), a.refreshQuota(false, false)}
+	if back != nil {
+		cmds = append(cmds, back())
+	}
+	return Batch(cmds...)
+}
+
+func (a *App) accountNamed(provider, name string) (settings.AccountStatus, bool) {
+	if _, ok := a.knownProviderStatus(provider); !ok {
+		a.notice(levelWarning, unknownProviderMsg+provider)
+		return settings.AccountStatus{}, false
+	}
+	accounts, err := a.opts.Config.Accounts(provider)
+	if err != nil {
+		a.notice(levelError, accountsPrefix+err.Error())
+		return settings.AccountStatus{}, false
+	}
+	account, ok := findAccountByName(accounts, name)
+	if !ok {
+		a.notice(levelWarning, "no account "+name+" for "+provider)
+		return settings.AccountStatus{}, false
+	}
+	return account, true
+}
+
+func (a *App) useAccountNamed(provider, name string) Cmd {
+	account, ok := a.accountNamed(provider, name)
+	if !ok {
+		return nil
+	}
+	return a.pickAccount(provider, account, nil)
+}
+
+func (a *App) defaultAccountCommand(provider, name string) Cmd {
+	account, ok := a.accountNamed(provider, name)
+	if !ok {
+		return nil
+	}
+	return a.makeDefaultAccount(provider, account.Slug, func() Cmd { return nil })
+}
+
+func (a *App) modelAccountAction() Cmd {
+	sel := a.topSelector()
+	if sel == nil {
+		return nil
+	}
+	item, ok := sel.Selected()
+	model := item.ID
+	if !ok || model == autoModelID {
+		model = a.model
+	}
+	provider, _, paired := splitModelID(model)
+	if !paired {
+		a.notice(levelWarning, "pick a model to choose its provider's account")
+		return nil
+	}
+	back := func() Cmd {
+		a.openModelSelector()
+		return nil
+	}
+	return a.openProviderAccounts(provider, back)
+}
+
+func (a *App) addAccount(provider, name string) Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	if strings.TrimSpace(name) == "" {
+		a.ask(accountNamePrompt, false, "", func(value string) Cmd {
+			return a.startNewAccount(provider, value)
+		})
+		return nil
+	}
+	return a.startNewAccount(provider, name)
+}
+
+func (a *App) startNewAccount(provider, name string) Cmd {
+	svc := a.opts.Config
+	slug := settings.AccountSlug(name)
+	if msg := a.checkAccountSlug(svc, settings.SignInProvider(provider), slug, ""); msg != "" {
+		a.notice(levelWarning, msg)
+		return nil
+	}
+	return a.signInAccount(provider, slug)
+}
+
+func (a *App) signInAccount(provider, slug string) Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	accountProvider := settings.SignInProvider(provider)
+	if ways := settings.SignInWays(svc.SignIns(), provider); len(ways) > 0 {
+		return a.signInTo(ways, slug)
+	}
+	if accountProvider == agyProvider {
+		return a.agyToken(slug)
+	}
+	return a.askAPIKey(accountProvider, slug)
+}
+
+func (a *App) askAPIKey(provider, slug string) Cmd {
+	svc := a.opts.Config
+	label := provider
+	env := ""
+	if status, ok := a.knownProviderStatus(provider); ok {
+		label = providerLabel(status)
+		env = status.EnvVar
+	}
+	state := askState{
+		prompt: label + " API key",
+		secret: true,
+		onSubmit: func(key string) Cmd {
+			return func() Msg {
+				if err := svc.LoginAccount(provider, slug, key); err != nil {
+					return configResultMsg{level: "error", text: "login: " + err.Error()}
+				}
+				text := "logged in to " + label
+				if slug != "" && slug != settings.DefaultAccount {
+					text += " as " + slug
+				}
+				return configResultMsg{level: "success", text: text, next: a.loadModels}
+			}
+		},
+	}
+	if env != "" {
+		state.hint = "$" + env
+	}
+	return a.openAsk(state, "")
+}

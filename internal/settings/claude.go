@@ -16,12 +16,19 @@ import (
 type claudeOAuth struct {
 	s       *ConfigService
 	attempt *anthropic.SignIn
+	account string
 }
 
 func (*claudeOAuth) Name() string  { return spec.ProviderClaudeOAuth }
 func (*claudeOAuth) Label() string { return "Claude subscription" }
 func (*claudeOAuth) Todo() (string, bool) {
 	return "Sign in there, copy the code it shows and paste it here.", false
+}
+
+func (l *claudeOAuth) For(account string) SignIn {
+	bound := *l
+	bound.account = account
+	return &bound
 }
 
 func (l *claudeOAuth) Start(context.Context) (string, error) {
@@ -41,7 +48,7 @@ func (l *claudeOAuth) Complete(ctx context.Context, code string) (SignedIn, erro
 	if err != nil {
 		return SignedIn{}, err
 	}
-	if err := l.s.Store.SetGrant(spec.ProviderClaudeOAuth, grant); err != nil {
+	if err := l.s.Store.SetGrant(spec.ProviderClaudeOAuth, l.account, grant); err != nil {
 		return SignedIn{}, err
 	}
 	return SignedIn{}, nil
@@ -62,7 +69,10 @@ func (*claudeOAuth) Explain(err error) string {
 }
 
 // claudeOAuthToken signs in with an existing Claude OAuth token.
-type claudeOAuthToken struct{ s *ConfigService }
+type claudeOAuthToken struct {
+	s       *ConfigService
+	account string
+}
 
 func (*claudeOAuthToken) Name() string  { return spec.ProviderClaudeOAuth + "-token" }
 func (*claudeOAuthToken) Label() string { return "Claude OAuth token" }
@@ -72,12 +82,18 @@ func (*claudeOAuthToken) Todo() (string, bool) {
 
 func (*claudeOAuthToken) Start(context.Context) (string, error) { return "https://claude.ai/", nil }
 
+func (l *claudeOAuthToken) For(account string) SignIn {
+	bound := *l
+	bound.account = account
+	return &bound
+}
+
 func (l *claudeOAuthToken) Complete(_ context.Context, code string) (SignedIn, error) {
 	token := strings.TrimSpace(code)
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
 		return SignedIn{}, fmt.Errorf("%w: it is not a single token", anthropic.ErrDenied)
 	}
-	if err := l.s.Login(spec.ProviderClaudeOAuth, token); err != nil {
+	if err := l.s.LoginAccount(spec.ProviderClaudeOAuth, l.account, token); err != nil {
 		return SignedIn{}, err
 	}
 	return SignedIn{}, nil

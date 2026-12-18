@@ -16,6 +16,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestAuthCodeURL(t *testing.T) {
@@ -322,14 +325,14 @@ func TestAgyCompleteWritesToken(t *testing.T) {
 	if !strings.HasPrefix(url, AgyAuthURL+"?") {
 		t.Fatalf("authorize url = %q", url)
 	}
-	got, err := s.AgyComplete(context.Background(), "code")
+	got, err := s.AgyComplete(context.Background(), "code", "")
 	if err != nil {
 		t.Fatalf("AgyComplete: %v", err)
 	}
 	if got != email {
 		t.Fatalf("email = %q, want %q", got, email)
 	}
-	path := AgyTokenPath(s.Home)
+	path := agent.AgyAccountTokenPath(s.AgentDir, DefaultAccount)
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("stat token: %v", err)
@@ -337,10 +340,10 @@ func TestAgyCompleteWritesToken(t *testing.T) {
 	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("token mode = %04o, want 0600", info.Mode().Perm())
 	}
-	if identity := s.AgyIdentity(); identity != email {
+	if identity := s.AgyIdentity(""); identity != email {
 		t.Fatalf("identity = %q, want %q", identity, email)
 	}
-	if _, err := s.AgyComplete(context.Background(), "code"); err == nil {
+	if _, err := s.AgyComplete(context.Background(), "code", ""); err == nil {
 		t.Fatal("AgyComplete accepted a second completion")
 	}
 }
@@ -353,7 +356,7 @@ func TestAgyCompleteRejectsARejectedCode(t *testing.T) {
 	s.exchange = func(context.Context, AgyDoer, AgyCredentials, string, string) (AgyTokenFile, error) {
 		return AgyTokenFile{}, ErrAgyCodeRejected
 	}
-	if _, err := s.AgyComplete(context.Background(), "code"); !errors.Is(err, ErrAgyCodeRejected) {
+	if _, err := s.AgyComplete(context.Background(), "code", ""); !errors.Is(err, ErrAgyCodeRejected) {
 		t.Fatalf("AgyComplete error = %v", err)
 	}
 	if s.AgyLoginAvailable() && s.pending != nil {
@@ -367,19 +370,19 @@ func TestAgyLogoutRemovesTheToken(t *testing.T) {
 	if _, err := s.AgyStart(); err != nil {
 		t.Fatalf("AgyStart: %v", err)
 	}
-	if _, err := s.AgyComplete(context.Background(), "code"); err != nil {
+	if _, err := s.AgyComplete(context.Background(), "code", ""); err != nil {
 		t.Fatalf("AgyComplete: %v", err)
 	}
-	if err := s.AgyLogout(); err != nil {
+	if err := s.AgyLogout(""); err != nil {
 		t.Fatalf("AgyLogout: %v", err)
 	}
-	if _, err := os.Stat(AgyTokenPath(s.Home)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(agent.AgyAccountTokenPath(s.AgentDir, DefaultAccount)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("token still exists: %v", err)
 	}
-	if err := s.AgyLogout(); err != nil {
+	if err := s.AgyLogout(""); err != nil {
 		t.Fatalf("second AgyLogout: %v", err)
 	}
-	if identity := s.AgyIdentity(); identity != "" {
+	if identity := s.AgyIdentity(""); identity != "" {
 		t.Fatalf("identity after logout = %q", identity)
 	}
 }
@@ -398,37 +401,37 @@ func TestAgySaveToken(t *testing.T) {
 	if s.AgyLoginAvailable() {
 		t.Fatal("AgyLoginAvailable = true without a source")
 	}
-	if err := s.AgySaveToken("   "); err == nil {
+	if err := s.AgySaveToken("   ", ""); err == nil {
 		t.Fatal("AgySaveToken accepted an empty token")
 	}
-	if err := s.AgySaveToken(strings.Repeat("x", maxAgyToken+1)); err == nil {
+	if err := s.AgySaveToken(strings.Repeat("x", maxAgyToken+1), ""); err == nil {
 		t.Fatal("AgySaveToken accepted an oversized token")
 	}
-	if err := s.AgySaveToken("  pasted-token  "); err != nil {
+	if err := s.AgySaveToken("  pasted-token  ", ""); err != nil {
 		t.Fatalf("AgySaveToken: %v", err)
 	}
-	data, err := os.ReadFile(AgyTokenPath(s.Home))
+	data, err := os.ReadFile(agent.AgyAccountTokenPath(s.AgentDir, DefaultAccount))
 	if err != nil {
 		t.Fatalf("read token: %v", err)
 	}
 	if string(data) != "pasted-token" {
 		t.Fatalf("token = %q", data)
 	}
-	info, err := os.Stat(AgyTokenPath(s.Home))
+	info, err := os.Stat(agent.AgyAccountTokenPath(s.AgentDir, DefaultAccount))
 	if err != nil {
 		t.Fatalf("stat token: %v", err)
 	}
 	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("token mode = %04o, want 0600", info.Mode().Perm())
 	}
-	if err := s.AgyLogout(); err != nil {
+	if err := s.AgyLogout(""); err != nil {
 		t.Fatalf("AgyLogout: %v", err)
 	}
 }
 
 func TestAgyIdentityNeedsAToken(t *testing.T) {
 	s := newAgyService(t)
-	if identity := s.AgyIdentity(); identity != "" {
+	if identity := s.AgyIdentity(""); identity != "" {
 		t.Fatalf("identity = %q, want empty", identity)
 	}
 }
@@ -441,7 +444,7 @@ func TestAgyCompleteWrapsExchangeErrors(t *testing.T) {
 	s.exchange = func(context.Context, AgyDoer, AgyCredentials, string, string) (AgyTokenFile, error) {
 		return AgyTokenFile{}, errors.New("dial tcp: timeout")
 	}
-	_, err := s.AgyComplete(context.Background(), "code")
+	_, err := s.AgyComplete(context.Background(), "code", "")
 	if !errors.Is(err, errAgyNetwork) {
 		t.Fatalf("error = %v, want the network sentinel", err)
 	}
@@ -452,23 +455,49 @@ func TestAgyCompleteWrapsExchangeErrors(t *testing.T) {
 
 func TestAgyConnected(t *testing.T) {
 	s := newAgyService(t)
-	if s.AgyConnected() {
+	if s.AgyConnected("") {
 		t.Fatal("AgyConnected = true without a token")
 	}
-	if err := s.AgySaveToken("pasted-token"); err != nil {
+	if err := s.AgySaveToken("pasted-token", ""); err != nil {
 		t.Fatalf("AgySaveToken: %v", err)
 	}
-	if !s.AgyConnected() {
+	if !s.AgyConnected("") {
 		t.Fatal("AgyConnected = false after pasting a token")
 	}
-	if identity := s.AgyIdentity(); identity != "" {
+	if identity := s.AgyIdentity(""); identity != "" {
 		t.Fatalf("identity = %q, want empty for a pasted token", identity)
 	}
-	if err := s.AgyLogout(); err != nil {
+	if err := s.AgyLogout(""); err != nil {
 		t.Fatalf("AgyLogout: %v", err)
 	}
-	if s.AgyConnected() {
+	if s.AgyConnected("") {
 		t.Fatal("AgyConnected = true after logout")
+	}
+}
+
+func TestAgySignInBindsToAnAccount(t *testing.T) {
+	s := newAgyService(t)
+	email := "work@example.test"
+	stubAgyExchange(t, s, identityToken(t, email))
+	login := agyLogin{s: s}.For("work")
+	if _, err := login.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := login.Complete(context.Background(), "code"); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if _, err := os.Stat(agent.AgyAccountTokenPath(s.AgentDir, "work")); err != nil {
+		t.Fatalf("stat work token: %v", err)
+	}
+	if got := s.AgyIdentity("work"); got != email {
+		t.Fatalf("work identity = %q, want %q", got, email)
+	}
+	if s.AgyConnected(DefaultAccount) {
+		t.Fatal("AgyConnected(default) = true after signing in only work")
+	}
+	account, ok, err := s.Store.Account(spec.ProviderAntigravity, "work")
+	if err != nil || !ok || account.Name != email || account.Kind != AccountKindGrant {
+		t.Fatalf("work account = %+v, %v, %v, want grant named %q", account, ok, err, email)
 	}
 }
 

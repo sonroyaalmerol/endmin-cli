@@ -223,6 +223,14 @@ func (a *App) handleEvent(ev core.Event) {
 		if value, ok := data.(modelUpdateData); ok && value.Model != "" {
 			a.applyActiveModel(ev.SessionID, value.Model)
 		}
+	case eventAccountUpdate:
+		if value, ok := data.(accountUpdateData); ok && value.Provider != "" {
+			if value.Reason != "" {
+				a.notice(levelInfo, fmt.Sprintf("switched %s account %s → %s: %s", value.Provider, value.From, value.Account, value.Reason))
+			} else {
+				a.setAccountChoice(value.Provider, value.Account)
+			}
+		}
 	case eventEffortUpdate:
 		if value, ok := data.(effortUpdateData); ok && value.Effort != "" {
 			a.effort = value.Effort
@@ -376,6 +384,7 @@ const (
 	eventStageUpdate        = "stage_update"
 	eventWorkflowUpdate     = "workflow_update"
 	eventModelUpdate        = "model_update"
+	eventAccountUpdate      = "account_update"
 	eventEffortUpdate       = "effort_update"
 	eventToolsUpdate        = "tools_update"
 	eventPolicyViolation    = "policy_violation"
@@ -478,6 +487,13 @@ type sessionUpdateData struct {
 
 type modelUpdateData struct {
 	Model string `json:"model"`
+}
+
+type accountUpdateData struct {
+	Provider string `json:"provider"`
+	Account  string `json:"account"`
+	From     string `json:"from,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 type effortUpdateData struct {
@@ -651,6 +667,8 @@ func decode(ev core.Event) any {
 		return decodeInto[sessionUpdateData](raw, fallback)
 	case eventModelUpdate:
 		return decodeInto[modelUpdateData](raw, fallback)
+	case eventAccountUpdate:
+		return decodeInto[accountUpdateData](raw, fallback)
 	case eventEffortUpdate:
 		return decodeInto[effortUpdateData](raw, fallback)
 	case eventToolsUpdate:

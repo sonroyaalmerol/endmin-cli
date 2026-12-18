@@ -63,6 +63,9 @@ const (
 	// the token budget the provider reports. It matches llm's prompt rule of
 	// thumb so the two packages agree on a prompt's size.
 	bytesPerToken = 4
+
+	sessionUpdateLogMessage = "apiagent: session update"
+	errorAttribute          = "error"
 )
 
 var (
@@ -74,6 +77,7 @@ var (
 
 type APIOptions struct {
 	Client        Completer
+	Accounts      llm.AccountSource
 	Models        []string
 	Default       string
 	MaxTurns      int
@@ -849,7 +853,7 @@ func (s *session) compactHistory(ctx context.Context, size int64, trigger string
 		// gone. ACP cannot rewind a model's context, so the host re-injects the
 		// persistent memory on the next prompt or tool result instead.
 		if err := s.emit(compactionUpdate{SessionUpdate: acp.UpdateCompaction, CompactionUpdate: acp.CompactionUpdate{Generation: uint64(generation)}}); err != nil && s.logger != nil {
-			s.logger.Debug("apiagent: session update", "error", err)
+			s.logger.Debug(sessionUpdateLogMessage, errorAttribute, err)
 		}
 		s.announceCompaction(ctx, trigger, tokensBefore, tokensAfter, messagesBefore, messagesAfter)
 	}
@@ -1124,7 +1128,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 				usage.Meta.CacheExpiresAt = expiresAt.UnixMilli()
 			}
 			if err := s.emit(usageUpdate{SessionUpdate: acp.UpdateUsage, UsageUpdate: usage}); err != nil {
-				s.logger.Debug("apiagent: session update", "error", err)
+				s.logger.Debug(sessionUpdateLogMessage, errorAttribute, err)
 			}
 		}
 		calls := s.normalizeCalls(response.ToolCalls)
@@ -1152,7 +1156,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			for _, msg := range msgs {
 				s.appendUser(msg, nil)
 				if err := s.emit(messageChunk{SessionUpdate: acp.UpdateUserMessageChunk, Content: acp.TextBlock(msg)}); err != nil {
-					s.logger.Debug("apiagent: session update", "error", err)
+					s.logger.Debug(sessionUpdateLogMessage, errorAttribute, err)
 				}
 			}
 		}
@@ -1179,6 +1183,10 @@ func (s *session) pullSteering(ctx context.Context) []string {
 	return result.Messages
 }
 
+type partialCompletionError struct{ err error }
+
+func (e *partialCompletionError) Error() string { return "partial completion" }
+
 func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, messages []llm.Message, tools []llm.ToolSpec, effort, model string, size int64) (llm.ChatResponse, string, error) {
 	attempts := make([]failover.Attempt, 0, 1)
 	compacted := false
@@ -1187,7 +1195,7 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 		if !ok {
 			return llm.ChatResponse{}, model, fmt.Errorf("the model %q must be provider/model", model)
 		}
-		response, partial, err := s.complete(ctx, opts.Client, llm.ChatRequest{
+		request := llm.ChatRequest{
 			Provider:        provider,
 			Model:           id,
 			Messages:        messages,
@@ -1198,7 +1206,30 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 			// provider can cache.
 			CacheKey:       s.cacheKey(provider),
 			CacheRetention: opts.retention(model),
+		}
+		var response llm.ChatResponse
+		err := failover.WalkAccounts(ctx, failover.AccountWalkOptions{
+			Provider: provider,
+			Model:    model,
+			Source:   opts.Accounts,
+			Metrics:  s.recorder(),
+			Try: func(attemptCtx context.Context, _ string) error {
+				var partial bool
+				var completeErr error
+				response, partial, completeErr = s.complete(attemptCtx, opts.Client, request)
+				if completeErr != nil && partial {
+					return &partialCompletionError{err: completeErr}
+				}
+				return completeErr
+			},
+			OnSwitch: func(from, to, reason string) {
+				s.setAccount(provider, from, to, reason)
+			},
 		})
+		var partialErr *partialCompletionError
+		if errors.As(err, &partialErr) {
+			return llm.ChatResponse{}, model, partialErr.err
+		}
 		if err == nil {
 			return response, model, nil
 		}
@@ -1216,17 +1247,9 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 			messages = s.compactHistory(ctx, size, "overflow")
 			continue
 		}
-		// Text already reached the client. Retrying would interleave a second
-		// reply with the first, so the error goes straight back instead.
-		if partial {
-			return llm.ChatResponse{}, model, err
-		}
-		reason := failover.Label(kind)
-		if reason == "" {
-			reason = err.Error()
-		}
+		reason, message := failover.FailureText(err, kind)
 		s.ledger.Mark(model, kind, retryAfterHint(err))
-		attempts = append(attempts, failover.Attempt{Model: model, Reason: reason})
+		attempts = append(attempts, failover.Attempt{Model: model, Reason: message})
 		next, ok := s.nextFallback()
 		if !ok {
 			return llm.ChatResponse{}, model, &failover.ExhaustedError{Slot: "model", Attempts: attempts}
@@ -1273,10 +1296,22 @@ func (s *session) switchModel(previous, next, reason string) {
 		SessionUpdate: acp.UpdateConfigOption,
 		ConfigOptions: []acp.ConfigOption{{ID: modelConfigID, CurrentValue: next}},
 	}); err != nil {
-		s.logger.Debug("apiagent: session update", "error", err)
+		s.logger.Debug(sessionUpdateLogMessage, errorAttribute, err)
 	}
 	if err := s.emitMessage(fmt.Sprintf("Switched to %s (%s: %s)", next, previous, reason)); err != nil {
-		s.logger.Debug("apiagent: session update", "error", err)
+		s.logger.Debug(sessionUpdateLogMessage, errorAttribute, err)
+	}
+}
+
+func (s *session) setAccount(provider, from, to, reason string) {
+	if err := s.emit(acp.AccountUpdate{
+		SessionUpdate: acp.UpdateAccount,
+		Provider:      provider,
+		Account:       to,
+		From:          from,
+		Reason:        reason,
+	}); err != nil {
+		s.logger.Debug(sessionUpdateLogMessage, errorAttribute, err)
 	}
 }
 
@@ -1404,7 +1439,7 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 		Status:        acp.ToolStatusInProgress,
 		RawInput:      input,
 	}); err != nil {
-		s.logger.Debug("apiagent: session update", "error", err)
+		s.logger.Debug(sessionUpdateLogMessage, errorAttribute, err)
 	}
 	result, err := binding.link.call(ctx, call.Name, args, binding.parallel)
 	if err != nil {
@@ -1498,7 +1533,7 @@ func (s *session) emitToolResult(id, title, kind string, input json.RawMessage, 
 		}},
 	})
 	if err != nil {
-		s.logger.Debug("apiagent: session update", "error", err)
+		s.logger.Debug(sessionUpdateLogMessage, errorAttribute, err)
 	}
 }
 

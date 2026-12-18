@@ -73,7 +73,7 @@ func (d Deps) ready() []string {
 	}
 	var out []string
 	for _, status := range statuses {
-		if status.Name == spec.ProviderAntigravity && !d.Config.AgyConnected() {
+		if status.Name == spec.ProviderAntigravity && !d.Config.AgyConnected("") {
 			continue // agy is here, but nobody is signed in to it
 		}
 		if status.Configured {
@@ -104,8 +104,9 @@ func (d Deps) models() setup.Task {
 }
 
 const (
-	signInPrefix = "sign-in:"
-	keyPrefix    = "key:"
+	signInPrefix    = "sign-in:"
+	signInAddPrefix = "sign-in-add:"
+	keyPrefix       = "key:"
 )
 
 // loginDocs explain each sign-in to someone who has not heard of it.
@@ -161,14 +162,6 @@ var keyPages = map[string]string{
 	"zai-coding-cn":          "https://open.bigmodel.cn/usercenter/apikeys",
 }
 
-// hasSignInFor says whether a provider can be reached by a sign-in way, either
-// its own or one that shares its prefix such as claude-oauth-token.
-func hasSignInFor(logins []settings.SignIn, provider string) bool {
-	return slices.ContainsFunc(logins, func(l settings.SignIn) bool {
-		return l.Name() == provider || strings.HasPrefix(l.Name(), provider+"-")
-	})
-}
-
 func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
 	statuses, err := d.Config.Providers()
 	if err != nil {
@@ -176,16 +169,51 @@ func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
 	}
 	logins := d.Config.SignIns()
 	var options []setup.Option
+	signInCount := 0
+	accountCounts := map[string]int{}
+	accountCount := func(provider string) (int, error) {
+		if count, ok := accountCounts[provider]; ok {
+			return count, nil
+		}
+		accounts, err := d.Config.Accounts(provider)
+		if err != nil {
+			return 0, err
+		}
+		accountCounts[provider] = len(accounts)
+		return len(accounts), nil
+	}
+	addOffered := map[string]bool{}
 	for _, login := range logins {
 		option := setup.Option{ID: signInPrefix + login.Name(), Label: login.Label(), Note: "sign in", Doc: loginDocs[login.Name()]}
 		if login.Name() == spec.ProviderAntigravity {
 			option.Note = "sign in, no key needed · recommended"
 		}
 		options = append(options, option)
+		signInCount++
+		provider := settings.SignInProvider(login.Name())
+		if addOffered[provider] {
+			continue
+		}
+		addOffered[provider] = true
+		count, err := accountCount(provider)
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			continue
+		}
+		label := failover.ProviderLabel(provider)
+		options = append(options, setup.Option{
+			ID:    signInAddPrefix + login.Name(),
+			Label: "Add another account",
+			Note:  "another account for " + label,
+			Doc:   "Keeps the " + label + " account you have and signs in to a second one. Pick it for a session with /account.",
+		})
+		signInCount++
 	}
 	for _, status := range statuses {
 		// OpenRouter's sign-in only makes a key, so one at hand can be pasted.
-		if status.Kind != spec.ProviderKindAPI || status.Name != spec.ProviderOpenRouter && hasSignInFor(logins, status.Name) {
+		if status.Kind != spec.ProviderKindAPI || status.Name != spec.ProviderOpenRouter && len(settings.SignInWays(logins, status.Name)) > 0 {
 			continue
 		}
 		note, paying := "API key · pay for use", " You pay "+status.Label+" for what its models do."
@@ -198,7 +226,7 @@ func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
 		doc := strings.TrimSpace(keyDocs[status.Name] + paying + " Make a key on its site and paste it: endmin tries it at once and keeps it from the models.")
 		options = append(options, setup.Option{ID: keyPrefix + status.Name, Label: status.Label, Note: note, Doc: doc})
 	}
-	options = grouped(options, len(logins))
+	options = grouped(options, signInCount)
 	picked, err := talk.Choose("How should endmin reach an AI model?", "endmin uses the AI of an account of yours. Not sure? Take the recommended one.", options)
 	if err != nil {
 		return err
@@ -210,6 +238,13 @@ func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
 			}
 		}
 	}
+	if name, ok := strings.CutPrefix(picked, signInAddPrefix); ok {
+		for _, login := range logins {
+			if login.Name() == name {
+				return d.addAccount(ctx, talk, login)
+			}
+		}
+	}
 	name := strings.TrimPrefix(picked, keyPrefix)
 	label := failover.ProviderLabel(name)
 	_, err = talk.Ask(setup.Question{
@@ -218,6 +253,29 @@ func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
 	}, func(key string) error {
 		talk.Doing("Trying the key")
 		return d.tryKey(ctx, name, strings.TrimSpace(key))
+	})
+	return err
+}
+
+func (d Deps) addAccount(ctx context.Context, talk *setup.Talk, login settings.SignIn) error {
+	provider := settings.SignInProvider(login.Name())
+	_, err := talk.Ask(setup.Question{
+		Kind:   setup.Text,
+		Prompt: "Account name",
+		Note:   "A short name such as work or me@example.com; it becomes the account's slug.",
+	}, func(name string) error {
+		slug := settings.AccountSlug(name)
+		if slug == "" {
+			return errors.New("enter a name with at least one letter or digit")
+		}
+		accounts, err := d.Config.Accounts(provider)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(accounts, func(account settings.AccountStatus) bool { return account.Slug == slug }) {
+			return fmt.Errorf("%s already has the account %q, pick another name", failover.ProviderLabel(provider), slug)
+		}
+		return signIn(ctx, talk, login.For(slug))
 	})
 	return err
 }

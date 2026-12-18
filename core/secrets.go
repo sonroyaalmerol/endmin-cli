@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -78,14 +79,30 @@ func newVault(h *Host) *secrets.Keeper {
 		providers[name] = provider
 	}
 	for name, provider := range providers {
+		keyName := name + "_api_key"
 		if provider.APIKeyEnv != "" {
-			keeper.Protect(name+"_api_key", os.Getenv(provider.APIKeyEnv))
+			keeper.Protect(keyName, os.Getenv(provider.APIKeyEnv))
 		}
 		if h.opts.Secrets == nil {
 			continue
 		}
 		if value, ok, err := h.opts.Secrets.Secret(settings.ProviderSecretName(name)); err == nil && ok {
-			keeper.Protect(name+"_api_key", value)
+			keeper.Protect(keyName, value)
+		}
+		source, ok := h.opts.Secrets.(llm.AccountSource)
+		if !ok {
+			continue
+		}
+		accounts, err := source.Accounts(name)
+		if err != nil {
+			continue
+		}
+		for _, account := range accounts {
+			value, ok, err := h.opts.Secrets.Secret(settings.AccountSecretName(name, account))
+			if err != nil || !ok {
+				continue
+			}
+			keeper.Protect(keyName, value)
 		}
 	}
 	return keeper

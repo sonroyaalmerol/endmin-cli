@@ -22,6 +22,7 @@ var localCommands = []commandDef{
 	{name: "/setup", desc: "set up models, GitHub, other devices and more"},
 	{name: "/settings", desc: "edit settings"},
 	{name: "/providers", desc: "show provider status"},
+	{name: "/account", desc: "choose the account of a provider"},
 	{name: "/usage", desc: "refresh plan quota in the footer"},
 	{name: "/login", desc: "store a provider API key"},
 	{name: "/logout", desc: "remove a stored API key"},

@@ -13,17 +13,6 @@ import (
 // cameBackMsg is what a sign-in page brought back by itself.
 type cameBackMsg struct{ link, code string }
 
-// signInWays are the ways to sign in to a provider.
-func signInWays(logins []settings.SignIn, provider string) []settings.SignIn {
-	var ways []settings.SignIn
-	for _, login := range logins {
-		if login.Name() == provider || strings.HasPrefix(login.Name(), provider+"-") {
-			ways = append(ways, login)
-		}
-	}
-	return ways
-}
-
 // signInItems has one entry for each provider that can be signed in to.
 func signInItems(logins []settings.SignIn) []DialogItem {
 	var items []DialogItem
@@ -33,7 +22,7 @@ func signInItems(logins []settings.SignIn) []DialogItem {
 			continue
 		}
 		label := login.Label()
-		if len(signInWays(logins, provider)) > 1 {
+		if len(settings.SignInWays(logins, provider)) > 1 {
 			label = failover.ProviderLabel(provider)
 		}
 		items = append(items, DialogItem{ID: provider, Label: "Sign in: " + label})
@@ -42,7 +31,10 @@ func signInItems(logins []settings.SignIn) []DialogItem {
 }
 
 // signInTo signs in to a provider, asking how when there are several ways.
-func (a *App) signInTo(ways []settings.SignIn) Cmd {
+func (a *App) signInTo(ways []settings.SignIn, account string) Cmd {
+	for i, way := range ways {
+		ways[i] = way.For(account)
+	}
 	if len(ways) == 1 {
 		return a.signIn(ways[0])
 	}

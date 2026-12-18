@@ -79,6 +79,7 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 		MaxTurns:  workerMaxTurns,
 		Deadline:  workerDeadline,
 		Metrics:   deps.Metrics,
+		OnAccount: deps.OnAccount,
 	}
 	if deps.Registry != nil {
 		base.Runnable = deps.Registry.Runnable
@@ -126,6 +127,9 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 			cfg := base
 			cfg.Client = llm.NewClient(models, llm.KeyResolver{Providers: models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}, deps.Doer, deps.ToModel)
 			cfg.Client.Metrics = deps.Metrics
+			if source, ok := deps.Secrets.(llm.AccountSource); ok {
+				cfg.Client.Accounts = source
+			}
 			cfg.Role, cfg.SystemPrompt = technicians.For(kinds...)
 			cfg.Models = worker.Chain(models, cfg.Role)
 			if len(cfg.Models) == 0 {
