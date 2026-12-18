@@ -115,6 +115,8 @@ var loginDocs = map[string]string{
 	spec.ProviderCloudflare + "-ops":    "The same models, and endmin may also work on your Cloudflare account when you ask: DNS, tunnels, Workers and the rest. Every change waits for your yes.",
 	spec.ProviderCloudflare:             "Uses Workers AI, the models on your Cloudflare account, with a sign-in in the browser instead of a token.",
 	spec.ProviderOpenRouter:             "One account for the models of many companies, some of them free. Signing in makes an API key for endmin, which you can see and revoke on OpenRouter; you pay OpenRouter for what the models do.",
+	spec.ProviderClaudeOAuth:            "Uses the Claude models of an Anthropic Claude subscription (Pro or Max). Signing in opens Claude's page: copy the code it shows and paste it here. No API key is needed.",
+	spec.ProviderClaudeOAuth + "-token": "Uses the Claude models of an Anthropic Claude subscription with an existing Claude OAuth token (sk-ant-oat…). The code `/login claude-oauth` signs in on Claude's page instead.",
 }
 
 // keyDocs say what each provider is, before what all of them have in common.
@@ -159,6 +161,14 @@ var keyPages = map[string]string{
 	"zai-coding-cn":          "https://open.bigmodel.cn/usercenter/apikeys",
 }
 
+// hasSignInFor says whether a provider can be reached by a sign-in way, either
+// its own or one that shares its prefix such as claude-oauth-token.
+func hasSignInFor(logins []settings.OAuthLogin, provider string) bool {
+	return slices.ContainsFunc(logins, func(l settings.OAuthLogin) bool {
+		return l.Name() == provider || strings.HasPrefix(l.Name(), provider+"-")
+	})
+}
+
 func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
 	statuses, err := d.Config.Providers()
 	if err != nil {
@@ -175,10 +185,7 @@ func (d Deps) addProvider(ctx context.Context, talk *setup.Talk) error {
 	}
 	for _, status := range statuses {
 		// OpenRouter's sign-in only makes a key, so one at hand can be pasted.
-		if status.Kind != spec.ProviderKindAPI || status.Name != spec.ProviderOpenRouter && slices.ContainsFunc(logins, func(l settings.OAuthLogin) bool {
-			provider, _, _ := strings.Cut(l.Name(), "-")
-			return provider == status.Name
-		}) {
+		if status.Kind != spec.ProviderKindAPI || status.Name != spec.ProviderOpenRouter && hasSignInFor(logins, status.Name) {
 			continue
 		}
 		note, paying := "API key · pay for use", " You pay "+status.Label+" for what its models do."

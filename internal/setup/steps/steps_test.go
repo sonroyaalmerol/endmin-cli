@@ -149,6 +149,75 @@ func TestModelsAreSetUpInOneGo(t *testing.T) {
 	}
 }
 
+func TestClaudeSignInWaysAreOfferedAndHideTheirKeyRow(t *testing.T) {
+	h := newHome(t, "no-such-gh")
+	if err := h.engine.Start(Models); err != nil {
+		t.Fatal(err)
+	}
+	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
+	byID := map[string]setup.Option{}
+	for _, o := range q.Options {
+		byID[o.ID] = o
+	}
+	for _, id := range []string{"sign-in:claude-oauth", "sign-in:claude-oauth-token"} {
+		opt, ok := byID[id]
+		if !ok {
+			t.Fatalf("option %q missing from %+v", id, q.Options)
+		}
+		if !strings.Contains(opt.Doc, "Claude subscription") {
+			t.Errorf("%s doc = %q, want it to explain the Claude subscription", id, opt.Doc)
+		}
+	}
+	if _, ok := byID["key:anthropic"]; !ok {
+		t.Errorf("the anthropic API-key option is missing: %+v", q.Options)
+	}
+	if _, ok := byID["key:openrouter"]; !ok {
+		t.Errorf("the openrouter API-key option is missing: %+v", q.Options)
+	}
+	if opt, ok := byID["key:claude-oauth"]; ok {
+		t.Errorf("key row for claude-oauth should be hidden, got %+v", opt)
+	}
+}
+
+func TestHasSignInFor(t *testing.T) {
+	claudeAndCloudflare := []settings.OAuthLogin{
+		namedLogin{name: "claude-oauth"},
+		namedLogin{name: "claude-oauth-token"},
+		namedLogin{name: "cloudflare"},
+		namedLogin{name: "cloudflare-models"},
+		namedLogin{name: "cloudflare-ops"},
+	}
+	for _, tc := range []struct {
+		provider string
+		want     bool
+	}{
+		{"claude-oauth", true},
+		{"claude-oauth-token", true},
+		{"cloudflare", true},
+		{"anthropic", false},
+		{"openrouter", false},
+	} {
+		if got := hasSignInFor(claudeAndCloudflare, tc.provider); got != tc.want {
+			t.Errorf("hasSignInFor(%q) = %v, want %v", tc.provider, got, tc.want)
+		}
+	}
+	onlyToken := []settings.OAuthLogin{namedLogin{name: "claude-oauth-token"}}
+	if !hasSignInFor(onlyToken, "claude-oauth") {
+		t.Error("hasSignInFor(claude-oauth) missed a way that only shares its prefix")
+	}
+}
+
+type namedLogin struct{ name string }
+
+func (n namedLogin) Name() string                        { return n.name }
+func (namedLogin) Label() string                         { return "Example" }
+func (namedLogin) Explain(err error) string              { return err.Error() }
+func (namedLogin) Todo() (string, bool)                  { return "", false }
+func (namedLogin) Start(context.Context) (string, error) { return "", nil }
+func (namedLogin) Complete(context.Context, string) (settings.SignedIn, error) {
+	return settings.SignedIn{}, nil
+}
+
 func TestGitHubIsSignedInWithACode(t *testing.T) {
 	h := newHome(t, "no-such-gh")
 	var approved atomic.Bool

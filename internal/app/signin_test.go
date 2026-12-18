@@ -20,6 +20,19 @@ func TestOneProviderWithSeveralWaysIsListedOnce(t *testing.T) {
 	}
 }
 
+func TestClaudeWaysAreGroupedUnderOneSignIn(t *testing.T) {
+	ways := []settings.OAuthLogin{named{"claude-oauth"}, named{"claude-oauth-token"}, named{"cloudflare"}}
+	items := signInItems(ways)
+	if len(items) != 2 || items[0].ID != "claude" || items[0].Label != "Sign in: Claude" {
+		t.Fatalf("items = %+v, want Claude listed once first", items)
+	}
+	for provider, want := range map[string]int{"claude": 2, "claude-oauth": 2, "claude-oauth-token": 1, "anthropic": 0} {
+		if got := len(signInWays(ways, provider)); got != want {
+			t.Errorf("signInWays(%q) = %d, want %d", provider, got, want)
+		}
+	}
+}
+
 type named struct{ name string }
 
 func (n named) Name() string                        { return n.name }

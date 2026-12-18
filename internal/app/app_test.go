@@ -403,6 +403,55 @@ func TestSigningInOpensThePageAndTakesTheCode(t *testing.T) {
 	}
 }
 
+func TestClaudeLoginRoutesByWay(t *testing.T) {
+	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
+		cfg.claudeReady = true
+		cfg.providers = []settings.ProviderStatus{{Name: "anthropic", Label: "Anthropic", Kind: "api", EnvVar: "ANTHROPIC_API_KEY"}}
+	})
+	h.do("/login", "")
+	if opts := h.dialog().Options; slices.ContainsFunc(opts, func(o view.Option) bool { return o.ID == "claude-oauth" }) {
+		t.Fatalf("/login lists a separate claude-oauth row: %+v", opts)
+	}
+	claude := 0
+	for _, o := range h.dialog().Options {
+		if o.ID == "claude" {
+			claude++
+			if o.Label != "Sign in: Claude" {
+				t.Errorf("claude row labelled %q, want Sign in: Claude", o.Label)
+			}
+		}
+	}
+	if claude != 1 {
+		t.Fatalf("/login lists %d Claude rows, want one: %+v", claude, h.dialog().Options)
+	}
+	h.do(h.dialog().Do, "claude")
+	if h.dialog().Kind != view.List {
+		t.Fatalf("/login claude opened %+v, want a way picker", h.dialog())
+	}
+	var labels []string
+	for _, o := range h.dialog().Options {
+		labels = append(labels, o.Label)
+	}
+	if !slices.Contains(labels, "Claude subscription") || !slices.Contains(labels, "Claude OAuth token") {
+		t.Fatalf("ways = %q, want both Claude ways", labels)
+	}
+}
+
+func TestLoginRoutesClaudeTokenAndAnthropicKey(t *testing.T) {
+	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
+		cfg.claudeReady = true
+		cfg.providers = []settings.ProviderStatus{{Name: "anthropic", Label: "Anthropic", Kind: "api", EnvVar: "ANTHROPIC_API_KEY"}}
+	})
+	h.do("/login", "claude-oauth-token")
+	if d := h.dialog(); d.Kind != view.Field || !d.Secret || d.Label != "Sign in: Claude OAuth token" {
+		t.Fatalf("dialog = %+v, want a secret ask for the Claude OAuth token", d)
+	}
+	h.do("/login", "anthropic")
+	if d := h.dialog(); d.Kind != view.Field || !d.Secret || d.Label != "Anthropic API key" {
+		t.Fatalf("dialog = %+v, want the Anthropic API key prompt", d)
+	}
+}
+
 func TestPoolsOfModelsAreEdited(t *testing.T) {
 	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
 		cfg.seedChain("primary", "test/one")

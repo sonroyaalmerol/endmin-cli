@@ -279,21 +279,22 @@ var _ Backend = (*fakeBackend)(nil)
 var _ Runner = (*fakeRun)(nil)
 
 type fakeConfig struct {
-	agyUpdate  settings.AgyUpdate
-	mu         sync.Mutex
-	entries    map[string]settings.Entry
-	chains     []settings.ConfigSlot
-	providers  []settings.ProviderStatus
-	catalog    []settings.ConfigModel
-	catalogErr error
-	stored     []string
-	token      string
-	identity   string
-	connected  bool
-	agyReady   bool
-	agyURL     string
-	agyEmail   string
-	calls      []string
+	agyUpdate   settings.AgyUpdate
+	mu          sync.Mutex
+	entries     map[string]settings.Entry
+	chains      []settings.ConfigSlot
+	providers   []settings.ProviderStatus
+	catalog     []settings.ConfigModel
+	catalogErr  error
+	stored      []string
+	token       string
+	identity    string
+	connected   bool
+	agyReady    bool
+	claudeReady bool
+	agyURL      string
+	agyEmail    string
+	calls       []string
 }
 
 func newFakeConfig() *fakeConfig {
@@ -467,10 +468,40 @@ func (f *fakeConfig) Logout(provider string) error {
 func (f *fakeConfig) OAuthLogins() []settings.OAuthLogin {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.agyReady {
-		return nil
+	var out []settings.OAuthLogin
+	if f.agyReady {
+		out = append(out, fakeLogin{f})
 	}
-	return []settings.OAuthLogin{fakeLogin{f}}
+	if f.claudeReady {
+		out = append(out, fakeNamedLogin{f, "claude-oauth", "Claude subscription", false}, fakeNamedLogin{f, "claude-oauth-token", "Claude OAuth token", true})
+	}
+	return out
+}
+
+// fakeNamedLogin is a sign-in under its own provider name.
+type fakeNamedLogin struct {
+	f          *fakeConfig
+	name, text string
+	secret     bool
+}
+
+func (l fakeNamedLogin) Name() string           { return l.name }
+func (l fakeNamedLogin) Label() string          { return l.text }
+func (fakeNamedLogin) Explain(err error) string { return err.Error() }
+func (l fakeNamedLogin) Todo() (string, bool) {
+	return "Sign in there, then paste the code it shows.", l.secret
+}
+func (l fakeNamedLogin) Start(context.Context) (string, error) {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	l.f.record(l.name + "start")
+	return l.f.agyURL, nil
+}
+func (l fakeNamedLogin) Complete(_ context.Context, code string) (settings.SignedIn, error) {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	l.f.record(l.name + "complete " + code)
+	return settings.SignedIn{}, nil
 }
 
 // fakeLogin is a sign-in of any provider.
