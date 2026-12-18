@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -175,6 +177,8 @@ type Loop struct {
 
 	// ledger is what this model saw of the files.
 	ledger *edit.Ledger
+	// noForcedChoice is set once the model refused a forced tool_choice.
+	noForcedChoice atomic.Bool
 }
 
 // prepare builds the tools of the loop, each behind the gate, and the one that
@@ -418,10 +422,10 @@ func (l *Loop) assemble(workspace workspace) ([]Tool, error) {
 }
 
 func (l *Loop) call(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, choice *llm.ToolChoice, cacheKey string) (llm.ChatResponse, error) {
-	if choice == nil {
+	if choice == nil || l.noForcedChoice.Load() {
 		choice = &llm.ToolChoice{Type: "auto"}
 	}
-	return l.Client.Stream(ctx, llm.ChatRequest{
+	request := llm.ChatRequest{
 		Alive:          l.OnAlive,
 		Provider:       l.Model.Provider,
 		Model:          l.Model.ID,
@@ -431,7 +435,22 @@ func (l *Loop) call(ctx context.Context, messages []llm.Message, specs []llm.Too
 		MaxTokens:      l.MaxTokens,
 		CacheKey:       cacheKey,
 		CacheRetention: l.cacheRetention(),
-	}, nil)
+	}
+	response, err := l.Client.Stream(ctx, request, nil)
+	if err == nil || choice.Type == "auto" || !rejectsToolChoice(err) {
+		return response, err
+	}
+	// Some models take no forced tool: the nudge before this call still asks
+	// for the submission, so ask again with the model free to choose.
+	l.noForcedChoice.Store(true)
+	request.ToolChoice = &llm.ToolChoice{Type: "auto"}
+	return l.Client.Stream(ctx, request, nil)
+}
+
+// rejectsToolChoice says the provider refused the request for its tool_choice.
+func rejectsToolChoice(err error) bool {
+	httpErr, ok := errors.AsType[*llm.HTTPError](err)
+	return ok && httpErr.Status == http.StatusBadRequest && strings.Contains(httpErr.Body, "tool_choice")
 }
 
 // cacheRetention resolves the configured retention, defaulting to the
