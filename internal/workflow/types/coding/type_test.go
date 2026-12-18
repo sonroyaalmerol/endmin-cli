@@ -2,6 +2,7 @@ package coding_test
 
 import (
 	"io/fs"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/design"
@@ -10,6 +11,18 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/research"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
+
+func TestCodingPromptDescribesWorkflowMCPServer(t *testing.T) {
+	prompt := coding.Type().Prompt
+	for _, want := range []string{"`workflow` MCP server", "call_mcp_tool"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("coding prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "mcp_endmin_workflow_") {
+		t.Fatalf("coding prompt names a legacy tool prefix:\n%s", prompt)
+	}
+}
 
 func TestContractsServeTheStagePackagesAndWorkerBriefs(t *testing.T) {
 	tree := coding.Type().Contracts

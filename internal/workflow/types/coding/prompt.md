@@ -6,7 +6,7 @@ description: Coding workflow routing
 # Coding workflow
 
 The endmin plugin runs the coding workflow (Research → Design → Plan → Execute) in this
-conversation. Its MCP tools are listed as `mcp_endmin_workflow_<tool>`. A stage refuses the
+conversation. Its tools are served by the `workflow` MCP server (invoked directly or via `call_mcp_tool` with `ServerName: "workflow"` depending on the runtime). A stage refuses the
 tools it does not allow and says why: change course instead of retrying.
 
 ## Starting a run

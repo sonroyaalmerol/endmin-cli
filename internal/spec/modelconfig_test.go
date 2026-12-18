@@ -466,6 +466,25 @@ func TestProviderConfigRejectsUnknownFields(t *testing.T) {
 	}
 }
 
+func TestGooglePresetGuidance(t *testing.T) {
+	var cfg spec.ModelConfig
+	for _, tc := range []struct{ provider, id string }{
+		{"antigravity", "gemini-4-neon-high"},
+		{"google", "gemini-2.5-pro"},
+	} {
+		preset := cfg.PresetFor(tc.provider, tc.id)
+		if preset.Name != "google" {
+			t.Fatalf("%s/%s preset = %q, want google", tc.provider, tc.id, preset.Name)
+		}
+		lines := strings.Join(preset.KickoffExtra, "\n")
+		for _, want := range []string{"workflow_handoff", "never wait for user approval", "## Tool arguments"} {
+			if !strings.Contains(lines, want) {
+				t.Fatalf("%s/%s google preset lacks %q: %q", tc.provider, tc.id, want, preset.KickoffExtra)
+			}
+		}
+	}
+}
+
 func TestPresetLayers(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, `{"presets":[{"name":"deepseek","nudge":"retry {stage}","maxNudges":0}]}`)

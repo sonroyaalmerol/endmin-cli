@@ -330,6 +330,18 @@ func TestBridgeToolSurface(t *testing.T) {
 	}
 }
 
+func TestAgentSpecDescribesWorkflowMCPServer(t *testing.T) {
+	body := AgentSpec().Body
+	for _, want := range []string{"`workflow` MCP server", "call_mcp_tool", "## Tool arguments"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("agent body lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "mcp_workflow_") {
+		t.Fatalf("agent body names a legacy tool prefix:\n%s", body)
+	}
+}
+
 func TestWorkspaceBridgeTools(t *testing.T) {
 	extra := t.TempDir()
 	if err := os.WriteFile(filepath.Join(extra, "add.txt"), []byte("add-dir\n"), 0o644); err != nil {
