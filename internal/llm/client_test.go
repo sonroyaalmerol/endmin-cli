@@ -1678,6 +1678,11 @@ func TestCompleteRecordsCallAndRetryMetrics(t *testing.T) {
 	srv.statuses = []int{http.StatusTooManyRequests, http.StatusOK}
 	srv.headers = []http.Header{{"Retry-After": {"3"}}, nil}
 	srv.replies = []string{"", `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128,"prompt_tokens_details":{"cached_tokens":64},"service_tier":"standard"}}`}
+	// Windows clocks may not tell apart times closer than a few milliseconds.
+	srv.handler = func(http.ResponseWriter, *http.Request) bool {
+		time.Sleep(20 * time.Millisecond)
+		return false
+	}
 	rec := &recordingMetrics{}
 	client, _ := testClient(t, hts.URL, nil)
 	client.Metrics = rec
