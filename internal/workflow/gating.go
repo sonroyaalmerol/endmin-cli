@@ -136,6 +136,9 @@ func (s Store) virtualReadProblem(marker spec.Marker, candidate string) string {
 	if s.isRunKey(marker.ID, key) {
 		return ""
 	}
+	if s.virtualRunKey(marker.ID, key) {
+		return ErrReadRunBookkeeping
+	}
 	if marker.Stage == StageResearch {
 		return ErrReadResearchBlocked
 	}

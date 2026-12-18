@@ -190,13 +190,16 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	for _, blocked := range []string{
 		".git/config",
 		".git",
-		filepath.Join(kickRun, "cwd.txt"),
-		filepath.Join(kickRun, "state.json"),
 		"gitconf.txt",
 	} {
 		got := store.StageReadProblem(project, planMarker, blocked)
 		if got != ErrReadStageBlocked {
 			t.Fatalf("Plan StageReadProblem(%q) = %q, want %q", blocked, got, ErrReadStageBlocked)
+		}
+	}
+	for _, bookkeeping := range []string{filepath.Join(kickRun, "cwd.txt"), filepath.Join(kickRun, "state.json")} {
+		if got := store.StageReadProblem(project, planMarker, bookkeeping); got != ErrReadRunBookkeeping {
+			t.Fatalf("Plan StageReadProblem(%q) = %q, want %q", bookkeeping, got, ErrReadRunBookkeeping)
 		}
 	}
 	if got := store.StageReadProblem(project, planMarker, "escape.txt"); got != "" {
@@ -276,22 +279,18 @@ func TestGuardrails_VirtualPaths(t *testing.T) {
 			t.Fatalf("VirtualReadProblem(%q) = %q, want empty", allowed, got)
 		}
 	}
-	for _, blocked := range []string{
-		filepath.Join(root, "cwd.txt"),
-		filepath.Join(root, "state.json"),
-		filepath.Join(store.RunDir(other), "task.md"),
-	} {
-		if got := store.VirtualReadProblem(project, planMarker, blocked); got != ErrReadStageBlocked {
-			t.Fatalf("VirtualReadProblem(%q) = %q, want %q", blocked, got, ErrReadStageBlocked)
-		}
+	if got := store.VirtualReadProblem(project, planMarker, filepath.Join(store.RunDir(other), "task.md")); got != ErrReadStageBlocked {
+		t.Fatalf("VirtualReadProblem(other run) = %q, want %q", got, ErrReadStageBlocked)
 	}
-	for _, researchBlocked := range []string{
-		filepath.Join(root, "cwd.txt"),
-		filepath.Join(root, "state.json"),
-		filepath.Join(store.RunDir(other), "task.md"),
-	} {
-		if got := store.VirtualReadProblem(project, researchMarker, researchBlocked); got != ErrReadResearchBlocked {
-			t.Fatalf("research VirtualReadProblem(%q) = %q, want %q", researchBlocked, got, ErrReadResearchBlocked)
+	if got := store.VirtualReadProblem(project, researchMarker, filepath.Join(store.RunDir(other), "task.md")); got != ErrReadResearchBlocked {
+		t.Fatalf("research VirtualReadProblem(other run) = %q, want %q", got, ErrReadResearchBlocked)
+	}
+	// The run's own bookkeeping is refused as such, not as another run's.
+	for _, marker := range []spec.Marker{planMarker, researchMarker} {
+		for _, bookkeeping := range []string{filepath.Join(root, "cwd.txt"), filepath.Join(root, "state.json")} {
+			if got := store.VirtualReadProblem(project, marker, bookkeeping); got != ErrReadRunBookkeeping {
+				t.Fatalf("stage %d VirtualReadProblem(%q) = %q, want %q", marker.Stage, bookkeeping, got, ErrReadRunBookkeeping)
+			}
 		}
 	}
 	if got := store.StageReadProblem(project, researchMarker, filepath.Join(root, "01_research", "output", "research.md")); got != "" {

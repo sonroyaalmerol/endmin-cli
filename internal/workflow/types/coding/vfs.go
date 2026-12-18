@@ -17,6 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
@@ -139,9 +140,15 @@ func (e *Engine) workflowLs(raw json.RawMessage) (adapter.ToolResult, error) {
 	if err != nil {
 		return adapter.ToolResult{}, err
 	}
+	marker, _ := e.liveMarker()
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
+		// A file the stage may not read is left out, so the listing never
+		// offers what a read then refuses.
+		if !e.readableUnder(marker, filepath.ToSlash(filepath.Join(key, name))) {
+			continue
+		}
 		if entry.IsDir() {
 			name += "/"
 		}
@@ -151,6 +158,23 @@ func (e *Engine) workflowLs(raw json.RawMessage) (adapter.ToolResult, error) {
 		}
 	}
 	return adapter.ToolResult{Text: strings.Join(names, "\n")}, nil
+}
+
+// readableUnder says whether the stage may read the store file key, or for a
+// directory any file under it.
+func (e *Engine) readableUnder(marker spec.Marker, key string) bool {
+	found := false
+	err := fs.WalkDir(e.store.FS, key, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		if e.store.VirtualReadProblem(e.store.Workspace(), marker, filepath.Join(e.store.Workspace(), filepath.FromSlash(name))) == "" {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return err == nil && found
 }
 
 func (e *Engine) workflowGrep(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {

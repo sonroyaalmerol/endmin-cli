@@ -103,8 +103,13 @@ func TestVirtualFilesServeTheKickoffPaths(t *testing.T) {
 		t.Fatalf("workflow_read(other run) = %v, want %q", err, workflow.ErrReadResearchBlocked)
 	}
 	_, err = e.execute(coding.ToolWorkflowRead, fmt.Sprintf(`{"path":%q}`, filepath.Join(e.store.RunDir(id), "cwd.txt")))
-	if err == nil || !strings.HasPrefix(err.Error(), workflow.ErrReadResearchBlocked) {
-		t.Fatalf("workflow_read(cwd.txt) = %v, want %q", err, workflow.ErrReadResearchBlocked)
+	if err == nil || !strings.HasPrefix(err.Error(), workflow.ErrReadRunBookkeeping) {
+		t.Fatalf("workflow_read(cwd.txt) = %v, want %q", err, workflow.ErrReadRunBookkeeping)
+	}
+	listed, err := e.execute(coding.ToolWorkflowLs, fmt.Sprintf(`{"path":%q}`, e.store.RunDir(id)))
+	must(t, err)
+	if strings.Contains(listed.Text, "cwd.txt") || strings.Contains(listed.Text, "state.json") || !strings.Contains(listed.Text, "task.md") {
+		t.Fatalf("workflow_ls(run) = %q, want the readable files only", listed.Text)
 	}
 	if _, err := e.execute(coding.ToolWorkflowRead, `{"path":"/definitely/not/virtual.md"}`); err == nil || err.Error() != workflow.ErrReadNotExist {
 		t.Fatalf("workflow_read(outside) = %v, want %q", err, workflow.ErrReadNotExist)

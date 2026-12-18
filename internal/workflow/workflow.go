@@ -553,7 +553,7 @@ func RefusalText(reason, stage string, allowed []string, next string) string {
 	return render(reason, stage, allowed, next)
 }
 
-var refusalReasons = []string{ErrReadResearchBlocked, ErrReadStageBlocked, ErrListResearchBlocked, ErrPreExecuteToolBlocked}
+var refusalReasons = []string{ErrReadResearchBlocked, ErrReadRunBookkeeping, ErrReadStageBlocked, ErrListResearchBlocked, ErrPreExecuteToolBlocked}
 
 func IsRefusal(reason string) bool {
 	return slices.ContainsFunc(refusalReasons, func(sentinel string) bool {
