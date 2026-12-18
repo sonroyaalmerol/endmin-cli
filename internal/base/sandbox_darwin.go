@@ -29,16 +29,16 @@ func runRestricted(path string, argv []string, root string, write bool) (int, er
 		profile += "(allow file-write* (subpath " + strconv.Quote(root) + "))"
 	}
 	symbol := append([]byte("sandbox_init"), 0)
-	initFn, _, _ := callDarwin(lookupSymbol, ^uintptr(1), uintptr(unsafe.Pointer(&symbol[0])), 0)
+	initFn, _, lookupErr := callDarwin(lookupSymbol, ^uintptr(1), uintptr(unsafe.Pointer(&symbol[0])), 0)
 	runtime.KeepAlive(symbol)
-	if initFn == 0 {
+	if initFn == 0 || lookupErr != 0 {
 		return 0, errors.New("macOS Seatbelt unavailable")
 	}
 	rule := append([]byte(profile), 0)
 	var msg *byte
-	rc, _, _ := callDarwin(initFn, uintptr(unsafe.Pointer(&rule[0])), 0, uintptr(unsafe.Pointer(&msg)))
+	rc, _, initErr := callDarwin(initFn, uintptr(unsafe.Pointer(&rule[0])), 0, uintptr(unsafe.Pointer(&msg)))
 	runtime.KeepAlive(rule)
-	if int32(rc) != 0 {
+	if int32(rc) != 0 || initErr != 0 {
 		return 0, errors.New("macOS rejected sandbox policy")
 	}
 	return 0, syscall.Exec(path, argv, os.Environ())

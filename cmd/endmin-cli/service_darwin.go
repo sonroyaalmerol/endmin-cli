@@ -28,7 +28,9 @@ func installDaemon(args []string) error {
 	}
 	return s.takeOver(func() error {
 		if err := runCommand("launchctl", "bootout", domain()+"/"+launchLabel); err != nil {
-			fmt.Fprintln(os.Stderr, "nothing to replace")
+			if _, err := fmt.Fprintln(os.Stderr, "nothing to replace"); err != nil {
+				return err
+			}
 		}
 		return runCommand("launchctl", "bootstrap", domain(), path)
 	})
@@ -57,11 +59,15 @@ func (s service) startByItself(context.Context) error {
 	}
 	var items strings.Builder
 	for _, arg := range s.args() {
-		items.WriteString("\t\t<string>")
+		if _, err := items.WriteString("\t\t<string>"); err != nil {
+			return err
+		}
 		if err := xml.EscapeText(&items, []byte(arg)); err != nil {
 			return err
 		}
-		items.WriteString("</string>\n")
+		if _, err := items.WriteString("</string>\n"); err != nil {
+			return err
+		}
 	}
 	logPath := filepath.Join(s.agentDir, "daemon.log")
 	var logEscaped strings.Builder

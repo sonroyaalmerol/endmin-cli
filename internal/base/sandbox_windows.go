@@ -34,15 +34,15 @@ func runRestricted(path string, argv []string, root string, write bool) (code in
 	}
 	var sid *windows.SID
 
-	hr, _, _ := create.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), 0, 0, uintptr(unsafe.Pointer(&sid)))
+	hr, _, lastErr := create.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), 0, 0, uintptr(unsafe.Pointer(&sid)))
 	if int32(hr) < 0 {
-		return 0, fmt.Errorf("create AppContainer: HRESULT %#x", uint32(hr))
+		return 0, fmt.Errorf("create AppContainer: HRESULT %#x (last error %v)", uint32(hr), lastErr)
 	}
 	defer func() {
 		err = errors.Join(err, windows.FreeSid(sid))
-		hr, _, _ := remove.Call(uintptr(unsafe.Pointer(name)))
+		hr, _, lastErr := remove.Call(uintptr(unsafe.Pointer(name)))
 		if int32(hr) < 0 {
-			err = errors.Join(err, fmt.Errorf("delete AppContainer: HRESULT %#x", uint32(hr)))
+			err = errors.Join(err, fmt.Errorf("delete AppContainer: HRESULT %#x (last error %v)", uint32(hr), lastErr))
 		}
 	}()
 	rights := windows.ACCESS_MASK(windows.FILE_GENERIC_EXECUTE | windows.FILE_GENERIC_READ)
@@ -131,7 +131,14 @@ func appContainerProcess(path string, argv []string, sid *windows.SID) (code int
 		}
 		for i, arg := range argv {
 			if (strings.EqualFold(arg, "-Command") || strings.EqualFold(arg, "-c")) && i+1 < len(argv) {
-				const setup = "Set-Location -LiteralPath $env:ENDMIN_SANDBOX_CWD -ErrorAction Stop; "
+				// PowerShell can enumerate ancestors while resolving an absolute
+				// path. A drive rooted at the workspace avoids granting access to
+				// the user's profile or other parent directories.
+				const setup = `try {
+ [System.IO.Directory]::SetCurrentDirectory($env:ENDMIN_SANDBOX_CWD)
+ $null = New-PSDrive -Name Endmin -PSProvider FileSystem -Root $env:ENDMIN_SANDBOX_CWD -Scope Global -ErrorAction Stop
+ Set-Location -LiteralPath 'Endmin:\' -ErrorAction Stop
+ } catch { [Console]::Error.WriteLine("Cannot enter sandbox workspace $env:ENDMIN_SANDBOX_CWD ($($_.InvocationInfo.Line)): $_"); exit 125 }; `
 				if argv[i+1] == "-" {
 					argv[i+1] = setup + "& ([scriptblock]::Create([Console]::In.ReadToEnd()))"
 				} else {
