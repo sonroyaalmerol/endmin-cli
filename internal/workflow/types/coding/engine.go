@@ -35,7 +35,7 @@ import (
 
 type Config struct {
 	AgentDir string
-	Models   spec.ModelConfig
+	Models   func() spec.ModelConfig
 	Secrets  llm.SecretSource
 	// ToModel is what everything the workers read passes.
 	ToModel *modelio.Gate
@@ -62,6 +62,14 @@ type Config struct {
 	// Metrics receives the token, tool and failover events of every worker;
 	// nil discards them.
 	Metrics metrics.Recorder
+}
+
+// ModelConfig is the model config as it is now; empty without Models.
+func (c Config) ModelConfig() spec.ModelConfig {
+	if c.Models == nil {
+		return spec.ModelConfig{}
+	}
+	return c.Models()
 }
 
 // Striker strikes out, of what a fixed rule found, what is plainly right.
@@ -199,7 +207,7 @@ func Describe(models spec.ModelConfig) Description {
 }
 
 func (e *Engine) Describe() Description {
-	desc := Describe(e.cfg.Models)
+	desc := Describe(e.cfg.ModelConfig())
 	marker, live := e.liveMarker()
 	if !live {
 		return desc
@@ -243,7 +251,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolWorkflowEvidence:
 		return e.workflowEvidence(ctx, params)
 	case glossaries.Name:
-		return glossaries.Run(ctx, glossaries.Deps{Root: glossary.Root(projectRoot(e.host)), Env: e.cfg.Env, Judge: llm.NewScopeChecker(e.cfg.Models, e.host), Asker: e.asker()}, params, onUpdate)
+		return glossaries.Run(ctx, glossaries.Deps{Root: glossary.Root(projectRoot(e.host)), Env: e.cfg.Env, Judge: llm.NewScopeChecker(e.cfg.ModelConfig(), e.host), Asker: e.asker()}, params, onUpdate)
 	case design.Name:
 		text, images, err := e.studio.Tool().Call(ctx, params)
 		if err != nil {
@@ -919,7 +927,7 @@ type scopeTurnState struct {
 }
 
 func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev ToolCallEvent) *workflow.Block {
-	cfg := e.cfg.Models.ScopeConfig()
+	cfg := e.cfg.ModelConfig().ScopeConfig()
 	if e.cfg.ScopeTurn == nil || cfg.Mode == spec.ScopeOff || fastBreakerAllowed(ev.ToolName) {
 		return nil
 	}
@@ -1037,7 +1045,7 @@ func (e *Engine) recordScopeCall(marker spec.Marker, ev ToolCallEvent, every int
 }
 
 func (e *Engine) scopeTurnUsage(marker spec.Marker) {
-	cfg := e.cfg.Models.ScopeConfig()
+	cfg := e.cfg.ModelConfig().ScopeConfig()
 	if e.cfg.ScopeTurn == nil || cfg.Mode == spec.ScopeOff {
 		return
 	}

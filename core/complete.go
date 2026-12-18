@@ -81,6 +81,6 @@ func (h *Host) agentModel(ref coding.ModelRef) (string, bool) {
 		return key, true
 	}
 	name, _, _ := strings.Cut(key, "/")
-	provider, known := h.opts.Models.Provider(name)
+	provider, known := h.models().Provider(name)
 	return key, known && provider.TransportKind() == spec.ProviderKindACP
 }

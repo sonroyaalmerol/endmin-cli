@@ -44,7 +44,7 @@ const (
 var errStageAttempt = errors.New("worker stage attempt failed")
 
 type WorkerConfig struct {
-	Models  spec.ModelConfig
+	Models  func() spec.ModelConfig
 	Secrets llm.SecretSource
 	ToModel *modelio.Gate
 	// AgentLoop runs workers on models that come as an agent process.
@@ -66,6 +66,14 @@ type WorkerConfig struct {
 	// Metrics receives token, tool and failover events of the workers; nil
 	// discards them.
 	Metrics metrics.Recorder
+}
+
+// ModelConfig is the model config as it is now; empty without Models.
+func (c WorkerConfig) ModelConfig() spec.ModelConfig {
+	if c.Models == nil {
+		return spec.ModelConfig{}
+	}
+	return c.Models()
 }
 
 type Deps struct {
@@ -138,7 +146,7 @@ func (d Deps) client() *llm.Client {
 	if d.LLM != nil {
 		return d.LLM
 	}
-	client := llm.NewClient(d.Config.Models, llm.KeyResolver{Providers: d.Config.Models.Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets}, d.Doer, d.Config.ToModel)
+	client := llm.NewClient(d.Config.ModelConfig(), llm.KeyResolver{Providers: d.Config.ModelConfig().Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets}, d.Doer, d.Config.ToModel)
 	client.Metrics = d.Config.Metrics
 	return client
 }
@@ -177,7 +185,7 @@ func (d Deps) registry() *agent.BackendRegistry {
 		agentDir = d.Store.AgentDir
 	}
 	return agent.NewBackendRegistry(agent.BackendDeps{
-		Config:   d.Config.Models,
+		Config:   d.Config.ModelConfig(),
 		AgentDir: agentDir,
 		Secrets:  d.Config.Secrets,
 		Doer:     d.Doer,
@@ -185,7 +193,7 @@ func (d Deps) registry() *agent.BackendRegistry {
 }
 
 func (d Deps) inventory(ctx context.Context) llm.ModelSet {
-	workerModels, workerErr := WorkerModels(ctx, d.Config.Models, d.Store.AgentDir, d.Config.Secrets)
+	workerModels, workerErr := WorkerModels(ctx, d.Config.ModelConfig(), d.Store.AgentDir, d.Config.Secrets)
 	var agy []spec.Model
 	var agyErr error
 	if d.registry().Policy().DisableAntigravity {
@@ -194,9 +202,9 @@ func (d Deps) inventory(ctx context.Context) llm.ModelSet {
 		agy, agyErr = d.Agy.Models(ctx)
 	}
 	workerModels = slices.DeleteFunc(workerModels, func(model spec.Model) bool {
-		return d.Config.Models.Excluded(model.Provider)
+		return d.Config.ModelConfig().Excluded(model.Provider)
 	})
-	if d.registry().Policy().DisableAntigravity || d.Config.Models.Excluded(spec.DriverProvider) {
+	if d.registry().Policy().DisableAntigravity || d.Config.ModelConfig().Excluded(spec.DriverProvider) {
 		agy = nil
 	}
 	return llm.NewModelSet(workerModels, workerErr, agy, agyErr)
@@ -250,7 +258,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	if (stage == string(spec.Reviewer.Spec().Stage) && runID == "") || (runID != "" && (stage == "" || !workflow.ValidRunID(runID))) {
 		return ToolResult{}, errors.New(ErrDiscoverRunID)
 	}
-	cfg := w.deps.Config.Models
+	cfg := w.deps.Config.ModelConfig()
 	inv := w.deps.inventory(ctx)
 	requested := ""
 	if params.Model != "" {

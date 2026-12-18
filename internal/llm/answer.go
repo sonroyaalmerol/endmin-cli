@@ -150,7 +150,7 @@ func (c *ScopeChecker) answer(ctx context.Context, one Case) ([]DecideAnswer, er
 // Cheap says whether the classifier role itself has a model that answers
 // quickly, for questions that come with every message.
 func (c *ScopeChecker) Cheap() bool {
-	return slices.ContainsFunc(c.Cfg.Chain(spec.Classifier), func(model string) bool { return !spec.IsAntigravity(model) && !spec.IsPattern(model) })
+	return slices.ContainsFunc(c.config().Chain(spec.Classifier), func(model string) bool { return !spec.IsAntigravity(model) && !spec.IsPattern(model) })
 }
 
 // decided puts the questions to a decision model.

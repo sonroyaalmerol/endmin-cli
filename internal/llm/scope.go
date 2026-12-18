@@ -34,7 +34,10 @@ type statusCoder interface {
 }
 
 type ScopeChecker struct {
-	Cfg      spec.ModelConfig
+	Cfg spec.ModelConfig
+	// Load, when set, is asked for the config on every use instead of Cfg, so a
+	// checker that lives as long as a run sees a change in the settings.
+	Load     func() spec.ModelConfig
 	Models   spec.Models
 	Ledger   *FailoverLedger
 	Runnable FailoverRunnable
@@ -47,6 +50,18 @@ type ScopeChecker struct {
 
 func NewScopeChecker(cfg spec.ModelConfig, models spec.Models) *ScopeChecker {
 	return &ScopeChecker{Cfg: cfg, Models: models}
+}
+
+// NewLiveScopeChecker is a checker that reads the config from load each time.
+func NewLiveScopeChecker(load func() spec.ModelConfig, models spec.Models) *ScopeChecker {
+	return &ScopeChecker{Load: load, Models: models}
+}
+
+func (c *ScopeChecker) config() spec.ModelConfig {
+	if c.Load != nil {
+		return c.Load()
+	}
+	return c.Cfg
 }
 
 var verdictOptions = [][2]string{
@@ -106,7 +121,7 @@ func (c *ScopeChecker) Turn(ctx context.Context, stage, contract, summary string
 // list are the models to ask, in order. The one the session runs on comes
 // last: it works, so there is always someone to ask.
 func (c *ScopeChecker) list() []string {
-	list := slices.DeleteFunc(c.Cfg.ScopeList(), spec.IsPattern)
+	list := slices.DeleteFunc(c.config().ScopeList(), spec.IsPattern)
 	if key := c.Models.Current().ModelKey(); key != "" {
 		list = append(list, key)
 	}
@@ -122,7 +137,7 @@ func (c *ScopeChecker) Slow() bool {
 	list := c.list()
 	return len(list) > 0 && !slices.ContainsFunc(list, func(key string) bool {
 		name, _, _ := strings.Cut(key, "/")
-		provider, known := c.Cfg.Provider(name)
+		provider, known := c.config().Provider(name)
 		return !spec.IsAntigravity(key) && known && provider.TransportKind() != spec.ProviderKindACP
 	})
 }

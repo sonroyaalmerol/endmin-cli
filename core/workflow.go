@@ -231,6 +231,9 @@ type uiAnswer struct {
 }
 
 type Host struct {
+	// lastModels is the last model config read; see models.
+	lastModels atomic.Pointer[coding.ModelConfig]
+
 	harness      harness
 	pages        pages
 	asked        questions

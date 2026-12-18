@@ -61,10 +61,7 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 	if deps.Host != nil && deps.Host.Cwd() != "" {
 		workspace = deps.Host.Cwd()
 	}
-	client := llm.NewClient(deps.Models, llm.KeyResolver{Providers: deps.Models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}, deps.Doer, deps.ToModel)
-	client.Metrics = deps.Metrics
 	base := worker.Config{
-		Client:    client,
 		AgentLoop: deps.AgentLoop,
 		Monitor:   monitor,
 		Ledger:    llm.NewFailoverLedger(nil),
@@ -116,9 +113,12 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 			for i, platform := range survey.Platforms {
 				kinds[i] = string(platform)
 			}
+			models := deps.ModelConfig()
 			cfg := base
+			cfg.Client = llm.NewClient(models, llm.KeyResolver{Providers: models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}, deps.Doer, deps.ToModel)
+			cfg.Client.Metrics = deps.Metrics
 			cfg.Role, cfg.SystemPrompt = technicians.For(kinds...)
-			cfg.Models = worker.Chain(deps.Models, cfg.Role)
+			cfg.Models = worker.Chain(models, cfg.Role)
 			if len(cfg.Models) == 0 {
 				return toolkit.Fail("no model is configured for the %s role; do this task yourself with the read-only tools and change_plan", cfg.Role), nil
 			}

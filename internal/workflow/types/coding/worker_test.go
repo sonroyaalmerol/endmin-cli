@@ -217,7 +217,7 @@ func TestReviewDiffWithGit(t *testing.T) {
 
 func (e *workerEnv) client() *llm.Client {
 	deps := e.deps(testkit.TestPrefs())
-	return llm.NewClient(deps.Config.Models, llm.KeyResolver{Providers: deps.Config.Models.Providers, AgentDir: e.agentDir}, deps.Doer, nil)
+	return llm.NewClient(deps.Config.Models(), llm.KeyResolver{Providers: deps.Config.Models().Providers, AgentDir: e.agentDir}, deps.Doer, nil)
 }
 
 func TestRunImplementerShellGuardMode(t *testing.T) {
@@ -230,7 +230,7 @@ func TestRunImplementerShellGuardMode(t *testing.T) {
 		}
 		return testkit.LLMSubmit("## Changes\nNone.\n\n## Checks\nnone\n", "done")
 	}
-	strict := coding.WorkerConfig{Models: spec.ModelConfig{ShellGuard: &spec.ShellGuard{Mode: spec.GateStrict}}}
+	strict := coding.WorkerConfig{Models: spec.ModelConfig{ShellGuard: &spec.ShellGuard{Mode: spec.GateStrict}}.Now}
 	e.llmScript = script
 	result, err := coding.RunImplementer(context.Background(), e.runner, strict, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: quietFeed("zai/glm-5.4")})
 	workerMust(t, err)
@@ -717,7 +717,7 @@ func (r backendRunner) Run(ctx context.Context, name string, args []string, cwd 
 func noAntigravityDeps(e *workerEnv, models spec.ModelConfig) coding.Deps {
 	deps := e.deps(models)
 	deps.Registry = agent.NewBackendRegistry(agent.BackendDeps{
-		Config: deps.Config.Models,
+		Config: deps.Config.Models(),
 		Policy: agent.BackendPolicy{DisableAntigravity: true},
 		Runner: backendRunner{runner: e.runner},
 	})
@@ -826,7 +826,7 @@ func (s *eventSink) verdicts() []coding.VerdictData {
 
 func (e *env) classifyWith(classifier coding.ScopeJudge, sink *eventSink) {
 	e.t.Helper()
-	cfg := coding.Config{AgentDir: e.agentDir, Models: e.withLLM(testkit.TestPrefs()), Scope: classifier}
+	cfg := coding.Config{AgentDir: e.agentDir, Models: e.withLLM(testkit.TestPrefs()).Now, Scope: classifier}
 	if sink != nil {
 		cfg.Events = sink.record
 	}

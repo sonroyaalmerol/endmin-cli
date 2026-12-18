@@ -1253,3 +1253,45 @@ func TestModelsThatCannotTalkAreLeftOut(t *testing.T) {
 		t.Fatalf("ids = %v", ids)
 	}
 }
+
+func TestTheModelConfigFollowsTheStoredDocument(t *testing.T) {
+	store := open(t, t.TempDir())
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["zai/a"]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.ModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := first.Chain(spec.Primary); len(got) != 1 || got[0] != "zai/a" {
+		t.Fatalf("primary = %v", got)
+	}
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["zai/b"]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.ModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := second.Chain(spec.Primary); len(got) != 1 || got[0] != "zai/b" {
+		t.Fatalf("primary after the change = %v", got)
+	}
+}
+
+func TestAnotherProcessChangingTheModelConfigIsSeen(t *testing.T) {
+	dir := t.TempDir()
+	daemon := open(t, dir)
+	if _, err := daemon.ModelConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(t, dir).SetModelConfig([]byte(`{"roles":{"primary":["zai/c"]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := daemon.ModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Chain(spec.Primary); len(got) != 1 || got[0] != "zai/c" {
+		t.Fatalf("primary = %v", got)
+	}
+}

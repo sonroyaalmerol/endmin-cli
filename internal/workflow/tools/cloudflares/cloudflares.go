@@ -60,12 +60,12 @@ type System struct {
 
 // New is the account the user signed in to.
 func New(deps adapter.Deps) *System {
-	keys := llm.KeyResolver{Providers: deps.Models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}
+	keys := llm.KeyResolver{Providers: deps.ModelConfig().Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}
 	var doer cloudflare.Doer = http.DefaultClient
 	if deps.Doer != nil {
 		doer = deps.Doer
 	}
-	provider, _ := spec.LookupProvider(deps.Models.Providers, spec.ProviderCloudflare)
+	provider, _ := spec.LookupProvider(deps.ModelConfig().Providers, spec.ProviderCloudflare)
 	return &System{
 		vault: deps.Vault, address: provider.BaseURL,
 		library: cloudflare.NewLibrary(filepath.Join(deps.AgentDir, "cloudflare"), "", deps.Doer),

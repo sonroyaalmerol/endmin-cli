@@ -421,7 +421,7 @@ func commandsOf(list []workflow.Check) []string {
 }
 
 func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
-	evidenceCfg := e.cfg.Models.EvidenceConfig()
+	evidenceCfg := e.cfg.ModelConfig().EvidenceConfig()
 	if evidenceCfg.Enabled == nil || !*evidenceCfg.Enabled {
 		return ToolResult{Text: ErrChecksDisabled}, nil
 	}
@@ -876,12 +876,12 @@ const (
 )
 
 func (e *Engine) evidenceGateEnabled() bool {
-	cfg := e.cfg.Models.EvidenceConfig()
+	cfg := e.cfg.ModelConfig().EvidenceConfig()
 	return cfg.Enabled != nil && *cfg.Enabled && cfg.Gate != spec.GateOff
 }
 
 func (e *Engine) evidenceGateMode() string {
-	return e.cfg.Models.EvidenceConfig().Gate
+	return e.cfg.ModelConfig().EvidenceConfig().Gate
 }
 
 func (e *Engine) evidenceGate(ctx context.Context, marker spec.Marker, markdown string) ([]spec.Violation, error) {

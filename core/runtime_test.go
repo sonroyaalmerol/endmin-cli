@@ -585,3 +585,17 @@ func (l *eventLog) all() []HostEvent {
 	defer l.mu.Unlock()
 	return append([]HostEvent(nil), l.events...)
 }
+
+func TestTheModelPoolsFollowTheSettingsMidRun(t *testing.T) {
+	primary := []string{"antigravity/a", "antigravity/b"}
+	f := newFixture(t, func(opts *Options) {
+		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(primary)() }
+	})
+	if list := f.host.primaryList(); len(list) != 2 || list[0] != "antigravity/a" {
+		t.Fatalf("primary list = %v", list)
+	}
+	primary = []string{"antigravity/c"}
+	if list := f.host.primaryList(); len(list) != 1 || list[0] != "antigravity/c" {
+		t.Fatalf("primary list after the change = %v, want [antigravity/c]", list)
+	}
+}

@@ -32,10 +32,31 @@ func (h *Host) Find(provider, id string) (coding.ModelRef, bool) {
 	if provider == coding.DriverProvider {
 		return coding.ModelRef{Provider: provider, ID: id}, true
 	}
-	if _, ok := h.opts.Models.Provider(provider); !ok {
+	if _, ok := h.models().Provider(provider); !ok {
 		return coding.ModelRef{}, false
 	}
 	return coding.ModelRef{Provider: provider, ID: id}, true
+}
+
+// models is the model config as the settings hold it now, read on every call
+// so a change applies from the next turn. When it cannot be read the last one
+// read stays in force.
+func (h *Host) models() coding.ModelConfig {
+	load := h.opts.ModelConfig
+	if load == nil {
+		return h.opts.Models
+	}
+	cfg, err := load()
+	if err != nil {
+		if last := h.lastModels.Load(); last != nil {
+			h.log.Warn("workflow: read the model config; keeping the last one", "error", err)
+			return *last
+		}
+		h.log.Warn("workflow: read the model config", "error", err)
+		return h.opts.Models
+	}
+	h.lastModels.Store(&cfg)
+	return cfg
 }
 
 func (h *Host) SetModel(model coding.ModelRef) bool {
@@ -91,7 +112,7 @@ func (h *Host) UnpinModel() {
 // primaryList is the model pool for the main thread: the configured primary
 // chain with the pinned model, when any, in front.
 func (h *Host) primaryList() []string {
-	models := h.normalizeModels(h.opts.Models.Chain(spec.Primary))
+	models := h.normalizeModels(h.models().Chain(spec.Primary))
 	pin, ok := h.normalizeModel(h.sess.pinModel())
 	if !ok {
 		return models
@@ -203,11 +224,11 @@ func (h *Host) SetThinking(level string) {
 }
 
 func (h *Host) keys() llm.KeyResolver {
-	return llm.KeyResolver{Providers: h.opts.Models.Providers, AgentDir: h.opts.AgentDir, Secrets: h.opts.Secrets}
+	return llm.KeyResolver{Providers: h.models().Providers, AgentDir: h.opts.AgentDir, Secrets: h.opts.Secrets}
 }
 
 func (h *Host) client() *llm.Client {
-	client := llm.NewClient(h.opts.Models, h.keys(), h.opts.Doer, h.toModel)
+	client := llm.NewClient(h.models(), h.keys(), h.opts.Doer, h.toModel)
 	client.Metrics = h.metrics
 	return client
 }

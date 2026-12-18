@@ -21,9 +21,9 @@ import (
 
 func (e *Engine) presetFor(cur *specpkg.Current) specpkg.Preset {
 	if cur == nil {
-		return e.cfg.Models.PresetFor("", "")
+		return e.cfg.ModelConfig().PresetFor("", "")
 	}
-	return e.cfg.Models.PresetFor(cur.Provider, cur.ID)
+	return e.cfg.ModelConfig().PresetFor(cur.Provider, cur.ID)
 }
 
 func (e *Engine) currentPreset() specpkg.Preset { return e.presetFor(e.host.Current()) }

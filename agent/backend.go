@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"log/slog"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -230,69 +231,106 @@ type BackendDeps struct {
 	// APICatalog replaces model discovery for API providers. It receives the
 	// provider name and its merged definition.
 	APICatalog func(context.Context, string, spec.Provider) ([]spec.Model, error)
+	// Source, when set, is the model configuration as it is now. The registry
+	// asks it on every use and rebuilds its backends when it changed, so a
+	// provider added or changed in the settings is usable without a restart.
+	// Config is then only the first configuration.
+	Source func() (spec.ModelConfig, error)
 }
 
 // Registry is the run's provider table: the one place that knows which
 // providers exist, which of them the policy allows, and how to reach their
 // backends. Callers resolve a model key here and then talk to the backend
-// without ever asking which transport it speaks. A registry is immutable once
-// built, so it is safe to resolve and list from several worker goroutines.
+// without ever asking which transport it speaks. It is safe to resolve and list
+// from several worker goroutines.
 type BackendRegistry struct {
-	cfg    spec.ModelConfig
+	deps   BackendDeps
 	policy BackendPolicy
 	logger *slog.Logger
 
-	// byName and ordered are built once by NewRegistry and never mutated, so
-	// lookups need no locking.
+	mu    sync.Mutex
+	state atomic.Pointer[registryState]
+}
+
+// registryState is one build of the table. It is never changed once built: a
+// changed configuration gets a new one.
+type registryState struct {
+	cfg     spec.ModelConfig
 	byName  map[string]Backend
 	ordered []Backend
 }
 
 // NewRegistry builds a backend for every provider the configuration knows
 // about, including the built-in ones nobody configured explicitly. Providers of
-// an unknown transport kind are skipped rather than guessed, because a typo in
-// a kind must not silently become an HTTP provider.
+// unknown kinds are skipped.
 func NewBackendRegistry(deps BackendDeps) *BackendRegistry {
-	r := &BackendRegistry{
-		cfg:    deps.Config,
-		policy: deps.Policy,
-		logger: deps.Logger,
-		byName: make(map[string]Backend),
+	r := &BackendRegistry{deps: deps, policy: deps.Policy, logger: deps.Logger}
+	r.state.Store(buildRegistry(deps, deps.Config))
+	return r
+}
+
+// current is the table for the configuration as it is now.
+func (r *BackendRegistry) current() *registryState {
+	st := r.state.Load()
+	if r.deps.Source == nil {
+		return st
 	}
+	cfg, err := r.deps.Source()
+	if err != nil {
+		if r.logger != nil {
+			r.logger.Warn("backend: read the model config; keeping the last one", "error", err)
+		}
+		return st
+	}
+	if reflect.DeepEqual(cfg, st.cfg) {
+		return st
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if st = r.state.Load(); reflect.DeepEqual(cfg, st.cfg) {
+		return st
+	}
+	st = buildRegistry(r.deps, cfg)
+	r.state.Store(st)
+	return st
+}
+
+func buildRegistry(deps BackendDeps, cfg spec.ModelConfig) *registryState {
+	st := &registryState{cfg: cfg, byName: make(map[string]Backend)}
 	lookPath := deps.LookPath
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
-	names := providerNames(deps.Config)
+	names := providerNames(cfg)
 	backends := make([]Backend, 0, len(names))
 	for _, name := range names {
-		provider, ok := spec.LookupProvider(deps.Config.Providers, name)
+		provider, ok := spec.LookupProvider(cfg.Providers, name)
 		if !ok {
 			continue
 		}
 		var b Backend
 		switch provider.TransportKind() {
 		case spec.ProviderKindAPI:
-			b = newAPIBackend(name, provider, deps.Config, deps.Policy, deps.AgentDir, deps.Secrets, deps.Doer, deps.APICatalog)
+			b = newAPIBackend(name, provider, cfg, deps.Policy, deps.AgentDir, deps.Secrets, deps.Doer, deps.APICatalog)
 		case spec.ProviderKindAntigravity:
-			agy := newAntigravityBackend(name, provider, deps.Config, deps.Policy, deps.AgyPath, deps.Runner)
+			agy := newAntigravityBackend(name, provider, cfg, deps.Policy, deps.AgyPath, deps.Runner)
 			agy.lookPath = lookPath
 			agy.catalogFunc = deps.AgyCatalog
 			b = agy
 		case spec.ProviderKindACP:
-			acpBackend := newACPBackend(name, provider, deps.Config, deps.Policy, deps.Starter)
+			acpBackend := newACPBackend(name, provider, cfg, deps.Policy, deps.Starter)
 			acpBackend.lookPath = lookPath
 			acpBackend.logger = deps.Logger
 			b = acpBackend
 		default:
 			continue
 		}
-		r.byName[name] = b
+		st.byName[name] = b
 		backends = append(backends, b)
 	}
 	slices.SortFunc(backends, func(a, b Backend) int { return strings.Compare(a.Name(), b.Name()) })
-	r.ordered = backends
-	return r
+	st.ordered = backends
+	return st
 }
 
 // providerNames is the sorted union of the built-in provider names and the
@@ -332,7 +370,7 @@ func (r *BackendRegistry) Config() spec.ModelConfig {
 	if r == nil {
 		return spec.ModelConfig{}
 	}
-	return r.cfg
+	return r.current().cfg
 }
 
 // Backend returns the backend serving a provider, reporting false when the
@@ -341,7 +379,7 @@ func (r *BackendRegistry) Backend(provider string) (Backend, bool) {
 	if r == nil {
 		return nil, false
 	}
-	b, ok := r.byName[strings.TrimSpace(provider)]
+	b, ok := r.current().byName[strings.TrimSpace(provider)]
 	return b, ok
 }
 
@@ -351,7 +389,7 @@ func (r *BackendRegistry) Backends() []Backend {
 	if r == nil {
 		return nil
 	}
-	return slices.Clone(r.ordered)
+	return slices.Clone(r.current().ordered)
 }
 
 // Resolve maps a model key to the backend that serves it and its canonical
@@ -381,9 +419,10 @@ func (r *BackendRegistry) Models(ctx context.Context) ([]spec.Model, error) {
 	if r == nil {
 		return nil, nil
 	}
-	allowed := make([]Backend, 0, len(r.ordered))
-	for _, b := range r.ordered {
-		if ok, _ := r.policy.IsAllowed(b.Name(), b.Kind()); ok && !r.cfg.Excluded(b.Name()) {
+	st := r.current()
+	allowed := make([]Backend, 0, len(st.ordered))
+	for _, b := range st.ordered {
+		if ok, _ := r.policy.IsAllowed(b.Name(), b.Kind()); ok && !st.cfg.Excluded(b.Name()) {
 			allowed = append(allowed, b)
 		}
 	}
@@ -447,7 +486,7 @@ func (r *BackendRegistry) Runnable(ctx context.Context) llm.FailoverRunnable {
 		if err != nil {
 			return false, err.Error()
 		}
-		if r.cfg.Excluded(ref.Provider) {
+		if r.current().cfg.Excluded(ref.Provider) {
 			return false, "provider " + ref.Provider + " is excluded"
 		}
 		return b.Runnable(ctx, ref.ID)

@@ -59,7 +59,7 @@ func Type() adapter.Type {
 		Description: "Operating live systems: inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl, the Cloudflare API and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply.",
 		Prompt:      prompt,
 		Describe: func(models spec.ModelConfig) adapter.Description {
-			return toolkit.Describe(build(nil, adapter.Deps{Models: models}, nil, nil))
+			return toolkit.Describe(build(nil, adapter.Deps{Models: models.Now}, nil, nil))
 		},
 		Tools: allToolNames(),
 		New:   New,
@@ -149,7 +149,7 @@ func (j *journal) text() string {
 func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor, done *journal) []toolkit.Tool {
 	p := newParts(executor, deps, done)
 	tools := append(p.kit.Tools(), p.repos...)
-	some, all := technicians.Staffed(deps.Models)
+	some, all := technicians.Staffed(deps.ModelConfig())
 	if some {
 		handOver := workerTool(deps, monitor, p.kit, p.technician)
 		if all {

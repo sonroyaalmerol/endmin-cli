@@ -42,7 +42,7 @@ func (h *Host) asksForSecrets(ctx context.Context, text string) bool {
 	if len(found) == 0 {
 		return false
 	}
-	struck, err := llm.NewScopeChecker(h.opts.Models, h).NotSecretAsks(ctx, text, found)
+	struck, err := llm.NewScopeChecker(h.models(), h).NotSecretAsks(ctx, text, found)
 	if err != nil {
 		return true
 	}

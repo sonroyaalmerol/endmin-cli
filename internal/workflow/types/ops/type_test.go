@@ -92,7 +92,7 @@ func TestTheOpsWorkersRequestsAreScreened(t *testing.T) {
 		Models: spec.ModelConfig{
 			Providers: map[string]spec.Provider{"test": {BaseURL: srv.URL, APIKeyEnv: "OPS_TEST_KEY", Tools: spec.BoolPtr(true)}},
 			Roles:     map[spec.Role][]string{spec.Implementer: {"test/worker"}},
-		},
+		}.Now,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var model string
 			var loop *llm.Loop
-			driver, err := ops.New(adapter.Deps{Runner: tc.host, Vault: remotetest.NewVault(nil), Models: spec.ModelConfig{Roles: roles},
+			driver, err := ops.New(adapter.Deps{Runner: tc.host, Vault: remotetest.NewVault(nil), Models: spec.ModelConfig{Roles: roles}.Now,
 				AgentLoop: func(_ context.Context, key string, l *llm.Loop) (spec.StageOutput, error) {
 					model, loop = key, l
 					return spec.StageOutput{Outcome: spec.OutcomeDone, Markdown: "ok"}, nil
@@ -178,7 +178,7 @@ func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
 
 func TestNoTechnicianStartsOnWhatCannotBeSurveyed(t *testing.T) {
 	driver, err := ops.New(adapter.Deps{Runner: clusterHost(), Vault: remotetest.NewVault(nil),
-		Models: spec.ModelConfig{Roles: map[spec.Role][]string{spec.WindowsTechnician: {"antigravity/x"}}},
+		Models: spec.ModelConfig{Roles: map[spec.Role][]string{spec.WindowsTechnician: {"antigravity/x"}}}.Now,
 		AgentLoop: func(context.Context, string, *llm.Loop) (spec.StageOutput, error) {
 			t.Error("a worker ran")
 			return spec.StageOutput{}, nil

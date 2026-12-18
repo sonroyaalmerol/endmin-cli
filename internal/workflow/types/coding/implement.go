@@ -84,7 +84,7 @@ func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client
 	reg := cfg.Registry
 	if reg == nil {
 		reg = agent.NewBackendRegistry(agent.BackendDeps{
-			Config:  cfg.Models,
+			Config:  cfg.ModelConfig(),
 			Secrets: cfg.Secrets,
 		})
 	}
@@ -231,7 +231,7 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 		Gate:          llm.AllowAll,
 		Watch:         cfg.Watch,
 		Env:           cfg.Env,
-		ShellGuard:    cfg.Models.ShellGuardConfig().Mode,
+		ShellGuard:    cfg.ModelConfig().ShellGuardConfig().Mode,
 		ShellApproval: shellApproval(cfg.Ask),
 		MaxTurns:      llm.DefaultMaxTurns,
 		Deadline:      cmp.Or(in.Deadline, implementerTimeout),
@@ -349,7 +349,7 @@ func NewImplementWorker(deps Deps) *ImplementWorker {
 func (w *ImplementWorker) walk(ctx context.Context, ledger *llm.FailoverLedger, notes *[]string, try func(string) error) (string, error) {
 	return llm.FailoverWalk(ctx, llm.FailoverWalkOptions{
 		Slot:     string(spec.Implementer),
-		List:     w.deps.Config.Models.ChainFor(spec.Implementer, w.deps.Host.Current()),
+		List:     w.deps.Config.ModelConfig().ChainFor(spec.Implementer, w.deps.Host.Current()),
 		Runnable: w.deps.runnable(ctx),
 		Ledger:   ledger,
 		Metrics:  w.deps.Config.Metrics,

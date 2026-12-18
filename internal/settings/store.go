@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -71,6 +72,17 @@ type Store struct {
 	db       *base.DB
 	agentDir string
 	overlay  map[string]string
+	models   *modelCache
+}
+
+// modelCache keeps the model config parsed from the document it came from, so
+// runs can ask for it on every turn and see a change at once without parsing
+// an unchanged document again. The config it hands out is shared: read only.
+type modelCache struct {
+	mu  sync.Mutex
+	doc []byte
+	cfg spec.ModelConfig
+	ok  bool
 }
 
 func Open(agentDir string) (*Store, error) {
@@ -85,7 +97,7 @@ func Open(agentDir string) (*Store, error) {
 	if err := base.RestrictFilePerm(path, filePerm); err != nil {
 		return nil, errors.Join(fmt.Errorf("settings: restrict %s: %w", path, err), closeStore(db))
 	}
-	store := &Store{db: db, agentDir: agentDir}
+	store := &Store{db: db, agentDir: agentDir, models: &modelCache{}}
 	if err := store.retire(); err != nil {
 		return nil, errors.Join(err, closeStore(db))
 	}
@@ -122,7 +134,7 @@ func (s *Store) WithOverlay(overlay map[string]string) (*Store, error) {
 		}
 		normalized[key] = value
 	}
-	return &Store{db: s.db, agentDir: s.agentDir, overlay: normalized}, nil
+	return &Store{db: s.db, agentDir: s.agentDir, overlay: normalized, models: s.models}, nil
 }
 
 func (s *Store) Get(key string) (Entry, error) {
@@ -367,15 +379,37 @@ func (s *Store) ModelConfigDoc() ([]byte, error) {
 	return doc, nil
 }
 
+// ModelConfig is the model config as it is stored now. The config is shared
+// between callers and must not be changed.
 func (s *Store) ModelConfig() (spec.ModelConfig, error) {
-	doc, err := s.ModelConfigDoc()
+	cache := s.models
+	if cache == nil {
+		cache = &modelCache{}
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	var doc []byte
+	same := false
+	err := s.db.View(func(tx *base.Tx) error {
+		raw, _ := tx.Get(nsDocs, modelDocKey)
+		if cache.ok && bytes.Equal(raw, cache.doc) {
+			same = true
+			return nil
+		}
+		doc = append([]byte(nil), raw...)
+		return nil
+	})
 	if err != nil {
-		return spec.ModelConfig{}, err
+		return spec.ModelConfig{}, fmt.Errorf("settings: read the model config: %w", err)
+	}
+	if same {
+		return cache.cfg, nil
 	}
 	cfg, err := spec.ParseModelConfig(doc, nil)
 	if err != nil {
 		return spec.ModelConfig{}, fmt.Errorf("settings: model config: %w", err)
 	}
+	cache.doc, cache.cfg, cache.ok = doc, cfg, true
 	return cfg, nil
 }
 

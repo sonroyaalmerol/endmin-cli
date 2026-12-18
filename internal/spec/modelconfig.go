@@ -302,6 +302,12 @@ func (c *ModelConfig) apply(raw []byte, subject string) error {
 	return nil
 }
 
+// Now returns c. As a method value, cfg.Now is an accessor that always
+// gives this config, for code that reads the live config through a function.
+func (c ModelConfig) Now() ModelConfig {
+	return c
+}
+
 func (c *ModelConfig) setChain(r Role, chain []string) {
 	if c.Roles == nil {
 		c.Roles = make(map[Role][]string)

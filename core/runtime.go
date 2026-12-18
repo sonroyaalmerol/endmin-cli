@@ -58,7 +58,28 @@ func (c *Core) mergeExtraProviders(cfg spec.ModelConfig) spec.ModelConfig {
 // antigravity and acp provider the config knows about, gated by the run policy, so
 // the rest of a run can treat them all as models.
 func (c *Core) registry(cfg spec.ModelConfig) *agent.BackendRegistry {
-	return agent.NewBackendRegistry(agent.BackendDeps{
+	return agent.NewBackendRegistry(c.backendDeps(cfg))
+}
+
+// liveRegistry is the provider table of a run: it follows the model config
+// in the settings, so providers changed there apply to the open run.
+func (c *Core) liveRegistry(cfg spec.ModelConfig) *agent.BackendRegistry {
+	deps := c.backendDeps(cfg)
+	deps.Source = c.liveModelConfig
+	return agent.NewBackendRegistry(deps)
+}
+
+// liveModelConfig is the model config a run uses, as the settings hold it now.
+func (c *Core) liveModelConfig() (spec.ModelConfig, error) {
+	cfg, err := c.modelConfigOrFile()
+	if err != nil {
+		return spec.ModelConfig{}, err
+	}
+	return c.mergeExtraProviders(cfg), nil
+}
+
+func (c *Core) backendDeps(cfg spec.ModelConfig) agent.BackendDeps {
+	return agent.BackendDeps{
 		Config:     c.mergeExtraProviders(cfg),
 		Policy:     c.policy(),
 		AgentDir:   c.opts.agentDir,
@@ -69,7 +90,7 @@ func (c *Core) registry(cfg spec.ModelConfig) *agent.BackendRegistry {
 		Starter:    c.opts.starter,
 		Logger:     c.opts.logger,
 		AgyCatalog: c.agyCatalogDiscovery(),
-	})
+	}
 }
 
 // agyCatalogDiscovery is the agy model discovery the registry uses. It answers

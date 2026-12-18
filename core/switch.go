@@ -349,10 +349,10 @@ func (h *Host) routeInput(ctx context.Context, text string, images []llm.Image, 
 }
 
 func (h *Host) workflowRouter() workflowRouter {
-	if h.router == nil {
-		h.router = llm.NewScopeChecker(h.opts.Models, h)
+	if h.router != nil {
+		return h.router
 	}
-	return h.router
+	return llm.NewScopeChecker(h.models(), h)
 }
 
 func routeChoices() []llm.RouteChoice {

@@ -1544,3 +1544,29 @@ func TestAntigravityWorkerPassesAnEffortTheModelLists(t *testing.T) {
 		}
 	}
 }
+
+func TestARegistryWithASourceFollowsTheConfig(t *testing.T) {
+	cfg := specpkg.ModelConfig{}
+	registry := agent.NewBackendRegistry(agent.BackendDeps{
+		Config:   cfg,
+		LookPath: lookupFound,
+		Source:   func() (specpkg.ModelConfig, error) { return cfg, nil },
+	})
+	if _, _, err := registry.Resolve("acpagent/fast"); err == nil {
+		t.Fatal("an unknown provider resolved")
+	}
+	cfg = specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
+		"acpagent": {Kind: specpkg.ProviderKindACP, Command: "agent-bin", Models: []string{"fast"}},
+	}}
+	b, _, err := registry.Resolve("acpagent/fast")
+	if err != nil {
+		t.Fatalf("a provider added to the config: %v", err)
+	}
+	if b.Kind() != agent.KindACP {
+		t.Fatalf("kind = %v", b.Kind())
+	}
+	cfg.ExcludeProviders = []string{"acpagent"}
+	if ok, _ := registry.Runnable(t.Context())("acpagent/fast"); ok {
+		t.Fatal("an excluded provider is still runnable")
+	}
+}

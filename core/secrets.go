@@ -74,7 +74,7 @@ func (o operator) Go(fn func(ctx context.Context)) bool {
 func newVault(h *Host) *secrets.Keeper {
 	keeper := secrets.NewKeeper(operator{h}, h.opts.AgentDir, h.log)
 	providers := spec.BuiltinProviders()
-	for name, provider := range h.opts.Models.Providers {
+	for name, provider := range h.models().Providers {
 		providers[name] = provider
 	}
 	for name, provider := range providers {

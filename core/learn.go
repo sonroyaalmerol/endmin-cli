@@ -164,7 +164,7 @@ func (h *Host) learnFromTurn() {
 }
 
 func (h *Host) learn(ctx context.Context, heard []string) error {
-	classifier := llm.NewScopeChecker(h.opts.Models, h)
+	classifier := llm.NewScopeChecker(h.models(), h)
 	before := h.said.render()
 	var texts, lasting []string
 	for _, text := range heard {
@@ -348,7 +348,8 @@ func scopeTitle(scope string) string {
 func (h *Host) textModels() []string {
 	var out []string
 	// Not primaryList, which has agy's models under agy's own names.
-	for _, list := range [][]string{h.opts.Models.Chain(spec.Compactor), h.opts.Models.Chain(spec.Classifier), h.opts.Models.Chain(spec.Primary), {h.Current().ModelKey()}} {
+	models := h.models()
+	for _, list := range [][]string{models.Chain(spec.Compactor), models.Chain(spec.Classifier), models.Chain(spec.Primary), {h.Current().ModelKey()}} {
 		for _, model := range list {
 			if model == "" || spec.IsPattern(model) || spec.IsDecisionModel(model) || slices.Contains(out, model) {
 				continue

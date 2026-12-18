@@ -114,7 +114,7 @@ func newEnvWith(t *testing.T, models spec.ModelConfig, contracts bool) *env {
 		}
 	})
 	e.memory = mem
-	e.engine = coding.New(e.fake, e.runner, llm.DefaultDoer(), coding.Config{AgentDir: agentDir, AgentLoop: agentLoop(e.runner), Models: e.withLLM(models), Memory: mem, Events: e.captureEvent})
+	e.engine = coding.New(e.fake, e.runner, llm.DefaultDoer(), coding.Config{AgentDir: agentDir, AgentLoop: agentLoop(e.runner), Models: e.withLLM(models).Now, Memory: mem, Events: e.captureEvent})
 	return e
 }
 
@@ -673,7 +673,7 @@ func (e *workerEnv) deps(models spec.ModelConfig) coding.Deps {
 		Doer:    llm.DefaultDoer(),
 		Store:   workflow.New(e.agentDir, coding.Contracts()),
 		Monitor: e.monitor,
-		Config:  coding.WorkerConfig{Models: models, AgentLoop: agentLoop(e.runner)},
+		Config:  coding.WorkerConfig{Models: models.Now, AgentLoop: agentLoop(e.runner)},
 		Loop:    coding.NewReviewLoop(),
 	}
 }

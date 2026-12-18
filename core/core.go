@@ -380,7 +380,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	if cfgErr != nil {
 		return nil, cleanup(cfgErr)
 	}
-	reg := c.registry(cfg)
+	reg := c.liveRegistry(cfg)
 	// Runtimes start lazily, sometimes before the run that owns them exists:
 	// workflow.New may open the first session while StartRun is still building
 	// the run. Every started runtime is therefore buffered until the run exists
@@ -446,7 +446,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	if c.opts.settings != nil {
 		client := llm.NewWebClient()
 		client.Env = settings.EnvFunc(c.opts.settings, c.settingEnv())
-		hostOpts.ModelConfig = c.modelConfig
+		hostOpts.ModelConfig = c.liveModelConfig
 		hostOpts.Secrets = c.opts.settings
 		hostOpts.Skills = c.opts.settings
 		hostOpts.Web = client

@@ -142,7 +142,7 @@ func (e *Engine) OnUsage(ctx context.Context, ev UsageEvent) {
 	if prompt == 0 && completion == 0 {
 		return
 	}
-	base := e.cfg.Models.FastBreakerConfig()
+	base := e.cfg.ModelConfig().FastBreakerConfig()
 	if base.Mode == spec.GateOff {
 		return
 	}
@@ -281,7 +281,7 @@ func fastBreakerDetails(marker spec.Marker, st workflow.State, cfg spec.FastBrea
 }
 
 func (e *Engine) fastBreakerConfig(st workflow.State) spec.FastBreaker {
-	cfg := e.cfg.Models.FastBreakerConfig()
+	cfg := e.cfg.ModelConfig().FastBreakerConfig()
 	if st.FastYellowTokens > 0 {
 		cfg.YellowTokens = int(st.FastYellowTokens)
 	}
@@ -294,7 +294,7 @@ func (e *Engine) fastBreakerConfig(st workflow.State) spec.FastBreaker {
 	if st.FastRedTurns > 0 {
 		cfg.RedTurns = st.FastRedTurns
 	}
-	if e.cfg.Models.FastBreakerOverrides().SpendBudget == 0 {
+	if e.cfg.ModelConfig().FastBreakerOverrides().SpendBudget == 0 {
 		cfg.SpendBudget = int64(cfg.YellowTokens) * int64(cfg.RedTurns)
 	}
 	return cfg
@@ -305,7 +305,7 @@ func (e *Engine) fastHistoryPath() string {
 }
 
 func (e *Engine) fastTunedConfig() (spec.FastBreaker, int) {
-	return workflow.TuneFastBreaker(e.cfg.Models.FastBreakerConfig(), e.cfg.Models.FastBreakerOverrides(), e.readFastHistory())
+	return workflow.TuneFastBreaker(e.cfg.ModelConfig().FastBreakerConfig(), e.cfg.ModelConfig().FastBreakerOverrides(), e.readFastHistory())
 }
 
 func (e *Engine) readFastHistory() []workflow.FastHistoryEntry {
@@ -368,7 +368,7 @@ func (e *Engine) fastBreakerBlock(ctx context.Context, marker spec.Marker, tool 
 	if marker.Stage != workflow.StageExecute {
 		return nil
 	}
-	cfg := e.cfg.Models.FastBreakerConfig()
+	cfg := e.cfg.ModelConfig().FastBreakerConfig()
 	if cfg.Mode == spec.GateOff {
 		return nil
 	}

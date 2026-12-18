@@ -136,7 +136,7 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 		Runner:    h.opts.Runner,
 		Doer:      h.opts.Doer,
 		AgentDir:  h.opts.AgentDir,
-		Models:    h.opts.Models,
+		Models:    h.models,
 		Secrets:   h.opts.Secrets,
 		Guide:     h.guide,
 		Setting:   h.opts.Setting,
@@ -168,7 +168,7 @@ func (h *Host) useType(wt Type, driver Driver) Driver {
 	if sets == nil {
 		sets = adapter.DescribedToolSets
 	}
-	description := wt.Describe(h.opts.Models)
+	description := wt.Describe(h.models())
 	known, active := sets(description)
 	h.tools.setSets(known, active)
 	var parallel []string

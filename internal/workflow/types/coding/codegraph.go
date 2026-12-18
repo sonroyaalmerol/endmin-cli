@@ -78,7 +78,7 @@ type codeImpactParams struct {
 }
 
 func (e *Engine) codeGraphOptions() workflow.CodeGraphOptions {
-	return workflow.CodeGraphOptions{Precise: e.cfg.Models.EvidenceConfig().Precise, Env: e.cfg.Env}
+	return workflow.CodeGraphOptions{Precise: e.cfg.ModelConfig().EvidenceConfig().Precise, Env: e.cfg.Env}
 }
 
 func (e *Engine) codeGraph(ctx context.Context) (*workflow.CodeGraph, error) {

@@ -84,8 +84,10 @@ type Deps struct {
 	Runner   Runner
 	Doer     llm.Doer
 	AgentDir string
-	Models   spec.ModelConfig
-	Secrets  llm.SecretSource
+	// Models is the model config as it is now; ask again for each use so a
+	// change in the settings applies without a restart.
+	Models  func() spec.ModelConfig
+	Secrets llm.SecretSource
 	// Guide is the user's guidance: instructions and skills for every model.
 	Guide *guidance.Guide
 	// Setting reads a setting by its key, at the time it is needed; nil reads
@@ -115,6 +117,14 @@ type Deps struct {
 	Previews preview.ForRun
 	// GitHub is GitHub as the user; nil outside a daemon.
 	GitHub GitHub
+}
+
+// ModelConfig is the model config as it is now; empty without Models.
+func (d Deps) ModelConfig() spec.ModelConfig {
+	if d.Models == nil {
+		return spec.ModelConfig{}
+	}
+	return d.Models()
 }
 
 // GitHub asks GitHub's API as the user, whom it has sign in when that is due;

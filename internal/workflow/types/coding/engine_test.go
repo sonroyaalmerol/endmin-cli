@@ -872,7 +872,7 @@ func (e *env) scopeTurnEnv(turn coding.ScopeTurn, mode string, every int) {
 	models.Scope = &spec.ScopeConfig{Mode: mode, EveryTurns: every}
 	e.engine = coding.New(e.fake, e.runner, llm.DefaultDoer(), coding.Config{
 		AgentDir:  e.agentDir,
-		Models:    models,
+		Models:    models.Now,
 		ScopeTurn: turn,
 	})
 }

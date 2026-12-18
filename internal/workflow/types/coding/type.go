@@ -52,7 +52,7 @@ func Type() adapter.Type {
 		ToolSets:    ToolSets,
 		Lends:       Lending(),
 		New: func(deps adapter.Deps) (adapter.Driver, error) {
-			judge := llm.NewScopeChecker(deps.Models, deps.Host)
+			judge := llm.NewLiveScopeChecker(deps.Models, deps.Host)
 			return New(deps.Host, deps.Runner, deps.Doer, Config{
 				AgentDir:  deps.AgentDir,
 				Models:    deps.Models,
