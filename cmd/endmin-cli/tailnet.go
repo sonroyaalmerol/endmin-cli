@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,12 @@ type tailnetPlace struct {
 
 	mu   sync.Mutex
 	node *tailnet.Node
+	// nodeCtx ends, through stop, what is served on node when the daemon
+	// leaves the tailnet.
+	nodeCtx context.Context
+	stop    context.CancelFunc
+	// joined is what node was started with.
+	joined tailnetSettings
 	// server and web are what is served there, once they are.
 	server *daemon.Server
 	web    *webServer
@@ -67,19 +74,34 @@ func (t *tailnetPlace) Enable() error {
 	return t.join()
 }
 
-func (t *tailnetPlace) join() error {
+// tailnetSettings are the settings a tailnet node is started with.
+type tailnetSettings struct {
+	hostname, control string
+	allow             []string
+}
+
+func (t *tailnetPlace) settings() (tailnetSettings, error) {
 	hostname, err := t.store.String("tailscale.hostname")
 	if err != nil {
-		return err
+		return tailnetSettings{}, err
 	}
 	allow, err := t.store.List("tailscale.allow")
 	if err != nil {
-		return err
+		return tailnetSettings{}, err
 	}
 	control, err := t.store.String("tailscale.control_url")
 	if err != nil {
+		return tailnetSettings{}, err
+	}
+	return tailnetSettings{hostname: hostname, control: control, allow: allow}, nil
+}
+
+func (t *tailnetPlace) join() error {
+	want, err := t.settings()
+	if err != nil {
 		return err
 	}
+	hostname, allow, control := want.hostname, want.allow, want.control
 	key, ok, err := t.store.Secret(settings.SecretTailscale)
 	if err != nil {
 		return err
@@ -95,7 +117,8 @@ func (t *tailnetPlace) join() error {
 	if err := t.ctx.Err(); err != nil {
 		return err
 	}
-	node, err := tailnet.Start(t.ctx, tailnet.Options{
+	ctx, stop := context.WithCancel(t.ctx)
+	node, err := tailnet.Start(ctx, tailnet.Options{
 		Dir:        filepath.Join(t.agentDir, "tailscale"),
 		Hostname:   hostname,
 		AuthKey:    key,
@@ -104,13 +127,58 @@ func (t *tailnetPlace) join() error {
 		Logger:     t.log,
 	})
 	if err != nil {
+		stop()
 		return err
 	}
-	t.node = node
+	t.node, t.nodeCtx, t.stop, t.joined = node, ctx, stop, want
 	if t.server != nil {
-		t.wg.Go(func() { t.answer(node) })
+		t.wg.Go(func() { t.answer(ctx, node) })
 	}
 	return nil
+}
+
+// Reconcile puts the daemon on the tailnet, or takes it off, as the settings
+// say now. A daemon on it joins again, so a changed name, control server or
+// allow list applies.
+func (t *tailnetPlace) Reconcile() {
+	enabled, err := t.store.Bool("tailscale.enabled")
+	if err != nil {
+		t.log.Warn("tailnet: read the settings", "error", err)
+		return
+	}
+	want, err := t.settings()
+	if err != nil {
+		t.log.Warn("tailnet: read the settings", "error", err)
+		return
+	}
+	t.mu.Lock()
+	on, same := t.node != nil, t.joined.hostname == want.hostname && t.joined.control == want.control && slices.Equal(t.joined.allow, want.allow)
+	t.mu.Unlock()
+	if on == enabled && (!on || same) {
+		return
+	}
+	t.leave()
+	if !enabled {
+		return
+	}
+	if err := t.join(); err != nil {
+		t.log.Error("the daemon is not on the tailnet", "error", err)
+	}
+}
+
+func (t *tailnetPlace) leave() {
+	t.mu.Lock()
+	node, stop := t.node, t.stop
+	t.node, t.nodeCtx, t.stop = nil, nil, nil
+	t.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if node != nil {
+		if err := node.Close(); err != nil {
+			t.log.Warn("tailnet: leave", "error", err)
+		}
+	}
 }
 
 // serve says what to serve on the tailnet, now or once the daemon joins it.
@@ -118,8 +186,8 @@ func (t *tailnetPlace) serve(server *daemon.Server, web *webServer) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.server, t.web = server, web
-	if node := t.node; node != nil {
-		t.wg.Go(func() { t.answer(node) })
+	if node, ctx := t.node, t.nodeCtx; node != nil {
+		t.wg.Go(func() { t.answer(ctx, node) })
 	}
 }
 
@@ -186,10 +254,10 @@ func (t *tailnetPlace) place() *wire.Tailnet {
 
 // answer serves frontends and the web UI on the tailnet, from when the node
 // is up until the daemon ends.
-func (t *tailnetPlace) answer(node *tailnet.Node) {
+func (t *tailnetPlace) answer(ctx context.Context, node *tailnet.Node) {
 	select {
 	case <-node.Ready():
-	case <-t.ctx.Done():
+	case <-ctx.Done():
 		return
 	}
 	var wg sync.WaitGroup
@@ -207,13 +275,13 @@ func (t *tailnetPlace) answer(node *tailnet.Node) {
 		})
 		return true
 	}
-	run("frontends", node.Listen, wire.Port, func(ln net.Listener) error { return t.server.ServeRemote(t.ctx, ln) })
+	run("frontends", node.Listen, wire.Port, func(ln net.Listener) error { return t.server.ServeRemote(ctx, ln) })
 	if t.web == nil {
 		return
 	}
 	// Who comes in over the tailnet is known to be the user.
 	handler := web.Trusted(t.web.handler)
-	answer := func(ln net.Listener) error { return t.web.serve(t.ctx, ln, handler) }
+	answer := func(ln net.Listener) error { return t.web.serve(ctx, ln, handler) }
 	run("the web UI", node.Listen, http80, answer)
 	if node.HasCertificate() {
 		t.tls.Store(run("the web UI", node.ListenTLS, https443, answer))
@@ -228,7 +296,14 @@ const (
 // webServer is the web UI, on any number of listeners.
 type webServer struct {
 	handler http.Handler
-	ln      net.Listener
+	log     *slog.Logger
+
+	mu   sync.Mutex
+	ln   net.Listener
+	ctx  context.Context
+	stop context.CancelFunc
+	errs chan error
+	wg   sync.WaitGroup
 }
 
 // url is where a browser on this machine finds it; empty without one.
@@ -236,7 +311,9 @@ func (w *webServer) url() string {
 	if w == nil {
 		return ""
 	}
+	w.mu.Lock()
 	addr := w.ln.Addr().String()
+	w.mu.Unlock()
 	if host, port, err := net.SplitHostPort(addr); err == nil && (host == "0.0.0.0" || host == "::") {
 		addr = net.JoinHostPort("127.0.0.1", port)
 	}

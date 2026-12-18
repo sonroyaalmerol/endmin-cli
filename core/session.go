@@ -488,6 +488,20 @@ func (c *Core) settingDuration(key string) time.Duration {
 	return value
 }
 
+// fileSystem says whether a runtime starting now offers the agent file reads
+// and writes: when the run was made to, or the fs.advertise setting says so.
+func (c *Core) fileSystem() bool {
+	if c.opts.fileSystem || c.opts.settings == nil {
+		return c.opts.fileSystem
+	}
+	on, err := c.opts.settings.Bool("fs.advertise")
+	if err != nil {
+		c.opts.logger.Warn("core: read setting", "key", "fs.advertise", "error", err)
+		return false
+	}
+	return on
+}
+
 func (c *Core) settingList(key string) []string {
 	value, err := c.opts.settings.List(key)
 	if err != nil {

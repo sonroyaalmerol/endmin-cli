@@ -446,7 +446,7 @@ func (c *Core) newRuntimeFromSpec(ctx context.Context, spec agent.RuntimeSpec, c
 		LogFile:              spec.LogFile,
 		ExpectVersion:        spec.ExpectVersion,
 		Starter:              starter,
-		FileSystem:           c.opts.fileSystem,
+		FileSystem:           c.fileSystem(),
 		CancelGraceNow:       c.cancelGraceNow,
 		PermissionTimeoutNow: c.permissionTimeoutNow,
 		Logger:               c.opts.logger,

@@ -684,6 +684,17 @@ func (c *Core) Run(id string) (*Run, error) {
 	return run, nil
 }
 
+// Busy says whether some run is working: a turn is going on or queued. A
+// restart in place waits until none is.
+func (c *Core) Busy() bool {
+	for _, run := range c.Runs() {
+		if run.host != nil && (!run.host.IsIdle() || run.host.queue.busy()) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Core) Runs() []*Run {
 	c.mu.Lock()
 	defer c.mu.Unlock()

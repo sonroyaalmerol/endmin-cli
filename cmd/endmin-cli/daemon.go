@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -129,7 +130,7 @@ func serveOnce(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	logger, err := newLogger(logLevel, os.Stderr)
+	logger, level, err := newLevelLogger(logLevel, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -226,11 +227,6 @@ func serveOnce(args []string) (err error) {
 	if model != "" {
 		options = append(options, core.WithModel(model))
 	}
-	if advertise, err := store.Bool("fs.advertise"); err != nil {
-		return err
-	} else if advertise {
-		options = append(options, core.WithFileSystem(true))
-	}
 	c, err = core.New(options...)
 	if err != nil {
 		return err
@@ -312,20 +308,39 @@ func serveOnce(args []string) (err error) {
 			logger.Info("restored the runs that were going on", "runs", len(restored))
 		}
 	})
-	if acpTarget == "" {
-		// agy installs and updates while frontends are in already. One that
-		// was not there before is picked up by starting again in place, which
-		// the runs outlast.
+	var quiet atomic.Bool
+	// restartQuietly starts again in place, which the runs outlast, once no
+	// run is working, so a setting only a new start can take applies by
+	// itself without cutting a turn short.
+	restartQuietly := func(why string) {
+		if !quiet.CompareAndSwap(false, true) {
+			return
+		}
 		wg.Go(func() {
-			path, err := settings.EnsureAgy(serveCtx, agentDir, store, logger)
-			if err != nil {
-				logger.Warn("install or update agy", "error", err)
-				return
+			for serveCtx.Err() == nil {
+				if !c.Busy() {
+					logger.Info("starting again in place", "why", why)
+					ask()
+					return
+				}
+				select {
+				case <-serveCtx.Done():
+				case <-time.After(quietPoll):
+				}
 			}
-			if serveCtx.Err() == nil && path != agyPath && settings.FindAgy(agyPath) != agyPath {
-				logger.Info("agy was installed; starting again with it", "path", path)
-				ask()
-			}
+		})
+	}
+	agyNudge := make(chan struct{}, 1)
+	if acpTarget == "" {
+		// agy installs and updates while frontends are in already, now and
+		// then and whenever its settings change. Another agy than the one in
+		// use is picked up by starting again in place.
+		wg.Go(func() {
+			keepAgy(serveCtx, agentDir, store, logger, agyNudge, func(path string) {
+				if path != agyPath {
+					restartQuietly("agy is now at " + path)
+				}
+			})
 		})
 	}
 	if !cfg.noWeb {
@@ -335,9 +350,16 @@ func serveOnce(args []string) (err error) {
 			wg.Wait()
 			return err
 		}
-		wg.Go(func() { serveErr <- ui.serve(serveCtx, ui.ln, ui.handler) })
+		wg.Go(func() { serveErr <- ui.run(serveCtx) })
 	}
 	place.serve(server, ui)
+	wg.Go(func() {
+		settings.Watch(serveCtx, store, settings.WatchInterval, logger, func(keys []string) {
+			applySettings(keys, settingsTargets{
+				store: store, logger: logger, level: level, tailnet: place, web: ui, agy: agyNudge,
+			})
+		})
+	})
 	select {
 	case err = <-serveErr:
 		cancel()
@@ -352,6 +374,91 @@ func serveOnce(args []string) (err error) {
 		return errRestart
 	}
 	return err
+}
+
+// quietPoll is how often a restart in place looks whether the runs are idle.
+const quietPoll = 5 * time.Second
+
+// agyCheck is how often agy is looked after when nothing asks sooner.
+const agyCheck = time.Hour
+
+// keepAgy installs and updates agy as its settings say, now, every agyCheck
+// and on every nudge, and hands use where agy is then.
+func keepAgy(ctx context.Context, agentDir string, store *settings.Store, logger *slog.Logger, nudge <-chan struct{}, use func(path string)) {
+	for {
+		ensured, err := settings.EnsureAgy(ctx, agentDir, store, logger)
+		if err != nil {
+			logger.Warn("install or update agy", "error", err)
+		} else if ctx.Err() == nil {
+			set, err := store.String("agy.path")
+			if err != nil {
+				logger.Warn("read agy.path", "error", err)
+			} else if path := cmp.Or(settings.FindAgy(set), ensured); path != "" {
+				use(path)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-nudge:
+		case <-time.After(agyCheck):
+		}
+	}
+}
+
+// settingsTargets are the parts of a running daemon that hold settings they
+// read when they started, and take a change to them in place.
+type settingsTargets struct {
+	store   *settings.Store
+	logger  *slog.Logger
+	level   *slog.LevelVar
+	tailnet *tailnetPlace
+	web     *webServer
+	agy     chan<- struct{}
+}
+
+// applySettings hands each changed setting to the part that holds it. The
+// other settings are read where they are used, so they need nothing here.
+func applySettings(keys []string, t settingsTargets) {
+	rejoin, agy := false, false
+	for _, key := range keys {
+		switch {
+		case key == "log.level":
+			value, err := t.store.String(key)
+			if err != nil {
+				t.logger.Warn("read log.level", "error", err)
+				continue
+			}
+			level, err := parseLogLevel(value)
+			if err != nil {
+				t.logger.Warn("log.level", "error", err)
+				continue
+			}
+			t.level.Set(level)
+		case strings.HasPrefix(key, "tailscale."):
+			rejoin = true
+		case key == "web.addr":
+			addr, err := t.store.String(key)
+			if err != nil {
+				t.logger.Warn("read web.addr", "error", err)
+				continue
+			}
+			if err := t.web.Rebind(addr); err != nil {
+				t.logger.Warn("move the web UI", "addr", addr, "error", err)
+			}
+		case strings.HasPrefix(key, "agy."):
+			agy = true
+		}
+	}
+	if rejoin && t.tailnet != nil {
+		t.tailnet.Reconcile()
+	}
+	if agy && t.agy != nil {
+		select {
+		case t.agy <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // keepModelsFresh fetches what models.dev knows about models once a day.
@@ -390,6 +497,16 @@ func startWeb(store *settings.Store, screens *app.Screens, logger *slog.Logger) 
 	if err != nil {
 		return nil, err
 	}
+	ln, err := listenWeb(addr, logger)
+	if err != nil {
+		return nil, err
+	}
+	return &webServer{handler: handler, ln: ln, log: logger}, nil
+}
+
+// listenWeb listens for the web UI on addr, or on a free port of its host
+// when something else has the port.
+func listenWeb(addr string, logger *slog.Logger) (net.Listener, error) {
 	warnAddress(logger, addr)
 	ln, err := net.Listen("tcp", addr)
 	if portTaken(err) {
@@ -404,7 +521,61 @@ func startWeb(store *settings.Store, screens *app.Screens, logger *slog.Logger) 
 		return nil, fmt.Errorf("listen for the web UI on %s: %w", addr, err)
 	}
 	logger.Info("endmin web UI listening", "addr", ln.Addr().String())
-	return &webServer{handler: handler, ln: ln}, nil
+	return ln, nil
+}
+
+// run serves the web UI on this machine until ctx ends, on whichever
+// listener it has: Rebind moves it to another address meanwhile.
+func (w *webServer) run(ctx context.Context) error {
+	errs := make(chan error, 1)
+	w.mu.Lock()
+	w.ctx, w.errs = ctx, errs
+	w.startLocked(w.ln)
+	w.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		w.wg.Wait()
+		return nil
+	case err := <-errs:
+		return err
+	}
+}
+
+func (w *webServer) startLocked(ln net.Listener) {
+	if w.stop != nil {
+		w.stop()
+	}
+	ctx, stop := context.WithCancel(w.ctx)
+	w.ln, w.stop = ln, stop
+	w.wg.Go(func() {
+		if err := w.serve(ctx, ln, w.handler); err != nil && ctx.Err() == nil {
+			select {
+			case w.errs <- err:
+			default:
+			}
+		}
+	})
+}
+
+// Rebind moves the web UI on this machine to addr, as the web.addr setting
+// says now. The old address answers until the new one listens.
+func (w *webServer) Rebind(addr string) error {
+	if w == nil {
+		return nil
+	}
+	ln, err := listenWeb(addr, w.log)
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.ctx == nil {
+		old := w.ln
+		w.ln = ln
+		return old.Close()
+	}
+	w.startLocked(ln)
+	return nil
 }
 
 // serve answers ln with handler until ctx ends.

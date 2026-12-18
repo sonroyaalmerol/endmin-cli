@@ -375,19 +375,27 @@ func runBridge(args []string) error {
 	return core.RunBridge(ctx, *socket, token, os.Stdin, os.Stdout)
 }
 
-func newLogger(level string, out io.Writer) (*slog.Logger, error) {
-	var parsed slog.Level
+// newLevelLogger is a logger whose level can change while it is in use.
+func newLevelLogger(level string, out io.Writer) (*slog.Logger, *slog.LevelVar, error) {
+	parsed, err := parseLogLevel(level)
+	if err != nil {
+		return nil, nil, err
+	}
+	var current slog.LevelVar
+	current.Set(parsed)
+	return slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: &current})), &current, nil
+}
+
+func parseLogLevel(level string) (slog.Level, error) {
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "", "info":
-		parsed = slog.LevelInfo
+		return slog.LevelInfo, nil
 	case "debug":
-		parsed = slog.LevelDebug
+		return slog.LevelDebug, nil
 	case "warn", "warning":
-		parsed = slog.LevelWarn
+		return slog.LevelWarn, nil
 	case "error":
-		parsed = slog.LevelError
-	default:
-		return nil, fmt.Errorf("unknown log level: %s", level)
+		return slog.LevelError, nil
 	}
-	return slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: parsed})), nil
+	return 0, fmt.Errorf("unknown log level: %s", level)
 }
