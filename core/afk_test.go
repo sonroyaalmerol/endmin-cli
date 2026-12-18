@@ -10,7 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"

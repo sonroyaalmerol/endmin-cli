@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"io"
 	"log/slog"
 	"maps"

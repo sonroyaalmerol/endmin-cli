@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 )
 

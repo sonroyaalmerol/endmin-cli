@@ -13,8 +13,8 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/skillsource"
 )
 
 const skillsUsage = `skills commands:

@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )

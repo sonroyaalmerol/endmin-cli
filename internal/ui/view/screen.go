@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/cbor"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 )
 
 // Screen is a screen as patches left it. A frontend keeps one to draw from,

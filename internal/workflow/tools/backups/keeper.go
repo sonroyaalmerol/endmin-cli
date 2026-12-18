@@ -15,10 +15,10 @@ import (
 
 	"github.com/pkg/sftp"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/backup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 )
 
 // Setting is the setting that names the repository used when a call names

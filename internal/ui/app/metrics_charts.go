@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 )
 
 // Chart constructors need a minimum canvas; below it they render a compact

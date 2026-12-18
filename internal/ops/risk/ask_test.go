@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
 
 type user struct {

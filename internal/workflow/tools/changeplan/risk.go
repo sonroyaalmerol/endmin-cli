@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
-	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
 
 // Level is how risky a plan is: that of its riskiest step, and at least high,

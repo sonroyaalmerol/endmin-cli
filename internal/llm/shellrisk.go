@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
-	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
 
 // ShellApproval asks a person whether a command of high risk or more may run;

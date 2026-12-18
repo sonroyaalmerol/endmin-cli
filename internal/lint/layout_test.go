@@ -16,7 +16,7 @@ const module = "github.com/sonroyaalmerol/endmin-cli/"
 var layers = map[string][]string{
 	"internal/base":               {"internal/", "agent", "core", "acp"},
 	"internal/spec":               {"internal/", "agent", "core", "acp"},
-	"internal/modelio":            {"internal/", "agent", "core", "acp"},
+	"internal/llm/modelio":        {"internal/", "agent", "core", "acp"},
 	"internal/secrets":            {"internal/workflow", "internal/ops/command", "agent", "core"},
 	"internal/ops/command":        {"internal/workflow", "agent", "core"},
 	"internal/llm":                {"internal/workflow", "agent", "core"},
@@ -24,7 +24,7 @@ var layers = map[string][]string{
 	"internal/guidance":           {"internal/workflow", "internal/ops/command", "agent", "core"},
 	"internal/ops/programs":       {"internal/", "agent", "core"},
 	"internal/ui/desktop":         {"internal/workflow", "internal/ops/command", "agent", "core"},
-	"internal/risk":               {"internal/", "agent", "core"},
+	"internal/ops/risk":           {"internal/", "agent", "core"},
 	"internal/auth/cloudflare":    {"internal/workflow", "internal/ops/command", "internal/settings", "internal/llm", "agent", "core"},
 	"internal/rfc":                {"internal/workflow", "internal/ops/command", "agent", "core"},
 	"internal/storage":            {"internal/workflow", "internal/ops/command", "internal/settings", "agent", "core"},

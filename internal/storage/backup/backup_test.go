@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 )
 
 const password = "correct horse battery staple"

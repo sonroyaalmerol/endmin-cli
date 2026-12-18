@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 

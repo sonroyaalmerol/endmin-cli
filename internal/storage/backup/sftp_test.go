@@ -10,7 +10,7 @@ import (
 
 	"github.com/pkg/sftp"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 )
 
 type pipe struct {

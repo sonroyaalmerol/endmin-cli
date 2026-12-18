@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 )
 
 type FailoverKind int

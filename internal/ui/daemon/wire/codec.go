@@ -3,7 +3,7 @@ package wire
 import (
 	"io"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/cbor"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 )
 
 // The protocol is CBOR (see package cbor): compact, quick to read and

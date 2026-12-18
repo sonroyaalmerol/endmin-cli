@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 )
 
 func TestTidyingFreesWhatNothingNeeds(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
-	"github.com/sonroyaalmerol/endmin-cli/internal/skillsource"
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 

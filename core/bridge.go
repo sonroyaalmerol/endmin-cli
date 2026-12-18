@@ -19,7 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"time"
 )
 

@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/modelsdev"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 )
 
 func main() {

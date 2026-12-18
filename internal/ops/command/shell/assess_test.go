@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
-	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
 
 func TestAScriptIsAsRiskyAsItsRiskiestPart(t *testing.T) {

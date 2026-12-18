@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"os"
 	"path/filepath"
 	"strings"

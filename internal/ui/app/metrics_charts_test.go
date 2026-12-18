@@ -3,7 +3,7 @@ package app
 import (
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 )
 
 func TestFormatTokenDurationBytesAndUSD(t *testing.T) {

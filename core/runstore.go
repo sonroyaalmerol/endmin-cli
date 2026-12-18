@@ -17,7 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/cbor"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 )
 
 // WithRunStore keeps every run, its events and where its session stands,

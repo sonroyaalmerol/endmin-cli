@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 )
 
 // benchFiles writes 64 MiB in files that half compress, the shape of logs and

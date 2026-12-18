@@ -21,7 +21,7 @@ import (
 	"unicode"
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 

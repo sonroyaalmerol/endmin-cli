@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/modelsdev"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"io"
 	"strings"
 )
