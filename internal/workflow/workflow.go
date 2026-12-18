@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io/fs"
 	"path"
 	"path/filepath"

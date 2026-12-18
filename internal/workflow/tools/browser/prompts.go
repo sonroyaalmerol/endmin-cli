@@ -1,6 +1,6 @@
 package browser
 
-import "github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+import "github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 // The widths a page is looked at in, as a desktop and as a phone.
 const (

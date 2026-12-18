@@ -1,6 +1,7 @@
 package coding_test
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io/fs"
 	"strings"
 	"testing"
@@ -27,10 +28,10 @@ func TestCodingPromptDescribesWorkflowMCPServer(t *testing.T) {
 func TestContractsServeTheStagePackagesAndWorkerBriefs(t *testing.T) {
 	tree := coding.Type().Contracts
 	want := map[string]string{
-		"stages/01_research/CONTEXT.md": research.Contract.Text().String(),
-		"stages/02_design/CONTEXT.md":   design.Contract.Text().String(),
-		"stages/03_plan/CONTEXT.md":     plan.Contract.Text().String(),
-		"stages/04_execute/CONTEXT.md":  execute.Contract.Text().String(),
+		"stages/01_research/CONTEXT.md": render(t, research.Contract),
+		"stages/02_design/CONTEXT.md":   render(t, design.Contract),
+		"stages/03_plan/CONTEXT.md":     render(t, plan.Contract),
+		"stages/04_execute/CONTEXT.md":  render(t, execute.Contract),
 	}
 	for name, contract := range want {
 		data, err := fs.ReadFile(tree, name)
@@ -46,4 +47,13 @@ func TestContractsServeTheStagePackagesAndWorkerBriefs(t *testing.T) {
 			t.Fatalf("Stat(%q) err = %v", brief, err)
 		}
 	}
+}
+
+func render(t *testing.T, source *prompt.Source) string {
+	t.Helper()
+	text, err := source.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
 }

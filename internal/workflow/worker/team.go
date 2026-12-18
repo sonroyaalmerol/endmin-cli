@@ -1,9 +1,8 @@
 package worker
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
-	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -27,13 +26,13 @@ type Team struct {
 
 // For is who does a task of the given kinds: the specialist when there is only
 // one kind, or else the generalist, who is told the notes of every kind.
-func (t Team) For(kinds ...string) (role spec.Role, text string) {
+func (t Team) For(kinds ...string) (role spec.Role, text prompt.Text) {
 	var involved []Specialist
-	text = strings.TrimSpace(t.Prompt.Text().String())
+	text = t.Prompt.Text()
 	for _, s := range t.Specialists {
 		if slices.Contains(kinds, s.Kind) {
 			involved = append(involved, s)
-			text += "\n\n" + strings.TrimSpace(s.Notes.Text().String())
+			text = prompt.Join(text, s.Notes.Text())
 		}
 	}
 	if len(involved) == 1 {

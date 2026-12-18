@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -398,7 +399,7 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 	}
 	response, err := fx.host.Complete(context.Background(), spec.CompleteRequest{
 		Model:        spec.ModelRef{Provider: "test", ID: "worker-model"},
-		SystemPrompt: "be brief",
+		SystemPrompt: prompt.Content("be brief"),
 		Messages:     []spec.Message{{Role: "user", Content: "hello"}},
 		MaxTokens:    256,
 		Tools:        []spec.ToolSpec{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},

@@ -8,7 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"

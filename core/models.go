@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
@@ -259,8 +258,8 @@ func (h *Host) Complete(ctx context.Context, req spec.CompleteRequest) (spec.Com
 		CacheRetention:  req.CacheRetention,
 		ReasoningEffort: req.Reasoning,
 	}
-	if strings.TrimSpace(req.SystemPrompt) != "" {
-		chat.Messages = append(chat.Messages, llm.Message{Role: "system", Content: req.SystemPrompt})
+	if system := req.SystemPrompt.String(); system != "" {
+		chat.Messages = append(chat.Messages, llm.Message{Role: "system", Content: system})
 	}
 	for _, message := range req.Messages {
 		chat.Messages = append(chat.Messages, llm.Message{Role: message.Role, Content: message.Content})

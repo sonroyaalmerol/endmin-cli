@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"log/slog"
 	"slices"
@@ -244,7 +245,7 @@ func TestPromptUsesSystemPromptToolsAndMCP(t *testing.T) {
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Logger: logger}, handler)
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), SystemPrompt: "be brief", McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), SystemPrompt: prompt.Content("be brief"), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -929,10 +930,10 @@ func TestPromptRecordsCacheTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompt(t, session)
-	prompt(t, session)
+	promptNext(t, session)
+	promptNext(t, session)
 	clock.advance(6 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	transitions := rec.Events("cache")
 	if len(transitions) != 3 {
 		t.Fatalf("cache transition records = %d, want 3", len(transitions))
@@ -955,7 +956,7 @@ func TestColdPromptCacheRecordsColdCompaction(t *testing.T) {
 	rec := &recordingMetrics{}
 	_, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, metrics: rec, runID: "run-1"})
 	clock.advance(6 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	compactions := rec.Events("compaction")
 	if len(compactions) != 1 {
 		t.Fatalf("compaction records = %d, want 1 on a cold prompt cache", len(compactions))

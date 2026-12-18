@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io/fs"
 	"os"
 	"slices"
@@ -98,7 +99,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 		Cwd:          h.opts.Cwd,
 		AddDirs:      h.sessionDirs(),
 		McpServers:   []acp.McpServer{h.bridge.server()},
-		SystemPrompt: h.withMemory(h.driver.systemPrompt()+h.primaryGuidance()+h.carriedFor(live), nil),
+		SystemPrompt: h.withMemory(prompt.Join(h.driver.systemPrompt(), h.primaryGuidance(), prompt.Content(h.carriedFor(live))), nil),
 		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
 	}
@@ -202,7 +203,7 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 			}
 			attempt := options
 			attempt.Model = wire
-			attempt.SystemPrompt += h.agyNotesFor(hr, model)
+			attempt.SystemPrompt = prompt.Join(attempt.SystemPrompt, h.agyNotesFor(hr, model))
 			session, err := hr.newSession(ctx, attempt)
 			if err != nil {
 				return failover.With(failover.StartFailed, err)
@@ -234,7 +235,7 @@ func (h *Host) openSession(ctx context.Context, options agent.SessionOptions, mo
 	}
 	attempt := options
 	attempt.Model = wire
-	attempt.SystemPrompt += h.agyNotesFor(hr, model)
+	attempt.SystemPrompt = prompt.Join(attempt.SystemPrompt, h.agyNotesFor(hr, model))
 	session, err := hr.newSession(ctx, attempt)
 	return hr, session, err
 }

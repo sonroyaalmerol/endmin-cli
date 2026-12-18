@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -15,14 +16,14 @@ import (
 // test can answer without a network.
 type Completer interface {
 	// CompleteJSON asks model for one JSON object and returns the reply text.
-	CompleteJSON(ctx context.Context, model, system, user string) (string, error)
+	CompleteJSON(ctx context.Context, model string, system prompt.Text, user string) (string, error)
 }
 
 // Consolidation prompt and limits. The pass is deliberately narrow: it sees the
 // learned topics and the pending journal, so no model reply can rewrite the
 // curated instructions or rules.
 const (
-	ConsolidateSystem = "You maintain what is remembered of one project between sessions, from the reports of finished runs. Merge them into a small set of topics, at most twelve, each on one area and named after it. Keep what helps the next session work and is hard to find again: why something is the way it is, what was tried and failed, traps, how to check the work. Leave out what was done, which Git tells, lists of changed files, general knowledge, and what no longer holds. An empty set is a good answer when nothing is worth keeping. Reply with the JSON object {\"topics\":[{\"slug\":\"...\",\"title\":\"...\",\"content\":\"...\"}]} and nothing else. A slug is lowercase words joined by dashes."
+
 	// ConsolidatePromptBytes bounds the request body one pass sends.
 	ConsolidatePromptBytes = 48 << 10
 )
@@ -59,7 +60,7 @@ func (c *ModelConsolidator) Consolidate(ctx context.Context, req ConsolidateRequ
 	prompt := "Current topics, index and pending observations:\n" + base.Head(string(payload), ConsolidatePromptBytes)
 	var last error
 	for _, model := range c.Models {
-		reply, err := c.Completer.CompleteJSON(ctx, model, ConsolidateSystem, prompt)
+		reply, err := c.Completer.CompleteJSON(ctx, model, ConsolidateSystem.Text(), prompt)
 		if err != nil {
 			last = err
 			continue
@@ -114,3 +115,5 @@ func firstJSONObject(text string) (string, bool) {
 	}
 	return "", false
 }
+
+var ConsolidateSystem = prompt.New("memory/ConsolidateSystem", "You maintain what is remembered of one project between sessions, from the reports of finished runs. Merge them into a small set of topics, at most {{.MaxLearnedTopics}}, each on one area and named after it. Keep what helps the next session work and is hard to find again: why something is the way it is, what was tried and failed, traps, how to check the work. Leave out what was done, which Git tells, lists of changed files, general knowledge, and what no longer holds. An empty set is a good answer when nothing is worth keeping. Reply with the JSON object {\"topics\":[{\"slug\":\"...\",\"title\":\"...\",\"content\":\"...\"}]} and nothing else. A slug is lowercase words joined by dashes.")

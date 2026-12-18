@@ -16,8 +16,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 func TestPresetBehavior(t *testing.T) {
@@ -678,7 +678,11 @@ func embeddedContracts(t *testing.T) map[string][]byte {
 	t.Helper()
 	out := make(map[string][]byte)
 	for name, file := range testWorkers {
-		out["workers/"+name] = []byte(file.Text().String())
+		text, err := file.Render()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out["workers/"+name] = []byte(text)
 	}
 	return out
 }

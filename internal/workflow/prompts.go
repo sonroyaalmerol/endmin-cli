@@ -5,8 +5,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 // CommitLines is the most changed lines a run's commit should have, so that

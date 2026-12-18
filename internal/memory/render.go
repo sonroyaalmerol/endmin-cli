@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"path"
 	"slices"
 	"strings"
@@ -15,18 +16,14 @@ const (
 	ModeWorker = "worker"
 )
 
-// blockOpen and blockClose delimit the injected region. The renderer is the only
-// writer of this markup, and callers key their "already injected" checks on the
-// open tag.
-const (
-	blockOpen  = "<persistent-memory>"
-	blockClose = "</persistent-memory>"
-)
+// blockOpen opens the injected region. The renderer is the only writer of this
+// markup, and callers key their "already injected" checks on it.
+const blockOpen = "<persistent-memory>"
 
-// blockHeader explains the contract to the model. It is fixed text so the block
-// is deterministic and the header can be accounted for in the budget.
-const blockHeader = "<persistent-memory>\n" +
-	"What is remembered from earlier sessions, of the user and of this repository. Follow the rules; where one and the user's request differ, the request wins. Load a topic of the index with memory_read before working on its area.\n"
+// blockPrompt explains the contract to the model around the body. It is fixed
+// text so the block is deterministic and can be accounted for in the budget.
+var blockPrompt = prompt.New("memory/block", "<persistent-memory>\n"+
+	"What is remembered from earlier sessions, of the user and of this repository. Follow the rules; where one and the user's request differ, the request wins. Load a topic of the index with {{tool \"memory_read\"}} before working on its area.\n{{.Body}}</persistent-memory>", "Body")
 
 // HasBlock reports whether text already carries a rendered block, which is what
 // the prompt and bridge paths use to keep from injecting memory twice.
@@ -71,34 +68,35 @@ func (b *builder) writeByte(c byte) { b.buf = append(b.buf, c) }
 // repository-relative POSIX paths the session is working on; rules whose globs
 // match any of them are included. The output is deterministic for a given input
 // and never exceeds the mode's budget. An empty store renders "".
-func Render(snap Snapshot, matchedPaths []string, mode string) string {
+func Render(snap Snapshot, matchedPaths []string, mode string) prompt.Text {
 	budget := budgetsFor(mode)
 	var body builder
 	body.buf = make([]byte, 0, budget.total/2)
 	writeRules(&body, &budget, snap.UserRules, snap.RepoRules, matchedPaths)
 	writeIndex(&body, &budget, snap.UserIndex, snap.RepoIndex, mode)
 	if body.Len() == 0 {
-		return ""
+		return prompt.Text{}
 	}
 	text := body.String()
-	if avail := budget.total - len(blockHeader) - len(blockClose) - 1; len(text) > avail {
+	frame := len(blockPrompt.With(map[string]any{"Body": ""}).String())
+	if avail := budget.total - frame - 1; len(text) > avail {
 		text = trimSections(text, avail)
 	}
 	if text == "" {
-		return ""
+		return prompt.Text{}
 	}
-	return blockHeader + text + blockClose + "\n"
+	return blockPrompt.With(map[string]any{"Body": text})
 }
 
 // RenderFor snapshots the store and renders the block plus the store version the
 // block was built from, so a caller can detect that memory moved on.
-func (s *Store) RenderFor(matchedPaths []string, mode string) (string, uint64) {
+func (s *Store) RenderFor(matchedPaths []string, mode string) (prompt.Text, uint64) {
 	if s == nil {
-		return "", 0
+		return prompt.Text{}, 0
 	}
 	snap, err := s.Snapshot()
 	if err != nil {
-		return "", 0
+		return prompt.Text{}, 0
 	}
 	return Render(snap, matchedPaths, mode), snap.Version
 }

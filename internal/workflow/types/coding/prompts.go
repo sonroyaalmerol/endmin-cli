@@ -1,7 +1,7 @@
 package coding
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 // What the coding prompts ask of a model and that nothing else enforces.

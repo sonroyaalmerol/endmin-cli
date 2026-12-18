@@ -8,7 +8,7 @@ package research
 import (
 	_ "embed"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (

@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"image"
 	"image/color"
 	"image/png"
@@ -89,7 +90,7 @@ func TestAgyWorkerSeesAnImageItReads(t *testing.T) {
 	out, err := h.runAgentLoop(t.Context(), "antigravity/gemini-4-neon-medium", &toolloop.Loop{
 		Client:       h.client(),
 		Stage:        spec.StageDiscover,
-		SystemPrompt: "You inspect files.",
+		SystemPrompt: prompt.Content("You inspect files."),
 		Prompt:       "Read shot.png with read_file and report under '## Findings' the single color that fills it, in one word.",
 		Workspace:    dir,
 		Builtins:     []string{toolloop.ReadFileToolName},

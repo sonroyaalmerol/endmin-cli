@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"io/fs"
 	"net"
@@ -544,7 +545,7 @@ func mountedReads(t *testing.T, project string, mount *toolloop.Mount, paths []s
 		},
 		Model:        spec.ModelRef{Provider: "test", ID: "test-model"},
 		Stage:        spec.StageDiscover,
-		SystemPrompt: "You are a worker.",
+		SystemPrompt: prompt.Content("You are a worker."),
 		Prompt:       "Read the run files.",
 		Workspace:    project,
 		Mount:        mount,

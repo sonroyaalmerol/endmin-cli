@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
 	"strings"
 
@@ -57,13 +58,13 @@ func (h *Host) resetMemory() {
 }
 
 // memoryBlock renders the current block and records it as injected.
-func (h *Host) memoryBlock(paths []string, mode string) string {
+func (h *Host) memoryBlock(paths []string, mode string) prompt.Text {
 	if h.mem == nil {
-		return ""
+		return prompt.Text{}
 	}
 	block, version := h.mem.RenderFor(paths, mode)
-	if block == "" {
-		return ""
+	if block.Empty() {
+		return prompt.Text{}
 	}
 	h.memMu.Lock()
 	h.track.injected = true
@@ -74,16 +75,8 @@ func (h *Host) memoryBlock(paths []string, mode string) string {
 
 // withMemory appends the block to a base prompt. The base text stays first so
 // the operator-visible prompt prefix does not move.
-func (h *Host) withMemory(base string, paths []string) string {
-	base += glossary.Prompt(h.opts.Cwd)
-	block := h.memoryBlock(paths, memory.ModeMain)
-	switch {
-	case block == "":
-		return base
-	case base == "":
-		return block
-	}
-	return base + "\n\n" + block
+func (h *Host) withMemory(base prompt.Text, paths []string) prompt.Text {
+	return prompt.Join(base, glossary.Prompt(h.opts.Cwd), h.memoryBlock(paths, memory.ModeMain))
 }
 
 // memoryRules returns the curated rules of both scopes with their scope labels.
@@ -153,7 +146,7 @@ func (h *Host) memoryReminder(session *agent.Session, toolName string, args json
 	h.memMu.Unlock()
 	switch {
 	case compacted || stale:
-		if block := h.memoryBlock(paths, memory.ModeMain); block != "" {
+		if block := h.memoryBlock(paths, memory.ModeMain).String(); block != "" {
 			h.markSeen(unseen)
 			h.memMu.Lock()
 			h.track.compacted = compaction

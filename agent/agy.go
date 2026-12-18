@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"io/fs"
 	"os"
@@ -39,7 +40,7 @@ type AgyAgentSpec struct {
 	Description string
 	Server      string
 	Tools       []string
-	Body        string
+	Body        prompt.Text
 }
 
 type AgyProfile struct {
@@ -103,7 +104,7 @@ func RenderAgyAgent(spec AgyAgentSpec) ([]byte, error) {
 		}
 	}
 	lines = append(lines, "---", "# "+spec.Name)
-	if body := strings.TrimSpace(spec.Body); body != "" {
+	if body := spec.Body.String(); body != "" {
 		lines = append(lines, "", body)
 	}
 	return []byte(strings.Join(lines, "\n") + "\n"), nil

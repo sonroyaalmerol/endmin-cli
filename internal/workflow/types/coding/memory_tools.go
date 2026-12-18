@@ -27,7 +27,7 @@ func workerMemoryBlock(store *memory.Store, paths []string) string {
 	}
 	// The renderer already enforces BudgetWorker: Render is capped per mode.
 	block, _ := store.RenderFor(paths, memory.ModeWorker)
-	return block
+	return block.String()
 }
 
 // memoryBlock renders the slice for this discovery pass.

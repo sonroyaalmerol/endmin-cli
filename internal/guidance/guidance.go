@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"os"
 	"path/filepath"
@@ -212,37 +213,40 @@ func (g *Guide) Skill(name string) (Skill, bool) {
 	return Skill{}, false
 }
 
+var (
+	instructionsPrompt = prompt.New("guidance/instructions", "<instructions>\nThe user's standing instructions. Follow them, unless they conflict with the rules of this {{.Of}}, which win.\n{{.Instructions}}</instructions>", "Of", "Instructions")
+	skillsPrompt       = prompt.New("guidance/skills", "<skills>\nSkills are instructions for particular kinds of work. When one fits what you are doing, read it with {{tool \"read_skill\"}} before you start, and follow it. Its other files are read the same way, with path; when it runs a script of its own, use the skill directory it gives for an absolute path.\n{{.Catalog}}</skills>", "Catalog")
+	agentSkillsPrompt  = prompt.New("guidance/agent-skills", "<skills>\nSkills are instructions for particular kinds of work. When one fits what you are doing, read its {{lit \"SKILL.md\"}}, at the path given, before you start, and follow it. When a skill references relative paths, resolve them against the skill's directory (the parent of {{lit \"SKILL.md\"}}) and use absolute paths in tool calls.\n{{.Catalog}}</skills>", "Catalog")
+)
+
 // Text is the guidance for audience, to follow a system prompt; empty when
 // there is none.
-func (g *Guide) Text(audience Audience) string {
-	if g == nil {
-		return ""
-	}
-	var out base.TextBuffer
-	if instructions := g.instructions(audience); instructions != "" {
-		out.Add("\n\n<instructions>\nThe user's standing instructions. Follow them, unless they conflict with the rules of this workflow, which win.\n", instructions, "</instructions>")
-	}
-	if catalog := g.catalog(false); catalog != "" {
-		out.Add("\n\n<skills>\nSkills are instructions for particular kinds of work. When one fits what you are doing, read it with ", ReadSkillName,
-			" before you start, and follow it. Its other files are read the same way, with path; when it runs a script of its own, use the skill directory it gives for an absolute path.\n", catalog, "</skills>")
-	}
-	return out.String()
+func (g *Guide) Text(audience Audience) prompt.Text {
+	return g.text(audience, "workflow", false)
 }
 
 // AgentText is Text for an agent that reads files with tools of its own,
 // which is given the path of each skill instead of read_skill.
-func (g *Guide) AgentText(audience Audience) string {
+func (g *Guide) AgentText(audience Audience) prompt.Text {
+	return g.text(audience, "task", true)
+}
+
+func (g *Guide) text(audience Audience, of string, paths bool) prompt.Text {
 	if g == nil {
-		return ""
+		return prompt.Text{}
 	}
-	var out base.TextBuffer
+	var out prompt.Text
 	if instructions := g.instructions(audience); instructions != "" {
-		out.Add("\n\n<instructions>\nThe user's standing instructions. Follow them, unless they conflict with the rules of this task, which win.\n", instructions, "</instructions>")
+		out = prompt.Join(out, instructionsPrompt.With(map[string]any{"Of": of, "Instructions": instructions}))
 	}
-	if catalog := g.catalog(true); catalog != "" {
-		out.Add("\n\n<skills>\nSkills are instructions for particular kinds of work. When one fits what you are doing, read its SKILL.md, at the path given, before you start, and follow it. When a skill references relative paths, resolve them against the skill's directory (the parent of SKILL.md) and use absolute paths in tool calls.\n", catalog, "</skills>")
+	if catalog := g.catalog(paths); catalog != "" {
+		skills := skillsPrompt
+		if paths {
+			skills = agentSkillsPrompt
+		}
+		out = prompt.Join(out, skills.With(map[string]any{"Catalog": catalog}))
 	}
-	return out.String()
+	return out
 }
 
 func (g *Guide) instructions(audience Audience) string {

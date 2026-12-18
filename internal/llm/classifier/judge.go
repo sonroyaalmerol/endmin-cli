@@ -1,6 +1,7 @@
 package classifier
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -17,13 +18,6 @@ const (
 	promptTailChars = 300
 	promptEllipsis  = "\n...\n"
 )
-
-const judgeAbout = `You judge whether the saved output of one stage of a staged engineering workflow conforms to the stage contract and fits the task. Do not rewrite the output.
-The stage contract names what the stage must produce; the recorded outcome says how the stage ended and decides what happens after an output that is accepted.
-The reason of a revision states what to fix, that of a recovery why the premise is wrong, and that of a halt what blocks the work.`
-
-const turnAbout = `You judge whether the agent of one stage of a staged engineering workflow is still working inside its stage contract. The contract names the work this stage allows and the artifact it saves; the activity summary lists the agent's recent tool calls.
-Drift is work that belongs to another stage: Research, Design or Plan editing project source files, or Execute redesigning or replanning instead of carrying out the plan. Reading, searching, listing and read-only checks are never drift. The reason of a drift names the work the agent left.`
 
 func content(task string, o spec.StageOutput) string {
 	parts := []string{
@@ -56,3 +50,10 @@ func truncatePrompt(prompt string, maxChars int) string {
 	head := maxChars - promptTailChars - len(ellipsis)
 	return string(runes[:head]) + promptEllipsis + string(runes[len(runes)-promptTailChars:])
 }
+
+var judgeAbout = prompt.New("classifier/judgeAbout", `You judge whether the saved output of one stage of a staged engineering workflow conforms to the stage contract and fits the task. Do not rewrite the output.
+The stage contract names what the stage must produce; the recorded outcome says how the stage ended and decides what happens after an output that is accepted.
+The reason of a revision states what to fix, that of a recovery why the premise is wrong, and that of a halt what blocks the work.`)
+
+var turnAbout = prompt.New("classifier/turnAbout", `You judge whether the agent of one stage of a staged engineering workflow is still working inside its stage contract. The contract names the work this stage allows and the artifact it saves; the activity summary lists the agent's recent tool calls.
+Drift is work that belongs to another stage: Research, Design or Plan editing project source files, or Execute redesigning or replanning instead of carrying out the plan. Reading, searching, listing and read-only checks are never drift. The reason of a drift names the work the agent left.`)

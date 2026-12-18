@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
 	"time"
 
@@ -47,7 +48,7 @@ type Config struct {
 	// Monitor shows the worker while it works.
 	Monitor *Monitor
 	// SystemPrompt tells the worker how to work.
-	SystemPrompt string
+	SystemPrompt prompt.Text
 	// Tools are what the worker may use.
 	Tools []toolkit.Tool
 	// Stage is the report schema the worker submits, such as
@@ -161,10 +162,10 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *to
 	}
 	loop.OnAlive = feed.alive
 	if guide := feed.monitor.guide; guide != nil {
-		loop.SystemPrompt += guide.Text(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role})
+		loop.SystemPrompt = prompt.Join(loop.SystemPrompt, guide.Text(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role}))
 		loop.Tools = append(loop.Tools, guide.Tool())
 	}
-	loop.SystemPrompt += glossary.Prompt(loop.Workspace)
+	loop.SystemPrompt = prompt.Join(loop.SystemPrompt, glossary.Prompt(loop.Workspace))
 	if note := feed.monitor.overNote(feed.role); note != "" {
 		loop.Prompt += "\n\n" + note
 	}
@@ -211,7 +212,11 @@ func AgentGuidance(feed *Feed) string {
 	if feed == nil || feed.monitor.guide == nil {
 		return ""
 	}
-	return feed.monitor.guide.AgentText(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role})
+	text := feed.monitor.guide.AgentText(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role}).String()
+	if text == "" {
+		return ""
+	}
+	return "\n\n" + text
 }
 
 // Report is the worker's submitted report as the primary model reads it.

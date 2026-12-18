@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
 	"strings"
 
@@ -9,16 +10,16 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
-// toolSignaturesHead opens the list of tool arguments given to agents, such as
-// agy, that show a model only the names of the tools it reaches through
-// call_mcp_tool and make it read a schema file to learn the arguments: one
-// file read, and one turn, per tool otherwise.
-const toolSignaturesHead = "\n\n## Tool arguments\n\nThe arguments of the endmin tools you call through call_mcp_tool, so you need not read their schema files (? marks an optional one):\n"
+// toolSignaturesPrompt gives the tool arguments to agents, such as agy, that
+// show a model only the names of the tools it reaches through call_mcp_tool
+// and make it read a schema file to learn the arguments: one file read, and
+// one turn, per tool otherwise.
+var toolSignaturesPrompt = prompt.New("core/toolSignatures", "## Tool arguments\n\nThe arguments of the endmin tools you call through {{tool \"call_mcp_tool\"}}, so you need not read their schema files (? marks an optional one):\n{{.Signatures}}", "Signatures")
 
 // maxEnumShown is how many choices of an argument are spelled out.
 const maxEnumShown = 8
 
-func toolSignatures(tools []mcp.Tool) string {
+func toolSignatures(tools []mcp.Tool) prompt.Text {
 	lines := make([]string, 0, len(tools))
 	for _, tool := range tools {
 		// A tool agy loads as a function shows the model its own schema.
@@ -28,9 +29,9 @@ func toolSignatures(tools []mcp.Tool) string {
 		lines = append(lines, "- "+tool.Name+"("+signatureArgs(tool.InputSchema)+")")
 	}
 	if len(lines) == 0 {
-		return ""
+		return prompt.Text{}
 	}
-	return toolSignaturesHead + strings.Join(lines, "\n") + "\n"
+	return toolSignaturesPrompt.With(map[string]any{"Signatures": strings.Join(lines, "\n")})
 }
 
 func signatureArgs(schema json.RawMessage) string {
@@ -80,20 +81,20 @@ func signatureArgs(schema json.RawMessage) string {
 
 // agyOverrides answer the sections of agy's own system prompt that work
 // against a workflow stage. agy's text cannot be removed, but ours follows it.
-const agyOverrides = "\n\n## Overrides\n\nThese rules replace the parts of the instructions above that conflict with them:\n" +
-	"- Do not ask for clarification and do not wait for the operator: when unsure, take the safest reading, record it in the handoff, and continue.\n" +
-	"- Do not write artifacts, reports or scratch files to the app data directory: what a stage found goes into workflow_handoff, and the stage ends only when that call succeeds.\n" +
-	"- When a call answers with a job id, call " + WaitToolName + " with it before you end the turn; ending the turn does not wait for it.\n" +
-	"- Add docstrings and comments only where the repository's own conventions ask for them.\n"
+var agyOverrides = prompt.New("core/agyOverrides", "## Overrides\n\nThese rules replace the parts of the instructions above that conflict with them:\n"+
+	"- Do not ask for clarification and do not wait for the operator: when unsure, take the safest reading, record it in the handoff, and continue.\n"+
+	"- Do not write artifacts, reports or scratch files to the app data directory: what a stage found goes into {{tool \"workflow_handoff\"}}, and the stage ends only when that call succeeds.\n"+
+	"- When a call answers with a job id, call {{tool \"worker_wait\"}} with it before you end the turn; ending the turn does not wait for it.\n"+
+	"- Add docstrings and comments only where the repository's own conventions ask for them.\n")
 
 // agyNotesFor is what a new session of the model in use needs appended to its
 // system prompt: only agy has a prompt of its own to answer and hides tool
 // arguments from the model.
-func (h *Host) agyNotesFor(hr *hostRuntime, model string) string {
+func (h *Host) agyNotesFor(hr *hostRuntime, model string) prompt.Text {
 	if !isAgyRuntime(hr, model) {
-		return ""
+		return prompt.Text{}
 	}
-	return agyOverrides + toolSignatures(h.bridge.tools.Tools())
+	return prompt.Join(agyOverrides.Text(), toolSignatures(h.bridge.tools.Tools()))
 }
 
 // isAgyRuntime reports whether a session on model served by hr runs on agy. The

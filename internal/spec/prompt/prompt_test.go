@@ -47,3 +47,30 @@ func TestCheckLeavesNamedFactsAndProse(t *testing.T) {
 		t.Fatalf("Check = %v", problems)
 	}
 }
+
+func TestWithFillsTheKeysOfOneUse(t *testing.T) {
+	source := New("probe-with", "Up to {{.Limit}} risk; call {{tool \"probe_tool\"}}.", "Limit")
+	Tools("probe_tool")
+	if got := source.With(map[string]any{"Limit": "high"}).String(); got != "Up to high risk; call `probe_tool`." {
+		t.Fatalf("With = %q", got)
+	}
+	if _, err := source.Render(); err != nil {
+		t.Fatalf("a source with keys must render for the checks: %v", err)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Text of a source with keys must panic")
+		}
+	}()
+	_ = source.Text()
+}
+
+func TestContentPassesOnWhatTheHarnessDidNotWrite(t *testing.T) {
+	text := Join(New("probe-head", "Remembered:").Text(), Content("use 8 spaces in my_file"), Text{})
+	if got := text.String(); got != "Remembered:\n\nuse 8 spaces in my_file" {
+		t.Fatalf("Join = %q", got)
+	}
+	if !Content("  ").Empty() || text.Empty() {
+		t.Fatal("Empty is wrong")
+	}
+}

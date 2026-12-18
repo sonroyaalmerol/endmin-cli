@@ -3,8 +3,8 @@ package core
 import (
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 

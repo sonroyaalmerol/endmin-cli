@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
 	"testing"
 	"time"
@@ -214,7 +215,7 @@ type fakeCompleter struct {
 	models  []string
 }
 
-func (f *fakeCompleter) CompleteJSON(_ context.Context, model, _, _ string) (string, error) {
+func (f *fakeCompleter) CompleteJSON(_ context.Context, model string, _ prompt.Text, _ string) (string, error) {
 	f.models = append(f.models, model)
 	if err := f.errs[model]; err != nil {
 		return "", err
@@ -341,7 +342,8 @@ func TestRulesAreShownByCategoryInAFixedOrder(t *testing.T) {
 	if err := store.SetRule(ScopeUser, Rule{Name: "x", Category: "misc", Content: "y"}); err == nil {
 		t.Fatal("a category was made up")
 	}
-	block, _ := store.RenderFor(nil, ModeMain)
+	rendered, _ := store.RenderFor(nil, ModeMain)
+	block := rendered.String()
 	at := -1
 	for _, want := range []string{"### Code\n- [repo] comments", "### Design\n- [repo] flat", "### Decisions\n- [repo] deploy", "### Other\n- [repo] zz"} {
 		next := strings.Index(block, want)

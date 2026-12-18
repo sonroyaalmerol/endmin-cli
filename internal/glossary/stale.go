@@ -1,6 +1,7 @@
 package glossary
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -105,16 +106,16 @@ const shownTerms = 60
 
 // Prompt tells a model the terms of the project at root; empty when it has
 // none.
-func Prompt(root string) string {
+func Prompt(root string) prompt.Text {
 	root = Root(root)
 	if !Exists(root) {
-		return ""
+		return prompt.Text{}
 	}
 	g, err := Load(root)
 	if err != nil || len(g.Terms) == 0 {
-		return ""
+		return prompt.Text{}
 	}
-	out := "\n\n## Terms of this project\n\nName things by these in code and text. Former names are gone from the code, whatever older notes, plans or your memory say:\n"
+	out := ""
 	for i, t := range g.Terms {
 		if i == shownTerms {
 			out += "- and more in " + File + "\n"
@@ -129,5 +130,7 @@ func Prompt(root string) string {
 		}
 		out += "\n"
 	}
-	return out
+	return termsPrompt.With(map[string]any{"Terms": out})
 }
+
+var termsPrompt = prompt.New("glossary/terms", "## Terms of this project\n\nName things by these in code and text. Former names are gone from the code, whatever older notes, plans or your memory say:\n{{.Terms}}", "Terms")

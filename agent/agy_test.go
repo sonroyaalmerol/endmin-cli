@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"io/fs"
 	"os"
@@ -29,7 +30,7 @@ func testSpec() agent.AgyAgentSpec {
 		Description: "Endmin harness driver.",
 		Server:      "workflow",
 		Tools:       []string{"workflow_read", "workflow_bash", "read"},
-		Body:        "Only the mcp_workflow_* tools are available.",
+		Body:        prompt.Content("Only the mcp_workflow_* tools are available."),
 	}
 }
 

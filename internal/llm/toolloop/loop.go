@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
 	"strings"
 	"sync"
@@ -131,7 +132,7 @@ type Loop struct {
 	Client       *llm.Client
 	Model        spec.ModelRef
 	Stage        spec.StageID
-	SystemPrompt string
+	SystemPrompt prompt.Text
 	Prompt       string
 	Workspace    string
 	Mount        *Mount
@@ -250,8 +251,8 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 		maxTurns = DefaultMaxTurns
 	}
 	messages := make([]llm.Message, 0, 8)
-	if strings.TrimSpace(l.SystemPrompt) != "" {
-		messages = append(messages, llm.Message{Role: "system", Content: l.SystemPrompt})
+	if system := l.SystemPrompt.String(); system != "" {
+		messages = append(messages, llm.Message{Role: "system", Content: system})
 	}
 	messages = append(messages, llm.Message{Role: "user", Content: l.Client.Gate.ToModel(ctx, modelio.Input{Source: fmt.Sprintf("the task for the %s worker", l.Stage), Text: l.Prompt})})
 	// One cache key per run and provider: every turn of the run repeats the

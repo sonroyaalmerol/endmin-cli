@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"os"
 	"path/filepath"
@@ -67,7 +68,7 @@ func (f *workerFixture) run(t *testing.T) (spec.StageOutput, error) {
 		t.Fatal(err)
 	}
 	return f.host.runAgentLoop(t.Context(), "antigravity/gemini-x", &toolloop.Loop{
-		Client: f.host.client(), Stage: spec.StageImplement, SystemPrompt: "Be brief.", Prompt: "Change the port.",
+		Client: f.host.client(), Stage: spec.StageImplement, SystemPrompt: prompt.Content("Be brief."), Prompt: "Change the port.",
 		Workspace: f.host.opts.Cwd, Builtins: []string{toolloop.ReadFileToolName}, Gate: toolloop.AllowAll, Deadline: 20 * time.Second,
 	})
 }

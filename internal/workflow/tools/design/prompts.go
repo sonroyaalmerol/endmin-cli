@@ -1,6 +1,6 @@
 package design
 
-import "github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+import "github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 // SmallestIcon is the width in pixels of the smallest icon exported, the
 // one a mark has to read at.

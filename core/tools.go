@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"log/slog"
 	"maps"
 	"path/filepath"
@@ -298,10 +299,20 @@ func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args j
 	return mcp.Result{Text: text, Images: images}, nil
 }
 
-const (
-	agentDescription = "Endmin harness agent restricted to the workflow bridge tools."
-	agentBody        = "The Endmin harness drives this session. Only the `workflow` MCP server tools exist. The workspace tools below and workflow_handoff, workflow_handoff_read, workflow_read and todo are functions of their own, named `mcp_workflow_<tool>`; call every other one via `call_mcp_tool` with `ServerName: \"workflow\"`, the bare `ToolName` and the parameter names listed under `## Tool arguments`. Workspace tools: read_file, ls, glob_files, grep_search, edit_file, write, git_inspect, go_check and bash operate inside the workspace. Always use the dedicated tool over bash: read_file over cat, head, tail and sed -n; glob_files over find and ls -R; grep_search over grep and rg; edit_file over sed -i and python rewrites; git_inspect over git status, diff, log and show; go_check over go build, vet, test and gofmt -l. Read stage handoffs with workflow_handoff_read by stage name instead of building run paths. Keep bash for what no tool expresses (formatters, other toolchains, flags the tools lack) and never chain commands with echo separators; issue separate tool calls in one turn instead. Calls that only read run at the same time when you send them in one turn, so send every read you already know you need together, not one per turn. The shell guard flags shell work a tool covers, including inside bash -c, eval and xargs. Passthrough tools: web_search and fetch_content reach the web, ask_user asks the operator, and todo tracks the visible step list. The remaining tools drive the workflow. Map native names to the bridge: view_file to read_file, list_dir to ls, find_by_name to glob_files, replace_file_content to edit_file, write_file to write, run_command to bash, search_web to web_search, ask_question to ask_user, and update_steps or manage_task to todo. Subagents, scheduling, messaging, workflows and image generation are unavailable, and so are the other native tools."
-)
+const agentDescription = "Endmin harness agent restricted to the workflow bridge tools."
+
+// agentBody is the system prompt of the agent agy runs a workflow session as.
+var agentBody = prompt.New("core/agentBody", "The Endmin harness drives this session. Only the `workflow` MCP server tools exist. "+
+	"The workspace tools below and {{eagerTools}} are functions of their own, named `{{lit \"mcp_workflow_<tool>\"}}`; call every other one via {{tool \"call_mcp_tool\"}} with `ServerName: \"workflow\"`, the bare `ToolName` and the parameter names listed under `## Tool arguments`. "+
+	"Workspace tools: {{workspaceTools}} operate inside the workspace. "+
+	"Always use the dedicated tool over bash: {{tool \"read_file\"}} over cat, head, tail and sed -n; {{tool \"glob_files\"}} over find and ls -R; {{tool \"grep_search\"}} over grep and rg; {{tool \"edit_file\"}} over sed -i and python rewrites; {{tool \"git_inspect\"}} over git status, diff, log and show; {{tool \"go_check\"}} over go build, vet, test and gofmt -l. "+
+	"Read stage handoffs with {{tool \"workflow_handoff_read\"}} by stage name instead of building run paths. "+
+	"Keep bash for what no tool expresses (formatters, other toolchains, flags the tools lack) and never chain commands with echo separators; issue separate tool calls in one turn instead. "+
+	"Calls that only read run at the same time when you send them in one turn, so send every read you already know you need together, not one per turn. "+
+	"The shell guard flags shell work a tool covers, including inside bash -c, eval and xargs. "+
+	"Passthrough tools: {{tool \"web_search\"}} and {{tool \"fetch_content\"}} reach the web, {{tool \"ask_user\"}} asks the operator, and {{tool \"todo\"}} tracks the visible step list. "+
+	"The remaining tools drive the workflow. Map native names to the bridge: {{agyBridge}}. "+
+	"Subagents, scheduling, messaging, workflows and image generation are unavailable, and so are the other native tools.")
 
 var WorkspaceToolNames = []string{
 	toolloop.ReadFileToolName,
@@ -352,7 +363,7 @@ func AgentSpec() agent.AgyAgentSpec {
 		Description: agentDescription,
 		Server:      BridgeServerURL,
 		Tools:       BridgeToolNames(),
-		Body:        agentBody,
+		Body:        agentBody.Text(),
 	}
 }
 

@@ -3,7 +3,7 @@ package coding
 import (
 	"context"
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
 	"sync"
 

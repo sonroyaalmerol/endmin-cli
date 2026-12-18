@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,7 +79,7 @@ func repoRoot(dir string) string {
 }
 
 // primaryGuidance is the guidance of the session's primary model.
-func (h *Host) primaryGuidance() string {
+func (h *Host) primaryGuidance() prompt.Text {
 	return h.guide.Text(guidance.Audience{Workflow: h.driver.typeName(), Role: spec.Primary})
 }
 

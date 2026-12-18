@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"log/slog"
 	"maps"
 	"os"
@@ -1282,7 +1283,7 @@ func (h *Host) switchPrompt(original string) string {
 		parts = append(parts, original)
 	}
 	h.resetMemory()
-	return h.withMemory(strings.Join(parts, "\n\n"), nil)
+	return h.withMemory(prompt.Content(strings.Join(parts, "\n\n")), nil).String()
 }
 
 func (h *Host) replaceFailedSession(ctx context.Context) (*agent.Session, error) {

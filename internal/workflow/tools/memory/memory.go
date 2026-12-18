@@ -19,7 +19,7 @@ import (
 
 // ReadName and WriteName are the two memory tools. Workers only read.
 const (
-	ReadName  = "memory_read"
+	ReadName  = memory.ReadToolName
 	WriteName = "memory_write"
 )
 

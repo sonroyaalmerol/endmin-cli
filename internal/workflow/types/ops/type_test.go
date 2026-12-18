@@ -161,11 +161,12 @@ func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
 			if model != "antigravity/"+tc.role.String() {
 				t.Errorf("%s did it, want %s", model, tc.role)
 			}
-			if got := strings.Count(loop.SystemPrompt, "\n## Linux") + strings.Count(loop.SystemPrompt, "\n## Windows") + strings.Count(loop.SystemPrompt, "\n## Firewalls") + strings.Count(loop.SystemPrompt, "\n## Kubernetes"); got != len(tc.notes) {
+			system := "\n" + loop.SystemPrompt.String()
+			if got := strings.Count(system, "\n## Linux") + strings.Count(system, "\n## Windows") + strings.Count(system, "\n## Firewalls") + strings.Count(system, "\n## Kubernetes"); got != len(tc.notes) {
 				t.Errorf("told the notes of %d platforms, want %d", got, len(tc.notes))
 			}
 			for _, notes := range tc.notes {
-				if !strings.Contains(loop.SystemPrompt, notes) {
+				if !strings.Contains(system, notes) {
 					t.Errorf("not told %q", notes)
 				}
 			}

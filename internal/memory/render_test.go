@@ -9,11 +9,11 @@ import (
 // TestRenderEmptyStoreIsEmpty keeps every caller simple: nothing to inject means
 // no block at all, not an empty tag.
 func TestRenderEmptyStoreIsEmpty(t *testing.T) {
-	if got := Render(Snapshot{}, nil, ModeMain); got != "" {
+	if got := renderText(Snapshot{}, nil, ModeMain); got != "" {
 		t.Fatalf("Render on an empty snapshot = %q, want empty", got)
 	}
 	var nilStore *Store
-	if block, version := nilStore.RenderFor(nil, ModeMain); block != "" || version != 0 {
+	if block, version := nilStore.RenderFor(nil, ModeMain); !block.Empty() || version != 0 {
 		t.Fatalf("nil store rendered %q at version %d", block, version)
 	}
 }
@@ -26,12 +26,12 @@ func TestRenderOrderAndDeterminism(t *testing.T) {
 		RepoRules: []Rule{{Name: "zeta", Globs: []string{"internal/**"}, Content: "zeta content"}},
 		RepoIndex: []IndexEntry{{Slug: "alpha", Title: "Alpha", Hook: "first"}},
 	}
-	first := Render(snap, []string{"internal/memory/render.go"}, ModeMain)
-	second := Render(snap, []string{"internal/memory/render.go"}, ModeMain)
+	first := renderText(snap, []string{"internal/memory/render.go"}, ModeMain)
+	second := renderText(snap, []string{"internal/memory/render.go"}, ModeMain)
 	if first != second {
 		t.Fatalf("render is not deterministic:\n%s\n---\n%s", first, second)
 	}
-	for _, want := range []string{blockOpen, blockClose, "- [repo] zeta", "- alpha"} {
+	for _, want := range []string{blockOpen, "</persistent-memory>", "- [repo] zeta", "- alpha"} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("rendered block is missing %q:\n%s", want, first)
 		}
@@ -57,19 +57,19 @@ func TestRenderHardCaps(t *testing.T) {
 		{ModeMain, BudgetMain},
 		{ModeWorker, BudgetWorker},
 	} {
-		block := Render(big, []string{"src/app.go"}, tc.mode)
+		block := renderText(big, []string{"src/app.go"}, tc.mode)
 		if len(block) > tc.cap {
 			t.Fatalf("%s block is %d bytes, over the %d byte cap", tc.mode, len(block), tc.cap)
 		}
-		if !strings.HasSuffix(block, blockClose+"\n") {
+		if !strings.HasSuffix(block, "</persistent-memory>") {
 			t.Fatalf("%s block does not close cleanly: ...%q", tc.mode, block[len(block)-40:])
 		}
-		if strings.Count(block, blockOpen) != 1 || strings.Count(block, blockClose) != 1 {
+		if strings.Count(block, blockOpen) != 1 || strings.Count(block, "</persistent-memory>") != 1 {
 			t.Fatalf("%s block has unbalanced tags", tc.mode)
 		}
 	}
 	// The worker slice is the smaller one by construction.
-	if worker, main := len(Render(big, nil, ModeWorker)), len(Render(big, nil, ModeMain)); worker >= main {
+	if worker, main := len(renderText(big, nil, ModeWorker)), len(renderText(big, nil, ModeMain)); worker >= main {
 		t.Fatalf("worker block = %d bytes, main = %d bytes", worker, main)
 	}
 }
@@ -81,14 +81,14 @@ func TestRenderWorkerOmitsUserScope(t *testing.T) {
 		UserIndex: []IndexEntry{{Slug: "user-topic"}},
 		RepoIndex: []IndexEntry{{Slug: "repo-topic"}},
 	}
-	block := Render(snap, nil, ModeWorker)
+	block := renderText(snap, nil, ModeWorker)
 	if strings.Contains(block, "user-topic") {
 		t.Fatalf("worker block leaked user scope:\n%s", block)
 	}
 	if !strings.Contains(block, "repo-topic") {
 		t.Fatalf("worker block is missing repo scope:\n%s", block)
 	}
-	if mainBlock := Render(snap, nil, ModeMain); !strings.Contains(mainBlock, "user-topic") {
+	if mainBlock := renderText(snap, nil, ModeMain); !strings.Contains(mainBlock, "user-topic") {
 		t.Fatalf("main block is missing the user index:\n%s", mainBlock)
 	}
 }
@@ -185,4 +185,9 @@ func TestTrimSectionsKeepsWholeLines(t *testing.T) {
 	if trimSections(text, 0) != "" {
 		t.Fatal("trimSections with a zero limit returned text")
 	}
+}
+
+// renderText is Render as the model reads it.
+func renderText(snap Snapshot, matchedPaths []string, mode string) string {
+	return Render(snap, matchedPaths, mode).String()
 }

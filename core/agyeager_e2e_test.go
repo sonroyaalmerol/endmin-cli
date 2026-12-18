@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,7 +85,7 @@ func TestAgyWorkerCallsItsToolsAsFunctions(t *testing.T) {
 	out, err := h.runAgentLoop(t.Context(), e2eAgyModel(), &toolloop.Loop{
 		Client:       h.client(),
 		Stage:        spec.StageImplement,
-		SystemPrompt: "You implement small changes.",
+		SystemPrompt: prompt.Content("You implement small changes."),
 		Prompt:       "Change nothing. Read word.txt with read_file and report the word it holds under '## Changes', and 'none' under '## Checks'.",
 		Workspace:    dir,
 		Builtins:     []string{toolloop.ReadFileToolName},

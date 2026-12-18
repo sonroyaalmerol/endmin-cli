@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -615,7 +616,7 @@ func agySpec() agent.AgyAgentSpec {
 		Description: "Endmin harness driver.",
 		Server:      "workflow",
 		Tools:       []string{"workflow_read"},
-		Body:        "Only the mcp_workflow_* tools are available.",
+		Body:        prompt.Content("Only the mcp_workflow_* tools are available."),
 	}
 }
 
@@ -1421,7 +1422,7 @@ func TestCompactionKeepsThePinnedPromptAndBumpsTheGeneration(t *testing.T) {
 	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{
 		Cwd:          t.TempDir(),
-		SystemPrompt: pinned,
+		SystemPrompt: prompt.Content(pinned),
 		McpServers:   []acp.McpServer{{Name: "workflow", Command: "bridge"}},
 	})
 	if err != nil {

@@ -3,6 +3,7 @@ package spec
 import (
 	"context"
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
 	"strings"
 	"time"
@@ -124,7 +125,7 @@ type Message struct {
 
 type CompleteRequest struct {
 	Model          ModelRef        `json:"model"`
-	SystemPrompt   string          `json:"systemPrompt"`
+	SystemPrompt   prompt.Text     `json:"systemPrompt"`
 	Messages       []Message       `json:"messages"`
 	MaxTokens      int             `json:"maxTokens,omitempty"`
 	Reasoning      string          `json:"reasoning,omitempty"`

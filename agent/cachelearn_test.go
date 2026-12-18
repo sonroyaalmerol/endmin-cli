@@ -97,7 +97,7 @@ func TestLearnedCacheTTLKeepsALongerIdleWarm(t *testing.T) {
 	learner.Observe(learnModel, floorTTL, 20*time.Minute, true)
 	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, learner: learner})
 	clock.advance(10 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if masked := countMasked(maskedResults(comp)); masked != 0 {
 		t.Fatalf("%d results masked after 10m idle, want none under a learned 20m TTL", masked)
 	}
@@ -107,7 +107,7 @@ func TestAnIdleGapThatStillHitsIsLearned(t *testing.T) {
 	learner := agent.CacheLearnerFor("")
 	_, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, learner: learner})
 	clock.advance(20 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if got := learner.TTL(learnModel, floorTTL); got != 20*time.Minute {
 		t.Fatalf("TTL = %s, want 20m after a request 20m idle still read the cache", got)
 	}
@@ -125,7 +125,7 @@ func TestAMissOnAnUnchangedPrefixIsLearned(t *testing.T) {
 	// No window: the history is under every target, so nothing is masked.
 	_, session, clock, _ := coldCacheSession(t, cacheSetup{usageFor: missAfterFirst, learner: learner})
 	clock.advance(20 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if got := learner.TTL(learnModel, floorTTL); got != floorTTL {
 		t.Fatalf("TTL = %s, want the floor after a 20m miss below the 30m hit", got)
 	}
@@ -141,7 +141,7 @@ func TestAMissAfterOurOwnCompactionIsNotLearned(t *testing.T) {
 	}
 	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usageFor: missAfterFirst, window: tightWindow, learner: learner})
 	clock.advance(20 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if countMasked(maskedResults(comp)) == 0 {
 		t.Fatal("the cold cache was not compacted, so the test proves nothing")
 	}

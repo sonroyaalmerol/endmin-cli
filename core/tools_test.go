@@ -332,7 +332,7 @@ func TestBridgeToolSurface(t *testing.T) {
 }
 
 func TestAgentSpecDescribesWorkflowMCPServer(t *testing.T) {
-	body := AgentSpec().Body
+	body := AgentSpec().Body.String()
 	for _, want := range []string{"`workflow` MCP server", "call_mcp_tool", "## Tool arguments"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("agent body lacks %q:\n%s", want, body)

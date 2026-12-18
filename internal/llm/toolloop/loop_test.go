@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -108,7 +109,7 @@ func testLoop(t *testing.T, url, workspace string, stage spec.StageID, mutate fu
 		Client:       client,
 		Model:        spec.ModelRef{Provider: "test", ID: "test-model"},
 		Stage:        stage,
-		SystemPrompt: "You are a worker.",
+		SystemPrompt: prompt.Content("You are a worker."),
 		Prompt:       "Do the stage.",
 		Workspace:    workspace,
 		MaxTurns:     8,

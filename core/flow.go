@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
 	"sync"
 
@@ -15,7 +16,7 @@ import (
 type flowDriver struct {
 	mu     sync.RWMutex
 	typ    Type
-	prompt string
+	prompt prompt.Text
 	driver Driver
 	// parallel are the bridge tools of the type whose calls may overlap.
 	parallel []string
@@ -56,18 +57,18 @@ func (f *flowDriver) runsParallel(name string) bool {
 }
 
 // systemPrompt is the routing prompt new agent sessions start with.
-func (f *flowDriver) systemPrompt() string {
+func (f *flowDriver) systemPrompt() prompt.Text {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.prompt
 }
 
 // swap makes driver the running type and returns the one it replaced.
-func (f *flowDriver) swap(typ Type, prompt string, driver Driver, parallel []string) Driver {
+func (f *flowDriver) swap(typ Type, system prompt.Text, driver Driver, parallel []string) Driver {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	old := f.driver
-	f.typ, f.prompt, f.driver, f.parallel = typ, prompt, driver, parallel
+	f.typ, f.prompt, f.driver, f.parallel = typ, system, driver, parallel
 	return old
 }
 
@@ -160,9 +161,10 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 // prompt starts new agent sessions and its tools are the ones offered. It
 // returns the driver it replaced, nil the first time.
 func (h *Host) useType(wt Type, driver Driver) Driver {
-	prompt := h.opts.SystemPrompt
-	if prompt == "" {
-		prompt = wt.Prompt.String()
+	system := wt.Prompt
+	if h.opts.SystemPrompt != "" {
+		// The operator's own system prompt replaces the type's.
+		system = prompt.Content(h.opts.SystemPrompt)
 	}
 	sets := wt.ToolSets
 	if sets == nil {
@@ -177,5 +179,5 @@ func (h *Host) useType(wt Type, driver Driver) Driver {
 			parallel = append(parallel, tool.Name)
 		}
 	}
-	return h.driver.swap(wt, prompt, driver, parallel)
+	return h.driver.swap(wt, system, driver, parallel)
 }

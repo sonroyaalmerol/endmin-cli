@@ -11,7 +11,7 @@ package frontend
 import (
 	_ "embed"
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io/fs"
 	"maps"
 	"os"

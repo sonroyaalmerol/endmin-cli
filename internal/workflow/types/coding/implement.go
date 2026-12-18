@@ -226,7 +226,7 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 		Model:         ref,
 		Stage:         spec.StageImplement,
 		Metrics:       cfg.Metrics,
-		SystemPrompt:  ImplementerSystemPrompt,
+		SystemPrompt:  ImplementerSystemPrompt.Text(),
 		Prompt:        in.Prompt,
 		Workspace:     in.Cwd,
 		Mount:         in.Mount,

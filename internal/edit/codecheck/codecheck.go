@@ -11,7 +11,7 @@ package codecheck
 import (
 	_ "embed"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"path/filepath"
 	"regexp"
 	"slices"

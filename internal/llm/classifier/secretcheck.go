@@ -3,6 +3,7 @@ package classifier
 import (
 	"context"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -39,13 +40,6 @@ const (
 	// between the user is asked.
 	secretClear = 0.3
 	secretSure  = 0.5
-
-	// secretAbout tells the classifier to rule out what is plainly no
-	// secret, without seeing the strings.
-	secretAbout = `A scanner flags strings that may be secrets before a coding agent reads them, and it flags too much on purpose. You decide, for each flagged string, whether it is a secret. You never see the string: it is ‹THE STRING› in its context, described by its length, characters and randomness.
-A secret gives access or must stay private: a password, an API key or token, a private key, a session cookie, a connection string with a password, a signing or encryption key, a webhook URL with a token.
-No secret, typically: a reference to a secret instead of the secret (a variable, ${VAR}, an env var name, a Kubernetes secretKeyRef or Secret name, a file path, a vault path); a placeholder or example in docs, templates, tests or fixtures; an identifier, a name, a type, a setting such as a mode, size, count or duration; a hash or checksum of content (a Git commit, an image digest, a lockfile integrity hash); a public key or certificate; a UUID or other ID; a version; a value of a field whose name only sounds like a secret, such as token_count, max_tokens, password_policy or secret_name; text in prose.
-Answer "no" only when the context plainly shows it is not a secret. When a real credential is plausible, answer "yes". When the context does not tell, be unsure: the user is asked then, and nothing is lost.`
 )
 
 // Secrets asks the classifier about flagged strings. It fails when there is
@@ -60,7 +54,7 @@ func (c *ScopeChecker) Secrets(ctx context.Context, cases []SecretCase) ([]Secre
 			No:           "Plainly no secret.",
 		}
 	}
-	answers, err := c.Answer(ctx, Case{About: secretAbout, State: secretContent(cases), Questions: questions})
+	answers, err := c.Answer(ctx, Case{About: secretAbout.Text(), State: secretContent(cases), Questions: questions})
 	if err != nil {
 		return nil, err
 	}
@@ -89,3 +83,10 @@ func secretContent(cases []SecretCase) string {
 	}
 	return strings.Join(parts, "\n\n")
 }
+
+// secretAbout tells the classifier to rule out what is plainly no
+// secret, without seeing the strings.
+var secretAbout = prompt.New("classifier/secretAbout", `A scanner flags strings that may be secrets before a coding agent reads them, and it flags too much on purpose. You decide, for each flagged string, whether it is a secret. You never see the string: it is ‹THE STRING› in its context, described by its length, characters and randomness.
+A secret gives access or must stay private: a password, an API key or token, a private key, a session cookie, a connection string with a password, a signing or encryption key, a webhook URL with a token.
+No secret, typically: a reference to a secret instead of the secret (a variable, ${VAR}, an env var name, a Kubernetes secretKeyRef or Secret name, a file path, a vault path); a placeholder or example in docs, templates, tests or fixtures; an identifier, a name, a type, a setting such as a mode, size, count or duration; a hash or checksum of content (a Git commit, an image digest, a lockfile integrity hash); a public key or certificate; a UUID or other ID; a version; a value of a field whose name only sounds like a secret, such as {{lit "token_count"}}, {{lit "max_tokens"}}, {{lit "password_policy"}} or {{lit "secret_name"}}; text in prose.
+Answer "no" only when the context plainly shows it is not a secret. When a real credential is plausible, answer "yes". When the context does not tell, be unsure: the user is asked then, and nothing is lost.`)

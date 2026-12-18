@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"regexp"
 	"slices"
 	"strings"
@@ -42,7 +43,7 @@ const (
 )
 
 // learnSystem is what decides between the two scopes; there are no others.
-var learnSystem = `You keep the long-term memory of a coding and operations assistant. From what the user just said, write down what they would otherwise have to say again in a later session.
+var learnSystem = prompt.New("core/learnSystem", `You keep the long-term memory of a coding and operations assistant. From what the user just said, write down what they would otherwise have to say again in a later session.
 
 Keep:
 - how they want things done, and what they do not want
@@ -65,11 +66,11 @@ Each memory has a scope. Ask: if the user opened an unrelated project tomorrow, 
 - No, or it is not clear: "repo". This project's code, conventions, design, servers and releases. What they say about "this", "our" or "the" code or tool is about the project.
 
 Each memory has one category:
-` + categoryList() + `
-Write each memory as one or two short sentences that make sense without the conversation, on one matter only. Its name is two to four lowercase words joined by dashes that say the matter, such as commit-messages.
-When an existing memory is on the same matter, reuse its name and scope and write what holds now, all of it in those one or two sentences. Never write a second memory on a matter. List under "forget" only existing memories the user took back.
+{{memoryCategories}}
+Write each memory as one or {{lit "two"}} short sentences that make sense without the conversation, on one matter only. Its name is {{lit "two to four"}} lowercase words joined by dashes that say the matter, such as commit-messages.
+When an existing memory is on the same matter, reuse its name and scope and write what holds now, all of it in those one or {{lit "two"}} sentences. Never write a second memory on a matter. List under "forget" only existing memories the user took back.
 
-Reply with JSON only: {"remember":[{"scope":"user"|"repo","category":"...","name":"...","content":"..."}],"forget":[{"scope":"user"|"repo","name":"..."}]}`
+Reply with JSON only: {"remember":[{"scope":"user"|"repo","category":"...","name":"...","content":"..."}],"forget":[{"scope":"user"|"repo","name":"..."}]}`)
 
 func categoryList() string {
 	out := ""
@@ -276,7 +277,7 @@ func (h *Host) askWhatToKeep(ctx context.Context, before string, lasting []strin
 		text.Add("<message>\n" + one + "\n</message>\n")
 	}
 	var plan learnPlan
-	reply, err := h.writeJSON(ctx, learnSystem, text.String(), learnSchema, func(body string) error {
+	reply, err := h.writeJSON(ctx, learnSystem.Text(), text.String(), learnSchema, func(body string) error {
 		plan = learnPlan{}
 		if err := json.Unmarshal([]byte(body), &plan); err != nil {
 			return err
@@ -359,7 +360,7 @@ func (h *Host) textModels() []string {
 
 // writeJSON has the first model that can answer with the JSON object accept
 // takes. The reply it returns with an error is the last one.
-func (h *Host) writeJSON(ctx context.Context, system, prompt string, schema json.RawMessage, accept func(body string) error) (reply string, err error) {
+func (h *Host) writeJSON(ctx context.Context, system prompt.Text, prompt string, schema json.RawMessage, accept func(body string) error) (reply string, err error) {
 	err = errors.New("no model that writes text is configured")
 	for _, model := range h.textModels() {
 		if reply, err = h.completeJSON(ctx, model, system, prompt, schema); err == nil {
@@ -379,7 +380,7 @@ func (h *Host) writeJSON(ctx context.Context, system, prompt string, schema json
 	return reply, err
 }
 
-func (h *Host) completeJSON(ctx context.Context, model, system, prompt string, schema json.RawMessage) (string, error) {
+func (h *Host) completeJSON(ctx context.Context, model string, system prompt.Text, prompt string, schema json.RawMessage) (string, error) {
 	provider, id, _ := strings.Cut(model, "/")
 	ctx, cancel := context.WithTimeout(ctx, awayTimeout)
 	defer cancel()
@@ -404,6 +405,6 @@ func (h *Host) completeJSON(ctx context.Context, model, system, prompt string, s
 // hostCompleter lets a consolidation of memory use the host's models.
 type hostCompleter struct{ h *Host }
 
-func (c hostCompleter) CompleteJSON(ctx context.Context, model, system, user string) (string, error) {
+func (c hostCompleter) CompleteJSON(ctx context.Context, model string, system prompt.Text, user string) (string, error) {
 	return c.h.completeJSON(ctx, model, system, user, nil)
 }

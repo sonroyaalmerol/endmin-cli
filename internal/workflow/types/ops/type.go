@@ -14,7 +14,7 @@ package ops
 import (
 	"context"
 	_ "embed"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"os"
 	"path/filepath"
 	"slices"

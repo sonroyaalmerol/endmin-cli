@@ -133,7 +133,7 @@ func countMasked(masked []bool) int {
 	return count
 }
 
-func prompt(t *testing.T, session *agent.Session) {
+func promptNext(t *testing.T, session *agent.Session) {
 	t.Helper()
 	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("next")}); err != nil {
 		t.Fatalf("prompt: %v", err)
@@ -143,7 +143,7 @@ func prompt(t *testing.T, session *agent.Session) {
 func TestColdPromptCacheMasksJustEnoughStaleOutput(t *testing.T) {
 	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow})
 	clock.advance(6 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	masked := maskedResults(comp)
 	if len(masked) != toolTurns {
 		t.Fatalf("tool results = %d, want %d", len(masked), toolTurns)
@@ -168,7 +168,7 @@ func TestColdPromptCacheUnderTheTargetKeepsTheHistory(t *testing.T) {
 	// 16k history, so a cold cache costs nothing to keep everything.
 	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage})
 	clock.advance(6 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if got := countMasked(maskedResults(comp)); got != 0 {
 		t.Fatalf("masked %d results of a history already under the cold target", got)
 	}
@@ -177,7 +177,7 @@ func TestColdPromptCacheUnderTheTargetKeepsTheHistory(t *testing.T) {
 func TestWarmPromptCacheKeepsTheHistory(t *testing.T) {
 	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow})
 	clock.advance(time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if got := countMasked(maskedResults(comp)); got != 0 {
 		t.Fatalf("a request inside the cache TTL masked %d results and lost the cache hit", got)
 	}
@@ -192,12 +192,12 @@ func TestLongRetentionKeepsTheCacheWarmForAnHour(t *testing.T) {
 		t.Fatalf("request retention = %q, want the provider's long retention", got)
 	}
 	clock.advance(30 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if got := countMasked(maskedResults(comp)); got != 0 {
 		t.Fatalf("a long-retention cache 30 minutes idle was treated as cold: %d masked", got)
 	}
 	clock.advance(61 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if got := countMasked(maskedResults(comp)); got == 0 {
 		t.Fatal("a long-retention cache past its hour was treated as warm")
 	}
@@ -206,12 +206,12 @@ func TestLongRetentionKeepsTheCacheWarmForAnHour(t *testing.T) {
 func TestConfiguredCacheTTLKeepsAShortRetentionWarmForItsLifetime(t *testing.T) {
 	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, ttl: 30 * time.Minute})
 	clock.advance(20 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if got := countMasked(maskedResults(comp)); got != 0 {
 		t.Fatalf("a cache configured to live 30 minutes was treated as cold after 20 idle: %d masked", got)
 	}
 	clock.advance(31 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if got := countMasked(maskedResults(comp)); got == 0 {
 		t.Fatal("a cache configured to live 30 minutes was treated as warm after 31 idle")
 	}
@@ -223,7 +223,7 @@ func TestUncachedProviderNeverMasksOnIdle(t *testing.T) {
 		t.Fatalf("armed %d cold-cache timers for a provider that never cached", got)
 	}
 	clock.advance(time.Hour)
-	prompt(t, session)
+	promptNext(t, session)
 	if got := countMasked(maskedResults(comp)); got != 0 {
 		t.Fatalf("a provider that never reported a cache had %d results masked on idle", got)
 	}
@@ -232,7 +232,7 @@ func TestUncachedProviderNeverMasksOnIdle(t *testing.T) {
 func TestAssumedCacheGoesColdWithoutReportedTokens(t *testing.T) {
 	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: uncachedUsage, window: tightWindow, assume: true})
 	clock.advance(6 * time.Minute)
-	prompt(t, session)
+	promptNext(t, session)
 	if got := countMasked(maskedResults(comp)); got == 0 {
 		t.Fatal("a provider declared to cache was never treated as cold")
 	}
@@ -272,7 +272,7 @@ func TestIdleSessionCompactsWhenTheCacheExpires(t *testing.T) {
 	}
 	// The clock has not moved, so the next request does not see a cold cache
 	// itself: the history it sends was already trimmed by the timer.
-	prompt(t, session)
+	promptNext(t, session)
 	if got := countMasked(maskedResults(comp)); got != 2 {
 		t.Fatalf("masked %d results, want the 2 the expiry timer trimmed", got)
 	}

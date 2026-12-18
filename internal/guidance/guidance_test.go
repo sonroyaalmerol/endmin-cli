@@ -73,7 +73,7 @@ func TestTheRepositoryGuidesOnlyOnceTrusted(t *testing.T) {
 	if got := names(f.guide.Skills()); got != "deploy=Deploys; golang=second copy; helper=Only for models; golang-folded=Go patterns, folded" {
 		t.Fatalf("untrusted skills = %s", got)
 	}
-	text := f.guide.Text(Audience{Workflow: "coding", Role: spec.Primary})
+	text := f.guide.Text(Audience{Workflow: "coding", Role: spec.Primary}).String()
 	if strings.Contains(text, "make test") || strings.Contains(text, "gRPC") || strings.Contains(text, "deploy") {
 		t.Fatalf("an untrusted repository reached the models, or a hidden skill was listed:\n%s", text)
 	}
@@ -86,7 +86,7 @@ func TestTheRepositoryGuidesOnlyOnceTrusted(t *testing.T) {
 	if s, _ := f.guide.Skill("golang"); s.Description != "the repository's own Go rules" || !s.FromRepo {
 		t.Fatalf("the repository's skill does not come first: %+v", s)
 	}
-	text = f.guide.Text(Audience{Workflow: "coding", Role: spec.Primary})
+	text = f.guide.Text(Audience{Workflow: "coding", Role: spec.Primary}).String()
 	for _, want := range []string{"Run make test before handing off.", "The service talks gRPC.", "- golang: the repository's own Go rules", ReadSkillName} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("trusted guidance lacks %q:\n%s", want, text)
@@ -104,7 +104,7 @@ func TestInstructionsReachTheirAudienceOnly(t *testing.T) {
 	if err := f.store.SetInstructionsFor(memory.ScopeRepo, "", "this repo"); err != nil {
 		t.Fatal(err)
 	}
-	linux := f.guide.Text(Audience{Workflow: "ops", Role: spec.LinuxTechnician})
+	linux := f.guide.Text(Audience{Workflow: "ops", Role: spec.LinuxTechnician}).String()
 	for _, want := range []string{"everyone", "ops only", "technicians", "this repo"} {
 		if !strings.Contains(linux, want) {
 			t.Fatalf("a Linux technician was not told %q:\n%s", want, linux)
@@ -113,7 +113,7 @@ func TestInstructionsReachTheirAudienceOnly(t *testing.T) {
 	if strings.Contains(linux, "scouts") {
 		t.Fatalf("a technician got the scouts' instructions:\n%s", linux)
 	}
-	if scout := f.guide.Text(Audience{Workflow: "coding", Role: spec.Scout}); strings.Contains(scout, "ops only") || strings.Contains(scout, "technicians") || !strings.Contains(scout, "scouts") {
+	if scout := f.guide.Text(Audience{Workflow: "coding", Role: spec.Scout}).String(); strings.Contains(scout, "ops only") || strings.Contains(scout, "technicians") || !strings.Contains(scout, "scouts") {
 		t.Fatalf("a scout's guidance:\n%s", scout)
 	}
 }
@@ -158,7 +158,7 @@ func TestTheSkillListStaysSmall(t *testing.T) {
 	for i := range 60 {
 		skill(t, root, "s"+string(rune('a'+i/26))+string(rune('a'+i%26)), "description: "+strings.Repeat("word ", 200))
 	}
-	text := New(Config{Roots: []string{root}}).Text(Audience{})
+	text := New(Config{Roots: []string{root}}).Text(Audience{}).String()
 	if len(text) > maxSkillsInText+2048 || strings.Count(text, "\n- ") != 60 {
 		t.Fatalf("%d bytes for %d skills", len(text), strings.Count(text, "\n- "))
 	}

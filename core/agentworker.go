@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
 	"strings"
 	"sync"
@@ -26,8 +27,6 @@ const (
 	// a report is told to hand one in.
 	agentWorkerPrompts = 3
 
-	agentWorkerBody = "You are a worker of the Endmin harness. The only tools that exist are those of the MCP server %s; every native tool is off, so do not look for files, shells or resources any other way. " +
-		"A call that takes long comes back with a job id: pass it to " + WaitToolName + ". Work alone in this turn, without subagents or background tasks, and finish by calling " + toolloop.SubmitToolName + "."
 	agentWorkerSubmit = "\n\nWhen you are done, call " + toolloop.SubmitToolName + " with your report. Text outside that call is not read."
 	agentWorkerNudge  = "You ended your turn without a report. Call " + toolloop.SubmitToolName + " now with what you have."
 )
@@ -91,7 +90,7 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Lo
 		Description: "Endmin worker restricted to the tools the harness gives it.",
 		Server:      name,
 		Tools:       names,
-		Body:        fmt.Sprintf(agentWorkerBody, name) + describeTools(offered),
+		Body:        prompt.Join(agentWorkerBody.With(map[string]any{"Server": name}), describeTools(offered)),
 	})
 	if err != nil {
 		return output, err
@@ -164,14 +163,19 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Lo
 // describeTools spells out the arguments of every tool. agy gives its model the
 // names only and keeps the schemas in files, which a worker has no tool to
 // read, so it would have to guess.
-func describeTools(tools []mcp.Tool) string {
+func describeTools(tools []mcp.Tool) prompt.Text {
 	var text base.TextBuffer
-	text.Add("\n\n## Tools\n\nUse exactly these argument names; the JSON schema of each tool's arguments follows its name.\n")
 	for _, tool := range tools {
 		text.Addf("\n- %s: %s\n  %s\n", tool.Name, base.OneLine(tool.Description), tool.InputSchema)
 	}
-	return text.String()
+	return toolsPrompt.With(map[string]any{"Tools": text.String()})
 }
+
+var (
+	agentWorkerBody = prompt.New("core/agentWorkerBody", "You are a worker of the Endmin harness. The only tools that exist are those of the MCP server {{.Server}}; every native tool is off, so do not look for files, shells or resources any other way. "+
+		"A call that takes long comes back with a job id: pass it to {{tool \"worker_wait\"}}. Work alone in this turn, without subagents or background tasks, and finish by calling {{tool \"submit_output\"}}.", "Server")
+	toolsPrompt = prompt.New("core/tools", "## Tools\n\nUse exactly these argument names; the JSON schema of each tool's arguments follows its name.\n{{.Tools}}", "Tools")
+)
 
 // confirmRestricted checks agy's log for the sign that it runs its default
 // agent, with every native tool, instead of the one it was told to. A log that

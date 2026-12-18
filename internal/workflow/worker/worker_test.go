@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -90,7 +91,7 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 		Role:         spec.Technician,
 		Client:       client,
 		Models:       []string{"test/busy", "test/worker"},
-		SystemPrompt: "You are a worker.",
+		SystemPrompt: prompt.Content("You are a worker."),
 		Tools:        []toolkit.Tool{uptime},
 		Stage:        spec.StageOperate,
 		Workspace:    t.TempDir(),
@@ -171,7 +172,7 @@ func TestWorkerRunWiresFailoverMetricsAndScopesThemToRoleAndStage(t *testing.T) 
 		Role:         spec.Technician,
 		Client:       client,
 		Models:       []string{"test/busy", "test/worker"},
-		SystemPrompt: "You are a worker.",
+		SystemPrompt: prompt.Content("You are a worker."),
 		Stage:        spec.StageOperate,
 		Workspace:    t.TempDir(),
 		MaxTurns:     5,

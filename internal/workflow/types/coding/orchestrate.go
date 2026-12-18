@@ -913,7 +913,7 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 		Client:       params.Client,
 		Model:        params.Model,
 		Stage:        stage,
-		SystemPrompt: systemPrompt,
+		SystemPrompt: systemPrompt.Text(),
 		Prompt:       params.Task,
 		Workspace:    cwd,
 		Mount:        params.Mount,

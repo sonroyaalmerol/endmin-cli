@@ -3,7 +3,7 @@ package agent
 import (
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 // AgyNativeTools are the tools agy has of its own, which a workflow session

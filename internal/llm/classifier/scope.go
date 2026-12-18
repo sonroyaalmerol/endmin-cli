@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
 	"strings"
 	"sync"
@@ -76,7 +77,7 @@ var verdictOptions = [][2]string{
 // Judge rules on the output of a stage. It is accepted when nobody can tell.
 func (c *ScopeChecker) Judge(ctx context.Context, task string, o spec.StageOutput) (spec.Verdict, string, error) {
 	answers, err := c.Answer(ctx, Case{
-		About: judgeAbout, State: content(task, o), Why: true,
+		About: judgeAbout.Text(), State: content(task, o), Why: true,
 		Questions: []llm.DecideQuestion{{
 			Name: "verdict", Type: llm.DecideChoice, Options: verdictOptions,
 			Instructions: "Judge whether the saved output of this stage conforms to the stage contract and fits the task.",
@@ -104,7 +105,7 @@ const driftSure = 0.2
 // nobody can tell.
 func (c *ScopeChecker) Turn(ctx context.Context, stage, contract, summary string) (bool, string, error) {
 	answers, err := c.Answer(ctx, Case{
-		About: turnAbout, State: turnContent(stage, contract, summary), Why: true,
+		About: turnAbout.Text(), State: turnContent(stage, contract, summary), Why: true,
 		Questions: []llm.DecideQuestion{{
 			Name: "in_scope", Type: llm.DecideYesNo,
 			Instructions: "Is the agent still working inside its stage contract?",
@@ -178,7 +179,7 @@ func (c *ScopeChecker) warn() {
 	})
 }
 
-func (c *ScopeChecker) request(model, system, content, schema string) spec.CompleteRequest {
+func (c *ScopeChecker) request(model string, system prompt.Text, content, schema string) spec.CompleteRequest {
 	provider, id, _ := strings.Cut(model, "/")
 	ref := spec.ModelRef{Provider: provider, ID: id}
 	return spec.CompleteRequest{

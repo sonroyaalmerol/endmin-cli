@@ -16,6 +16,7 @@
 package prompt
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -28,36 +29,65 @@ import (
 )
 
 // Text is prompt text for a model: sources, rendered when it is read, so a
-// Text made while packages still register their facts reads them all.
-type Text struct{ parts []*Source }
+// Text made while packages still register their facts reads them all, and
+// the content the harness passes on without having written it.
+type Text struct{ parts []part }
+
+type part struct {
+	src     *Source
+	data    map[string]any
+	content string
+}
 
 func (t Text) String() string {
 	texts := make([]string, 0, len(t.parts))
-	for _, part := range t.parts {
-		text, err := part.Render()
-		if err != nil {
-			panic(err) // the prompt tests render every source
+	for _, p := range t.parts {
+		text := p.content
+		if p.src != nil {
+			var err error
+			if text, err = p.src.render(p.data); err != nil {
+				panic(err) // the prompt tests render every source
+			}
 		}
-		if text != "" {
+		if text = strings.TrimSpace(text); text != "" {
 			texts = append(texts, text)
 		}
 	}
 	return strings.Join(texts, "\n\n")
 }
 
+// MarshalJSON writes the text as it reads.
+func (t Text) MarshalJSON() ([]byte, error) {
+	return json.Marshal(t.String())
+}
+
+// Empty says whether the text says nothing.
+func (t Text) Empty() bool {
+	return strings.TrimSpace(t.String()) == ""
+}
+
 // Join puts texts one after another, separated by a blank line.
 func Join(texts ...Text) Text {
-	var parts []*Source
+	var parts []part
 	for _, t := range texts {
 		parts = append(parts, t.parts...)
 	}
 	return Text{parts}
 }
 
+// Content is text a model reads that the harness passes on and did not write:
+// memory, skills, what the user said, what a tool found. Harness text never
+// goes through it, since nothing checks it.
+func Content(text string) Text {
+	return Text{[]part{{content: text}}}
+}
+
 // Source is a prompt as written, rendered once on first use.
 type Source struct {
 	name string
 	text string
+	// keys are the values each use gives it, with With.
+	keys []string
 
 	once     sync.Once
 	rendered string
@@ -73,8 +103,10 @@ var reg = struct {
 }{tools: map[string]bool{}, values: map[string]any{}, funcs: template.FuncMap{}}
 
 // New registers a prompt source. name says where it comes from, for errors.
-func New(name, text string) *Source {
-	s := &Source{name: name, text: text}
+// keys name the values each use gives it with With, such as a limit the
+// user set; the rest it reads from what is registered.
+func New(name, text string, keys ...string) *Source {
+	s := &Source{name: name, text: text, keys: keys}
 	reg.Lock()
 	reg.sources = append(reg.sources, s)
 	reg.Unlock()
@@ -150,23 +182,56 @@ func (s *Source) Name() string { return s.name }
 
 // Text is the source as a Text, rendered when it is read.
 func (s *Source) Text() Text {
-	return Text{[]*Source{s}}
+	if len(s.keys) > 0 {
+		panic("prompt " + s.name + " takes " + strings.Join(s.keys, ", ") + ": use With")
+	}
+	return Text{[]part{{src: s}}}
 }
 
-// Render renders the source against what is registered.
+// With is the source with the values of this use, one for each of its keys.
+func (s *Source) With(data map[string]any) Text {
+	if len(data) != len(s.keys) {
+		panic(fmt.Sprintf("prompt %s takes %v, given %d values", s.name, s.keys, len(data)))
+	}
+	for _, key := range s.keys {
+		if _, ok := data[key]; !ok {
+			panic("prompt " + s.name + " needs " + key)
+		}
+	}
+	return Text{[]part{{src: s, data: data}}}
+}
+
+// Render renders the source against what is registered, with a stand-in for
+// each key a use gives.
 func (s *Source) Render() (string, error) {
-	s.once.Do(func() {
-		s.rendered, s.err = s.render()
-	})
-	return s.rendered, s.err
+	return s.render(nil)
 }
 
-func (s *Source) render() (string, error) {
+func (s *Source) render(data map[string]any) (string, error) {
+	if data == nil {
+		s.once.Do(func() {
+			s.rendered, s.err = s.execute(nil)
+		})
+		return s.rendered, s.err
+	}
+	return s.execute(data)
+}
+
+func (s *Source) execute(data map[string]any) (string, error) {
 	reg.Lock()
 	funcs := maps.Clone(reg.funcs)
 	values := maps.Clone(reg.values)
 	tools := maps.Clone(reg.tools)
 	reg.Unlock()
+	for _, key := range s.keys {
+		if _, taken := values[key]; taken {
+			return "", fmt.Errorf("prompt %s: its key %s is a registered value", s.name, key)
+		}
+		values[key] = "<" + key + ">"
+		if value, ok := data[key]; ok {
+			values[key] = value
+		}
+	}
 	funcs["tool"] = func(name string) (string, error) {
 		if !tools[name] {
 			return "", fmt.Errorf("no session is offered a tool named %q", name)

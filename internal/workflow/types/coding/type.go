@@ -2,7 +2,7 @@ package coding
 
 import (
 	"embed"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io/fs"
 	"sync"
 

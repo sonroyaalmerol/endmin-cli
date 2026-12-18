@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"os"
 	"strings"
 
@@ -39,7 +40,7 @@ func (h *Host) completeWithAgent(ctx context.Context, key string, req spec.Compl
 	return completionResponse(llm.ChatResponse{Content: strings.TrimSpace(text), FinishReason: "stop"}), nil
 }
 
-func (h *Host) askAgent(ctx context.Context, key, effort, system, prompt string) (string, error) {
+func (h *Host) askAgent(ctx context.Context, key, effort string, system prompt.Text, prompt string) (string, error) {
 	if spec.IsAntigravity(key) {
 		output, err := h.runAgentLoop(ctx, key, &toolloop.Loop{
 			Client: h.client(), Stage: spec.StageBrief, SystemPrompt: system,
@@ -62,7 +63,7 @@ func (h *Host) askAgent(ctx context.Context, key, effort, system, prompt string)
 	if err != nil {
 		return "", err
 	}
-	result, err := backend.ExecuteWorker(ctx, agent.WorkerRequest{Model: ref.ID, Prompt: system + "\n\n" + prompt + "\n\nAnswer directly, without using any tool.", Cwd: dir, ReadOnly: true, Effort: effort, Gate: h.toModel})
+	result, err := backend.ExecuteWorker(ctx, agent.WorkerRequest{Model: ref.ID, Prompt: system.String() + "\n\n" + prompt + "\n\nAnswer directly, without using any tool.", Cwd: dir, ReadOnly: true, Effort: effort, Gate: h.toModel})
 	return result.Text, errors.Join(err, os.RemoveAll(dir))
 }
 

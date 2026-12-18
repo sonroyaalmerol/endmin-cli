@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -52,7 +53,7 @@ type SessionOptions struct {
 	ResumeID     string
 	AddDirs      []string
 	McpServers   []acp.McpServer
-	SystemPrompt string
+	SystemPrompt prompt.Text
 	Mode         string
 	Model        string
 	Effort       string
@@ -106,9 +107,8 @@ func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session
 		AdditionalDirectories: opts.AddDirs,
 		McpServers:            opts.McpServers,
 	}
-	opts.SystemPrompt = r.modelGate().ToModel(ctx, modelio.Input{Source: "the system prompt", Text: opts.SystemPrompt, Urgent: true})
-	if opts.SystemPrompt != "" {
-		params.Meta = &acp.SessionMeta{Antigravity: &acp.AntigravityMeta{SystemPrompt: &acp.SystemPromptMeta{Append: opts.SystemPrompt}}}
+	if system := r.modelGate().ToModel(ctx, modelio.Input{Source: "the system prompt", Text: opts.SystemPrompt.String(), Urgent: true}); system != "" {
+		params.Meta = &acp.SessionMeta{Antigravity: &acp.AntigravityMeta{SystemPrompt: &acp.SystemPromptMeta{Append: system}}}
 	}
 	var result acp.NewSessionResult
 	if opts.ResumeID != "" {
