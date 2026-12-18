@@ -9,6 +9,11 @@ tasks:
     cmds:
       - go build -tags kustomize_disable_go_plugin_support ./cmd/endmin-cli
 
+  compact:
+    desc: Build the optimized release binary for this machine without publishing
+    cmds:
+      - goreleaser build --clean --snapshot --single-target --output ./endmin-cli{{exeExt}}
+
   spec:
     platforms: [linux]
     desc: Check that internal/spec depends only on the standard library

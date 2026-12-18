@@ -9,7 +9,13 @@ builds:
     goarch: [amd64, arm64]
     flags:
       - -trimpath
-      - -tags=kustomize_disable_go_plugin_support
+      # endmin serves its own web UI and never starts Tailscale’s admin UI.
+      - -tags=kustomize_disable_go_plugin_support,ts_omit_webclient
+      # Keep inlining for our hot paths and the standard library. The last
+      # matching -gcflags pattern wins, so the order matters.
+      - -gcflags=all=-l
+      - -gcflags=std=
+      - -gcflags=github.com/sonroyaalmerol/endmin-cli/...=
     ldflags:
       - -s -w -X main.version=v{{ .Version }}
 
