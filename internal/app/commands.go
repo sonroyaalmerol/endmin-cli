@@ -31,6 +31,7 @@ var localCommands = []commandDef{
 	{name: "/copy", desc: "copy the last reply"},
 	{name: "/reload", desc: "reload settings and models"},
 	{name: "/daemon", desc: "manage the daemon (status, restart, stop, logs)"},
+	{name: "/hindsight", desc: "list and edit learned tool-call rules (list, on, off, warn, refuse, rm)"},
 	{name: "/hotkeys", desc: "show keyboard shortcuts"},
 	{name: "/metrics", desc: "open token and cost metrics dashboard"},
 	{name: "/mouse", desc: "toggle mouse clicks"},

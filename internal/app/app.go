@@ -409,6 +409,8 @@ func (a *App) local(name, arg string) Cmd {
 		return a.reloadCommand()
 	case "/daemon":
 		return a.daemonCommand(arg)
+	case "/hindsight":
+		return a.hindsightCommand(arg)
 	case "/name":
 		a.nameCommand(arg)
 	case "/export":
