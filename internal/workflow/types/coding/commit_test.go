@@ -72,7 +72,8 @@ func TestADoneRunIsCommittedInTheCommitsItLists(t *testing.T) {
 	write("docs/cache.md", "# Cache\n")
 	ctx := t.Context()
 	problem := func(markdown string) string {
-		return e.commitProblem(ctx, marker, workflow.OutcomeDone, markdown)
+		got, _ := e.commitProblem(ctx, marker, workflow.OutcomeDone, markdown)
+		return got
 	}
 	if got := problem("## Changes\nx\n"); !strings.Contains(got, "cache/cache.go") || strings.Contains(got, "mine.txt") {
 		t.Fatalf("a done run without commits: %q", got)
@@ -106,15 +107,68 @@ func TestADoneRunIsCommittedInTheCommitsItLists(t *testing.T) {
 	}
 }
 
-func TestACommitTooLargeToReadIsSplit(t *testing.T) {
+func TestACommitTooLargeToReadIsAcceptedWithANote(t *testing.T) {
 	e, marker, write := inRepository(t)
 	write("a.go", strings.Repeat("a\n", 300))
 	write("b.go", strings.Repeat("b\n", 300))
-	if got := e.commitProblem(t.Context(), marker, workflow.OutcomeDone, "## Commits\n- feat: add both | a.go, b.go\n"); !strings.Contains(got, "600 lines") {
-		t.Fatalf("a commit of 600 lines: %q", got)
+	problem, note := e.commitProblem(t.Context(), marker, workflow.OutcomeDone, "## Commits\n- feat: add both | a.go, b.go\n")
+	if problem != "" || !strings.Contains(note, "600 lines") {
+		t.Fatalf("a commit of 600 lines: problem %q, note %q", problem, note)
 	}
-	if got := e.commitProblem(t.Context(), marker, workflow.OutcomeDone, "## Commits\n- feat: add a | a.go\n- feat: add b | b.go\n"); got != "" {
-		t.Fatal(got)
+	if problem, note := e.commitProblem(t.Context(), marker, workflow.OutcomeDone, "## Commits\n- feat: add a | a.go\n- feat: add b | b.go\n"); problem != "" || note != "" {
+		t.Fatalf("problem %q, note %q", problem, note)
+	}
+}
+
+func TestCommitEntriesMayBeDirectoriesAndGlobs(t *testing.T) {
+	changed := []string{"internal/ui/tui/a.go", "internal/ui/web/b.go", "internal/ui/doc.go", "internal/git/c.go", "internal/git/doc.go", "Taskfile.yml"}
+	commits, problem := placeCommits([]commit{
+		{message: "refactor: nest the ui", files: []string{"internal/ui/"}},
+		{message: "refactor: the web ui", files: []string{"internal/ui/web/**"}},
+		{message: "docs: package docs", files: []string{"internal/*/doc.go", "internal/git/doc.go"}},
+		{message: "refactor: move git", files: []string{"internal/git", "Taskfile.yml"}},
+	}, changed)
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	got := map[string][]string{}
+	for _, c := range commits {
+		got[c.message] = c.files
+	}
+	want := map[string][]string{
+		"refactor: nest the ui": {"internal/ui/tui/a.go"},
+		"refactor: the web ui":  {"internal/ui/web/b.go"},
+		"docs: package docs":    {"internal/ui/doc.go", "internal/git/doc.go"},
+		"refactor: move git":    {"internal/git/c.go", "Taskfile.yml"},
+	}
+	for message, files := range want {
+		if !slices.Equal(got[message], files) {
+			t.Fatalf("%s = %q, want %q (all %v)", message, got[message], files, got)
+		}
+	}
+	if _, problem := placeCommits([]commit{{message: "x", files: []string{"cmd/"}}}, changed); !strings.Contains(problem, "cmd/") {
+		t.Fatalf("an entry that matches nothing: %q", problem)
+	}
+	if _, problem := placeCommits([]commit{{message: "x", files: []string{"Taskfile.yml"}}, {message: "y", files: []string{"Taskfile.yml"}}}, changed); !strings.Contains(problem, "more than one") {
+		t.Fatalf("a file named twice: %q", problem)
+	}
+}
+
+func TestADoneRunCommitsWhatADirectoryEntryCovers(t *testing.T) {
+	e, marker, write := inRepository(t)
+	write("cache/cache.go", "package cache\n")
+	write("cache/cache_test.go", "package cache\n")
+	ctx := t.Context()
+	handoff := "## Changes\nx\n\n## Commits\n- feat(cache): add a cache | cache/\n"
+	if problem, _ := e.commitProblem(ctx, marker, workflow.OutcomeDone, handoff); problem != "" {
+		t.Fatal(problem)
+	}
+	if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StageExecute), []byte(handoff), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.commitRun(ctx, marker)
+	if log := gitIn(t, e.host.Cwd(), "log", "--format=%s", "--name-only", "-1"); log != "feat(cache): add a cache\n\ncache/cache.go\ncache/cache_test.go\n" {
+		t.Fatalf("log = %q", log)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	slashpath "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -27,15 +28,15 @@ const (
 	commitLines = 400
 
 	commitHeading     = "Commits"
-	commitFormat      = "one line per commit under ## Commits, in the order to commit them: `- <message> | <file>, <file>`, with the message written like the repository's recent commits"
+	commitFormat      = "one line per commit under ## Commits, in the order to commit them: `- <message> | <file>, <file>`, with the message written like the repository's recent commits. An entry may be a directory (`internal/ui/`) or a glob (`internal/*/doc.go`) for every changed file under it; a file named outright goes in its own commit, and otherwise the narrowest entry takes it"
 	commitMissingFmt  = "Not saved: a done Execute splits its changes into commits a person can read one at a time. Write %s. Files changed: %s"
 	commitBadLineFmt  = "Not saved: %q under ## Commits is not `- <message> | <file>, <file>`."
 	commitAttribution = "Not saved: a commit message names no model, tool or co-author; it says only what changed: %q"
 	commitStyleFmt    = "Not saved: the repository's commits start with a type and a colon, such as %q; write %q the same way."
-	commitUnknownFmt  = "Not saved: %s under ## Commits did not change in this run."
+	commitUnknownFmt  = "Not saved: %s under ## Commits names no file this run changed."
 	commitTwiceFmt    = "Not saved: %s is in more than one commit; each file goes in exactly one."
 	commitLeftFmt     = "Not saved: every file the run changed goes in one commit; these are in none: %s"
-	commitLargeFmt    = "Not saved: the commit %q changes %d lines, more than a person reads at once (%d). Split it into smaller commits that each make one change; a file larger than that goes alone."
+	commitLargeFmt    = "The commit %q changes %d lines, more than a person reads at once (%d). It was accepted as it is; next time split such a change into commits that each make one change."
 	committedFmt      = "Committed the run's changes: %s"
 	commitFailedFmt   = "The run's changes were not all committed: %v"
 )
@@ -80,57 +81,126 @@ func commitsOf(markdown string) ([]commit, string) {
 }
 
 // commitProblem says what keeps a done Execute handoff's commits from being
-// made as they are.
-func (e *Engine) commitProblem(ctx context.Context, marker Marker, outcome workflow.Outcome, markdown string) string {
+// made as they are, and what to do better next time without refusing them.
+func (e *Engine) commitProblem(ctx context.Context, marker Marker, outcome workflow.Outcome, markdown string) (problem, note string) {
 	if marker.Stage != workflow.StageExecute || outcome != workflow.OutcomeDone || !e.commits() || !e.inRepository(ctx) {
-		return ""
+		return "", ""
 	}
 	changed, err := e.ownFiles(ctx, marker.ID)
 	if err != nil || len(changed) == 0 {
-		return ""
+		return "", ""
 	}
 	commits, bad := commitsOf(markdown)
 	if bad != "" {
-		return fmt.Sprintf(commitBadLineFmt, bad)
+		return fmt.Sprintf(commitBadLineFmt, bad), ""
 	}
 	if len(commits) == 0 {
-		return fmt.Sprintf(commitMissingFmt, commitFormat, strings.Join(changed, ", "))
+		return fmt.Sprintf(commitMissingFmt, commitFormat, strings.Join(changed, ", ")), ""
 	}
 	example, styled := e.conventionalStyle(ctx)
-	sizes := e.changedLines(ctx, changed)
-	placed := map[string]bool{}
 	for _, c := range commits {
 		if attribution.MatchString(c.message) {
-			return fmt.Sprintf(commitAttribution, c.message)
+			return fmt.Sprintf(commitAttribution, c.message), ""
 		}
 		if styled && !conventional.MatchString(c.message) {
-			return fmt.Sprintf(commitStyleFmt, example, c.message)
+			return fmt.Sprintf(commitStyleFmt, example, c.message), ""
 		}
+	}
+	placed, problem := placeCommits(commits, changed)
+	if problem != "" {
+		return problem, ""
+	}
+	taken := map[string]bool{}
+	sizes := e.changedLines(ctx, changed)
+	var notes []string
+	for _, c := range placed {
 		lines := 0
 		for _, file := range c.files {
-			if !slices.Contains(changed, file) {
-				return fmt.Sprintf(commitUnknownFmt, file)
-			}
-			if placed[file] {
-				return fmt.Sprintf(commitTwiceFmt, file)
-			}
-			placed[file] = true
+			taken[file] = true
 			lines += sizes[file]
 		}
 		if lines > commitLines && len(c.files) > 1 {
-			return fmt.Sprintf(commitLargeFmt, c.message, lines, commitLines)
+			notes = append(notes, fmt.Sprintf(commitLargeFmt, c.message, lines, commitLines))
 		}
 	}
 	var left []string
 	for _, file := range changed {
-		if !placed[file] {
+		if !taken[file] {
 			left = append(left, file)
 		}
 	}
 	if len(left) > 0 {
-		return fmt.Sprintf(commitLeftFmt, strings.Join(left, ", "))
+		return fmt.Sprintf(commitLeftFmt, strings.Join(left, ", ")), ""
 	}
-	return ""
+	return "", strings.Join(notes, "\n")
+}
+
+// placeCommits gives each changed file to one commit: the commit that names it
+// outright, else the one whose directory or glob matches it most narrowly.
+// The commits come back with their files spelled out.
+func placeCommits(commits []commit, changed []string) ([]commit, string) {
+	owner := map[string]int{}
+	type pattern struct {
+		commit int
+		entry  string
+		hits   int
+	}
+	var patterns []*pattern
+	for i, c := range commits {
+		for _, entry := range c.files {
+			if !slices.Contains(changed, entry) {
+				patterns = append(patterns, &pattern{commit: i, entry: entry})
+				continue
+			}
+			if _, twice := owner[entry]; twice {
+				return nil, fmt.Sprintf(commitTwiceFmt, entry)
+			}
+			owner[entry] = i
+		}
+	}
+	for _, file := range changed {
+		var best *pattern
+		for _, p := range patterns {
+			if !covers(p.entry, file) {
+				continue
+			}
+			p.hits++
+			if _, named := owner[file]; !named && (best == nil || len(p.entry) > len(best.entry)) {
+				best = p
+			}
+		}
+		if best != nil {
+			owner[file] = best.commit
+		}
+	}
+	for _, p := range patterns {
+		if p.hits == 0 {
+			return nil, fmt.Sprintf(commitUnknownFmt, p.entry)
+		}
+	}
+	placed := make([]commit, len(commits))
+	for i, c := range commits {
+		placed[i].message = c.message
+	}
+	for _, file := range changed {
+		if i, ok := owner[file]; ok {
+			placed[i].files = append(placed[i].files, file)
+		}
+	}
+	return slices.DeleteFunc(placed, func(c commit) bool { return len(c.files) == 0 }), ""
+}
+
+// covers says whether a commit entry that is a directory or a glob takes file.
+func covers(entry, file string) bool {
+	if strings.ContainsAny(entry, "*?[") {
+		if dir, ok := strings.CutSuffix(entry, "/**"); ok && !strings.ContainsAny(dir, "*?[") {
+			return strings.HasPrefix(file, dir+"/")
+		}
+		matched, err := slashpath.Match(entry, file)
+		return err == nil && matched
+	}
+	dir := strings.TrimSuffix(entry, "/")
+	return dir != "" && strings.HasPrefix(file, dir+"/")
 }
 
 // changedLines are the lines each file changed against the last commit; a
@@ -246,6 +316,11 @@ func (e *Engine) commitRun(ctx context.Context, marker Marker) {
 		return
 	}
 	commits, _ := commitsOf(markdown)
+	if changed, err := e.ownFiles(ctx, marker.ID); err == nil {
+		if placed, problem := placeCommits(commits, changed); problem == "" {
+			commits = placed
+		}
+	}
 	g := git.Open(e.host.Cwd(), git.WithEnv(e.cfg.Env))
 	var made []string
 	for _, c := range commits {

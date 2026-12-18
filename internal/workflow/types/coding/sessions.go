@@ -1189,7 +1189,8 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	if problem := e.unexplained(marker, p.Markdown); problem != "" {
 		return ToolResult{Text: problem, IsError: true}, nil
 	}
-	if problem := e.commitProblem(ctx, marker, outcome, p.Markdown); problem != "" {
+	problem, commitNote := e.commitProblem(ctx, marker, outcome, p.Markdown)
+	if problem != "" {
 		return ToolResult{Text: problem, IsError: true}, nil
 	}
 	violations, err := e.gateHandoff(ctx, marker, outcome, p.Markdown)
@@ -1234,10 +1235,11 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	if schema, ok := specpkg.LookupSchema(stageID(marker.Stage)); ok {
 		note = schema.Over(p.Markdown)
 	}
+	reply := strings.TrimSpace(note + "\n" + commitNote)
 	e.mu.Lock()
 	e.overNote = note
 	e.mu.Unlock()
-	return ToolResult{Text: strings.TrimSpace(fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome) + "\n" + note), Terminate: true}, nil
+	return ToolResult{Text: strings.TrimSpace(fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome) + "\n" + reply), Terminate: true}, nil
 }
 
 // recordMemoryObservation journals a finished stage so the background
