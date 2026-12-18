@@ -21,6 +21,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -233,6 +235,8 @@ func (h *hub) openPullRequest(ctx context.Context, a args) (string, error) {
 	if len(open) > 0 {
 		return fmt.Sprintf("There is one for %s already: #%d, %s. What is pushed to the branch joins it.", head, open[0].Number, open[0].URL), nil
 	}
+	var revised string
+	a.Title, a.Body, revised = h.unslop(ctx, a.Title, a.Body)
 	kind := "pull request"
 	if a.Draft {
 		kind = "draft pull request"
@@ -255,7 +259,37 @@ func (h *hub) openPullRequest(ctx context.Context, a args) (string, error) {
 	if err := json.Unmarshal(answer.Body, &made); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Opened #%d: %s", made.Number, made.URL), nil
+	return fmt.Sprintf("Opened #%d: %s", made.Number, made.URL) + revised, nil
+}
+
+const (
+	unslopRewroteFmt = "\n\nA reviewer rewrote %d passages of the title and description by the unslop and technical writing rules."
+	unslopLeftFmt    = "\n\nWhat the reviewer left as it was:\n%s"
+	unslopFailedFmt  = "\n\nThe reviewer could not finish, so some of the text has only the fixes that need no judgement: %v"
+)
+
+// unslop revises a pull request's title and description before the user is
+// asked to open it, and says what it did.
+func (h *hub) unslop(ctx context.Context, title, body string) (string, string, string) {
+	if h.deps.Setting != nil && h.deps.Setting(prosecheck.Setting) == "false" {
+		return title, body, ""
+	}
+	var rewrite prosecheck.Rewrite
+	if h.deps.Models != nil && h.deps.Host != nil {
+		rewrite = classifier.NewLiveScopeChecker(h.deps.Models, h.deps.Host).Rewrite
+	}
+	titles, t, titleErr := prosecheck.ReviseMessages(ctx, []string{title}, rewrite)
+	b, bodyErr := prosecheck.ReviseText(ctx, body, rewrite)
+	var note base.TextBuffer
+	if n := t.Rewritten + b.Rewritten; n > 0 {
+		note.Addf(unslopRewroteFmt, n)
+	}
+	if err := errors.Join(titleErr, bodyErr); err != nil {
+		note.Addf(unslopFailedFmt, err)
+	} else if left := append(t.Left, b.Left...); len(left) > 0 {
+		note.Addf(unslopLeftFmt, prosecheck.List(left))
+	}
+	return titles[0], b.Text, note.String()
 }
 
 const (

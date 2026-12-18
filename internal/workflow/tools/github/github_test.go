@@ -197,3 +197,22 @@ func TestChecksWorkWithATokenThatMayOnlyReadWorkflows(t *testing.T) {
 		t.Fatalf("told %s", got)
 	}
 }
+
+func TestAPullRequestGoesOutWithTheFixesTheUserSaw(t *testing.T) {
+	site := &hubSite{answers: map[string]string{
+		"GET /repos/acme/app":                                  `{"default_branch":"main"}`,
+		"GET /repos/acme/app/branches/fix":                     `{"commit":{"sha":"abc"}}`,
+		"GET /repos/acme/app/pulls?state=open&head=acme%3Afix": `[]`,
+		"POST /repos/acme/app/pulls":                           `{"number":12,"html_url":"https://github.com/acme/app/pull/12"}`,
+	}}
+	host := &user{dir: checkout(t), yes: true}
+	const ask = `{"action":"open_pull_request","title":"Utilize the cache","body":"It is “fast”. Run ` + "`utilize`" + ` in order to see."}`
+	told := run(t, host, site, ask)
+	want := `It is \"fast\". Run ` + "`utilize`" + ` to see.`
+	if !strings.Contains(host.asked[0], "Use the cache") || !strings.Contains(host.asked[0], `It is "fast". Run `+"`utilize`"+` to see.`) {
+		t.Fatalf("the user was asked %q", host.asked[0])
+	}
+	if sent := site.changed(); len(sent) != 1 || !strings.Contains(sent[0], `"title":"Use the cache"`) || !strings.Contains(sent[0], want) {
+		t.Fatalf("sent %q, told %s", sent, told)
+	}
+}
