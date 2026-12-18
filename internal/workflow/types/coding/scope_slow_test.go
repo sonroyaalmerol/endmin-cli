@@ -47,3 +47,43 @@ func TestASlowScopeCheckRunsBesideTheWork(t *testing.T) {
 		t.Fatalf("asked %d times, %d ended", scope.asked.Load(), scope.ended.Load())
 	}
 }
+
+// lateScope is a slow checker that judges drift once it is let go.
+type lateScope struct {
+	release chan struct{}
+	done    atomic.Bool
+}
+
+func (s *lateScope) Slow() bool { return true }
+func (s *lateScope) Turn(ctx context.Context, _, _, _ string) (bool, string, error) {
+	defer s.done.Store(true)
+	select {
+	case <-s.release:
+		return false, "plans instead of executing", nil
+	case <-ctx.Done():
+		return false, "", ctx.Err()
+	}
+}
+
+// A slow check that ends after the stage handed off says nothing: a steer then
+// would start a turn and keep the saved outcome from applying.
+func TestALateScopeCheckLeavesAHandedOffStageAlone(t *testing.T) {
+	e := newEnv(t)
+	scope := &lateScope{release: make(chan struct{})}
+	e.scopeTurnEnv(scope, spec.ScopeWarn, 1)
+	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	for n := range 16 {
+		e.scopeCheck(n)
+	}
+	e.advanceWithReceipt("blocked")
+	before := len(e.messages())
+	close(scope.release)
+	testkit.WaitFor(t, 5*time.Second, scope.done.Load, "the check to end")
+	if err := e.engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(e.messages()); got != before {
+		t.Fatalf("messages = %d, want %d", got, before)
+	}
+}

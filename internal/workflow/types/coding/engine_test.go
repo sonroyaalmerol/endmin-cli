@@ -1047,6 +1047,29 @@ func TestScopeTurnErrorsLeaveTheAgentAlone(t *testing.T) {
 	}
 }
 
+func TestScopeTurnLeavesAHandedOffStageAlone(t *testing.T) {
+	e := newEnv(t)
+	turn := &fakeScopeTurn{drift: true, reason: "plans instead of executing"}
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
+	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	e.scopeCall("./before")
+	e.advanceWithReceipt("blocked")
+	e.settle()
+	before := len(e.messages())
+	for n := range 3 {
+		if block := e.scopeCheck(n); block != nil {
+			t.Fatalf("a handed-off stage must not be blocked: %+v", block)
+		}
+	}
+	if turn.count() != 0 {
+		t.Fatalf("checks = %d, want none after the handoff", turn.count())
+	}
+	if got := len(e.messages()); got != before {
+		t.Fatalf("messages = %d, want %d: a steer keeps the saved outcome from applying", got, before)
+	}
+}
+
 func TestStagePreset(t *testing.T) {
 	for _, provider := range []string{"deepseek", "anthropic"} {
 		t.Run(provider, func(t *testing.T) {

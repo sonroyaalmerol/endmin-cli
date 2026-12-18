@@ -943,7 +943,7 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev Tool
 		every = max(every, 1) * slowScopeFactor
 	}
 	calls, due := e.recordScopeCall(marker, ev, every)
-	if !due {
+	if !due || e.handedOff(marker) {
 		return nil
 	}
 	contract, err := e.store.ReadFile(e.store.ContractPath(marker.Stage))
@@ -995,13 +995,20 @@ func (e *Engine) checkScopeLater(ctx context.Context, label, stage, contract, ca
 		}
 		// The stage may be over by now; what was said about it is then moot.
 		marker, live := e.liveMarker()
-		if !live || workflow.Stages[marker.Stage].Name != stage {
+		if !live || workflow.Stages[marker.Stage].Name != stage || e.handedOff(marker) {
 			return
 		}
 		reason = cmp.Or(strings.TrimSpace(reason), "the agent left the stage work")
 		e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
 		e.host.SendUserMessage(fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason), spec.SendOpts{DeliverAs: DeliverAsSteer})
 	})
+}
+
+// handedOff reports whether the stage's handoff is saved. Steering it then
+// only starts turns that keep it from settling, so its outcome never applies.
+func (e *Engine) handedOff(marker spec.Marker) bool {
+	saved, err := e.store.ReadState(marker.ID)
+	return err == nil && saved.Stage == marker.Stage && saved.Outcome != ""
 }
 
 func (e *Engine) recordScopeCall(marker spec.Marker, ev ToolCallEvent, every int) (string, bool) {
