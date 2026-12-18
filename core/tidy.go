@@ -37,7 +37,9 @@ const (
 	compressLogs     = 24 * time.Hour
 	compressSessions = 7 * 24 * time.Hour
 	defaultKeepLogs  = 30 * 24 * time.Hour
-	tidyStamp        = "tidied"
+	// defaultKeepMetrics matches the storage.keep_metrics default.
+	defaultKeepMetrics = 90 * 24 * time.Hour
+	tidyStamp          = "tidied"
 	// unusedBatch keeps a command line within what every system takes.
 	unusedBatch   = 100
 	unusedTimeout = time.Minute
@@ -131,6 +133,9 @@ func (c *Core) tidy(ctx context.Context, now time.Time) (storage.Freed, error) {
 	freed.Add(tidied)
 	runs, runsErr := tidyRuns(dir, now, keepHistory)
 	freed.Removed += runs
+	pruned, metricsErr := c.tidyMetrics(now)
+	freed.Removed += pruned
+	runsErr = errors.Join(runsErr, metricsErr)
 	kept, keptErr := c.tidyKeptRuns(now, keepHistory)
 	freed.Removed += kept
 	runsErr = errors.Join(runsErr, keptErr)
@@ -170,6 +175,24 @@ func tidyRuns(agentDir string, now time.Time, keep time.Duration) (removed int, 
 		before = now.Add(-keep)
 	}
 	return store.Tidy(before)
+}
+
+// tidyMetrics drops the metrics history older than storage.keep_metrics.
+func (c *Core) tidyMetrics(now time.Time) (int, error) {
+	if !c.metricsOpened {
+		return 0, nil
+	}
+	keep := defaultKeepMetrics
+	if c.opts.settings != nil {
+		keep = c.settingDuration("storage.keep_metrics")
+	}
+	if _, err := c.metricsStore.FillMetricHistory(); err != nil {
+		return 0, err
+	}
+	if keep <= 0 {
+		return 0, nil
+	}
+	return c.metricsStore.PruneMetricHistory(now.Add(-keep))
 }
 
 // agy saves a conversation of 400 KB for every session, prompted or not. The

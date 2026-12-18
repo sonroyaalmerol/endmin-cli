@@ -733,7 +733,7 @@ func TestAppendAndReadMetricsRoundTrip(t *testing.T) {
 func TestAppendAndReadMetricsRejectInvalidRunID(t *testing.T) {
 	store := New(t.TempDir(), testContracts(t))
 	for _, id := range []string{"", "../bad"} {
-		if err := store.AppendMetric(id, metrics.Envelope{Kind: "call"}); err == nil {
+		if err := store.AppendMetric(id, metrics.Envelope{Kind: "call"}); err == nil && id != "" {
 			t.Fatalf("AppendMetric(%q) succeeded, want an invalid run id error", id)
 		}
 		if _, err := store.ReadMetrics(id); err == nil {
@@ -888,5 +888,44 @@ func BenchmarkAppendMetricToALongRun(b *testing.B) {
 		if err := store.AppendMetric(id, record); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestMetricHistoryOutlivesRunsAndIsPrunedByAge(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	recent := old.Add(30 * 24 * time.Hour)
+	appends := []struct {
+		run string
+		env metrics.Envelope
+	}{
+		{id, metrics.Envelope{Timestamp: old, Kind: "call", Scope: metrics.CallScope{RunID: id}, Data: json.RawMessage(`{}`)}},
+		{"", metrics.Envelope{Timestamp: recent, Kind: "tool", Scope: metrics.CallScope{SessionID: "chat"}, Data: json.RawMessage(`{}`)}},
+	}
+	for _, a := range appends {
+		if err := store.AppendMetric(a.run, a.env); err != nil {
+			t.Fatalf("AppendMetric(%q): %v", a.run, err)
+		}
+	}
+	if err := store.Remove(store.RunDir(id)); err != nil {
+		t.Fatalf("Remove run: %v", err)
+	}
+	got, err := store.ReadMetricHistory(time.Time{})
+	if err != nil || len(got) != 2 || got[0].Kind != "call" || got[1].Scope.SessionID != "chat" {
+		t.Fatalf("history after the run was removed = %+v (%v), want the run's call and the chat's tool, oldest first", got, err)
+	}
+	if since, _ := store.ReadMetricHistory(recent); len(since) != 1 {
+		t.Fatalf("history since the recent record = %d records, want 1", len(since))
+	}
+	removed, err := store.PruneMetricHistory(old.Add(time.Hour))
+	if err != nil || removed != 1 {
+		t.Fatalf("PruneMetricHistory = (%d, %v), want the 1 older record", removed, err)
+	}
+	if left, _ := store.ReadMetricHistory(time.Time{}); len(left) != 1 || left[0].Kind != "tool" {
+		t.Fatalf("history after pruning = %+v, want only the recent tool", left)
 	}
 }

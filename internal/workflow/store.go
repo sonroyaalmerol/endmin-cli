@@ -47,6 +47,9 @@ type Store struct {
 // so an append writes one record instead of the whole history again.
 const metricsBucket = "metrics"
 
+// historyBucket keeps the envelopes of every run and session by time alone.
+const historyBucket = "metrics_history"
+
 var metricSeq atomic.Uint32
 
 // maxCachedStates bounds the run states kept decoded.
@@ -202,9 +205,12 @@ func (s Store) AppendFile(path string, data []byte, perm fs.FileMode) error {
 	return s.FS.AppendFile(path, data, perm)
 }
 
-// AppendMetric stores one metrics envelope of a run.
+// AppendMetric stores one metrics envelope: under its run, when it has one,
+// for the run's own view, and in the history every project shares, which
+// outlives the run until storage.keep_metrics drops it.
 func (s Store) AppendMetric(runID string, record metrics.Envelope) error {
-	if !ValidRunID(runID) {
+	inRun := ValidRunID(runID)
+	if runID != "" && !inRun {
 		return fmt.Errorf("invalid run id %q", runID)
 	}
 	if err := s.ready(); err != nil {
@@ -214,10 +220,101 @@ func (s Store) AppendMetric(runID string, record metrics.Envelope) error {
 	if err != nil {
 		return err
 	}
-	key := fmt.Sprintf("%s/%016x%08x", runID, uint64(time.Now().UnixNano()), metricSeq.Add(1))
+	seq := metricSeq.Add(1)
+	at := record.Timestamp
+	if at.IsZero() {
+		at = time.Now()
+	}
 	return s.db.Update(func(tx *base.Tx) error {
-		return tx.Put(metricsBucket, key, data)
+		if inRun {
+			if err := tx.Put(metricsBucket, fmt.Sprintf("%s/%016x%08x", runID, uint64(time.Now().UnixNano()), seq), data); err != nil {
+				return err
+			}
+		}
+		return tx.Put(historyBucket, historyKey(at, seq), data)
 	})
+}
+
+// historyKey sorts the history by time, so a read from a date and a prune
+// before one look only at the keys on their side of it.
+func historyKey(at time.Time, seq uint32) string {
+	return fmt.Sprintf("%016x%08x", uint64(max(at.UnixNano(), 0)), seq)
+}
+
+// ReadMetricHistory returns every envelope of every project recorded at or
+// after since, oldest first; a zero since reads them all.
+func (s Store) ReadMetricHistory(since time.Time) ([]metrics.Envelope, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	from := historyKey(since, 0)
+	var out []metrics.Envelope
+	err := s.db.View(func(tx *base.Tx) error {
+		return tx.Scan(historyBucket, "", func(key string, value []byte) error {
+			if key < from || key == historyFilled {
+				return nil
+			}
+			var envelope metrics.Envelope
+			if json.Unmarshal(value, &envelope) != nil {
+				return nil
+			}
+			out = append(out, envelope)
+			return nil
+		})
+	})
+	return out, err
+}
+
+// historyFilled marks the history as holding the runs' metrics stored before
+// it existed; it sorts after every time key.
+const historyFilled = "~filled"
+
+// FillMetricHistory copies, once, the metrics runs stored before the history
+// existed into it, so the insights start with them.
+func (s Store) FillMetricHistory() (int, error) {
+	if err := s.ready(); err != nil {
+		return 0, err
+	}
+	copied := 0
+	err := s.db.Update(func(tx *base.Tx) error {
+		if _, done := tx.Get(historyBucket, historyFilled); done {
+			return nil
+		}
+		var seq uint32
+		err := tx.Scan(metricsBucket, "", func(_ string, value []byte) error {
+			var envelope metrics.Envelope
+			if json.Unmarshal(value, &envelope) != nil {
+				return nil
+			}
+			seq++
+			copied++
+			return tx.Put(historyBucket, historyKey(envelope.Timestamp, seq), value)
+		})
+		if err != nil {
+			return err
+		}
+		return tx.Put(historyBucket, historyFilled, []byte("1"))
+	})
+	return copied, err
+}
+
+// PruneMetricHistory drops the history recorded before before.
+func (s Store) PruneMetricHistory(before time.Time) (int, error) {
+	if err := s.ready(); err != nil {
+		return 0, err
+	}
+	until := historyKey(before, 0)
+	removed := 0
+	err := s.db.Update(func(tx *base.Tx) error {
+		return tx.Scan(historyBucket, "", func(key string, _ []byte) error {
+			if key >= until || key == historyFilled {
+				return nil
+			}
+			removed++
+			return tx.Delete(historyBucket, key)
+		})
+	})
+	return removed, err
 }
 
 func (s Store) removeMetrics(runID string) error {

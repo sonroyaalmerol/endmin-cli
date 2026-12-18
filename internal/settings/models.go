@@ -751,6 +751,15 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "storage.keep_metrics",
+		Label:          "Keep metrics for",
+		Section:        SectionStorageBackups,
+		Doc:            "How long the metrics of every project are kept for the insights of /metrics, on which models, tools and skills work best, 0s for ever. A deleted run's metrics stay until then.",
+		Kind:           KindDuration,
+		Default:        "2160h",
+		RemoteWritable: true,
+	},
+	{
 		Key:            "fs.advertise",
 		Label:          "Advertise filesystem tools",
 		Section:        SectionAdvanced,

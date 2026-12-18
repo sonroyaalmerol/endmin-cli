@@ -295,6 +295,15 @@ func (c *Core) Metrics() *metrics.Collector {
 	return c.metrics
 }
 
+// MetricHistory returns the metrics of every project recorded since since,
+// for the insights; a zero since reads all that storage.keep_metrics kept.
+func (c *Core) MetricHistory(since time.Time) ([]metrics.Envelope, error) {
+	if c == nil || !c.metricsOpened {
+		return nil, nil
+	}
+	return c.metricsStore.ReadMetricHistory(since)
+}
+
 // ListMetricRuns lists stored workflow run ids that can be replayed from disk.
 func (c *Core) ListMetricRuns() ([]string, error) {
 	if c == nil || !c.metricsOpened {
