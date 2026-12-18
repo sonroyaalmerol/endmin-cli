@@ -1,0 +1,220 @@
+// Package prompt is the only way text reaches a model as instructions: what
+// a prompt says about the harness (tool names, limits, outcomes, paths) comes
+// from the code that defines it, so a prompt cannot go stale.
+//
+// A prompt is written as a Source: a text/template. The packages that own a
+// harness fact register it, a tool with Tools, a number or word with Value,
+// a derived text with Func, and the template names it: {{tool "read_file"}},
+// {{.MaxRecoveries}}, {{output "execute"}}. Rendering fails on a tool or value
+// nobody registered. Check refuses a source that writes such a fact by hand:
+// a digit, a number word or a snake_case name outside a template action, and
+// a backticked registered tool name. Prose that only looks like one says so
+// with {{lit "..."}}.
+//
+// What a model reads is a Text, which only rendering makes, so code cannot
+// hand a model a string that skipped all this.
+package prompt
+
+import (
+	"fmt"
+	"io/fs"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"text/template"
+)
+
+// Text is prompt text for a model: sources, rendered when it is read, so a
+// Text made while packages still register their facts reads them all.
+type Text struct{ parts []*Source }
+
+func (t Text) String() string {
+	texts := make([]string, 0, len(t.parts))
+	for _, part := range t.parts {
+		text, err := part.Render()
+		if err != nil {
+			panic(err) // the prompt tests render every source
+		}
+		if text != "" {
+			texts = append(texts, text)
+		}
+	}
+	return strings.Join(texts, "\n\n")
+}
+
+// Join puts texts one after another, separated by a blank line.
+func Join(texts ...Text) Text {
+	var parts []*Source
+	for _, t := range texts {
+		parts = append(parts, t.parts...)
+	}
+	return Text{parts}
+}
+
+// Source is a prompt as written, rendered once on first use.
+type Source struct {
+	name string
+	text string
+
+	once     sync.Once
+	rendered string
+	err      error
+}
+
+var reg = struct {
+	sync.Mutex
+	sources []*Source
+	tools   map[string]bool
+	values  map[string]any
+	funcs   template.FuncMap
+}{tools: map[string]bool{}, values: map[string]any{}, funcs: template.FuncMap{}}
+
+// New registers a prompt source. name says where it comes from, for errors.
+func New(name, text string) *Source {
+	s := &Source{name: name, text: text}
+	reg.Lock()
+	reg.sources = append(reg.sources, s)
+	reg.Unlock()
+	return s
+}
+
+// NewFS registers every Markdown file of fsys as a source named prefix/path.
+func NewFS(prefix string, fsys fs.FS) map[string]*Source {
+	out := map[string]*Source{}
+	err := fs.WalkDir(fsys, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || path.Ext(name) != ".md" {
+			return err
+		}
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return err
+		}
+		out[name] = New(path.Join(prefix, name), string(data))
+		return nil
+	})
+	if err != nil {
+		panic(err) // an embedded tree always reads
+	}
+	return out
+}
+
+// Tools registers names a session can be offered.
+func Tools(names ...string) {
+	reg.Lock()
+	defer reg.Unlock()
+	for _, name := range names {
+		reg.tools[name] = true
+	}
+}
+
+// Value registers a fact prompts read as {{.Name}}. Two packages cannot
+// give one name different values.
+func Value(name string, value any) {
+	reg.Lock()
+	defer reg.Unlock()
+	if old, ok := reg.values[name]; ok && old != value {
+		panic(fmt.Sprintf("prompt: value %s registered as %v and %v", name, old, value))
+	}
+	reg.values[name] = value
+}
+
+// Func registers a function prompts call, for facts derived from code such as
+// a stage's handoff headings.
+func Func(name string, fn any) {
+	reg.Lock()
+	defer reg.Unlock()
+	if _, ok := reg.funcs[name]; ok {
+		panic("prompt: func " + name + " registered twice")
+	}
+	reg.funcs[name] = fn
+}
+
+// IsTool says whether name is a registered tool.
+func IsTool(name string) bool {
+	reg.Lock()
+	defer reg.Unlock()
+	return reg.tools[name]
+}
+
+// Sources are every registered source.
+func Sources() []*Source {
+	reg.Lock()
+	defer reg.Unlock()
+	return slices.Clone(reg.sources)
+}
+
+func (s *Source) Name() string { return s.name }
+
+// Text is the source as a Text, rendered when it is read.
+func (s *Source) Text() Text {
+	return Text{[]*Source{s}}
+}
+
+// Render renders the source against what is registered.
+func (s *Source) Render() (string, error) {
+	s.once.Do(func() {
+		s.rendered, s.err = s.render()
+	})
+	return s.rendered, s.err
+}
+
+func (s *Source) render() (string, error) {
+	reg.Lock()
+	funcs := maps.Clone(reg.funcs)
+	values := maps.Clone(reg.values)
+	tools := maps.Clone(reg.tools)
+	reg.Unlock()
+	funcs["tool"] = func(name string) (string, error) {
+		if !tools[name] {
+			return "", fmt.Errorf("no session is offered a tool named %q", name)
+		}
+		return "`" + name + "`", nil
+	}
+	funcs["lit"] = func(text string) string { return text }
+	tmpl, err := template.New(s.name).Option("missingkey=error").Funcs(funcs).Parse(s.text)
+	if err != nil {
+		return "", fmt.Errorf("prompt %s: %w", s.name, err)
+	}
+	var out strings.Builder
+	if err := tmpl.Execute(&out, values); err != nil {
+		return "", fmt.Errorf("prompt %s: %w", s.name, err)
+	}
+	return out.String(), nil
+}
+
+var (
+	actionRe   = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
+	listItemRe = regexp.MustCompile(`(?m)^\s*\d+\.\s`)
+	digitRe    = regexp.MustCompile(`\S*\d\S*`)
+	snakeRe    = regexp.MustCompile(`\S*\w_\w\S*`)
+	numberRe   = regexp.MustCompile(`(?i)\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|twice|thrice)\b`)
+	codeSpanRe = regexp.MustCompile("`([^`\n]+)`")
+)
+
+// Check says what in the source states a harness fact by hand instead of
+// naming it from code.
+func (s *Source) Check() []string {
+	prose := actionRe.ReplaceAllString(s.text, " ")
+	reg.Lock()
+	tools := maps.Clone(reg.tools)
+	reg.Unlock()
+	var problems []string
+	for _, m := range codeSpanRe.FindAllStringSubmatch(prose, -1) {
+		if tools[m[1]] {
+			problems = append(problems, fmt.Sprintf("%s names the tool %s by hand: write {{tool %q}}", s.name, m[0], m[1]))
+		}
+	}
+	for _, word := range snakeRe.FindAllString(prose, -1) {
+		problems = append(problems, fmt.Sprintf("%s writes %q by hand: name it with {{tool}}, a registered value, or {{lit}} if it is no harness name", s.name, word))
+	}
+	for _, word := range digitRe.FindAllString(listItemRe.ReplaceAllString(prose, " "), -1) {
+		problems = append(problems, fmt.Sprintf("%s writes the number %q by hand: use a registered value, or {{lit}} if it is no harness fact", s.name, word))
+	}
+	for _, word := range numberRe.FindAllString(prose, -1) {
+		problems = append(problems, fmt.Sprintf("%s writes the number %q by hand: use a registered value, or {{lit}} if it is no harness fact", s.name, word))
+	}
+	return problems
+}
