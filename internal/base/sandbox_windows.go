@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -83,10 +85,6 @@ func appContainerProcess(path string, argv []string, sid *windows.SID) (code int
 	if err != nil {
 		return 0, err
 	}
-	line, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(argv))
-	if err != nil {
-		return 0, err
-	}
 	attrs, err := windows.NewProcThreadAttributeList(2)
 	if err != nil {
 		return 0, err
@@ -121,6 +119,29 @@ func appContainerProcess(path string, argv []string, sid *windows.SID) (code int
 		return 0, err
 	}
 	directory, err := windows.UTF16PtrFromString(cwd)
+	if err != nil {
+		return 0, err
+	}
+	// Windows PowerShell can initialize its own provider location at the
+	// drive root in an AppContainer. Hand off the path as data, never as code.
+	switch strings.ToLower(filepath.Base(path)) {
+	case "powershell.exe", "pwsh.exe":
+		if err := os.Setenv("ENDMIN_SANDBOX_CWD", cwd); err != nil {
+			return 0, err
+		}
+		for i, arg := range argv {
+			if (strings.EqualFold(arg, "-Command") || strings.EqualFold(arg, "-c")) && i+1 < len(argv) {
+				const setup = "Set-Location -LiteralPath $env:ENDMIN_SANDBOX_CWD -ErrorAction Stop; "
+				if argv[i+1] == "-" {
+					argv[i+1] = setup + "& ([scriptblock]::Create([Console]::In.ReadToEnd()))"
+				} else {
+					argv[i+1] = setup + argv[i+1]
+				}
+				break
+			}
+		}
+	}
+	line, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(argv))
 	if err != nil {
 		return 0, err
 	}
