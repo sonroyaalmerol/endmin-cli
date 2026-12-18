@@ -30,6 +30,9 @@ func init() {
 		MaxArrayElements: math.MaxInt32,
 		MaxMapPairs:      math.MaxInt32,
 		MaxNestedLevels:  256,
+		// Tool output can hold any bytes, such as a binary a command printed;
+		// one such string must not make a whole run or frame unreadable.
+		UTF8: fxcbor.UTF8DecodeInvalid,
 	}.DecMode()
 	if err != nil {
 		panic(err)
