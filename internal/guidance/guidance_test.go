@@ -173,3 +173,30 @@ func TestTheClaudeAppsSyncedSkillsAreLeftOut(t *testing.T) {
 		t.Fatalf("skills = %s", got)
 	}
 }
+
+func TestTheSkillSelectionFollowsTheSettings(t *testing.T) {
+	home := t.TempDir()
+	skill(t, filepath.Join(home, "a"), "one", "name: one\ndescription: in a")
+	skill(t, filepath.Join(home, "b"), "two", "name: two\ndescription: in b")
+	roots := []string{filepath.Join(home, "a")}
+	var allow []string
+	guide := New(Config{Home: home, Selection: func() ([]string, []string) { return roots, allow }})
+	names := func() []string {
+		var out []string
+		for _, s := range guide.Skills() {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+	if got := names(); len(got) != 1 || got[0] != "one" {
+		t.Fatalf("skills = %v, want [one]", got)
+	}
+	roots = append(roots, filepath.Join(home, "b"))
+	if got := names(); len(got) != 2 {
+		t.Fatalf("skills after adding a root = %v", got)
+	}
+	allow = []string{"two"}
+	if got := names(); len(got) != 1 || got[0] != "two" {
+		t.Fatalf("skills after the allowlist = %v, want [two]", got)
+	}
+}

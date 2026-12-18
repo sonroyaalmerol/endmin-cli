@@ -44,6 +44,9 @@ type Config struct {
 	Roots []string
 	// Allow, when set, are the only skills that may be used.
 	Allow []string
+	// Selection, when set, is asked for Roots and Allow on every use instead,
+	// so a change in the settings applies to a guide already made.
+	Selection func() (roots, allow []string)
 }
 
 // Audience is who guidance is rendered for.
@@ -60,6 +63,14 @@ type Guide struct{ cfg Config }
 
 // New makes a Guide.
 func New(cfg Config) *Guide { return &Guide{cfg: cfg} }
+
+// selection is the folders and skills the settings choose now.
+func (g *Guide) selection() ([]string, []string) {
+	if g.cfg.Selection != nil {
+		return g.cfg.Selection()
+	}
+	return g.cfg.Roots, g.cfg.Allow
+}
 
 // Trust says whether the repository may give the models instructions, and
 // whether the user was asked.
@@ -103,7 +114,7 @@ func (g *Guide) rel(path string) string {
 }
 
 func (g *Guide) repoRoots() []root {
-	if g.cfg.RepoRoot == "" || len(g.cfg.Roots) > 0 {
+	if roots, _ := g.selection(); g.cfg.RepoRoot == "" || len(roots) > 0 {
 		return nil
 	}
 	return []root{
@@ -115,9 +126,9 @@ func (g *Guide) repoRoots() []root {
 // roots are where skills are looked for: the repository's first, when it is
 // trusted, as it knows its own work best; then the user's.
 func (g *Guide) roots() []root {
-	if len(g.cfg.Roots) > 0 {
-		out := make([]root, len(g.cfg.Roots))
-		for i, dir := range g.cfg.Roots {
+	if roots, _ := g.selection(); len(roots) > 0 {
+		out := make([]root, len(roots))
+		for i, dir := range roots {
 			out[i] = root{dir: dir}
 		}
 		return out
@@ -141,8 +152,8 @@ func (g *Guide) Skills() []Skill {
 		return nil
 	}
 	all := discover(g.roots())
-	if g.cfg.Allow != nil {
-		all = slices.DeleteFunc(all, func(s Skill) bool { return !slices.Contains(g.cfg.Allow, s.Name) })
+	if _, allow := g.selection(); allow != nil {
+		all = slices.DeleteFunc(all, func(s Skill) bool { return !slices.Contains(allow, s.Name) })
 	}
 	return all
 }

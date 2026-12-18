@@ -52,8 +52,8 @@ func newGuide(h *Host) *guidance.Guide {
 		home = ""
 	}
 	cfg := guidance.Config{Store: h.mem, AgentDir: h.opts.AgentDir, Home: home, RepoRoot: repoRoot(h.opts.Cwd), Cwd: h.opts.Cwd}
-	if h.opts.Skills != nil {
-		cfg.Roots, cfg.Allow = h.opts.Skills.SkillRoots(), h.opts.Skills.SkillAllowlist()
+	if skills := h.opts.Skills; skills != nil {
+		cfg.Selection = func() ([]string, []string) { return skills.SkillRoots(), skills.SkillAllowlist() }
 	}
 	return guidance.New(cfg)
 }
