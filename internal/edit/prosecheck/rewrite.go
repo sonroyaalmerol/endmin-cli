@@ -24,7 +24,7 @@ type Passage struct {
 func (p Passage) Notes() string {
 	var b base.TextBuffer
 	for _, f := range p.Found {
-		b.Addf("- line %d, rule %d: %q\n", f.Line-p.From, f.Rule, f.Match)
+		b.Addf("- line %d, %s %q: %s\n", f.Line-p.From, f.Name(), f.Match, f.Says)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -81,7 +81,12 @@ var (
 // keeps every code span, link, address and number, the marks that start its
 // headings, items and quotes, and breaks fewer rules than old without
 // breaking a new one.
-func Kept(old, rewritten string) error {
+func Kept(old, rewritten string) error { return kept(old, rewritten, document) }
+
+// KeptMessage is Kept for a commit message.
+func KeptMessage(old, rewritten string) error { return kept(old, rewritten, message) }
+
+func kept(old, rewritten string, k kind) error {
 	old, rewritten = normalize(old), normalize(strings.Trim(rewritten, "\n"))
 	if strings.TrimSpace(rewritten) == "" {
 		return errors.New("the rewrite is empty")
@@ -97,14 +102,14 @@ func Kept(old, rewritten string) error {
 	if a, b := marks(old), marks(rewritten); !slices.Equal(a, b) {
 		return fmt.Errorf("the rewrite changes how lines start (%q became %q); keep every heading, list item and quote", strings.Join(a, " "), strings.Join(b, " "))
 	}
-	before, after := CheckText(old), CheckText(rewritten)
-	rulesBefore := map[int]bool{}
+	before, after := checkAll(old, k), checkAll(rewritten, k)
+	broken := map[string]bool{}
 	for _, f := range before {
-		rulesBefore[f.Rule] = true
+		broken[f.Says] = true
 	}
 	for _, f := range after {
-		if !rulesBefore[f.Rule] {
-			return fmt.Errorf("the rewrite breaks rule %d with %q, which the passage did not", f.Rule, f.Match)
+		if !broken[f.Says] {
+			return fmt.Errorf("the rewrite breaks %s with %q, which the passage did not: %s", f.Name(), f.Match, f.Says)
 		}
 	}
 	if len(after) >= len(before) {

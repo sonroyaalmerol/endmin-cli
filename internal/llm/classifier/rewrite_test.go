@@ -35,7 +35,7 @@ func TestRewriteKeepsOnlyCheckedRewritesAndAsksAgainOnce(t *testing.T) {
 	}
 	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{spec.Reviewer: {"zai/reviewer"}}}
 	out, err := classifier.NewScopeChecker(cfg, models).Rewrite(t.Context(), prompt.Content("rules"),
-		[]classifier.Passage{{Text: "bad one", Notes: "- bad"}, {Text: "bad two", Notes: "- bad"}}, noBad, nil)
+		[]string{"bad one", "bad two"}, []string{"- bad", "- bad"}, noBad, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestRewriteLeavesPassagesAsTheyWereWhenNothingPasses(t *testing.T) {
 	}
 	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{spec.Reviewer: {"zai/reviewer"}}}
 	out, err := classifier.NewScopeChecker(cfg, models).Rewrite(t.Context(), prompt.Content("rules"),
-		[]classifier.Passage{{Text: "bad one"}}, noBad, nil)
+		[]string{"bad one"}, []string{""}, noBad, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestRewriteLeavesPassagesAsTheyWereWhenNothingPasses(t *testing.T) {
 
 func TestRewriteWithoutModelsChangesNothing(t *testing.T) {
 	out, err := classifier.NewScopeChecker(spec.ModelConfig{}, nil).Rewrite(t.Context(), prompt.Content("rules"),
-		[]classifier.Passage{{Text: "bad one"}}, noBad, nil)
+		[]string{"bad one"}, []string{""}, noBad, nil)
 	if !errors.Is(err, classifier.ErrNoClassifier) || out[0] != "bad one" {
 		t.Fatalf("out = %q, err = %v", out, err)
 	}

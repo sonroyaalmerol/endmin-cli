@@ -5,6 +5,7 @@
 package prosecheck
 
 import (
+	"cmp"
 	_ "embed"
 	"fmt"
 	"path/filepath"
@@ -29,6 +30,8 @@ var (
 	writerCheck string
 	//go:embed rewrite.md
 	rewrite string
+	//go:embed technical-writing.md
+	technicalWriting string
 )
 
 var (
@@ -38,6 +41,9 @@ var (
 	writerIntro = prompt.New("prosecheck/writer.md", writer)
 	writerOut   = prompt.New("prosecheck/writer-check.md", writerCheck)
 	rewriteRole = prompt.New("prosecheck/rewrite.md", rewrite)
+	// TechnicalWriting is the standard for documents, commit messages and
+	// pull request descriptions, on top of the unslop rules.
+	TechnicalWriting = prompt.New("prosecheck/technical-writing.md", technicalWriting)
 )
 
 // Skill is the body of the unslop skill the user runs as a slash command.
@@ -45,11 +51,13 @@ func Skill() prompt.Text { return prompt.Join(skillIntro.Text(), Rules.Text()) }
 
 // WriterRules are what a model is told before it writes prose.
 func WriterRules() prompt.Text {
-	return prompt.Join(writerIntro.Text(), Rules.Text(), writerOut.Text())
+	return prompt.Join(writerIntro.Text(), Rules.Text(), TechnicalWriting.Text(), writerOut.Text())
 }
 
 // RewriteRules are the system prompt of the reviewer that rewrites passages.
-func RewriteRules() prompt.Text { return prompt.Join(rewriteRole.Text(), Rules.Text()) }
+func RewriteRules() prompt.Text {
+	return prompt.Join(rewriteRole.Text(), Rules.Text(), TechnicalWriting.Text())
+}
 
 var ruleLine = regexp.MustCompile(`(?m)^(\d+)\. (.+)$`)
 
@@ -70,9 +78,21 @@ var ruleText = func() map[int]string {
 type Finding struct {
 	Path string
 	Line int
+	// Rule is the unslop rule's id; zero for a rule of technical writing,
+	// which has none.
 	Rule int
+	// Says is the rule as its skill states it.
+	Says string
 	// Match is the words that broke it.
 	Match string
+}
+
+// Name names the rule a finding breaks.
+func (f Finding) Name() string {
+	if f.Rule > 0 {
+		return fmt.Sprintf("unslop rule %d", f.Rule)
+	}
+	return "technical writing"
 }
 
 func (f Finding) String() string {
@@ -80,8 +100,17 @@ func (f Finding) String() string {
 	if f.Path != "" {
 		at = fmt.Sprintf("%s:%d", f.Path, f.Line)
 	}
-	return fmt.Sprintf("%s rule %d %q: %s", at, f.Rule, f.Match, ruleText[f.Rule])
+	return fmt.Sprintf("%s %s %q: %s", at, f.Name(), f.Match, f.Says)
 }
+
+// kind is what a text is, which decides the rules it follows: a commit
+// message follows none of those for a document's voice and headings.
+type kind int
+
+const (
+	document kind = iota
+	message
+)
 
 const listed = 20
 
@@ -136,21 +165,26 @@ func Check(path, before, after string) []Finding {
 	if before == after {
 		return nil
 	}
-	found := check(after, added(before, after))
+	found := check(after, added(before, after), document)
 	for i := range found {
 		found[i].Path = path
 	}
 	return found
 }
 
-// CheckText finds what a text, such as a commit message, may break.
-func CheckText(text string) []Finding {
+// CheckText finds what a passage of a document may break.
+func CheckText(text string) []Finding { return checkAll(text, document) }
+
+// CheckMessage finds what a commit message may break.
+func CheckMessage(text string) []Finding { return checkAll(text, message) }
+
+func checkAll(text string, k kind) []Finding {
 	text = normalize(text)
 	all := make([]bool, strings.Count(text, "\n")+1)
 	for i := range all {
 		all[i] = true
 	}
-	return check(text, all)
+	return check(text, all, k)
 }
 
 func normalize(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }
@@ -166,16 +200,22 @@ func added(before, after string) []bool {
 	return marks
 }
 
-func check(text string, marks []bool) []Finding {
+func check(text string, marks []bool, k kind) []Finding {
 	var found []Finding
-	for _, p := range paragraphs(text) {
+	all := paragraphs(text)
+	headings := headingLevels(all)
+	for n, p := range all {
 		if !slices.Contains(marks[p.start:p.start+len(p.lines)], true) {
 			continue
 		}
-		for _, h := range p.hits() {
+		hits := p.hits(k)
+		if k == document {
+			hits = append(hits, headings[n]...)
+		}
+		for _, h := range hits {
 			first, last := p.lineOf(h.from), p.lineOf(h.to)
 			if slices.Contains(marks[first:last+1], true) {
-				found = append(found, Finding{Line: first + 1, Rule: h.rule, Match: base.Clip(h.match, 80)})
+				found = append(found, Finding{Line: first + 1, Rule: h.rule, Says: cmp.Or(h.says, ruleText[h.rule]), Match: base.Clip(h.match, 80)})
 			}
 		}
 	}

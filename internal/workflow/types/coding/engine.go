@@ -89,7 +89,7 @@ type Striker interface {
 // Rewriter has a reviewer rewrite passages under rules, keeping only what
 // check lets through.
 type Rewriter interface {
-	Rewrite(ctx context.Context, rules prompt.Text, passages []classifier.Passage, check func(old, rewritten string) error, unchanged func(error) bool) ([]string, error)
+	Rewrite(ctx context.Context, rules prompt.Text, texts, notes []string, check func(old, rewritten string) error, unchanged func(error) bool) ([]string, error)
 }
 
 type ScopeJudge interface {

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -19,13 +18,13 @@ type fakeRewriter struct {
 	got  []string
 }
 
-func (f *fakeRewriter) Rewrite(_ context.Context, _ prompt.Text, passages []classifier.Passage, check func(old, rewritten string) error, _ func(error) bool) ([]string, error) {
-	out := make([]string, len(passages))
-	for i, p := range passages {
-		f.got = append(f.got, p.Text)
-		out[i] = p.Text
-		if text, ok := f.with[p.Text]; ok && check(p.Text, text) == nil {
-			out[i] = text
+func (f *fakeRewriter) Rewrite(_ context.Context, _ prompt.Text, texts, _ []string, check func(old, rewritten string) error, _ func(error) bool) ([]string, error) {
+	out := make([]string, len(texts))
+	for i, text := range texts {
+		f.got = append(f.got, text)
+		out[i] = text
+		if with, ok := f.with[text]; ok && check(text, with) == nil {
+			out[i] = with
 		}
 	}
 	return out, nil

@@ -163,3 +163,54 @@ func TestFindingsQuoteTheWordsAsWritten(t *testing.T) {
 		t.Fatalf("found %v", found)
 	}
 }
+
+func says(found []Finding) []string {
+	var out []string
+	for _, f := range found {
+		if f.Rule == 0 {
+			out = append(out, f.Says)
+		}
+	}
+	return out
+}
+
+func TestCheckTextFindsTechnicalWriting(t *testing.T) {
+	cases := map[string]string{
+		"The cache is fast; the disk is slow.":              saysPeriods,
+		"Set the input/output path.":                        saysSlashes,
+		"Pick the file(s) to copy.":                         saysSlashes,
+		"Simply run the build.":                             saysBuzzwords,
+		"The cache keeps replies. This makes the app fast.": saysPointers,
+		"The build fails, which means the tests are red.":   saysPointers,
+		"This guide explains the cache.":                    saysAnnounce,
+		"The cache is fast. The cache is small.":            saysAnnounce,
+		"We store the replies.":                             saysReader,
+		"The daemon will restart.":                          saysReader,
+		"# Cache\n\n## Keys\n\n#### Expiry\n":               saysHeadings,
+		"# Cache\n\nThe cache keeps replies.\n\n# Disk\n":   saysHeadings,
+	}
+	for text, rule := range cases {
+		if got := says(CheckText(text)); !slices.Contains(got, rule) {
+			t.Errorf("%q found %q, want %q", text, got, rule)
+		}
+	}
+}
+
+func TestCommitMessagesSkipTheRulesForDocuments(t *testing.T) {
+	if got := says(CheckMessage("we will cache the replies")); len(got) > 0 {
+		t.Fatalf("a commit message was held to a document's voice: %q", got)
+	}
+	if got := says(CheckMessage("cache the replies; drop the disk")); !slices.Contains(got, saysPeriods) {
+		t.Fatalf("found %q", got)
+	}
+}
+
+func TestSentencesOverTheTechnicalWritingLimitAreFound(t *testing.T) {
+	long := strings.Repeat("word ", longSentence) + "end."
+	if got := rulesOf(CheckText(long)); !slices.Contains(got, 28) {
+		t.Fatalf("a sentence of %d words: %v", longSentence+1, got)
+	}
+	if got := rulesOf(CheckText(strings.Repeat("word ", longSentence-2) + "end.")); slices.Contains(got, 28) {
+		t.Fatalf("a short sentence was found long")
+	}
+}

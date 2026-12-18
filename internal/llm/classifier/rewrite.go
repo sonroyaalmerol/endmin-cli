@@ -33,23 +33,16 @@ const (
 	rewriteRepair  = "Some rewrites were not kept:\n%s\nSend those passages again, fixed, or as they were. Reply with only the JSON object."
 )
 
-// Passage is one piece of text to rewrite and what a check found in it.
-type Passage struct {
-	Text, Notes string
-}
-
-// Rewrite has a reviewer rewrite passages under rules. check says why a
+// Rewrite has a reviewer rewrite texts under rules, each with notes on what a
+// check found in it. check says why a
 // rewrite cannot replace its passage; unchanged says that a refusal is only
 // for a rewrite that fixes nothing, which is not asked again. A passage whose
 // rewrite is not kept comes back as it was, and the error says why when no
 // model answered at all.
-func (c *ScopeChecker) Rewrite(ctx context.Context, rules prompt.Text, passages []Passage, check func(old, rewritten string) error, unchanged func(error) bool) ([]string, error) {
-	out := make([]string, len(passages))
-	for i, p := range passages {
-		out[i] = p.Text
-	}
+func (c *ScopeChecker) Rewrite(ctx context.Context, rules prompt.Text, texts, notes []string, check func(old, rewritten string) error, unchanged func(error) bool) ([]string, error) {
+	out := slices.Clone(texts)
 	list := c.rewriters()
-	if c == nil || c.Models == nil || len(list) == 0 || len(passages) == 0 {
+	if c == nil || c.Models == nil || len(list) == 0 || len(texts) == 0 {
 		return out, ErrNoClassifier
 	}
 	_, err := failover.Walk(ctx, failover.WalkOptions{
@@ -57,7 +50,7 @@ func (c *ScopeChecker) Rewrite(ctx context.Context, rules prompt.Text, passages 
 		Try: func(model string) error {
 			ctx, cancel := context.WithTimeout(ctx, rewriteTimeout)
 			defer cancel()
-			err := c.rewrite(ctx, model, rules, passages, check, unchanged, out)
+			err := c.rewrite(ctx, model, rules, texts, notes, check, unchanged, out)
 			if err != nil && failover.Classify(err) == failover.None {
 				return failover.With(failover.Unavailable, err)
 			}
@@ -83,15 +76,15 @@ func (c *ScopeChecker) rewriters() []string {
 	return slices.DeleteFunc(list, func(key string) bool { return spec.IsPattern(key) || spec.IsAntigravity(key) })
 }
 
-func (c *ScopeChecker) rewrite(ctx context.Context, model string, rules prompt.Text, passages []Passage, check func(old, rewritten string) error, unchanged func(error) bool, out []string) error {
+func (c *ScopeChecker) rewrite(ctx context.Context, model string, rules prompt.Text, texts, notes []string, check func(old, rewritten string) error, unchanged func(error) bool, out []string) error {
 	var text base.TextBuffer
-	for i, p := range passages {
-		text.Addf("<passage id=\"%d\">\n%s\n</passage>\n<found id=\"%d\">\n%s\n</found>\n\n", i+1, p.Text, i+1, p.Notes)
+	for i, t := range texts {
+		text.Addf("<passage id=\"%d\">\n%s\n</passage>\n<found id=\"%d\">\n%s\n</found>\n\n", i+1, t, i+1, notes[i])
 	}
 	req := c.request(model, rules, text.String(), rewriteSchema)
 	req.ResponseFormat.Name = RewriteTool
 	req.MaxTokens = 0
-	open := make([]bool, len(passages))
+	open := make([]bool, len(texts))
 	for i := range open {
 		open[i] = true
 	}
@@ -102,7 +95,7 @@ func (c *ScopeChecker) rewrite(ctx context.Context, model string, rules prompt.T
 		}
 		var problems []string
 		if err == nil {
-			problems = readRewrites(body, passages, check, unchanged, open, out)
+			problems = readRewrites(body, texts, check, unchanged, open, out)
 		} else {
 			problems = []string{err.Error()}
 		}
@@ -118,7 +111,7 @@ func (c *ScopeChecker) rewrite(ctx context.Context, model string, rules prompt.T
 
 // readRewrites keeps each rewrite that passes check, and says what it did not
 // keep and why.
-func readRewrites(body string, passages []Passage, check func(old, rewritten string) error, unchanged func(error) bool, open []bool, out []string) []string {
+func readRewrites(body string, texts []string, check func(old, rewritten string) error, unchanged func(error) bool, open []bool, out []string) []string {
 	var reply struct {
 		Passages []struct {
 			ID   int    `json:"id"`
@@ -132,10 +125,10 @@ func readRewrites(body string, passages []Passage, check func(old, rewritten str
 	var problems []string
 	for _, r := range reply.Passages {
 		i := r.ID - 1
-		if i < 0 || i >= len(passages) || !open[i] {
+		if i < 0 || i >= len(texts) || !open[i] {
 			continue
 		}
-		err := check(passages[i].Text, r.Text)
+		err := check(texts[i], r.Text)
 		switch {
 		case err == nil:
 			out[i], open[i] = strings.Trim(r.Text, "\n"), false

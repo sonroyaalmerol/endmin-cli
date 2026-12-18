@@ -2,6 +2,7 @@ package prosecheck
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -9,16 +10,22 @@ import (
 type hit struct {
 	from, to int
 	rule     int
-	match    string
+	// says is the rule of technical writing it breaks, when rule is zero.
+	says  string
+	match string
 }
 
 // pattern finds a rule's words; skip leaves out paragraphs it does not read,
 // and a habit is a pattern only when it comes that often in one paragraph.
+// A rule of technical writing has no id and says what it is; one for a
+// document's voice leaves commit messages alone.
 type pattern struct {
-	rule  int
-	re    *regexp.Regexp
-	skip  func(p paragraph) bool
-	habit int
+	rule     int
+	says     string
+	re       *regexp.Regexp
+	skip     func(p paragraph) bool
+	habit    int
+	document bool
 }
 
 func words(list string) string { return `(?i)\b(?:` + list + `)\b` }
@@ -47,10 +54,10 @@ var patterns = []pattern{
 }
 
 // hits are what may break a rule in the paragraph.
-func (p paragraph) hits() []hit {
+func (p paragraph) hits(k kind) []hit {
 	var out []hit
-	for _, pat := range patterns {
-		if pat.skip != nil && pat.skip(p) {
+	for _, pat := range slices.Concat(patterns, technical) {
+		if pat.skip != nil && pat.skip(p) || pat.document && k != document {
 			continue
 		}
 		found := pat.re.FindAllStringIndex(p.text, -1)
@@ -58,13 +65,14 @@ func (p paragraph) hits() []hit {
 			continue
 		}
 		for _, at := range found {
-			out = append(out, hit{from: at[0], to: at[1], rule: pat.rule, match: strings.TrimSpace(p.raw[at[0]:at[1]])})
+			out = append(out, hit{from: at[0], to: at[1], rule: pat.rule, says: pat.says, match: strings.TrimSpace(p.raw[at[0]:at[1]])})
 		}
 	}
 	out = append(out, p.boldLabels()...)
 	out = append(out, p.titleCase()...)
 	if !p.heading && !p.table {
 		out = append(out, p.sentences()...)
+		out = append(out, p.openers()...)
 	}
 	return out
 }
@@ -132,8 +140,12 @@ func isAcronym(w string) bool {
 }
 
 const (
-	// longSentence is how many words make a sentence the reader rereads.
-	longSentence = 40
+	// longSentence is how many words make a sentence the reader rereads:
+	// technical writing's limit, which is stricter than unslop's.
+	longSentence = 25
+	// instructionWords is the same for a step of a procedure. The check
+	// cannot tell a step from another sentence, so it is in the prompt only.
+	instructionWords = 20
 	// hedgesAllowed is how many hedges one sentence may carry.
 	hedgesAllowed = 1
 )

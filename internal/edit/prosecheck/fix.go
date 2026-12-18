@@ -79,7 +79,7 @@ func Fix(path, before, after string) string {
 func fixLine(line string) string {
 	var out base.TextBuffer
 	last := 0
-	for _, at := range kept(line) {
+	for _, at := range untouchable(line) {
 		out.Add(fixProse(line[last:at[0]]), line[at[0]:at[1]])
 		last = at[1]
 	}
@@ -87,8 +87,8 @@ func fixLine(line string) string {
 	return out.String()
 }
 
-// kept are the parts of a line no fix may touch, in order.
-func kept(line string) [][]int {
+// untouchable are the parts of a line no fix may touch, in order.
+func untouchable(line string) [][]int {
 	var spans [][]int
 	for _, re := range []*regexp.Regexp{codeSpan, linkTo, bareURL, htmlTag} {
 		for _, at := range re.FindAllStringIndex(line, -1) {
