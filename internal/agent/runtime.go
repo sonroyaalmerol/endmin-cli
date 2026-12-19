@@ -5,10 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"io"
 	"log/slog"
 	"maps"
@@ -19,6 +15,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 )
 
 const (
@@ -106,7 +108,7 @@ type Runtime struct {
 	virtual   VirtualFS
 	gate      *modelio.Gate
 
-	scratch *base.ScratchDir
+	scratch *scratch.Dir
 }
 
 func (r *Runtime) SetVirtualFS(v VirtualFS) {
@@ -236,7 +238,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	r.SetPolicy(opts.Policy)
 	env := opts.Env
 	if opts.ScratchDir != "" {
-		dir, err := base.NewScratchDir(opts.ScratchDir)
+		dir, err := scratch.New(opts.ScratchDir)
 		if err != nil {
 			cancel()
 			return nil, err

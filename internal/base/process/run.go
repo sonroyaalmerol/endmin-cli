@@ -1,12 +1,4 @@
-// Package base holds the low-level primitives shared across endmin-cli:
-// atomic files, file locks, path guards, ignore rules, IDs, error helpers, the
-// pub/sub bus, scratch directories, the network guard and the workflow
-// database.
-//
-// Its process helpers start child processes in their own process group or job so
-// a timeout, a cancellation or a shutdown can tear down the whole tree instead
-// of leaving orphaned grandchildren behind.
-package base
+package process
 
 import (
 	"bytes"
@@ -17,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 )
 
@@ -85,9 +78,9 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	}
 	cmd.WaitDelay = KillGrace
 	if err := cmd.Start(); err != nil {
-		again, err := GetProgram(ctx, argv[0], err)
+		again, err := base.GetProgram(ctx, argv[0], err)
 		if again {
-			return RunCommandInput(WithProgramGetter(ctx, nil), dir, argv, env, timeout, capBytes, input)
+			return RunCommandInput(base.WithProgramGetter(ctx, nil), dir, argv, env, timeout, capBytes, input)
 		}
 		return RunResult{}, err
 	}
@@ -96,7 +89,7 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	tree = attached
 	treeMu.Unlock()
 	runErr := cmd.Wait()
-	treeErr := errors.Join(IgnoreClosed(attachErr), tree.Close())
+	treeErr := errors.Join(base.IgnoreClosed(attachErr), tree.Close())
 	result := RunResult{
 		Stdout:     stdout.String(),
 		Stderr:     stderr.String(),

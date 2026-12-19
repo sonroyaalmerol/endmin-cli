@@ -6,7 +6,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
 type Command interface {
@@ -30,7 +30,7 @@ func KillGroup(proc *os.Process) error {
 	if proc == nil {
 		return nil
 	}
-	tree, err := base.AttachProcTree(proc)
+	tree, err := process.AttachProcTree(proc)
 	if err != nil {
 		return err
 	}

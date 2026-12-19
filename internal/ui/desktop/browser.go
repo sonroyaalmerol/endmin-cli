@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"os/exec"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/programs"
 )
 
@@ -26,7 +26,7 @@ func OpenURL(ctx context.Context, link string) error {
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	// The browser outlives endmin, and its messages stay off the screen.
-	base.PrepareCmd(cmd)
+	process.PrepareCmd(cmd)
 	if err := ctx.Err(); err != nil {
 		return err
 	}

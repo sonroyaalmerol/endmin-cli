@@ -16,7 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 )
@@ -158,7 +158,7 @@ func (h *Host) hook(ctx context.Context, event, name string, args json.RawMessag
 		return err
 	}
 	for _, argv := range commands {
-		result, err := base.RunCommandInput(ctx, h.opts.Cwd, argv, h.opts.Env, 10*time.Second, 4096, append(payload, '\n'))
+		result, err := process.RunCommandInput(ctx, h.opts.Cwd, argv, h.opts.Env, 10*time.Second, 4096, append(payload, '\n'))
 		if err != nil {
 			return fmt.Errorf("%s hook: %w", event, err)
 		}

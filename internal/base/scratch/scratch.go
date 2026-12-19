@@ -1,4 +1,6 @@
-package base
+// Package scratch gives a session private temporary directories, and sweeps
+// the ones whose owner is gone.
+package scratch
 
 import (
 	"errors"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
 const (
@@ -20,7 +24,7 @@ const (
 
 var errOwnerLocked = errors.New("scratch: ownership lock is held")
 
-type ScratchDir struct {
+type Dir struct {
 	path string
 	lock *os.File
 
@@ -28,11 +32,11 @@ type ScratchDir struct {
 	err  error
 }
 
-func NewScratchDir(parent string) (*ScratchDir, error) {
+func New(parent string) (*Dir, error) {
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return nil, err
 	}
-	if err := SweepScratch(parent); err != nil {
+	if err := Sweep(parent); err != nil {
 		return nil, err
 	}
 	pid := os.Getpid()
@@ -49,7 +53,7 @@ func NewScratchDir(parent string) (*ScratchDir, error) {
 	if err != nil {
 		return nil, errors.Join(err, removeAll(path))
 	}
-	return &ScratchDir{path: path, lock: lock}, nil
+	return &Dir{path: path, lock: lock}, nil
 }
 
 func createOwnerLock(path string) (*os.File, error) {
@@ -67,7 +71,7 @@ func createOwnerLock(path string) (*os.File, error) {
 	return lock, nil
 }
 
-func SweepScratch(parent string) error {
+func Sweep(parent string) error {
 	entries, err := os.ReadDir(parent)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -133,7 +137,7 @@ func sweepEntry(path string, lockless func() error) error {
 }
 
 func sweepLockless(entry fs.DirEntry, path string, pid int) error {
-	if pid == os.Getpid() || processAlive(pid) {
+	if pid == os.Getpid() || process.Alive(pid) {
 		return nil
 	}
 	return sweepStale(entry, path)
@@ -164,11 +168,11 @@ func ownerPID(name string) (int, bool) {
 	return pid, true
 }
 
-func (d *ScratchDir) Path() string {
+func (d *Dir) Path() string {
 	return d.path
 }
 
-func (d *ScratchDir) Map(path string) (string, bool) {
+func (d *Dir) Map(path string) (string, bool) {
 	if path == "" {
 		return "", false
 	}
@@ -194,7 +198,7 @@ func (d *ScratchDir) Map(path string) (string, bool) {
 	return "", false
 }
 
-func (d *ScratchDir) Close() error {
+func (d *Dir) Close() error {
 	d.once.Do(func() {
 		d.err = closeAndRemove(d.path, d.lock)
 	})

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp/child"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
@@ -274,7 +275,7 @@ func (p *Process) ExitErr() error {
 
 func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser, io.WriteCloser, Command, error) {
 	cmd := exec.CommandContext(ctx, cfg.Path, args...)
-	base.PrepareCmd(cmd)
+	process.PrepareCmd(cmd)
 	cmd.Dir = cfg.Dir
 	if cfg.Env != nil {
 		cmd.Env = cfg.Env

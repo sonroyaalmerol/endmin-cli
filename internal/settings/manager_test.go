@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -66,7 +67,7 @@ type testHost struct {
 	lookPath map[string]string
 	runs     []runCall
 	sleeps   []time.Duration
-	execute  func(context.Context, runCall) (base.RunResult, error)
+	execute  func(context.Context, runCall) (process.RunResult, error)
 	requests int
 	paths    []string
 	serve    func(http.ResponseWriter, *http.Request)
@@ -250,13 +251,13 @@ func (h *testHost) setServe(serve func(http.ResponseWriter, *http.Request)) {
 	h.serve = serve
 }
 
-func (h *testHost) setExecute(fn func(context.Context, runCall) (base.RunResult, error)) {
+func (h *testHost) setExecute(fn func(context.Context, runCall) (process.RunResult, error)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.execute = fn
 }
 
-func (h *testHost) runCommand(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, _ int) (base.RunResult, error) {
+func (h *testHost) runCommand(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, _ int) (process.RunResult, error) {
 	call := runCall{dir: dir, argv: append([]string(nil), argv...), env: env, timeout: timeout}
 	h.mu.Lock()
 	h.runs = append(h.runs, call)
@@ -265,7 +266,7 @@ func (h *testHost) runCommand(ctx context.Context, dir string, argv []string, en
 	if execute != nil {
 		return execute(ctx, call)
 	}
-	return base.RunResult{}, nil
+	return process.RunResult{}, nil
 }
 
 func (h *testHost) calls() []runCall {
@@ -455,9 +456,9 @@ func TestEnsureInstallsOnWindows(t *testing.T) {
 			}
 			agyPath := filepath.Join(local, "agy", "bin", "agy.exe")
 			var gotArgv []string
-			h.setExecute(func(_ context.Context, call runCall) (base.RunResult, error) {
+			h.setExecute(func(_ context.Context, call runCall) (process.RunResult, error) {
 				gotArgv = call.argv
-				return base.RunResult{}, ensureFile(agyPath, 0o644)
+				return process.RunResult{}, ensureFile(agyPath, 0o644)
 			})
 
 			res := h.ensure(h.config())
@@ -477,11 +478,11 @@ func TestEnsureSerializesConcurrentInstalls(t *testing.T) {
 	h := newHost(t, "linux")
 	agyPath := filepath.Join(h.home, ".local", "bin", "agy")
 	var installs atomic.Int64
-	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
+	h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
 		installs.Add(1)
 		// Hold the manage lock long enough for the second caller to wait on it.
 		time.Sleep(50 * time.Millisecond)
-		return base.RunResult{}, ensureFile(agyPath, 0o755)
+		return process.RunResult{}, ensureFile(agyPath, 0o755)
 	})
 
 	var wg sync.WaitGroup
@@ -638,8 +639,8 @@ func TestFailedUpdateKeepsThePreviousSuccess(t *testing.T) {
 	h.find("agy", "/usr/bin/agy")
 	prior := h.currentTime().Add(-72 * time.Hour)
 	writeStateFile(t, h.agent, persistedState{LastSuccessAt: prior})
-	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
-		return base.RunResult{Code: 3, Stderr: "network is unreachable"}, nil
+	h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
+		return process.RunResult{Code: 3, Stderr: "network is unreachable"}, nil
 	})
 
 	res := h.ensure(h.config())
@@ -702,8 +703,8 @@ func TestInstallFailuresDegradeToWarnings(t *testing.T) {
 		{
 			name: "exec error",
 			setup: func(h *testHost) {
-				h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
-					return base.RunResult{}, errors.New("bash: not found")
+				h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
+					return process.RunResult{}, errors.New("bash: not found")
 				})
 			},
 			wantCalls: 1,
@@ -711,8 +712,8 @@ func TestInstallFailuresDegradeToWarnings(t *testing.T) {
 		{
 			name: "non-zero exit",
 			setup: func(h *testHost) {
-				h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
-					return base.RunResult{Code: 2, Stderr: "curl: (6) could not resolve host"}, nil
+				h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
+					return process.RunResult{Code: 2, Stderr: "curl: (6) could not resolve host"}, nil
 				})
 			},
 			wantCalls: 1,
@@ -720,8 +721,8 @@ func TestInstallFailuresDegradeToWarnings(t *testing.T) {
 		{
 			name: "timeout",
 			setup: func(h *testHost) {
-				h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
-					return base.RunResult{TimedOut: true, ContextErr: context.DeadlineExceeded}, nil
+				h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
+					return process.RunResult{TimedOut: true, ContextErr: context.DeadlineExceeded}, nil
 				})
 			},
 			wantCalls: 1,
@@ -809,8 +810,8 @@ func TestEnsureHonoursTheOptOuts(t *testing.T) {
 func TestEnsureWorksWithoutAnAgentDir(t *testing.T) {
 	h := newHost(t, "linux")
 	agyPath := filepath.Join(h.home, ".local", "bin", "agy")
-	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
-		return base.RunResult{}, ensureFile(agyPath, 0o755)
+	h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
+		return process.RunResult{}, ensureFile(agyPath, 0o755)
 	})
 	cfg := h.config()
 	cfg.AgentDir = ""
@@ -845,11 +846,11 @@ func windowsHost(t *testing.T) *testHost {
 func TestUpdateRetriesAWindowsBinaryLock(t *testing.T) {
 	h := windowsHost(t)
 	var runs atomic.Int64
-	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
+	h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
 		if runs.Add(1) == 1 {
-			return base.RunResult{Code: 1, Stderr: lockedStderr}, nil
+			return process.RunResult{Code: 1, Stderr: lockedStderr}, nil
 		}
-		return base.RunResult{}, nil
+		return process.RunResult{}, nil
 	})
 
 	res := h.ensure(h.config())
@@ -871,8 +872,8 @@ func TestUpdateExhaustsTheWindowsBinaryLockRetries(t *testing.T) {
 	h := windowsHost(t)
 	prior := h.currentTime().Add(-72 * time.Hour)
 	writeStateFile(t, h.agent, persistedState{LastSuccessAt: prior})
-	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
-		return base.RunResult{Code: 1, Stderr: lockedStderr}, nil
+	h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
+		return process.RunResult{Code: 1, Stderr: lockedStderr}, nil
 	})
 
 	res := h.ensure(h.config())
@@ -912,8 +913,8 @@ func TestUpdateLockRetryCancellationDoesNotCountAsFailure(t *testing.T) {
 		cancel()
 		return ctx.Err()
 	}
-	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
-		return base.RunResult{Code: 1, Stderr: lockedStderr}, nil
+	h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
+		return process.RunResult{Code: 1, Stderr: lockedStderr}, nil
 	})
 
 	res := h.manager.Ensure(ctx, h.config())

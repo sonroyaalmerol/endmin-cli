@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
@@ -375,7 +375,7 @@ func rerunPasses(ctx context.Context, root string, env []string, result Result, 
 	argv := append([]string(nil), result.Argv...)
 	argv = append(argv, "-run", "^"+regexp.QuoteMeta(name)+"$")
 	timeout := time.Duration(rerunTimeoutMS) * time.Millisecond
-	raw, err := base.RunCommand(ctx, root, argv, env, timeout, DefaultCheckCap)
+	raw, err := process.RunCommand(ctx, root, argv, env, timeout, DefaultCheckCap)
 	if err != nil {
 		return false
 	}

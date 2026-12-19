@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
@@ -42,7 +43,7 @@ type Attachment struct {
 type Files struct {
 	mu sync.Mutex
 	// dir holds the contents that came without a file.
-	dir   *basepkg.ScratchDir
+	dir   *scratch.Dir
 	count int
 	// paths may be read wherever they are, resolved.
 	paths []string
@@ -62,7 +63,7 @@ func PastedRoot() string {
 
 // SweepPasted deletes what sessions that did not close left behind.
 func SweepPasted(log *slog.Logger) {
-	if err := basepkg.SweepScratch(PastedRoot()); err != nil {
+	if err := scratch.Sweep(PastedRoot()); err != nil {
 		log.Warn("workflow: delete leftover pasted files", "error", err)
 	}
 }
@@ -97,7 +98,7 @@ func (a *Files) place(file Attachment) (string, error) {
 	path, kept := file.Path, ""
 	if path == "" {
 		if a.dir == nil {
-			dir, err := basepkg.NewScratchDir(PastedRoot())
+			dir, err := scratch.New(PastedRoot())
 			if err != nil {
 				return "", fmt.Errorf("keep the attached text: %w", err)
 			}

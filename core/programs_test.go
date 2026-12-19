@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -39,7 +40,7 @@ func TestAMissingProgramIsInstalledOnceTheUserAgrees(t *testing.T) {
 	f, o := screened(t, nil, optionInstall)
 	onlyBrew(t, `[ "$1 $2" = "install rust" ] && printf '#!/bin/sh\necho here\n' > "$d/cargo" && chmod 700 "$d/cargo"`)
 	ctx := base.WithProgramGetter(t.Context(), f.host.getProgram)
-	result, err := base.RunCommand(ctx, "", []string{"cargo"}, nil, 0, 0)
+	result, err := process.RunCommand(ctx, "", []string{"cargo"}, nil, 0, 0)
 	if err != nil || strings.TrimSpace(result.Stdout) != "here" {
 		t.Fatalf("after installing: %+v, %v", result, err)
 	}
@@ -53,7 +54,7 @@ func TestAMissingProgramIsAskedAboutOnce(t *testing.T) {
 	onlyBrew(t, `echo "no network" >&2; exit 1`)
 	ctx := base.WithProgramGetter(t.Context(), f.host.getProgram)
 	for range 2 {
-		if _, err := base.RunCommand(ctx, "", []string{"cargo"}, nil, 0, 0); err == nil || !strings.Contains(err.Error(), "not installed") {
+		if _, err := process.RunCommand(ctx, "", []string{"cargo"}, nil, 0, 0); err == nil || !strings.Contains(err.Error(), "not installed") {
 			t.Fatalf("declined = %v", err)
 		}
 	}
@@ -61,7 +62,7 @@ func TestAMissingProgramIsAskedAboutOnce(t *testing.T) {
 	if asked := o.asked(); len(asked) != 2 || !strings.Contains(asked[1], "no network") {
 		t.Fatalf("asked %q", asked)
 	}
-	if _, err := base.RunCommand(ctx, "", []string{"no-such-program-at-all"}, nil, 0, 0); err == nil || len(o.asked()) != 2 {
+	if _, err := process.RunCommand(ctx, "", []string{"no-such-program-at-all"}, nil, 0, 0); err == nil || len(o.asked()) != 2 {
 		t.Fatalf("asked about a program nobody knows: %v", err)
 	}
 }

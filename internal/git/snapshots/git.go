@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots/plumb"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 )
 
@@ -63,9 +63,9 @@ func (c command) git(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
-	base.PrepareCmd(cmd)
-	cmd.Cancel = func() error { return base.KillCmdGroup(cmd) }
-	cmd.WaitDelay = base.KillGrace
+	process.PrepareCmd(cmd)
+	cmd.Cancel = func() error { return process.KillCmdGroup(cmd) }
+	cmd.WaitDelay = process.KillGrace
 	if err := cmd.Run(); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr

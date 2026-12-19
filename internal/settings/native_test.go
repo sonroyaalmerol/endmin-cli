@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -183,8 +184,8 @@ func TestInstallNativeUsesTheScriptDownloadBase(t *testing.T) {
 		return true
 	})
 	// The script cannot run on this host even though every tool resolves.
-	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
-		return base.RunResult{}, exec.ErrNotFound
+	h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
+		return process.RunResult{}, exec.ErrNotFound
 	})
 
 	res := h.ensure(h.config())
@@ -342,8 +343,8 @@ func TestEnsureHonoursTheInstallBaseURLOverride(t *testing.T) {
 	h := newHost(t, "linux")
 	h.manager.InstallBaseURL = "https://unused.invalid/cli"
 	agyPath := nativeDest(h)
-	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
-		return base.RunResult{}, ensureFile(agyPath, 0o755)
+	h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
+		return process.RunResult{}, ensureFile(agyPath, 0o755)
 	})
 	cfg := h.config()
 	cfg.InstallBaseURL = " " + h.server.URL + "/ "
@@ -359,8 +360,8 @@ func TestEnsureHonoursTheInstallBaseURLOverride(t *testing.T) {
 func TestInvalidInstallBaseURLIsAWarning(t *testing.T) {
 	h := newHost(t, "linux")
 	agyPath := nativeDest(h)
-	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
-		return base.RunResult{}, ensureFile(agyPath, 0o755)
+	h.setExecute(func(context.Context, runCall) (process.RunResult, error) {
+		return process.RunResult{}, ensureFile(agyPath, 0o755)
 	})
 	cfg := h.config()
 	cfg.InstallBaseURL = "ftp://mirror.invalid/cli"

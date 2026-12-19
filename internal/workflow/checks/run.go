@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
 const (
@@ -133,7 +133,7 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) Resul
 		env = append(env, "GOTRACEBACK=all")
 	}
 	started := time.Now()
-	raw, err := base.RunCommand(ctx, root, argv, env, timeout, capBytes)
+	raw, err := process.RunCommand(ctx, root, argv, env, timeout, capBytes)
 	result.ElapsedMS = time.Since(started).Milliseconds()
 	if err != nil {
 		result.Error = err.Error()

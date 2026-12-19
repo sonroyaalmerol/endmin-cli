@@ -1,4 +1,4 @@
-package base_test
+package sandbox_test
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 )
 
@@ -34,12 +34,12 @@ func TestSandboxBoundaries(t *testing.T) {
 			if _, err := sandbox.CommandArgs(ctx, parent, []string{"test"}); err == nil {
 				t.Fatal("accepted working directory outside project")
 			}
-			run := func(script, ps string) base.RunResult {
+			run := func(script, ps string) process.RunResult {
 				args := []string{"/bin/sh", "-c", script}
 				if runtime.GOOS == "windows" {
 					args = []string{"powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + ps}
 				}
-				r, err := base.RunCommand(ctx, root, args, nil, 30*time.Second, 8192)
+				r, err := process.RunCommand(ctx, root, args, nil, 30*time.Second, 8192)
 				if err != nil {
 					t.Fatal(err)
 				}

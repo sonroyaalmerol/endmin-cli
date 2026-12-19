@@ -1,17 +1,18 @@
 //go:build unix
 
-package base_test
+package scratch_test
 
 import (
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 )
 
 func holdLock(t *testing.T, dir string) *os.File {
@@ -36,7 +37,7 @@ func TestSweepKeepsLockedDirWithDeadPID(t *testing.T) {
 		t.Fatal(err)
 	}
 	holdLock(t, path)
-	if err := base.SweepScratch(parent); err != nil {
+	if err := scratch.Sweep(parent); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -55,7 +56,7 @@ func TestSweepKeepsLockedPendingDir(t *testing.T) {
 	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := base.SweepScratch(parent); err != nil {
+	if err := scratch.Sweep(parent); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -72,7 +73,7 @@ func TestSweepKeepsFreshUnlockedPendingDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(path, ".owner.lock"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := base.SweepScratch(parent); err != nil {
+	if err := scratch.Sweep(parent); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -82,7 +83,7 @@ func TestSweepKeepsFreshUnlockedPendingDir(t *testing.T) {
 	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := base.SweepScratch(parent); err != nil {
+	if err := scratch.Sweep(parent); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
@@ -92,7 +93,7 @@ func TestSweepKeepsFreshUnlockedPendingDir(t *testing.T) {
 
 func TestCloseReleasesOwnerLock(t *testing.T) {
 	parent := t.TempDir()
-	dir, err := base.NewScratchDir(parent)
+	dir, err := scratch.New(parent)
 	if err != nil {
 		t.Fatal(err)
 	}

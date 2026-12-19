@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 )
 
@@ -103,7 +103,7 @@ func goBreakCheckTool(w workspace) Tool {
 			if args.TimeoutMS > 0 {
 				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxBashTimeout)
 			}
-			result, runErr := base.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
+			result, runErr := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
 			if err := restore(); err != nil {
 				return "", fmt.Errorf("the break was NOT undone: %s still holds it (%w); undo it with edit_file, old %q and new %q", args.Path, err, args.New, args.Old)
 			}
@@ -138,7 +138,7 @@ func applyBreak(data []byte, old, replacement, path string) ([]byte, error) {
 	return []byte(out), nil
 }
 
-func breakVerdict(command, run string, result base.RunResult) string {
+func breakVerdict(command, run string, result process.RunResult) string {
 	const restored = " The file is restored."
 	report := goCheckReport(command, result)
 	switch {

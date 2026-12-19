@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -821,10 +822,10 @@ func TestGitInspectToolReadsARepository(t *testing.T) {
 }
 
 func TestGoCheckReportKeepsOnlyFailures(t *testing.T) {
-	if got := goCheckReport("go test ./...", base.RunResult{Stdout: "ok  \tpkg/a\t0.1s\n"}); got != "go test ./...: pass" {
+	if got := goCheckReport("go test ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s\n"}); got != "go test ./...: pass" {
 		t.Fatalf("pass report = %q", got)
 	}
-	got := goCheckReport("go test ./...", base.RunResult{Code: 1, Stdout: "ok  \tpkg/a\t0.1s\n?   \tpkg/b\t[no test files]\n--- FAIL: TestX (0.00s)\n    x_test.go:9: boom\nFAIL\tpkg/c\t0.2s\n"})
+	got := goCheckReport("go test ./...", process.RunResult{Code: 1, Stdout: "ok  \tpkg/a\t0.1s\n?   \tpkg/b\t[no test files]\n--- FAIL: TestX (0.00s)\n    x_test.go:9: boom\nFAIL\tpkg/c\t0.2s\n"})
 	if strings.Contains(got, "pkg/a") || strings.Contains(got, "pkg/b") || !strings.Contains(got, "x_test.go:9: boom") || !strings.Contains(got, "FAIL\tpkg/c") {
 		t.Fatalf("fail report = %q", got)
 	}
@@ -872,11 +873,11 @@ func TestGoCheckRaceAddsTheFlagToBuildAndTest(t *testing.T) {
 }
 
 func TestGoCheckReportFlagsARunPatternThatMatchedNothing(t *testing.T) {
-	none := goCheckReport("go test -count=1 -run TestTypo ./...", base.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\n?   \tpkg/b\t[no test files]\n"})
+	none := goCheckReport("go test -count=1 -run TestTypo ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\n?   \tpkg/b\t[no test files]\n"})
 	if !strings.Contains(none, "no test matched") {
 		t.Fatalf("report when no test ran = %q, want it to say no test matched", none)
 	}
-	some := goCheckReport("go test -count=1 -run TestX ./...", base.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\nok  \tpkg/c\t0.2s\n"})
+	some := goCheckReport("go test -count=1 -run TestX ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\nok  \tpkg/c\t0.2s\n"})
 	if some != "go test -count=1 -run TestX ./...: pass" {
 		t.Fatalf("report when one package ran a test = %q, want a plain pass", some)
 	}

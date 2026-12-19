@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/programs"
 )
 
@@ -27,7 +27,7 @@ func Copy(ctx context.Context, text string) error {
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Stdin = strings.NewReader(text)
 		// Some of them stay to serve what was copied.
-		base.PrepareCmd(cmd)
+		process.PrepareCmd(cmd)
 		if err = cmd.Run(); err == nil {
 			return nil
 		}

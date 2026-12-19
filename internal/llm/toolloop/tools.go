@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
@@ -482,14 +483,14 @@ func (w workspace) bash(ctx context.Context, argv []string, timeoutMS int) (stri
 		timeout = time.Duration(timeoutMS) * time.Millisecond
 	}
 	timeout = min(timeout, maxBashTimeout)
-	result, err := base.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
+	result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
 	if err != nil {
 		return "", err
 	}
 	return bashReport(result), nil
 }
 
-func bashReport(result base.RunResult) string {
+func bashReport(result process.RunResult) string {
 	parts := make([]string, 0, 4)
 	if out := strings.TrimRight(result.Stdout, "\n"); out != "" {
 		parts = append(parts, out)
@@ -630,7 +631,7 @@ func goCheckTool(w workspace) Tool {
 					return report + goCheckSame, nil
 				}
 			}
-			result, err := base.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
+			result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
 			if err != nil {
 				return "", err
 			}
@@ -772,7 +773,7 @@ func noTestRan(stdout string) bool {
 // goCheckReport keeps the lines that explain a failure: diagnostics, failing
 // tests with their output, panics and FAIL summaries. ok and no-test-files
 // lines are dropped.
-func goCheckReport(command string, result base.RunResult) string {
+func goCheckReport(command string, result process.RunResult) string {
 	if result.Code == 0 && result.ContextErr == nil {
 		if noTestRan(result.Stdout) {
 			return command + ": pass, but no test matched: check the run pattern"

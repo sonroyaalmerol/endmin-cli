@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 )
 
 // ErrNoHead says the project has no commit yet.
@@ -48,7 +49,7 @@ func WithHead(ctx context.Context, agentDir, cwd string, env []string, fn func(d
 		return err
 	}
 	// What a crash leaves behind is swept when the next one is made.
-	scratch, err := base.NewScratchDir(filepath.Join(dir, "head"))
+	scratch, err := scratch.New(filepath.Join(dir, "head"))
 	if err != nil {
 		return err
 	}

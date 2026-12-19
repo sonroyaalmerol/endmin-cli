@@ -27,6 +27,7 @@ import (
 	"time"
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
 const (
@@ -87,7 +88,7 @@ type AgyInstallResult struct {
 }
 
 // RunFunc is the procexec shape the manager runs installers and updaters with.
-type AgyInstallRunFunc func(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, capBytes int) (basepkg.RunResult, error)
+type AgyInstallRunFunc func(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, capBytes int) (process.RunResult, error)
 
 // Manager finds, installs and updates the agy CLI. Every side effect it needs is
 // a field, so the whole lifecycle can be exercised without a network or a real
@@ -128,7 +129,7 @@ func NewAgyInstallManager() *AgyInstallManager {
 		GOARCH:               runtime.GOARCH,
 		HTTPClient:           http.DefaultClient,
 		LookPath:             exec.LookPath,
-		RunCommand:           basepkg.RunCommand,
+		RunCommand:           process.RunCommand,
 		Now:                  time.Now,
 		UserHomeDir:          os.UserHomeDir,
 		Getenv:               os.Getenv,
@@ -161,7 +162,7 @@ func (m *AgyInstallManager) withDefaults() *AgyInstallManager {
 		out.LookPath = exec.LookPath
 	}
 	if out.RunCommand == nil {
-		out.RunCommand = basepkg.RunCommand
+		out.RunCommand = process.RunCommand
 	}
 	if out.Now == nil {
 		out.Now = time.Now
@@ -715,7 +716,7 @@ func saveUpdateState(path string, state updateState, logger *slog.Logger) {
 // whether the last failure was that lock (so the caller can log the exact
 // reason) and whether the caller context was cancelled while waiting for a
 // retry, which must not count as a failure.
-func (m *AgyInstallManager) runUpdate(ctx context.Context, resolved string) (res basepkg.RunResult, attempts int, locked, cancelled bool, err error) {
+func (m *AgyInstallManager) runUpdate(ctx context.Context, resolved string) (res process.RunResult, attempts int, locked, cancelled bool, err error) {
 	attempts = 1
 	for attempt := 0; ; attempt++ {
 		res, err = m.RunCommand(ctx, "", []string{resolved, "update"}, nil, m.UpdateTimeout, scriptCapBytes)
@@ -725,7 +726,7 @@ func (m *AgyInstallManager) runUpdate(ctx context.Context, resolved string) (res
 		}
 		delay := m.UpdateLockRetryDelay << attempt
 		if sleepErr := m.Sleep(ctx, delay); sleepErr != nil {
-			return basepkg.RunResult{}, attempts, false, true, nil
+			return process.RunResult{}, attempts, false, true, nil
 		}
 		attempts++
 	}
@@ -736,7 +737,7 @@ func (m *AgyInstallManager) runUpdate(ctx context.Context, resolved string) (res
 // the write against a binary that is still running or held by a scanner. Both a
 // syscall error and the stderr text of the official updater are recognised,
 // because the updater reports the failure as a plain message.
-func isWindowsLockError(err error, res basepkg.RunResult) bool {
+func isWindowsLockError(err error, res process.RunResult) bool {
 	if isWindowsOSLockError(err) {
 		return true
 	}

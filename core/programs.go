@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -140,7 +141,7 @@ func (h *Host) install(ctx context.Context, program programs.Program, command pr
 // the models, everything else as it is, as the system asks.
 func (h *Host) runInstall(ctx context.Context, command programs.Command) (code int, output string, err error) {
 	if command.Elevation != programs.Sudo {
-		result, err := base.RunCommand(ctx, "", command.Run(), h.opts.Env, installTimeout, 1<<20)
+		result, err := process.RunCommand(ctx, "", command.Run(), h.opts.Env, installTimeout, 1<<20)
 		if err == nil && result.TimedOut {
 			err = fmt.Errorf("it did not finish within %s", installTimeout)
 		}
