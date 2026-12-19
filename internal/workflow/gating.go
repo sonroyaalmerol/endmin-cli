@@ -74,10 +74,10 @@ func (s Store) StageListProblem(cwd string, marker spec.Marker, tool, input stri
 		return ErrListResearchBlocked
 	}
 	if tool == "grep" || tool == "find" {
-		if project, ok := s.projectRoot(marker.ID); ok && withinDir(project, resolved) {
+		if project, ok := s.projectRoot(marker.ID); ok && base.Within(resolved, project) {
 			return ErrListResearchBlocked
 		}
-		if withinDir(base.ResolveLenient(s.Workspace()), resolved) {
+		if base.Within(resolved, base.ResolveLenient(s.Workspace())) {
 			return ErrListResearchBlocked
 		}
 	}
@@ -105,8 +105,8 @@ func (s Store) missingText(marker spec.Marker, candidate string) string {
 	if resolved == project {
 		resolved = filepath.Join(project, ".")
 	}
-	rel, inside := trimDirPrefix(resolved, project)
-	if !inside {
+	rel, inside := base.Rel(project, resolved)
+	if !inside || rel == "" {
 		return ErrReadNotExist
 	}
 	slashed := filepath.ToSlash(rel)
@@ -198,8 +198,8 @@ func (s Store) isRunKey(id, key string) bool {
 
 func (s Store) isRunFile(id, resolved string) bool {
 	root := base.ResolveLenient(s.RunDir(id))
-	rel, ok := trimDirPrefix(resolved, root)
-	if !ok {
+	rel, ok := base.Rel(root, resolved)
+	if !ok || rel == "" {
 		return false
 	}
 	return runFilePattern.MatchString(filepath.ToSlash(rel))
@@ -213,8 +213,8 @@ func (s Store) insideProject(id, resolved string) bool {
 	if resolved == project {
 		return true
 	}
-	rel, ok := trimDirPrefix(resolved, project)
-	if !ok {
+	rel, ok := base.Rel(project, resolved)
+	if !ok || rel == "" {
 		return false
 	}
 	slashed := filepath.ToSlash(rel)
@@ -226,10 +226,10 @@ func (s Store) external(id, resolved string) bool {
 	if !ok {
 		return false
 	}
-	if withinDir(resolved, project) {
+	if base.Within(project, resolved) {
 		return false
 	}
-	if withinDir(resolved, base.ResolveLenient(s.Workspace())) {
+	if base.Within(base.ResolveLenient(s.Workspace()), resolved) {
 		return false
 	}
 	return true
@@ -251,14 +251,6 @@ func (s Store) projectRoot(id string) (string, bool) {
 	return project, true
 }
 
-func withinDir(path, dir string) bool {
-	if path == dir {
-		return true
-	}
-	_, ok := trimDirPrefix(path, dir)
-	return ok
-}
-
 func ResolveInput(cwd, raw string) string {
 	if raw == "" {
 		return filepath.Clean(cwd)
@@ -272,24 +264,6 @@ func ResolveInput(cwd, raw string) string {
 		return filepath.Clean(raw)
 	}
 	return filepath.Join(cwd, raw)
-}
-
-// trimDirPrefix returns path relative to dir and reports whether path is a
-// strict descendant of dir. It is the portable replacement for a string prefix
-// test: filepath.Rel knows the volume and separator of the host, so a Windows
-// path with a drive letter and a root directory such as `C:\` both behave.
-func trimDirPrefix(path, dir string) (string, bool) {
-	if filepath.VolumeName(path) != filepath.VolumeName(dir) {
-		return "", false
-	}
-	rel, err := filepath.Rel(dir, path)
-	if err != nil || rel == "." || filepath.IsAbs(rel) {
-		return "", false
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return rel, true
 }
 
 // MarkerSource is a session that keeps its stage marker decoded, so that

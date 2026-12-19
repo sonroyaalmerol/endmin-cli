@@ -148,17 +148,17 @@ func (f *folders) of(word Word) place {
 func (f *folders) near(full string) place {
 	// A link in the project may lead anywhere.
 	full = base.ResolveLenient(full)
-	if rest, ok := inside(f.where.Root, full); ok {
+	if rest, ok := base.Rel(f.where.Root, full); ok {
 		if first, _, _ := strings.Cut(rest, "/"); rest == "" || rest == "*" || rest == ".*" || first == ".git" {
 			return whole
 		}
 		return project
 	}
-	if _, above := inside(full, f.where.Root); above {
+	if _, above := base.Rel(full, f.where.Root); above {
 		return whole
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		if rest, ok := inside(base.ResolveLenient(home), full); ok {
+		if rest, ok := base.Rel(base.ResolveLenient(home), full); ok {
 			if rest == "" || rest == "*" || rest == ".*" {
 				return whole
 			}
@@ -166,26 +166,11 @@ func (f *folders) near(full string) place {
 		}
 	}
 	for _, folder := range []string{os.TempDir(), "/tmp", "/var/tmp"} {
-		if rest, ok := inside(base.ResolveLenient(folder), full); ok && rest != "" && rest[0] != '*' {
+		if rest, ok := base.Rel(base.ResolveLenient(folder), full); ok && rest != "" && rest[0] != '*' {
 			return temporary
 		}
 	}
 	return far(filepath.ToSlash(full))
-}
-
-// inside is the rest of a path below a folder.
-func inside(folder, full string) (string, bool) {
-	if !base.Within(folder, full) {
-		return "", false
-	}
-	rest, err := filepath.Rel(folder, full)
-	if err != nil {
-		return "", false
-	}
-	if rest == "." {
-		rest = ""
-	}
-	return filepath.ToSlash(rest), true
 }
 
 // far judges a path by its name alone.

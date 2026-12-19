@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // Request is what to evaluate.
@@ -124,7 +126,7 @@ func (p plan) describe() string {
 // inside resolves rel against root and refuses what leaves it.
 func inside(root, rel string) (string, error) {
 	path := filepath.Join(root, filepath.FromSlash(rel))
-	if back, err := filepath.Rel(root, path); err != nil || back == ".." || strings.HasPrefix(back, ".."+string(filepath.Separator)) {
+	if !base.Within(root, path) {
 		return "", fmt.Errorf("%s is outside the repository", rel)
 	}
 	return path, nil
