@@ -14,7 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
-	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"

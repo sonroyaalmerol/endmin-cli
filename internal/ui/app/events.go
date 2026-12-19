@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"

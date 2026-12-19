@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"

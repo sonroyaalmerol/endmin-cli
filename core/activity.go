@@ -4,8 +4,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 )
 
 // Activity is what a run is doing right now. It is computed from the work the

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 )
 
 func TestARestoredRunIsActiveWhenItLastWorkedNotWhenItWasRestored(t *testing.T) {

@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"

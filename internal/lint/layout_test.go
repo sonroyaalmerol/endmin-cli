@@ -14,25 +14,25 @@ const module = "github.com/sonroyaalmerol/endmin-cli/"
 // layers lists, for the packages others build on, what they must not import.
 // A prefix covers everything below it.
 var layers = map[string][]string{
-	"internal/base":               {"internal/", "agent", "core"},
-	"internal/spec":               {"internal/", "agent", "core"},
-	"internal/llm/modelio":        {"internal/", "agent", "core"},
-	"internal/secrets":            {"internal/workflow", "internal/ops/command", "agent", "core"},
-	"internal/ops/command":        {"internal/workflow", "agent", "core"},
-	"internal/llm":                {"internal/workflow", "agent", "core"},
-	"agent":                       {"internal/workflow", "core"},
+	"internal/base":               {"internal/", "internal/agent", "core"},
+	"internal/spec":               {"internal/", "internal/agent", "core"},
+	"internal/llm/modelio":        {"internal/", "internal/agent", "core"},
+	"internal/secrets":            {"internal/workflow", "internal/ops/command", "internal/agent", "core"},
+	"internal/ops/command":        {"internal/workflow", "internal/agent", "core"},
+	"internal/llm":                {"internal/workflow", "internal/agent", "core"},
+	"internal/agent":              {"internal/workflow", "core"},
 	"internal/agent/acp":          {"internal/", "core"},
-	"internal/guidance":           {"internal/workflow", "internal/ops/command", "agent", "core"},
-	"internal/ops/programs":       {"internal/", "agent", "core"},
-	"internal/ui/desktop":         {"internal/workflow", "internal/ops/command", "agent", "core"},
-	"internal/ops/risk":           {"internal/", "agent", "core"},
-	"internal/auth/cloudflare":    {"internal/workflow", "internal/ops/command", "internal/settings", "internal/llm", "agent", "core"},
-	"internal/rfc":                {"internal/workflow", "internal/ops/command", "agent", "core"},
-	"internal/storage":            {"internal/workflow", "internal/ops/command", "internal/settings", "agent", "core"},
-	"internal/git/snapshots":      {"internal/workflow", "internal/ops/command", "internal/settings", "agent", "core"},
-	"internal/ops/kube/registry":  {"internal/", "agent", "core"},
-	"internal/ops/kube/upgrades":  {"internal/workflow", "internal/ops/command", "agent", "core"},
-	"internal/ops/kube/manifests": {"internal/workflow", "internal/ops/command", "agent", "core"},
+	"internal/guidance":           {"internal/workflow", "internal/ops/command", "internal/agent", "core"},
+	"internal/ops/programs":       {"internal/", "internal/agent", "core"},
+	"internal/ui/desktop":         {"internal/workflow", "internal/ops/command", "internal/agent", "core"},
+	"internal/ops/risk":           {"internal/", "internal/agent", "core"},
+	"internal/auth/cloudflare":    {"internal/workflow", "internal/ops/command", "internal/settings", "internal/llm", "internal/agent", "core"},
+	"internal/rfc":                {"internal/workflow", "internal/ops/command", "internal/agent", "core"},
+	"internal/storage":            {"internal/workflow", "internal/ops/command", "internal/settings", "internal/agent", "core"},
+	"internal/git/snapshots":      {"internal/workflow", "internal/ops/command", "internal/settings", "internal/agent", "core"},
+	"internal/ops/kube/registry":  {"internal/", "internal/agent", "core"},
+	"internal/ops/kube/upgrades":  {"internal/workflow", "internal/ops/command", "internal/agent", "core"},
+	"internal/ops/kube/manifests": {"internal/workflow", "internal/ops/command", "internal/agent", "core"},
 	"internal/workflow":           {"core", "internal/ui/app", "internal/ui/tui", "internal/ui/web"},
 	"internal/workflow/tools":     {"internal/workflow/types"},
 	"internal/workflow/worker":    {"internal/workflow/types"},
@@ -40,19 +40,19 @@ var layers = map[string][]string{
 	"internal/ui/app":             {"internal/ui/daemon", "internal/ui/tui", "internal/ui/web"},
 	// A frontend draws what the daemon says and knows nothing of what it is
 	// about, so that a new feature needs no change to any of them.
-	"internal/ui/view":            {"internal/ui/app", "internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/ui/tui":             {"internal/ui/app", "internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/ui/web":             {"internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/ui/daemon/wire":     {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/ui/daemon/client":   {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/llm/metrics":        {"internal/", "agent", "core"},
+	"internal/ui/view":            {"internal/ui/app", "internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "internal/agent", "core"},
+	"internal/ui/tui":             {"internal/ui/app", "internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "internal/agent", "core"},
+	"internal/ui/web":             {"internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "internal/agent", "core"},
+	"internal/ui/daemon/wire":     {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "internal/agent", "core"},
+	"internal/ui/daemon/client":   {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "internal/agent", "core"},
+	"internal/llm/metrics":        {"internal/", "internal/agent", "core"},
 	"internal/llm/failover":       {"internal/llm/classifier", "internal/llm/toolloop", "internal/llm/mcp"},
 	"internal/llm/mcp":            {"internal/llm/classifier", "internal/llm/failover", "internal/llm/toolloop"},
 	"internal/llm/classifier":     {"internal/llm/toolloop", "internal/llm/mcp"},
 	"internal/llm/toolloop":       {"internal/llm/classifier"},
-	"internal/memory/hindsight":   {"internal/memory", "internal/workflow", "agent", "core"},
-	"internal/workflow/codegraph": {"internal/workflow", "internal/llm", "agent", "core"},
-	"internal/edit/codecheck":     {"internal/llm", "internal/workflow", "agent", "core"},
+	"internal/memory/hindsight":   {"internal/memory", "internal/workflow", "internal/agent", "core"},
+	"internal/workflow/codegraph": {"internal/workflow", "internal/llm", "internal/agent", "core"},
+	"internal/edit/codecheck":     {"internal/llm", "internal/workflow", "internal/agent", "core"},
 }
 
 var allowed = map[string][]string{
@@ -120,7 +120,7 @@ func TestLayersNamePackagesThatExist(t *testing.T) {
 		}
 		for _, above := range forbidden {
 			name := strings.TrimSuffix(above, "/")
-			if name == "internal" || name == "acp" || name == "agent" || name == "core" {
+			if name == "internal" || name == "core" {
 				continue
 			}
 			if !exists(name) {

@@ -7,7 +7,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
-	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 )
 

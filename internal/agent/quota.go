@@ -5,7 +5,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/agent/internal/quota"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/quota"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
