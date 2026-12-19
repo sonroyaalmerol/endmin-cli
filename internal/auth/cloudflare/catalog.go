@@ -225,9 +225,7 @@ type Library struct {
 	dir, url string
 	doer     spec.Doer
 
-	mu      sync.Mutex
-	catalog *Catalog
-	at      time.Time
+	mu sync.Mutex
 }
 
 // NewLibrary keeps the description in dir; an empty url is Cloudflare's.
@@ -252,12 +250,9 @@ func (l *Library) Catalog(ctx context.Context) (*Catalog, error) {
 		if fetchErr := l.download(ctx, path); fetchErr != nil && err != nil {
 			return nil, fetchErr
 		}
-		if info, err = os.Stat(path); err != nil {
+		if _, err = os.Stat(path); err != nil {
 			return nil, err
 		}
-	}
-	if l.catalog != nil && l.at.Equal(info.ModTime()) {
-		return l.catalog, nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -267,7 +262,6 @@ func (l *Library) Catalog(ctx context.Context) (*Catalog, error) {
 	if err := errors.Join(err, f.Close()); err != nil {
 		return nil, err
 	}
-	l.catalog, l.at = catalog, info.ModTime()
 	return catalog, nil
 }
 
