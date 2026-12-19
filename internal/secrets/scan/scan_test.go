@@ -65,6 +65,7 @@ func TestOrdinaryTextIsLeftAlone(t *testing.T) {
 		{"", "password: {{secret:db_password_2}} and {{secret:ssh_password_web_1}}"},
 		{"", "Enter your password: \nPassword required\n"},
 		{"", "https://example.com/a:b/c@d"},
+		{"", "TS_SSH_ARGS+=(--auth-key=\"file:$TS_SSH_AUTH_KEY\")\nlines like `--auth-key=\"user:$VAR\"` in tool output"},
 	} {
 		if got := values(tc.source, tc.text); len(got) > 0 {
 			t.Errorf("%q in %q: found %q", tc.text, tc.source, got)

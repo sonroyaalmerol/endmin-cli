@@ -88,7 +88,7 @@ var (
 	// notSecretName are names that mention a secret without holding one.
 	notSecretName = regexp.MustCompile(`(?i)tokens$|tokeni[sz]|token[_-]?(?:count|limit|usage|budget|type|s[_-]|url|endpoint|name|id$)|(?:max|min|num|total|prompt|completion|input|output|context|cache|per)[_-]?\w*token|(?:password|secret|key|token|credential|passwd)s?[_.-]?(?:file|path|name|policy|length|len|hint|reset|field|label|id|ref|env|expiry|expires\w*|ttl|age|prompt|placeholder|regex|pattern|rule|kind|mode|status|store|source|manager|provider|rotation)s?$|^public|[_-]public|^(?:old)?pwd$`)
 	identifier    = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)+$`)
-	dummy         = regexp.MustCompile(`(?i)example|placeholder|dummy|redacted|change[_-]?me|your[_-]|my[_-]?(?:secret|password|token|key)|^x{3,}|^\*+|^\.{3}|^<|\$\{|\{\{|\$\(|^\$[A-Za-z_]|^%[\w({]|^@|…|^\{[A-Z_]+|^_[A-Za-z_]+$`)
+	dummy         = regexp.MustCompile(`(?i)example|placeholder|dummy|redacted|change[_-]?me|your[_-]|my[_-]?(?:secret|password|token|key)|^x{3,}|^\*+|^\.{3}|^<|\$\{|\{\{|\$\(|^\$[A-Za-z_]|^%[\w({]|^@|…|^\{[A-Z_]+|^_[A-Za-z_]+$|^[A-Za-z][\w.+-]*:\$[A-Za-z_]\w*$`)
 	// translation files are full of names such as passwordRequired whose
 	// values are words for people.
 	translation = regexp.MustCompile(`(?i)(?:^|[/\\\s])(?:locales?|i18n|l10n|lang|langs|languages|translations?|messages)[/\\]|\.(?:po|pot|xlf|xliff|arb|strings)\b`)
