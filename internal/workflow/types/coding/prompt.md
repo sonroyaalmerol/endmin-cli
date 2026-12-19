@@ -66,6 +66,8 @@ tools it does not allow and says why: change course instead of retrying.
 
 ## Execute
 
+Prefer nested directories grouped by subject. When briefing the worker, name the directory that owns each change. Keep the public entry point stable when moving its implementation.
+
 - The implementation worker writes the code; you brief it one plan step at a time and
   review each pass from its diff. Your own edits go only to the run's files.
 - {{tool "refine_worker"}} reviews the complete change once, at the end. The harness skips it for a
