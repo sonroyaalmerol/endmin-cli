@@ -131,7 +131,9 @@ type quotaReport struct {
 type Quota struct {
 	Model   string
 	Group   string
+	Kind    agent.PlanKind
 	Buckets []agent.QuotaBucket
+	Balance *agent.Balance
 }
 
 // Quota reports the quota each model draws from. Models whose provider has
@@ -164,32 +166,75 @@ func (c *Core) Quota(ctx context.Context, models []string, fresh bool) ([]Quota,
 			continue
 		}
 		if group, ok := agent.QuotaFor(groups, ref.ID); ok {
-			out = append(out, Quota{Model: model, Group: backend.Name() + "/" + group.Name, Buckets: group.Buckets})
+			out = append(out, Quota{Model: model, Group: backend.Name() + "/" + group.Name, Kind: group.Kind, Buckets: group.Buckets, Balance: group.Balance})
 		}
 	}
 	return out, errors.Join(errs...)
 }
 
 func (c *Core) quotaGroups(ctx context.Context, provider string, source agent.QuotaSource, fresh bool) ([]agent.QuotaGroup, error) {
-	account := c.quotaAccount(provider)
+	report, err := c.quotaReport(ctx, provider, c.quotaAccount(provider), source, fresh)
+	return report.groups, err
+}
+
+// ProviderQuota is what one account of a provider has left.
+type ProviderQuota struct {
+	Groups []agent.QuotaGroup
+	// Fetched is when the provider was asked.
+	Fetched time.Time
+	// Reported says whether the provider can report quota at all.
+	Reported bool
+}
+
+// ProviderQuota asks a provider what an account has left; an empty account
+// is the one in use. fresh skips the cached report.
+func (c *Core) ProviderQuota(ctx context.Context, provider, account string, fresh bool) (ProviderQuota, error) {
+	if ctx == nil {
+		return ProviderQuota{}, ErrNilContext
+	}
+	cfg, err := c.modelConfigOrFile()
+	if err != nil {
+		return ProviderQuota{}, err
+	}
+	backend, ok := c.registry(cfg).Backend(provider)
+	if !ok {
+		return ProviderQuota{}, nil
+	}
+	source, ok := backend.(agent.QuotaSource)
+	if !ok {
+		return ProviderQuota{}, nil
+	}
+	if account == "" {
+		account = c.quotaAccount(provider)
+	}
+	report, err := c.quotaReport(ctx, provider, account, source, fresh)
+	return ProviderQuota{Groups: report.groups, Fetched: report.fetched, Reported: err != nil || len(report.groups) > 0}, err
+}
+
+func (c *Core) quotaReport(ctx context.Context, provider, account string, source agent.QuotaSource, fresh bool) (quotaReport, error) {
 	key := provider + "/" + account
 	if account == "" {
 		key = provider + "/" + settings.DefaultAccount
 	}
 	c.quotaMu.Lock()
-	defer c.quotaMu.Unlock()
-	if report, ok := c.quota[key]; ok && !fresh && time.Since(report.fetched) < quotaTTL {
-		return report.groups, nil
+	report, ok := c.quota[key]
+	c.quotaMu.Unlock()
+	if ok && !fresh && time.Since(report.fetched) < quotaTTL {
+		return report, nil
 	}
+	// Providers are asked side by side; the lock guards only the cache.
 	groups, err := source.Quota(llm.WithAccount(ctx, provider, account))
 	if err != nil {
-		return nil, err
+		return quotaReport{}, err
 	}
+	c.quotaMu.Lock()
+	defer c.quotaMu.Unlock()
 	if c.quota == nil {
 		c.quota = map[string]quotaReport{}
 	}
-	c.quota[key] = quotaReport{groups: groups, fetched: time.Now()}
-	return groups, nil
+	report = quotaReport{groups: groups, fetched: time.Now()}
+	c.quota[key] = report
+	return report, nil
 }
 
 func (c *Core) quotaAccount(provider string) string {
