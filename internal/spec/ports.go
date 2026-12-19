@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -25,6 +26,11 @@ func (m ModelRef) Key() string {
 		return m.ID
 	}
 	return m.Provider + "/" + m.ID
+}
+
+// Doer sends HTTP requests, as *http.Client does.
+type Doer interface {
+	Do(*http.Request) (*http.Response, error)
 }
 
 type Model struct {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -353,7 +354,7 @@ func TestAgyCompleteRejectsARejectedCode(t *testing.T) {
 	if _, err := s.AgyStart(); err != nil {
 		t.Fatalf("AgyStart: %v", err)
 	}
-	s.exchange = func(context.Context, AgyDoer, AgyCredentials, string, string) (AgyTokenFile, error) {
+	s.exchange = func(context.Context, spec.Doer, AgyCredentials, string, string) (AgyTokenFile, error) {
 		return AgyTokenFile{}, ErrAgyCodeRejected
 	}
 	if _, err := s.AgyComplete(context.Background(), "code", ""); !errors.Is(err, ErrAgyCodeRejected) {
@@ -441,7 +442,7 @@ func TestAgyCompleteWrapsExchangeErrors(t *testing.T) {
 	if _, err := s.AgyStart(); err != nil {
 		t.Fatalf("AgyStart: %v", err)
 	}
-	s.exchange = func(context.Context, AgyDoer, AgyCredentials, string, string) (AgyTokenFile, error) {
+	s.exchange = func(context.Context, spec.Doer, AgyCredentials, string, string) (AgyTokenFile, error) {
 		return AgyTokenFile{}, errors.New("dial tcp: timeout")
 	}
 	_, err := s.AgyComplete(context.Background(), "code", "")
@@ -524,7 +525,7 @@ func TestAgyErrorMessage(t *testing.T) {
 
 func stubAgyExchange(t *testing.T, s *ConfigService, idToken string) {
 	t.Helper()
-	s.exchange = func(context.Context, AgyDoer, AgyCredentials, string, string) (AgyTokenFile, error) {
+	s.exchange = func(context.Context, spec.Doer, AgyCredentials, string, string) (AgyTokenFile, error) {
 		return AgyTokenFile{
 			Token: AgyToken{
 				AccessToken:  "access",
@@ -783,37 +784,12 @@ func TestParseDownloadBaseURLSchemeGate(t *testing.T) {
 	}
 }
 
-func TestBackoffDelayNeverOverflows(t *testing.T) {
-	cases := []struct {
-		name     string
-		base     time.Duration
-		cap      time.Duration
-		failures int
-		want     time.Duration
-	}{
-		{name: "first failure", base: DefaultRetryInterval, cap: 24 * time.Hour, failures: 1, want: DefaultRetryInterval},
-		{name: "doubles", base: DefaultRetryInterval, cap: 24 * time.Hour, failures: 3, want: time.Hour},
-		{name: "capped by the interval", base: DefaultRetryInterval, cap: 24 * time.Hour, failures: 20, want: 24 * time.Hour},
-		{name: "zero base uses the default", base: 0, cap: 24 * time.Hour, failures: 1, want: DefaultRetryInterval},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := backoffDelay(tc.base, tc.cap, tc.failures); got != tc.want {
-				t.Fatalf("backoffDelay(%v, %v, %d) = %v, want %v", tc.base, tc.cap, tc.failures, got, tc.want)
-			}
-		})
-	}
-
-	// A hostile state file must never produce a negative or wrapped delay, with
-	// or without an interval to cap it.
-	for _, cap := range []time.Duration{0, time.Hour} {
-		got := backoffDelay(DefaultRetryInterval, cap, 10_000)
-		if got <= 0 {
-			t.Fatalf("backoffDelay(cap=%v) = %v, want a positive delay", cap, got)
-		}
-		if cap > 0 && got != cap {
-			t.Fatalf("backoffDelay(cap=%v) = %v, want the cap", cap, got)
-		}
+func TestRecordFailureStateDefaultsZeroRetryBase(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	state := updateState{}
+	(&AgyInstallManager{}).recordFailureState(&state, now, 0, 24*time.Hour, slog.Default())
+	if !state.NextRetryAt.Equal(now.Add(DefaultRetryInterval)) {
+		t.Fatalf("next retry = %v, want %v so a zero base still waits the default interval", state.NextRetryAt, now.Add(DefaultRetryInterval))
 	}
 }
 

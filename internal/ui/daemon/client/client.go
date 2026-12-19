@@ -34,10 +34,11 @@ type Options struct {
 }
 
 const (
-	pingEvery   = 15 * time.Second
-	pingTimeout = 30 * time.Second
-	maxBackoff  = 5 * time.Second
-	outQueue    = 256
+	pingEvery    = 15 * time.Second
+	pingTimeout  = 30 * time.Second
+	backoffStart = 100 * time.Millisecond
+	maxBackoff   = 5 * time.Second
+	outQueue     = 256
 )
 
 type Client struct {
@@ -195,7 +196,7 @@ func (c *Client) connect(ctx context.Context) (*link, error) {
 // keep watches the link and, when it drops, links again and opens every
 // screen where it was.
 func (c *Client) keep(l *link) {
-	backoff := 100 * time.Millisecond
+	failures := 0
 	for {
 		c.ping(l)
 		l.close()
@@ -213,7 +214,7 @@ func (c *Client) keep(l *link) {
 			next, err := c.connect(c.ctx)
 			if err == nil {
 				l = next
-				backoff = 100 * time.Millisecond
+				failures = 0
 				break
 			}
 			if c.ctx.Err() != nil {
@@ -221,11 +222,11 @@ func (c *Client) keep(l *link) {
 			}
 			c.log.Debug("daemon client: link again", "error", err)
 			select {
-			case <-time.After(backoff):
+			case <-time.After(base.Backoff(backoffStart, maxBackoff, failures)):
 			case <-c.ctx.Done():
 				return
 			}
-			backoff = min(backoff*2, maxBackoff)
+			failures++
 		}
 		c.mu.Lock()
 		screens := make([]*Screen, 0, len(c.screens))

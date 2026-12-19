@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
@@ -117,14 +118,17 @@ func (n *Node) setLoginURL(link string) {
 	}
 }
 
-const backoffBase = 250 * time.Millisecond
+const (
+	backoffBase  = 250 * time.Millisecond
+	backoffLimit = 5 * time.Second
+)
 
 func (n *Node) wait(ctx context.Context) {
 	pause := n.pause
 	if pause == nil {
 		pause = waitFor
 	}
-	backoff := backoffBase
+	failures := 0
 	for ctx.Err() == nil {
 		ready, gotNotify, err := n.watchOnce(ctx)
 		if ready || ctx.Err() != nil {
@@ -132,12 +136,12 @@ func (n *Node) wait(ctx context.Context) {
 		}
 		n.log.Warn("tailnet: watch ipn bus", "error", err)
 		if gotNotify {
-			backoff = backoffBase
+			failures = 0
 		}
-		if pause(ctx, backoff) != nil {
+		if pause(ctx, base.Backoff(backoffBase, backoffLimit, failures)) != nil {
 			return
 		}
-		backoff = min(backoff*2, 5*time.Second)
+		failures++
 	}
 }
 

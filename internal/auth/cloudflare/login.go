@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"golang.org/x/oauth2"
 )
 
@@ -77,12 +78,12 @@ type Grant = auth.Grant
 type OAuth struct {
 	Client string
 	Scopes []string
-	Doer   Doer
+	Doer   spec.Doer
 	// TokenURL is where codes become tokens; empty is Cloudflare's.
 	TokenURL string
 }
 
-type transport struct{ doer Doer }
+type transport struct{ doer spec.Doer }
 
 func (t transport) RoundTrip(req *http.Request) (*http.Response, error) { return t.doer.Do(req) }
 

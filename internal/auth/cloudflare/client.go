@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // Site is the Cloudflare API.
@@ -31,14 +32,9 @@ var (
 	ErrAPI = errors.New("cloudflare")
 )
 
-// Doer sends HTTP requests.
-type Doer interface {
-	Do(req *http.Request) (*http.Response, error)
-}
-
 // Client sends requests as the one who signed in.
 type Client struct {
-	Doer Doer
+	Doer spec.Doer
 	// Site is the address of the API; empty is Cloudflare's.
 	Site string
 	// Token gives the token at the time it is needed, as it may be renewed.

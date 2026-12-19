@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"golang.org/x/oauth2"
 )
 
@@ -32,15 +33,10 @@ var (
 	ErrDenied = errors.New("anthropic: the sign-in was turned down")
 )
 
-// Doer sends HTTP requests.
-type Doer interface {
-	Do(*http.Request) (*http.Response, error)
-}
-
 // OAuth is an OAuth client of Anthropic's Claude subscription sign-in. It has
 // no secret, as an app on a user's machine could not keep one.
 type OAuth struct {
-	Doer Doer
+	Doer spec.Doer
 	// TokenURL is where codes and refresh tokens become tokens; empty is
 	// Anthropic's.
 	TokenURL string

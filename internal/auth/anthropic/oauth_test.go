@@ -14,6 +14,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type fakeDoer struct {
@@ -47,7 +48,7 @@ func jsonResponse(status int, body string) *http.Response {
 	}
 }
 
-func newOAuth(doer anthropic.Doer) *anthropic.OAuth {
+func newOAuth(doer spec.Doer) *anthropic.OAuth {
 	return &anthropic.OAuth{
 		Doer:     doer,
 		TokenURL: "https://token.test/v1/oauth/token",

@@ -768,7 +768,10 @@ func isWindowsLockError(err error, res basepkg.RunResult) bool {
 func (m *AgyInstallManager) recordFailureState(state *updateState, now time.Time, retryBase, updateInterval time.Duration, logger *slog.Logger) {
 	state.LastAttemptAt = now
 	state.ConsecutiveFailures++
-	delay := backoffDelay(retryBase, updateInterval, state.ConsecutiveFailures)
+	if retryBase <= 0 {
+		retryBase = DefaultRetryInterval
+	}
+	delay := basepkg.Backoff(retryBase, updateInterval, state.ConsecutiveFailures-1)
 	state.NextRetryAt = now.Add(delay)
 	logger.Debug("agy update backoff scheduled",
 		"consecutive_failures", state.ConsecutiveFailures,
@@ -776,41 +779,6 @@ func (m *AgyInstallManager) recordFailureState(state *updateState, now time.Time
 		"next_retry_at", state.NextRetryAt,
 	)
 }
-
-// backoffDelay computes retryBase * 2^(failures-1) capped by cap. The loop
-// doubles instead of shifting so a large failure count cannot overflow the
-// duration and wrap into a negative delay: every doubling is checked against the
-// cap first, and a zero cap (an interval that never cools down) stops after
-// maxBackoffDoublings so the delay stays a sane positive duration.
-func backoffDelay(retryBase, cap time.Duration, failures int) time.Duration {
-	if retryBase <= 0 {
-		retryBase = DefaultRetryInterval
-	}
-	limit := cap
-	delay := retryBase
-	for i := 1; i < failures; i++ {
-		if limit > 0 && delay >= limit {
-			return limit
-		}
-		if i > maxBackoffDoublings || delay > maxBackoffDuration/2 {
-			break
-		}
-		delay *= 2
-	}
-	if limit > 0 && delay > limit {
-		return limit
-	}
-	return delay
-}
-
-const (
-	// maxBackoffDoublings bounds the doubling loop when no interval caps it, so a
-	// hostile state file cannot make the delay overflow time.Duration.
-	maxBackoffDoublings = 64
-	// maxBackoffDuration is the largest delay the loop may reach before it stops
-	// doubling.
-	maxBackoffDuration = time.Duration(1 << 62)
-)
 
 // readState loads the persisted state, logging and ignoring a corrupt file so a
 // damaged state never keeps agy from being updated.

@@ -57,10 +57,6 @@ var AgyScopes = []string{
 	"openid",
 }
 
-type AgyDoer interface {
-	Do(*http.Request) (*http.Response, error)
-}
-
 type AgyCredentials struct {
 	ClientID string
 	Secrets  []string
@@ -226,7 +222,7 @@ type tokenResponse struct {
 	Error        string `json:"error"`
 }
 
-func AgyExchange(ctx context.Context, doer AgyDoer, creds AgyCredentials, code, verifier string) (AgyTokenFile, error) {
+func AgyExchange(ctx context.Context, doer spec.Doer, creds AgyCredentials, code, verifier string) (AgyTokenFile, error) {
 	if doer == nil {
 		return AgyTokenFile{}, errors.New("agyoauth: the http client is required")
 	}
@@ -258,7 +254,7 @@ func AgyExchange(ctx context.Context, doer AgyDoer, creds AgyCredentials, code, 
 	return AgyTokenFile{}, oauthError(lastCode)
 }
 
-func exchangeOnce(ctx context.Context, doer AgyDoer, endpoint, clientID, secret, code, verifier string) (AgyTokenFile, string, bool, error) {
+func exchangeOnce(ctx context.Context, doer spec.Doer, endpoint, clientID, secret, code, verifier string) (AgyTokenFile, string, bool, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},

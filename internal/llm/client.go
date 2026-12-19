@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -53,9 +54,7 @@ var (
 	ErrProviderError    = errors.New("llm: the provider reported an error")
 )
 
-type Doer interface {
-	Do(req *http.Request) (*http.Response, error)
-}
+type Doer = spec.Doer
 
 var errRedirectBlocked = errors.New("llm: redirects disallowed")
 
@@ -551,14 +550,7 @@ func waitFor(ctx context.Context, delay time.Duration) error {
 }
 
 func backoff(attempt int) time.Duration {
-	delay := baseBackoff
-	for range attempt {
-		delay *= 2
-		if delay >= maxBackoff {
-			return maxBackoff
-		}
-	}
-	return min(delay, maxBackoff)
+	return base.Backoff(baseBackoff, maxBackoff, attempt)
 }
 
 func newAttemptRequest(ctx context.Context, prepared preparedRequest, accept string) (*http.Request, context.CancelFunc, error) {

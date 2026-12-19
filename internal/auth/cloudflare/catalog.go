@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // DescriptionURL is Cloudflare's description of its API.
@@ -222,7 +223,7 @@ func (c *Catalog) Match(method, path string) (*Call, error) {
 // Library keeps the catalog, downloaded once a week into a folder.
 type Library struct {
 	dir, url string
-	doer     Doer
+	doer     spec.Doer
 
 	mu      sync.Mutex
 	catalog *Catalog
@@ -230,7 +231,7 @@ type Library struct {
 }
 
 // NewLibrary keeps the description in dir; an empty url is Cloudflare's.
-func NewLibrary(dir, url string, doer Doer) *Library {
+func NewLibrary(dir, url string, doer spec.Doer) *Library {
 	if url == "" {
 		url = DescriptionURL
 	}

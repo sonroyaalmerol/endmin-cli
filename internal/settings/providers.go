@@ -425,7 +425,7 @@ type ConfigService struct {
 	AgentDir string
 	Home     string
 	OAuth    *AgySource
-	Doer     AgyDoer
+	Doer     spec.Doer
 	Now      func() time.Time
 	Getenv   func(string) string
 	// LookPath resolves a provider command for providers that run as local
@@ -441,7 +441,7 @@ type ConfigService struct {
 
 	mu       sync.Mutex
 	pending  *AgyPending
-	exchange func(ctx context.Context, doer AgyDoer, creds AgyCredentials, code, verifier string) (AgyTokenFile, error)
+	exchange func(ctx context.Context, doer spec.Doer, creds AgyCredentials, code, verifier string) (AgyTokenFile, error)
 }
 
 func NewConfigService(store *Store, agentDir, home string, oauth *AgySource) *ConfigService {

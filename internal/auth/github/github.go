@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // Host is GitHub's host.
@@ -44,9 +45,7 @@ type GitHub struct {
 	Program string
 	// API and Site are where GitHub answers; empty is its own.
 	API, Site string
-	Doer      interface {
-		Do(*http.Request) (*http.Response, error)
-	}
+	Doer      spec.Doer
 
 	mu      sync.Mutex
 	account Account

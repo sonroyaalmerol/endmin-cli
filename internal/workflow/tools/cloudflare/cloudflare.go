@@ -58,7 +58,7 @@ type System struct {
 // New is the account the user signed in to.
 func New(deps adapter.Deps) *System {
 	keys := llm.KeyResolver{Providers: deps.ModelConfig().Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}
-	var doer cloudflare.Doer = http.DefaultClient
+	var doer spec.Doer = http.DefaultClient
 	if deps.Doer != nil {
 		doer = deps.Doer
 	}
