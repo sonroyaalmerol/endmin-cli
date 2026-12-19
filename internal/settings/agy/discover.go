@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -37,9 +36,9 @@ type Source struct {
 	secret   string
 	agyPath  string
 
-	once   sync.Once
+	mu     sync.Mutex
 	creds  Credentials
-	err    error
+	found  bool
 	static bool
 }
 
@@ -59,14 +58,18 @@ func (s *Source) Credentials() (Credentials, error) {
 	if s == nil {
 		return Credentials{}, ErrUnavailable
 	}
-	s.once.Do(func() {
-		if s.static {
-			return
+	if s.static {
+		return s.creds, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.found {
+		creds, err := s.resolve()
+		if err != nil {
+			// agy may be installed later, so a miss is not kept.
+			return Credentials{}, err
 		}
-		s.creds, s.err = s.resolve()
-	})
-	if s.err != nil {
-		return Credentials{}, s.err
+		s.creds, s.found = creds, true
 	}
 	return s.creds, nil
 }
@@ -81,11 +84,9 @@ func (s *Source) resolve() (Credentials, error) {
 	}
 	path := strings.TrimSpace(s.agyPath)
 	if path == "" {
-		found, err := exec.LookPath("agy")
-		if err != nil {
+		if path = Find(""); path == "" {
 			return Credentials{}, ErrUnavailable
 		}
-		path = found
 	}
 	secrets, err := discover(clientID, resolveWrapper(path))
 	if err != nil {

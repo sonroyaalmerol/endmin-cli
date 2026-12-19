@@ -347,12 +347,18 @@ func serveOnce(args []string) (err error) {
 		})
 	}
 	agyNudge := make(chan struct{}, 1)
+	config.AgySignedIn = func() {
+		select {
+		case agyNudge <- struct{}{}:
+		default:
+		}
+	}
 	skillsNudge := make(chan struct{}, 1)
 	wg.Go(func() { skillKeeper.Keep(serveCtx, skillsNudge, logger) })
 	if acpTarget == "" {
-		// agy installs and updates while frontends are in already, now and
-		// then and whenever its settings change. Another agy than the one in
-		// use is picked up by starting again in place.
+		// agy updates while frontends are in already, now and then and
+		// whenever its settings change or a sign-in installed it. Another agy
+		// than the one in use is picked up by starting again in place.
 		wg.Go(func() {
 			keepAgy(serveCtx, agentDir, store, logger, agyNudge, func(path string) {
 				if path != agyPath {
@@ -400,13 +406,13 @@ const quietPoll = 5 * time.Second
 // agyCheck is how often agy is looked after when nothing asks sooner.
 const agyCheck = time.Hour
 
-// keepAgy installs and updates agy as its settings say, now, every agyCheck
-// and on every nudge, and hands use where agy is then.
+// keepAgy updates agy as its settings say, now, every agyCheck and on every
+// nudge, and hands use where agy is then.
 func keepAgy(ctx context.Context, agentDir string, store *settings.Store, logger *slog.Logger, nudge <-chan struct{}, use func(path string)) {
 	for {
-		ensured, err := settings.EnsureAgy(ctx, agentDir, store, logger)
+		ensured, err := settings.UpdateAgy(ctx, agentDir, store, logger)
 		if err != nil {
-			logger.Warn("install or update agy", "error", err)
+			logger.Warn("update agy", "error", err)
 		} else if ctx.Err() == nil {
 			set, err := store.String("agy.path")
 			if err != nil {

@@ -27,3 +27,7 @@ func IDToken(email string) string {
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"` + email + `"}`))
 	return "eyJhbGciOiJub25lIn0." + payload + ".sig"
 }
+
+// AgySecret is a client secret the agy credential discovery takes for the
+// published one.
+const AgySecret = "GOCSPX-abcdefghijklmnopqrstuvwxyzAB"

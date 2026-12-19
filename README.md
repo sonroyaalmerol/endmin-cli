@@ -51,7 +51,7 @@ Everything else in the setup is optional and can wait: GitHub, your name on comm
 
 Models can come from:
 
-- **A sign-in:** your Google account (Antigravity's models, through the `agy` program endmin installs), OpenRouter (the sign-in makes an API key you can revoke there), or Cloudflare (Workers AI).
+- **A sign-in:** your Google account (Antigravity's models, through the `agy` program, which endmin installs when you sign in without it), OpenRouter (the sign-in makes an API key you can revoke there), or Cloudflare (Workers AI).
 - **An API key** for Anthropic, OpenAI, Google Gemini, xAI, Mistral, DeepSeek, Groq, Cerebras, Together AI, Fireworks AI, Hugging Face, NVIDIA, Baseten, OpenRouter, Vercel AI Gateway, OpenCode Zen and Go, Ollama Cloud, Moonshot, MiniMax, Xiaomi MiMo, Ant Ling, and the coding subscriptions of Z.ai, Zhipu, Kimi, Qwen and Xiaomi.
 - **Any other** OpenAI- or Anthropic-compatible API, or an ACP agent, with `endmin-cli config`.
 

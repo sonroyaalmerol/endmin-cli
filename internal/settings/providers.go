@@ -444,9 +444,14 @@ type ConfigService struct {
 	// hook; when nil the agy catalog is used.
 	AgyCatalog func(context.Context) ([]spec.Model, error)
 
-	mu       sync.Mutex
-	pending  *agy.Pending
-	exchange func(ctx context.Context, doer spec.Doer, creds agy.Credentials, code, verifier string) (agy.TokenFile, error)
+	// AgySignedIn is told when a Google sign-in finished, so the daemon can
+	// take up an agy the sign-in installed.
+	AgySignedIn func()
+
+	mu         sync.Mutex
+	pending    *agy.Pending
+	installAgy func(context.Context, agy.InstallConfig) agy.InstallResult
+	exchange   func(ctx context.Context, doer spec.Doer, creds agy.Credentials, code, verifier string) (agy.TokenFile, error)
 }
 
 func NewConfigService(store *Store, agentDir, home string, oauth *agy.Source) *ConfigService {

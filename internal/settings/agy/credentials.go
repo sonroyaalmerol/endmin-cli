@@ -338,6 +338,7 @@ const (
 var (
 	ErrSignInUnavailable = errors.New("configops: antigravity sign-in is not available")
 	ErrNetwork           = errors.New("configops: could not reach Google")
+	ErrInstallFailed     = errors.New("configops: could not install agy")
 )
 
 func TokenPath(home string) string {
@@ -358,6 +359,8 @@ func ErrorMessage(err error) string {
 		return "antigravity sign-in is not available"
 	case errors.Is(err, ErrNetwork):
 		return "Could not reach Google"
+	case errors.Is(err, ErrInstallFailed):
+		return "Could not install agy for the sign-in: install it, then sign in again"
 	default:
 		return strings.TrimPrefix(err.Error(), "configops: ")
 	}

@@ -17,22 +17,68 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
+// AgyLoginAvailable reports whether a Google sign-in can start: agy is there
+// to read the credentials from, or it is missing and may be installed for it.
 func (s *ConfigService) AgyLoginAvailable() bool {
 	if s.OAuth == nil {
 		return false
 	}
-	_, err := s.OAuth.Credentials()
-	return err == nil
+	if _, err := s.OAuth.Credentials(); err == nil {
+		return true
+	}
+	return s.agyInstallable()
 }
 
-func (s *ConfigService) AgyStart() (string, error) {
-	s.defaults()
+// agyInstallable reports whether agy is missing and the user lets a sign-in
+// install it.
+func (s *ConfigService) agyInstallable() bool {
+	if s.Store == nil {
+		return false
+	}
+	set, err := s.Store.String("agy.path")
+	if err != nil || agy.Find(set) != "" {
+		return false
+	}
+	install, err := s.Store.Bool("agy.auto_install")
+	return err == nil && install
+}
+
+// agyCredentials reads the sign-in credentials from agy, installing agy first
+// when it is missing and agy.auto_install allows it.
+func (s *ConfigService) agyCredentials(ctx context.Context) (agy.Credentials, error) {
 	if s.OAuth == nil {
-		return "", agy.ErrSignInUnavailable
+		return agy.Credentials{}, agy.ErrSignInUnavailable
 	}
 	creds, err := s.OAuth.Credentials()
+	if err == nil || !s.agyInstallable() {
+		return creds, err
+	}
+	base, err := s.Store.String("agy.install_base_url")
 	if err != nil {
-		return "", agy.ErrSignInUnavailable
+		return agy.Credentials{}, err
+	}
+	install := s.installAgy
+	if install == nil {
+		install = agy.NewInstallManager().Ensure
+	}
+	result := install(ctx, agy.InstallConfig{AgentDir: s.AgentDir, AutoInstall: true, InstallBaseURL: base})
+	if result.Path == "" {
+		if ctx.Err() != nil {
+			return agy.Credentials{}, ctx.Err()
+		}
+		return agy.Credentials{}, agy.ErrInstallFailed
+	}
+	return s.OAuth.Credentials()
+}
+
+func (s *ConfigService) AgyStart(ctx context.Context) (string, error) {
+	s.defaults()
+	creds, err := s.agyCredentials(ctx)
+	if err != nil && !errors.Is(err, agy.ErrInstallFailed) && ctx.Err() == nil {
+		err = agy.ErrSignInUnavailable
+	}
+	if err != nil {
+		return "", err
 	}
 	pending, err := agy.NewPending(s.Now(), agy.LoginTTL)
 	if err != nil {
@@ -91,6 +137,9 @@ func (s *ConfigService) AgyComplete(ctx context.Context, code, account string) (
 	email := agy.Email(token.IDToken)
 	if err := s.saveAgyAccount(slug, email); err != nil {
 		return "", err
+	}
+	if s.AgySignedIn != nil {
+		s.AgySignedIn()
 	}
 	s.clearAgyPending(pending.State, nil)
 	return email, nil
@@ -232,16 +281,12 @@ func (s *ConfigService) AgyUpdateNow(ctx context.Context) (agy.Update, error) {
 	return agy.NewInstallManager().UpdateNow(ctx, agy.InstallConfig{AgentDir: s.AgentDir, Path: path, InstallBaseURL: base})
 }
 
-// EnsureAgy runs the agy lifecycle for a serving process: it installs agy with the
-// official installer when it is missing and updates it when the interval elapsed.
+// UpdateAgy looks after agy for a serving process: it updates agy when the
+// interval elapsed. It never installs a missing agy: only a Google sign-in does.
 // It returns the resolved binary path, or an empty string when nothing was
 // resolved, so the caller can still start with the host default.
-func EnsureAgy(ctx context.Context, agentDir string, store *Store, logger *slog.Logger) (string, error) {
+func UpdateAgy(ctx context.Context, agentDir string, store *Store, logger *slog.Logger) (string, error) {
 	agyPath, err := store.String("agy.path")
-	if err != nil {
-		return "", err
-	}
-	autoInstall, err := store.Bool("agy.auto_install")
 	if err != nil {
 		return "", err
 	}
@@ -264,7 +309,6 @@ func EnsureAgy(ctx context.Context, agentDir string, store *Store, logger *slog.
 	result := agy.NewInstallManager().Ensure(ctx, agy.InstallConfig{
 		AgentDir:       agentDir,
 		Path:           agyPath,
-		AutoInstall:    autoInstall,
 		AutoUpdate:     autoUpdate,
 		UpdateInterval: updateInterval,
 		RetryInterval:  retryInterval,

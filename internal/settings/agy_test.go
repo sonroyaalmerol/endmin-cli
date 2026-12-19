@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ import (
 
 func TestAgyCompleteRejectsARejectedCode(t *testing.T) {
 	s := newAgyService(t)
-	if _, err := s.AgyStart(); err != nil {
+	if _, err := s.AgyStart(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	s.exchange = func(context.Context, spec.Doer, agy.Credentials, string, string) (agy.TokenFile, error) {
@@ -33,7 +34,7 @@ func TestAgyCompleteRejectsARejectedCode(t *testing.T) {
 
 func TestAgyCompleteWrapsExchangeErrors(t *testing.T) {
 	s := newAgyService(t)
-	if _, err := s.AgyStart(); err != nil {
+	if _, err := s.AgyStart(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	s.exchange = func(context.Context, spec.Doer, agy.Credentials, string, string) (agy.TokenFile, error) {
@@ -55,7 +56,7 @@ func TestAgyCompleteWritesToken(t *testing.T) {
 	if !s.AgyLoginAvailable() {
 		t.Fatal("LoginAvailable = false")
 	}
-	url, err := s.AgyStart()
+	url, err := s.AgyStart(t.Context())
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -117,7 +118,7 @@ func TestAgyIdentityNeedsAToken(t *testing.T) {
 func TestAgyLogoutRemovesTheToken(t *testing.T) {
 	s := newAgyService(t)
 	stubAgyExchange(t, s, testkit.IDToken("operator@example.test"))
-	if _, err := s.AgyStart(); err != nil {
+	if _, err := s.AgyStart(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	if _, err := s.AgyComplete(context.Background(), "code", ""); err != nil {
@@ -234,5 +235,63 @@ func stubAgyExchange(t *testing.T, s *ConfigService, idToken string) {
 			AuthMethod: agy.AuthMethod,
 			IDToken:    idToken,
 		}, nil
+	}
+}
+
+// agylessService is a sign-in service on a host without agy, whose installer
+// puts a fake agy on PATH and counts its runs.
+func agylessService(t *testing.T) (*ConfigService, *int) {
+	t.Helper()
+	bin, home := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	s := newAgyService(t)
+	s.OAuth = agy.NewSource("", "", "")
+	installs := 0
+	s.installAgy = func(context.Context, agy.InstallConfig) agy.InstallResult {
+		installs++
+		path := filepath.Join(bin, "agy")
+		if runtime.GOOS == "windows" {
+			path += ".exe"
+		}
+		if err := os.WriteFile(path, []byte("bin "+agy.ConsumerClientID+" x "+testkit.AgySecret), 0o700); err != nil {
+			t.Fatalf("write agy: %v", err)
+		}
+		return agy.InstallResult{Path: path}
+	}
+	return s, &installs
+}
+
+func TestAgySignInInstallsAMissingAgy(t *testing.T) {
+	s, installs := agylessService(t)
+	if !s.AgyLoginAvailable() {
+		t.Fatal("the sign-in is not offered without agy")
+	}
+	if *installs != 0 {
+		t.Fatalf("offering the sign-in installed agy %d times", *installs)
+	}
+	link, err := s.AgyStart(t.Context())
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if *installs != 1 || !strings.Contains(link, "client_id=") {
+		t.Fatalf("installs = %d, link = %q", *installs, link)
+	}
+}
+
+func TestAgySignInLeavesAgyOutWithoutAutoInstall(t *testing.T) {
+	s, installs := agylessService(t)
+	if err := s.Store.Set("agy.auto_install", "false"); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if s.AgyLoginAvailable() {
+		t.Fatal("the sign-in is offered though agy may not be installed")
+	}
+	if _, err := s.AgyStart(t.Context()); !errors.Is(err, agy.ErrSignInUnavailable) {
+		t.Fatalf("start = %v", err)
+	}
+	if *installs != 0 {
+		t.Fatalf("installed agy %d times", *installs)
 	}
 }

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestAuthCodeURL(t *testing.T) {
@@ -307,8 +309,6 @@ func TestAgyErrorMessage(t *testing.T) {
 	}
 }
 
-const testSecret = "GOCSPX-abcdefghijklmnopqrstuvwxyzAB"
-
 func writeFile(t *testing.T, data []byte) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "agy")
@@ -319,7 +319,7 @@ func writeFile(t *testing.T, data []byte) string {
 }
 
 func TestDiscoverFindsClientIDAndSecret(t *testing.T) {
-	path := writeFile(t, []byte("prefix "+ConsumerClientID+" then some bytes "+testSecret+" suffix"))
+	path := writeFile(t, []byte("prefix "+ConsumerClientID+" then some bytes "+testkit.AgySecret+" suffix"))
 	source := NewSource("", "", path)
 	creds, err := source.Credentials()
 	if err != nil {
@@ -328,7 +328,7 @@ func TestDiscoverFindsClientIDAndSecret(t *testing.T) {
 	if creds.ClientID != ConsumerClientID {
 		t.Fatalf("client id = %q", creds.ClientID)
 	}
-	if len(creds.Secrets) != 1 || creds.Secrets[0] != testSecret {
+	if len(creds.Secrets) != 1 || creds.Secrets[0] != testkit.AgySecret {
 		t.Fatalf("secrets = %v", creds.Secrets)
 	}
 }
@@ -339,7 +339,7 @@ func TestDiscoverFollowsShellWrapper(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.WriteFile(real, []byte("bin "+ConsumerClientID+" x "+testSecret), 0o700); err != nil {
+	if err := os.WriteFile(real, []byte("bin "+ConsumerClientID+" x "+testkit.AgySecret), 0o700); err != nil {
 		t.Fatalf("write the binary: %v", err)
 	}
 	wrapper := filepath.Join(dir, "agy")
@@ -351,7 +351,7 @@ func TestDiscoverFollowsShellWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("credentials: %v", err)
 	}
-	if len(creds.Secrets) != 1 || creds.Secrets[0] != testSecret {
+	if len(creds.Secrets) != 1 || creds.Secrets[0] != testkit.AgySecret {
 		t.Fatalf("secrets = %v", creds.Secrets)
 	}
 }
@@ -365,7 +365,7 @@ func TestDiscoverFollowsCmdShim(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.WriteFile(real, []byte("bin "+ConsumerClientID+" x "+testSecret), 0o700); err != nil {
+	if err := os.WriteFile(real, []byte("bin "+ConsumerClientID+" x "+testkit.AgySecret), 0o700); err != nil {
 		t.Fatalf("write the binary: %v", err)
 	}
 	shim := filepath.Join(dir, "agy.cmd")
@@ -377,7 +377,7 @@ func TestDiscoverFollowsCmdShim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("credentials: %v", err)
 	}
-	if len(creds.Secrets) != 1 || creds.Secrets[0] != testSecret {
+	if len(creds.Secrets) != 1 || creds.Secrets[0] != testkit.AgySecret {
 		t.Fatalf("secrets = %v", creds.Secrets)
 	}
 }
@@ -390,7 +390,7 @@ func TestDiscoverFollowsPowerShellShim(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.WriteFile(real, []byte("bin "+ConsumerClientID+" x "+testSecret), 0o700); err != nil {
+	if err := os.WriteFile(real, []byte("bin "+ConsumerClientID+" x "+testkit.AgySecret), 0o700); err != nil {
 		t.Fatalf("write the binary: %v", err)
 	}
 	shim := filepath.Join(dir, "agy.ps1")
@@ -402,7 +402,7 @@ func TestDiscoverFollowsPowerShellShim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("credentials: %v", err)
 	}
-	if len(creds.Secrets) != 1 || creds.Secrets[0] != testSecret {
+	if len(creds.Secrets) != 1 || creds.Secrets[0] != testkit.AgySecret {
 		t.Fatalf("secrets = %v", creds.Secrets)
 	}
 }
@@ -419,13 +419,13 @@ func TestDiscoverFindsSecretAcrossChunkBoundary(t *testing.T) {
 	for i := range prefix {
 		prefix[i] = 'a'
 	}
-	data := append(prefix, []byte(testSecret+"tail")...)
+	data := append(prefix, []byte(testkit.AgySecret+"tail")...)
 	path := writeFile(t, data)
 	creds, err := NewSource("", "", path).Credentials()
 	if err != nil {
 		t.Fatalf("credentials: %v", err)
 	}
-	if len(creds.Secrets) != 1 || creds.Secrets[0] != testSecret {
+	if len(creds.Secrets) != 1 || creds.Secrets[0] != testkit.AgySecret {
 		t.Fatalf("secrets = %v", creds.Secrets)
 	}
 }

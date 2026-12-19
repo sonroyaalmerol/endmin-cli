@@ -105,7 +105,7 @@ func (agyLogin) Todo() (string, bool) {
 
 func (l agyLogin) For(account string) SignIn { return agyLogin{s: l.s, account: account} }
 
-func (l agyLogin) Start(context.Context) (string, error) { return l.s.AgyStart() }
+func (l agyLogin) Start(ctx context.Context) (string, error) { return l.s.AgyStart(ctx) }
 
 func (l agyLogin) Complete(ctx context.Context, code string) (SignedIn, error) {
 	account, err := l.s.AgyComplete(ctx, code, l.account)

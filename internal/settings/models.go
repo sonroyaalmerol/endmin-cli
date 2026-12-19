@@ -490,7 +490,7 @@ var defs = []Def{
 		Key:            "agy.auto_install",
 		Label:          "Install agy when missing",
 		Section:        SectionAntigravityCLI,
-		Doc:            "Install the official agy CLI when no binary is found. The daemon checks when it starts, every hour, and when an agy setting changes.",
+		Doc:            "Install the official agy CLI when you sign in with a Google account and no binary is found.",
 		Kind:           KindBool,
 		Default:        "true",
 		RemoteWritable: false,
