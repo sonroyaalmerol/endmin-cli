@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -52,7 +53,7 @@ func layout(root string, added []string) []Finding {
 		}
 		for _, word := range slices.Sorted(maps.Keys(groups)) {
 			members := groups[word]
-			if word == "" || word == path.Base(dir) || len(members) < kin || !slices.ContainsFunc(fresh, func(name string) bool { return slices.Contains(members, path.Base(name)) }) {
+			if word == "" || word == path.Base(dir) || subjects(members) < kin || !slices.ContainsFunc(fresh, func(name string) bool { return slices.Contains(members, path.Base(name)) }) {
 				continue
 			}
 			at("%s start with %q; move them into %s/%s/ and drop redundant prefixes", strings.Join(members, ", "), word, dir, word)
@@ -72,6 +73,28 @@ func layout(root string, added []string) []Finding {
 		}
 	}
 	return found
+}
+
+// platformVariant ends the name of a file that holds one platform's part of a
+// subject, as Go and other build systems name them.
+var platformVariant = regexp.MustCompile(`_(unix|windows|linux|darwin|freebsd|openbsd|netbsd|dragonfly|solaris|illumos|aix|plan9|android|ios|js|wasip1|wasm|other|posix|nonunix|amd64|arm64|386|arm|riscv64)$`)
+
+// subjects counts the files that are more than another platform's part of the
+// same file.
+func subjects(names []string) int {
+	stems := map[string]bool{}
+	for _, name := range names {
+		stem := strings.TrimSuffix(name, path.Ext(name))
+		for {
+			trimmed := platformVariant.ReplaceAllString(stem, "")
+			if trimmed == stem {
+				break
+			}
+			stem = trimmed
+		}
+		stems[stem] = true
+	}
+	return len(stems)
 }
 
 // codeFiles are the names of the files of code in dir, tests left out.
