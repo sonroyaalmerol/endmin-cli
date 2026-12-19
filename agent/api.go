@@ -8,8 +8,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent/internal/inprocess"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -446,4 +449,25 @@ func (b *apiBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 		return WorkerResult{Model: key}, err
 	}
 	return WorkerResult{Model: key, Text: response.Content}, nil
+}
+
+type (
+	APIOptions      = inprocess.APIOptions
+	Completer       = inprocess.Completer
+	StreamCompleter = inprocess.StreamCompleter
+	CacheLearner    = inprocess.CacheLearner
+	CacheGap        = inprocess.CacheGap
+)
+
+var (
+	ErrNoAPIClient     = inprocess.ErrNoAPIClient
+	ErrSessionNotFound = inprocess.ErrSessionNotFound
+	ErrSessionClosed   = inprocess.ErrSessionClosed
+	ErrPromptBusy      = inprocess.ErrPromptBusy
+)
+
+func CacheLearnerFor(agentDir string) *CacheLearner { return inprocess.CacheLearnerFor(agentDir) }
+func APIStarter(opts APIOptions) acp.Starter        { return inprocess.APIStarter(opts) }
+func DialStdioMCP(ctx context.Context, server acp.McpServer, cwd string, env []string) (*mcp.Conn, []mcp.Tool, func() error, error) {
+	return inprocess.DialStdioMCP(ctx, server, cwd, env)
 }

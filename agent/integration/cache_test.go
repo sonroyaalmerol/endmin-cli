@@ -1,4 +1,4 @@
-package agent_test
+package integration_test
 
 import (
 	"context"
@@ -64,8 +64,7 @@ type cacheSetup struct {
 // about 2k tokens. The cold-cache timer is captured: fire runs it on demand.
 func coldCacheSession(t *testing.T, setup cacheSetup) (*fakeCompleter, *agent.Session, *fakeClock, func() int) {
 	t.Helper()
-	fire, restore := agent.CaptureColdTimers()
-	t.Cleanup(restore)
+	fire, schedule := captureColdTimers()
 	clock := &fakeClock{now: time.Unix(1_000_000, 0)}
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		usage := setup.usage
@@ -87,6 +86,7 @@ func coldCacheSession(t *testing.T, setup cacheSetup) (*fakeCompleter, *agent.Se
 	opts := agent.APIOptions{
 		Client:         comp,
 		Now:            clock.Now,
+		AfterFunc:      schedule,
 		CacheRetention: func(string) string { return setup.retention },
 		AssumeCache:    func(string) bool { return setup.assume },
 		CacheLearner:   setup.learner,

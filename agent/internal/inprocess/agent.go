@@ -1,4 +1,5 @@
-package agent
+// Package inprocess serves ACP sessions through model APIs in the host process.
+package inprocess
 
 import (
 	"context"
@@ -85,7 +86,8 @@ type APIOptions struct {
 	ContextWindow func(model string) int
 	// Now is the clock the prompt-cache TTL is measured with. Nil means
 	// time.Now; tests inject one to step past the TTL.
-	Now func() time.Time
+	Now       func() time.Time
+	AfterFunc func(time.Duration, func()) *time.Timer
 	// CacheRetention reports the prompt-cache retention configured for a
 	// model's provider. Nil means the short retention for every model.
 	CacheRetention func(model string) string
@@ -131,6 +133,7 @@ type agent struct {
 }
 
 type session struct {
+	afterFunc    func(time.Duration, func()) *time.Timer
 	id           string
 	runID        string
 	metrics      metrics.Recorder
@@ -256,6 +259,9 @@ func APIStarter(opts APIOptions) acp.Starter {
 }
 
 func newAgent(opts APIOptions) *agent {
+	if opts.AfterFunc == nil {
+		opts.AfterFunc = time.AfterFunc
+	}
 	if opts.MaxTurns <= 0 {
 		opts.MaxTurns = defaultMaxTurns
 	}
@@ -362,16 +368,17 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 		return nil, invalidParams(err)
 	}
 	s := &session{
-		runID:   a.opts.RunID,
-		metrics: metrics.OrNop(a.opts.Metrics),
-		cwd:     p.Cwd,
-		addDirs: append([]string(nil), p.AdditionalDirectories...),
-		mode:    modeDefault,
-		model:   a.defaultModel(),
-		tools:   make(map[string]toolBinding),
-		conn:    a.conn,
-		logger:  a.log,
-		ledger:  failover.NewLedger(nil),
+		afterFunc: a.opts.AfterFunc,
+		runID:     a.opts.RunID,
+		metrics:   metrics.OrNop(a.opts.Metrics),
+		cwd:       p.Cwd,
+		addDirs:   append([]string(nil), p.AdditionalDirectories...),
+		mode:      modeDefault,
+		model:     a.defaultModel(),
+		tools:     make(map[string]toolBinding),
+		conn:      a.conn,
+		logger:    a.log,
+		ledger:    failover.NewLedger(nil),
 	}
 	if p.Meta != nil && p.Meta.Antigravity != nil && p.Meta.Antigravity.SystemPrompt != nil {
 		s.systemPrompt = p.Meta.Antigravity.SystemPrompt.Append

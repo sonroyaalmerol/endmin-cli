@@ -1,13 +1,13 @@
-package agent
+package integration_test
 
 import "time"
 
-// CaptureColdTimers replaces the cold-cache timer with one that records its
+// captureColdTimers replaces the cold-cache timer with one that records its
 // callback instead of waiting for the TTL, and returns the recorded callbacks
-// and a restore function.
-func CaptureColdTimers() (fire func() int, restore func()) {
+// and the scheduler.
+func captureColdTimers() (fire func() int, schedule func(time.Duration, func()) *time.Timer) {
 	var pending []func()
-	afterFunc = func(_ time.Duration, f func()) *time.Timer {
+	schedule = func(_ time.Duration, f func()) *time.Timer {
 		pending = append(pending, f)
 		return time.NewTimer(time.Hour)
 	}
@@ -19,5 +19,5 @@ func CaptureColdTimers() (fire func() int, restore func()) {
 		pending = nil
 		return fired
 	}
-	return fire, func() { afterFunc = time.AfterFunc }
+	return fire, schedule
 }

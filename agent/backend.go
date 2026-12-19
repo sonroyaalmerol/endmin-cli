@@ -11,14 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"log/slog"
 	"os/exec"
 	"reflect"
@@ -27,6 +19,15 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // Kind is the transport a provider uses to answer model questions.
@@ -769,26 +770,6 @@ func (b *permissionBroker) close() {
 	for _, waiter := range pending {
 		b.resolve(waiter, acp.Cancelled())
 	}
-}
-
-func toolKind(name string) string {
-	lowered := strings.ToLower(strings.TrimSpace(name))
-	switch lowered {
-	case "read", "read_file", "workflow_read":
-		return acp.ToolKindRead
-	case "ls", "find", "glob_files", "grep", "grep_search", "workflow_ls", "workflow_grep", "web_search":
-		return acp.ToolKindSearch
-	case "edit", "write", "apply_patch":
-		return acp.ToolKindEdit
-	case "bash":
-		return acp.ToolKindExecute
-	case "web_fetch":
-		return acp.ToolKindFetch
-	}
-	if strings.Contains(lowered, "search") {
-		return acp.ToolKindSearch
-	}
-	return acp.ToolKindOther
 }
 
 type Subscription = base.Subscription[Event]

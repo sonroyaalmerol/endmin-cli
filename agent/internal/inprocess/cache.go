@@ -1,4 +1,4 @@
-package agent
+package inprocess
 
 import (
 	"context"
@@ -30,10 +30,6 @@ import (
 // with every token replayed on every later turn, not with the context window,
 // so a large window does not raise it.
 const coldTargetTokens = 64_000
-
-// afterFunc schedules the cold-cache compaction. Tests replace it to fire the
-// timer without waiting for the TTL.
-var afterFunc = time.AfterFunc
 
 // promptCache records when and on which model the provider cache was last
 // used. It is guarded by the session mutex.
@@ -139,7 +135,7 @@ func (s *session) recordCacheUse(ctx context.Context, sentAt time.Time, model st
 		s.cache.timer.Stop()
 	}
 	if !s.closed {
-		s.cache.timer = afterFunc(max(expiresAt.Sub(now), 0), func() { s.compactWhenIdle(idleCtx, size) })
+		s.cache.timer = s.afterFunc(max(expiresAt.Sub(now), 0), func() { s.compactWhenIdle(idleCtx, size) })
 	}
 	s.mu.Unlock()
 	s.recordCacheTransition(ctx, model, wasActive, wasCold, usage)
