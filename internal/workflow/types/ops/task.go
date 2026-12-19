@@ -1,10 +1,7 @@
 package ops
 
 import (
-	"context"
-	"encoding/json"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
-	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -37,24 +34,11 @@ const TaskPurpose = " Single tasks on servers, databases or clusters that the wo
 // connections and manuals are the session's own; nothing is shared with an
 // ops session.
 func Task(deps adapter.Deps) toolkit.Tool {
-	var (
-		once sync.Once
-		tool toolkit.Tool
-	)
-	build := func() toolkit.Tool {
-		once.Do(func() {
-			monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
-			p := newParts(newExecutor(deps), deps, nil)
-			tool = workerTool(deps, monitor, p.kit, p.technician)
-		})
-		return tool
-	}
 	spec := workerTool(adapter.Deps{}, nil, newParts(nil, adapter.Deps{}, nil).kit, nil).Spec
 	spec.Name, spec.Label, spec.Description = TaskName, "Hand a task on systems to ops", taskDescription
-	return toolkit.Tool{
-		Spec: spec,
-		Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
-			return build().Run(ctx, params, update)
-		},
-	}
+	return adapter.LazyTool(spec, func() adapter.Tool {
+		monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
+		p := newParts(newExecutor(deps), deps, nil)
+		return workerTool(deps, monitor, p.kit, p.technician)
+	})
 }

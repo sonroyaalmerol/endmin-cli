@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
-	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -39,43 +38,40 @@ func Lending() *adapter.Lending {
 // lent is coding_task: one implementation pass without a run, in the
 // session's project.
 func lent(deps adapter.Deps) adapter.Tool {
-	var (
-		once sync.Once
-		impl *ImplementWorker
-	)
-	return adapter.Tool{
-		Spec: adapter.ToolSpec{Name: TaskName, Label: "Hand a change of the project to coding", Description: lentDescription, Parameters: lentSchema},
-		Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
-			var args struct {
-				Task string `json:"task"`
-			}
-			if err := json.Unmarshal(params, &args); err != nil || strings.TrimSpace(args.Task) == "" {
-				return adapter.ToolResult{Text: "give the worker the whole change as task", IsError: true}, nil
-			}
-			once.Do(func() {
-				runner := deps.Runner
-				if runner == nil {
-					runner = execrun.Runner{Env: deps.Env}
+	lentSpec := adapter.ToolSpec{Name: TaskName, Label: "Hand a change of the project to coding", Description: lentDescription, Parameters: lentSchema}
+	return adapter.LazyTool(lentSpec, func() adapter.Tool {
+		runner := deps.Runner
+		if runner == nil {
+			runner = execrun.Runner{Env: deps.Env}
+		}
+		impl := NewImplementWorker(Deps{
+			Host: deps.Host, Runner: runner, Doer: deps.Doer, Registry: deps.Registry, Memory: deps.Memory,
+			Store:   workflow.New(deps.AgentDir, Contracts()),
+			Monitor: worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name),
+			Config: WorkerConfig{
+				Models: deps.Models, Secrets: deps.Secrets, ToModel: deps.ToModel, AgentLoop: deps.AgentLoop,
+				Watch: deps.Watch, Env: deps.Env, Registry: deps.Registry, Memory: deps.Memory, Ask: asker(deps.Host),
+				Metrics: deps.Metrics,
+			},
+		})
+		return adapter.Tool{
+			Spec: lentSpec,
+			Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
+				var args struct {
+					Task string `json:"task"`
 				}
-				impl = NewImplementWorker(Deps{
-					Host: deps.Host, Runner: runner, Doer: deps.Doer, Registry: deps.Registry, Memory: deps.Memory,
-					Store:   workflow.New(deps.AgentDir, Contracts()),
-					Monitor: worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name),
-					Config: WorkerConfig{
-						Models: deps.Models, Secrets: deps.Secrets, ToModel: deps.ToModel, AgentLoop: deps.AgentLoop,
-						Watch: deps.Watch, Env: deps.Env, Registry: deps.Registry, Memory: deps.Memory, Ask: asker(deps.Host),
-						Metrics: deps.Metrics,
-					},
-				})
-			})
-			cwd := deps.Host.Cwd()
-			prompt := ImplementerPrompt(args.Task, NoPlanFile, lentInstructions)
-			for _, advice := range []string{frontend.Scan(cwd).Guidance(args.Task), design.Guidance(args.Task)} {
-				if advice != "" {
-					prompt += "\n\n" + advice
+				if err := json.Unmarshal(params, &args); err != nil || strings.TrimSpace(args.Task) == "" {
+					return adapter.ToolResult{Text: "give the worker the whole change as task", IsError: true}, nil
 				}
-			}
-			return impl.pass(ctx, passInput{cwd: cwd, prompt: prompt, brief: args.Task}, adapter.Update(update))
-		},
-	}
+				cwd := deps.Host.Cwd()
+				prompt := ImplementerPrompt(args.Task, NoPlanFile, lentInstructions)
+				for _, advice := range []string{frontend.Scan(cwd).Guidance(args.Task), design.Guidance(args.Task)} {
+					if advice != "" {
+						prompt += "\n\n" + advice
+					}
+				}
+				return impl.pass(ctx, passInput{cwd: cwd, prompt: prompt, brief: args.Task}, adapter.Update(update))
+			},
+		}
+	})
 }

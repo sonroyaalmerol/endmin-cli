@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io/fs"
+	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
@@ -76,6 +77,21 @@ type Lending struct {
 type Tool struct {
 	Spec ToolSpec
 	Run  func(ctx context.Context, params json.RawMessage, update Update) (ToolResult, error)
+}
+
+// LazyTool builds the tool on its first Run call.
+func LazyTool(spec ToolSpec, build func() Tool) Tool {
+	var (
+		once sync.Once
+		tool Tool
+	)
+	return Tool{
+		Spec: spec,
+		Run: func(ctx context.Context, params json.RawMessage, update Update) (ToolResult, error) {
+			once.Do(func() { tool = build() })
+			return tool.Run(ctx, params, update)
+		},
+	}
 }
 
 // Deps is what the host hands a workflow type when a session starts.
