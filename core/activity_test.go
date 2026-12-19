@@ -9,7 +9,7 @@ import (
 )
 
 func TestActivityIsWhatTheQueueHolds(t *testing.T) {
-	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}}
+	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}, sess: &sessionState{}, driver: &flowDriver{}}
 	if h.Activity().Busy {
 		t.Fatal("busy without work")
 	}
@@ -37,7 +37,7 @@ func TestActivityIsWhatTheQueueHolds(t *testing.T) {
 }
 
 func TestActivityNamesTheStepAWorkerIsOn(t *testing.T) {
-	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}}
+	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}, sess: &sessionState{}, driver: &flowDriver{}}
 	step := func(id string, event toolloop.LoopEvent, done bool) {
 		h.vitals.worker(worker.Activity{Worker: id, Label: "Scout " + id, Done: done, LoopEvent: event})
 	}

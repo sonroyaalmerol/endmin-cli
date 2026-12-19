@@ -15,18 +15,18 @@ func chunk(text string) agent.Event {
 func TestUsageIsEstimatedWhileTheAgentSaysNothingAndRealOnceItDoes(t *testing.T) {
 	var m meter
 	now := time.Unix(1_000_000, 0)
-	m.observe(agent.Event{Type: agent.EventUsage, Data: acp.UsageUpdate{Used: 1000, Size: 100_000, Meta: &acp.UsageMeta{PromptTokens: 1000, CompletionTokens: 10}}}, now)
-	m.observe(chunk(string(make([]byte, 400))), now)
+	m.observe(agent.Event{Type: agent.EventUsage, Data: acp.UsageUpdate{Used: 1000, Size: 100_000, Meta: &acp.UsageMeta{PromptTokens: 1000, CompletionTokens: 10}}}, "", now)
+	m.observe(chunk(string(make([]byte, 400))), "", now)
 	usage, _ := m.status(true, now)
 	if !usage.Estimated || usage.Context != 1100 || usage.Output != 110 {
 		t.Fatalf("while streaming the usage is %+v, want an estimate of 100 tokens more", usage)
 	}
-	m.observe(agent.Event{Type: agent.EventUsage, Data: acp.UsageUpdate{Used: 1200, Meta: &acp.UsageMeta{PromptTokens: 1200, CompletionTokens: 90}}}, now)
+	m.observe(agent.Event{Type: agent.EventUsage, Data: acp.UsageUpdate{Used: 1200, Meta: &acp.UsageMeta{PromptTokens: 1200, CompletionTokens: 90}}}, "", now)
 	if usage, _ := m.status(true, now); usage.Estimated || usage.Context != 1200 || usage.Input != 2200 || usage.Output != 100 {
 		t.Fatalf("after a real report the usage is %+v", usage)
 	}
 	// A turn that reported its own usage is not counted again at its end.
-	m.observe(agent.Event{Type: agent.EventTurnEnd, Data: agent.TurnEnd{Usage: &acp.PromptUsage{InputTokens: 5000, OutputTokens: 500}}}, now)
+	m.observe(agent.Event{Type: agent.EventTurnEnd, Data: agent.TurnEnd{Usage: &acp.PromptUsage{InputTokens: 5000, OutputTokens: 500}}}, "", now)
 	if usage, _ := m.status(false, now); usage.Input != 2200 {
 		t.Fatalf("the turn was counted twice: %+v", usage)
 	}
@@ -35,9 +35,9 @@ func TestUsageIsEstimatedWhileTheAgentSaysNothingAndRealOnceItDoes(t *testing.T)
 func TestAnAgentThatReportsAtTheEndOfATurnGetsItsRealNumbersThen(t *testing.T) {
 	var m meter
 	now := time.Unix(1_000_000, 0)
-	m.observe(agent.Event{Type: agent.EventTurnStart}, now)
-	m.observe(chunk("some text the model streams"), now)
-	m.observe(agent.Event{Type: agent.EventTurnEnd, Data: agent.TurnEnd{Usage: &acp.PromptUsage{InputTokens: 5000, OutputTokens: 400, ThoughtTokens: 100}}}, now)
+	m.observe(agent.Event{Type: agent.EventTurnStart}, "", now)
+	m.observe(chunk("some text the model streams"), "", now)
+	m.observe(agent.Event{Type: agent.EventTurnEnd, Data: agent.TurnEnd{Usage: &acp.PromptUsage{InputTokens: 5000, OutputTokens: 400, ThoughtTokens: 100}}}, "", now)
 	if usage, _ := m.status(false, now); usage.Estimated || usage.Input != 5000 || usage.Output != 500 {
 		t.Fatalf("usage = %+v, want agy's own numbers for the turn", usage)
 	}
@@ -104,9 +104,9 @@ func TestObserveUsageRecordsNonAPISessionCallAndSessionRollup(t *testing.T) {
 func TestTheCacheGoesColdOnlyWhileIdleAndActivityKeepsItWarm(t *testing.T) {
 	var m meter
 	now := time.Unix(1_000_000, 0)
-	m.observe(agent.Event{Type: agent.EventCacheState, Data: agent.CacheState{ExpiresAt: now.Add(5 * time.Minute).UnixMilli()}}, now)
+	m.observe(agent.Event{Type: agent.EventCacheState, Data: agent.CacheState{ExpiresAt: now.Add(5 * time.Minute).UnixMilli()}}, "", now)
 	later := now.Add(4 * time.Minute)
-	m.observe(chunk("still working"), later)
+	m.observe(chunk("still working"), "", later)
 	if _, cache := m.status(false, now.Add(6*time.Minute)); cache.Cold {
 		t.Fatal("the cache is cold although the model streamed four minutes in")
 	}
@@ -116,7 +116,7 @@ func TestTheCacheGoesColdOnlyWhileIdleAndActivityKeepsItWarm(t *testing.T) {
 	if _, cache := m.status(false, later.Add(5*time.Minute)); !cache.Cold {
 		t.Fatal("the cache is not cold after five idle minutes")
 	}
-	m.observe(chunk("a new turn"), later.Add(10*time.Minute))
+	m.observe(chunk("a new turn"), "", later.Add(10*time.Minute))
 	if _, cache := m.status(false, later.Add(11*time.Minute)); cache.Cold {
 		t.Fatal("new activity did not take the cold marker away")
 	}

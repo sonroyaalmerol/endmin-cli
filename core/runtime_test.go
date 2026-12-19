@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +13,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
@@ -594,14 +596,15 @@ func (l *eventLog) all() []HostEvent {
 }
 
 func TestTheModelPoolsFollowTheSettingsMidRun(t *testing.T) {
-	primary := []string{"antigravity/a", "antigravity/b"}
+	var primary atomic.Pointer[[]string]
+	primary.Store(&[]string{"antigravity/a", "antigravity/b"})
 	f := newFixture(t, func(opts *Options) {
-		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(primary)() }
+		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(*primary.Load())() }
 	})
 	if list := f.host.primaryList(); len(list) != 2 || list[0] != "antigravity/a" {
 		t.Fatalf("primary list = %v", list)
 	}
-	primary = []string{"antigravity/c"}
+	primary.Store(&[]string{"antigravity/c"})
 	if list := f.host.primaryList(); len(list) != 1 || list[0] != "antigravity/c" {
 		t.Fatalf("primary list after the change = %v, want [antigravity/c]", list)
 	}
@@ -609,10 +612,11 @@ func TestTheModelPoolsFollowTheSettingsMidRun(t *testing.T) {
 
 func TestAChangedPrimaryPoolMovesTheOpenStageAtItsNextTurn(t *testing.T) {
 	log := &eventLog{}
-	primary := []string{"antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-low"}
+	var primary atomic.Pointer[[]string]
+	primary.Store(&[]string{"antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-low"})
 	f := newFixture(t, func(opts *Options) {
 		opts.Events = log.sink
-		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(primary)() }
+		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(*primary.Load())() }
 	})
 	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
@@ -623,7 +627,7 @@ func TestAChangedPrimaryPoolMovesTheOpenStageAtItsNextTurn(t *testing.T) {
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 1 && f.host.IsIdle() }, "the first turn")
 	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "an unchanged pool")
 
-	primary = []string{"antigravity/gemini-4-neon-low"}
+	primary.Store(&[]string{"antigravity/gemini-4-neon-low"})
 	f.host.SendUserMessage("second", spec.SendOpts{})
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the second turn")
 	expectModel(t, f.host, "antigravity/gemini-4-neon-low", "the changed pool")
@@ -912,5 +916,91 @@ func TestAnAccountChosenWhileARunStartsReachesTheNewHost(t *testing.T) {
 	}
 	if got := run.host.accountFor("antigravity"); got != "work" {
 		t.Fatalf("new run's host account = %q, want work chosen during startup", got)
+	}
+}
+
+func TestUnpinMovesTheIdleSessionAtOnce(t *testing.T) {
+	f := newFixture(t, func(opts *Options) {
+		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
+	})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	if !f.host.PinModel("antigravity/gemini-4-carbon") {
+		t.Fatal("PinModel failed")
+	}
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.host.Activity().Models; got.Current != "antigravity/gemini-4-carbon" || got.Pinned != got.Current || got.Primary != got.Current {
+		t.Fatalf("pinned models = %+v", got)
+	}
+	f.host.UnpinModel()
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		return f.host.Activity().Models.Current == "antigravity/gemini-4-neon-high"
+	}, "the unpinned session to move to the pool's first model without a turn")
+	if got := f.host.Activity().Models; got.Pinned != "" || got.Primary != "antigravity/gemini-4-neon-high" {
+		t.Fatalf("unpinned models = %+v", got)
+	}
+	if prompts := len(f.fake.Prompts()); prompts != 0 {
+		t.Fatalf("prompts = %d, want the move to need none", prompts)
+	}
+}
+
+func TestAChangedPrimaryPoolMovesTheIdleSessionAtOnce(t *testing.T) {
+	var primary atomic.Pointer[[]string]
+	primary.Store(&[]string{"antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-low"})
+	f := newFixture(t, func(opts *Options) {
+		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(*primary.Load())() }
+	})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
+		t.Fatal(err)
+	}
+	f.host.followSoon()
+	if f.host.Activity().Busy {
+		t.Fatal("an unchanged pool queued work")
+	}
+	primary.Store(&[]string{"antigravity/gemini-4-neon-low"})
+	if got := f.host.Activity().Models.Primary; got != "antigravity/gemini-4-neon-low" {
+		t.Fatalf("primary = %q, want the pool's new head as soon as it is set", got)
+	}
+	f.host.followSoon()
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		return f.host.Activity().Models.Current == "antigravity/gemini-4-neon-low"
+	}, "the session to follow the pool without a turn")
+}
+
+func TestTheWindowIsTheCurrentModelsFromTheMomentItChanges(t *testing.T) {
+	f := newFixture(t, func(opts *Options) {
+		opts.ModelConfig = func() (spec.ModelConfig, error) {
+			return spec.ModelConfig{
+				Roles:          map[spec.Role][]string{spec.Primary: {"antigravity/gemini-4-neon-high"}},
+				ContextWindows: map[string]int{"antigravity/gemini-4-neon-high": 1_000_000, "antigravity/gemini-4-carbon": 200_000},
+			}, nil
+		}
+	})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.host.Activity().Usage.Window; got != 1_000_000 {
+		t.Fatalf("window = %d, want the primary's", got)
+	}
+	if !f.host.PinModel("antigravity/gemini-4-carbon") {
+		t.Fatal("PinModel failed")
+	}
+	if got := f.host.Activity().Usage.Window; got != 200_000 {
+		t.Fatalf("window after the pin = %d, want the pinned model's", got)
+	}
+}
+
+func TestAWindowTheAgentReportedHoldsForItsModelOnly(t *testing.T) {
+	var m meter
+	now := time.Now()
+	m.observe(agent.Event{Type: agent.EventUsage, Data: acp.UsageUpdate{Used: 10, Size: 64_000}}, "acp/x", now)
+	if got := m.reportedWindow("acp/x"); got != 64_000 {
+		t.Fatalf("window of acp/x = %d", got)
+	}
+	if got := m.reportedWindow("acp/y"); got != 0 {
+		t.Fatalf("window of acp/y = %d, want none: it reported nothing", got)
 	}
 }

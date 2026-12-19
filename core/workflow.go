@@ -308,6 +308,8 @@ type Host struct {
 	// vitals are the signs of life of models, tools and workers.
 	vitals vitals
 	meter  meter
+	// following is set while a followSoon is queued.
+	following atomic.Bool
 	// turn is what the watch goroutine alone knows of the agent's turn in hand.
 	inTurn turnUsage
 	status statusSender
@@ -584,8 +586,10 @@ func (h *Host) emit(kind agent.EventType, sessionID string, data any) {
 		return
 	}
 	h.opts.Events(HostEvent{Type: kind, SessionID: sessionID, Time: h.now(), Data: data})
-	// The queue decides whether the session is busy.
-	if kind == EventQueueUpdate {
+	// The queue decides whether the session is busy, and the model its
+	// window and what the footer names.
+	switch kind {
+	case EventQueueUpdate, EventModelUpdate, EventEffortUpdate:
 		h.statusChanged()
 	}
 }
@@ -598,6 +602,15 @@ func (h *Host) accountFor(provider string) string {
 	h.accountsMu.RLock()
 	defer h.accountsMu.RUnlock()
 	return h.accounts[provider]
+}
+
+func (h *Host) accountChoices() map[string]string {
+	h.accountsMu.RLock()
+	defer h.accountsMu.RUnlock()
+	if len(h.accounts) == 0 {
+		return nil
+	}
+	return maps.Clone(h.accounts)
 }
 
 func (h *Host) setAccountChoice(provider, account string) {

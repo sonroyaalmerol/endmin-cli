@@ -28,6 +28,12 @@ type Activity struct {
 	// Usage and Cache are the session's model usage and prompt cache.
 	Usage Usage `json:"usage"`
 	Cache Cache `json:"cache"`
+	// Models are the models the run works with.
+	Models ModelStatus `json:"models"`
+	// Workflow is the type the run works in, and Stage the stage it is at,
+	// when the type has stages.
+	Workflow string `json:"workflow,omitempty"`
+	Stage    string `json:"stage,omitempty"`
 }
 
 // Quiet is how long the run has gone without a sign of life; zero when it is
@@ -44,6 +50,9 @@ type vitals struct {
 	last    atomic.Int64 // Unix nanoseconds
 	mu      sync.Mutex
 	workers []workerStep
+	// model is the one the latest worker ran on; it stays when the worker
+	// is done.
+	model string
 }
 
 type workerStep struct{ id, doing string }
@@ -63,6 +72,9 @@ func (v *vitals) worker(activity worker.Activity) {
 	v.sign()
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if activity.Model != "" {
+		v.model = activity.Model
+	}
 	at := slices.IndexFunc(v.workers, func(w workerStep) bool { return w.id == activity.Worker })
 	if activity.Done {
 		if at >= 0 {
@@ -81,6 +93,12 @@ func (v *vitals) worker(activity worker.Activity) {
 	v.workers[at] = step
 }
 
+func (v *vitals) workerModel() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.model
+}
+
 func (v *vitals) doing() string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -94,7 +112,11 @@ func (v *vitals) doing() string {
 func (h *Host) Activity() Activity {
 	job := h.jobs.pending()
 	activity := Activity{Busy: h.queue.busy() || job != nil, LastSign: h.vitals.lastSign()}
+	activity.Models = h.modelStatus()
+	activity.Workflow = h.driver.typeName()
+	activity.Stage = stageLabel(h.sess.stageInfo())
 	activity.Usage, activity.Cache = h.meter.status(activity.Busy, time.Now())
+	activity.Usage.Window = h.contextWindow(activity.Models.Current)
 	if !activity.Busy {
 		return activity
 	}

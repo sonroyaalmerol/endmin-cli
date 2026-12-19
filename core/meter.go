@@ -48,8 +48,12 @@ const statusEvery = 500 * time.Millisecond
 // meter keeps usage and cache for a session.
 type meter struct {
 	mu sync.Mutex
-	// real is what the agent reported; wrote and read are bytes streamed since.
+	// real is what the agent reported, but for the window, which belongs to
+	// the model: windows are those agents reported, by model, for models the
+	// settings and models.dev do not know. wrote and read are bytes streamed
+	// since.
 	real        Usage
+	windows     map[string]int64
 	wrote, read int64
 	// reported says the turn sent usage of its own, so that the sum at its
 	// end is not counted twice.
@@ -58,8 +62,9 @@ type meter struct {
 	ttl      time.Duration
 }
 
-// observe takes in an agent event, and says whether the status changed.
-func (m *meter) observe(event agent.Event, now time.Time) bool {
+// observe takes in an agent event of model, and says whether the status
+// changed.
+func (m *meter) observe(event agent.Event, model string, now time.Time) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch event.Type {
@@ -94,8 +99,11 @@ func (m *meter) observe(event agent.Event, now time.Time) bool {
 		if usage.Used > 0 {
 			m.real.Context = usage.Used
 		}
-		if usage.Size > 0 {
-			m.real.Window = usage.Size
+		if usage.Size > 0 && model != "" {
+			if m.windows == nil {
+				m.windows = map[string]int64{}
+			}
+			m.windows[model] = usage.Size
 		}
 		if usage.Meta != nil {
 			m.real.Input += usage.Meta.PromptTokens
@@ -156,6 +164,13 @@ func (m *meter) status(busy bool, now time.Time) (Usage, Cache) {
 	// lets it go.
 	cache.Cold = !busy && !m.expires.IsZero() && !now.Before(m.expires)
 	return usage, cache
+}
+
+// reportedWindow is the window an agent last reported for model.
+func (m *meter) reportedWindow(model string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.windows[model]
 }
 
 func (m *meter) expiry() time.Time {

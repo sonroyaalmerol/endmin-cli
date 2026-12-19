@@ -698,6 +698,12 @@ func (s *sessionState) desiredEffort() string {
 	return s.effortLocked()
 }
 
+func (s *sessionState) modelStatus() ModelStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return ModelStatus{Current: s.model, Pinned: s.pin, Effort: s.effortLocked(), EffortSet: s.effort != ""}
+}
+
 func (s *sessionState) effortLocked() string {
 	if s.effort == "" && s.effortNow != nil {
 		return s.effortNow()
@@ -722,6 +728,14 @@ func (s *sessionState) poolChanged(list []string) bool {
 	}
 	s.pool = slices.Clone(list)
 	return true
+}
+
+// poolDiffers says whether list differs from the pool the session started
+// from, leaving that pool as it is.
+func (s *sessionState) poolDiffers(list []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pool != nil && !slices.Equal(s.pool, list)
 }
 
 func (s *sessionState) pinModel() string {

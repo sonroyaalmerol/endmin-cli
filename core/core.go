@@ -99,6 +99,8 @@ type Core struct {
 	closed   bool
 	accounts map[string]string
 	notices  *base.Bus[RunNotice]
+	// stopFollow ends the runs following settings changes.
+	stopFollow func()
 
 	restoreMu sync.Mutex
 
@@ -259,10 +261,24 @@ func (c *Core) accountChoice(provider string) string {
 	return c.accounts[provider]
 }
 
-func (c *Core) accountsSnapshot() map[string]string {
+// Accounts are the accounts chosen for runs, by provider, where one other
+// than the default is.
+func (c *Core) Accounts() map[string]string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return maps.Clone(c.accounts)
+}
+
+// ContextWindow is the context window of model as the settings or models.dev
+// know it; zero when neither does.
+func (c *Core) ContextWindow(model string) int64 {
+	cfg := spec.ModelConfig{}
+	if c.opts.settings != nil {
+		if live, err := c.modelConfig(); err == nil {
+			cfg = live
+		}
+	}
+	return int64(agent.ContextWindow(cfg, model))
 }
 
 func (c *Core) UseAccount(provider, account string) error {
@@ -406,7 +422,17 @@ func New(opts ...Option) (*Core, error) {
 		c.metricsOpened = true
 		c.metrics = metrics.NewCollector(metrics.WithPricing(cfg.pricing), metrics.WithRunWriter(c.metricsStore))
 	}
+	if cfg.settings != nil {
+		c.stopFollow = cfg.settings.OnChange(c.settingsChanged)
+	}
 	return c, nil
+}
+
+// settingsChanged has every run follow the settings as they are now.
+func (c *Core) settingsChanged() {
+	for _, run := range c.Runs() {
+		run.host.followSoon()
+	}
 }
 
 // Metrics returns the collector that records token, cost and runtime telemetry.
@@ -577,7 +603,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		Pricing:       c.opts.pricing,
 	}
 	hostOpts.GitHub = c.opts.gitHub
-	hostOpts.Accounts = c.accountsSnapshot()
+	hostOpts.Accounts = c.Accounts()
 	if c.opts.previews != nil {
 		hostOpts.Previews = c.opts.previews.For(run.id, append([]string{cwd}, addDirs...))
 	}
@@ -989,6 +1015,9 @@ func (c *Core) Close(ctx context.Context) error {
 	}
 	c.closed = true
 	c.tidier.stop()
+	if c.stopFollow != nil {
+		c.stopFollow()
+	}
 	runs := make([]*Run, 0, len(c.runs))
 	for _, run := range c.runs {
 		runs = append(runs, run)

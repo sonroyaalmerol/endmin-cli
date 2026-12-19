@@ -481,7 +481,7 @@ func (h *Host) observe(event agent.Event) {
 	if event.SessionID != "" && event.SessionID != h.SessionID() {
 		return
 	}
-	if h.meter.observe(event, time.Now()) {
+	if h.meter.observe(event, h.sess.desiredModel(), time.Now()) {
 		h.statusChanged()
 	}
 	h.notePermission(event)

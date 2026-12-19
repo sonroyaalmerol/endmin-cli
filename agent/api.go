@@ -305,17 +305,11 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 	options := APIOptions{
 		// The runtime this agent runs in gates its prompts, and the bridge its
 		// tool results.
-		Client:  client,
-		Models:  models,
-		Default: b.defaultModel(models),
-		Logger:  env.Logger,
-		ContextWindow: func(model string) int {
-			if size := cfg.ContextWindowFor(model); size > 0 {
-				return size
-			}
-			m, _ := modelsdev.Default().Key(model)
-			return m.Context
-		},
+		Client:         client,
+		Models:         models,
+		Default:        b.defaultModel(models),
+		Logger:         env.Logger,
+		ContextWindow:  func(model string) int { return ContextWindow(cfg, model) },
 		CacheRetention: cfg.CacheRetentionFor,
 		CacheTTL:       cfg.CacheTTLFor,
 		AssumeCache:    cfg.AssumesPromptCache,
@@ -334,6 +328,16 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 		Starter:      starter,
 		ProviderName: apiProviderName,
 	}, nil
+}
+
+// ContextWindow is the context window of model: as the settings set it, or
+// as models.dev knows it; zero when neither does.
+func ContextWindow(cfg spec.ModelConfig, model string) int {
+	if size := cfg.ContextWindowFor(model); size > 0 {
+		return size
+	}
+	m, _ := modelsdev.Default().Key(model)
+	return m.Context
 }
 
 // apiModels is the sorted union of every allowed API provider's models, written

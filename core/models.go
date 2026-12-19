@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -108,6 +109,94 @@ func (h *Host) PinModel(id string) bool {
 
 func (h *Host) UnpinModel() {
 	h.sess.setPin("")
+	h.followSoon()
+}
+
+// ModelStatus is which models a run works with, as the run has them when
+// asked.
+type ModelStatus struct {
+	// Current is the model of the open session.
+	Current string `json:"current,omitempty"`
+	// Primary leads the main thread: the pinned model, or else the first
+	// usable one of the primary pool.
+	Primary string `json:"primary,omitempty"`
+	Pinned  string `json:"pinned,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+	// EffortSet says the run chose Effort itself; otherwise it follows the
+	// default in the settings.
+	EffortSet bool `json:"effortSet,omitempty"`
+	// Worker is the model the latest worker ran on.
+	Worker string `json:"worker,omitempty"`
+	// Accounts are the accounts the run uses, by provider, where it uses
+	// one other than the default.
+	Accounts map[string]string `json:"accounts,omitempty"`
+}
+
+func (h *Host) modelStatus() ModelStatus {
+	status := h.sess.modelStatus()
+	status.Worker = h.vitals.workerModel()
+	status.Accounts = h.accountChoices()
+	status.Primary = status.Pinned
+	if status.Primary == "" {
+		for _, model := range h.normalizeModels(h.models().Chain(spec.Primary)) {
+			if ok, _ := h.ledger.Usable(model); ok {
+				status.Primary = model
+				break
+			}
+		}
+	}
+	if status.Primary == "" {
+		status.Primary = status.Current
+	}
+	return status
+}
+
+// contextWindow is the window of model as the settings or models.dev know
+// it, or as its agent last reported it.
+func (h *Host) contextWindow(model string) int64 {
+	if model == "" {
+		return 0
+	}
+	if size := agent.ContextWindow(h.models(), model); size > 0 {
+		return int64(size)
+	}
+	return h.meter.reportedWindow(model)
+}
+
+// followSoon brings the open session in line with the pin and the settings as
+// soon as no turn runs, so that a change shows at once rather than at the next
+// turn. It queues nothing when nothing would change.
+func (h *Host) followSoon() {
+	h.statusChanged()
+	if !h.wouldFollow() {
+		return
+	}
+	if !h.following.CompareAndSwap(false, true) {
+		return
+	}
+	h.enqueue(queueItem{do: func(ctx context.Context) error {
+		h.following.Store(false)
+		session, err := h.sess.currentSession()
+		if err != nil {
+			return nil
+		}
+		if next := h.followSettings(ctx, session); next != session {
+			h.queue.setActive(next)
+		}
+		return nil
+	}})
+}
+
+// wouldFollow says whether followSettings would change the open session.
+func (h *Host) wouldFollow() bool {
+	session, err := h.sess.currentSession()
+	if err != nil {
+		return false
+	}
+	if want := h.sess.desiredEffort(); want != "" && want != session.Effort() {
+		return true
+	}
+	return h.sess.poolDiffers(h.primaryList())
 }
 
 // primaryList is the model pool for the main thread: the configured primary
