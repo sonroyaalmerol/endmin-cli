@@ -44,6 +44,17 @@ var layers = map[string][]string{
 	"internal/ui/web":           {"internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
 	"internal/ui/daemon/wire":   {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
 	"internal/ui/daemon/client": {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
+	"internal/llm/metrics":      {"internal/", "agent", "core", "acp"},
+	"internal/llm/failover":     {"internal/llm/classifier", "internal/llm/toolloop", "internal/llm/mcp"},
+	"internal/llm/mcp":          {"internal/llm/classifier", "internal/llm/failover", "internal/llm/toolloop"},
+	"internal/llm/classifier":   {"internal/llm/toolloop", "internal/llm/mcp"},
+	"internal/llm/toolloop":     {"internal/llm/classifier"},
+	"internal/memory/hindsight": {"internal/memory", "internal/workflow", "agent", "core"},
+	"internal/edit/codecheck":   {"internal/llm", "internal/workflow", "agent", "core"},
+}
+
+var allowed = map[string][]string{
+	"internal/llm/metrics": {"internal/spec"},
 }
 
 func TestPackagesAreDescribedAndPointOneWay(t *testing.T) {
@@ -71,19 +82,8 @@ func TestPackagesAreDescribedAndPointOneWay(t *testing.T) {
 			t.Errorf("%s needs a comment that says what it is for, starting with \"Package %s\"; it has %q", path, pkg.Name, pkg.Doc)
 		}
 		for layer, forbidden := range layers {
-			if !within(path, layer) {
-				continue
-			}
-			for _, imported := range pkg.Imports {
-				target, ours := strings.CutPrefix(imported, module)
-				if !ours || within(target, layer) {
-					continue
-				}
-				for _, above := range forbidden {
-					if within(target, strings.TrimSuffix(above, "/")) {
-						t.Errorf("%s imports %s; %s is what others build on and must not", path, target, layer)
-					}
-				}
+			if within(path, layer) {
+				checkImportsOutsideLayer(t, path, layer, forbidden, pkg.Imports)
 			}
 		}
 	}
@@ -111,12 +111,10 @@ func TestLayersNamePackagesThatExist(t *testing.T) {
 		}
 		return false
 	}
-	for layer := range layers {
+	for layer, forbidden := range layers {
 		if !exists(layer) {
 			t.Errorf("layer %q names no package", layer)
 		}
-	}
-	for layer, forbidden := range layers {
 		for _, above := range forbidden {
 			name := strings.TrimSuffix(above, "/")
 			if name == "internal" || name == "acp" || name == "agent" || name == "core" {
@@ -127,6 +125,40 @@ func TestLayersNamePackagesThatExist(t *testing.T) {
 			}
 		}
 	}
+	for layer, exceptions := range allowed {
+		if !exists(layer) {
+			t.Errorf("layer %q allows packages but names no package", layer)
+		}
+		for _, exception := range exceptions {
+			if !exists(exception) {
+				t.Errorf("layer %q allows %q, which names no package", layer, exception)
+			}
+		}
+	}
+}
+
+func checkImportsOutsideLayer(t *testing.T, path, layer string, forbidden, imports []string) {
+	t.Helper()
+	for _, imported := range imports {
+		target, ok := strings.CutPrefix(imported, module)
+		if !ok || within(target, layer) || permittedImport(layer, target) {
+			continue
+		}
+		for _, above := range forbidden {
+			if within(target, strings.TrimSuffix(above, "/")) {
+				t.Errorf("%s imports %s; %s is what others build on and must not", path, target, layer)
+			}
+		}
+	}
+}
+
+func permittedImport(layer, target string) bool {
+	for _, exception := range allowed[layer] {
+		if within(target, exception) {
+			return true
+		}
+	}
+	return false
 }
 
 func within(path, parent string) bool {
