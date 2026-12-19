@@ -325,3 +325,22 @@ func BenchmarkSame(b *testing.B) {
 		b.Fatalf("Same allocations per comparison = %v, want 0", allocs)
 	}
 }
+
+func TestGrowthAfterReplacement(t *testing.T) {
+	s := view.NewScreen()
+	add := view.Patch{Op: view.Add, Slot: view.Log, Nodes: []view.Node{{ID: "a", Children: []view.Node{{ID: "a/b", Text: "new"}}}}}
+	s.Apply(add)
+	s.Apply(view.Patch{Op: view.Grow, ID: "a", Text: "old"})
+	s.Apply(view.Patch{Op: view.Head, ID: "a", Nodes: []view.Node{{ID: "a", Text: "new"}}})
+	s.Apply(view.Patch{Op: view.Grow, ID: "a", Text: "!"})
+	if got := s.Find("a").Text; got != "new!" {
+		t.Fatalf("header text = %q", got)
+	}
+	s.Apply(view.Patch{Op: view.Grow, ID: "a/b", Text: "!"})
+	s.Apply(view.Patch{Op: view.Drop, ID: "a"})
+	s.Apply(view.Patch{Op: view.Add, Slot: view.Log, Nodes: []view.Node{{ID: "a", Children: []view.Node{{ID: "a/b", Text: "next"}}}}})
+	s.Apply(view.Patch{Op: view.Grow, ID: "a/b", Text: "!"})
+	if got := s.Find("a/b").Text; got != "next!" {
+		t.Fatalf("child text = %q", got)
+	}
+}

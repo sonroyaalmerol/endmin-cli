@@ -28,10 +28,10 @@ func NewScreen() *Screen {
 func (s *Screen) Apply(p Patch) bool {
 	switch p.Op {
 	case Put:
+		s.forget(s.Slots[p.Slot])
 		s.Slots[p.Slot] = Clone(p.Nodes)
 		if p.Slot == Log {
 			s.index(0)
-			clear(s.grown)
 		}
 	case Add:
 		if p.ID != "" {
@@ -47,11 +47,13 @@ func (s *Screen) Apply(p Patch) bool {
 		}
 	case Swap:
 		if node := s.Find(p.ID); node != nil && len(p.Nodes) == 1 {
+			delete(s.grown, node.ID)
+			s.forget(node.Children)
 			*node = Clone(p.Nodes)[0]
-			delete(s.grown, p.ID)
 		}
 	case Head:
 		if node := s.Find(p.ID); node != nil && len(p.Nodes) == 1 {
+			delete(s.grown, node.ID)
 			children := node.Children
 			*node = p.Nodes[0]
 			node.Children = children
@@ -69,7 +71,10 @@ func (s *Screen) Apply(p Patch) bool {
 			node.Text = text.String()
 		}
 	case Drop:
-		delete(s.grown, p.ID)
+		if node := s.Find(p.ID); node != nil {
+			delete(s.grown, node.ID)
+			s.forget(node.Children)
+		}
 		if parent, _, nested := cutLast(p.ID); nested {
 			if node := s.Find(parent); node != nil {
 				node.Children = slices.DeleteFunc(node.Children, func(n Node) bool { return n.ID == p.ID })
@@ -80,7 +85,6 @@ func (s *Screen) Apply(p Patch) bool {
 			if at := slices.IndexFunc(nodes, func(n Node) bool { return n.ID == p.ID }); at >= 0 {
 				s.Slots[slot] = slices.Delete(nodes, at, at+1)
 				if slot == Log {
-					s.at = map[string]int{}
 					s.index(0)
 				}
 			}
@@ -106,6 +110,18 @@ func Clone(nodes []Node) []Node {
 		}
 	}
 	return out
+}
+
+// Replacing a subtree also retires the builders of its children. Their
+// IDs may be reused with different text of exactly the same length.
+func (s *Screen) forget(nodes []Node) {
+	for i := range nodes {
+		if len(s.grown) == 0 {
+			return
+		}
+		delete(s.grown, nodes[i].ID)
+		s.forget(nodes[i].Children)
+	}
 }
 
 func write(b *strings.Builder, text string) {
