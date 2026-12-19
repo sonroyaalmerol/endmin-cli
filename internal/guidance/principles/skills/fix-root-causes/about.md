@@ -1,1 +1,1 @@
-Apply when debugging. Trace each symptom back to the first place the system went wrong and fix it there. A guard is a fix only when the state it handles is legitimate.
+Apply when debugging. Vary load, timing or failure points to expose hidden bugs. Trace the first wrong decision. For slow or memory-heavy paths, measure before and after.
