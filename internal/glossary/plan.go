@@ -523,11 +523,11 @@ func (s *source) texts(ctx context.Context, req Request, plan *Plan, after map[s
 		return s.files[file]
 	}
 	for _, file := range slices.Sorted(maps.Keys(s.files)) {
-		data := current(file)
-		if generated.Match(data[:min(len(data), 2048)]) || !InScope(req.Scope, file) {
+		contents := current(file)
+		if generated.Match(contents[:min(len(contents), 2048)]) || !InScope(req.Scope, file) {
 			continue
 		}
-		_, fset, tree, err := declared(file, data)
+		_, fset, tree, err := declared(file, contents)
 		if err != nil {
 			continue
 		}
@@ -537,7 +537,7 @@ func (s *source) texts(ctx context.Context, req Request, plan *Plan, after map[s
 					continue
 				}
 				start := fset.PositionFor(c.Pos(), false).Offset
-				look(file, data, start, start+len(c.Text))
+				look(file, contents, start, start+len(c.Text))
 			}
 		}
 		ast.Inspect(tree, func(node ast.Node) bool {
@@ -565,27 +565,23 @@ func (s *source) texts(ctx context.Context, req Request, plan *Plan, after map[s
 	changedLines := map[string]bool{}
 	left := 0
 	for _, at := range spots {
+		if at.text >= 0 && chosen[at.text] == Keep {
+			left++
+			continue
+		}
+		document := docs[at.file]
+		if document == nil {
+			document = current(at.file)
+		}
 		if at.text >= 0 {
-			if chosen[at.text] == Keep {
-				left++
-				continue
-			}
 			if len(req.Swaps) > 1 {
-				data := current(at.file)
-				if docs[at.file] != nil {
-					data = docs[at.file]
-				}
-				one := find(base.View(data[at.edit.start:at.edit.end]), req.Swaps[chosen[at.text]:chosen[at.text]+1], true)
+				one := find(base.View(document[at.edit.start:at.edit.end]), req.Swaps[chosen[at.text]:chosen[at.text]+1], true)
 				if len(one) != 1 {
 					continue
 				}
 				at.edit.text = one[0].text
 			}
-			data := current(at.file)
-			if docs[at.file] != nil {
-				data = docs[at.file]
-			}
-			at.edit = withArticle(data, at.edit)
+			at.edit = withArticle(document, at.edit)
 		}
 		if taken[at.file] == nil {
 			taken[at.file] = map[int]bool{}
@@ -593,11 +589,7 @@ func (s *source) texts(ctx context.Context, req Request, plan *Plan, after map[s
 		if !taken[at.file][at.edit.start] {
 			taken[at.file][at.edit.start] = true
 			edits[at.file] = append(edits[at.file], at.edit)
-			data := docs[at.file]
-			if data == nil {
-				data = current(at.file)
-			}
-			changedLines[fmt.Sprint(at.file, bytes.Count(data[:at.edit.start], []byte("\n")))] = true
+			changedLines[fmt.Sprint(at.file, bytes.Count(document[:at.edit.start], []byte("\n")))] = true
 		}
 	}
 	plan.Lines = len(changedLines)
