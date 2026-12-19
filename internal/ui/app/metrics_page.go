@@ -6,25 +6,9 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
-
-const (
-	metricsTabOverview = iota
-	metricsTabTokens
-	metricsTabLatency
-	metricsTabTools
-	metricsTabInsights
-	metricsTabCount
-)
-
-var metricsTabs = [metricsTabCount]string{
-	"1 Overview",
-	"2 Tokens & Cache",
-	"3 Latency & Context",
-	"4 Tools & Reliability",
-	"5 Insights (all projects)",
-}
 
 const metricsTickEvery = time.Second
 
@@ -63,16 +47,11 @@ type storedMetrics struct {
 	envelopes []metrics.Envelope
 }
 
-type metricsSection struct {
-	title string
-	nodes []view.Node
-}
-
 const maxCachedRuns = 8
 
 type metricsPage struct {
 	source    MetricsSource
-	tab       int
+	tab       dashboard.Tab
 	scopes    []metricsScope
 	scopeIdx  int
 	stored    []string
@@ -231,7 +210,7 @@ func (p *metricsPage) refresh() Cmd {
 	p.stored = nil
 	p.storedErr = nil
 	p.insights, p.insightsErr = nil, nil
-	if p.tab == metricsTabInsights {
+	if p.tab == dashboard.Insights {
 		return Batch(p.loadStoredRuns(), p.loadInsights())
 	}
 	return p.loadStoredRuns()
@@ -283,268 +262,73 @@ func (p *metricsPage) resolve() (metrics.MetricsSnapshot, []metrics.Envelope, st
 	}
 }
 
-func (p *metricsPage) overviewSections(snap metrics.MetricsSnapshot, envelopes []metrics.Envelope) []metricsSection {
-	t := snap.Totals
-	priced := t.Cost.Total > 0 || t.Cost.CacheSavings > 0
-	totalTokens := t.PromptTokens + t.CompletionTokens
-	failRate := 0.0
-	if t.Calls > 0 {
-		failRate = float64(t.FailedCalls) / float64(t.Calls)
+type metricsInsightsMsg struct {
+	insights metrics.Insights
+	err      error
+}
+
+func (p *metricsPage) loadInsights() Cmd {
+	if p.source == nil || p.insightsLoading {
+		return nil
 	}
-	kpi := []string{
-		fmt.Sprintf("Tokens %s (in %s · out %s · cache read %s)",
-			formatTokens(totalTokens), formatTokens(t.UncachedInputTokens), formatTokens(t.CompletionTokens), formatTokens(t.CacheReadTokens)),
-		fmt.Sprintf("Cost %s · cache savings %s",
-			formatUSD(t.Cost.Total, priced), formatUSD(t.Cost.CacheSavings, priced)),
-		fmt.Sprintf("Calls %d · fail rate %s · %.1f tok/s", t.Calls, formatPercent(failRate), t.TokensPerSecond),
-		fmt.Sprintf("Cache hit %s · peak context %s", formatPercent(t.CacheHitRatio), formatTokens(t.PeakContextTokens)),
-	}
-	tokenMix := []barItem{
-		{Label: "uncached input", Value: float64(t.UncachedInputTokens)},
-		{Label: "cache read", Value: float64(t.CacheReadTokens)},
-		{Label: "cache write", Value: float64(t.CacheWriteTokens)},
-		{Label: "output", Value: float64(t.CompletionTokens)},
-		{Label: "reasoning", Value: float64(t.ReasoningTokens)},
-	}
-	var modelSection metricsSection
-	if priced {
-		items := aggregateCounters(snap.Counters, metrics.NameCost, func(a metrics.Attrs) string { return metricModelLabel(a) })
-		modelSection = metricsSection{
-			title: "Cost by model — endmin.gen_ai.cost",
-			nodes: bars(items, func(v float64) string { return formatUSD(v, true) }),
-		}
-	} else {
-		items := aggregateCounters(snap.Counters, metrics.NameTokenUsage, func(a metrics.Attrs) string { return metricModelLabel(a) })
-		modelSection = metricsSection{
-			title: "Tokens by model — gen_ai.client.token.usage",
-			nodes: bars(items, formatTokensFloat),
-		}
-	}
-	return []metricsSection{
-		{title: "Overview", nodes: says(kpi...)},
-		{
-			title: "Token mix — gen_ai.client.token.usage",
-			nodes: bars(tokenMix, formatTokensFloat),
-		},
-		modelSection,
-		{
-			title: "Per-call token volume",
-			nodes: spark(callVolumeSeries(envelopes), formatTokensFloat),
-		},
+	p.insightsLoading = true
+	source := p.source
+	return func() Msg {
+		history, err := source.MetricHistory(time.Time{})
+		return metricsInsightsMsg{insights: metrics.BuildInsights(history), err: err}
 	}
 }
 
-func (p *metricsPage) tokenSections(snap metrics.MetricsSnapshot) []metricsSection {
-	t := snap.Totals
-	priced := t.Cost.Total > 0 || t.Cost.CacheSavings > 0
-	byModel := aggregateCounters(snap.Counters, metrics.NameTokenUsage, func(a metrics.Attrs) string { return metricModelLabel(a) })
-	byStage := aggregateCounters(snap.Counters, metrics.NameTokenUsage, func(a metrics.Attrs) string { return stageLabel(a) })
-	tiers := []barItem{
-		{Label: "cache_read", Value: float64(t.CacheReadTokens)},
-		{Label: "cache_write_5m", Value: float64(t.CacheWrite5mTokens)},
-		{Label: "cache_write_1h", Value: float64(t.CacheWrite1hTokens)},
-		{Label: "uncached", Value: float64(t.UncachedInputTokens)},
-	}
-	transitions := aggregateCounters(snap.Counters, metrics.NameCacheTransitions, func(a metrics.Attrs) string {
-		if a.CacheTransition == "" {
-			return "unknown"
-		}
-		return a.CacheTransition
-	})
-	wasted := []string{
-		fmt.Sprintf("tokens %s · cost %s", formatTokens(t.WastedTokens), formatUSD(t.WastedCostUSD, priced)),
-	}
-	var components, serviceTier metricsSection
-	if priced {
-		components = metricsSection{
-			title: "Cost by component — endmin.gen_ai.cost",
-			nodes: bars(aggregateCounters(snap.Counters, metrics.NameCost, func(a metrics.Attrs) string {
-				if a.CostComponent == "" {
-					return "unknown"
-				}
-				return a.CostComponent
-			}), func(v float64) string { return formatUSD(v, true) }),
-		}
-		serviceTier = metricsSection{
-			title: "Cost by tier — endmin.gen_ai.cost",
-			nodes: bars(aggregateCounters(snap.Counters, metrics.NameCost, func(a metrics.Attrs) string {
-				if a.ServiceTier == "" {
-					return "standard"
-				}
-				return a.ServiceTier
-			}), func(v float64) string { return formatUSD(v, true) }),
-		}
-	} else {
-		components = metricsSection{title: "Cost by component — endmin.gen_ai.cost", nodes: says(formatUSD(0, false))}
-		serviceTier = metricsSection{title: "Cost by tier — endmin.gen_ai.cost", nodes: says(formatUSD(0, false))}
-	}
-	savings := []string{formatUSD(t.Cost.CacheSavings, priced)}
-	return []metricsSection{
-		{
-			title: "Tokens by model — gen_ai.client.token.usage",
-			nodes: bars(byModel, formatTokensFloat),
-		},
-		{
-			title: "Tokens by stage — gen_ai.client.token.usage",
-			nodes: bars(byStage, formatTokensFloat),
-		},
-		{
-			title: "Cache tiers",
-			nodes: bars(tiers, formatTokensFloat),
-		},
-		{
-			title: "Cache transitions — endmin.gen_ai.cache.transitions",
-			nodes: bars(transitions, formatCountFloat),
-		},
-		{title: "Wasted — endmin.gen_ai.wasted_tokens", nodes: says(wasted...)},
-		components,
-		serviceTier,
-		{title: "Cache savings — endmin.gen_ai.cost.cache_savings", nodes: says(savings...)},
-	}
+func (p *metricsPage) applyInsights(msg metricsInsightsMsg) {
+	p.insightsLoading = false
+	p.insights, p.insightsErr = &msg.insights, msg.err
 }
 
-func (p *metricsPage) latencySections(snap metrics.MetricsSnapshot, envelopes []metrics.Envelope) []metricsSection {
-	samples := metrics.ExtractCallSamples(envelopes)
-	fill := make([]float64, 0, len(samples))
-	ttft := make([]float64, 0, len(samples))
-	durations := make([]float64, 0, len(samples))
-	for _, s := range samples {
-		fill = append(fill, s.ContextFillRatio)
-		if s.TTFT > 0 {
-			ttft = append(ttft, s.TTFT.Seconds())
-		}
-		durations = append(durations, s.Duration.Seconds())
+func (p *metricsPage) insightsNodes() []view.Node {
+	switch {
+	case p.insightsErr != nil:
+		return []view.Node{text(view.Warning, "metrics history unavailable: "+p.insightsErr.Error())}
+	case p.insights == nil:
+		return []view.Node{text(view.Muted, "reading the metrics history of every project…")}
+	case p.insights.Units == 0:
+		return []view.Node{text(view.Muted, "no metrics history yet: it fills as runs and sessions work")}
 	}
-	compactions := aggregateCounters(snap.Counters, metrics.NameCompactions, func(a metrics.Attrs) string {
-		if a.CompactionTrigger == "" {
-			return "unknown"
+	in := *p.insights
+	out := []view.Node{text(view.Dim, fmt.Sprintf("All projects · %d runs and sessions · %s to %s · kept for storage.keep_metrics",
+		in.Units, in.Since.Local().Format(time.DateOnly), in.Until.Local().Format(time.DateOnly)))}
+	return append(out, dashboard.History(in)...)
+}
+
+// nodes is the page: its sections, and what can be done there.
+func (p *metricsPage) nodes() []view.Node {
+	tabs := view.Node{ID: "metrics", Kind: view.Block, Label: "Token & cost metrics", Detail: p.scope().label}
+	for i, name := range dashboard.Tabs {
+		tone := view.Dim
+		if dashboard.Tab(i) == p.tab {
+			tone = view.Accent
 		}
-		return a.CompactionTrigger
-	})
-	saved := aggregateCounters(snap.Counters, metrics.NameCompactionTokens, func(a metrics.Attrs) string {
-		if a.CompactionTrigger == "" {
-			return "unknown"
-		}
-		return a.CompactionTrigger
-	})
-	return []metricsSection{
-		{
-			title: "Context fill — endmin.gen_ai.context.fill_ratio",
-			nodes: append(
-				spark(fill, func(v float64) string { return formatPercent(v) }),
-				says(histogramSummary(snap.Histograms, metrics.NameContextFillRatio, histogramFormatter(metrics.NameContextFillRatio)))...),
-		},
-		{
-			title: "Time to first token — gen_ai.server.time_to_first_token",
-			nodes: append(
-				spark(ttft, formatSeconds),
-				says(histogramSummary(snap.Histograms, metrics.NameTimeToFirstToken, histogramFormatter(metrics.NameTimeToFirstToken)))...),
-		},
-		{
-			title: "Call duration — gen_ai.client.operation.duration",
-			nodes: append(
-				spark(durations, formatSeconds),
-				says(histogramSummary(snap.Histograms, metrics.NameOperationDuration, histogramFormatter(metrics.NameOperationDuration)))...),
-		},
-		{
-			title: "Time per output token — gen_ai.server.time_per_output_token",
-			nodes: says(histogramSummary(snap.Histograms, metrics.NameTimePerOutputToken, histogramFormatter(metrics.NameTimePerOutputToken))),
-		},
-		{
-			title: "Compactions — endmin.gen_ai.compactions",
-			nodes: bars(compactions, formatCountFloat),
-		},
-		{
-			title: "Compaction tokens saved — endmin.gen_ai.compaction.tokens_saved",
-			nodes: bars(saved, formatTokensFloat),
-		},
+		tabs.Children = append(tabs.Children, view.Node{Kind: view.Text, Text: name, Tone: tone, Do: doMetrics + itoa(i+1)})
+		tabs.Actions = append(tabs.Actions, view.Action{Do: doMetrics + itoa(i+1), Key: itoa(i + 1)})
 	}
-}
-
-func (p *metricsPage) toolSections(snap metrics.MetricsSnapshot) []metricsSection {
-	t := snap.Totals
-	statuses := aggregateCounters(snap.Counters, metrics.NameToolCalls, func(a metrics.Attrs) string {
-		if a.ToolStatus == "" {
-			return "ok"
-		}
-		return a.ToolStatus
-	})
-	retries := aggregateCounters(snap.Counters, metrics.NameRetries, func(a metrics.Attrs) string {
-		if a.RetryReason == "" {
-			return "unknown"
-		}
-		return a.RetryReason
-	})
-	failovers := aggregateCounters(snap.Counters, metrics.NameFailovers, func(a metrics.Attrs) string {
-		label := metricModelLabel(a)
-		if a.RetryReason != "" {
-			label += " (" + a.RetryReason + ")"
-		}
-		return label
-	})
-	return []metricsSection{
-		{
-			title: "Tool calls — endmin.gen_ai.tool_calls",
-			nodes: bars(statuses, formatCountFloat),
-		},
-		{
-			title: "Tool duration — endmin.gen_ai.tool_duration",
-			nodes: says(histogramSummary(snap.Histograms, metrics.NameToolDuration, histogramFormatter(metrics.NameToolDuration))),
-		},
-		{
-			title: "Tool result bytes — endmin.gen_ai.tool_result_bytes",
-			nodes: says(histogramSummary(snap.Histograms, metrics.NameToolResultBytes, histogramFormatter(metrics.NameToolResultBytes))),
-		},
-		{
-			title: "Turns — endmin.gen_ai.turns",
-			nodes: says(fmt.Sprintf("%d turns", t.Turns)),
-		},
-		{
-			title: "Retries — endmin.gen_ai.retries",
-			nodes: bars(retries, formatCountFloat),
-		},
-		{
-			title: "Retry wait — endmin.gen_ai.retry.wait_duration",
-			nodes: says(histogramSummary(snap.Histograms, metrics.NameRetryWaitDuration, histogramFormatter(metrics.NameRetryWaitDuration))),
-		},
-		{
-			title: "Failovers — endmin.gen_ai.failovers",
-			nodes: bars(failovers, formatCountFloat),
-		},
+	tabs.Children = []view.Node{{Kind: view.Row, Children: tabs.Children}}
+	tabs.Actions = append(tabs.Actions,
+		view.Action{Do: doMetrics + "next", Key: "tab", Label: "next tab"},
+		view.Action{Do: doMetrics + "scope", Key: "s", Label: "scope"},
+		view.Action{Do: doMetrics + "refresh", Key: "r", Label: "refresh"},
+		view.Action{Do: doMetrics + "close", Key: "esc", Label: "close"})
+	out := []view.Node{tabs}
+	if p.tab == dashboard.Insights {
+		return append(out, p.insightsNodes()...)
 	}
-}
-
-func callVolumeSeries(envelopes []metrics.Envelope) []float64 {
-	samples := metrics.ExtractCallSamples(envelopes)
-	out := make([]float64, 0, len(samples))
-	for _, s := range samples {
-		out = append(out, float64(s.PromptTokens+s.CompletionTokens))
+	if p.storedErr != nil {
+		out = append(out, text(view.Warning, "stored runs unavailable: "+p.storedErr.Error()))
 	}
-	return out
-}
-
-func metricModelLabel(a metrics.Attrs) string {
-	if a.RequestModel == "" {
-		return "unknown"
+	snap, envelopes, placeholder := p.resolve()
+	if placeholder == "" && snap.Totals.Calls == 0 && len(envelopes) == 0 {
+		placeholder = "no calls recorded yet for this scope"
 	}
-	return a.RequestModel
-}
-
-func stageLabel(a metrics.Attrs) string {
-	if a.Stage == "" {
-		return "default"
+	if placeholder != "" {
+		return append(out, text(view.Muted, placeholder))
 	}
-	return a.Stage
-}
-
-func formatTokensFloat(v float64) string {
-	return formatTokens(int64(v))
-}
-
-func formatCountFloat(v float64) string {
-	return fmt.Sprintf("%.0f", v)
-}
-
-func formatSeconds(v float64) string {
-	return formatDuration(time.Duration(v * float64(time.Second)))
+	return append(out, dashboard.Blocks(p.tab, snap, envelopes)...)
 }

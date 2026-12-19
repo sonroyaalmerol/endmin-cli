@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -141,7 +142,7 @@ func (a *App) daemonStatused(msg daemonStatusMsg) Cmd {
 	}
 	add("Version", st.Version)
 	if !st.StartedAt.IsZero() {
-		add("Uptime", formatDuration(a.currentTime().Sub(st.StartedAt)))
+		add("Uptime", dashboard.Duration(a.currentTime().Sub(st.StartedAt)))
 	}
 	add("Agent dir", st.AgentDir)
 	add("Socket", st.Socket)

@@ -1,4 +1,4 @@
-package app
+package dashboard
 
 import (
 	"fmt"
@@ -7,15 +7,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
-// Chart constructors need a minimum canvas; below it they render a compact
-// numeric list instead so zero or tiny sizes never panic.
-const (
-	chartMinWidth  = 10
-	chartMinHeight = 3
-	chartMaxBars   = 8
-)
+const chartMaxBars = 8
 
 // barItem is one labelled bar of a metric breakdown.
 type barItem struct {
@@ -23,8 +18,8 @@ type barItem struct {
 	Value float64
 }
 
-// formatTokens renders a token count compactly: 950, 1.2k, 3.4M.
-func formatTokens(n int64) string {
+// Tokens renders a token count compactly: 950, 1.2k, 3.4M.
+func Tokens(n int64) string {
 	if n < 0 {
 		n = 0
 	}
@@ -37,8 +32,8 @@ func formatTokens(n int64) string {
 	return trimZero(fmt.Sprintf("%.1fM", float64(n)/1_000_000))
 }
 
-// formatDuration renders a duration at human scale: 45ms, 1.2s, 2m5s.
-func formatDuration(d time.Duration) string {
+// Duration renders a duration at human scale: 45ms, 1.2s, 2m5s.
+func Duration(d time.Duration) string {
 	if d < 0 {
 		d = 0
 	}
@@ -175,8 +170,53 @@ func histogramFormatter(name string) func(float64) string {
 	case metrics.NameTimePerOutputToken:
 		return func(v float64) string { return trimZero(fmt.Sprintf("%.1fms", v*1000)) }
 	default:
-		return func(v float64) string { return formatDuration(time.Duration(v * float64(time.Second))) }
+		return func(v float64) string { return Duration(time.Duration(v * float64(time.Second))) }
 	}
 }
 
 func trimZero(s string) string { return strings.Replace(s, ".0", "", 1) }
+func says(lines ...string) []view.Node {
+	out := make([]view.Node, len(lines))
+	for i, line := range lines {
+		out[i] = view.Node{Kind: view.Text, Tone: view.Plain, Text: line}
+	}
+	return out
+}
+
+func bars(items []barItem, format func(float64) string) []view.Node {
+	if len(items) == 0 {
+		return []view.Node{{Kind: view.Text, Tone: view.Muted, Text: "no data"}}
+	}
+	node := view.Node{Kind: view.Chart}
+	for _, item := range topBars(items) {
+		node.Points = append(node.Points, view.Point{Label: item.Label, Value: item.Value, Text: format(item.Value)})
+	}
+	return []view.Node{node}
+}
+
+// maxSpark is how many of the last calls a line of them shows.
+const maxSpark = 200
+
+func spark(values []float64, format func(float64) string) []view.Node {
+	if len(values) == 0 {
+		return []view.Node{{Kind: view.Text, Tone: view.Muted, Text: "no data"}}
+	}
+	node := view.Node{Kind: view.Spark}
+	for _, value := range values[max(len(values)-maxSpark, 0):] {
+		node.Points = append(node.Points, view.Point{Value: value, Text: format(value)})
+	}
+	return []view.Node{node}
+}
+
+// Quantity writes a count short: 950, 12.5k, 3.2M.
+func Quantity(n float64) string {
+	switch {
+	case n >= 1e9:
+		return trimZero(fmt.Sprintf("%.1f", n/1e9)) + "B"
+	case n >= 1e6:
+		return trimZero(fmt.Sprintf("%.1f", n/1e6)) + "M"
+	case n >= 1e4:
+		return trimZero(fmt.Sprintf("%.1f", n/1e3)) + "k"
+	}
+	return fmt.Sprintf("%.0f", math.Round(n))
+}

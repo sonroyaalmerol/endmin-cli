@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -284,7 +284,7 @@ func meterNode(bucket agent.QuotaBucket, now time.Time) view.Node {
 	}
 	var parts []string
 	if bucket.Limit > 0 {
-		parts = append(parts, fmt.Sprintf("%s of %s %s", formatCount(bucket.Used), formatCount(bucket.Limit), cmp.Or(bucket.Unit, "used")))
+		parts = append(parts, fmt.Sprintf("%s of %s %s", dashboard.Quantity(bucket.Used), dashboard.Quantity(bucket.Limit), cmp.Or(bucket.Unit, "used")))
 	}
 	parts = append(parts, fmt.Sprintf("%d%% left", max(100-used, 0)))
 	parts = append(parts, resetPhrase(bucket, now))
@@ -397,17 +397,4 @@ func money(amount float64, currency string) string {
 		return sign + value
 	}
 	return strings.TrimSpace(value + " " + currency)
-}
-
-// formatCount writes a count short: 950, 12.5k, 3.2M.
-func formatCount(n float64) string {
-	switch {
-	case n >= 1e9:
-		return trimZero(fmt.Sprintf("%.1f", n/1e9)) + "B"
-	case n >= 1e6:
-		return trimZero(fmt.Sprintf("%.1f", n/1e6)) + "M"
-	case n >= 1e4:
-		return trimZero(fmt.Sprintf("%.1f", n/1e3)) + "k"
-	}
-	return fmt.Sprintf("%.0f", math.Round(n))
 }

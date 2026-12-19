@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -276,10 +277,10 @@ func (a *App) footNodes() []view.Node {
 	}
 	used := view.Node{Kind: view.Row}
 	if usage.Input > 0 {
-		used.Children = append(used.Children, text(view.Dim, "↑"+about+formatTokens(usage.Input)))
+		used.Children = append(used.Children, text(view.Dim, "↑"+about+dashboard.Tokens(usage.Input)))
 	}
 	if usage.Output > 0 {
-		used.Children = append(used.Children, text(view.Dim, "↓"+about+formatTokens(usage.Output)))
+		used.Children = append(used.Children, text(view.Dim, "↓"+about+dashboard.Tokens(usage.Output)))
 	}
 	used.Children = append(used.Children, contextNode(usage, about))
 	if activity.Cache.Cold {
@@ -324,7 +325,7 @@ func contextNode(usage core.Usage, about string) view.Node {
 	case percent > 70:
 		tone = view.Warning
 	}
-	return text(tone, fmt.Sprintf("%s%d%%/%s", about, percent, formatTokens(usage.Window)))
+	return text(tone, fmt.Sprintf("%s%d%%/%s", about, percent, dashboard.Tokens(usage.Window)))
 }
 
 // quotaSpans say in plain words what each plan in use has left: the limit

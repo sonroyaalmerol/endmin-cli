@@ -1,5 +1,11 @@
 package app
 
+import (
+	"strconv"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
+)
+
 // openMetricsPage shows the full-screen metrics dashboard on a fresh scope
 // list, loading stored runs in the background.
 func (a *App) openMetricsPage() Cmd {
@@ -61,4 +67,31 @@ func (a *App) metricsRunLoaded(msg metricsRunLoadedMsg) Cmd {
 		return nil
 	}
 	return a.metricsPage.applyRunLoaded(msg)
+}
+
+func (a *App) metricsEvent(do string) Cmd {
+	page := a.metricsPage
+	if page == nil {
+		return nil
+	}
+	switch do {
+	case "close":
+		a.closeMetricsPage()
+	case "next":
+		page.tab = (page.tab + 1) % dashboard.Count
+	case "scope":
+		return page.cycleScope()
+	case "refresh":
+		return page.refresh()
+	default:
+		index, err := strconv.Atoi(do)
+		if err != nil || index < 1 || index > len(dashboard.Tabs) {
+			return nil
+		}
+		page.tab = dashboard.Tab(index - 1)
+	}
+	if page.tab == dashboard.Insights && page.insights == nil {
+		return page.loadInsights()
+	}
+	return nil
 }

@@ -1,4 +1,4 @@
-package app
+package dashboard
 
 import (
 	"testing"
@@ -7,11 +7,11 @@ import (
 )
 
 func TestFormatTokenDurationBytesAndUSD(t *testing.T) {
-	if got := formatTokens(1_200); got != "1.2k" {
-		t.Fatalf("formatTokens(1200) = %q, want 1.2k", got)
+	if got := Tokens(1_200); got != "1.2k" {
+		t.Fatalf("Tokens(1200) = %q, want 1.2k", got)
 	}
-	if got := formatTokens(3_400_000); got != "3.4M" {
-		t.Fatalf("formatTokens(3.4M) = %q, want 3.4M", got)
+	if got := Tokens(3_400_000); got != "3.4M" {
+		t.Fatalf("Tokens(3.4M) = %q, want 3.4M", got)
 	}
 	if got := formatBytes(4096); got != "4.0 KiB" {
 		t.Fatalf("formatBytes(4096) = %q, want 4.0 KiB", got)

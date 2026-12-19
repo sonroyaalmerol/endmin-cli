@@ -9,6 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -243,7 +244,7 @@ func TestMetricsPageKeepsDisplayedRunWhileEvicting(t *testing.T) {
 func TestInsightsTabReadsEveryProjectsHistory(t *testing.T) {
 	source := newFakeMetricsSource(t, true)
 	p := newMetricsPage(source)
-	p.tab = metricsTabInsights
+	p.tab = dashboard.Insights
 	if got := renderNodes(p.insightsNodes()); !strings.Contains(got, "reading the metrics history") {
 		t.Fatalf("insights before loading = %q, want a reading placeholder", got)
 	}

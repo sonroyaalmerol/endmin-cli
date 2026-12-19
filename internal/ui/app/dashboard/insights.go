@@ -1,4 +1,4 @@
-package app
+package dashboard
 
 import (
 	"cmp"
@@ -21,48 +21,11 @@ const (
 	minToolCalls = 5
 )
 
-type metricsInsightsMsg struct {
-	insights metrics.Insights
-	err      error
+func History(in metrics.Insights) []view.Node {
+	return blocks(insightSections(in))
 }
-
-func (p *metricsPage) loadInsights() Cmd {
-	if p.source == nil || p.insightsLoading {
-		return nil
-	}
-	p.insightsLoading = true
-	source := p.source
-	return func() Msg {
-		history, err := source.MetricHistory(time.Time{})
-		return metricsInsightsMsg{insights: metrics.BuildInsights(history), err: err}
-	}
-}
-
-func (p *metricsPage) applyInsights(msg metricsInsightsMsg) {
-	p.insightsLoading = false
-	p.insights, p.insightsErr = &msg.insights, msg.err
-}
-
-func (p *metricsPage) insightsNodes() []view.Node {
-	switch {
-	case p.insightsErr != nil:
-		return []view.Node{text(view.Warning, "metrics history unavailable: "+p.insightsErr.Error())}
-	case p.insights == nil:
-		return []view.Node{text(view.Muted, "reading the metrics history of every project…")}
-	case p.insights.Units == 0:
-		return []view.Node{text(view.Muted, "no metrics history yet: it fills as runs and sessions work")}
-	}
-	in := *p.insights
-	out := []view.Node{text(view.Dim, fmt.Sprintf("All projects · %d runs and sessions · %s to %s · kept for storage.keep_metrics",
-		in.Units, in.Since.Local().Format(time.DateOnly), in.Until.Local().Format(time.DateOnly)))}
-	for _, section := range insightSections(in) {
-		out = append(out, view.Node{Kind: view.Block, Label: section.title, Children: section.nodes})
-	}
-	return out
-}
-
-func insightSections(in metrics.Insights) []metricsSection {
-	return []metricsSection{
+func insightSections(in metrics.Insights) []section {
+	return []section{
 		{title: "Models — score in this harness (handoffs, checks, tool errors, scope, failed calls)", nodes: modelTable(in.Models)},
 		{title: "Scope drift — by model and stage", nodes: driftTable(in.ModelStages)},
 		{title: "Tools — most used", nodes: toolTable(in.Tools)},
@@ -75,7 +38,7 @@ func insightSections(in metrics.Insights) []metricsSection {
 
 func table(columns []view.Column, rows [][]view.Cell) []view.Node {
 	if len(rows) == 0 {
-		return []view.Node{text(view.Muted, "no data")}
+		return []view.Node{{Kind: view.Text, Tone: view.Muted, Text: "no data"}}
 	}
 	return []view.Node{{Kind: view.Table, Columns: columns, Rows: rows}}
 }
@@ -160,7 +123,7 @@ func modelTable(rows []metrics.ModelRow) []view.Node {
 			rateCell(r.CallFailRate(), r.Calls, 0.05),
 			rateCell(r.LengthStopRate(), r.Turns, 0.05),
 			cell(fmt.Sprintf("%.0f", r.TokensPerSecond())),
-			cell(formatDuration(r.AvgTTFT())),
+			cell(Duration(r.AvgTTFT())),
 			costCell(r.CostUSD), costCell(r.CostPerHandoff()),
 		})
 	}
@@ -195,7 +158,7 @@ func toolTable(rows []metrics.ToolRow) []view.Node {
 		}
 		cells = append(cells, []view.Cell{
 			cell(r.Tool), countCell(r.Calls), rateCell(r.ErrorRate(), r.Calls, 0.1), countCell(r.Denied),
-			cell(formatDuration(avg)), cell(formatTokens(r.ResultBytes / max(r.Calls, 1))), cell(strings.Join(top, ", ")),
+			cell(Duration(avg)), cell(Tokens(r.ResultBytes / max(r.Calls, 1))), cell(strings.Join(top, ", ")),
 		})
 	}
 	columns := cols("tool", "calls", "err", "denied", "avg time", "avg bytes", "used most by")
