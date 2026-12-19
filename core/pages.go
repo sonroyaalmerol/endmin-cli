@@ -24,7 +24,8 @@ const (
 	// pageBytes is how much of a result one part holds.
 	pageBytes = workflow.ReadMorePartBytes
 	// keptResults is how many long results wait for their next parts.
-	keptResults = 16
+	keptResults   = 16
+	keptPageBytes = 2 << 20
 
 	pageNoteFmt = "\n\n[Part %d of %d of this result. Read the next with read_more {\"id\":%q,\"part\":%d}.]"
 	pageLastFmt = "\n\n[Part %d of %d of this result; it ends here.]"
@@ -36,6 +37,8 @@ type pages struct {
 	next  int
 	order []string
 	parts map[string][]string
+	sizes map[string]int
+	bytes int
 }
 
 // split cuts text into parts of at most size bytes, at a line end where it
@@ -75,13 +78,29 @@ func (p *pages) keep(text string) string {
 	defer p.mu.Unlock()
 	if p.parts == nil {
 		p.parts = map[string][]string{}
+		p.sizes = map[string]int{}
 	}
 	p.next++
 	id := "r" + strconv.Itoa(p.next)
+	size := 0
+	for _, part := range parts {
+		size += len(part)
+	}
 	p.parts[id], p.order = parts, append(p.order, id)
-	if len(p.order) > keptResults {
-		delete(p.parts, p.order[0])
-		p.order = p.order[1:]
+	p.sizes[id] = size
+	p.bytes += size
+	dropped := 0
+	for len(p.order)-dropped > 1 && (len(p.order)-dropped > keptResults || p.bytes > keptPageBytes) {
+		old := p.order[dropped]
+		p.bytes -= p.sizes[old]
+		delete(p.parts, old)
+		delete(p.sizes, old)
+		dropped++
+	}
+	if dropped > 0 {
+		n := copy(p.order, p.order[dropped:])
+		clear(p.order[n:])
+		p.order = p.order[:n]
 	}
 	return parts[0] + fmt.Sprintf(pageNoteFmt, 1, len(parts), id, 2)
 }
