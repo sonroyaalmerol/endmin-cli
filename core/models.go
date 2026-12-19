@@ -134,7 +134,7 @@ type ModelStatus struct {
 
 func (h *Host) modelStatus() ModelStatus {
 	status := h.sess.modelStatus()
-	status.Worker = h.vitals.workerModel()
+	status.Worker = h.vitals.WorkerModel()
 	status.Accounts = h.accountChoices()
 	status.Primary = status.Pinned
 	if status.Primary == "" {
@@ -160,7 +160,7 @@ func (h *Host) contextWindow(model string) int64 {
 	if size := agent.ContextWindow(h.models(), model); size > 0 {
 		return int64(size)
 	}
-	return h.meter.reportedWindow(model)
+	return h.meter.ReportedWindow(model)
 }
 
 // followSoon brings the open session in line with the pin and the settings as

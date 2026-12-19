@@ -1,4 +1,4 @@
-package core
+package telemetry
 
 import (
 	"sync"
@@ -7,14 +7,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 )
-
-// The session's token usage and prompt cache are kept here, once, from the
-// agent's events, and every frontend reads them from Activity: what the
-// footer of one shows is what another shows.
-
-// EventSessionStatus carries Activity whenever it changes, and when the cache
-// goes cold, for frontends that do not ask for it.
-const EventSessionStatus agent.EventType = "session_status"
 
 // Usage is what the session's model has read and written.
 type Usage struct {
@@ -42,11 +34,8 @@ type Cache struct {
 // bytesPerToken turns streamed text into an estimate of tokens.
 const bytesPerToken = 4
 
-// statusEvery bounds how often EventSessionStatus is sent.
-const statusEvery = 500 * time.Millisecond
-
-// meter keeps usage and cache for a session.
-type meter struct {
+// Meter keeps usage and cache for a session.
+type Meter struct {
 	mu sync.Mutex
 	// real is what the agent reported, but for the window, which belongs to
 	// the model: windows are those agents reported, by model, for models the
@@ -64,7 +53,7 @@ type meter struct {
 
 // observe takes in an agent event of model, and says whether the status
 // changed.
-func (m *meter) observe(event agent.Event, model string, now time.Time) bool {
+func (m *Meter) Observe(event agent.Event, model string, now time.Time) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch event.Type {
@@ -143,14 +132,14 @@ func (m *meter) observe(event agent.Event, model string, now time.Time) bool {
 
 // warm moves the expiry on: a model that streams has just sent a request,
 // which keeps the cache.
-func (m *meter) warm(now time.Time) {
+func (m *Meter) warm(now time.Time) {
 	if m.ttl > 0 {
 		m.expires = now.Add(m.ttl)
 	}
 }
 
 // status is usage and cache as they are now.
-func (m *meter) status(busy bool, now time.Time) (Usage, Cache) {
+func (m *Meter) Status(busy bool, now time.Time) (Usage, Cache) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	usage := m.real
@@ -167,72 +156,14 @@ func (m *meter) status(busy bool, now time.Time) (Usage, Cache) {
 }
 
 // reportedWindow is the window an agent last reported for model.
-func (m *meter) reportedWindow(model string) int64 {
+func (m *Meter) ReportedWindow(model string) int64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.windows[model]
 }
 
-func (m *meter) expiry() time.Time {
+func (m *Meter) Expiry() time.Time {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.expires
-}
-
-// statusSender sends EventSessionStatus at most every statusEvery, and once
-// more when the cache expires, so that a frontend sees it go cold.
-type statusSender struct {
-	mu      sync.Mutex
-	pending *time.Timer
-	cold    *time.Timer
-	last    time.Time
-	closed  bool
-}
-
-// statusChanged sends the status soon.
-func (h *Host) statusChanged() {
-	s := &h.status
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.pending != nil {
-		return
-	}
-	wait := max(statusEvery-time.Since(s.last), 0)
-	s.pending = time.AfterFunc(wait, h.sendStatus)
-}
-
-func (h *Host) sendStatus() {
-	s := &h.status
-	s.mu.Lock()
-	s.pending = nil
-	s.last = time.Now()
-	closed := s.closed
-	s.mu.Unlock()
-	if closed {
-		return
-	}
-	h.emit(EventSessionStatus, h.SessionID(), h.Activity())
-	if expiry := h.meter.expiry(); expiry.After(time.Now()) {
-		s.mu.Lock()
-		if !s.closed {
-			if s.cold != nil {
-				s.cold.Stop()
-			}
-			s.cold = time.AfterFunc(time.Until(expiry)+time.Second, h.statusChanged)
-		}
-		s.mu.Unlock()
-	}
-}
-
-// stopStatus ends the timers when the host closes.
-func (h *Host) stopStatus() {
-	s := &h.status
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.closed = true
-	for _, timer := range []*time.Timer{s.pending, s.cold} {
-		if timer != nil {
-			timer.Stop()
-		}
-	}
 }

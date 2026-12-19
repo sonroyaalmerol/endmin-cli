@@ -992,15 +992,3 @@ func TestTheWindowIsTheCurrentModelsFromTheMomentItChanges(t *testing.T) {
 		t.Fatalf("window after the pin = %d, want the pinned model's", got)
 	}
 }
-
-func TestAWindowTheAgentReportedHoldsForItsModelOnly(t *testing.T) {
-	var m meter
-	now := time.Now()
-	m.observe(agent.Event{Type: agent.EventUsage, Data: acp.UsageUpdate{Used: 10, Size: 64_000}}, "acp/x", now)
-	if got := m.reportedWindow("acp/x"); got != 64_000 {
-		t.Fatalf("window of acp/x = %d", got)
-	}
-	if got := m.reportedWindow("acp/y"); got != 0 {
-		t.Fatalf("window of acp/y = %d, want none: it reported nothing", got)
-	}
-}

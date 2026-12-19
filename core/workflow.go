@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -309,8 +311,8 @@ type Host struct {
 	tools *toolState
 	ui    *uiWaiters
 	// vitals are the signs of life of models, tools and workers.
-	vitals vitals
-	meter  meter
+	vitals telemetry.Vitals
+	meter  telemetry.Meter
 	// following is set while a followSoon is queued.
 	following atomic.Bool
 	// turn is what the watch goroutine alone knows of the agent's turn in hand.
@@ -1057,7 +1059,7 @@ func (h *Host) drive(ctx context.Context) {
 				return
 			}
 		}
-		h.vitals.sign()
+		h.vitals.Sign()
 		err := h.run(ctx, item)
 		h.queue.release()
 		if err != nil {
@@ -1793,7 +1795,7 @@ func (h *Host) SetWidget(key string, lines []string) {
 
 // WorkerActivity streams one live step of a worker run to the UI.
 func (h *Host) WorkerActivity(activity worker.Activity) {
-	h.vitals.worker(activity)
+	h.vitals.Worker(activity)
 	h.emit(EventWorkerActivity, h.SessionID(), activity)
 }
 
@@ -1856,7 +1858,7 @@ func (h *Host) requestUI(ctx context.Context, kind string, build func(id string)
 				return answer, ok
 			}
 		case answer := <-waiter:
-			h.vitals.sign()
+			h.vitals.Sign()
 			h.forgetUI(id)
 			return answer, true
 		case <-timer.C:

@@ -39,7 +39,7 @@ func TestActivityIsWhatTheQueueHolds(t *testing.T) {
 func TestActivityNamesTheStepAWorkerIsOn(t *testing.T) {
 	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}, sess: &sessionState{}, driver: &flowDriver{}}
 	step := func(id string, event toolloop.LoopEvent, done bool) {
-		h.vitals.worker(worker.Activity{Worker: id, Label: "Scout " + id, Done: done, LoopEvent: event})
+		h.vitals.Worker(worker.Activity{Worker: id, Label: "Scout " + id, Done: done, LoopEvent: event})
 	}
 	step("a", toolloop.LoopEvent{Kind: worker.Started}, false)
 	if h.Activity().Busy {

@@ -222,11 +222,11 @@ func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.R
 	}
 	job := &bridgeJob{id: host.NewID(), tool: name, parallel: b.Parallel(name), cancel: cancel, done: make(chan struct{})}
 	job.setSink(progress)
-	host.vitals.sign()
+	host.vitals.Sign()
 	host.jobs.add(job)
 	started := host.spawn(func() {
 		defer close(job.done)
-		defer host.vitals.sign()
+		defer host.vitals.Sign()
 		defer cancel()
 		defer stop()
 		note := ""

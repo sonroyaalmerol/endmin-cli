@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
+
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -322,7 +324,7 @@ func (c *Core) UseAccount(provider, account string) error {
 type Run struct {
 	// runtimeSigns are the signs of life of the primary model's runtimes,
 	// which can start before the host is there.
-	runtimeSigns vitals
+	runtimeSigns telemetry.Vitals
 	id           string
 	core         *Core
 	host         *Host
@@ -1312,7 +1314,7 @@ func (r *Run) forwardFrom(ctx context.Context, sub *agent.Subscription) {
 			if !ok {
 				return
 			}
-			r.runtimeSigns.sign()
+			r.runtimeSigns.Sign()
 			if event, ok = r.waits.fold(event); !ok {
 				continue
 			}

@@ -1,13 +1,11 @@
 package core
 
 import (
-	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 )
 
 // Activity is what a run is doing right now. It is computed from the work the
@@ -45,77 +43,14 @@ func (a Activity) Quiet(now time.Time) time.Duration {
 	return max(now.Sub(a.LastSign), 0)
 }
 
-// vitals are a session's signs of life and what its workers are on.
-type vitals struct {
-	last    atomic.Int64 // Unix nanoseconds
-	mu      sync.Mutex
-	workers []workerStep
-	// model is the one the latest worker ran on; it stays when the worker
-	// is done.
-	model string
-}
-
-type workerStep struct{ id, doing string }
-
-// sign notes a sign of life. It is called for every chunk a model streams.
-func (v *vitals) sign() { v.last.Store(time.Now().UnixNano()) }
-
-func (v *vitals) lastSign() time.Time {
-	if at := v.last.Load(); at != 0 {
-		return time.Unix(0, at)
-	}
-	return time.Time{}
-}
-
-// worker keeps the step a worker is on.
-func (v *vitals) worker(activity worker.Activity) {
-	v.sign()
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if activity.Model != "" {
-		v.model = activity.Model
-	}
-	at := slices.IndexFunc(v.workers, func(w workerStep) bool { return w.id == activity.Worker })
-	if activity.Done {
-		if at >= 0 {
-			v.workers = slices.Delete(v.workers, at, at+1)
-		}
-		return
-	}
-	step := workerStep{id: activity.Worker, doing: activity.Label + ": waiting for the model"}
-	if activity.Kind == toolloop.LoopToolStart {
-		step.doing = activity.Label + ": " + activity.Name
-	}
-	if at < 0 {
-		v.workers = append(v.workers, step)
-		return
-	}
-	v.workers[at] = step
-}
-
-func (v *vitals) workerModel() string {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.model
-}
-
-func (v *vitals) doing() string {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if len(v.workers) == 0 {
-		return ""
-	}
-	return v.workers[len(v.workers)-1].doing
-}
-
 // Activity is what the session is doing right now.
 func (h *Host) Activity() Activity {
 	job := h.jobs.pending()
-	activity := Activity{Busy: h.queue.busy() || job != nil, LastSign: h.vitals.lastSign()}
+	activity := Activity{Busy: h.queue.busy() || job != nil, LastSign: h.vitals.LastSign()}
 	activity.Models = h.modelStatus()
 	activity.Workflow = h.driver.typeName()
 	activity.Stage = stageLabel(h.sess.stageInfo())
-	activity.Usage, activity.Cache = h.meter.status(activity.Busy, time.Now())
+	activity.Usage, activity.Cache = h.meter.Status(activity.Busy, time.Now())
 	activity.Usage.Window = h.contextWindow(activity.Models.Current)
 	if !activity.Busy {
 		return activity
@@ -124,7 +59,7 @@ func (h *Host) Activity() Activity {
 	if job != nil {
 		// Workers only run inside a tool call, so one that never said it
 		// was done cannot show up without one.
-		activity.Doing = h.vitals.doing()
+		activity.Doing = h.vitals.Doing()
 		if activity.Doing == "" {
 			activity.Doing = job.tool
 		}
@@ -133,12 +68,12 @@ func (h *Host) Activity() Activity {
 }
 
 // WorkerAlive notes that a worker's model is answering, between its steps.
-func (h *Host) WorkerAlive() { h.vitals.sign() }
+func (h *Host) WorkerAlive() { h.vitals.Sign() }
 
 // Activity is what the run is doing right now.
 func (r *Run) Activity() Activity {
 	activity := r.host.Activity()
-	if at := r.runtimeSigns.lastSign(); at.After(activity.LastSign) {
+	if at := r.runtimeSigns.LastSign(); at.After(activity.LastSign) {
 		activity.LastSign = at
 	}
 	r.mu.Lock()
@@ -148,4 +83,76 @@ func (r *Run) Activity() Activity {
 		activity.Busy = false
 	}
 	return activity
+}
+
+// The session's token usage and prompt cache are kept here, once, from the
+// agent's events, and every frontend reads them from Activity: what the
+// footer of one shows is what another shows.
+
+// EventSessionStatus carries Activity whenever it changes, and when the cache
+// goes cold, for frontends that do not ask for it.
+const EventSessionStatus agent.EventType = "session_status"
+
+type Usage = telemetry.Usage
+type Cache = telemetry.Cache
+
+// statusEvery bounds how often EventSessionStatus is sent.
+const statusEvery = 500 * time.Millisecond
+
+// statusSender sends EventSessionStatus at most every statusEvery, and once
+// more when the cache expires, so that a frontend sees it go cold.
+type statusSender struct {
+	mu      sync.Mutex
+	pending *time.Timer
+	cold    *time.Timer
+	last    time.Time
+	closed  bool
+}
+
+// statusChanged sends the status soon.
+func (h *Host) statusChanged() {
+	s := &h.status
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.pending != nil {
+		return
+	}
+	wait := max(statusEvery-time.Since(s.last), 0)
+	s.pending = time.AfterFunc(wait, h.sendStatus)
+}
+
+func (h *Host) sendStatus() {
+	s := &h.status
+	s.mu.Lock()
+	s.pending = nil
+	s.last = time.Now()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return
+	}
+	h.emit(EventSessionStatus, h.SessionID(), h.Activity())
+	if expiry := h.meter.Expiry(); expiry.After(time.Now()) {
+		s.mu.Lock()
+		if !s.closed {
+			if s.cold != nil {
+				s.cold.Stop()
+			}
+			s.cold = time.AfterFunc(time.Until(expiry)+time.Second, h.statusChanged)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// stopStatus ends the timers when the host closes.
+func (h *Host) stopStatus() {
+	s := &h.status
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for _, timer := range []*time.Timer{s.pending, s.cold} {
+		if timer != nil {
+			timer.Stop()
+		}
+	}
 }
