@@ -71,6 +71,8 @@ type Audience struct {
 	Workflow string
 	// Role is the model's role, such as primary or technician-linux.
 	Role spec.Role
+	// Task helps surface relevant skills without loading their instructions.
+	Task string
 }
 
 // Guide renders guidance. It reads what it needs each time, so an
@@ -216,8 +218,8 @@ func (g *Guide) Skill(name string) (Skill, bool) {
 
 var (
 	instructionsPrompt = prompt.New("guidance/instructions", "<instructions>\nThe user's standing instructions. Follow them, unless they conflict with the rules of this {{.Of}}, which win.\n{{.Instructions}}</instructions>", "Of", "Instructions")
-	skillsPrompt       = prompt.New("guidance/skills", "<skills>\nSkills are instructions for particular kinds of work. When one fits what you are doing, read it with {{tool \"read_skill\"}} before you start, and follow it. Its other files are read the same way, with path; when it runs a script of its own, use the skill directory it gives for an absolute path.\n{{.Catalog}}</skills>", "Catalog")
-	agentSkillsPrompt  = prompt.New("guidance/agent-skills", "<skills>\nSkills are instructions for particular kinds of work. When one fits what you are doing, read its {{lit \"SKILL.md\"}}, at the path given, before you start, and follow it. When a skill references relative paths, resolve them against the skill's directory (the parent of {{lit \"SKILL.md\"}}) and use absolute paths in tool calls.\n{{.Catalog}}</skills>", "Catalog")
+	skillsPrompt       = prompt.New("guidance/skills", "<skills>\nCheck this list before starting and when the work changes. Use {{tool \"read_skill\"}} once per relevant skill and apply its instructions. Read supporting files with path and resolve scripts against the skill directory. When delegating, pass along relevant skill names.\n{{.Catalog}}</skills>", "Catalog")
+	agentSkillsPrompt  = prompt.New("guidance/agent-skills", "<skills>\nCheck this list before starting and when the work changes. For each relevant skill, read its {{lit \"SKILL.md\"}}, at the path given, before you start, and follow it. When a skill references relative paths, resolve them against the skill's directory (the parent of {{lit \"SKILL.md\"}}) and use absolute paths in tool calls.\n{{.Catalog}}</skills>", "Catalog")
 )
 
 // Text is the guidance for audience, to follow a system prompt; empty when
@@ -240,12 +242,13 @@ func (g *Guide) text(audience Audience, of string, paths bool) prompt.Text {
 	if instructions := g.instructions(audience); instructions != "" {
 		out = prompt.Join(out, instructionsPrompt.With(map[string]any{"Of": of, "Instructions": instructions}))
 	}
-	if catalog := g.catalog(paths); catalog != "" {
+	visible := g.visible(paths)
+	if catalog := catalog(visible, paths); catalog != "" {
 		skills := skillsPrompt
 		if paths {
 			skills = agentSkillsPrompt
 		}
-		out = prompt.Join(out, skills.With(map[string]any{"Catalog": catalog}))
+		out = prompt.Join(out, skills.With(map[string]any{"Catalog": catalog}), matches(audience.Task, visible))
 	}
 	return out
 }
@@ -346,15 +349,18 @@ func (g *Guide) agentFiles() []string {
 	return out
 }
 
-// catalog lists the skills the models may pick, each with its description,
-// shortened evenly when they all would not fit.
-func (g *Guide) catalog(paths bool) string {
+func (g *Guide) visible(paths bool) []Skill {
 	var visible []Skill
 	for _, s := range g.Skills() {
 		if !s.ModelHidden && !(paths && s.Builtin()) {
 			visible = append(visible, s)
 		}
 	}
+	return visible
+}
+
+// catalog shortens descriptions evenly when they would not all fit.
+func catalog(visible []Skill, paths bool) string {
 	if len(visible) == 0 {
 		return ""
 	}

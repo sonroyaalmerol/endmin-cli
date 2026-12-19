@@ -478,3 +478,25 @@ func BenchmarkGuideRead(b *testing.B) {
 		benchText = got
 	}
 }
+
+func TestSkillMatchesRespectVisibilityAndTask(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"alpha", "beta", "gamma", "delta", "my-tool", "excluded"} {
+		skill(t, root, name, "description: profile memory allocation")
+	}
+	skill(t, root, "hidden", "description: profile memory allocation\ndisable-model-invocation: true")
+	g := New(Config{Roots: []string{root}, Allow: []string{"alpha", "beta", "gamma", "delta", "my-tool", "hidden"}})
+	task := "Use my-tool to profile memory allocation with hidden and excluded"
+	hint := g.Matches(task).String()
+	if !strings.Contains(hint, "my-tool, alpha, beta.") || strings.Contains(hint, "hidden") || strings.Contains(hint, "excluded") {
+		t.Fatalf("unexpected matches %q", hint)
+	}
+	if got := g.Matches("memory memory memory").String(); got != "" {
+		t.Fatalf("one term matched repeatedly: %q", got)
+	}
+	for _, text := range []string{g.Text(Audience{Task: task}).String(), g.AgentText(Audience{Task: task}).String()} {
+		if !strings.Contains(text, hint) || strings.Contains(text, "body of") {
+			t.Fatalf("worker guidance = %q", text)
+		}
+	}
+}
