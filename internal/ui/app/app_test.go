@@ -526,8 +526,8 @@ func TestTheFootSaysWhereAndHowMuch(t *testing.T) {
 	h.run.setActivity(core.Activity{Busy: true, Usage: core.Usage{Input: 12_300, Output: 900, Context: 80, Window: 100}})
 	h.settle(nil)
 	foot := h.foot()
-	for _, want := range []string{"~/project (main)", "↑12.3k", "↓900", "80%/100", "(test) one • medium", "5h 92%", "wk 50%"} {
-		if !strings.Contains(strings.ReplaceAll(foot, `"},{"t":"`, ""), want) {
+	for _, want := range []string{"~/project (main)", "↑12.3k", "↓900", "80%/100", "(test) one • medium", "Test plan: 92% of 5-hour limit used"} {
+		if !strings.Contains(strings.ReplaceAll(strings.ReplaceAll(foot, `","o":"dim"},{"t":"`, ""), `"},{"t":"`, ""), want) {
 			t.Errorf("no %q in %s", want, foot)
 		}
 	}

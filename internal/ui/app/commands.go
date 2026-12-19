@@ -23,7 +23,7 @@ var localCommands = []commandDef{
 	{name: "/settings", desc: "edit settings"},
 	{name: "/providers", desc: "show provider status"},
 	{name: "/account", desc: "choose the account of a provider"},
-	{name: "/usage", desc: "refresh plan quota in the footer"},
+	{name: "/usage", desc: "see how much each provider has left, and when it resets"},
 	{name: "/login", desc: "store a provider API key"},
 	{name: "/logout", desc: "remove a stored API key"},
 	{name: "/update-agy", desc: "install or update the agy CLI"},

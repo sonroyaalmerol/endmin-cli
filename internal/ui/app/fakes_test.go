@@ -26,6 +26,7 @@ type fakeBackend struct {
 	modelsErr    error
 	modelsCall   int
 	quota        []core.Quota
+	plans        map[string]core.ProviderQuota
 	quotaAsked   [][]string
 	accountCalls [][2]string
 }
@@ -45,6 +46,15 @@ func (b *fakeBackend) Models(ctx context.Context) ([]core.Model, error) {
 	defer b.mu.Unlock()
 	b.modelsCall++
 	return b.models, b.modelsErr
+}
+
+func (b *fakeBackend) ProviderQuota(_ context.Context, provider, account string, _ bool) (core.ProviderQuota, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if plan, ok := b.plans[provider+"/"+account]; ok {
+		return plan, nil
+	}
+	return b.plans[provider], nil
 }
 
 func (b *fakeBackend) Quota(ctx context.Context, models []string, fresh bool) ([]core.Quota, error) {

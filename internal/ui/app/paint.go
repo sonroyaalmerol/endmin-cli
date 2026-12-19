@@ -85,8 +85,11 @@ func (a *App) paint() {
 	}
 	a.put(view.Dialog, dialog...)
 	var page []view.Node
-	if a.metricsPage != nil {
+	switch {
+	case a.metricsPage != nil:
 		page = a.metricsPage.nodes()
+	case a.usagePage != nil:
+		page = a.usagePage.nodes(a.currentTime())
 	}
 	a.put(view.Page, page...)
 	if keys := a.screenKeys(); !slices.Equal(keys, a.scr.Keys) {
@@ -142,6 +145,7 @@ func (a *App) screenKeys() []view.Action {
 		{Do: view.OwnFold + classThinking, Key: "ctrl+t", Label: "fold thinking"},
 		{Do: view.OwnEdit, Key: "ctrl+g", Label: "external editor"},
 		{Do: "/metrics", Key: "alt+m", Label: "metrics"},
+		{Do: "/usage", Key: "alt+u", Label: "plans & usage"},
 	}
 	if a.working() {
 		keys = append(keys, view.Action{Do: doInterrupt, Key: "esc", Label: "interrupt", Danger: true})
@@ -261,7 +265,7 @@ func (a *App) footNodes() []view.Node {
 		place.Children = append(place.Children, text(view.Muted, "• "+a.stage))
 	}
 	for _, spans := range a.quotaSpans() {
-		place.Children = append(place.Children, view.Node{Kind: view.Text, Spans: spans, End: true})
+		place.Children = append(place.Children, view.Node{Kind: view.Text, Spans: spans, End: true, Do: "/usage"})
 	}
 
 	usage := activity.Usage
@@ -322,42 +326,57 @@ func contextNode(usage core.Usage, about string) view.Node {
 	return text(tone, fmt.Sprintf("%s%d%%/%s", about, percent, formatTokens(usage.Window)))
 }
 
-// quotaSpans are the shares of each plan's limits used, the primary's first;
-// a worker that draws from another has its own, named.
+// quotaSpans say in plain words what each plan in use has left: the limit
+// closest to running out, or the credit left. Each opens the usage page.
 func (a *App) quotaSpans() [][]view.Span {
-	var groups []core.Quota
-	for _, quota := range a.quota {
-		if !slices.ContainsFunc(groups, func(seen core.Quota) bool { return seen.Group == quota.Group }) {
-			groups = append(groups, quota)
-		}
-	}
 	var out [][]view.Span
-	for _, quota := range groups {
-		var spans []view.Span
-		if len(groups) > 1 {
-			_, id, _ := strings.Cut(quota.Model, "/")
-			spans = append(spans, view.Span{Text: id + " ", Tone: view.Dim})
+	var seen []string
+	now := a.currentTime()
+	for _, quota := range a.quota {
+		if slices.Contains(seen, quota.Group) {
+			continue
 		}
-		buckets := slices.Clone(quota.Buckets)
-		slices.SortStableFunc(buckets, func(x, y agent.QuotaBucket) int { return quotaWindowRank(x.Window) - quotaWindowRank(y.Window) })
-		for i, bucket := range buckets {
-			used := quotaUsed(bucket)
-			tone := view.Dim
-			switch {
-			case used >= 90:
-				tone = view.Error
-			case used >= 70:
-				tone = view.Warning
-			}
-			label := cmp.Or(quotaWindowLabels[bucket.Window], bucket.Window)
-			if i > 0 {
-				label = " " + label
-			}
-			spans = append(spans, view.Span{Text: fmt.Sprintf("%s %d%%", label, used), Tone: tone})
+		seen = append(seen, quota.Group)
+		if spans := quotaSummary(quota, now); spans != nil {
+			out = append(out, spans)
 		}
-		out = append(out, spans)
 	}
 	return out
+}
+
+// quotaSummary reads like "Claude OAuth: 54% of weekly limit used · resets
+// Fri" or "DeepSeek: $3.36 credit left".
+func quotaSummary(quota core.Quota, now time.Time) []view.Span {
+	pool := quotaPool(quota.Group)
+	if len(quota.Buckets) == 0 {
+		if quota.Balance == nil {
+			return nil
+		}
+		tone := view.Dim
+		if quota.Balance.Amount <= 0 {
+			tone = view.Error
+		}
+		return []view.Span{{Text: pool + ": ", Tone: view.Dim}, {Text: money(quota.Balance.Amount, quota.Balance.Currency) + " credit left", Tone: tone}}
+	}
+	worst := slices.MaxFunc(quota.Buckets, func(x, y agent.QuotaBucket) int { return quotaUsed(x) - quotaUsed(y) })
+	used := quotaUsed(worst)
+	tone := usedTone(used)
+	if tone == view.Accent {
+		tone = view.Dim
+	}
+	limit := strings.ToLower(windowName(worst.Window))
+	if worst.Scope != "" {
+		limit = worst.Scope + " " + limit
+	}
+	spans := []view.Span{{Text: pool + ": ", Tone: view.Dim}, {Text: fmt.Sprintf("%d%% of %s used", used, limit), Tone: tone}}
+	if !worst.Reset.IsZero() && worst.Reset.After(now) {
+		when := quotaResetTime(worst.Reset, now)
+		if wait := worst.Reset.Sub(now); wait < 24*time.Hour {
+			when = "in " + span(wait)
+		}
+		spans = append(spans, view.Span{Text: " · resets " + when, Tone: view.Dim})
+	}
+	return spans
 }
 
 // sameModel says whether two names are of one model, or one is not known.

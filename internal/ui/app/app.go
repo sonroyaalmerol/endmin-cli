@@ -149,6 +149,7 @@ type App struct {
 	lastEventLocal bool
 
 	metricsPage      *metricsPage
+	usagePage        *usagePage
 	metricsTickGen   int
 	metricsTickArmed bool
 
@@ -279,6 +280,8 @@ func (a *App) update(msg Msg) Cmd {
 		return a.modelReady(msg)
 	case quotaMsg:
 		a.applyQuota(msg)
+	case usageLoadedMsg:
+		a.usageLoaded(msg)
 	case modelsMsg:
 		if msg.gen != a.modelsGen {
 			return nil
@@ -374,6 +377,9 @@ func (a *App) event(ev view.Event) Cmd {
 	if do, ok := strings.CutPrefix(ev.Do, doMetrics); ok {
 		return a.metricsEvent(do)
 	}
+	if do, ok := strings.CutPrefix(ev.Do, doUsage); ok {
+		return a.usageEvent(do)
+	}
 	switch ev.Do {
 	case view.Send, view.Later:
 		with, err := filesOf(ev.Files)
@@ -460,7 +466,7 @@ func (a *App) local(name, arg string) Cmd {
 	case "/metrics":
 		return a.toggleMetricsPage()
 	case "/usage":
-		return a.refreshQuota(true, true)
+		return a.toggleUsagePage()
 	case "/setup":
 		return a.openSetup()
 	case "/mouse":

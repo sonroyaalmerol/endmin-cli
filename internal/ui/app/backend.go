@@ -18,6 +18,9 @@ type Backend interface {
 	StartRun(ctx context.Context, task core.Task) (Runner, error)
 	Models(ctx context.Context) ([]core.Model, error)
 	Quota(ctx context.Context, models []string, fresh bool) ([]core.Quota, error)
+	// ProviderQuota is what an account of a provider has left; an empty
+	// account is the one in use.
+	ProviderQuota(ctx context.Context, provider, account string, fresh bool) (core.ProviderQuota, error)
 	UseAccount(provider, account string) error
 	// Live are the runs going on, and Attach is one of them.
 	Live() []core.State

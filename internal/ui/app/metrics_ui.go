@@ -6,6 +6,7 @@ func (a *App) openMetricsPage() Cmd {
 	if a.metricsPage != nil {
 		return nil
 	}
+	a.usagePage = nil
 	a.metricsPage = newMetricsPage(a.opts.Metrics)
 	a.metricsPage.rebuildScopes(a.activeSession, a.currentRunID())
 	a.metricsTickGen++
