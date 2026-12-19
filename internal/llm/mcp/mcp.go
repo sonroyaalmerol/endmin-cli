@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -332,13 +333,13 @@ func (s *server) cancel(params json.RawMessage) {
 }
 
 func (s *server) invoke(msg *message) {
-	var result json.RawMessage
+	var result any
 	var err *Error
 	switch msg.Method {
 	case MethodInitialize:
 		result, err = s.initialize(msg.Params)
 	case MethodPing:
-		result = json.RawMessage(`{}`)
+		result = struct{}{}
 	case MethodToolsList:
 		result, err = s.toolsList()
 	case MethodToolsCall:
@@ -361,21 +362,21 @@ func (s *server) invoke(msg *message) {
 	s.send(response{JSONRPC: "2.0", ID: msg.ID, Result: result})
 }
 
-func (s *server) initialize(params json.RawMessage) (json.RawMessage, *Error) {
+func (s *server) initialize(params json.RawMessage) (initializeResult, *Error) {
 	var p initializeParams
 	if len(bytes.TrimSpace(params)) > 0 {
 		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, &Error{Code: CodeInvalidParams, Message: "invalid params: " + err.Error()}
+			return initializeResult{}, &Error{Code: CodeInvalidParams, Message: "invalid params: " + err.Error()}
 		}
 	}
 	version := LatestProtocolVersion
 	if slices.Contains(ProtocolVersions, p.ProtocolVersion) {
 		version = p.ProtocolVersion
 	}
-	return marshal(initializeResult{ProtocolVersion: version, Capabilities: serverCapabilities{}, ServerInfo: s.info})
+	return initializeResult{ProtocolVersion: version, Capabilities: serverCapabilities{}, ServerInfo: s.info}, nil
 }
 
-func (s *server) toolsList() (json.RawMessage, *Error) {
+func (s *server) toolsList() (toolsListResult, *Error) {
 	src := s.handler.Tools()
 	tools := make([]Tool, 0, len(src))
 	for _, tool := range src {
@@ -385,7 +386,7 @@ func (s *server) toolsList() (json.RawMessage, *Error) {
 		tool.Annotations.ReadOnly = RunsParallel(s.handler, tool.Name)
 		tools = append(tools, tool)
 	}
-	return marshal(toolsListResult{Tools: tools})
+	return toolsListResult{Tools: tools}, nil
 }
 
 func newCall(id, params json.RawMessage) (*pendingCall, *Error) {
@@ -486,6 +487,34 @@ func (s *server) cancelledReply(id json.RawMessage) *response {
 
 func idKey(raw json.RawMessage) string {
 	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	switch trimmed[0] {
+	case '"':
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			return string(trimmed)
+		}
+		return "s:" + text
+	case 't':
+		if bytes.Equal(trimmed, []byte("true")) {
+			return "b:true"
+		}
+	case 'f':
+		if bytes.Equal(trimmed, []byte("false")) {
+			return "b:false"
+		}
+	case 'n':
+		if isNull(trimmed) {
+			return "z"
+		}
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		if json.Valid(trimmed) {
+			return "n:" + string(trimmed)
+		}
+		return string(trimmed)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
 	decoder.UseNumber()
 	var value any
@@ -496,7 +525,7 @@ func idKey(raw json.RawMessage) string {
 	if err != nil {
 		return string(trimmed)
 	}
-	return string(canonical)
+	return "j:" + string(canonical)
 }
 
 func (c *progressCounter) send(message string) {
@@ -511,16 +540,6 @@ func isNull(raw json.RawMessage) bool {
 	return len(raw) == 0 || bytes.Equal(raw, []byte("null"))
 }
 
-func marshal(value any) (json.RawMessage, *Error) {
-	var buf bytes.Buffer
-	encoder := json.NewEncoder(&buf)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, &Error{Code: CodeInternalError, Message: err.Error()}
-	}
-	return bytes.TrimSpace(buf.Bytes()), nil
-}
-
 func (s *server) send(value any) {
 	if err := s.write(value); err != nil && s.abort != nil {
 		s.abort(err)
@@ -530,9 +549,21 @@ func (s *server) send(value any) {
 func (s *server) write(value any) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	encoder := json.NewEncoder(s.w)
+	buf := base.Buffers.Get()
+	defer base.Buffers.Put(buf)
+	encoder := json.NewEncoder(buf)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(value); err != nil {
+		if s.abort != nil {
+			s.abort(err)
+		}
+		return err
+	}
+	written, err := s.w.Write(buf.Bytes())
+	if err == nil && written < buf.Len() {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
 		if s.abort != nil {
 			s.abort(err)
 		}
@@ -622,15 +653,22 @@ func (c *Conn) CallTool(ctx context.Context, name string, args json.RawMessage) 
 	if err := c.request(ctx, MethodToolsCall, params, &result); err != nil {
 		return Result{}, err
 	}
-	var text string
+	var text strings.Builder
 	var images []llm.Image
 	for _, block := range result.Content {
 		switch block.Type {
 		case "text":
-			if text == "" {
-				text = block.Text
+			if text.Len() == 0 {
+				if _, err := text.WriteString(block.Text); err != nil {
+					return Result{}, err
+				}
 			} else {
-				text += "\n" + block.Text
+				if err := text.WriteByte('\n'); err != nil {
+					return Result{}, err
+				}
+				if _, err := text.WriteString(block.Text); err != nil {
+					return Result{}, err
+				}
 			}
 		case "image":
 			if img, err := llm.DecodeImage(block.MimeType, block.Data); err == nil {
@@ -638,7 +676,7 @@ func (c *Conn) CallTool(ctx context.Context, name string, args json.RawMessage) 
 			}
 		}
 	}
-	return Result{Text: text, IsError: result.IsError, Images: images}, nil
+	return Result{Text: text.String(), IsError: result.IsError, Images: images}, nil
 }
 
 func (c *Conn) Close() error {

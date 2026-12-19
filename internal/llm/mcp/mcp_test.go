@@ -899,6 +899,63 @@ func TestConnCallToolCarriesImages(t *testing.T) {
 	}
 }
 
+type rawReply struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  rawResult       `json:"result"`
+}
+
+type rawResult struct {
+	Content []rawContent `json:"content"`
+}
+
+type rawContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+func BenchmarkCallToolTextJoin(b *testing.B) {
+	content := make([]rawContent, 8)
+	for i := range content {
+		content[i] = rawContent{Type: "text", Text: strings.Repeat("x", 512)}
+	}
+	clientToServerR, clientToServerW := io.Pipe()
+	serverToClientR, serverToClientW := io.Pipe()
+	conn := mcp.NewConn(context.Background(), serverToClientR, clientToServerW, mcp.ServerInfo{})
+	go func() {
+		defer func() { _ = serverToClientW.Close() }()
+		decoder := json.NewDecoder(clientToServerR)
+		encoder := json.NewEncoder(serverToClientW)
+		for {
+			var req struct {
+				ID json.RawMessage `json:"id"`
+			}
+			if err := decoder.Decode(&req); err != nil {
+				return
+			}
+			reply := rawReply{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result:  rawResult{Content: content},
+			}
+			if err := encoder.Encode(reply); err != nil {
+				return
+			}
+		}
+	}()
+	b.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			b.Errorf("close: %v", err)
+		}
+	})
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := conn.CallTool(context.Background(), "join", json.RawMessage(`{}`)); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func TestConnCallToolDropsImageWithInvalidBase64(t *testing.T) {
 	clientToServerR, clientToServerW := io.Pipe()
 	serverToClientR, serverToClientW := io.Pipe()
