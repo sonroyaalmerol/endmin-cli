@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
+
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
@@ -137,7 +139,7 @@ type Engine struct {
 	plansChecked   map[string]bool // by run, see frontendGate
 	baseTools      []string
 	adhoc          map[string]struct{}
-	baselines      map[string]workflow.CheckReport
+	baselines      map[string]checks.Report
 	scopeTurns     map[string]*scopeTurnState
 	// scopeChecks is the check that runs beside the work, if one does, and
 	// stopScope ends it.
@@ -184,7 +186,7 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		impl:           NewImplementWorker(deps),
 		ledger:         failover.NewLedger(nil),
 		handoffRejects: map[string]int{},
-		baselines:      map[string]workflow.CheckReport{},
+		baselines:      map[string]checks.Report{},
 	}
 	e.verify = e.reviewHandoff
 	return e

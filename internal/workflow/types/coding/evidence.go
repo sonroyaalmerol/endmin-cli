@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
@@ -94,21 +96,21 @@ type workflowEvidenceParams struct {
 }
 
 type evidenceRecord struct {
-	ID         string                       `json:"id"`
-	Kind       string                       `json:"kind"`
-	Run        string                       `json:"run"`
-	Stage      string                       `json:"stage"`
-	Cwd        string                       `json:"cwd,omitempty"`
-	Head       string                       `json:"head,omitempty"`
-	Tree       string                       `json:"tree,omitempty"`
-	Scope      string                       `json:"scope,omitempty"`
-	Checks     []string                     `json:"checks,omitempty"`
-	Commands   []string                     `json:"commands,omitempty"`
-	CommandKey string                       `json:"commandKey,omitempty"`
-	Timed      bool                         `json:"truncated,omitempty"`
-	Report     *workflow.CheckReport        `json:"report,omitempty"`
-	Delta      *workflow.CheckDelta         `json:"delta,omitempty"`
-	Coverage   *workflow.DiffCoverageResult `json:"coverage,omitempty"`
+	ID         string                     `json:"id"`
+	Kind       string                     `json:"kind"`
+	Run        string                     `json:"run"`
+	Stage      string                     `json:"stage"`
+	Cwd        string                     `json:"cwd,omitempty"`
+	Head       string                     `json:"head,omitempty"`
+	Tree       string                     `json:"tree,omitempty"`
+	Scope      string                     `json:"scope,omitempty"`
+	Checks     []string                   `json:"checks,omitempty"`
+	Commands   []string                   `json:"commands,omitempty"`
+	CommandKey string                     `json:"commandKey,omitempty"`
+	Timed      bool                       `json:"truncated,omitempty"`
+	Report     *checks.Report             `json:"report,omitempty"`
+	Delta      *checks.Delta              `json:"delta,omitempty"`
+	Coverage   *checks.DiffCoverageResult `json:"coverage,omitempty"`
 }
 
 func (e *Engine) evidenceDir(id string) string {
@@ -275,11 +277,11 @@ func (e *Engine) withoutAgentDir(cwd, status string) string {
 	return strings.Join(kept, "\x00")
 }
 
-func (e *Engine) rememberBaseline(cwd, head, commandKey string, report workflow.CheckReport) {
+func (e *Engine) rememberBaseline(cwd, head, commandKey string, report checks.Report) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.baselines == nil {
-		e.baselines = map[string]workflow.CheckReport{}
+		e.baselines = map[string]checks.Report{}
 	}
 	e.baselines[e.baselineKey(cwd, head, commandKey)] = report
 }
@@ -288,16 +290,16 @@ func (e *Engine) baselineKey(cwd, head, commandKey string) string {
 	return cwd + "\x00" + head + "\x00" + commandKey
 }
 
-func baselineCommandKey(list []workflow.Check) string {
+func baselineCommandKey(list []checks.Check) string {
 	commands := commandsOf(list)
 	slices.Sort(commands)
 	sum := sha256.Sum256([]byte(strings.Join(commands, "\n")))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-func (e *Engine) lookupBaseline(runID, cwd, head, commandKey string) (workflow.CheckReport, bool) {
+func (e *Engine) lookupBaseline(runID, cwd, head, commandKey string) (checks.Report, bool) {
 	if head == "" {
-		return workflow.CheckReport{}, false
+		return checks.Report{}, false
 	}
 	key := e.baselineKey(cwd, head, commandKey)
 	e.mu.Lock()
@@ -328,16 +330,16 @@ func (e *Engine) lookupBaseline(runID, cwd, head, commandKey string) (workflow.C
 			return report, true
 		}
 	}
-	return workflow.CheckReport{}, false
+	return checks.Report{}, false
 }
 
-func (e *Engine) readBaseline(id, head, commandKey string) (workflow.CheckReport, bool) {
+func (e *Engine) readBaseline(id, head, commandKey string) (checks.Report, bool) {
 	dir := e.evidenceDir(id)
 	entries, err := e.store.ReadDir(dir)
 	if err != nil {
-		return workflow.CheckReport{}, false
+		return checks.Report{}, false
 	}
-	var best workflow.CheckReport
+	var best checks.Report
 	found := false
 	for _, entry := range entries {
 		name := entry.Name()
@@ -358,8 +360,8 @@ func (e *Engine) readBaseline(id, head, commandKey string) (workflow.CheckReport
 	return best, found
 }
 
-func (e *Engine) approveProjectChecks(ctx context.Context, marker spec.Marker, list []workflow.Check) (bool, error) {
-	if !workflow.HasProject(list) {
+func (e *Engine) approveProjectChecks(ctx context.Context, marker spec.Marker, list []checks.Check) (bool, error) {
+	if !checks.HasProject(list) {
 		return true, nil
 	}
 	path := filepath.Join(e.evidenceDir(marker.ID), evidenceApprovalName)
@@ -377,7 +379,7 @@ func (e *Engine) approveProjectChecks(ctx context.Context, marker spec.Marker, l
 	if !approved {
 		return false, nil
 	}
-	record, err := json.Marshal(map[string]any{"run": marker.ID, "checks": workflow.CheckNames(list), "approved": true})
+	record, err := json.Marshal(map[string]any{"run": marker.ID, "checks": checks.Names(list), "approved": true})
 	if err != nil {
 		return false, err
 	}
@@ -387,8 +389,8 @@ func (e *Engine) approveProjectChecks(ctx context.Context, marker spec.Marker, l
 	return true, nil
 }
 
-func (e *Engine) impactedChecks(ctx context.Context, cwd string, list []workflow.Check) []workflow.Check {
-	if !slices.ContainsFunc(list, func(check workflow.Check) bool { return check.Kind == workflow.CheckTest }) {
+func (e *Engine) impactedChecks(ctx context.Context, cwd string, list []checks.Check) []checks.Check {
+	if !slices.ContainsFunc(list, func(check checks.Check) bool { return check.Kind == checks.CheckTest }) {
 		return list
 	}
 	diff, err := e.pendingDiff(ctx, cwd)
@@ -399,10 +401,10 @@ func (e *Engine) impactedChecks(ctx context.Context, cwd string, list []workflow
 	if err != nil {
 		return list
 	}
-	return workflow.ImpactedChecks(graph, diff, list)
+	return checks.Impacted(graph, diff, list)
 }
 
-func (e *Engine) diffCoverage(ctx context.Context, cwd, profile string) *workflow.DiffCoverageResult {
+func (e *Engine) diffCoverage(ctx context.Context, cwd, profile string) *checks.DiffCoverageResult {
 	diff, err := e.pendingDiff(ctx, cwd)
 	if err != nil || strings.TrimSpace(diff) == "" {
 		return nil
@@ -411,11 +413,11 @@ func (e *Engine) diffCoverage(ctx context.Context, cwd, profile string) *workflo
 	if err != nil {
 		return nil
 	}
-	result := workflow.DiffCoverage(profile, diff, graph)
+	result := checks.DiffCoverage(profile, diff, graph)
 	return &result
 }
 
-func commandsOf(list []workflow.Check) []string {
+func commandsOf(list []checks.Check) []string {
 	out := make([]string, 0, len(list))
 	for _, check := range list {
 		out = append(out, strings.Join(check.Argv, " "))
@@ -457,16 +459,16 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (adapte
 	if marker.Stage != workflow.StageExecute && evidenceCfg.PreExecuteChecks != nil && !*evidenceCfg.PreExecuteChecks {
 		return adapter.ToolResult{Text: ErrPreExecuteChecks}, nil
 	}
-	detected, err := workflow.DetectChecks(cwd)
+	detected, err := checks.Detect(cwd)
 	if err != nil {
 		return adapter.ToolResult{Text: err.Error()}, nil
 	}
-	list, err := workflow.SelectChecks(detected, params.Checks)
+	list, err := checks.Select(detected, params.Checks)
 	if err != nil {
-		return adapter.ToolResult{Text: err.Error() + "\n\n" + workflow.DescribeChecks(detected)}, nil
+		return adapter.ToolResult{Text: err.Error() + "\n\n" + checks.Describe(detected)}, nil
 	}
 	if len(list) == 0 {
-		return adapter.ToolResult{Text: workflow.DescribeChecks(nil)}, nil
+		return adapter.ToolResult{Text: checks.Describe(nil)}, nil
 	}
 	approved, err := e.approveProjectChecks(ctx, marker, list)
 	if err != nil {
@@ -475,35 +477,35 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (adapte
 	if !approved {
 		return adapter.ToolResult{Text: ErrProjectChecksDenied}, nil
 	}
-	names := workflow.CheckNames(list)
+	names := checks.Names(list)
 	if scope == scopeImpacted {
 		list = e.impactedChecks(ctx, cwd, list)
 	}
-	e.emit(EventCheckStarted, CheckStartedData{Run: marker.ID, Stage: stageName(marker.Stage), Checks: workflow.CheckNames(list), Scope: scope})
-	opts := workflow.CheckOpts{Coverage: wantCoverage, MaxCheckMS: evidenceCfg.MaxCheckMS, Env: e.cfg.Env}
+	e.emit(EventCheckStarted, CheckStartedData{Run: marker.ID, Stage: stageName(marker.Stage), Checks: checks.Names(list), Scope: scope})
+	opts := checks.Options{Coverage: wantCoverage, MaxCheckMS: evidenceCfg.MaxCheckMS, Env: e.cfg.Env}
 	kind := evidenceKindCheck
 	commandKey := baselineCommandKey(list)
-	var report workflow.CheckReport
-	var delta *workflow.CheckDelta
-	var coverage *workflow.DiffCoverageResult
+	var report checks.Report
+	var delta *checks.Delta
+	var coverage *checks.DiffCoverageResult
 	tree, head := e.treeState(ctx, cwd)
 	if marker.Stage != workflow.StageExecute {
 		kind = evidenceKindBaseline
 		cached, ok := e.lookupBaseline(marker.ID, cwd, head, commandKey)
 		if strings.TrimSpace(head) == "" {
-			report = workflow.RunChecks(ctx, cwd, list, opts)
-			workflow.ConsumeCoverage(&report)
+			report = checks.Run(ctx, cwd, list, opts)
+			checks.ConsumeCoverage(&report)
 			report.Cwd = cwd
 		} else if ok && !wantCoverage {
 			report = cached
 		} else {
 			runErr := snapshots.WithHead(ctx, e.agentDir, cwd, e.cfg.Env, func(dir string) error {
-				report = workflow.RunChecks(ctx, dir, list, opts)
-				workflow.ConsumeCoverage(&report)
+				report = checks.Run(ctx, dir, list, opts)
+				checks.ConsumeCoverage(&report)
 				return nil
 			})
 			if runErr != nil {
-				return adapter.ToolResult{Text: runErr.Error() + "\n\n" + workflow.DescribeChecks(list)}, nil
+				return adapter.ToolResult{Text: runErr.Error() + "\n\n" + checks.Describe(list)}, nil
 			}
 			report.Cwd = cwd
 			if !wantCoverage {
@@ -513,10 +515,10 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (adapte
 	} else {
 		baseline, ok := e.lookupBaseline(marker.ID, cwd, head, commandKey)
 		if !ok && strings.TrimSpace(head) != "" {
-			var gathered workflow.CheckReport
+			var gathered checks.Report
 			runErr := snapshots.WithHead(ctx, e.agentDir, cwd, e.cfg.Env, func(dir string) error {
-				gathered = workflow.RunChecks(ctx, dir, list, opts)
-				workflow.ConsumeCoverage(&gathered)
+				gathered = checks.Run(ctx, dir, list, opts)
+				checks.ConsumeCoverage(&gathered)
 				return nil
 			})
 			if runErr == nil {
@@ -530,11 +532,11 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (adapte
 				}
 			}
 		}
-		report = workflow.RunChecks(ctx, cwd, list, opts)
-		profile := workflow.ConsumeCoverage(&report)
+		report = checks.Run(ctx, cwd, list, opts)
+		profile := checks.ConsumeCoverage(&report)
 		if ok {
-			compared := workflow.CompareChecks(baseline, report)
-			compared = workflow.ConfirmFlaky(ctx, cwd, e.cfg.Env, compared, report)
+			compared := checks.Compare(baseline, report)
+			compared = checks.ConfirmFlaky(ctx, cwd, e.cfg.Env, compared, report)
 			delta = &compared
 		}
 		if wantCoverage && strings.TrimSpace(profile) != "" {
@@ -563,7 +565,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (adapte
 	return adapter.ToolResult{Text: toolloop.ClipToolText(text + "\n\nevidence: " + stored.ID)}, nil
 }
 
-func evidenceSummary(rec evidenceRecord, report workflow.CheckReport, delta *workflow.CheckDelta) string {
+func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Delta) string {
 	passed, failed := report.Counts()
 	lines := []string{
 		"# " + rec.ID + " " + rec.Kind,
@@ -577,7 +579,7 @@ func evidenceSummary(rec evidenceRecord, report workflow.CheckReport, delta *wor
 	if rec.Head != "" {
 		lines = append(lines, "- head: "+rec.Head)
 	}
-	lines = append(lines, "- checks: "+strings.Join(workflow.ReportNames(report), ", "))
+	lines = append(lines, "- checks: "+strings.Join(checks.ReportNames(report), ", "))
 	lines = append(lines, fmt.Sprintf("- counts: checks=%d passed=%d failed=%d", len(report.Results), passed, failed))
 	for _, command := range rec.Commands {
 		lines = append(lines, "- command: "+command)
@@ -608,13 +610,13 @@ func evidenceSummary(rec evidenceRecord, report workflow.CheckReport, delta *wor
 	}
 	if delta != nil {
 		for _, failure := range delta.New {
-			lines = append(lines, "- new "+workflow.DescribeFailure(failure))
+			lines = append(lines, "- new "+checks.DescribeFailure(failure))
 		}
 		for _, failure := range delta.Unknown {
-			lines = append(lines, "- unknown "+workflow.DescribeFailure(failure))
+			lines = append(lines, "- unknown "+checks.DescribeFailure(failure))
 		}
 		for _, failure := range delta.Fixed {
-			lines = append(lines, "- fixed "+workflow.DescribeFailure(failure))
+			lines = append(lines, "- fixed "+checks.DescribeFailure(failure))
 		}
 		for _, name := range delta.Flaky {
 			lines = append(lines, "- flaky "+name)
@@ -808,7 +810,7 @@ func appendEvidenceDecls(lines []string, title string, decls []codegraph.Decl, l
 	return lines
 }
 
-func appendCoverageDecls(lines []string, decls []workflow.CoverageDecl) []string {
+func appendCoverageDecls(lines []string, decls []checks.CoverageDecl) []string {
 	lines = append(lines, "Uncovered changed declarations:")
 	for i, decl := range decls {
 		if i >= reviewEvidenceDeclCap {
@@ -897,7 +899,7 @@ func (e *Engine) evidenceGate(ctx context.Context, marker spec.Marker, markdown 
 		e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: []string{evidenceGateSkip}})
 		return nil, nil
 	}
-	detected, err := workflow.DetectChecks(cwd)
+	detected, err := checks.Detect(cwd)
 	if err != nil {
 		reason := ErrEvidenceOverride + ": " + err.Error()
 		e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: []string{reason}})
@@ -912,7 +914,7 @@ func (e *Engine) evidenceGate(ctx context.Context, marker spec.Marker, markdown 
 	}
 	tree, _ := e.treeState(ctx, cwd)
 	records := e.checkRecords(marker.ID, tree)
-	wanted := workflow.CheckNames(detected)
+	wanted := checks.Names(detected)
 	record, ok := pickCheckRecord(records, wanted)
 	if !ok {
 		return []spec.Violation{{Code: ViolationEvidence, Detail: evidenceGapDetail(records, wanted)}}, nil
@@ -926,7 +928,7 @@ func (e *Engine) evidenceGate(ctx context.Context, marker spec.Marker, markdown 
 		if failureMentioned(body, failure) {
 			continue
 		}
-		missing = append(missing, workflow.DescribeFailure(failure))
+		missing = append(missing, checks.DescribeFailure(failure))
 	}
 	if len(missing) == 0 {
 		return nil, nil
@@ -1046,7 +1048,7 @@ func (e *Engine) latestCheckRecord(runID string) (evidenceRecord, bool) {
 	return best, bestSeq >= 0
 }
 
-func failureMentioned(body string, failure workflow.CheckFailure) bool {
+func failureMentioned(body string, failure checks.Failure) bool {
 	switch {
 	case failure.Name != "":
 		return strings.Contains(body, failure.Name)

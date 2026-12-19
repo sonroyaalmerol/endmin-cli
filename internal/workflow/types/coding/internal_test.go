@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -371,8 +373,8 @@ func TestScoutRejectsHiddenAndIgnoredPaths(t *testing.T) {
 }
 
 func TestAPassingCheckListsNoStackFrames(t *testing.T) {
-	frames := []workflow.Frame{{File: "a_test.go", Line: 12}, {File: "b_test.go", Line: 40}}
-	report := workflow.CheckReport{Results: []workflow.CheckResult{
+	frames := []checks.Frame{{File: "a_test.go", Line: 12}, {File: "b_test.go", Line: 40}}
+	report := checks.Report{Results: []checks.Result{
 		{Name: "go-test", Passed: true, Frames: frames},
 		{Name: "go-vet", Passed: false, Frames: frames[:1]},
 	}}

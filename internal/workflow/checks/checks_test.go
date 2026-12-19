@@ -1,8 +1,10 @@
-package workflow_test
+package checks_test
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,7 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
@@ -24,8 +27,8 @@ func readStream(t *testing.T) string {
 }
 
 func TestGoTestJSONFrames(t *testing.T) {
-	frames := workflow.ParseFrames(readStream(t), "/workspace")
-	want := []workflow.Frame{
+	frames := checks.ParseFrames(readStream(t), "/workspace")
+	want := []checks.Frame{
 		{File: "a_test.go", Line: 12, Test: "TestFail"},
 		{File: "internal/a/a.go", Line: 40, Test: "TestFail"},
 	}
@@ -42,8 +45,8 @@ pkg.worker()
 	pkg/worker.go:12:3
 not a frame path: nope
 `
-	frames := workflow.ParseTraceFrames(stream, "/workspace")
-	want := []workflow.Frame{{File: "main.go", Line: 7}, {File: "pkg/worker.go", Line: 12}}
+	frames := checks.ParseTraceFrames(stream, "/workspace")
+	want := []checks.Frame{{File: "main.go", Line: 7}, {File: "pkg/worker.go", Line: 12}}
 	if len(frames) != len(want) || !slices.Equal(frames, want) {
 		t.Fatalf("frames = %+v, want %+v", frames, want)
 	}
@@ -54,8 +57,8 @@ func TestTraceCheckFrames(t *testing.T) {
 		t.Skip("sh is not on PATH")
 	}
 	dir := t.TempDir()
-	list := []workflow.Check{{Name: "trace", Kind: workflow.CheckTrace, Argv: []string{"sh", "-c", `printf 'panic: boom\n\tmain.go:7 +0x1\n' >&2; printf '%s' "$GOTRACEBACK"; exit 1`}}}
-	report := workflow.RunChecks(context.Background(), dir, list, workflow.CheckOpts{})
+	list := []checks.Check{{Name: "trace", Kind: checks.CheckTrace, Argv: []string{"sh", "-c", `printf 'panic: boom\n\tmain.go:7 +0x1\n' >&2; printf '%s' "$GOTRACEBACK"; exit 1`}}}
+	report := checks.Run(context.Background(), dir, list, checks.Options{})
 	if len(report.Results) != 1 {
 		t.Fatalf("report = %+v", report)
 	}
@@ -63,7 +66,7 @@ func TestTraceCheckFrames(t *testing.T) {
 	if result.Passed || !strings.Contains(result.Stdout, "all") {
 		t.Fatalf("trace result = %+v", result)
 	}
-	want := workflow.Frame{File: "main.go", Line: 7}
+	want := checks.Frame{File: "main.go", Line: 7}
 	if len(result.Frames) != 1 || result.Frames[0] != want {
 		t.Fatalf("frames = %+v, want %+v", result.Frames, want)
 	}
@@ -71,7 +74,7 @@ func TestTraceCheckFrames(t *testing.T) {
 
 func TestDiags(t *testing.T) {
 	text := "/workspace/internal/a/a.go:12:3: undefined: foo\n./b.go:7: something\nnot a diagnostic\n"
-	diags := workflow.ParseDiags(text, "/workspace")
+	diags := checks.ParseDiags(text, "/workspace")
 	if len(diags) != 2 {
 		t.Fatalf("diags = %+v", diags)
 	}
@@ -84,22 +87,22 @@ func TestDiags(t *testing.T) {
 }
 
 func TestCompare(t *testing.T) {
-	baseline := workflow.CheckReport{Results: []workflow.CheckResult{
-		{Name: "go-test", Kind: workflow.CheckTest, Argv: []string{"go", "test"}, Tests: []workflow.TestResult{
+	baseline := checks.Report{Results: []checks.Result{
+		{Name: "go-test", Kind: checks.CheckTest, Argv: []string{"go", "test"}, Tests: []checks.TestResult{
 			{Pkg: "a", Name: "TestA", Action: "fail"},
 			{Pkg: "a", Name: "TestB", Action: "fail"},
 			{Pkg: "a", Name: "TestC", Action: "pass"},
 		}},
-		{Name: "go-build", Passed: false, Diags: []workflow.Diag{{File: "a.go", Line: 9, Msg: "undefined: x"}}},
+		{Name: "go-build", Passed: false, Diags: []checks.Diag{{File: "a.go", Line: 9, Msg: "undefined: x"}}},
 	}}
-	current := workflow.CheckReport{Results: []workflow.CheckResult{
-		{Name: "go-test", Kind: workflow.CheckTest, Argv: []string{"go", "test"}, Tests: []workflow.TestResult{
+	current := checks.Report{Results: []checks.Result{
+		{Name: "go-test", Kind: checks.CheckTest, Argv: []string{"go", "test"}, Tests: []checks.TestResult{
 			{Pkg: "a", Name: "TestA", Action: "fail"},
 			{Pkg: "a", Name: "TestC", Action: "fail"},
 		}},
 		{Name: "go-build", Passed: true},
 	}}
-	delta := workflow.CompareChecks(baseline, current)
+	delta := checks.Compare(baseline, current)
 	if len(delta.PreExisting) != 1 || delta.PreExisting[0].Name != "TestA" {
 		t.Fatalf("pre-existing = %+v", delta.PreExisting)
 	}
@@ -112,20 +115,20 @@ func TestCompare(t *testing.T) {
 }
 
 func TestCompareUnknownWhenCheckNotRun(t *testing.T) {
-	baseline := workflow.CheckReport{Results: []workflow.CheckResult{
+	baseline := checks.Report{Results: []checks.Result{
 		{Name: "go-vet", Passed: true},
-		{Name: "go-test", Kind: workflow.CheckTest, Argv: []string{"go", "test"}, Tests: []workflow.TestResult{
+		{Name: "go-test", Kind: checks.CheckTest, Argv: []string{"go", "test"}, Tests: []checks.TestResult{
 			{Pkg: "a", Name: "TestA", Action: "pass"},
 		}},
 	}}
-	current := workflow.CheckReport{Results: []workflow.CheckResult{
-		{Name: "go-test", Kind: workflow.CheckTest, Argv: []string{"go", "test"}, Tests: []workflow.TestResult{
+	current := checks.Report{Results: []checks.Result{
+		{Name: "go-test", Kind: checks.CheckTest, Argv: []string{"go", "test"}, Tests: []checks.TestResult{
 			{Pkg: "a", Name: "TestA", Action: "pass"},
 			{Pkg: "a", Name: "TestB", Action: "fail"},
 		}},
-		{Name: "go-build", Passed: false, Diags: []workflow.Diag{{File: "a.go", Line: 3, Msg: "undefined: x"}}},
+		{Name: "go-build", Passed: false, Diags: []checks.Diag{{File: "a.go", Line: 3, Msg: "undefined: x"}}},
 	}}
-	delta := workflow.CompareChecks(baseline, current)
+	delta := checks.Compare(baseline, current)
 	if len(delta.New) != 0 {
 		t.Fatalf("new = %+v", delta.New)
 	}
@@ -141,11 +144,11 @@ func TestCompareUnknownWhenCheckNotRun(t *testing.T) {
 }
 
 func TestCompareEmptyReports(t *testing.T) {
-	delta := workflow.CompareChecks(workflow.CheckReport{}, workflow.CheckReport{})
+	delta := checks.Compare(checks.Report{}, checks.Report{})
 	if len(delta.New) != 0 || len(delta.PreExisting) != 0 || len(delta.Fixed) != 0 {
 		t.Fatalf("delta = %+v", delta)
 	}
-	if !slices.Equal(workflow.ReportNames(workflow.CheckReport{}), []string{}) {
+	if !slices.Equal(checks.ReportNames(checks.Report{}), []string{}) {
 		t.Fatal("an empty report has no names")
 	}
 }
@@ -160,7 +163,7 @@ func write(t *testing.T, path, body string) {
 	}
 }
 
-func names(list []workflow.Check) []string {
+func names(list []checks.Check) []string {
 	out := make([]string, 0, len(list))
 	for _, check := range list {
 		out = append(out, check.Name)
@@ -175,7 +178,7 @@ func TestDetectPackageScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(root, "package.json"), string(body))
-	list, err := workflow.DetectChecks(root)
+	list, err := checks.Detect(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +193,7 @@ func TestDetectPackageScripts(t *testing.T) {
 func TestDetectMakeTargets(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "Makefile"), "all: build\n\nbuild:\n\tgo build ./...\n\ntest:\n\tgo test ./...\n\ndocs:\n\t@echo docs\n")
-	list, err := workflow.DetectChecks(root)
+	list, err := checks.Detect(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +205,7 @@ func TestDetectMakeTargets(t *testing.T) {
 func TestDetectTaskfileNamespacedTargetsOnce(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "Taskfile.yml"), "version: '3'\ntasks:\n  build:\n    cmds: [go build]\n  test:\n    cmds: [go test ./...]\n  test:go-git:\n    cmds: [go test ./git/...]\n")
-	list, err := workflow.DetectChecks(root)
+	list, err := checks.Detect(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,32 +226,32 @@ func TestDetectOverrideRejectsInvalid(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			write(t, filepath.Join(root, ".endmin", "checks.json"), body)
-			if _, err := workflow.DetectChecks(root); err == nil {
-				t.Fatal("an invalid override must fail")
+			if _, err := checks.Detect(root); !errors.Is(err, checks.ErrCheckOverride) {
+				t.Fatalf("want invalid check override, got %v", err)
 			}
 		})
 	}
 }
 
 func TestSelectRejectsUnknown(t *testing.T) {
-	list := []workflow.Check{{Name: "go-test", Kind: workflow.CheckTest, Argv: []string{"go", "test", "./..."}}}
-	if _, err := workflow.SelectChecks(list, []string{"nope"}); err == nil {
+	list := []checks.Check{{Name: "go-test", Kind: checks.CheckTest, Argv: []string{"go", "test", "./..."}}}
+	if _, err := checks.Select(list, []string{"nope"}); err == nil {
 		t.Fatal("an unknown check must fail")
 	}
-	got, err := workflow.SelectChecks(list, []string{"go-test"})
+	got, err := checks.Select(list, []string{"go-test"})
 	if err != nil || len(got) != 1 || got[0].Name != "go-test" {
 		t.Fatalf("select = %v %v", got, err)
 	}
 }
 
 func TestSelectTakesKindsAndShortNames(t *testing.T) {
-	list := []workflow.Check{
-		{Name: "go-build", Kind: workflow.CheckBuild},
-		{Name: "go-vet", Kind: workflow.CheckLint},
-		{Name: "go-test", Kind: workflow.CheckTest},
-		{Name: "task-build", Kind: workflow.CheckBuild},
+	list := []checks.Check{
+		{Name: "go-build", Kind: checks.CheckBuild},
+		{Name: "go-vet", Kind: checks.CheckLint},
+		{Name: "go-test", Kind: checks.CheckTest},
+		{Name: "task-build", Kind: checks.CheckBuild},
 	}
-	got, err := workflow.SelectChecks(list, []string{"build", "vet", "test"})
+	got, err := checks.Select(list, []string{"build", "vet", "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +262,7 @@ func TestSelectTakesKindsAndShortNames(t *testing.T) {
 
 func TestDiffCoverage(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join("codegraph", "testdata", "fixmod")
+	root := filepath.Join("..", "codegraph", "testdata", "fixmod")
 	graph, err := codegraph.Build(context.Background(), root, codegraph.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +282,7 @@ fixmod/a/a.go:25.21,31.2 2 0
 -	total += Alpha{}.Apply()
 +	total += Alpha{}.Apply() + Beta{}.Apply()
 `
-	result := workflow.DiffCoverage(profile, diff, graph)
+	result := checks.DiffCoverage(profile, diff, graph)
 	if !slices.Contains(result.CoveredLines, "a/a.go:23") {
 		t.Fatalf("covered = %v", result.CoveredLines)
 	}
@@ -293,14 +296,40 @@ fixmod/a/a.go:25.21,31.2 2 0
 
 func TestDiffCoverageIgnoresOtherFiles(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join("codegraph", "testdata", "fixmod")
+	root := filepath.Join("..", "codegraph", "testdata", "fixmod")
 	graph, err := codegraph.Build(context.Background(), root, codegraph.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	profile := "mode: atomic\nfmt/print.go:10.1,12.2 1 0\n"
-	result := workflow.DiffCoverage(profile, "+++ b/a/a.go\n@@ -20,1 +20,1 @@\n", graph)
+	result := checks.DiffCoverage(profile, "+++ b/a/a.go\n@@ -20,1 +20,1 @@\n", graph)
 	if len(result.UncoveredLines) != 0 || len(result.UncoveredDecls) != 0 {
 		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestImpactedNarrowsGoTests(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("..", "codegraph", "testdata", "fixmod")
+	graph, err := codegraph.Build(context.Background(), root, codegraph.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := graph.Definition("fixmod/a.Run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff := fmt.Sprintf("+++ b/a/a.go\n@@ -%d,1 +%d,1 @@\n-old\n+new\n", run.Line, run.Line)
+	list := []checks.Check{{Name: "go-test", Kind: checks.CheckTest, Argv: []string{"go", "test", "-json", "-count=1", "./..."}}}
+	narrowed := checks.Impacted(graph, diff, list)
+	if len(narrowed) != 1 {
+		t.Fatalf("checks = %+v", narrowed)
+	}
+	argv := strings.Join(narrowed[0].Argv, " ")
+	if !strings.Contains(argv, "-run ^(TestRun)$") || !strings.Contains(argv, "./a") {
+		t.Fatalf("argv = %q", argv)
+	}
+	if unchanged := checks.Impacted(graph, "", list); !slices.Equal(unchanged[0].Argv, list[0].Argv) {
+		t.Fatalf("empty diff narrowed the checks: %v", unchanged[0].Argv)
 	}
 }

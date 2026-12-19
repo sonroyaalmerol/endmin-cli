@@ -1,4 +1,5 @@
-package workflow
+// Package checks detects project checks and compares their results across changes.
+package checks
 
 import (
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type TestResult struct {
@@ -169,11 +171,16 @@ func relPath(root, file string) string {
 	return trimmed
 }
 
+type Kind string
+type Source string
+
 const (
-	CheckBuild = "build"
-	CheckTest  = "test"
-	CheckLint  = "lint"
-	CheckTrace = "trace"
+	defaultTimeoutMS = int(DefaultCheckTimeout / time.Millisecond)
+	compileTimeoutMS = int(5 * time.Minute / time.Millisecond)
+	CheckBuild       = "build"
+	CheckTest        = "test"
+	CheckLint        = "lint"
+	CheckTrace       = "trace"
 
 	CheckSourceAuto    = "auto"
 	CheckSourceProject = "project"
@@ -188,9 +195,9 @@ var ErrCheckOverride = errors.New("checks: invalid project check override")
 type Check struct {
 	Name      string   `json:"name"`
 	Argv      []string `json:"argv"`
-	Kind      string   `json:"kind"`
+	Kind      Kind     `json:"kind"`
 	TimeoutMS int      `json:"timeoutMs,omitempty"`
-	Source    string   `json:"source,omitempty"`
+	Source    Source   `json:"source,omitempty"`
 }
 
 type overrideEntry struct {
@@ -203,10 +210,10 @@ type overrideEntry struct {
 var (
 	makeTargetRe  = regexp.MustCompile(`^([A-Za-z0-9_.-]+)\s*:(?:[^=:]|$)`)
 	taskTargetRe  = regexp.MustCompile(`^\s{2}([A-Za-z0-9_.-]+)\s*:(?:\s|$)`)
-	overrideKinds = []string{CheckBuild, CheckTest, CheckLint, CheckTrace}
+	overrideKinds = []Kind{CheckBuild, CheckTest, CheckLint, CheckTrace}
 )
 
-func DetectChecks(root string) ([]Check, error) {
+func Detect(root string) ([]Check, error) {
 	if list, ok, err := loadOverride(root); ok || err != nil {
 		return list, err
 	}
@@ -219,21 +226,21 @@ func DetectChecks(root string) ([]Check, error) {
 		list = append(list, check)
 	}
 	if exists(filepath.Join(root, "go.mod")) {
-		add(Check{Name: "go-build", Argv: []string{"go", "build", "./..."}, Kind: CheckBuild, TimeoutMS: 300000})
-		add(Check{Name: "go-vet", Argv: []string{"go", "vet", "./..."}, Kind: CheckLint, TimeoutMS: 300000})
-		add(Check{Name: "go-test", Argv: []string{"go", "test", "-json", "-count=1", "./..."}, Kind: CheckTest, TimeoutMS: 600000})
+		add(Check{Name: "go-build", Argv: []string{"go", "build", "./..."}, Kind: CheckBuild, TimeoutMS: compileTimeoutMS})
+		add(Check{Name: "go-vet", Argv: []string{"go", "vet", "./..."}, Kind: CheckLint, TimeoutMS: compileTimeoutMS})
+		add(Check{Name: "go-test", Argv: []string{"go", "test", "-json", "-count=1", "./..."}, Kind: CheckTest, TimeoutMS: defaultTimeoutMS})
 	}
 	for _, check := range packageChecks(root) {
 		add(check)
 	}
 	if exists(filepath.Join(root, "Cargo.toml")) {
-		add(Check{Name: "cargo-build", Argv: []string{"cargo", "build"}, Kind: CheckBuild, TimeoutMS: 600000})
-		add(Check{Name: "cargo-test", Argv: []string{"cargo", "test"}, Kind: CheckTest, TimeoutMS: 600000})
+		add(Check{Name: "cargo-build", Argv: []string{"cargo", "build"}, Kind: CheckBuild, TimeoutMS: defaultTimeoutMS})
+		add(Check{Name: "cargo-test", Argv: []string{"cargo", "test"}, Kind: CheckTest, TimeoutMS: defaultTimeoutMS})
 	}
-	for _, check := range makeChecks(filepath.Join(root, "Makefile")) {
+	for _, check := range targetChecks(filepath.Join(root, "Makefile"), "make", makeTargetRe) {
 		add(check)
 	}
-	for _, check := range taskChecks(filepath.Join(root, "Taskfile.yml")) {
+	for _, check := range targetChecks(filepath.Join(root, "Taskfile.yml"), "task", taskTargetRe) {
 		add(check)
 	}
 	return list, nil
@@ -250,50 +257,32 @@ func packageChecks(root string) []Check {
 	if err := json.Unmarshal(data, &pkg); err != nil {
 		return nil
 	}
-	kinds := map[string]string{CheckBuild: CheckBuild, CheckTest: CheckTest, CheckLint: CheckLint, "typecheck": CheckBuild}
+	kinds := map[string]Kind{CheckBuild: CheckBuild, CheckTest: CheckTest, CheckLint: CheckLint, "typecheck": CheckBuild}
 	var out []Check
 	for _, script := range []string{CheckBuild, CheckTest, CheckLint, "typecheck"} {
 		if strings.TrimSpace(pkg.Scripts[script]) == "" {
 			continue
 		}
-		out = append(out, Check{Name: "npm-" + script, Argv: []string{"npm", "run", script}, Kind: kinds[script], TimeoutMS: 600000})
+		out = append(out, Check{Name: "npm-" + script, Argv: []string{"npm", "run", script}, Kind: kinds[script], TimeoutMS: defaultTimeoutMS})
 	}
 	return out
 }
 
-func makeChecks(path string) []Check {
-	data, err := os.ReadFile(path)
+func targetChecks(path, runner string, target *regexp.Regexp) []Check {
+	contents, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
 	var out []Check
-	for line := range strings.SplitSeq(string(data), "\n") {
-		match := makeTargetRe.FindStringSubmatch(line)
+	for line := range strings.SplitSeq(string(contents), "\n") {
+		match := target.FindStringSubmatch(line)
 		if len(match) != 2 {
 			continue
 		}
-		switch match[1] {
+		kind := Kind(match[1])
+		switch kind {
 		case CheckBuild, CheckTest, CheckLint:
-			out = append(out, Check{Name: "make-" + match[1], Argv: []string{"make", match[1]}, Kind: match[1], TimeoutMS: 600000})
-		}
-	}
-	return out
-}
-
-func taskChecks(path string) []Check {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var out []Check
-	for line := range strings.SplitSeq(string(data), "\n") {
-		match := taskTargetRe.FindStringSubmatch(line)
-		if len(match) != 2 {
-			continue
-		}
-		switch match[1] {
-		case CheckBuild, CheckTest, CheckLint:
-			out = append(out, Check{Name: "task-" + match[1], Argv: []string{"task", match[1]}, Kind: match[1], TimeoutMS: 600000})
+			out = append(out, Check{Name: runner + "-" + match[1], Argv: []string{runner, match[1]}, Kind: kind, TimeoutMS: defaultTimeoutMS})
 		}
 	}
 	return out
@@ -329,7 +318,7 @@ func loadOverride(root string) ([]Check, bool, error) {
 		if len(entry.Argv) == 0 || strings.TrimSpace(entry.Argv[0]) == "" {
 			return nil, true, fmt.Errorf("%w: %s needs an argv with a command", ErrCheckOverride, name)
 		}
-		kind := strings.TrimSpace(entry.Kind)
+		kind := Kind(strings.TrimSpace(entry.Kind))
 		if kind == "" {
 			kind = CheckBuild
 		}
@@ -337,7 +326,7 @@ func loadOverride(root string) ([]Check, bool, error) {
 			return nil, true, fmt.Errorf("%w: %s has an unknown kind %q", ErrCheckOverride, name, entry.Kind)
 		}
 		timeout := max(entry.TimeoutMS, 0)
-		list = append(list, Check{Name: name, Argv: slices.Clone(entry.Argv), Kind: kind, TimeoutMS: timeout, Source: CheckSourceProject})
+		list = append(list, Check{Name: name, Argv: entry.Argv, Kind: kind, TimeoutMS: timeout, Source: CheckSourceProject})
 	}
 	return list, true, nil
 }
@@ -347,10 +336,10 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// SelectChecks picks checks by name. A name no check has may also be a kind
+// Select picks checks by name. A name no check has may also be a kind
 // (build, test, lint) or the last part of names like go-vet, so a model's
 // "build" or "vet" runs what it means.
-func SelectChecks(list []Check, names []string) ([]Check, error) {
+func Select(list []Check, names []string) ([]Check, error) {
 	if len(names) == 0 {
 		return list, nil
 	}
@@ -364,7 +353,7 @@ func SelectChecks(list []Check, names []string) ([]Check, error) {
 		}
 		found := false
 		for i, check := range list {
-			if check.Kind == name || strings.HasSuffix(check.Name, "-"+name) {
+			if check.Kind == Kind(name) || strings.HasSuffix(check.Name, "-"+name) {
 				picked[i] = true
 				found = true
 			}
@@ -388,7 +377,7 @@ func SelectChecks(list []Check, names []string) ([]Check, error) {
 
 var ErrUnknownCheck = errors.New("checks: unknown check name")
 
-func CheckNames(list []Check) []string {
+func Names(list []Check) []string {
 	names := make([]string, 0, len(list))
 	for _, check := range list {
 		names = append(names, check.Name)
@@ -400,7 +389,7 @@ func HasProject(list []Check) bool {
 	return slices.ContainsFunc(list, func(check Check) bool { return check.Source == CheckSourceProject })
 }
 
-func DescribeChecks(list []Check) string {
+func Describe(list []Check) string {
 	if len(list) == 0 {
 		return "No build, test or lint checks were detected here."
 	}
