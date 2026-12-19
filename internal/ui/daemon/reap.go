@@ -16,22 +16,22 @@ func join(patches []view.Patch) []view.Patch {
 	for i := 0; i < len(patches); {
 		p := patches[i]
 		end := i + 1
+		size := len(p.Text)
 		if p.Op == view.Grow {
-			size := len(p.Text)
 			for end < len(patches) && patches[end].Op == view.Grow && patches[end].ID == p.ID {
 				size += len(patches[end].Text)
 				end++
 			}
-			if end > i+1 {
-				var text strings.Builder
-				text.Grow(size)
-				for j := i; j < end; j++ {
-					if _, err := text.WriteString(patches[j].Text); err != nil {
-						panic(err)
-					}
+		}
+		if end > i+1 {
+			var text strings.Builder
+			text.Grow(size)
+			for j := i; j < end; j++ {
+				if _, err := text.WriteString(patches[j].Text); err != nil {
+					panic(err)
 				}
-				p.Text = text.String()
 			}
+			p.Text = text.String()
 		}
 		out = append(out, p)
 		i = end
