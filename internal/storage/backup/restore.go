@@ -8,6 +8,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
 
 // RestoreOptions say what to restore where.
@@ -38,14 +40,14 @@ type restorer struct {
 	drives bool
 	blobs  blobReader
 	repo   *Repository
-	dst    FS
+	dst    filesystem.FS
 	opts   RestoreOptions
 	done   Restored
 	clash  []string
 }
 
 // Restore writes a snapshot, or a part of it, onto dst.
-func (r *Repository) Restore(ctx context.Context, snap Snapshot, dst FS, opts RestoreOptions) (Restored, error) {
+func (r *Repository) Restore(ctx context.Context, snap Snapshot, dst filesystem.FS, opts RestoreOptions) (Restored, error) {
 	if snap.Tree == nil {
 		return Restored{}, errors.New("the snapshot has no tree")
 	}

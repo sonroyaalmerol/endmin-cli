@@ -1,6 +1,6 @@
 //go:build !unix
 
-package backup
+package filesystem
 
 import "io/fs"
 

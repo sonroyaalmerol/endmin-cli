@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
-
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
 
 type pipe struct {
@@ -19,7 +19,7 @@ type pipe struct {
 }
 
 // sftpFS serves this machine's files over SFTP in the test.
-func sftpFS(t *testing.T) *backup.SFTP {
+func sftpFS(t *testing.T) *filesystem.SFTP {
 	t.Helper()
 	toServer, fromClient := io.Pipe()
 	toClient, fromServer := io.Pipe()
@@ -47,7 +47,7 @@ func sftpFS(t *testing.T) *backup.SFTP {
 		}
 		served.Wait()
 	})
-	return &backup.SFTP{Client: client, Name: "remote", OnWindows: runtime.GOOS == "windows"}
+	return &filesystem.SFTP{Client: client, Name: "remote", OnWindows: runtime.GOOS == "windows"}
 }
 
 func TestBackupsWorkOverSFTP(t *testing.T) {
@@ -64,7 +64,7 @@ func TestBackupsWorkOverSFTP(t *testing.T) {
 	if err != nil || again.Snapshot.Summary.DataBlobs != 0 || again.Snapshot.Summary.FilesUnmodified != files() {
 		t.Fatalf("the second backup over SFTP read files again: %v %+v", err, again.Snapshot.Summary)
 	}
-	local, err := backup.Open(ctx, &backup.Local{}, repoDir, password)
+	local, err := backup.Open(ctx, &filesystem.Local{}, repoDir, password)
 	local = opened(t, local, err)
 	target := filepath.ToSlash(t.TempDir())
 	if _, err := local.Restore(ctx, again.Snapshot, remote, backup.RestoreOptions{Target: target}); err != nil {

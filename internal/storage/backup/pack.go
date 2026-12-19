@@ -3,11 +3,11 @@ package backup
 import (
 	"context"
 	"encoding/binary"
-
 	"fmt"
 	"slices"
 
 	"github.com/restic/chunker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
 
 // BlobType is what a blob holds.
@@ -258,7 +258,7 @@ func (r *Repository) loadIndex(ctx context.Context) error {
 type blobReader struct {
 	repo   *Repository
 	pack   ID
-	file   File
+	file   filesystem.File
 	sealed []byte
 	plain  []byte
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
 
 const password = "correct horse battery staple"
@@ -126,7 +127,7 @@ func sameTo(t *testing.T, want, got string, precision time.Duration) {
 func TestABackupComesBackAsItWas(t *testing.T) {
 	ctx := t.Context()
 	src, repoDir := tree(t), filepath.ToSlash(t.TempDir())+"/repo"
-	fsys := &backup.Local{}
+	fsys := &filesystem.Local{}
 	repo, err := backup.Init(ctx, fsys, repoDir, password)
 	repo = opened(t, repo, err)
 	first, err := repo.Backup(ctx, fsys, backup.Options{Paths: []string{filepath.ToSlash(src)}, Tags: []string{"test"}})
@@ -204,7 +205,7 @@ func TestResticReadsWhatThisWrites(t *testing.T) {
 	run := restic(t)
 	ctx := t.Context()
 	src, repoDir := tree(t), filepath.ToSlash(t.TempDir())+"/repo"
-	fsys := &backup.Local{}
+	fsys := &filesystem.Local{}
 	repo, err := backup.Init(ctx, fsys, repoDir, password)
 	repo = opened(t, repo, err)
 	result, err := repo.Backup(ctx, fsys, backup.Options{Paths: []string{filepath.ToSlash(src)}})
@@ -236,7 +237,7 @@ func TestThisReadsWhatResticWrites(t *testing.T) {
 	src, repoDir := tree(t), filepath.ToSlash(t.TempDir())+"/repo"
 	run("-r", repoDir, "init")
 	run("-r", repoDir, "backup", src)
-	fsys := &backup.Local{}
+	fsys := &filesystem.Local{}
 	repo, err := backup.Open(ctx, fsys, repoDir, password)
 	repo = opened(t, repo, err)
 	snap, err := repo.FindSnapshot(ctx, "latest", "")

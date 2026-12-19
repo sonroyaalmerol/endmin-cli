@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
-
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
 
 // Setting is the setting that names the repository used when a call names
@@ -93,7 +93,7 @@ func TidyLocal(ctx context.Context, name string, policy backup.Policy, now time.
 	if sftpForm.MatchString(name) || !filepath.IsAbs(name) {
 		return backup.Tidied{}, nil
 	}
-	fsys := &backup.Local{}
+	fsys := &filesystem.Local{}
 	root := filepath.ToSlash(name)
 	if exists, err := backup.Exists(fsys, root); err != nil || !exists {
 		return backup.Tidied{}, err
@@ -126,7 +126,7 @@ func NewKeeper(deps Deps) *Keeper { return &Keeper{deps: deps} }
 
 // place is a folder on a file system, and how it is named.
 type place struct {
-	fs     backup.FS
+	fs     filesystem.FS
 	root   string
 	name   string
 	remote bool
@@ -185,11 +185,11 @@ func (k *Keeper) open(ctx context.Context, name string) (place, error) {
 	if !filepath.IsAbs(name) {
 		return place{}, fmt.Errorf("the repository %q is neither an absolute folder nor sftp:HOST:/folder", name)
 	}
-	return place{fs: &backup.Local{}, root: filepath.ToSlash(name), name: name, close: func() error { return nil }}, nil
+	return place{fs: &filesystem.Local{}, root: filepath.ToSlash(name), name: name, close: func() error { return nil }}, nil
 }
 
 // connect opens SFTP to a target, through sudo when elevated.
-func (k *Keeper) connect(ctx context.Context, target remote.Target, elevated bool) (backup.FS, func() error, error) {
+func (k *Keeper) connect(ctx context.Context, target remote.Target, elevated bool) (filesystem.FS, func() error, error) {
 	if k.deps.Exec == nil {
 		return nil, nil, errors.New("this session cannot reach other hosts")
 	}
@@ -201,8 +201,8 @@ func (k *Keeper) connect(ctx context.Context, target remote.Target, elevated boo
 	if err != nil {
 		return nil, nil, errors.Join(fmt.Errorf("%s offers no SFTP: %w", target, err), stream.Close())
 	}
-	local := &backup.Local{}
-	files := &backup.SFTP{Client: client, Name: target.Host, OnWindows: local.Windows()}
+	local := &filesystem.Local{}
+	files := &filesystem.SFTP{Client: client, Name: target.Host, OnWindows: local.Windows()}
 	if target.Host == "" {
 		files.Name = local.Host()
 	} else if profile, err := k.deps.Exec.Profile(ctx, target); err == nil {
@@ -214,8 +214,8 @@ func (k *Keeper) connect(ctx context.Context, target remote.Target, elevated boo
 // files reaches the files of a target as its user, or as root.
 func (k *Keeper) files(ctx context.Context, target remote.Target, elevated bool) (place, error) {
 	// Windows has no sudo, and this machine's files need no SFTP there.
-	if target.Host == "" && (!elevated || (&backup.Local{}).Windows()) {
-		return place{fs: &backup.Local{}, name: "this machine", close: func() error { return nil }}, nil
+	if target.Host == "" && (!elevated || (&filesystem.Local{}).Windows()) {
+		return place{fs: &filesystem.Local{}, name: "this machine", close: func() error { return nil }}, nil
 	}
 	fsys, closer, err := k.connect(ctx, target, elevated)
 	if err != nil {

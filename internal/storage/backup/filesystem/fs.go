@@ -1,4 +1,5 @@
-package backup
+// Package filesystem provides local and SFTP access for backup and restore.
+package filesystem
 
 import (
 	"io"

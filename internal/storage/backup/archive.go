@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/restic/chunker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
 
 // Options say what to back up.
@@ -38,7 +39,7 @@ const maxSkipped = 50
 
 type archiver struct {
 	repo    *Repository
-	src     FS
+	src     filesystem.FS
 	opts    Options
 	summary Summary
 	skipped []string
@@ -51,7 +52,7 @@ type archiver struct {
 
 // Backup reads paths on src into a new snapshot. Files unchanged since the
 // last snapshot of the same paths on the same host are not read again.
-func (r *Repository) Backup(ctx context.Context, src FS, opts Options) (Result, error) {
+func (r *Repository) Backup(ctx context.Context, src filesystem.FS, opts Options) (Result, error) {
 	if len(opts.Paths) == 0 {
 		return Result{}, errors.New("name at least one path to back up")
 	}

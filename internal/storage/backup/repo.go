@@ -18,6 +18,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/restic/chunker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
 
 // ID is the SHA-256 of what a file or blob holds.
@@ -75,7 +76,7 @@ type keyFile struct {
 
 // Repository is an open repository.
 type Repository struct {
-	fs   FS
+	fs   filesystem.FS
 	root string
 	key  *key
 	cfg  config
@@ -116,7 +117,7 @@ func (r *Repository) fileName(dir string, id ID) string {
 	return r.at(dir, id.String())
 }
 
-func newRepository(fsys FS, root string) (*Repository, error) {
+func newRepository(fsys filesystem.FS, root string) (*Repository, error) {
 	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderCRC(false), zstd.WithWindowSize(512*1024), zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		return nil, err
@@ -129,7 +130,7 @@ func newRepository(fsys FS, root string) (*Repository, error) {
 }
 
 // Exists says whether a repository is at root.
-func Exists(fsys FS, root string) (bool, error) {
+func Exists(fsys filesystem.FS, root string) (bool, error) {
 	_, err := fsys.Lstat(path.Join(root, configFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -138,7 +139,7 @@ func Exists(fsys FS, root string) (bool, error) {
 }
 
 // Init makes a repository at root, which must not hold one yet.
-func Init(ctx context.Context, fsys FS, root, password string) (*Repository, error) {
+func Init(ctx context.Context, fsys filesystem.FS, root, password string) (*Repository, error) {
 	if exists, err := Exists(fsys, root); err != nil || exists {
 		if err == nil {
 			err = fmt.Errorf("%s already holds a repository", root)
@@ -214,7 +215,7 @@ func (r *Repository) addKey(ctx context.Context, password string) error {
 }
 
 // Open opens the repository at root with password.
-func Open(ctx context.Context, fsys FS, root, password string) (*Repository, error) {
+func Open(ctx context.Context, fsys filesystem.FS, root, password string) (*Repository, error) {
 	r, err := newRepository(fsys, root)
 	if err != nil {
 		return nil, err

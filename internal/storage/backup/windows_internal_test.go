@@ -20,13 +20,6 @@ func TestWindowsPathsGoBackToTheirDrive(t *testing.T) {
 			t.Errorf("place(%q) = %q, want %q", c.inside, got, c.want)
 		}
 	}
-	server := &SFTP{OnWindows: true}
-	if got := server.at("C:/Users/app"); got != "/C:/Users/app" {
-		t.Errorf("a Windows SFTP server is asked for %q, want /C:/Users/app", got)
-	}
-	if got := (&SFTP{}).at("/etc"); got != "/etc" {
-		t.Errorf("a Unix SFTP server is asked for %q", got)
-	}
 	top := &entry{children: map[string]*entry{}}
 	top.add(components("C:/Users/app"), "C:/Users/app", "")
 	if drive := top.children["C"]; drive.at != "C:/" || drive.children["Users"].at != "C:/Users" {

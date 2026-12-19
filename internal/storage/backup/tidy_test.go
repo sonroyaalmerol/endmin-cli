@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
 
 func TestTidyingFreesWhatNothingNeeds(t *testing.T) {
 	ctx := t.Context()
 	src, repoDir := t.TempDir(), filepath.ToSlash(t.TempDir())+"/repo"
-	fsys := &backup.Local{}
+	fsys := &filesystem.Local{}
 	repo, err := backup.Init(ctx, fsys, repoDir, "")
 	repo = opened(t, repo, err)
 	var ids []backup.ID

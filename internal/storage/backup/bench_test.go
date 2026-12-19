@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 )
 
 // benchFiles writes 64 MiB in files that half compress, the shape of logs and
@@ -38,7 +39,7 @@ func benchFiles(b *testing.B) string {
 
 func BenchmarkBackupNew(b *testing.B) {
 	src := benchFiles(b)
-	fsys := &backup.Local{}
+	fsys := &filesystem.Local{}
 	b.SetBytes(64 << 20)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -56,7 +57,7 @@ func BenchmarkBackupNew(b *testing.B) {
 
 func BenchmarkRestore(b *testing.B) {
 	src := benchFiles(b)
-	fsys := &backup.Local{}
+	fsys := &filesystem.Local{}
 	repo, err := backup.Init(b.Context(), fsys, filepath.ToSlash(b.TempDir())+"/repo", password)
 	if err != nil {
 		b.Fatal(err)
@@ -99,7 +100,7 @@ func manyFiles(b *testing.B) string {
 
 func filledRepository(b *testing.B, src string, times int) (*backup.Repository, string) {
 	b.Helper()
-	fsys := &backup.Local{}
+	fsys := &filesystem.Local{}
 	root := filepath.ToSlash(b.TempDir()) + "/repo"
 	repo, err := backup.Init(b.Context(), fsys, root, "")
 	if err != nil {
@@ -118,7 +119,7 @@ func BenchmarkBackupUnchanged(b *testing.B) {
 	repo, _ := filledRepository(b, src, 1)
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := repo.Backup(b.Context(), &backup.Local{}, backup.Options{Paths: []string{src}}); err != nil {
+		if _, err := repo.Backup(b.Context(), &filesystem.Local{}, backup.Options{Paths: []string{src}}); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -129,12 +130,12 @@ func BenchmarkBackupManyFiles(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()
-		repo, err := backup.Init(b.Context(), &backup.Local{}, filepath.ToSlash(b.TempDir())+"/repo", "")
+		repo, err := backup.Init(b.Context(), &filesystem.Local{}, filepath.ToSlash(b.TempDir())+"/repo", "")
 		if err != nil {
 			b.Fatal(err)
 		}
 		b.StartTimer()
-		if _, err := repo.Backup(b.Context(), &backup.Local{}, backup.Options{Paths: []string{src}}); err != nil {
+		if _, err := repo.Backup(b.Context(), &filesystem.Local{}, backup.Options{Paths: []string{src}}); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -149,7 +150,7 @@ func BenchmarkRestoreManyFiles(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := repo.Restore(b.Context(), snap, &backup.Local{}, backup.RestoreOptions{Target: filepath.ToSlash(b.TempDir())}); err != nil {
+		if _, err := repo.Restore(b.Context(), snap, &filesystem.Local{}, backup.RestoreOptions{Target: filepath.ToSlash(b.TempDir())}); err != nil {
 			b.Fatal(err)
 		}
 	}

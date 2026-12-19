@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 )
 
@@ -152,7 +153,7 @@ func TestTheToolRestoresWithTheUsersConsent(t *testing.T) {
 
 func TestARepositoryWithAPasswordIsOpenedWithTheOneTheUserTypes(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "theirs")
-	repo, err := backup.Init(t.Context(), &backup.Local{}, filepath.ToSlash(dir), "s3cret")
+	repo, err := backup.Init(t.Context(), &filesystem.Local{}, filepath.ToSlash(dir), "s3cret")
 	if err != nil {
 		t.Fatal(err)
 	}
