@@ -110,3 +110,25 @@ func BenchmarkGrepSearchTool(b *testing.B) {
 		grepSearchSink = out
 	}
 }
+
+func BenchmarkReadFileContent(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		text  string
+		limit int
+	}{
+		{"shortLines", strings.Repeat("a line of source\n", 1000), 2000},
+		{"smallRange", strings.Repeat("a line of source\n", 5000), 5},
+		{"longLine", strings.Repeat("x", 100000), 2000},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			args := readFileArgs{Offset: 1, Limit: tc.limit}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := readFileContent(strings.NewReader(tc.text), int64(len(tc.text)), args); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

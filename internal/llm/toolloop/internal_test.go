@@ -979,3 +979,13 @@ func TestGoCheckAgainOnTheSameSourcesSaysNothingChanged(t *testing.T) {
 		t.Fatalf("a changed source gave the kept result: %q", changed)
 	}
 }
+
+func TestReadFileWidthExcludesLineEnding(t *testing.T) {
+	for _, ending := range []string{"", "\n", "\r\n"} {
+		body := strings.Repeat("x", maxReadFileLineBytes) + ending
+		out := readContent(t, body, int64(len(body)), readFileArgs{Offset: 1, Limit: 1})
+		if !strings.HasSuffix(out, "truncated: none]") {
+			t.Fatalf("exact width with %q: %s", ending, footerOf(out))
+		}
+	}
+}

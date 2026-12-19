@@ -760,29 +760,41 @@ func (a *readFileArgs) lines() {
 }
 
 func readFileTool(w workspace) Tool {
-	tool := readTextTool(w)
-	text := tool.Run
-	tool.Description += " An image file (PNG, JPEG, GIF or WebP) is shown to you as the image."
-	tool.RunImages = func(ctx context.Context, args json.RawMessage) (string, []llm.Image, error) {
-		var parsed readFileArgs
-		if err := DecodeArgs(args, &parsed); err != nil || !llm.IsImageFile(parsed.Path) {
-			out, err := text(ctx, args)
-			return out, nil, err
-		}
-		img, err := readImage(w, parsed.Path)
-		if err != nil {
-			return "", nil, err
-		}
-		return fmt.Sprintf("The image %s (%s, %d KB):", parsed.Path, img.MediaType, len(img.Data)>>10), []llm.Image{img}, nil
+	return Tool{
+		Name:        ReadFileToolName,
+		Parallel:    true,
+		Description: "Read a file inside the workspace with line numbers. Prefer this over cat, head, tail, sed -n and python for reading files. Streams any offset, clips each line at 2000 bytes, caps output at 48 KiB and ends with a lines and bytes footer. An image file (PNG, JPEG, GIF or WebP) is shown to you as the image.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":5000}}}`),
+		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+			text, _, err := readFile(ctx, w, args, false)
+			return text, err
+		},
+		RunImages: func(ctx context.Context, args json.RawMessage) (string, []llm.Image, error) {
+			return readFile(ctx, w, args, true)
+		},
 	}
-	tool.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
-		var parsed readFileArgs
-		if err := DecodeArgs(args, &parsed); err == nil && llm.IsImageFile(parsed.Path) {
-			return "", fmt.Errorf("%s is an image, which this caller cannot show you", parsed.Path)
-		}
-		return text(ctx, args)
+}
+
+func readFile(ctx context.Context, w workspace, args json.RawMessage, images bool) (string, []llm.Image, error) {
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
 	}
-	return tool
+	var parsed readFileArgs
+	if err := DecodeArgs(args, &parsed); err != nil {
+		return "", nil, err
+	}
+	if !llm.IsImageFile(parsed.Path) {
+		out, err := readText(ctx, w, parsed)
+		return out, nil, err
+	}
+	if !images {
+		return "", nil, fmt.Errorf("%s is an image, which this caller cannot show you", parsed.Path)
+	}
+	img, err := readImage(w, parsed.Path)
+	if err != nil {
+		return "", nil, err
+	}
+	return fmt.Sprintf("The image %s (%s, %d KB):", parsed.Path, img.MediaType, len(img.Data)>>10), []llm.Image{img}, nil
 }
 
 // readImage reads an image file of the workspace, or of its mount.
@@ -801,80 +813,65 @@ func readImage(w workspace, path string) (llm.Image, error) {
 	return llm.ReadImage(resolved)
 }
 
-func readTextTool(w workspace) Tool {
-	return Tool{
-		Name:        ReadFileToolName,
-		Parallel:    true,
-		Description: "Read a file inside the workspace with line numbers. Prefer this over cat, head, tail, sed -n and python for reading files. Streams any offset, clips each line at 2000 bytes, caps output at 48 KiB and ends with a lines and bytes footer.",
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":5000}}}`),
-		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			var parsed readFileArgs
-			if err := DecodeArgs(args, &parsed); err != nil {
-				return "", err
-			}
-			parsed.lines()
-			if parsed.Offset < 1 {
-				parsed.Offset = 1
-			}
-			if parsed.Limit < 1 {
-				parsed.Limit = defaultReadFileLimit
-			}
-			parsed.Limit = min(parsed.Limit, maxReadFileLimit)
-			if key, fsys, ok := w.mountKey(parsed.Path); ok {
-				info, err := fs.Stat(fsys, key)
-				if err != nil {
-					return "", err
-				}
-				if info.IsDir() {
-					return "", fmt.Errorf("%s is a directory; use %s", parsed.Path, ListToolName)
-				}
-				file, err := fsys.Open(key)
-				if err != nil {
-					return "", err
-				}
-				text, readErr := readFileContent(file, info.Size(), parsed)
-				closeErr := file.Close()
-				if readErr != nil {
-					return "", readErr
-				}
-				if closeErr != nil {
-					return "", closeErr
-				}
-				return text, nil
-			}
-			resolved, err := w.resolve(parsed.Path, true)
-			if err != nil {
-				return "", err
-			}
-			// Opened first and asked through its descriptor: the path is
-			// handed to the kernel once.
-			file, err := os.Open(resolved)
-			if err != nil {
-				return "", err
-			}
-			info, err := file.Stat()
-			if err != nil || info.IsDir() {
-				closeErr := file.Close()
-				if err == nil {
-					err = fmt.Errorf("%s is a directory; use %s", parsed.Path, ListToolName)
-				}
-				return "", errors.Join(err, closeErr)
-			}
-			text, readErr := readFileContent(file, info.Size(), parsed)
-			closeErr := file.Close()
-			if readErr != nil {
-				return "", readErr
-			}
-			if closeErr != nil {
-				return "", closeErr
-			}
-			edit.From(ctx).NoteFile(resolved)
-			return text, nil
-		},
+func readText(ctx context.Context, w workspace, parsed readFileArgs) (string, error) {
+	parsed.lines()
+	if parsed.Offset < 1 {
+		parsed.Offset = 1
 	}
+	if parsed.Limit < 1 {
+		parsed.Limit = defaultReadFileLimit
+	}
+	parsed.Limit = min(parsed.Limit, maxReadFileLimit)
+	if key, fsys, ok := w.mountKey(parsed.Path); ok {
+		info, err := fs.Stat(fsys, key)
+		if err != nil {
+			return "", err
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("%s is a directory; use %s", parsed.Path, ListToolName)
+		}
+		file, err := fsys.Open(key)
+		if err != nil {
+			return "", err
+		}
+		text, readErr := readFileContent(file, info.Size(), parsed)
+		closeErr := file.Close()
+		if readErr != nil {
+			return "", readErr
+		}
+		if closeErr != nil {
+			return "", closeErr
+		}
+		return text, nil
+	}
+	resolved, err := w.resolve(parsed.Path, true)
+	if err != nil {
+		return "", err
+	}
+	// Opened first and asked through its descriptor: the path is
+	// handed to the kernel once.
+	file, err := os.Open(resolved)
+	if err != nil {
+		return "", err
+	}
+	info, err := file.Stat()
+	if err != nil || info.IsDir() {
+		closeErr := file.Close()
+		if err == nil {
+			err = fmt.Errorf("%s is a directory; use %s", parsed.Path, ListToolName)
+		}
+		return "", errors.Join(err, closeErr)
+	}
+	text, readErr := readFileContent(file, info.Size(), parsed)
+	closeErr := file.Close()
+	if readErr != nil {
+		return "", readErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	edit.From(ctx).NoteFile(resolved)
+	return text, nil
 }
 
 // readers are the buffered readers read_file reads through, kept between
@@ -895,7 +892,7 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	if base.IsBinary(head) {
 		return "", errors.New("the file is binary")
 	}
-	budget := llm.NewByteBudget(maxReadFileOutputBytes, readOutputHint(size))
+	budget := llm.NewByteBudget(maxReadFileOutputBytes, readOutputHint(size, head, args.Limit))
 	lineNo := 0
 	bytesRead := int64(0)
 	shown := 0
@@ -905,16 +902,23 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	widthClipped := false
 	outputTruncated := false
 	scanTruncated := false
-	line := make([]byte, 0, lineBufferBytes)
-	lineLong := false
+	// ReadSlice returns a complete line unless it fills the reader. In that
+	// case the first fragment already contains all the bytes we can show.
+	var prefix [maxReadFileLineBytes]byte
 	lineOpen := false
-	flush := func() {
+	flush := func(text []byte) {
 		lineNo++
-		if lineLong {
-			widthClipped = true
-		}
 		if lineNo >= args.Offset && shown < args.Limit && !outputTruncated {
-			text := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+			if lineOpen {
+				text = prefix[:]
+				widthClipped = true
+			} else {
+				text = bytes.TrimSuffix(bytes.TrimSuffix(text, []byte("\n")), []byte("\r"))
+				if len(text) > maxReadFileLineBytes {
+					text = text[:maxReadFileLineBytes]
+					widthClipped = true
+				}
+			}
 			if budget.WriteLine(lineNo, text) {
 				shown++
 				if firstShown == 0 {
@@ -926,35 +930,23 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 				outputTruncated = true
 			}
 		}
-		line = line[:0]
-		lineLong = false
 		lineOpen = false
 	}
 	done := false
 	for !done {
 		fragment, readErr := buffered.ReadSlice('\n')
 		bytesRead += int64(len(fragment))
-		pending := len(fragment) > 0
-		if pending {
-			lineOpen = true
-		}
-		if remaining := maxReadFileLineBytes - len(line); pending && remaining > 0 {
-			if len(fragment) > remaining {
-				line = append(line, fragment[:remaining]...)
-				lineLong = true
-			} else {
-				line = append(line, fragment...)
-			}
-		} else if pending {
-			lineLong = true
-		}
 		switch {
 		case readErr == nil:
-			flush()
+			flush(fragment)
 		case errors.Is(readErr, bufio.ErrBufferFull):
+			if !lineOpen {
+				copy(prefix[:], fragment)
+				lineOpen = true
+			}
 		case errors.Is(readErr, io.EOF):
-			if lineOpen {
-				flush()
+			if lineOpen || len(fragment) > 0 {
+				flush(fragment)
 			}
 			done = true
 		default:
@@ -962,7 +954,7 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 		}
 		if !done && bytesRead >= maxReadFileScanBytes {
 			if lineOpen {
-				flush()
+				flush(nil)
 			}
 			scanTruncated = true
 			break
@@ -1017,13 +1009,25 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	return base.Own(out), nil
 }
 
-// readOutputHint is about how much read_file writes for a file of size
-// bytes: the file and a line number for every 32 bytes of it.
-func readOutputHint(size int64) int {
+// Estimate numbered output from the sample already read for binary detection.
+// Short lines need proportionally more space for numbering. A small request
+// should not reserve the full output budget just because the file is large.
+func readOutputHint(size int64, head []byte, limit int) int {
+	const footer = 128
 	if size <= 0 {
+		if len(head) == 0 {
+			return footer
+		}
 		return 4 << 10
 	}
-	return int(min(size+size/4+128, maxReadFileOutputBytes+256))
+	lines := bytes.Count(head, []byte("\n"))
+	if lines == 0 {
+		return min(len(head), maxReadFileLineBytes) + 8 + footer
+	}
+	average := (bytes.LastIndexByte(head, '\n') + 1) / lines
+	body := min(int64(average)*int64(limit), size, maxReadFileOutputBytes)
+	numbers := min(int(body)/average+1, limit) * 7
+	return min(int(body)+numbers, maxReadFileOutputBytes) + footer
 }
 
 const maxWalkEntries = 100_000
