@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/agent/internal/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"io/fs"
@@ -320,13 +321,13 @@ func linkAgyHomeEntries(homeDir, accountDir string) error {
 			if err := os.Remove(link); err != nil {
 				return fmt.Errorf("agyagent: replace %s: %w", link, err)
 			}
-			if err := linkDir(target, link); err != nil {
+			if err := agy.LinkDir(target, link); err != nil {
 				return fmt.Errorf("agyagent: link %s: %w", link, err)
 			}
 		case err == nil:
 			continue
 		case errors.Is(err, fs.ErrNotExist):
-			if err := linkDir(target, link); err != nil {
+			if err := agy.LinkDir(target, link); err != nil {
 				return fmt.Errorf("agyagent: link %s: %w", link, err)
 			}
 		default:
@@ -361,7 +362,7 @@ func linkAppData(link, target string) ([]string, error) {
 			if err := os.Remove(link); err != nil {
 				return nil, fmt.Errorf("agyagent: replace %s: %w", link, err)
 			}
-			if err := linkDir(target, link); err != nil {
+			if err := agy.LinkDir(target, link); err != nil {
 				return nil, fmt.Errorf("agyagent: link %s: %w", link, err)
 			}
 		}
@@ -370,7 +371,7 @@ func linkAppData(link, target string) ([]string, error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("agyagent: inspect %s: %w", link, err)
 	default:
-		if err := linkDir(target, link); err != nil {
+		if err := agy.LinkDir(target, link); err != nil {
 			return nil, fmt.Errorf("agyagent: link %s: %w", link, err)
 		}
 	}

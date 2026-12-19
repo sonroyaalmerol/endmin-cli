@@ -1,6 +1,7 @@
 //go:build windows
 
-package agent
+// Package agy prepares shared directories for agy runtimes.
+package agy
 
 import (
 	"errors"
@@ -21,11 +22,11 @@ const (
 	ioReparseTagMountPoint = 0xA0000003
 )
 
-// linkDir creates the shared agy app data link. A real symlink is preferred,
+// LinkDir creates the shared agy app data link. A real symlink is preferred,
 // because it needs no NTFS-specific trick; when the process lacks the privilege
 // (or symlink creation is disabled), fall back to an NTFS directory junction,
 // which any user may create. Both failing surfaces an error naming the cause.
-func linkDir(target, link string) error {
+func LinkDir(target, link string) error {
 	symlinkErr := os.Symlink(target, link)
 	if symlinkErr == nil {
 		return nil
