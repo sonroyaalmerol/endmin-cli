@@ -1486,7 +1486,13 @@ func (s *session) recordToolCall(ctx context.Context, call llm.ToolCall, status 
 }
 
 func (s *session) announceCompaction(ctx context.Context, trigger string, before, after int64, messagesBefore, messagesAfter int) {
+	s.mu.Lock()
+	model := s.model
+	s.mu.Unlock()
+	provider, id := metrics.SplitModelRef(model)
 	s.recorder().RecordCompaction(s.scopeContext(ctx), metrics.CompactionRecord{
+		Provider:       provider,
+		Model:          id,
 		Trigger:        trigger,
 		TokensBefore:   before,
 		TokensAfter:    after,

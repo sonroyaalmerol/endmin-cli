@@ -120,6 +120,10 @@ type CompactionRecord struct {
 	TokensSaved    int64  `json:"tokensSaved"`
 	MessagesBefore int    `json:"messagesBefore,omitempty"`
 	MessagesAfter  int    `json:"messagesAfter,omitempty"`
+	// Provider and Model are the model whose context was compacted; empty,
+	// the last call of the same session or worker names it.
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
 }
 
 // ToolRecord is one tool call made during a turn. An empty model is filled

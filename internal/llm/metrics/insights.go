@@ -400,7 +400,15 @@ func (b *insightBuilder) add(env Envelope) {
 			t.Failovers++
 		}
 	case "compaction":
-		for _, t := range b.tallies(scope, UnknownLabel) {
+		var r CompactionRecord
+		if json.Unmarshal(env.Data, &r) != nil {
+			return
+		}
+		if r.Model == "" {
+			ref := b.last[modelKey(scope)]
+			r.Provider, r.Model = ref.provider, ref.model
+		}
+		for _, t := range b.tallies(scope, ModelLabel(r.Provider, r.Model)) {
 			t.Compactions++
 		}
 	case "tool":

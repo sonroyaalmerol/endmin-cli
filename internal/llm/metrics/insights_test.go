@@ -139,3 +139,19 @@ func TestReplayCountsUnnamedSkillReadsLikeInsights(t *testing.T) {
 		t.Fatalf("replay reads %d, skills %+v", replay.Totals.SkillReads, in.Skills)
 	}
 }
+
+func TestACompactionCountsForTheModelThatCompacted(t *testing.T) {
+	c := metrics.NewCollector(metrics.WithMaxEvents(100))
+	run := metrics.WithScope(context.Background(), metrics.CallScope{RunID: "run-cccccc", SessionID: "s1", Stage: "implement"})
+	c.RecordCall(run, metrics.CallRecord{Provider: "a", RequestModel: "one", Duration: time.Second})
+	c.RecordCompaction(run, metrics.CompactionRecord{Trigger: "budget"})
+	c.RecordCompaction(run, metrics.CompactionRecord{Trigger: "budget", Provider: "b", Model: "two"})
+	in := metrics.BuildInsights(c.Events(metrics.CallScope{}))
+	compactions := map[string]int64{}
+	for _, m := range in.Models {
+		compactions[m.Model] = m.Compactions
+	}
+	if compactions["a/one"] != 1 || compactions["b/two"] != 1 || compactions[metrics.UnknownLabel] != 0 {
+		t.Fatalf("compactions = %v, want one each for a/one and b/two", compactions)
+	}
+}
