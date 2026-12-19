@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"io"
 	"log/slog"
@@ -17,7 +19,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unsafe"
 )
 
 const (
@@ -539,33 +540,73 @@ func (r *Runtime) readFile(req acp.ReadTextFileParams) (acp.ReadTextFileResult, 
 	if path, ok, err := r.scratchTarget(session, req.Path); err != nil {
 		return acp.ReadTextFileResult{}, err
 	} else if ok {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return acp.ReadTextFileResult{}, err
-		}
-		content := string(data)
-		if req.Line != nil || req.Limit != nil {
-			content = sliceLines(content, req.Line, req.Limit)
-		}
-		return acp.ReadTextFileResult{Content: content}, nil
+		return readDiskFile(path, req, nil)
 	}
 	path, err := session.resolvePath(req.Path)
 	if err != nil {
 		return acp.ReadTextFileResult{}, err
 	}
+	return readDiskFile(path, req, session.files)
+}
+
+func readDiskFile(path string, req acp.ReadTextFileParams, ledger *edit.Ledger) (acp.ReadTextFileResult, error) {
+	// Smaller files still need a complete snapshot for a later merge.
+	if req.Limit != nil && *req.Limit >= 0 {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > edit.MaxVersionBytes {
+			file, err := os.Open(path)
+			if err != nil {
+				return acp.ReadTextFileResult{}, err
+			}
+			defer file.Close()
+			content, err := readLines(file, req.Line, *req.Limit)
+			return acp.ReadTextFileResult{Content: content}, err
+		}
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return acp.ReadTextFileResult{}, err
 	}
-	var content string
-	if len(data) > 0 {
-		content = unsafe.String(unsafe.SliceData(data), len(data))
-	}
-	session.files.Note(path, content)
+	content := base.Own(data)
+	ledger.Note(path, content)
 	if req.Line != nil || req.Limit != nil {
 		content = sliceLines(content, req.Line, req.Limit)
 	}
 	return acp.ReadTextFileResult{Content: content}, nil
+}
+
+func readLines(src io.Reader, line *int, limit int) (string, error) {
+	skip := 0
+	if line != nil && *line > 1 {
+		skip = *line - 1
+	}
+	reader := bufio.NewReader(src)
+	out := base.Buffers.Get()
+	defer base.Buffers.Put(out)
+	for limit > 0 {
+		part, err := reader.ReadSlice('\n')
+		if skip == 0 {
+			// Keep separators between requested lines, including CR in CRLF.
+			if err == nil && limit == 1 {
+				part = part[:len(part)-1]
+			}
+			out.Write(part)
+		}
+		switch err {
+		case bufio.ErrBufferFull:
+			continue
+		case io.EOF:
+			return out.String(), nil
+		case nil:
+			if skip > 0 {
+				skip--
+			} else {
+				limit--
+			}
+		default:
+			return "", err
+		}
+	}
+	return out.String(), nil
 }
 
 func sliceLines(content string, line, limit *int) string {

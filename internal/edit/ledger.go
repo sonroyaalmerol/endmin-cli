@@ -33,9 +33,10 @@ import (
 const (
 	maxFiles    = 256
 	maxVersions = 3
-	maxSize     = 512 << 10
-	clashLines  = 40
-	clashDiff   = 4000
+	// MaxVersionBytes is the largest file the ledger keeps for merging.
+	MaxVersionBytes = 512 << 10
+	clashLines      = 40
+	clashDiff       = 4000
 )
 
 // Translator knows what something is called now.
@@ -85,7 +86,7 @@ func From(ctx context.Context) *Ledger {
 // Note keeps text as what the model knows of the file at path: what it was
 // shown, or what it wrote when the file came out different.
 func (l *Ledger) Note(path, text string) {
-	if l == nil || len(text) > maxSize {
+	if l == nil || len(text) > MaxVersionBytes {
 		return
 	}
 	text = lf(text)
@@ -122,7 +123,7 @@ func (l *Ledger) NoteFile(path string) {
 		return
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Size() > maxSize {
+	if err != nil || info.Size() > MaxVersionBytes {
 		return
 	}
 	if data, err := os.ReadFile(path); err == nil {
