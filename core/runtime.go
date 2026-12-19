@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -437,7 +438,7 @@ func (c *Core) newRuntimeFromSpec(ctx context.Context, spec agent.RuntimeSpec, c
 	}
 	var unused func([]string)
 	if spec.GeminiDir != "" {
-		unused = c.noteUnusedSessions
+		unused = func(ids []string) { housekeeping.NoteUnused(c.opts.agentDir, c.opts.logger, ids) }
 	}
 	return agent.New(ctx, agent.Options{
 		Unused:               unused,

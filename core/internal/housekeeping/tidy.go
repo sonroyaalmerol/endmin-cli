@@ -1,4 +1,6 @@
-package core
+// Package housekeeping keeps the agent directory within its limits: it
+// compresses and removes old logs, sessions, runs, metrics and backups.
+package housekeeping
 
 import (
 	"bytes"
@@ -6,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,26 +50,47 @@ const (
 	unusedGrace = time.Minute
 )
 
-// tidier runs the housekeeping beside the sessions of a Core.
-type tidier struct {
+// Config is what tidying reads, each when it is needed.
+type Config struct {
+	AgentDir string
+	Logger   *slog.Logger
+	// Setting and Duration read the settings; both are nil without any.
+	Setting  func(key string) string
+	Duration func(key string) time.Duration
+	Env      func() []string
+	Runner   func() adapter.Runner
+	// Metrics is the metrics history, or nil while none is open.
+	Metrics func() Metrics
+	// KeptRuns removes the kept runs older than keep.
+	KeptRuns func(now time.Time, keep time.Duration) (int, error)
+}
+
+type Metrics interface {
+	FillMetricHistory() (int, error)
+	PruneMetricHistory(before time.Time) (int, error)
+}
+
+// Tidier runs the housekeeping beside the sessions of a Core.
+type Tidier struct {
 	once   sync.Once
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
 
-func (t *tidier) stop() {
+func (t *Tidier) Stop() {
 	if t.cancel != nil {
 		t.cancel()
 	}
 }
 
-// startTidying tidies the agent directory soon, and then every day; callers
-// hold c.mu.
-func (c *Core) startTidying(ctx context.Context) {
-	c.tidier.once.Do(func() {
+func (t *Tidier) Wait() { t.wg.Wait() }
+
+// Start tidies the agent directory soon, and then every day.
+func (t *Tidier) Start(ctx context.Context, cfg Config) {
+	t.once.Do(func() {
 		ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		c.tidier.cancel = cancel
-		c.tidier.wg.Go(func() {
+		t.cancel = cancel
+		t.wg.Go(func() {
 			timer := time.NewTimer(tidyDelay)
 			defer timer.Stop()
 			for {
@@ -75,8 +99,8 @@ func (c *Core) startTidying(ctx context.Context) {
 					return
 				case <-timer.C:
 				}
-				if err := c.tidyWhenDue(ctx, time.Now()); err != nil && ctx.Err() == nil {
-					c.opts.logger.Warn("tidy", "error", err)
+				if err := WhenDue(ctx, cfg, time.Now()); err != nil && ctx.Err() == nil {
+					cfg.Logger.Warn("tidy", "error", err)
 				}
 				timer.Reset(tidyEvery)
 			}
@@ -84,9 +108,9 @@ func (c *Core) startTidying(ctx context.Context) {
 	})
 }
 
-// tidyWhenDue tidies unless this or another process did within the last day.
-func (c *Core) tidyWhenDue(ctx context.Context, now time.Time) error {
-	stamp := filepath.Join(c.opts.agentDir, tidyStamp)
+// WhenDue tidies unless this or another process did within the last day.
+func WhenDue(ctx context.Context, cfg Config, now time.Time) error {
+	stamp := filepath.Join(cfg.AgentDir, tidyStamp)
 	unlock, err := base.TryLockFile(stamp + ".lock")
 	if errors.Is(err, base.ErrLocked) {
 		return nil
@@ -97,9 +121,9 @@ func (c *Core) tidyWhenDue(ctx context.Context, now time.Time) error {
 	if info, err := os.Stat(stamp); err == nil && now.Sub(info.ModTime()) < tidyEvery {
 		return unlock()
 	}
-	freed, err := c.tidy(ctx, now)
+	freed, err := Tidy(ctx, cfg, now)
 	if freed.Removed+freed.Compressed > 0 {
-		c.opts.logger.Info("tidy", "removed", freed.Removed, "compressed", freed.Compressed, "bytes", freed.Bytes)
+		cfg.Logger.Info("tidy", "removed", freed.Removed, "compressed", freed.Compressed, "bytes", freed.Bytes)
 	}
 	if ctx.Err() == nil {
 		err = errors.Join(err, base.WriteFileAtomic(stamp, nil, 0o600))
@@ -110,11 +134,12 @@ func (c *Core) tidyWhenDue(ctx context.Context, now time.Time) error {
 // keepRFC is how long the text of an RFC no one reads is kept.
 const keepRFC = 30 * 24 * time.Hour
 
-func (c *Core) tidy(ctx context.Context, now time.Time) (storage.Freed, error) {
-	dir := c.opts.agentDir
+// Tidy compresses and removes what the agent directory no longer needs.
+func Tidy(ctx context.Context, cfg Config, now time.Time) (storage.Freed, error) {
+	dir := cfg.AgentDir
 	keepLogs, keepHistory := defaultKeepLogs, time.Duration(0)
-	if c.opts.settings != nil {
-		keepLogs, keepHistory = c.settingDuration("storage.keep_logs"), c.settingDuration("storage.keep_history")
+	if cfg.Duration != nil {
+		keepLogs, keepHistory = cfg.Duration("storage.keep_logs"), cfg.Duration("storage.keep_history")
 	}
 	logs := func(dir, pattern string) storage.Rule {
 		return storage.Rule{Dir: dir, Pattern: pattern, Compress: compressLogs, Keep: keepLogs}
@@ -133,33 +158,34 @@ func (c *Core) tidy(ctx context.Context, now time.Time) (storage.Freed, error) {
 	freed.Add(tidied)
 	runs, runsErr := tidyRuns(dir, now, keepHistory)
 	freed.Removed += runs
-	pruned, metricsErr := c.tidyMetrics(now)
+	pruned, metricsErr := tidyMetrics(cfg, now)
 	freed.Removed += pruned
 	runsErr = errors.Join(runsErr, metricsErr)
-	kept, keptErr := c.tidyKeptRuns(now, keepHistory)
-	freed.Removed += kept
-	runsErr = errors.Join(runsErr, keptErr)
-	snapshotsErr := snapshots.Tidy(ctx, dir, c.env(), now, keepLogs, keepHistory)
-	unused, unusedErr := c.removeUnusedSessions(ctx)
+	if cfg.KeptRuns != nil {
+		kept, keptErr := cfg.KeptRuns(now, keepHistory)
+		freed.Removed += kept
+		runsErr = errors.Join(runsErr, keptErr)
+	}
+	snapshotsErr := snapshots.Tidy(ctx, dir, cfg.Env(), now, keepLogs, keepHistory)
+	unused, unusedErr := removeUnusedSessions(ctx, cfg)
 	freed.Removed += unused
-	backupsErr := c.tidyBackups(ctx, now)
+	backupsErr := tidyBackups(ctx, cfg, now)
 	return freed, errors.Join(err, sessionsErr, runsErr, snapshotsErr, unusedErr, backupsErr)
 }
 
 // tidyBackups keeps the backups of ops within their limits, also when no
 // change was made for a while.
-func (c *Core) tidyBackups(ctx context.Context, now time.Time) error {
-	name := c.setting(backups.Setting)
+func tidyBackups(ctx context.Context, cfg Config, now time.Time) error {
+	name := ""
+	if cfg.Setting != nil {
+		name = cfg.Setting(backups.Setting)
+	}
 	if name == "" {
-		name = backups.DefaultRepository(c.opts.agentDir)
+		name = backups.DefaultRepository(cfg.AgentDir)
 	}
-	setting := c.setting
-	if c.opts.settings == nil {
-		setting = nil
-	}
-	done, err := backups.TidyLocal(ctx, name, backups.PolicyFrom(setting), now)
+	done, err := backups.TidyLocal(ctx, name, backups.PolicyFrom(cfg.Setting), now)
 	if done.Forgotten+done.Packs+done.Repacked > 0 {
-		c.opts.logger.Info("tidy backups", "result", done.String())
+		cfg.Logger.Info("tidy backups", "result", done.String())
 	}
 	return err
 }
@@ -178,48 +204,54 @@ func tidyRuns(agentDir string, now time.Time, keep time.Duration) (removed int, 
 }
 
 // tidyMetrics drops the metrics history older than storage.keep_metrics.
-func (c *Core) tidyMetrics(now time.Time) (int, error) {
-	if !c.metricsOpened {
+func tidyMetrics(cfg Config, now time.Time) (int, error) {
+	var metrics Metrics
+	if cfg.Metrics != nil {
+		metrics = cfg.Metrics()
+	}
+	if metrics == nil {
 		return 0, nil
 	}
 	keep := defaultKeepMetrics
-	if c.opts.settings != nil {
-		keep = c.settingDuration("storage.keep_metrics")
+	if cfg.Duration != nil {
+		keep = cfg.Duration("storage.keep_metrics")
 	}
-	if _, err := c.metricsStore.FillMetricHistory(); err != nil {
+	if _, err := metrics.FillMetricHistory(); err != nil {
 		return 0, err
 	}
 	if keep <= 0 {
 		return 0, nil
 	}
-	return c.metricsStore.PruneMetricHistory(now.Add(-keep))
+	return metrics.PruneMetricHistory(now.Add(-keep))
 }
 
 // agy saves a conversation of 400 KB for every session, prompted or not. The
 // ones never prompted are noted here as their runtime closes, and agy is asked
 // to delete them at the next tidying.
 
-func (c *Core) unusedPath() string {
-	return filepath.Join(c.opts.agentDir, "agy", "unused-sessions")
+func UnusedPath(agentDir string) string {
+	return filepath.Join(agentDir, "agy", "unused-sessions")
 }
 
-func (c *Core) noteUnusedSessions(ids []string) {
+// NoteUnused notes agy sessions that were never prompted, for the next tidying
+// to delete.
+func NoteUnused(agentDir string, logger *slog.Logger, ids []string) {
 	var lines base.TextBuffer
 	for _, id := range ids {
 		lines.Addf("%d %s\n", time.Now().Unix(), id)
 	}
-	file, err := os.OpenFile(c.unusedPath(), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	file, err := os.OpenFile(UnusedPath(agentDir), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err == nil {
 		_, err = file.WriteString(lines.String())
 		err = errors.Join(err, file.Close())
 	}
 	if err != nil {
-		c.opts.logger.Debug("tidy: note unused agy sessions", "error", err)
+		logger.Debug("tidy: note unused agy sessions", "error", err)
 	}
 }
 
-func (c *Core) removeUnusedSessions(ctx context.Context) (int, error) {
-	path := c.unusedPath()
+func removeUnusedSessions(ctx context.Context, cfg Config) (int, error) {
+	path := UnusedPath(cfg.AgentDir)
 	data, err := os.ReadFile(path)
 	if err != nil || len(bytes.TrimSpace(data)) == 0 {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -231,11 +263,14 @@ func (c *Core) removeUnusedSessions(ctx context.Context) (int, error) {
 	for line := range strings.Lines(base.View(data)) {
 		at, id, _ := strings.Cut(strings.TrimSpace(line), " ")
 		seconds, err := strconv.ParseInt(at, 10, 64)
-		if err == nil && agent.AgyConversationUnchanged(c.opts.agentDir, id, time.Unix(seconds, 0).Add(unusedGrace)) {
+		if err == nil && agent.AgyConversationUnchanged(cfg.AgentDir, id, time.Unix(seconds, 0).Add(unusedGrace)) {
 			ids = append(ids, id)
 		}
 	}
-	runner := c.runner()
+	var runner adapter.Runner
+	if cfg.Runner != nil {
+		runner = cfg.Runner()
+	}
 	if runner == nil {
 		runner = execrun.Runner{}
 	}

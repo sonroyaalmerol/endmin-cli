@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	rfctool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
@@ -58,23 +59,23 @@ func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 	put(resumed+".db", "x", now.Add(time.Hour))
 	put(writing+".db", "x", now)
 	put(writing+".db-wal", "x", now)
-	c.noteUnusedSessions([]string{unused, resumed, writing, missing, "--older-than=0s"})
-	if err := c.tidyWhenDue(t.Context(), now); err != nil {
+	housekeeping.NoteUnused(dir, c.opts.logger, []string{unused, resumed, writing, missing, "--older-than=0s"})
+	if err := housekeeping.WhenDue(t.Context(), c.housekeeping(), now); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"agy", "--log-file", os.DevNull, "conversations", "clean", "--yes", unused}
 	if len(runner.calls) != 1 || !slices.Equal(runner.calls[0], want) {
 		t.Fatalf("calls = %q, want %q", runner.calls, want)
 	}
-	if data, err := os.ReadFile(c.unusedPath()); err != nil || strings.TrimSpace(string(data)) != "" {
+	if data, err := os.ReadFile(housekeeping.UnusedPath(dir)); err != nil || strings.TrimSpace(string(data)) != "" {
 		t.Fatalf("notes = %q, %v", data, err)
 	}
 	// Once a day is enough.
-	c.noteUnusedSessions([]string{unused})
-	if err := c.tidyWhenDue(t.Context(), now.Add(time.Hour)); err != nil || len(runner.calls) != 1 {
+	housekeeping.NoteUnused(dir, c.opts.logger, []string{unused})
+	if err := housekeeping.WhenDue(t.Context(), c.housekeeping(), now.Add(time.Hour)); err != nil || len(runner.calls) != 1 {
 		t.Fatalf("tidied again after an hour: %q, %v", runner.calls, err)
 	}
-	if err := c.tidyWhenDue(t.Context(), now.Add(25*time.Hour)); err != nil || len(runner.calls) != 2 {
+	if err := housekeeping.WhenDue(t.Context(), c.housekeeping(), now.Add(25*time.Hour)); err != nil || len(runner.calls) != 2 {
 		t.Fatalf("did not tidy the next day: %q, %v", runner.calls, err)
 	}
 }
@@ -99,7 +100,7 @@ func TestTidyRemovesRFCNoOneReadsForAMonth(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := c.tidy(t.Context(), now); err != nil {
+	if _, err := housekeeping.Tidy(t.Context(), c.housekeeping(), now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(texts, "rfc2616.txt")); err == nil {

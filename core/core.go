@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
@@ -114,7 +115,7 @@ type Core struct {
 	// cached `agy models` result, so listing models must reuse this instance
 	// instead of building a new catalog — and a new subprocess — per request.
 	agyCatalogOnce sync.Once
-	tidier         tidier
+	tidier         housekeeping.Tidier
 	agyCatalog     *spec.AgyCatalog
 
 	// quota caches each provider's quota report, so a footer refreshing
@@ -506,7 +507,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		c.mu.Unlock()
 		return nil, ErrClosed
 	}
-	c.startTidying(ctx)
+	c.tidier.Start(ctx, c.housekeeping())
 	c.mu.Unlock()
 	cwd, err := base.Cwd(task.Cwd)
 	if err != nil {
@@ -699,6 +700,19 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, default
 	// A runtime per model starts lazily instead of one eager primary runtime, so
 	// the run begins without a subprocess or profile.
 	return run, nil
+}
+
+func (c *Core) housekeeping() housekeeping.Config {
+	cfg := housekeeping.Config{AgentDir: c.opts.agentDir, Logger: c.opts.logger, Env: c.env, Runner: c.runner, KeptRuns: c.tidyKeptRuns, Metrics: func() housekeeping.Metrics {
+		if !c.metricsOpened {
+			return nil
+		}
+		return c.metricsStore
+	}}
+	if c.opts.settings != nil {
+		cfg.Setting, cfg.Duration = c.setting, c.settingDuration
+	}
+	return cfg
 }
 
 func (c *Core) runner() adapter.Runner {
@@ -1020,7 +1034,7 @@ func (c *Core) Close(ctx context.Context) error {
 		return nil
 	}
 	c.closed = true
-	c.tidier.stop()
+	c.tidier.Stop()
 	if c.stopFollow != nil {
 		c.stopFollow()
 	}
@@ -1036,7 +1050,7 @@ func (c *Core) Close(ctx context.Context) error {
 		err = errors.Join(err, run.Close(ctx))
 	}
 	c.notices.Close()
-	c.tidier.wg.Wait()
+	c.tidier.Wait()
 	if c.metricsOpened {
 		err = errors.Join(err, c.metricsStore.Close())
 		c.metricsOpened = false
