@@ -1297,15 +1297,39 @@ func TestStreamDrainsBurstInOrder(t *testing.T) {
 	for i := range 5000 {
 		b.Publish(i)
 	}
-	b.Close()
 	slow.Unsubscribe()
 	for i := range 5000 {
 		if got, ok := <-stream.Events(); !ok || got != i {
 			t.Fatalf("got %d open=%t, want %d", got, ok, i)
 		}
 	}
+	b.Close()
 	if _, ok := <-stream.Events(); ok {
 		t.Fatal("stream still open")
+	}
+}
+
+func TestClosingBusEndsBlockedStreamDrain(t *testing.T) {
+	b := base.NewBus[int](1)
+	stream := b.SubscribeStream()
+	for i := range 3 {
+		b.Publish(i)
+	}
+	b.Close()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for received := 0; ; received++ {
+		select {
+		case _, ok := <-stream.Events():
+			if !ok {
+				return
+			}
+			if received >= 2 {
+				t.Fatal("stream kept delivering queued events after bus.Close")
+			}
+		case <-timer.C:
+			t.Fatal("stream events did not close after bus.Close while the drain was blocked")
+		}
 	}
 }
 

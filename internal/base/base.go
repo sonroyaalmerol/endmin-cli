@@ -159,9 +159,15 @@ func (b *Bus[T]) Close() {
 	b.closed = true
 	for sub := range b.subs {
 		sub.closed.Store(true)
-		if !sub.draining {
-			close(sub.ch)
+		if sub.draining {
+			if sub.stop != nil {
+				close(sub.stop)
+				sub.stop = nil
+			}
+			sub.pending = nil
+			continue
 		}
+		close(sub.ch)
 	}
 	b.subs = make(map[*Subscription[T]]struct{})
 }
