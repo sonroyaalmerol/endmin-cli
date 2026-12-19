@@ -4,18 +4,20 @@ import (
 	"flag"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/cli"
 )
 
 // serveFlags is the flag set --driver plumbing used to live on, minus the paths
 // that need a running process. Parsing through it proves the removed flags are
 // gone and the model/ACP flags still parse.
-func serveFlags(t *testing.T, args []string) (*flag.FlagSet, *string, *string, *stringList, error) {
+func serveFlags(t *testing.T, args []string) (*flag.FlagSet, *string, *string, *cli.Strings, error) {
 	t.Helper()
 	flags := flag.NewFlagSet("endmin-cli", flag.ContinueOnError)
 	flags.SetOutput(nil)
 	model := flags.String("model", "", "default model as <provider>/<id>")
 	acpCommand := flags.String("acp-command", "", "register an ephemeral acp provider")
-	var acpArgs stringList
+	var acpArgs cli.Strings
 	flags.Var(&acpArgs, "acp-arg", "argument for --acp-command, repeatable")
 	return flags, model, acpCommand, &acpArgs, flags.Parse(args)
 }

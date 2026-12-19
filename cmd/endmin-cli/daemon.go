@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/pprof"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -33,6 +34,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/cli"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/service"
@@ -93,7 +95,7 @@ func daemonFlags() (*flag.FlagSet, *daemonConfig) {
 	flags.Duration("cancel-grace", 0, "cancel grace period (default: the settings db)")
 	flags.Bool("fs", false, "advertise ACP file system capabilities (default: the settings db)")
 	flags.String("log-level", "", "log level: debug, info, warn or error (default: the settings db)")
-	flags.Var(&stringList{}, "add-dir", "additional working directory, repeatable (default: the settings db)")
+	flags.Var(&cli.Strings{}, "add-dir", "additional working directory, repeatable (default: the settings db)")
 	flags.BoolVar(&cfg.noWeb, "no-web", false, "serve no web UI")
 	return flags, cfg
 }
@@ -102,7 +104,7 @@ type daemonConfig struct {
 	agentDir   string
 	model      string
 	acpCommand string
-	acpArgs    stringList
+	acpArgs    cli.Strings
 	noWeb      bool
 }
 
@@ -111,7 +113,7 @@ func serveOnce(args []string) (err error) {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	agentDir, err := resolveAgentDir(cfg.agentDir)
+	agentDir, err := cli.AgentDir(cfg.agentDir)
 	if err != nil {
 		return err
 	}
@@ -661,4 +663,47 @@ func daemonLog(agentDir string) (io.WriteCloser, error) {
 		return nil, errors.Join(err, rotateErr)
 	}
 	return file, nil
+}
+
+// pprofEnv names the address the daemon serves its profiles on, such as
+// 127.0.0.1:6060; unset serves none.
+const pprofEnv = "ENDMIN_PPROF"
+
+const errorKey = "error"
+
+// servePprof serves the Go profiles on the address in pprofEnv until ctx ends,
+// so the memory of a running daemon can be measured.
+func servePprof(ctx context.Context, logger *slog.Logger) {
+	addr := strings.TrimSpace(os.Getenv(pprofEnv))
+	if addr == "" {
+		return
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		logger.Warn("serve profiles", "addr", addr, errorKey, err)
+		return
+	}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	serveCtx, stop := context.WithCancel(ctx)
+	var closed sync.WaitGroup
+	closed.Add(1)
+	defer closed.Wait()
+	defer stop()
+	go func() {
+		defer closed.Done()
+		<-serveCtx.Done()
+		if err := srv.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Warn("close profiles", errorKey, err)
+		}
+	}()
+	logger.Info("serving profiles", "addr", ln.Addr().String())
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Warn("serve profiles", errorKey, err)
+	}
 }

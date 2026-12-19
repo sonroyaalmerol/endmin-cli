@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"cmp"
@@ -24,17 +24,17 @@ endmin, which tools and skills each uses and fails at, where each leaves its sta
 how all of it differs by language, system, project, workflow and version. --since 720h reads the
 last 30 days; the history is kept as long as the storage.keep_metrics setting says.`
 
-func runMetrics(args []string, stdout io.Writer) (err error) {
+func Metrics(args []string, stdout io.Writer) (err error) {
 	if len(args) == 0 || args[0] != "insights" {
 		return errors.New(metricsUsage)
 	}
-	flags, agentDir := configFlags("metrics insights")
+	flags, agentDir := Flags("metrics insights")
 	since := flags.Duration("since", 0, "read only the last duration of history, such as 720h")
 	asJSON := flags.Bool("json", false, "print the insights as JSON")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	dir, err := resolveAgentDir(*agentDir)
+	dir, err := AgentDir(*agentDir)
 	if err != nil {
 		return err
 	}

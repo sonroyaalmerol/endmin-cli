@@ -1,9 +1,8 @@
-package main
+package cli
 
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -48,7 +46,7 @@ secret set reads the value from stdin and never prints it back.
 account add reads the key from stdin; add an account for a sign-in provider with /login PROVIDER --add.
 config import copies the legacy model config, keys/ files and environment overrides into the db.`
 
-func runConfig(args []string, stdin io.Reader, stdout io.Writer) error {
+func Config(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(configUsage)
 	}
@@ -68,48 +66,27 @@ func runConfig(args []string, stdin io.Reader, stdout io.Writer) error {
 	case "models":
 		return runConfigModels(args[1:], stdin, stdout)
 	case "import":
-		return runConfigImport(args[1:], stdout)
+		return runConfigImport(ctx, args[1:], stdout)
 	case helpCommand, helpCommandShort, helpCommandLong:
 		return errors.New(configUsage)
 	}
 	return fmt.Errorf("config: unknown subcommand %q\n%s", args[0], configUsage)
 }
 
-func configFlags(name string) (*flag.FlagSet, *string) {
-	flags := flag.NewFlagSet(name, flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
-	return flags, flags.String("agent-dir", "", "agent state directory")
-}
-
-func withConfigStore(value string, fn func(*settings.Store) error) (err error) {
-	dir, err := resolveAgentDir(value)
-	if err != nil {
-		return err
-	}
-	store, err := settings.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		err = errors.Join(err, store.Close())
-	}()
-	return fn(store)
-}
-
 func runConfigLs(args []string, stdout io.Writer) error {
-	flags, agentDir := configFlags("config ls")
+	flags, agentDir := Flags("config ls")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return errors.New("config ls: usage: endmin-cli config ls [--agent-dir <path>]")
 	}
-	return withConfigStore(*agentDir, func(store *settings.Store) error {
+	return WithStore(*agentDir, func(store *settings.Store) error {
 		entries, err := store.Entries()
 		if err != nil {
 			return err
 		}
-		if err := writeTable(stdout, []string{"KEY", "VALUE", "SOURCE"}, entryRows(entries)); err != nil {
+		if err := WriteTable(stdout, []string{"KEY", "VALUE", "SOURCE"}, entryRows(entries)); err != nil {
 			return err
 		}
 		statuses, err := store.SecretStatuses()
@@ -126,7 +103,7 @@ func runConfigLs(args []string, stdout io.Writer) error {
 		if _, err := fmt.Fprintln(stdout); err != nil {
 			return err
 		}
-		return writeTable(stdout, []string{"SECRET", statusColumn}, rows)
+		return WriteTable(stdout, []string{"SECRET", statusColumn}, rows)
 	})
 }
 
@@ -138,25 +115,12 @@ func entryRows(entries []settings.Entry) [][]string {
 	return rows
 }
 
-func writeTable(stdout io.Writer, header []string, rows [][]string) error {
-	writer := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(writer, strings.Join(header, "\t")); err != nil {
-		return err
-	}
-	for _, row := range rows {
-		if _, err := fmt.Fprintln(writer, strings.Join(row, "\t")); err != nil {
-			return err
-		}
-	}
-	return writer.Flush()
-}
-
 func displayValue(value string) string {
 	return strings.ReplaceAll(value, "\n", " ")
 }
 
 func runConfigGet(args []string, stdout io.Writer) error {
-	flags, agentDir := configFlags("config get")
+	flags, agentDir := Flags("config get")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -164,7 +128,7 @@ func runConfigGet(args []string, stdout io.Writer) error {
 		return errors.New("config get: usage: endmin-cli config get [--agent-dir <path>] <key>")
 	}
 	key := flags.Arg(0)
-	return withConfigStore(*agentDir, func(store *settings.Store) error {
+	return WithStore(*agentDir, func(store *settings.Store) error {
 		entry, err := store.Get(key)
 		if err != nil {
 			return err
@@ -175,7 +139,7 @@ func runConfigGet(args []string, stdout io.Writer) error {
 }
 
 func runConfigSet(args []string, stdout io.Writer) error {
-	flags, agentDir := configFlags("config set")
+	flags, agentDir := Flags("config set")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -183,7 +147,7 @@ func runConfigSet(args []string, stdout io.Writer) error {
 		return errors.New("config set: usage: endmin-cli config set [--agent-dir <path>] <key> <value>")
 	}
 	key, value := flags.Arg(0), flags.Arg(1)
-	return withConfigStore(*agentDir, func(store *settings.Store) error {
+	return WithStore(*agentDir, func(store *settings.Store) error {
 		if err := store.Set(key, value); err != nil {
 			return err
 		}
@@ -199,7 +163,7 @@ func runConfigSet(args []string, stdout io.Writer) error {
 }
 
 func runConfigUnset(args []string, stdout io.Writer) error {
-	flags, agentDir := configFlags("config unset")
+	flags, agentDir := Flags("config unset")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -207,7 +171,7 @@ func runConfigUnset(args []string, stdout io.Writer) error {
 		return errors.New("config unset: usage: endmin-cli config unset [--agent-dir <path>] <key>")
 	}
 	key := flags.Arg(0)
-	return withConfigStore(*agentDir, func(store *settings.Store) error {
+	return WithStore(*agentDir, func(store *settings.Store) error {
 		if err := store.Unset(key); err != nil {
 			return err
 		}
@@ -224,7 +188,7 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("config secret: usage: endmin-cli config secret ls|set <name>|rm <name>")
 	}
-	flags, agentDir := configFlags("config secret")
+	flags, agentDir := Flags("config secret")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -234,7 +198,7 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 		if len(rest) != 0 {
 			return errors.New("config secret ls: usage: endmin-cli config secret ls [--agent-dir <path>]")
 		}
-		return withConfigStore(*agentDir, func(store *settings.Store) error {
+		return WithStore(*agentDir, func(store *settings.Store) error {
 			statuses, err := store.SecretStatuses()
 			if err != nil {
 				return err
@@ -243,7 +207,7 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 			for _, name := range slices.Sorted(maps.Keys(statuses)) {
 				rows = append(rows, []string{name, statuses[name]})
 			}
-			return writeTable(stdout, []string{"SECRET", statusColumn}, rows)
+			return WriteTable(stdout, []string{"SECRET", statusColumn}, rows)
 		})
 	case "set":
 		if len(rest) != 1 {
@@ -254,7 +218,7 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("config secret set: read stdin: %w", err)
 		}
-		return withConfigStore(*agentDir, func(store *settings.Store) error {
+		return WithStore(*agentDir, func(store *settings.Store) error {
 			if err := store.SetSecret(name, strings.TrimSpace(string(value))); err != nil {
 				return err
 			}
@@ -267,7 +231,7 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 			return errors.New("config secret rm: usage: endmin-cli config secret rm [--agent-dir <path>] <name>")
 		}
 		name := rest[0]
-		return withConfigStore(*agentDir, func(store *settings.Store) error {
+		return WithStore(*agentDir, func(store *settings.Store) error {
 			if err := store.DeleteSecret(name); err != nil {
 				return err
 			}
@@ -286,7 +250,7 @@ func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(configAccountUsage)
 	}
-	flags, agentDir := configFlags("config account")
+	flags, agentDir := Flags("config account")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -300,16 +264,16 @@ func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
 		if len(rest) == 1 {
 			provider = rest[0]
 		}
-		dir, err := resolveAgentDir(*agentDir)
+		dir, err := AgentDir(*agentDir)
 		if err != nil {
 			return err
 		}
-		return withConfigStore(dir, func(store *settings.Store) error {
+		return WithStore(dir, func(store *settings.Store) error {
 			rows, err := configAccountRows(store, dir, provider)
 			if err != nil {
 				return err
 			}
-			return writeTable(stdout, []string{"PROVIDER", "ACCOUNT", "DEFAULT", statusColumn}, rows)
+			return WriteTable(stdout, []string{"PROVIDER", "ACCOUNT", "DEFAULT", statusColumn}, rows)
 		})
 	case "add":
 		if len(rest) != 2 {
@@ -321,7 +285,7 @@ func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
 			return fmt.Errorf("config account add: read stdin: %w", err)
 		}
 		value := strings.TrimSpace(string(raw))
-		return withConfigStore(*agentDir, func(store *settings.Store) error {
+		return WithStore(*agentDir, func(store *settings.Store) error {
 			if err := settings.CheckAccountSlug(slug); err != nil {
 				return err
 			}
@@ -354,7 +318,7 @@ func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
 			return fmt.Errorf("config account %s: usage: endmin-cli config account %s [--agent-dir <path>] PROVIDER NAME", args[0], args[0])
 		}
 		provider, slug := rest[0], rest[1]
-		return withConfigStore(*agentDir, func(store *settings.Store) error {
+		return WithStore(*agentDir, func(store *settings.Store) error {
 			if err := store.SetDefaultAccount(provider, slug); err != nil {
 				return err
 			}
@@ -366,7 +330,7 @@ func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
 			return errors.New("config account rm: usage: endmin-cli config account rm [--agent-dir <path>] PROVIDER NAME")
 		}
 		provider, slug := rest[0], rest[1]
-		return withConfigStore(*agentDir, func(store *settings.Store) error {
+		return WithStore(*agentDir, func(store *settings.Store) error {
 			if err := store.ForgetAccount(provider, slug); err != nil {
 				return err
 			}
@@ -455,7 +419,7 @@ func runConfigModels(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("config models: usage: endmin-cli config models export|import [--agent-dir <path>] [file|-]")
 	}
-	flags, agentDir := configFlags("config models")
+	flags, agentDir := Flags("config models")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -469,7 +433,7 @@ func runConfigModels(args []string, stdin io.Reader, stdout io.Writer) error {
 		if len(rest) == 1 {
 			target = rest[0]
 		}
-		return withConfigStore(*agentDir, func(store *settings.Store) error {
+		return WithStore(*agentDir, func(store *settings.Store) error {
 			doc, err := store.ModelConfigDoc()
 			if err != nil {
 				return err
@@ -505,7 +469,7 @@ func runConfigModels(args []string, stdin io.Reader, stdout io.Writer) error {
 			}
 			raw = data
 		}
-		return withConfigStore(*agentDir, func(store *settings.Store) error {
+		return WithStore(*agentDir, func(store *settings.Store) error {
 			if err := store.SetModelConfig(raw); err != nil {
 				return err
 			}
@@ -518,8 +482,8 @@ func runConfigModels(args []string, stdin io.Reader, stdout io.Writer) error {
 	return fmt.Errorf("config models: unknown subcommand %q", args[0])
 }
 
-func runConfigImport(args []string, stdout io.Writer) (err error) {
-	flags, agentDir := configFlags("config import")
+func runConfigImport(ctx context.Context, args []string, stdout io.Writer) (err error) {
+	flags, agentDir := Flags("config import")
 	force := flags.Bool("force", false, "overwrite existing settings")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -527,7 +491,7 @@ func runConfigImport(args []string, stdout io.Writer) (err error) {
 	if flags.NArg() != 0 {
 		return errors.New("config import: usage: endmin-cli config import [--force] [--agent-dir <path>]")
 	}
-	dir, err := resolveAgentDir(*agentDir)
+	dir, err := AgentDir(*agentDir)
 	if err != nil {
 		return err
 	}
@@ -539,7 +503,7 @@ func runConfigImport(args []string, stdout io.Writer) (err error) {
 		err = errors.Join(err, store.Close())
 	}()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	report, err := store.MigrateLegacy(context.Background(), settings.Legacy{AgentDir: dir, Env: os.Getenv, Logger: logger}, *force)
+	report, err := store.MigrateLegacy(ctx, settings.Legacy{AgentDir: dir, Env: os.Getenv, Logger: logger}, *force)
 	if err != nil {
 		return err
 	}

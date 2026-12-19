@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/cli"
 )
 
 const skillsUsage = `skills commands:
@@ -44,20 +45,20 @@ func runSkills(args []string, stdin io.Reader, stdout io.Writer) error {
 	default:
 		return fmt.Errorf("skills: unknown subcommand %q\n%s", name, skillsUsage)
 	}
-	flags, agentDir := configFlags("skills " + name)
+	flags, agentDir := cli.Flags("skills " + name)
 	all := flags.Bool("all", false, "add: use every skill of the repository, also those it adds later")
 	var picks multiFlag
 	flags.Var(&picks, "skill", "add: a skill to use; repeat it for more")
 	if err := flags.Parse(rest); err != nil {
 		return err
 	}
-	dir, err := resolveAgentDir(*agentDir)
+	dir, err := cli.AgentDir(*agentDir)
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return withConfigStore(dir, func(store *settings.Store) error {
+	return cli.WithStore(dir, func(store *settings.Store) error {
 		keeper := newSkillKeeper(dir, store, &github.GitHub{Store: store})
 		switch name {
 		case "ls", "list":

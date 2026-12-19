@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"errors"
@@ -25,7 +25,7 @@ The store lives in the agent directory (--agent-dir, ENDMIN_DIR or ~/.endmin-cli
 A vpath is an absolute path under <agent-dir>/workflows/workflow or a workspace-relative key.
 export writes the stored run files byte-for-byte with their modes and refuses to overwrite.`
 
-func runWorkflow(args []string) error {
+func Workflow(args []string) error {
 	if len(args) == 0 {
 		return errors.New(workflowUsage)
 	}
@@ -42,20 +42,8 @@ func runWorkflow(args []string) error {
 	return fmt.Errorf("workflow: unknown subcommand %q\n%s", args[0], workflowUsage)
 }
 
-func resolveAgentDir(value string) (string, error) {
-	dir := strings.TrimSpace(value)
-	if dir == "" {
-		def, err := core.DefaultAgentDir()
-		if err != nil {
-			return "", err
-		}
-		dir = def
-	}
-	return filepath.Abs(dir)
-}
-
 func openWorkflowStore(value string) (workflow.Store, error) {
-	dir, err := resolveAgentDir(value)
+	dir, err := AgentDir(value)
 	if err != nil {
 		return workflow.Store{}, err
 	}

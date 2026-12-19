@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/cli"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/desktop"
 	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
@@ -33,17 +34,6 @@ var version = "dev"
 // acpProviderName is the provider name an ephemeral --acp-command agent is
 // registered under, so its models read "acp/default" like every other model.
 const acpProviderName = "acp"
-
-type stringList []string
-
-func (s *stringList) String() string {
-	return strings.Join(*s, ",")
-}
-
-func (s *stringList) Set(value string) error {
-	*s = append(*s, value)
-	return nil
-}
 
 func main() {
 	sandbox.Main()
@@ -81,15 +71,15 @@ func run(args []string) error {
 		case gitCredentialCommand:
 			return gitCredential(args[1:], os.Stdin, os.Stdout)
 		case "workflow":
-			return runWorkflow(args[1:])
+			return cli.Workflow(args[1:])
 		case "config":
-			return runConfig(args[1:], os.Stdin, os.Stdout)
+			return cli.Config(context.Background(), args[1:], os.Stdin, os.Stdout)
 		case "memory":
-			return runMemory(args[1:], os.Stdin, os.Stdout)
+			return cli.Memory(context.Background(), args[1:], os.Stdin, os.Stdout)
 		case "skills":
 			return runSkills(args[1:], os.Stdin, os.Stdout)
 		case "metrics":
-			return runMetrics(args[1:], os.Stdout)
+			return cli.Metrics(args[1:], os.Stdout)
 		case "version":
 			return printVersion()
 		case "help", "-h", "--help":
@@ -246,13 +236,13 @@ func runServe(args []string) (err error) {
 	modelFlag := flags.String("model", "", "default model as <provider>/<id> (default: the settings db)")
 	// Flags that change the daemon are known only to say they belong to it.
 	flags.String("acp-command", "", "register an ephemeral acp provider that runs this command (endmin-cli daemon only)")
-	flags.Var(&stringList{}, "acp-arg", "argument for --acp-command, repeatable (endmin-cli daemon only)")
+	flags.Var(&cli.Strings{}, "acp-arg", "argument for --acp-command, repeatable (endmin-cli daemon only)")
 	flags.String("effort", "", "default effort level (default: the settings db)")
 	flags.Duration("permission-timeout", 0, "permission response timeout (default: the settings db)")
 	flags.Duration("cancel-grace", 0, "cancel grace period (default: the settings db)")
 	flags.Bool("fs", false, "advertise ACP file system capabilities (default: the settings db)")
 	flags.String("log-level", "", "log level: debug, info, warn or error (default: the settings db)")
-	flags.Var(&stringList{}, "add-dir", "additional working directory, repeatable (default: the settings db)")
+	flags.Var(&cli.Strings{}, "add-dir", "additional working directory, repeatable (default: the settings db)")
 	rpcMode := flags.Bool("rpc", false, "force the JSON-RPC protocol over stdin and stdout")
 	tuiMode := flags.Bool("tui", false, "force the interactive terminal UI")
 	cwd := flags.String("cwd", "", "working directory for the terminal UI (default: the current directory)")
@@ -269,7 +259,7 @@ func runServe(args []string) (err error) {
 	if err := checkResumeFlags(mode, continueSession, resumeSession); err != nil {
 		return err
 	}
-	agentDirPath, err := resolveAgentDir(*agentDir)
+	agentDirPath, err := cli.AgentDir(*agentDir)
 	if err != nil {
 		return err
 	}
@@ -337,7 +327,7 @@ func runFrontend(flags *flag.FlagSet, to where, cwd, pin, prompt string, cont, r
 		case "effort":
 			begin.Effort = f.Value.String()
 		case "add-dir":
-			begin.AddDirs = []string(*f.Value.(*stringList))
+			begin.AddDirs = []string(*f.Value.(*cli.Strings))
 		}
 	})
 	screen := c.Screen(begin)

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 func configRun(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := runConfig(args, strings.NewReader(stdin), &out)
+	err := Config(t.Context(), args, strings.NewReader(stdin), &out)
 	return out.String(), err
 }
 

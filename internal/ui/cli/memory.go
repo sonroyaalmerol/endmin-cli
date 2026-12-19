@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -32,21 +32,21 @@ set-instructions and set-rule read the text from stdin when the argument is - or
 workers of one role, such as role:technician, which also covers technician-linux and the rest.
 clear requires an explicit --scope: it never wipes both scopes at once.`
 
-func runMemory(args []string, stdin io.Reader, stdout io.Writer) (err error) {
+func Memory(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) (err error) {
 	if len(args) == 0 {
 		return errors.New(memoryUsage)
 	}
 	switch args[0] {
 	case "show":
-		return runMemoryShow(args[1:], stdout)
+		return runMemoryShow(ctx, args[1:], stdout)
 	case "set-instructions":
-		return runMemorySetInstructions(args[1:], stdin, stdout)
+		return runMemorySetInstructions(ctx, args[1:], stdin, stdout)
 	case "set-rule":
-		return runMemorySetRule(args[1:], stdin, stdout)
+		return runMemorySetRule(ctx, args[1:], stdin, stdout)
 	case "consolidate":
-		return runMemoryConsolidate(args[1:], stdout)
+		return runMemoryConsolidate(ctx, args[1:], stdout)
 	case "clear":
-		return runMemoryClear(args[1:], stdout)
+		return runMemoryClear(ctx, args[1:], stdout)
 	case "help", "-h", "--help":
 		return errors.New(memoryUsage)
 	}
@@ -67,8 +67,8 @@ func memoryFlagSet(name, scopeDefault string) (*flag.FlagSet, *string, *string, 
 // openMemory opens the store under the agent directory for the repository that
 // cwd belongs to. It is the only place a subcommand touches the store, so every
 // one of them writes to the same single file.
-func openMemory(agentDir, cwd string) (*memory.Store, error) {
-	dir, err := resolveAgentDir(agentDir)
+func openMemory(ctx context.Context, agentDir, cwd string) (*memory.Store, error) {
+	dir, err := AgentDir(agentDir)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func openMemory(agentDir, cwd string) (*memory.Store, error) {
 			return nil, err
 		}
 	}
-	repo, err := memory.ResolveRepoID(context.Background(), workDir)
+	repo, err := memory.ResolveRepoID(ctx, workDir)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func readText(args []string, stdin io.Reader) (string, error) {
 	return string(data), nil
 }
 
-func runMemoryShow(args []string, stdout io.Writer) (err error) {
+func runMemoryShow(ctx context.Context, args []string, stdout io.Writer) (err error) {
 	flags, agentDir, cwd, scope := memoryFlagSet("memory show", memory.ScopeRepo)
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -129,7 +129,7 @@ func runMemoryShow(args []string, stdout io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	store, err := openMemory(*agentDir, *cwd)
+	store, err := openMemory(ctx, *agentDir, *cwd)
 	if err != nil {
 		return err
 	}
@@ -196,7 +196,7 @@ func renderMemoryShow(store *memory.Store, scope string) (string, error) {
 	return strings.Join(lines, "\n") + "\n", nil
 }
 
-func runMemorySetInstructions(args []string, stdin io.Reader, stdout io.Writer) (err error) {
+func runMemorySetInstructions(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) (err error) {
 	flags, agentDir, cwd, scope := memoryFlagSet("memory set-instructions", memory.ScopeRepo)
 	audience := flags.String("for", "", "workflow:<type> or role:<role>; default every model")
 	if err := flags.Parse(args); err != nil {
@@ -213,7 +213,7 @@ func runMemorySetInstructions(args []string, stdin io.Reader, stdout io.Writer) 
 	if err != nil {
 		return err
 	}
-	store, err := openMemory(*agentDir, *cwd)
+	store, err := openMemory(ctx, *agentDir, *cwd)
 	if err != nil {
 		return err
 	}
@@ -227,11 +227,11 @@ func runMemorySetInstructions(args []string, stdin io.Reader, stdout io.Writer) 
 	return err
 }
 
-func runMemorySetRule(args []string, stdin io.Reader, stdout io.Writer) (err error) {
+func runMemorySetRule(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) (err error) {
 	flags, agentDir, cwd, scope := memoryFlagSet("memory set-rule", memory.ScopeRepo)
 	name := flags.String("name", "", "rule name, unique within the scope")
 	remove := flags.Bool("delete", false, "delete the named rule instead of writing it")
-	var globs stringList
+	var globs Strings
 	flags.Var(&globs, "glob", "repository-relative glob the rule applies to, repeatable")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -244,7 +244,7 @@ func runMemorySetRule(args []string, stdin io.Reader, stdout io.Writer) (err err
 	if ruleName == "" {
 		return errors.New("memory set-rule: --name is required")
 	}
-	store, err := openMemory(*agentDir, *cwd)
+	store, err := openMemory(ctx, *agentDir, *cwd)
 	if err != nil {
 		return err
 	}
@@ -280,7 +280,7 @@ func runMemorySetRule(args []string, stdin io.Reader, stdout io.Writer) (err err
 	return err
 }
 
-func runMemoryConsolidate(args []string, stdout io.Writer) (err error) {
+func runMemoryConsolidate(ctx context.Context, args []string, stdout io.Writer) (err error) {
 	flags, agentDir, cwd, _ := memoryFlagSet("memory consolidate", memory.ScopeRepo)
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -288,7 +288,7 @@ func runMemoryConsolidate(args []string, stdout io.Writer) (err error) {
 	if flags.NArg() != 0 {
 		return errors.New("memory consolidate: usage: endmin-cli memory consolidate [--agent-dir <path>] [--cwd <path>]")
 	}
-	store, err := openMemory(*agentDir, *cwd)
+	store, err := openMemory(ctx, *agentDir, *cwd)
 	if err != nil {
 		return err
 	}
@@ -308,7 +308,7 @@ func runMemoryConsolidate(args []string, stdout io.Writer) (err error) {
 	return err
 }
 
-func runMemoryClear(args []string, stdout io.Writer) (err error) {
+func runMemoryClear(ctx context.Context, args []string, stdout io.Writer) (err error) {
 	flags, agentDir, cwd, scope := memoryFlagSet("memory clear", "")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -323,7 +323,7 @@ func runMemoryClear(args []string, stdout io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	store, err := openMemory(*agentDir, *cwd)
+	store, err := openMemory(ctx, *agentDir, *cwd)
 	if err != nil {
 		return err
 	}

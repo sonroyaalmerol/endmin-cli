@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/cli"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/client"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 	setupsteps "github.com/sonroyaalmerol/endmin-cli/internal/ui/setup/steps"
@@ -80,7 +81,7 @@ func gitCredential(args []string, in io.Reader, out io.Writer) (err error) {
 	if asked["protocol"] != "https" || asked["host"] == "" || action != "get" && action != "erase" {
 		return nil
 	}
-	agentDir, err := resolveAgentDir(*dir)
+	agentDir, err := cli.AgentDir(*dir)
 	if err != nil {
 		return err
 	}

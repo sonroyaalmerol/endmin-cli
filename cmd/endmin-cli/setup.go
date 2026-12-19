@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/cli"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/desktop"
 	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
@@ -29,7 +30,7 @@ func runSetup(args []string, in io.Reader, out io.Writer) (err error) {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	agentDir, err := resolveAgentDir(*dir)
+	agentDir, err := cli.AgentDir(*dir)
 	if err != nil {
 		return err
 	}

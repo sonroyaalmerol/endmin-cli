@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/cli"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/client"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/desktop"
@@ -133,7 +134,7 @@ func reach(args []string, name string) (*client.Client, error) {
 	if err := flags.Parse(args); err != nil {
 		return nil, err
 	}
-	agentDir, err := resolveAgentDir(*dir)
+	agentDir, err := cli.AgentDir(*dir)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +179,7 @@ func stopDaemon(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	agentDir, err := resolveAgentDir(*dir)
+	agentDir, err := cli.AgentDir(*dir)
 	if err != nil {
 		return err
 	}
@@ -197,7 +198,7 @@ func runWeb(args []string) (err error) {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	agentDir, err := resolveAgentDir(*dir)
+	agentDir, err := cli.AgentDir(*dir)
 	if err != nil {
 		return err
 	}

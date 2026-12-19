@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"io/fs"
@@ -97,7 +97,7 @@ func TestWorkflowExportMatchesStoredTree(t *testing.T) {
 	}
 
 	out := t.TempDir()
-	if err := run([]string{"workflow", "export", "--all", "--agent-dir", agentDir, out}); err != nil {
+	if err := Workflow([]string{"export", "--all", "--agent-dir", agentDir, out}); err != nil {
 		t.Fatal(err)
 	}
 	runs := filepath.Join(workspace, "runs")
@@ -133,20 +133,20 @@ func TestWorkflowExportMatchesStoredTree(t *testing.T) {
 func TestWorkflowExportSingleRunAndOverwriteRefusal(t *testing.T) {
 	agentDir, _, _ := storeFixture(t)
 	out := t.TempDir()
-	if err := run([]string{"workflow", "export", "--agent-dir", agentDir, "run-abc123", out}); err != nil {
+	if err := Workflow([]string{"export", "--agent-dir", agentDir, "run-abc123", out}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(out, "runs", "run-abc123", "task.md")); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"workflow", "export", "--agent-dir", agentDir, "runs/run-abc123", t.TempDir()}); err != nil {
+	if err := Workflow([]string{"export", "--agent-dir", agentDir, "runs/run-abc123", t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
-	err := run([]string{"workflow", "export", "--agent-dir", agentDir, "run-abc123", out})
+	err := Workflow([]string{"export", "--agent-dir", agentDir, "run-abc123", out})
 	if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 		t.Fatalf("second export = %v, want an overwrite refusal", err)
 	}
-	if err := run([]string{"workflow", "export", "--agent-dir", agentDir, "missing", t.TempDir()}); err == nil {
+	if err := Workflow([]string{"export", "--agent-dir", agentDir, "missing", t.TempDir()}); err == nil {
 		t.Fatal("exporting a missing run must fail")
 	}
 }
@@ -209,20 +209,20 @@ func TestWorkflowLsAndCat(t *testing.T) {
 func TestWorkflowInvalidArguments(t *testing.T) {
 	agentDir := t.TempDir()
 	cases := [][]string{
-		{"workflow"},
-		{"workflow", "bogus"},
-		{"workflow", "export"},
-		{"workflow", "export", "--all"},
-		{"workflow", "export", "--all", "run-abc123", "dir"},
-		{"workflow", "export", "one", "two", "three"},
-		{"workflow", "ls"},
-		{"workflow", "cat"},
-		{"workflow", "ls", "--agent-dir", agentDir, "../escape"},
-		{"workflow", "cat", "--agent-dir", agentDir, ".."},
-		{"workflow", "ls", "--agent-dir", agentDir, "/definitely/not/virtual"},
+		{},
+		{"bogus"},
+		{"export"},
+		{"export", "--all"},
+		{"export", "--all", "run-abc123", "dir"},
+		{"export", "one", "two", "three"},
+		{"ls"},
+		{"cat"},
+		{"ls", "--agent-dir", agentDir, "../escape"},
+		{"cat", "--agent-dir", agentDir, ".."},
+		{"ls", "--agent-dir", agentDir, "/definitely/not/virtual"},
 	}
 	for _, args := range cases {
-		if err := run(args); err == nil {
+		if err := Workflow(args); err == nil {
 			t.Fatalf("%v must fail", args)
 		}
 	}
@@ -239,12 +239,12 @@ func TestResolveAgentDirMatchesCoreDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := resolveAgentDir("")
+	got, err := AgentDir("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != want {
-		t.Fatalf("resolveAgentDir() = %q, want %q", got, want)
+		t.Fatalf("AgentDir() = %q, want %q", got, want)
 	}
 	store, err := openWorkflowStore("")
 	if err != nil {
@@ -259,11 +259,11 @@ func TestResolveAgentDirMatchesCoreDefault(t *testing.T) {
 		t.Fatalf("store agent dir = %q, want %q", store.AgentDir, want)
 	}
 	flagDir := filepath.Join(t.TempDir(), "flag")
-	got, err = resolveAgentDir(flagDir)
+	got, err = AgentDir(flagDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != flagDir {
-		t.Fatalf("resolveAgentDir(%q) = %q", flagDir, got)
+		t.Fatalf("AgentDir(%q) = %q", flagDir, got)
 	}
 }

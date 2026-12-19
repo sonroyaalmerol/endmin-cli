@@ -1,7 +1,8 @@
-package main
+package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 func memoryRun(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := runMemory(args, strings.NewReader(stdin), &out)
+	err := Memory(t.Context(), args, strings.NewReader(stdin), &out)
 	return out.String(), err
 }
 
@@ -185,17 +186,17 @@ func TestMemoryCliRejectsBadArguments(t *testing.T) {
 	agentDir := t.TempDir()
 	repo := memoryRepo(t)
 	cases := [][]string{
-		{"memory"},
-		{"memory", "bogus"},
-		{"memory", "show", "--agent-dir", agentDir, "--cwd", repo, "extra"},
-		{"memory", "show", "--scope", "global", "--agent-dir", agentDir, "--cwd", repo},
-		{"memory", "set-rule", "--agent-dir", agentDir, "--cwd", repo},
-		{"memory", "set-rule", "--name", "x", "--delete", "--agent-dir", agentDir, "--cwd", repo, "content"},
-		{"memory", "set-instructions", "--agent-dir", agentDir, "--cwd", repo, "one", "two"},
-		{"memory", "clear", "--agent-dir", agentDir, "--cwd", repo},
+		{},
+		{"bogus"},
+		{"show", "--agent-dir", agentDir, "--cwd", repo, "extra"},
+		{"show", "--scope", "global", "--agent-dir", agentDir, "--cwd", repo},
+		{"set-rule", "--agent-dir", agentDir, "--cwd", repo},
+		{"set-rule", "--name", "x", "--delete", "--agent-dir", agentDir, "--cwd", repo, "content"},
+		{"set-instructions", "--agent-dir", agentDir, "--cwd", repo, "one", "two"},
+		{"clear", "--agent-dir", agentDir, "--cwd", repo},
 	}
 	for _, args := range cases {
-		if err := run(args); err == nil {
+		if err := Memory(t.Context(), args, strings.NewReader(""), io.Discard); err == nil {
 			t.Fatalf("%v must fail", args)
 		}
 	}
