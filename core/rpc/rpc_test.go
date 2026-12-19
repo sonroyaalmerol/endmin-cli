@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -622,5 +624,181 @@ func TestStartRunCarriesImages(t *testing.T) {
 	blocks := starter.Fake().Prompts()[0].Prompt
 	if len(blocks) != 2 || blocks[1].Type != "image" || blocks[1].Data != data {
 		t.Fatalf("prompt blocks = %+v", blocks)
+	}
+}
+
+type forwardBackend struct {
+	run *forwardRun
+}
+
+func (b forwardBackend) StartRun(context.Context, core.Task) (rpc.Run, error) {
+	return b.run, nil
+}
+
+func (b forwardBackend) Run(string) (rpc.Run, error) { return b.run, nil }
+
+func (b forwardBackend) States() []core.State { return nil }
+
+func (b forwardBackend) Models(context.Context) ([]core.Model, error) { return nil, nil }
+
+type forwardRun struct {
+	rpc.Run
+	id  string
+	sub *forwardStream
+}
+
+func (r *forwardRun) ID() string { return r.id }
+
+func (r *forwardRun) Subscribe() rpc.Stream { return r.sub }
+
+func (r *forwardRun) Close(context.Context) error { return nil }
+
+type forwardStream struct {
+	events chan core.Event
+	gone   chan struct{}
+	once   sync.Once
+}
+
+func newForwardStream() *forwardStream {
+	return &forwardStream{events: make(chan core.Event, 1), gone: make(chan struct{})}
+}
+
+func (s *forwardStream) Events() <-chan core.Event { return s.events }
+
+func (s *forwardStream) Unsubscribe() { s.once.Do(func() { close(s.gone) }) }
+
+type stopAfterWrite struct {
+	mu     sync.Mutex
+	writes int
+	wrote  chan struct{}
+	once   sync.Once
+}
+
+func newStopAfterWrite() *stopAfterWrite {
+	return &stopAfterWrite{wrote: make(chan struct{})}
+}
+
+func (w *stopAfterWrite) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.writes > 0 {
+		return 0, errors.New("the output is closed")
+	}
+	w.writes++
+	w.once.Do(func() { close(w.wrote) })
+	return len(p), nil
+}
+
+func serveForward(t *testing.T) (*forwardStream, *stopAfterWrite, *io.PipeWriter, context.CancelFunc) {
+	t.Helper()
+	stream := newForwardStream()
+	out := newStopAfterWrite()
+	inR, inW := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- rpc.ServeOn(ctx, inR, out, forwardBackend{run: &forwardRun{id: "run-1", sub: stream}}, rpc.Options{})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = inW.Close()
+		timer := time.NewTimer(15 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			t.Error("the rpc server did not stop")
+		}
+	})
+	return stream, out, inW, cancel
+}
+
+func waitForwardReady(t *testing.T, inW *io.PipeWriter, out *stopAfterWrite) {
+	t.Helper()
+	if _, err := fmt.Fprintln(inW, `{"id":"1","type":"start_run","message":"go","cwd":"/tmp"}`); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		select {
+		case <-out.wrote:
+			return true
+		default:
+			return false
+		}
+	}, "the start_run response")
+}
+
+func TestForwardUnsubscribesWhenServerContextEnds(t *testing.T) {
+	stream, out, inW, cancel := serveForward(t)
+	waitForwardReady(t, inW, out)
+	cancel()
+
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		select {
+		case <-stream.gone:
+			return true
+		default:
+			return false
+		}
+	}, "forward to unsubscribe when the server context ends")
+}
+
+func TestForwardUnsubscribesWhenOutputWriteFails(t *testing.T) {
+	stream, out, inW, _ := serveForward(t)
+	waitForwardReady(t, inW, out)
+	stream.events <- core.Event{RunID: "run-1", Type: "stage_update"}
+
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		select {
+		case <-stream.gone:
+			return true
+		default:
+			return false
+		}
+	}, "forward to unsubscribe when the output write fails")
+}
+
+type delayedStartBackend struct {
+	forwardBackend
+	entered chan struct{}
+}
+
+func (b *delayedStartBackend) StartRun(ctx context.Context, _ core.Task) (rpc.Run, error) {
+	close(b.entered)
+	<-ctx.Done()
+	return b.run, nil
+}
+
+func TestStartRunAfterServerStopUnsubscribesTheStream(t *testing.T) {
+	stream := newForwardStream()
+	backend := &delayedStartBackend{forwardBackend: forwardBackend{run: &forwardRun{id: "run-1", sub: stream}}, entered: make(chan struct{})}
+	inR, inW := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- rpc.ServeOn(context.Background(), inR, io.Discard, backend, rpc.Options{})
+	}()
+	if _, err := fmt.Fprintln(inW, `{"id":"1","type":"start_run","message":"go","cwd":"/tmp"}`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-backend.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the start_run handler")
+	}
+	if err := inW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ServeOn returned %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the rpc server did not stop")
+	}
+	select {
+	case <-stream.gone:
+	default:
+		t.Fatal("the stream is still subscribed after a start_run handled while stopping")
 	}
 }

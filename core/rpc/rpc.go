@@ -681,6 +681,7 @@ func (s *Server) startRun(cmd command) {
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
+		handle.sub.Unsubscribe()
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), rpcCloseTimeout)
 		closeErr := run.Close(closeCtx)
 		cancel()
