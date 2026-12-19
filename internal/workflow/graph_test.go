@@ -598,7 +598,12 @@ func TestTreeSitterGolden(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read: %v", err)
 			}
-			result, err := parseSource(context.Background(), lang, tc.file, data)
+			handle, err := lang.open()
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			defer handle.close()
+			result, err := parseSource(context.Background(), lang, handle, tc.file, data)
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
@@ -697,5 +702,54 @@ func TestALargeImpactListsTestsByFileAndCapsTheRest(t *testing.T) {
 	}
 	if strings.Count(text, "\ndecl ") != impactDecls {
 		t.Fatalf("want %d decls listed:\n%s", impactDecls, text)
+	}
+}
+
+func TestIndexGenericSkipsNestedTestdataDirectories(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	sources := map[string]string{
+		"pkg/main.py":             "def main():\n    pass\n",
+		"pkg/testdata/fixture.py": "def fixture():\n    pass\n",
+	}
+	for rel, source := range sources {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, _ := indexGeneric(context.Background(), root, nil)
+	if _, ok := files["pkg/main.py"]; !ok {
+		t.Fatalf("pkg/main.py missing from generic index: %v", files)
+	}
+	if _, ok := files["pkg/testdata/fixture.py"]; ok {
+		t.Fatalf("pkg/testdata/fixture.py was indexed below the root")
+	}
+	nestedRoot := filepath.Join(root, "pkg", "testdata")
+	nested, _ := indexGeneric(context.Background(), nestedRoot, nil)
+	if _, ok := nested["fixture.py"]; !ok {
+		t.Fatalf("fixture.py missing when testdata is the root: %v", nested)
+	}
+}
+
+func BenchmarkBuildCodeGraphSelf(b *testing.B) {
+	if testing.Short() {
+		b.Skip("the self graph walks the whole module")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		b.Skip("go is not on PATH")
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		cacheMu.Lock()
+		cacheLRU = nil
+		cacheMu.Unlock()
+		if _, err := BuildCodeGraph(context.Background(), "../..", CodeGraphOptions{}); err != nil {
+			b.Fatalf("build: %v", err)
+		}
 	}
 }

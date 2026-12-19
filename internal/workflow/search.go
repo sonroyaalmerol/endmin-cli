@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"sort"
@@ -352,9 +353,15 @@ func FormatSummary(g *CodeGraph) string {
 	return fmt.Sprintf("graph: decls=%d edges=%d precise=%t", len(g.Decls), len(g.Edges), g.Precise)
 }
 
+type sourceFile struct {
+	rel string
+	abs string
+}
+
 type sourceImporter struct {
 	fset  *token.FileSet
-	files map[string][]*ast.File
+	files map[string][]sourceFile
+	buf   []byte
 	cache map[string]*types.Package
 	busy  map[string]bool
 }
@@ -366,12 +373,27 @@ func (s *sourceImporter) Import(path string) (*types.Package, error) {
 	if s.busy[path] {
 		return s.stub(path), nil
 	}
-	files, ok := s.files[path]
-	if !ok || len(files) == 0 {
+	refs, ok := s.files[path]
+	if !ok || len(refs) == 0 {
 		return s.stub(path), nil
 	}
 	s.busy[path] = true
 	defer delete(s.busy, path)
+	files := make([]*ast.File, 0, len(refs))
+	for _, ref := range refs {
+		src, err := readSourceFile(ref.abs, &s.buf)
+		if err != nil {
+			return s.stub(path), nil
+		}
+		file, parseErr := parser.ParseFile(s.fset, ref.rel, src, parser.SkipObjectResolution)
+		if file == nil {
+			return s.stub(path), nil
+		}
+		if parseErr != nil && len(file.Decls) == 0 {
+			return s.stub(path), nil
+		}
+		files = append(files, file)
+	}
 	conf := types.Config{Importer: s, Error: func(error) {}, DisableUnusedImportCheck: true, FakeImportC: true}
 	pkg, err := conf.Check(path, s.fset, files, nil)
 	if pkg == nil {
@@ -391,14 +413,40 @@ func (s *sourceImporter) stub(path string) *types.Package {
 	return pkg
 }
 
-func refine(fset *token.FileSet, units map[string]*unit) (map[*ast.CallExpr][]string, bool) {
-	groups := map[string][]*ast.File{}
+func refine(units map[string]*unit) (map[sitePos][]string, bool) {
+	groups := map[string][]sourceFile{}
 	for _, u := range units {
-		groups[u.pkg] = append(groups[u.pkg], u.file)
+		groups[u.pkg] = append(groups[u.pkg], sourceFile{rel: u.rel, abs: u.abs})
 	}
-	exact := map[*ast.CallExpr][]string{}
+	exact := map[sitePos][]string{}
 	checked := false
-	for pkg, files := range groups {
+	for pkg, refs := range groups {
+		fset := token.NewFileSet()
+		var buf []byte
+		files := make([]*ast.File, 0, len(refs))
+		rels := make([]string, 0, len(refs))
+		parsed := true
+		for _, ref := range refs {
+			src, err := readSourceFile(ref.abs, &buf)
+			if err != nil {
+				parsed = false
+				break
+			}
+			file, parseErr := parser.ParseFile(fset, ref.rel, src, parser.SkipObjectResolution)
+			if file == nil {
+				parsed = false
+				break
+			}
+			if parseErr != nil && len(file.Decls) == 0 {
+				parsed = false
+				break
+			}
+			files = append(files, file)
+			rels = append(rels, ref.rel)
+		}
+		if !parsed {
+			continue
+		}
 		info := &types.Info{
 			Selections: map[*ast.SelectorExpr]*types.Selection{},
 			Uses:       map[*ast.Ident]types.Object{},
@@ -413,13 +461,14 @@ func refine(fset *token.FileSet, units map[string]*unit) (map[*ast.CallExpr][]st
 			checkedPkg.MarkComplete()
 		}
 		checked = true
-		for _, file := range files {
+		for i, file := range files {
+			rel := rels[i]
 			ast.Inspect(file, func(n ast.Node) bool {
 				call, astOK := n.(*ast.CallExpr)
 				if !astOK {
 					return true
 				}
-				sel, _ := calleeParts(call.Fun)
+				sel := callSelector(call.Fun)
 				if sel == nil {
 					return true
 				}
@@ -432,7 +481,9 @@ func refine(fset *token.FileSet, units map[string]*unit) (map[*ast.CallExpr][]st
 					return true
 				}
 				if id := typeFuncID(fn); id != "" {
-					exact[call] = append(exact[call], id)
+					pos := fset.Position(call.Pos())
+					key := sitePos{rel: rel, line: pos.Line, col: pos.Column}
+					exact[key] = append(exact[key], id)
 				}
 				return true
 			})

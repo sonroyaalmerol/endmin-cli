@@ -35,17 +35,13 @@ type listPackage struct {
 }
 
 type unit struct {
-	rel        string
-	abs        string
-	pkg        string
-	importPath string
-	imports    map[string]string
-	file       *ast.File
-	decls      []Decl
-	qualified  []qualifiedName
-	sites      []callSite
-	size       int64
-	modTime    int64
+	rel       string
+	abs       string
+	pkg       string
+	imports   map[string]string
+	decls     []Decl
+	qualified []qualifiedName
+	sites     []callSite
 }
 
 type qualifiedName struct {
@@ -54,24 +50,34 @@ type qualifiedName struct {
 	pkg  bool
 }
 
+type sitePos struct {
+	rel       string
+	line, col int
+}
+
+type calleeKind uint8
+
+const (
+	calleeIdent calleeKind = iota + 1
+	calleeImportSelector
+	calleePlainSelector
+)
+
 type callSite struct {
-	from    string
-	pkg     string
-	imports map[string]string
-	call    *ast.CallExpr
+	from      string
+	pos       sitePos
+	callee    calleeKind
+	qualifier string
+	name      string
 }
 
 type state struct {
-	root     string
-	precise  bool
-	env      []string
-	fset     *token.FileSet
-	units    map[string]*unit
-	generic  map[string]genericFile
-	head     string
-	sig      string
-	graph    *CodeGraph
-	cacheKey string
+	root    string
+	precise bool
+	env     []string
+	units   map[string]*unit
+	generic map[string]genericFile
+	src     []byte
 }
 
 func BuildCodeGraph(ctx context.Context, root string, opts CodeGraphOptions) (*CodeGraph, error) {
@@ -92,7 +98,7 @@ func BuildCodeGraph(ctx context.Context, root string, opts CodeGraphOptions) (*C
 	if !info.IsDir() {
 		return nil, fmt.Errorf("codegraph: %s is not a directory", abs)
 	}
-	sig, head := worktreeSignature(ctx, abs, opts.Env)
+	sig := worktreeSignature(ctx, abs, opts.Env)
 	key := cacheKey(abs, opts)
 	if graph := cachedGraph(key, sig); graph != nil {
 		return graph, nil
@@ -102,23 +108,16 @@ func BuildCodeGraph(ctx context.Context, root string, opts CodeGraphOptions) (*C
 	if graph := cachedGraph(key, sig); graph != nil {
 		return graph, nil
 	}
-	st := &state{root: abs, precise: opts.Precise, env: opts.Env, fset: token.NewFileSet(), units: map[string]*unit{}, generic: map[string]genericFile{}}
-	if prev := cachedState(key, head); prev != nil {
-		st.fset = prev.fset
-		st.units = prev.units
-		st.generic = prev.generic
-	}
+	st := &state{root: abs, precise: opts.Precise, env: opts.Env, units: map[string]*unit{}, generic: map[string]genericFile{}}
 	if err := st.load(ctx); err != nil {
 		return nil, err
 	}
+	st.generic, _ = indexGeneric(ctx, abs, nil)
 	graph, err := st.buildGraph()
 	if err != nil {
 		return nil, err
 	}
-	st.head = head
-	st.sig = sig
-	st.graph = graph
-	storeState(key, st)
+	storeGraph(key, sig, graph)
 	return graph, nil
 }
 
@@ -147,59 +146,87 @@ func (s *state) load(ctx context.Context) error {
 				continue
 			}
 			seen[rel] = true
-			if current, ok := s.units[rel]; ok && current.abs == abs && upToDate(current, abs) {
-				continue
-			}
-			parsed, parseErr := parseUnit(s.fset, rel, abs, pkg.ImportPath)
+			parsed, parseErr := parseUnit(rel, abs, pkg.ImportPath, &s.src)
 			if parseErr != nil {
 				return parseErr
 			}
 			s.units[rel] = parsed
 		}
 	}
-	for rel := range s.units {
-		if !seen[rel] {
-			delete(s.units, rel)
-		}
-	}
-	s.generic, _ = indexGeneric(ctx, s.root, s.generic)
 	return nil
 }
 
-func upToDate(u *unit, abs string) bool {
-	info, err := os.Stat(abs)
-	if err != nil {
-		return false
-	}
-	return info.Size() == u.size && info.ModTime().UnixNano() == u.modTime
-}
-
-func parseUnit(fset *token.FileSet, rel, abs, importPath string) (*unit, error) {
+func parseUnit(rel, abs, importPath string, scratch *[]byte) (*unit, error) {
 	info, err := os.Stat(abs)
 	if err != nil {
 		return nil, fmt.Errorf("codegraph: stat %s: %w", rel, err)
 	}
-	file, parseErr := parser.ParseFile(fset, abs, nil, parser.SkipObjectResolution)
+	src, err := readInto(abs, info.Size(), scratch)
+	if err != nil {
+		return nil, fmt.Errorf("codegraph: parse %s: %w", rel, err)
+	}
+	fset := token.NewFileSet()
+	file, parseErr := parser.ParseFile(fset, abs, src, parser.SkipObjectResolution)
 	if file == nil {
 		return nil, fmt.Errorf("codegraph: parse %s: %w", rel, parseErr)
 	}
 	u := &unit{
-		rel:        rel,
-		abs:        abs,
-		pkg:        importPath,
-		importPath: importPath,
-		imports:    importsFor(file),
-		file:       file,
-		size:       info.Size(),
-		modTime:    info.ModTime().UnixNano(),
+		rel:     rel,
+		abs:     abs,
+		pkg:     importPath,
+		imports: importsFor(file),
 	}
 	if file.Name != nil && strings.HasSuffix(file.Name.Name, "_test") {
 		u.pkg = importPath + "_test"
 	}
-	u.decls = declsFor(fset, u)
-	u.qualified = qualifiedNamesFor(u)
-	u.sites = sitesFor(u)
+	u.decls = declsFor(fset, u, file)
+	u.qualified = qualifiedNamesFor(u, file)
+	u.sites = sitesFor(file, fset, u)
 	return u, nil
+}
+
+func readInto(path string, size int64, scratch *[]byte) ([]byte, error) {
+	buf := *scratch
+	if int64(cap(buf)) < size {
+		buf = make([]byte, size)
+	} else {
+		buf = buf[:size]
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	n, readErr := io.ReadFull(f, buf)
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return nil, errors.Join(readErr, f.Close())
+	}
+	buf = buf[:n]
+	if readErr == nil {
+		var rest [4096]byte
+		for {
+			m, e := f.Read(rest[:])
+			buf = append(buf, rest[:m]...)
+			if e != nil {
+				if !errors.Is(e, io.EOF) {
+					return nil, errors.Join(e, f.Close())
+				}
+				break
+			}
+		}
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	*scratch = buf
+	return buf, nil
+}
+
+func readSourceFile(abs string, scratch *[]byte) ([]byte, error) {
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, err
+	}
+	return readInto(abs, info.Size(), scratch)
 }
 
 func importsFor(file *ast.File) map[string]string {
@@ -236,14 +263,14 @@ func importBase(path string) string {
 	return path
 }
 
-func declsFor(fset *token.FileSet, u *unit) []Decl {
+func declsFor(fset *token.FileSet, u *unit, file *ast.File) []Decl {
 	isTest := strings.HasSuffix(u.rel, "_test.go")
 	pkgName := ""
-	if u.file.Name != nil {
-		pkgName = u.file.Name.Name
+	if file.Name != nil {
+		pkgName = file.Name.Name
 	}
 	var out []Decl
-	for _, node := range u.file.Decls {
+	for _, node := range file.Decls {
 		switch decl := node.(type) {
 		case *ast.FuncDecl:
 			if decl.Name == nil {
@@ -296,10 +323,10 @@ func declsFor(fset *token.FileSet, u *unit) []Decl {
 	return out
 }
 
-func qualifiedNamesFor(u *unit) []qualifiedName {
+func qualifiedNamesFor(u *unit, file *ast.File) []qualifiedName {
 	pkgName := ""
-	if u.file.Name != nil {
-		pkgName = u.file.Name.Name
+	if file.Name != nil {
+		pkgName = file.Name.Name
 	}
 	var out []qualifiedName
 	add := func(qual, name string, pkg bool) {
@@ -308,7 +335,7 @@ func qualifiedNamesFor(u *unit) []qualifiedName {
 		}
 		out = append(out, qualifiedName{qual: qual, name: name, pkg: pkg})
 	}
-	for _, node := range u.file.Decls {
+	for _, node := range file.Decls {
 		decl, ok := node.(*ast.GenDecl)
 		if !ok {
 			continue
@@ -390,9 +417,9 @@ func embeddedName(expr ast.Expr) string {
 	return ""
 }
 
-func sitesFor(u *unit) []callSite {
+func sitesFor(file *ast.File, fset *token.FileSet, u *unit) []callSite {
 	var out []callSite
-	for _, node := range u.file.Decls {
+	for _, node := range file.Decls {
 		decl, ok := node.(*ast.FuncDecl)
 		if !ok || decl.Body == nil || decl.Name == nil {
 			continue
@@ -408,11 +435,42 @@ func sitesFor(u *unit) []callSite {
 			if !ok {
 				return true
 			}
-			out = append(out, callSite{from: from, pkg: u.pkg, imports: u.imports, call: call})
+			kind, qualifier, name, ok := siteCallee(u, call.Fun)
+			if !ok {
+				return true
+			}
+			pos := fset.Position(call.Pos())
+			out = append(out, callSite{
+				from:      from,
+				pos:       sitePos{rel: u.rel, line: pos.Line, col: pos.Column},
+				callee:    kind,
+				qualifier: qualifier,
+				name:      name,
+			})
 			return true
 		})
 	}
 	return out
+}
+
+func siteCallee(u *unit, expr ast.Expr) (calleeKind, string, string, bool) {
+	switch node := expr.(type) {
+	case *ast.Ident:
+		return calleeIdent, u.pkg, node.Name, true
+	case *ast.SelectorExpr:
+		if node.Sel == nil {
+			return 0, "", "", false
+		}
+		if x, ok := node.X.(*ast.Ident); ok {
+			if path, ok := u.imports[x.Name]; ok {
+				return calleeImportSelector, path, node.Sel.Name, true
+			}
+		}
+		return calleePlainSelector, "", node.Sel.Name, true
+	case *ast.ParenExpr:
+		return siteCallee(u, node.X)
+	}
+	return 0, "", "", false
 }
 
 func lineOf(fset *token.FileSet, pos token.Pos) int {
@@ -554,10 +612,11 @@ func (s *state) buildGraph() (*CodeGraph, error) {
 		rels = append(rels, rel)
 	}
 	sort.Strings(rels)
+	qualified := make([]qualifiedName, 0, len(s.units))
 	for _, rel := range rels {
 		u := s.units[rel]
 		g.Decls = append(g.Decls, u.decls...)
-		g.qualified = append(g.qualified, u.qualified...)
+		qualified = append(qualified, u.qualified...)
 		g.Imports[rel] = u.imports
 	}
 	genericNames := make([]string, 0, len(s.generic))
@@ -569,36 +628,23 @@ func (s *state) buildGraph() (*CodeGraph, error) {
 		g.Decls = append(g.Decls, s.generic[rel].decls...)
 	}
 	g.sort()
-	g.indexDecls()
-	exact := map[*ast.CallExpr][]string{}
+	g.indexDecls(qualified)
+	exact := map[sitePos][]string{}
 	if s.precise {
-		refined, ok := refine(s.fset, s.units)
+		refined, ok := refine(s.units)
 		if ok {
 			exact = refined
 			g.Precise = true
 		}
 	}
+	var edges edgeCollector
 	for _, rel := range rels {
-		u := s.units[rel]
-		for _, site := range u.sites {
-			targets := resolveSyntactic(g, site)
-			if ids, ok := exact[site.call]; ok {
-				var upgraded []CodeEdge
-				for _, id := range ids {
-					if _, exists := g.byID[id]; exists {
-						upgraded = append(upgraded, CodeEdge{To: id, Label: EdgeExact})
-					}
-				}
-				if len(upgraded) > 0 {
-					targets = upgraded
-				}
-			}
-			for _, target := range targets {
-				g.addEdge(CodeEdge{From: site.from, To: target.To, Label: target.Label})
-			}
+		for _, site := range s.units[rel].sites {
+			edges.addSite(g, site, exact)
 		}
 	}
-	resolveGenericRefs(g, s.generic)
+	resolveGenericRefs(g, &edges, s.generic)
+	g.Edges = edges.materialize(g.Decls)
 	g.sort()
 	g.indexEdges()
 	return g, nil
@@ -606,7 +652,7 @@ func (s *state) buildGraph() (*CodeGraph, error) {
 
 const maxHeuristicTargets = 8
 
-func resolveGenericRefs(g *CodeGraph, generic map[string]genericFile) {
+func resolveGenericRefs(g *CodeGraph, edges *edgeCollector, generic map[string]genericFile) {
 	rels := make([]string, 0, len(generic))
 	for rel := range generic {
 		rels = append(rels, rel)
@@ -641,7 +687,11 @@ func resolveGenericRefs(g *CodeGraph, generic map[string]genericFile) {
 				if target.ID == caller.ID && ref.line == caller.Line {
 					continue
 				}
-				g.addEdge(CodeEdge{From: caller.ID, To: target.ID, Label: EdgeHeuristic})
+				to, ok := g.byID[target.ID]
+				if !ok {
+					continue
+				}
+				edges.add(idx, to, edgeLabelHeuristic)
 			}
 		}
 	}
@@ -793,52 +843,76 @@ func definitionKind(kind string) bool {
 	return kind == DeclFunc || kind == DeclMethod || kind == DeclType
 }
 
-func resolveSyntactic(g *CodeGraph, site callSite) []CodeEdge {
-	sel, ident := calleeParts(site.call.Fun)
-	switch {
-	case ident != nil:
-		id := site.pkg + "." + ident.Name
-		if _, ok := g.byID[id]; ok {
-			return []CodeEdge{{To: id, Label: EdgeExact}}
-		}
-	case sel != nil:
-		if x, ok := sel.X.(*ast.Ident); ok && sel.Sel != nil {
-			if path, ok := site.imports[x.Name]; ok {
-				id := path + "." + sel.Sel.Name
-				if _, ok := g.byID[id]; ok {
-					return []CodeEdge{{To: id, Label: EdgeExact}}
-				}
-			}
-		}
-		if sel.Sel == nil {
-			return nil
-		}
-		var out []CodeEdge
-		for _, idx := range g.byName[strings.ToLower(sel.Sel.Name)] {
-			decl := g.Decls[idx]
-			if decl.Kind != DeclMethod || !strings.HasSuffix(decl.File, ".go") {
-				continue
-			}
-			out = append(out, CodeEdge{To: decl.ID, Label: EdgeHeuristic})
-			if len(out) >= maxHeuristicTargets {
-				break
-			}
-		}
-		return out
+func (c *edgeCollector) addSite(g *CodeGraph, site callSite, exact map[sitePos][]string) {
+	from, ok := g.byID[site.from]
+	if !ok {
+		return
 	}
-	return nil
+	targets := resolveSyntactic(g, site)
+	if ids, ok := exact[site.pos]; ok {
+		if upgraded := exactTargets(g, ids); len(upgraded) > 0 {
+			targets = upgraded
+		}
+	}
+	for _, target := range targets {
+		c.add(from, target.idx, target.label)
+	}
 }
 
-func calleeParts(expr ast.Expr) (*ast.SelectorExpr, *ast.Ident) {
-	switch node := expr.(type) {
-	case *ast.Ident:
-		return nil, node
-	case *ast.SelectorExpr:
-		return node, nil
-	case *ast.ParenExpr:
-		return calleeParts(node.X)
+func exactTargets(g *CodeGraph, ids []string) []edgeTarget {
+	var out []edgeTarget
+	for _, id := range ids {
+		if idx, ok := g.byID[id]; ok {
+			out = append(out, edgeTarget{idx: idx, label: edgeLabelExact})
+		}
 	}
-	return nil, nil
+	return out
+}
+
+type edgeTarget struct {
+	idx   int
+	label uint8
+}
+
+func resolveSyntactic(g *CodeGraph, site callSite) []edgeTarget {
+	switch site.callee {
+	case calleeIdent:
+		id := site.qualifier + "." + site.name
+		if idx, ok := g.byID[id]; ok {
+			return []edgeTarget{{idx: idx, label: edgeLabelExact}}
+		}
+		return nil
+	case calleeImportSelector:
+		id := site.qualifier + "." + site.name
+		if idx, ok := g.byID[id]; ok {
+			return []edgeTarget{{idx: idx, label: edgeLabelExact}}
+		}
+	case calleePlainSelector:
+	default:
+		return nil
+	}
+	var out []edgeTarget
+	for _, idx := range g.byName[strings.ToLower(site.name)] {
+		decl := g.Decls[idx]
+		if decl.Kind != DeclMethod || !strings.HasSuffix(decl.File, ".go") {
+			continue
+		}
+		out = append(out, edgeTarget{idx: idx, label: edgeLabelHeuristic})
+		if len(out) >= maxHeuristicTargets {
+			break
+		}
+	}
+	return out
+}
+
+func callSelector(expr ast.Expr) *ast.SelectorExpr {
+	switch node := expr.(type) {
+	case *ast.SelectorExpr:
+		return node
+	case *ast.ParenExpr:
+		return callSelector(node.X)
+	}
+	return nil
 }
 
 const (
@@ -910,16 +984,25 @@ func graphInput(name string) bool {
 	return indexedFile(name)
 }
 
+type pendingGeneric struct {
+	rel     string
+	path    string
+	size    int64
+	modTime int64
+}
+
 func indexGeneric(ctx context.Context, root string, prev map[string]genericFile) (map[string]genericFile, int) {
 	out := map[string]genericFile{}
 	count := 0
 	parsed := 0
+	var pendingByLang map[*language][]pendingGeneric
+	var pendingRegex []pendingGeneric
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if entry.IsDir() {
-			if path != root && skipWalkDir(entry.Name()) {
+			if path != root && (skipWalkDir(entry.Name()) || entry.Name() == "testdata") {
 				return fs.SkipDir
 			}
 			return nil
@@ -953,28 +1036,63 @@ func indexGeneric(ctx context.Context, root string, prev map[string]genericFile)
 		if info.Size() > maxGenericBytes {
 			return nil
 		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return nil
+		lang, _ := languageFor(rel)
+		pending := pendingGeneric{rel: rel, path: path, size: info.Size(), modTime: info.ModTime().UnixNano()}
+		if lang == nil {
+			pendingRegex = append(pendingRegex, pending)
+		} else {
+			if pendingByLang == nil {
+				pendingByLang = map[*language][]pendingGeneric{}
+			}
+			pendingByLang[lang] = append(pendingByLang[lang], pending)
 		}
 		count++
-		parsed++
-		file := genericFile{size: info.Size(), modTime: info.ModTime().UnixNano()}
-		if lang, ok := languageFor(rel); ok {
-			file.lang = lang.name
-			if result, parseErr := parseSource(ctx, lang, rel, data); parseErr == nil {
-				file.decls = declsFromTS(rel, lang.name, result.decls)
-				file.refs = result.refs
-				out[rel] = file
-				return nil
-			}
-		}
-		file.decls = indexRegexFile(rel, data)
-		out[rel] = file
 		return nil
 	})
 	if err != nil {
 		return out, parsed
+	}
+	var scratch []byte
+	langs := make([]*language, 0, len(pendingByLang))
+	for lang := range pendingByLang {
+		langs = append(langs, lang)
+	}
+	sort.Slice(langs, func(i, j int) bool {
+		return langs[i].name < langs[j].name
+	})
+	for _, lang := range langs {
+		handle, openErr := lang.open()
+		for _, pending := range pendingByLang[lang] {
+			data, readErr := readSourceFile(pending.path, &scratch)
+			if readErr != nil {
+				continue
+			}
+			parsed++
+			file := genericFile{size: pending.size, modTime: pending.modTime, lang: lang.name}
+			if openErr == nil {
+				if result, parseErr := parseSource(ctx, lang, handle, pending.rel, data); parseErr == nil {
+					file.decls = declsFromTS(pending.rel, lang.name, result.decls)
+					file.refs = result.refs
+					out[pending.rel] = file
+					continue
+				}
+			}
+			file.decls = indexRegexFile(pending.rel, data)
+			out[pending.rel] = file
+		}
+		handle.close()
+	}
+	for _, pending := range pendingRegex {
+		data, readErr := readSourceFile(pending.path, &scratch)
+		if readErr != nil {
+			continue
+		}
+		parsed++
+		out[pending.rel] = genericFile{
+			decls:   indexRegexFile(pending.rel, data),
+			size:    pending.size,
+			modTime: pending.modTime,
+		}
 	}
 	return out, parsed
 }
@@ -996,29 +1114,44 @@ func indexRegexFile(rel string, data []byte) []Decl {
 		dir = ""
 	}
 	var decls []Decl
-	for i, line := range SplitLines(string(data)) {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") {
-			continue
+	number := 0
+	for start := 0; ; {
+		number++
+		end := bytes.IndexByte(data[start:], '\n')
+		var line []byte
+		if end < 0 {
+			line = data[start:]
+		} else {
+			line = data[start : start+end]
 		}
-		for _, pattern := range genericPatterns {
-			match := pattern.re.FindStringSubmatch(line)
-			if match == nil {
-				continue
+		if n := len(line); n > 0 && line[n-1] == '\r' {
+			line = line[:n-1]
+		}
+		line = bytes.TrimSpace(line)
+		if len(line) > 0 && line[0] != '#' && !(line[0] == '/' && len(line) > 1 && line[1] == '/') {
+			for _, pattern := range genericPatterns {
+				match := pattern.re.FindSubmatch(line)
+				if match == nil {
+					continue
+				}
+				name := string(match[1])
+				decls = append(decls, Decl{
+					ID:      rel + ":" + strconv.Itoa(number),
+					Pkg:     dir,
+					Name:    name,
+					Kind:    pattern.kind,
+					File:    rel,
+					Line:    number,
+					EndLine: number,
+					Test:    isTestDecl(rel, name, "", false),
+				})
+				break
 			}
-			number := i + 1
-			decls = append(decls, Decl{
-				ID:      rel + ":" + strconv.Itoa(number),
-				Pkg:     dir,
-				Name:    match[1],
-				Kind:    pattern.kind,
-				File:    rel,
-				Line:    number,
-				EndLine: number,
-				Test:    isTestDecl(rel, match[1], "", false),
-			})
+		}
+		if end < 0 {
 			break
 		}
+		start += end + 1
 	}
 	return decls
 }

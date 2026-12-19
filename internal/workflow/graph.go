@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars/php"
 	"github.com/odvcencio/gotreesitter/grammars/python"
 	"github.com/odvcencio/gotreesitter/grammars/ruby"
+	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 	"github.com/odvcencio/gotreesitter/grammars/rust"
 	"github.com/odvcencio/gotreesitter/grammars/tsx"
 	"github.com/odvcencio/gotreesitter/grammars/typescript"
@@ -26,7 +28,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 const (
@@ -78,13 +79,11 @@ type CodeGraph struct {
 	byQualName map[string][]int
 	qualifiers map[string]bool
 	byQual     map[string]map[string]bool
-	qualified  []qualifiedName
 	out        map[string][]int
 	in         map[string][]int
-	edgeSet    map[CodeEdge]bool
 }
 
-func (g *CodeGraph) indexDecls() {
+func (g *CodeGraph) indexDecls(qualified []qualifiedName) {
 	g.byID = make(map[string]int, len(g.Decls))
 	g.byName = make(map[string][]int, len(g.Decls))
 	g.byFile = make(map[string][]int, len(g.Decls))
@@ -148,7 +147,7 @@ func (g *CodeGraph) indexDecls() {
 			g.qualifiers[decl.Name] = true
 		}
 	}
-	for _, entry := range g.qualified {
+	for _, entry := range qualified {
 		addQualified(entry.qual, entry.name, entry.pkg)
 	}
 }
@@ -178,16 +177,46 @@ func (g *CodeGraph) indexEdges() {
 	}
 }
 
-func (g *CodeGraph) addEdge(edge CodeEdge) bool {
-	if g.edgeSet == nil {
-		g.edgeSet = map[CodeEdge]bool{}
+type edgeKey struct {
+	from, to int
+	label    uint8
+}
+
+const (
+	edgeLabelExact uint8 = iota
+	edgeLabelHeuristic
+)
+
+func edgeLabelName(label uint8) string {
+	if label == edgeLabelExact {
+		return EdgeExact
 	}
-	if g.edgeSet[edge] {
-		return false
+	return EdgeHeuristic
+}
+
+type edgeCollector struct {
+	seen  map[edgeKey]struct{}
+	edges []edgeKey
+}
+
+func (c *edgeCollector) add(from, to int, label uint8) {
+	key := edgeKey{from: from, to: to, label: label}
+	if c.seen == nil {
+		c.seen = map[edgeKey]struct{}{}
 	}
-	g.edgeSet[edge] = true
-	g.Edges = append(g.Edges, edge)
-	return true
+	if _, ok := c.seen[key]; ok {
+		return
+	}
+	c.seen[key] = struct{}{}
+	c.edges = append(c.edges, key)
+}
+
+func (c *edgeCollector) materialize(decls []Decl) []CodeEdge {
+	edges := make([]CodeEdge, 0, len(c.edges))
+	for _, key := range c.edges {
+		edges = append(edges, CodeEdge{From: decls[key.from].ID, To: decls[key.to].ID, Label: edgeLabelName(key.label)})
+	}
+	return edges
 }
 
 func (g *CodeGraph) sort() {
@@ -346,11 +375,13 @@ type language struct {
 	containers map[string]bool
 	functions  map[string]bool
 	pkgNodes   map[string]bool
+	pinned     bool
+}
 
-	once    sync.Once
+type grammar struct {
+	lang    *language
 	binding *gotreesitter.Language
 	query   *gotreesitter.Query
-	err     error
 }
 
 type tsDecl struct {
@@ -464,8 +495,11 @@ func init() {
 	bind([]string{".tsx"}, tsLanguages[3])
 	bind([]string{".rs"}, tsLanguages[4])
 	bind([]string{".sh", ".bash"}, tsLanguages[5])
+	tsLanguages[6].pinned = true
 	bind([]string{".java"}, tsLanguages[6])
 	bind([]string{".kt"}, tsLanguages[7])
+	tsLanguages[8].pinned = true
+	tsLanguages[9].pinned = true
 	bind([]string{".c", ".h"}, tsLanguages[8])
 	bind([]string{".cc", ".cpp", ".cxx", ".hpp"}, tsLanguages[9])
 	bind([]string{".rb"}, tsLanguages[10])
@@ -502,29 +536,51 @@ func familyOf(name string) string {
 	return ""
 }
 
-func (l *language) compile() (*gotreesitter.Language, *gotreesitter.Query, error) {
-	l.once.Do(func() {
-		l.binding = l.load()
-		if l.binding == nil {
-			l.err = fmt.Errorf("codegraph: grammar %s is unavailable", l.name)
-			return
-		}
-		data, readErr := queryFiles.ReadFile("queries/" + l.queryFile + ".scm")
-		if readErr != nil {
-			l.err = fmt.Errorf("codegraph: query %s: %w", l.name, readErr)
-			return
-		}
-		query, queryErr := gotreesitter.NewQuery(string(data), l.binding)
-		if queryErr != nil {
-			l.err = fmt.Errorf("codegraph: query %s: %w", l.name, queryErr)
-			return
-		}
-		l.query = query
-	})
-	return l.binding, l.query, l.err
+func (l *language) open() (*grammar, error) {
+	binding := l.load()
+	if binding == nil {
+		return nil, fmt.Errorf("codegraph: grammar %s is unavailable", l.name)
+	}
+	g := &grammar{lang: l, binding: binding}
+	data, readErr := queryFiles.ReadFile("queries/" + l.queryFile + ".scm")
+	if readErr != nil {
+		g.close()
+		return nil, fmt.Errorf("codegraph: query %s: %w", l.name, readErr)
+	}
+	query, queryErr := gotreesitter.NewQuery(string(data), binding)
+	if queryErr != nil {
+		g.close()
+		return nil, fmt.Errorf("codegraph: query %s: %w", l.name, queryErr)
+	}
+	g.query = query
+	return g, nil
 }
 
-func parseSource(ctx context.Context, lang *language, rel string, src []byte) (res tsResult, err error) {
+func (g *grammar) close() {
+	if g == nil || g.binding == nil {
+		return
+	}
+	if !g.lang.pinned {
+		grammarruntime.UnloadEmbeddedLanguage(g.lang.name + ".bin")
+	}
+	g.binding = nil
+	g.query = nil
+	g.lang = nil
+}
+
+func nodeBytes(node *gotreesitter.Node, src []byte) []byte {
+	if node == nil {
+		return nil
+	}
+	start := int(node.StartByte())
+	end := int(node.EndByte())
+	if end < start || start > len(src) || end > len(src) {
+		return nil
+	}
+	return src[start:end]
+}
+
+func parseSource(ctx context.Context, lang *language, g *grammar, rel string, src []byte) (res tsResult, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			res = tsResult{}
@@ -536,10 +592,10 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 			return tsResult{}, ctxErr
 		}
 	}
-	binding, query, compileErr := lang.compile()
-	if compileErr != nil {
-		return tsResult{}, compileErr
+	if g == nil || g.binding == nil || g.query == nil {
+		return tsResult{}, fmt.Errorf("codegraph: grammar %s is unavailable", lang.name)
 	}
+	binding, query := g.binding, g.query
 	parser := gotreesitter.NewParser(binding)
 	tree, parseErr := parser.Parse(src)
 	if parseErr != nil {
@@ -549,7 +605,7 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 	var decls []tsDecl
 	var refs []tsRef
 	var scopes []scope
-	var lines []string
+	var starts []int
 	seen := map[declKey]bool{}
 	cursor := query.Exec(tree.RootNode(), binding, src)
 	for {
@@ -567,15 +623,15 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 				kind = strings.TrimPrefix(capture.Name, "definition.")
 				node = capture.Node
 			case capture.Name == "name":
-				name = strings.TrimSpace(capture.Node.Text(src))
+				name = string(bytes.TrimSpace(nodeBytes(capture.Node, src)))
 				nameRow = int(capture.Node.StartPoint().Row) + 1
 			case capture.Name == "reference.call":
-				text := strings.TrimSpace(capture.Node.Text(src))
-				if text == "" {
+				text := bytes.TrimSpace(nodeBytes(capture.Node, src))
+				if len(text) == 0 {
 					continue
 				}
 				refs = append(refs, tsRef{
-					name:     text,
+					name:     string(text),
 					receiver: callReceiver(binding, capture.Node, src),
 					line:     int(capture.Node.StartPoint().Row) + 1,
 				})
@@ -586,11 +642,11 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 		}
 		if lang.pkgNodes[node.Type(binding)] {
 			fileScoped := lang.name == "java" || lang.name == "kotlin"
-			if !fileScoped && node.ChildByFieldName("body", binding) == nil && !strings.Contains(node.Text(src), "{") {
+			if !fileScoped && node.ChildByFieldName("body", binding) == nil && bytes.IndexByte(nodeBytes(node, src), '{') < 0 {
 				fileScoped = true
 			}
 			scopes = append(scopes, scope{
-				name:       packageName(lang.name, node.Text(src)),
+				name:       packageName(lang.name, nodeBytes(node, src)),
 				start:      int(node.StartPoint().Row) + 1,
 				end:        int(node.EndPoint().Row) + 1,
 				fileScoped: fileScoped,
@@ -617,10 +673,12 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 			endLine:   int(node.EndPoint().Row) + 1,
 		}
 		if declKind == DeclFunc || declKind == DeclMethod {
-			if lines == nil {
-				lines = strings.Split(string(src), "\n")
+			if _, ok := testMarkPatterns[lang.family]; ok {
+				if starts == nil {
+					starts = lineStarts(src)
+				}
+				decl.marked = testMarked(lang.family, src, starts, start, nameRow)
 			}
-			decl.marked = testMarked(lang.family, headerText(lines, start, nameRow))
 		}
 		decls = append(decls, decl)
 	}
@@ -663,8 +721,8 @@ func callReceiver(binding *gotreesitter.Language, ref *gotreesitter.Node, src []
 	if parent == nil {
 		return ""
 	}
-	if receiver := receiverInNode(binding, parent, ref, src); receiver != "" {
-		return receiver
+	if receiver := receiverInNode(binding, parent, ref, src); len(receiver) > 0 {
+		return string(receiver)
 	}
 	if !strings.HasSuffix(parent.Type(binding), "_suffix") {
 		return ""
@@ -673,20 +731,20 @@ func callReceiver(binding *gotreesitter.Language, ref *gotreesitter.Node, src []
 	if grand == nil {
 		return ""
 	}
-	return receiverInNode(binding, grand, parent, src)
+	return string(receiverInNode(binding, grand, parent, src))
 }
 
-func receiverInNode(binding *gotreesitter.Language, node, ref *gotreesitter.Node, src []byte) string {
+func receiverInNode(binding *gotreesitter.Language, node, ref *gotreesitter.Node, src []byte) []byte {
 	for _, field := range receiverFields {
 		child := node.ChildByFieldName(field, binding)
 		if child == nil || sameSpan(child, ref) {
 			continue
 		}
-		if text := normalizeReceiver(child.Text(src)); text != "" {
+		if text := normalizeReceiverBytes(nodeBytes(child, src)); len(text) > 0 {
 			return text
 		}
 	}
-	candidate := ""
+	var candidate []byte
 	for i := 0; i < node.ChildCount(); i++ {
 		child := node.Child(i)
 		if child == nil {
@@ -695,7 +753,7 @@ func receiverInNode(binding *gotreesitter.Language, node, ref *gotreesitter.Node
 		if sameSpan(child, ref) {
 			break
 		}
-		if text := normalizeReceiver(child.Text(src)); text != "" && hasIdentifierChar(text) {
+		if text := normalizeReceiverBytes(nodeBytes(child, src)); len(text) > 0 && hasIdentifierChar(text) {
 			candidate = text
 		}
 	}
@@ -714,9 +772,52 @@ func normalizeReceiver(text string) string {
 	return text
 }
 
-func hasIdentifierChar(text string) bool {
-	for _, r := range text {
-		if r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+func normalizeReceiverBytes(text []byte) []byte {
+	text = bytes.TrimSpace(text)
+	needsReplace := false
+	for i := 0; i < len(text); i++ {
+		if text[i] == ':' && i+1 < len(text) && text[i+1] == ':' {
+			needsReplace = true
+			break
+		}
+		if text[i] == '-' && i+1 < len(text) && text[i+1] == '>' {
+			needsReplace = true
+			break
+		}
+		if text[i] == '\\' {
+			needsReplace = true
+			break
+		}
+	}
+	if !needsReplace {
+		return text
+	}
+	out := make([]byte, 0, len(text))
+	for i := 0; i < len(text); {
+		if text[i] == ':' && i+1 < len(text) && text[i+1] == ':' {
+			out = append(out, '.')
+			i += 2
+			continue
+		}
+		if text[i] == '-' && i+1 < len(text) && text[i+1] == '>' {
+			out = append(out, '.')
+			i += 2
+			continue
+		}
+		if text[i] == '\\' {
+			out = append(out, '.')
+			i++
+			continue
+		}
+		out = append(out, text[i])
+		i++
+	}
+	return out
+}
+
+func hasIdentifierChar(text []byte) bool {
+	for _, b := range text {
+		if b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') {
 			return true
 		}
 	}
@@ -755,8 +856,8 @@ func nodeName(binding *gotreesitter.Language, node *gotreesitter.Node, src []byt
 		if child == nil {
 			continue
 		}
-		if text := strings.TrimSpace(child.Text(src)); text != "" {
-			return text
+		if text := bytes.TrimSpace(nodeBytes(child, src)); len(text) > 0 {
+			return string(text)
 		}
 	}
 	for i := 0; i < node.ChildCount(); i++ {
@@ -764,29 +865,29 @@ func nodeName(binding *gotreesitter.Language, node *gotreesitter.Node, src []byt
 		if child == nil || !tsIdentifierTypes[child.Type(binding)] {
 			continue
 		}
-		if text := strings.TrimSpace(child.Text(src)); text != "" {
-			return text
+		if text := bytes.TrimSpace(nodeBytes(child, src)); len(text) > 0 {
+			return string(text)
 		}
 	}
 	return ""
 }
 
-func packageName(name, text string) string {
-	text = strings.TrimSpace(text)
+func packageName(name string, text []byte) string {
+	text = bytes.TrimSpace(text)
 	switch name {
 	case "java", "kotlin":
-		text = strings.TrimPrefix(text, "package")
+		text = bytes.TrimPrefix(text, []byte("package"))
 	default:
-		text = strings.TrimPrefix(text, "namespace")
+		text = bytes.TrimPrefix(text, []byte("namespace"))
 	}
-	if index := strings.IndexAny(text, "{;"); index >= 0 {
+	if index := bytes.IndexAny(text, "{;"); index >= 0 {
 		text = text[:index]
 	}
-	fields := strings.Fields(text)
+	fields := bytes.Fields(text)
 	if len(fields) == 0 {
 		return ""
 	}
-	return fields[0]
+	return string(fields[0])
 }
 
 func isTestDecl(rel, name, lang string, marked bool) bool {
@@ -821,15 +922,11 @@ var testMarkPatterns = map[string]*regexp.Regexp{
 	"php":     regexp.MustCompile(`#\[Test\]|@test\b`),
 }
 
-func testMarked(family, header string) bool {
+func testMarked(family string, src []byte, starts []int, startRow, nameRow int) bool {
 	pattern, ok := testMarkPatterns[family]
 	if !ok {
 		return false
 	}
-	return pattern.MatchString(header)
-}
-
-func headerText(lines []string, startRow, nameRow int) string {
 	if startRow < 1 {
 		startRow = 1
 	}
@@ -838,20 +935,47 @@ func headerText(lines []string, startRow, nameRow int) string {
 	}
 	first := startRow - 1
 	for first > 0 {
-		text := strings.TrimSpace(lines[first-1])
-		if !strings.HasPrefix(text, "@") && !strings.HasPrefix(text, "[") && !strings.HasPrefix(text, "#[") {
+		text := bytes.TrimSpace(lineAt(src, starts, first-1))
+		if !bytes.HasPrefix(text, []byte("@")) && !bytes.HasPrefix(text, []byte("[")) && !bytes.HasPrefix(text, []byte("#[")) {
 			break
 		}
 		first--
 	}
 	last := nameRow - 1
-	if last >= len(lines) {
-		last = len(lines) - 1
+	if last >= len(starts) {
+		last = len(starts) - 1
 	}
 	if first > last {
-		return ""
+		return false
 	}
-	return strings.Join(lines[first:last+1], "\n")
+	for i := first; i <= last; i++ {
+		if pattern.Match(lineAt(src, starts, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+func lineStarts(src []byte) []int {
+	starts := []int{0}
+	for i, b := range src {
+		if b == '\n' {
+			starts = append(starts, i+1)
+		}
+	}
+	return starts
+}
+
+func lineAt(src []byte, starts []int, index int) []byte {
+	if index < 0 || index >= len(starts) {
+		return nil
+	}
+	start := starts[index]
+	end := len(src)
+	if index+1 < len(starts) {
+		end = starts[index+1] - 1
+	}
+	return src[start:end]
 }
 
 func declsFromTS(rel, lang string, decls []tsDecl) []Decl {

@@ -34,17 +34,19 @@ func Identifiers(ctx context.Context, rel string, src []byte) (names []Identifie
 			names, declared, err = nil, nil, fmt.Errorf("codegraph: parse %s: %v", rel, recovered)
 		}
 	}()
-	parsed, err := parseSource(ctx, lang, rel, src)
+	handle, err := lang.open()
+	if err != nil {
+		return nil, nil, true, err
+	}
+	defer handle.close()
+	parsed, err := parseSource(ctx, lang, handle, rel, src)
 	if err != nil {
 		return nil, nil, true, err
 	}
 	for _, d := range declsFromTS(rel, lang.name, parsed.decls) {
 		declared = append(declared, d.Name)
 	}
-	binding, _, err := lang.compile()
-	if err != nil {
-		return nil, nil, true, err
-	}
+	binding := handle.binding
 	tree, err := gotreesitter.NewParser(binding).Parse(src)
 	if err != nil {
 		return nil, nil, true, err

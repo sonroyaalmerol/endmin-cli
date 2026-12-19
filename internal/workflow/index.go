@@ -16,14 +16,20 @@ import (
 )
 
 const (
-	maxCacheEntries  = 8
+	maxCacheEntries  = 2
 	walkSignatureCap = 4000
 )
+
+type graphCacheEntry struct {
+	key   string
+	sig   string
+	graph *CodeGraph
+}
 
 var (
 	buildMu  sync.Mutex
 	cacheMu  sync.Mutex
-	cacheLRU []*state
+	cacheLRU []*graphCacheEntry
 )
 
 func cacheKey(root string, opts CodeGraphOptions) string {
@@ -33,44 +39,29 @@ func cacheKey(root string, opts CodeGraphOptions) string {
 func cachedGraph(key, sig string) *CodeGraph {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
-	for _, st := range cacheLRU {
-		if st.cacheKey != key {
-			continue
-		}
-		if st.sig != sig || st.graph == nil {
-			return nil
-		}
-		return st.graph
-	}
-	return nil
-}
-
-func cachedState(key, head string) *state {
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
-	for _, st := range cacheLRU {
-		if st.cacheKey != key {
-			continue
-		}
-		if head == "" || st.head != head {
-			return nil
-		}
-		return st
-	}
-	return nil
-}
-
-func storeState(key string, st *state) {
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
-	st.cacheKey = key
-	kept := cacheLRU[:0]
 	for _, entry := range cacheLRU {
-		if entry.cacheKey != key {
-			kept = append(kept, entry)
+		if entry.key != key {
+			continue
+		}
+		if entry.sig != sig || entry.graph == nil {
+			return nil
+		}
+		return entry.graph
+	}
+	return nil
+}
+
+func storeGraph(key, sig string, graph *CodeGraph) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	entry := &graphCacheEntry{key: key, sig: sig, graph: graph}
+	kept := cacheLRU[:0]
+	for _, existing := range cacheLRU {
+		if existing.key != key {
+			kept = append(kept, existing)
 		}
 	}
-	cacheLRU = append([]*state{st}, kept...)
+	cacheLRU = append([]*graphCacheEntry{entry}, kept...)
 	if len(cacheLRU) > maxCacheEntries {
 		cacheLRU = cacheLRU[:maxCacheEntries]
 	}
@@ -78,11 +69,11 @@ func storeState(key string, st *state) {
 
 // worktreeSignature fingerprints the files a graph build would read, so a stale
 // cache entry is dropped instead of answering from an older tree.
-func worktreeSignature(ctx context.Context, root string, env []string) (string, string) {
+func worktreeSignature(ctx context.Context, root string, env []string) string {
 	g := git.Open(root, git.WithEnv(env))
 	head, err := g.Head(ctx)
 	if err != nil {
-		return "walk:" + walkSignature(root), ""
+		return "walk:" + walkSignature(root)
 	}
 	entries, err := g.Status(ctx)
 	if err != nil {
@@ -104,7 +95,7 @@ func worktreeSignature(ctx context.Context, root string, env []string) (string, 
 		fingerprint = append(fingerprint, fmt.Sprintf("\x00%s\x00%d\x00%d", path, info.Size(), info.ModTime().UnixNano())...)
 	}
 	sum := sha256.Sum256(fingerprint)
-	return head + ":" + hex.EncodeToString(sum[:]), head
+	return head + ":" + hex.EncodeToString(sum[:])
 }
 
 func walkSignature(root string) string {
