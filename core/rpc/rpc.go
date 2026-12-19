@@ -699,6 +699,7 @@ func (s *Server) startRun(cmd command) {
 
 func (s *Server) forward(handle *runHandle) {
 	defer s.wg.Done()
+	defer handle.sub.Unsubscribe()
 	for {
 		select {
 		case event, ok := <-handle.sub.Events():
