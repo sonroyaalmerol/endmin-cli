@@ -40,20 +40,27 @@ function send(event, files = []) {
   queue.push(form);
   drain();
 }
+async function delivered(body) {
+  try {
+    const answer = await fetch("/screen/" + id, { method: "POST", body });
+    if (answer.status >= 500) return false;
+    if (!answer.ok) note(await answer.text());
+    return true;
+  } catch {
+    return false;
+  }
+}
 async function drain() {
   if (sending) return;
   sending = true;
-  for (let wait = 200; queue.length; ) {
-    try {
-      const answer = await fetch("/screen/" + id, { method: "POST", body: queue[0] });
-      if (!answer.ok && answer.status < 500) note(await answer.text());
-      if (answer.ok || answer.status < 500) {
-        queue.shift();
-        wait = 200;
-        continue;
-      }
-    } catch {}
-    await new Promise((done) => setTimeout(done, (wait = Math.min(wait * 2, 5000))));
+  while (queue.length) {
+    let wait = 400;
+    while (!(await delivered(queue[0]))) {
+      if (wait === 800) note("Your action is queued. Retrying…");
+      await new Promise((done) => setTimeout(done, wait));
+      wait = Math.min(wait * 2, 5000);
+    }
+    queue.shift();
   }
   sending = false;
 }
