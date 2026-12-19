@@ -32,6 +32,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/service"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
 	setupsteps "github.com/sonroyaalmerol/endmin-cli/internal/ui/setup/steps"
@@ -51,10 +52,8 @@ func runDaemon(args []string) error {
 		switch args[0] {
 		case "run":
 			return serveDaemon(args[1:])
-		case "install":
-			return installDaemon(args[1:])
-		case "uninstall":
-			return uninstallDaemon(args[1:])
+		case "install", "uninstall":
+			return manageService(args[0], args[1:])
 		case "status":
 			return daemonStatus(args[1:], os.Stdout)
 		case "stop":
@@ -176,8 +175,8 @@ func serveOnce(args []string) (err error) {
 	skillKeeper := newSkillKeeper(agentDir, store, gh)
 	config := settings.NewConfigService(store, agentDir, home, agySource)
 	steps := setupsteps.Deps{Config: config, GitHub: gh, Tailnet: place}
-	if service := (service{agentDir: agentDir}); service.possible() {
-		steps.Startup, steps.Install = service.installed, service.startByItself
+	if svc := (service.Daemon{AgentDir: agentDir}); svc.Possible() {
+		steps.Startup, steps.Install = svc.Installed, svc.Enable
 	}
 	tasks := setupsteps.All(steps)
 	if acpTarget != "" {

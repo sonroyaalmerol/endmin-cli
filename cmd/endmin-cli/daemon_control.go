@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/service"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
@@ -132,11 +134,11 @@ func (c *daemonControl) Logs(lines int) (out string, err error) {
 
 // daemonServiceState says how the daemon is installed as a service here.
 func daemonServiceState(agentDir string) string {
-	s := service{agentDir: agentDir}
-	if !s.possible() {
+	s := service.Daemon{AgentDir: agentDir}
+	if !s.Possible() {
 		return ""
 	}
-	if s.installed() {
+	if s.Installed() {
 		return "installed"
 	}
 	return "not installed"

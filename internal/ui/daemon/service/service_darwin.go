@@ -1,4 +1,4 @@
-package main
+package service
 
 import (
 	"context"
@@ -13,32 +13,23 @@ import (
 
 const launchLabel = "dev.endmin.daemon"
 
-// installDaemon runs the daemon as a launchd agent, from login on.
-func installDaemon(args []string) error {
-	s, err := serviceFlags("install", args)
-	if err != nil {
-		return err
-	}
-	if err := s.startByItself(context.Background()); err != nil {
-		return err
-	}
+func (s Daemon) Start() error {
 	path, err := plistPath()
 	if err != nil {
 		return err
 	}
-	return s.takeOver(func() error {
-		if err := runCommand("launchctl", "bootout", domain()+"/"+launchLabel); err != nil {
-			if _, err := fmt.Fprintln(os.Stderr, "nothing to replace"); err != nil {
-				return err
-			}
+
+	if err := runCommand("launchctl", "bootout", domain()+"/"+launchLabel); err != nil {
+		if _, err := fmt.Fprintln(os.Stderr, "nothing to replace"); err != nil {
+			return err
 		}
-		return runCommand("launchctl", "bootstrap", domain(), path)
-	})
+	}
+	return runCommand("launchctl", "bootstrap", domain(), path)
 }
 
-func (s service) possible() bool { return true }
+func (s Daemon) Possible() bool { return true }
 
-func (s service) installed() bool {
+func (s Daemon) Installed() bool {
 	path, err := plistPath()
 	if err != nil {
 		return false
@@ -47,8 +38,8 @@ func (s service) installed() bool {
 	return err == nil
 }
 
-// startByItself has launchd start the daemon from the next login on.
-func (s service) startByItself(context.Context) error {
+// Enable has launchd start the daemon from the next login on.
+func (s Daemon) Enable(context.Context) error {
 	s, err := s.resolved()
 	if err != nil {
 		return err
@@ -69,7 +60,7 @@ func (s service) startByItself(context.Context) error {
 			return err
 		}
 	}
-	logPath := filepath.Join(s.agentDir, "daemon.log")
+	logPath := filepath.Join(s.AgentDir, "daemon.log")
 	var logEscaped strings.Builder
 	if err := xml.EscapeText(&logEscaped, []byte(logPath)); err != nil {
 		return err
@@ -100,10 +91,7 @@ func (s service) startByItself(context.Context) error {
 	return os.WriteFile(path, []byte(plist), 0o644)
 }
 
-func uninstallDaemon(args []string) error {
-	if _, err := serviceFlags("uninstall", args); err != nil {
-		return err
-	}
+func (s Daemon) Uninstall() error {
 	path, err := plistPath()
 	if err != nil {
 		return err

@@ -9,7 +9,7 @@ import (
 )
 
 // fakeSystemctl puts a systemctl on PATH and an XDG runtime dir in place so
-// service.possible() is true on any machine.
+// service.Daemon.Possible() is true on any machine.
 func fakeSystemctl(t *testing.T) string {
 	t.Helper()
 	bin := t.TempDir()
@@ -40,7 +40,7 @@ func TestDaemonServiceStateNotInstalled(t *testing.T) {
 
 func TestDaemonServiceStateInstalled(t *testing.T) {
 	config := fakeSystemctl(t)
-	link := filepath.Join(config, "systemd", "user", "default.target.wants", serviceName+".service")
+	link := filepath.Join(config, "systemd", "user", "default.target.wants", "endmin.service")
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 		t.Fatal(err)
 	}

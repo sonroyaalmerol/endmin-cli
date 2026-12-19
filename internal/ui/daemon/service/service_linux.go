@@ -1,4 +1,4 @@
-package main
+package service
 
 import (
 	"context"
@@ -10,27 +10,17 @@ import (
 	"strings"
 )
 
-// installDaemon runs the daemon as a systemd user service, from login on.
-func installDaemon(args []string) error {
-	s, err := serviceFlags("install", args)
-	if err != nil {
-		return err
-	}
-	if err := s.startByItself(context.Background()); err != nil {
-		return err
-	}
-	return s.takeOver(func() error {
-		return runCommand("systemctl", "--user", "start", serviceName+".service")
-	})
+func (s Daemon) Start() error {
+	return runCommand("systemctl", "--user", "start", serviceName+".service")
 }
 
-// possible says whether the system can start the daemon by itself.
-func (s service) possible() bool {
+// Possible says whether the system can start the daemon by itself.
+func (s Daemon) Possible() bool {
 	_, err := exec.LookPath("systemctl")
 	return err == nil && os.Getenv("XDG_RUNTIME_DIR") != ""
 }
 
-func (s service) installed() bool {
+func (s Daemon) Installed() bool {
 	path, err := unitPath()
 	if err != nil {
 		return false
@@ -40,8 +30,8 @@ func (s service) installed() bool {
 	return err == nil
 }
 
-// startByItself has the daemon start with the machine from the next time on.
-func (s service) startByItself(ctx context.Context) error {
+// Enable has the daemon start with the machine from the next time on.
+func (s Daemon) Enable(ctx context.Context) error {
 	s, err := s.resolved()
 	if err != nil {
 		return err
@@ -84,10 +74,7 @@ WantedBy=default.target
 	return nil
 }
 
-func uninstallDaemon(args []string) error {
-	if _, err := serviceFlags("uninstall", args); err != nil {
-		return err
-	}
+func (s Daemon) Uninstall() error {
 	path, err := unitPath()
 	if err != nil {
 		return err
