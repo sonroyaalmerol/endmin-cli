@@ -11,6 +11,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 func slowJob(h *Host, id string, release <-chan struct{}) *bridgeJob {
@@ -311,5 +312,37 @@ func TestAStageDoesNotEndBeforeItHeardWhatTheUserWrote(t *testing.T) {
 	}
 	if strings.Contains(held.Text, "/wine") || f.host.queue.pending() != 1 {
 		t.Fatalf("the follow-up for after the run was taken, or steering was left: %d pending", f.host.queue.pending())
+	}
+}
+
+func TestBackgroundJobAnswersAtOnceAndLeavesReadsFree(t *testing.T) {
+	f := newFixture(t, nil)
+	handler := &bridgeHandler{host: f.host}
+	release := make(chan struct{})
+	job := slowJob(f.host, "scout-1", release)
+	job.tool = coding.ToolDiscoverWorkerName
+	job.parallel = true
+
+	notice := handler.detach(job)
+	if notice.IsError || !strings.Contains(notice.Text, `{"job":"scout-1"}`) {
+		t.Fatalf("notice = %+v, want how to wait for scout-1", notice)
+	}
+	if m := jobNotice.FindStringSubmatch(notice.Text); m == nil || m[1] != "scout-1" {
+		t.Fatalf("the event fold finds job %v in %q, want scout-1", m, notice.Text)
+	}
+	if _, busy := handler.busy(toolloop.ReadFileToolName); busy {
+		t.Fatal("a read had to wait for a background scout")
+	}
+	if _, busy := handler.busy(coding.ToolImplementWorkerName); !busy {
+		t.Fatal("a change ran beside a background scout")
+	}
+
+	close(release)
+	done, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"scout-1"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.IsError || !strings.HasPrefix(done.Text, "implemented") {
+		t.Fatalf("wait result = %+v, want the job's result", done)
 	}
 }

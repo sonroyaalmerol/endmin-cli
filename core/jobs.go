@@ -18,7 +18,9 @@ import (
 )
 
 const (
-	WaitToolName        = "worker_wait"
+	WaitToolName = "worker_wait"
+	// backgroundParam asks a call that may overlap others to answer at once.
+	backgroundParam     = "background"
 	defaultCallBudget   = 150 * time.Second
 	defaultMaxJobWaits  = 8
 	jobAbandonWait      = 10 * time.Second
@@ -28,6 +30,7 @@ const (
 	// is given up all the same.
 	busyWaits        = 4
 	jobPendingFmt    = "%s is still running in the background as job %s after %s (%d of %d waits without progress). Call %s with {\"job\":%q} to keep waiting for its result. %s"
+	jobDetachedFmt   = "%s is running in the background as job %s while you work. Call %s with {\"job\":%q} for its result before you end your turn, which cancels it. %s"
 	jobBlocksAll     = "Other tools are unavailable until it finishes."
 	jobBlocksChanges = "Until it finishes, only tools that read are available."
 	jobAbandonedFmt  = "%s showed no progress for %d waits of %s and was cancelled. Edits it made remain in the working tree; inspect them with read-only tools before dispatching again with a narrower prompt."
@@ -210,7 +213,7 @@ func (b *bridgeHandler) busy(name string) (mcp.Result, bool) {
 	return mcp.Result{IsError: true, Text: fmt.Sprintf(jobBusyFmt, job.tool, job.id, WaitToolName, job.id)}, true
 }
 
-func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.RawMessage, progress func(string)) (mcp.Result, error) {
+func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.RawMessage, background bool, progress func(string)) (mcp.Result, error) {
 	host := b.host
 	jobCtx, cancel := context.WithCancel(base.WithProgramGetter(context.WithoutCancel(ctx), host.getProgram))
 	stop := func() bool { return false }
@@ -244,7 +247,17 @@ func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.R
 		cancel()
 		return mcp.Result{}, context.Canceled
 	}
+	if background {
+		return b.detach(job), nil
+	}
 	return b.await(ctx, job)
+}
+
+// detach answers a call at once while its job keeps running, so the model
+// can work beside it and collect the result with a wait.
+func (b *bridgeHandler) detach(job *bridgeJob) mcp.Result {
+	job.setSink(nil)
+	return mcp.Result{Text: fmt.Sprintf(jobDetachedFmt, job.tool, job.id, WaitToolName, job.id, job.blocks())}
 }
 
 func (b *bridgeHandler) wait(ctx context.Context, args json.RawMessage, progress func(string)) (mcp.Result, error) {

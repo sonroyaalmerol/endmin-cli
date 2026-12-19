@@ -402,7 +402,8 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 	if progress == nil {
 		progress = func(string) {}
 	}
-	return b.startJob(ctx, name, params, progress)
+	background, _ := input[backgroundParam].(bool)
+	return b.startJob(ctx, name, params, background && b.Parallel(name), progress)
 }
 
 func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, stdout io.Writer) (err error) {
