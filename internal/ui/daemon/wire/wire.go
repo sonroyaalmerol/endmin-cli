@@ -40,6 +40,17 @@ type Frame struct {
 	Data Raw    `cbor:"8,keyasint,omitempty"`
 }
 
+type ValueFrame struct {
+	ID     uint64 `cbor:"1,keyasint,omitempty"`
+	Method string `cbor:"2,keyasint,omitempty"`
+	Params any    `cbor:"3,keyasint,omitempty"`
+	Result any    `cbor:"4,keyasint,omitempty"`
+	Error  *Error `cbor:"5,keyasint,omitempty"`
+	Push   string `cbor:"6,keyasint,omitempty"`
+	Key    string `cbor:"7,keyasint,omitempty"`
+	Data   any    `cbor:"8,keyasint,omitempty"`
+}
+
 // Pushes.
 const (
 	// PushScreen carries a Changes of the screen in Key.

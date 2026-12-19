@@ -6,6 +6,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup/steps"
 )
+
+const errorAttr = "error"
 
 type Options struct {
 	Core     *core.Core
@@ -81,7 +84,7 @@ func (s *Server) ServeRemote(ctx context.Context, ln net.Listener) error {
 func (s *Server) serve(ctx context.Context, ln net.Listener, answer func(net.Conn)) error {
 	stop := context.AfterFunc(ctx, func() {
 		if err := base.IgnoreClosed(ln.Close()); err != nil {
-			s.log.Warn("daemon: close the listener", "error", err)
+			s.log.Warn("daemon: close the listener", errorAttr, err)
 		}
 	})
 	defer stop()
@@ -136,7 +139,7 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 		local:    local,
 		ctx:      ctx,
 		cancel:   cancel,
-		out:      make(chan []byte, outQueue),
+		out:      make(chan *bytes.Buffer, outQueue),
 		inflight: map[uint64]context.CancelFunc{},
 		screens:  map[string]*held{},
 		ordered:  make(chan wire.Frame, outQueue),
@@ -152,7 +155,7 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 		c.deadlineMu.Lock()
 		defer c.deadlineMu.Unlock()
 		if err := nc.SetReadDeadline(time.Now()); err != nil {
-			s.log.Debug("daemon: end a connection", "error", err)
+			s.log.Debug("daemon: end a connection", errorAttr, err)
 		}
 	})
 	defer stop()
@@ -165,13 +168,14 @@ func (s *Server) ServeConn(ctx context.Context, nc net.Conn, local bool) {
 	}
 	cancel()
 	if closeErr := base.IgnoreClosed(nc.Close()); closeErr != nil {
-		s.log.Debug("daemon: close a connection", "error", closeErr)
+		s.log.Debug("daemon: close a connection", errorAttr, closeErr)
 	}
 	wg.Wait()
 	c.wg.Wait()
+	c.releaseQueued()
 	c.cleanup()
 	if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-		s.log.Debug("daemon: connection ended", "error", err)
+		s.log.Debug("daemon: connection ended", errorAttr, err)
 	}
 }
 
@@ -181,7 +185,7 @@ type conn struct {
 	local  bool
 	ctx    context.Context
 	cancel context.CancelFunc
-	out    chan []byte
+	out    chan *bytes.Buffer
 	// ordered are the requests that must happen in the order they came,
 	// such as two messages.
 	ordered chan wire.Frame
@@ -232,16 +236,20 @@ func (c *conn) write() {
 	w := bufio.NewWriterSize(c.nc, 64<<10)
 	for {
 		select {
-		case line := <-c.out:
-			if _, err := w.Write(line); err != nil {
+		case buf := <-c.out:
+			if _, err := w.Write(buf.Bytes()); err != nil {
+				base.Buffers.Put(buf)
 				c.cancel()
+				c.releaseQueued()
 				return
 			}
+			base.Buffers.Put(buf)
 			if len(c.out) > 0 {
 				continue
 			}
 			if err := flush(w, c.nc); err != nil {
 				c.cancel()
+				c.releaseQueued()
 				return
 			}
 		case <-c.ctx.Done():
@@ -255,17 +263,21 @@ func (c *conn) write() {
 // answer to the request that stopped the daemon.
 func (c *conn) drainOut(w *bufio.Writer) {
 	if err := c.nc.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		c.releaseQueued()
 		return
 	}
 	for {
 		select {
-		case line := <-c.out:
-			if _, err := w.Write(line); err != nil {
+		case buf := <-c.out:
+			_, err := w.Write(buf.Bytes())
+			base.Buffers.Put(buf)
+			if err != nil {
+				c.releaseQueued()
 				return
 			}
 		default:
 			if err := flush(w, c.nc); err != nil {
-				c.s.log.Debug("daemon: send the last answers", "error", err)
+				c.s.log.Debug("daemon: send the last answers", errorAttr, err)
 			}
 			return
 		}
@@ -283,52 +295,74 @@ func flush(w *bufio.Writer, nc net.Conn) error {
 	return nil
 }
 
-func (c *conn) send(frame wire.Frame) bool {
-	line, err := wire.Marshal(frame)
-	if err != nil {
-		c.s.log.Warn("daemon: encode a frame", "error", err)
-		return false
+func (c *conn) encodeFrame(v any) (*bytes.Buffer, error) {
+	buf := base.Buffers.Get()
+	if err := wire.NewEncoder(buf).Encode(v); err != nil {
+		base.Buffers.Put(buf)
+		return nil, err
 	}
+	return buf, nil
+}
+
+func (c *conn) enqueue(buf *bytes.Buffer) bool {
 	select {
-	case c.out <- line:
+	case c.out <- buf:
 		return true
 	case <-c.ctx.Done():
+		base.Buffers.Put(buf)
 		return false
+	}
+}
+
+func (c *conn) releaseQueued() {
+	for {
+		select {
+		case buf := <-c.out:
+			base.Buffers.Put(buf)
+		default:
+			return
+		}
 	}
 }
 
 func (c *conn) push(kind, key string, value any) bool {
-	data, err := wire.Marshal(value)
+	buf, err := c.encodeFrame(wire.ValueFrame{Push: kind, Key: key, Data: value})
 	if err != nil {
-		c.s.log.Warn("daemon: encode a push", "push", kind, "error", err)
+		c.s.log.Warn("daemon: encode a push", "push", kind, errorAttr, err)
 		return false
 	}
-	return c.pushRaw(kind, key, data)
-}
-
-func (c *conn) pushRaw(kind, key string, data wire.Raw) bool {
-	return c.send(wire.Frame{Push: kind, Key: key, Data: data})
+	return c.enqueue(buf)
 }
 
 func (c *conn) reply(req wire.Frame, result any, err error) {
 	if req.ID == 0 {
 		if err != nil {
-			c.s.log.Warn("daemon: a request failed", "method", req.Method, "error", err)
+			c.s.log.Warn("daemon: a request failed", "method", req.Method, errorAttr, err)
 		}
 		return
 	}
-	frame := wire.Frame{ID: req.ID}
 	if err != nil {
-		frame.Error = wire.Fail(err)
-	} else {
-		data, encErr := wire.Marshal(result)
-		if encErr != nil {
-			frame.Error = wire.Fail(encErr)
-		} else {
-			frame.Result = data
-		}
+		c.replyValue(wire.ValueFrame{ID: req.ID, Error: wire.Fail(err)})
+		return
 	}
-	c.send(frame)
+	if result == nil {
+		result = (*struct{})(nil)
+	}
+	buf, encErr := c.encodeFrame(wire.ValueFrame{ID: req.ID, Result: result})
+	if encErr != nil {
+		c.replyValue(wire.ValueFrame{ID: req.ID, Error: wire.Fail(encErr)})
+		return
+	}
+	c.enqueue(buf)
+}
+
+func (c *conn) replyValue(frame wire.ValueFrame) {
+	buf, err := c.encodeFrame(frame)
+	if err != nil {
+		c.s.log.Warn("daemon: encode a frame", errorAttr, err)
+		return
+	}
+	c.enqueue(buf)
 }
 
 // orderedLimit bounds one ordered request, so one that hangs does not keep a

@@ -17,6 +17,12 @@ func Marshal(v any) ([]byte, error) { return cbor.Marshal(v) }
 
 func Unmarshal(data []byte, v any) error { return cbor.Unmarshal(data, v) }
 
+type Encoder struct{ enc *cbor.Encoder }
+
+func NewEncoder(w io.Writer) *Encoder { return &Encoder{enc: cbor.NewEncoder(w)} }
+
+func (e *Encoder) Encode(v any) error { return e.enc.Encode(v) }
+
 // Decoder reads frames one after another from a stream.
 type Decoder struct{ dec *cbor.Decoder }
 

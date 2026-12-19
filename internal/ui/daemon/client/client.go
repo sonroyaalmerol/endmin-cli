@@ -349,14 +349,7 @@ func (c *Client) send(ctx context.Context, method string, params any, reply func
 // sendOn queues a request on l and returns its id, which is zero when
 // nobody waits for the answer.
 func (c *Client) sendOn(l *link, method string, params any, reply func(wire.Frame)) (uint64, error) {
-	frame := wire.Frame{Method: method}
-	if params != nil {
-		data, err := wire.Marshal(params)
-		if err != nil {
-			return 0, err
-		}
-		frame.Params = data
-	}
+	frame := wire.ValueFrame{Method: method, Params: params}
 	if reply != nil {
 		c.mu.Lock()
 		c.nextID++
@@ -366,6 +359,11 @@ func (c *Client) sendOn(l *link, method string, params any, reply func(wire.Fram
 	}
 	data, err := wire.Marshal(frame)
 	if err != nil {
+		if reply != nil {
+			c.mu.Lock()
+			delete(c.pending, frame.ID)
+			c.mu.Unlock()
+		}
 		return 0, err
 	}
 	select {

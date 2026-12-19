@@ -46,6 +46,12 @@ func Marshal(v any) ([]byte, error) { return encMode.Marshal(v) }
 
 func Unmarshal(data []byte, v any) error { return decMode.Unmarshal(data, v) }
 
+type Encoder struct{ enc *fxcbor.Encoder }
+
+func NewEncoder(w io.Writer) *Encoder { return &Encoder{enc: encMode.NewEncoder(w)} }
+
+func (e *Encoder) Encode(v any) error { return e.enc.Encode(v) }
+
 // Decoder reads values one after another from a stream.
 type Decoder struct{ dec *fxcbor.Decoder }
 
