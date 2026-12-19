@@ -96,13 +96,17 @@ func (l *Ledger) Note(path, text string) {
 	if !known {
 		if len(l.order) == maxFiles {
 			delete(l.files, l.order[0])
+			l.order[0] = ""
 			l.order = l.order[1:]
 		}
 		l.order = append(l.order, path)
 	}
-	versions = slices.DeleteFunc(slices.Clone(versions), func(v string) bool { return v == text })
-	if len(versions) == maxVersions {
-		versions = versions[1:]
+	// Readers take a snapshot under the same lock. Reuse the slots so an
+	// evicted version cannot stay live ahead of a subslice.
+	if i := slices.Index(versions, text); i >= 0 {
+		versions = slices.Delete(versions, i, i+1)
+	} else if len(versions) == maxVersions {
+		versions = slices.Delete(versions, 0, 1)
 	}
 	l.files[path] = append(versions, text)
 }

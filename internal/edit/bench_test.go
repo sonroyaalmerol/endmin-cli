@@ -30,3 +30,14 @@ func BenchmarkEdit(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkNoteVersion(b *testing.B) {
+	l := edit.New()
+	versions := []string{"one", "two", "three", "four"}
+	i := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		l.Note("file", versions[i%len(versions)])
+		i++
+	}
+}
