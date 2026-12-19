@@ -1,4 +1,4 @@
-package core
+package toolbridge
 
 import (
 	"encoding/json"
@@ -14,9 +14,9 @@ func TestALongResultComesInParts(t *testing.T) {
 	for i := range 2000 {
 		fmt.Fprintf(&text, "line %d of the plan, with some words to make it long\n", i)
 	}
-	h := &Host{}
-	first := h.pages.keep(text.String())
-	tool := readMoreTool(h)
+	var pages Pages
+	first := pages.Keep(text.String())
+	tool := pages.ReadMoreTool()
 	got, at := "", first
 	for part := 2; ; part++ {
 		body, note, ok := strings.Cut(at, "\n\n[Part ")
@@ -39,7 +39,7 @@ func TestALongResultComesInParts(t *testing.T) {
 	if got != text.String() {
 		t.Fatal("the parts are not the whole")
 	}
-	if short := h.pages.keep("short"); short != "short" {
+	if short := pages.Keep("short"); short != "short" {
 		t.Fatalf("a short result was cut: %q", short)
 	}
 	if _, err := tool.Run(t.Context(), json.RawMessage(`{"id":"r9","part":2}`)); err == nil {
@@ -48,16 +48,16 @@ func TestALongResultComesInParts(t *testing.T) {
 }
 
 func TestPagesEvictOldestOverTheByteCap(t *testing.T) {
-	h := &Host{}
+	var pages Pages
 	for range 4 {
-		h.pages.keep(strings.Repeat("a", 800<<10))
+		pages.Keep(strings.Repeat("a", 800<<10))
 	}
-	tool := readMoreTool(h)
-	if h.pages.bytes > keptPageBytes {
-		t.Fatalf("kept bytes = %d, want at most %d", h.pages.bytes, keptPageBytes)
+	tool := pages.ReadMoreTool()
+	if pages.bytes > keptPageBytes {
+		t.Fatalf("kept bytes = %d, want at most %d", pages.bytes, keptPageBytes)
 	}
-	if len(h.pages.parts) != 2 || len(h.pages.order) != 2 {
-		t.Fatalf("kept results = %d, order = %d, want 2", len(h.pages.parts), len(h.pages.order))
+	if len(pages.parts) != 2 || len(pages.order) != 2 {
+		t.Fatalf("kept results = %d, order = %d, want 2", len(pages.parts), len(pages.order))
 	}
 	for _, id := range []string{"r1", "r2"} {
 		if _, err := tool.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"id":%q,"part":2}`, id))); err == nil {
@@ -74,14 +74,14 @@ func TestPagesEvictOldestOverTheByteCap(t *testing.T) {
 }
 
 func TestASingleResultOverTheByteCapStaysReadable(t *testing.T) {
-	h := &Host{}
-	h.pages.keep(strings.Repeat("a", keptPageBytes+pageBytes))
-	tool := readMoreTool(h)
-	if _, ok := h.pages.parts["r1"]; !ok {
+	var pages Pages
+	pages.Keep(strings.Repeat("a", keptPageBytes+pageBytes))
+	tool := pages.ReadMoreTool()
+	if _, ok := pages.parts["r1"]; !ok {
 		t.Fatal("the only kept result was evicted")
 	}
-	if h.pages.bytes <= keptPageBytes {
-		t.Fatalf("kept bytes = %d, want more than %d to exercise the cap", h.pages.bytes, keptPageBytes)
+	if pages.bytes <= keptPageBytes {
+		t.Fatalf("kept bytes = %d, want more than %d to exercise the cap", pages.bytes, keptPageBytes)
 	}
 	next, err := tool.Run(t.Context(), json.RawMessage(`{"id":"r1","part":2}`))
 	if err != nil {
@@ -93,41 +93,18 @@ func TestASingleResultOverTheByteCapStaysReadable(t *testing.T) {
 }
 
 func TestPagesKeepsAtMostKeptResults(t *testing.T) {
-	h := &Host{}
+	var pages Pages
 	for range keptResults + 1 {
-		h.pages.keep(strings.Repeat("a", pageBytes+1))
+		pages.Keep(strings.Repeat("a", pageBytes+1))
 	}
-	tool := readMoreTool(h)
-	if len(h.pages.parts) != keptResults || len(h.pages.order) != keptResults {
-		t.Fatalf("kept results = %d, order = %d, want %d", len(h.pages.parts), len(h.pages.order), keptResults)
+	tool := pages.ReadMoreTool()
+	if len(pages.parts) != keptResults || len(pages.order) != keptResults {
+		t.Fatalf("kept results = %d, order = %d, want %d", len(pages.parts), len(pages.order), keptResults)
 	}
 	if _, err := tool.Run(t.Context(), json.RawMessage(`{"id":"r1","part":2}`)); err == nil {
 		t.Fatal("oldest result was kept over the count cap")
 	}
 	if _, err := tool.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"id":"r%d","part":2}`, keptResults+1))); err != nil {
 		t.Fatalf("newest result is gone: %v", err)
-	}
-}
-
-// A turn that handed off is not cancelled, which an agent would show as a
-// failed handoff; what it still calls is refused, and only a model that
-// does not stop is cancelled.
-func TestAHandedOffTurnEndsByItself(t *testing.T) {
-	f := newFixture(t, nil)
-	h := f.host
-	if text, ended := h.pastEnd(); ended || text != "" {
-		t.Fatal("a turn that did not hand off is ended")
-	}
-	h.queue.setTerminate()
-	for call := 1; call <= 2; call++ {
-		if text, ended := h.pastEnd(); !ended || !strings.Contains(text, "End your turn") {
-			t.Fatalf("call %d after the handoff: %q", call, text)
-		}
-	}
-	if !h.queue.takeTerminate() {
-		t.Fatal("the turn does not end as handed off")
-	}
-	if _, ended := h.pastEnd(); ended {
-		t.Fatal("the next turn is refused too")
 	}
 }

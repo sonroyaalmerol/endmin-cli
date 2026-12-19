@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io/fs"
 	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
@@ -541,4 +543,22 @@ func (c *Core) modelConfigLoader() func() (spec.ModelConfig, error) {
 		return nil
 	}
 	return c.modelConfig
+}
+
+// Only AGY needs signatures for tools it loads on demand.
+func (h *Host) agyNotesFor(hr *hostRuntime, model string, stage int) prompt.Text {
+	if !isAgyRuntime(hr, model) {
+		return prompt.Text{}
+	}
+	return toolbridge.Signatures(agyServerName(stage), h.bridge.forStage(stage).Tools())
+}
+
+// isAgyRuntime reports whether a session on model served by hr runs on agy. The
+// model itself only names it while the session is still addressed by its key:
+// the runtime that answers it knows, by its profile or by its provider.
+func isAgyRuntime(hr *hostRuntime, model string) bool {
+	if hr != nil && (hr.profileOf() != nil || runtimeProvider(hr) == spec.DriverProvider) {
+		return true
+	}
+	return spec.IsAntigravity(model)
 }

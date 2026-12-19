@@ -91,7 +91,7 @@ func newPassthrough(h *Host, client *toolloop.WebClient) map[string]toolloop.Too
 	}
 	tools[AskUserToolName] = askUserTool(h)
 	tools[TodoToolName] = todoTool(h)
-	tools[workflow.ReadMoreTool] = readMoreTool(h)
+	tools[workflow.ReadMoreTool] = h.pages.ReadMoreTool()
 	tools[guidance.ReadSkillName] = h.guide.Tool()
 	return tools
 }

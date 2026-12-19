@@ -438,3 +438,12 @@ func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, s
 	}
 	return err
 }
+
+// fit gives a result to an agent that cannot show a long one in parts.
+func (h *Host) fit(result mcp.Result) mcp.Result {
+	if len(result.Text) <= workflow.ReadMorePartBytes || h.profileFor(h.SessionID()) == nil {
+		return result
+	}
+	result.Text = h.pages.Keep(result.Text)
+	return result
+}

@@ -369,3 +369,26 @@ func TestDiscoverWorkerMayRunInTheBackground(t *testing.T) {
 	}
 	t.Fatal("no discover worker described")
 }
+
+// A turn that handed off is not cancelled, which an agent would show as a
+// failed handoff; what it still calls is refused, and only a model that
+// does not stop is cancelled.
+func TestAHandedOffTurnEndsByItself(t *testing.T) {
+	f := newFixture(t, nil)
+	h := f.host
+	if text, ended := h.pastEnd(); ended || text != "" {
+		t.Fatal("a turn that did not hand off is ended")
+	}
+	h.queue.setTerminate()
+	for call := 1; call <= 2; call++ {
+		if text, ended := h.pastEnd(); !ended || !strings.Contains(text, "End your turn") {
+			t.Fatalf("call %d after the handoff: %q", call, text)
+		}
+	}
+	if !h.queue.takeTerminate() {
+		t.Fatal("the turn does not end as handed off")
+	}
+	if _, ended := h.pastEnd(); ended {
+		t.Fatal("the next turn is refused too")
+	}
+}

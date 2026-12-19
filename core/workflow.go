@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
@@ -261,7 +263,7 @@ type Host struct {
 	lastModels atomic.Pointer[spec.ModelConfig]
 
 	harness      harness
-	pages        pages
+	pages        toolbridge.Pages
 	asked        questions
 	runtimesMu   sync.Mutex
 	runtimes     map[string]*hostRuntime

@@ -1,4 +1,5 @@
-package core
+// Package toolbridge adapts tool results and signatures for agent sessions.
+package toolbridge
 
 import (
 	"context"
@@ -10,7 +11,6 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -32,7 +32,7 @@ const (
 )
 
 // pages are the long results of a session, until their parts are read.
-type pages struct {
+type Pages struct {
 	mu    sync.Mutex
 	next  int
 	order []string
@@ -59,17 +59,8 @@ func split(text string, size int) []string {
 	return append(parts, text)
 }
 
-// fit gives a result to an agent that cannot show a long one in parts.
-func (h *Host) fit(result mcp.Result) mcp.Result {
-	if len(result.Text) <= pageBytes || h.profileFor(h.SessionID()) == nil {
-		return result
-	}
-	result.Text = h.pages.keep(result.Text)
-	return result
-}
-
 // keep keeps a long text and returns its first part.
-func (p *pages) keep(text string) string {
+func (p *Pages) Keep(text string) string {
 	parts := split(text, pageBytes)
 	if len(parts) == 1 {
 		return text
@@ -105,7 +96,7 @@ func (p *pages) keep(text string) string {
 	return parts[0] + fmt.Sprintf(pageNoteFmt, 1, len(parts), id, 2)
 }
 
-func readMoreTool(h *Host) toolloop.Tool {
+func (p *Pages) ReadMoreTool() toolloop.Tool {
 	return toolloop.Tool{
 		Name:        workflow.ReadMoreTool,
 		Description: "Read the next part of a long tool result, as its end says.",
@@ -118,7 +109,7 @@ func readMoreTool(h *Host) toolloop.Tool {
 			if err := toolloop.DecodeArgs(args, &input); err != nil {
 				return "", err
 			}
-			p := &h.pages
+
 			p.mu.Lock()
 			parts := p.parts[input.ID]
 			p.mu.Unlock()
