@@ -60,7 +60,12 @@ func (s *Screen) changed(changes wire.Changes) {
 		s.seq = changes.Seq
 	}
 	s.begin.Run = changes.Run
-	s.patches = append(s.patches, changes.Patches...)
+	// The decoder hands us a fresh slice on each push.
+	if len(s.patches) == 0 {
+		s.patches = changes.Patches
+	} else {
+		s.patches = append(s.patches, changes.Patches...)
+	}
 	s.mu.Unlock()
 	select {
 	case s.wake <- struct{}{}:
@@ -97,14 +102,19 @@ func (s *Screen) Do(event view.Event) {
 }
 
 func (s *Screen) send(params wire.EventParams) {
+	n := params.N
 	_, err := s.c.send(s.c.ctx, wire.ScreenEvent, params, func(f wire.Frame) {
 		if f.Error != nil {
 			return // it goes again with the next link
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		for len(s.sent) > 0 && s.sent[0].N <= params.N {
+		for len(s.sent) > 0 && s.sent[0].N <= n {
+			s.sent[0] = wire.EventParams{} // Drop references to acknowledged attachments.
 			s.sent = s.sent[1:]
+		}
+		if len(s.sent) == 0 {
+			s.sent = nil
 		}
 	})
 	if err != nil && !errors.Is(err, ErrClosed) {
@@ -157,7 +167,8 @@ func (c *Client) RPC(ctx context.Context, in io.Reader, out io.Writer, model str
 		for {
 			n, err := in.Read(buf)
 			if n > 0 {
-				c.tell(wire.RPCWrite, wire.RPCParams{Data: append([]byte(nil), buf[:n]...)})
+				// tell encodes the data before returning, so the next read can reuse buf.
+				c.tell(wire.RPCWrite, wire.RPCParams{Data: buf[:n]})
 			}
 			if err != nil {
 				c.tell(wire.RPCClose, wire.RPCParams{})
