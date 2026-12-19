@@ -90,7 +90,10 @@ func editFileTool(w workspace) Tool {
 			// a CRLF file needs no special quoting, then restore CRLF on write so the
 			// edit does not silently rewrite every line ending in the file.
 			crlf := hasCRLF(data)
-			content := strings.ReplaceAll(string(data), "\r\n", "\n")
+			content := base.Own(data)
+			if crlf {
+				content = strings.ReplaceAll(content, "\r\n", "\n")
+			}
 			old := strings.ReplaceAll(parsed.Old, "\r\n", "\n")
 			replacement := strings.ReplaceAll(parsed.New, "\r\n", "\n")
 			if old == replacement {
@@ -144,7 +147,14 @@ func writeEdit(ctx context.Context, path, shown, content, updated string, crlf b
 	if crlf {
 		out = strings.ReplaceAll(updated, "\n", "\r\n")
 	}
-	if err := os.WriteFile(path, []byte(out), mode); err != nil {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(out); err != nil {
+		return "", errors.Join(err, f.Close())
+	}
+	if err := f.Close(); err != nil {
 		return "", err
 	}
 	edit.From(ctx).Note(path, updated)
@@ -445,6 +455,10 @@ const (
 	maxGrepSearchLimit     = 500
 	defaultGrepSearchLimit = 100
 	maxGrepSearchLine      = 300
+	filePeekBytes          = 8 << 10
+	lineBufferBytes        = 256
+	decimalBase            = 10
+	grepOutputBytes        = 4 << 10
 )
 
 var GrepSearchArgKeys = []string{"pattern", "literal", "path", "include", "exclude", "ignoreCase", "context", "limit", "includeIgnored"}
@@ -473,7 +487,7 @@ type grepCollector struct {
 	files   int
 	large   int
 	binary  int
-	out     []string
+	out     []byte
 	started bool
 }
 
@@ -502,95 +516,103 @@ func (c *grepCollector) allowedAny(names ...string) bool {
 	return true
 }
 
-func (c *grepCollector) file(rel string, data []byte) {
-	if len(data) == 0 {
-		return
-	}
+func (c *grepCollector) file(rel string, r io.Reader) {
 	remaining := c.limit - c.matches
 	if remaining <= 0 {
 		return
 	}
-	hits := make([]int, 0, 8)
-	scanSearchLines(data, func(index, start, end int) bool {
-		if !c.pattern.Match(data[start:end]) {
-			return true
-		}
-		hits = append(hits, index)
-		return len(hits) < remaining
-	})
-	if len(hits) == 0 {
+	buffered := readers.Get().(*bufio.Reader)
+	buffered.Reset(r)
+	defer func() {
+		buffered.Reset(nil)
+		readers.Put(buffered)
+	}()
+	head, err := buffered.Peek(filePeekBytes)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
 		return
 	}
-	c.matches += len(hits)
-	c.files++
-	type span struct {
-		start int
-		end   int
+	if base.IsBinary(head) {
+		c.binary++
+		return
 	}
-	spans := make([]span, 0, len(hits))
-	for _, hit := range hits {
-		start := max(hit-c.context, 0)
-		end := hit + c.context
-		if len(spans) > 0 && start <= spans[len(spans)-1].end+1 {
-			if end > spans[len(spans)-1].end {
-				spans[len(spans)-1].end = end
-			}
+	ring := make([][]byte, c.context)
+	line := make([]byte, 0, lineBufferBytes)
+	fileHits := 0
+	lastEmitted := -1
+	emittedInFile := false
+	activeEnd := -1
+	emit := func(index int, sep byte, content []byte) {
+		c.out = append(c.out, rel...)
+		c.out = append(c.out, sep)
+		c.out = strconv.AppendInt(c.out, int64(index+1), decimalBase)
+		c.out = append(c.out, sep)
+		c.out = append(c.out, content...)
+		c.out = append(c.out, '\n')
+		lastEmitted = index
+	}
+	openSpan := func(first int) {
+		if c.started && (!emittedInFile || first > lastEmitted+1) {
+			c.out = append(c.out, "--\n"...)
+		}
+		c.started = true
+		emittedInFile = true
+	}
+	index := 0
+	for {
+		fragment, readErr := buffered.ReadSlice('\n')
+		line = append(line, fragment...)
+		if errors.Is(readErr, bufio.ErrBufferFull) {
 			continue
 		}
-		spans = append(spans, span{start: start, end: end})
-	}
-	spanIndex := 0
-	hitIndex := 0
-	scanSearchLines(data, func(index, start, end int) bool {
-		for spanIndex < len(spans) && index > spans[spanIndex].end {
-			spanIndex++
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			break
 		}
-		if spanIndex == len(spans) {
-			return false
+		if len(line) == 0 && readErr != nil {
+			break
 		}
-		if index < spans[spanIndex].start {
-			return true
+		if n := len(line); n > 0 && line[n-1] == '\n' {
+			line = line[:n-1]
 		}
-		if index == spans[spanIndex].start {
-			if c.started {
-				c.out = append(c.out, "--")
+		if n := len(line); n > 0 && line[n-1] == '\r' {
+			line = line[:n-1]
+		}
+		clipped := line
+		if len(clipped) > maxGrepSearchLine {
+			clipped = clipped[:maxGrepSearchLine]
+		}
+		if c.pattern.Match(line) && fileHits < remaining {
+			fileHits++
+			start := max(index-c.context, 0)
+			end := index + c.context
+			if end > activeEnd {
+				activeEnd = end
 			}
-			c.started = true
+			first := max(start, lastEmitted+1)
+			openSpan(first)
+			for j := first; j < index; j++ {
+				emit(j, '-', ring[j%c.context])
+			}
+			emit(index, ':', clipped)
+		} else if activeEnd >= index {
+			openSpan(index)
+			emit(index, '-', clipped)
 		}
-		for hitIndex < len(hits) && hits[hitIndex] < index {
-			hitIndex++
+		if c.context > 0 {
+			slot := ring[index%c.context]
+			ring[index%c.context] = append(slot[:0], clipped...)
 		}
-		line := data[start:end]
-		if len(line) > maxGrepSearchLine {
-			line = line[:maxGrepSearchLine]
+		if readErr != nil {
+			break
 		}
-		if hitIndex < len(hits) && hits[hitIndex] == index {
-			c.out = append(c.out, fmt.Sprintf("%s:%d:%s", rel, index+1, line))
-		} else {
-			c.out = append(c.out, fmt.Sprintf("%s-%d-%s", rel, index+1, line))
+		if fileHits == remaining && index >= activeEnd {
+			break
 		}
-		return true
-	})
-}
-
-func scanSearchLines(data []byte, visit func(index, start, end int) bool) {
-	for index, pos := 0, 0; pos < len(data); index++ {
-		next := bytes.IndexByte(data[pos:], '\n')
-		end := len(data)
-		if next >= 0 {
-			end = pos + next
-		}
-		lineEnd := end
-		if lineEnd > pos && data[lineEnd-1] == '\r' {
-			lineEnd--
-		}
-		if !visit(index, pos, lineEnd) {
-			return
-		}
-		if next < 0 {
-			return
-		}
-		pos = end + 1
+		line = line[:0]
+		index++
+	}
+	if fileHits > 0 {
+		c.matches += fileHits
+		c.files++
 	}
 }
 
@@ -631,7 +653,7 @@ func grepSearchTool(w workspace) Tool {
 				limit:   parsed.Limit,
 				include: parsed.Include,
 				exclude: parsed.Exclude,
-				out:     make([]string, 0, 32),
+				out:     make([]byte, 0, grepOutputBytes),
 			}
 			var stats walkStats
 			if key, fsys, ok := w.mountKey(parsed.Path); ok {
@@ -643,15 +665,14 @@ func grepSearchTool(w workspace) Tool {
 						collector.large++
 						return nil
 					}
-					data, err := fs.ReadFile(fsys, name)
+					file, err := fsys.Open(name)
 					if err != nil {
 						return nil
 					}
-					if base.IsBinary(data) {
-						collector.binary++
+					collector.file(name, file)
+					if closeErr := file.Close(); closeErr != nil {
 						return nil
 					}
-					collector.file(name, data)
 					if collector.matches >= collector.limit {
 						return fs.SkipAll
 					}
@@ -671,15 +692,14 @@ func grepSearchTool(w workspace) Tool {
 						collector.large++
 						return nil
 					}
-					data, err := os.ReadFile(abs)
+					file, err := os.Open(abs)
 					if err != nil {
 						return nil
 					}
-					if base.IsBinary(data) {
-						collector.binary++
+					collector.file(rel, file)
+					if closeErr := file.Close(); closeErr != nil {
 						return nil
 					}
-					collector.file(rel, data)
 					if collector.matches >= collector.limit {
 						return fs.SkipAll
 					}
@@ -693,14 +713,11 @@ func grepSearchTool(w workspace) Tool {
 			if collector.matches >= collector.limit {
 				limitHit = "yes"
 			}
-			footer := fmt.Sprintf("[%d matches in %d files | limit hit: %s | skipped %d large, %d binary | ignored %d]", collector.matches, collector.files, limitHit, collector.large, collector.binary, stats.ignored)
+			collector.out = fmt.Appendf(collector.out, "[%d matches in %d files | limit hit: %s | skipped %d large, %d binary | ignored %d]", collector.matches, collector.files, limitHit, collector.large, collector.binary, stats.ignored)
 			if collector.matches == 0 {
-				footer += edit.From(ctx).Hint(parsed.Pattern)
+				collector.out = append(collector.out, edit.From(ctx).Hint(parsed.Pattern)...)
 			}
-			if len(collector.out) == 0 {
-				return footer, nil
-			}
-			return strings.Join(collector.out, "\n") + "\n" + footer, nil
+			return base.Own(collector.out), nil
 		},
 	}
 }
@@ -871,7 +888,7 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 		buffered.Reset(nil)
 		readers.Put(buffered)
 	}()
-	head, err := buffered.Peek(8 << 10)
+	head, err := buffered.Peek(filePeekBytes)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
 		return "", err
 	}
@@ -888,7 +905,7 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	widthClipped := false
 	outputTruncated := false
 	scanTruncated := false
-	line := make([]byte, 0, 256)
+	line := make([]byte, 0, lineBufferBytes)
 	lineLong := false
 	lineOpen := false
 	flush := func() {
@@ -981,19 +998,19 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 		// An empty body has no line range; "5-0" would read as a real one.
 		out = append(out, '0')
 	} else {
-		out = strconv.AppendInt(out, int64(lineStart), 10)
+		out = strconv.AppendInt(out, int64(lineStart), decimalBase)
 		out = append(out, '-')
-		out = strconv.AppendInt(out, int64(lastShown), 10)
+		out = strconv.AppendInt(out, int64(lastShown), decimalBase)
 	}
 	out = append(out, " of "...)
 	if scanTruncated {
 		out = append(out, "≥"...)
 	}
-	out = strconv.AppendInt(out, int64(lineNo), 10)
+	out = strconv.AppendInt(out, int64(lineNo), decimalBase)
 	out = append(out, " | bytes shown "...)
-	out = strconv.AppendInt(out, int64(shownBytes), 10)
+	out = strconv.AppendInt(out, int64(shownBytes), decimalBase)
 	out = append(out, " of "...)
-	out = strconv.AppendInt(out, sizeShown, 10)
+	out = strconv.AppendInt(out, sizeShown, decimalBase)
 	out = append(out, " | truncated: "...)
 	out = append(out, reason...)
 	out = append(out, ']')

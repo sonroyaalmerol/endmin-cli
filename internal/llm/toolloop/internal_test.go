@@ -580,62 +580,63 @@ func TestGrepSearchSkipsTheGitDirectory(t *testing.T) {
 
 func TestGrepCollectorFileEmptyInputHasNoMatches(t *testing.T) {
 	c := &grepCollector{pattern: regexp.MustCompile(".*"), limit: 100}
-	c.file("f.txt", nil)
+	c.file("f.txt", bytes.NewReader(nil))
 	if len(c.out) != 0 || c.files != 0 || c.matches != 0 {
-		t.Fatalf("empty input produced out=%v files=%d matches=%d, want no output and zero counts", c.out, c.files, c.matches)
+		t.Fatalf("empty input produced out=%q files=%d matches=%d, want no output and zero counts", c.out, c.files, c.matches)
 	}
 }
 
 func TestGrepCollectorFileDropsTrailingEmptyLine(t *testing.T) {
 	c := &grepCollector{pattern: regexp.MustCompile("^$"), limit: 100}
-	c.file("f.txt", []byte("a\n"))
+	c.file("f.txt", bytes.NewReader([]byte("a\n")))
 	if len(c.out) != 0 || c.matches != 0 {
-		t.Fatalf("trailing newline produced out=%v matches=%d, want the empty line after the final newline dropped", c.out, c.matches)
+		t.Fatalf("trailing newline produced out=%q matches=%d, want the empty line after the final newline dropped", c.out, c.matches)
 	}
 }
 
 func TestGrepCollectorFileLoneNewlineIsOneEmptyLine(t *testing.T) {
 	c := &grepCollector{pattern: regexp.MustCompile("^$"), limit: 100}
-	c.file("f.txt", []byte("\n"))
-	want := []string{"f.txt:1:"}
-	if !slices.Equal(c.out, want) {
-		t.Fatalf("out=%v, want %v for a single empty line", c.out, want)
+	c.file("f.txt", bytes.NewReader([]byte("\n")))
+	want := "f.txt:1:\n"
+	if string(c.out) != want {
+		t.Fatalf("out=%q, want %q for a single empty line", c.out, want)
 	}
 }
 
 func TestGrepCollectorFileMatchesCRLFLinesWithoutCarriageReturn(t *testing.T) {
 	c := &grepCollector{pattern: regexp.MustCompile("needle$"), limit: 100}
-	c.file("f.txt", []byte("first\r\nneedle\r\nlast\r\n"))
-	want := []string{"f.txt:2:needle"}
-	if !slices.Equal(c.out, want) {
-		t.Fatalf("out=%v, want %v with the trailing carriage return trimmed from match and output", c.out, want)
+	c.file("f.txt", bytes.NewReader([]byte("first\r\nneedle\r\nlast\r\n")))
+	want := "f.txt:2:needle\n"
+	if string(c.out) != want {
+		t.Fatalf("out=%q, want %q with the trailing carriage return trimmed from match and output", c.out, want)
 	}
 }
 
 func TestGrepCollectorFileMatchesLineBytesBeyondOutputClip(t *testing.T) {
 	c := &grepCollector{pattern: regexp.MustCompile("needle"), limit: 100}
 	data := strings.Repeat("a", maxGrepSearchLine+50) + "needle\n"
-	c.file("f.txt", []byte(data))
-	if c.matches != 1 || len(c.out) != 1 {
-		t.Fatalf("matches=%d out=%v, want the match past byte %d of the line found", c.matches, c.out, maxGrepSearchLine)
+	c.file("f.txt", bytes.NewReader([]byte(data)))
+	want := "f.txt:1:" + strings.Repeat("a", maxGrepSearchLine) + "\n"
+	if c.matches != 1 || string(c.out) != want {
+		t.Fatalf("matches=%d out=%q, want %q with the match past byte %d of the line found", c.matches, c.out, want, maxGrepSearchLine)
 	}
 }
 
 func TestGrepCollectorFileClipsLongMatchedLineOutput(t *testing.T) {
 	c := &grepCollector{pattern: regexp.MustCompile("needle"), limit: 100}
 	data := strings.Repeat("a", maxGrepSearchLine+50) + "needle\n"
-	c.file("f.txt", []byte(data))
-	want := []string{"f.txt:1:" + strings.Repeat("a", maxGrepSearchLine)}
-	if !slices.Equal(c.out, want) {
-		t.Fatalf("out=%q, want the matched line clipped to %d bytes", c.out, maxGrepSearchLine)
+	c.file("f.txt", bytes.NewReader([]byte(data)))
+	want := "f.txt:1:" + strings.Repeat("a", maxGrepSearchLine) + "\n"
+	if string(c.out) != want {
+		t.Fatalf("out=%q, want %q with the matched line clipped to %d bytes", c.out, want, maxGrepSearchLine)
 	}
 }
 
 func TestGrepCollectorFileMergesContextSpans(t *testing.T) {
 	lines := []string{"zero", "needle one", "two", "three", "needle two", "five", "six", "seven", "needle three"}
 	c := &grepCollector{pattern: regexp.MustCompile("needle"), context: 1, limit: 100}
-	c.file("f.txt", []byte(strings.Join(lines, "\n")+"\n"))
-	want := []string{
+	c.file("f.txt", bytes.NewReader([]byte(strings.Join(lines, "\n")+"\n")))
+	want := strings.Join([]string{
 		"f.txt-1-zero",
 		"f.txt:2:needle one",
 		"f.txt-3-two",
@@ -645,9 +646,28 @@ func TestGrepCollectorFileMergesContextSpans(t *testing.T) {
 		"--",
 		"f.txt-8-seven",
 		"f.txt:9:needle three",
-	}
-	if !slices.Equal(c.out, want) {
+	}, "\n") + "\n"
+	if string(c.out) != want {
 		t.Fatalf("out=%q, want %q with adjacent context merged and a separator between spans", c.out, want)
+	}
+}
+
+func TestGrepCollectorFileEmitsPostContextAfterLimitHit(t *testing.T) {
+	c := &grepCollector{pattern: regexp.MustCompile("needle"), context: 1, limit: 1}
+	c.file("f.txt", bytes.NewReader([]byte("needle\nafter\ntail\n")))
+	want := "f.txt:1:needle\nf.txt-2-after\n"
+	if string(c.out) != want || c.matches != 1 || c.files != 1 {
+		t.Fatalf("out=%q matches=%d files=%d, want %q and one match in one file", c.out, c.matches, c.files, want)
+	}
+}
+
+func TestGrepCollectorFileSeparatesSpansAcrossFiles(t *testing.T) {
+	c := &grepCollector{pattern: regexp.MustCompile("needle"), limit: 100}
+	c.file("a.txt", bytes.NewReader([]byte("needle\n")))
+	c.file("b.txt", bytes.NewReader([]byte("needle\n")))
+	want := "a.txt:1:needle\n--\nb.txt:1:needle\n"
+	if string(c.out) != want {
+		t.Fatalf("out=%q, want %q with a separator between the spans of two files", c.out, want)
 	}
 }
 
