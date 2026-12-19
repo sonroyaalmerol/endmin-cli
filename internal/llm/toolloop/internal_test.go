@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
@@ -161,7 +161,7 @@ func TestEditFilePreservesCRLF(t *testing.T) {
 func TestRunMountIsScopedToOneRun(t *testing.T) {
 	agentDir := t.TempDir()
 	prefix := filepath.Join(agentDir, "workflows", "workflow")
-	db, err := base.OpenDB(filepath.Join(agentDir, "store.db"))
+	db, err := kv.Open(filepath.Join(agentDir, "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

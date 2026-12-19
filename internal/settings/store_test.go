@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -204,11 +204,11 @@ func TestOverlayPrecedence(t *testing.T) {
 // seedRaw writes rows straight into a settings db, as an older release left it.
 func seedRaw(t *testing.T, dir string, rows map[string]string, doc string) {
 	t.Helper()
-	db, err := basepkg.OpenDB(filepath.Join(dir, settings.DBName))
+	db, err := kv.Open(filepath.Join(dir, settings.DBName))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.Update(func(tx *basepkg.Tx) error {
+	if err := db.Update(func(tx *kv.Tx) error {
 		for key, value := range rows {
 			if err := tx.Put("values", key, []byte(value)); err != nil {
 				return err
@@ -229,14 +229,14 @@ func seedRaw(t *testing.T, dir string, rows map[string]string, doc string) {
 // rawValue reads a stored row without the settings layer.
 func rawValue(t *testing.T, dir, key string) (string, bool) {
 	t.Helper()
-	db, err := basepkg.OpenDB(filepath.Join(dir, settings.DBName))
+	db, err := kv.Open(filepath.Join(dir, settings.DBName))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
 	var value string
 	found := false
-	if err := db.View(func(tx *basepkg.Tx) error {
+	if err := db.View(func(tx *kv.Tx) error {
 		raw, ok := tx.Get("values", key)
 		value, found = string(raw), ok
 		return nil

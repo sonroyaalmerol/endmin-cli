@@ -9,7 +9,7 @@
 //
 //  1. Nothing is ever written inside the project repository. The only file this
 //     package owns is <agentDir>/memory.db, which lives outside every repo.
-//  2. There is no file per topic or per rule. Every scope shares one base.DB
+//  2. There is no file per topic or per rule. Every scope shares one kv.DB
 //     log, so writes are sequential appends — which is what a machine with an
 //     HDD and very weak random IOPS can actually sustain.
 package memory

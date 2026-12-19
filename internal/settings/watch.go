@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 )
 
 // WatchInterval is how often Watch looks at the settings.
@@ -105,7 +105,7 @@ func (n *notifier) notify() {
 }
 
 // write is a write to the settings that the subscribers hear of.
-func (s *Store) write(fn func(tx *base.Tx) error) error {
+func (s *Store) write(fn func(tx *kv.Tx) error) error {
 	if err := s.db.Update(fn); err != nil {
 		return err
 	}

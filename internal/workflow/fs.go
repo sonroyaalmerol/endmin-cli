@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"maps"
@@ -13,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 )
 
 const (
@@ -35,13 +36,13 @@ type VFSEntry struct {
 }
 
 type VFS struct {
-	db      *base.DB
+	db      *kv.DB
 	roots   []string
 	overlay *overlay
 	synth   VFSSynth
 }
 
-func NewVFS(db *base.DB, prefix string, assets fs.FS, synth VFSSynth) (*VFS, error) {
+func NewVFS(db *kv.DB, prefix string, assets fs.FS, synth VFSSynth) (*VFS, error) {
 	if db == nil {
 		return nil, ErrVFSNoStore
 	}
@@ -91,7 +92,7 @@ func (f *VFS) WriteTree(entries []VFSEntry) error {
 	if len(batch) == 0 {
 		return nil
 	}
-	return f.db.Update(func(tx *base.Tx) error {
+	return f.db.Update(func(tx *kv.Tx) error {
 		for _, item := range batch {
 			if err := tx.Put(VFSBucket, item.key, item.value); err != nil {
 				return err
@@ -110,7 +111,7 @@ func (f *VFS) Stored(prefix string) ([]VFSEntry, error) {
 		key += "/"
 	}
 	var out []VFSEntry
-	err = f.db.View(func(tx *base.Tx) error {
+	err = f.db.View(func(tx *kv.Tx) error {
 		return tx.Scan(VFSBucket, key, func(k string, value []byte) error {
 			contents, perm, mtime, err := decodeValue(value)
 			if err != nil {
@@ -134,7 +135,7 @@ func (f *VFS) AppendFile(name string, data []byte, perm fs.FileMode) error {
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: "append", Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *base.Tx) error {
+	err = f.db.Update(func(tx *kv.Tx) error {
 		mode := perm
 		var existing []byte
 		if value, ok := tx.Get(VFSBucket, key); ok {
@@ -164,7 +165,7 @@ func (f *VFS) CreateExclusive(name string, data []byte, perm fs.FileMode) error 
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: "create", Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *base.Tx) error {
+	err = f.db.Update(func(tx *kv.Tx) error {
 		if _, ok := tx.Get(VFSBucket, key); ok {
 			return fs.ErrExist
 		}
@@ -187,7 +188,7 @@ func (f *VFS) Remove(name string) error {
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: "remove", Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *base.Tx) error {
+	err = f.db.Update(func(tx *kv.Tx) error {
 		removed := false
 		if _, ok := tx.Get(VFSBucket, key); ok {
 			if err := tx.Delete(VFSBucket, key); err != nil {
@@ -310,7 +311,7 @@ func (f *VFS) put(name string, data []byte, perm fs.FileMode, op string) error {
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: op, Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *base.Tx) error {
+	err = f.db.Update(func(tx *kv.Tx) error {
 		return tx.Put(VFSBucket, key, encodeValue(data, perm, time.Now()))
 	})
 	if err != nil {
@@ -355,7 +356,7 @@ func (f *VFS) readKey(key string) ([]byte, error) {
 	}
 	var out []byte
 	var found bool
-	err := f.db.View(func(tx *base.Tx) error {
+	err := f.db.View(func(tx *kv.Tx) error {
 		value, ok := tx.Get(VFSBucket, key)
 		if !ok {
 			return nil
@@ -393,7 +394,7 @@ func (f *VFS) statKey(key string) (fs.FileInfo, error) {
 	}
 	var value []byte
 	var found bool
-	err := f.db.View(func(tx *base.Tx) error {
+	err := f.db.View(func(tx *kv.Tx) error {
 		value, found = tx.Get(VFSBucket, key)
 		return nil
 	})
@@ -443,7 +444,7 @@ func (f *VFS) children(key string) (map[string]fs.FileInfo, error) {
 		prefix = key + "/"
 	}
 	out := make(map[string]fs.FileInfo)
-	err := f.db.View(func(tx *base.Tx) error {
+	err := f.db.View(func(tx *kv.Tx) error {
 		return tx.Scan(VFSBucket, prefix, func(k string, value []byte) error {
 			rest := strings.TrimPrefix(k, prefix)
 			if rest == "" {

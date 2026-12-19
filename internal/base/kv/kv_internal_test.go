@@ -1,4 +1,4 @@
-package base
+package kv
 
 import (
 	"maps"
@@ -9,7 +9,7 @@ import (
 
 func openTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := OpenDB(filepath.Join(t.TempDir(), "store.db"))
+	db, err := Open(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestSnapshotReadsInOffsetOrder(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	reopened, err := OpenDB(db.path)
+	reopened, err := Open(db.path)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}

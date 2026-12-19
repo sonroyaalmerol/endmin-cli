@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -306,7 +307,7 @@ func (m *legacyImport) importAccounts() {
 
 func (m *legacyImport) migrateAccounts(prefix, kind string) {
 	var items []legacyAccountItem
-	err := m.store.db.View(func(tx *base.Tx) error {
+	err := m.store.db.View(func(tx *kv.Tx) error {
 		return tx.Scan(nsSecrets, prefix, func(key string, value []byte) error {
 			rest := strings.TrimPrefix(key, prefix)
 			if rest == "" || strings.Contains(rest, "/") {
@@ -344,7 +345,7 @@ func (m *legacyImport) migrateAccounts(prefix, kind string) {
 func (m *legacyImport) migrateAccount(prefix string, item legacyAccountItem, kind string) (bool, error) {
 	newName := prefix + item.provider + "/" + DefaultAccount
 	imported := false
-	err := m.store.db.Update(func(tx *base.Tx) error {
+	err := m.store.db.Update(func(tx *kv.Tx) error {
 		if _, exists := tx.Get(nsSecrets, newName); exists {
 			return nil
 		}
@@ -406,7 +407,7 @@ func (m *legacyImport) adoptAgyToken() {
 		return
 	}
 	name := AgyTokenEmail(data)
-	err = m.store.db.Update(func(tx *base.Tx) error {
+	err = m.store.db.Update(func(tx *kv.Tx) error {
 		return upsertAccount(tx, spec.ProviderAntigravity, DefaultAccount, name, AccountKindGrant)
 	})
 	if err != nil {
@@ -425,7 +426,7 @@ func (m *legacyImport) skip(reason string) {
 
 func (s *Store) migrationDone(meta string) (bool, error) {
 	done := false
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		_, done = tx.Get(nsMeta, meta)
 		return nil
 	})
@@ -437,7 +438,7 @@ func (s *Store) migrationDone(meta string) (bool, error) {
 
 func (s *Store) markMigrated(key string) error {
 	stamp := []byte(time.Now().UTC().Format(time.RFC3339))
-	if err := s.write(func(tx *base.Tx) error {
+	if err := s.write(func(tx *kv.Tx) error {
 		return tx.Put(nsMeta, key, stamp)
 	}); err != nil {
 		return fmt.Errorf("settings: write the migration marker: %w", err)
@@ -503,7 +504,7 @@ func (s *Store) MigrateLegacyDefaultModel() (string, error) {
 
 func (s *Store) storedValue(key string) (string, error) {
 	var value string
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		raw, ok := tx.Get(nsValues, key)
 		if ok {
 			value = string(raw)

@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -133,7 +134,7 @@ func (s *Store) grant(provider, account string) (g auth.Grant, ok bool, err erro
 		slug = DefaultAccount
 	}
 	name := grantName(AccountSecretName(provider, slug))
-	err = s.db.View(func(tx *base.Tx) error {
+	err = s.db.View(func(tx *kv.Tx) error {
 		raw, have := tx.Get(nsSecrets, name)
 		if !have {
 			return nil
@@ -163,7 +164,7 @@ func (s *Store) SetGrant(provider, account string, g auth.Grant) error {
 	if err != nil {
 		return fmt.Errorf("settings: keep the sign-in of %s: %w", provider, err)
 	}
-	if err := s.write(func(tx *base.Tx) error {
+	if err := s.write(func(tx *kv.Tx) error {
 		if err := tx.Put(nsSecrets, name, []byte(g.Access)); err != nil {
 			return err
 		}

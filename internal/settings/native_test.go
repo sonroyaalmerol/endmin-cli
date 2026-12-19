@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -467,11 +467,11 @@ func legacyFixture(t *testing.T) (string, envMap) {
 
 func TestMigrateLegacyBuiltinEnvRunsOnceAfterV1(t *testing.T) {
 	dir := t.TempDir()
-	db, err := base.OpenDB(filepath.Join(dir, settings.DBName))
+	db, err := kv.Open(filepath.Join(dir, settings.DBName))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.Update(func(tx *base.Tx) error {
+	if err := db.Update(func(tx *kv.Tx) error {
 		return tx.Put("meta", "migrated_v1", []byte("2026-01-01T00:00:00Z"))
 	}); err != nil {
 		t.Fatalf("mark v1: %v", err)
@@ -741,11 +741,11 @@ func TestMigrateLegacyDefaultModelPrependsPrimary(t *testing.T) {
 	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["a/b"]}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
-	db, err := base.OpenDB(filepath.Join(dir, settings.DBName))
+	db, err := kv.Open(filepath.Join(dir, settings.DBName))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.Update(func(tx *base.Tx) error {
+	if err := db.Update(func(tx *kv.Tx) error {
 		return tx.Put("values", "default.model", []byte("foo/bar"))
 	}); err != nil {
 		t.Fatalf("seed legacy row: %v", err)

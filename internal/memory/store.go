@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 )
 
 // DBName is the single file that holds every scope of persistent memory. It
@@ -62,7 +63,7 @@ type Snapshot struct {
 // Store is the persistent memory of one agent directory, viewed through one
 // repository identity. It is safe for concurrent use.
 type Store struct {
-	db   *base.DB
+	db   *kv.DB
 	path string
 	repo RepoIdentity
 	now  func() time.Time
@@ -95,7 +96,7 @@ func Open(agentDir string, repo RepoIdentity) (*Store, error) {
 		return nil, fmt.Errorf("memory: create %s: %w", abs, err)
 	}
 	path := filepath.Join(abs, DBName)
-	db, err := base.OpenDB(path)
+	db, err := kv.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("memory: open %s: %w", path, err)
 	}
@@ -169,7 +170,7 @@ func (s *Store) Version() uint64 {
 
 func (s *Store) readVersion() uint64 {
 	var version uint64
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		raw, ok := tx.Get(bucketMeta, versionKey)
 		if !ok {
 			return nil
@@ -189,7 +190,7 @@ func (s *Store) readVersion() uint64 {
 
 // bumpVersion advances the persisted counter inside tx and mirrors it in memory,
 // so one write never costs a second transaction.
-func (s *Store) bumpVersion(tx *base.Tx) error {
+func (s *Store) bumpVersion(tx *kv.Tx) error {
 	current := s.readVersionIn(tx)
 	next := current + 1
 	if err := tx.Put(bucketMeta, versionKey, []byte(strconv.FormatUint(next, 10))); err != nil {
@@ -203,7 +204,7 @@ func (s *Store) bumpVersion(tx *base.Tx) error {
 	return nil
 }
 
-func (s *Store) readVersionIn(tx *base.Tx) uint64 {
+func (s *Store) readVersionIn(tx *kv.Tx) uint64 {
 	raw, ok := tx.Get(bucketMeta, versionKey)
 	if !ok {
 		return 0
@@ -279,7 +280,7 @@ func (s *Store) InstructionsFor(scope, audience string) (string, error) {
 		return "", err
 	}
 	var text string
-	err = s.db.View(func(tx *base.Tx) error {
+	err = s.db.View(func(tx *kv.Tx) error {
 		raw, ok := tx.Get(bucketInstructions, audienceKey(key, audience))
 		if ok {
 			text = string(raw)
@@ -296,7 +297,7 @@ func (s *Store) AllInstructions(scope string) (map[string]string, error) {
 		return nil, err
 	}
 	out := map[string]string{}
-	err = s.db.View(func(tx *base.Tx) error {
+	err = s.db.View(func(tx *kv.Tx) error {
 		if raw, ok := tx.Get(bucketInstructions, key); ok {
 			out[""] = string(raw)
 		}
@@ -328,7 +329,7 @@ func (s *Store) SetInstructionsFor(scope, audience, text string) error {
 		return fmt.Errorf("%w: instructions are larger than %d bytes", ErrTooLarge, MaxInstructionsBytes)
 	}
 	key = audienceKey(key, audience)
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		if strings.TrimSpace(text) == "" {
 			if err := tx.Delete(bucketInstructions, key); err != nil {
 				return err
@@ -356,7 +357,7 @@ func (s *Store) RepoTrust() (trusted, decided bool, err error) {
 	if err != nil {
 		return false, false, err
 	}
-	err = s.db.View(func(tx *base.Tx) error {
+	err = s.db.View(func(tx *kv.Tx) error {
 		raw, ok := tx.Get(bucketMeta, key)
 		decided, trusted = ok, ok && string(raw) == "yes"
 		return nil
@@ -374,7 +375,7 @@ func (s *Store) SetRepoTrust(trusted bool) error {
 	if trusted {
 		answer = "yes"
 	}
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		if err := tx.Put(bucketMeta, key, []byte(answer)); err != nil {
 			return err
 		}
@@ -389,7 +390,7 @@ func (s *Store) Rules(scope string) ([]Rule, error) {
 		return nil, err
 	}
 	var out []Rule
-	err = s.db.View(func(tx *base.Tx) error {
+	err = s.db.View(func(tx *kv.Tx) error {
 		return tx.Scan(bucketRules, key+scopeSep, func(_ string, value []byte) error {
 			var rule Rule
 			if err := json.Unmarshal(value, &rule); err != nil {
@@ -419,7 +420,7 @@ func (s *Store) SetRule(scope string, rule Rule) error {
 		return err
 	}
 	normalized.UpdatedAt = s.now().UTC()
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		if err := s.checkRuleCaps(tx, key, normalized.Name); err != nil {
 			return err
 		}
@@ -444,7 +445,7 @@ func (s *Store) DeleteRule(scope, name string) error {
 	if name == "" {
 		return fmt.Errorf("%w: a rule needs a name", ErrInvalid)
 	}
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		if err := tx.Delete(bucketRules, ruleKey(key, name)); err != nil {
 			return err
 		}
@@ -454,7 +455,7 @@ func (s *Store) DeleteRule(scope, name string) error {
 
 // checkRuleCaps enforces the per-scope rule count and total size, ignoring the
 // rule being replaced.
-func (s *Store) checkRuleCaps(tx *base.Tx, prefix, replacing string) error {
+func (s *Store) checkRuleCaps(tx *kv.Tx, prefix, replacing string) error {
 	count := 0
 	size := 0
 	err := tx.Scan(bucketRules, prefix+scopeSep, func(key string, value []byte) error {
@@ -484,14 +485,14 @@ func (s *Store) Index(scope string) ([]IndexEntry, error) {
 		return nil, err
 	}
 	var out []IndexEntry
-	err = s.db.View(func(tx *base.Tx) error {
+	err = s.db.View(func(tx *kv.Tx) error {
 		out = readIndex(tx, key)
 		return nil
 	})
 	return out, err
 }
 
-func readIndex(tx *base.Tx, prefix string) []IndexEntry {
+func readIndex(tx *kv.Tx, prefix string) []IndexEntry {
 	raw, ok := tx.Get(bucketTopics, indexKey(prefix))
 	if !ok {
 		return nil
@@ -510,7 +511,7 @@ func (s *Store) Topics(scope string) ([]Topic, error) {
 		return nil, err
 	}
 	var out []Topic
-	err = s.db.View(func(tx *base.Tx) error {
+	err = s.db.View(func(tx *kv.Tx) error {
 		return tx.Scan(bucketTopics, key+topicPrefix, func(_ string, value []byte) error {
 			var topic Topic
 			if err := json.Unmarshal(value, &topic); err != nil {
@@ -538,7 +539,7 @@ func (s *Store) Topic(scope, slug string) (Topic, bool, error) {
 		topic Topic
 		found bool
 	)
-	err = s.db.View(func(tx *base.Tx) error {
+	err = s.db.View(func(tx *kv.Tx) error {
 		raw, ok := tx.Get(bucketTopics, topicKey(key, slug))
 		if !ok {
 			return nil
@@ -560,7 +561,7 @@ func (s *Store) SetTopic(scope string, topic Topic) error {
 		return err
 	}
 	normalized.UpdatedAt = s.now().UTC()
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		if err := s.checkTopicCaps(tx, key, normalized.Slug); err != nil {
 			return err
 		}
@@ -585,7 +586,7 @@ func (s *Store) DeleteTopic(scope, slug string) error {
 	if slug == "" {
 		return fmt.Errorf("%w: a topic needs a slug", ErrInvalid)
 	}
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		if err := tx.Delete(bucketTopics, topicKey(key, slug)); err != nil {
 			return err
 		}
@@ -595,7 +596,7 @@ func (s *Store) DeleteTopic(scope, slug string) error {
 
 // putIndex replaces the topic index of one scope and bumps the version in the
 // same transaction as the topic write that produced it.
-func (s *Store) putIndex(tx *base.Tx, prefix string, entries []IndexEntry) error {
+func (s *Store) putIndex(tx *kv.Tx, prefix string, entries []IndexEntry) error {
 	if len(entries) == 0 {
 		if err := tx.Delete(bucketTopics, indexKey(prefix)); err != nil {
 			return err
@@ -614,7 +615,7 @@ func (s *Store) putIndex(tx *base.Tx, prefix string, entries []IndexEntry) error
 
 // checkTopicCaps enforces the per-scope topic count, ignoring the topic being
 // replaced.
-func (s *Store) checkTopicCaps(tx *base.Tx, prefix, replacing string) error {
+func (s *Store) checkTopicCaps(tx *kv.Tx, prefix, replacing string) error {
 	count := 0
 	err := tx.Scan(bucketTopics, prefix+topicPrefix, func(key string, _ []byte) error {
 		if strings.TrimPrefix(key, prefix+topicPrefix) != replacing {
@@ -681,7 +682,7 @@ func (s *Store) UpdateMeta(patch func(*RepoMeta)) (RepoMeta, error) {
 		return RepoMeta{}, ErrNoRepoID
 	}
 	var meta RepoMeta
-	err := s.db.Update(func(tx *base.Tx) error {
+	err := s.db.Update(func(tx *kv.Tx) error {
 		current, ok := readMeta(tx, s.repo.ID)
 		if !ok {
 			current = RepoMeta{ID: s.repo.ID}
@@ -710,14 +711,14 @@ func (s *Store) ReadMeta() (RepoMeta, bool, error) {
 	}
 	var meta RepoMeta
 	found := false
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		meta, found = readMeta(tx, s.repo.ID)
 		return nil
 	})
 	return meta, found, err
 }
 
-func readMeta(tx *base.Tx, repoID string) (RepoMeta, bool) {
+func readMeta(tx *kv.Tx, repoID string) (RepoMeta, bool) {
 	raw, ok := tx.Get(bucketMeta, metaPrefix+repoID)
 	if !ok {
 		return RepoMeta{}, false
@@ -729,7 +730,7 @@ func readMeta(tx *base.Tx, repoID string) (RepoMeta, bool) {
 	return meta, true
 }
 
-func putMeta(tx *base.Tx, meta RepoMeta) error {
+func putMeta(tx *kv.Tx, meta RepoMeta) error {
 	data, err := json.Marshal(meta)
 	if err != nil {
 		return err
@@ -746,14 +747,14 @@ func (s *Store) Observations() ([]Observation, error) {
 		return nil, ErrNoRepoID
 	}
 	var out []Observation
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		out = readJournal(tx, s.repo.ID)
 		return nil
 	})
 	return out, err
 }
 
-func readJournal(tx *base.Tx, repoID string) []Observation {
+func readJournal(tx *kv.Tx, repoID string) []Observation {
 	raw, ok := tx.Get(bucketJournal, journalPath+repoID+journalName)
 	if !ok {
 		return nil
@@ -777,7 +778,7 @@ func (s *Store) AppendObservation(obs Observation, countRun bool) error {
 	if obs.Timestamp.IsZero() {
 		obs.Timestamp = s.now().UTC()
 	}
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		entries := append(readJournal(tx, s.repo.ID), obs)
 		if err := s.putJournal(tx, entries); err != nil {
 			return err
@@ -801,7 +802,7 @@ func (s *Store) AppendObservation(obs Observation, countRun bool) error {
 // putJournal stores the entries, keeping the newest ones that still fit the
 // journal cap. Memory grows by appending, so a full journal drops the oldest
 // observation instead of failing the run that wants to record one.
-func (s *Store) putJournal(tx *base.Tx, entries []Observation) error {
+func (s *Store) putJournal(tx *kv.Tx, entries []Observation) error {
 	key := journalPath + s.repo.ID + journalName
 	for len(entries) > 0 {
 		data, err := json.Marshal(entries)
@@ -825,7 +826,7 @@ func (s *Store) SetJournal(entries []Observation) error {
 	if strings.TrimSpace(s.repo.ID) == "" {
 		return ErrNoRepoID
 	}
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		if len(entries) == 0 {
 			if err := tx.Delete(bucketJournal, journalPath+s.repo.ID+journalName); err != nil {
 				return err
@@ -861,7 +862,7 @@ func (s *Store) Snapshot() (Snapshot, error) {
 
 func (s *Store) readSnapshot() (Snapshot, error) {
 	var snap Snapshot
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		if err := scanRules(tx, userKey, &snap.UserRules); err != nil {
 			return err
 		}
@@ -889,7 +890,7 @@ func (s *Store) readSnapshot() (Snapshot, error) {
 	return snap, err
 }
 
-func scanRules(tx *base.Tx, prefix string, out *[]Rule) error {
+func scanRules(tx *kv.Tx, prefix string, out *[]Rule) error {
 	if err := tx.Scan(bucketRules, prefix+scopeSep, func(_ string, value []byte) error {
 		var rule Rule
 		if err := json.Unmarshal(value, &rule); err != nil {
@@ -913,7 +914,7 @@ func (s *Store) Clear(scope string) error {
 	if err != nil {
 		return err
 	}
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		if err := tx.Delete(bucketInstructions, key); err != nil {
 			return err
 		}

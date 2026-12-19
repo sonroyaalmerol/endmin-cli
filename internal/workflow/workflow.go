@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing/fstest"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/execute"
@@ -314,7 +314,7 @@ func (s Store) seed(contracts fs.FS) error {
 	if err := s.FS.WriteTree(entries); err != nil {
 		return err
 	}
-	return s.FS.db.Update(func(tx *base.Tx) error {
+	return s.FS.db.Update(func(tx *kv.Tx) error {
 		for path, sum := range stock {
 			if old, ok := tx.Get(briefBucket, path); ok && string(old) == sum {
 				continue
@@ -333,7 +333,7 @@ func (s Store) seed(contracts fs.FS) error {
 func (s Store) stockBrief(path, sum string) bool {
 	var seeded []byte
 	var recorded bool
-	if err := s.FS.db.View(func(tx *base.Tx) error {
+	if err := s.FS.db.View(func(tx *kv.Tx) error {
 		seeded, recorded = tx.Get(briefBucket, path)
 		return nil
 	}); err != nil {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -35,7 +36,7 @@ type Store struct {
 	AgentDir string
 	FS       *VFS
 
-	db      *base.DB
+	db      *kv.DB
 	dbPath  string
 	openErr error
 	// states keeps decoded run states while the database file is unchanged:
@@ -147,7 +148,7 @@ func (s Store) Close() error {
 	return releaseDB(s.dbPath)
 }
 
-func (s Store) DB() *base.DB {
+func (s Store) DB() *kv.DB {
 	return s.db
 }
 
@@ -225,7 +226,7 @@ func (s Store) AppendMetric(runID string, record metrics.Envelope) error {
 	if at.IsZero() {
 		at = time.Now()
 	}
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		if inRun {
 			if err := tx.Put(metricsBucket, fmt.Sprintf("%s/%016x%08x", runID, uint64(time.Now().UnixNano()), seq), data); err != nil {
 				return err
@@ -249,7 +250,7 @@ func (s Store) ReadMetricHistory(since time.Time) ([]metrics.Envelope, error) {
 	}
 	from := historyKey(since, 0)
 	var out []metrics.Envelope
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		return tx.Scan(historyBucket, "", func(key string, value []byte) error {
 			if key < from || key == historyFilled {
 				return nil
@@ -276,7 +277,7 @@ func (s Store) FillMetricHistory() (int, error) {
 		return 0, err
 	}
 	copied := 0
-	err := s.db.Update(func(tx *base.Tx) error {
+	err := s.db.Update(func(tx *kv.Tx) error {
 		if _, done := tx.Get(historyBucket, historyFilled); done {
 			return nil
 		}
@@ -305,7 +306,7 @@ func (s Store) PruneMetricHistory(before time.Time) (int, error) {
 	}
 	until := historyKey(before, 0)
 	removed := 0
-	err := s.db.Update(func(tx *base.Tx) error {
+	err := s.db.Update(func(tx *kv.Tx) error {
 		return tx.Scan(historyBucket, "", func(key string, _ []byte) error {
 			if key >= until || key == historyFilled {
 				return nil
@@ -318,7 +319,7 @@ func (s Store) PruneMetricHistory(before time.Time) (int, error) {
 }
 
 func (s Store) removeMetrics(runID string) error {
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		return tx.Scan(metricsBucket, runID+"/", func(key string, _ []byte) error {
 			return tx.Delete(metricsBucket, key)
 		})
@@ -388,7 +389,7 @@ func (s Store) ReadMetrics(runID string) ([]metrics.Envelope, error) {
 			return nil, err
 		}
 	}
-	err = s.db.View(func(tx *base.Tx) error {
+	err = s.db.View(func(tx *kv.Tx) error {
 		return tx.Scan(metricsBucket, runID+"/", func(_ string, value []byte) error {
 			var envelope metrics.Envelope
 			if err := json.Unmarshal(value, &envelope); err != nil {
@@ -750,7 +751,7 @@ func (s Store) writeFileMode(path string, data []byte, perm fs.FileMode) error {
 }
 
 type dbHandle struct {
-	db   *base.DB
+	db   *kv.DB
 	refs int
 }
 
@@ -759,14 +760,14 @@ var dbHandles = struct {
 	entries map[string]*dbHandle
 }{entries: make(map[string]*dbHandle)}
 
-func acquireDB(path string) (*base.DB, error) {
+func acquireDB(path string) (*kv.DB, error) {
 	dbHandles.Lock()
 	defer dbHandles.Unlock()
 	if handle, ok := dbHandles.entries[path]; ok {
 		handle.refs++
 		return handle.db, nil
 	}
-	db, err := base.OpenDB(path)
+	db, err := kv.Open(path)
 	if err != nil {
 		return nil, err
 	}

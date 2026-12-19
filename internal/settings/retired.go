@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 )
 
 // Keys older releases stored that no release reads any more. The store drops
@@ -54,7 +54,7 @@ func dropRetiredModelKeys(doc []byte) ([]byte, bool, error) {
 func (s *Store) retire() error {
 	var rows []string
 	var doc []byte
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		for _, key := range retiredValueKeys {
 			if _, ok := tx.Get(nsValues, key); ok {
 				rows = append(rows, key)
@@ -75,7 +75,7 @@ func (s *Store) retire() error {
 	if len(rows) == 0 && !changed {
 		return nil
 	}
-	if err := s.write(func(tx *base.Tx) error {
+	if err := s.write(func(tx *kv.Tx) error {
 		for _, key := range rows {
 			if err := tx.Delete(nsValues, key); err != nil {
 				return err
@@ -94,7 +94,7 @@ func (s *Store) retire() error {
 // deleteValue removes a stored setting row by name, known or not. Migrations
 // use it to clear a legacy row once its value has moved elsewhere.
 func (s *Store) deleteValue(key string) error {
-	if err := s.write(func(tx *base.Tx) error {
+	if err := s.write(func(tx *kv.Tx) error {
 		return tx.Delete(nsValues, key)
 	}); err != nil {
 		return fmt.Errorf("settings: delete %s: %w", key, err)

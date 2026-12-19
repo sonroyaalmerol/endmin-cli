@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -230,7 +230,7 @@ func TestLoopReturnsUnknownToolCallsToTheModel(t *testing.T) {
 func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 	agentDir := t.TempDir()
 	prefix := filepath.Join(agentDir, "workflows", "workflow")
-	db, err := base.OpenDB(filepath.Join(agentDir, "store.db"))
+	db, err := kv.Open(filepath.Join(agentDir, "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

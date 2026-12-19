@@ -1,4 +1,6 @@
-package base
+// Package kv is an embedded key-value store: buckets of keys in one
+// append-only file, shared by processes through a file lock.
+package kv
 
 import (
 	"bytes"
@@ -12,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -21,7 +25,7 @@ const (
 )
 
 var (
-	ErrDBClosed = errors.New("workflowdb: closed")
+	ErrClosed   = errors.New("workflowdb: closed")
 	ErrReadOnly = errors.New("workflowdb: read-only transaction")
 )
 
@@ -38,12 +42,12 @@ type DB struct {
 	closed    bool
 }
 
-func OpenDB(path string) (*DB, error) {
+func Open(path string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
 	db := &DB{path: path, cache: newLRU(cacheEntries)}
-	unlock, err := LockFile(path + ".lock")
+	unlock, err := base.LockFile(path + ".lock")
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +67,7 @@ func (db *DB) View(fn func(*Tx) error) error {
 	db.mu.RLock()
 	if db.closed {
 		db.mu.RUnlock()
-		return ErrDBClosed
+		return ErrClosed
 	}
 	fresh, err := db.fresh()
 	if err != nil {
@@ -81,7 +85,7 @@ func (db *DB) View(fn func(*Tx) error) error {
 		db.mu.RLock()
 		if db.closed {
 			db.mu.RUnlock()
-			return ErrDBClosed
+			return ErrClosed
 		}
 	}
 	tx := &Tx{db: db}
@@ -97,9 +101,9 @@ func (db *DB) Update(fn func(*Tx) error) (err error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.closed {
-		return ErrDBClosed
+		return ErrClosed
 	}
-	unlock, err := LockFile(db.path + ".lock")
+	unlock, err := base.LockFile(db.path + ".lock")
 	if err != nil {
 		return err
 	}
@@ -127,9 +131,9 @@ func (db *DB) Update(fn func(*Tx) error) (err error) {
 // half-written compaction file. db.mu must be held for writing.
 func (db *DB) refreshLocked() (err error) {
 	if db.closed {
-		return ErrDBClosed
+		return ErrClosed
 	}
-	unlock, err := LockFile(db.path + ".lock")
+	unlock, err := base.LockFile(db.path + ".lock")
 	if err != nil {
 		return err
 	}
@@ -347,9 +351,9 @@ func (db *DB) Compact() (err error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.closed {
-		return ErrDBClosed
+		return ErrClosed
 	}
-	unlock, err := LockFile(db.path + ".lock")
+	unlock, err := base.LockFile(db.path + ".lock")
 	if err != nil {
 		return err
 	}
@@ -367,9 +371,9 @@ func (db *DB) DropBuckets(names ...string) (err error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.closed {
-		return ErrDBClosed
+		return ErrClosed
 	}
-	unlock, err := LockFile(db.path + ".lock")
+	unlock, err := base.LockFile(db.path + ".lock")
 	if err != nil {
 		return err
 	}
@@ -411,7 +415,7 @@ func (db *DB) compactLocked() error {
 	if err := db.installFile(compactPath); err != nil {
 		return errors.Join(err, removeFile(compactPath))
 	}
-	if err := SyncDir(filepath.Dir(db.path)); err != nil {
+	if err := base.SyncDir(filepath.Dir(db.path)); err != nil {
 		return err
 	}
 	return db.install(size, index)

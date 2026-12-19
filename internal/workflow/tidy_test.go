@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
@@ -27,7 +27,7 @@ func TestTidyDropsRetiredDataAndKeepsRunsUntilTheLimit(t *testing.T) {
 	if err := store.SaveState(id, workflow.State{SessionID: "s"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DB().Update(func(tx *base.Tx) error {
+	if err := store.DB().Update(func(tx *kv.Tx) error {
 		return tx.Put("kedge", "old", make([]byte, 1<<20))
 	}); err != nil {
 		t.Fatal(err)

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 )
 
 // retiredBuckets held the knowledge map that memory replaced.
@@ -26,7 +26,7 @@ func (s Store) Tidy(before time.Time) (int, error) {
 		return 0, nil
 	}
 	changed := map[string]time.Time{}
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		return tx.Scan(VFSBucket, "runs/", func(key string, value []byte) error {
 			id, _, nested := strings.Cut(strings.TrimPrefix(key, "runs/"), "/")
 			if !nested || !ValidRunID(id) {

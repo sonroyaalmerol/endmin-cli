@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 )
 
 // Consolidation cadence and limits. A repository consolidates after a handful of
@@ -122,7 +122,7 @@ func (s *Store) Consolidate(ctx context.Context, repoID string, c Consolidator) 
 // live lease already exists.
 func (s *Store) acquireLease(repoID string, now time.Time) bool {
 	taken := false
-	err := s.db.Update(func(tx *base.Tx) error {
+	err := s.db.Update(func(tx *kv.Tx) error {
 		current, ok := readMeta(tx, repoID)
 		if !ok {
 			current = RepoMeta{ID: repoID, CanonicalRoot: s.repo.CanonicalRoot}
@@ -145,7 +145,7 @@ func (s *Store) acquireLease(repoID string, now time.Time) bool {
 // expire. A failure is returned alongside the pass's own error: the lease is a
 // debounce, not a lock, so it expires on its own either way.
 func (s *Store) releaseLease(repoID string) error {
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		current, ok := readMeta(tx, repoID)
 		if !ok || current.LeaseUntil.IsZero() {
 			return nil
@@ -161,7 +161,7 @@ func (s *Store) releaseLease(repoID string) error {
 // transaction so the pass sees one version of the learned memory.
 func (s *Store) consolidationInput(repoID string) (ConsolidateRequest, error) {
 	req := ConsolidateRequest{RepoID: repoID}
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		prefix := ScopeRepo + scopeSep + repoID
 		req.Index = readIndex(tx, prefix)
 		req.Journal = readJournal(tx, repoID)
@@ -264,7 +264,7 @@ func (s *Store) commitConsolidation(repoID string, topics []Topic, now time.Time
 		return err
 	}
 	prefix := ScopeRepo + scopeSep + repoID
-	return s.db.Update(func(tx *base.Tx) error {
+	return s.db.Update(func(tx *kv.Tx) error {
 		var stale []string
 		if err := tx.Scan(bucketTopics, prefix+topicPrefix, func(key string, _ []byte) error {
 			stale = append(stale, key)

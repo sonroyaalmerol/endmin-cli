@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -68,7 +69,7 @@ type Entry struct {
 }
 
 type Store struct {
-	db       *base.DB
+	db       *kv.DB
 	agentDir string
 	overlay  map[string]string
 	models   *modelCache
@@ -90,7 +91,7 @@ func Open(agentDir string) (*Store, error) {
 		return nil, fmt.Errorf("settings: the agent directory is required")
 	}
 	path := filepath.Join(agentDir, DBName)
-	db, err := base.OpenDB(path)
+	db, err := kv.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("settings: open %s: %w", path, err)
 	}
@@ -111,7 +112,7 @@ func (s *Store) Close() error {
 	return closeStore(s.db)
 }
 
-func closeStore(db *base.DB) error {
+func closeStore(db *kv.DB) error {
 	if db == nil {
 		return nil
 	}
@@ -147,7 +148,7 @@ func (s *Store) Get(key string) (Entry, error) {
 	}
 	var stored string
 	found := false
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		value, ok := tx.Get(nsValues, key)
 		if ok {
 			stored = string(value)
@@ -233,7 +234,7 @@ func (s *Store) Set(key, raw string) error {
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
-	if err := s.write(func(tx *base.Tx) error {
+	if err := s.write(func(tx *kv.Tx) error {
 		return tx.Put(nsValues, key, []byte(value))
 	}); err != nil {
 		return fmt.Errorf("settings: write %s: %w", key, err)
@@ -245,7 +246,7 @@ func (s *Store) Unset(key string) error {
 	if _, ok := Lookup(key); !ok {
 		return fmt.Errorf("settings: unknown key %q", key)
 	}
-	if err := s.write(func(tx *base.Tx) error {
+	if err := s.write(func(tx *kv.Tx) error {
 		return tx.Delete(nsValues, key)
 	}); err != nil {
 		return fmt.Errorf("settings: delete %s: %w", key, err)
@@ -303,7 +304,7 @@ func (s *Store) Secret(name string) (string, bool, error) {
 	canonical := canonicalSecretName(name)
 	var value string
 	found := false
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		raw, ok := tx.Get(nsSecrets, canonical)
 		if ok {
 			value = string(raw)
@@ -326,7 +327,7 @@ func (s *Store) SetSecret(name, value string) error {
 	}
 	canonical := canonicalSecretName(name)
 	provider, slug, isAccount := splitAccountSecret(canonical)
-	if err := s.write(func(tx *base.Tx) error {
+	if err := s.write(func(tx *kv.Tx) error {
 		if err := tx.Delete(nsSecrets, grantName(canonical)); err != nil {
 			return err
 		}
@@ -349,7 +350,7 @@ func (s *Store) DeleteSecret(name string) error {
 	}
 	canonical := canonicalSecretName(name)
 	provider, slug, isAccount := splitAccountSecret(canonical)
-	if err := s.write(func(tx *base.Tx) error {
+	if err := s.write(func(tx *kv.Tx) error {
 		if err := tx.Delete(nsSecrets, grantName(canonical)); err != nil {
 			return err
 		}
@@ -384,7 +385,7 @@ func (s *Store) SecretStatus(name string) (bool, string) {
 
 func (s *Store) SecretNames() ([]string, error) {
 	names := []string{}
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		return tx.Scan(nsSecrets, "", func(key string, _ []byte) error {
 			if strings.HasPrefix(key, accountsPrefix) {
 				return nil
@@ -416,7 +417,7 @@ func (s *Store) SecretStatuses() (map[string]string, error) {
 
 func (s *Store) ModelConfigDoc() ([]byte, error) {
 	var doc []byte
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		raw, ok := tx.Get(nsDocs, modelDocKey)
 		if ok {
 			doc = append([]byte(nil), raw...)
@@ -440,7 +441,7 @@ func (s *Store) ModelConfig() (spec.ModelConfig, error) {
 	defer cache.mu.Unlock()
 	var doc []byte
 	same := false
-	err := s.db.View(func(tx *base.Tx) error {
+	err := s.db.View(func(tx *kv.Tx) error {
 		raw, _ := tx.Get(nsDocs, modelDocKey)
 		if cache.ok && bytes.Equal(raw, cache.doc) {
 			same = true
@@ -467,7 +468,7 @@ func (s *Store) SetModelConfig(raw []byte) error {
 	if _, err := spec.ParseModelConfig(raw, nil); err != nil {
 		return fmt.Errorf("settings: model config: %w", err)
 	}
-	if err := s.write(func(tx *base.Tx) error {
+	if err := s.write(func(tx *kv.Tx) error {
 		if blankDoc(raw) {
 			return tx.Delete(nsDocs, modelDocKey)
 		}

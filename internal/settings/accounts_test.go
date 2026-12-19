@@ -9,18 +9,18 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func putRawRecord(t *testing.T, dir, bucket, key string, value []byte) {
 	t.Helper()
-	db, err := base.OpenDB(filepath.Join(dir, settings.DBName))
+	db, err := kv.Open(filepath.Join(dir, settings.DBName))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	err = db.Update(func(tx *base.Tx) error {
+	err = db.Update(func(tx *kv.Tx) error {
 		return tx.Put(bucket, key, value)
 	})
 	if closeErr := db.Close(); err == nil {
@@ -33,13 +33,13 @@ func putRawRecord(t *testing.T, dir, bucket, key string, value []byte) {
 
 func rawRecord(t *testing.T, dir, bucket, key string) (string, bool) {
 	t.Helper()
-	db, err := base.OpenDB(filepath.Join(dir, settings.DBName))
+	db, err := kv.Open(filepath.Join(dir, settings.DBName))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	var value string
 	found := false
-	err = db.View(func(tx *base.Tx) error {
+	err = db.View(func(tx *kv.Tx) error {
 		raw, ok := tx.Get(bucket, key)
 		if ok {
 			value = string(raw)
