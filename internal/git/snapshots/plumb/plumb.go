@@ -114,11 +114,17 @@ func (p *plumb) open() error {
 // discover finds the repository that holds dir: its working tree, its Git
 // directory and the one that has its refs.
 func discover(dir string) (root, gitDir, common string, err error) {
-	for at := dir; ; {
+	for at, previous := dir, ""; at != previous; previous, at = at, filepath.Dir(at) {
 		dotGit := filepath.Join(at, ".git")
 		if info, err := os.Stat(dotGit); err == nil {
 			gitDir = dotGit
-			if !info.IsDir() {
+			if info.IsDir() {
+				if _, err := os.Stat(filepath.Join(dotGit, "HEAD")); errors.Is(err, os.ErrNotExist) {
+					continue
+				} else if err != nil {
+					return "", "", "", err
+				}
+			} else {
 				data, err := os.ReadFile(dotGit)
 				if err != nil {
 					return "", "", "", err
@@ -137,12 +143,8 @@ func discover(dir string) (root, gitDir, common string, err error) {
 			}
 			return at, filepath.Clean(gitDir), filepath.Clean(common), nil
 		}
-		parent := filepath.Dir(at)
-		if parent == at {
-			return "", "", "", fmt.Errorf("not a git repository: %s", dir)
-		}
-		at = parent
 	}
+	return "", "", "", fmt.Errorf("not a git repository: %s", dir)
 }
 
 // objects keeps new objects in one directory and finds them there or in the

@@ -594,6 +594,18 @@ func TestUndoLeavesCommitsItCannotTakeBack(t *testing.T) {
 	}
 }
 
+func TestEmptyGitDirectoryDoesNotOwnDescendants(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{".git", "child"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := snapshots.Open(t.Context(), t.TempDir(), filepath.Join(root, "child"), nil); !errors.Is(err, snapshots.ErrNoRepository) {
+		t.Fatalf("want no repository, got %v", err)
+	}
+}
+
 func TestOpenNeedsARepository(t *testing.T) {
 	testkit.RequireGit(t)
 	agent := t.TempDir()
