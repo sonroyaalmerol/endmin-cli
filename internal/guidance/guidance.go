@@ -11,6 +11,7 @@
 package guidance
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -198,7 +199,7 @@ func (g *Guide) Skills() []Skill {
 	}
 	all := withBuiltins(discover(g.roots()))
 	if _, allow := g.selection(); allow != nil {
-		all = slices.DeleteFunc(all, func(s Skill) bool { return !slices.Contains(allow, s.Name) })
+		all = slices.DeleteFunc(slices.Clone(all), func(s Skill) bool { return !slices.Contains(allow, s.Name) })
 	}
 	return all
 }
@@ -268,12 +269,15 @@ func (g *Guide) instructions(audience Audience) string {
 		size := 0
 		for _, file := range g.agentFiles() {
 			data, err := os.ReadFile(file)
-			if err != nil || len(strings.TrimSpace(string(data))) == 0 {
+			if err != nil {
 				continue
 			}
-			text := strings.TrimSpace(string(data))
+			text := strings.TrimSpace(base.View(data))
+			if text == "" {
+				continue
+			}
 			if size+len(text) > maxRepoInstructions {
-				text = text[:max(maxRepoInstructions-size, 0)] + "\n[cut short]"
+				text = text[:max(maxRepoInstructions-size, 0)] + cutShort
 			}
 			size += len(text)
 			out.Add("## ", g.rel(file), ", from the repository\n", text, "\n")
@@ -441,37 +445,99 @@ func (g *Guide) Read(name, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text := string(data)
 	if len(data) > maxSkillFile {
-		text = string(data[:maxSkillFile]) + "\n[cut short]"
+		data = append(data[:maxSkillFile], cutShort...)
 	}
 	if filepath.Clean(filepath.FromSlash(path)) == skillFile {
-		return content(s, strings.ReplaceAll(body(text), skillDirVar, s.Dir)), nil
+		return content(s, body(data)), nil
 	}
-	return text, nil
+	return base.Own(data), nil
 }
 
 // skillDirVar is Claude Code's name for the folder of the skill running.
 const skillDirVar = "${CLAUDE_SKILL_DIR}"
 
+const cutShort = "\n[cut short]"
+
+var skillDirVarBytes = []byte(skillDirVar)
+
 const maxResources = 50
+
+const (
+	contentOpen           = "<skill_content name=\""
+	contentNameEnd        = "\">\n"
+	contentDirLabel       = "\n\nSkill directory: "
+	contentDirNote        = "\nRelative paths in this skill are relative to the skill directory.\n"
+	contentResourcesOpen  = "<skill_resources>\n"
+	contentFileOpen       = "<file>"
+	contentFileClose      = "</file>\n"
+	contentResourcesClose = "</skill_resources>\n"
+	contentClose          = "</skill_content>"
+)
+
+func appendSkillDir(out, text []byte, dir string) []byte {
+	for {
+		i := bytes.Index(text, skillDirVarBytes)
+		if i < 0 {
+			return appendLineFeeds(out, text)
+		}
+		out = appendLineFeeds(out, text[:i])
+		out = append(out, dir...)
+		text = text[i+len(skillDirVarBytes):]
+	}
+}
+
+func appendLineFeeds(out, text []byte) []byte {
+	start := 0
+	for i := 0; i+1 < len(text); i++ {
+		if text[i] != '\r' || text[i+1] != '\n' {
+			continue
+		}
+		out = append(out, text[start:i]...)
+		out = append(out, '\n')
+		start = i + 2
+		i++
+	}
+	if start == len(text) {
+		return out
+	}
+	return append(out, text[start:]...)
+}
 
 // content is a skill as the Agent Skills guide has a harness hand it over:
 // the body without front matter, where it lives, and its other files, which
 // are read only when it points to them.
-func content(s Skill, text string) string {
-	var out base.TextBuffer
-	out.Add("<skill_content name=\"", s.Name, "\">\n", strings.TrimSpace(text), "\n\nSkill directory: ", s.Dir,
-		"\nRelative paths in this skill are relative to the skill directory.\n")
-	if files := resources(s.Dir); len(files) > 0 {
-		out.Add("<skill_resources>\n")
+func content(s Skill, text []byte) string {
+	files := resources(s.Dir)
+	size := len(contentOpen) + len(s.Name) + len(contentNameEnd) + len(contentDirLabel) + len(s.Dir) + len(contentDirNote) + len(contentClose) +
+		len(text) + bytes.Count(text, skillDirVarBytes)*len(s.Dir)
+	if len(files) > 0 {
+		size += len(contentResourcesOpen) + len(contentResourcesClose)
 		for _, file := range files {
-			out.Add("<file>", file, "</file>\n")
+			size += len(contentFileOpen) + len(file) + len(contentFileClose)
 		}
-		out.Add("</skill_resources>\n")
 	}
-	out.Add("</skill_content>")
-	return out.String()
+	out := make([]byte, 0, size)
+	out = append(out, contentOpen...)
+	out = append(out, s.Name...)
+	out = append(out, contentNameEnd...)
+	start := len(out)
+	out = appendSkillDir(out, text, s.Dir)
+	out = append(out[:start], bytes.TrimSpace(out[start:])...)
+	out = append(out, contentDirLabel...)
+	out = append(out, s.Dir...)
+	out = append(out, contentDirNote...)
+	if len(files) > 0 {
+		out = append(out, contentResourcesOpen...)
+		for _, file := range files {
+			out = append(out, contentFileOpen...)
+			out = append(out, file...)
+			out = append(out, contentFileClose...)
+		}
+		out = append(out, contentResourcesClose...)
+	}
+	out = append(out, contentClose...)
+	return base.Own(out)
 }
 
 // resources lists the other files of a skill's folder, at most maxResources.

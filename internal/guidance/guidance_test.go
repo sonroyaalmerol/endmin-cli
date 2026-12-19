@@ -1,11 +1,13 @@
 package guidance
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -242,6 +244,7 @@ func TestSkillsActivateAsOtherHarnessesDo(t *testing.T) {
 	write(t, filepath.Join(dir, "nodesc", "SKILL.md"), "---\nname: nodesc\n---\n\n# Turns drafts into posts\n\nBody.\n")
 	skill(t, dir, "quiet", "name: quiet\ndescription: Quiet")
 	write(t, filepath.Join(dir, "quiet", "agents", "openai.yaml"), "policy:\n  allow_implicit_invocation: false\n")
+	write(t, filepath.Join(dir, "crlf", "SKILL.md"), "---\r\nname: crlf\r\ndescription: CRLF\r\n---\r\nLine one\r\nLine two ${CLAUDE_SKILL_DIR}/run.sh\r\n")
 
 	s, ok := f.guide.Skill("fix-issue")
 	if !ok || s.Description != "Fix an issue When a ticket number is given" || !slices.Equal(s.Arguments, []string{"issue", "branch"}) {
@@ -266,6 +269,21 @@ func TestSkillsActivateAsOtherHarnessesDo(t *testing.T) {
 	}
 	if strings.Contains(text, "when_to_use:") {
 		t.Errorf("read_skill kept the front matter:\n%s", text)
+	}
+
+	crlf, ok := f.guide.Skill("crlf")
+	if !ok {
+		t.Fatal("crlf was not found")
+	}
+	text, err = f.guide.Read("crlf", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text, "\r\n") {
+		t.Errorf("read_skill kept CRLF:\n%q", text)
+	}
+	if want := "Line one\nLine two " + crlf.Dir + "/run.sh"; !strings.Contains(text, want) {
+		t.Errorf("read_skill lacks %q:\n%q", want, text)
 	}
 
 	prompt, ok := f.guide.Invoke("fix-issue", `123 "feature x"`)
@@ -324,5 +342,139 @@ func TestThePrinciplesRunAsSkills(t *testing.T) {
 	}
 	if s, _ := guide.Skill("principle-fix-root-causes"); !strings.HasPrefix(s.Description, "Apply when debugging.") {
 		t.Fatalf("description %q", s.Description)
+	}
+}
+
+func TestSkillCacheSeesNewSkill(t *testing.T) {
+	root := t.TempDir()
+	skill(t, root, "alpha", "name: alpha\ndescription: first")
+	guide := New(Config{Roots: []string{root}})
+	if got := names(guide.Skills()); got != "alpha=first" {
+		t.Fatalf("skills = %q, want %q", got, "alpha=first")
+	}
+	skill(t, root, "beta", "name: beta\ndescription: second")
+	if got := names(guide.Skills()); got != "alpha=first; beta=second" {
+		t.Fatalf("skills after adding beta = %q, want %q", got, "alpha=first; beta=second")
+	}
+	if _, ok := guide.Skill("beta"); !ok {
+		t.Fatal("beta added after the first lookup was not found")
+	}
+}
+
+func TestSkillCacheSeesEditedSkillSize(t *testing.T) {
+	root := t.TempDir()
+	skill(t, root, "alpha", "name: alpha\ndescription: first")
+	guide := New(Config{Roots: []string{root}})
+	if got := names(guide.Skills()); got != "alpha=first" {
+		t.Fatalf("skills = %q, want %q", got, "alpha=first")
+	}
+	skill(t, root, "alpha", "name: alpha\ndescription: edited description with a larger size")
+	if got := names(guide.Skills()); got != "alpha=edited description with a larger size" {
+		t.Fatalf("skills after editing alpha = %q, want %q", got, "alpha=edited description with a larger size")
+	}
+	if s, ok := guide.Skill("alpha"); !ok || s.Description != "edited description with a larger size" {
+		t.Fatalf("alpha after the edit = %+v, want description %q", s, "edited description with a larger size")
+	}
+}
+
+func TestSkillCacheSeesEditedSkillModTime(t *testing.T) {
+	root := t.TempDir()
+	skill(t, root, "alpha", "name: alpha\ndescription: first")
+	guide := New(Config{Roots: []string{root}})
+	if got := names(guide.Skills()); got != "alpha=first" {
+		t.Fatalf("skills = %q, want %q", got, "alpha=first")
+	}
+	path := filepath.Join(root, "alpha", skillFile)
+	write(t, path, "---\nname: alpha\ndescription: third\n---\nbody of alpha\n")
+	mtime := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := guide.Skill("alpha"); !ok || s.Description != "third" {
+		t.Fatalf("alpha after the same-size edit = %+v, want description %q", s, "third")
+	}
+}
+
+func TestSkillCacheSeesNewImplicitOff(t *testing.T) {
+	root := t.TempDir()
+	skill(t, root, "alpha", "name: alpha\ndescription: first")
+	if err := os.MkdirAll(filepath.Join(root, "alpha", "agents"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	guide := New(Config{Roots: []string{root}})
+	if s, ok := guide.Skill("alpha"); !ok || s.ModelHidden {
+		t.Fatalf("alpha ModelHidden = %v, want false before agents/openai.yaml exists", s.ModelHidden)
+	}
+	write(t, filepath.Join(root, "alpha", "agents", "openai.yaml"), "policy:\n  allow_implicit_invocation: false\n")
+	if s, ok := guide.Skill("alpha"); !ok || !s.ModelHidden {
+		t.Fatalf("alpha ModelHidden = %v, want true after agents/openai.yaml changed", s.ModelHidden)
+	}
+}
+
+var (
+	benchSkills []Skill
+	benchSkill  Skill
+	benchText   string
+)
+
+func BenchmarkGuideSkills(b *testing.B) {
+	home := b.TempDir()
+	for i := range 8 {
+		dir := filepath.Join(home, ".agents", "skills", fmt.Sprintf("skill-%d", i))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			b.Fatal(err)
+		}
+		text := fmt.Sprintf("---\nname: skill-%d\ndescription: skill number %d\n---\nbody\n", i, i)
+		if err := os.WriteFile(filepath.Join(dir, skillFile), []byte(text), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	guide := New(Config{Home: home})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		benchSkills = guide.Skills()
+	}
+}
+
+func BenchmarkReadSkill(b *testing.B) {
+	dir := filepath.Join(b.TempDir(), "read")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		b.Fatal(err)
+	}
+	path := filepath.Join(dir, skillFile)
+	text := "---\nname: read\ndescription: a skill to read\n---\n" + strings.Repeat("word ", 400) + "\n"
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		benchSkill, _ = readSkill(path)
+	}
+}
+
+func BenchmarkGuideRead(b *testing.B) {
+	home := b.TempDir()
+	dir := filepath.Join(home, ".agents", "skills", "bench")
+	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o700); err != nil {
+		b.Fatal(err)
+	}
+	text := "---\nname: bench\ndescription: a skill to read\n---\n" + strings.Repeat("word ", 400) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, skillFile), []byte(text), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "scripts", "check.sh"), []byte("true\n"), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	guide := New(Config{Home: home})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		got, err := guide.Read("bench", "")
+		if err != nil {
+			b.Fatal(err)
+		}
+		benchText = got
 	}
 }

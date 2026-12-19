@@ -2,6 +2,7 @@ package guidance
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
@@ -26,12 +27,14 @@ func builtins() []Skill {
 	return out
 }
 
+var builtinSkills = sync.OnceValue(builtins)
+
 func withBuiltins(found []Skill) []Skill {
 	seen := make(map[string]bool, len(found))
 	for _, s := range found {
 		seen[s.Name] = true
 	}
-	for _, s := range builtins() {
+	for _, s := range builtinSkills() {
 		if !seen[s.Name] && len(found) < maxSkills {
 			found = append(found, s)
 		}

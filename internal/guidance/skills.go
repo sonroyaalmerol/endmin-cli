@@ -1,6 +1,7 @@
 package guidance
 
 import (
+	"bytes"
 	"cmp"
 	"io"
 	"os"
@@ -86,6 +87,7 @@ func discover(roots []root) []Skill {
 				continue
 			}
 			seen[s.Name] = true
+			s.FromRepo = r.fromRepo
 			out = append(out, s)
 		}
 	}
@@ -99,18 +101,26 @@ func Discover(dir string) []Skill {
 }
 
 func discoverRoot(dir string, r root) []Skill {
+	if skills, ok := cachedRoot(dir, r); ok {
+		return skills
+	}
 	depthMax := cmp.Or(r.depth, maxWalkDepth)
 	var out []Skill
+	var sigs []statSig
+	cacheable := true
 	walkErr := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
+			cacheable = false
 			return nil
 		}
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
+			cacheable = false
 			return nil
 		}
 		depth := len(strings.Split(rel, string(filepath.Separator)))
 		if entry.IsDir() {
+			sigs = append(sigs, statOf(path))
 			if rel != "." && (strings.HasPrefix(entry.Name(), ".") || depth == 1 && r.skip != "" && entry.Name() == r.skip || entry.Name() == "node_modules" || depth > depthMax || secretPartRe.MatchString(entry.Name())) {
 				return filepath.SkipDir
 			}
@@ -119,13 +129,14 @@ func discoverRoot(dir string, r root) []Skill {
 		if entry.Name() != skillFile {
 			return nil
 		}
+		sigs = append(sigs, statOf(path))
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 			return nil
 		}
 		if s, ok := readSkill(path); ok && (r.only == nil || slices.Contains(r.only, s.Name)) {
-			s.FromRepo = r.fromRepo
 			out = append(out, s)
 		}
+		sigs = append(sigs, statOf(filepath.Join(filepath.Dir(path), "agents", "openai.yaml")))
 		return filepath.SkipDir // a skill's own folders hold no more skills
 	})
 	if r.depth > 0 {
@@ -135,9 +146,10 @@ func discoverRoot(dir string, r root) []Skill {
 			return cmp.Compare(strings.Count(a.Dir, string(filepath.Separator)), strings.Count(b.Dir, string(filepath.Separator)))
 		})
 	}
-	if walkErr != nil {
+	if walkErr != nil || !cacheable {
 		return out
 	}
+	storeRoot(dir, r, out, sigs)
 	return out
 }
 
@@ -150,10 +162,10 @@ func readSkill(path string) (Skill, bool) {
 	if closeErr := file.Close(); err != nil || closeErr != nil {
 		return Skill{}, false
 	}
-	front := frontMatter(string(data))
+	front := frontMatter(data)
 	description := front["description"]
 	if description == "" {
-		description = firstLine(body(string(data)))
+		description = firstLine(body(data))
 	}
 	s := Skill{
 		Name:        front["name"],
@@ -173,38 +185,83 @@ func readSkill(path string) (Skill, bool) {
 // frontMatter reads the top-level keys of the YAML front matter, folding
 // block scalars into one line. It is not a YAML parser: SKILL.md front
 // matter holds plain keys, and the rest is not needed.
-func frontMatter(text string) map[string]string {
+var (
+	yamlFence     = []byte("---")
+	yamlBodyClose = []byte("\n---")
+)
+
+func frontMatter(data []byte) map[string]string {
 	out := map[string]string{}
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+	line, pos, ok := nextLine(data, 0)
+	if !ok || !bytes.Equal(bytes.TrimSpace(line), yamlFence) {
 		return out
 	}
-	for i := 1; i < len(lines); i++ {
-		line := lines[i]
-		if strings.TrimSpace(line) == "---" {
+	for pos < len(data) {
+		line, next, ok := nextLine(data, pos)
+		if !ok {
 			break
 		}
-		if line != strings.TrimLeft(line, " \t") {
+		pos = next
+		if bytes.Equal(bytes.TrimSpace(line), yamlFence) {
+			break
+		}
+		if len(bytes.TrimLeft(line, " \t")) != len(line) {
 			continue
 		}
-		key, value, ok := strings.Cut(line, ":")
+		key, value, ok := bytes.Cut(line, []byte(":"))
 		if !ok {
 			continue
 		}
-		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if value == "" || value[0] == '>' || value[0] == '|' {
-			var parts []string
-			for i+1 < len(lines) && (lines[i+1] == "" || lines[i+1] != strings.TrimLeft(lines[i+1], " \t")) {
-				i++
-				if part := strings.TrimSpace(lines[i]); part != "" {
-					parts = append(parts, part)
+		key, value = bytes.TrimSpace(key), bytes.TrimSpace(value)
+		if len(value) == 0 || value[0] == '>' || value[0] == '|' {
+			var folded []byte
+			for pos < len(data) {
+				cont, next, ok := nextLine(data, pos)
+				if !ok {
+					break
 				}
+				if len(cont) != 0 && len(bytes.TrimLeft(cont, " \t")) == len(cont) {
+					break
+				}
+				pos = next
+				part := bytes.TrimSpace(cont)
+				if len(part) == 0 {
+					continue
+				}
+				if len(folded) > 0 {
+					folded = append(folded, ' ')
+				}
+				folded = append(folded, part...)
 			}
-			value = strings.Join(parts, " ")
+			value = folded
 		}
-		out[key] = unquote(value)
+		out[string(key)] = string(unquoteBytes(value))
 	}
 	return out
+}
+
+func nextLine(data []byte, pos int) ([]byte, int, bool) {
+	if pos >= len(data) {
+		return nil, pos, false
+	}
+	rest := data[pos:]
+	line := rest
+	next := len(data)
+	if i := bytes.IndexByte(rest, '\n'); i >= 0 {
+		line = rest[:i]
+		next = pos + i + 1
+	}
+	if n := len(line); n > 0 && line[n-1] == '\r' {
+		line = line[:n-1]
+	}
+	return line, next, true
+}
+
+func unquoteBytes(value []byte) []byte {
+	if len(value) >= 2 && (value[0] == '"' && value[len(value)-1] == '"' || value[0] == '\'' && value[len(value)-1] == '\'') {
+		return value[1 : len(value)-1]
+	}
+	return value
 }
 
 func isTrue(value string) bool {
@@ -237,26 +294,38 @@ func implicitOff(dir string) bool {
 }
 
 // body is what follows the front matter of a SKILL.md.
-func body(text string) string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	rest, ok := strings.CutPrefix(text, "---\n")
+func body(data []byte) []byte {
+	rest, ok := bytes.CutPrefix(data, []byte("---\n"))
 	if !ok {
-		return text
+		rest, ok = bytes.CutPrefix(data, []byte("---\r\n"))
+		if !ok {
+			return data
+		}
 	}
-	if _, after, found := strings.Cut(rest, "\n---"); found {
-		_, after, _ = strings.Cut(after, "\n")
-		return after
+	i := bytes.Index(rest, yamlBodyClose)
+	if i < 0 {
+		return data
 	}
-	return text
+	tail := rest[i+len(yamlBodyClose):]
+	j := bytes.IndexByte(tail, '\n')
+	if j < 0 {
+		return nil
+	}
+	return tail[j+1:]
 }
 
 // firstLine is the first line of text with words in it, as Claude Code
 // takes for a skill without a description; unlike base.FirstLine it skips
 // blank lines and trims each line.
-func firstLine(text string) string {
-	for line := range strings.SplitSeq(text, "\n") {
-		if line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#")); line != "" {
-			return line
+func firstLine(data []byte) string {
+	for pos := 0; pos < len(data); {
+		line, next, ok := nextLine(data, pos)
+		if !ok {
+			break
+		}
+		pos = next
+		if line = bytes.TrimSpace(bytes.TrimLeft(bytes.TrimSpace(line), "#")); len(line) > 0 {
+			return string(line)
 		}
 	}
 	return ""
