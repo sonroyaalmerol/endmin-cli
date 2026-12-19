@@ -110,10 +110,11 @@ func (p *plain) follow(ctx context.Context) error {
 			for _, patch := range p.screen.Patches() {
 				page.Apply(patch)
 				for _, node := range patch.Nodes {
-					if node.Kind == view.Notice {
-						if err := p.say("%s\n", node.Text); err != nil {
-							return err
-						}
+					if node.Kind != view.Notice {
+						continue
+					}
+					if err := p.say("%s\n", node.Text); err != nil {
+						return err
 					}
 				}
 			}
