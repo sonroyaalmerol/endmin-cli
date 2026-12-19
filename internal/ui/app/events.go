@@ -168,6 +168,7 @@ func (a *App) notice(level, text string) {
 
 func (a *App) events(evs []core.Event) Cmd {
 	a.listening = false
+	a.tr.SetPrimary(a.modelStatus().Primary)
 	for _, ev := range evs {
 		a.handleEvent(ev)
 	}
@@ -175,6 +176,10 @@ func (a *App) events(evs []core.Event) Cmd {
 	turnEnded := slices.ContainsFunc(evs, func(ev core.Event) bool { return ev.Type == eventTurnEnd })
 	if cmd := a.refreshQuota(turnEnded, false); cmd != nil {
 		cmds = append(cmds, cmd)
+	}
+	if turnEnded {
+		// The turn may have checked out another branch.
+		cmds = append(cmds, a.readBranch(true))
 	}
 	if listen := a.rearm(); listen != nil {
 		cmds = append(cmds, listen)
@@ -184,7 +189,7 @@ func (a *App) events(evs []core.Event) Cmd {
 
 func (a *App) handleEvent(ev core.Event) {
 	data := decode(ev)
-	a.tr.SetModelContext(a.modelFor(ev.SessionID), a.primary)
+	a.tr.SetModel(a.modelFor(ev.SessionID))
 	applyDecoded(a.tr, ev, data)
 	if value, ok := data.(core.ToolImagesData); ok && ev.Type == eventToolImages {
 		for _, sent := range value.Images {
@@ -194,10 +199,6 @@ func (a *App) handleEvent(ev core.Event) {
 		}
 	}
 	switch ev.Type {
-	case eventWorkerActivity:
-		if value, ok := data.(workerActivityData); ok && value.Model != "" {
-			a.workerModel = value.Model
-		}
 	case eventTurnStart:
 		if value, ok := data.(turnStartData); ok && value.Model != "" {
 			a.applyActiveModel(ev.SessionID, value.Model)
@@ -227,28 +228,12 @@ func (a *App) handleEvent(ev core.Event) {
 			a.applyActiveModel(ev.SessionID, value.Model)
 		}
 	case eventAccountUpdate:
-		if value, ok := data.(accountUpdateData); ok && value.Provider != "" {
-			if value.Reason != "" {
-				a.notice(levelInfo, fmt.Sprintf("switched %s account %s → %s: %s", value.Provider, value.From, value.Account, value.Reason))
-			} else {
-				a.setAccountChoice(value.Provider, value.Account)
-			}
-		}
-	case eventEffortUpdate:
-		if value, ok := data.(effortUpdateData); ok && value.Effort != "" {
-			a.effort = value.Effort
+		if value, ok := data.(accountUpdateData); ok && value.Provider != "" && value.Reason != "" {
+			a.notice(levelInfo, fmt.Sprintf("switched %s account %s → %s: %s", value.Provider, value.From, value.Account, value.Reason))
 		}
 	case eventWorkflowUpdate:
 		if value, ok := data.(workflowUpdateData); ok && value.Name != "" {
 			a.applyWorkflow(value)
-		}
-	case eventStageUpdate:
-		if value, ok := data.(stageUpdateData); ok && value.Name != "" {
-			a.stage = value.Name
-		}
-	case eventSessionStart:
-		if value, ok := data.(sessionStartData); ok && value.Name != "" {
-			a.stage = value.Name
 		}
 	case eventPermissionRequest:
 		if value, ok := data.(permissionPromptData); ok {
@@ -302,34 +287,24 @@ func (a *App) handleEvent(ev core.Event) {
 	a.syncWork()
 }
 
+// modelFor is the model that wrote what a session sent last, so the log can
+// say who wrote each part. It is history, not which model is on now.
 func (a *App) modelFor(sessionID string) string {
 	if sessionID != "" {
-		if model := a.sessionModels[sessionID]; model != "" {
+		if model := a.logModels[sessionID]; model != "" {
 			return model
 		}
 	}
-	return a.model
+	return a.logModel
 }
 
 func (a *App) applyActiveModel(sessionID, model string) {
-	a.model = model
+	a.logModel = model
 	if sessionID != "" {
-		a.sessionModels[sessionID] = model
+		a.logModels[sessionID] = model
 		a.activeSession = sessionID
 	}
-	if a.primary == "" && !a.working() {
-		a.primary = model
-	}
-	a.tr.SetModelContext(a.modelFor(sessionID), a.primary)
-}
-
-func (a *App) setPrimary(model string) {
-	a.model = model
-	a.primary = model
-	if a.activeSession != "" {
-		a.sessionModels[a.activeSession] = model
-	}
-	a.tr.SetModelContext(model, a.primary)
+	a.tr.SetModel(a.modelFor(sessionID))
 }
 
 type eventsMsg struct {

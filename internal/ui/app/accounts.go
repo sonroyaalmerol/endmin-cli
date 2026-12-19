@@ -30,12 +30,18 @@ const (
 	unknownProviderMsg  = "unknown provider "
 )
 
+// accountFor is the account of provider the run uses, or the next run will;
+// empty when that is the default.
 func (a *App) accountFor(provider string) string {
-	return a.accountChoice[provider]
+	choice := a.modelStatus().Accounts[provider]
+	if choice == "" || choice == a.defaultAccountSlug(provider) {
+		return ""
+	}
+	return choice
 }
 
-func (a *App) accountFootSuffix() string {
-	provider, _, ok := splitModelID(a.model)
+func (a *App) accountFootSuffix(model string) string {
+	provider, _, ok := splitModelID(model)
 	if !ok {
 		return ""
 	}
@@ -150,22 +156,9 @@ func (a *App) useBackendAccount(provider, account string) error {
 	return a.opts.Backend.UseAccount(provider, account)
 }
 
-func (a *App) setAccountChoice(provider, account string) {
-	if account == "" || account == a.defaultAccountSlug(provider) {
-		delete(a.accountChoice, provider)
-		return
-	}
-	a.accountChoice[provider] = account
-}
-
 func (a *App) rechooseAccount(provider, from, to string) {
-	if a.accountChoice[provider] != from {
+	if a.modelStatus().Accounts[provider] != from {
 		return
-	}
-	if to == "" {
-		delete(a.accountChoice, provider)
-	} else {
-		a.accountChoice[provider] = to
 	}
 	if err := a.useBackendAccount(provider, to); err != nil {
 		a.notice(levelError, accountActionPrefix+err.Error())
@@ -424,7 +417,6 @@ func (a *App) pickAccount(provider string, account settings.AccountStatus, back 
 		a.notice(levelError, accountActionPrefix+err.Error())
 		return nil
 	}
-	a.setAccountChoice(provider, backendArg)
 	a.notice(levelSuccess, "using "+a.providerDisplayLabel(provider)+" "+providerAccountLabel(account))
 	cmds := []Cmd{a.loadModels(), a.refreshQuota(false, false)}
 	if back != nil {
@@ -475,7 +467,7 @@ func (a *App) modelAccountAction() Cmd {
 	item, ok := sel.Selected()
 	model := item.ID
 	if !ok || model == autoModelID {
-		model = a.model
+		model = a.modelStatus().Current
 	}
 	provider, _, paired := splitModelID(model)
 	if !paired {

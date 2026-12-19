@@ -118,13 +118,19 @@ func (s *Session) loop() {
 	}()
 	s.do(s.app.begin())
 	s.show()
+	// tick paints again when the time alone changes what the screen says.
+	tick := time.NewTimer(time.Hour)
+	defer tick.Stop()
 	for {
+		tick.Reset(s.app.untilTick())
 		select {
 		case msg := <-s.msgs:
 			if _, last := msg.(bye); last {
 				return
 			}
 			s.take(msg)
+		case <-tick.C:
+			s.take(tickMsg{})
 		case <-s.ctx.Done():
 			return
 		}
@@ -159,7 +165,7 @@ func (s *Session) loop() {
 	}
 }
 
-func (s *Session) take(msg Msg) { s.do(s.app.update(msg)) }
+func (s *Session) take(msg Msg) { s.do(s.app.step(msg)) }
 
 // do has cmd done beside the loop.
 func (s *Session) do(cmd Cmd) {
@@ -194,6 +200,9 @@ func (s *Session) perform(cmd Cmd) {
 // show paints the screen and hands out what changed.
 func (s *Session) show() {
 	s.app.paint()
+	if s.app.tick.Lapsed {
+		s.do(s.app.follow())
+	}
 	patches := s.app.take()
 	if len(patches) == 0 {
 		return

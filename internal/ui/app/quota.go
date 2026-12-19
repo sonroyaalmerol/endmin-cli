@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -24,12 +25,9 @@ type quotaMsg struct {
 // quotaModels are the models whose plan quota the footer shows: the primary
 // and the model the latest worker ran on.
 func (a *App) quotaModels() []string {
-	primary := a.primary
-	if primary == "" {
-		primary = a.model
-	}
+	status := a.modelStatus()
 	models := make([]string, 0, 2)
-	for _, model := range []string{primary, a.workerModel} {
+	for _, model := range []string{cmp.Or(status.Primary, status.Current), status.Worker} {
 		if model != "" && !slices.Contains(models, model) {
 			models = append(models, model)
 		}
@@ -40,6 +38,12 @@ func (a *App) quotaModels() []string {
 // refreshQuota asks for quota when the models changed, when due (after a
 // turn spent some), or when the user asked; fresh bypasses the cache.
 func (a *App) refreshQuota(due, explicit bool) Cmd {
+	return a.askQuota(due, explicit, explicit)
+}
+
+// askQuota is refreshQuota that may ask the providers again even when the user
+// did not, as when a limit reset.
+func (a *App) askQuota(due, fresh, explicit bool) Cmd {
 	models := a.quotaModels()
 	key := strings.Join(models, ",")
 	seen := make([]string, 0, 2)
@@ -65,7 +69,7 @@ func (a *App) refreshQuota(due, explicit bool) Cmd {
 	}
 	backend, ctx := a.opts.Backend, a.ctx
 	return func() Msg {
-		quota, err := backend.Quota(ctx, models, explicit)
+		quota, err := backend.Quota(ctx, models, fresh)
 		return quotaMsg{key: key, quota: quota, err: err, explicit: explicit}
 	}
 }

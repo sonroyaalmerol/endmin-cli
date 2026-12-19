@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/clock"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
@@ -32,7 +33,6 @@ type usageEntry struct {
 	provider string
 	account  string
 	label    string
-	inUse    bool
 	loading  bool
 	quota    core.ProviderQuota
 	err      error
@@ -57,12 +57,6 @@ func (a *App) toggleUsagePage() Cmd {
 
 // usageEntries are the accounts of every provider set up, those in use first.
 func (a *App) usageEntries() []*usageEntry {
-	inUse := map[string]bool{}
-	for _, model := range a.quotaModels() {
-		if provider, _, ok := splitModelID(model); ok {
-			inUse[provider] = true
-		}
-	}
 	var entries []*usageEntry
 	if svc := a.opts.Config; svc != nil {
 		statuses, err := svc.Providers()
@@ -76,12 +70,11 @@ func (a *App) usageEntries() []*usageEntry {
 			label := providerLabel(status)
 			accounts, err := svc.Accounts(status.Name)
 			if err != nil || len(accounts) == 0 {
-				entries = append(entries, &usageEntry{provider: status.Name, label: label, inUse: inUse[status.Name]})
+				entries = append(entries, &usageEntry{provider: status.Name, label: label})
 				continue
 			}
-			chosen := cmp.Or(a.accountFor(status.Name), defaultSlugOf(accounts))
 			for _, account := range accounts {
-				entry := &usageEntry{provider: status.Name, account: account.Slug, label: label, inUse: inUse[status.Name] && account.Slug == chosen}
+				entry := &usageEntry{provider: status.Name, account: account.Slug, label: label}
 				if len(accounts) > 1 {
 					entry.label += " · " + cmp.Or(account.Name, account.Slug)
 				}
@@ -89,21 +82,37 @@ func (a *App) usageEntries() []*usageEntry {
 			}
 		}
 	}
-	for provider := range inUse {
-		if !slices.ContainsFunc(entries, func(e *usageEntry) bool { return e.provider == provider }) {
-			entries = append(entries, &usageEntry{provider: provider, label: failover.ProviderLabel(provider), inUse: true})
+	for _, model := range a.quotaModels() {
+		provider, _, ok := splitModelID(model)
+		if ok && !slices.ContainsFunc(entries, func(e *usageEntry) bool { return e.provider == provider }) {
+			entries = append(entries, &usageEntry{provider: provider, label: failover.ProviderLabel(provider)})
 		}
 	}
 	slices.SortStableFunc(entries, func(x, y *usageEntry) int {
-		if x.inUse != y.inUse {
-			if x.inUse {
-				return -1
-			}
-			return 1
-		}
 		return strings.Compare(strings.ToLower(x.label), strings.ToLower(y.label))
 	})
 	return entries
+}
+
+// usageInUse says whether an entry is the account the models in use draw
+// on now.
+func (a *App) usageInUse() func(e *usageEntry) bool {
+	chosen := map[string]string{}
+	for _, model := range a.quotaModels() {
+		if provider, _, ok := splitModelID(model); ok {
+			chosen[provider] = a.accountFor(provider)
+		}
+	}
+	return func(e *usageEntry) bool {
+		account, ok := chosen[e.provider]
+		if !ok {
+			return false
+		}
+		if e.account == "" || account == e.account {
+			return true
+		}
+		return account == "" && e.account == a.defaultAccountSlug(e.provider)
+	}
 }
 
 // loadUsage asks every provider at once; each answer fills its own entry.
@@ -174,8 +183,8 @@ var usageSections = []struct {
 
 // nodes is the page: one section for each way of paying, and the providers
 // that could not say.
-func (p *usagePage) nodes(now time.Time) []view.Node {
-	head := view.Node{ID: "usage", Kind: view.Block, Label: "Plans & usage", Detail: p.status(now)}
+func (p *usagePage) nodes(c *clock.Frame, inUse func(e *usageEntry) bool) []view.Node {
+	head := view.Node{ID: "usage", Kind: view.Block, Label: "Plans & usage", Detail: p.status(c)}
 	head.Children = []view.Node{text(view.Muted, "How much each AI provider you set up has left. Bars fill up as you use a limit; at 100% that provider stops answering until the limit resets.")}
 	head.Actions = []view.Action{
 		{Do: doUsage + "refresh", Key: "r", Label: "check again"},
@@ -187,9 +196,11 @@ func (p *usagePage) nodes(now time.Time) []view.Node {
 	}
 	for _, section := range usageSections {
 		block := view.Node{ID: "usage/" + string(section.kind), Kind: view.Block, Label: section.title, Detail: section.about}
-		for _, entry := range p.entries {
+		entries := slices.Clone(p.entries)
+		slices.SortStableFunc(entries, func(x, y *usageEntry) int { return boolOrder(inUse(x), inUse(y)) })
+		for _, entry := range entries {
 			if entry.shown() && entry.kind() == section.kind {
-				block.Children = append(block.Children, entry.node(now))
+				block.Children = append(block.Children, entry.node(c, inUse(entry)))
 			}
 		}
 		if len(block.Children) > 0 {
@@ -222,7 +233,7 @@ func (p *usagePage) nodes(now time.Time) []view.Node {
 	return out
 }
 
-func (p *usagePage) status(now time.Time) string {
+func (p *usagePage) status(c *clock.Frame) string {
 	var last time.Time
 	for _, entry := range p.entries {
 		if entry.loading {
@@ -235,7 +246,7 @@ func (p *usagePage) status(now time.Time) string {
 	if last.IsZero() {
 		return ""
 	}
-	return "checked " + ago(now.Sub(last))
+	return "checked " + c.Ago(last)
 }
 
 // shown says whether the entry has numbers or a remark to show.
@@ -243,10 +254,10 @@ func (e *usageEntry) shown() bool {
 	return !e.loading && e.err == nil && len(e.quota.Groups) > 0
 }
 
-func (e *usageEntry) node(now time.Time) view.Node {
+func (e *usageEntry) node(c *clock.Frame, inUse bool) view.Node {
 	block := view.Node{ID: "usage/" + e.provider + "/" + e.account, Kind: view.Block, Label: e.label}
 	var details []string
-	if e.inUse {
+	if inUse {
 		details = append(details, "in use now")
 	}
 	for _, group := range e.quota.Groups {
@@ -264,7 +275,7 @@ func (e *usageEntry) node(now time.Time) view.Node {
 		buckets := slices.Clone(group.Buckets)
 		slices.SortStableFunc(buckets, func(x, y agent.QuotaBucket) int { return quotaWindowRank(x.Window) - quotaWindowRank(y.Window) })
 		for _, bucket := range buckets {
-			block.Children = append(block.Children, meterNode(bucket, now))
+			block.Children = append(block.Children, meterNode(refilled(bucket, c), c))
 		}
 		if group.Balance != nil {
 			block.Children = append(block.Children, balanceNode(*group.Balance, group.Kind))
@@ -276,7 +287,7 @@ func (e *usageEntry) node(now time.Time) view.Node {
 	return block
 }
 
-func meterNode(bucket agent.QuotaBucket, now time.Time) view.Node {
+func meterNode(bucket agent.QuotaBucket, c *clock.Frame) view.Node {
 	used := quotaUsed(bucket)
 	label := windowName(bucket.Window)
 	if bucket.Scope != "" {
@@ -287,7 +298,7 @@ func meterNode(bucket agent.QuotaBucket, now time.Time) view.Node {
 		parts = append(parts, fmt.Sprintf("%s of %s %s", dashboard.Quantity(bucket.Used), dashboard.Quantity(bucket.Limit), cmp.Or(bucket.Unit, "used")))
 	}
 	parts = append(parts, fmt.Sprintf("%d%% left", max(100-used, 0)))
-	parts = append(parts, resetPhrase(bucket, now))
+	parts = append(parts, resetPhrase(bucket, c))
 	return view.Node{
 		Kind:   view.Meter,
 		Label:  label,
@@ -337,18 +348,14 @@ func windowName(window string) string {
 }
 
 // resetPhrase says when a limit refills, as a date and as a wait.
-func resetPhrase(bucket agent.QuotaBucket, now time.Time) string {
+func resetPhrase(bucket agent.QuotaBucket, c *clock.Frame) string {
 	if bucket.Reset.IsZero() {
 		if quotaUsed(bucket) == 0 {
 			return "the clock starts with your next request"
 		}
 		return "no reset time given"
 	}
-	wait := bucket.Reset.Sub(now)
-	if wait <= 0 {
-		return "refilling now"
-	}
-	return "resets " + quotaResetTime(bucket.Reset, now) + " (in " + span(wait) + ")"
+	return "resets " + quotaResetTime(bucket.Reset, c.Now) + " (in " + c.Until(bucket.Reset) + ")"
 }
 
 func usedTone(used int) view.Tone {
@@ -359,33 +366,6 @@ func usedTone(used int) view.Tone {
 		return view.Warning
 	}
 	return view.Accent
-}
-
-// span reads a wait the way people say it: 45 min, 2h 13m, 3 days 4h.
-func span(d time.Duration) string {
-	d = d.Round(time.Minute)
-	switch {
-	case d < time.Hour:
-		return fmt.Sprintf("%d min", max(int(d.Minutes()), 1))
-	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
-	}
-	days := int(d.Hours()) / 24
-	unit := "days"
-	if days == 1 {
-		unit = "day"
-	}
-	if hours := int(d.Hours()) % 24; hours > 0 {
-		return fmt.Sprintf("%d %s %dh", days, unit, hours)
-	}
-	return fmt.Sprintf("%d %s", days, unit)
-}
-
-func ago(d time.Duration) string {
-	if d < time.Minute {
-		return "just now"
-	}
-	return span(d) + " ago"
 }
 
 var currencySigns = map[string]string{"USD": "$", "EUR": "€", "GBP": "£", "CNY": "¥", "JPY": "¥", "CAD": "CA$", "AUD": "A$"}

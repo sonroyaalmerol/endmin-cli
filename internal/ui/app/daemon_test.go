@@ -102,7 +102,7 @@ func TestLastEventLocalFollowsFrontendEvents(t *testing.T) {
 		t.Fatal("a new app does not start as local")
 	}
 	for _, local := range []bool{false, true, false} {
-		h.update(frontendEvent{local: local})
+		h.step(frontendEvent{local: local})
 		if h.lastEventLocal != local {
 			t.Fatalf("after a frontend event with local=%v lastEventLocal = %v", local, h.lastEventLocal)
 		}
@@ -111,8 +111,8 @@ func TestLastEventLocalFollowsFrontendEvents(t *testing.T) {
 
 func TestPlainViewEventIsTakenAsLocal(t *testing.T) {
 	h := newHands(t, nil)
-	h.update(frontendEvent{local: false})
-	h.update(view.Event{})
+	h.step(frontendEvent{local: false})
+	h.step(view.Event{})
 	if !h.lastEventLocal {
 		t.Fatal("a plain view event did not reset lastEventLocal to local")
 	}
@@ -205,7 +205,7 @@ func TestDaemonPickerRunsTheChosenAction(t *testing.T) {
 
 func TestDaemonPickerMarksStopLocalOnlyForRemote(t *testing.T) {
 	h := newDaemonHands(t, &fakeDaemon{})
-	h.settle(h.update(frontendEvent{event: view.Event{Do: "/daemon"}, local: false}))
+	h.settle(h.step(frontendEvent{event: view.Event{Do: "/daemon"}, local: false}))
 	var stopDetail string
 	for _, option := range h.dialog().Options {
 		if option.ID == "stop" {
@@ -339,7 +339,7 @@ func TestDaemonRestartSurfacesError(t *testing.T) {
 func TestDaemonStopFromRemoteIsRefused(t *testing.T) {
 	d := &fakeDaemon{}
 	h := newDaemonHands(t, d)
-	h.settle(h.update(frontendEvent{event: view.Event{Do: "/daemon stop"}, local: false}))
+	h.settle(h.step(frontendEvent{event: view.Event{Do: "/daemon stop"}, local: false}))
 	h.sees("daemon stop is only allowed from a local connection")
 	if h.dialog().ID != "" {
 		t.Fatalf("remote stop opened dialog %q, want none", h.dialog().ID)
@@ -386,7 +386,7 @@ func TestDaemonStopConfirmFromRemoteIsRefused(t *testing.T) {
 	if options := h.dialog().Options; len(options) == 0 || options[0].ID != "stop" {
 		t.Fatalf("dialog = %+v, want a stop option first", h.dialog())
 	}
-	h.settle(h.update(frontendEvent{event: view.Event{Do: h.dialog().Do, Value: "stop"}, local: false}))
+	h.settle(h.step(frontendEvent{event: view.Event{Do: h.dialog().Do, Value: "stop"}, local: false}))
 	h.sees("daemon stop is only allowed from a local connection")
 	if _, stops, _ := d.counts(); stops != 0 {
 		t.Fatalf("remote confirmation called Stop %d times, want 0", stops)

@@ -96,8 +96,8 @@ func (a *App) settingsItems(entries []settings.Entry) []DialogItem {
 // settingsLinks are the rows that open the model and sign-in dialogs.
 func (a *App) settingsLinks() []DialogItem {
 	model := "auto"
-	if a.pinned != "" {
-		model = modelLabel(modelRow{ID: a.pinned})
+	if pinned := a.modelStatus().Pinned; pinned != "" {
+		model = modelLabel(modelRow{ID: pinned})
 	} else if primary := a.primaryModel(); primary != "" {
 		model = "auto · " + modelLabel(modelRow{ID: primary})
 	}

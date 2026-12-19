@@ -9,13 +9,14 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/clock"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
 func TestUsagePageSortsPlansByHowTheyArePaid(t *testing.T) {
 	now := time.Date(2026, 12, 19, 16, 0, 0, 0, time.Local)
 	page := &usagePage{entries: []*usageEntry{
-		{provider: "claude-oauth", label: "Claude OAuth", inUse: true, quota: core.ProviderQuota{Fetched: now.Add(-2 * time.Minute), Groups: []agent.QuotaGroup{{
+		{provider: "claude-oauth", label: "Claude OAuth", quota: core.ProviderQuota{Fetched: now.Add(-2 * time.Minute), Groups: []agent.QuotaGroup{{
 			Kind: agent.PlanSubscription,
 			Buckets: []agent.QuotaBucket{
 				{Window: "weekly", Remaining: 0.46, Reset: now.Add(5*24*time.Hour + 3*time.Hour)},
@@ -28,7 +29,8 @@ func TestUsagePageSortsPlansByHowTheyArePaid(t *testing.T) {
 		{provider: "zai-coding", label: "Z.ai Coding Plan", err: errors.New("502 Bad Gateway")},
 		{provider: "groq", label: "Groq"},
 	}}
-	data, err := json.Marshal(page.nodes(now))
+	inUse := func(e *usageEntry) bool { return e.provider == "claude-oauth" }
+	data, err := json.Marshal(page.nodes(&clock.Frame{Now: now}, inUse))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +65,7 @@ func TestFootSummarySaysWhatRunsOutFirst(t *testing.T) {
 			"DeepSeek: $3.36 credit left", view.Dim},
 	}
 	for _, tc := range cases {
-		spans := quotaSummary(tc.quota, now)
+		spans := quotaSummary(tc.quota, &clock.Frame{Now: now})
 		var got strings.Builder
 		for _, span := range spans {
 			got.WriteString(span.Text)

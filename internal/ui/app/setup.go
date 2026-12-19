@@ -119,7 +119,7 @@ func (a *App) drawSetup() Cmd {
 	}
 	if step.State == setup.Done {
 		a.notice("success", strings.TrimSuffix(step.Title+": "+step.Detail, ": "))
-		if a.primary == "" {
+		if a.modelStatus().Primary == "" {
 			return Batch(a.loadModels(), a.drawSetup())
 		}
 	} else if step.Detail != "" {
@@ -341,7 +341,7 @@ func upperFirst(text string) string {
 
 // needsSetup says whether nothing can answer yet.
 func (a *App) needsSetup() bool {
-	if a.opts.Setup == nil || a.primary != "" || len(a.models) > 0 {
+	if a.opts.Setup == nil || a.modelStatus().Primary != "" || len(a.models) > 0 {
 		return false
 	}
 	status := a.opts.Setup.Status()
@@ -389,7 +389,7 @@ func (a *App) modelReady(msg modelReadyMsg) Cmd {
 		return nil
 	}
 	// What the user wrote shows already, from when it did not start.
-	msg.task.Model, msg.task.Pin = a.primary, a.pinned
+	msg.task.Model, msg.task.Pin = a.draft.model, a.draft.pin
 	a.startPend = true
 	return a.startTask(msg.task)
 }

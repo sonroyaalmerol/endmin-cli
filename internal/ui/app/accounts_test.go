@@ -484,6 +484,7 @@ func TestAccountUpdateEventFollowsTheSessionChoice(t *testing.T) {
 		cfg.providers = []settings.ProviderStatus{{Name: "zai", Label: "Z.ai", Kind: "api", Configured: true}}
 		cfg.seedAccount("zai", "default", "", true, true).seedAccount("zai", "work", "", true, false)
 	})
+	h.write("go")
 	h.happen(eventAccountUpdate, accountUpdateData{Provider: "zai", Account: "work", From: "default"})
 	if got := h.App.accountFor("zai"); got != "work" {
 		t.Fatalf("accountFor = %q, want work", got)

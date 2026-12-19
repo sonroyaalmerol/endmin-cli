@@ -80,7 +80,7 @@ func TestANewRunStartReleasesTheStreamItReplaces(t *testing.T) {
 	other := newFakeRun()
 	t.Cleanup(other.sendClosed)
 	_, sub := other.Attach()
-	h.settle(h.update(runStartedMsg{run: other, sub: sub, gen: h.gen}))
+	h.settle(h.step(runStartedMsg{run: other, sub: sub, gen: h.gen}))
 	if got := h.run.live.Load(); got != 0 {
 		t.Fatalf("after replacing the run, run-1 live subscriptions = %d, want 0", got)
 	}
@@ -95,7 +95,7 @@ func TestAStaleRunStartReleasesItsStream(t *testing.T) {
 	if got := h.run.live.Load(); got != 1 {
 		t.Fatalf("after attaching live subscriptions = %d, want 1", got)
 	}
-	h.settle(h.update(runStartedMsg{run: h.run, sub: sub, gen: h.gen - 1}))
+	h.settle(h.step(runStartedMsg{run: h.run, sub: sub, gen: h.gen - 1}))
 	if got := h.run.live.Load(); got != 0 {
 		t.Fatalf("after a stale start live subscriptions = %d, want 0", got)
 	}

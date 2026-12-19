@@ -67,14 +67,9 @@ func (a *App) reloadCommand() Cmd {
 		}
 		for _, entry := range entries {
 			switch entry.Key {
-			case "default.effort":
-				a.effort = entry.Value
 			case "tui.mouse":
 				a.setMouse(entry.Value != "off")
 			}
-		}
-		if primary := a.primaryModel(); primary != "" {
-			a.model = primary
 		}
 		if a.run == nil && a.workflowPick == "" {
 			a.resetWorkflow()
@@ -453,7 +448,7 @@ func (a *App) scopedSlots() []settings.ConfigSlot {
 
 // scopedListItems renders one row per canonical scope with its effective chain.
 func (a *App) scopedListItems() []DialogItem {
-	return scopedItems(a.scopedSlots(), a.model)
+	return scopedItems(a.scopedSlots(), a.modelStatus().Current)
 }
 
 func (a *App) scopedModelsCommand(arg string) Cmd {
@@ -481,7 +476,7 @@ func (a *App) scopedModelsCommand(arg string) Cmd {
 
 func (a *App) openScopedList(slots []settings.ConfigSlot, cursor string) {
 	a.scopedName = ""
-	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(slots, a.model), true, func(item DialogItem) Cmd {
+	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(slots, a.modelStatus().Current), true, func(item DialogItem) Cmd {
 		r, ok := spec.ParseRole(item.ID)
 		if !ok {
 			return nil
@@ -512,7 +507,7 @@ func (a *App) returnToScopedList(cursor string) Cmd {
 	}
 	if sel := a.selectorByID(dialogScoped); sel != nil {
 		query := sel.Query()
-		sel.SetItemsKeep(scopedItems(slots, a.model))
+		sel.SetItemsKeep(scopedItems(slots, a.modelStatus().Current))
 		sel.SetQuery(query)
 		if cursor != "" {
 			sel.SetCursorID(cursor)
@@ -577,7 +572,7 @@ func (a *App) openScopedMenu(r spec.Role) Cmd {
 	if sel == nil {
 		return nil
 	}
-	sel.SetSubtitle(scopedEffective(r, slots, a.model))
+	sel.SetSubtitle(scopedEffective(r, slots, a.modelStatus().Current))
 	sel.SetHint(scopedHintFor(r))
 	return nil
 }

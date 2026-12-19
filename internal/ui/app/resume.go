@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -117,27 +118,12 @@ func (a *App) resumeFrom(path string) Cmd {
 	a.enter(log.Header.Cwd, log.Header.AddDirs)
 	a.sessionName, a.pendingName = log.Header.Title, log.Header.Title
 	// The --model of a frontend that was started to resume wins.
-	a.pinned = a.opts.Pin
+	a.draft = draftModels{pin: cmp.Or(a.opts.Pin, saved.Pinned), effort: cmp.Or(saved.Effort, a.draft.effort), model: saved.Model}
 	a.opts.Pin = ""
-	if a.pinned == "" {
-		a.pinned = saved.Pinned
-	}
-	switch {
-	case a.pinned != "":
-		a.model, a.primary = a.pinned, a.pinned
-	case saved.Model != "":
-		a.model = saved.Model
-		if a.primary == "" {
-			a.primary = saved.Model
-		}
-	}
-	if saved.Effort != "" {
-		a.effort = saved.Effort
-	}
 	a.restoreBlocks(log.Blocks, path)
-	a.workflow = core.NormalizeType(saved.Checkpoint.WorkflowType)
+	a.workflowPick = core.NormalizeType(saved.Checkpoint.WorkflowType)
 	return Batch(closeCmd, a.startTask(core.Task{
-		Cwd: a.opts.Cwd, AddDirs: a.opts.AddDirs, Model: a.primary, Pin: a.pinned, Effort: a.effort,
+		Cwd: a.opts.Cwd, AddDirs: a.opts.AddDirs, Model: a.draft.model, Pin: a.draft.pin, Effort: a.draft.effort,
 		Resume: &core.Resume{
 			SessionID: saved.Checkpoint.SessionID, Entries: saved.Checkpoint.Entries,
 			Interrupted: log.Interrupted, WorkflowType: saved.Checkpoint.WorkflowType,
@@ -150,12 +136,13 @@ func (a *App) restoreBlocks(raws []json.RawMessage, path string) {
 		a.tr.PushNotice("", fmt.Sprintf("… %d earlier blocks in %s", skipped, path))
 		raws = raws[skipped:]
 	}
+	primary := a.modelStatus().Primary
 	for _, raw := range raws {
 		var saved savedBlock
 		if err := json.Unmarshal(raw, &saved); err != nil {
 			continue
 		}
-		a.tr.SetModelContext(saved.Model, a.primary)
+		a.tr.SetModelContext(saved.Model, primary)
 		switch saved.Kind {
 		case "user":
 			a.tr.PushUser(saved.Text)
@@ -179,7 +166,9 @@ func (a *App) restoreBlocks(raws []json.RawMessage, path string) {
 		a.tr.FinishTurn()
 	}
 	a.tr.EndUnfinished(a.currentTime())
-	a.tr.SetModelContext(a.model, a.primary)
+	status := a.modelStatus()
+	a.logModel = status.Current
+	a.tr.SetModelContext(status.Current, status.Primary)
 }
 
 func (a *App) resetSession() {
@@ -190,7 +179,6 @@ func (a *App) resetSession() {
 	a.pick, a.askSpec = pickState{}, askHooks{}
 	a.overlay.Clear()
 	a.permPrompt, a.prompts, a.uiActive = nil, nil, nil
-	a.stage = ""
 	a.statuses, a.widgets = map[string]string{}, map[string][]string{}
 	a.resetWorkflow()
 	a.sessionName, a.pendingName = "", ""
@@ -200,12 +188,14 @@ func (a *App) resetSession() {
 
 func (a *App) resetAccounts() {
 	var errs []error
-	for _, provider := range slices.Sorted(maps.Keys(a.accountChoice)) {
+	if a.opts.Backend == nil {
+		return
+	}
+	for _, provider := range slices.Sorted(maps.Keys(a.opts.Backend.Accounts())) {
 		if err := a.useBackendAccount(provider, ""); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	a.accountChoice = map[string]string{}
 	if err := errors.Join(errs...); err != nil {
 		a.notice(levelError, accountsPrefix+err.Error())
 	}

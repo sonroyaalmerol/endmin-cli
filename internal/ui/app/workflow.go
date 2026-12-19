@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
@@ -41,21 +42,37 @@ const (
 // workflowUpdateData mirrors core.WorkflowInfo.
 type workflowUpdateData = core.WorkflowInfo
 
-// applyWorkflow records the type the session runs. The stage, status lines
-// and widgets belonged to the type before it.
+// applyWorkflow drops the status lines and widgets of the type before.
 func (a *App) applyWorkflow(info workflowUpdateData) {
-	if info.Name != a.workflow {
-		a.stage = ""
+	if info.Name != a.widgetsOf {
 		a.statuses = map[string]string{}
 		a.widgets = map[string][]string{}
 	}
-	a.workflow = info.Name
+	a.widgetsOf = info.Name
 }
 
 // resetWorkflow returns to the type a new session starts in.
 func (a *App) resetWorkflow() {
 	a.workflowPick = ""
-	a.workflow = core.NormalizeType(a.settingValue("default.workflow"))
+}
+
+// workflowName is the type the run works in, or else the one the next
+// session starts in.
+func (a *App) workflowName() string {
+	if a.run != nil {
+		if name := a.activity().Workflow; name != "" {
+			return name
+		}
+	}
+	return cmp.Or(a.workflowPick, core.NormalizeType(a.settingValue("default.workflow")))
+}
+
+// stage is the stage the run is at, when its type has stages.
+func (a *App) stage() string {
+	if a.run == nil {
+		return ""
+	}
+	return a.activity().Stage
 }
 
 // pickWorkflow chooses the type of the session not started yet, by name or
@@ -65,13 +82,13 @@ func (a *App) pickWorkflow(name string) Cmd {
 		types := core.Types()
 		items := make([]DialogItem, 0, len(types))
 		for _, t := range types {
-			items = append(items, DialogItem{ID: t.Name, Label: core.TypeLabel(t, a.workflow)})
+			items = append(items, DialogItem{ID: t.Name, Label: core.TypeLabel(t, a.workflowName())})
 		}
 		sel := NewSelector(dialogWorkflow, questionTitle, items, false)
 		sel.SetBody(workflowTitle)
 		sel.SetNumbered(true)
 		a.overlay.Push(sel)
-		sel.SetCursorID(a.workflow)
+		sel.SetCursorID(a.workflowName())
 		return nil
 	}
 	t, err := core.LookupType(name)
@@ -79,7 +96,7 @@ func (a *App) pickWorkflow(name string) Cmd {
 		a.notice("error", err.Error())
 		return nil
 	}
-	a.workflow, a.workflowPick = t.Name, t.Name
+	a.workflowPick = t.Name
 	a.notice("info", fmt.Sprintf(workflowPickedFmt, t.Title))
 	return nil
 }

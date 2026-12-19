@@ -1,6 +1,8 @@
 package app
 
 import (
+	"cmp"
+	"context"
 	"slices"
 	"strings"
 
@@ -377,11 +379,9 @@ func (a *App) openModelSelector() {
 	sel := NewSelector(dialogModel, modelSelectorTitle, a.modelSelectorItems(), true)
 	a.overlay.Push(sel)
 	sel.SetEmpty(a.modelSelectorEmpty())
-	switch {
-	case a.pinned != "":
-		sel.SetCursorID(a.pinned)
-	case a.model != "":
-		sel.SetCursorID(a.model)
+	status := a.modelStatus()
+	if id := cmp.Or(status.Pinned, status.Current); id != "" {
+		sel.SetCursorID(id)
 	}
 }
 
@@ -389,53 +389,36 @@ func (a *App) openModelSelector() {
 // lists them, the usual ones otherwise, plus the active level if neither has
 // it.
 func (a *App) effortChoices() []string {
+	status := a.modelStatus()
 	choices := append([]string(nil), effortLevels...)
-	base, _ := listedEffort(a.efforts, spec.NormalizeModelKey(a.model))
+	base, _ := listedEffort(a.efforts, spec.NormalizeModelKey(status.Current))
 	if listed := a.efforts[base]; len(listed) > 0 {
 		choices = slices.Clone(listed)
 	}
-	if a.effort == "" {
+	if status.Effort == "" || slices.Contains(choices, status.Effort) {
 		return choices
 	}
-	for _, level := range choices {
-		if level == a.effort {
-			return choices
-		}
-	}
-	return append(choices, a.effort)
+	return append(choices, status.Effort)
 }
 
 func (a *App) openEffortSelector() {
 	items := DialogItemsFromStrings(a.effortChoices())
 	sel := NewSelector(dialogEffort, "Thinking", items, false)
 	a.overlay.Push(sel)
-	sel.SetCursorID(a.effort)
+	sel.SetCursorID(a.modelStatus().Effort)
 }
 
 func (a *App) applyEffort(level string) Cmd {
-	a.effort = level
-	run := a.run
-	if run == nil {
+	if a.run == nil {
+		a.draft.effort = level
 		return nil
 	}
-	ctx := a.ctx
-	return func() Msg {
-		if err := run.SetEffort(ctx, level); err != nil {
-			return actionErrMsg{op: "effort", err: err}
-		}
-		return nil
-	}
+	return a.onRun("effort", func(ctx context.Context, run Runner) error { return run.SetEffort(ctx, level) })
 }
 
 func (a *App) cycleEffort() Cmd {
 	choices := a.effortChoices()
-	index := -1
-	for i, level := range choices {
-		if level == a.effort {
-			index = i
-			break
-		}
-	}
+	index := slices.Index(choices, a.modelStatus().Effort)
 	next := choices[(index+1)%len(choices)]
 	return a.applyEffort(next)
 }

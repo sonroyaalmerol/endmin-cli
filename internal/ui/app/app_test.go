@@ -64,7 +64,7 @@ func (h *hands) settle(cmd Cmd) {
 			case sequenceMsg:
 				todo = append(todo, msg...)
 			default:
-				todo = append(todo, h.update(msg))
+				todo = append(todo, h.step(msg))
 			}
 		case <-time.After(100 * time.Millisecond):
 		}
@@ -79,7 +79,7 @@ func (h *hands) settle(cmd Cmd) {
 
 func (h *hands) do(do, value string) {
 	h.t.Helper()
-	h.settle(h.update(view.Event{Do: do, Value: value}))
+	h.settle(h.step(view.Event{Do: do, Value: value}))
 }
 
 func (h *hands) write(text string) { h.do(view.Send, text) }
@@ -89,7 +89,7 @@ func (h *hands) happen(kind string, data any) {
 	if run, ok := h.App.run.(*fakeRun); ok {
 		run.observe(data)
 	}
-	h.settle(h.update(eventsMsg{evs: []core.Event{{Type: kind, Data: data, Time: time.Now()}}}))
+	h.settle(h.step(eventsMsg{evs: []core.Event{{Type: kind, Data: data, Time: time.Now()}}}))
 }
 
 func (h *hands) dialog() view.Node {
@@ -485,8 +485,8 @@ func TestToolsShowWhatTheyDid(t *testing.T) {
 		t.Fatalf("a failure shows as %+v", n)
 	}
 	h.happen(eventToolCall, map[string]any{"toolCallId": "t3", "title": "lost", "status": "in_progress"})
-	h.settle(h.update(statusPollMsg{gen: h.gen}))
-	h.settle(h.update(statusPollMsg{gen: h.gen}))
+	h.settle(h.step(statusPollMsg{gen: h.gen}))
+	h.settle(h.step(statusPollMsg{gen: h.gen}))
 	if n := tool(); n.State != view.Failed {
 		t.Errorf("what never ended still runs: %+v", n)
 	}
@@ -553,6 +553,9 @@ func TestThePlaceAndTheWorkflowFollowTheRun(t *testing.T) {
 	h.happen(eventTurnStart, turnStartData{Model: "test/two"})
 	h.happen(eventMessageChunk, agent.TextChunk{Content: acp.TextBlock("hi")})
 	h.sees("Stage: Execute", "◆ (test) two", "Working…")
+	if foot := h.foot(); !strings.Contains(foot, "◆ Ops") || !strings.Contains(foot, "• Execute") {
+		t.Errorf("foot = %s, want the run's workflow and stage", foot)
+	}
 	h.run.setActivity(core.Activity{Busy: true, WaitingForUser: true})
 	h.settle(nil)
 	h.sees("Your turn: answer the question above")
@@ -609,7 +612,7 @@ func TestAStartThatFailsSaysWhy(t *testing.T) {
 func TestARunStartedForASessionThatIsGoneIsClosed(t *testing.T) {
 	h := newHands(t, nil)
 	_, sub := h.run.Attach()
-	h.settle(h.update(runStartedMsg{run: h.run, sub: sub, gen: h.gen - 1}))
+	h.settle(h.step(runStartedMsg{run: h.run, sub: sub, gen: h.gen - 1}))
 	if h.run.closeCalls != 1 || h.App.run != nil {
 		t.Errorf("closed %d times; the app shows it: %v", h.run.closeCalls, h.App.run != nil)
 	}

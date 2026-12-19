@@ -19,9 +19,14 @@ func (a *App) working() bool {
 
 // activity asks the run what it is doing. The answer is not kept: whatever the
 // UI remembers about the run can be out of date, the run cannot.
+// activity is what the run does now: asked of the run every time, but once
+// for a whole paint, which reads it in many places.
 func (a *App) activity() core.Activity {
 	if a.run == nil {
 		return core.Activity{}
+	}
+	if a.painted != nil {
+		return *a.painted
 	}
 	return a.run.Activity()
 }
@@ -168,9 +173,9 @@ func (a *App) startRun(text string, with core.Attached) Cmd {
 		Files:   with.Files,
 		Cwd:     a.opts.Cwd,
 		AddDirs: append([]string(nil), a.opts.AddDirs...),
-		Model:   a.primary,
-		Pin:     a.pinned,
-		Effort:  a.effort,
+		Model:   a.draft.model,
+		Pin:     a.draft.pin,
+		Effort:  a.draft.effort,
 
 		WorkflowType: a.workflowPick,
 		Away:         a.awayNext,
@@ -305,34 +310,19 @@ func (a *App) closeDone() {
 }
 
 func (a *App) applyModel(id string) Cmd {
-	a.pinned = id
-	a.setPrimary(id)
-	run := a.run
-	if run == nil {
+	if a.run == nil {
+		a.draft.pin = id
 		return nil
 	}
-	ctx := a.ctx
-	return func() Msg {
-		if err := run.SetModel(ctx, id); err != nil {
-			return actionErrMsg{op: "model", err: err}
-		}
-		return nil
-	}
+	return a.onRun("model", func(ctx context.Context, run Runner) error { return run.SetModel(ctx, id) })
 }
 
 func (a *App) applyAutoModel() Cmd {
-	a.pinned = ""
-	run := a.run
-	if run == nil {
+	if a.run == nil {
+		a.draft.pin = ""
 		return nil
 	}
-	ctx := a.ctx
-	return func() Msg {
-		if err := run.Unpin(ctx); err != nil {
-			return actionErrMsg{op: "unpin", err: err}
-		}
-		return nil
-	}
+	return a.onRun("unpin", func(ctx context.Context, run Runner) error { return run.Unpin(ctx) })
 }
 
 func (a *App) cycleModel(delta int) Cmd {
@@ -341,8 +331,9 @@ func (a *App) cycleModel(delta int) Cmd {
 		return nil
 	}
 	index := 0
+	current := a.modelStatus().Current
 	for i, id := range ids {
-		if id == a.model {
+		if id == current {
 			index = i
 			break
 		}
@@ -535,4 +526,31 @@ func defaultBranch(ctx context.Context, cwd string) string {
 type filesMsg struct {
 	files []string
 	err   error
+}
+
+// letGo keeps the choices of the run the App lets go of for the next one.
+func (a *App) letGo() {
+	if a.run == nil {
+		return
+	}
+	status := a.run.Activity().Models
+	a.draft = draftModels{pin: status.Pinned, model: status.Current}
+	if status.EffortSet {
+		a.draft.effort = status.Effort
+	}
+}
+
+// redrawMsg asks for the screen again, after the run took a change that it
+// may announce later or not at all.
+type redrawMsg struct{}
+
+// onRun has the run take a change beside the loop, then the screen shows it.
+func (a *App) onRun(op string, do func(ctx context.Context, run Runner) error) Cmd {
+	run, ctx := a.run, a.ctx
+	return func() Msg {
+		if err := do(ctx, run); err != nil {
+			return actionErrMsg{op: op, err: err}
+		}
+		return redrawMsg{}
+	}
 }

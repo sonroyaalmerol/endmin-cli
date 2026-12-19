@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -229,7 +230,8 @@ func (a *App) primaryModel() string {
 func (a *App) modelSelectorItems() []DialogItem {
 	rows := a.modelRows()
 	saved, savedEffort := listedEffort(a.efforts, strings.TrimSpace(a.primaryModel()))
-	pinned, _ := listedEffort(a.efforts, a.pinned)
+	status := a.modelStatus()
+	pinned, _ := listedEffort(a.efforts, status.Pinned)
 	accountLabels := map[string]string{}
 	items := make([]DialogItem, 0, len(rows)+1)
 	if len(rows) > 0 {
@@ -237,7 +239,7 @@ func (a *App) modelSelectorItems() []DialogItem {
 			ID:      autoModelID,
 			Label:   autoModelLabel,
 			Doc:     autoModelDoc,
-			Current: a.pinned == "",
+			Current: status.Pinned == "",
 			Search:  autoModelLabel + " " + autoModelDoc,
 		})
 	}
@@ -333,7 +335,7 @@ func (a *App) loadModels() Cmd {
 	svc := a.opts.Config
 	pin := strings.TrimSpace(a.primaryModel())
 	if pin == "" {
-		pin = a.model
+		pin = a.modelStatus().Current
 	}
 	ctx := a.ctx
 	return func() Msg {
@@ -401,4 +403,28 @@ type modelsMsg struct {
 	rows    []modelRow
 	efforts map[string][]string
 	err     error
+}
+
+// draftModels are the choices for a run not started yet. A run that ends
+// hands its own back, so that the next one starts where it left off.
+type draftModels struct {
+	pin, effort string
+	// model is what a run was last on, when the settings name none.
+	model string
+}
+
+func (a *App) modelStatus() core.ModelStatus {
+	if a.run != nil {
+		return a.activity().Models
+	}
+	status := core.ModelStatus{Pinned: a.draft.pin, Effort: a.draft.effort}
+	status.Primary = cmp.Or(status.Pinned, a.primaryModel(), a.draft.model)
+	status.Current = status.Primary
+	if status.Effort == "" {
+		status.Effort = a.settingValue("default.effort")
+	}
+	if a.opts.Backend != nil {
+		status.Accounts = a.opts.Backend.Accounts()
+	}
+	return status
 }

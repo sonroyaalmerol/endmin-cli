@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
@@ -80,19 +79,12 @@ func (s *Screens) Open(begin view.Begin, viewer preview.Viewer) (screen *Screen,
 
 func (s *Screens) begin(begin view.Begin) Options {
 	options := s.options
+	// The model and the effort are not taken from the settings here: a run
+	// that is given none follows the settings as they are when it works.
 	if options.Config != nil {
-		if slots, err := options.Config.Chains(); err == nil {
-			for _, slot := range slots {
-				if slot.Name == spec.Primary.String() && len(slot.List) > 0 {
-					options.Model = slot.List[0]
-				}
-			}
-		}
 		if entries, err := options.Config.Settings(); err == nil {
 			for _, entry := range entries {
 				switch entry.Key {
-				case "default.effort":
-					options.Effort = entry.Value
 				case "add_dirs":
 					if err := json.Unmarshal([]byte(entry.Value), &options.AddDirs); err != nil {
 						options.AddDirs = nil

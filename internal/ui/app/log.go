@@ -118,6 +118,12 @@ func (l *Log) Clear() {
 // SetModelContext says which model is at work, and which leads.
 func (l *Log) SetModelContext(model, primary string) { l.model, l.primary = model, primary }
 
+// SetModel says which model is at work.
+func (l *Log) SetModel(model string) { l.model = model }
+
+// SetPrimary says which model leads.
+func (l *Log) SetPrimary(primary string) { l.primary = primary }
+
 func (l *Log) PushUser(text string) { l.said(view.Node{Kind: view.Message, Text: text}) }
 
 func (l *Log) PushNotice(level, text string) {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/clock"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
@@ -85,17 +86,17 @@ type runState struct {
 }
 
 type modelState struct {
-	model         string
-	primary       string
-	pinned        string
+	draft draftModels
+	// logModel and logModels are which model wrote what came last, by
+	// session, for the log to say; modelStatus is which is on now.
+	logModel      string
+	logModels     map[string]string
 	models        []core.Model
 	rows          []modelRow
 	modelsGen     int
 	modelsLoading bool
 	modelsErr     error
-	sessionModels map[string]string
 	activeSession string
-	effort        string
 	scopedName    string
 }
 
@@ -125,18 +126,24 @@ type App struct {
 	cancel   context.CancelFunc
 	now      func() time.Time
 	files    []string
-	branch   string
-	stage    string
-	// workflow is the type the session runs, or will start in; workflowPick
-	// is set when the user chose it for the session not started yet.
-	workflow       string
-	workflowPick   string
-	quota          []core.Quota
-	efforts        map[string][]string
-	quotaWarned    map[string]int
-	quotaKey       string
-	workerModel    string
-	accountChoice  map[string]string
+	// branch is the git branch of the folder as last read, at branchAt;
+	// branchReading is set while it is read again.
+	branch        string
+	branchAt      time.Time
+	branchReading bool
+	// workflowPick is the type chosen for the session not started yet;
+	// widgetsOf is the type the status lines and widgets came from.
+	workflowPick string
+	widgetsOf    string
+	quota        []core.Quota
+	efforts      map[string][]string
+	quotaWarned  map[string]int
+	quotaKey     string
+	// painted is the run's activity while a paint reads it.
+	painted *core.Activity
+	// tick is the time of the last paint, and when the screen next reads
+	// differently by time alone.
+	tick           clock.Frame
 	commandCache   []command
 	commandOptions []view.Option
 	skillsKey      string
@@ -166,12 +173,8 @@ func New(ctx context.Context, opts Options) *App {
 		return core.SkillCommands(agentDir, cwd, nil)
 	}
 	a.screen.init()
-	a.model, a.primary, a.effort = opts.Model, opts.Model, opts.Effort
-	if a.pinned = opts.Pin; a.pinned != "" {
-		a.model, a.primary = a.pinned, a.pinned
-	}
-	a.statuses, a.widgets, a.sessionModels = map[string]string{}, map[string][]string{}, map[string]string{}
-	a.accountChoice = map[string]string{}
+	a.draft = draftModels{pin: opts.Pin, effort: opts.Effort, model: opts.Model}
+	a.statuses, a.widgets, a.logModels = map[string]string{}, map[string][]string{}, map[string]string{}
 	a.ctx, a.cancel = context.WithCancel(ctx)
 	if a.opts.Files == nil {
 		a.opts.Files = defaultFiles
@@ -186,7 +189,9 @@ func New(ctx context.Context, opts Options) *App {
 	a.enter(a.opts.Cwd, a.opts.AddDirs)
 	a.resetWorkflow()
 	a.setMouse(a.settingValue("tui.mouse") != "off")
-	a.tr.SetModelContext(a.model, a.primary)
+	status := a.modelStatus()
+	a.logModel = status.Current
+	a.tr.SetModelContext(status.Current, status.Primary)
 	return a
 }
 
@@ -197,7 +202,7 @@ func (a *App) enter(cwd string, addDirs []string) {
 	}
 	a.opts.AddDirs = addDirs
 	a.invalidateSkills()
-	a.branch = a.opts.Branch(a.parent, a.opts.Cwd)
+	a.branch, a.branchAt = a.opts.Branch(a.parent, a.opts.Cwd), a.currentTime()
 	a.tr.cwd, a.tr.home = a.opts.Cwd, a.opts.Home
 }
 
@@ -303,6 +308,12 @@ func (a *App) update(msg Msg) Cmd {
 		a.restoreQueue(msg.queue)
 	case actionErrMsg:
 		a.notice("error", msg.op+": "+msg.err.Error())
+	case redrawMsg, tickMsg:
+	case branchMsg:
+		a.branchReading = false
+		if msg.cwd == a.opts.Cwd {
+			a.branch = msg.branch
+		}
 	case statusPollMsg:
 		if msg.gen == a.gen {
 			return a.statusPolled()
@@ -341,6 +352,7 @@ func (a *App) update(msg Msg) Cmd {
 }
 
 func (a *App) forgetRun() {
+	a.letGo()
 	a.listening = false
 	a.releaseStream(a.sub)
 	a.sub, a.run = nil, nil
@@ -517,7 +529,7 @@ func (a *App) newSession() Cmd {
 }
 
 func (a *App) sessionInfo() string {
-	lines := []string{"workflow: " + workflowTitleOf(a.workflow)}
+	lines := []string{"workflow: " + workflowTitleOf(a.workflowName())}
 	add := func(name, value string) {
 		if value != "" {
 			lines = append(lines, name+": "+value)
@@ -537,7 +549,8 @@ func (a *App) sessionInfo() string {
 		add("run", checkpoint.WorkflowRunID+" stage "+itoa(checkpoint.Stage))
 	}
 	add("agent session", checkpoint.SessionID)
-	add("model", strings.Trim(a.model+" • "+a.effort, " •"))
+	status := a.modelStatus()
+	add("model", strings.Trim(status.Current+" • "+status.Effort, " •"))
 	return strings.Join(lines, "\n")
 }
 

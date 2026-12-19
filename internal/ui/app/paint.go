@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/clock"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
@@ -71,6 +72,12 @@ func (s *screen) take() []view.Patch {
 
 // paint brings the screen in line with the state.
 func (a *App) paint() {
+	if a.run != nil {
+		activity := a.run.Activity()
+		a.painted = &activity
+		defer func() { a.painted = nil }()
+	}
+	a.tick = clock.Frame{Now: a.currentTime(), Last: a.tick.Now}
 	a.put(view.Top, a.headNodes()...)
 	a.put(view.Aside, a.asideNodes()...)
 	doing := a.doingNodes()
@@ -90,7 +97,7 @@ func (a *App) paint() {
 	case a.metricsPage != nil:
 		page = a.metricsPage.nodes()
 	case a.usagePage != nil:
-		page = a.usagePage.nodes(a.currentTime())
+		page = a.usagePage.nodes(&a.tick, a.usageInUse())
 	}
 	a.put(view.Page, page...)
 	if keys := a.screenKeys(); !slices.Equal(keys, a.scr.Keys) {
@@ -250,27 +257,32 @@ func (a *App) suggest(query string) {
 func (a *App) footNodes() []view.Node {
 	activity := a.activity()
 	place := view.Node{Kind: view.Row}
-	if a.workflow != "" {
+	if workflow := a.workflowName(); workflow != "" {
 		tone := view.Accent
-		if a.workflow == opsWorkflow {
+		if workflow == opsWorkflow {
 			// Ops works on live systems, so it stands out.
 			tone = view.Warning
 		}
-		place.Children = append(place.Children, text(tone, workflowMark+workflowTitleOf(a.workflow)))
+		place.Children = append(place.Children, text(tone, workflowMark+workflowTitleOf(workflow)))
 	}
 	where := shortenHome(a.opts.Cwd, a.opts.Home)
+	a.tick.At(a.branchAt.Add(branchEvery))
 	if a.branch != "" {
 		where += " (" + a.branch + ")"
 	}
 	place.Children = append(place.Children, text(view.Muted, where))
-	if a.stage != "" {
-		place.Children = append(place.Children, text(view.Muted, "• "+a.stage))
+	if stage := a.stage(); stage != "" {
+		place.Children = append(place.Children, text(view.Muted, "• "+stage))
 	}
 	for _, spans := range a.quotaSpans() {
 		place.Children = append(place.Children, view.Node{Kind: view.Text, Spans: spans, End: true, Do: "/usage"})
 	}
 
 	usage := activity.Usage
+	status := a.modelStatus()
+	if a.run == nil && a.opts.Backend != nil {
+		usage.Window = a.opts.Backend.ContextWindow(status.Current)
+	}
 	about := ""
 	if usage.Estimated {
 		about = "~"
@@ -286,15 +298,15 @@ func (a *App) footNodes() []view.Node {
 	if activity.Cache.Cold {
 		used.Children = append(used.Children, text(view.Warning, "cache cold"))
 	}
-	model := modelName(a.model)
-	if !sameModel(a.model, a.primary) {
+	model := modelName(status.Current)
+	if !sameModel(status.Current, status.Primary) {
 		model = "stage " + model
 	}
-	if a.effort != "" {
-		model += " • " + a.effort
+	if status.Effort != "" {
+		model += " • " + status.Effort
 	}
-	model += a.accountFootSuffix()
-	if a.model == "" && a.modelStep() != "" {
+	model += a.accountFootSuffix(status.Current)
+	if status.Current == "" && a.modelStep() != "" {
 		used.Children = append(used.Children, view.Node{Kind: view.Text, Text: "no AI model yet · /setup", Tone: view.Warning, End: true, Do: "/setup"})
 	} else {
 		used.Children = append(used.Children, view.Node{Kind: view.Text, Text: model, Tone: view.Dim, End: true, Do: "/model"})
@@ -331,15 +343,19 @@ func contextNode(usage core.Usage, about string) view.Node {
 // quotaSpans say in plain words what each plan in use has left: the limit
 // closest to running out, or the credit left. Each opens the usage page.
 func (a *App) quotaSpans() [][]view.Span {
+	if len(a.quota) == 0 {
+		return nil
+	}
 	var out [][]view.Span
 	var seen []string
-	now := a.currentTime()
+	models := a.quotaModels()
 	for _, quota := range a.quota {
-		if slices.Contains(seen, quota.Group) {
+		// What was fetched for a model no longer in use waits for no answer.
+		if slices.Contains(seen, quota.Group) || quota.Model != "" && !slices.Contains(models, quota.Model) {
 			continue
 		}
 		seen = append(seen, quota.Group)
-		if spans := quotaSummary(quota, now); spans != nil {
+		if spans := quotaSummary(quota, &a.tick); spans != nil {
 			out = append(out, spans)
 		}
 	}
@@ -347,8 +363,9 @@ func (a *App) quotaSpans() [][]view.Span {
 }
 
 // quotaSummary reads like "Claude OAuth: 54% of weekly limit used · resets
-// Fri" or "DeepSeek: $3.36 credit left".
-func quotaSummary(quota core.Quota, now time.Time) []view.Span {
+// in 2h 13m" or "DeepSeek: $3.36 credit left". A limit whose reset went by
+// reads as refilled until the provider says more.
+func quotaSummary(quota core.Quota, c *clock.Frame) []view.Span {
 	pool := quotaPool(quota.Group)
 	if len(quota.Buckets) == 0 {
 		if quota.Balance == nil {
@@ -360,7 +377,11 @@ func quotaSummary(quota core.Quota, now time.Time) []view.Span {
 		}
 		return []view.Span{{Text: pool + ": ", Tone: view.Dim}, {Text: money(quota.Balance.Amount, quota.Balance.Currency) + " credit left", Tone: tone}}
 	}
-	worst := slices.MaxFunc(quota.Buckets, func(x, y agent.QuotaBucket) int { return quotaUsed(x) - quotaUsed(y) })
+	buckets := make([]agent.QuotaBucket, len(quota.Buckets))
+	for i, bucket := range quota.Buckets {
+		buckets[i] = refilled(bucket, c)
+	}
+	worst := slices.MaxFunc(buckets, func(x, y agent.QuotaBucket) int { return quotaUsed(x) - quotaUsed(y) })
 	used := quotaUsed(worst)
 	tone := usedTone(used)
 	if tone == view.Accent {
@@ -371,14 +392,26 @@ func quotaSummary(quota core.Quota, now time.Time) []view.Span {
 		limit = worst.Scope + " " + limit
 	}
 	spans := []view.Span{{Text: pool + ": ", Tone: view.Dim}, {Text: fmt.Sprintf("%d%% of %s used", used, limit), Tone: tone}}
-	if !worst.Reset.IsZero() && worst.Reset.After(now) {
-		when := quotaResetTime(worst.Reset, now)
-		if wait := worst.Reset.Sub(now); wait < 24*time.Hour {
-			when = "in " + span(wait)
+	if !worst.Reset.IsZero() {
+		when := quotaResetTime(worst.Reset, c.Now)
+		if worst.Reset.Sub(c.Now) < 24*time.Hour {
+			when = "in " + c.Until(worst.Reset)
+		} else {
+			c.At(worst.Reset.Add(-24 * time.Hour))
 		}
 		spans = append(spans, view.Span{Text: " · resets " + when, Tone: view.Dim})
 	}
 	return spans
+}
+
+// refilled is a bucket as it is now: one whose reset went by is empty again,
+// and the clock asks for what the provider says to it.
+func refilled(bucket agent.QuotaBucket, c *clock.Frame) agent.QuotaBucket {
+	if bucket.Reset.IsZero() || !c.Passed(bucket.Reset) {
+		return bucket
+	}
+	bucket.Remaining, bucket.Used, bucket.Reset = 1, 0, time.Time{}
+	return bucket
 }
 
 // sameModel says whether two names are of one model, or one is not known.
