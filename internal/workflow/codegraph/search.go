@@ -447,13 +447,13 @@ func refine(units map[string]*unit) (map[sitePos][]string, bool) {
 		if !parsed {
 			continue
 		}
-		info := &types.Info{
+		typeInfo := &types.Info{
 			Selections: map[*ast.SelectorExpr]*types.Selection{},
 			Uses:       map[*ast.Ident]types.Object{},
 		}
 		importer := &sourceImporter{fset: fset, files: groups, cache: map[string]*types.Package{}, busy: map[string]bool{}}
 		conf := types.Config{Importer: importer, Error: func(error) {}, DisableUnusedImportCheck: true, FakeImportC: true}
-		checkedPkg, err := conf.Check(pkg, fset, files, info)
+		checkedPkg, err := conf.Check(pkg, fset, files, typeInfo)
 		if checkedPkg == nil {
 			continue
 		}
@@ -472,7 +472,7 @@ func refine(units map[string]*unit) (map[sitePos][]string, bool) {
 				if sel == nil {
 					return true
 				}
-				selection := info.Selections[sel]
+				selection := typeInfo.Selections[sel]
 				if selection == nil {
 					return true
 				}

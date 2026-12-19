@@ -112,11 +112,11 @@ func (f *VFS) Stored(prefix string) ([]VFSEntry, error) {
 	var out []VFSEntry
 	err = f.db.View(func(tx *base.Tx) error {
 		return tx.Scan(VFSBucket, key, func(k string, value []byte) error {
-			data, perm, mtime, err := decodeValue(value)
+			contents, perm, mtime, err := decodeValue(value)
 			if err != nil {
 				return err
 			}
-			out = append(out, VFSEntry{Path: k, Data: data, Mode: perm, MTime: mtime})
+			out = append(out, VFSEntry{Path: k, Data: contents, Mode: perm, MTime: mtime})
 			return nil
 		})
 	})
@@ -360,11 +360,11 @@ func (f *VFS) readKey(key string) ([]byte, error) {
 		if !ok {
 			return nil
 		}
-		data, _, _, err := decodeValue(value)
+		fileBytes, _, _, err := decodeValue(value)
 		if err != nil {
 			return err
 		}
-		out = data
+		out = fileBytes
 		found = true
 		return nil
 	})
@@ -401,11 +401,11 @@ func (f *VFS) statKey(key string) (fs.FileInfo, error) {
 		return nil, err
 	}
 	if found {
-		data, perm, mtime, err := decodeValue(value)
+		contents, perm, mtime, err := decodeValue(value)
 		if err != nil {
 			return nil, err
 		}
-		return newFileInfo(name, int64(len(data)), perm, mtime), nil
+		return newFileInfo(name, int64(len(contents)), perm, mtime), nil
 	}
 	children, err := f.children(key)
 	if err != nil {
@@ -457,11 +457,11 @@ func (f *VFS) children(key string) (map[string]fs.FileInfo, error) {
 			if existing, ok := out[name]; ok && existing.IsDir() {
 				return nil
 			}
-			data, perm, mtime, err := decodeValue(value)
+			contents, perm, mtime, err := decodeValue(value)
 			if err != nil {
 				return err
 			}
-			out[name] = newFileInfo(name, int64(len(data)), perm, mtime)
+			out[name] = newFileInfo(name, int64(len(contents)), perm, mtime)
 			return nil
 		})
 	})
