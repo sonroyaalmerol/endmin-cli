@@ -94,13 +94,13 @@ func (a *App) restoreRun(run core.StoredRun) Cmd {
 // on without it.
 func (a *App) attachRun(runID string) Cmd {
 	attacher := a.opts.Backend
-	var info core.RunInfo
+	var runInfo core.RunInfo
 	for _, state := range attacher.Live() {
 		if state.RunID == runID {
-			info = state.Info
+			runInfo = state.Info
 		}
 	}
-	return a.followRun(info, "", func(ctx context.Context) (Runner, error) {
+	return a.followRun(runInfo, "", func(ctx context.Context) (Runner, error) {
 		return attacher.Attach(ctx, runID)
 	})
 }

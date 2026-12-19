@@ -57,16 +57,16 @@ func cellBox(w, h int) (cols, rows int) {
 // kittyTransmit sends the image and a virtual placement of cols by rows
 // cells, which placeholder cells then show.
 func kittyTransmit(id uint32, img picture, cols, rows int) string {
-	data := img.Data
+	imageBytes := img.Data
 	if img.MediaType != "image/png" {
 		if decoded, _, err := image.Decode(bytes.NewReader(img.Data)); err == nil {
 			var buf bytes.Buffer
 			if err := png.Encode(&buf, decoded); err == nil {
-				data = buf.Bytes()
+				imageBytes = buf.Bytes()
 			}
 		}
 	}
-	payload := base64.StdEncoding.EncodeToString(data)
+	payload := base64.StdEncoding.EncodeToString(imageBytes)
 	var out base.TextBuffer
 	for i := 0; i < len(payload); i += kittyChunk {
 		end := min(i+kittyChunk, len(payload))

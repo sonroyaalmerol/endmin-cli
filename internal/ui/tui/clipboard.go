@@ -39,11 +39,11 @@ func readClipboard(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, clipboardWait)
 		defer cancel()
-		data, text, err := clipboardContent(ctx)
-		if err != nil || len(data) == 0 {
+		imageBytes, text, err := clipboardContent(ctx)
+		if err != nil || len(imageBytes) == 0 {
 			return clipboardMsg{text: text, err: err}
 		}
-		img, err := newPicture(data)
+		img, err := newPicture(imageBytes)
 		return clipboardMsg{img: img, err: err}
 	}
 }
@@ -143,8 +143,8 @@ func linuxClipboard(run func(name string, args ...string) []byte) ([]byte, strin
 	}
 	for _, kind := range []string{"image/png", "image/jpeg", "image/webp", "image/gif"} {
 		if has(kind) {
-			if data := read(kind); len(data) > 0 {
-				return data, "", nil
+			if pastedImage := read(kind); len(pastedImage) > 0 {
+				return pastedImage, "", nil
 			}
 		}
 	}

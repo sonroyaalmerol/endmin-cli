@@ -188,10 +188,10 @@ func (a *App) events(evs []core.Event) Cmd {
 }
 
 func (a *App) handleEvent(ev core.Event) {
-	data := decode(ev)
+	payload := decode(ev)
 	a.tr.SetModel(a.modelFor(ev.SessionID))
-	applyDecoded(a.tr, ev, data)
-	if value, ok := data.(core.ToolImagesData); ok && ev.Type == eventToolImages {
+	applyDecoded(a.tr, ev, payload)
+	if value, ok := payload.(core.ToolImagesData); ok && ev.Type == eventToolImages {
 		for _, sent := range value.Images {
 			if img, err := llm.DecodeImage(sent.MediaType, sent.Data); err == nil {
 				a.tr.PushImage(img, "from "+value.Tool)
@@ -200,7 +200,7 @@ func (a *App) handleEvent(ev core.Event) {
 	}
 	switch ev.Type {
 	case eventTurnStart:
-		if value, ok := data.(turnStartData); ok && value.Model != "" {
+		if value, ok := payload.(turnStartData); ok && value.Model != "" {
 			a.applyActiveModel(ev.SessionID, value.Model)
 		}
 		a.startPend = false
@@ -209,11 +209,11 @@ func (a *App) handleEvent(ev core.Event) {
 		// gap closes without a flicker: workStart stays untouched.
 		a.clearTransition()
 	case eventQueueUpdate:
-		if value, ok := data.(queueData); ok {
+		if value, ok := payload.(queueData); ok {
 			a.applyQueue(value)
 		}
 	case eventQueueRestored:
-		if value, ok := data.(queueData); ok {
+		if value, ok := payload.(queueData); ok {
 			a.restoreQueue(value)
 		}
 	case eventTurnEnd:
@@ -224,36 +224,36 @@ func (a *App) handleEvent(ev core.Event) {
 	case eventError:
 		a.clearTransition()
 	case eventModelUpdate:
-		if value, ok := data.(modelUpdateData); ok && value.Model != "" {
+		if value, ok := payload.(modelUpdateData); ok && value.Model != "" {
 			a.applyActiveModel(ev.SessionID, value.Model)
 		}
 	case eventAccountUpdate:
-		if value, ok := data.(accountUpdateData); ok && value.Provider != "" && value.Reason != "" {
+		if value, ok := payload.(accountUpdateData); ok && value.Provider != "" && value.Reason != "" {
 			a.notice(levelInfo, fmt.Sprintf("switched %s account %s → %s: %s", value.Provider, value.From, value.Account, value.Reason))
 		}
 	case eventWorkflowUpdate:
-		if value, ok := data.(workflowUpdateData); ok && value.Name != "" {
+		if value, ok := payload.(workflowUpdateData); ok && value.Name != "" {
 			a.applyWorkflow(value)
 		}
 	case eventPermissionRequest:
-		if value, ok := data.(permissionPromptData); ok {
+		if value, ok := payload.(permissionPromptData); ok {
 			a.queuePermission(value)
 		}
 	case eventPermissionResolved:
-		if value, ok := data.(permissionResolvedData); ok {
+		if value, ok := payload.(permissionResolvedData); ok {
 			a.resolvePermission(value.RequestID)
 		}
 	case eventUIResolved:
-		if value, ok := data.(uiResolvedData); ok {
+		if value, ok := payload.(uiResolvedData); ok {
 			a.dropUI(value.RequestID)
 		}
 	case eventUIRequest:
-		if value, ok := data.(uiRequestData); ok {
+		if value, ok := payload.(uiRequestData); ok {
 			a.queueUI(value)
 		}
 		a.clearTransition()
 	case eventTransition:
-		value, ok := data.(transitionData)
+		value, ok := payload.(transitionData)
 		if !ok {
 			return
 		}
@@ -262,7 +262,7 @@ func (a *App) handleEvent(ev core.Event) {
 			a.transitioning, a.transitionLabel = true, value.Label
 		}
 	case eventUIStatus:
-		if value, ok := data.(statusData); ok {
+		if value, ok := payload.(statusData); ok {
 			if value.Key == "" {
 				return
 			}
@@ -273,7 +273,7 @@ func (a *App) handleEvent(ev core.Event) {
 			a.statuses[value.Key] = value.Text
 		}
 	case eventUIWidget:
-		if value, ok := data.(widgetData); ok {
+		if value, ok := payload.(widgetData); ok {
 			if value.Key == "" {
 				return
 			}

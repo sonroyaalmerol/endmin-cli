@@ -499,16 +499,16 @@ func (i *NodeItem) chartRows(node view.Node, w int) []string {
 	room := max(w-label-value-3, 1)
 	rows := make([]string, 0, len(node.Points))
 	for _, point := range node.Points {
-		bar := 0
+		barWidth := 0
 		if most > 0 {
-			bar = int(point.Value / most * float64(room))
+			barWidth = int(point.Value / most * float64(room))
 		}
-		if bar == 0 && point.Value > 0 {
-			bar = 1
+		if barWidth == 0 && point.Value > 0 {
+			barWidth = 1
 		}
 		name := Fit(point.Label, label)
 		name += strings.Repeat(" ", max(label-ansi.StringWidth(name), 0))
-		rows = append(rows, Fit(i.common.toneStyle(view.Muted).Render(name)+" "+i.common.toneStyle(view.Accent).Render(strings.Repeat("█", bar))+" "+i.common.toneStyle(view.Plain).Render(point.Text), w))
+		rows = append(rows, Fit(i.common.toneStyle(view.Muted).Render(name)+" "+i.common.toneStyle(view.Accent).Render(strings.Repeat("█", barWidth))+" "+i.common.toneStyle(view.Plain).Render(point.Text), w))
 	}
 	return rows
 }
@@ -536,8 +536,8 @@ func (i *NodeItem) meterRows(node view.Node, w int) []string {
 	}
 	name := Fit(node.Label, label)
 	name += strings.Repeat(" ", max(label-ansi.StringWidth(name), 0))
-	bar := c.toneStyle(tone).Render(strings.Repeat("█", filled)) + c.toneStyle(view.Dim).Render(strings.Repeat("░", room-filled))
-	rows := []string{Fit(c.toneStyle(view.Muted).Render(name)+bar+" "+c.toneStyle(view.Plain).Render(node.Text), w)}
+	meter := c.toneStyle(tone).Render(strings.Repeat("█", filled)) + c.toneStyle(view.Dim).Render(strings.Repeat("░", room-filled))
+	rows := []string{Fit(c.toneStyle(view.Muted).Render(name)+meter+" "+c.toneStyle(view.Plain).Render(node.Text), w)}
 	if node.Detail != "" {
 		indent := strings.Repeat(" ", label)
 		for _, line := range WrapRows(ansi.Wrap(node.Detail, max(w-label, 1), ""), max(w-label, 1)) {
