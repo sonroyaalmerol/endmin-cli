@@ -435,7 +435,7 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 
 func callBridgeTool(t *testing.T, host *Host, tool string, args map[string]any) (testkit.BridgeResult, error) {
 	t.Helper()
-	return testkit.CallBridge(t.Context(), host.bridge.path, host.bridge.token, tool, args)
+	return testkit.CallBridge(t.Context(), host.bridge.Path, host.bridge.Token, tool, args)
 }
 
 func TestBridgeShellGuardMode(t *testing.T) {

@@ -8,11 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/endpoint"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
@@ -29,42 +30,26 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 )
 
-// closeListener releases the listener and, on Unix, the private directory that
-// held the socket inode. Loopback TCP bridges have no directory of their own.
-func (b *bridge) closeListener() error {
-	var err error
-	if b.ln != nil {
-		err = errors.Join(err, base.IgnoreClosed(b.ln.Close()))
-	}
-	if b.dir != "" {
-		err = errors.Join(err, os.RemoveAll(b.dir))
-	}
-	return err
-}
-
 // bridge serves tools to an agent process, which reaches them through the
 // mcp-bridge subcommand and a private socket.
 type bridge struct {
 	host  *Host
 	name  string // the MCP server's name, as the agent knows it
 	tools mcp.Handler
-	dir   string
-	path  string
-	token string
-	ln    net.Listener
-	once  sync.Once
-	wg    sync.WaitGroup
+	*endpoint.Endpoint
+	once sync.Once
+	wg   sync.WaitGroup
 	// hangUp ends the connections: an agent keeps its own open for as long as
 	// it lives, and close must not wait for that.
 	hangUp context.CancelFunc
 }
 
 func newBridge(ctx context.Context, host *Host, name string, tools mcp.Handler) (*bridge, error) {
-	b, err := listenBridge()
+	listener, err := endpoint.Listen()
 	if err != nil {
 		return nil, err
 	}
-	b.host, b.name, b.tools = host, name, tools
+	b := &bridge{Endpoint: listener, host: host, name: name, tools: tools}
 	ctx, b.hangUp = context.WithCancel(ctx)
 	b.wg.Go(func() {
 		b.serve(ctx)
@@ -74,7 +59,7 @@ func newBridge(ctx context.Context, host *Host, name string, tools mcp.Handler) 
 
 func (b *bridge) serve(ctx context.Context) {
 	for {
-		conn, err := b.ln.Accept()
+		conn, err := b.Accept()
 		if err != nil {
 			if acceptErr := base.IgnoreClosed(err); acceptErr != nil {
 				b.host.log.Debug("workflow: bridge accept", "error", acceptErr)
@@ -110,7 +95,7 @@ func (b *bridge) handle(ctx context.Context, conn net.Conn) {
 	if scoped {
 		stage, err = strconv.Atoi(scope)
 	}
-	if token != b.token || err != nil || scoped && !workflow.ValidStage(stage) {
+	if token != b.Token || err != nil || scoped && !workflow.ValidStage(stage) {
 		b.host.emit(EventBridgeReject, "", map[string]any{"reason": ErrBridgeToken.Error()})
 		return
 	}
@@ -128,13 +113,13 @@ func (b *bridge) server() acp.McpServer {
 // private bridge connection so concurrent sessions get independent lists.
 // The stage only narrows discovery. Call permissions still use the live host.
 func (b *bridge) stageServer(stage int) acp.McpServer {
-	token := b.token
+	token := b.Token
 	if workflow.ValidStage(stage) {
 		token += ":" + strconv.Itoa(stage)
 	}
 	command := b.host.opts.BridgeCommand
 	args := append([]string(nil), command.Args...)
-	args = append(args, BridgeSocketArg, b.path)
+	args = append(args, BridgeSocketArg, b.Path)
 	env := []acp.EnvVar{{Name: BridgeTokenEnv, Value: token}}
 	for _, entry := range command.Env {
 		name, value, ok := strings.Cut(entry, "=")
@@ -150,7 +135,7 @@ func (b *bridge) close(ctx context.Context) error {
 	var err error
 	b.once.Do(func() {
 		b.hangUp()
-		err = errors.Join(err, b.closeListener())
+		err = errors.Join(err, b.Endpoint.Close())
 		done := make(chan struct{})
 		go func() {
 			b.wg.Wait()

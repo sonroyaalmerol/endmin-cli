@@ -1,10 +1,9 @@
 //go:build unix
 
-package core
+package endpoint
 
 import (
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,10 +13,10 @@ import (
 // of it by path, such as pkill -f /tmp/endmin-cli, spares the bridges.
 const bridgeDirPattern = "endmin-tools-"
 
-// listenBridge creates a Unix domain socket inside a private temporary
+// listen creates a Unix domain socket inside a private temporary
 // directory. Filesystem permissions (0o700 dir) are the only access control
 // needed, so the token is generated but the path check is authoritative.
-func listenBridge() (*bridge, error) {
+func listen(token string) (*Endpoint, error) {
 	dir, err := os.MkdirTemp("", bridgeDirPattern)
 	if err != nil {
 		return nil, err
@@ -25,14 +24,10 @@ func listenBridge() (*bridge, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, errors.Join(err, os.RemoveAll(dir))
 	}
-	token, err := base.RandomHex(16)
-	if err != nil {
-		return nil, errors.Join(err, os.RemoveAll(dir))
-	}
 	path := filepath.Join(dir, "bridge.sock")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		return nil, errors.Join(err, os.RemoveAll(dir))
 	}
-	return &bridge{dir: dir, path: path, token: token, ln: ln}, nil
+	return &Endpoint{dir: dir, Path: path, Token: token, Listener: ln}, nil
 }

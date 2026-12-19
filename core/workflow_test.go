@@ -120,8 +120,8 @@ func TestFullRunStageOrder(t *testing.T) {
 	}
 	f := newFixture(t, func(opts *Options) { opts.Events = sink })
 	host := f.host
-	socket := host.bridge.path
-	token := host.bridge.token
+	socket := host.bridge.Path
+	token := host.bridge.Token
 	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
 		text := testkit.PromptText(prompt)
 		switch {
@@ -298,7 +298,7 @@ func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
 	host.SetActive([]string{"read"})
-	result, err := testkit.CallBridge(context.Background(), host.bridge.path, host.bridge.token, "workflow_handoff", map[string]any{"markdown": "x", "outcome": "advance"})
+	result, err := testkit.CallBridge(context.Background(), host.bridge.Path, host.bridge.Token, "workflow_handoff", map[string]any{"markdown": "x", "outcome": "advance"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		network = "tcp"
 	}
-	conn, err := net.Dial(network, host.bridge.path)
+	conn, err := net.Dial(network, host.bridge.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	mounted := mountedReads(t, f.host.Cwd(), toolloop.WithMount(store.RunDir(marker.ID), sub), runFiles)
 	for index, path := range paths {
 		want := wants[index]
-		bridge, err := testkit.CallBridge(context.Background(), f.host.bridge.path, f.host.bridge.token, "workflow_read", map[string]any{"path": path})
+		bridge, err := testkit.CallBridge(context.Background(), f.host.bridge.Path, f.host.bridge.Token, "workflow_read", map[string]any{"path": path})
 		if err != nil {
 			t.Fatal(err)
 		}

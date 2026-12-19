@@ -135,7 +135,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 				t.Fatal("AGY signature list points at the wrong server")
 			}
 			var dialer net.Dialer
-			conn, err := dialer.DialContext(t.Context(), base.BridgeNetwork(h.bridge.path), h.bridge.path)
+			conn, err := dialer.DialContext(t.Context(), base.BridgeNetwork(h.bridge.Path), h.bridge.Path)
 			if err != nil {
 				t.Fatal(err)
 			}
