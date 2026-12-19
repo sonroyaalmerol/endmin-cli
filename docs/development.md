@@ -2,13 +2,17 @@
 
 ## Packages
 
+**Prefer nested directories over flat directories.** Group related code by responsibility under the package that uses it. When several files share a name prefix, consider making that subject a package with its own tests. For example, `internal/ui/app/dashboard` owns the metrics display and `internal/ui/app/clock` schedules redraws.
+
 - **Public API**
   - `acp`: ACP transport, types, client handlers and process hosting.
+    - `internal/child` manages the agent subprocess and its descendants.
   - `agent`: per-session runtimes and backends (`acp`, `agy`, in-process `api`): prompt lifecycle, event bus, permission policy chain, file access confinement.
   - `core`: public embeddable API and workflow host: runs, events, steering, follow-ups, permissions, stage policy.
   - `core/rpc`: the JSON-RPC stdio server over a `core.Core`.
 - **Foundation**
   - `internal/base`: shared OS utilities: atomic files, locks, process trees, the embedded append-only store, scratch dirs, path and network guards.
+    - `argv` parses configured commands, `process` handles process trees and shutdown, and `sandbox` confines commands to a workspace.
   - `internal/base/cbor`: the one CBOR codec, for the protocol and saved runs.
   - `internal/spec`: stage graph, schemas, model config and ports. Standard library only.
     - `internal/spec/prompt`: every instruction a model reads, as templates that name the harness's facts instead of copying them. See Prompts.
@@ -19,10 +23,12 @@
   - `internal/llm/failover`: classifies model failures and walks a model chain past them.
   - `internal/llm/classifier`: small model questions that screen findings, route requests and judge stage output.
   - `internal/llm/mcp`: the MCP protocol: the server that offers tools to an agent process, the client connection that calls another server, and the tool types they exchange.
+    - `endpoint` owns the private listener for an agent connection.
   - `internal/llm/modelio`: the one gate everything a model reads passes, and the `Middleware` interface to add to it.
   - `internal/llm/metrics`: low-cardinality token, cost and runtime telemetry for model calls, with no dependency outside the standard library and `internal/spec`.
   - `internal/llm/modelsdev`: what models.dev publishes about each model: its name, context window, output limit, prices and what it can take in.
   - `internal/llm/toolloop`: the model's tool loop: its turns, tool calls, built-in file, shell and web tools, shell guards, history compaction and final submission.
+    - `guard` recommends dedicated tools and enforces shell approval rules.
   - `internal/settings`: settings store, provider catalog and the agy install lifecycle.
   - `internal/auth`: what the sign-ins share: the grant a browser sign-in leaves behind, and catching its redirect on the machine of the browser. The providers sign in under it: `anthropic`, `github`, `cloudflare`.
     - `internal/auth/anthropic`: Anthropic OAuth shaping and its sign-in.
@@ -34,6 +40,7 @@
     - `internal/edit/prosecheck`: checks documents, commit messages and pull request descriptions against the unslop and technical writing rules, makes the fixes that need no judgement, and decides whether a reviewer's rewrite is kept.
   - `internal/git`: every Git operation, running the git program when it is installed and go-git otherwise.
   - `internal/git/snapshots`: file snapshots for `/undo`, kept in bare repositories of its own under `<agentDir>/snapshots`.
+    - `plumb` implements low-level snapshot commands with go-git.
 - **Knowledge**
   - `internal/memory`: persistent user and repo memory: rules by category, topics, the run journal and its consolidator, and the compaction-surviving renderer.
     - `internal/memory/hindsight`: warn rules learned from tool-call outcomes without a model.
@@ -45,6 +52,7 @@
   - `internal/secrets`: the middleware that keeps secrets out of what models read, and the session's vault; `scan` finds strings that look like secrets.
 - **Operations**
   - `internal/ops/command`: running programs:
+    - `localshell` resolves the executable, arguments and dialect used for approval and execution.
     - `execrun`, processes on this machine.
     - `remote`, shell commands on a target, local or over ssh: profiles each target's OS, login shell, dialect (POSIX sh or PowerShell), sudo mode and installed tools; binds secrets on standard input; settles host keys, ssh passwords and sudo passwords with the user.
     - `shell`, which parses sh (with `mvdan.cc/sh`) and PowerShell (with the tree-sitter grammar) into syntax trees, walks every node, and turns a script into the programs it runs, also inside substitutions, loops, functions, `bash -c`, `eval`, here-documents piped into shells, `sudo`, `xargs` and `find -exec`. On that one list rest the strict read-only check of ops, the list of manuals a command needs, the shell guard, the discard guard, and `Assess`: a script's risk is the highest `risk.Level` of any part. Reading only is low; changes that stay in the project are medium, as `/undo` covers them; changes outside it, on live systems, or anything that cannot be read, such as a program named by a variable, are high; what may lose data or access for good is extreme. The bash tool of every workflow runs high and extreme commands only after the user agrees, with the level marked for `/afk`, and refuses them in a worker without a person to ask.
@@ -56,17 +64,22 @@
   - `internal/ops/kube/manifests`: Kubernetes manifest evaluation in process: strict YAML, kustomize and Helm builds, typed checks of built-in kinds, how Argo CD and Flux build a repository, and a server-side dry run.
 - **Storage**
   - `internal/storage`: keeps the files the harness writes from piling up: it compresses those that are done with and deletes the old ones.
+    - `sessions` stores, lists and repairs conversation journals.
     - `internal/storage/backup`: backups in repositories restic reads and writes too: scrypt keys, AES-256-CTR with Poly1305-AES, packs with zstd, and restic's format 2.
+      - `filesystem` provides local and SFTP access for backup and restore.
 - **Frontends**
   - `internal/ui/view`: the components, actions and patches a screen is made of, which is all the daemon and its frontends have in common.
   - `internal/ui/app`: what every frontend shows and what happens there, one `App` for each, with no drawing in it. A new feature of the UI goes here.
   - `internal/ui/tui`, `internal/ui/web`: the terminal and the browser, which draw components and know nothing of what they are about. Lint keeps them from importing anything that does.
+    - `internal/ui/tui/editor` opens drafts in an external editor.
   - `internal/ui/desktop`: reaches what the user has beside the terminal: their browser and their clipboard.
   - `internal/ui/daemon`: the daemon that serves screens to frontends; `wire` is its CBOR protocol, `client` a frontend's side of it. See [the daemon](daemon.md).
+    - `service` registers the daemon with the operating system.
   - `internal/ui/setup`: taking the user through what is missing, one question at a time; `steps` are the steps, and how git is signed in.
   - `internal/ui/preview`: showing what is being built wherever its viewer is.
 - **Workflow**
   - `internal/workflow`: workflows:
+    - `checks` detects project checks and compares their results across changes.
     - `adapter`, the contract between the host and a workflow type: `Type`, `Deps` and the `Driver` the host talks to.
     - `types/coding`, Research → Design → Plan → Execute over a Git repository. Its engine owns the tools, commands, stage transitions, the output judge, the discovery, implementation and refine workers, the worker briefs and the routing prompt.
     - `types/ops`, operating live systems, this machine or hosts over ssh. It has no stages and only puts the reusable pieces below together.
@@ -75,6 +88,7 @@
     - `frontend`, the rules that make models do frontend work the way a careful designer would.
     - `tools/toolkit`, turns a list of tools into a `Driver`, blocks agent tool kinds such as `bash` under any alias, and compacts command output; also the `secret_request` tool.
     - `tools/opstools`, read-only tools over `internal/ops/command/remote`: `ops_targets`, `ops_manual`, `ops_exec`, `kubectl_read`, `http_check`, `net_check`, `version_check`, `ops_wait`.
+      - `versions` compares image tags and Helm chart releases.
     - `tools/changeplan`, `change_plan`, the one path for changes: approval, step-by-step apply with checks, rollback, risk gate and audit log.
     - `tools/browser`, `browser`, a headless Chromium driven with Playwright (playwright-go) for the coding workflow's primary model and implementer: pages read as accessibility snapshots with refs to act on, actions answered with only what changed, console messages and screenshots; the driver and Chromium are downloaded once after the user agrees.
     - `tools/gitops`, changes to systems whose desired state is in Git: checkouts the harness owns, the coding file tools over them, manifest evaluation, and a push only after the user has seen the diff.
@@ -141,7 +155,7 @@ Every output should stay within 16 KiB, must be valid UTF-8, and must not be a t
 - **Principles.** `internal/guidance/principles` holds 11 principles, such as `fix-root-causes` and `test-behavior-not-implementation`. The user runs each one as a built-in skill named `principle-<name>`. The implementer's prompt lists the one-line rules of the principles for writing code, and the primary model's prompt lists those for planning and directing the work. `codecheck` flags the usual signs that a change breaks a principle: an assertion on an error's message, `any` or `interface{}` in new code, a silenced type checker, `recover()`, retries and sleeps outside tests, compatibility names such as `legacy` or `shim`, functions that take several booleans, and an else-if chain that grows to 4 branches. These findings are candidates and never block. Verify gives each candidate to the reviewer with the full text of its principle. The reviewer asks for changes only where the text says the code breaks the principle, and a confirmed finding sends the run back to Execute. When Verify sends a run back a second time, the message includes the full text of `attack-the-premise`.
 - **Rules for prose.** Documents, commit messages and pull request descriptions follow two built-in skills. `/unslop` holds the rules in `internal/edit/prosecheck/rules.md`, numbered by the ids the skill gives them. `/technical-writing` holds the standard in `technical-writing.md`. Every coding model reads both, and a skill of the user's own with the same name replaces the built-in one. `prosecheck` reads Markdown, text, reStructuredText and AsciiDoc files, and it skips code blocks, code spans, links and front matter. It finds what a fixed rule can find, such as AI vocabulary, dashes, curly quotes, filler, semicolons, slashes, title case headings, skipped heading levels and sentences over the word limit. Where the skills disagree, the stricter rule applies. A commit message skips the rules for a document's voice and headings. `edit_file` and `write` add the findings to their results. Before a done run is committed, `coding/unslop.go` makes the fixes that need no judgement, such as straight quotes and "use" for "utilize". A Reviewer model then rewrites each flagged passage of the run's added lines and each flagged commit subject. The Primary models take over when no reviewer answers. The `github` tool revises a pull request's title and description the same way before it asks the user. The harness keeps a rewrite only when it keeps every code span, link, address, number and line mark, breaks fewer rules, and breaks no new one. A rejected rewrite goes back to the reviewer with the reason, at most twice, and then the passage stays as it was. A finding that the reviewer leaves alone is reported, not refused. `workflow.unslop` turns the fixes and the rewrite off.
 - **Logos and drawings.** `svg_design` (`internal/workflow/tools/design`) has models describe geometry on a grid with a palette instead of writing SVG. Arcs stay arcs and text becomes outlines, `svgo` writes the file, and every SVG passes an allowlist that takes out what runs or loads. The session's browser draws it, in a page without scripts or network, and `gg` puts together the sheet the model judges it by. A design is exported only as it was last shown, and the first export is sent back once when it was the only idea.
-- **Git.** Every Git operation of endmin goes through `internal/git`: typed calls such as `Status`, `Diff`, `Commit`, `Clone` and `Push`, which run the git program when it is installed and do the same with go-git otherwise. `ENDMIN_GIT=go` uses go-git even where git is installed, and `ENDMIN_GIT=cli` never uses it; CI runs the Git-related packages both ways, and `git`'s own tests compare the two answers on the same repository. Over go-git, HTTPS remotes sign in with what git's store helper saved in `~/.git-credentials`, and SSH ones with the agent or `~/.ssh/id_ed25519`, `id_ecdsa` or `id_rsa`. The snapshots keep their own low-level git commands; without git, `internal/git/snapshots/plumb*.go` runs exactly those on go-git, with the environment they set (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, the object directories), and anything else fails loudly.
+- **Git.** Every Git operation of endmin goes through `internal/git`: typed calls such as `Status`, `Diff`, `Commit`, `Clone` and `Push`, which run the git program when it is installed and do the same with go-git otherwise. `ENDMIN_GIT=go` uses go-git even where git is installed, and `ENDMIN_GIT=cli` never uses it; CI runs the Git-related packages both ways, and `git`'s own tests compare the two answers on the same repository. Over go-git, HTTPS remotes sign in with what git's store helper saved in `~/.git-credentials`, and SSH ones with the agent or `~/.ssh/id_ed25519`, `id_ecdsa` or `id_rsa`. The snapshots keep their own low-level git commands; without git, `internal/git/snapshots/plumb` runs exactly those on go-git, with the environment they set (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, the object directories), and anything else fails loudly.
 - **Snapshots.** `internal/git/snapshots` keeps files in bare repositories of its own under `<agentDir>/snapshots`, one for each Git repository or plain directory a session works on: its directory, the added ones, and the repositories inside. One of a Git repository borrows its objects through `alternates`. The project's `.git` is only read, except when the user agrees to take back commits. Files are stored byte for byte, without line ending or filter conversion. `watchChanges` (`core/undo.go`) opens a window around every tool call that may change files, in the session and in workers: on the one file for `edit_file` and `write`, on all files for commands, so that what the user changes between calls is not the model's. Ignored directories and files over 50 MB are not covered unless a tool names the file; the home directory and directories without Git that are very large are covered only that way. Edits for one user message are undone together, file by file, and a file that changed since is left alone. The baseline checks use the same folder for their checkout of `HEAD`. Snapshots expire with `storage.keep_logs`; those of a plain directory, which has no other history, are kept as long as `storage.keep_history` says. From them `/git-init` (`core/gitinit.go`, `snapshots.Adopt`) makes a repository: one commit for each request and for what the user changed in between, with the real times, the user as author, and without files that may hold secrets.
 - **Housekeeping.** Once a day a running session tidies the agent directory (`core/tidy.go`, `internal/storage`). Worker logs are compressed after a day. They, agy's logs and browser screenshots are deleted after `storage.keep_logs` (30 days). Saved sessions are compressed after a week and unpacked when resumed. They and workflow runs are kept unless `storage.keep_history` is set. Metric records, including those of deleted runs, are dropped after `storage.keep_metrics` (90 days). Set `storage.keep_metrics` to 0s to keep them. agy conversations that endmin made and never prompted are deleted with `agy conversations clean`.
 - **Virtual workflow store.** Run files and stage contracts are keys in an embedded store, not files on disk: `workflow.Open(<agentDir>, contracts)` opens `<agentDir>/workflow-store.db` and serves it as a standard-library `vfs.FS` rooted at `<agentDir>/workflows/workflow`. The contracts come read-only from the workflow type: its stage packages and worker briefs. `workflow-locks` and `workflow-logs` stay on disk.
