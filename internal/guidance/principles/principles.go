@@ -36,18 +36,19 @@ const (
 	TypeSystem      = "type-system-discipline"
 	TestBehavior    = "test-behavior-not-implementation"
 	SequenceUnits   = "sequence-verifiable-units"
+	Layout          = "layout-by-subject"
 	skillNamePrefix = "principle-"
 )
 
 // All are the principles, in the order the prompts list them.
-var All = []string{FixRootCauses, ExperienceFirst, Boundaries, AttackPremise, Laziness, ModelDomain, ProveItWorks, OutcomeOriented, TypeSystem, TestBehavior, SequenceUnits}
+var All = []string{FixRootCauses, ExperienceFirst, Boundaries, AttackPremise, Laziness, ModelDomain, ProveItWorks, OutcomeOriented, TypeSystem, TestBehavior, SequenceUnits, Layout}
 
 // ForWriters are the principles of a model that writes code.
-var ForWriters = []string{FixRootCauses, Boundaries, Laziness, ModelDomain, ProveItWorks, TypeSystem, TestBehavior, SequenceUnits}
+var ForWriters = []string{FixRootCauses, Boundaries, Laziness, ModelDomain, ProveItWorks, TypeSystem, TestBehavior, SequenceUnits, Layout}
 
 // ForLeads are the principles of a model that plans the work and directs
 // the models that write it.
-var ForLeads = []string{FixRootCauses, ExperienceFirst, AttackPremise, Laziness, ProveItWorks, OutcomeOriented, SequenceUnits}
+var ForLeads = []string{FixRootCauses, ExperienceFirst, AttackPremise, Laziness, ProveItWorks, OutcomeOriented, SequenceUnits, Layout}
 
 // About is a principle's one-line rule.
 func About(name string) prompt.Text { return sources[name+"/about.md"].Text() }
