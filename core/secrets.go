@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
@@ -106,4 +108,37 @@ func newVault(h *Host) *secrets.Keeper {
 		}
 	}
 	return keeper
+}
+
+const secretsInChat = "Passwords, tokens and keys are never asked for in the chat, where every model reads them and the conversation keeps them. Ask for each with secret_request and write {{secret:NAME}} where it goes. Where you have no secret_request, hand the work that needs it to ops_task, whose technician asks for it that way."
+
+// asksForSecrets says whether text asks the user to put a secret in the chat.
+func (h *Host) asksForSecrets(ctx context.Context, text string) bool {
+	found := conversation.SecretAsks(text)
+	if len(found) == 0 {
+		return false
+	}
+	struck, err := classifier.NewScopeChecker(h.models(), h).NotSecretAsks(ctx, text, found)
+	if err != nil {
+		return true
+	}
+	for _, s := range struck {
+		if !s {
+			return true
+		}
+	}
+	return false
+}
+
+// keepSecretsOutOfChat has the model ask again the safe way when its turn
+// ended asking for a secret in the chat.
+func (h *Host) keepSecretsOutOfChat(reply string) {
+	if len(conversation.SecretAsks(reply)) == 0 {
+		return
+	}
+	h.spawn(func() {
+		if h.asksForSecrets(h.driverCtx, reply) {
+			h.enqueue(queueItem{text: secretsInChat, governance: true})
+		}
+	})
 }
