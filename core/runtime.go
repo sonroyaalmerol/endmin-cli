@@ -4,18 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"maps"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"sync"
 )
 
 // backendBuffer bounds what one backend subprocess may report back, mirroring the
@@ -931,4 +933,30 @@ func (h *Host) closeRuntimes(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// recorder is what the run's runtimes record to: the core's collector, under
+// the host's live scope once the host exists.
+func (m *runtimeManager) recorder() metrics.Recorder {
+	if m.core.metrics == nil {
+		return nil
+	}
+	return telemetry.Scoped(m.core.metrics, m.liveScope)
+}
+
+func (m *runtimeManager) liveScope() metrics.CallScope {
+	m.mu.Lock()
+	live := m.scope
+	m.mu.Unlock()
+	if live == nil {
+		return metrics.CallScope{}
+	}
+	return live()
+}
+
+// setScope names where the run's host files its records.
+func (m *runtimeManager) setScope(live func() metrics.CallScope) {
+	m.mu.Lock()
+	m.scope = live
+	m.mu.Unlock()
 }

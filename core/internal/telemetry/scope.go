@@ -1,4 +1,5 @@
-package core
+// Package telemetry tracks host activity and records usage in the active workflow.
+package telemetry
 
 import (
 	"cmp"
@@ -58,28 +59,6 @@ func (r scopedRecorder) RecordRunInfo(ctx context.Context, rec metrics.RunInfo) 
 	r.inner.RecordRunInfo(r.scoped(ctx), rec)
 }
 
-// recorder is what the run's runtimes record to: the core's collector, under
-// the host's live scope once the host exists.
-func (m *runtimeManager) recorder() metrics.Recorder {
-	if m.core.metrics == nil {
-		return nil
-	}
-	return scopedRecorder{inner: m.core.metrics, live: m.liveScope}
-}
-
-func (m *runtimeManager) liveScope() metrics.CallScope {
-	m.mu.Lock()
-	live := m.scope
-	m.mu.Unlock()
-	if live == nil {
-		return metrics.CallScope{}
-	}
-	return live()
-}
-
-// setScope names where the run's host files its records.
-func (m *runtimeManager) setScope(live func() metrics.CallScope) {
-	m.mu.Lock()
-	m.scope = live
-	m.mu.Unlock()
+func Scoped(inner metrics.Recorder, live func() metrics.CallScope) metrics.Recorder {
+	return scopedRecorder{inner: inner, live: live}
 }

@@ -1,4 +1,4 @@
-package core
+package telemetry
 
 import (
 	"context"
@@ -19,7 +19,7 @@ func (r *scopeRecorder) RecordCall(ctx context.Context, _ metrics.CallRecord) {
 func TestARuntimeRecordsUnderTheHostsRunAndStage(t *testing.T) {
 	inner := &scopeRecorder{Recorder: metrics.Nop()}
 	live := metrics.CallScope{}
-	rec := scopedRecorder{inner: inner, live: func() metrics.CallScope { return live }}
+	rec := Scoped(inner, func() metrics.CallScope { return live })
 	own := metrics.WithScope(context.Background(), metrics.CallScope{RunID: "core-run", SessionID: "s1"})
 
 	rec.RecordCall(own, metrics.CallRecord{})
