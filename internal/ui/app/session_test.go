@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"

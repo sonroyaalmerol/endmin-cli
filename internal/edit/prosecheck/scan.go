@@ -15,8 +15,8 @@ type paragraph struct {
 	// text is the lines with code, links and markup masked, joined by
 	// newlines; masking keeps lengths, so an offset in it is one in raw.
 	text, raw string
-	heading bool
-	table   bool
+	heading   bool
+	table     bool
 }
 
 func (p paragraph) lineOf(offset int) int {
@@ -88,11 +88,11 @@ func paragraphs(text string) []paragraph {
 }
 
 var (
-	codeSpan  = regexp.MustCompile("`+[^`]*`+")
-	linkTo    = regexp.MustCompile(`\]\([^)\s]*\)`)
-	bareURL   = regexp.MustCompile(`\b[a-z][a-z0-9+.-]*://\S+`)
-	htmlTag   = regexp.MustCompile(`</?[a-zA-Z][^>]*>`)
-	linkRef   = regexp.MustCompile(`\]\[[^\]]*\]`)
+	codeSpan = regexp.MustCompile("`+[^`]*`+")
+	linkTo   = regexp.MustCompile(`\]\([^)\s]*\)`)
+	bareURL  = regexp.MustCompile(`\b[a-z][a-z0-9+.-]*://\S+`)
+	htmlTag  = regexp.MustCompile(`</?[a-zA-Z][^>]*>`)
+	linkRef  = regexp.MustCompile(`\]\[[^\]]*\]`)
 )
 
 // mask hides what in a line is not prose behind one word of its length.

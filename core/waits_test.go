@@ -7,8 +7,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
-	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 )
 
 func toolEvent(id, name, status, input, text string) agent.Event {

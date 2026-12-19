@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/acp/internal/child"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp/child"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )

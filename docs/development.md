@@ -5,13 +5,13 @@
 **Prefer nested directories over flat directories.** Group related code by responsibility under the package that uses it. When several files share a name prefix, consider making that subject a package with its own tests. For example, `internal/ui/app/dashboard` owns the metrics display and `internal/ui/app/clock` schedules redraws.
 
 - **Public API**
-  - `acp`: ACP transport, types, client handlers and process hosting.
-    - `internal/child` manages the agent subprocess and its descendants.
   - `agent` owns the session lifecycle, event bus, permission policies and file access for ACP, agy and API backends.
     - `internal/agy` links the directories shared by agy runtimes.
     - `internal/inprocess` serves ACP sessions through model APIs and manages prompt caching, compaction and MCP connections.
     - `internal/quota` reads subscription limits, balances and allowances.
     - `integration` exercises the public backend and session APIs.
+    - `acp`: ACP transport, types, client handlers and process hosting.
+      - `child` manages the agent subprocess and its descendants.
   - `core` hosts workflows and exposes the public API for runs, events, steering, follow-ups and permissions.
     - `internal/conversation` keeps exchanges, attachments and queued messages and prepares workflow handovers.
     - `internal/learning` screens user messages and defines the memory prompt and response schema.
@@ -115,7 +115,7 @@
     - the package itself is the runtime of staged runs: run store, virtual file system and checks.
 - `cmd/endmin-cli`: the one binary: the terminal UI, and with `daemon` the daemon that serves it and the web UI.
 
-`internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports the workflow types, through the one registry line in `core/core.go`. `internal/ops/command`, `internal/secrets` and `internal/llm/modelio` know nothing of workflows, and `workflow/tools` nothing of the types that use it. `internal/lint` fails the tests when a package points the wrong way or lacks a description.
+`internal/spec` is a stdlib-only leaf. `internal/agent/acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports the workflow types, through the one registry line in `core/core.go`. `internal/ops/command`, `internal/secrets` and `internal/llm/modelio` know nothing of workflows, and `workflow/tools` nothing of the types that use it. `internal/lint` fails the tests when a package points the wrong way or lacks a description.
 
 **Adding a workflow type.** A new type, such as a sysadmin or R&D workflow, is a package under `internal/workflow/types` whose `Type()` returns an `adapter.Type`: a name, a routing prompt, a contract tree built with `workflow.ContractFS` from the stages it reuses and its own worker briefs, and a `New` that builds its `adapter.Driver`. Add it to `builtinTypes` in `core/core.go`, and it is selectable with the `default.workflow` setting, a task's `workflowType`, or `/switch-workflow <type>` in a session (with no type it lists them). Give it a one-sentence `Description`: the classifier model reads it to decide where a request belongs. A session's first message moves to a clearly better type by itself, with a notice saying why and how to go back; a later message asks first, because a switch starts a fresh agent session without the conversation so far, and a type the user turned down is not offered again. Neither happens when the caller chose the type or the session is not interactive. The footer always names the current type. `/switch-workflow` works before the first message and during a run, where it offers to stop the run and carry the request over. Every switch restarts the agent process, because agents such as agy read the tool list once per process. The run store and run state still assume the four standard stages, in that order; a type with a different sequence needs those generalised first.
 
@@ -266,6 +266,6 @@ done
 
 Cross-compilation proves the build, but the Win32 paths (Job Objects, `LockFileEx`, `FILE_SHARE_DELETE` compaction, NTFS junctions, `CTRL_BREAK_EVENT`) need a Windows host or a `windows-latest` CI runner to exercise at runtime.
 
-`acp.Conn` borrows rather than copies the inbound line: `params`, `result` and `sessionUpdate` raw bytes handed to handlers are read-only slices of that line and stay valid indefinitely, so a handler that keeps or mutates them must copy first. `acp/types.go` probes at startup whether `encoding/json` still aliases, and `internal/base/borrowcheck_on.go` hashes a borrowed buffer across each synchronous handler call under `-tags acpcheck`, panicking on mutation.
+`acp.Conn` borrows rather than copies the inbound line: `params`, `result` and `sessionUpdate` raw bytes handed to handlers are read-only slices of that line and stay valid indefinitely, so a handler that keeps or mutates them must copy first. `internal/agent/acp/types.go` probes at startup whether `encoding/json` still aliases, and `internal/base/borrowcheck_on.go` hashes a borrowed buffer across each synchronous handler call under `-tags acpcheck`, panicking on mutation.
 
 The `e2e` test is opt-in, consumes real `agy` quota and waits up to five minutes for the first Research turn.

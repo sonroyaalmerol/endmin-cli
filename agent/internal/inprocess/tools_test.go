@@ -3,7 +3,7 @@ package inprocess
 import (
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 )
 
 func TestToolKind(t *testing.T) {

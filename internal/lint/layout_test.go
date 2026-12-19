@@ -14,13 +14,14 @@ const module = "github.com/sonroyaalmerol/endmin-cli/"
 // layers lists, for the packages others build on, what they must not import.
 // A prefix covers everything below it.
 var layers = map[string][]string{
-	"internal/base":               {"internal/", "agent", "core", "acp"},
-	"internal/spec":               {"internal/", "agent", "core", "acp"},
-	"internal/llm/modelio":        {"internal/", "agent", "core", "acp"},
+	"internal/base":               {"internal/", "agent", "core"},
+	"internal/spec":               {"internal/", "agent", "core"},
+	"internal/llm/modelio":        {"internal/", "agent", "core"},
 	"internal/secrets":            {"internal/workflow", "internal/ops/command", "agent", "core"},
 	"internal/ops/command":        {"internal/workflow", "agent", "core"},
 	"internal/llm":                {"internal/workflow", "agent", "core"},
 	"agent":                       {"internal/workflow", "core"},
+	"internal/agent/acp":          {"internal/", "core"},
 	"internal/guidance":           {"internal/workflow", "internal/ops/command", "agent", "core"},
 	"internal/ops/programs":       {"internal/", "agent", "core"},
 	"internal/ui/desktop":         {"internal/workflow", "internal/ops/command", "agent", "core"},
@@ -44,7 +45,7 @@ var layers = map[string][]string{
 	"internal/ui/web":             {"internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
 	"internal/ui/daemon/wire":     {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
 	"internal/ui/daemon/client":   {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/llm/metrics":        {"internal/", "agent", "core", "acp"},
+	"internal/llm/metrics":        {"internal/", "agent", "core"},
 	"internal/llm/failover":       {"internal/llm/classifier", "internal/llm/toolloop", "internal/llm/mcp"},
 	"internal/llm/mcp":            {"internal/llm/classifier", "internal/llm/failover", "internal/llm/toolloop"},
 	"internal/llm/classifier":     {"internal/llm/toolloop", "internal/llm/mcp"},
@@ -56,6 +57,7 @@ var layers = map[string][]string{
 
 var allowed = map[string][]string{
 	"internal/llm/metrics": {"internal/spec"},
+	"internal/agent/acp":   {"internal/base"},
 }
 
 func TestPackagesAreDescribedAndPointOneWay(t *testing.T) {

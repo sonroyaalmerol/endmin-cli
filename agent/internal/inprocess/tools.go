@@ -3,7 +3,7 @@ package inprocess
 import (
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 )
 
 func toolKind(name string) string {
