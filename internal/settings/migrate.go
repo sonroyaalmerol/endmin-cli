@@ -437,7 +437,7 @@ func (s *Store) migrationDone(meta string) (bool, error) {
 
 func (s *Store) markMigrated(key string) error {
 	stamp := []byte(time.Now().UTC().Format(time.RFC3339))
-	if err := s.db.Update(func(tx *base.Tx) error {
+	if err := s.write(func(tx *base.Tx) error {
 		return tx.Put(nsMeta, key, stamp)
 	}); err != nil {
 		return fmt.Errorf("settings: write the migration marker: %w", err)

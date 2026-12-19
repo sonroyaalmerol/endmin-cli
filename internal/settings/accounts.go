@@ -320,7 +320,7 @@ func (s *Store) SetDefaultAccount(provider, slug string) error {
 			return err
 		}
 	}
-	err := s.db.Update(func(tx *base.Tx) error {
+	err := s.write(func(tx *base.Tx) error {
 		rec, ok, err := readAccountRecord(tx, provider)
 		if err != nil {
 			return err
@@ -354,7 +354,7 @@ func (s *Store) UpdateAccount(provider, slug, name, kind, baseURL string) error 
 			return err
 		}
 	}
-	err := s.db.Update(func(tx *base.Tx) error {
+	err := s.write(func(tx *base.Tx) error {
 		rec, _, err := readAccountRecord(tx, provider)
 		if err != nil {
 			return err
@@ -393,7 +393,7 @@ func (s *Store) RenameAccount(provider, oldSlug, newSlug string) error {
 	if err := checkSecretName(AccountSecretName(provider, oldSlug)); err != nil {
 		return err
 	}
-	err := s.db.Update(func(tx *base.Tx) error {
+	err := s.write(func(tx *base.Tx) error {
 		rec, ok, err := readAccountRecord(tx, provider)
 		if err != nil {
 			return err
@@ -456,7 +456,7 @@ func (s *Store) ForgetAccount(provider, slug string) error {
 	if err := checkSecretName(AccountSecretName(provider, slug)); err != nil {
 		return err
 	}
-	err := s.db.Update(func(tx *base.Tx) error {
+	err := s.write(func(tx *base.Tx) error {
 		rec, ok, err := readAccountRecord(tx, provider)
 		if err != nil {
 			return err

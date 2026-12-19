@@ -4,7 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // WatchInterval is how often Watch looks at the settings.
@@ -62,4 +65,50 @@ func values(store *Store) (map[string]string, error) {
 		out[entry.Key] = entry.Value
 	}
 	return out, nil
+}
+
+type notifier struct {
+	mu   sync.Mutex
+	next int
+	subs map[int]func()
+}
+
+// OnChange has fn called after every write to the settings of this process.
+// Writes from elsewhere reach Watch instead. The returned func stops it.
+func (s *Store) OnChange(fn func()) (stop func()) {
+	n := s.changes
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.subs == nil {
+		n.subs = map[int]func(){}
+	}
+	id := n.next
+	n.next++
+	n.subs[id] = fn
+	return func() {
+		n.mu.Lock()
+		delete(n.subs, id)
+		n.mu.Unlock()
+	}
+}
+
+func (n *notifier) notify() {
+	n.mu.Lock()
+	subs := make([]func(), 0, len(n.subs))
+	for _, fn := range n.subs {
+		subs = append(subs, fn)
+	}
+	n.mu.Unlock()
+	for _, fn := range subs {
+		fn()
+	}
+}
+
+// write is a write to the settings that the subscribers hear of.
+func (s *Store) write(fn func(tx *base.Tx) error) error {
+	if err := s.db.Update(fn); err != nil {
+		return err
+	}
+	s.changes.notify()
+	return nil
 }

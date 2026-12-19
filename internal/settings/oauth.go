@@ -163,7 +163,7 @@ func (s *Store) SetGrant(provider, account string, g auth.Grant) error {
 	if err != nil {
 		return fmt.Errorf("settings: keep the sign-in of %s: %w", provider, err)
 	}
-	if err := s.db.Update(func(tx *base.Tx) error {
+	if err := s.write(func(tx *base.Tx) error {
 		if err := tx.Put(nsSecrets, name, []byte(g.Access)); err != nil {
 			return err
 		}

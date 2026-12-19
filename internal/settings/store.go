@@ -72,6 +72,7 @@ type Store struct {
 	agentDir string
 	overlay  map[string]string
 	models   *modelCache
+	changes  *notifier
 }
 
 // modelCache keeps the model config parsed from the document it came from, so
@@ -96,7 +97,7 @@ func Open(agentDir string) (*Store, error) {
 	if err := base.RestrictFilePerm(path, filePerm); err != nil {
 		return nil, errors.Join(fmt.Errorf("settings: restrict %s: %w", path, err), closeStore(db))
 	}
-	store := &Store{db: db, agentDir: agentDir, models: &modelCache{}}
+	store := &Store{db: db, agentDir: agentDir, models: &modelCache{}, changes: &notifier{}}
 	if err := store.retire(); err != nil {
 		return nil, errors.Join(err, closeStore(db))
 	}
@@ -133,7 +134,7 @@ func (s *Store) WithOverlay(overlay map[string]string) (*Store, error) {
 		}
 		normalized[key] = value
 	}
-	return &Store{db: s.db, agentDir: s.agentDir, overlay: normalized, models: s.models}, nil
+	return &Store{db: s.db, agentDir: s.agentDir, overlay: normalized, models: s.models, changes: s.changes}, nil
 }
 
 func (s *Store) Get(key string) (Entry, error) {
@@ -232,7 +233,7 @@ func (s *Store) Set(key, raw string) error {
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
-	if err := s.db.Update(func(tx *base.Tx) error {
+	if err := s.write(func(tx *base.Tx) error {
 		return tx.Put(nsValues, key, []byte(value))
 	}); err != nil {
 		return fmt.Errorf("settings: write %s: %w", key, err)
@@ -244,7 +245,7 @@ func (s *Store) Unset(key string) error {
 	if _, ok := Lookup(key); !ok {
 		return fmt.Errorf("settings: unknown key %q", key)
 	}
-	if err := s.db.Update(func(tx *base.Tx) error {
+	if err := s.write(func(tx *base.Tx) error {
 		return tx.Delete(nsValues, key)
 	}); err != nil {
 		return fmt.Errorf("settings: delete %s: %w", key, err)
@@ -325,7 +326,7 @@ func (s *Store) SetSecret(name, value string) error {
 	}
 	canonical := canonicalSecretName(name)
 	provider, slug, isAccount := splitAccountSecret(canonical)
-	if err := s.db.Update(func(tx *base.Tx) error {
+	if err := s.write(func(tx *base.Tx) error {
 		if err := tx.Delete(nsSecrets, grantName(canonical)); err != nil {
 			return err
 		}
@@ -348,7 +349,7 @@ func (s *Store) DeleteSecret(name string) error {
 	}
 	canonical := canonicalSecretName(name)
 	provider, slug, isAccount := splitAccountSecret(canonical)
-	if err := s.db.Update(func(tx *base.Tx) error {
+	if err := s.write(func(tx *base.Tx) error {
 		if err := tx.Delete(nsSecrets, grantName(canonical)); err != nil {
 			return err
 		}
@@ -466,7 +467,7 @@ func (s *Store) SetModelConfig(raw []byte) error {
 	if _, err := spec.ParseModelConfig(raw, nil); err != nil {
 		return fmt.Errorf("settings: model config: %w", err)
 	}
-	if err := s.db.Update(func(tx *base.Tx) error {
+	if err := s.write(func(tx *base.Tx) error {
 		if blankDoc(raw) {
 			return tx.Delete(nsDocs, modelDocKey)
 		}

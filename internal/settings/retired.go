@@ -75,7 +75,7 @@ func (s *Store) retire() error {
 	if len(rows) == 0 && !changed {
 		return nil
 	}
-	if err := s.db.Update(func(tx *base.Tx) error {
+	if err := s.write(func(tx *base.Tx) error {
 		for _, key := range rows {
 			if err := tx.Delete(nsValues, key); err != nil {
 				return err
@@ -94,7 +94,7 @@ func (s *Store) retire() error {
 // deleteValue removes a stored setting row by name, known or not. Migrations
 // use it to clear a legacy row once its value has moved elsewhere.
 func (s *Store) deleteValue(key string) error {
-	if err := s.db.Update(func(tx *base.Tx) error {
+	if err := s.write(func(tx *base.Tx) error {
 		return tx.Delete(nsValues, key)
 	}); err != nil {
 		return fmt.Errorf("settings: delete %s: %w", key, err)
