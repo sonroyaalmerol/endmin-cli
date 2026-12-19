@@ -1000,25 +1000,6 @@ func exitCode(err error) (int, bool) {
 	return 0, false
 }
 
-// QuotaGroup is one agy quota pool: models in it share each bucket.
-type QuotaGroup struct {
-	Name    string
-	Models  []string
-	Buckets []QuotaBucket
-}
-
-// QuotaBucket is one rolling limit of a quota group.
-type QuotaBucket struct {
-	Window    string    `json:"window"`
-	Remaining float64   `json:"remaining_fraction"`
-	Reset     time.Time `json:"reset_time"`
-}
-
-// QuotaSource is a backend that can report account quota.
-type QuotaSource interface {
-	Quota(ctx context.Context) ([]QuotaGroup, error)
-}
-
 var _ QuotaSource = (*antigravityBackend)(nil)
 
 // agyGroupModelsPrefix introduces the model list in a group description.
@@ -1071,7 +1052,7 @@ func parseAgyQuota(data []byte) ([]QuotaGroup, error) {
 				}
 			}
 		}
-		groups = append(groups, QuotaGroup{Name: group.Name, Models: models, Buckets: group.Buckets})
+		groups = append(groups, QuotaGroup{Name: group.Name, Models: models, Kind: PlanSubscription, Buckets: group.Buckets})
 	}
 	return groups, nil
 }

@@ -2,16 +2,11 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
@@ -447,117 +442,4 @@ func (b *apiBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 		return WorkerResult{Model: key}, err
 	}
 	return WorkerResult{Model: key, Text: response.Content}, nil
-}
-
-// quotaResponseLimit caps a plan quota response.
-const quotaResponseLimit = 1 << 20
-
-// planQuota is a provider plan that reports its quota over HTTP.
-type planQuota struct {
-	// matches reports whether a provider base URL belongs to the plan.
-	matches func(base *url.URL) bool
-	// path is the quota endpoint on the base URL's host.
-	path string
-	// parse turns the response into the plan's buckets.
-	parse func(data []byte) ([]QuotaBucket, error)
-}
-
-var planQuotas = []planQuota{
-	{
-		// Ollama Cloud reports what is left of its session and weekly limits.
-		matches: func(base *url.URL) bool { return base.Hostname() == "ollama.com" },
-		path:    "/api/balance",
-		parse: func(data []byte) ([]QuotaBucket, error) {
-			var balance struct {
-				Included map[string]struct {
-					RemainingPercent float64   `json:"remaining_percent"`
-					ResetsAt         time.Time `json:"resets_at"`
-				} `json:"included"`
-			}
-			if err := json.Unmarshal(data, &balance); err != nil {
-				return nil, err
-			}
-			var buckets []QuotaBucket
-			for _, window := range []string{"session", "weekly"} {
-				if bucket, ok := balance.Included[window]; ok {
-					buckets = append(buckets, QuotaBucket{Window: window, Remaining: bucket.RemainingPercent / 100, Reset: bucket.ResetsAt})
-				}
-			}
-			return buckets, nil
-		},
-	},
-	{
-		// OpenCode Go reports the share used of its rolling five-hour, weekly
-		// and monthly limits.
-		matches: func(base *url.URL) bool {
-			return base.Hostname() == "opencode.ai" && strings.Contains(base.Path+"/", "/go/")
-		},
-		path: "/zen/go/v1/usage",
-		parse: func(data []byte) ([]QuotaBucket, error) {
-			var report struct {
-				Usage map[string]*struct {
-					Percent  float64   `json:"percent"`
-					ResetsAt time.Time `json:"resetsAt"`
-				} `json:"usage"`
-			}
-			if err := json.Unmarshal(data, &report); err != nil {
-				return nil, err
-			}
-			var buckets []QuotaBucket
-			for _, window := range [][2]string{{"rolling", "5h"}, {"weekly", "weekly"}, {"monthly", "monthly"}} {
-				if bucket := report.Usage[window[0]]; bucket != nil {
-					buckets = append(buckets, QuotaBucket{Window: window[1], Remaining: 1 - bucket.Percent/100, Reset: bucket.ResetsAt})
-				}
-			}
-			if len(buckets) == 0 {
-				return nil, errors.New("no usage windows in the response")
-			}
-			return buckets, nil
-		},
-	},
-}
-
-var _ QuotaSource = (*apiBackend)(nil)
-
-// Quota reports plan quota for providers that publish it, such as Ollama
-// Cloud and OpenCode Go; any other provider reports none.
-func (b *apiBackend) Quota(ctx context.Context) ([]QuotaGroup, error) {
-	base, err := url.Parse(b.baseURL())
-	if err != nil {
-		return nil, nil
-	}
-	index := slices.IndexFunc(planQuotas, func(plan planQuota) bool { return plan.matches(base) })
-	if index < 0 {
-		return nil, nil
-	}
-	plan := planQuotas[index]
-	key, err := b.keys(b.cfg, b.agentDir, nil).APIKey(ctx, b.name)
-	if err != nil {
-		return nil, err
-	}
-	endpoint := url.URL{Scheme: base.Scheme, Host: base.Host, Path: plan.path}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	resp, err := b.httpClient(nil).Do(req)
-	if err != nil {
-		return nil, err
-	}
-	data, readErr := io.ReadAll(io.LimitReader(resp.Body, quotaResponseLimit))
-	if err := errors.Join(readErr, resp.Body.Close()); err != nil {
-		return nil, fmt.Errorf("backend: %s: quota: %w", b.name, err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("backend: %s: quota: %s", b.name, resp.Status)
-	}
-	buckets, err := plan.parse(data)
-	if err != nil {
-		return nil, fmt.Errorf("backend: %s: quota: %w", b.name, err)
-	}
-	if len(buckets) == 0 {
-		return nil, nil
-	}
-	return []QuotaGroup{{Name: b.name, Buckets: buckets}}, nil
 }
