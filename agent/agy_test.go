@@ -177,8 +177,11 @@ func TestInstallLinksTheChosenAccountToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-		t.Fatalf("account token mode = %v, want a regular 0600 file", info.Mode())
+	if !info.Mode().IsRegular() {
+		t.Fatalf("account token mode = %v, want a regular file", info.Mode())
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("account token mode = %v, want 0600", info.Mode().Perm())
 	}
 	settingsLink, err := os.Readlink(filepath.Join(accountApp, "settings.json"))
 	if err != nil {
