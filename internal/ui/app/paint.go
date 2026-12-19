@@ -375,6 +375,19 @@ func shortenHome(path, home string) string {
 	return path
 }
 
+const skillRefresh = 30 * time.Second
+
 func (a *App) commands() []command {
-	return withSkills(commandList(), core.SkillCommands(a.opts.AgentDir, a.opts.Cwd, nil))
+	key := a.opts.AgentDir + "\x00" + a.opts.Cwd
+	now := a.currentTime()
+	if key != a.skillsKey || now.Sub(a.skillsAt) >= skillRefresh {
+		a.skills = a.skillsRead(a.opts.AgentDir, a.opts.Cwd)
+		a.skillsKey = key
+		a.skillsAt = now
+	}
+	return withSkills(commandList(), a.skills)
+}
+
+func (a *App) invalidateSkills() {
+	a.skillsKey, a.skillsAt = "", time.Time{}
 }

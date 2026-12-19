@@ -195,6 +195,7 @@ func (a *App) resetSession() {
 	a.resetWorkflow()
 	a.sessionName, a.pendingName = "", ""
 	a.resetAccounts()
+	a.invalidateSkills()
 }
 
 func (a *App) resetAccounts() {

@@ -54,6 +54,7 @@ func Start(ctx context.Context, opts Options) *Session {
 func (s *Session) Close() {
 	s.cancel()
 	s.wg.Wait()
+	s.releaseQueued()
 }
 
 // Send brings the session what happened.
@@ -109,7 +110,8 @@ func (s *Session) Leave() {
 
 func (s *Session) loop() {
 	defer func() {
-		s.app.release()
+		s.app.releaseStream(s.app.sub)
+		s.app.sub = nil
 		s.releaseQueued()
 		close(s.over)
 	}()

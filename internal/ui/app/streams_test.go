@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,6 +151,46 @@ func TestSessionCloseReleasesAStartThatArrivedLate(t *testing.T) {
 	s.Close()
 	if got := run.live.Load(); got != 0 {
 		t.Fatalf("after Session.Close live subscriptions = %d, want 0", got)
+	}
+}
+
+type releaseStartBackend struct {
+	*fakeBackend
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *releaseStartBackend) StartRun(ctx context.Context, task core.Task) (Runner, error) {
+	close(b.entered)
+	<-b.release
+	return b.fakeBackend.StartRun(ctx, task)
+}
+
+func TestSessionCloseReleasesARunStartQueuedAfterLoopExit(t *testing.T) {
+	run := newFakeRun()
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	backend := &releaseStartBackend{fakeBackend: &fakeBackend{run: run}, entered: make(chan struct{}), release: release}
+	s := Start(context.Background(), testStreamOptions(backend))
+	t.Cleanup(func() { unblock(); s.Close(); run.sendClosed() })
+	s.Send(view.Event{Do: view.Send, Value: "go"})
+	select {
+	case <-backend.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the run to start")
+	}
+	s.Send(bye{})
+	select {
+	case <-s.over:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the session loop to end")
+	}
+	unblock()
+	waitUntil(t, "the late run to attach", func() bool { return run.live.Load() == 1 })
+	s.Close()
+	if got := run.live.Load(); got != 0 {
+		t.Fatalf("after Session.Close live subscriptions = %d, want 0 for a run start queued after loop exit", got)
 	}
 }
 

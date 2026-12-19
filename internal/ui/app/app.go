@@ -354,11 +354,6 @@ func (a *App) releaseStream(sub Stream) {
 	}
 }
 
-func (a *App) release() {
-	a.releaseStream(a.sub)
-	a.sub = nil
-}
-
 // Actions of the screen itself, beside the slash commands, which are actions
 // by their names.
 const (
