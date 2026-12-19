@@ -243,11 +243,11 @@ func removeAll(path string) error {
 		return nil
 	}
 	chmodErr := chmodDirs(path)
-	if retry := os.RemoveAll(path); retry == nil {
+	retry := os.RemoveAll(path)
+	if retry == nil {
 		return nil
-	} else {
-		return errors.Join(first, chmodErr, retry)
 	}
+	return errors.Join(first, chmodErr, retry)
 }
 
 func chmodDirs(root string) error {
