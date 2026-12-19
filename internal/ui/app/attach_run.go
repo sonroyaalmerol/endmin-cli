@@ -12,6 +12,8 @@ import (
 // liveRunPrefix marks a run going on, among the saved sessions to resume.
 const liveRunPrefix = "run:"
 
+const runLabelRunes = 60
+
 // liveRuns are the runs going on that the terminal could attach to, newest
 // first: those in cwd, or every one.
 func (a *App) liveRuns(cwd string, all bool) []core.State {
@@ -46,15 +48,7 @@ func liveRunLabel(state core.State) string {
 	if title == "" {
 		title = "untitled"
 	}
-	return strings.Join([]string{"● " + status, truncateLabel(title, 60), relativeTime(state.Info.Started), state.Info.Cwd}, " · ")
-}
-
-func truncateLabel(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text
-	}
-	return string(runes[:limit-1]) + "…"
+	return strings.Join([]string{"● " + status, base.ClipRunes(title, runLabelRunes), relativeTime(state.Info.Started), state.Info.Cwd}, " · ")
 }
 
 // storedRunPrefix marks a saved run, among the sessions to resume.
@@ -74,7 +68,7 @@ func storedRunLabel(run core.StoredRun) string {
 	if title == "" {
 		title = "untitled"
 	}
-	return strings.Join([]string{truncateLabel(title, 60), relativeTime(run.Updated), run.Info.Cwd}, " · ")
+	return strings.Join([]string{base.ClipRunes(title, runLabelRunes), relativeTime(run.Updated), run.Info.Cwd}, " · ")
 }
 
 func (a *App) restoreRunID(runID string) Cmd {

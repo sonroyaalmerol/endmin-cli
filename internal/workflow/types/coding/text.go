@@ -1,7 +1,6 @@
 package coding
 
 import (
-	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
 	"time"
@@ -106,22 +105,6 @@ const (
 const (
 	FastBookkeepingFailedFmt = "The fast path could not save its bookkeeping: %v"
 )
-
-type textBuffer struct {
-	data []byte
-}
-
-func (b *textBuffer) addf(format string, args ...any) {
-	b.data = fmt.Appendf(b.data, format, args...)
-}
-
-func (b *textBuffer) add(text string) {
-	b.data = append(b.data, text...)
-}
-
-func (b *textBuffer) String() string {
-	return string(b.data)
-}
 
 var ImplementerBuiltins = []string{toolloop.ReadFileToolName, toolloop.ListToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.EditFileToolName, toolloop.WriteToolName, toolloop.BashToolName, toolloop.GitInspectToolName, toolloop.GoCheckToolName, toolloop.GoBreakCheckToolName}
 

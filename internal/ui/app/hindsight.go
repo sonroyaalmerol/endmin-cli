@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
 )
@@ -37,7 +38,7 @@ func (a *App) hindsightCommand(arg string) Cmd {
 		rows := make([]blockRow, 0, len(rules))
 		for _, rule := range rules {
 			value := fmt.Sprintf("%s %s %s %d/%d – %s",
-				rule.Tool, rule.Action, onOff(rule.Enabled), rule.Hits, rule.Helped, truncateLabel(rule.Hint, hindsightHint))
+				rule.Tool, rule.Action, onOff(rule.Enabled), rule.Hits, rule.Helped, base.ClipRunes(rule.Hint, hindsightHint))
 			rows = append(rows, blockRow{label: rule.ID, value: strings.TrimSpace(value), good: rule.Enabled})
 		}
 		a.tr.PushTable("Hindsight rules", rows)

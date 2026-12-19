@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -843,82 +844,82 @@ func (e *Engine) fastStopSection(ctx context.Context, marker spec.Marker, st wor
 	cfg := e.fastBreakerConfig(st)
 	level, _ := workflow.FastPressure(st, cfg, st.FastWindow)
 	yellowTokens, redTokens := workflow.FastThresholds(cfg, st.FastWindow)
-	var b textBuffer
-	b.addf("# Fast stop %d\n\n## What happened\n", number)
+	var b base.TextBuffer
+	b.Addf("# Fast stop %d\n\n## What happened\n", number)
 	if agent {
-		b.addf("- Trigger: the fast Execute model called workflow_control and jumped to %s.\n", workflow.Stages[target].Label)
+		b.Addf("- Trigger: the fast Execute model called workflow_control and jumped to %s.\n", workflow.Stages[target].Label)
 	} else {
-		b.add("- Trigger: the fast-path breaker forced the jump out of Execute.\n")
+		b.Add("- Trigger: the fast-path breaker forced the jump out of Execute.\n")
 	}
 	reason := strings.TrimSpace(st.FastReason)
 	if reason == "" {
 		reason = "the agent jumped before the breaker named a reason"
 	}
-	b.addf("- Reason: %s\n", reason)
-	b.addf("- Level: %s; mode: %s\n", level.String(), cfg.Mode)
+	b.Addf("- Reason: %s\n", reason)
+	b.Addf("- Level: %s; mode: %s\n", level.String(), cfg.Mode)
 	if st.FastWindow > 0 {
-		b.addf("- Known context window: %d tokens\n", st.FastWindow)
+		b.Addf("- Known context window: %d tokens\n", st.FastWindow)
 	} else {
-		b.add("- Known context window: unknown\n")
+		b.Add("- Known context window: unknown\n")
 	}
-	b.addf("- Counters: context %d tokens, %d tool turns, %d tokens spent\n", st.FastContext, st.FastTurns, st.FastTokens)
-	b.addf("- Yellow thresholds: context %d tokens, %d turns, half of the %d-token budget\n", yellowTokens, cfg.YellowTurns, cfg.SpendBudget)
-	b.addf("- Red thresholds: context %d tokens, %d turns, %d-token budget\n", redTokens, cfg.RedTurns, cfg.SpendBudget)
+	b.Addf("- Counters: context %d tokens, %d tool turns, %d tokens spent\n", st.FastContext, st.FastTurns, st.FastTokens)
+	b.Addf("- Yellow thresholds: context %d tokens, %d turns, half of the %d-token budget\n", yellowTokens, cfg.YellowTurns, cfg.SpendBudget)
+	b.Addf("- Red thresholds: context %d tokens, %d turns, %d-token budget\n", redTokens, cfg.RedTurns, cfg.SpendBudget)
 	if st.FastTuneSamples > 0 {
-		b.addf("- Thresholds auto-tuned from %d completed fast runs.\n", st.FastTuneSamples)
+		b.Addf("- Thresholds auto-tuned from %d completed fast runs.\n", st.FastTuneSamples)
 	}
-	b.addf("- Return target: %s\n", workflow.Stages[target].Label)
+	b.Addf("- Return target: %s\n", workflow.Stages[target].Label)
 	if agent {
 		if trimmed := strings.TrimSpace(brief); trimmed != "" {
-			b.addf("- Agent brief: %s\n", clipFastText(trimmed, fastBriefBytes))
+			b.Addf("- Agent brief: %s\n", clipFastText(trimmed, fastBriefBytes))
 		} else {
-			b.add("- Agent brief: none given\n")
+			b.Add("- Agent brief: none given\n")
 		}
 	}
 
-	b.add("\n## Fast plan\n")
-	b.addf("- Research handoff: %s\n", e.store.ArtifactPath(marker.ID, workflow.StageResearch))
+	b.Add("\n## Fast plan\n")
+	b.Addf("- Research handoff: %s\n", e.store.ArtifactPath(marker.ID, workflow.StageResearch))
 	planPath := e.store.ArtifactPath(marker.ID, workflow.StagePlan)
 	if _, err := e.store.Stat(planPath); err == nil {
-		b.addf("- Seeded plan: %s, copied from the fast Research handoff\n", planPath)
+		b.Addf("- Seeded plan: %s, copied from the fast Research handoff\n", planPath)
 	} else {
-		b.addf("- Seeded plan: %s was not found\n", planPath)
+		b.Addf("- Seeded plan: %s was not found\n", planPath)
 	}
 
-	var work textBuffer
-	work.add("\n## Work already done\n### Implementer reports\n")
+	var work base.TextBuffer
+	work.Add("\n## Work already done\n### Implementer reports\n")
 	reports := e.fastImplementReports(marker.ID)
 	if len(reports) == 0 {
-		work.addf("No implement*.md report found under %s.\n", e.store.StageOutput(marker.ID, workflow.StageExecute))
+		work.Addf("No implement*.md report found under %s.\n", e.store.StageOutput(marker.ID, workflow.StageExecute))
 	}
 	for _, report := range reports {
 		data, err := e.store.ReadFile(report)
 		if err != nil {
-			work.addf("\n#### %s\nunavailable: %v\n", report, err)
+			work.Addf("\n#### %s\nunavailable: %v\n", report, err)
 			continue
 		}
-		work.addf("\n#### %s\n%s\n", report, clipFastText(string(data), fastExcerptBytes))
+		work.Addf("\n#### %s\n%s\n", report, clipFastText(string(data), fastExcerptBytes))
 	}
-	work.add("\n### Changes since the baseline\n")
-	work.add(e.fastChanges(ctx, marker.ID))
-	work.add("\n### Execute notes\n")
+	work.Add("\n### Changes since the baseline\n")
+	work.Add(e.fastChanges(ctx, marker.ID))
+	work.Add("\n### Execute notes\n")
 	notesPath := e.store.ArtifactPath(marker.ID, workflow.StageExecute)
 	if data, err := e.store.ReadFile(notesPath); err == nil {
-		work.addf("%s\n\n%s\n", notesPath, clipFastText(string(data), fastExcerptBytes))
+		work.Addf("%s\n\n%s\n", notesPath, clipFastText(string(data), fastExcerptBytes))
 	} else {
-		work.addf("No execution.md found at %s.\n", notesPath)
+		work.Addf("No execution.md found at %s.\n", notesPath)
 	}
-	b.add(clipFastText(work.String(), fastReportBodyBytes))
+	b.Add(clipFastText(work.String(), fastReportBodyBytes))
 
-	b.add("\n## What the next stage must do\n")
-	b.add("- For every changed file decide whether to keep it, finish it, or revert it before extending the work.\n")
-	b.add("- Confirm every file marked mixed or unattributed before reverting it; it may be an operator edit.\n")
-	b.add("- Do not assume the fast plan is correct; verify it against the code and the checks it names.\n")
-	b.add("- Design and plan the remaining work instead of continuing the fast pass.\n")
+	b.Add("\n## What the next stage must do\n")
+	b.Add("- For every changed file decide whether to keep it, finish it, or revert it before extending the work.\n")
+	b.Add("- Confirm every file marked mixed or unattributed before reverting it; it may be an operator edit.\n")
+	b.Add("- Do not assume the fast plan is correct; verify it against the code and the checks it names.\n")
+	b.Add("- Design and plan the remaining work instead of continuing the fast pass.\n")
 	if target == workflow.StagePlan {
 		designPath := e.store.ArtifactPath(marker.ID, workflow.StageDesign)
 		if _, err := e.store.Stat(designPath); err != nil {
-			b.addf("- There is no design.md at %s because the fast path skipped Design; research.md and this report are the design input.\n", designPath)
+			b.Addf("- There is no design.md at %s because the fast path skipped Design; research.md and this report are the design input.\n", designPath)
 		}
 	}
 	return clipFastText(b.String(), fastReportBytes)
@@ -1057,15 +1058,15 @@ func fastWindowQuietLabel(quiet []string) string {
 }
 
 func (e *Engine) fastBaselineUntrackedChanges(cwd string, baseline *fastBaseline, attrib fastAttributor) string {
-	var b textBuffer
-	b.add("Baseline-untracked files changed since the baseline:\n")
+	var b base.TextBuffer
+	b.Add("Baseline-untracked files changed since the baseline:\n")
 	if len(baseline.Untracked) == 0 {
-		b.add("none\n")
+		b.Add("none\n")
 		return b.String()
 	}
 	if baseline.HashAlgo != fastHashAlgo {
-		b.add("unavailable: no content hashes were recorded for the baseline-untracked files\n")
-		b.add("Limitation: baseline content hashes use an unknown algorithm.\n")
+		b.Add("unavailable: no content hashes were recorded for the baseline-untracked files\n")
+		b.Add("Limitation: baseline content hashes use an unknown algorithm.\n")
 		return b.String()
 	}
 	hashed := make([]string, 0, len(baseline.UntrackedHashes))
@@ -1075,7 +1076,7 @@ func (e *Engine) fastBaselineUntrackedChanges(cwd string, baseline *fastBaseline
 		}
 	}
 	if len(hashed) == 0 {
-		b.add("unavailable: no content hashes were recorded for the baseline-untracked files\n")
+		b.Add("unavailable: no content hashes were recorded for the baseline-untracked files\n")
 		return b.String()
 	}
 	deleted := map[string]bool{}
@@ -1103,15 +1104,15 @@ func (e *Engine) fastBaselineUntrackedChanges(cwd string, baseline *fastBaseline
 		}
 	}
 	if len(lines) == 0 {
-		b.add("none\n")
+		b.Add("none\n")
 	} else {
-		b.add(clipFastText(strings.Join(lines, "\n"), fastExcerptBytes) + "\n")
+		b.Add(clipFastText(strings.Join(lines, "\n"), fastExcerptBytes) + "\n")
 	}
 	if baseline.UntrackedTruncated {
-		b.addf("Limitation: only the first %d baseline-untracked files were hashed.\n", fastBaselineFiles)
+		b.Addf("Limitation: only the first %d baseline-untracked files were hashed.\n", fastBaselineFiles)
 	}
 	if len(hashes) < len(present) || statFailed > 0 {
-		b.add("Limitation: content hashes are unavailable for some baseline-untracked files.\n")
+		b.Add("Limitation: content hashes are unavailable for some baseline-untracked files.\n")
 	}
 	return b.String()
 }
@@ -1119,31 +1120,31 @@ func (e *Engine) fastBaselineUntrackedChanges(cwd string, baseline *fastBaseline
 func (e *Engine) fastChanges(ctx context.Context, id string) string {
 	cwd := e.host.Cwd()
 	attrib := e.fastAttributor(id)
-	var b textBuffer
+	var b base.TextBuffer
 	baseline, err := e.fastBaseline(id)
 	if err != nil {
 		status, statusErr := e.fastStatus(ctx, cwd)
 		if statusErr != nil {
-			b.addf("No baseline was recorded and the working tree is unavailable: %v\n", statusErr)
+			b.Addf("No baseline was recorded and the working tree is unavailable: %v\n", statusErr)
 			return b.String()
 		}
 		lines := fastRenderEntries(status)
 		if len(lines) == 0 {
 			lines = []string{"none"}
 		}
-		b.addf("No baseline was recorded; this status may include unrelated pre-existing changes:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
+		b.Addf("No baseline was recorded; this status may include unrelated pre-existing changes:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
 		return b.String()
 	}
-	b.addf("Baseline: %s\n", baseline.Ref)
+	b.Addf("Baseline: %s\n", baseline.Ref)
 	var changes []snapshots.Change
 	repo, err := snapshots.Open(ctx, e.agentDir, cwd, e.cfg.Env)
 	if err == nil {
 		changes, err = repo.Since(ctx, baseline.Ref)
 	}
 	if err != nil {
-		b.addf("Changes since the baseline are unavailable: %v\n", err)
+		b.Addf("Changes since the baseline are unavailable: %v\n", err)
 	} else if len(changes) == 0 {
-		b.add("Diff stat: no changes since the baseline\nChanged paths: none since the baseline\n")
+		b.Add("Diff stat: no changes since the baseline\nChanged paths: none since the baseline\n")
 	} else {
 		stats := make([]git.FileStat, len(changes))
 		lines := make([]string, len(changes))
@@ -1151,27 +1152,27 @@ func (e *Engine) fastChanges(ctx context.Context, id string) string {
 			stats[i] = git.FileStat{Path: change.Path, Added: change.Added, Deleted: change.Removed, Binary: change.Binary}
 			lines[i] = fastRenderEntry(fastStatusEntry{code: string(change.Status), path: change.Path}) + attrib.label(change.Path)
 		}
-		b.addf("Diff stat:\n%s\n", clipFastText(strings.TrimSpace(git.StatText(stats)), fastExcerptBytes))
-		b.addf("Changed paths:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
+		b.Addf("Diff stat:\n%s\n", clipFastText(strings.TrimSpace(git.StatText(stats)), fastExcerptBytes))
+		b.Addf("Changed paths:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
 	}
 	status, err := e.fastStatus(ctx, cwd)
 	if err != nil {
-		b.addf("Untracked files unavailable: %v\n", err)
+		b.Addf("Untracked files unavailable: %v\n", err)
 		return b.String()
 	}
 	untracked := fastNewUntracked(status, baseline.Untracked)
 	if len(untracked) == 0 {
-		b.add("New untracked files since the baseline: none\n")
+		b.Add("New untracked files since the baseline: none\n")
 	} else {
 		lines := make([]string, len(untracked))
 		for i, path := range untracked {
 			lines[i] = fastRenderPath(path) + attrib.label(path)
 		}
-		b.addf("New untracked files since the baseline:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
+		b.Addf("New untracked files since the baseline:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
 	}
-	b.add(e.fastBaselineUntrackedChanges(cwd, baseline, attrib))
+	b.Add(e.fastBaselineUntrackedChanges(cwd, baseline, attrib))
 	if window, windowErr := e.readFastWindows(id); windowErr == nil && window.Truncated {
-		b.addf("Limitation: change-window tracking covered only the first %d dirty paths.\n", fastSnapshotFiles)
+		b.Addf("Limitation: change-window tracking covered only the first %d dirty paths.\n", fastSnapshotFiles)
 	}
 	return b.String()
 }
@@ -1180,5 +1181,5 @@ func clipFastText(text string, limit int) string {
 	if len(text) <= limit {
 		return text
 	}
-	return strings.ToValidUTF8(text[:limit], "") + "\n...(truncated)\n"
+	return base.Head(text, limit) + "\n...(truncated)\n"
 }

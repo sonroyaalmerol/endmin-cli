@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -345,9 +345,5 @@ func (c *ScopeChecker) millis() int64 {
 // clipReason cuts a reason that is longer than it should be. The verdict it
 // comes with counts all the same: asking again would only cost it twice.
 func clipReason(reason string) string {
-	reason = strings.TrimSpace(reason)
-	if utf8.RuneCountInString(reason) <= ScopeReasonMaxRunes {
-		return reason
-	}
-	return string([]rune(reason)[:ScopeReasonMaxRunes-1]) + "…"
+	return base.ClipRunes(strings.TrimSpace(reason), ScopeReasonMaxRunes)
 }
