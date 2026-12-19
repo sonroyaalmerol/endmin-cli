@@ -117,7 +117,7 @@ func RunImplementer(ctx context.Context, runner adapter.Runner, cfg WorkerConfig
 func runACPImplementer(ctx context.Context, b agent.Backend, ref spec.ModelRef, gate *modelio.Gate, in ImplementInput) (ImplementResult, error) {
 	res, err := b.ExecuteWorker(ctx, agent.WorkerRequest{
 		Model:    ref.ID,
-		Prompt:   in.Prompt + worker.AgentGuidance(in.Feed),
+		Prompt:   in.Prompt + worker.AgentGuidance(in.Feed, in.Prompt),
 		RunID:    in.RunID,
 		Cwd:      in.Cwd,
 		ReadOnly: false,

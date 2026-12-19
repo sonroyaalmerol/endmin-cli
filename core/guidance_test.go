@@ -46,10 +46,13 @@ func TestTheUsersGuidanceReachesThePrimaryModel(t *testing.T) {
 		t.Fatalf("before the user answered, the session prompt was:\n%s", first)
 	}
 
-	if err := f.host.Start("restart nginx"); err != nil {
+	if err := f.host.Start("greet the team"); err != nil {
 		t.Fatal(err)
 	}
 	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) == 1 }, "the first turn")
+	if sent := f.fake.Prompts()[0].Prompt[0].Text; !strings.Contains(sent, "Potential matches for this task: greet") || strings.Contains(sent, "Say hello warmly.") {
+		t.Fatalf("expected a suggestion without the body, got %q", sent)
+	}
 	if shown := answers.shown(); len(shown) != 1 || !strings.Contains(shown[0], "- AGENTS.md") {
 		t.Fatalf("questions = %q", shown)
 	}

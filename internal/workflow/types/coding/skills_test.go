@@ -82,11 +82,11 @@ func (e *workerEnv) lastRequest(t *testing.T) (string, []string) {
 func TestEveryWorkerGetsTheGuidanceForItsRole(t *testing.T) {
 	e := workerNewEnv(t)
 	e.guided(t)
-	if _, err := e.discover.Execute(context.Background(), coding.DiscoverParams{Prompt: "Map the retry code"}, nil); err != nil {
+	if _, err := e.discover.Execute(context.Background(), coding.DiscoverParams{Prompt: "Map the golang retry code"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	system, tools := e.lastRequest(t)
-	for _, want := range []string{"Keep answers short.", "Scouts cite files.", "- golang: Go style, modules and tests"} {
+	for _, want := range []string{"Keep answers short.", "Scouts cite files.", "Potential matches for this task: golang", "- golang: Go style, modules and tests"} {
 		if !strings.Contains(system, want) {
 			t.Fatalf("the scout was not told %q:\n%s", want, system)
 		}

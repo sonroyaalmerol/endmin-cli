@@ -178,7 +178,7 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *to
 	}
 	loop.OnAlive = feed.alive
 	if guide := feed.monitor.guide; guide != nil {
-		loop.SystemPrompt = prompt.Join(loop.SystemPrompt, guide.Text(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role}))
+		loop.SystemPrompt = prompt.Join(loop.SystemPrompt, guide.Text(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role, Task: loop.Prompt}))
 		loop.Tools = append(loop.Tools, guide.Tool())
 	}
 	loop.SystemPrompt = prompt.Join(loop.SystemPrompt, glossary.Prompt(loop.Workspace))
@@ -224,11 +224,11 @@ func (m *Monitor) overNote(role spec.Role) string {
 
 // AgentGuidance is the user's guidance for a worker that runs in an agent
 // with tools of its own, which RunLoop does not run: its prompt gets this.
-func AgentGuidance(feed *Feed) string {
+func AgentGuidance(feed *Feed, task string) string {
 	if feed == nil || feed.monitor.guide == nil {
 		return ""
 	}
-	text := feed.monitor.guide.AgentText(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role}).String()
+	text := feed.monitor.guide.AgentText(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role, Task: task}).String()
 	if text == "" {
 		return ""
 	}

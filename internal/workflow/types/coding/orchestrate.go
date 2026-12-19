@@ -442,7 +442,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			if kind == agent.KindACP {
 				workerResult, workerErr := b.ExecuteWorker(ctx, agent.WorkerRequest{
 					Model:    ref.ID,
-					Prompt:   task + worker.AgentGuidance(feed),
+					Prompt:   task + worker.AgentGuidance(feed, task),
 					RunID:    runID,
 					Cwd:      cwd,
 					Stdin:    "",

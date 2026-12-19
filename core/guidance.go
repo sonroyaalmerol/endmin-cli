@@ -85,6 +85,23 @@ func (h *Host) primaryGuidance() prompt.Text {
 	return h.guide.Text(guidance.Audience{Workflow: h.driver.typeName(), Role: spec.Primary})
 }
 
+// withSkillHint uses the request behind a workflow kickoff, which can be
+// just an instruction to read a task file. Keep hints out of stored user text.
+func (h *Host) withSkillHint(session, text string) string {
+	req := h.lastRequest.Load()
+	if req == nil || (h.skillHintRequest == req.id && h.skillHintSession == session) {
+		return text
+	}
+	h.skillHintRequest, h.skillHintSession = req.id, session
+	if strings.Contains(text, "<skill_content ") {
+		return text
+	}
+	if hint := h.guide.Matches(req.text).String(); hint != "" {
+		return hint + "\n\n" + text
+	}
+	return text
+}
+
 // settleTrust asks, before the first message, whether the repository's own
 // AGENTS.md and skills may guide the models, when it has any and nobody has
 // answered for it yet. It says whether the session must start again to

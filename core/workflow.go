@@ -360,8 +360,10 @@ type Host struct {
 	// lastRequest is what the user last asked for, to carry into another
 	// workflow type.
 	lastRequest atomic.Pointer[request]
-	changes     changeLog
-	away        away
+	// Only the queue loop sends skill hints, once per request and session.
+	skillHintRequest, skillHintSession string
+	changes                            changeLog
+	away                               away
 	// notes are for the model to read before its next prompt.
 	notesMu sync.Mutex
 	notes   string
@@ -1137,7 +1139,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	original := text
 	h.said.asked(original)
 	defer h.said.answered()
-	text = h.takeNotes() + text
+	text = h.takeNotes() + h.withSkillHint(session.ID(), text)
 	if h.nativeTools() {
 		defer h.watchChanges(ctx, "", nil)()
 	} else {
