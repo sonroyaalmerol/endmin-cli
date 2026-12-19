@@ -17,6 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -306,5 +307,5 @@ func writeState(dir string, st State) error {
 	if err != nil {
 		return err
 	}
-	return base.WriteFileAtomic(filepath.Join(dir, stateName), data, 0o600)
+	return fileio.WriteAtomic(filepath.Join(dir, stateName), data, 0o600)
 }

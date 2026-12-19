@@ -15,7 +15,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/ignore"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -387,7 +388,7 @@ func discoveryRoot(ctx context.Context, runner adapter.Runner, cwd string) strin
 }
 
 func walkSources(ctx context.Context, root string, fn func(rel string) error) error {
-	matcher := base.NewIgnoreMatcher(root)
+	matcher := ignore.New(root)
 	visited := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -412,7 +413,7 @@ func walkSources(ctx context.Context, root string, fn func(rel string) error) er
 		}
 		rel = filepath.ToSlash(rel)
 		if entry.IsDir() {
-			if base.SkipPathPart(entry.Name()) || matcher.Ignored(rel, true) {
+			if fspath.SkipPathPart(entry.Name()) || matcher.Ignored(rel, true) {
 				return fs.SkipDir
 			}
 			return nil
@@ -420,7 +421,7 @@ func walkSources(ctx context.Context, root string, fn func(rel string) error) er
 		if entry.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		if base.SkipPathPart(entry.Name()) || matcher.Ignored(rel, false) {
+		if fspath.SkipPathPart(entry.Name()) || matcher.Ignored(rel, false) {
 			return nil
 		}
 		if !SourcePath(rel) {

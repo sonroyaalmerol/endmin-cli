@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 // Suffix ends the name of a compressed file.
@@ -175,7 +176,7 @@ func Unpack(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := base.WriteFileAtomic(plain, data, info.Mode().Perm()); err != nil {
+	if err := fileio.WriteAtomic(plain, data, info.Mode().Perm()); err != nil {
 		return "", err
 	}
 	return plain, os.Remove(path)

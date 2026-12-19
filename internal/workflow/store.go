@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -639,7 +641,7 @@ func (s Store) lock(id, kind string) (func() error, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return base.LockFile(filepath.Join(dir, id+"."+kind+".lock"))
+	return fileio.Lock(filepath.Join(dir, id+"."+kind+".lock"))
 }
 
 func (s Store) AcquireAdvanceLock(id string) (func() error, error) {
@@ -647,7 +649,7 @@ func (s Store) AcquireAdvanceLock(id string) (func() error, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return base.TryLockFile(filepath.Join(dir, id+".advance.lock"))
+	return fileio.TryLock(filepath.Join(dir, id+".advance.lock"))
 }
 
 func (s Store) WriteNote(id, name, content string) (string, error) {
@@ -839,10 +841,10 @@ func (f *VFS) Rel(abs string) (string, bool) {
 	if runtime.GOOS != "windows" {
 		return "", false
 	}
-	resolved := base.ResolveLenient(cleaned)
+	resolved := fspath.ResolveLenient(cleaned)
 	for _, root := range f.roots {
-		resolvedRoot := filepath.Clean(base.ResolveLenient(root))
-		if !base.Within(resolvedRoot, resolved) {
+		resolvedRoot := filepath.Clean(fspath.ResolveLenient(root))
+		if !fspath.Within(resolvedRoot, resolved) {
 			continue
 		}
 		if rel, ok := relFromPrefix(resolvedRoot, resolved); ok {

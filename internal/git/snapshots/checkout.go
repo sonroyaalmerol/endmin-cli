@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 )
 
@@ -31,7 +32,7 @@ func WithHead(ctx context.Context, agentDir, cwd string, env []string, fn func(d
 		return err
 	}
 	repo := filepath.Join(dir, headName)
-	unlock, err := base.LockFile(repo + ".lock")
+	unlock, err := fileio.Lock(repo + ".lock")
 	if err != nil {
 		return err
 	}

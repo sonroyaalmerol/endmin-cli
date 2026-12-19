@@ -1,6 +1,6 @@
 //go:build windows
 
-package base
+package fileio
 
 import (
 	"errors"
@@ -31,11 +31,11 @@ func SyncDir(string) error {
 	return nil
 }
 
-// ReplaceFile installs tmp at path, replacing an existing file. MoveFileEx with
+// Replace installs tmp at path, replacing an existing file. MoveFileEx with
 // MOVEFILE_REPLACE_EXISTING is the Windows equivalent of rename(2); the write
 // through flag flushes the change to disk before returning. Transient sharing
 // violations (antivirus, search indexer) are retried with a short backoff.
-func ReplaceFile(tmp, path string) error {
+func Replace(tmp, path string) error {
 	src, err := windows.UTF16PtrFromString(tmp)
 	if err != nil {
 		return err
@@ -69,11 +69,11 @@ func isTransientRenameError(err error) bool {
 
 var ErrLocked = errors.New("filelock: locked")
 
-func LockFile(path string) (func() error, error) {
+func Lock(path string) (func() error, error) {
 	return lockFile(path, windows.LOCKFILE_EXCLUSIVE_LOCK)
 }
 
-func TryLockFile(path string) (func() error, error) {
+func TryLock(path string) (func() error, error) {
 	return lockFile(path, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY)
 }
 

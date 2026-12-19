@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
@@ -615,7 +615,7 @@ func TestUpdateSkipsWhenAnotherProcessHoldsTheLock(t *testing.T) {
 	if err := os.MkdirAll(h.agent, 0o700); err != nil {
 		t.Fatalf("mkdir agent dir: %v", err)
 	}
-	unlock, err := base.LockFile(filepath.Join(h.agent, settings.LockFileName))
+	unlock, err := fileio.Lock(filepath.Join(h.agent, settings.LockFileName))
 	if err != nil {
 		t.Fatalf("hold the manage lock: %v", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 )
 
 // maxRepos bounds the repositories within others that are looked into.
@@ -33,8 +34,8 @@ type Workspace struct {
 func OpenWorkspace(ctx context.Context, agentDir string, dirs []string, env []string) (*Workspace, error) {
 	w := &Workspace{agentDir: agentDir, env: env, found: map[string]bool{}}
 	for _, dir := range dirs {
-		dir = base.ResolveLenient(dir)
-		if base.Within(base.ResolveLenient(agentDir), dir) {
+		dir = fspath.ResolveLenient(dir)
+		if fspath.Within(fspath.ResolveLenient(agentDir), dir) {
 			continue
 		}
 		if w.top == "" {
@@ -57,7 +58,7 @@ func OpenWorkspace(ctx context.Context, agentDir string, dirs []string, env []st
 
 // has says whether dir is in a directory that is open already.
 func (w *Workspace) has(dir string) bool {
-	return slices.ContainsFunc(w.repos, func(r *Repo) bool { return base.Within(r.project.root, dir) })
+	return slices.ContainsFunc(w.repos, func(r *Repo) bool { return fspath.Within(r.project.root, dir) })
 }
 
 func (w *Workspace) add(repo *Repo) {
@@ -76,7 +77,7 @@ func (w *Workspace) enter(ctx context.Context, dir string) (*Repo, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if err != nil || !base.Within(dir, repo.project.root) {
+	if err != nil || !fspath.Within(dir, repo.project.root) {
 		w.found[dir] = true // not a repository after all
 		return nil, nil
 	}
@@ -145,7 +146,7 @@ func (w *Workspace) BeginFile(ctx context.Context, path string) (window *Window,
 		path = filepath.Join(w.top, path)
 	}
 	// The file itself may be a link, which is what is recorded.
-	path = filepath.Join(base.ResolveLenient(filepath.Dir(path)), filepath.Base(path))
+	path = filepath.Join(fspath.ResolveLenient(filepath.Dir(path)), filepath.Base(path))
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.has(path) {
@@ -161,7 +162,7 @@ func (w *Workspace) BeginFile(ctx context.Context, path string) (window *Window,
 	}
 	var repo *Repo
 	for _, r := range w.repos {
-		if base.Within(r.project.root, path) && (repo == nil || len(r.project.root) > len(repo.project.root)) {
+		if fspath.Within(r.project.root, path) && (repo == nil || len(r.project.root) > len(repo.project.root)) {
 			repo = r
 		}
 	}
@@ -436,7 +437,7 @@ func (r *Repo) planLocked(ctx context.Context, edits []Edit, redo bool) (p *part
 // show is a file of repo as the user knows it.
 func (w *Workspace) show(repo *Repo, name string) string {
 	path := repo.path(name)
-	if rel, err := filepath.Rel(w.top, path); err == nil && base.Within(w.top, path) {
+	if rel, err := filepath.Rel(w.top, path); err == nil && fspath.Within(w.top, path) {
 		return filepath.ToSlash(rel)
 	}
 	return path

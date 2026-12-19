@@ -16,8 +16,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 // WithRunStore keeps every run, its events and where its session stands,
@@ -185,7 +185,7 @@ func (r *Run) saveMeta(log *runLog, live bool) error {
 	if err != nil {
 		return err
 	}
-	if err := base.WriteFileAtomic(filepath.Join(log.dir, metaFile), stamped, 0o600); err != nil {
+	if err := fileio.WriteAtomic(filepath.Join(log.dir, metaFile), stamped, 0o600); err != nil {
 		return err
 	}
 	log.meta = data

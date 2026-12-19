@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -218,7 +218,7 @@ func (b *acpBackend) probe(ctx context.Context) ([]spec.Model, error) {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, acpProbeTimeout)
 	defer cancel()
-	cwd, err := base.Cwd("")
+	cwd, err := fspath.Cwd("")
 	if err != nil {
 		return nil, err
 	}
@@ -361,8 +361,8 @@ func (b *acpBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	dirs := base.NormalizeDirs(req.AddDirs)
-	cwd, err := base.Cwd(req.Cwd)
+	dirs := fspath.NormalizeDirs(req.AddDirs)
+	cwd, err := fspath.Cwd(req.Cwd)
 	if err != nil {
 		return WorkerResult{Model: model}, fmt.Errorf("backend: %s: %w", b.name, err)
 	}
@@ -453,7 +453,7 @@ func workerPolicy(cwd string, dirs []string, req WorkerRequest) PermissionPolicy
 // scopedPolicy allows reading anywhere and writing only inside the workspace, so
 // a worker can inspect the repository but cannot edit outside it.
 func scopedPolicy(cwd string, dirs []string, readOnly bool) PermissionPolicy {
-	roots := resolveRoots(base.NormalizeDirs([]string{cwd}, dirs))
+	roots := resolveRoots(fspath.NormalizeDirs([]string{cwd}, dirs))
 	return PolicyFunc(func(_ context.Context, req PermissionRequest) (Decision, error) {
 		switch req.Kind() {
 		case acp.ToolKindRead, acp.ToolKindSearch, acp.ToolKindThink, acp.ToolKindFetch:
@@ -479,16 +479,16 @@ func scopedPolicy(cwd string, dirs []string, readOnly bool) PermissionPolicy {
 func resolveRoots(roots []string) []string {
 	out := make([]string, 0, len(roots))
 	for _, root := range roots {
-		out = append(out, base.ResolveLenient(root))
+		out = append(out, fspath.ResolveLenient(root))
 	}
 	return out
 }
 
 // withinAny reports whether path lies inside one of the roots.
 func withinAny(roots []string, path string) bool {
-	resolved := base.ResolveLenient(path)
+	resolved := fspath.ResolveLenient(path)
 	for _, root := range roots {
-		if base.Within(root, resolved) {
+		if fspath.Within(root, resolved) {
 			return true
 		}
 	}

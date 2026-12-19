@@ -17,6 +17,7 @@ import (
 
 	"github.com/fogleman/gg"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 type file struct {
@@ -61,7 +62,7 @@ func (s *Studio) export(ctx context.Context, spec Spec, dir string, replace bool
 	}
 	var list base.TextBuffer
 	for _, f := range files {
-		if err := base.WriteFileAtomic(filepath.Join(target, f.name), f.data, 0o644); err != nil {
+		if err := fileio.WriteAtomic(filepath.Join(target, f.name), f.data, 0o644); err != nil {
 			return "", err
 		}
 		list.Addf("- %s (%d bytes)\n", filepath.ToSlash(filepath.Join(dir, f.name)), len(f.data))

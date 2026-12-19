@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,6 +23,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -139,7 +141,7 @@ func (g *Guide) repoRoots() []root {
 	// up to the root brings its skills, the nearest first.
 	var out []root
 	dir := g.cfg.Cwd
-	if dir == "" || !base.Within(g.cfg.RepoRoot, dir) {
+	if dir == "" || !fspath.Within(g.cfg.RepoRoot, dir) {
 		dir = g.cfg.RepoRoot
 	}
 	for {
@@ -432,7 +434,7 @@ func (g *Guide) Read(name, path string) (string, error) {
 	}
 	file := filepath.Join(s.Dir, filepath.FromSlash(path))
 	resolved, err := filepath.EvalSymlinks(file)
-	if err != nil || !base.Within(s.Dir, resolved) || resolved == s.Dir {
+	if err != nil || !fspath.Within(s.Dir, resolved) || resolved == s.Dir {
 		return "", fmt.Errorf("%s is not a file of the skill %s", path, s.Name)
 	}
 	for part := range strings.SplitSeq(filepath.ToSlash(path), "/") {

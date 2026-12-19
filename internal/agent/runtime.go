@@ -18,6 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
@@ -791,22 +792,22 @@ func (r *Runtime) scratchTarget(session *Session, raw string) (string, bool, err
 	if !ok {
 		return "", false, nil
 	}
-	resolved, err := base.ResolveExisting(mapped)
+	resolved, err := fspath.ResolveExisting(mapped)
 	if err != nil {
 		return "", false, err
 	}
-	root, err := base.ResolveExisting(r.scratch.Path())
+	root, err := fspath.ResolveExisting(r.scratch.Path())
 	if err != nil {
 		return "", false, err
 	}
-	if !base.Within(root, resolved) {
+	if !fspath.Within(root, resolved) {
 		return "", false, fmt.Errorf("%w: %s", ErrPathDenied, raw)
 	}
 	return resolved, true, nil
 }
 
 func (s *Session) withinWorkspace(path string) bool {
-	resolved, err := base.ResolveExisting(path)
+	resolved, err := fspath.ResolveExisting(path)
 	if err != nil {
 		return false
 	}
@@ -819,11 +820,11 @@ func (s *Session) withinWorkspace(path string) bool {
 		if err != nil {
 			continue
 		}
-		rootResolved, err := base.ResolveExisting(rootAbsolute)
+		rootResolved, err := fspath.ResolveExisting(rootAbsolute)
 		if err != nil {
 			continue
 		}
-		if base.Within(rootResolved, resolved) {
+		if fspath.Within(rootResolved, resolved) {
 			return true
 		}
 	}
@@ -841,7 +842,7 @@ func (s *Session) resolvePath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resolved, err := base.ResolveExisting(absolute)
+	resolved, err := fspath.ResolveExisting(absolute)
 	if err != nil {
 		return "", err
 	}
@@ -854,11 +855,11 @@ func (s *Session) resolvePath(path string) (string, error) {
 		if err != nil {
 			continue
 		}
-		rootResolved, err := base.ResolveExisting(rootAbsolute)
+		rootResolved, err := fspath.ResolveExisting(rootAbsolute)
 		if err != nil {
 			continue
 		}
-		if base.Within(rootResolved, resolved) {
+		if fspath.Within(rootResolved, resolved) {
 			return resolved, nil
 		}
 	}

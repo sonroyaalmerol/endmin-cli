@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 )
 
 // Where is the machine and folder a script runs in.
@@ -46,7 +46,7 @@ type folders struct {
 func newFolders(where Where, script *Script) *folders {
 	f := &folders{where: where}
 	if where.Root != "" {
-		f.where.Root = base.ResolveLenient(filepath.Clean(where.Root))
+		f.where.Root = fspath.ResolveLenient(filepath.Clean(where.Root))
 		f.at = []string{f.where.Root}
 	}
 	for _, call := range script.Calls {
@@ -147,18 +147,18 @@ func (f *folders) of(word Word) place {
 // near judges a path of this machine.
 func (f *folders) near(full string) place {
 	// A link in the project may lead anywhere.
-	full = base.ResolveLenient(full)
-	if rest, ok := base.Rel(f.where.Root, full); ok {
+	full = fspath.ResolveLenient(full)
+	if rest, ok := fspath.Rel(f.where.Root, full); ok {
 		if first, _, _ := strings.Cut(rest, "/"); rest == "" || rest == "*" || rest == ".*" || first == ".git" {
 			return whole
 		}
 		return project
 	}
-	if _, above := base.Rel(full, f.where.Root); above {
+	if _, above := fspath.Rel(full, f.where.Root); above {
 		return whole
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		if rest, ok := base.Rel(base.ResolveLenient(home), full); ok {
+		if rest, ok := fspath.Rel(fspath.ResolveLenient(home), full); ok {
 			if rest == "" || rest == "*" || rest == ".*" {
 				return whole
 			}
@@ -166,7 +166,7 @@ func (f *folders) near(full string) place {
 		}
 	}
 	for _, folder := range []string{os.TempDir(), "/tmp", "/var/tmp"} {
-		if rest, ok := base.Rel(base.ResolveLenient(folder), full); ok && rest != "" && rest[0] != '*' {
+		if rest, ok := fspath.Rel(fspath.ResolveLenient(folder), full); ok && rest != "" && rest[0] != '*' {
 			return temporary
 		}
 	}

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 // AgyUpdate is what came of asking for agy to be installed or updated.
@@ -71,8 +71,8 @@ func (m *AgyInstallManager) lockedUpdate(ctx context.Context, agentDir, path str
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		return err
 	}
-	unlock, err := basepkg.TryLockFile(filepath.Join(agentDir, LockFileName))
-	if errors.Is(err, basepkg.ErrLocked) {
+	unlock, err := fileio.TryLock(filepath.Join(agentDir, LockFileName))
+	if errors.Is(err, fileio.ErrLocked) {
 		return errors.New("another endmin is installing or updating agy right now")
 	}
 	if err != nil {

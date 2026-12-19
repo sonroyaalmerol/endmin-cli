@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 // Learned prompt-cache lifetimes.
@@ -118,7 +118,7 @@ func (l *CacheLearner) Observe(model string, floor, gap time.Duration, hit bool)
 	if path == "" {
 		return nil
 	}
-	if err := base.WriteFileAtomic(path, data, 0o600); err != nil {
+	if err := fileio.WriteAtomic(path, data, 0o600); err != nil {
 		return fmt.Errorf("agent: save learned cache gaps: %w", err)
 	}
 	return nil

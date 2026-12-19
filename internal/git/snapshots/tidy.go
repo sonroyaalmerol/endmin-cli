@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 // Tidy forgets the edits of every project that are older than keep, with what
@@ -58,7 +59,7 @@ func tidyProject(ctx context.Context, dir string, env []string, now time.Time, k
 		}
 		return nil
 	}
-	unlock, err := base.LockFile(repo + ".lock")
+	unlock, err := fileio.Lock(repo + ".lock")
 	if err != nil {
 		return err
 	}

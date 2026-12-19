@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 )
 
 // MaxDeclSourceLines caps the body DeclSource returns, so one huge function
@@ -21,11 +21,11 @@ func DeclSource(root string, decl Decl) (string, error) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(root, path)
 	}
-	resolved, err := base.ResolveExisting(path)
+	resolved, err := fspath.ResolveExisting(path)
 	if err != nil {
 		return "", err
 	}
-	if !base.Within(base.ResolveLenient(root), resolved) {
+	if !fspath.Within(fspath.ResolveLenient(root), resolved) {
 		return "", fmt.Errorf("codegraph: %s is outside the graph root", decl.File)
 	}
 	data, err := os.ReadFile(resolved)

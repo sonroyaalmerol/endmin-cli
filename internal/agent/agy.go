@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agent/agy"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"io/fs"
 	"os"
@@ -21,6 +19,10 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/agy"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -182,7 +184,7 @@ func InstallAgyAgent(agentDir, home, account string, spec AgyAgentSpec, runID st
 			return err
 		}
 		profile.Warnings = warnings
-		if err := basepkg.WriteFileAtomic(profile.AgentFile, data, 0o600); err != nil {
+		if err := fileio.WriteAtomic(profile.AgentFile, data, 0o600); err != nil {
 			return fmt.Errorf("agyagent: write %s: %w", profile.AgentFile, err)
 		}
 		installed, err := os.ReadFile(profile.AgentFile)
@@ -209,7 +211,7 @@ func lockAgyInstall(base string, run func(geminiDir string) error) (err error) {
 	if err := os.MkdirAll(installDir, 0o700); err != nil {
 		return fmt.Errorf("agyagent: create %s: %w", installDir, err)
 	}
-	unlock, err := basepkg.LockFile(filepath.Join(installDir, agyInstallLock))
+	unlock, err := fileio.Lock(filepath.Join(installDir, agyInstallLock))
 	if err != nil {
 		return fmt.Errorf("agyagent: lock %s: %w", installDir, err)
 	}
@@ -282,7 +284,7 @@ func prepareAgyAccountData(base, home, slug string) (string, error) {
 	if err := os.MkdirAll(accountDir, 0o700); err != nil {
 		return "", fmt.Errorf("agyagent: create %s: %w", accountDir, err)
 	}
-	if err := basepkg.WriteFileAtomic(filepath.Join(accountDir, agyTokenFile), data, 0o600); err != nil {
+	if err := fileio.WriteAtomic(filepath.Join(accountDir, agyTokenFile), data, 0o600); err != nil {
 		return "", fmt.Errorf("agyagent: copy %s: %w", tokenPath, err)
 	}
 	if strings.TrimSpace(home) != "" {

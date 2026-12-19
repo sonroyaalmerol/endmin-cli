@@ -20,6 +20,9 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/ignore"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
@@ -428,14 +431,14 @@ func globFilesTool(w workspace) Tool {
 }
 
 func globMatches(pattern, root, rel string) bool {
-	if base.MatchIgnore(pattern, rel) {
+	if ignore.Match(pattern, rel) {
 		return true
 	}
 	local := localRelative(root, rel)
 	if local == rel {
 		return false
 	}
-	return base.MatchIgnore(pattern, local)
+	return ignore.Match(pattern, local)
 }
 
 func localRelative(root, rel string) string {
@@ -498,7 +501,7 @@ func (c *grepCollector) allowedAny(names ...string) bool {
 		matched := false
 		for _, pattern := range c.include {
 			for _, name := range names {
-				if base.MatchIgnore(pattern, name) {
+				if ignore.Match(pattern, name) {
 					matched = true
 					break
 				}
@@ -510,7 +513,7 @@ func (c *grepCollector) allowedAny(names ...string) bool {
 	}
 	for _, pattern := range c.exclude {
 		for _, name := range names {
-			if base.MatchIgnore(pattern, name) {
+			if ignore.Match(pattern, name) {
 				return false
 			}
 		}
@@ -533,7 +536,7 @@ func (c *grepCollector) file(rel string, r io.Reader) {
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
 		return
 	}
-	if base.IsBinary(head) {
+	if fileio.IsBinary(head) {
 		c.binary++
 		return
 	}
@@ -891,7 +894,7 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
 		return "", err
 	}
-	if base.IsBinary(head) {
+	if fileio.IsBinary(head) {
 		return "", errors.New("the file is binary")
 	}
 	budget := llm.NewByteBudget(maxReadFileOutputBytes, readOutputHint(size, head, args.Limit))
@@ -1043,9 +1046,9 @@ type walkStats struct {
 
 func walkFiles(ctx context.Context, w workspace, root string, includeIgnored bool, visit func(abs, rel string, info fs.FileInfo) error) (walkStats, error) {
 	var stats walkStats
-	var matcher *base.IgnoreMatcher
+	var matcher *ignore.Matcher
 	if !includeIgnored {
-		matcher = base.NewIgnoreMatcher(w.root)
+		matcher = ignore.New(w.root)
 	}
 	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -1078,11 +1081,11 @@ func walkFiles(ctx context.Context, w workspace, root string, includeIgnored boo
 			return nil
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
-			resolved, err := base.ResolveExisting(current)
+			resolved, err := fspath.ResolveExisting(current)
 			if err != nil {
 				return nil
 			}
-			if !base.Within(w.root, resolved) {
+			if !fspath.Within(w.root, resolved) {
 				stats.escaped++
 				return nil
 			}

@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -195,7 +196,7 @@ func (s *Store) RenewAccount(ctx context.Context, provider, account string) (err
 	if err != nil || !ok || time.Until(g.Expires) > renewBefore {
 		return err
 	}
-	unlock, err := base.LockFile(filepath.Join(s.agentDir, "."+provider+"-"+slug+"-sign-in.lock"))
+	unlock, err := fileio.Lock(filepath.Join(s.agentDir, "."+provider+"-"+slug+"-sign-in.lock"))
 	if err != nil {
 		return fmt.Errorf("settings: renew the sign-in of %s: %w", provider, err)
 	}

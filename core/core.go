@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -510,7 +511,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	}
 	c.tidier.Start(ctx, c.housekeeping())
 	c.mu.Unlock()
-	cwd, err := base.Cwd(task.Cwd)
+	cwd, err := fspath.Cwd(task.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +520,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		return nil, err
 	}
 	addDirs := defaults.addDirs
-	ownDirs := base.NormalizeDirs(c.opts.addDirs, task.AddDirs)
+	ownDirs := fspath.NormalizeDirs(c.opts.addDirs, task.AddDirs)
 	runCtx, runCancel := context.WithCancel(context.WithoutCancel(ctx))
 	run, err := c.newRun(runCtx, cwd, addDirs, defaults)
 	if err != nil {

@@ -30,6 +30,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
@@ -398,7 +399,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		return nil, err
 	}
 	opts.WorkflowType = wt.Name
-	cwd, err := base.Cwd(opts.Cwd)
+	cwd, err := fspath.Cwd(opts.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +458,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		log:           opts.Logger,
 		driver:        &routing.Driver{},
 		declinedTypes: map[string]bool{},
-		agentRoot:     base.ResolveLenient(agentDir),
+		agentRoot:     fspath.ResolveLenient(agentDir),
 		driverDone:    make(chan struct{}),
 		queue:         conversation.NewRunQueue(isCommandText, steerMode, followMode, conversation.LiveModes(opts.QueueModes)),
 		sess:          &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, effortNow: opts.EffortNow, pin: opts.Pin},
@@ -1406,13 +1407,13 @@ func (h *Host) workDirs() []string {
 	if h.opts.AddDirsNow != nil {
 		dirs = append(dirs, h.opts.AddDirsNow()...)
 	}
-	return base.NormalizeDirs(dirs)
+	return fspath.NormalizeDirs(dirs)
 }
 
 // sessionDirs are the directories an agent session may use besides the
 // working directory: the work directories and the agent directory.
 func (h *Host) sessionDirs() []string {
-	return base.NormalizeDirs(append(h.workDirs(), h.opts.AgentDir))
+	return fspath.NormalizeDirs(append(h.workDirs(), h.opts.AgentDir))
 }
 
 // workspaceSets are the workspace tools for the directories and shell guard

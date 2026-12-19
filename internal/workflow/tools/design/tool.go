@@ -7,13 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"image"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -309,7 +312,7 @@ func (s *Studio) check(ctx context.Context, file string, clean bool) (string, []
 		text.Add("It has many points for a drawing that should stay crisp when small.\n")
 	}
 	if clean {
-		if err := base.WriteFileAtomic(path, tidy, 0o644); err != nil {
+		if err := fileio.WriteAtomic(path, tidy, 0o644); err != nil {
 			return "", nil, err
 		}
 		text.Addf("Rewrote it with %d bytes, viewBox 0 0 %s %s.\n", len(tidy), number(found.Width), number(found.Height))
@@ -343,8 +346,8 @@ func (s *Studio) inside(name string) (string, error) {
 		path = filepath.Join(s.deps.Root, path)
 	}
 	// Resolved, so that a link does not lead out of the project.
-	resolved := base.ResolveLenient(path)
-	if !base.Within(base.ResolveLenient(s.deps.Root), resolved) {
+	resolved := fspath.ResolveLenient(path)
+	if !fspath.Within(fspath.ResolveLenient(s.deps.Root), resolved) {
 		return "", fmt.Errorf("%s is not in the project", name)
 	}
 	return resolved, nil

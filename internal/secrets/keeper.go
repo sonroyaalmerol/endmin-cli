@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets/scan"
 )
@@ -788,7 +789,7 @@ func (v *Keeper) saveAllowed() error {
 	if err != nil {
 		return err
 	}
-	return base.WriteFileAtomic(v.allowedPath(), data, 0o600)
+	return fileio.WriteAtomic(v.allowedPath(), data, 0o600)
 }
 
 var (

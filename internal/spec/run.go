@@ -192,7 +192,7 @@ func violationText(violations []Violation) string {
 	return strings.Join(details, "; ")
 }
 
-// writeAtomic mirrors base.WriteFileAtomic, which package spec cannot import
+// writeAtomic mirrors fileio.WriteAtomic, which package spec cannot import
 // because it keeps to the standard library.
 func writeAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	dir := filepath.Dir(path)

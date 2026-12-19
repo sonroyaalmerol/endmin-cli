@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"net/http"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -444,7 +444,7 @@ func (s *ConfigService) AgyComplete(ctx context.Context, code, account string) (
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", fmt.Errorf("configops: prepare the token folder: %w", err)
 	}
-	if err := base.WriteFileAtomic(path, data, 0o600); err != nil {
+	if err := fileio.WriteAtomic(path, data, 0o600); err != nil {
 		return "", fmt.Errorf("configops: save the token: %w", err)
 	}
 	email := AgyEmail(token.IDToken)
@@ -471,7 +471,7 @@ func (s *ConfigService) AgySaveToken(raw, account string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("configops: prepare the token folder: %w", err)
 	}
-	if err := base.WriteFileAtomic(path, []byte(value), 0o600); err != nil {
+	if err := fileio.WriteAtomic(path, []byte(value), 0o600); err != nil {
 		return fmt.Errorf("configops: save the token: %w", err)
 	}
 	return s.saveAgyAccount(slug, AgyTokenEmail([]byte(value)))

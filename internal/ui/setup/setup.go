@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 // State is how far a step is.
@@ -439,7 +439,7 @@ func (e *Engine) keep() error {
 	if err != nil {
 		return err
 	}
-	return base.WriteFileAtomic(e.file, data, 0o600)
+	return fileio.WriteAtomic(e.file, data, 0o600)
 }
 
 // Need has the user take a step because something waits for it, which why

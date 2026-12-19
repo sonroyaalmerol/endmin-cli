@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -50,7 +50,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 		t.Fatalf("the paste's file: %v, %v", info, err)
 	}
 	for _, path := range []string{match[1], own} {
-		if !f.host.outsideReadable(base.ResolveLenient(path)) {
+		if !f.host.outsideReadable(fspath.ResolveLenient(path)) {
 			t.Fatalf("%s cannot be read", path)
 		}
 	}

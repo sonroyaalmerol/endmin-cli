@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -95,7 +95,7 @@ func Open(agentDir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("settings: open %s: %w", path, err)
 	}
-	if err := base.RestrictFilePerm(path, filePerm); err != nil {
+	if err := fileio.RestrictPerm(path, filePerm); err != nil {
 		return nil, errors.Join(fmt.Errorf("settings: restrict %s: %w", path, err), closeStore(db))
 	}
 	store := &Store{db: db, agentDir: agentDir, models: &modelCache{}, changes: &notifier{}}
@@ -576,7 +576,7 @@ func saveState(path string, state updateState) error {
 	if err != nil {
 		return err
 	}
-	return base.WriteFileAtomic(path, append(data, '\n'), 0o600)
+	return fileio.WriteAtomic(path, append(data, '\n'), 0o600)
 }
 
 func EnvFunc(store *Store, base func(string) string) func(string) string {

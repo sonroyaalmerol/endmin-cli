@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -402,7 +402,7 @@ func (m *legacyImport) adoptAgyToken() {
 		m.skip(fmt.Sprintf("%s: %v", label, err))
 		return
 	}
-	if err := base.WriteFileAtomic(target, data, 0o600); err != nil {
+	if err := fileio.WriteAtomic(target, data, 0o600); err != nil {
 		m.skip(fmt.Sprintf("%s: %v", label, err))
 		return
 	}

@@ -1,10 +1,10 @@
-package base_test
+package fspath_test
 
 import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 )
 
 func TestRel(t *testing.T) {
@@ -23,7 +23,7 @@ func TestRel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := base.Rel(root, tt.path)
+			got, ok := fspath.Rel(root, tt.path)
 			if got != tt.want || ok != tt.ok {
 				t.Fatalf("Rel(%q, %q) = %q, %v, want %q, %v", root, tt.path, got, ok, tt.want, tt.ok)
 			}

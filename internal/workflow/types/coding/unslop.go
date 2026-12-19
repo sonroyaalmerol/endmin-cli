@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -109,7 +109,7 @@ func (e *Engine) reviseFile(ctx context.Context, path string) (prosecheck.Revisi
 		text = strings.ReplaceAll(text, "\n", "\r\n")
 	}
 	if text != string(data) {
-		err = errors.Join(err, base.WriteFileAtomic(full, []byte(text), info.Mode().Perm()))
+		err = errors.Join(err, fileio.WriteAtomic(full, []byte(text), info.Mode().Perm()))
 	}
 	return r, err
 }

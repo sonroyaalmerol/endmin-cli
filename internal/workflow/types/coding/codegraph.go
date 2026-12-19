@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -413,7 +413,7 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 	if path == "" {
 		return "", errors.New(ErrGetSymbolsPath)
 	}
-	root, err := base.ResolveExisting(cwd)
+	root, err := fspath.ResolveExisting(cwd)
 	if err != nil {
 		return "", err
 	}
@@ -422,7 +422,7 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 		target = filepath.Join(root, target)
 	}
 	target = filepath.Clean(target)
-	if !base.Within(root, target) {
+	if !fspath.Within(root, target) {
 		return "", errors.New(ErrGetSymbolsEscape)
 	}
 	unresolved, err := filepath.Rel(root, target)
@@ -432,11 +432,11 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 	if hiddenOutlinePath(filepath.ToSlash(unresolved)) {
 		return "", errors.New(ErrGetSymbolsHidden)
 	}
-	resolved, err := base.ResolveExisting(target)
+	resolved, err := fspath.ResolveExisting(target)
 	if err != nil {
 		return "", err
 	}
-	if !base.Within(root, resolved) {
+	if !fspath.Within(root, resolved) {
 		return "", errors.New(ErrGetSymbolsEscape)
 	}
 	rel, err := filepath.Rel(root, resolved)

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 // headMove is how a tool call moved the branch that is checked out, as a
@@ -198,5 +198,5 @@ func (r *Repo) stage(ctx context.Context, tree string) (err error) {
 	if err := errors.Join(err, file.Close()); err != nil {
 		return errors.Join(err, os.Remove(lock))
 	}
-	return base.ReplaceFile(lock, filepath.Join(r.project.gitDir, "index"))
+	return fileio.Replace(lock, filepath.Join(r.project.gitDir, "index"))
 }

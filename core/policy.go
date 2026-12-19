@@ -12,7 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
@@ -445,14 +445,14 @@ func (h *Host) pathAllowed(tool, path string) bool {
 	if err != nil {
 		return false
 	}
-	resolved := base.ResolveLenient(absolute)
+	resolved := fspath.ResolveLenient(absolute)
 	for i := -1; i < len(dirs); i++ {
 		root := cwd
 		if i >= 0 {
 			root = dirs[i]
 		}
-		rootResolved := base.ResolveLenient(root)
-		if base.Within(rootResolved, resolved) {
+		rootResolved := fspath.ResolveLenient(root)
+		if fspath.Within(rootResolved, resolved) {
 			return true
 		}
 	}

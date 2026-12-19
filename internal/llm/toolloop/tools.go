@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
@@ -144,11 +145,11 @@ func (w workspace) mountKey(arg string) (string, fs.FS, bool) {
 }
 
 func newWorkspace(dir string) (workspace, error) {
-	abs, err := base.Cwd(dir)
+	abs, err := fspath.Cwd(dir)
 	if err != nil {
 		return workspace{}, fmt.Errorf("toolloop: resolve the workspace: %w", err)
 	}
-	resolved, err := base.ResolveExisting(abs)
+	resolved, err := fspath.ResolveExisting(abs)
 	if err != nil {
 		return workspace{}, fmt.Errorf("%w: %s: %w", ErrNoWorkspace, dir, err)
 	}
@@ -171,20 +172,20 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 		target = filepath.Join(w.root, target)
 	}
 	if mustExist {
-		resolved, err := base.ResolveUnder(w.root, target, false)
+		resolved, err := fspath.ResolveUnder(w.root, target, false)
 		if err != nil {
 			return "", err
 		}
-		if !base.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
+		if !fspath.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
 			return "", fmt.Errorf("%w: %s; the allowed root is %s", ErrPathEscape, arg, w.root)
 		}
 		return resolved, nil
 	}
-	resolved, err := base.ResolveUnder(w.root, target, true)
+	resolved, err := fspath.ResolveUnder(w.root, target, true)
 	if err != nil {
 		resolved = target
 	}
-	if !base.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
+	if !fspath.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
 		return "", fmt.Errorf("%w: %s; the allowed root is %s", ErrPathEscape, arg, w.root)
 	}
 	return resolved, nil
@@ -193,7 +194,7 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 func (w workspace) relative(path string) string {
 	relative, err := filepath.Rel(w.root, path)
 	if runtime.GOOS == "windows" && (err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator))) {
-		if retried, retryErr := filepath.Rel(base.ResolveLenient(w.root), base.ResolveLenient(path)); retryErr == nil {
+		if retried, retryErr := filepath.Rel(fspath.ResolveLenient(w.root), fspath.ResolveLenient(path)); retryErr == nil {
 			relative, err = retried, nil
 		}
 	}

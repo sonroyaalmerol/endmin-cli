@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
@@ -126,7 +126,7 @@ func (a *Files) place(file Attachment) (string, error) {
 	if label == "" {
 		label = "The attached " + what
 	}
-	a.paths = append(a.paths, basepkg.ResolveLenient(path))
+	a.paths = append(a.paths, fspath.ResolveLenient(path))
 	return fmt.Sprintf("%s is at %s (%s)%s.", label, path, size, kept), nil
 }
 
@@ -158,7 +158,7 @@ func (a *Files) Readable(resolved string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, path := range a.paths {
-		if basepkg.Within(path, resolved) {
+		if fspath.Within(path, resolved) {
 			return true
 		}
 	}

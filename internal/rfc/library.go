@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 const (
@@ -227,7 +228,7 @@ func (l *Library) download(ctx context.Context, urlPath, path string, since time
 	if n > maxDownload {
 		return fmt.Errorf("rfc: %s is larger than %d MiB", urlPath, maxDownload>>20)
 	}
-	return base.ReplaceFile(tmp.Name(), path)
+	return fileio.Replace(tmp.Name(), path)
 }
 
 func ignoreMissing(err error) error {

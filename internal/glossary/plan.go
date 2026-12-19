@@ -21,6 +21,7 @@ import (
 	"golang.org/x/tools/go/packages"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 // Request is a change of terms.
@@ -732,7 +733,7 @@ func (p *Plan) Apply() (err error) {
 	}
 	for i, c := range p.Changes {
 		path := filepath.Join(p.Root, filepath.FromSlash(c.File))
-		if err := base.WriteFileAtomic(path, c.After, modes[i]); err != nil {
+		if err := fileio.WriteAtomic(path, c.After, modes[i]); err != nil {
 			return errors.Join(err, p.undo(p.Changes[:i], modes))
 		}
 	}
@@ -747,7 +748,7 @@ func (p *Plan) undo(written []Change, modes []fs.FileMode) error {
 			errs = append(errs, os.Remove(path))
 			continue
 		}
-		errs = append(errs, base.WriteFileAtomic(path, c.Before, modes[i]))
+		errs = append(errs, fileio.WriteAtomic(path, c.Before, modes[i]))
 	}
 	return errors.Join(errs...)
 }

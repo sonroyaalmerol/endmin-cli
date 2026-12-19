@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 )
 
@@ -40,7 +40,7 @@ const (
 )
 
 var (
-	ErrInUse   = fmt.Errorf("session: journal is open in another process: %w", base.ErrLocked)
+	ErrInUse   = fmt.Errorf("session: journal is open in another process: %w", fileio.ErrLocked)
 	ErrInvalid = errors.New("session: invalid journal")
 	ErrNoDir   = errors.New("session: store directory is required")
 )
@@ -234,7 +234,7 @@ func readHeader(path string) (Header, error) {
 // takes filelock.TryLock itself and stays the authoritative exclusive check, so
 // a concurrent open between this probe and a later Open is still caught there.
 func journalInUse(path string) bool {
-	locked, err := base.IsLocked(path + lockSuffix)
+	locked, err := fileio.IsLocked(path + lockSuffix)
 	if err != nil {
 		return false
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -288,5 +289,5 @@ func (l *Library) download(ctx context.Context, path string) (err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return base.WriteFileAtomic(path, raw, 0o600)
+	return fileio.WriteAtomic(path, raw, 0o600)
 }

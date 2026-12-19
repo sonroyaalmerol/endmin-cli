@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -681,7 +681,7 @@ func SourcePath(path string) bool {
 	}
 	parts := strings.Split(path, "/")
 	for _, part := range parts {
-		if part == "" || base.SkipPathPart(part) {
+		if part == "" || fspath.SkipPathPart(part) {
 			return false
 		}
 	}
@@ -757,7 +757,7 @@ func scoutScope(path string) (string, error) {
 		return "", errors.New(ErrScoutScope)
 	}
 	for part := range strings.SplitSeq(filepath.ToSlash(path), "/") {
-		if part == "" || part == "." || part == ".." || base.SkipPathPart(part) {
+		if part == "" || part == "." || part == ".." || fspath.SkipPathPart(part) {
 			return "", errors.New(ErrScoutScope)
 		}
 	}

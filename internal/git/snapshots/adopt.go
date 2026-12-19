@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 )
 
 var (
@@ -60,7 +61,7 @@ type History struct {
 func (w *Workspace) History(ctx context.Context) (history *History, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	index := slices.IndexFunc(w.repos, func(r *Repo) bool { return base.Within(r.project.root, w.top) })
+	index := slices.IndexFunc(w.repos, func(r *Repo) bool { return fspath.Within(r.project.root, w.top) })
 	if index < 0 {
 		return nil, ErrNotScanned
 	}

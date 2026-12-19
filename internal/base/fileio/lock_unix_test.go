@@ -1,6 +1,6 @@
 //go:build unix
 
-package base
+package fileio
 
 import (
 	"errors"
@@ -20,7 +20,7 @@ func TestLockSerializesWriters(t *testing.T) {
 	for range 2 {
 		wg.Go(func() {
 			for range 100 {
-				unlock, err := LockFile(path)
+				unlock, err := Lock(path)
 				if err != nil {
 					t.Errorf("Lock: %v", err)
 					return
@@ -47,7 +47,7 @@ func TestLockSerializesWriters(t *testing.T) {
 
 func TestUnlockReleasesLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.lock")
-	unlock, err := LockFile(path)
+	unlock, err := Lock(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestUnlockReleasesLock(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		unlock, err := LockFile(path)
+		unlock, err := Lock(path)
 		if err != nil {
 			done <- err
 			return
@@ -73,24 +73,24 @@ func TestUnlockReleasesLock(t *testing.T) {
 	case <-timer.C:
 		t.Fatal("a second Lock blocked after unlock")
 	}
-	if _, err := LockFile(filepath.Join(t.TempDir(), "missing", "state.lock")); err == nil {
+	if _, err := Lock(filepath.Join(t.TempDir(), "missing", "state.lock")); err == nil {
 		t.Fatal("Lock must fail when the parent directory is missing")
 	}
 }
 
 func TestTryLockFailsWhenHeld(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.lock")
-	unlock, err := TryLockFile(path)
+	unlock, err := TryLock(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := TryLockFile(path); !errors.Is(err, ErrLocked) {
+	if _, err := TryLock(path); !errors.Is(err, ErrLocked) {
 		t.Fatalf("second TryLock = %v, want ErrLocked", err)
 	}
 	if err := unlock(); err != nil {
 		t.Fatal(err)
 	}
-	unlock, err = TryLockFile(path)
+	unlock, err = TryLock(path)
 	if err != nil {
 		t.Fatalf("TryLock after unlock: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestIsLockedDoesNotCreateAndReportsState(t *testing.T) {
 		t.Fatalf("IsLocked created the lock file: stat = %v", err)
 	}
 
-	unlock, err := LockFile(path)
+	unlock, err := Lock(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestIsLockedDoesNotCreateAndReportsState(t *testing.T) {
 		t.Fatalf("IsLocked(released) = %v, %v; want false, nil", locked, err)
 	}
 
-	release, err := TryLockFile(path)
+	release, err := TryLock(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestIsLockedDoesNotCreateAndReportsState(t *testing.T) {
 
 func TestIsLockedConcurrentProbesDoNotContend(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.lock")
-	unlock, err := LockFile(path)
+	unlock, err := Lock(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,8 +173,8 @@ func TestIsLockedConcurrentProbesDoNotContend(t *testing.T) {
 		name string
 		hold func(string) (func() error, error)
 	}{
-		{"Lock", LockFile},
-		{"TryLock", TryLockFile},
+		{"Lock", Lock},
+		{"TryLock", TryLock},
 	} {
 		release, err := tc.hold(path)
 		if err != nil {
@@ -192,24 +192,24 @@ func TestIsLockedConcurrentProbesDoNotContend(t *testing.T) {
 
 func TestTryLockAndLockAreMutuallyExclusive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.lock")
-	release, err := LockFile(path)
+	release, err := Lock(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := TryLockFile(path); !errors.Is(err, ErrLocked) {
+	if _, err := TryLock(path); !errors.Is(err, ErrLocked) {
 		t.Fatalf("TryLock while Lock held = %v, want ErrLocked", err)
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
 
-	unlock, err := TryLockFile(path)
+	unlock, err := TryLock(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() {
-		release, err := LockFile(path)
+		release, err := Lock(path)
 		if err != nil {
 			done <- err
 			return

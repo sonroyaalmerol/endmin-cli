@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 const (
@@ -99,10 +99,10 @@ func (s *Store) Save() error {
 	if err != nil {
 		return fmt.Errorf("hindsight: encode rules: %w", err)
 	}
-	if err := base.WriteFileAtomic(s.path, append(data, '\n'), permFile); err != nil {
+	if err := fileio.WriteAtomic(s.path, append(data, '\n'), permFile); err != nil {
 		return fmt.Errorf("hindsight: write %s: %w", s.path, err)
 	}
-	if err := base.RestrictFilePerm(s.path, permFile); err != nil {
+	if err := fileio.RestrictPerm(s.path, permFile); err != nil {
 		return fmt.Errorf("hindsight: restrict %s: %w", s.path, err)
 	}
 	info, err := os.Stat(s.path)

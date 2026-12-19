@@ -14,6 +14,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -372,17 +373,17 @@ type workspaceSet struct {
 }
 
 func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guardMode string, allow func(string) bool, approve guard.Approval) []workspaceSet {
-	agentRoot := basepkg.ResolveLenient(agentDir)
-	roots := append([]string{cwd}, basepkg.NormalizeDirs(addDirs)...)
+	agentRoot := fspath.ResolveLenient(agentDir)
+	roots := append([]string{cwd}, fspath.NormalizeDirs(addDirs)...)
 	seen := make(map[string]bool, len(roots))
 	sets := make([]workspaceSet, 0, len(roots))
 	for _, root := range roots {
-		resolved := basepkg.ResolveLenient(root)
+		resolved := fspath.ResolveLenient(root)
 		if seen[resolved] {
 			continue
 		}
 		seen[resolved] = true
-		if basepkg.Within(agentRoot, resolved) {
+		if fspath.Within(agentRoot, resolved) {
 			log.Debug("workflow: skipping a workspace root inside the agent directory", "root", root)
 			continue
 		}
@@ -431,9 +432,9 @@ func (h *Host) agyDirs() *agyReadDirs {
 		return dirs
 	}
 	dirs := &agyReadDirs{session: id}
-	dirs.list[0] = basepkg.ResolveLenient(agent.AgyToolSchemaDir(h.agentRoot))
+	dirs.list[0] = fspath.ResolveLenient(agent.AgyToolSchemaDir(h.agentRoot))
 	if id != "" {
-		dirs.list[1] = basepkg.ResolveLenient(agent.AgyStepDir(h.agentRoot, id))
+		dirs.list[1] = fspath.ResolveLenient(agent.AgyStepDir(h.agentRoot, id))
 	}
 	h.agyCache.Store(dirs)
 	return dirs
@@ -441,7 +442,7 @@ func (h *Host) agyDirs() *agyReadDirs {
 
 // cwdRoot is the working directory resolved, once: it does not change.
 func (h *Host) cwdRoot() string {
-	h.cwdOnce.Do(func() { h.cwdResolved = basepkg.ResolveLenient(h.opts.Cwd) })
+	h.cwdOnce.Do(func() { h.cwdResolved = fspath.ResolveLenient(h.opts.Cwd) })
 	return h.cwdResolved
 }
 
@@ -452,7 +453,7 @@ func (h *Host) agyRead(name, resolved string) (workspaceSet, bool) {
 	dirs := h.agyDirs()
 	root := ""
 	for _, dir := range dirs.list {
-		if dir != "" && basepkg.Within(dir, resolved) {
+		if dir != "" && fspath.Within(dir, resolved) {
 			root = dir
 		}
 	}
@@ -487,18 +488,18 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	if err != nil {
 		return workspaceSet{}, fmt.Errorf("%w: %s", toolloop.ErrPathEscape, path)
 	}
-	resolved, err := basepkg.ResolveUnder(set.root, absolute, true)
+	resolved, err := fspath.ResolveUnder(set.root, absolute, true)
 	if err != nil {
 		resolved = absolute
 	}
 	if agyFiles, ok := h.agyRead(name, resolved); ok {
 		return agyFiles, nil
 	}
-	if h.agentRoot != "" && basepkg.Within(h.agentRoot, resolved) {
+	if h.agentRoot != "" && fspath.Within(h.agentRoot, resolved) {
 		return workspaceSet{}, fmt.Errorf("%w: %s; use workflow_read", ErrAgentDirPath, path)
 	}
 	for _, candidate := range h.workspaceSets() {
-		if basepkg.Within(candidate.root, resolved) {
+		if fspath.Within(candidate.root, resolved) {
 			return candidate, nil
 		}
 	}
@@ -531,15 +532,15 @@ func (h *Host) outsideReadable(resolved string) bool {
 	if stage, _ := h.stageInfo(); stage > workflow.StageResearch {
 		return false
 	}
-	if h.agentRoot != "" && basepkg.Within(h.agentRoot, resolved) {
+	if h.agentRoot != "" && fspath.Within(h.agentRoot, resolved) {
 		return false
 	}
 	for _, set := range h.workspaceSets() {
-		if basepkg.Within(set.root, resolved) {
+		if fspath.Within(set.root, resolved) {
 			return false
 		}
 	}
-	return basepkg.OutsideReadable(resolved)
+	return fspath.OutsideReadable(resolved)
 }
 
 // hasRelativePath says whether input has a relative path workspaceParams

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 const (
@@ -47,7 +47,7 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	db := &DB{path: path, cache: newLRU(cacheEntries)}
-	unlock, err := base.LockFile(path + ".lock")
+	unlock, err := fileio.Lock(path + ".lock")
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (db *DB) Update(fn func(*Tx) error) (err error) {
 	if db.closed {
 		return ErrClosed
 	}
-	unlock, err := base.LockFile(db.path + ".lock")
+	unlock, err := fileio.Lock(db.path + ".lock")
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func (db *DB) refreshLocked() (err error) {
 	if db.closed {
 		return ErrClosed
 	}
-	unlock, err := base.LockFile(db.path + ".lock")
+	unlock, err := fileio.Lock(db.path + ".lock")
 	if err != nil {
 		return err
 	}
@@ -353,7 +353,7 @@ func (db *DB) Compact() (err error) {
 	if db.closed {
 		return ErrClosed
 	}
-	unlock, err := base.LockFile(db.path + ".lock")
+	unlock, err := fileio.Lock(db.path + ".lock")
 	if err != nil {
 		return err
 	}
@@ -373,7 +373,7 @@ func (db *DB) DropBuckets(names ...string) (err error) {
 	if db.closed {
 		return ErrClosed
 	}
-	unlock, err := base.LockFile(db.path + ".lock")
+	unlock, err := fileio.Lock(db.path + ".lock")
 	if err != nil {
 		return err
 	}
@@ -415,7 +415,7 @@ func (db *DB) compactLocked() error {
 	if err := db.installFile(compactPath); err != nil {
 		return errors.Join(err, removeFile(compactPath))
 	}
-	if err := base.SyncDir(filepath.Dir(db.path)); err != nil {
+	if err := fileio.SyncDir(filepath.Dir(db.path)); err != nil {
 		return err
 	}
 	return db.install(size, index)

@@ -1,6 +1,6 @@
 //go:build unix
 
-package base
+package fileio
 
 import (
 	"errors"
@@ -14,8 +14,8 @@ func chmodFile(f *os.File, perm os.FileMode) error {
 	return f.Chmod(perm)
 }
 
-// ReplaceFile atomically installs tmp at path.
-func ReplaceFile(tmp, path string) error {
+// Replace atomically installs tmp at path.
+func Replace(tmp, path string) error {
 	return os.Rename(tmp, path)
 }
 
@@ -36,7 +36,7 @@ func SyncDir(dir string) error {
 
 var ErrLocked = errors.New("filelock: locked")
 
-func LockFile(path string) (func() error, error) {
+func Lock(path string) (func() error, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
@@ -49,7 +49,7 @@ func LockFile(path string) (func() error, error) {
 	}, nil
 }
 
-func TryLockFile(path string) (func() error, error) {
+func TryLock(path string) (func() error, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err

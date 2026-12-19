@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -419,7 +419,7 @@ func resolveRunDefaults(task Task, opt options, values settingValues) runDefault
 	return runDefaults{
 		model:        firstNonEmpty(task.Model, opt.model),
 		effort:       firstNonEmpty(task.Effort, opt.effort),
-		addDirs:      base.NormalizeDirs(opt.addDirs, values.addDirs, task.AddDirs),
+		addDirs:      fspath.NormalizeDirs(opt.addDirs, values.addDirs, task.AddDirs),
 		workflowType: resolveWorkflowType(task, values.workflowType),
 	}
 }

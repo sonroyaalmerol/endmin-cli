@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 )
 
 const (
@@ -120,7 +122,7 @@ func open(ctx context.Context, agentDir string, p project) (r *Repo, err error) 
 }
 
 func holds(dir, inner string) bool {
-	return base.Within(base.ResolveLenient(dir), base.ResolveLenient(inner))
+	return fspath.Within(fspath.ResolveLenient(dir), fspath.ResolveLenient(inner))
 }
 
 var errTooLarge = errors.New("snapshots: the directory is too large")
@@ -154,7 +156,7 @@ func tooLarge(ctx context.Context, dir string) bool {
 // Root is the top directory of the project.
 func (r *Repo) Root() string { return r.project.root }
 
-func (r *Repo) lock() (func() error, error) { return base.LockFile(r.dir + ".lock") }
+func (r *Repo) lock() (func() error, error) { return fileio.Lock(r.dir + ".lock") }
 
 func (r *Repo) git(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 	env := append(r.project.env[:len(r.project.env):len(r.project.env)], "GIT_DIR="+r.dir, "GIT_WORK_TREE="+r.project.root,

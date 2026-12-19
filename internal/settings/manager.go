@@ -27,6 +27,7 @@ import (
 	"time"
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
@@ -415,7 +416,7 @@ func lockAgentDir(agentDir string, logger *slog.Logger) (func(), error) {
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		return nil, err
 	}
-	unlock, err := basepkg.LockFile(filepath.Join(agentDir, LockFileName))
+	unlock, err := fileio.Lock(filepath.Join(agentDir, LockFileName))
 	if err != nil {
 		return nil, err
 	}
@@ -586,7 +587,7 @@ func (m *AgyInstallManager) download(ctx context.Context, scriptURL, path string
 	if err := validateScript(scriptURL, resp.Header.Get("Content-Type"), data); err != nil {
 		return nil, err
 	}
-	if err := basepkg.WriteFileAtomic(path, data, 0o700); err != nil {
+	if err := fileio.WriteAtomic(path, data, 0o700); err != nil {
 		return nil, err
 	}
 	return data, nil
@@ -617,9 +618,9 @@ func (m *AgyInstallManager) update(ctx context.Context, cfg AgyInstallConfig, lo
 		return AgyInstallResult{AgyPath: resolved, Skipped: true}
 	}
 	if agentDir != "" {
-		unlock, err := basepkg.TryLockFile(filepath.Join(agentDir, LockFileName))
+		unlock, err := fileio.TryLock(filepath.Join(agentDir, LockFileName))
 		if err != nil {
-			if errors.Is(err, basepkg.ErrLocked) {
+			if errors.Is(err, fileio.ErrLocked) {
 				logger.Debug("another process is managing agy", "path", resolved)
 			} else {
 				logger.Warn("cannot lock the agy manager", "error", err)

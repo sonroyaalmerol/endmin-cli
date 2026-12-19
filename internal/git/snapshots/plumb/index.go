@@ -15,7 +15,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 )
 
@@ -49,7 +49,7 @@ func (p *plumb) writeIndex(idx *index.Index) error {
 	if err := os.WriteFile(lock, b.Bytes(), 0o644); err != nil {
 		return err
 	}
-	return base.ReplaceFile(lock, p.index)
+	return fileio.Replace(lock, p.index)
 }
 
 func (p *plumb) path(name string) string {

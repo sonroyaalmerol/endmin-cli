@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/kube/registry"
 	"helm.sh/helm/v3/pkg/chart"
 	"sigs.k8s.io/yaml"
@@ -105,7 +105,7 @@ func Pull(ctx context.Context, cache string, c RemoteChart) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return "", err
 	}
-	if err := base.WriteFileAtomic(file, data, 0o600); err != nil {
+	if err := fileio.WriteAtomic(file, data, 0o600); err != nil {
 		return "", err
 	}
 	return file, nil

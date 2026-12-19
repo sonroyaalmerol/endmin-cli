@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -33,7 +33,7 @@ func (s Store) StageReadProblem(cwd string, marker spec.Marker, input string) st
 	if err != nil {
 		return s.missingText(marker, candidate)
 	}
-	if ValidStage(marker.Stage) && resolved == base.ResolveLenient(s.ContractPath(marker.Stage)) {
+	if ValidStage(marker.Stage) && resolved == fspath.ResolveLenient(s.ContractPath(marker.Stage)) {
 		return ""
 	}
 	if s.isRunFile(marker.ID, resolved) {
@@ -74,10 +74,10 @@ func (s Store) StageListProblem(cwd string, marker spec.Marker, tool, input stri
 		return ErrListResearchBlocked
 	}
 	if tool == "grep" || tool == "find" {
-		if project, ok := s.projectRoot(marker.ID); ok && base.Within(resolved, project) {
+		if project, ok := s.projectRoot(marker.ID); ok && fspath.Within(resolved, project) {
 			return ErrListResearchBlocked
 		}
-		if base.Within(resolved, base.ResolveLenient(s.Workspace())) {
+		if fspath.Within(resolved, fspath.ResolveLenient(s.Workspace())) {
 			return ErrListResearchBlocked
 		}
 	}
@@ -101,11 +101,11 @@ func (s Store) missingText(marker spec.Marker, candidate string) string {
 	if !ok {
 		return ErrReadNotExist
 	}
-	resolved := base.ResolveLenient(candidate)
+	resolved := fspath.ResolveLenient(candidate)
 	if resolved == project {
 		resolved = filepath.Join(project, ".")
 	}
-	rel, inside := base.Rel(project, resolved)
+	rel, inside := fspath.Rel(project, resolved)
 	if !inside || rel == "" {
 		return ErrReadNotExist
 	}
@@ -197,8 +197,8 @@ func (s Store) isRunKey(id, key string) bool {
 }
 
 func (s Store) isRunFile(id, resolved string) bool {
-	root := base.ResolveLenient(s.RunDir(id))
-	rel, ok := base.Rel(root, resolved)
+	root := fspath.ResolveLenient(s.RunDir(id))
+	rel, ok := fspath.Rel(root, resolved)
 	if !ok || rel == "" {
 		return false
 	}
@@ -213,7 +213,7 @@ func (s Store) insideProject(id, resolved string) bool {
 	if resolved == project {
 		return true
 	}
-	rel, ok := base.Rel(project, resolved)
+	rel, ok := fspath.Rel(project, resolved)
 	if !ok || rel == "" {
 		return false
 	}
@@ -226,10 +226,10 @@ func (s Store) external(id, resolved string) bool {
 	if !ok {
 		return false
 	}
-	if base.Within(project, resolved) {
+	if fspath.Within(project, resolved) {
 		return false
 	}
-	if base.Within(base.ResolveLenient(s.Workspace()), resolved) {
+	if fspath.Within(fspath.ResolveLenient(s.Workspace()), resolved) {
 		return false
 	}
 	return true

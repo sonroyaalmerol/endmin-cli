@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -605,7 +605,7 @@ func TestAdvanceLock(t *testing.T) {
 		t.Fatalf("advance.lock mode = %o, want 0600", info.Mode().Perm())
 	}
 
-	if _, err := store.AcquireAdvanceLock(id); !errors.Is(err, base.ErrLocked) {
+	if _, err := store.AcquireAdvanceLock(id); !errors.Is(err, fileio.ErrLocked) {
 		t.Fatalf("expected ErrLocked on held lock, got %v", err)
 	}
 	if err := release(); err != nil {

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"golang.org/x/sys/windows"
 )
 
@@ -53,7 +53,7 @@ func (db *DB) installFile(tmp string) error {
 	}
 	old := db.path + "." + strconv.Itoa(os.Getpid()) + "." + strconv.FormatInt(time.Now().UnixNano(), 36) + ".old"
 	if _, err := os.Lstat(db.path); err == nil {
-		if err := base.ReplaceFile(db.path, old); err != nil {
+		if err := fileio.Replace(db.path, old); err != nil {
 			return err
 		}
 		defer func() {
@@ -62,7 +62,7 @@ func (db *DB) installFile(tmp string) error {
 			}
 		}()
 	}
-	return base.ReplaceFile(tmp, db.path)
+	return fileio.Replace(tmp, db.path)
 }
 
 // sweepStale removes ".old" files left behind by a crash between rotation and

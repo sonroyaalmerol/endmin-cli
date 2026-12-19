@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
@@ -116,8 +117,8 @@ func serveOnce(args []string) (err error) {
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		return err
 	}
-	unlock, err := base.TryLockFile(filepath.Join(agentDir, "daemon.lock"))
-	if errors.Is(err, base.ErrLocked) {
+	unlock, err := fileio.TryLock(filepath.Join(agentDir, "daemon.lock"))
+	if errors.Is(err, fileio.ErrLocked) {
 		return fmt.Errorf("a daemon already runs for %s", agentDir)
 	}
 	if err != nil {

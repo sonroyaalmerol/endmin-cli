@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -242,7 +243,7 @@ func Refresh(ctx context.Context, client *http.Client) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	if err := base.WriteFileAtomic(path, raw, 0o600); err != nil {
+	if err := fileio.WriteAtomic(path, raw, 0o600); err != nil {
 		return err
 	}
 	shared.mu.Lock()

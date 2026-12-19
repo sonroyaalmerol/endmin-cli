@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 )
 
@@ -121,7 +122,7 @@ func (s *Store) Create(cwd string, addDirs []string, title string) (*Journal, er
 	if err := file.Sync(); err != nil {
 		return nil, errors.Join(err, file.Close(), unlock())
 	}
-	if err := base.SyncDir(dir); err != nil {
+	if err := fileio.SyncDir(dir); err != nil {
 		return nil, errors.Join(err, file.Close(), unlock())
 	}
 	return start(path, file, header, unlock), nil
@@ -310,9 +311,9 @@ func truncateTitle(title string) string {
 }
 
 func lockJournal(path string) (func() error, error) {
-	unlock, err := base.TryLockFile(path + lockSuffix)
+	unlock, err := fileio.TryLock(path + lockSuffix)
 	if err != nil {
-		if errors.Is(err, base.ErrLocked) {
+		if errors.Is(err, fileio.ErrLocked) {
 			return nil, ErrInUse
 		}
 		return nil, err

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 )
 
@@ -100,7 +101,7 @@ func Open(agentDir string, repo RepoIdentity) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("memory: open %s: %w", path, err)
 	}
-	if err := base.RestrictFilePerm(path, filePermBase); err != nil {
+	if err := fileio.RestrictPerm(path, filePermBase); err != nil {
 		return nil, errors.Join(fmt.Errorf("memory: restrict %s: %w", path, err), db.Close())
 	}
 	store := &Store{db: db, path: path, repo: repo, now: time.Now}

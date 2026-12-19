@@ -12,8 +12,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 // File is where a project keeps its glossary.
@@ -97,7 +96,7 @@ func (g *Glossary) Save(root string) error {
 	if err != nil {
 		return err
 	}
-	return base.WriteFileAtomic(filepath.Join(root, File), raw, 0o644)
+	return fileio.WriteAtomic(filepath.Join(root, File), raw, 0o644)
 }
 
 // check says whether two terms share a name.

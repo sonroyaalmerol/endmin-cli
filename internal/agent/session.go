@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -98,7 +100,7 @@ type promptResult struct {
 }
 
 func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
-	cwd, err := base.Cwd(opts.Cwd)
+	cwd, err := fspath.Cwd(opts.Cwd)
 	if err != nil {
 		return nil, err
 	}

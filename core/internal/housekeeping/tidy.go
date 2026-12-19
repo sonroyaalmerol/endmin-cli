@@ -19,6 +19,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
@@ -111,8 +112,8 @@ func (t *Tidier) Start(ctx context.Context, cfg Config) {
 // WhenDue tidies unless this or another process did within the last day.
 func WhenDue(ctx context.Context, cfg Config, now time.Time) error {
 	stamp := filepath.Join(cfg.AgentDir, tidyStamp)
-	unlock, err := base.TryLockFile(stamp + ".lock")
-	if errors.Is(err, base.ErrLocked) {
+	unlock, err := fileio.TryLock(stamp + ".lock")
+	if errors.Is(err, fileio.ErrLocked) {
 		return nil
 	}
 	if err != nil {
@@ -126,7 +127,7 @@ func WhenDue(ctx context.Context, cfg Config, now time.Time) error {
 		cfg.Logger.Info("tidy", "removed", freed.Removed, "compressed", freed.Compressed, "bytes", freed.Bytes)
 	}
 	if ctx.Err() == nil {
-		err = errors.Join(err, base.WriteFileAtomic(stamp, nil, 0o600))
+		err = errors.Join(err, fileio.WriteAtomic(stamp, nil, 0o600))
 	}
 	return errors.Join(err, unlock())
 }
@@ -293,5 +294,5 @@ func dropHead(path string, read int) error {
 	if err != nil {
 		return err
 	}
-	return base.WriteFileAtomic(path, data[min(read, len(data)):], 0o600)
+	return fileio.WriteAtomic(path, data[min(read, len(data)):], 0o600)
 }

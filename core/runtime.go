@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -187,7 +188,7 @@ var _ RuntimeManager = (*runtimeManager)(nil)
 
 // dirs are the run's directories with those of the add_dirs setting now.
 func (m *runtimeManager) dirs() []string {
-	return base.NormalizeDirs(m.addDirs, m.core.settingDirs())
+	return fspath.NormalizeDirs(m.addDirs, m.core.settingDirs())
 }
 
 // Resolve maps a model key to the runtime that serves it and the model id the

@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
@@ -681,15 +681,15 @@ func TestTheWorkspaceFollowsTheAddDirsSetting(t *testing.T) {
 		opts.AddDirsNow = func() []string { return dirs }
 	})
 	input := map[string]any{"path": filepath.Join(extra, "a.txt")}
-	if set, err := f.host.workspaceFor("read", input); err == nil && set.root == base.ResolveLenient(extra) {
+	if set, err := f.host.workspaceFor("read", input); err == nil && set.root == fspath.ResolveLenient(extra) {
 		t.Fatal("a directory outside the run is a workspace before the setting names it")
 	}
 	dirs = []string{extra}
 	set, err := f.host.workspaceFor("read", input)
-	if err != nil || set.root != base.ResolveLenient(extra) {
+	if err != nil || set.root != fspath.ResolveLenient(extra) {
 		t.Fatalf("a directory the setting names now: %+v %v", set.root, err)
 	}
-	if !slices.Contains(f.host.sessionDirs(), base.ResolveLenient(extra)) && !slices.Contains(f.host.sessionDirs(), extra) {
+	if !slices.Contains(f.host.sessionDirs(), fspath.ResolveLenient(extra)) && !slices.Contains(f.host.sessionDirs(), extra) {
 		t.Fatalf("session dirs = %v, want %s", f.host.sessionDirs(), extra)
 	}
 }
