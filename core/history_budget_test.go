@@ -227,3 +227,12 @@ func TestRestoredActivityAndSeqSurviveDiskTrimming(t *testing.T) {
 		t.Fatalf("seeded LastActive = %v, want %v", got, worked)
 	}
 }
+
+func BenchmarkHistoryLargeAnswer(b *testing.B) {
+	chunk := Event{Type: string(agent.EventMessageChunk), Data: agent.TextChunk{Content: acp.TextBlock(strings.Repeat("x", 1<<20))}}
+	for b.Loop() {
+		var r Run
+		r.record(chunk)
+		r.record(Event{Type: "note"})
+	}
+}

@@ -71,9 +71,14 @@ func (r *Run) record(event Event) {
 		r.lastActive = event.Time
 	}
 	text, streamed := streamedText(event)
-	if n := len(r.history); n > 0 && streamed && len(r.stretch) > 0 {
+	if n := len(r.history); n > 0 && streamed {
 		last := r.history[n-1]
-		if last.Type == event.Type && last.SessionID == event.SessionID {
+		if first, ok := streamedText(last); ok && last.Type == event.Type && last.SessionID == event.SessionID {
+			// A single chunk already owns its text. Start copying only when
+			// another chunk arrives for the same message.
+			if len(r.stretch) == 0 {
+				r.stretch = append(r.stretch, first...)
+			}
 			r.stretch = append(r.stretch, text...)
 			r.historyBytes += len(text)
 			r.history[n-1].Seq = event.Seq
@@ -82,11 +87,11 @@ func (r *Run) record(event Event) {
 		}
 	}
 	r.closeStretch()
+	if _, typed := event.Data.(agent.TextChunk); streamed && !typed {
+		event.Data = agent.TextChunk{Content: acp.TextBlock(text)}
+	}
 	r.history = append(r.history, event)
 	r.historyBytes += eventBytes(event)
-	if streamed {
-		r.stretch = append(r.stretch, text...)
-	}
 	r.trimHistory()
 }
 
@@ -102,10 +107,19 @@ func (r *Run) closeStretch() {
 	last := r.history[n-1]
 	before := eventBytes(last)
 	first, _ := streamedText(last)
-	last.Data = agent.TextChunk{Content: acp.TextBlock(string(r.stretch))}
+	// Transfer large buffers to history so the run does not retain a
+	// second copy after the message ends.
+	var text string
+	if cap(r.stretch) > 64<<10 {
+		text = base.Own(r.stretch)
+		r.stretch = nil
+	} else {
+		text = string(r.stretch)
+		r.stretch = r.stretch[:0]
+	}
+	last.Data = agent.TextChunk{Content: acp.TextBlock(text)}
 	r.history[n-1] = last
-	r.historyBytes += eventBytes(last) - before - (len(r.stretch) - len(first))
-	r.stretch = r.stretch[:0]
+	r.historyBytes += eventBytes(last) - before - (len(text) - len(first))
 }
 
 func startsActivity(kind string) bool {
