@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
@@ -454,14 +456,15 @@ func bashTool(w workspace) Tool {
 			if strings.TrimSpace(parsed.Command) == "" {
 				return "", errors.New("the command is empty")
 			}
-			if err := w.allowShell(ctx, parsed.Command); err != nil {
+			cmd := localshell.Resolve(parsed.Command)
+			if err := w.allowShell(ctx, cmd.Dialect, parsed.Command); err != nil {
 				return "", err
 			}
 			notices, deny := ShellGuardCheck(w.guard, parsed.Command)
 			if deny {
 				return "", errors.New(strings.Join(notices, "\n"))
 			}
-			output, err := w.bash(ctx, parsed)
+			output, err := w.bash(ctx, cmd.Args, parsed.TimeoutMS)
 			if err != nil {
 				return "", err
 			}
@@ -473,13 +476,13 @@ func bashTool(w workspace) Tool {
 	}
 }
 
-func (w workspace) bash(ctx context.Context, args bashArgs) (string, error) {
+func (w workspace) bash(ctx context.Context, argv []string, timeoutMS int) (string, error) {
 	timeout := defaultBashTimeout
-	if args.TimeoutMS > 0 {
-		timeout = time.Duration(args.TimeoutMS) * time.Millisecond
+	if timeoutMS > 0 {
+		timeout = time.Duration(timeoutMS) * time.Millisecond
 	}
 	timeout = min(timeout, maxBashTimeout)
-	result, err := base.RunCommand(ctx, w.root, shellCommand(args.Command), w.env, timeout, maxToolTextBytes)
+	result, err := base.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
 	if err != nil {
 		return "", err
 	}

@@ -28,8 +28,8 @@ const (
 // allowShell assesses a command as a whole and decides whether it may run:
 // below high risk it does, a Git command that drops uncommitted work never
 // does, and the rest needs a person.
-func (w workspace) allowShell(ctx context.Context, command string) error {
-	assessed := shell.Assess(shellDialect(), command, shell.Where{Root: w.root})
+func (w workspace) allowShell(ctx context.Context, dialect shell.Dialect, command string) error {
+	assessed := shell.Assess(dialect, command, shell.Where{Root: w.root})
 	if assessed.Discards != "" {
 		return fmt.Errorf(discardRefusal, assessed.Discards)
 	}
