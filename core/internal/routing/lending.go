@@ -1,4 +1,4 @@
-package core
+package routing
 
 import (
 	"context"
@@ -20,9 +20,9 @@ import (
 // the others (adapter.Lending), and every handing over carries what the
 // session knows: the project, and what its workflow did (adapter.Handover).
 
-// crossed gives every type the tools the others lend, and the shared ones
+// Crossed gives every type the tools the others lend, and the shared ones
 // that belong to no workflow.
-func crossed(types []adapter.Type, shared ...adapter.Lending) []adapter.Type {
+func Crossed(types []adapter.Type, shared ...adapter.Lending) []adapter.Type {
 	out := make([]adapter.Type, len(types))
 	for i, t := range types {
 		lent := slices.Clone(shared)
@@ -31,13 +31,13 @@ func crossed(types []adapter.Type, shared ...adapter.Lending) []adapter.Type {
 				lent = append(lent, *other.Lends)
 			}
 		}
-		out[i] = borrowing(t, lent)
+		out[i] = Borrowing(t, lent)
 	}
 	return out
 }
 
 // borrowing is a type with the tools of lent beside its own.
-func borrowing(t adapter.Type, lent []adapter.Lending) adapter.Type {
+func Borrowing(t adapter.Type, lent []adapter.Lending) adapter.Type {
 	if len(lent) == 0 {
 		return t
 	}

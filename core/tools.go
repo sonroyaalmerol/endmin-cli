@@ -38,7 +38,7 @@ func (h *Host) SetActive(names []string) {
 
 func (h *Host) toolActive(name string) bool {
 	// What a stage turns off are the workflow's own tools.
-	return h.tools.isEnabled(name) || h.driver.borrows(name)
+	return h.tools.isEnabled(name) || h.driver.Borrows(name)
 }
 
 func (h *Host) toolKnown(name string) bool {

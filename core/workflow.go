@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
@@ -271,7 +273,7 @@ type Host struct {
 
 	// driver is the workflow type the session runs; switchWorkflow can
 	// replace the type underneath it.
-	driver *flowDriver
+	driver *routing.Driver
 	// router picks the workflow type that fits a prompt; nil means the
 	// classifier models. declinedTypes are the types the user turned down,
 	// touched only on the queue loop.
@@ -478,7 +480,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		runtimes:      make(map[string]*hostRuntime, 2),
 		opts:          opts,
 		log:           opts.Logger,
-		driver:        &flowDriver{},
+		driver:        &routing.Driver{},
 		declinedTypes: map[string]bool{},
 		agentRoot:     base.ResolveLenient(agentDir),
 		driverDone:    make(chan struct{}),
@@ -560,7 +562,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		host.sess.store(slices.Clone(sessionSpec.Entries), stage, live)
 		// A driver that starts its stage again opens the session it needs;
 		// one opened here would be replaced at once.
-		if !host.driver.restartsOnResume() {
+		if !host.driver.RestartsOnResume() {
 			if _, err := host.NewSession(ctx, sessionSpec); err != nil {
 				return nil, errors.Join(err, host.bridge.close(ctx))
 			}
@@ -908,12 +910,12 @@ func (h *Host) State() HostState {
 	state.SteeringMode = string(steerMode)
 	state.FollowUpMode = string(followMode)
 	state.Pending = h.queue.snapshot()
-	state.WorkflowType = h.driver.typeName()
+	state.WorkflowType = h.driver.TypeName()
 	return state
 }
 
 func (h *Host) WorkflowType() string {
-	return h.driver.typeName()
+	return h.driver.TypeName()
 }
 
 func (h *Host) spawn(fn func()) bool {
@@ -1115,7 +1117,7 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 // runCommand runs one of the current workflow type's slash commands.
 func (h *Host) runCommand(ctx context.Context, name, args string) error {
 	if !h.typeHasCommand(name) {
-		return fmt.Errorf(foreignCommandFmt, name, titleOf(h.driver.typeName()), CmdSwitchWorkflow)
+		return fmt.Errorf(foreignCommandFmt, name, titleOf(h.driver.TypeName()), CmdSwitchWorkflow)
 	}
 	before := h.SessionID()
 	if name == worker.LogsCommand {
@@ -1553,7 +1555,7 @@ func (h *Host) Resume() error {
 
 func (h *Host) Snapshot() Snapshot {
 	snapshot := h.sess.snapshot()
-	snapshot.WorkflowType = h.driver.typeName()
+	snapshot.WorkflowType = h.driver.TypeName()
 	return snapshot
 }
 

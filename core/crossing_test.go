@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -65,7 +67,7 @@ func TestABorrowedToolIgnoresTheStageAndGetsWhatTheSessionKnows(t *testing.T) {
 			return adapter.ToolResult{Text: "done"}, nil
 		}}
 	}}
-	typ := borrowing(adapter.Type{
+	typ := routing.Borrowing(adapter.Type{
 		Name: "strict", Title: "Strict",
 		Describe: func(spec.ModelConfig) adapter.Description { return adapter.Description{} },
 		New:      func(adapter.Deps) (adapter.Driver, error) { return &strictDriver{}, nil },

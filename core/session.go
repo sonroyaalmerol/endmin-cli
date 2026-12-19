@@ -96,7 +96,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 	entries := slices.Clone(sessionSpec.Entries)
 	stage, live := stageOf(entries)
 	toolStage := -1
-	if live && h.driver.typeName() == TypeCoding {
+	if live && h.driver.TypeName() == TypeCoding {
 		toolStage = stage
 	}
 	h.resetMemory()
@@ -105,7 +105,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 		Cwd:          h.opts.Cwd,
 		AddDirs:      h.sessionDirs(),
 		McpServers:   []acp.McpServer{h.bridge.stageServer(toolStage)},
-		SystemPrompt: h.withMemory(prompt.Join(h.driver.systemPrompt(), bridgeGuidance.Text(), h.primaryGuidance(), prompt.Content(h.carriedFor(live))), nil),
+		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.primaryGuidance(), prompt.Content(h.carriedFor(live))), nil),
 		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
 	}

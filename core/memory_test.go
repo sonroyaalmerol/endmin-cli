@@ -1,12 +1,13 @@
 package core
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -74,7 +75,7 @@ func TestMemoryInjectionLandsInTheSystemPrompt(t *testing.T) {
 		t.Fatalf("system prompt lost the curated repo instructions:\n%s", prompt)
 	}
 	// The operator prompt stays first so its prefix does not move.
-	if !strings.HasPrefix(prompt, strings.TrimSpace(f.host.driver.systemPrompt().String())) {
+	if !strings.HasPrefix(prompt, strings.TrimSpace(f.host.driver.SystemPrompt().String())) {
 		t.Fatal("the memory block must follow the base prompt, not precede it")
 	}
 }

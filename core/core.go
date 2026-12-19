@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -1641,7 +1643,7 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 // type is a package under internal/workflow that returns an adapter.Type;
 // adding it here makes it selectable with the default.workflow setting or a
 // task's workflowType.
-var builtinTypes = crossed([]adapter.Type{coding.Type(), ops.Type()}, rfc.Lending(), preview.Lending(), github.Lending())
+var builtinTypes = routing.Crossed([]adapter.Type{coding.Type(), ops.Type()}, rfc.Lending(), preview.Lending(), github.Lending())
 
 func NormalizeType(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))

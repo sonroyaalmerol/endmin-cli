@@ -82,7 +82,7 @@ func repoRoot(dir string) string {
 
 // primaryGuidance is the guidance of the session's primary model.
 func (h *Host) primaryGuidance() prompt.Text {
-	return h.guide.Text(guidance.Audience{Workflow: h.driver.typeName(), Role: spec.Primary})
+	return h.guide.Text(guidance.Audience{Workflow: h.driver.TypeName(), Role: spec.Primary})
 }
 
 // withSkillHint uses the request behind a workflow kickoff, which can be

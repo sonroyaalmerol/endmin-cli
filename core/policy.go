@@ -669,7 +669,7 @@ func (h *Host) failFallback(sessionID string, profile *agent.AgyProfile, tool st
 }
 
 func (h *Host) blockNotice(sessionID, tool, reason string) {
-	notice := fmt.Sprintf(governancePrefix, tool, h.driver.typeName(), reason)
+	notice := fmt.Sprintf(governancePrefix, tool, h.driver.TypeName(), reason)
 	if over := h.queue.guardBlocked(notice); over {
 		h.emitError(sessionID, fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", maxGuardNotices))
 	}

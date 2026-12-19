@@ -192,7 +192,7 @@ func (h *Host) runInfo() metrics.RunInfo {
 		}
 	})
 	runMetadata := h.info
-	runMetadata.Workflow = h.driver.typeName()
+	runMetadata.Workflow = h.driver.TypeName()
 	return runMetadata
 }
 

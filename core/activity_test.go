@@ -4,12 +4,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 func TestActivityIsWhatTheQueueHolds(t *testing.T) {
-	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}, sess: &sessionState{}, driver: &flowDriver{}}
+	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}, sess: &sessionState{}, driver: &routing.Driver{}}
 	if h.Activity().Busy {
 		t.Fatal("busy without work")
 	}
@@ -37,7 +39,7 @@ func TestActivityIsWhatTheQueueHolds(t *testing.T) {
 }
 
 func TestActivityNamesTheStepAWorkerIsOn(t *testing.T) {
-	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}, sess: &sessionState{}, driver: &flowDriver{}}
+	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}, sess: &sessionState{}, driver: &routing.Driver{}}
 	step := func(id string, event toolloop.LoopEvent, done bool) {
 		h.vitals.Worker(worker.Activity{Worker: id, Label: "Scout " + id, Done: done, LoopEvent: event})
 	}

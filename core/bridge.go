@@ -170,7 +170,7 @@ func (s *stageHandler) Tools() []mcp.Tool {
 	tools := s.Handler.Tools()
 	return slices.DeleteFunc(tools, func(tool mcp.Tool) bool {
 		name := workspaceCanonical(tool.Name)
-		if name == WaitToolName || s.host.driver.borrows(name) {
+		if name == WaitToolName || s.host.driver.Borrows(name) {
 			return false
 		}
 		// Execute inherits the base tools and extensions, except starting another run.
@@ -200,7 +200,7 @@ func (b *bridgeHandler) Parallel(name string) bool {
 	if tool, ok := b.host.passthrough[name]; ok {
 		return tool.Parallel
 	}
-	return b.host.driver.runsParallel(name)
+	return b.host.driver.RunsParallel(name)
 }
 
 func (b *bridgeHandler) decide(ctx context.Context, name string, input map[string]any) (*workflow.Block, map[string]any) {
@@ -243,7 +243,7 @@ func (g *gatedTools) Call(ctx context.Context, name string, args json.RawMessage
 
 func (b *bridgeHandler) Tools() []mcp.Tool {
 	desc := b.host.describe()
-	exposed := b.host.driver.tools()
+	exposed := b.host.driver.Tools()
 	specs := make(map[string]mcp.Tool, len(desc.Tools)+len(WorkspaceToolNames)+len(PassthroughToolNames))
 	for _, spec := range desc.Tools {
 		if !slices.Contains(exposed, spec.Name) {
@@ -359,7 +359,7 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 	if slices.Contains(PassthroughToolNames, name) {
 		return b.callPassthrough(ctx, name, args)
 	}
-	if !slices.Contains(b.host.driver.tools(), name) {
+	if !slices.Contains(b.host.driver.Tools(), name) {
 		return mcp.Result{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
 	}
 	if !b.host.toolActive(name) {

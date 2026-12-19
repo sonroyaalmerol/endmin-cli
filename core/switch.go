@@ -8,9 +8,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
@@ -65,7 +67,7 @@ type WorkflowInfo struct {
 }
 
 func (h *Host) emitWorkflow() {
-	name := h.driver.typeName()
+	name := h.driver.TypeName()
 	h.emit(EventWorkflowUpdate, h.SessionID(), WorkflowInfo{Name: name, Title: titleOf(name)})
 }
 
@@ -94,7 +96,7 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 	// Settled before the classifier and the run store get the text, while the
 	// source can still be named.
 	text = h.toModel.ToModel(ctx, modelio.Input{Source: "your message", Text: text})
-	current := h.driver.typeName()
+	current := h.driver.TypeName()
 	if !h.opts.TypeChosen && !skill && h.canRoute(text) {
 		if pick, reason := h.route(ctx, text); pick != current {
 			if err := h.switchWorkflow(ctx, pick, false); err != nil {
@@ -123,7 +125,7 @@ func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) err
 	if err != nil {
 		return err
 	}
-	previous := h.driver.typeName()
+	previous := h.driver.TypeName()
 	if wt.Name == previous {
 		return nil
 	}
@@ -144,7 +146,7 @@ func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) err
 		return err
 	}
 	title := titleOf(previous)
-	carried := h.said.Carry(title) + conversation.Handover(ctx, title, h.opts.Cwd, h.opts.Env, h.driver.current())
+	carried := h.said.Carry(title) + conversation.Handover(ctx, title, h.opts.Cwd, h.opts.Env, h.driver.Current())
 	before := h.carried.Swap(&carried)
 	old := h.useType(wt, driver)
 	// Frontends drop the old type's stage and status on this event, so it
@@ -167,7 +169,7 @@ func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) err
 // finishSwitch carries out a switch the user agreed to, and hands request to
 // the new type when there is one.
 func (h *Host) finishSwitch(ctx context.Context, name, request string) error {
-	previous := h.driver.typeName()
+	previous := h.driver.TypeName()
 	if err := h.switchWorkflow(ctx, name, true); err != nil {
 		return err
 	}
@@ -217,7 +219,7 @@ func (h *Host) requestSwitch(args string) {
 }
 
 func (h *Host) askSwitch(ctx context.Context, name string) error {
-	current := h.driver.typeName()
+	current := h.driver.TypeName()
 	if name == "" {
 		pick, ok := h.pickType(ctx, current)
 		if !ok {
@@ -310,7 +312,7 @@ func (h *Host) shouldRoute(text string) bool {
 // route asks the classifier which type fits text, showing that it is being
 // asked. The current type is the answer whenever the classifier fails.
 func (h *Host) route(ctx context.Context, text string) (pick, reason string) {
-	current := h.driver.typeName()
+	current := h.driver.TypeName()
 	h.SetStatus(routeStatusKey, routeStatusText)
 	defer h.SetStatus(routeStatusKey, "")
 	pick, reason, err := h.workflowRouter().Route(ctx, text, current, routeChoices())
@@ -329,7 +331,7 @@ func (h *Host) route(ctx context.Context, text string) (pick, reason string) {
 // switch would drop the conversation so far, so it asks first, and a type the
 // user turned down is not offered again in this session.
 func (h *Host) routeInput(ctx context.Context, text string, images []llm.Image, deliverAs string) {
-	current := h.driver.typeName()
+	current := h.driver.TypeName()
 	pick, reason := h.route(ctx, text)
 	if pick != current && !h.declinedTypes[pick] {
 		switchTo := fmt.Sprintf(suggestSwitchFmt, titleOf(pick))
@@ -389,4 +391,60 @@ func (h *Host) carriedText() string {
 		return *carried
 	}
 	return ""
+}
+
+// newDriver builds a session driver of type wt over this host.
+func (h *Host) newDriver(wt adapter.Type) (adapter.Driver, error) {
+	return wt.New(adapter.Deps{
+		Host:      h,
+		Runner:    h.opts.Runner,
+		Doer:      h.opts.Doer,
+		AgentDir:  h.opts.AgentDir,
+		Models:    h.models,
+		Secrets:   h.opts.Secrets,
+		Guide:     h.guide,
+		Setting:   h.opts.Setting,
+		Env:       h.opts.Env,
+		Registry:  h.opts.Registry,
+		Memory:    h.memoryStore(),
+		Vault:     h.vault,
+		ToModel:   h.toModel,
+		AgentLoop: h.runAgentLoop,
+		Metrics:   h.metrics,
+		Watch:     h.watchChanges,
+		Previews:  h.opts.Previews,
+		GitHub:    h.opts.GitHub,
+		Events: func(kind string, data any) {
+			h.recordWorkflowEvent(data)
+			h.emit(agent.EventType(kind), h.SessionID(), data)
+		},
+		OnAccount: func(provider, from, to, reason string) {
+			h.emit(EventAccountUpdate, h.SessionID(), AccountUpdate{Provider: provider, Account: to, From: from, Reason: reason})
+		},
+	})
+}
+
+// useType makes driver, of type wt, the one the session runs: its routing
+// prompt starts new agent sessions and its tools are the ones offered. It
+// returns the driver it replaced, nil the first time.
+func (h *Host) useType(wt adapter.Type, driver adapter.Driver) adapter.Driver {
+	system := wt.Prompt
+	if h.opts.SystemPrompt != "" {
+		// The operator's own system prompt replaces the type's.
+		system = prompt.Content(h.opts.SystemPrompt)
+	}
+	sets := wt.ToolSets
+	if sets == nil {
+		sets = adapter.DescribedToolSets
+	}
+	description := wt.Describe(h.models())
+	known, active := sets(description)
+	h.tools.setSets(known, active)
+	var parallel []string
+	for _, tool := range description.Tools {
+		if tool.ExecutionMode == adapter.ExecutionParallel {
+			parallel = append(parallel, tool.Name)
+		}
+	}
+	return h.driver.Swap(wt, system, driver, parallel)
 }

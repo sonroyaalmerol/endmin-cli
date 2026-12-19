@@ -48,7 +48,7 @@ func (h *Host) Activity() Activity {
 	job := h.jobs.pending()
 	activity := Activity{Busy: h.queue.busy() || job != nil, LastSign: h.vitals.LastSign()}
 	activity.Models = h.modelStatus()
-	activity.Workflow = h.driver.typeName()
+	activity.Workflow = h.driver.TypeName()
 	activity.Stage = stageLabel(h.sess.stageInfo())
 	activity.Usage, activity.Cache = h.meter.Status(activity.Busy, time.Now())
 	activity.Usage.Window = h.contextWindow(activity.Models.Current)
