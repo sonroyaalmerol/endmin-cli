@@ -444,20 +444,20 @@ func (g *Guide) Read(name, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxSkillFile+1))
+	skillText, err := io.ReadAll(io.LimitReader(f, maxSkillFile+1))
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
 		return "", err
 	}
-	if len(data) > maxSkillFile {
-		data = append(data[:maxSkillFile], cutShort...)
+	if len(skillText) > maxSkillFile {
+		skillText = append(skillText[:maxSkillFile], cutShort...)
 	}
 	if filepath.Clean(filepath.FromSlash(path)) == skillFile {
-		return content(s, body(data)), nil
+		return content(s, body(skillText)), nil
 	}
-	return base.Own(data), nil
+	return base.Own(skillText), nil
 }
 
 // skillDirVar is Claude Code's name for the folder of the skill running.
