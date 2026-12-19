@@ -22,8 +22,9 @@ type Session struct {
 
 	mu sync.Mutex
 	// kept are the last patches, of which the last one is number seq.
-	kept []view.Patch
-	seq  uint64
+	kept   []view.Patch
+	oldest int
+	seq    uint64
 	// whole is the screen as of seq.
 	whole *view.Screen
 	// wake is closed and replaced when there are patches to fetch.
@@ -201,12 +202,14 @@ func (s *Session) show() {
 	defer s.mu.Unlock()
 	for _, patch := range patches {
 		s.whole.Apply(patch)
+		if len(s.kept) < maxKept {
+			s.kept = append(s.kept, patch)
+		} else {
+			s.kept[s.oldest] = patch
+			s.oldest = (s.oldest + 1) % maxKept
+		}
 	}
-	s.kept = append(s.kept, patches...)
 	s.seq += uint64(len(patches))
-	if extra := len(s.kept) - maxKept; extra > 0 {
-		s.kept = append([]view.Patch(nil), s.kept[extra:]...)
-	}
 	close(s.wake)
 	s.wake = make(chan struct{})
 }
@@ -222,7 +225,10 @@ func (s *Session) Since(seq uint64) (patches []view.Patch, last uint64, wake <-c
 	case seq > s.seq || seq == 0 && s.seq > 0 || missed > uint64(len(s.kept)):
 		patches = s.whole.Whole()
 	case missed > 0:
-		patches = append(patches, s.kept[uint64(len(s.kept))-missed:]...)
+		start := (s.oldest + len(s.kept) - int(missed)) % len(s.kept)
+		patches = make([]view.Patch, missed)
+		n := copy(patches, s.kept[start:])
+		copy(patches[n:], s.kept)
 	}
 	return patches, s.seq, s.wake
 }

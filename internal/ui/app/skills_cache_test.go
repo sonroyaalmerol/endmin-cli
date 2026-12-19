@@ -11,7 +11,7 @@ import (
 
 type skillReads struct{ n int }
 
-func newSkillsApp(t *testing.T, now *time.Time) (*App, *skillReads) {
+func newSkillsApp(t testing.TB, now *time.Time) (*App, *skillReads) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
