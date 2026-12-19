@@ -3,31 +3,10 @@ package testkit
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"os"
-	"os/exec"
 	"strings"
-	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
-
-func Must(t testing.TB, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func Git(t testing.TB, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", append(quietGit(), args...)...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-	return string(out)
-}
 
 func TestPrefs() spec.ModelConfig {
 	return spec.ModelConfig{

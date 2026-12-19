@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
@@ -120,3 +122,36 @@ func exchange(w io.Writer, reader *bufio.Reader, message any, id int) (json.RawM
 		return response.Result, nil
 	}
 }
+
+func BridgeFrom(sessions []acp.NewSessionParams) (string, string, bool) {
+	if len(sessions) == 0 {
+		return "", "", false
+	}
+	params := sessions[len(sessions)-1]
+	for _, server := range params.McpServers {
+		// The main session's server, or one of a worker.
+		if server.Name != bridgeServerName && !strings.HasPrefix(server.Name, bridgeServerName+"_") && !strings.HasPrefix(server.Name, "endmin-") {
+			continue
+		}
+		path := ""
+		for i, arg := range server.Args {
+			if arg == bridgeSocketArg && i+1 < len(server.Args) {
+				path = server.Args[i+1]
+			}
+		}
+		token := ""
+		for _, env := range server.Env {
+			if env.Name == bridgeTokenEnv {
+				token = env.Value
+			}
+		}
+		return path, token, path != "" && token != ""
+	}
+	return "", "", false
+}
+
+const (
+	bridgeServerName = "workflow"
+	bridgeSocketArg  = "--socket"
+	bridgeTokenEnv   = "ENDMIN_BRIDGE_TOKEN"
+)

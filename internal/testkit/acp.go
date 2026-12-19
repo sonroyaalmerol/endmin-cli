@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
@@ -599,3 +600,78 @@ func (c *Command) stop() {
 		close(c.done)
 	})
 }
+
+func Close(t *testing.T, conns ...*acp.Conn) {
+	t.Helper()
+	for _, conn := range conns {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close connection: %v", err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+	defer cancel()
+	for _, conn := range conns {
+		if err := conn.Wait(ctx); err != nil {
+			t.Errorf("wait for connection: %v", err)
+		}
+	}
+}
+
+func PromptText(p acp.PromptParams) string {
+	var parts []string
+	for _, block := range p.Prompt {
+		if block.Type == "text" {
+			parts = append(parts, block.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func PromptTexts(prompts []acp.PromptParams) []string {
+	out := make([]string, 0, len(prompts))
+	for _, prompt := range prompts {
+		out = append(out, PromptText(prompt))
+	}
+	return out
+}
+
+func ProbeScript(delay time.Duration, toolCallID string, starter *ACPHost) (Script, *Errors) {
+	errs := &Errors{}
+	script := Script{
+		Delay: delay,
+		Permission: &acp.PermissionRequest{
+			ToolCall: acp.ToolCallUpdate{ToolCallID: toolCallID, Name: "custom_tool", Kind: acp.ToolKindOther},
+		},
+	}
+	script.PromptHook = func(ctx context.Context, prompt acp.PromptParams) {
+		if !strings.Contains(PromptText(prompt), researchMarker) {
+			return
+		}
+		fake := starter.Fake()
+		if fake == nil {
+			return
+		}
+		path, token, ok := BridgeFrom(fake.NewSessions())
+		if !ok {
+			return
+		}
+		result, err := CallBridge(ctx, path, token, "workflow_control", map[string]any{"stage": "execute", "brief": "permission probe"})
+		if err != nil {
+			errs.Add(err)
+			return
+		}
+		if result.IsError {
+			errs.Add(fmt.Errorf("bridge: %s", result.Text))
+		}
+	}
+	return script, errs
+}
+
+type NopWriteCloser struct{}
+
+func (NopWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
+
+func (NopWriteCloser) Close() error { return nil }
+
+// researchMarker starts the prompt of the Research stage.
+const researchMarker = "Endmin Research ("

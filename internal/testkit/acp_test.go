@@ -3,9 +3,10 @@ package testkit
 import (
 	"context"
 	"encoding/json"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"testing"
+
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestFakeImplementsHost(t *testing.T) {

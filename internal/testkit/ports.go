@@ -5,10 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"sync"
 	"time"
+
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type NotifyCall struct {
