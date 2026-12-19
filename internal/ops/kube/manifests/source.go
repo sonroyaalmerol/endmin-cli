@@ -205,13 +205,12 @@ func argoSources(app unstructured.Unstructured, repo string) []Source {
 				source.Release = release
 			}
 			for _, file := range stringsAt(helm, "valueFiles") {
-				if ref, rest, ok := strings.Cut(file, "/"); ok && strings.HasPrefix(ref, "$") {
-					if SameRepo(refs[ref[1:]], repo) {
-						source.ValueFiles = append(source.ValueFiles, path.Clean(rest))
-					}
-					continue
-				}
-				if inRepo {
+				ref, rest, ok := strings.Cut(file, "/")
+				referenced := ok && strings.HasPrefix(ref, "$")
+				switch {
+				case referenced && SameRepo(refs[ref[1:]], repo):
+					source.ValueFiles = append(source.ValueFiles, path.Clean(rest))
+				case !referenced && inRepo:
 					source.ValueFiles = append(source.ValueFiles, path.Join(source.Dir, file))
 				}
 			}
