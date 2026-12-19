@@ -557,9 +557,9 @@ func readDiskFile(path string, req acp.ReadTextFileParams, ledger *edit.Ledger) 
 			if err != nil {
 				return acp.ReadTextFileResult{}, err
 			}
-			defer file.Close()
+
 			content, err := readLines(file, req.Line, *req.Limit)
-			return acp.ReadTextFileResult{Content: content}, err
+			return acp.ReadTextFileResult{Content: content}, errors.Join(err, file.Close())
 		}
 	}
 	data, err := os.ReadFile(path)
@@ -589,7 +589,9 @@ func readLines(src io.Reader, line *int, limit int) (string, error) {
 			if err == nil && limit == 1 {
 				part = part[:len(part)-1]
 			}
-			out.Write(part)
+			if _, writeErr := out.Write(part); writeErr != nil {
+				return "", writeErr
+			}
 		}
 		switch err {
 		case bufio.ErrBufferFull:
