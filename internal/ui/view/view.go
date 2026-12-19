@@ -46,6 +46,9 @@ const (
 	Chart Kind = "chart"
 	// Spark is Points side by side, as they came over time.
 	Spark Kind = "spark"
+	// Meter is how full something is: Label, a bar filled to Fill, from 0
+	// to 1, in Tone, Text beside it and Detail under it.
+	Meter Kind = "meter"
 	// Status says what goes on: Label, since Since, with a spinner while
 	// State is Running.
 	Status Kind = "status"
@@ -196,6 +199,7 @@ type Node struct {
 	Columns  []Column `json:"columns,omitempty"`
 	Rows     [][]Cell `json:"rows,omitempty"`
 	Points   []Point  `json:"points,omitempty"`
+	Fill     float64  `json:"fill,omitempty"`
 
 	// Options, Filter and Numbered are a List's: whether typing filters it,
 	// and whether number keys pick. Cursor is the option to begin at.

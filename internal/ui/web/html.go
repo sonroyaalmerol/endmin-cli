@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"html"
@@ -188,6 +189,8 @@ func (p *page) node(node view.Node) {
 		p.table(node)
 	case view.Chart, view.Spark:
 		p.chart(node)
+	case view.Meter:
+		p.meter(node)
 	case view.Status:
 		p.put(tag("div", "id", node.ID, "class", class("status", string(node.State)), "role", "status"), `<span class="spinner" aria-hidden="true"></span><span>`)
 		p.text(node.Label)
@@ -405,6 +408,21 @@ func (p *page) chart(node view.Node) {
 		p.put("</title></rect>")
 	}
 	p.put("</svg>")
+}
+
+// meter is a bar on a track, filled to the node's share.
+func (p *page) meter(node view.Node) {
+	p.put(tag("div", "id", node.ID, "class", class("meter", "tone-"+cmp.Or(string(node.Tone), "accent"))), `<span class="label">`)
+	p.text(node.Label)
+	p.put(`</span><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect width="`, fmt.Sprintf("%.2f", min(max(node.Fill, 0), 1)*100), `" height="10"/></svg><span>`)
+	p.text(node.Text)
+	p.put("</span>")
+	if node.Detail != "" {
+		p.put(`<span class="detail tone-dim">`)
+		p.text(node.Detail)
+		p.put("</span>")
+	}
+	p.put("</div>")
 }
 
 func (p *page) option(option view.Option, cursor string) {

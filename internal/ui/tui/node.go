@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -184,6 +185,8 @@ func (i *NodeItem) rows(node view.Node, w int) []string {
 		return i.chartRows(node, w)
 	case view.Spark:
 		return i.sparkRows(node, w)
+	case view.Meter:
+		return i.meterRows(node, w)
 	case view.Image:
 		return i.imageRows(node, w)
 	case view.Block:
@@ -506,6 +509,40 @@ func (i *NodeItem) chartRows(node view.Node, w int) []string {
 		name := Fit(point.Label, label)
 		name += strings.Repeat(" ", max(label-ansi.StringWidth(name), 0))
 		rows = append(rows, Fit(i.common.toneStyle(view.Muted).Render(name)+" "+i.common.toneStyle(view.Accent).Render(strings.Repeat("█", bar))+" "+i.common.toneStyle(view.Plain).Render(point.Text), w))
+	}
+	return rows
+}
+
+// meterLabel is the width of a meter's label, so meters under each other
+// line up.
+const meterLabel = 18
+
+// meterBar is the widest a meter's bar grows, so its text stays near it.
+const meterBar = 40
+
+// meterRows are a meter's bar on its track, and its detail under the bar.
+func (i *NodeItem) meterRows(node view.Node, w int) []string {
+	c := i.common
+	label := min(meterLabel, w/3)
+	value := ansi.StringWidth(node.Text)
+	room := min(max(w-label-value-2, 1), meterBar)
+	filled := int(math.Round(min(max(node.Fill, 0), 1) * float64(room)))
+	if filled == 0 && node.Fill > 0 {
+		filled = 1
+	}
+	tone := node.Tone
+	if tone == view.Plain {
+		tone = view.Accent
+	}
+	name := Fit(node.Label, label)
+	name += strings.Repeat(" ", max(label-ansi.StringWidth(name), 0))
+	bar := c.toneStyle(tone).Render(strings.Repeat("█", filled)) + c.toneStyle(view.Dim).Render(strings.Repeat("░", room-filled))
+	rows := []string{Fit(c.toneStyle(view.Muted).Render(name)+bar+" "+c.toneStyle(view.Plain).Render(node.Text), w)}
+	if node.Detail != "" {
+		indent := strings.Repeat(" ", label)
+		for _, line := range WrapRows(ansi.Wrap(node.Detail, max(w-label, 1), ""), max(w-label, 1)) {
+			rows = append(rows, indent+c.toneStyle(view.Dim).Render(line))
+		}
 	}
 	return rows
 }

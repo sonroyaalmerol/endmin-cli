@@ -689,3 +689,15 @@ func TestTheRuleCountsWhatGoesOn(t *testing.T) {
 		t.Errorf("sent %+v", tm.last())
 	}
 }
+
+func TestAMeterFillsToItsShare(t *testing.T) {
+	tm := newTerm(t, nil)
+	tm.show(put(view.Page,
+		view.Node{ID: "u", Kind: view.Block, Label: "Plans & usage", Actions: []view.Action{{Do: "u/close", Key: "esc", Label: "close"}}},
+		view.Node{Kind: view.Block, Label: "Claude OAuth", Children: []view.Node{
+			{Kind: view.Meter, Label: "Weekly limit", Fill: 0.54, Text: "54% used", Detail: "46% left · resets Thu 7:00pm (in 5 days 3h)"},
+			{Kind: view.Meter, Label: "5-hour limit", Text: "0% used"},
+		}}))
+	tm.sees("Weekly limit", "54% used", "resets Thu 7:00pm", "5-hour limit")
+	tm.fits()
+}
