@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"log/slog"
 	"maps"
 	"path/filepath"
@@ -18,6 +17,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -370,7 +371,7 @@ type workspaceSet struct {
 	index map[string]toolloop.Tool
 }
 
-func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guard string, allow func(string) bool, approve toolloop.ShellApproval) []workspaceSet {
+func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guardMode string, allow func(string) bool, approve guard.Approval) []workspaceSet {
 	agentRoot := basepkg.ResolveLenient(agentDir)
 	roots := append([]string{cwd}, basepkg.NormalizeDirs(addDirs)...)
 	seen := make(map[string]bool, len(roots))
@@ -385,7 +386,7 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, 
 			log.Debug("workflow: skipping a workspace root inside the agent directory", "root", root)
 			continue
 		}
-		tools, err := toolloop.WorkspaceTools(resolved, toolloop.WithShellGuard(guard), toolloop.WithOutsideAllow(allow), toolloop.WithShellApproval(approve))
+		tools, err := toolloop.WorkspaceTools(resolved, toolloop.WithShellGuard(guardMode), toolloop.WithOutsideAllow(allow), toolloop.WithShellApproval(approve))
 		if err != nil {
 			log.Warn("workflow: workspace tools", "root", root, "error", err)
 			continue

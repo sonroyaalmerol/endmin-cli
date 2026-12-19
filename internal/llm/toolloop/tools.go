@@ -18,26 +18,26 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
-
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
 	ReadToolName  = "read"
-	ListToolName  = "ls"
+	ListToolName  = guard.List
 	EditToolName  = "edit"
-	WriteToolName = "write"
+	WriteToolName = guard.Write
 	BashToolName  = "bash"
 
-	GitInspectToolName = "git_inspect"
-	GoCheckToolName    = "go_check"
+	GitInspectToolName = guard.GitInspect
+	GoCheckToolName    = guard.GoCheck
 
 	defaultGitLogLimit = 20
 	maxGitLogLimit     = 200
@@ -69,14 +69,14 @@ type workspace struct {
 	env   []string
 	allow func(string) bool
 	// approve decides about commands of high risk; nil refuses them.
-	approve ShellApproval
+	approve guard.Approval
 }
 
 type WorkspaceOption func(*workspace)
 
 // WithShellApproval has a person approve commands of high risk and above; a
 // workspace without it refuses them.
-func WithShellApproval(approve ShellApproval) WorkspaceOption {
+func WithShellApproval(approve guard.Approval) WorkspaceOption {
 	return func(w *workspace) {
 		w.approve = approve
 	}
@@ -457,10 +457,10 @@ func bashTool(w workspace) Tool {
 				return "", errors.New("the command is empty")
 			}
 			cmd := localshell.Resolve(parsed.Command)
-			if err := w.allowShell(ctx, cmd.Dialect, parsed.Command); err != nil {
+			if err := guard.Allow(ctx, w.root, cmd.Dialect, parsed.Command, w.approve); err != nil {
 				return "", err
 			}
-			notices, deny := ShellGuardCheck(w.guard, parsed.Command)
+			notices, deny := guard.Check(w.guard, parsed.Command)
 			if deny {
 				return "", errors.New(strings.Join(notices, "\n"))
 			}

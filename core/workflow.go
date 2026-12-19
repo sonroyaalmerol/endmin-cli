@@ -29,6 +29,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
@@ -1441,14 +1442,14 @@ func (h *Host) sessionDirs() []string {
 // the settings hold now, built again only when either changed.
 func (h *Host) workspaceSets() []workspaceSet {
 	dirs := h.workDirs()
-	guard := h.models().ShellGuardConfig().Mode
-	key := guard + "\x00" + strings.Join(dirs, "\x00")
+	guardMode := h.models().ShellGuardConfig().Mode
+	key := guardMode + "\x00" + strings.Join(dirs, "\x00")
 	h.dirsMu.Lock()
 	defer h.dirsMu.Unlock()
 	if h.workspaces != nil && key == h.dirsKey {
 		return h.workspaces
 	}
-	h.workspaces = newWorkspaceSets(h.log, h.opts.Cwd, h.opts.AgentDir, dirs, guard, h.outsideReadable, toolloop.AskShell(h))
+	h.workspaces = newWorkspaceSets(h.log, h.opts.Cwd, h.opts.AgentDir, dirs, guardMode, h.outsideReadable, guard.Ask(h))
 	h.dirsKey = key
 	return h.workspaces
 }

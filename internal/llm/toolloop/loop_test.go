@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +21,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -581,7 +582,7 @@ func TestLoopRecordsToolCallStatuses(t *testing.T) {
 	})
 	rec := &testkit.MetricsRecorder{}
 	loop := testLoop(t, hts.URL, workspace, spec.StageExecute, func(l *toolloop.Loop) {
-		l.ShellGuard = toolloop.ShellGuardStrict
+		l.ShellGuard = guard.Strict
 		l.Gate = func(_ context.Context, call llm.ToolCall) error {
 			if call.Name == toolloop.WriteToolName {
 				return errors.New("writes refused")

@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -61,7 +62,7 @@ type WorkerConfig struct {
 	Env      []string
 	Registry *agent.BackendRegistry
 	// Ask puts a command of high risk to the user; nil refuses those.
-	Ask toolloop.Asker
+	Ask guard.Asker
 	// Look notes the UI files the implementer changes, for the review.
 	Look *frontend.Look
 	// Memory is readable persistent memory. The zero value is fine: a worker

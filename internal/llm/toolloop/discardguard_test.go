@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -23,7 +24,7 @@ func TestBashRefusesADiscardEvenWithTheShellGuardOff(t *testing.T) {
 	if err := os.WriteFile(path, []byte("user edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tool := bashTool(workspace{root: dir, guard: ShellGuardOff})
+	tool := bashTool(workspace{root: dir, guard: guard.Off})
 	out, err := tool.Run(t.Context(), json.RawMessage(`{"command":"git restore README.md"}`))
 	if err == nil {
 		t.Fatalf("bash git restore ran (%q); want it refused before it starts", out)

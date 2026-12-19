@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -843,7 +844,7 @@ func TestShellGuardRedirectsOnlyExpressibleDevCommands(t *testing.T) {
 		"go build ./... && go vet": "",
 		"git commit -m x":          "",
 	} {
-		notices, _ := ShellGuardCheck(ShellGuardWarn, command)
+		notices, _ := guard.Check(guard.Warn, command)
 		got := ""
 		if len(notices) > 0 {
 			got = notices[0]

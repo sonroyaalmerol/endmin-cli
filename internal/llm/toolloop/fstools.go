@@ -8,11 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
-	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"io"
 	"io/fs"
 	"os"
@@ -23,10 +18,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 )
 
 const (
-	EditFileToolName = "edit_file"
+	EditFileToolName = guard.EditFile
 
 	maxEditDiffBytes = 16 << 10
 	editDiffContext  = 3
@@ -340,7 +342,7 @@ func splitDiffLines(text string) []string {
 }
 
 const (
-	GlobFilesToolName = "glob_files"
+	GlobFilesToolName = guard.GlobFiles
 
 	maxGlobFilesLimit     = 1000
 	defaultGlobFilesLimit = 200
@@ -450,7 +452,7 @@ func localRelative(root, rel string) string {
 }
 
 const (
-	GrepSearchToolName = "grep_search"
+	GrepSearchToolName = guard.GrepSearch
 
 	maxGrepSearchLimit     = 500
 	defaultGrepSearchLimit = 100
@@ -723,7 +725,7 @@ func grepSearchTool(w workspace) Tool {
 }
 
 const (
-	ReadFileToolName = "read_file"
+	ReadFileToolName = guard.ReadFile
 
 	maxReadFileScanBytes   = 32 << 20
 	maxReadFileOutputBytes = 48 << 10

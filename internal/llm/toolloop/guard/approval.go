@@ -1,4 +1,4 @@
-package toolloop
+package guard
 
 import (
 	"context"
@@ -8,9 +8,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
 
-// ShellApproval asks a person whether a command of high risk or more may run;
+// Approval asks a person whether a command of high risk or more may run;
 // an error says no, and why.
-type ShellApproval func(ctx context.Context, command string, assessed shell.Assessment) error
+type Approval func(ctx context.Context, command string, assessed shell.Assessment) error
 
 // Asker is a user interface that offers a choice.
 type Asker = risk.Asker
@@ -25,26 +25,26 @@ const (
 	optionDontRun  = "Don't run it"
 )
 
-// allowShell assesses a command as a whole and decides whether it may run:
+// Allow assesses a command as a whole and decides whether it may run:
 // below high risk it does, a Git command that drops uncommitted work never
 // does, and the rest needs a person.
-func (w workspace) allowShell(ctx context.Context, dialect shell.Dialect, command string) error {
-	assessed := shell.Assess(dialect, command, shell.Where{Root: w.root})
+func Allow(ctx context.Context, root string, dialect shell.Dialect, command string, approve Approval) error {
+	assessed := shell.Assess(dialect, command, shell.Where{Root: root})
 	if assessed.Discards != "" {
 		return fmt.Errorf(discardRefusal, assessed.Discards)
 	}
 	if assessed.Level < risk.High {
 		return nil
 	}
-	if w.approve == nil {
+	if approve == nil {
 		return fmt.Errorf(riskRefusal, assessed.Level, assessed.Reasons())
 	}
-	return w.approve(ctx, command, assessed)
+	return approve(ctx, command, assessed)
 }
 
-// AskShell is the approval that puts the question to the user, marked with
+// Ask is the approval that puts the question to the user, marked with
 // the risk of the command so that /afk keeps to its limit.
-func AskShell(ui Asker) ShellApproval {
+func Ask(ui Asker) Approval {
 	return func(ctx context.Context, command string, assessed shell.Assessment) error {
 		question := fmt.Sprintf(riskQuestion, assessed.Level, "```\n"+command+"\n```", assessed.Reasons())
 		verdict := risk.Ask(ctx, ui, assessed.Level, question, optionRun, optionDontRun)

@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -307,11 +308,11 @@ func (g *goChecked) problem() error {
 	return errors.New(goUncheckedText)
 }
 
-func shellApproval(ask toolloop.Asker) toolloop.ShellApproval {
+func shellApproval(ask guard.Asker) guard.Approval {
 	if ask == nil {
 		return nil
 	}
-	return toolloop.AskShell(ask)
+	return guard.Ask(ask)
 }
 
 func tailRunes(text string, n int) string {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -43,7 +44,7 @@ func TestShellGuardTable(t *testing.T) {
 		{"cat f | head", "read_file", true},
 	}
 	for _, tc := range cases {
-		notices, deny := toolloop.ShellGuardCheck(toolloop.ShellGuardWarn, tc.command)
+		notices, deny := guard.Check(guard.Warn, tc.command)
 		if deny {
 			t.Errorf("%q was denied in warn mode", tc.command)
 		}
@@ -80,9 +81,9 @@ func TestShellGuardInnerCommands(t *testing.T) {
 		{"go test ./... | xargs grep foo", ""},
 	}
 	for _, tc := range cases {
-		for _, mode := range []string{toolloop.ShellGuardWarn, toolloop.ShellGuardStrict} {
-			notices, deny := toolloop.ShellGuardCheck(mode, tc.command)
-			want := tc.tool != "" && mode == toolloop.ShellGuardStrict
+		for _, mode := range []string{guard.Warn, guard.Strict} {
+			notices, deny := guard.Check(mode, tc.command)
+			want := tc.tool != "" && mode == guard.Strict
 			if deny != want {
 				t.Errorf("%s %q denied = %v, want %v", mode, tc.command, deny, want)
 			}
@@ -100,49 +101,49 @@ func TestShellGuardInnerCommands(t *testing.T) {
 }
 
 func TestShellGuardNestingDepthBound(t *testing.T) {
-	if notices, deny := toolloop.ShellGuardCheck(toolloop.ShellGuardStrict, `bash -c "bash -c 'cat f'"`); len(notices) != 1 || !deny {
+	if notices, deny := guard.Check(guard.Strict, `bash -c "bash -c 'cat f'"`); len(notices) != 1 || !deny {
 		t.Fatalf("two levels = %v, %v", notices, deny)
 	}
 	nested := "rg x"
 	for range 3 {
 		nested = "timeout 5 " + nested
 	}
-	if notices, deny := toolloop.ShellGuardCheck(toolloop.ShellGuardStrict, nested); len(notices) != 1 || !deny {
+	if notices, deny := guard.Check(guard.Strict, nested); len(notices) != 1 || !deny {
 		t.Fatalf("three wrappers = %v, %v", notices, deny)
 	}
 	for range 9 {
 		nested = "timeout 5 " + nested
 	}
-	if notices, deny := toolloop.ShellGuardCheck(toolloop.ShellGuardStrict, nested); len(notices) != 0 || deny {
+	if notices, deny := guard.Check(guard.Strict, nested); len(notices) != 0 || deny {
 		t.Fatalf("twelve wrappers = %v, %v", notices, deny)
 	}
-	if notices, deny := toolloop.ShellGuardCheck(toolloop.ShellGuardStrict, nested); len(notices) != 0 || deny {
+	if notices, deny := guard.Check(guard.Strict, nested); len(notices) != 0 || deny {
 		t.Fatalf("twelve levels = %v, %v", notices, deny)
 	}
 }
 
 func TestShellGuardModes(t *testing.T) {
-	if notices, deny := toolloop.ShellGuardCheck(toolloop.ShellGuardOff, "cat f"); len(notices) != 0 || deny {
+	if notices, deny := guard.Check(guard.Off, "cat f"); len(notices) != 0 || deny {
 		t.Fatalf("off = %v, %v", notices, deny)
 	}
-	if notices, deny := toolloop.ShellGuardCheck(toolloop.ShellGuardWarn, "cat f"); len(notices) != 1 || deny {
+	if notices, deny := guard.Check(guard.Warn, "cat f"); len(notices) != 1 || deny {
 		t.Fatalf("warn = %v, %v", notices, deny)
 	}
-	if notices, deny := toolloop.ShellGuardCheck("", "cat f"); len(notices) != 1 || deny {
+	if notices, deny := guard.Check("", "cat f"); len(notices) != 1 || deny {
 		t.Fatalf("empty mode = %v, %v", notices, deny)
 	}
-	if notices, deny := toolloop.ShellGuardCheck("unknown", "cat f"); len(notices) != 1 || deny {
+	if notices, deny := guard.Check("unknown", "cat f"); len(notices) != 1 || deny {
 		t.Fatalf("unknown mode = %v, %v", notices, deny)
 	}
-	if notices, deny := toolloop.ShellGuardCheck(toolloop.ShellGuardStrict, "cat f"); len(notices) != 1 || !deny {
+	if notices, deny := guard.Check(guard.Strict, "cat f"); len(notices) != 1 || !deny {
 		t.Fatalf("strict = %v, %v", notices, deny)
 	}
-	notices, _ := toolloop.ShellGuardCheck(toolloop.ShellGuardWarn, "cat a; cat b; cat c; cat d")
+	notices, _ := guard.Check(guard.Warn, "cat a; cat b; cat c; cat d")
 	if len(notices) != 3 {
 		t.Fatalf("notices = %v, want three", notices)
 	}
 	long := "cat " + strings.Repeat("x", 200)
-	notices, _ = toolloop.ShellGuardCheck(toolloop.ShellGuardWarn, long)
+	notices, _ = guard.Check(guard.Warn, long)
 	if len(notices) != 1 {
 		t.Fatalf("notice = %v", notices)
 	}
@@ -173,7 +174,7 @@ func bashToolFor(t *testing.T, root, mode string) toolloop.Tool {
 
 func TestShellGuardStrictDoesNotStartTheProcess(t *testing.T) {
 	root := t.TempDir()
-	tool := bashToolFor(t, root, toolloop.ShellGuardStrict)
+	tool := bashToolFor(t, root, guard.Strict)
 	command := "cat > marker <<'EOF'\nhidden\nEOF"
 	args, err := json.Marshal(map[string]string{"command": command})
 	if err != nil {
@@ -193,7 +194,7 @@ func TestShellGuardWarnPrependsNotices(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tool := bashToolFor(t, root, toolloop.ShellGuardWarn)
+	tool := bashToolFor(t, root, guard.Warn)
 	out, err := tool.Run(context.Background(), json.RawMessage(`{"command":"cat a.txt"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +202,7 @@ func TestShellGuardWarnPrependsNotices(t *testing.T) {
 	if !strings.HasPrefix(out, "[shell-guard]") || !strings.Contains(out, "alpha") || !strings.Contains(out, "exit code: 0") {
 		t.Fatalf("warn output = %q", out)
 	}
-	off := bashToolFor(t, root, toolloop.ShellGuardOff)
+	off := bashToolFor(t, root, guard.Off)
 	out, err = off.Run(context.Background(), json.RawMessage(`{"command":"cat a.txt"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +222,7 @@ func TestLoopDoesNotAskTheGateForDeniedBash(t *testing.T) {
 	})
 	gated := 0
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
-		l.ShellGuard = toolloop.ShellGuardStrict
+		l.ShellGuard = guard.Strict
 		l.Gate = func(context.Context, llm.ToolCall) error {
 			gated++
 			return nil
@@ -252,7 +253,7 @@ func TestShellGuardCommandForms(t *testing.T) {
 		"python -c 'print(1)'": "edit_file",
 		"python -":             "",
 	} {
-		notices, _ := toolloop.ShellGuardCheck(toolloop.ShellGuardWarn, command)
+		notices, _ := guard.Check(guard.Warn, command)
 		if want == "" {
 			if len(notices) != 0 {
 				t.Errorf("%q = %v, want none", command, notices)
@@ -263,21 +264,21 @@ func TestShellGuardCommandForms(t *testing.T) {
 			t.Errorf("%q = %v, want %s", command, notices, want)
 		}
 	}
-	if notices, _ := toolloop.ShellGuardCheck(toolloop.ShellGuardWarn, "find . -name x -exec sh -c cat {} ;"); len(notices) != 1 {
+	if notices, _ := guard.Check(guard.Warn, "find . -name x -exec sh -c cat {} ;"); len(notices) != 1 {
 		t.Errorf("find exec notice = %v", notices)
 	}
-	if notices, _ := toolloop.ShellGuardCheck(toolloop.ShellGuardWarn, "echo hi > /dev/null"); len(notices) != 0 {
+	if notices, _ := guard.Check(guard.Warn, "echo hi > /dev/null"); len(notices) != 0 {
 		t.Errorf("dev null notice = %v", notices)
 	}
 	command := fmt.Sprintf("cat %s", strings.Repeat("y", 10))
-	if notices, _ := toolloop.ShellGuardCheck(toolloop.ShellGuardWarn, command); len(notices) != 1 {
+	if notices, _ := guard.Check(guard.Warn, command); len(notices) != 1 {
 		t.Errorf("long notice = %v", notices)
 	}
 }
 
 func guardNotices(t *testing.T, command string) []string {
 	t.Helper()
-	notices, deny := toolloop.ShellGuardCheck(toolloop.ShellGuardWarn, command)
+	notices, deny := guard.Check(guard.Warn, command)
 	if deny {
 		t.Fatalf("%q was denied in warn mode", command)
 	}
@@ -299,7 +300,7 @@ func TestShellGuardSkipsHeredocBodies(t *testing.T) {
 		}
 	}
 	for _, command := range []string{"go run . <<EOF\ncat foo\nEOF", "go run . <<'EOF'\nfind . -name x\nEOF"} {
-		notices, deny := toolloop.ShellGuardCheck(toolloop.ShellGuardStrict, command)
+		notices, deny := guard.Check(guard.Strict, command)
 		if deny {
 			t.Errorf("%q was denied: %v", command, notices)
 		}

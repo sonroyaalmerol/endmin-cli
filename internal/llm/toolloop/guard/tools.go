@@ -1,4 +1,5 @@
-package toolloop
+// Package guard checks shell commands for tool alternatives and asks for approval when required.
+package guard
 
 import (
 	"slices"
@@ -8,20 +9,29 @@ import (
 )
 
 const (
-	ShellGuardOff    = "off"
-	ShellGuardWarn   = "warn"
-	ShellGuardStrict = "strict"
+	List       = "ls"
+	Write      = "write"
+	GitInspect = "git_inspect"
+	GoCheck    = "go_check"
+	EditFile   = "edit_file"
+	GlobFiles  = "glob_files"
+	GrepSearch = "grep_search"
+	ReadFile   = "read_file"
+
+	Off    = "off"
+	Warn   = "warn"
+	Strict = "strict"
 
 	maxShellGuardNotices = 3
 	maxShellGuardSegment = 80
 )
 
-// ShellGuardCheck names the tools that do better what a command does in the
+// Check names the tools that do better what a command does in the
 // shell, and says whether mode refuses it for that. A command that cannot be
 // read gets no notices: whether it may run is not decided here.
-func ShellGuardCheck(mode, command string) ([]string, bool) {
+func Check(mode, command string) ([]string, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(mode))
-	if normalized == ShellGuardOff {
+	if normalized == Off {
 		return nil, false
 	}
 	script, err := shell.Parse(shell.Sh, command)
@@ -29,7 +39,7 @@ func ShellGuardCheck(mode, command string) ([]string, bool) {
 		return nil, false
 	}
 	notices := shellGuardNotices(script)
-	return notices, len(notices) > 0 && normalized == ShellGuardStrict
+	return notices, len(notices) > 0 && normalized == Strict
 }
 
 func shellGuardNotices(script *shell.Script) []string {
@@ -83,7 +93,6 @@ func shellGuardTool(call shell.Call) (string, bool) {
 	}
 	argv0 := windowsAliasCommand(strings.ToLower(call.Name))
 	args := callArgs(call)
-	segment := struct{ piped bool }{call.Piped}
 	switch argv0 {
 	case "git", "go", "make", "task", "npm", "pnpm", "yarn", "cargo", "gofmt", "staticcheck", "golangci-lint", "echo", "printf":
 		return "", false
@@ -91,68 +100,68 @@ func shellGuardTool(call shell.Call) (string, bool) {
 	switch argv0 {
 	case "cat", "tee":
 		if writesFile(call) || argv0 == "tee" && hasShellFileArg(args) {
-			return "write", true
+			return Write, true
 		}
-		if argv0 == "cat" && !segment.piped && hasShellFileArg(args) {
-			return "read_file", true
+		if argv0 == "cat" && !call.Piped && hasShellFileArg(args) {
+			return ReadFile, true
 		}
 	case "head", "tail", "less", "more", "nl", "bat":
-		if !segment.piped && hasShellFileArg(args) {
-			return "read_file", true
+		if !call.Piped && hasShellFileArg(args) {
+			return ReadFile, true
 		}
 	case "grep", "egrep", "fgrep":
-		if !segment.piped && (hasShellShortFlag(args, 'r') || hasShellShortFlag(args, 'R') || hasShellFlag(args, "--recursive") || hasShellPathArg(args)) {
-			return "grep_search", true
+		if !call.Piped && (hasShellShortFlag(args, 'r') || hasShellShortFlag(args, 'R') || hasShellFlag(args, "--recursive") || hasShellPathArg(args)) {
+			return GrepSearch, true
 		}
 	case "rg", "ag", "ack":
-		if !segment.piped {
-			return "grep_search", true
+		if !call.Piped {
+			return GrepSearch, true
 		}
 	case "find", "fd", "tree":
 		if argv0 == "find" && onlyMutatingFind(args) {
 			return "", false
 		}
-		if argv0 == "tree" && segment.piped {
+		if argv0 == "tree" && call.Piped {
 			return "", false
 		}
-		return "glob_files", true
+		return GlobFiles, true
 	case "ls":
 		if hasShellShortFlag(args, 'R') || hasShellFlag(args, "--recursive") {
-			return "glob_files", true
+			return GlobFiles, true
 		}
 	case "sed":
 		if hasShellFlag(args, "--in-place") || hasShellShortFlag(args, 'i') {
-			return "edit_file", true
+			return EditFile, true
 		}
 	case "perl":
 		flags := leadingShellFlags(args)
 		if hasShellShortFlag(flags, 'i') || hasShellFlag(flags, "-i") || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-e") {
-			return "edit_file", true
+			return EditFile, true
 		}
 	case "awk":
 		if hasShellShortFlag(args, 'i') && strings.Contains(strings.Join(args, " "), "inplace") {
-			return "edit_file", true
+			return EditFile, true
 		}
 	case "python", "python3", "ruby", "node":
 		flags := leadingShellFlags(args)
 		if hasShellShortFlag(flags, 'c') || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-c") || hasShellFlag(flags, "-e") {
-			return "edit_file", true
+			return EditFile, true
 		}
 		if slices.Contains(args, "-") && call.Given {
-			return "write", true
+			return Write, true
 		}
 	case "get-content":
-		if !segment.piped && hasShellFileArg(args) {
-			return "read_file", true
+		if !call.Piped && hasShellFileArg(args) {
+			return ReadFile, true
 		}
 	case "get-childitem":
-		return "glob_files", true
+		return GlobFiles, true
 	case "select-string":
-		if !segment.piped {
-			return "grep_search", true
+		if !call.Piped {
+			return GrepSearch, true
 		}
 	case "set-content":
-		return "write", true
+		return Write, true
 	}
 	return "", false
 }
@@ -282,16 +291,16 @@ func devToolFor(call shell.Call) (string, bool) {
 	case "git":
 		switch args[0] {
 		case "status", "diff", "log", "show":
-			return GitInspectToolName, onlyFlags(args[1:], "--short", "-s", "--branch", "-b", "--cached", "--staged", "--stat", "--oneline", "-n", "--")
+			return GitInspect, onlyFlags(args[1:], "--short", "-s", "--branch", "-b", "--cached", "--staged", "--stat", "--oneline", "-n", "--")
 		}
 	case "go":
 		switch args[0] {
 		case "build", "vet", "test":
-			return GoCheckToolName, onlyFlags(args[1:], "-run", "-count=1", "-v", "-race")
+			return GoCheck, onlyFlags(args[1:], "-run", "-count=1", "-v", "-race")
 		}
 	case "gofmt":
 		// Listing and diffing are what go_check fmt does; -w rewrites files.
-		return GoCheckToolName, onlyFlags(args, "-l", "-d") && slices.ContainsFunc(args, func(arg string) bool { return arg == "-l" || arg == "-d" })
+		return GoCheck, onlyFlags(args, "-l", "-d") && slices.ContainsFunc(args, func(arg string) bool { return arg == "-l" || arg == "-d" })
 	}
 	return "", false
 }

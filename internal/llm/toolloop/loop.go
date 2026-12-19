@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,7 +18,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -144,7 +145,7 @@ type Loop struct {
 	Gate         Gate
 	ShellGuard   string
 	// ShellApproval decides about commands of high risk; nil refuses them.
-	ShellApproval ShellApproval
+	ShellApproval guard.Approval
 	// OnEvent receives each step of the run as it happens, for live display.
 	OnEvent func(LoopEvent)
 	// OnAlive is called while the model answers, between events, so that a
@@ -528,7 +529,7 @@ func (l *Loop) execTool(ctx context.Context, tool Tool, call llm.ToolCall) (stri
 	if call.Name == BashToolName {
 		var parsed bashArgs
 		if err := DecodeArgs(json.RawMessage(call.Arguments), &parsed); err == nil && strings.TrimSpace(parsed.Command) != "" {
-			if notices, deny := ShellGuardCheck(l.ShellGuard, parsed.Command); deny {
+			if notices, deny := guard.Check(l.ShellGuard, parsed.Command); deny {
 				return "", nil, &toolDeniedError{err: errors.New(strings.Join(notices, "\n"))}
 			}
 		}
