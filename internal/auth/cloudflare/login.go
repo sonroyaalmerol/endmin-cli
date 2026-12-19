@@ -39,7 +39,7 @@ type permission struct {
 }
 
 var (
-	forModels = []permission{{workersAI, "read"}, {"account_settings", "read"}}
+	forModels = []permission{{workersAI, "read"}, {"account_settings", "read"}, {"account_analytics", "read"}}
 	forOps    = append(forModels[:len(forModels):len(forModels)],
 		permission{"zone", "read"}, permission{"zone_settings", "edit"}, permission{"dns", "edit"}, permission{"firewall_services", "edit"},
 		permission{"cache", "purge"}, permission{"page_rules", "edit"}, permission{"ssl_and_certificates", "read"}, permission{"analytics", "read"},
