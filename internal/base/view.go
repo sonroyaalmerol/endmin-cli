@@ -27,6 +27,10 @@ func Unmarshal(data []byte, v any) error {
 	return jsonv2.Unmarshal(data, v, v1)
 }
 
+func Marshal(v any) ([]byte, error) {
+	return jsonv2.Marshal(v, v1)
+}
+
 // View is data as a string without copying it, for a look at it that ends
 // before data is written again.
 func View(data []byte) string { return Own(data) }

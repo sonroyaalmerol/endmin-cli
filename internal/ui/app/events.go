@@ -6,9 +6,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 // applyDecoded applies an event whose data is decoded already.
@@ -374,6 +377,7 @@ const (
 	eventToolCallUpdate     = "tool_call_update"
 	eventWorkerActivity     = "worker_activity"
 	eventToolImages         = "tool_images"
+	eventUserImages         = "user_images"
 	eventPlan               = "plan"
 	eventModeUpdate         = "mode_update"
 	eventUsage              = "usage"
@@ -622,16 +626,162 @@ func decode(ev core.Event) any {
 	if ev.Data == nil {
 		return nil
 	}
-	// In-process events carry Go values: the ones that come with every token
-	// are converted as they are, not through JSON.
-	if chunk, ok := ev.Data.(agent.TextChunk); ok && (ev.Type == eventMessageChunk || ev.Type == eventThoughtChunk) {
-		return textChunkData{Content: ContentBlock{Type: chunk.Content.Type, Text: chunk.Content.Text}}
+	switch data := ev.Data.(type) {
+	case agent.TextChunk:
+		if ev.Type == eventMessageChunk || ev.Type == eventThoughtChunk {
+			return textChunkData{Content: ContentBlock{Type: data.Content.Type, Text: data.Content.Text}}
+		}
+	case agent.TurnStart:
+		if ev.Type == eventTurnStart {
+			return turnStartData{Cwd: data.Cwd, Mode: data.Mode, Model: data.Model}
+		}
+	case agent.TurnEnd:
+		if ev.Type == eventTurnEnd {
+			return turnEndData{StopReason: string(data.StopReason), ErrorMessage: data.ErrorMessage}
+		}
+	case agent.ModeUpdate:
+		if ev.Type == eventModeUpdate {
+			return modeUpdateData{ModeID: data.ModeID}
+		}
+	case agent.ErrorData:
+		if ev.Type == eventError {
+			return errorData{Message: data.Message}
+		}
+	case core.ErrorData:
+		if ev.Type == eventError {
+			return errorData{Message: data.Message}
+		}
+	case agent.SessionUpdateData:
+		if ev.Type == eventSessionUpdate && len(data.Update) > 0 {
+			return sessionUpdateData{Kind: data.Kind, Update: append(json.RawMessage(nil), data.Update...)}
+		}
+	case agent.PermissionPrompt:
+		if ev.Type == eventPermissionRequest {
+			out := permissionPromptData{
+				RequestID: data.RequestID,
+				SessionID: data.SessionID,
+				ToolCall:  convertToolCall(data.ToolCall),
+			}
+			if data.Options != nil {
+				out.Options = make([]permissionOptionData, len(data.Options))
+				for i, option := range data.Options {
+					out.Options[i] = permissionOptionData{OptionID: option.OptionID, Name: option.Name, Kind: option.Kind}
+				}
+			}
+			return out
+		}
+	case agent.PermissionResolved:
+		if ev.Type == eventPermissionResolved {
+			return permissionResolvedData{
+				RequestID: data.RequestID,
+				SessionID: data.SessionID,
+				OptionID:  data.OptionID,
+				Kind:      data.Kind,
+				Cancelled: data.Cancelled,
+			}
+		}
+	case acp.ToolCallUpdate:
+		if ev.Type == eventToolCall || ev.Type == eventToolCallUpdate {
+			return convertToolCall(data)
+		}
+	case acp.Plan:
+		if ev.Type == eventPlan {
+			out := planData{}
+			if data.Entries != nil {
+				out.Entries = make([]planEntryData, len(data.Entries))
+				for i, entry := range data.Entries {
+					out.Entries[i] = planEntryData{Content: entry.Content, Priority: entry.Priority, Status: entry.Status}
+				}
+			}
+			return out
+		}
+	case core.AccountUpdate:
+		if ev.Type == eventAccountUpdate {
+			return accountUpdateData{
+				Provider: data.Provider,
+				Account:  data.Account,
+				From:     data.From,
+				Reason:   data.Reason,
+			}
+		}
+	case core.UserMessageData:
+		if ev.Type == eventUserMessage {
+			return userMessageData{Text: data.Text, Kind: data.Kind}
+		}
+	case core.WorkflowInfo:
+		if ev.Type == eventWorkflowUpdate {
+			return workflowUpdateData(data)
+		}
+	case core.AgentFallback:
+		if ev.Type == eventAgentFallback || ev.Type == eventAgentUnverified {
+			return agentFallbackData{Agent: data.Agent, LogFile: data.LogFile, Reason: data.Reason}
+		}
+	case core.PolicyViolation:
+		if ev.Type == eventPolicyViolation {
+			return policyViolationData{ToolCall: convertToolCall(data.ToolCall), Reason: data.Reason}
+		}
+	case core.ToolImagesData:
+		if ev.Type == eventToolImages {
+			return data
+		}
+	case core.UserImagesData:
+		if ev.Type == eventUserImages {
+			return data
+		}
+	case coding.CheckStartedData:
+		if ev.Type == eventCheckStarted {
+			return checkStartedData{Run: data.Run, Stage: data.Stage, Checks: data.Checks, Scope: data.Scope}
+		}
+	case coding.CheckFinishedData:
+		if ev.Type == eventCheckFinished {
+			return checkFinishedData{
+				ID:      data.ID,
+				Passed:  data.Passed,
+				Failed:  data.Failed,
+				New:     data.New,
+				Unknown: data.Unknown,
+				Fixed:   data.Fixed,
+				Flaky:   data.Flaky,
+			}
+		}
+	case coding.VerdictData:
+		if ev.Type == eventVerdict {
+			return verdictData{Stage: data.Stage, Verdict: data.Verdict, Reason: data.Reason}
+		}
+	case coding.OutputRejectedData:
+		if ev.Type == eventOutputRejected {
+			return outputRejectedData{Stage: data.Stage, Violations: data.Violations}
+		}
+	case coding.OutputAcceptedData:
+		if ev.Type == eventOutputAccepted {
+			return outputAcceptedData{
+				Stage:    data.Stage,
+				Path:     data.Path,
+				Outcome:  data.Outcome,
+				Markdown: data.Markdown,
+			}
+		}
+	case coding.EvidenceReportData:
+		if ev.Type == eventEvidenceReport {
+			out := evidenceReportData{Stage: data.Stage}
+			if len(data.Unverified) > 0 {
+				out.Unverified = data.Unverified
+			}
+			if len(data.Reasons) > 0 {
+				out.Reasons = data.Reasons
+			}
+			return out
+		}
+	case coding.TransitionData:
+		if ev.Type == eventTransition {
+			return transitionData{Active: data.Active, Label: data.Label}
+		}
 	}
-	raw, err := json.Marshal(ev.Data)
+	raw, err := base.Marshal(ev.Data)
 	if err != nil {
 		return rawEventData{Type: ev.Type, Raw: err.Error()}
 	}
-	fallback := rawEventData{Type: ev.Type, Raw: string(raw)}
+	fallback := rawEventData{Type: ev.Type, Raw: base.Own(raw)}
 	switch ev.Type {
 	case eventTurnStart:
 		return decodeInto[turnStartData](raw, fallback)
@@ -643,6 +793,8 @@ func decode(ev core.Event) any {
 		return decodeInto[userMessageData](raw, fallback)
 	case eventToolImages:
 		return decodeInto[core.ToolImagesData](raw, fallback)
+	case eventUserImages:
+		return decodeInto[core.UserImagesData](raw, fallback)
 	case eventMessageChunk, eventThoughtChunk:
 		return decodeInto[textChunkData](raw, fallback)
 	case eventToolCall, eventToolCallUpdate:
@@ -709,9 +861,58 @@ func decode(ev core.Event) any {
 	return fallback
 }
 
+func convertToolCall(src acp.ToolCallUpdate) toolCallData {
+	out := toolCallData{
+		ToolCallID: src.ToolCallID,
+		Title:      src.Title,
+		Name:       src.Name,
+		Kind:       src.Kind,
+		Status:     src.Status,
+	}
+	if len(src.Content) > 0 {
+		out.Content = make([]ToolContent, len(src.Content))
+		for i, item := range src.Content {
+			var content *ContentBlock
+			if item.Content != nil {
+				content = &ContentBlock{Type: item.Content.Type, Text: item.Content.Text}
+			}
+			var oldText *string
+			if item.OldText != nil {
+				value := *item.OldText
+				oldText = &value
+			}
+			out.Content[i] = ToolContent{
+				Type:    item.Type,
+				Content: content,
+				Path:    item.Path,
+				OldText: oldText,
+				NewText: item.NewText,
+			}
+		}
+	}
+	if len(src.Locations) > 0 {
+		out.Locations = make([]ToolLocation, len(src.Locations))
+		for i, location := range src.Locations {
+			var line *int
+			if location.Line != nil {
+				value := *location.Line
+				line = &value
+			}
+			out.Locations[i] = ToolLocation{Path: location.Path, Line: line}
+		}
+	}
+	if len(src.RawInput) > 0 {
+		out.RawInput = append(json.RawMessage(nil), src.RawInput...)
+	}
+	if len(src.RawOutput) > 0 {
+		out.RawOutput = append(json.RawMessage(nil), src.RawOutput...)
+	}
+	return out
+}
+
 func decodeInto[T any](raw []byte, fallback rawEventData) any {
 	var out T
-	if err := json.Unmarshal(raw, &out); err != nil {
+	if err := base.Unmarshal(raw, &out); err != nil {
 		return fallback
 	}
 	return out
