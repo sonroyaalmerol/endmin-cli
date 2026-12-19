@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -27,11 +29,6 @@ const (
 	maxFiles = 20000
 )
 
-// Doer sends a request, as *http.Client does.
-type Doer interface {
-	Do(*http.Request) (*http.Response, error)
-}
-
 // Fetcher brings copies of sources up to date.
 type Fetcher struct {
 	AgentDir string
@@ -40,7 +37,7 @@ type Fetcher struct {
 	Token func(ctx context.Context) (string, bool)
 	// API is GitHub's API; empty is its own.
 	API  string
-	Doer Doer
+	Doer spec.Doer
 }
 
 // State is what is known of a copy.
@@ -136,7 +133,7 @@ func (e *Failure) Error() string {
 // head is the commit ref is at now, or none when it is still the one etag
 // was given for.
 func (f *Fetcher) head(ctx context.Context, src Source, ref, etag string) (commit, newTag string, err error) {
-	req, err := f.request(ctx, "/repos/"+src.Owner+"/"+src.Repo+"/commits/"+refPath(ref))
+	req, err := github.Request(ctx, f.token(ctx), http.MethodGet, f.API, "/repos/"+src.Owner+"/"+src.Repo+"/commits/"+refPath(ref), nil)
 	if err != nil {
 		return "", "", err
 	}
@@ -144,7 +141,7 @@ func (f *Fetcher) head(ctx context.Context, src Source, ref, etag string) (commi
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
-	resp, err := f.send(req)
+	resp, err := github.Send(f.Doer, req)
 	if err != nil {
 		return "", "", err
 	}
@@ -165,37 +162,6 @@ func (f *Fetcher) head(ctx context.Context, src Source, ref, etag string) (commi
 	return commit, resp.Header.Get("ETag"), nil
 }
 
-func (f *Fetcher) request(ctx context.Context, apiPath string) (*http.Request, error) {
-	api := strings.TrimSuffix(f.API, "/")
-	if api == "" {
-		api = "https://api.github.com"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api+apiPath, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "endmin")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if f.Token != nil {
-		if token, ok := f.Token(ctx); ok {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-	}
-	return req, nil
-}
-
-func (f *Fetcher) send(req *http.Request) (*http.Response, error) {
-	doer := f.Doer
-	if doer == nil {
-		doer = http.DefaultClient
-	}
-	resp, err := doer.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("ask GitHub: %w", err)
-	}
-	return resp, nil
-}
-
 func failure(status int, body []byte) error {
 	var answer struct {
 		Message string `json:"message"`
@@ -206,14 +172,25 @@ func failure(status int, body []byte) error {
 	return &Failure{Status: status, Message: answer.Message}
 }
 
+func (f *Fetcher) token(ctx context.Context) string {
+	if f.Token == nil {
+		return ""
+	}
+	token, ok := f.Token(ctx)
+	if !ok {
+		return ""
+	}
+	return token
+}
+
 // download puts the folder of the repository at commit in place of the
 // copy's, in one move, so a reader sees the old skills or the new ones.
 func (f *Fetcher) download(ctx context.Context, src Source, commit, folder string) (err error) {
-	req, err := f.request(ctx, "/repos/"+src.Owner+"/"+src.Repo+"/tarball/"+commit)
+	req, err := github.Request(ctx, f.token(ctx), http.MethodGet, f.API, "/repos/"+src.Owner+"/"+src.Repo+"/tarball/"+commit, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := f.send(req)
+	resp, err := github.Send(f.Doer, req)
 	if err != nil {
 		return err
 	}

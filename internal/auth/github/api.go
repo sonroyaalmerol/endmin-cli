@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // Answer is what the API said.
@@ -30,15 +32,49 @@ func (f *Failure) Error() string { return fmt.Sprintf("GitHub answered %d: %s", 
 // maxAnswer bounds an answer, such as the log of a job.
 const maxAnswer = 32 << 20
 
-func (g *GitHub) do(req *http.Request) (*http.Response, []byte, error) {
+const apiVersion = "2022-11-28"
+
+// Request builds a GitHub API request for path, which begins with a slash.
+func Request(ctx context.Context, token, method, api, path string, body []byte) (*http.Request, error) {
+	if api == "" {
+		api = "https://api.github.com"
+	}
+	api = strings.TrimSuffix(api, "/")
+	if !strings.HasPrefix(path, "/") {
+		return nil, fmt.Errorf("%q is no path of the API", path)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, api+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("User-Agent", "endmin")
-	doer := g.Doer
+	req.Header.Set("X-GitHub-Api-Version", apiVersion)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
+// Send does req with doer, or the default client when doer is nil.
+func Send(doer spec.Doer, req *http.Request) (*http.Response, error) {
 	if doer == nil {
 		doer = http.DefaultClient
 	}
 	resp, err := doer.Do(req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("ask GitHub: %w", err)
+		return nil, fmt.Errorf("ask GitHub: %w", err)
+	}
+	return resp, nil
+}
+
+func (g *GitHub) do(req *http.Request) (*http.Response, []byte, error) {
+	req.Header.Set("User-Agent", "endmin")
+	resp, err := Send(g.Doer, req)
+	if err != nil {
+		return nil, nil, err
 	}
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	return resp, body, errors.Join(readErr, resp.Body.Close())
@@ -46,23 +82,11 @@ func (g *GitHub) do(req *http.Request) (*http.Response, []byte, error) {
 
 // Call asks the API for path, which begins with a slash.
 func (g *GitHub) Call(ctx context.Context, token, method, path string, body []byte) (Answer, error) {
-	api := g.API
-	if api == "" {
-		api = "https://api.github.com"
-	}
-	if !strings.HasPrefix(path, "/") {
-		return Answer{}, fmt.Errorf("%q is no path of the API", path)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, api+path, bytes.NewReader(body))
+	req, err := Request(ctx, token, method, g.API, path, body)
 	if err != nil {
 		return Answer{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if len(body) > 0 {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	resp, data, err := g.do(req)
 	if err != nil {
 		return Answer{}, err
