@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
@@ -48,7 +49,7 @@ func newMachine(t *testing.T, script testkit.Script) *machine {
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	return &machine{core: c, store: store, agent: agent, options: app.Options{
 		Backend: app.CoreBackend(c), Config: settings.NewConfigService(store, dir, t.TempDir(), nil),
-		Sessions: &settings.SessionStore{Dir: filepath.Join(dir, "sessions")}, Metrics: app.CoreMetrics(c),
+		Sessions: &sessions.Store{Dir: filepath.Join(dir, "sessions")}, Metrics: app.CoreMetrics(c),
 		AgentDir: dir, Cwd: testkit.GitRepo(t), Home: "/home/nobody", Model: "antigravity/test", Effort: "medium",
 	}}
 }

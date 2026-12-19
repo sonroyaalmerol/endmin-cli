@@ -1,6 +1,6 @@
 //go:build unix
 
-package settings
+package sessions
 
 import (
 	"bytes"
@@ -25,7 +25,7 @@ func waitForText(t *testing.T, path, text string) {
 }
 
 func TestJournalStopsAfterWriteError(t *testing.T) {
-	store := &SessionStore{Dir: filepath.Join(t.TempDir(), "sessions")}
+	store := &Store{Dir: filepath.Join(t.TempDir(), "sessions")}
 	journal, err := store.Create(t.TempDir(), nil, "title")
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestJournalStopsAfterWriteError(t *testing.T) {
 	if err := journal.Close(false); err == nil {
 		t.Fatal("close after a write failure must report the error")
 	}
-	log, err := ReadSession(path)
+	log, err := Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}

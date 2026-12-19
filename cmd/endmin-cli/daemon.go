@@ -30,6 +30,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/service"
@@ -273,7 +274,7 @@ func serveOnce(args []string) (err error) {
 		stop:      cancel,
 	}
 	screens = app.NewScreens(serveCtx, app.Options{
-		Backend: app.CoreBackend(c), Config: config, Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
+		Backend: app.CoreBackend(c), Config: config, Sessions: &sessions.Store{Dir: filepath.Join(agentDir, "sessions")},
 		Metrics: app.CoreMetrics(c), Setup: engine, AgentDir: agentDir, Home: home, Version: version, Model: model,
 		Daemon: ctrl,
 	}, viewers)

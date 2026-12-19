@@ -1,4 +1,4 @@
-package settings_test
+package sessions_test
 
 import (
 	"encoding/json"
@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 )
 
 const week = 7 * 24 * time.Hour
 
-func savedSession(t *testing.T, store *settings.SessionStore, title string) string {
+func savedSession(t *testing.T, store *sessions.Store, title string) string {
 	t.Helper()
 	journal, err := store.Create("/work", nil, "first title")
 	if err != nil {
@@ -32,7 +32,7 @@ func savedSession(t *testing.T, store *settings.SessionStore, title string) stri
 }
 
 func TestACompressedSessionListsAndResumes(t *testing.T) {
-	store := &settings.SessionStore{Dir: t.TempDir()}
+	store := &sessions.Store{Dir: t.TempDir()}
 	path := savedSession(t, store, "título final")
 	before, err := store.List("/work", false)
 	if err != nil || len(before) != 1 {
@@ -59,11 +59,11 @@ func TestACompressedSessionListsAndResumes(t *testing.T) {
 	}
 	// Whoever listed it before it was compressed has the plain path.
 	for _, name := range []string{path, packed} {
-		if log, err := store.Read(name); err != nil || len(log.Blocks) != 1 {
+		if log, err := sessions.Read(name); err != nil || len(log.Blocks) != 1 {
 			t.Fatalf("read %s: %+v, %v", name, log, err)
 		}
 	}
-	journal, log, err := store.Open(packed)
+	journal, log, err := sessions.Open(packed)
 	if err != nil || len(log.Blocks) != 1 || journal.Path() != path {
 		t.Fatalf("open: %+v, %v", log, err)
 	}
@@ -76,7 +76,7 @@ func TestACompressedSessionListsAndResumes(t *testing.T) {
 	if err := journal.Close(true); err != nil {
 		t.Fatal(err)
 	}
-	if log, err := store.Read(path); err != nil || len(log.Blocks) != 2 {
+	if log, err := sessions.Read(path); err != nil || len(log.Blocks) != 2 {
 		t.Fatalf("after resuming: %+v, %v", log, err)
 	}
 	if _, err := os.Stat(packed); err == nil {
@@ -85,7 +85,7 @@ func TestACompressedSessionListsAndResumes(t *testing.T) {
 }
 
 func TestSessionsAreDeletedOnlyWithALimit(t *testing.T) {
-	store := &settings.SessionStore{Dir: t.TempDir()}
+	store := &sessions.Store{Dir: t.TempDir()}
 	path := savedSession(t, store, "old")
 	later := time.Now().Add(1000 * week)
 	if freed, err := store.Tidy(t.Context(), later, 0, 0); err != nil || freed != (storage.Freed{}) {

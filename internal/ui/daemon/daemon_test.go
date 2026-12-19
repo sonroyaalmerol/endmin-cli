@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/core/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon"
@@ -79,7 +80,7 @@ func (e *env) boot(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	screens := app.NewScreens(ctx, app.Options{
 		Backend: app.CoreBackend(c), Config: settings.NewConfigService(e.store, e.dir, t.TempDir(), nil), Metrics: app.CoreMetrics(c),
-		Sessions: &settings.SessionStore{Dir: filepath.Join(e.dir, "sessions")}, AgentDir: e.dir, Home: t.TempDir(),
+		Sessions: &sessions.Store{Dir: filepath.Join(e.dir, "sessions")}, AgentDir: e.dir, Home: t.TempDir(),
 		Daemon: e.daemon,
 	}, e.viewers)
 	server := daemon.New(daemon.Options{

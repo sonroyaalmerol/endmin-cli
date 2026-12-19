@@ -1,4 +1,4 @@
-package settings
+package sessions
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 
 // Tidy compresses the sessions that did not change for the time compress, and
 // deletes those that did not for keep; 0 is never. One that is open stays.
-func (s *SessionStore) Tidy(ctx context.Context, now time.Time, compress, keep time.Duration) (storage.Freed, error) {
+func (s *Store) Tidy(ctx context.Context, now time.Time, compress, keep time.Duration) (storage.Freed, error) {
 	var (
 		freed storage.Freed
 		errs  []error
@@ -39,7 +39,7 @@ func (s *SessionStore) Tidy(ctx context.Context, now time.Time, compress, keep t
 		}
 		unlock, err := lockJournal(plain)
 		if err != nil {
-			if !errors.Is(err, ErrSessionInUse) {
+			if !errors.Is(err, ErrInUse) {
 				errs = append(errs, err)
 			}
 			continue
@@ -65,7 +65,7 @@ func (s *SessionStore) Tidy(ctx context.Context, now time.Time, compress, keep t
 }
 
 // journals are the paths of all saved sessions, compressed or not.
-func (s *SessionStore) journals() ([]string, error) {
+func (s *Store) journals() ([]string, error) {
 	groups, err := os.ReadDir(s.Dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

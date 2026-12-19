@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -78,8 +78,8 @@ func (a *App) initialResume() Cmd {
 }
 
 // readSession reads a saved session and lets go of its file.
-func readSession(store *settings.SessionStore, path string) (settings.SessionLog, error) {
-	journal, log, err := store.Open(path)
+func readSession(path string) (sessions.Log, error) {
+	journal, log, err := sessions.Open(path)
 	if err != nil {
 		return log, err
 	}
@@ -90,9 +90,9 @@ func (a *App) resumeFrom(path string) Cmd {
 	if a.opts.Sessions == nil {
 		return nil
 	}
-	log, err := readSession(a.opts.Sessions, path)
+	log, err := readSession(path)
 	if err != nil {
-		if errors.Is(err, settings.ErrSessionInUse) {
+		if errors.Is(err, sessions.ErrInUse) {
 			err = errors.New("the session is open in another endmin-cli")
 		}
 		a.notice("error", "resume: "+err.Error())
@@ -212,7 +212,7 @@ func (a *App) resetAccounts() {
 }
 
 func (a *App) openResumeSelector(all bool) {
-	var infos []settings.SessionInfo
+	var infos []sessions.Info
 	if a.opts.Sessions != nil {
 		var err error
 		if infos, err = a.opts.Sessions.List(a.opts.Cwd, all); err != nil {
@@ -255,7 +255,7 @@ func (a *App) toggleResumeScope() {
 	}
 }
 
-func sessionLabel(info settings.SessionInfo) string {
+func sessionLabel(info sessions.Info) string {
 	title := strings.TrimSpace(info.Title)
 	if title == "" {
 		title = "untitled"

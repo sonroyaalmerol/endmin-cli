@@ -19,9 +19,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
@@ -128,7 +128,7 @@ func (c *Core) tidy(ctx context.Context, now time.Time) (storage.Freed, error) {
 		storage.Rule{Dir: coding.ScreenshotDir(dir), Pattern: "*.png", Keep: keepLogs},
 		storage.Rule{Dir: rfc.TextDir(rfctool.Dir(dir)), Pattern: "rfc*.txt", Keep: keepRFC},
 	)
-	sessions := &settings.SessionStore{Dir: filepath.Join(dir, "sessions")}
+	sessions := &sessions.Store{Dir: filepath.Join(dir, "sessions")}
 	tidied, sessionsErr := sessions.Tidy(ctx, now, compressSessions, keepHistory)
 	freed.Add(tidied)
 	runs, runsErr := tidyRuns(dir, now, keepHistory)

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
@@ -25,7 +25,7 @@ var effortLevels = []string{"low", "medium", "high"}
 type Options struct {
 	Backend  Backend
 	Config   Config
-	Sessions *settings.SessionStore
+	Sessions *sessions.Store
 	Metrics  MetricsSource
 	// Daemon is the daemon this app runs in; nil means it cannot be managed.
 	Daemon Daemon
