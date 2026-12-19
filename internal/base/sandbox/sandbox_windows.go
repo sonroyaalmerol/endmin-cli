@@ -106,11 +106,11 @@ func appContainerProcess(path string, argv []string, sid *windows.SID) (code int
 	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), unsafe.Sizeof(handles)); err != nil {
 		return 0, err
 	}
-	var info windows.StartupInfoEx
-	info.Cb = uint32(unsafe.Sizeof(info))
-	info.Flags = windows.STARTF_USESTDHANDLES
-	info.StdInput, info.StdOutput, info.StdErr = handles[0], handles[1], handles[2]
-	info.ProcThreadAttributeList = attrs.List()
+	var startup windows.StartupInfoEx
+	startup.Cb = uint32(unsafe.Sizeof(startup))
+	startup.Flags = windows.STARTF_USESTDHANDLES
+	startup.StdInput, startup.StdOutput, startup.StdErr = handles[0], handles[1], handles[2]
+	startup.ProcThreadAttributeList = attrs.List()
 	// AppContainer launches can reset an inherited directory to the drive root.
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -161,7 +161,7 @@ func appContainerProcess(path string, argv []string, sid *windows.SID) (code int
 		return 0, err
 	}
 	var proc windows.ProcessInformation
-	err = windows.CreateProcess(exe, line, nil, nil, true, windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_NO_WINDOW, nil, directory, &info.StartupInfo, &proc)
+	err = windows.CreateProcess(exe, line, nil, nil, true, windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_NO_WINDOW, nil, directory, &startup.StartupInfo, &proc)
 	runtime.KeepAlive(caps)
 	runtime.KeepAlive(handles)
 	if err != nil {

@@ -393,8 +393,8 @@ func (db *DB) DropBuckets(names ...string) (err error) {
 }
 
 func (db *DB) compactLocked() error {
-	tmp := db.path + ".tmp"
-	file, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	compactPath := db.path + ".tmp"
+	file, err := os.OpenFile(compactPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
@@ -406,10 +406,10 @@ func (db *DB) compactLocked() error {
 		err = closeErr
 	}
 	if err != nil {
-		return errors.Join(err, removeFile(tmp))
+		return errors.Join(err, removeFile(compactPath))
 	}
-	if err := db.installFile(tmp); err != nil {
-		return errors.Join(err, removeFile(tmp))
+	if err := db.installFile(compactPath); err != nil {
+		return errors.Join(err, removeFile(compactPath))
 	}
 	if err := SyncDir(filepath.Dir(db.path)); err != nil {
 		return err

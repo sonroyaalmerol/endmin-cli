@@ -25,10 +25,10 @@ func WriteFileAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
+	stagingPath := f.Name()
 	defer func() {
-		if err != nil && tmp != "" {
-			err = errors.Join(err, os.Remove(tmp))
+		if err != nil && stagingPath != "" {
+			err = errors.Join(err, os.Remove(stagingPath))
 		}
 	}()
 	if _, err = f.Write(data); err != nil {
@@ -43,22 +43,22 @@ func WriteFileAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	if err = ReplaceFile(tmp, path); err != nil {
+	if err = ReplaceFile(stagingPath, path); err != nil {
 		return err
 	}
-	tmp = ""
+	stagingPath = ""
 	if err = SyncDir(dir); err != nil {
 		return err
 	}
 	return nil
 }
 
-// IsBinary reports whether data has a NUL byte in its first 8 KiB.
-func IsBinary(data []byte) bool {
-	if len(data) > 8<<10 {
-		data = data[:8<<10]
+// IsBinary reports whether sample has a NUL byte in its first 8 KiB.
+func IsBinary(sample []byte) bool {
+	if len(sample) > 8<<10 {
+		sample = sample[:8<<10]
 	}
-	return bytes.IndexByte(data, 0) >= 0
+	return bytes.IndexByte(sample, 0) >= 0
 }
 
 var secretPartRe = regexp.MustCompile(`(?i)^(?:node_modules|vendor|secrets?|credentials?|private[-_]?keys?)(?:[._-]|$)`)

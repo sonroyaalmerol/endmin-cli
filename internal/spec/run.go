@@ -201,10 +201,10 @@ func writeAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
+	stagingPath := f.Name()
 	defer func() {
-		if err != nil && tmp != "" {
-			err = errors.Join(err, os.Remove(tmp))
+		if err != nil && stagingPath != "" {
+			err = errors.Join(err, os.Remove(stagingPath))
 		}
 	}()
 	if _, err = f.Write(data); err != nil {
@@ -219,10 +219,10 @@ func writeAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(tmp, path); err != nil {
+	if err = os.Rename(stagingPath, path); err != nil {
 		return err
 	}
-	tmp = ""
+	stagingPath = ""
 	if err = syncDir(dir); err != nil {
 		return err
 	}
