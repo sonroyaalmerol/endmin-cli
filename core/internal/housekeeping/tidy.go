@@ -19,6 +19,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
@@ -261,7 +262,7 @@ func removeUnusedSessions(ctx context.Context, cfg Config) (int, error) {
 		return 0, err
 	}
 	var ids []string
-	for line := range strings.Lines(base.View(data)) {
+	for line := range strings.Lines(borrow.View(data)) {
 		at, id, _ := strings.Cut(strings.TrimSpace(line), " ")
 		seconds, err := strconv.ParseInt(at, 10, 64)
 		if err == nil && agent.AgyConversationUnchanged(cfg.AgentDir, id, time.Unix(seconds, 0).Add(unusedGrace)) {

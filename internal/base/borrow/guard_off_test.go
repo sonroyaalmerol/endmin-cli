@@ -1,19 +1,21 @@
 //go:build !acpcheck
 
-package base
+package borrow
 
 import (
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 func TestGuardDisabledIsFree(t *testing.T) {
-	if RaceEnabled {
+	if base.RaceEnabled {
 		t.Skip("allocation counts are unreliable under -race")
 	}
 	data := []byte(`{"a":1}`)
-	done := BorrowGuard("params", data)
+	done := Guard("params", data)
 	allocs := testing.AllocsPerRun(100, func() {
-		BorrowGuard("params", data)()
+		Guard("params", data)()
 	})
 	if allocs != 0 {
 		t.Fatalf("Guard allocations = %v, want 0", allocs)

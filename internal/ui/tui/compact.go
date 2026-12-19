@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 // compactANSI rewrites styled text to look the same in fewer bytes. Glamour
@@ -65,7 +65,7 @@ func compactANSI(text string) string {
 	if cap(out) > 2*len(out)+64 {
 		return string(out)
 	}
-	return base.Own(out)
+	return borrow.Own(out)
 }
 
 // trimInvisible cuts the spaces at the end of the last line of out that look
@@ -86,7 +86,7 @@ func trimInvisible(out []byte) []byte {
 			return out
 		}
 		end := start + bytes.IndexByte(body[start:], 'm')
-		if end < start || !invisibleOnSpace(base.View(body[start+2:end])) {
+		if end < start || !invisibleOnSpace(borrow.View(body[start+2:end])) {
 			return out
 		}
 		text := bytes.TrimRight(body[end+1:], " ")

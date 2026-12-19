@@ -7,14 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"io"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 )
 
 var readers = sync.Pool{New: func() any { return bufio.NewReaderSize(nil, 64<<10) }}
@@ -326,11 +328,11 @@ type streamState struct {
 // response is the answer, handed over: the state is not used after it.
 func (s *streamState) response() ChatResponse {
 	for i := range s.calls {
-		s.calls[i].Arguments = base.Own(s.args[i])
+		s.calls[i].Arguments = borrow.Own(s.args[i])
 	}
 	return ChatResponse{
-		Content:      base.Own(s.content),
-		Reasoning:    base.Own(s.reasoning),
+		Content:      borrow.Own(s.content),
+		Reasoning:    borrow.Own(s.reasoning),
 		ToolCalls:    s.namedCalls(),
 		FinishReason: s.finish,
 		Usage:        mergeUsage(s.usage),

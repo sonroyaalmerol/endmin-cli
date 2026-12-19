@@ -28,6 +28,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 const (
@@ -131,7 +132,7 @@ func (l *Ledger) NoteFile(path string) {
 		return
 	}
 	if data, err := os.ReadFile(path); err == nil {
-		l.Note(path, base.View(data))
+		l.Note(path, borrow.View(data))
 	}
 }
 

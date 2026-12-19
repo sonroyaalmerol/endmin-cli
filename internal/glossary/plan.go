@@ -21,6 +21,7 @@ import (
 	"golang.org/x/tools/go/packages"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
@@ -388,7 +389,7 @@ func applying(name string, swaps []Swap) []int {
 
 func lineOf(data []byte, line int) string {
 	n := 0
-	for text := range strings.Lines(base.View(data)) {
+	for text := range strings.Lines(borrow.View(data)) {
 		if n++; n == line {
 			return strings.TrimSpace(text)
 		}
@@ -498,7 +499,7 @@ func (s *source) texts(ctx context.Context, req Request, plan *Plan, after map[s
 	var spots []spot
 	var lines []Text
 	look := func(file string, data []byte, start, end int) {
-		text := base.View(data[start:end])
+		text := borrow.View(data[start:end])
 		if len(renamed) > 0 {
 			for _, at := range identifier.FindAllStringIndex(text, -1) {
 				if to, ok := renamed[text[at[0]:at[1]]]; ok {
@@ -510,7 +511,7 @@ func (s *source) texts(ctx context.Context, req Request, plan *Plan, after map[s
 			if !alone(data, start+f.start, start+f.end) {
 				continue
 			}
-			line := 1 + strings.Count(base.View(data[:start+f.start]), "\n")
+			line := 1 + strings.Count(borrow.View(data[:start+f.start]), "\n")
 			if n := len(lines); n == 0 || lines[n-1].File != file || lines[n-1].Line != line {
 				lines = append(lines, Text{File: file, Line: line, Source: lineOf(data, line)})
 			}
@@ -576,7 +577,7 @@ func (s *source) texts(ctx context.Context, req Request, plan *Plan, after map[s
 		}
 		if at.text >= 0 {
 			if len(req.Swaps) > 1 {
-				one := find(base.View(document[at.edit.start:at.edit.end]), req.Swaps[chosen[at.text]:chosen[at.text]+1], true)
+				one := find(borrow.View(document[at.edit.start:at.edit.end]), req.Swaps[chosen[at.text]:chosen[at.text]+1], true)
 				if len(one) != 1 {
 					continue
 				}
@@ -620,10 +621,10 @@ func withArticle(data []byte, e edit) edit {
 		}
 		return word != "" && strings.IndexByte("aeiou", word[0]) >= 0
 	}
-	if vowel(base.View(data[e.start:e.end])) == vowel(e.text) {
+	if vowel(borrow.View(data[e.start:e.end])) == vowel(e.text) {
 		return e
 	}
-	before := base.View(data[max(e.start-4, 0):e.start])
+	before := borrow.View(data[max(e.start-4, 0):e.start])
 	for _, article := range [][2]string{{"a ", "an "}, {"an ", "a "}, {"A ", "An "}, {"An ", "A "}} {
 		rest, ok := strings.CutSuffix(before, article[0])
 		if ok && (rest == "" || strings.IndexByte(" \t\n(/*", rest[len(rest)-1]) >= 0) {

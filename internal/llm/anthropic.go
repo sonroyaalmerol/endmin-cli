@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"io"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 )
 
 const (
@@ -483,7 +484,7 @@ func (s *anthropicStreamState) call(index int) *anthropicStreamBlock {
 
 func (s *anthropicStreamState) response() ChatResponse {
 	// Handed over: the state is not used after it.
-	out := ChatResponse{Content: base.Own(s.content), Reasoning: base.Own(s.reasoning), FinishReason: anthropicStopReason(s.finish)}
+	out := ChatResponse{Content: borrow.Own(s.content), Reasoning: borrow.Own(s.reasoning), FinishReason: anthropicStopReason(s.finish)}
 	if len(s.usage) > 0 {
 		if data, err := json.Marshal(s.usage); err == nil {
 			out.Usage = data
@@ -497,7 +498,7 @@ func (s *anthropicStreamState) response() ChatResponse {
 		var arguments string
 		switch {
 		case len(block.arguments) > 0:
-			arguments = base.Own(block.arguments)
+			arguments = borrow.Own(block.arguments)
 		case len(bytes.TrimSpace(block.input)) > 0:
 			arguments = string(bytes.TrimSpace(block.input))
 		default:

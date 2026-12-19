@@ -19,7 +19,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/ignore"
@@ -95,7 +95,7 @@ func editFileTool(w workspace) Tool {
 			// a CRLF file needs no special quoting, then restore CRLF on write so the
 			// edit does not silently rewrite every line ending in the file.
 			crlf := hasCRLF(data)
-			content := base.Own(data)
+			content := borrow.Own(data)
 			if crlf {
 				content = strings.ReplaceAll(content, "\r\n", "\n")
 			}
@@ -722,7 +722,7 @@ func grepSearchTool(w workspace) Tool {
 			if collector.matches == 0 {
 				collector.out = append(collector.out, edit.From(ctx).Hint(parsed.Pattern)...)
 			}
-			return base.Own(collector.out), nil
+			return borrow.Own(collector.out), nil
 		},
 	}
 }
@@ -1011,7 +1011,7 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	out = append(out, " | truncated: "...)
 	out = append(out, reason...)
 	out = append(out, ']')
-	return base.Own(out), nil
+	return borrow.Own(out), nil
 }
 
 // Estimate numbered output from the sample already read for binary detection.

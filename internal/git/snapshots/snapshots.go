@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 )
@@ -246,7 +247,7 @@ func (r *Repo) notable(list []byte) []byte {
 	for len(list) > 0 {
 		name, rest, _ := bytes.Cut(list, []byte{0})
 		list = rest
-		text := base.View(name)
+		text := borrow.View(name)
 		if text == "" || strings.HasSuffix(text, "/") || passing[strings.ToLower(filepath.Ext(text))] {
 			continue
 		}
@@ -281,7 +282,7 @@ func (r *Repo) update(ctx context.Context, list []byte, limit int64, now *state)
 		if len(name) == 0 {
 			continue
 		}
-		info, err := os.Lstat(r.path(base.View(name)))
+		info, err := os.Lstat(r.path(borrow.View(name)))
 		switch {
 		case err != nil: // gone
 			if now != nil {

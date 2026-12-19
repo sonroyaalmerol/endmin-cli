@@ -7,8 +7,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 const (
@@ -275,7 +274,7 @@ func (e *editor) indent(text string) string {
 		}
 		out = append(out, line...)
 		if !found {
-			return base.Own(out)
+			return borrow.Own(out)
 		}
 		out = append(out, '\n')
 		rest = more

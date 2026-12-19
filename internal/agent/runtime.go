@@ -18,6 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
@@ -421,7 +422,7 @@ func (r *Runtime) log(ctx context.Context, level slog.Level, msg string, args ..
 }
 
 func (r *Runtime) handleUpdate(_ context.Context, envelope acp.SessionUpdateEnvelope) {
-	defer base.BorrowGuard("session update", envelope.Update.Raw)()
+	defer borrow.Guard("session update", envelope.Update.Raw)()
 	session, err := r.Session(envelope.SessionID)
 	if err != nil {
 		r.emit(Event{
@@ -570,7 +571,7 @@ func readDiskFile(path string, req acp.ReadTextFileParams, ledger *edit.Ledger) 
 	if err != nil {
 		return acp.ReadTextFileResult{}, err
 	}
-	content := base.Own(data)
+	content := borrow.Own(data)
 	ledger.Note(path, content)
 	if req.Line != nil || req.Limit != nil {
 		content = sliceLines(content, req.Line, req.Limit)
@@ -682,7 +683,7 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 		if readErr != nil {
 			current = nil
 		}
-		if req.Content, err = gate.FromModel(req.Content, base.Own(current)); err != nil {
+		if req.Content, err = gate.FromModel(req.Content, borrow.Own(current)); err != nil {
 			return err
 		}
 	}
@@ -703,7 +704,7 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 			return err
 		}
 		if err == nil {
-			merged, err := session.files.Write(path, req.Path, base.Own(current), req.Content)
+			merged, err := session.files.Write(path, req.Path, borrow.Own(current), req.Content)
 			if err != nil {
 				return err
 			}

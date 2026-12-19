@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"math"
 	"strconv"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 type RequestHandler func(ctx context.Context, method string, params json.RawMessage) (any, *RPCError)
@@ -535,7 +537,7 @@ func (c *Conn) handleLine(line []byte) {
 		c.mu.Unlock()
 		if h != nil {
 			params := json.RawMessage(env.Params)
-			done := base.BorrowGuard("notification params", params)
+			done := borrow.Guard("notification params", params)
 			h(c.ctx, string(env.Method), params)
 			done()
 		}
@@ -600,7 +602,7 @@ func parseID(data []byte) (int64, error) {
 }
 
 func (c *Conn) serveRequest(id json.RawMessage, method string, params json.RawMessage) {
-	done := base.BorrowGuard("request params", params)
+	done := borrow.Guard("request params", params)
 	defer done()
 	c.mu.Lock()
 	h := c.requests

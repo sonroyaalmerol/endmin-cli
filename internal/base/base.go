@@ -1,7 +1,6 @@
-// Package base holds the low-level primitives shared across endmin-cli:
-// atomic files, file locks, path guards, ignore rules, IDs, error helpers, the
-// pub/sub bus, scratch directories, the network guard and the workflow
-// database.
+// Package base holds the small helpers every package shares: errors, IDs,
+// backoff, text clipping, buffer pools, JSON without remade options and the
+// replay of a history before live values. Larger subjects are its subpackages.
 package base
 
 import (

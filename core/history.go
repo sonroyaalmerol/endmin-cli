@@ -7,7 +7,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -112,7 +112,7 @@ func (r *Run) closeStretch() {
 	// second copy after the message ends.
 	var text string
 	if cap(r.stretch) > 64<<10 {
-		text = base.Own(r.stretch)
+		text = borrow.Own(r.stretch)
 		r.stretch = nil
 	} else {
 		text = string(r.stretch)

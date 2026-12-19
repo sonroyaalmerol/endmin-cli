@@ -7,10 +7,9 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 type Revealer interface {
@@ -127,7 +126,7 @@ func (s *streamItem) Append(text string) {
 		s.buf = append(make([]byte, 0, 2*(len(s.text)+len(text))), s.text...)
 	}
 	s.buf = append(s.buf, text...)
-	s.text = base.Own(s.buf)
+	s.text = borrow.Own(s.buf)
 	s.Bump()
 }
 

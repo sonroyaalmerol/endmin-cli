@@ -5,7 +5,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 type Layout struct {
@@ -84,7 +84,7 @@ func FitBlock(block string, width int) string {
 	if out == nil {
 		return block
 	}
-	return base.Own(append(out, block[start:]...))
+	return borrow.Own(append(out, block[start:]...))
 }
 
 func Clip(line string, width int) string {
@@ -110,7 +110,7 @@ func Indent(block string, n int) string {
 			out = append(out, line...)
 		}
 		if !found {
-			return base.Own(out)
+			return borrow.Own(out)
 		}
 		out = append(out, '\n')
 		rest = more

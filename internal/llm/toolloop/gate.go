@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 )
@@ -57,11 +58,11 @@ func RestoreArgs(gate *modelio.Gate, root, name string, args json.RawMessage) (j
 	}
 	// The placeholder has no character JSON escapes, so its absence shows in
 	// the raw arguments.
-	if !strings.Contains(base.View(args), "{{secret:") {
+	if !strings.Contains(borrow.View(args), "{{secret:") {
 		return args, nil
 	}
 	if name == BashToolName {
-		if _, err := gate.FromModel(base.View(args), ""); err != nil {
+		if _, err := gate.FromModel(borrow.View(args), ""); err != nil {
 			return nil, ErrPlaceholderInShell
 		}
 		return args, nil
@@ -85,7 +86,7 @@ func RestoreArgs(gate *modelio.Gate, root, name string, args json.RawMessage) (j
 	}
 	current := ""
 	if data, err := os.ReadFile(path); err == nil {
-		current = base.View(data)
+		current = borrow.View(data)
 	}
 	for _, field := range fields {
 		text, ok := values[field].(string)

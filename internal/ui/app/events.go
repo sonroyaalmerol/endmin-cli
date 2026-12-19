@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -756,7 +757,7 @@ func decode(ev core.Event) any {
 	if err != nil {
 		return rawEventData{Type: ev.Type, Raw: err.Error()}
 	}
-	fallback := rawEventData{Type: ev.Type, Raw: base.Own(raw)}
+	fallback := rawEventData{Type: ev.Type, Raw: borrow.Own(raw)}
 	switch ev.Type {
 	case eventTurnStart:
 		return decodeInto[turnStartData](raw, fallback)

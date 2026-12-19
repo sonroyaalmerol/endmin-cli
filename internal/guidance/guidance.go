@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
@@ -277,7 +278,7 @@ func (g *Guide) instructions(audience Audience) string {
 			if err != nil {
 				continue
 			}
-			text := strings.TrimSpace(base.View(data))
+			text := strings.TrimSpace(borrow.View(data))
 			if text == "" {
 				continue
 			}
@@ -459,7 +460,7 @@ func (g *Guide) Read(name, path string) (string, error) {
 	if filepath.Clean(filepath.FromSlash(path)) == skillFile {
 		return content(s, body(skillText)), nil
 	}
-	return base.Own(skillText), nil
+	return borrow.Own(skillText), nil
 }
 
 // skillDirVar is Claude Code's name for the folder of the skill running.
@@ -545,7 +546,7 @@ func content(s Skill, text []byte) string {
 		out = append(out, contentResourcesClose...)
 	}
 	out = append(out, contentClose...)
-	return base.Own(out)
+	return borrow.Own(out)
 }
 
 // resources lists the other files of a skill's folder, at most maxResources.

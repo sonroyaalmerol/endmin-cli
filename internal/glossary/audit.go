@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 // Finding is something an audit found.
@@ -59,7 +59,7 @@ func Audit(root string, g *Glossary) ([]Finding, error) {
 		}
 	}
 	text := func(file string, data []byte, start, end int) {
-		part := base.View(data[start:end])
+		part := borrow.View(data[start:end])
 		for i := range g.Terms {
 			t := &g.Terms[i]
 			if len(find(part, []Swap{NewSwap(t.Canonical, t.Canonical)}, true)) > 0 {
@@ -72,7 +72,7 @@ func Audit(root string, g *Glossary) ([]Finding, error) {
 				}
 				for _, f := range find(part, []Swap{NewSwap(alias, t.Canonical)}, true) {
 					if alone(data, start+f.start, start+f.end) {
-						line := 1 + strings.Count(base.View(data[:start+f.start]), "\n")
+						line := 1 + strings.Count(borrow.View(data[:start+f.start]), "\n")
 						out = append(out, Finding{file, line, fmt.Sprintf("%q is a former name; it would be %q", part[f.start:f.end], f.text)})
 					}
 				}

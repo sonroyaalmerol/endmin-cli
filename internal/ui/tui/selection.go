@@ -4,8 +4,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 // Selecting text with the mouse works on the rows as they were when the
@@ -155,7 +154,7 @@ func (s *selection) text() string {
 		blank = 0
 		out = append(out, row...)
 	}
-	return base.Own(out)
+	return borrow.Own(out)
 }
 
 // source is what the item of a row was written as, with the characters that

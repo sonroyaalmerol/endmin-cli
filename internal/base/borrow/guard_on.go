@@ -1,6 +1,6 @@
 //go:build acpcheck
 
-package base
+package borrow
 
 import (
 	"fmt"
@@ -9,7 +9,7 @@ import (
 
 var seed = maphash.MakeSeed()
 
-func BorrowGuard(what string, data []byte) func() {
+func Guard(what string, data []byte) func() {
 	sum := maphash.Bytes(seed, data)
 	return func() {
 		if maphash.Bytes(seed, data) != sum {

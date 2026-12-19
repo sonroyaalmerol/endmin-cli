@@ -13,8 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 // A terminal only pastes text. ctrl+v asks the system for what else may be
@@ -73,26 +72,26 @@ func clipboardContent(ctx context.Context) (picture []byte, text string, err err
 	switch runtime.GOOS {
 	case "darwin":
 		if files := run("osascript", "-e", `POSIX path of (the clipboard as «class furl»)`); len(files) > 0 {
-			return nil, strings.TrimSpace(base.View(files)), nil
+			return nil, strings.TrimSpace(borrow.View(files)), nil
 		}
 		picture = saved(func(file string) []byte {
 			return run("osascript", "-e", `set f to open for access (POSIX file "`+file+`") with write permission
 write (the clipboard as «class PNGf») to f
 close access f`)
 		})
-		text = base.Own(run("pbpaste"))
+		text = borrow.Own(run("pbpaste"))
 	case "windows":
 		// What it prints is in an old code page unless told otherwise.
 		ps := func(script string) []byte {
 			return run("powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "+script)
 		}
 		if files := ps(`Get-Clipboard -Format FileDropList | ForEach-Object { '"' + $_.FullName + '"' }`); len(bytes.TrimSpace(files)) > 0 {
-			return nil, strings.TrimSpace(base.View(files)), nil
+			return nil, strings.TrimSpace(borrow.View(files)), nil
 		}
 		picture = saved(func(file string) []byte {
 			return ps(`Add-Type -AssemblyName System.Windows.Forms; $i = [Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('` + strings.ReplaceAll(file, "'", "''") + `') } else { exit 1 }`)
 		})
-		text = strings.TrimSuffix(base.Own(ps(`Get-Clipboard -Raw`)), "\r\n")
+		text = strings.TrimSuffix(borrow.Own(ps(`Get-Clipboard -Raw`)), "\r\n")
 	default:
 		return linuxClipboard(run)
 	}
@@ -132,7 +131,7 @@ func linuxClipboard(run func(name string, args ...string) []byte) ([]byte, strin
 	}
 	if has("text/uri-list") {
 		var files []string
-		for line := range strings.Lines(base.View(read("text/uri-list"))) {
+		for line := range strings.Lines(borrow.View(read("text/uri-list"))) {
 			if line = strings.TrimSpace(line); strings.HasPrefix(line, "file://") {
 				files = append(files, line)
 			}
@@ -151,7 +150,7 @@ func linuxClipboard(run func(name string, args ...string) []byte) ([]byte, strin
 	for _, kind := range []string{"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING"} {
 		if has(kind) {
 			if text := read(kind); len(text) > 0 {
-				return nil, base.Own(text), nil
+				return nil, borrow.Own(text), nil
 			}
 		}
 	}

@@ -1,6 +1,6 @@
 //go:build acpcheck
 
-package base
+package borrow
 
 import (
 	"strings"
@@ -9,14 +9,14 @@ import (
 
 func TestGuardDetectsMutation(t *testing.T) {
 	data := []byte(`{"a":1}`)
-	done := BorrowGuard("params", data)
+	done := Guard("params", data)
 	data[1] = 'b'
 	assertMutationPanic(t, "acp: params mutated borrowed buffer", done)
 }
 
 func TestGuardAllowsReadOnlyUse(t *testing.T) {
 	data := []byte(`{"a":1}`)
-	done := BorrowGuard("params", data)
+	done := Guard("params", data)
 	if data[1] != '"' {
 		t.Fatalf("data = %q", data)
 	}

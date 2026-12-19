@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
 const (
@@ -370,7 +371,7 @@ func (r *Repo) versions(ctx context.Context, tree string, wanted map[string]vers
 		if !ok {
 			continue
 		}
-		if _, want := wanted[base.View(path)]; !want {
+		if _, want := wanted[borrow.View(path)]; !want {
 			continue
 		}
 		if parts := strings.Fields(string(info)); len(parts) == 3 {
