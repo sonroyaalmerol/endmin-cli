@@ -285,9 +285,6 @@ func TestBridgeToolSurface(t *testing.T) {
 			t.Fatalf("bridge tools %v lack the engine tool %q", want, name)
 		}
 	}
-	if got := AgentSpec().Tools; !slices.Equal(got, want) {
-		t.Fatalf("agent spec tools = %v, want %v", got, want)
-	}
 	handler := &bridgeHandler{host: f.host}
 	names := func() []string {
 		out := make([]string, 0, len(want))
@@ -321,10 +318,8 @@ func TestBridgeToolSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range want {
-		if !strings.Contains(string(rendered), "      "+name+": {eager: true}\n") {
-			t.Fatalf("agent.md does not list %q as eager:\n%s", name, rendered)
-		}
+	if strings.Contains(string(rendered), "mcpServers:") {
+		t.Fatalf("static server duplicates the session bridge: %s", rendered)
 	}
 	if !strings.Contains(string(rendered), "tools: []\n") {
 		t.Fatalf("agent.md keeps native tools:\n%s", rendered)
@@ -333,18 +328,13 @@ func TestBridgeToolSurface(t *testing.T) {
 
 func TestAgentSpecDescribesWorkflowMCPServer(t *testing.T) {
 	body := AgentSpec().Body.String()
-	for _, want := range []string{"`workflow` MCP server", "call_mcp_tool", "## Tool arguments"} {
+	for _, want := range []string{"workflow MCP", "call_mcp_tool", "## Tool arguments"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("agent body lacks %q:\n%s", want, body)
 		}
 	}
-	if !strings.Contains(body, "`mcp_workflow_<tool>`") {
-		t.Fatalf("agent body does not name the eager tools' prefix:\n%s", body)
-	}
-	for _, name := range eagerToolNames {
-		if !strings.Contains(body, name) {
-			t.Fatalf("agent body does not name the eager tool %s:\n%s", name, body)
-		}
+	if strings.Contains(body, "run_command") || strings.Contains(body, "## Overrides") {
+		t.Fatalf("agent body repeats native instructions: %s", body)
 	}
 }
 

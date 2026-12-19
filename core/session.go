@@ -93,13 +93,17 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 	}
 	entries := slices.Clone(sessionSpec.Entries)
 	stage, live := stageOf(entries)
+	toolStage := -1
+	if live && h.driver.typeName() == TypeCoding {
+		toolStage = stage
+	}
 	h.resetMemory()
 	h.noteAway()
 	options := agent.SessionOptions{
 		Cwd:          h.opts.Cwd,
 		AddDirs:      h.sessionDirs(),
-		McpServers:   []acp.McpServer{h.bridge.server()},
-		SystemPrompt: h.withMemory(prompt.Join(h.driver.systemPrompt(), h.primaryGuidance(), prompt.Content(h.carriedFor(live))), nil),
+		McpServers:   []acp.McpServer{h.bridge.stageServer(toolStage)},
+		SystemPrompt: h.withMemory(prompt.Join(h.driver.systemPrompt(), bridgeGuidance.Text(), h.primaryGuidance(), prompt.Content(h.carriedFor(live))), nil),
 		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
 	}
@@ -119,10 +123,10 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 	var err error
 	switch {
 	case len(list) > 0 && sessionSpec.ResumeID == "":
-		chosen, session, hr, err = h.startStage(ctx, options, list, stageTitle(stage, live))
+		chosen, session, hr, err = h.startStage(ctx, options, list, stageTitle(stage, live), toolStage)
 	default:
 		options.ResumeID = sessionSpec.ResumeID
-		hr, session, err = h.openSession(ctx, options, h.sess.desiredModel())
+		hr, session, err = h.openSession(ctx, options, h.sess.desiredModel(), toolStage)
 	}
 	if err != nil {
 		return false, err
@@ -188,7 +192,24 @@ func stageTitle(stage int, live bool) string {
 	return strings.ToUpper(label[:1]) + label[1:]
 }
 
-func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, list []string, slot string) (string, *agent.Session, *hostRuntime, error) {
+// AGY caches tool schemas by server name. Give each stage its own catalog
+// without changing the server seen by other providers during failover.
+func (h *Host) sessionAttempt(options agent.SessionOptions, hr *hostRuntime, model, wire string, stage int) agent.SessionOptions {
+	options.Model = wire
+	if !isAgyRuntime(hr, model) {
+		return options
+	}
+	options.McpServers = slices.Clone(options.McpServers)
+	for i := range options.McpServers {
+		if options.McpServers[i].Name == BridgeServerURL {
+			options.McpServers[i].Name = agyServerName(stage)
+		}
+	}
+	options.SystemPrompt = prompt.Join(options.SystemPrompt, h.agyNotesFor(hr, model, stage))
+	return options
+}
+
+func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, list []string, slot string, toolStage int) (string, *agent.Session, *hostRuntime, error) {
 	var started *agent.Session
 	var runtime *hostRuntime
 	chosen, err := failover.Walk(ctx, failover.WalkOptions{
@@ -201,9 +222,7 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 			if err != nil {
 				return failover.With(failover.StartFailed, err)
 			}
-			attempt := options
-			attempt.Model = wire
-			attempt.SystemPrompt = prompt.Join(attempt.SystemPrompt, h.agyNotesFor(hr, model))
+			attempt := h.sessionAttempt(options, hr, model, wire, toolStage)
 			session, err := hr.newSession(ctx, attempt)
 			if err != nil {
 				return failover.With(failover.StartFailed, err)
@@ -228,14 +247,12 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 
 // openSession opens a session, or resumes one, on the model with the key
 // model: the runtime gets the model by its own name, not by endmin's.
-func (h *Host) openSession(ctx context.Context, options agent.SessionOptions, model string) (*hostRuntime, *agent.Session, error) {
+func (h *Host) openSession(ctx context.Context, options agent.SessionOptions, model string, toolStage int) (*hostRuntime, *agent.Session, error) {
 	hr, wire, err := h.runtimeForModel(ctx, model)
 	if err != nil {
 		return nil, nil, err
 	}
-	attempt := options
-	attempt.Model = wire
-	attempt.SystemPrompt = prompt.Join(attempt.SystemPrompt, h.agyNotesFor(hr, model))
+	attempt := h.sessionAttempt(options, hr, model, wire, toolStage)
 	session, err := hr.newSession(ctx, attempt)
 	return hr, session, err
 }

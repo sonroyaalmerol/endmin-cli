@@ -14,12 +14,12 @@ import (
 // show a model only the names of the tools it reaches through call_mcp_tool
 // and make it read a schema file to learn the arguments: one file read, and
 // one turn, per tool otherwise.
-var toolSignaturesPrompt = prompt.New("core/toolSignatures", "## Tool arguments\n\nThe arguments of the endmin tools you call through {{tool \"call_mcp_tool\"}}, so you need not read their schema files (? marks an optional one):\n{{.Signatures}}", "Signatures")
+var toolSignaturesPrompt = prompt.New("core/toolSignatures", "## Tool arguments\n\nServerName: {{.Server}}. ? marks optional arguments.\n{{.Signatures}}", "Server", "Signatures")
 
 // maxEnumShown is how many choices of an argument are spelled out.
 const maxEnumShown = 8
 
-func toolSignatures(tools []mcp.Tool) prompt.Text {
+func toolSignatures(server string, tools []mcp.Tool) prompt.Text {
 	lines := make([]string, 0, len(tools))
 	for _, tool := range tools {
 		// A tool agy loads as a function shows the model its own schema.
@@ -31,7 +31,7 @@ func toolSignatures(tools []mcp.Tool) prompt.Text {
 	if len(lines) == 0 {
 		return prompt.Text{}
 	}
-	return toolSignaturesPrompt.With(map[string]any{"Signatures": strings.Join(lines, "\n")})
+	return toolSignaturesPrompt.With(map[string]any{"Server": server, "Signatures": strings.Join(lines, "\n")})
 }
 
 func signatureArgs(schema json.RawMessage) string {
@@ -79,22 +79,12 @@ func signatureArgs(schema json.RawMessage) string {
 	return strings.Join(args, ", ")
 }
 
-// agyOverrides answer the sections of agy's own system prompt that work
-// against a workflow stage. agy's text cannot be removed, but ours follows it.
-var agyOverrides = prompt.New("core/agyOverrides", "## Overrides\n\nThese rules replace the parts of the Antigravity instructions that conflict with them; the Endmin instructions above stand:\n"+
-	"- Do not end your turn to ask for clarification or to wait for the operator. Ask only with {{tool \"ask_user\"}}, which returns the answer in the same turn. When nobody can answer, take the safest reading, record it in the handoff, and continue.\n"+
-	"- Do not write artifacts, reports or scratch files to the app data directory: what a stage found goes into {{tool \"workflow_handoff\"}}, and the stage ends only when that call succeeds.\n"+
-	"- When a call answers with a job id, call {{tool \"worker_wait\"}} with it before you end the turn; ending the turn does not wait for it.\n"+
-	"- Add docstrings and comments only where the rules for code above allow them.\n")
-
-// agyNotesFor is what a new session of the model in use needs appended to its
-// system prompt: only agy has a prompt of its own to answer and hides tool
-// arguments from the model.
-func (h *Host) agyNotesFor(hr *hostRuntime, model string) prompt.Text {
+// Only AGY needs signatures for tools it loads on demand.
+func (h *Host) agyNotesFor(hr *hostRuntime, model string, stage int) prompt.Text {
 	if !isAgyRuntime(hr, model) {
 		return prompt.Text{}
 	}
-	return prompt.Join(agyOverrides.Text(), toolSignatures(h.bridge.tools.Tools()))
+	return toolSignatures(agyServerName(stage), h.bridge.forStage(stage).Tools())
 }
 
 // isAgyRuntime reports whether a session on model served by hr runs on agy. The

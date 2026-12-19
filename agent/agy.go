@@ -70,7 +70,7 @@ func RenderAgyAgent(spec AgyAgentSpec) ([]byte, error) {
 	if !namePattern.MatchString(spec.Name) {
 		return nil, fmt.Errorf("agyagent: invalid agent name %q", spec.Name)
 	}
-	if !namePattern.MatchString(spec.Server) {
+	if (spec.Server != "" || len(spec.Tools) > 0) && !namePattern.MatchString(spec.Server) {
 		return nil, fmt.Errorf("agyagent: invalid server name %q", spec.Server)
 	}
 	description := strings.TrimSpace(spec.Description)
@@ -93,15 +93,18 @@ func RenderAgyAgent(spec AgyAgentSpec) ([]byte, error) {
 		"tools: []",
 		"skills: []",
 		"inheritCustomizations: false",
-		"mcpServers:",
-		"  - name: " + spec.Server,
+		"excludeDefaultComponents: true",
 	}
-	if len(tools) == 0 {
-		lines = append(lines, "    tools: {}")
-	} else {
-		lines = append(lines, "    tools:")
-		for _, tool := range tools {
-			lines = append(lines, "      "+tool+": {eager: true}")
+	// A session-supplied MCP server must not also load a static catalog.
+	if spec.Server != "" {
+		lines = append(lines, "mcpServers:", "  - name: "+spec.Server)
+		if len(tools) == 0 {
+			lines = append(lines, "    tools: {}")
+		} else {
+			lines = append(lines, "    tools:")
+			for _, tool := range tools {
+				lines = append(lines, "      "+tool+": {eager: true}")
+			}
 		}
 	}
 	lines = append(lines, "---", "# "+spec.Name)

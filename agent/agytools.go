@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"strings"
-
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
@@ -48,7 +46,7 @@ var AgyBridge = []struct{ Native, Bridge string }{
 	{"manage_task", "todo"},
 }
 
-// The agy tools, for prompts to name them; agyBridge says the mapping.
+// The agy tools, for prompts to name them.
 func init() {
 	prompt.Tools(AgyNativeTools...)
 	prompt.Tools(AgyResidualTools...)
@@ -56,14 +54,4 @@ func init() {
 	for _, b := range AgyBridge {
 		prompt.Tools(b.Native)
 	}
-	prompt.Func("agyBridge", agyBridgeText)
-}
-
-// agyBridgeText is the mapping as prose: "view_file to read_file, ...".
-func agyBridgeText() string {
-	parts := make([]string, len(AgyBridge))
-	for i, b := range AgyBridge {
-		parts[i] = b.Native + " to " + b.Bridge
-	}
-	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }

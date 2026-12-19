@@ -309,18 +309,9 @@ func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args j
 
 const agentDescription = "Endmin harness agent restricted to the workflow bridge tools."
 
-// agentBody is the system prompt of the agent agy runs a workflow session as.
-var agentBody = prompt.New("core/agentBody", "The Endmin harness drives this session. Only the `workflow` MCP server tools exist. "+
-	"The workspace tools below and {{eagerTools}} are functions of their own, named `{{lit \"mcp_workflow_<tool>\"}}`; call every other one via {{tool \"call_mcp_tool\"}} with `ServerName: \"workflow\"`, the bare `ToolName` and the parameter names listed under `## Tool arguments`. "+
-	"Workspace tools: {{workspaceTools}} operate inside the workspace. "+
-	"Always use the dedicated tool over bash: {{tool \"read_file\"}} over cat, head, tail and sed -n; {{tool \"glob_files\"}} over find and ls -R; {{tool \"grep_search\"}} over grep and rg; {{tool \"edit_file\"}} over sed -i and python rewrites; {{tool \"git_inspect\"}} over git status, diff, log and show; {{tool \"go_check\"}} over go build, vet, test and gofmt -l. "+
-	"Read stage handoffs with {{tool \"workflow_handoff_read\"}} by stage name instead of building run paths. "+
-	"Keep bash for what no tool expresses (formatters, other toolchains, flags the tools lack) and never chain commands with echo separators; issue separate tool calls in one turn instead. "+
-	"Calls that only read run at the same time when you send them in one turn, so send every read you already know you need together, not one per turn. "+
-	"The shell guard flags shell work a tool covers, including inside bash -c, eval and xargs. "+
-	"Passthrough tools: {{tool \"web_search\"}} and {{tool \"fetch_content\"}} reach the web, {{tool \"ask_user\"}} asks the operator, and {{tool \"todo\"}} tracks the visible step list. "+
-	"The remaining tools drive the workflow. Map native names to the bridge: {{agyBridge}}. "+
-	"Subagents, scheduling, messaging, workflows and image generation are unavailable, and so are the other native tools.")
+// agentBody only explains AGY's transport. The host supplies workflow rules
+// to every provider, including AGY, when it opens a session.
+var agentBody = prompt.New("core/agentBody", `Call exposed workflow MCP functions directly. For tools under ## Tool arguments use {{tool "call_mcp_tool"}} with the listed ServerName, bare ToolName and arguments.`)
 
 var WorkspaceToolNames = []string{
 	toolloop.ReadFileToolName,
@@ -334,8 +325,8 @@ var WorkspaceToolNames = []string{
 	toolloop.GoCheckToolName,
 }
 
-// eagerToolNames are the bridge tools agy loads as functions of their own, as
-// mcp_workflow_<tool>; the rest stay behind call_mcp_tool. agy truncates eager
+// eagerToolNames are the bridge tools agy loads as
+// direct MCP functions. The rest stay behind call_mcp_tool. agy truncates eager
 // schemas past its customization budget, so the list holds only the hot ones.
 var eagerToolNames = append(slices.Clone(WorkspaceToolNames),
 	coding.ToolWorkflowHandoff, coding.ToolWorkflowHandoffRead, coding.ToolWorkflowRead, TodoToolName)
@@ -369,8 +360,6 @@ func AgentSpec() agent.AgyAgentSpec {
 	return agent.AgyAgentSpec{
 		Name:        agent.AgyAgentName,
 		Description: agentDescription,
-		Server:      BridgeServerURL,
-		Tools:       BridgeToolNames(),
 		Body:        agentBody.Text(),
 	}
 }

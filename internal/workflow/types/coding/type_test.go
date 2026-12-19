@@ -15,7 +15,7 @@ import (
 
 func TestCodingPromptDescribesWorkflowMCPServer(t *testing.T) {
 	prompt := coding.Type().Prompt.String()
-	for _, want := range []string{"`workflow` MCP server", "call_mcp_tool"} {
+	for _, want := range []string{"workflow tools", "workflow_handoff"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("coding prompt lacks %q:\n%s", want, prompt)
 		}

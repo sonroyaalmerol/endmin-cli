@@ -28,7 +28,7 @@ func TestAgyCallsTheHotBridgeToolsAsFunctions(t *testing.T) {
 	hr, session, err := h.openSession(t.Context(), agent.SessionOptions{
 		Cwd:        dir,
 		McpServers: []acp.McpServer{h.bridge.server()},
-	}, model)
+	}, model, -1)
 	if err != nil {
 		t.Fatal(err)
 	}

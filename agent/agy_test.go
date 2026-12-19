@@ -48,6 +48,7 @@ subagent: false
 tools: []
 skills: []
 inheritCustomizations: false
+excludeDefaultComponents: true
 mcpServers:
   - name: workflow
     tools:

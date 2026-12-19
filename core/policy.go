@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -151,7 +152,33 @@ func requestPaths(call acp.ToolCallUpdate, resolved []string) []string {
 	return paths
 }
 
-var bridgePrefixes = []string{"mcp__workflow__", "mcp_workflow_", "workflow/", "workflow.", "workflow_"}
+func agyServerName(stage int) string {
+	if workflow.ValidStage(stage) {
+		return BridgeServerURL + "_" + workflow.Stages[stage].Name
+	}
+	return BridgeServerURL
+}
+
+func isBridgeServer(name string) bool {
+	if name == BridgeServerURL {
+		return true
+	}
+	for i := range workflow.Stages {
+		if name == agyServerName(i) {
+			return true
+		}
+	}
+	return false
+}
+
+var bridgePrefixes = func() []string {
+	var prefixes []string
+	for stage := -1; stage < len(workflow.Stages); stage++ {
+		server := agyServerName(stage)
+		prefixes = append(prefixes, "mcp__"+server+"__", "mcp_"+server+"_", server+"/", server+".", server+"_")
+	}
+	return prefixes
+}()
 
 var bridgeInputKeys = []string{"tool", "name", "toolName", "ToolName", "tool_name"}
 
@@ -174,7 +201,7 @@ func matchBridgeCall(call acp.ToolCallUpdate) (bridgeMatch, bool) {
 	}
 	for _, serverKey := range bridgeServerKeys {
 		server, ok := input[serverKey].(string)
-		if !ok || server != BridgeServerURL {
+		if !ok || !isBridgeServer(server) {
 			continue
 		}
 		for _, key := range bridgeInputKeys {

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -104,20 +105,37 @@ func (b *bridge) handle(ctx context.Context, conn net.Conn) {
 		b.host.log.Debug("workflow: bridge", "error", err)
 		return
 	}
-	if strings.TrimSpace(line) != b.token {
+	token, scope, scoped := strings.Cut(strings.TrimSpace(line), ":")
+	stage := -1
+	if scoped {
+		stage, err = strconv.Atoi(scope)
+	}
+	if token != b.token || err != nil || scoped && !workflow.ValidStage(stage) {
 		b.host.emit(EventBridgeReject, "", map[string]any{"reason": ErrBridgeToken.Error()})
 		return
 	}
-	if err := mcp.Serve(ctx, reader, conn, b.tools, mcp.ServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
+	handler := b.forStage(stage)
+	if err := mcp.Serve(ctx, reader, conn, handler, mcp.ServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
 		b.host.log.Debug("workflow: bridge", "error", err)
 	}
 }
 
 func (b *bridge) server() acp.McpServer {
+	return b.stageServer(-1)
+}
+
+// Discovery can precede the session swap. Carry the incoming stage on the
+// private bridge connection so concurrent sessions get independent lists.
+// The stage only narrows discovery. Call permissions still use the live host.
+func (b *bridge) stageServer(stage int) acp.McpServer {
+	token := b.token
+	if workflow.ValidStage(stage) {
+		token += ":" + strconv.Itoa(stage)
+	}
 	command := b.host.opts.BridgeCommand
 	args := append([]string(nil), command.Args...)
 	args = append(args, BridgeSocketArg, b.path)
-	env := []acp.EnvVar{{Name: BridgeTokenEnv, Value: b.token}}
+	env := []acp.EnvVar{{Name: BridgeTokenEnv, Value: token}}
 	for _, entry := range command.Env {
 		name, value, ok := strings.Cut(entry, "=")
 		if !ok || name == "" {
@@ -145,6 +163,37 @@ func (b *bridge) close(ctx context.Context) error {
 		}
 	})
 	return err
+}
+
+type stageHandler struct {
+	mcp.Handler
+	host  *Host
+	stage int
+}
+
+func (b *bridge) forStage(stage int) mcp.Handler {
+	if !workflow.ValidStage(stage) {
+		return b.tools
+	}
+	return &stageHandler{Handler: b.tools, host: b.host, stage: stage}
+}
+
+func (s *stageHandler) Parallel(name string) bool { return mcp.RunsParallel(s.Handler, name) }
+
+func (s *stageHandler) Tools() []mcp.Tool {
+	offered := coding.StageTools(s.stage)
+	tools := s.Handler.Tools()
+	return slices.DeleteFunc(tools, func(tool mcp.Tool) bool {
+		name := workspaceCanonical(tool.Name)
+		if name == WaitToolName || s.host.driver.borrows(name) {
+			return false
+		}
+		// Execute inherits the base tools and extensions, except starting another run.
+		if s.stage == workflow.StageExecute {
+			return name == coding.ToolWorkflowStart
+		}
+		return !slices.Contains(offered, name)
+	})
 }
 
 type bridgeHandler struct {
