@@ -556,7 +556,7 @@ func TestThePlaceAndTheWorkflowFollowTheRun(t *testing.T) {
 	h.sees("Stage: Execute", "◆ (test) two", "Working…")
 	h.run.setActivity(core.Activity{Busy: true, WaitingForUser: true})
 	h.settle(nil)
-	h.sees("Waiting for your answer")
+	h.sees("Your turn: answer the question above")
 }
 
 func TestARunThatGoesOnIsContinued(t *testing.T) {

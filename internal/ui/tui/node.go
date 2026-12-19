@@ -325,10 +325,10 @@ func (i *NodeItem) diffRows(node view.Node, w int) []string {
 func (i *NodeItem) mark(node view.Node) string {
 	st := i.common.Styles.Base
 	switch node.State {
-	case view.Running:
+	case view.Running, view.Quiet:
 		return st.Accent.Render(i.common.spinner(i.clock()))
-	case view.Quiet, view.Waiting:
-		return st.Accent.Render(quietFrame)
+	case view.Waiting:
+		return st.Warning.Render(waitingFrame)
 	case view.Done:
 		return st.Success.Render("●")
 	case view.Failed:

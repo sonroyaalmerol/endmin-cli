@@ -27,7 +27,7 @@ func (a *App) activity() core.Activity {
 }
 
 // quietAfter is how long a run may go without a sign of life before the UI
-// stops showing it as working.
+// says it is still working though nothing shows.
 const quietAfter = 20 * time.Second
 
 const statusPollEvery = time.Second

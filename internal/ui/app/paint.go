@@ -209,13 +209,14 @@ func (a *App) doingNodes() []view.Node {
 			node.Label = "Transitioning to " + a.transitionLabel + "…"
 		}
 	}
-	// The spinner turns only while there are signs of life.
+	// A quiet run still works: only a question stops it, and only then is it
+	// the user's turn.
 	switch quiet := activity.Quiet(now); {
 	case activity.WaitingForUser:
-		node.State, node.Label = view.Waiting, "Waiting for your answer"
+		node.State, node.Label = view.Waiting, "Your turn: answer the question above"
 	case quiet >= quietAfter:
-		node.State, node.Label, node.Since = view.Quiet, "Quiet for", view.Millis(now.Add(-quiet).Truncate(time.Second))
-		node.Detail = cmp.Or(activity.Doing, "waiting for the model")
+		node.State, node.Label, node.Since = view.Quiet, "Still working, no output for", view.Millis(now.Add(-quiet).Truncate(time.Second))
+		node.Detail = cmp.Or(activity.Doing, "the model is thinking") + " · nothing needed from you"
 	}
 	if a.run != nil {
 		node.Actions = []view.Action{{Do: doInterrupt, Key: "esc", Label: "interrupt"}}

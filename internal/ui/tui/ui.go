@@ -237,7 +237,7 @@ func (a *ui) update(msg tea.Msg) tea.Cmd {
 	case animTickMsg:
 		a.animArmed = false
 		state := a.doing().State
-		a.tr.SetQuiet(state == view.Quiet || state == view.Waiting)
+		a.tr.SetQuiet(state == view.Waiting)
 		a.tr.Tick()
 		a.tr.Advance(time.Now())
 	default:
@@ -1120,8 +1120,11 @@ func (a *ui) rule() string {
 	frame := ""
 	if doing.Kind == view.Status {
 		frame = quietFrame
-		if doing.State == view.Running {
+		switch doing.State {
+		case view.Running, view.Quiet:
 			frame = SpinnerFrame(time.Now())
+		case view.Waiting:
+			frame = a.st.Base.Warning.Render(waitingFrame)
 		}
 		status := doing.Label
 		elapsed := ""

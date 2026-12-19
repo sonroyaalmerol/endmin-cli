@@ -80,7 +80,7 @@ figure img { max-width: min(100%, 40rem); border-radius: .5rem; } figure { margi
 #slot-doing:empty, #note:empty, #files:empty { display: none; }
 .status { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; padding-bottom: .4rem; }
 .spinner { width: .7rem; height: .7rem; border-radius: 50%; border: 2px solid var(--accent); }
-.running .spinner { border-right-color: transparent; animation: spin .9s linear infinite; }
+.running .spinner, .quiet .spinner { border-right-color: transparent; animation: spin .9s linear infinite; } .quiet .spinner { animation-duration: 2.4s; } .waiting .spinner { border-color: var(--yellow); }
 @keyframes spin { to { rotate: 1turn; } } @keyframes pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 #note { margin-block: 0 .4rem; color: var(--muted); } #files { color: var(--muted); font-size: .9em; }

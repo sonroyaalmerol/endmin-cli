@@ -73,3 +73,16 @@ func TestFootSummarySaysWhatRunsOutFirst(t *testing.T) {
 		}
 	}
 }
+
+func TestAQuietRunSaysItStillWorks(t *testing.T) {
+	now := time.Now()
+	h := newHands(t, nil)
+	h.now = func() time.Time { return now }
+	h.write("fix the parser")
+	h.run.setActivity(core.Activity{Busy: true, LastSign: now.Add(-time.Minute)})
+	h.settle(nil)
+	h.sees("Still working, no output for", "nothing needed from you")
+	h.run.setActivity(core.Activity{Busy: true, WaitingForUser: true})
+	h.settle(nil)
+	h.sees("Your turn: answer the question above")
+}

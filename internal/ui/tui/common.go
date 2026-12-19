@@ -13,15 +13,18 @@ type Common struct {
 	Styles *Styles
 	// Images draws images; nil where the terminal cannot.
 	Images *imageSet
-	// Quiet stops the spinners: there is no sign of life.
+	// Quiet stops the spinners: the run waits for the user.
 	Quiet bool
 }
 
 // quietFrame stands where the spinner is while nothing happens.
 const quietFrame = "◌"
 
-// spinner is the spinner's frame at now, or a still mark while the run is
-// quiet.
+// waitingFrame marks a run that waits for the user's answer.
+const waitingFrame = "?"
+
+// spinner is the spinner's frame at now, or a still mark while the run waits
+// for the user.
 func (c *Common) spinner(now time.Time) string {
 	if c.Quiet {
 		return quietFrame
