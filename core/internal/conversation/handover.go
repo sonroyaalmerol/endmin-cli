@@ -1,7 +1,8 @@
-package core
+package conversation
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,8 +17,8 @@ import (
 
 const (
 	handoverFmt = "\n\n<handover>\nWhat the %s workflow knows that this one needs, gathered by the harness:\n%s\n</handover>"
-	// handoverBudget bounds the handover, which every turn reads.
-	handoverBudget = 8 << 10
+	// HandoverBudget bounds the handover, which every turn reads.
+	HandoverBudget = 8 << 10
 	maxShipping    = 24
 	shippingDepth  = 4
 	gitFacts       = 3 * time.Second
@@ -25,17 +26,20 @@ const (
 
 // handover is what the next workflow needs of this session: the project, and
 // what the workflow it leaves did.
-func (h *Host) handover(ctx context.Context) string {
+func Handover(ctx context.Context, title, cwd string, env []string, driver adapter.Driver) string {
 	var parts []string
-	if project := projectFacts(ctx, h.opts.Cwd, h.opts.Env); project != "" {
+	if project := ProjectFacts(ctx, cwd, env); project != "" {
 		parts = append(parts, project)
 	}
-	if done, ok := h.driver.current().(adapter.Handover); ok {
+	if done, ok := driver.(adapter.Handover); ok {
 		if text := done.Handover(ctx); text != "" {
 			parts = append(parts, text)
 		}
 	}
-	return base.ClipBytes(strings.Join(parts, "\n\n"), handoverBudget)
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(handoverFmt, title, base.ClipBytes(strings.Join(parts, "\n\n"), HandoverBudget))
 }
 
 // shipping are the files that say how a project is built, packaged and
@@ -48,9 +52,9 @@ var shipping = []string{
 	".env.example", "terraform.tfvars", "main.tf",
 }
 
-// projectFacts names the project, its Git state and its shipping files. They
+// ProjectFacts names the project, its Git state and its shipping files. They
 // are named, not read: the next model reads what it needs.
-func projectFacts(ctx context.Context, cwd string, env []string) string {
+func ProjectFacts(ctx context.Context, cwd string, env []string) string {
 	if cwd == "" {
 		return ""
 	}

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -141,10 +143,8 @@ func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) err
 	if err != nil {
 		return err
 	}
-	carried := h.said.Carry(titleOf(previous))
-	if handover := h.handover(ctx); handover != "" {
-		carried += fmt.Sprintf(handoverFmt, titleOf(previous), handover)
-	}
+	title := titleOf(previous)
+	carried := h.said.Carry(title) + conversation.Handover(ctx, title, h.opts.Cwd, h.opts.Env, h.driver.current())
 	before := h.carried.Swap(&carried)
 	old := h.useType(wt, driver)
 	// Frontends drop the old type's stage and status on this event, so it

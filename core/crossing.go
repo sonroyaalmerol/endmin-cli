@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
+
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -132,14 +134,14 @@ func (g *guestDriver) withContext(ctx context.Context, params json.RawMessage) j
 	}
 	known := g.Handover(ctx)
 	if g.deps.Host != nil {
-		if project := projectFacts(ctx, g.deps.Host.Cwd(), g.deps.Env); project != "" {
+		if project := conversation.ProjectFacts(ctx, g.deps.Host.Cwd(), g.deps.Env); project != "" {
 			known = project + "\n\n" + known
 		}
 	}
 	if known == "" {
 		return params
 	}
-	args["task"] = fmt.Sprintf(lentContextFmt, task, g.from, base.ClipBytes(known, handoverBudget), g.from)
+	args["task"] = fmt.Sprintf(lentContextFmt, task, g.from, base.ClipBytes(known, conversation.HandoverBudget), g.from)
 	if out, err := json.Marshal(args); err == nil {
 		return out
 	}
