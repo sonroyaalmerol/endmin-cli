@@ -740,10 +740,10 @@ func (g *Git) restage(repo *gogit.Repository, root string, names []string, files
 
 // WriteBlob stores data as a blob.
 func WriteBlob(s storer.EncodedObjectStorer, data []byte) (plumbing.Hash, error) {
-	obj := s.NewEncodedObject()
-	obj.SetType(plumbing.BlobObject)
-	obj.SetSize(int64(len(data)))
-	w, err := obj.Writer()
+	blob := s.NewEncodedObject()
+	blob.SetType(plumbing.BlobObject)
+	blob.SetSize(int64(len(data)))
+	w, err := blob.Writer()
 	if err != nil {
 		return plumbing.ZeroHash, err
 	}
@@ -753,7 +753,7 @@ func WriteBlob(s storer.EncodedObjectStorer, data []byte) (plumbing.Hash, error)
 	if err := w.Close(); err != nil {
 		return plumbing.ZeroHash, err
 	}
-	return s.SetEncodedObject(obj)
+	return s.SetEncodedObject(blob)
 }
 
 // WriteTree stores the trees that hold files, by their paths from the root,
@@ -802,11 +802,11 @@ func WriteTree(s storer.EncodedObjectStorer, files map[string]Blob) (plumbing.Ha
 		}
 		sort.Slice(entries, func(i, j int) bool { return key(entries[i]) < key(entries[j]) })
 		tree := &object.Tree{Entries: entries}
-		obj := s.NewEncodedObject()
-		if err := tree.Encode(obj); err != nil {
+		encodedTree := s.NewEncodedObject()
+		if err := tree.Encode(encodedTree); err != nil {
 			return plumbing.ZeroHash, err
 		}
-		return s.SetEncodedObject(obj)
+		return s.SetEncodedObject(encodedTree)
 	}
 	return write(top)
 }

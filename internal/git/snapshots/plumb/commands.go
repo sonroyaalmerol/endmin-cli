@@ -916,12 +916,12 @@ func (p *plumb) catFile(args []string) ([]byte, error) {
 			continue
 		}
 		hash := plumbing.NewHash(id)
-		obj, err := p.objects.EncodedObject(plumbing.AnyObject, hash)
+		gitObject, err := p.objects.EncodedObject(plumbing.AnyObject, hash)
 		if err != nil {
 			out = fmt.Appendf(out, "%s missing\n", id)
 			continue
 		}
-		out = fmt.Appendf(out, "%s %d\n", hash, obj.Size())
+		out = fmt.Appendf(out, "%s %d\n", hash, gitObject.Size())
 		if batch {
 			data, err := p.objects.blob(hash)
 			if err != nil {
@@ -1060,19 +1060,19 @@ func copyObjects(from, to *objects, commit plumbing.Hash) error {
 			continue
 		}
 		seen[at] = true
-		obj, err := from.EncodedObject(plumbing.AnyObject, at)
+		sourceObject, err := from.EncodedObject(plumbing.AnyObject, at)
 		if err != nil {
 			return err
 		}
-		switch obj.Type() {
+		switch sourceObject.Type() {
 		case plumbing.CommitObject:
-			c, err := object.DecodeCommit(from, obj)
+			c, err := object.DecodeCommit(from, sourceObject)
 			if err != nil {
 				return err
 			}
 			queue = append(append(queue, c.TreeHash), c.ParentHashes...)
 		case plumbing.TreeObject:
-			t, err := object.DecodeTree(from, obj)
+			t, err := object.DecodeTree(from, sourceObject)
 			if err != nil {
 				return err
 			}
@@ -1085,7 +1085,7 @@ func copyObjects(from, to *objects, commit plumbing.Hash) error {
 		if to.HasEncodedObject(at) == nil {
 			continue
 		}
-		if _, err := to.write.SetEncodedObject(obj); err != nil {
+		if _, err := to.write.SetEncodedObject(sourceObject); err != nil {
 			return err
 		}
 	}
@@ -1238,20 +1238,20 @@ func (p *plumb) prune(args []string) error {
 			return
 		}
 		reached[hash] = true
-		obj, err := p.objects.EncodedObject(plumbing.AnyObject, hash)
+		gitObject, err := p.objects.EncodedObject(plumbing.AnyObject, hash)
 		if err != nil {
 			return
 		}
-		switch obj.Type() {
+		switch gitObject.Type() {
 		case plumbing.CommitObject:
-			if c, err := object.DecodeCommit(p.objects, obj); err == nil {
+			if c, err := object.DecodeCommit(p.objects, gitObject); err == nil {
 				reach(c.TreeHash)
 				for _, parent := range c.ParentHashes {
 					reach(parent)
 				}
 			}
 		case plumbing.TreeObject:
-			if t, err := object.DecodeTree(p.objects, obj); err == nil {
+			if t, err := object.DecodeTree(p.objects, gitObject); err == nil {
 				for _, e := range t.Entries {
 					reach(e.Hash)
 				}

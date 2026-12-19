@@ -224,11 +224,11 @@ func (o *objects) EncodedObjectSize(h plumbing.Hash) (int64, error) {
 func (o *objects) AddAlternate(string) error { return nil }
 
 func (o *objects) blob(h plumbing.Hash) ([]byte, error) {
-	obj, err := o.EncodedObject(plumbing.BlobObject, h)
+	encodedBlob, err := o.EncodedObject(plumbing.BlobObject, h)
 	if err != nil {
 		return nil, err
 	}
-	r, err := obj.Reader()
+	r, err := encodedBlob.Reader()
 	if err != nil {
 		return nil, err
 	}
@@ -290,24 +290,24 @@ func (p *plumb) resolve(rev string) (plumbing.Hash, error) {
 			return plumbing.ZeroHash, fmt.Errorf("unknown revision %s", rev)
 		}
 	}
-	obj, err := p.objects.EncodedObject(plumbing.AnyObject, hash)
+	gitObject, err := p.objects.EncodedObject(plumbing.AnyObject, hash)
 	if err != nil {
 		return plumbing.ZeroHash, fmt.Errorf("unknown revision %s", rev)
 	}
 	switch peel {
 	case "^{commit}":
-		if obj.Type() != plumbing.CommitObject {
+		if gitObject.Type() != plumbing.CommitObject {
 			return plumbing.ZeroHash, fmt.Errorf("%s is no commit", rev)
 		}
 	case "^{tree}":
-		if obj.Type() == plumbing.CommitObject {
-			commit, err := object.DecodeCommit(p.objects, obj)
+		if gitObject.Type() == plumbing.CommitObject {
+			commit, err := object.DecodeCommit(p.objects, gitObject)
 			if err != nil {
 				return plumbing.ZeroHash, err
 			}
 			return commit.TreeHash, nil
 		}
-		if obj.Type() != plumbing.TreeObject {
+		if gitObject.Type() != plumbing.TreeObject {
 			return plumbing.ZeroHash, fmt.Errorf("%s is no tree", rev)
 		}
 	}
