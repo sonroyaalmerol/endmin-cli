@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
@@ -332,7 +334,7 @@ type Run struct {
 	host         *Host
 	runtimes     []*agent.Runtime
 	runtimeSub   []*agent.Subscription
-	waits        *waitFold
+	waits        *toolbridge.WaitFold
 	bus          *base.Bus[Event]
 	sub          *base.Subscription[Event]
 	stop         context.CancelFunc
@@ -632,7 +634,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	}
 	run.host = host
 	rm.setScope(host.liveScope)
-	run.waits = newWaitFold(host.jobs.wasIssued)
+	run.waits = toolbridge.NewWaitFold(host.jobs.wasIssued, isWait)
 	// The run now exists: from here on runtimes attach as they start, and the
 	// ones already started while workflow.New was opening its first session are
 	// attached now.
@@ -1317,7 +1319,7 @@ func (r *Run) forwardFrom(ctx context.Context, sub *agent.Subscription) {
 				return
 			}
 			r.runtimeSigns.Sign()
-			if event, ok = r.waits.fold(event); !ok {
+			if event, ok = r.waits.Fold(event); !ok {
 				continue
 			}
 			if event.Type == agent.EventSessionUpdate {

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -328,7 +330,7 @@ func TestBackgroundJobAnswersAtOnceAndLeavesReadsFree(t *testing.T) {
 	if notice.IsError || !strings.Contains(notice.Text, `{"job":"scout-1"}`) {
 		t.Fatalf("notice = %+v, want how to wait for scout-1", notice)
 	}
-	if m := jobNotice.FindStringSubmatch(notice.Text); m == nil || m[1] != "scout-1" {
+	if m := toolbridge.JobID(notice.Text); m != "scout-1" {
 		t.Fatalf("the event fold finds job %v in %q, want scout-1", m, notice.Text)
 	}
 	if _, busy := handler.busy(toolloop.ReadFileToolName); busy {

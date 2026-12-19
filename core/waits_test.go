@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
+
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 )
@@ -27,7 +29,7 @@ func TestWaitingForAWorkerIsPartOfTheCallThatStartedIt(t *testing.T) {
 	for _, id := range []string{"job-a", "job-b"} {
 		table.add(&bridgeJob{id: id})
 	}
-	f := newWaitFold(table.wasIssued)
+	f := toolbridge.NewWaitFold(table.wasIssued, isWait)
 	for n, step := range []struct {
 		event  agent.Event
 		id     string // of the call shown; empty for nothing shown
@@ -49,7 +51,7 @@ func TestWaitingForAWorkerIsPartOfTheCallThatStartedIt(t *testing.T) {
 		// Output that only quotes such a notice is left alone.
 		{toolEvent("c", "bash", acp.ToolStatusCompleted, `{}`, pendingText("made-up")), "c", acp.ToolStatusCompleted, pendingText("made-up")},
 	} {
-		got, shown := f.fold(step.event)
+		got, shown := f.Fold(step.event)
 		if !shown || step.id == "" {
 			if shown != (step.id != "") {
 				t.Fatalf("step %d: shown = %v", n, shown)
@@ -65,7 +67,7 @@ func TestWaitingForAWorkerIsPartOfTheCallThatStartedIt(t *testing.T) {
 			t.Fatalf("step %d: %s is %s with %q, want %+v", n, call.ToolCallID, call.Status, text, step)
 		}
 	}
-	if len(f.owners) != 0 {
-		t.Fatalf("finished jobs are kept: %v", f.owners)
+	if _, shown := f.Fold(toolEvent("late", WaitToolName, acp.ToolStatusInProgress, `{"job":"job-a"}`, "")); shown {
+		t.Fatal("a late wait reopened a finished job")
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
@@ -375,4 +376,12 @@ func (b *bridgeHandler) deliver(ctx context.Context, out jobOutcome) (mcp.Result
 		b.host.queue.setTerminate()
 	}
 	return mcp.Result{Text: out.text, IsError: out.isError, Images: out.images}, nil
+}
+
+func isWait(call acp.ToolCallUpdate) bool {
+	if call.Name == WaitToolName || call.Title == WaitToolName {
+		return true
+	}
+	match, bridged := matchBridgeCall(call)
+	return bridged && match.tool == WaitToolName
 }

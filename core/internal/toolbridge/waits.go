@@ -1,4 +1,4 @@
-package core
+package toolbridge
 
 import (
 	"encoding/json"
@@ -11,11 +11,12 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 )
 
-// waitFold makes a tool call that outlives its time limit one call to
+// WaitFold makes a tool call that outlives its time limit one call to
 // whoever watches. An agent gets "still running" for it and calls worker_wait
 // until it ends, which is between the harness and the model: the call that
 // started the job stays running instead, and gets its progress and result.
-type waitFold struct {
+type WaitFold struct {
+	isWait func(acp.ToolCallUpdate) bool
 	issued func(job string) bool // says whether the harness gave out a job ID
 
 	mu     sync.Mutex
@@ -23,15 +24,15 @@ type waitFold struct {
 	waits  map[string]string // the call each worker_wait stands for, by its ID; empty while unknown
 }
 
-func newWaitFold(issued func(string) bool) *waitFold {
-	return &waitFold{issued: issued, owners: map[string]string{}, waits: map[string]string{}}
+func NewWaitFold(issued func(string) bool, isWait func(acp.ToolCallUpdate) bool) *WaitFold {
+	return &WaitFold{isWait: isWait, issued: issued, owners: map[string]string{}, waits: map[string]string{}}
 }
 
 // jobNotice finds the job in jobPendingFmt and jobSteeredFmt.
 var jobNotice = regexp.MustCompile(`running in the background as job ([^\s:"\\]+)`)
 
 // fold is the event to show in place of event; false for none.
-func (f *waitFold) fold(event agent.Event) (agent.Event, bool) {
+func (f *WaitFold) Fold(event agent.Event) (agent.Event, bool) {
 	call, ok := event.Data.(acp.ToolCallUpdate)
 	if !ok || event.Type != agent.EventToolCall && event.Type != agent.EventToolCallUpdate {
 		return event, true
@@ -39,7 +40,7 @@ func (f *waitFold) fold(event agent.Event) (agent.Event, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	owner, wait := f.waits[call.ToolCallID]
-	wait = wait || isWait(call)
+	wait = wait || f.isWait(call)
 	if wait {
 		if owner == "" {
 			owner = f.ownerIn(call.RawInput)
@@ -68,17 +69,9 @@ func (f *waitFold) fold(event agent.Event) (agent.Event, bool) {
 	return event, true
 }
 
-func isWait(call acp.ToolCallUpdate) bool {
-	if call.Name == WaitToolName || call.Title == WaitToolName {
-		return true
-	}
-	match, bridged := matchBridgeCall(call)
-	return bridged && match.tool == WaitToolName
-}
-
 // ownerIn is the call that started the job a wait names. Agents wrap a
 // tool's arguments in their own, so the job is looked for in the text.
-func (f *waitFold) ownerIn(input json.RawMessage) string {
+func (f *WaitFold) ownerIn(input json.RawMessage) string {
 	for job, owner := range f.owners {
 		if strings.Contains(string(input), job) {
 			return owner
@@ -92,10 +85,16 @@ func (f *waitFold) ownerIn(input json.RawMessage) string {
 	return ""
 }
 
-func (f *waitFold) jobIn(call acp.ToolCallUpdate) string {
+func JobID(text string) string {
+	if match := jobNotice.FindStringSubmatch(text); match != nil {
+		return match[1]
+	}
+	return ""
+}
+func (f *WaitFold) jobIn(call acp.ToolCallUpdate) string {
 	find := func(text string) string {
-		if m := jobNotice.FindStringSubmatch(text); m != nil && f.issued(m[1]) {
-			return m[1]
+		if id := JobID(text); id != "" && f.issued(id) {
+			return id
 		}
 		return ""
 	}
@@ -109,6 +108,6 @@ func (f *waitFold) jobIn(call acp.ToolCallUpdate) string {
 	return find(string(call.RawOutput))
 }
 
-func (f *waitFold) ended(owner string) {
+func (f *WaitFold) ended(owner string) {
 	maps.DeleteFunc(f.owners, func(_, id string) bool { return id == owner })
 }
