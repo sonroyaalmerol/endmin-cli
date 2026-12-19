@@ -397,7 +397,7 @@ func (g *Guide) Tool() toolloop.Tool {
 		Parallel: true,
 
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var in struct{ Name, Path string }
+			var in toolloop.ReadSkillArgs
 			if err := toolloop.DecodeArgs(args, &in); err != nil {
 				return "", err
 			}

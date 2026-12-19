@@ -434,7 +434,7 @@ func (b *insightBuilder) addTool(scope CallScope, r ToolRecord) {
 		case ToolDenied:
 			t.ToolDenied++
 		}
-		if r.Skill != "" {
+		if r.skillRead() {
 			t.SkillReads++
 		}
 	}
@@ -462,6 +462,9 @@ func (b *insightBuilder) addTool(scope CallScope, r ToolRecord) {
 		cell.Denied++
 	}
 	if r.Skill != "" {
+		if !r.skillRead() {
+			return
+		}
 		skill := b.skills[r.Skill]
 		if skill == nil {
 			skill = &SkillRow{Skill: r.Skill}

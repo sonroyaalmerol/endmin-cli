@@ -410,6 +410,11 @@ func (c *Collector) modelOf(scope CallScope) (string, string) {
 	return ref.provider, ref.model
 }
 
+// Older records omitted the status on success.
+func (r ToolRecord) skillRead() bool {
+	return r.Skill != "" && (r.Status == ToolOK || r.Status == "")
+}
+
 func addTool(s *ScopeSnapshot, r ToolRecord) {
 	s.ToolCalls++
 	switch r.Status {
@@ -420,7 +425,7 @@ func addTool(s *ScopeSnapshot, r ToolRecord) {
 	}
 	s.ToolResultBytes += r.ResultBytes
 	s.TotalToolDuration += r.Duration
-	if r.Skill != "" {
+	if r.skillRead() {
 		s.SkillReads++
 	}
 }
@@ -431,7 +436,7 @@ func emitTool(s Sink, r ToolRecord, scope CallScope) {
 	s.ObserveHistogram(NameToolDuration, "s", r.Duration.Seconds(), attrs)
 	attrs.Provider, attrs.RequestModel, attrs.ToolName = r.Provider, r.Model, r.Name
 	s.IncCounter(NameToolCalls, "{call}", 1, attrs)
-	if r.Skill != "" {
+	if r.skillRead() {
 		s.IncCounter(NameSkillReads, "{read}", 1, Attrs{Provider: r.Provider, RequestModel: r.Model, Skill: r.Skill, Stage: scope.Stage, Role: scope.Role})
 	}
 }

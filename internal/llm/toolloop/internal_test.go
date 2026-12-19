@@ -989,3 +989,14 @@ func TestReadFileWidthExcludesLineEnding(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillOfIncludesReferenceReads(t *testing.T) {
+	for _, args := range []string{`{"name":"go"}`, `{"name":" go ","path":"ref/errors.md"}`} {
+		if got := SkillOf(ReadSkillName, []byte(args)); got != "go" {
+			t.Fatalf("SkillOf(%s) = %q", args, got)
+		}
+		if got := SkillOf("other", []byte(args)); got != "" {
+			t.Fatalf("unrelated call credited to %q", got)
+		}
+	}
+}

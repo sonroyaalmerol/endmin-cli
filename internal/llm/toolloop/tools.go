@@ -797,12 +797,15 @@ func goCheckReport(command string, result base.RunResult) string {
 // ReadSkillName is the tool that reads a skill.
 const ReadSkillName = "read_skill"
 
+// ReadSkillArgs is shared by the tool and metrics so both accept the same fields.
+type ReadSkillArgs struct{ Name, Path string }
+
 // SkillOf is the skill a read_skill call reads, empty for any other call.
 func SkillOf(tool string, args []byte) string {
 	if tool != ReadSkillName {
 		return ""
 	}
-	var in struct{ Name string }
+	var in ReadSkillArgs
 	if DecodeArgs(args, &in) != nil {
 		return ""
 	}

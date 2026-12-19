@@ -95,3 +95,18 @@ func TestLiveScopeIsReadAtEachRecordAndFixedScopeWins(t *testing.T) {
 		t.Fatalf("worker stage = %q, want its own fixed plan over the live stage", got)
 	}
 }
+
+func TestSkillReadsExcludeFailuresAndDenials(t *testing.T) {
+	c := metrics.NewCollector(metrics.WithMaxEvents(100))
+	ctx := metrics.WithScope(t.Context(), metrics.CallScope{RunID: "run-skill"})
+	for _, status := range []string{metrics.ToolOK, metrics.ToolError, metrics.ToolDenied} {
+		c.RecordToolCall(ctx, metrics.ToolRecord{Name: "read_skill", Skill: "go", Status: status})
+	}
+	if got := c.Snapshot().Totals.SkillReads; got != 1 {
+		t.Fatalf("live reads = %d", got)
+	}
+	in := metrics.BuildInsights(c.Events(metrics.CallScope{}))
+	if in.Total.SkillReads != 1 || in.Total.ToolCalls != 3 || len(in.Skills) != 1 || in.Skills[0].Reads != 1 {
+		t.Fatalf("totals %+v, skills %+v", in.Total, in.Skills)
+	}
+}
