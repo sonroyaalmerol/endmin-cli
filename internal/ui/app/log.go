@@ -226,7 +226,9 @@ func (l *Log) ApplyTool(call ToolCall, at time.Time) {
 	fresh := part == nil
 	if fresh {
 		part = &toolPart{started: eventTime(at)}
-		l.tools = append(l.tools, part)
+		if !ToolTerminal(call.Status) {
+			l.tools = append(l.tools, part)
+		}
 	}
 	part.merge(call, at)
 	if fresh {
@@ -391,7 +393,9 @@ func (l *Log) ApplyWorker(activity workerActivityData, at time.Time) {
 		}
 		part = &toolPart{started: at}
 		part.merge(call, at)
-		w.calls = append(w.calls, part)
+		if !part.over() {
+			w.calls = append(w.calls, part)
+		}
 		w.tools++
 		part.id = l.step(w, l.toolNode(part))
 		l.head(w)
