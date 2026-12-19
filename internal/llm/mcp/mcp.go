@@ -579,6 +579,8 @@ const (
 
 var (
 	ErrConnClosed = errors.New("mcp: connection closed")
+	// ErrUnsent means no part of the request reached the transport.
+	ErrUnsent = errors.New("mcp: request not sent")
 )
 
 type Conn struct {
@@ -782,7 +784,7 @@ func (c *Conn) request(ctx context.Context, method string, params, result any) e
 	ch := make(chan *message, 1)
 	select {
 	case <-c.done:
-		return ErrConnClosed
+		return errors.Join(ErrUnsent, ErrConnClosed)
 	default:
 	}
 	c.mu.Lock()
@@ -861,19 +863,37 @@ func (c *Conn) forget(key string) {
 	c.mu.Unlock()
 }
 
+type frameWriter struct {
+	io.Writer
+	written int
+}
+
+func (w *frameWriter) Write(data []byte) (int, error) {
+	n, err := w.Writer.Write(data)
+	w.written += n
+	if n != len(data) && err == nil {
+		err = io.ErrShortWrite
+	}
+	return n, err
+}
+
 func (c *Conn) write(value any) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	select {
 	case <-c.done:
-		return ErrConnClosed
+		return errors.Join(ErrUnsent, ErrConnClosed)
 	default:
 	}
-	encoder := json.NewEncoder(c.w)
+	frame := &frameWriter{Writer: c.w}
+	encoder := json.NewEncoder(frame)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(value); err != nil {
 		// A frame cut short leaves nothing usable on the stream.
 		c.shutdown()
+		if frame.written == 0 {
+			return errors.Join(ErrUnsent, err)
+		}
 		return err
 	}
 	return nil

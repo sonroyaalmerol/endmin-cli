@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -107,5 +108,23 @@ func BenchmarkServerWrite(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		writeSink = s.write(frame)
+	}
+}
+
+type brokenPipe int
+
+func (p brokenPipe) Write([]byte) (int, error) { return int(p), io.ErrClosedPipe }
+func (brokenPipe) Close() error                { return nil }
+
+func TestOnlyUnsentFramesCanBeRetried(t *testing.T) {
+	for _, n := range []int{0, 1} {
+		c := &Conn{done: make(chan struct{}), w: brokenPipe(n)}
+		err := c.write("request")
+		if !errors.Is(err, io.ErrClosedPipe) || errors.Is(err, ErrUnsent) != (n == 0) {
+			t.Fatalf("wrote %d bytes: %v", n, err)
+		}
+		if err := c.write("next"); !errors.Is(err, ErrUnsent) {
+			t.Fatalf("closed connection: %v", err)
+		}
 	}
 }

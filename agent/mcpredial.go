@@ -17,7 +17,7 @@ var errToolServerRestarted = errors.New("the tool server went away during the ca
 // call runs one tool. A server whose connection closed, say because a command
 // killed its process, is started again, so one lost connection does not fail
 // every later call of the session. A read is repeated on the new connection;
-// any other call is not, since it may have run already.
+// a write is repeated only when no bytes were sent.
 func (s *serverConnection) call(ctx context.Context, name string, args json.RawMessage, readOnly bool) (mcp.Result, error) {
 	conn, err := s.live(ctx)
 	if err != nil {
@@ -31,7 +31,7 @@ func (s *serverConnection) call(ctx context.Context, name string, args json.RawM
 	if redialErr != nil {
 		return mcp.Result{}, errors.Join(err, redialErr)
 	}
-	if !readOnly {
+	if !readOnly && !errors.Is(err, mcp.ErrUnsent) {
 		return mcp.Result{}, fmt.Errorf("%w: %w", err, errToolServerRestarted)
 	}
 	return again.CallTool(ctx, name, args)
