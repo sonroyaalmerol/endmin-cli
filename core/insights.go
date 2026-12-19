@@ -46,7 +46,19 @@ func (h *Host) metricsCtx(ctx context.Context) context.Context {
 }
 
 func (h *Host) model() (string, string) {
-	return metrics.SplitModelRef(h.sess.desiredModel())
+	return h.modelRef(h.sess.desiredModel())
+}
+
+// modelRef names a model by its provider and id as the registry resolves it,
+// so a bare agy id is filed under antigravity as an API model is under its
+// provider.
+func (h *Host) modelRef(model string) (string, string) {
+	if reg := h.opts.Registry; reg != nil {
+		if _, ref, err := reg.Resolve(model); err == nil {
+			return ref.Provider, ref.ID
+		}
+	}
+	return metrics.SplitModelRef(model)
 }
 
 // recordEvent records what the harness observed of the session model's work.

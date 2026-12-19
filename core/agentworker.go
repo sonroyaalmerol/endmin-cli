@@ -104,7 +104,7 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Lo
 	rt.SetPolicy(agentWorkerPolicy(name))
 
 	events := rt.Subscribe()
-	usageCtx := metrics.WithScope(ctx, metrics.CallScope{Stage: string(loop.Stage), Operation: "agent_worker"})
+	usageCtx := metrics.WithScope(h.metricsCtx(ctx), metrics.CallScope{Stage: string(loop.Stage), Operation: "agent_worker"})
 	var watching sync.WaitGroup
 	watching.Go(func() {
 		for event := range events.Events() {
@@ -227,7 +227,7 @@ func (h *Host) recordWorkerUsage(ctx context.Context, model string, data any) {
 	if !ok || usage.Meta == nil || usage.Meta.PromptTokens+usage.Meta.CompletionTokens == 0 {
 		return
 	}
-	h.metrics.RecordCall(ctx, usageCallRecord(model, usage))
+	h.metrics.RecordCall(ctx, h.usageCallRecord(model, usage))
 }
 
 // workerNativeTool says whether event is a call to one of agy's own tools.

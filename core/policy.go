@@ -486,6 +486,9 @@ func (h *Host) observe(event agent.Event) {
 	}
 	h.notePermission(event)
 	h.observeNativeCall(event)
+	if h.inTurn.firstOut.IsZero() && !h.inTurn.started.IsZero() && agentOutput(event.Type) {
+		h.inTurn.firstOut = time.Now()
+	}
 	if event.Type == agent.EventMessageChunk {
 		if chunk, ok := event.Data.(agent.TextChunk); ok && chunk.Content.Type == "text" {
 			h.said.said(chunk.Content.Text)
@@ -499,7 +502,7 @@ func (h *Host) observe(event agent.Event) {
 		h.recordTurnEnd(event)
 		end, ok := event.Data.(agent.TurnEnd)
 		if ok && end.Usage != nil && !h.inTurn.metered && !h.apiSession() {
-			h.recordTurnUsage(*end.Usage, time.Since(h.inTurn.started))
+			h.recordTurnUsage(*end.Usage, h.inTurn)
 		}
 		h.inTurn = turnUsage{}
 	case agent.EventUsage:
@@ -584,24 +587,43 @@ func (h *Host) apiSession() bool {
 // llm.Client, such as an agy or acp session.
 func (h *Host) recordUsage(usage acp.UsageUpdate) {
 	ctx := metrics.WithScope(h.metricsCtx(h.driverCtx), metrics.CallScope{Operation: "chat"})
-	h.metrics.RecordCall(ctx, usageCallRecord(h.sess.desiredModel(), usage))
+	h.metrics.RecordCall(ctx, h.usageCallRecord(h.sess.desiredModel(), usage))
 }
 
-// turnUsage is the agent's turn in hand: when it started, and whether its
-// usage updates already carried the turn's tokens.
+// turnUsage is the agent's turn in hand: when it started, when the agent
+// first answered, and whether its usage updates already carried the turn's
+// tokens.
 type turnUsage struct {
-	started time.Time
-	metered bool
+	started  time.Time
+	firstOut time.Time
+	metered  bool
+}
+
+// agentOutput says whether an event is the agent answering, the moment an
+// API call would count as its first token.
+func (t turnUsage) ttft() time.Duration {
+	if t.firstOut.IsZero() {
+		return 0
+	}
+	return t.firstOut.Sub(t.started)
+}
+
+func agentOutput(kind agent.EventType) bool {
+	switch kind {
+	case agent.EventMessageChunk, agent.EventThoughtChunk, agent.EventToolCall:
+		return true
+	}
+	return false
 }
 
 // recordTurnUsage records a turn of an agent, such as agy, that reports its
 // tokens only once the turn ends.
-func (h *Host) recordTurnUsage(usage acp.PromptUsage, took time.Duration) {
+func (h *Host) recordTurnUsage(usage acp.PromptUsage, turn turnUsage) {
 	if usage.InputTokens+usage.OutputTokens+usage.CachedReadTokens == 0 {
 		return
 	}
 	ctx := metrics.WithScope(h.metricsCtx(h.driverCtx), metrics.CallScope{Operation: "chat"})
-	provider, id := metrics.SplitModelRef(h.sess.desiredModel())
+	provider, id := h.model()
 	h.metrics.RecordCall(ctx, metrics.CallRecord{
 		Provider:         provider,
 		RequestModel:     id,
@@ -610,14 +632,15 @@ func (h *Host) recordTurnUsage(usage acp.PromptUsage, took time.Duration) {
 		ReasoningTokens:  usage.ThoughtTokens,
 		CacheReadTokens:  usage.CachedReadTokens,
 		CacheWriteTokens: usage.CachedWriteTokens,
-		Duration:         took,
+		Duration:         time.Since(turn.started),
+		TTFT:             turn.ttft(),
 	})
 }
 
 // usageCallRecord builds the call record of a usage report that never passed
 // through llm.Client, whose model key still carries its provider.
-func usageCallRecord(model string, usage acp.UsageUpdate) metrics.CallRecord {
-	provider, id := metrics.SplitModelRef(model)
+func (h *Host) usageCallRecord(model string, usage acp.UsageUpdate) metrics.CallRecord {
+	provider, id := h.modelRef(model)
 	return metrics.CallRecord{
 		Provider:         provider,
 		RequestModel:     id,
