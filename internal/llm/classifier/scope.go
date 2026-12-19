@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -26,6 +27,10 @@ const (
 
 	judgePlaceholder = "(empty reply)"
 )
+
+func init() {
+	prompt.Value("ScopeReasonMaxRunes", ScopeReasonMaxRunes)
+}
 
 var (
 	errInvalidReply = errors.New("classifier: the reply is not an answer")
