@@ -503,8 +503,7 @@ func (c *grepCollector) allowedAny(names ...string) bool {
 }
 
 func (c *grepCollector) file(rel string, data []byte) {
-	lines := splitSearchLines(data)
-	if len(lines) == 0 {
+	if len(data) == 0 {
 		return
 	}
 	remaining := c.limit - c.matches
@@ -512,17 +511,13 @@ func (c *grepCollector) file(rel string, data []byte) {
 		return
 	}
 	hits := make([]int, 0, 8)
-	hitSet := make(map[int]bool, 8)
-	for index, line := range lines {
-		if !c.pattern.MatchString(line) {
-			continue
+	scanSearchLines(data, func(index, start, end int) bool {
+		if !c.pattern.Match(data[start:end]) {
+			return true
 		}
 		hits = append(hits, index)
-		hitSet[index] = true
-		if len(hits) >= remaining {
-			break
-		}
-	}
+		return len(hits) < remaining
+	})
 	if len(hits) == 0 {
 		return
 	}
@@ -536,9 +531,6 @@ func (c *grepCollector) file(rel string, data []byte) {
 	for _, hit := range hits {
 		start := max(hit-c.context, 0)
 		end := hit + c.context
-		if end >= len(lines) {
-			end = len(lines) - 1
-		}
 		if len(spans) > 0 && start <= spans[len(spans)-1].end+1 {
 			if end > spans[len(spans)-1].end {
 				spans[len(spans)-1].end = end
@@ -547,37 +539,59 @@ func (c *grepCollector) file(rel string, data []byte) {
 		}
 		spans = append(spans, span{start: start, end: end})
 	}
-	for _, item := range spans {
-		if c.started {
-			c.out = append(c.out, "--")
+	spanIndex := 0
+	hitIndex := 0
+	scanSearchLines(data, func(index, start, end int) bool {
+		for spanIndex < len(spans) && index > spans[spanIndex].end {
+			spanIndex++
 		}
-		c.started = true
-		for index := item.start; index <= item.end; index++ {
-			line := lines[index]
-			if len(line) > maxGrepSearchLine {
-				line = line[:maxGrepSearchLine]
-			}
-			if hitSet[index] {
-				c.out = append(c.out, fmt.Sprintf("%s:%d:%s", rel, index+1, line))
-			} else {
-				c.out = append(c.out, fmt.Sprintf("%s-%d-%s", rel, index+1, line))
-			}
+		if spanIndex == len(spans) {
+			return false
 		}
-	}
+		if index < spans[spanIndex].start {
+			return true
+		}
+		if index == spans[spanIndex].start {
+			if c.started {
+				c.out = append(c.out, "--")
+			}
+			c.started = true
+		}
+		for hitIndex < len(hits) && hits[hitIndex] < index {
+			hitIndex++
+		}
+		line := data[start:end]
+		if len(line) > maxGrepSearchLine {
+			line = line[:maxGrepSearchLine]
+		}
+		if hitIndex < len(hits) && hits[hitIndex] == index {
+			c.out = append(c.out, fmt.Sprintf("%s:%d:%s", rel, index+1, line))
+		} else {
+			c.out = append(c.out, fmt.Sprintf("%s-%d-%s", rel, index+1, line))
+		}
+		return true
+	})
 }
 
-func splitSearchLines(data []byte) []string {
-	if len(data) == 0 {
-		return nil
+func scanSearchLines(data []byte, visit func(index, start, end int) bool) {
+	for index, pos := 0, 0; pos < len(data); index++ {
+		next := bytes.IndexByte(data[pos:], '\n')
+		end := len(data)
+		if next >= 0 {
+			end = pos + next
+		}
+		lineEnd := end
+		if lineEnd > pos && data[lineEnd-1] == '\r' {
+			lineEnd--
+		}
+		if !visit(index, pos, lineEnd) {
+			return
+		}
+		if next < 0 {
+			return
+		}
+		pos = end + 1
 	}
-	lines := strings.Split(string(data), "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	for index := range lines {
-		lines[index] = strings.TrimSuffix(lines[index], "\r")
-	}
-	return lines
 }
 
 func grepSearchTool(w workspace) Tool {
