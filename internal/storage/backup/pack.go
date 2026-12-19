@@ -8,6 +8,7 @@ import (
 
 	"github.com/restic/chunker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/seal"
 )
 
 // BlobType is what a blob holds.
@@ -104,13 +105,13 @@ func (r *Repository) saveBlob(ctx context.Context, kind BlobType, plain []byte) 
 		if spare == nil && kind == DataBlob {
 			// A pack ends with the blob that fills it, which may be as large as
 			// a chunk. Trees are few and small, and grow their pack.
-			spare = make([]byte, 0, targetPackSize+chunker.MaxSize+2*overhead)
+			spare = make([]byte, 0, targetPackSize+chunker.MaxSize+2*seal.Overhead)
 		}
 		p = &packer{data: spare[:0]}
 		r.packing[kind] = p
 	}
 	start := len(p.data)
-	sealed, err := r.key.seal(p.data, data)
+	sealed, err := r.key.Seal(p.data, data)
 	if err != nil {
 		r.mu.Unlock()
 		return id, false, err
@@ -166,7 +167,7 @@ func (r *Repository) writePack(ctx context.Context, kind BlobType, p *packer) er
 		}
 		header = append(header, blob.ID[:]...)
 	}
-	sealed, err := r.key.seal(nil, header)
+	sealed, err := r.key.Seal(nil, header)
 	if err != nil {
 		return err
 	}
@@ -285,7 +286,7 @@ func (b *blobReader) load(id ID) ([]byte, error) {
 	if _, err := b.file.ReadAt(b.sealed, int64(at.offset)); err != nil {
 		return nil, fmt.Errorf("blob %s: %w", id.Short(), err)
 	}
-	plain, err := b.repo.key.openInPlace(b.sealed)
+	plain, err := b.repo.key.OpenInPlace(b.sealed)
 	if err != nil {
 		return nil, fmt.Errorf("blob %s: %w", id.Short(), err)
 	}
@@ -311,7 +312,7 @@ func (b *blobReader) close() error {
 }
 
 func (r *Repository) openBlob(id ID, at blobAt, sealed []byte) ([]byte, error) {
-	plain, err := r.key.open(sealed)
+	plain, err := r.key.Open(sealed)
 	if err != nil {
 		return nil, fmt.Errorf("blob %s: %w", id.Short(), err)
 	}

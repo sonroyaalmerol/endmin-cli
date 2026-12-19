@@ -19,6 +19,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/restic/chunker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/filesystem"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup/seal"
 )
 
 // ID is the SHA-256 of what a file or blob holds.
@@ -78,7 +79,7 @@ type keyFile struct {
 type Repository struct {
 	fs   filesystem.FS
 	root string
-	key  *key
+	key  *seal.Key
 	cfg  config
 
 	encoder *zstd.Encoder
@@ -150,7 +151,7 @@ func Init(ctx context.Context, fsys filesystem.FS, root, password string) (*Repo
 	if err != nil {
 		return nil, err
 	}
-	if r.key, err = newKey(); err != nil {
+	if r.key, err = seal.NewKey(); err != nil {
 		return nil, err
 	}
 	pol, err := chunker.RandomPolynomial()
@@ -179,7 +180,7 @@ func Init(ctx context.Context, fsys filesystem.FS, root, password string) (*Repo
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := r.key.seal(nil, plain)
+	sealed, err := r.key.Seal(nil, plain)
 	if err != nil {
 		return nil, err
 	}
@@ -187,23 +188,23 @@ func Init(ctx context.Context, fsys filesystem.FS, root, password string) (*Repo
 }
 
 func (r *Repository) addKey(ctx context.Context, password string) error {
-	salt := make([]byte, saltSize)
+	salt := make([]byte, seal.SaltSize)
 	if _, err := rand.Read(salt); err != nil {
 		return err
 	}
-	derived, err := derive(password, salt, scryptN, scryptR, scryptP)
+	derived, err := seal.Derive(password, salt, seal.ScryptN, seal.ScryptR, seal.ScryptP)
 	if err != nil {
 		return err
 	}
-	master, err := r.key.marshal()
+	master, err := r.key.Marshal()
 	if err != nil {
 		return err
 	}
-	sealed, err := derived.seal(nil, master)
+	sealed, err := derived.Seal(nil, master)
 	if err != nil {
 		return err
 	}
-	file := keyFile{Created: time.Now(), Hostname: r.fs.Host(), KDF: "scrypt", N: scryptN, R: scryptR, P: scryptP, Salt: salt, Data: sealed}
+	file := keyFile{Created: time.Now(), Hostname: r.fs.Host(), KDF: "scrypt", N: seal.ScryptN, R: seal.ScryptR, P: seal.ScryptP, Salt: salt, Data: sealed}
 	if current, err := user.Current(); err == nil {
 		file.Username = current.Username
 	}
@@ -242,7 +243,7 @@ func Open(ctx context.Context, fsys filesystem.FS, root, password string) (*Repo
 	if r.key == nil {
 		return nil, ErrPassword
 	}
-	plain, err := r.key.open(sealedConfig)
+	plain, err := r.key.Open(sealedConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +256,7 @@ func Open(ctx context.Context, fsys filesystem.FS, root, password string) (*Repo
 	return r, nil
 }
 
-func (r *Repository) tryKey(id ID, password string) (*key, error) {
+func (r *Repository) tryKey(id ID, password string) (*seal.Key, error) {
 	data, err := r.read(r.fileName(keysDir, id))
 	if err != nil {
 		return nil, err
@@ -264,16 +265,16 @@ func (r *Repository) tryKey(id ID, password string) (*key, error) {
 	if err := json.Unmarshal(data, &file); err != nil || file.KDF != "scrypt" {
 		return nil, fmt.Errorf("key %s cannot be read", id.Short())
 	}
-	derived, err := derive(password, file.Salt, file.N, file.R, file.P)
+	derived, err := seal.Derive(password, file.Salt, file.N, file.R, file.P)
 	if err != nil {
 		return nil, err
 	}
-	plain, err := derived.open(file.Data)
+	plain, err := derived.Open(file.Data)
 	if err != nil {
 		return nil, err
 	}
-	master := &key{}
-	if err := json.Unmarshal(plain, master); err != nil || !master.valid() {
+	master := &seal.Key{}
+	if err := json.Unmarshal(plain, master); err != nil || !master.Valid() {
 		return nil, fmt.Errorf("key %s holds no valid master key", id.Short())
 	}
 	return master, nil
@@ -368,7 +369,7 @@ func (r *Repository) saveJSON(ctx context.Context, dir string, document any) (ID
 	if r.cfg.Version >= 2 {
 		plain = r.encoder.EncodeAll(plain, []byte{2})
 	}
-	sealed, err := r.key.seal(nil, plain)
+	sealed, err := r.key.Seal(nil, plain)
 	if err != nil {
 		return ID{}, err
 	}
@@ -385,7 +386,7 @@ func (r *Repository) loadJSON(dir string, id ID, document any) error {
 	if hash(sealed) != id {
 		return fmt.Errorf("%s/%s is damaged: its content does not match its name", dir, id.Short())
 	}
-	plain, err := r.key.open(sealed)
+	plain, err := r.key.Open(sealed)
 	if err != nil {
 		return fmt.Errorf("%s/%s: %w", dir, id.Short(), err)
 	}

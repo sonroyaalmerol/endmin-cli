@@ -1,4 +1,6 @@
-package backup
+// Package seal encrypts and authenticates what a backup repository stores, as
+// restic does: AES-256-CTR with Poly1305-AES, under keys derived by scrypt.
+package seal
 
 import (
 	"crypto/aes"
@@ -17,22 +19,22 @@ import (
 const (
 	ivSize   = aes.BlockSize
 	macSize  = poly1305.TagSize
-	overhead = ivSize + macSize
-	saltSize = 64
+	Overhead = ivSize + macSize
+	SaltSize = 64
 )
 
 // The scrypt parameters of new keys: 64 MiB of memory, a fraction of a
 // second.
 const (
-	scryptN = 1 << 16
-	scryptR = 8
-	scryptP = 1
+	ScryptN = 1 << 16
+	ScryptR = 8
+	ScryptP = 1
 )
 
 var errAuth = errors.New("the data does not match its authentication code: a wrong password, or damaged data")
 
-// key is a pair of keys for AES-256 and Poly1305-AES.
-type key struct {
+// Key is a pair of keys for AES-256 and Poly1305-AES.
+type Key struct {
 	MAC     macKey `json:"mac"`
 	Encrypt []byte `json:"encrypt"`
 
@@ -43,7 +45,7 @@ type key struct {
 	cipherErr error
 }
 
-func (k *key) ciphers() (cipher.Block, cipher.Block, error) {
+func (k *Key) ciphers() (cipher.Block, cipher.Block, error) {
 	k.once.Do(func() {
 		if k.encrypt, k.cipherErr = aes.NewCipher(k.Encrypt); k.cipherErr == nil {
 			k.authorise, k.cipherErr = aes.NewCipher(k.MAC.K)
@@ -57,7 +59,7 @@ type macKey struct {
 	R []byte `json:"r"`
 }
 
-func newKey() (*key, error) {
+func NewKey() (*Key, error) {
 	raw := make([]byte, 64)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, err
@@ -67,15 +69,15 @@ func newKey() (*key, error) {
 
 // keyFrom splits 64 bytes as restic does: the key of AES, then that of the
 // MAC.
-func keyFrom(raw []byte) *key {
-	return &key{Encrypt: raw[:32], MAC: macKey{K: raw[32:48], R: raw[48:64]}}
+func keyFrom(raw []byte) *Key {
+	return &Key{Encrypt: raw[:32], MAC: macKey{K: raw[32:48], R: raw[48:64]}}
 }
 
-func (k *key) valid() bool {
+func (k *Key) Valid() bool {
 	return len(k.Encrypt) == 32 && len(k.MAC.K) == 16 && len(k.MAC.R) == 16
 }
 
-func derive(password string, salt []byte, n, r, p int) (*key, error) {
+func Derive(password string, salt []byte, n, r, p int) (*Key, error) {
 	raw, err := scrypt.Key([]byte(password), salt, n, r, p, 64)
 	if err != nil {
 		return nil, err
@@ -86,7 +88,7 @@ func derive(password string, salt []byte, n, r, p int) (*key, error) {
 // oneTimeKeys hold the key of one MAC; it would escape to the heap for each.
 var oneTimeKeys = sync.Pool{New: func() any { return new([32]byte) }}
 
-func (k *key) mac(nonce, data []byte) [16]byte {
+func (k *Key) mac(nonce, data []byte) [16]byte {
 	one := oneTimeKeys.Get().(*[32]byte)
 	defer oneTimeKeys.Put(one)
 	_, block, err := k.ciphers()
@@ -100,10 +102,10 @@ func (k *key) mac(nonce, data []byte) [16]byte {
 	return tag
 }
 
-// seal appends IV || ciphertext || MAC of plaintext to dst.
-func (k *key) seal(dst, plaintext []byte) ([]byte, error) {
+// Seal appends IV || ciphertext || MAC of plaintext to dst.
+func (k *Key) Seal(dst, plaintext []byte) ([]byte, error) {
 	start := len(dst)
-	dst = slices.Grow(dst, overhead+len(plaintext))[:start+ivSize+len(plaintext)]
+	dst = slices.Grow(dst, Overhead+len(plaintext))[:start+ivSize+len(plaintext)]
 	nonce := dst[start : start+ivSize]
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
@@ -118,10 +120,10 @@ func (k *key) seal(dst, plaintext []byte) ([]byte, error) {
 	return append(dst, tag[:]...), nil
 }
 
-// openInPlace checks IV || ciphertext || MAC and decrypts it where it is;
+// OpenInPlace checks IV || ciphertext || MAC and decrypts it where it is;
 // the plaintext shares sealed's memory.
-func (k *key) openInPlace(sealed []byte) ([]byte, error) {
-	if len(sealed) < overhead {
+func (k *Key) OpenInPlace(sealed []byte) ([]byte, error) {
+	if len(sealed) < Overhead {
 		return nil, errors.New("the data is too short to be encrypted")
 	}
 	nonce, data, tag := sealed[:ivSize], sealed[ivSize:len(sealed)-macSize], sealed[len(sealed)-macSize:]
@@ -137,9 +139,9 @@ func (k *key) openInPlace(sealed []byte) ([]byte, error) {
 	return data, nil
 }
 
-// open checks and decrypts IV || ciphertext || MAC.
-func (k *key) open(sealed []byte) ([]byte, error) {
-	if len(sealed) < overhead {
+// Open checks and decrypts IV || ciphertext || MAC.
+func (k *Key) Open(sealed []byte) ([]byte, error) {
+	if len(sealed) < Overhead {
 		return nil, errors.New("the data is too short to be encrypted")
 	}
 	nonce, data, tag := sealed[:ivSize], sealed[ivSize:len(sealed)-macSize], sealed[len(sealed)-macSize:]
@@ -164,4 +166,4 @@ func hmacEqual(a, b []byte) bool {
 	return len(a) == len(b) && diff == 0
 }
 
-func (k *key) marshal() ([]byte, error) { return json.Marshal(k) }
+func (k *Key) Marshal() ([]byte, error) { return json.Marshal(k) }
