@@ -284,8 +284,8 @@ type Kept struct {
 	Skipped []string
 }
 
-// Something says whether a rollback has anything to put back.
-func (k Kept) Something() bool { return k.Snapshot != "" || len(k.Absent) > 0 }
+// HasRollbackFiles says whether a rollback has anything to put back.
+func (k Kept) HasRollbackFiles() bool { return k.Snapshot != "" || len(k.Absent) > 0 }
 
 func (k Kept) String() string {
 	var parts []string

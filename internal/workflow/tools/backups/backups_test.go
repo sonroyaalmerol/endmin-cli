@@ -95,7 +95,7 @@ func TestTheHarnessKeepsFilesWithoutAPasswordAndPutsThemBack(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(src, "new.txt")); !os.IsNotExist(err) {
 		t.Fatalf("the file the command made is still there: %v", err)
 	}
-	if nothing, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "systemctl restart nginx", "test"); err != nil || nothing.Something() {
+	if nothing, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "systemctl restart nginx", "test"); err != nil || nothing.HasRollbackFiles() {
 		t.Fatalf("a command that changes no file kept %+v, %v", nothing, err)
 	}
 	if text, failed := call(t, keeper, map[string]any{"action": "snapshots"}); failed || !strings.Contains(text, kept.Snapshot[:8]) {

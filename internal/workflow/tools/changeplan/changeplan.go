@@ -328,7 +328,7 @@ func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target rem
 		kept, err = a.deps.Keeper.Keep(ctx, target, profile.Dialect, step.Run, fmt.Sprintf("%s, step %d", plan.Title, i+1))
 	}
 	if err == nil {
-		if kept.Something() || len(kept.Unknown) > 0 {
+		if kept.HasRollbackFiles() || len(kept.Unknown) > 0 {
 			a.audit(plan, i, "kept", kept.String(), remote.Result{}, nil)
 		}
 		return kept, risk.Approved
@@ -378,7 +378,7 @@ func (a *applier) run(ctx context.Context, plan Plan, i int, target remote.Targe
 func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote.Target, done []outcome) string {
 	var undoable []int
 	for i := len(done) - 1; i >= 0; i-- {
-		if strings.TrimSpace(plan.Steps[done[i].step].Rollback) != "" || done[i].kept.Something() {
+		if strings.TrimSpace(plan.Steps[done[i].step].Rollback) != "" || done[i].kept.HasRollbackFiles() {
 			undoable = append(undoable, i)
 		}
 	}
