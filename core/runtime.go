@@ -8,6 +8,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"maps"
@@ -175,6 +176,8 @@ type runtimeManager struct {
 	// exists and other runtimes may start later from a model switch.
 	mu      sync.Mutex
 	onStart func(*agent.Runtime)
+	// scope is where the host files its records, once it exists.
+	scope func() metrics.CallScope
 }
 
 var _ RuntimeManager = (*runtimeManager)(nil)
@@ -402,7 +405,7 @@ func (m *runtimeManager) runtimeEnv(ctx context.Context, provider string) agent.
 		Doer:        m.core.opts.doer,
 		Runner:      m.core.commandRunner(),
 		Logger:      m.core.opts.logger,
-		Metrics:     m.core.metrics,
+		Metrics:     m.recorder(),
 	}
 }
 

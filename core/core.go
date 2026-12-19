@@ -601,6 +601,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		return nil, cleanup(err)
 	}
 	run.host = host
+	rm.setScope(host.liveScope)
 	run.waits = newWaitFold(host.jobs.wasIssued)
 	// The run now exists: from here on runtimes attach as they start, and the
 	// ones already started while workflow.New was opening its first session are
