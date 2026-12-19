@@ -1,4 +1,4 @@
-package e2e_test
+package integration_test
 
 import (
 	"context"
@@ -22,7 +22,7 @@ func TestAgyResearchTurn(t *testing.T) {
 	if !ok {
 		t.Fatal("cannot locate the repository root")
 	}
-	root := filepath.Dir(filepath.Dir(file))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
 	bin := filepath.Join(t.TempDir(), "endmin-cli")
 	build := exec.Command("go", "build", "-o", bin, "./cmd/endmin-cli")
 	build.Dir = root

@@ -130,7 +130,7 @@ On Linux, `task snapshot` uses GoReleaser v2, `sha256sum`, `jq`, `tar` and `unzi
 ```sh
 go test ./...
 go test -tags acpcheck ./...
-ENDMIN_E2E=1 go test ./e2e -run TestAgyResearchTurn -v
+ENDMIN_E2E=1 go test ./core/integration -run TestAgyResearchTurn -v
 ```
 
 Everything builds and runs on Linux, macOS and Windows. The only platform-specific inputs are the shell the `bash` tool starts, the IPC transport between the host and the `mcp-bridge` subcommand, and the process-tree primitives:
