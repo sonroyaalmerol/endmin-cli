@@ -1,6 +1,6 @@
-// Package remotetest fakes targets and a vault for tests of code that runs
+// Package targets fakes targets and a vault for tests of code that runs
 // commands through a remote.Executor.
-package remotetest
+package targets
 
 import (
 	"context"

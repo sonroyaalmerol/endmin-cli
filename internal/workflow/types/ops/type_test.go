@@ -13,9 +13,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote/remotetest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
@@ -55,7 +55,7 @@ func TestThePrimaryModelDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 }
 
 func TestOpsSessionsRefuseTheAgentsOwnShellAndEdits(t *testing.T) {
-	driver, err := ops.New(adapter.Deps{Runner: &remotetest.Host{}, Vault: remotetest.NewVault(nil)})
+	driver, err := ops.New(adapter.Deps{Runner: &targets.Host{}, Vault: targets.NewVault(nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +84,8 @@ func TestTheOpsWorkersRequestsAreScreened(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("OPS_TEST_KEY", "k")
 	driver, err := ops.New(adapter.Deps{
-		Runner: &remotetest.Host{},
-		Vault:  remotetest.NewVault(nil),
+		Runner: &targets.Host{},
+		Vault:  targets.NewVault(nil),
 		ToModel: modelio.NewGate(modelio.Func(func(_ context.Context, in modelio.Input) string {
 			return strings.ReplaceAll(in.Text, "s3cret-value", "{{secret:x}}")
 		})),
@@ -109,8 +109,8 @@ func TestTheOpsWorkersRequestsAreScreened(t *testing.T) {
 const clusterFacts = "os=linux\nuser=me\nsudo=none\nappliance=no\ntools=kubectl \n"
 
 // clusterHost answers kubectl for a cluster run by Argo CD.
-func clusterHost() *remotetest.Host {
-	return &remotetest.Host{Facts: clusterFacts, Respond: func(script string) command.Result {
+func clusterHost() *targets.Host {
+	return &targets.Host{Facts: clusterFacts, Respond: func(script string) command.Result {
 		switch {
 		case strings.Contains(script, "get-contexts"):
 			return command.Result{Stdout: "prod\nstaging\n"}
@@ -130,15 +130,15 @@ func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
 	for _, role := range []spec.Role{spec.Technician, spec.LinuxTechnician, spec.WindowsTechnician, spec.NetworkTechnician, spec.KubernetesTechnician} {
 		roles[role] = []string{"antigravity/" + role.String()}
 	}
-	network := &remotetest.Host{Facts: "os=freebsd\nrelease=OPNsense 26.1\nsudo=root\nappliance=yes\ntools=pfctl \n"}
+	network := &targets.Host{Facts: "os=freebsd\nrelease=OPNsense 26.1\nsudo=root\nappliance=yes\ntools=pfctl \n"}
 	for name, tc := range map[string]struct {
-		host   *remotetest.Host
+		host   *targets.Host
 		params string
 		role   spec.Role
 		notes  []string
 		prompt string
 	}{
-		"a server":             {&remotetest.Host{}, `"targets":["web-2","web-1"]`, spec.LinuxTechnician, []string{"## Linux"}, "Target web-1: Ubuntu"},
+		"a server":             {&targets.Host{}, `"targets":["web-2","web-1"]`, spec.LinuxTechnician, []string{"## Linux"}, "Target web-1: Ubuntu"},
 		"a firewall":           {network, `"targets":["root@fw"]`, spec.NetworkTechnician, []string{"## Firewalls"}, "a network appliance"},
 		"a cluster":            {clusterHost(), `"clusters":[{}]`, spec.KubernetesTechnician, []string{"## Kubernetes"}, "Cluster prod (kubectl context on local): Kubernetes v1.34.1+k3s1. Installed: Argo CD"},
 		"a server and cluster": {clusterHost(), `"targets":["web-1"],"clusters":[{"context":"staging"}]`, spec.Technician, []string{"## Linux", "## Kubernetes"}, "Cluster staging"},
@@ -146,7 +146,7 @@ func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var model string
 			var loop *toolloop.Loop
-			driver, err := ops.New(adapter.Deps{Runner: tc.host, Vault: remotetest.NewVault(nil), Models: spec.ModelConfig{Roles: roles}.Now,
+			driver, err := ops.New(adapter.Deps{Runner: tc.host, Vault: targets.NewVault(nil), Models: spec.ModelConfig{Roles: roles}.Now,
 				AgentLoop: func(_ context.Context, key string, l *toolloop.Loop) (spec.StageOutput, error) {
 					model, loop = key, l
 					return spec.StageOutput{Outcome: spec.OutcomeDone, Markdown: "ok"}, nil
@@ -178,7 +178,7 @@ func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
 }
 
 func TestNoTechnicianStartsOnWhatCannotBeSurveyed(t *testing.T) {
-	driver, err := ops.New(adapter.Deps{Runner: clusterHost(), Vault: remotetest.NewVault(nil),
+	driver, err := ops.New(adapter.Deps{Runner: clusterHost(), Vault: targets.NewVault(nil),
 		Models: spec.ModelConfig{Roles: map[spec.Role][]string{spec.WindowsTechnician: {"antigravity/x"}}}.Now,
 		AgentLoop: func(context.Context, string, *toolloop.Loop) (spec.StageOutput, error) {
 			t.Error("a worker ran")

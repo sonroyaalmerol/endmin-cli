@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote/remotetest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
-func kitOver(host *remotetest.Host) (opstools.Kit, map[string]toolkit.Tool) {
-	kit := opstools.New(opstools.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil))})
+func kitOver(host *targets.Host) (opstools.Kit, map[string]toolkit.Tool) {
+	kit := opstools.New(opstools.Deps{Exec: targets.Executor(host, targets.NewVault(nil))})
 	tools := map[string]toolkit.Tool{}
 	for _, tool := range kit.Tools() {
 		tools[tool.Spec.Name] = tool
@@ -34,7 +34,7 @@ func call(t *testing.T, tool toolkit.Tool, params string) adapter.ToolResult {
 }
 
 func TestExecIntroducesATargetOnceAndRefusesChanges(t *testing.T) {
-	host := &remotetest.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "up 3 days"} }}
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "up 3 days"} }}
 	_, tools := kitOver(host)
 	first := call(t, tools[opstools.ExecName], `{"command":"uptime"}`)
 	if !strings.Contains(first.Text, "Target local: Ubuntu 24.04 LTS") || !strings.Contains(first.Text, "Commands run in POSIX sh") || !strings.Contains(first.Text, "exit 0") || !strings.Contains(first.Text, "up 3 days") {
@@ -51,7 +51,7 @@ func TestExecIntroducesATargetOnceAndRefusesChanges(t *testing.T) {
 }
 
 func TestExecPointsAtTheManualWhenAFlagIsRejected(t *testing.T) {
-	host := &remotetest.Host{Respond: func(string) adapter.Result {
+	host := &targets.Host{Respond: func(string) adapter.Result {
 		return adapter.Result{Code: 1, Stderr: "ss: invalid option -- 'Q'"}
 	}}
 	_, tools := kitOver(host)
@@ -63,7 +63,7 @@ func TestExecPointsAtTheManualWhenAFlagIsRejected(t *testing.T) {
 
 func TestManualIsReadOnTheTargetAndRemembered(t *testing.T) {
 	page := "SS(8)\nNAME\n ss - socket statistics\nOPTIONS\n -t, --tcp\n  Display TCP sockets.\n -l, --listening\n  Display only listening sockets.\n -p, --processes\n  Show process using socket."
-	host := &remotetest.Host{Respond: func(script string) adapter.Result {
+	host := &targets.Host{Respond: func(script string) adapter.Result {
 		if strings.Contains(script, "man 'ss'") {
 			return adapter.Result{Stdout: page}
 		}
@@ -95,7 +95,7 @@ func TestManualIsReadOnTheTargetAndRemembered(t *testing.T) {
 
 func TestKubectlReadBuildsTheCommandAndTrimsJSON(t *testing.T) {
 	pod := `{"kind":"Pod","metadata":{"name":"api-0","managedFields":[{"manager":"kubectl"}],"annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{...}","team":"web"}},"status":{"phase":"Running"}}`
-	host := &remotetest.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: pod} }}
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: pod} }}
 	_, tools := kitOver(host)
 	result := call(t, tools[opstools.KubectlName], `{"verb":"get","resource":"pod","name":"api-0","namespace":"web","context":"prod","output":"json"}`)
 	if !host.Ran(`'kubectl' '--context' 'prod' 'get' 'pod' 'api-0' '--namespace' 'web' '--output' 'json'`) {
@@ -115,10 +115,10 @@ func TestKubectlReadBuildsTheCommandAndTrimsJSON(t *testing.T) {
 }
 
 func TestHTTPCheckReportsOneLine(t *testing.T) {
-	host := &remotetest.Host{Respond: func(script string) adapter.Result {
+	host := &targets.Host{Respond: func(script string) adapter.Result {
 		return adapter.Result{Stdout: "\n@@endmin-http 503 0.120 10.0.0.5 0 \n"}
 	}}
-	kit := opstools.New(opstools.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(map[string]string{"tok": "t0ken-value"}))})
+	kit := opstools.New(opstools.Deps{Exec: targets.Executor(host, targets.NewVault(map[string]string{"tok": "t0ken-value"}))})
 	var check toolkit.Tool
 	for _, tool := range kit.Tools() {
 		if tool.Spec.Name == opstools.HTTPCheckName {
@@ -142,8 +142,8 @@ func TestTargetsListsConcreteSSHHosts(t *testing.T) {
 	if err := os.WriteFile(config, []byte("Host web-1 web-2\n  User deploy\nHost *.internal !bastion\nHost db\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	host := &remotetest.Host{}
-	kit := opstools.New(opstools.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), SSHConfig: config})
+	host := &targets.Host{}
+	kit := opstools.New(opstools.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), SSHConfig: config})
 	var targets toolkit.Tool
 	for _, tool := range kit.Tools() {
 		if tool.Spec.Name == opstools.TargetsName {

@@ -5,14 +5,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote/remotetest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
 )
 
 func TestWaitRepeatsACheckUntilItPasses(t *testing.T) {
 	var runs atomic.Int64
-	host := &remotetest.Host{Respond: func(script string) adapter.Result {
+	host := &targets.Host{Respond: func(script string) adapter.Result {
 		if strings.Contains(script, "is-active") && runs.Add(1) < 2 {
 			return adapter.Result{Code: 3}
 		}
@@ -38,7 +38,7 @@ func TestWaitRepeatsACheckUntilItPasses(t *testing.T) {
 }
 
 func TestExecRefusesToSleep(t *testing.T) {
-	_, tools := kitOver(&remotetest.Host{})
+	_, tools := kitOver(&targets.Host{})
 	for command, refused := range map[string]bool{
 		"sleep 150; uptime":              true,
 		"uptime && sleep 2m":             true,

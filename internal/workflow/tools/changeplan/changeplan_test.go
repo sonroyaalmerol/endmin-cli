@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote/remotetest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
@@ -84,9 +84,9 @@ func threeSteps() changeplan.Plan {
 }
 
 func TestAnApprovedPlanRunsEveryStepAndItsCheckInOrder(t *testing.T) {
-	host := &remotetest.Host{Respond: failing()}
+	host := &targets.Host{Respond: failing()}
 	ui := &approver{choices: []string{apply}}
-	result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: ui}, threeSteps())
+	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
 	if result.IsError || !strings.Contains(result.Text, "Applied 3 of 3") {
 		t.Fatalf("result = %+v", result)
 	}
@@ -107,17 +107,17 @@ func TestAnApprovedPlanRunsEveryStepAndItsCheckInOrder(t *testing.T) {
 }
 
 func TestARejectedPlanChangesNothing(t *testing.T) {
-	host := &remotetest.Host{Respond: failing()}
-	result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: &approver{choices: []string{reject}}}, threeSteps())
+	host := &targets.Host{Respond: failing()}
+	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: &approver{choices: []string{reject}}}, threeSteps())
 	if len(host.Commands()) != 0 || !strings.Contains(result.Text, "did not approve") {
 		t.Fatalf("ran %d commands, result %q", len(host.Commands()), result.Text)
 	}
 }
 
 func TestAFailedCheckStopsThePlanAndRollsBackNewestFirst(t *testing.T) {
-	host := &remotetest.Host{Respond: failing("is-active")}
+	host := &targets.Host{Respond: failing("is-active")}
 	ui := &approver{choices: []string{apply, rollback}}
-	result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: ui}, threeSteps())
+	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
 	if !result.IsError || !strings.Contains(result.Text, "2. reload: FAILED at check, rolled back") || !strings.Contains(result.Text, "3. warm cache: not run") {
 		t.Fatalf("report:\n%s", result.Text)
 	}
@@ -157,9 +157,9 @@ func TestPlansAreRefusedBeforeTheUserSeesThem(t *testing.T) {
 		{"worker gate", changeplan.Deps{Gate: changeplan.WorkerGate}, risky, "too risky for a worker"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			host := &remotetest.Host{Respond: failing()}
+			host := &targets.Host{Respond: failing()}
 			ui := &approver{choices: []string{apply}}
-			tc.deps.Exec, tc.deps.Approver = remotetest.Executor(host, remotetest.NewVault(nil)), ui
+			tc.deps.Exec, tc.deps.Approver = targets.Executor(host, targets.NewVault(nil)), ui
 			result := run(t, tc.deps, tc.plan)
 			if !result.IsError || !strings.Contains(result.Text, tc.want) {
 				t.Fatalf("result = %q, want it to contain %q", result.Text, tc.want)
@@ -193,11 +193,11 @@ func TestRisksCatchTheOperationsAWorkerMustHandUp(t *testing.T) {
 
 func TestTheAuditLogKeepsPlaceholdersNotSecrets(t *testing.T) {
 	dir := t.TempDir()
-	host := &remotetest.Host{Respond: func(script string) adapter.Result { return adapter.Result{Stdout: "token was hunter2-xyz"} }}
-	vault := remotetest.NewVault(map[string]string{"api": "hunter2-xyz"})
+	host := &targets.Host{Respond: func(script string) adapter.Result { return adapter.Result{Stdout: "token was hunter2-xyz"} }}
+	vault := targets.NewVault(map[string]string{"api": "hunter2-xyz"})
 	plan := changeplan.Plan{Title: "rotate", Steps: []changeplan.Step{{Why: "set token", Run: "set-token {{secret:api}}", Check: "check-token"}}}
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	run(t, changeplan.Deps{Exec: remotetest.Executor(host, vault), Approver: &approver{choices: []string{"Apply it"}}, AuditDir: dir, Now: func() time.Time { return now }}, plan)
+	run(t, changeplan.Deps{Exec: targets.Executor(host, vault), Approver: &approver{choices: []string{"Apply it"}}, AuditDir: dir, Now: func() time.Time { return now }}, plan)
 	log, err := os.ReadFile(filepath.Join(dir, "2026-12-15.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -208,9 +208,9 @@ func TestTheAuditLogKeepsPlaceholdersNotSecrets(t *testing.T) {
 }
 
 func TestPlansNeedSomeoneToApprove(t *testing.T) {
-	host := &remotetest.Host{Respond: failing()}
+	host := &targets.Host{Respond: failing()}
 	for _, ui := range []changeplan.Approver{nil, &approver{choices: []string{apply}, headless: true}} {
-		result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: ui}, threeSteps())
+		result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
 		if !result.IsError || len(host.Commands()) != 0 {
 			t.Fatalf("result %q after %d commands", result.Text, len(host.Commands()))
 		}
@@ -218,9 +218,9 @@ func TestPlansNeedSomeoneToApprove(t *testing.T) {
 }
 
 func TestByDefaultTheUserApprovesEveryStepBeforeItRuns(t *testing.T) {
-	host := &remotetest.Host{Respond: failing()}
+	host := &targets.Host{Respond: failing()}
 	ui := &approver{choices: []string{stepByStep, runStep, runRest}}
-	result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: ui}, threeSteps())
+	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
 	if result.IsError || !strings.Contains(result.Text, "Applied 3 of 3") {
 		t.Fatalf("result:\n%s", result.Text)
 	}
@@ -234,9 +234,9 @@ func TestByDefaultTheUserApprovesEveryStepBeforeItRuns(t *testing.T) {
 }
 
 func TestTheUserCanStopAPlanBetweenSteps(t *testing.T) {
-	host := &remotetest.Host{Respond: failing()}
+	host := &targets.Host{Respond: failing()}
 	ui := &approver{choices: []string{stepByStep, runStep, stop}}
-	result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: ui}, threeSteps())
+	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
 	if !strings.Contains(result.Text, "Applied 1 of 3") || !strings.Contains(result.Text, "stopped the plan before step 2") {
 		t.Fatalf("result:\n%s", result.Text)
 	}
@@ -244,8 +244,8 @@ func TestTheUserCanStopAPlanBetweenSteps(t *testing.T) {
 		t.Fatalf("ran %v", host.Commands())
 	}
 	stopFirst := &approver{choices: []string{stepByStep, stop}}
-	host = &remotetest.Host{Respond: failing()}
-	result = run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: stopFirst}, threeSteps())
+	host = &targets.Host{Respond: failing()}
+	result = run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: stopFirst}, threeSteps())
 	if len(host.Commands()) != 0 || !strings.Contains(result.Text, "Applied 0 of 3") {
 		t.Fatalf("stopping before step 1 ran %d commands: %s", len(host.Commands()), result.Text)
 	}
@@ -253,8 +253,8 @@ func TestTheUserCanStopAPlanBetweenSteps(t *testing.T) {
 
 func TestASaferWayStopsThePlanAndKeepsTheModelLooking(t *testing.T) {
 	for _, choices := range [][]string{{risk.Safer}, {stepByStep, risk.Safer}} {
-		host := &remotetest.Host{Respond: failing()}
-		result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: &approver{choices: choices}}, threeSteps())
+		host := &targets.Host{Respond: failing()}
+		result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: &approver{choices: choices}}, threeSteps())
 		if len(host.Commands()) != 0 || !strings.Contains(result.Text, risk.SaferWay) {
 			t.Errorf("%q ran %v and said:\n%s", choices, host.Commands(), result.Text)
 		}
@@ -262,20 +262,20 @@ func TestASaferWayStopsThePlanAndKeepsTheModelLooking(t *testing.T) {
 }
 
 func TestWholePlanApprovalAsksOnce(t *testing.T) {
-	host := &remotetest.Host{Respond: failing()}
+	host := &targets.Host{Respond: failing()}
 	ui := &approver{choices: []string{apply}}
-	run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: ui, Approval: changeplan.ApprovePlan}, threeSteps())
+	run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui, Approval: changeplan.ApprovePlan}, threeSteps())
 	if len(ui.questions) != 1 || !slices.Equal(ui.options[0], []string{apply, reject, risk.Safer}) {
 		t.Fatalf("asked %d times with %v", len(ui.questions), ui.options)
 	}
 }
 
 func TestAOneStepPlanAsksOnce(t *testing.T) {
-	host := &remotetest.Host{Respond: failing()}
+	host := &targets.Host{Respond: failing()}
 	ui := &approver{choices: []string{"Apply it"}}
 	plan := threeSteps()
 	plan.Steps = plan.Steps[:1]
-	result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: ui}, plan)
+	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, plan)
 	if len(ui.questions) != 1 || !strings.Contains(result.Text, "Applied 1 of 1") {
 		t.Fatalf("asked %d times; result:\n%s", len(ui.questions), result.Text)
 	}
@@ -287,7 +287,7 @@ func TestAFailedStepGetsItsFilesBackFromTheBackup(t *testing.T) {
 	if err := os.WriteFile(conf, []byte("port=80\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	host := &remotetest.Host{Respond: func(script string) adapter.Result {
+	host := &targets.Host{Respond: func(script string) adapter.Result {
 		switch {
 		case strings.Contains(script, "sed -i"):
 			// The step does what it says; its check then fails.
@@ -299,8 +299,8 @@ func TestAFailedStepGetsItsFilesBackFromTheBackup(t *testing.T) {
 		}
 		return adapter.Result{Stdout: "ok"}
 	}}
-	vault := remotetest.NewVault(nil)
-	exec := remotetest.Executor(host, vault)
+	vault := targets.NewVault(nil)
+	exec := targets.Executor(host, vault)
 	ui := &approver{choices: []string{"Apply it", rollback}}
 	keeper := backups.NewKeeper(backups.Deps{Exec: exec, Vault: vault, Approver: ui, Default: filepath.Join(t.TempDir(), "backups")})
 	plan := changeplan.Plan{Title: "Move the app to port 81", Steps: []changeplan.Step{
