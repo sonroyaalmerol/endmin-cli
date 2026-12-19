@@ -180,13 +180,19 @@ func (c *Client) seeImages(ctx context.Context, req ChatRequest) []Message {
 	return out
 }
 
+const (
+	contextRequestBytes = 1500
+	contextToolBytes    = 500
+	contextFailureBytes = 400
+)
+
 // imageContext tells the vision model what the image is for: what the user
 // last asked, the text it came with, and the tool call that produced it.
 func imageContext(messages []Message, at int) string {
 	var parts []string
 	for i := at - 1; i >= 0; i-- {
 		if messages[i].Role == "user" && strings.TrimSpace(messages[i].Content) != "" {
-			parts = append(parts, "The user's request: "+clipText(messages[i].Content, 1500))
+			parts = append(parts, "The user's request: "+base.ClipBytes(messages[i].Content, contextRequestBytes))
 			break
 		}
 	}
@@ -195,22 +201,15 @@ func imageContext(messages []Message, at int) string {
 		for i := at - 1; i >= 0; i-- {
 			for _, call := range messages[i].ToolCalls {
 				if call.ID == m.ToolCallID {
-					parts = append(parts, fmt.Sprintf("The image is the result of the tool call %s %s.", call.Name, clipText(call.Arguments, 500)))
+					parts = append(parts, fmt.Sprintf("The image is the result of the tool call %s %s.", call.Name, base.ClipBytes(call.Arguments, contextToolBytes)))
 				}
 			}
 		}
 	}
 	if text := strings.TrimSpace(m.Content); text != "" {
-		parts = append(parts, "It came with this text: "+clipText(text, 1500))
+		parts = append(parts, "It came with this text: "+base.ClipBytes(text, contextRequestBytes))
 	}
 	return strings.Join(parts, "\n")
-}
-
-func clipText(text string, size int) string {
-	if len(text) <= size {
-		return text
-	}
-	return base.Head(text, size) + "…"
 }
 
 // describe is what img shows, from the first vision model that can say.
@@ -245,7 +244,7 @@ func (c *Client) describe(ctx context.Context, img Image, focus string) string {
 		descriptions.Store(img.Hash(), text)
 		return text
 	}
-	return "an image is here, but no vision model could describe it (" + clipText(strings.Join(failures, "; "), 400) + ")"
+	return "an image is here, but no vision model could describe it (" + base.ClipBytes(strings.Join(failures, "; "), contextFailureBytes) + ")"
 }
 
 // withSight replaces the images of a request with descriptions when its

@@ -35,7 +35,7 @@ func (h *Host) handover(ctx context.Context) string {
 			parts = append(parts, text)
 		}
 	}
-	return clipBytes(strings.Join(parts, "\n\n"), handoverBudget)
+	return base.ClipBytes(strings.Join(parts, "\n\n"), handoverBudget)
 }
 
 // shipping are the files that say how a project is built, packaged and

@@ -47,6 +47,7 @@ const (
 	awayQuestion  = 24 << 10
 	awayReply     = 2000
 	awayTitleClip = 90
+	awayRequest   = requestBudget * 4
 )
 
 var awaySchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["reason","choice"],"properties":{"reason":{"type":"string","description":"Why, in one sentence, for the user to read later"},"choice":{"type":"integer","description":"The number of the option you choose"}}}`)
@@ -361,10 +362,10 @@ func (h *Host) askPrimary(ctx context.Context, request uiRequest) (choice int, r
 		text.Add("<session>\nWhat the user asked and what you answered so far, oldest first:\n" + said + "</session>\n\n")
 	}
 	if asked := h.lastRequest.Load(); asked != nil {
-		text.Add("<request>\n" + clipBytes(asked.text, requestBudget*4) + "\n</request>\n\n")
+		text.Add("<request>\n" + base.ClipBytes(asked.text, awayRequest) + "\n</request>\n\n")
 	}
 	text.Addf("The user accepts up to %s risk while they are away, which the harness has checked this question against.\n\n", h.awayLimit())
-	text.Add("<question>\n" + clipBytes(request.Title, awayQuestion) + "\n</question>\n\nThe options:\n")
+	text.Add("<question>\n" + base.ClipBytes(request.Title, awayQuestion) + "\n</question>\n\nThe options:\n")
 	for i, option := range request.Options {
 		text.Addf("%d. %s\n", i+1, option)
 	}
@@ -433,7 +434,7 @@ func (h *Host) decidePermission(ctx context.Context, req agent.PermissionRequest
 
 func (h *Host) allowsTool(ctx context.Context, call acp.ToolCallUpdate) bool {
 	const allow, refuse = "Allow it", "Refuse it"
-	title := fmt.Sprintf("The agent wants to use a tool (%s): %s\n\n%s", call.Kind, call.Title, clipBytes(string(call.RawInput), awayQuestion/2))
+	title := fmt.Sprintf("The agent wants to use a tool (%s): %s\n\n%s", call.Kind, call.Title, base.ClipBytes(string(call.RawInput), awayQuestion/2))
 	level := risk.Medium
 	if call.Kind == acp.ToolKindDelete {
 		level = risk.High

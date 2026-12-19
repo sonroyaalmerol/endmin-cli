@@ -120,7 +120,7 @@ func (l *listener) hear(text string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.heard) < heardMessages {
-		l.heard = append(l.heard, clipBytes(text, heardBytes))
+		l.heard = append(l.heard, base.ClipBytes(text, heardBytes))
 	}
 }
 
@@ -307,7 +307,7 @@ func (h *Host) keep(plan learnPlan) error {
 		h.Notify(LevelInfo, fmt.Sprintf(forgottenFmt, scopeTitle(one.Scope), one.Name))
 	}
 	for _, one := range plan.Remember[:min(len(plan.Remember), learnedItems)] {
-		name, content := memory.Slug(one.Name), clipBytes(base.OneLine(one.Content), learnedBytes)
+		name, content := memory.Slug(one.Name), base.ClipBytes(base.OneLine(one.Content), learnedBytes)
 		if name == "" || content == "" || !memory.KnownCategory(one.Category) || one.Scope != memory.ScopeUser && one.Scope != memory.ScopeRepo {
 			continue
 		}

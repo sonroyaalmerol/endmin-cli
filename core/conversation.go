@@ -44,7 +44,7 @@ func (c *conversation) asked(request string) {
 	if len(c.exchanges) == keptExchanges {
 		c.exchanges = append(c.exchanges[:0], c.exchanges[1:]...)
 	}
-	c.exchanges = append(c.exchanges, exchange{request: clipBytes(strings.TrimSpace(request), requestBudget)})
+	c.exchanges = append(c.exchanges, exchange{request: base.ClipBytes(strings.TrimSpace(request), requestBudget)})
 }
 
 // said adds a piece of the model's answer.
@@ -68,7 +68,7 @@ func (c *conversation) flush() {
 		return
 	}
 	last := &c.exchanges[len(c.exchanges)-1]
-	last.reply = strings.TrimSpace(clipBytes(last.reply+string(c.reply), replyBudget))
+	last.reply = strings.TrimSpace(base.ClipBytes(last.reply+string(c.reply), replyBudget))
 	c.reply = c.reply[:0]
 }
 
@@ -94,14 +94,6 @@ func (c *conversation) render() string {
 	}
 	slices.Reverse(parts)
 	return strings.Join(parts, "")
-}
-
-// clipBytes keeps at most size bytes of text, on a rune boundary.
-func clipBytes(text string, size int) string {
-	if len(text) <= size {
-		return text
-	}
-	return base.Head(text, size) + "…"
 }
 
 // carriedText is the conversation the session started with after a workflow

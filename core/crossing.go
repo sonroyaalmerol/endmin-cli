@@ -7,6 +7,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"slices"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
@@ -138,7 +139,7 @@ func (g *guestDriver) withContext(ctx context.Context, params json.RawMessage) j
 	if known == "" {
 		return params
 	}
-	args["task"] = fmt.Sprintf(lentContextFmt, task, g.from, clipBytes(known, handoverBudget), g.from)
+	args["task"] = fmt.Sprintf(lentContextFmt, task, g.from, base.ClipBytes(known, handoverBudget), g.from)
 	if out, err := json.Marshal(args); err == nil {
 		return out
 	}
