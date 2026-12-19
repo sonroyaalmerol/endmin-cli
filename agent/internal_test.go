@@ -487,20 +487,16 @@ func TestSliceLinesMatchesSplitJoin(t *testing.T) {
 		for _, line := range lines {
 			for _, limit := range limits {
 				want := referenceSliceLines(content, line, limit)
-				if limit != nil && *limit >= 0 {
-					streamed, err := readLines(strings.NewReader(content), line, *limit)
-					if err != nil || streamed != want {
-						t.Fatalf("streamed lines %v %v: got %q, %v, want %q", showPtr(line), showPtr(limit), streamed, err, want)
-					}
-				}
 				got := sliceLines(content, line, limit)
 				if got != want {
 					t.Fatalf("content=%q line=%v limit=%v got=%q want=%q", content, showPtr(line), showPtr(limit), got, want)
 				}
-				if len(want) > 0 && len(got) > 0 {
-					if got[0] != want[0] || got[len(got)-1] != want[len(want)-1] {
-						t.Fatalf("content=%q line=%v limit=%v boundaries differ", content, showPtr(line), showPtr(limit))
-					}
+				if limit == nil || *limit < 0 {
+					continue
+				}
+				streamed, err := readLines(strings.NewReader(content), line, *limit)
+				if err != nil || streamed != want {
+					t.Fatalf("streamed lines %v %v: got %q, %v, want %q", showPtr(line), showPtr(limit), streamed, err, want)
 				}
 			}
 		}
