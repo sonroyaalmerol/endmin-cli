@@ -185,11 +185,11 @@ type imageInfo struct{ digest, source, created string }
 // inspect reads what an image says about itself: its labels, or the
 // annotations of its manifest.
 func (c *Client) inspect(ctx context.Context, repo *registry.Repo, tag string) (imageInfo, error) {
-	data, digest, err := repo.Manifest(ctx, tag, ociIndex, dockerIndex, ociManifest, dockerManifest)
+	manifestBytes, digest, err := repo.Manifest(ctx, tag, ociIndex, dockerIndex, ociManifest, dockerManifest)
 	if err != nil {
 		return imageInfo{}, err
 	}
-	info := imageInfo{digest: digest}
+	image := imageInfo{digest: digest}
 	type build struct {
 		Digest   string `json:"digest"`
 		Platform struct {
@@ -205,26 +205,27 @@ func (c *Client) inspect(ctx context.Context, repo *registry.Repo, tag string) (
 		} `json:"config"`
 	}
 	var m manifest
-	if err := json.Unmarshal(data, &m); err != nil {
-		return info, err
+	if err := json.Unmarshal(manifestBytes, &m); err != nil {
+		return image, err
 	}
-	info.take(m.Annotations)
+	image.take(m.Annotations)
 	if len(m.Manifests) > 0 {
 		at := slices.IndexFunc(m.Manifests, func(b build) bool { return b.Platform.OS == "linux" && b.Platform.Architecture == "amd64" })
-		if data, _, err = repo.Manifest(ctx, m.Manifests[max(at, 0)].Digest, ociManifest, dockerManifest); err != nil {
-			return info, nil
+		if manifestBytes, _, err = repo.Manifest(ctx, m.Manifests[max(at, 0)].Digest, ociManifest, dockerManifest); err != nil {
+			return image, nil
 		}
 		m = manifest{}
-		if json.Unmarshal(data, &m) != nil {
-			return info, nil
+		if json.Unmarshal(manifestBytes, &m) != nil {
+			return image, nil
 		}
-		info.take(m.Annotations)
+		image.take(m.Annotations)
 	}
 	if m.Config.Digest == "" {
-		return info, nil
+		return image, nil
 	}
-	if data, err = repo.Blob(ctx, m.Config.Digest); err != nil {
-		return info, nil
+	configBytes, err := repo.Blob(ctx, m.Config.Digest)
+	if err != nil {
+		return image, nil
 	}
 	var config struct {
 		Created string `json:"created"`
@@ -232,17 +233,17 @@ func (c *Client) inspect(ctx context.Context, repo *registry.Repo, tag string) (
 			Labels map[string]string `json:"Labels"`
 		} `json:"config"`
 	}
-	if json.Unmarshal(data, &config) == nil {
-		info.take(config.Config.Labels)
-		if info.created == "" {
-			info.created = config.Created
+	if json.Unmarshal(configBytes, &config) == nil {
+		image.take(config.Config.Labels)
+		if image.created == "" {
+			image.created = config.Created
 		}
 	}
 	// Reproducible builds carry a date that means nothing.
-	if strings.HasPrefix(info.created, "19") || strings.HasPrefix(info.created, "0001") {
-		info.created = ""
+	if strings.HasPrefix(image.created, "19") || strings.HasPrefix(image.created, "0001") {
+		image.created = ""
 	}
-	return info, nil
+	return image, nil
 }
 
 func (i *imageInfo) take(labels map[string]string) {

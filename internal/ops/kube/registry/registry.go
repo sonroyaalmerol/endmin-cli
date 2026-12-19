@@ -58,14 +58,14 @@ func (r *Repo) With(client *http.Client) *Repo {
 // Manifest reads the manifest of a tag or digest, of one of the media types
 // in accept, and the digest the registry gives it.
 func (r *Repo) Manifest(ctx context.Context, reference string, accept ...string) ([]byte, string, error) {
-	data, header, err := r.read(ctx, "https://"+r.Host+"/v2/"+r.Path+"/manifests/"+reference, accept...)
-	return data, header.Get("Docker-Content-Digest"), err
+	manifestBytes, header, err := r.read(ctx, "https://"+r.Host+"/v2/"+r.Path+"/manifests/"+reference, accept...)
+	return manifestBytes, header.Get("Docker-Content-Digest"), err
 }
 
 // Blob reads a blob.
 func (r *Repo) Blob(ctx context.Context, digest string) ([]byte, error) {
-	data, _, err := r.read(ctx, "https://"+r.Host+"/v2/"+r.Path+"/blobs/"+digest)
-	return data, err
+	blob, _, err := r.read(ctx, "https://"+r.Host+"/v2/"+r.Path+"/blobs/"+digest)
+	return blob, err
 }
 
 var nextLink = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="?next"?`)
@@ -79,14 +79,14 @@ func (r *Repo) Tags(ctx context.Context) (tags []string, more bool, err error) {
 	}
 	at := root
 	for range maxPages {
-		data, header, err := r.read(ctx, at.String())
+		pageBytes, header, err := r.read(ctx, at.String())
 		if err != nil {
 			return nil, false, err
 		}
 		var page struct {
 			Tags []string `json:"tags"`
 		}
-		if err := json.Unmarshal(data, &page); err != nil {
+		if err := json.Unmarshal(pageBytes, &page); err != nil {
 			return nil, false, err
 		}
 		tags = append(tags, page.Tags...)
