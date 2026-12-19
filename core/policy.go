@@ -532,14 +532,13 @@ func (h *Host) observe(event agent.Event) {
 		return
 	}
 	name, _ := canonicalCall(call)
-	h.recordEvent(metrics.EventPolicyBlock, name, decision.Reason)
-	h.emit(EventPolicyViolation, event.SessionID, PolicyViolation{ToolCall: call, Reason: decision.Reason})
-	if h.opts.BypassToolGuard {
-		return
+	if !h.opts.BypassToolGuard {
+		h.queue.setViolation()
+		h.blockNotice(event.SessionID, name, decision.Reason)
+		h.spawn(h.cancelTurn)
 	}
-	h.queue.setViolation()
-	h.blockNotice(event.SessionID, name, decision.Reason)
-	h.spawn(h.cancelTurn)
+	h.emit(EventPolicyViolation, event.SessionID, PolicyViolation{ToolCall: call, Reason: decision.Reason})
+	h.recordEvent(metrics.EventPolicyBlock, name, decision.Reason)
 }
 
 // apiSession says whether the session's active backend speaks the HTTP model

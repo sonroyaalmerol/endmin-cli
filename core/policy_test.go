@@ -203,7 +203,7 @@ func TestGuardRecovery(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.Events = sink })
 	host := f.host
 	f.fake.SetScript(testkit.Script{
-		Delay: 5 * time.Millisecond,
+		Delay: 30 * time.Second,
 		ToolCalls: []acp.ToolCall{
 			{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress, Locations: []acp.ToolCallLocation{{Path: "main.go"}}},
 		},
