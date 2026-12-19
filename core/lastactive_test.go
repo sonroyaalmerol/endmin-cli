@@ -11,12 +11,12 @@ func TestARestoredRunIsActiveWhenItLastWorkedNotWhenItWasRestored(t *testing.T) 
 	worked := time.Date(2026, 12, 17, 20, 12, 0, 0, time.UTC)
 	restored := worked.Add(26 * time.Hour)
 	r := &Run{info: RunInfo{Started: worked.Add(-time.Hour)}}
-	r.seed([]Event{
+	r.seed(historyRead{events: []Event{
 		{Type: string(EventUserMessage), Time: worked.Add(-time.Minute), Seq: 1},
 		{Type: string(agent.EventTurnEnd), Time: worked, Seq: 2},
 		{Type: "session_start", Time: restored, Seq: 3},
 		{Type: "model_update", Time: restored, Seq: 4},
-	})
+	}, seq: 4, lastActive: worked})
 	if got := r.LastActive(); !got.Equal(worked) {
 		t.Fatalf("LastActive = %v, want %v", got, worked)
 	}

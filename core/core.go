@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -278,12 +279,15 @@ type Run struct {
 	// histMu orders recording and publishing, so Attach misses nothing.
 	// log keeps the run on disk; unkept are the events published before it
 	// did.
-	log     *runLog
-	unkept  []Event
-	histMu  sync.Mutex
-	history []Event
-	stretch []byte
-	seq     uint64
+	log          *runLog
+	metaDirty    atomic.Bool
+	unkept       []Event
+	histMu       sync.Mutex
+	history      []Event
+	historyBytes int
+	stretch      []byte
+	seq          uint64
+	lastActive   time.Time
 
 	wg sync.WaitGroup
 
@@ -449,7 +453,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		run.id = restore.meta.ID
 		run.info = restore.meta.Info
 		run.title = restore.meta.Title
-		run.seed(restore.events)
+		run.seed(restore.history)
 	}
 	cleanup := func(cause error) error {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)

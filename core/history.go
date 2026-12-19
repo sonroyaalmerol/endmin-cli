@@ -8,8 +8,15 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
+)
+
+const (
+	historyMaxEvents = 2000
+	historyMaxBytes  = 4 << 20
+	eventBaseBytes   = 64
 )
 
 // RunInfo says what a run was started for, so a frontend that did not start
@@ -41,9 +48,10 @@ func (r *Run) Info() RunInfo {
 	return r.info
 }
 
-// Attach returns every event the run published so far and a subscription to
-// the ones it publishes next, with none lost or repeated in between: what a
-// frontend needs to draw a run it did not watch from the start.
+// Attach returns the recent tail of events the run published, kept within the
+// in-memory history budget, and a subscription to the ones it publishes next,
+// with none lost or repeated in between: what a frontend needs to draw a run
+// it did not watch from the start.
 func (r *Run) Attach() ([]Event, *Subscription) {
 	r.histMu.Lock()
 	defer r.histMu.Unlock()
@@ -54,32 +62,136 @@ func (r *Run) Attach() ([]Event, *Subscription) {
 	return events, r.bus.SubscribeStream()
 }
 
-// record keeps event for Attach. Text streamed in pieces is kept as one
-// event per stretch, which replays the same; the stretch still growing is
-// r.stretch, so adding a piece copies only the piece.
+// record keeps event in the run's in-memory history tail for Attach and drops
+// the oldest events past the memory budget. Text streamed in pieces is kept
+// as one event per stretch, which replays the same; the stretch still growing
+// is r.stretch, so adding a piece copies only the piece.
 func (r *Run) record(event Event) {
+	if startsActivity(event.Type) {
+		r.lastActive = event.Time
+	}
 	text, streamed := streamedText(event)
 	if n := len(r.history); n > 0 && streamed && len(r.stretch) > 0 {
 		last := r.history[n-1]
 		if last.Type == event.Type && last.SessionID == event.SessionID {
 			r.stretch = append(r.stretch, text...)
+			r.historyBytes += len(text)
 			r.history[n-1].Seq = event.Seq
+			r.trimHistory()
 			return
 		}
 	}
 	r.closeStretch()
 	r.history = append(r.history, event)
+	r.historyBytes += eventBytes(event)
 	if streamed {
 		r.stretch = append(r.stretch, text...)
 	}
+	r.trimHistory()
+}
+
+func (r *Run) trimHistory() {
+	r.history = trimEvents(r.history, &r.historyBytes)
 }
 
 func (r *Run) closeStretch() {
 	if len(r.stretch) == 0 {
 		return
 	}
-	r.history[len(r.history)-1].Data = agent.TextChunk{Content: acp.TextBlock(string(r.stretch))}
+	n := len(r.history)
+	last := r.history[n-1]
+	before := eventBytes(last)
+	first, _ := streamedText(last)
+	last.Data = agent.TextChunk{Content: acp.TextBlock(string(r.stretch))}
+	r.history[n-1] = last
+	r.historyBytes += eventBytes(last) - before - (len(r.stretch) - len(first))
 	r.stretch = r.stretch[:0]
+}
+
+func startsActivity(kind string) bool {
+	switch EventType(kind) {
+	case agent.EventTurnStart, agent.EventTurnEnd, EventUserMessage:
+		return true
+	}
+	return false
+}
+
+func trimEvents(events []Event, bytes *int) []Event {
+	drop := 0
+	for len(events)-drop > 1 && (len(events)-drop > historyMaxEvents || *bytes > historyMaxBytes) {
+		*bytes -= eventBytes(events[drop])
+		events[drop] = Event{}
+		drop++
+	}
+	if drop == 0 {
+		return events
+	}
+	live := len(events) - drop
+	if drop > live {
+		return append([]Event(nil), events[drop:]...)
+	}
+	copy(events, events[drop:])
+	clear(events[live:])
+	return events[:live]
+}
+
+func eventBytes(event Event) int {
+	n := eventBaseBytes + len(event.Type) + len(event.SessionID)
+	switch data := event.Data.(type) {
+	case acp.ToolCallUpdate:
+		n += toolCallBytes(data)
+	case agent.TextChunk:
+		n += contentBlockBytes(data.Content)
+	case worker.Activity:
+		n += len(data.Worker) + len(data.Label) + len(data.Model) + len(data.Summary)
+		n += len(data.Kind) + len(data.ID) + len(data.Name) + len(data.Text)
+	case uiWidget:
+		n += len(data.Key)
+		for _, line := range data.Lines {
+			n += len(line)
+		}
+	case cbor.Raw:
+		n += len(data)
+	case ToolImagesData:
+		n += len(data.Tool) + imageBytes(data.Images)
+	case UserImagesData:
+		n += imageBytes(data.Images)
+	}
+	return n
+}
+
+func imageBytes(images []ImageData) int {
+	n := 0
+	for _, img := range images {
+		n += len(img.MediaType) + len(img.Data)
+	}
+	return n
+}
+
+func toolCallBytes(call acp.ToolCallUpdate) int {
+	n := len(call.ToolCallID) + len(call.Title) + len(call.Name) + len(call.Kind) + len(call.Status)
+	n += len(call.RawInput) + len(call.RawOutput)
+	for _, content := range call.Content {
+		n += len(content.Type) + len(content.Path) + len(content.NewText)
+		if content.OldText != nil {
+			n += len(*content.OldText)
+		}
+		if content.Content != nil {
+			n += contentBlockBytes(*content.Content)
+		}
+	}
+	for _, loc := range call.Locations {
+		n += len(loc.Path)
+	}
+	return n
+}
+
+func contentBlockBytes(block acp.ContentBlock) int {
+	n := len(block.Type) + len(block.Text) + len(block.Data) + len(block.MimeType) + len(block.URI) + len(block.Name)
+	if block.Resource != nil {
+		n += len(block.Resource.URI) + len(block.Resource.MimeType) + len(block.Resource.Text) + len(block.Resource.Blob)
+	}
+	return n
 }
 
 func streamedText(event Event) (string, bool) {

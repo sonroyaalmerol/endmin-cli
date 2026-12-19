@@ -82,6 +82,7 @@ type runLog struct {
 	// histMu guards them.
 	pending []Event
 	meta    []byte
+	live    bool
 	stop    chan struct{}
 }
 
@@ -99,7 +100,8 @@ func (r *Run) keep(pin string) error {
 	if err != nil {
 		return err
 	}
-	log := &runLog{dir: dir, file: file, pin: pin, stop: make(chan struct{})}
+	log := &runLog{dir: dir, file: file, pin: pin, live: true, stop: make(chan struct{})}
+	r.metaDirty.Store(true)
 	r.histMu.Lock()
 	// What happened before the run was kept goes first.
 	log.pending = r.unkept
@@ -137,6 +139,9 @@ func (r *Run) flush(log *runLog, live bool) error {
 	events := log.pending
 	log.pending = nil
 	r.histMu.Unlock()
+	if len(events) == 0 && !r.metaDirty.Load() && log.live == live {
+		return nil
+	}
 	var buf []byte
 	for _, event := range events {
 		data, err := cbor.Marshal(event)
@@ -151,7 +156,13 @@ func (r *Run) flush(log *runLog, live bool) error {
 			return err
 		}
 	}
-	return r.saveMeta(log, live)
+	log.live = live
+	r.metaDirty.Store(false)
+	if err := r.saveMeta(log, live); err != nil {
+		r.metaDirty.Store(true)
+		return err
+	}
+	return nil
 }
 
 func (r *Run) saveMeta(log *runLog, live bool) error {
@@ -169,13 +180,16 @@ func (r *Run) saveMeta(log *runLog, live bool) error {
 	if bytes.Equal(data, log.meta) {
 		return nil
 	}
-	log.meta = data
 	meta.Updated = time.Now()
 	stamped, err := cbor.Marshal(meta)
 	if err != nil {
 		return err
 	}
-	return base.WriteFileAtomic(filepath.Join(log.dir, metaFile), stamped, 0o600)
+	if err := base.WriteFileAtomic(filepath.Join(log.dir, metaFile), stamped, 0o600); err != nil {
+		return err
+	}
+	log.meta = data
+	return nil
 }
 
 // unkeep ends writing run to disk; live says it goes on in a later process.
@@ -204,9 +218,14 @@ func (r *Run) Title() string {
 
 // SetTitle names the run.
 func (r *Run) SetTitle(title string) {
+	title = strings.TrimSpace(title)
 	r.mu.Lock()
-	r.title = strings.TrimSpace(title)
+	changed := r.title != title
+	r.title = title
 	r.mu.Unlock()
+	if changed {
+		r.metaDirty.Store(true)
+	}
 }
 
 // LastActive is when the run last worked or heard from the user. What a run
@@ -215,11 +234,8 @@ func (r *Run) SetTitle(title string) {
 func (r *Run) LastActive() time.Time {
 	r.histMu.Lock()
 	defer r.histMu.Unlock()
-	for i := len(r.history) - 1; i >= 0; i-- {
-		switch EventType(r.history[i].Type) {
-		case agent.EventTurnStart, agent.EventTurnEnd, EventUserMessage:
-			return r.history[i].Time
-		}
+	if !r.lastActive.IsZero() {
+		return r.lastActive
 	}
 	return r.info.Started
 }
@@ -246,13 +262,19 @@ type storedEvent struct {
 	Seq       uint64    `json:"seq,omitempty"`
 }
 
-func readEvents(dir string) ([]Event, error) {
+type historyRead struct {
+	events     []Event
+	seq        uint64
+	lastActive time.Time
+}
+
+func readEvents(dir string) (historyRead, error) {
 	file, err := os.Open(filepath.Join(dir, eventsFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return historyRead{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return historyRead{}, err
 	}
 	defer func() {
 		if closeErr := file.Close(); closeErr != nil {
@@ -260,7 +282,8 @@ func readEvents(dir string) ([]Event, error) {
 		}
 	}()
 	dec := cbor.NewDecoder(bufio.NewReader(file))
-	var out []Event
+	var out historyRead
+	totalBytes := 0
 	for {
 		var kept storedEvent
 		if err := dec.Decode(&kept); err != nil {
@@ -274,7 +297,15 @@ func readEvents(dir string) ([]Event, error) {
 		if len(kept.Data) > 0 {
 			event.Data = kept.Data
 		}
-		out = append(out, event)
+		if event.Seq > out.seq {
+			out.seq = event.Seq
+		}
+		if startsActivity(event.Type) {
+			out.lastActive = event.Time
+		}
+		out.events = append(out.events, event)
+		totalBytes += eventBytes(event)
+		out.events = trimEvents(out.events, &totalBytes)
 	}
 }
 
@@ -328,7 +359,7 @@ func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	events, err := readEvents(dir)
+	history, err := readEvents(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +379,7 @@ func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
 			WorkflowType: cp.WorkflowType,
 		},
 	}
-	return c.startRun(ctx, task, &restoring{meta: meta, events: events})
+	return c.startRun(ctx, task, &restoring{meta: meta, history: history})
 }
 
 // RestoreLive restores every kept run that was going on when the process
@@ -388,19 +419,22 @@ func (c *Core) ForgetRun(id string) error {
 
 // restoring is a kept run being started again.
 type restoring struct {
-	meta   runMeta
-	events []Event
+	meta    runMeta
+	history historyRead
 }
 
 // seed gives a restored run what it published before.
-func (r *Run) seed(events []Event) {
+func (r *Run) seed(history historyRead) {
 	r.histMu.Lock()
 	defer r.histMu.Unlock()
-	for _, event := range events {
-		if event.Seq > r.seq {
-			r.seq = event.Seq
-		}
+	if history.seq > r.seq {
+		r.seq = history.seq
+	}
+	for _, event := range history.events {
 		r.record(event)
+	}
+	if !history.lastActive.IsZero() {
+		r.lastActive = history.lastActive
 	}
 }
 
