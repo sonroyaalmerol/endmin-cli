@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
@@ -355,7 +357,7 @@ type Host struct {
 	installingSkills atomic.Bool
 	// recalling is set while /memory is open.
 	recalling atomic.Bool
-	listener  listener
+	listener  learning.Listener
 	// files is what the session's model saw of the files.
 	files atomic.Pointer[edit.Ledger]
 	// guide is the user's guidance for every model of the session.

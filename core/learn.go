@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
@@ -29,11 +29,9 @@ const (
 	// LearnSetting turns the listening off.
 	LearnSetting = "memory.learn"
 
-	heardBytes    = 4 << 10 // of one message
-	heardMessages = 8       // of one turn
-	learnedItems  = 5       // from one turn
-	learnedBytes  = 320     // of one memory
-	learnTokens   = 2000
+	learnedItems = 5   // from one turn
+	learnedBytes = 320 // of one memory
+	learnTokens  = 2000
 	// learnedSure is how sure the decision model has to be of a memory.
 	learnedSure = 0.5
 	// knownSure is how sure it has to be that a memory says nothing new.
@@ -43,124 +41,23 @@ const (
 	forgottenFmt = "Forgotten for %s: %s"
 )
 
-// learnSystem is what decides between the two scopes; there are no others.
-var learnSystem = prompt.New("core/learnSystem", `You keep the long-term memory of a coding and operations assistant. From what the user just said, write down what they would otherwise have to say again in a later session.
-
-Keep:
-- how they want things done, and what they do not want
-- their taste, as their adjustments show it: when they change, reject or pick between things that were made, write what they prefer over what. "That padding is too big, make it tighter" shows that they prefer compact layouts
-- a correction of how the assistant works
-- a decision that binds later work, with its reason when they gave one
-- a fact about their systems or setup that the project's files do not tell
-
-Leave out:
-- the task itself, bug reports, and wishes that are over once they are done
-- what the project's code, Git history or documents say
-- general knowledge that any expert has
-- what their words do not show: never go further than one step from them
-- passwords, keys and other secrets
-
-Most messages hold nothing to keep: answer with empty lists then. Few good memories are worth more than many.
-
-Each memory has a scope. Ask: if the user opened an unrelated project tomorrow, should the assistant still act on this?
-- Yes: "user". Their taste, their way of working, and the systems they run: machines, hosts, clusters and accounts, which belong to them and not to one folder.
-- No, or it is not clear: "repo". This project's code, conventions, design and releases. What they say about "this", "our" or "the" code or tool is about the project.
-
-Each memory has one category:
-{{memoryCategories}}
-Write each memory as one or {{lit "two"}} short sentences that make sense without the conversation, on one matter only. Its name is {{lit "two to four"}} lowercase words joined by dashes that say the matter, such as commit-messages.
-When an existing memory is on the same matter, reuse its name and scope and write what holds now, all of it in those one or {{lit "two"}} sentences. Never write a second memory on a matter. List under "forget" only existing memories the user took back.
-
-Reply with JSON only: {"remember":[{"scope":"user"|"repo","category":"...","name":"...","content":"..."}],"forget":[{"scope":"user"|"repo","name":"..."}]}`)
-
-func categoryList() string {
-	out := ""
-	for _, c := range memory.Categories {
-		out += "- \"" + c.Name + "\": " + c.About + "\n"
-	}
-	return out
-}
-
-func categoryNames() []string {
-	out := make([]string, len(memory.Categories))
-	for i, c := range memory.Categories {
-		out[i] = c.Name
-	}
-	return out
-}
-
-var learnSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["remember","forget"],"properties":{` +
-	`"remember":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["scope","category","name","content"],"properties":{"scope":{"type":"string","enum":["user","repo"]},"category":{"type":"string","enum":["` + strings.Join(categoryNames(), `","`) + `"]},"name":{"type":"string"},"content":{"type":"string"}}}},` +
-	`"forget":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["scope","name"],"properties":{"scope":{"type":"string","enum":["user","repo"]},"name":{"type":"string"}}}}}}`)
-
-var (
-	// cues are how people say that something is meant to last, also within a
-	// task.
-	cues = regexp.MustCompile(`(?i)\b(always|never|from now on|in (the )?future|going forward|every time|by default|prefer|remember|don'?t|do not|stop \w+ing|make sure|should(n'?t)?|must(n'?t)?|i (want|like|hate|expect|need)|we (use|never|always)|instead|rather|too \w+|looks?|feels?|better|like (this|that|before))\b`)
-	// passing is a question, or a task that says nothing beside it.
-	passing = regexp.MustCompile(`(?is)^\W*((ok(ay)?|yes|yeah|now|then|and|also|please|can you|could you|let'?s)\b\W*)*((what|why|how|when|where|who|which|is|are|does|do|did|can|could|will|was|were)\b|(add|apply|build|bump|change|check|clean|continue|create|debug|delete|deploy|do it|explain|find|finish|fix|go (on|ahead)|implement|install|investigate|list|look|make|merge|move|open|proceed|push|read|redo|refactor|release|remove|rename|restart|retry|revert|review|run|search|show|ssh|start|stop|tell|test|try|undo|update|upgrade|write)\b)`)
-)
-
-// mayLast is the rule that finds what may be worth remembering: all but plain
-// questions and tasks. It finds too much, which the models strike out.
-func mayLast(text string) bool { return cues.MatchString(text) || !passing.MatchString(text) }
-
-// listener keeps what the user said in the turn.
-type listener struct {
-	mu    sync.Mutex
-	heard []string
-	busy  bool
-}
-
-func (l *listener) hear(text string) {
-	text = strings.TrimSpace(text)
-	// A command is for the harness, and a word or two hold no rule.
-	if len(text) < 12 || strings.HasPrefix(text, "/") {
-		return
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.heard) < heardMessages {
-		l.heard = append(l.heard, base.ClipBytes(text, heardBytes))
-	}
-}
-
-// take returns what was heard, for one caller at a time; none while another
-// works.
-func (l *listener) take() []string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.busy || len(l.heard) == 0 {
-		return nil
-	}
-	heard := l.heard
-	l.heard, l.busy = nil, true
-	return heard
-}
-
-func (l *listener) done() {
-	l.mu.Lock()
-	l.busy = false
-	l.mu.Unlock()
-}
-
 // learnFromTurn looks, beside the session, for something to remember in what
 // the user said.
 func (h *Host) learnFromTurn() {
 	if h.mem == nil || h.opts.Setting == nil || h.opts.Setting(LearnSetting) != "true" {
 		return
 	}
-	heard := h.listener.take()
+	heard := h.listener.Take()
 	if heard == nil {
 		return
 	}
 	if !h.spawn(func() {
-		defer h.listener.done()
+		defer h.listener.Done()
 		if err := h.learn(h.driverCtx, heard); err != nil && h.driverCtx.Err() == nil {
 			h.log.Warn("memory: learn from what the user said", "error", err)
 		}
 	}) {
-		h.listener.done()
+		h.listener.Done()
 	}
 }
 
@@ -173,7 +70,7 @@ func (h *Host) learn(ctx context.Context, heard []string) error {
 		texts = append(texts, text)
 	}
 	// Without a classifier, the model that writes it down strikes out alone.
-	stands, err := classifier.Screen(texts, mayLast, func(found []string) ([]bool, error) {
+	stands, err := classifier.Screen(texts, learning.MayLast, func(found []string) ([]bool, error) {
 		struck := make([]bool, len(found))
 		for i, text := range found {
 			keep, err := checker.Lasting(ctx, before, text)
@@ -278,7 +175,7 @@ func (h *Host) askWhatToKeep(ctx context.Context, before string, lasting []strin
 		text.Add("<message>\n" + one + "\n</message>\n")
 	}
 	var plan learnPlan
-	reply, err := h.writeJSON(ctx, learnSystem.Text(), text.String(), learnSchema, func(body string) error {
+	reply, err := h.writeJSON(ctx, learning.System.Text(), text.String(), learning.Schema, func(body string) error {
 		plan = learnPlan{}
 		if err := json.Unmarshal([]byte(body), &plan); err != nil {
 			return err

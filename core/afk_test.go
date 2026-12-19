@@ -323,9 +323,7 @@ func TestAnAnswerTheModelGaveWhileTheUserWasAwayIsNotLearnedAsTheirs(t *testing.
 	if got.err != nil || !strings.HasPrefix(got.text, "Windows Python under Wine") || !strings.Contains(got.text, "a model chose this for them") {
 		t.Fatalf("ask_user = %q, %v; want the model's choice, marked as such", got.text, got.err)
 	}
-	f.host.listener.mu.Lock()
-	defer f.host.listener.mu.Unlock()
-	if len(f.host.listener.heard) != 0 {
-		t.Fatalf("heard %q, want nothing of the model's choice", f.host.listener.heard)
+	if heard := f.host.listener.Take(); len(heard) != 0 {
+		t.Fatalf("heard %q, want nothing of the model's choice", heard)
 	}
 }

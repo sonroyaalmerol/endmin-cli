@@ -70,7 +70,7 @@ type request struct{ id, text string }
 
 func (h *Host) setRequest(text string) {
 	h.lastRequest.Store(&request{id: h.NewID(), text: text})
-	h.listener.hear(text)
+	h.listener.Hear(text)
 }
 
 // changeLog records what models change, for /undo.

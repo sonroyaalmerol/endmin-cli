@@ -151,7 +151,7 @@ func askUserTool(h *Host) toolloop.Tool {
 					if len(input.Options) > 0 {
 						choice += "\nThe choices: " + strings.Join(input.Options, "; ")
 					}
-					h.listener.hear(choice + "\nThe user answered: " + answer.value)
+					h.listener.Hear(choice + "\nThe user answered: " + answer.value)
 				}
 				h.asked.answered(run, stage, question, answer.value)
 				value := answer.value

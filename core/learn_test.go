@@ -150,40 +150,6 @@ func TestOnlyWhatIsNewAndLastsIsKept(t *testing.T) {
 // lastingLeast is below what the decision model has to say for a closer look.
 const lastingLeast = 0.15
 
-func TestTheListenerHearsThePersonOnly(t *testing.T) {
-	var l listener
-	for _, text := range []string{"/undo everything", "ok", "use pnpm, not npm"} {
-		l.hear(text)
-	}
-	heard := l.take()
-	if len(heard) != 1 || heard[0] != "use pnpm, not npm" {
-		t.Fatalf("heard %q", heard)
-	}
-	l.hear("always run the linter")
-	if l.take() != nil {
-		t.Fatal("two passes at once")
-	}
-	l.done()
-	if len(l.take()) != 1 {
-		t.Fatal("what was said meanwhile is lost")
-	}
-}
-
-func TestAllButPlainTasksAndQuestionsMayLast(t *testing.T) {
-	for text, want := range map[string]bool{
-		"don't use emojis in headings": true, "we use pnpm in this repo": true, "from now on squash commits": true,
-		"commit messages are one line": true, "answer in dutch": true, "tabs, not spaces": true, "shorter please": true,
-		"that padding is too big": true, "web-1 is our staging box": true, "skip the summary at the end": true,
-		"fix the header, and never use that blue again": true,
-		"fix the failing lint and push":                 false, "what is a mutex": false, "ok, continue": false,
-		"can you run the tests again": false, "why does the parser crash on empty input?": false,
-	} {
-		if mayLast(text) != want {
-			t.Errorf("%q: want %v", text, want)
-		}
-	}
-}
-
 func TestMemoryWorksWithoutADecisionModel(t *testing.T) {
 	l := &learner{noDecisions: true, writes: proposal("repo", "workflow", "package-manager", "Use pnpm, not npm.")}
 	h := learningHost(t, l)
