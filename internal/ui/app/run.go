@@ -111,6 +111,9 @@ func (a *App) submit(text string, followUp bool, with core.Attached) Cmd {
 	if name, arg, ok := localCommand(text); ok {
 		return a.local(name, arg)
 	}
+	if name, ok := workflowCommand(text); ok && name == skillsSlash {
+		a.invalidateSkills()
+	}
 	if name, ok := workflowCommand(text); ok && name == switchWorkflowSlash && a.run == nil && !a.startPend {
 		return a.pickWorkflow(strings.ToLower(strings.TrimSpace(strings.TrimPrefix(text, name))))
 	}
@@ -276,9 +279,10 @@ func (a *App) closeRunCmd() Cmd {
 	}
 }
 
-func (a *App) staleRunCmd(run Runner) Cmd {
+func (a *App) staleRunCmd(run Runner, sub Stream) Cmd {
 	ctx := a.ctx
 	return func() Msg {
+		a.releaseStream(sub)
 		closeCtx, cancel := detachedContext(ctx, closeTimeout)
 		defer cancel()
 		if err := run.Close(closeCtx); err != nil {

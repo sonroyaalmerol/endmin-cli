@@ -609,7 +609,8 @@ func TestAStartThatFailsSaysWhy(t *testing.T) {
 
 func TestARunStartedForASessionThatIsGoneIsClosed(t *testing.T) {
 	h := newHands(t, nil)
-	h.settle(h.update(runStartedMsg{run: h.run, sub: h.run.sub, gen: h.gen - 1}))
+	_, sub := h.run.Attach()
+	h.settle(h.update(runStartedMsg{run: h.run, sub: sub, gen: h.gen - 1}))
 	if h.run.closeCalls != 1 || h.App.run != nil {
 		t.Errorf("closed %d times; the app shows it: %v", h.run.closeCalls, h.App.run != nil)
 	}

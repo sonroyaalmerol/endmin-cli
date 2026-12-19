@@ -137,6 +137,10 @@ type App struct {
 	quotaKey      string
 	workerModel   string
 	accountChoice map[string]string
+	skills        []core.SkillCommand
+	skillsKey     string
+	skillsAt      time.Time
+	skillsRead    func(agentDir, cwd string) []core.SkillCommand
 
 	mouse bool
 	// lastEventLocal says whether the frontend of the event being taken
@@ -156,6 +160,9 @@ type App struct {
 // New is the app of one frontend, which lives until ctx ends.
 func New(ctx context.Context, opts Options) *App {
 	a := &App{opts: opts, parent: ctx, now: time.Now, lastEventLocal: true}
+	a.skillsRead = func(agentDir, cwd string) []core.SkillCommand {
+		return core.SkillCommands(agentDir, cwd, nil)
+	}
 	a.screen.init()
 	a.model, a.primary, a.effort = opts.Model, opts.Model, opts.Effort
 	if a.pinned = opts.Pin; a.pinned != "" {
@@ -187,6 +194,7 @@ func (a *App) enter(cwd string, addDirs []string) {
 		a.opts.Cwd = cwd
 	}
 	a.opts.AddDirs = addDirs
+	a.invalidateSkills()
 	a.branch = a.opts.Branch(a.parent, a.opts.Cwd)
 	a.tr.cwd, a.tr.home = a.opts.Cwd, a.opts.Home
 }
@@ -227,11 +235,14 @@ func (a *App) update(msg Msg) Cmd {
 		return a.events(msg.evs)
 	case runStartedMsg:
 		if msg.gen != a.gen {
-			return a.staleRunCmd(msg.run)
+			return a.staleRunCmd(msg.run, msg.sub)
 		}
 		a.startPend, a.listening = false, false
 		a.turns = 0
 		a.clearTransition()
+		if a.sub != msg.sub {
+			a.releaseStream(a.sub)
+		}
 		a.run, a.sub = msg.run, msg.sub
 		a.opts.Shows(msg.run.ID())
 		if a.pendingName != "" {
@@ -327,6 +338,7 @@ func (a *App) update(msg Msg) Cmd {
 
 func (a *App) forgetRun() {
 	a.listening = false
+	a.releaseStream(a.sub)
 	a.sub, a.run = nil, nil
 	a.turns = 0
 	a.startPend = false
@@ -334,6 +346,17 @@ func (a *App) forgetRun() {
 	a.pending = nil
 	a.syncWork()
 	a.opts.Shows("")
+}
+
+func (a *App) releaseStream(sub Stream) {
+	if sub != nil {
+		sub.Unsubscribe()
+	}
+}
+
+func (a *App) release() {
+	a.releaseStream(a.sub)
+	a.sub = nil
 }
 
 // Actions of the screen itself, beside the slash commands, which are actions
@@ -402,6 +425,7 @@ func (a *App) local(name, arg string) Cmd {
 	case "/session":
 		a.notice("info", a.sessionInfo())
 	case "/settings":
+		a.invalidateSkills()
 		return a.settingsCommand()
 	case "/providers":
 		return a.providersCommand()

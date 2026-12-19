@@ -58,9 +58,39 @@ func (s *Session) Close() {
 
 // Send brings the session what happened.
 func (s *Session) Send(msg Msg) {
+	if !s.send(msg) {
+		s.releaseMsg(msg)
+	}
+}
+
+func (s *Session) send(msg Msg) bool {
+	select {
+	case <-s.ctx.Done():
+		return false
+	default:
+	}
 	select {
 	case s.msgs <- msg:
+		return true
 	case <-s.ctx.Done():
+		return false
+	}
+}
+
+func (s *Session) releaseMsg(msg Msg) {
+	if started, ok := msg.(runStartedMsg); ok {
+		s.app.releaseStream(started.sub)
+	}
+}
+
+func (s *Session) releaseQueued() {
+	for {
+		select {
+		case msg := <-s.msgs:
+			s.releaseMsg(msg)
+		default:
+			return
+		}
 	}
 }
 
@@ -78,7 +108,11 @@ func (s *Session) Leave() {
 }
 
 func (s *Session) loop() {
-	defer close(s.over)
+	defer func() {
+		s.app.release()
+		s.releaseQueued()
+		close(s.over)
+	}()
 	s.do(s.app.begin())
 	s.show()
 	for {
@@ -148,7 +182,9 @@ func (s *Session) perform(cmd Cmd) {
 			}
 		}
 	default:
-		s.Send(msg)
+		if !s.send(msg) {
+			s.releaseMsg(msg)
+		}
 	}
 }
 

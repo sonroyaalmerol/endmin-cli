@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -20,6 +21,7 @@ type fakeBackend struct {
 	startCalls   []core.Task
 	startErr     error
 	run          *fakeRun
+	runs         map[string]*fakeRun
 	models       []core.Model
 	modelsErr    error
 	modelsCall   int
@@ -67,7 +69,14 @@ func (b *fakeBackend) UseAccount(provider, account string) error {
 
 func (b *fakeBackend) Live() []core.State { return b.live }
 
-func (b *fakeBackend) Attach(context.Context, string) (Runner, error) { return b.run, nil }
+func (b *fakeBackend) Attach(_ context.Context, runID string) (Runner, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if run := b.runs[runID]; run != nil {
+		return run, nil
+	}
+	return b.run, nil
+}
 
 func (b *fakeBackend) Stored(string, bool) []core.StoredRun { return b.stored }
 
@@ -86,11 +95,12 @@ type fakeUICall struct {
 }
 
 type fakeRun struct {
+	id          string
 	past        []core.Event
 	titles      []string
 	mu          sync.Mutex
 	bus         *base.Bus[core.Event]
-	sub         *core.Subscription
+	live        atomic.Int64
 	steers      []string
 	follows     []string
 	followErrs  []error
@@ -112,13 +122,28 @@ type fakeRun struct {
 }
 
 func newFakeRun() *fakeRun {
-	bus := base.NewBus[core.Event](64)
-	return &fakeRun{bus: bus, sub: bus.Subscribe()}
+	return &fakeRun{id: "run-1", bus: base.NewBus[core.Event](64)}
 }
 
-func (r *fakeRun) Attach() ([]core.Event, Stream) { return r.past, r.sub }
+type fakeStream struct {
+	Stream
+	live *atomic.Int64
+	once sync.Once
+}
 
-func (r *fakeRun) ID() string { return "run-1" }
+func (s *fakeStream) Unsubscribe() {
+	s.once.Do(func() {
+		s.Stream.Unsubscribe()
+		s.live.Add(-1)
+	})
+}
+
+func (r *fakeRun) Attach() ([]core.Event, Stream) {
+	r.live.Add(1)
+	return r.past, &fakeStream{Stream: r.bus.SubscribeStream(), live: &r.live}
+}
+
+func (r *fakeRun) ID() string { return r.id }
 
 func (r *fakeRun) SetTitle(title string) {
 	r.mu.Lock()
