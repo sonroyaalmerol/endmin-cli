@@ -71,6 +71,7 @@ func Replay(envelopes []Envelope) MetricsSnapshot {
 			if json.Unmarshal(env.Data, &r) != nil {
 				continue
 			}
+			r.fillSkill()
 			addTool(&totals, r)
 			emitTool(sink, r, scope)
 		case "event":

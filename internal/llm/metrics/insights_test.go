@@ -128,3 +128,14 @@ func TestSkillCoverageSeparatesUserInvocationsAndRepeatedReads(t *testing.T) {
 		t.Fatalf("user invocation incorrectly credited: %+v", r)
 	}
 }
+
+func TestReplayCountsUnnamedSkillReadsLikeInsights(t *testing.T) {
+	history := []metrics.Envelope{
+		{Kind: "tool", Data: []byte(`{"name":"read_skill","status":"ok"}`)},
+		{Kind: "tool", Data: []byte(`{"name":"read_skill","status":"error"}`)},
+	}
+	in := metrics.BuildInsights(history)
+	if replay := metrics.Replay(history); replay.Totals.SkillReads != 1 || in.Total.SkillReads != 1 || len(in.Skills) != 1 || in.Skills[0].Skill != metrics.UnknownLabel || in.Skills[0].Failed != 1 {
+		t.Fatalf("replay reads %d, skills %+v", replay.Totals.SkillReads, in.Skills)
+	}
+}

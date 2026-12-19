@@ -346,6 +346,7 @@ func (c *Collector) RecordToolCall(ctx context.Context, r ToolRecord) {
 	if r.Model == "" {
 		r.Provider, r.Model = c.modelOf(scope)
 	}
+	r.fillSkill()
 	env := envelope("tool", scope, c.now(), r)
 	c.record(scope, env, func(s *ScopeSnapshot) {
 		addTool(s, r)
@@ -408,6 +409,14 @@ func (c *Collector) modelOf(scope CallScope) (string, string) {
 	ref := c.lastModel[modelKey(scope)]
 	c.mu.RUnlock()
 	return ref.provider, ref.model
+}
+
+// Some old read_skill records lack the skill name, especially reference
+// files. Preserve the read without guessing which skill it belonged to.
+func (r *ToolRecord) fillSkill() {
+	if r.Skill == "" && r.Name == "read_skill" {
+		r.Skill = UnknownLabel
+	}
 }
 
 // Older records omitted the status on success.

@@ -412,9 +412,7 @@ func (b *insightBuilder) add(env Envelope) {
 			ref := b.last[modelKey(scope)]
 			r.Provider, r.Model = ref.provider, ref.model
 		}
-		if r.Skill == "" && r.Name == "read_skill" {
-			r.Skill = UnknownLabel
-		}
+		r.fillSkill()
 		b.addTool(scope, r)
 	case "event":
 		var r HarnessEvent
