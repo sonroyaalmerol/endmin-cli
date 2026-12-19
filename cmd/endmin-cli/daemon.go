@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -136,7 +137,7 @@ func serveOnce(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), serveSignals()...)
+	ctx, stop := signal.NotifyContext(context.Background(), process.ShutdownSignals()...)
 	defer stop()
 	agyPath, err := store.String("agy.path")
 	if err != nil {

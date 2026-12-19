@@ -1,15 +1,15 @@
 //go:build windows
 
-package execrun
+package process
 
 import (
 	"golang.org/x/sys/windows"
 )
 
-// waitExited blocks until the process has exited. The process handle is opened
+// WaitExited blocks until the process has exited. The process handle is opened
 // with SYNCHRONIZE only, so waiting on it never reaps or otherwise disturbs the
 // exec.Cmd handle that owns the real process handle.
-func waitExited(pid int) {
+func WaitExited(pid int) {
 	if pid <= 0 {
 		return
 	}

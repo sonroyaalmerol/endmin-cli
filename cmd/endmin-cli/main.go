@@ -17,6 +17,7 @@ import (
 	"github.com/mattn/go-isatty"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -281,7 +282,7 @@ func runServe(args []string) (err error) {
 		return runFrontend(flags, to, *cwd, flagModel, strings.Join(flags.Args(), " "), continueSession, resumeSession)
 	}
 	// JSON-RPC on stdin and stdout is one more frontend of the daemon.
-	ctx, stop := signal.NotifyContext(context.Background(), serveSignals()...)
+	ctx, stop := signal.NotifyContext(context.Background(), process.ShutdownSignals()...)
 	defer stop()
 	connectCtx, cancel := context.WithTimeout(ctx, startWait+5*time.Second)
 	defer cancel()
@@ -313,7 +314,7 @@ func runFrontend(flags *flag.FlagSet, to where, cwd, pin, prompt string, cont, r
 		return err
 	}
 	defer func() { err = errors.Join(err, logFile.Close()) }()
-	ctx, stop := signal.NotifyContext(context.Background(), tuiSignals()...)
+	ctx, stop := signal.NotifyContext(context.Background(), process.TerminalSignals()...)
 	defer stop()
 	here, err := os.Getwd()
 	if err != nil {
@@ -377,7 +378,7 @@ func runBridge(args []string) error {
 		return errors.New("mcp-bridge: --socket is required")
 	}
 	token := os.Getenv(core.BridgeTokenEnv)
-	ctx, stop := signal.NotifyContext(context.Background(), bridgeSignals()...)
+	ctx, stop := signal.NotifyContext(context.Background(), process.ShutdownSignals()...)
 	defer stop()
 	return core.RunBridge(ctx, *socket, token, os.Stdin, os.Stdout)
 }

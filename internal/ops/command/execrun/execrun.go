@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
 )
@@ -103,7 +104,6 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 	go func() {
 		select {
 		case <-runCtx.Done():
-			state.markKilled()
 			kill(false)
 			timer := time.NewTimer(forceKillDelay)
 			defer timer.Stop()
@@ -117,7 +117,7 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 	}()
 
 	readers.Wait()
-	waitExited(cmd.Process.Pid)
+	process.WaitExited(cmd.Process.Pid)
 	killMu.Lock()
 	exited = true
 	// The kill goroutine can no longer touch the tree once exited is set and the
@@ -131,7 +131,7 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 	res := command.Result{
 		Stdout:    state.stdoutText(),
 		Stderr:    state.stderrText(),
-		Killed:    state.killed || runCtx.Err() != nil,
+		Killed:    runCtx.Err() != nil,
 		Truncated: state.truncated,
 	}
 	if waitErr != nil {
@@ -155,7 +155,6 @@ type streamState struct {
 	maxBuffer int
 	stdout    []byte
 	stderr    []byte
-	killed    bool
 	truncated bool
 }
 
@@ -191,12 +190,6 @@ func (s *streamState) acceptErr(chunk []byte) {
 	for len(s.stderr) > 0 && !utf8.RuneStart(s.stderr[0]) {
 		s.stderr = s.stderr[1:]
 	}
-}
-
-func (s *streamState) markKilled() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.killed = true
 }
 
 func (s *streamState) stdoutText() string {

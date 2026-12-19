@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/client"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/desktop"
@@ -117,7 +118,7 @@ func startDaemon(agentDir string) (err error) {
 	cmd := exec.Command(exe, "daemon", "--agent-dir", agentDir)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.Dir = agentDir
-	detach(cmd)
+	process.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
