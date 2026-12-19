@@ -46,14 +46,15 @@ func layout(root string, added []string) []Finding {
 		}
 		groups := map[string][]string{}
 		for _, name := range siblings {
-			groups[firstWord(name)] = append(groups[firstWord(name)], name)
+			word := firstWord(name)
+			groups[word] = append(groups[word], name)
 		}
 		for _, word := range slices.Sorted(maps.Keys(groups)) {
 			members := groups[word]
 			if word == "" || word == path.Base(dir) || len(members) < kin || !slices.ContainsFunc(fresh, func(name string) bool { return slices.Contains(members, path.Base(name)) }) {
 				continue
 			}
-			at("%s start with %q; move them into %s/%s/ and drop the word from their names", strings.Join(members, ", "), word, dir, word)
+			at("%s start with %q; move them into %s/%s/ and drop redundant prefixes", strings.Join(members, ", "), word, dir, word)
 		}
 		if base := path.Base(dir); vague[strings.ToLower(base)] && len(siblings) == len(fresh) {
 			at("a directory named %s says nothing about what it holds; name it for its subject", base)
@@ -77,8 +78,6 @@ func codeFiles(dir string) []string {
 	return names
 }
 
-// firstWord is the first word of a file's name, whatever case it is written
-// in; empty for a name of one word, which has nothing to group by.
 func firstWord(name string) string {
 	stem := strings.TrimSuffix(name, path.Ext(name))
 	end := strings.IndexAny(stem, "_-.")
@@ -88,7 +87,10 @@ func firstWord(name string) string {
 			end++
 		}
 	}
-	if end <= 0 {
+	if end < 0 {
+		return strings.ToLower(stem)
+	}
+	if end == 0 {
 		return ""
 	}
 	return strings.ToLower(stem[:end])

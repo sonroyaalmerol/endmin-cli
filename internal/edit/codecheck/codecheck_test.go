@@ -195,19 +195,20 @@ func TestLayoutAsksForNesting(t *testing.T) {
 	for _, name := range []string{"flat/a.go", "flat/b.go", "flat/c.go", "flat/d.go", "flat/e.go", "flat/f.go", "flat/g.go", "flat/h.go", "flat/i.go", "flat/j.go", "flat/k.go", "flat/k_test.go"} {
 		write(name)
 	}
-	for _, name := range []string{"api/user_store.go", "api/user_handler.go", "api/userRoutes.go", "api/order.go", "utils/strings.go", "nested/user/store.go"} {
+	for _, name := range []string{"api/user_store.go", "api/user_handler.go", "api/userRoutes.go", "api/order.go", "jobs/queue.go", "jobs/queue_read.go", "jobs/queueWrite.go", "utils/strings.go", "nested/user/store.go"} {
 		write(name)
 	}
 	for name, test := range map[string]struct {
 		added []string
 		want  int
 	}{
-		"a crowded directory":           {[]string{"flat/k.go"}, 1},
-		"a test in a crowded directory": {[]string{"flat/k_test.go"}, 0},
-		"files that share a word":       {[]string{"api/user_store.go"}, 1},
-		"a file beside them":            {[]string{"api/order.go"}, 0},
-		"a directory that says nothing": {[]string{"utils/strings.go"}, 1},
-		"a nested file":                 {[]string{"nested/user/store.go"}, 0},
+		"a crowded directory":            {[]string{"flat/k.go"}, 1},
+		"a test in a crowded directory":  {[]string{"flat/k_test.go"}, 0},
+		"files that share a word":        {[]string{"api/user_store.go"}, 1},
+		"a file beside them":             {[]string{"api/order.go"}, 0},
+		"a directory that says nothing":  {[]string{"utils/strings.go"}, 1},
+		"the main file and its siblings": {[]string{"jobs/queue.go"}, 1},
+		"a nested file":                  {[]string{"nested/user/store.go"}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if found := layout(dir, test.added); len(found) != test.want {
