@@ -1,7 +1,6 @@
 package core
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -52,7 +54,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 			t.Fatalf("%s cannot be read", path)
 		}
 	}
-	if f.host.attached.readable(filepath.Dir(own)) {
+	if f.host.attached.Readable(filepath.Dir(own)) {
 		t.Fatal("attaching a file opened its folder")
 	}
 	// Later messages show what was typed, in the queue as in the transcript.
@@ -74,7 +76,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 	if err := f.host.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	left, err := filepath.Glob(filepath.Join(pastedRoot(), "*"))
+	left, err := filepath.Glob(filepath.Join(conversation.PastedRoot(), "*"))
 	if err != nil || len(left) != 0 {
 		t.Fatalf("after closing, %v is left, %v", left, err)
 	}
@@ -87,7 +89,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 func TestLeftoverPastesAreSweptAtTheNextStart(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	// No such process: its number is above what any system hands out.
-	dead := filepath.Join(pastedRoot(), "2147483646-abc")
+	dead := filepath.Join(conversation.PastedRoot(), "2147483646-abc")
 	if err := os.MkdirAll(dead, 0o700); err != nil {
 		t.Fatal(err)
 	}

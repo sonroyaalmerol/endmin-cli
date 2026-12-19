@@ -342,7 +342,7 @@ type Host struct {
 	// programs remembers what the user was asked to install.
 	programs programRequests
 	// attached is what the user attached to messages by reference.
-	attached attachments
+	attached conversation.Files
 	// instructing is set while /instructions is open.
 	instructing atomic.Bool
 	// installingSkills is set while /skills works.
@@ -499,7 +499,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		return nil, err
 	}
 	host.guide = newGuide(host)
-	host.sweepPasted()
+	conversation.SweepPasted(host.log)
 	if opts.AgentProfile != nil {
 		if _, ok := host.cwdWorkspace(); !ok {
 			return nil, ErrNoWorkspace
@@ -672,7 +672,7 @@ func (h *Host) StartWith(task string, with Attached) error {
 	if text == "" && with.Empty() {
 		return ErrEmptyTask
 	}
-	text, err := h.refer(text, with.Files)
+	text, err := h.attached.Refer(text, with.Files)
 	if err != nil {
 		return err
 	}
@@ -731,7 +731,7 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 		return nil
 	}
 	images := with.Images
-	text, err := h.refer(text, with.Files)
+	text, err := h.attached.Refer(text, with.Files)
 	if err != nil {
 		return err
 	}
@@ -761,7 +761,7 @@ func (h *Host) deliverInputWith(ctx context.Context, text string, images []llm.I
 	res := h.driver.OnInput(ctx, adapter.InputEvent{Text: text, Source: "rpc", HasImages: len(images) > 0})
 	switch res.Action {
 	case adapter.InputHandled:
-		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: h.attached.asTyped(text), Kind: kindForDeliverAs(deliverAs)})
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: h.attached.AsTyped(text), Kind: kindForDeliverAs(deliverAs)})
 		if res.SendAfter != nil {
 			h.sendInput(res.SendAfter.Text, res.SendAfter.Opts, false)
 		}
@@ -817,11 +817,11 @@ func (h *Host) emitQueue() {
 }
 
 func (h *Host) Queue() Queue {
-	return h.attached.queue(h.queue.snapshot())
+	return h.attached.Queue(h.queue.snapshot())
 }
 
 func (h *Host) ClearQueue() Queue {
-	removed := h.attached.queue(h.queue.clearUser())
+	removed := h.attached.Queue(h.queue.clearUser())
 	h.emitQueue()
 	return removed
 }
@@ -862,7 +862,7 @@ func (h *Host) delivered(texts []string) []string {
 		h.queue.recordSent(text)
 	}
 	for _, text := range texts {
-		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: h.attached.asTyped(text), Kind: "steer"})
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: h.attached.AsTyped(text), Kind: "steer"})
 	}
 	h.emitQueue()
 	return texts
@@ -967,7 +967,7 @@ func (h *Host) Close(ctx context.Context) error {
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
 	// The agent is gone, so nothing can read what was attached any more.
-	err = errors.Join(err, h.closeRuntimes(ctx), h.attached.close(), h.harness.close(), h.hook(ctx, "SessionEnd", "", nil, false))
+	err = errors.Join(err, h.closeRuntimes(ctx), h.attached.Close(), h.harness.close(), h.hook(ctx, "SessionEnd", "", nil, false))
 	if h.mem != nil && h.memOwned {
 		err = errors.Join(err, h.mem.Close())
 	}
@@ -1088,7 +1088,7 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 		return nil
 	}
 	if item.user {
-		shown := h.attached.asTyped(item.text)
+		shown := h.attached.AsTyped(item.text)
 		if item.shown != "" {
 			shown = item.shown
 		}
@@ -1730,15 +1730,9 @@ func normalizeDeliveryMode(mode DeliveryMode) DeliveryMode {
 	return mode
 }
 
-type Queue struct {
-	Steering []string `json:"steering"`
-	FollowUp []string `json:"followUp"`
-}
-
-// Text joins every queued message, steering first, as the composer restores it.
-func (q Queue) Text() string {
-	return strings.Join(append(slices.Clone(q.Steering), q.FollowUp...), "\n\n")
-}
+type Attached = conversation.Attached
+type Attachment = conversation.Attachment
+type Queue = conversation.Queue
 
 func queueFromItems(items []queueItem) Queue {
 	queue := Queue{Steering: []string{}, FollowUp: []string{}}

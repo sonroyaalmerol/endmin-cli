@@ -1,7 +1,8 @@
-package core
+package conversation
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,8 +38,8 @@ type Attachment struct {
 	Content string `json:"content,omitempty"`
 }
 
-// attachments are what a session's messages refer to.
-type attachments struct {
+// Files are what a session's messages refer to.
+type Files struct {
 	mu sync.Mutex
 	// dir holds the contents that came without a file.
 	dir   *basepkg.ScratchDir
@@ -49,9 +50,9 @@ type attachments struct {
 	typed map[string]string
 }
 
-// pastedRoot is where sessions keep contents that came without a file: in
+// PastedRoot is where sessions keep contents that came without a file: in
 // the user's own cache folder, readable by nobody else.
-func pastedRoot() string {
+func PastedRoot() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		dir = os.TempDir()
@@ -59,19 +60,19 @@ func pastedRoot() string {
 	return filepath.Join(dir, "endmin-cli", "pasted")
 }
 
-// sweepPasted deletes what sessions that did not close left behind.
-func (h *Host) sweepPasted() {
-	if err := basepkg.SweepScratch(pastedRoot()); err != nil {
-		h.log.Warn("workflow: delete leftover pasted files", "error", err)
+// SweepPasted deletes what sessions that did not close left behind.
+func SweepPasted(log *slog.Logger) {
+	if err := basepkg.SweepScratch(PastedRoot()); err != nil {
+		log.Warn("workflow: delete leftover pasted files", "error", err)
 	}
 }
 
-// refer is text as the agent gets it, with where each file is.
-func (h *Host) refer(text string, files []Attachment) (string, error) {
+// Refer is text as the agent gets it, with where each file is.
+func (a *Files) Refer(text string, files []Attachment) (string, error) {
 	if len(files) == 0 {
 		return text, nil
 	}
-	a := &h.attached
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	lines := make([]string, 0, len(files))
@@ -92,11 +93,11 @@ func (h *Host) refer(text string, files []Attachment) (string, error) {
 }
 
 // place makes file readable for the agent and says where it is.
-func (a *attachments) place(file Attachment) (string, error) {
+func (a *Files) place(file Attachment) (string, error) {
 	path, kept := file.Path, ""
 	if path == "" {
 		if a.dir == nil {
-			dir, err := basepkg.NewScratchDir(pastedRoot())
+			dir, err := basepkg.NewScratchDir(PastedRoot())
 			if err != nil {
 				return "", fmt.Errorf("keep the attached text: %w", err)
 			}
@@ -151,8 +152,8 @@ func sizeText(n int64) string {
 	return fmt.Sprintf("%d bytes", n)
 }
 
-// readable says whether the user attached path, or a folder it is in.
-func (a *attachments) readable(resolved string) bool {
+// Readable says whether the user attached path, or a folder it is in.
+func (a *Files) Readable(resolved string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, path := range a.paths {
@@ -163,8 +164,8 @@ func (a *attachments) readable(resolved string) bool {
 	return false
 }
 
-// asTyped is a message of the user's as they typed it.
-func (a *attachments) asTyped(text string) string {
+// AsTyped is a message of the user's as they typed it.
+func (a *Files) AsTyped(text string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if typed, ok := a.typed[text]; ok {
@@ -173,17 +174,17 @@ func (a *attachments) asTyped(text string) string {
 	return text
 }
 
-func (a *attachments) queue(q Queue) Queue {
+func (a *Files) Queue(q Queue) Queue {
 	for _, list := range [][]string{q.Steering, q.FollowUp} {
 		for i, text := range list {
-			list[i] = a.asTyped(text)
+			list[i] = a.AsTyped(text)
 		}
 	}
 	return q
 }
 
-// close deletes the contents that were kept.
-func (a *attachments) close() error {
+// Close deletes the contents that were kept.
+func (a *Files) Close() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.dir == nil {
