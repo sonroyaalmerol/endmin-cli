@@ -740,16 +740,16 @@ func (b *permissionBroker) resolveSession(sessionID string) {
 }
 
 func (b *permissionBroker) resolve(pending *pendingPermission, outcome acp.PermissionOutcome) {
-	data := PermissionResolved{
+	resolution := PermissionResolved{
 		RequestID: pending.id,
 		SessionID: pending.sessionID,
 		OptionID:  outcome.OptionID,
 		Cancelled: outcome.OptionID == "",
 	}
 	if option, ok := acp.FindOption(pending.options, outcome.OptionID); ok {
-		data.Kind = option.Kind
+		resolution.Kind = option.Kind
 	}
-	b.emit(Event{Type: EventPermissionResolved, SessionID: pending.sessionID, Data: data})
+	b.emit(Event{Type: EventPermissionResolved, SessionID: pending.sessionID, Data: resolution})
 	select {
 	case pending.ch <- outcome:
 	default:

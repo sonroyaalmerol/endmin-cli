@@ -397,16 +397,16 @@ func deepSeekQuota(ctx context.Context, call quotaCall) (QuotaGroup, error) {
 	if len(report.BalanceInfos) == 0 {
 		return group, errors.New("no balance in the response")
 	}
-	info := report.BalanceInfos[0]
-	total, err := strconv.ParseFloat(info.TotalBalance, 64)
+	balance := report.BalanceInfos[0]
+	total, err := strconv.ParseFloat(balance.TotalBalance, 64)
 	if err != nil {
 		return group, err
 	}
-	granted, err := strconv.ParseFloat(cmp.Or(info.GrantedBalance, "0"), 64)
+	granted, err := strconv.ParseFloat(cmp.Or(balance.GrantedBalance, "0"), 64)
 	if err != nil {
 		return group, err
 	}
-	group.Balance = &Balance{Currency: info.Currency, Amount: total, Granted: granted}
+	group.Balance = &Balance{Currency: balance.Currency, Amount: total, Granted: granted}
 	if !report.IsAvailable {
 		group.Note = "the balance is too low to call models"
 	}
