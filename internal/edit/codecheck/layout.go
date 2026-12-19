@@ -24,7 +24,8 @@ var vague = map[string]bool{"utils": true, "util": true, "helpers": true, "helpe
 
 // layout finds new files of code laid out flat: in a directory that is already
 // crowded, beside files that share their first word and so a subject, or in a
-// new directory whose name says nothing. The path of a file is the first thing
+// new directory whose name says nothing, repeats its parent's or nests one
+// internal directory in another. The path of a file is the first thing
 // anyone reads of it, and a nested one says what the file is for.
 func layout(root string, added []string) []Finding {
 	byDir := map[string][]string{}
@@ -56,8 +57,18 @@ func layout(root string, added []string) []Finding {
 			}
 			at("%s start with %q; move them into %s/%s/ and drop redundant prefixes", strings.Join(members, ", "), word, dir, word)
 		}
-		if base := path.Base(dir); vague[strings.ToLower(base)] && len(siblings) == len(fresh) {
+		if len(siblings) != len(fresh) {
+			continue
+		}
+		base, parent := path.Base(dir), path.Base(path.Dir(dir))
+		if vague[strings.ToLower(base)] {
 			at("a directory named %s says nothing about what it holds; name it for its subject", base)
+		}
+		if len(parent) >= kin && base != parent && strings.HasPrefix(strings.ToLower(base), strings.ToLower(parent)) {
+			at("%s repeats the name of %s, the directory it is in; name it only for what sets it apart", base, parent)
+		}
+		if strings.Count("/"+dir+"/", "/internal/") > 1 {
+			at("%s puts an internal directory inside another; one is enough", dir)
 		}
 	}
 	return found

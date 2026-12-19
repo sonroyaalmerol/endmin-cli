@@ -197,7 +197,7 @@ func TestLayoutAsksForNesting(t *testing.T) {
 	for _, name := range []string{"flat/a.go", "flat/b.go", "flat/c.go", "flat/d.go", "flat/e.go", "flat/f.go", "flat/g.go", "flat/h.go", "flat/i.go", "flat/j.go", "flat/k.go", "flat/k_test.go"} {
 		write(name)
 	}
-	for _, name := range []string{"api/user_store.go", "api/user_handler.go", "api/userRoutes.go", "api/order.go", "jobs/queue.go", "jobs/queue_read.go", "jobs/queueWrite.go", "utils/strings.go", "nested/user/store.go"} {
+	for _, name := range []string{"api/user_store.go", "api/user_handler.go", "api/userRoutes.go", "api/order.go", "jobs/queue.go", "jobs/queue_read.go", "jobs/queueWrite.go", "utils/strings.go", "nested/user/store.go", "remote/remotetest/fake.go", "remote/fake/fake.go", "internal/agent/internal/child/child.go"} {
 		write(name)
 	}
 	for name, test := range map[string]struct {
@@ -211,6 +211,9 @@ func TestLayoutAsksForNesting(t *testing.T) {
 		"a directory that says nothing":  {[]string{"utils/strings.go"}, 1},
 		"the main file and its siblings": {[]string{"jobs/queue.go"}, 1},
 		"a nested file":                  {[]string{"nested/user/store.go"}, 0},
+		"a child named after its parent": {[]string{"remote/remotetest/fake.go"}, 1},
+		"a child named for itself":       {[]string{"remote/fake/fake.go"}, 0},
+		"internal inside internal":       {[]string{"internal/agent/internal/child/child.go"}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if found := layout(dir, test.added); len(found) != test.want {
