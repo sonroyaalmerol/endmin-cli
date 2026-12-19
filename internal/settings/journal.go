@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -122,7 +121,7 @@ func (s *SessionStore) Create(cwd string, addDirs []string, title string) (*Sess
 	if err := file.Sync(); err != nil {
 		return nil, errors.Join(err, file.Close(), unlock())
 	}
-	if err := syncDir(dir); err != nil {
+	if err := base.SyncDir(dir); err != nil {
 		return nil, errors.Join(err, file.Close(), unlock())
 	}
 	return start(path, file, header, unlock), nil
@@ -407,17 +406,6 @@ func applyRecord(log *SessionLog, line []byte) {
 
 func syncFile(path string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	return errors.Join(f.Sync(), f.Close())
-}
-
-func syncDir(dir string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	f, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
