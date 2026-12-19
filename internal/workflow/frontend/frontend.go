@@ -142,11 +142,13 @@ func (p *Project) addPackage(path string) {
 		for name := range dependencies {
 			p.Frontend = p.Frontend || slices.Contains(frameworks, name)
 			for prefix, library := range libraries {
-				if name == prefix || strings.HasSuffix(prefix, "/") && strings.HasPrefix(name, prefix) {
-					p.Frontend = true
-					if !slices.Contains(p.Libraries, library) {
-						p.Libraries = append(p.Libraries, library)
-					}
+				matches := name == prefix || strings.HasSuffix(prefix, "/") && strings.HasPrefix(name, prefix)
+				if !matches {
+					continue
+				}
+				p.Frontend = true
+				if !slices.Contains(p.Libraries, library) {
+					p.Libraries = append(p.Libraries, library)
 				}
 			}
 		}
