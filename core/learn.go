@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
@@ -165,7 +166,7 @@ func (h *Host) learnFromTurn() {
 
 func (h *Host) learn(ctx context.Context, heard []string) error {
 	checker := classifier.NewScopeChecker(h.models(), h)
-	before := h.said.render()
+	before := h.said.Render()
 	var texts, lasting []string
 	for _, text := range heard {
 		text = h.toModel.ToModel(ctx, modelio.Input{Source: "your message", Text: text})

@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
@@ -140,10 +141,7 @@ func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) err
 	if err != nil {
 		return err
 	}
-	carried := ""
-	if said := h.said.render(); said != "" {
-		carried = fmt.Sprintf(carriedFmt, titleOf(previous), said)
-	}
+	carried := h.said.Carry(titleOf(previous))
 	if handover := h.handover(ctx); handover != "" {
 		carried += fmt.Sprintf(handoverFmt, titleOf(previous), handover)
 	}
@@ -372,4 +370,23 @@ func titleOf(name string) string {
 		return t.Title
 	}
 	return name
+}
+
+// carriedText is the conversation the session started with after a workflow
+// switch; empty before the first one.
+// carriedFor is what a new session hears of the workflow before a switch. A
+// stage session starts from its own task and handoffs, which already hold
+// what the run needs, so it hears nothing of it.
+func (h *Host) carriedFor(staged bool) string {
+	if staged {
+		return ""
+	}
+	return h.carriedText()
+}
+
+func (h *Host) carriedText() string {
+	if carried := h.carried.Load(); carried != nil {
+		return *carried
+	}
+	return ""
 }

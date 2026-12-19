@@ -491,7 +491,7 @@ func (h *Host) observe(event agent.Event) {
 	}
 	if event.Type == agent.EventMessageChunk {
 		if chunk, ok := event.Data.(agent.TextChunk); ok && chunk.Content.Type == "text" {
-			h.said.said(chunk.Content.Text)
+			h.said.Said(chunk.Content.Text)
 		}
 		return
 	}

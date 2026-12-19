@@ -3,7 +3,6 @@ package core
 import (
 	"bytes"
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"image"
 	"image/color"
 	"image/png"
@@ -14,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -71,8 +72,8 @@ func TestAgySeesAnImageItIsSent(t *testing.T) {
 	if err := h.StartWith("What single color fills the attached image? Answer with one word and use no tools.", Attached{Images: []llm.Image{img}}); err != nil {
 		t.Fatal(err)
 	}
-	testkit.WaitFor(t, 3*time.Minute, func() bool { return strings.Contains(h.said.render(), "Assistant:") && h.queue.isIdle() }, "agy's answer")
-	said := h.said.render()
+	testkit.WaitFor(t, 3*time.Minute, func() bool { return strings.Contains(h.said.Render(), "Assistant:") && h.queue.isIdle() }, "agy's answer")
+	said := h.said.Render()
 	t.Log(said)
 	if !strings.Contains(strings.ToLower(said), "red") {
 		t.Fatalf("agy did not see the image:\n%s", said)

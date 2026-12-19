@@ -5,14 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
@@ -47,7 +49,7 @@ const (
 	awayQuestion  = 24 << 10
 	awayReply     = 2000
 	awayTitleClip = 90
-	awayRequest   = requestBudget * 4
+	awayRequest   = conversation.RequestBudget * 4
 )
 
 var awaySchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["reason","choice"],"properties":{"reason":{"type":"string","description":"Why, in one sentence, for the user to read later"},"choice":{"type":"integer","description":"The number of the option you choose"}}}`)
@@ -358,7 +360,7 @@ func (h *Host) askPrimary(ctx context.Context, request uiRequest) (choice int, r
 	ctx, cancel := context.WithTimeout(ctx, awayTimeout)
 	defer cancel()
 	var text base.TextBuffer
-	if said := h.said.render(); said != "" {
+	if said := h.said.Render(); said != "" {
 		text.Add("<session>\nWhat the user asked and what you answered so far, oldest first:\n" + said + "</session>\n\n")
 	}
 	if asked := h.lastRequest.Load(); asked != nil {

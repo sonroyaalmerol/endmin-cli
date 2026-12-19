@@ -1,6 +1,8 @@
-package core
+// Package conversation keeps recent exchanges across workflow switches.
+package conversation
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -19,8 +21,8 @@ const (
 	// conversationBudget bounds the carried conversation; older exchanges go
 	// first.
 	conversationBudget = 6 << 10
-	// requestBudget and replyBudget bound one exchange in it.
-	requestBudget = 1 << 10
+	// RequestBudget and replyBudget bound one exchange in it.
+	RequestBudget = 1 << 10
 	replyBudget   = 2 << 10
 	// keptExchanges is how many exchanges the host remembers at all.
 	keptExchanges = 4
@@ -29,26 +31,26 @@ const (
 
 type exchange struct{ request, reply string }
 
-// conversation is what was said in the session, across workflow switches.
-type conversation struct {
+// History is what was said in the session, across workflow switches.
+type History struct {
 	mu        sync.Mutex
 	exchanges []exchange
 	reply     []byte
 }
 
-// asked starts the exchange of a turn.
-func (c *conversation) asked(request string) {
+// Asked starts the exchange of a turn.
+func (c *History) Asked(request string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.flush()
 	if len(c.exchanges) == keptExchanges {
 		c.exchanges = append(c.exchanges[:0], c.exchanges[1:]...)
 	}
-	c.exchanges = append(c.exchanges, exchange{request: base.ClipBytes(strings.TrimSpace(request), requestBudget)})
+	c.exchanges = append(c.exchanges, exchange{request: base.ClipBytes(strings.TrimSpace(request), RequestBudget)})
 }
 
-// said adds a piece of the model's answer.
-func (c *conversation) said(text string) {
+// Said adds a piece of the model's answer.
+func (c *History) Said(text string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.exchanges) > 0 && len(c.reply) < replyBudget {
@@ -56,14 +58,14 @@ func (c *conversation) said(text string) {
 	}
 }
 
-// answered ends the turn's exchange.
-func (c *conversation) answered() {
+// Answered ends the turn's exchange.
+func (c *History) Answered() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.flush()
 }
 
-func (c *conversation) flush() {
+func (c *History) flush() {
 	if len(c.reply) == 0 || len(c.exchanges) == 0 {
 		return
 	}
@@ -72,9 +74,9 @@ func (c *conversation) flush() {
 	c.reply = c.reply[:0]
 }
 
-// render is the conversation as the next session reads it, the newest
+// Render is the conversation as the next session reads it, the newest
 // exchanges kept when it is too long; empty when nothing was said.
-func (c *conversation) render() string {
+func (c *History) Render() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.flush()
@@ -96,21 +98,9 @@ func (c *conversation) render() string {
 	return strings.Join(parts, "")
 }
 
-// carriedText is the conversation the session started with after a workflow
-// switch; empty before the first one.
-// carriedFor is what a new session hears of the workflow before a switch. A
-// stage session starts from its own task and handoffs, which already hold
-// what the run needs, so it hears nothing of it.
-func (h *Host) carriedFor(staged bool) string {
-	if staged {
-		return ""
-	}
-	return h.carriedText()
-}
-
-func (h *Host) carriedText() string {
-	if carried := h.carried.Load(); carried != nil {
-		return *carried
+func (c *History) Carry(title string) string {
+	if text := c.Render(); text != "" {
+		return fmt.Sprintf(carriedFmt, title, text)
 	}
 	return ""
 }

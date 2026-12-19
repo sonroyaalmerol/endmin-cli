@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
+
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -377,7 +379,7 @@ type Host struct {
 	awayTold bool
 	// said is the conversation so far, and carried what of it the current
 	// session started with after a workflow switch.
-	said        conversation
+	said        conversation.History
 	carried     atomic.Pointer[string]
 	callBudget  time.Duration
 	maxJobWaits int
@@ -1152,8 +1154,8 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	stage, live := h.sess.stageInfo()
 	list := h.primaryList()
 	original := text
-	h.said.asked(original)
-	defer h.said.answered()
+	h.said.Asked(original)
+	defer h.said.Answered()
 	text = h.takeNotes() + h.withSkillHint(session.ID(), text)
 	if h.nativeTools() {
 		defer h.watchChanges(ctx, "", nil)()
