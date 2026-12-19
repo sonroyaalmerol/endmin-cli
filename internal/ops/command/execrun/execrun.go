@@ -7,8 +7,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
 	"io"
 	"os"
 	"os/exec"
@@ -16,6 +14,10 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
 )
 
 const (
@@ -42,7 +44,7 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 		defer stop()
 	}
 
-	argv, err := basepkg.CommandArgs(ctx, opts.Cwd, append([]string{name}, args...))
+	argv, err := sandbox.CommandArgs(ctx, opts.Cwd, append([]string{name}, args...))
 	if err != nil {
 		return command.Result{Code: 1}, err
 	}

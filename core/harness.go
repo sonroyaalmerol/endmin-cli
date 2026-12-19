@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 )
 
@@ -101,7 +102,7 @@ func (h *Host) openHarness(ctx context.Context, c harnessConfig) error {
 	h.harness.mode = c.Sandbox
 	names := map[string]bool{}
 	for _, s := range c.Servers {
-		argv, err := base.CommandArgs(ctx, h.opts.Cwd, append([]string{s.Command}, s.Args...))
+		argv, err := sandbox.CommandArgs(ctx, h.opts.Cwd, append([]string{s.Command}, s.Args...))
 		if err != nil {
 			return err
 		}
@@ -148,7 +149,7 @@ func (h *Host) hook(ctx context.Context, event, name string, args json.RawMessag
 	if len(commands) == 0 {
 		return nil
 	}
-	ctx, err := base.WithSandbox(ctx, h.opts.Cwd, h.harness.mode)
+	ctx, err := sandbox.WithMode(ctx, h.opts.Cwd, h.harness.mode)
 	if err != nil {
 		return err
 	}

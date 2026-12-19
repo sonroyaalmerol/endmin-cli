@@ -1,6 +1,7 @@
-package base
+package sandbox
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -15,10 +16,7 @@ import (
 // Each command receives a new AppContainer identity with no network
 // capabilities. Never reuse a SID that might retain access from a prior run.
 func runRestricted(path string, argv []string, root string, write bool) (code int, err error) {
-	id, err := RandomHex(16)
-	if err != nil {
-		return 0, err
-	}
+	id := rand.Text()
 	name, err := windows.UTF16PtrFromString("endmin." + id)
 	if err != nil {
 		return 0, err

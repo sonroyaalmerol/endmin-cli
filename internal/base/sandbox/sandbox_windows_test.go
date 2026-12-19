@@ -1,6 +1,6 @@
 //go:build windows
 
-package base
+package sandbox
 
 import (
 	"os"

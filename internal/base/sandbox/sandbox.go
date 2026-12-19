@@ -1,4 +1,5 @@
-package base
+// Package sandbox confines child commands to a workspace.
+package sandbox
 
 import (
 	"context"
@@ -10,27 +11,45 @@ import (
 )
 
 type sandboxKey struct{}
-type sandbox struct{ root, mode string }
+type mode string
+
+const (
+	readOnly       mode = "read-only"
+	workspaceWrite mode = "workspace-write"
+)
+
+type sandbox struct {
+	root string
+	mode mode
+}
+
+func parseMode(value string) (mode, error) {
+	switch mode(value) {
+	case readOnly, workspaceWrite:
+		return mode(value), nil
+	}
+	return "", fmt.Errorf("unknown sandbox mode %q", value)
+}
 
 const sandboxCommand = "__endmin-sandbox"
 
-// WithSandbox fixes the workspace before tools supply their working directory.
-func WithSandbox(ctx context.Context, root, mode string) (context.Context, error) {
-	switch mode {
-	case "", "off":
+// WithMode fixes the workspace before tools supply their working directory.
+func WithMode(ctx context.Context, root, mode string) (context.Context, error) {
+	if mode == "" || mode == "off" {
 		return ctx, nil
-	case "workspace-write", "read-only":
-	default:
-		return nil, fmt.Errorf("unknown sandbox mode %q", mode)
 	}
-	root, err := filepath.EvalSymlinks(root)
+	restriction, err := parseMode(mode)
+	if err != nil {
+		return nil, err
+	}
+	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, err
 	}
 	if !filepath.IsAbs(root) || filepath.Dir(root) == root {
 		return nil, errors.New("sandbox needs a workspace below the filesystem root")
 	}
-	return context.WithValue(ctx, sandboxKey{}, sandbox{root, mode}), nil
+	return context.WithValue(ctx, sandboxKey{}, sandbox{root, restriction}), nil
 }
 
 // CommandArgs re-execs endmin so restrictions only affect the command and
@@ -55,12 +74,12 @@ func CommandArgs(ctx context.Context, dir string, argv []string) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{exe, sandboxCommand, s.mode, s.root, cwd}, argv...), nil
+	return append([]string{exe, sandboxCommand, string(s.mode), s.root, cwd}, argv...), nil
 }
 
-// SandboxMain handles only the private child process. Every failure exits
+// Main handles only the private child process. Every failure exits
 // before the requested command can run without its restrictions.
-func SandboxMain() {
+func Main() {
 	a := os.Args
 	if len(a) < 2 || a[1] != sandboxCommand {
 		return
@@ -76,8 +95,12 @@ func SandboxMain() {
 }
 
 func sandboxChild(a []string) (int, error) {
-	if len(a) < 4 || (a[0] != "workspace-write" && a[0] != "read-only") {
+	if len(a) < 4 {
 		return 0, errors.New("invalid sandbox invocation")
+	}
+	restriction, err := parseMode(a[0])
+	if err != nil {
+		return 0, err
 	}
 	if err := os.Chdir(a[2]); err != nil {
 		return 0, err
@@ -86,5 +109,5 @@ func sandboxChild(a []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return runRestricted(path, a[3:], a[1], a[0] == "workspace-write")
+	return runRestricted(path, a[3:], a[1], restriction == workspaceWrite)
 }

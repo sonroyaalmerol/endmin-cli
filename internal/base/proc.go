@@ -16,6 +16,8 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 )
 
 const (
@@ -52,7 +54,7 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	}
 	stdout := &CapWriter{Limit: capBytes}
 	stderr := &CapWriter{Limit: capBytes}
-	actual, err := CommandArgs(ctx, dir, argv)
+	actual, err := sandbox.CommandArgs(ctx, dir, argv)
 	if err != nil {
 		return RunResult{}, err
 	}

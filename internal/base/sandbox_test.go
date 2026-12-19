@@ -11,9 +11,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 )
 
-func TestMain(m *testing.M) { base.SandboxMain(); os.Exit(m.Run()) }
+func TestMain(m *testing.M) { sandbox.Main(); os.Exit(m.Run()) }
 
 func TestSandboxBoundaries(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
@@ -26,11 +27,11 @@ func TestSandboxBoundaries(t *testing.T) {
 	}
 	for _, mode := range []string{"read-only", "workspace-write"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, err := base.WithSandbox(t.Context(), root, mode)
+			ctx, err := sandbox.WithMode(t.Context(), root, mode)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := base.CommandArgs(ctx, parent, []string{"test"}); err == nil {
+			if _, err := sandbox.CommandArgs(ctx, parent, []string{"test"}); err == nil {
 				t.Fatal("accepted working directory outside project")
 			}
 			run := func(script, ps string) base.RunResult {
@@ -77,7 +78,7 @@ func TestSandboxBoundaries(t *testing.T) {
 			}
 		})
 	}
-	if _, err := base.WithSandbox(context.Background(), root, "typo"); err == nil {
+	if _, err := sandbox.WithMode(context.Background(), root, "typo"); err == nil {
 		t.Fatal("unknown mode accepted")
 	}
 }
