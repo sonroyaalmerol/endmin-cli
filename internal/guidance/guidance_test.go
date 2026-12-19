@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -498,5 +501,30 @@ func TestSkillMatchesRespectVisibilityAndTask(t *testing.T) {
 		if !strings.Contains(text, hint) || strings.Contains(text, "body of") {
 			t.Fatalf("worker guidance = %q", text)
 		}
+	}
+}
+
+func TestSkillToolReportsReferenceReadsToInsights(t *testing.T) {
+	f := newFixture(t)
+	write(t, filepath.Join(f.home, ".agents", "skills", "golang-dup", "ref.md"), "reference")
+	rec := metrics.NewCollector(metrics.WithMaxEvents(10))
+	loop := toolloop.Loop{
+		Client: &llm.Client{}, Model: spec.ModelRef{Provider: "test", ID: "worker"},
+		Stage: spec.StageBrief, Workspace: t.TempDir(), Metrics: rec,
+		Builtins: []string{}, Tools: []toolloop.Tool{f.guide.Tool()},
+	}
+	server, err := loop.Serve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := metrics.WithScope(t.Context(), metrics.CallScope{RunID: "run-1"})
+	for _, args := range []string{`{"name":"golang"}`, `{"name":"golang","path":"ref.md"}`} {
+		if result, err := server.Call(ctx, ReadSkillName, []byte(args), nil); err != nil || result.IsError {
+			t.Fatalf("read %s: %v %s", args, err, result.Text)
+		}
+	}
+	in := metrics.BuildInsights(rec.Events(metrics.CallScope{}))
+	if len(in.Skills) != 1 || in.Skills[0].Skill != "golang" || in.Skills[0].Reads != 2 || in.Total.SkillUnits != 1 || len(in.Skills[0].ByModel) != 1 || in.Skills[0].ByModel[0].Key != "test/worker" {
+		t.Fatalf("worker reads %+v coverage %d", in.Skills, in.Total.SkillUnits)
 	}
 }
