@@ -119,11 +119,12 @@ func writeInsights(w io.Writer, in metrics.Insights) error {
 		}
 	}
 
-	section("SKILLS BY MODEL", "skill", "model", "reads")
+	put("\nSkill reads in %d of %d runs and sessions\n", in.Total.SkillUnits, in.Units)
+	section("SKILLS BY MODEL", "skill", "model", "reads", "failed/denied", "user invocations")
 	for _, s := range in.Skills {
-		row(s.Skill, "all", s.Reads)
+		row(s.Skill, "all", s.Reads, s.Failed, s.Invocations)
 		for _, m := range s.ByModel {
-			row("", m.Key, m.Count)
+			row("", m.Key, m.Count, "", "")
 		}
 	}
 

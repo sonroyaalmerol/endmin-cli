@@ -110,3 +110,21 @@ func TestSkillReadsExcludeFailuresAndDenials(t *testing.T) {
 		t.Fatalf("totals %+v, skills %+v", in.Total, in.Skills)
 	}
 }
+
+func TestSkillCoverageSeparatesUserInvocationsAndRepeatedReads(t *testing.T) {
+	c := metrics.NewCollector(metrics.WithMaxEvents(100))
+	run := metrics.WithScope(t.Context(), metrics.CallScope{RunID: "run-1"})
+	for range 3 {
+		c.RecordToolCall(run, metrics.ToolRecord{Name: "read_skill", Skill: "go", Model: "worker"})
+	}
+	other := metrics.WithScope(t.Context(), metrics.CallScope{SessionID: "session-2"})
+	c.RecordEvent(other, metrics.HarnessEvent{Kind: metrics.EventSkillInvoked, Subject: "review"})
+	c.RecordToolCall(other, metrics.ToolRecord{Name: "read_skill", Skill: "review", Status: metrics.ToolDenied})
+	in := metrics.BuildInsights(c.Events(metrics.CallScope{}))
+	if in.Units != 2 || in.Total.SkillUnits != 1 || in.Total.SkillReads != 3 || len(in.Skills) != 2 {
+		t.Fatalf("coverage %+v, skills %+v", in.Total, in.Skills)
+	}
+	if r := in.Skills[1]; r.Skill != "review" || r.Invocations != 1 || r.Failed != 1 || r.Reads != 0 || len(r.ByModel) != 0 {
+		t.Fatalf("user invocation incorrectly credited: %+v", r)
+	}
+}

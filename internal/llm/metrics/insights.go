@@ -39,6 +39,9 @@ type Tally struct {
 	// Turns are the turns whose end was recorded.
 	Turns int64 `json:"turns"`
 	units map[string]struct{}
+	// SkillUnits counts distinct runs or standalone sessions with a successful read.
+	SkillUnits int `json:"skillUnits"`
+	skillUnits map[string]struct{}
 }
 
 func ratio(part, whole int64) float64 {
@@ -168,9 +171,11 @@ func (r ToolRow) ErrorRate() float64 { return ratio(r.Errors, r.Calls) }
 
 // SkillRow is one skill and the models that read it.
 type SkillRow struct {
-	Skill   string     `json:"skill"`
-	Reads   int64      `json:"reads"`
-	ByModel []CountRow `json:"byModel"`
+	Skill       string     `json:"skill"`
+	Reads       int64      `json:"reads"`
+	Failed      int64      `json:"failed"`
+	Invocations int64      `json:"invocations"`
+	ByModel     []CountRow `json:"byModel"`
 }
 
 // EventRow counts one kind and subject of harness event for a model in a
@@ -436,6 +441,13 @@ func (b *insightBuilder) addTool(scope CallScope, r ToolRecord) {
 		}
 		if r.skillRead() {
 			t.SkillReads++
+			if unit := unitOf(scope); unit != "" {
+				if t.skillUnits == nil {
+					t.skillUnits = make(map[string]struct{})
+				}
+				t.skillUnits[unit] = struct{}{}
+				t.SkillUnits = len(t.skillUnits)
+			}
 		}
 	}
 	name := cmp.Or(r.Name, UnknownLabel)
@@ -462,20 +474,27 @@ func (b *insightBuilder) addTool(scope CallScope, r ToolRecord) {
 		cell.Denied++
 	}
 	if r.Skill != "" {
+		skill := b.skill(r.Skill)
 		if !r.skillRead() {
+			skill.Failed++
 			return
-		}
-		skill := b.skills[r.Skill]
-		if skill == nil {
-			skill = &SkillRow{Skill: r.Skill}
-			b.skills[r.Skill] = skill
 		}
 		skill.Reads++
 		b.skillUse[[2]string{r.Skill, model}]++
 	}
 }
 
+func (b *insightBuilder) skill(name string) *SkillRow {
+	if b.skills[name] == nil {
+		b.skills[name] = &SkillRow{Skill: name}
+	}
+	return b.skills[name]
+}
+
 func (b *insightBuilder) addEvent(scope CallScope, r HarnessEvent) {
+	if r.Kind == EventSkillInvoked && r.Subject != "" {
+		b.skill(r.Subject).Invocations++
+	}
 	model := ModelLabel(r.Provider, r.Model)
 	b.events[EventRow{Kind: r.Kind, Subject: r.Subject, Model: model, Stage: scope.Stage}]++
 	for _, t := range b.tallies(scope, model) {
@@ -543,7 +562,7 @@ func (b *insightBuilder) finish() Insights {
 		out.Skills = append(out.Skills, *row)
 	}
 	slices.SortFunc(out.Skills, func(x, y SkillRow) int {
-		return cmp.Or(cmp.Compare(y.Reads, x.Reads), cmp.Compare(x.Skill, y.Skill))
+		return cmp.Or(cmp.Compare(y.Reads, x.Reads), cmp.Compare(y.Invocations, x.Invocations), cmp.Compare(y.Failed, x.Failed), cmp.Compare(x.Skill, y.Skill))
 	})
 	for row, n := range b.events {
 		row.Count = n

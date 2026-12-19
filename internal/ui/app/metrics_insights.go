@@ -67,7 +67,7 @@ func insightSections(in metrics.Insights) []metricsSection {
 		{title: "Scope drift — by model and stage", nodes: driftTable(in.ModelStages)},
 		{title: "Tools — most used", nodes: toolTable(in.Tools)},
 		{title: "Tool failures — by tool and model", nodes: toolFailureTable(in.Tools)},
-		{title: "Skills — read by model", nodes: skillTable(in.Skills)},
+		{title: fmt.Sprintf("Skills — model reads in %d of %d runs and sessions", in.Total.SkillUnits, in.Units), nodes: skillTable(in.Skills)},
 		{title: "Harness events — what the workflow said of the work", nodes: eventTable(in.Events)},
 		{title: "Environments — by language, system, project, workflow and version", nodes: envTable(in.Environments)},
 	}
@@ -234,10 +234,10 @@ func skillTable(rows []metrics.SkillRow) []view.Node {
 		for _, m := range r.ByModel[:min(len(r.ByModel), 3)] {
 			by = append(by, fmt.Sprintf("%s %d", m.Key, m.Count))
 		}
-		cells = append(cells, []view.Cell{cell(r.Skill), countCell(r.Reads), cell(strings.Join(by, ", "))})
+		cells = append(cells, []view.Cell{cell(r.Skill), countCell(r.Reads), countCell(r.Failed), countCell(r.Invocations), cell(strings.Join(by, ", "))})
 	}
-	columns := cols("skill", "reads", "read most by")
-	columns[2].Right = false
+	columns := cols("skill", "reads", "failed/denied", "user invocations", "read most by")
+	columns[4].Right = false
 	return table(columns, cells)
 }
 
