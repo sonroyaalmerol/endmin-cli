@@ -191,9 +191,9 @@ func (h *Host) runInfo() metrics.RunInfo {
 			Languages: detectLanguages(h.Cwd()),
 		}
 	})
-	info := h.info
-	info.Workflow = h.driver.typeName()
-	return info
+	runMetadata := h.info
+	runMetadata.Workflow = h.driver.typeName()
+	return runMetadata
 }
 
 func buildVersion() string {

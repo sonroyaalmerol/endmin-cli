@@ -284,9 +284,9 @@ func BuildInsights(envelopes []Envelope) Insights {
 		if env.Kind != kindRunInfo {
 			continue
 		}
-		var info RunInfo
-		if unit := unitOf(env.Scope); unit != "" && json.Unmarshal(env.Data, &info) == nil {
-			b.infos[unit] = info
+		var runInfo RunInfo
+		if unit := unitOf(env.Scope); unit != "" && json.Unmarshal(env.Data, &runInfo) == nil {
+			b.infos[unit] = runInfo
 		}
 	}
 	for _, env := range envelopes {
