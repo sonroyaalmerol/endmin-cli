@@ -1,8 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +31,8 @@ type fakeBackend struct {
 	plans        map[string]core.ProviderQuota
 	quotaAsked   [][]string
 	accountCalls [][2]string
+	accounts     map[string]string
+	windows      map[string]int64
 }
 
 func (b *fakeBackend) StartRun(ctx context.Context, task core.Task) (Runner, error) {
@@ -38,6 +42,7 @@ func (b *fakeBackend) StartRun(ctx context.Context, task core.Task) (Runner, err
 	if b.startErr != nil {
 		return nil, b.startErr
 	}
+	b.run.start(task)
 	return b.run, nil
 }
 
@@ -74,8 +79,24 @@ func (b *fakeBackend) UseAccount(provider, account string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.accountCalls = append(b.accountCalls, [2]string{provider, account})
+	if b.accounts == nil {
+		b.accounts = map[string]string{}
+	}
+	if account == "" {
+		delete(b.accounts, provider)
+	} else {
+		b.accounts[provider] = account
+	}
 	return nil
 }
+
+func (b *fakeBackend) Accounts() map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return maps.Clone(b.accounts)
+}
+
+func (b *fakeBackend) ContextWindow(model string) int64 { return b.windows[model] }
 
 func (b *fakeBackend) Live() []core.State { return b.live }
 
@@ -126,9 +147,12 @@ type fakeRun struct {
 	ops         []string
 	state       core.State
 	activity    core.Activity
-	images      []llm.Image
-	files       []core.Attachment
-	checkpoint  core.Checkpoint
+	// status, workflow and stage are kept as the host keeps them.
+	status          core.ModelStatus
+	workflow, stage string
+	images          []llm.Image
+	files           []core.Attachment
+	checkpoint      core.Checkpoint
 }
 
 func newFakeRun() *fakeRun {
@@ -234,6 +258,7 @@ func (r *fakeRun) SetModel(ctx context.Context, model string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.models = append(r.models, model)
+	r.status.Current, r.status.Primary, r.status.Pinned = model, model, model
 	return nil
 }
 
@@ -241,7 +266,46 @@ func (r *fakeRun) Unpin(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.unpins++
+	r.status.Pinned = ""
 	return nil
+}
+
+// start is the run taking a task's choices, as the host does.
+func (r *fakeRun) start(task core.Task) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	model := cmp.Or(task.Pin, task.Model)
+	r.status = core.ModelStatus{Current: model, Primary: model, Pinned: task.Pin, Effort: task.Effort, EffortSet: task.Effort != ""}
+	r.workflow = cmp.Or(task.WorkflowType, "coding")
+}
+
+// observe changes the run as the host does before it sends an event.
+func (r *fakeRun) observe(data any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch value := data.(type) {
+	case turnStartData:
+		r.status.Current = cmp.Or(value.Model, r.status.Current)
+	case modelUpdateData:
+		r.status.Current = cmp.Or(value.Model, r.status.Current)
+	case effortUpdateData:
+		r.status.Effort = cmp.Or(value.Effort, r.status.Effort)
+	case workerActivityData:
+		r.status.Worker = cmp.Or(value.Model, r.status.Worker)
+	case stageUpdateData:
+		r.stage = value.Name
+	case workflowUpdateData:
+		r.workflow, r.stage = value.Name, ""
+	case accountUpdateData:
+		if value.Account == "" {
+			delete(r.status.Accounts, value.Provider)
+			return
+		}
+		if r.status.Accounts == nil {
+			r.status.Accounts = map[string]string{}
+		}
+		r.status.Accounts[value.Provider] = value.Account
+	}
 }
 
 func (r *fakeRun) recordedUnpins() int {
@@ -254,13 +318,21 @@ func (r *fakeRun) SetEffort(ctx context.Context, effort string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.efforts = append(r.efforts, effort)
+	r.status.Effort, r.status.EffortSet = effort, true
 	return nil
 }
 
 func (r *fakeRun) Activity() core.Activity {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.activity
+	activity := r.activity
+	if activity.Models.Current == "" {
+		activity.Models = r.status
+		activity.Models.Accounts = maps.Clone(r.status.Accounts)
+	}
+	activity.Workflow = cmp.Or(activity.Workflow, r.workflow)
+	activity.Stage = cmp.Or(activity.Stage, r.stage)
+	return activity
 }
 
 func (r *fakeRun) setActivity(activity core.Activity) {

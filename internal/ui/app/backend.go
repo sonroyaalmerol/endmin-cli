@@ -22,6 +22,11 @@ type Backend interface {
 	// account is the one in use.
 	ProviderQuota(ctx context.Context, provider, account string, fresh bool) (core.ProviderQuota, error)
 	UseAccount(provider, account string) error
+	// Accounts are the accounts chosen, by provider, where one other than
+	// the default is.
+	Accounts() map[string]string
+	// ContextWindow is the context window of model; zero when unknown.
+	ContextWindow(model string) int64
 	// Live are the runs going on, and Attach is one of them.
 	Live() []core.State
 	Attach(ctx context.Context, runID string) (Runner, error)

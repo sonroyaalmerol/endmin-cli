@@ -86,6 +86,9 @@ func (h *hands) write(text string) { h.do(view.Send, text) }
 
 func (h *hands) happen(kind string, data any) {
 	h.t.Helper()
+	if run, ok := h.App.run.(*fakeRun); ok {
+		run.observe(data)
+	}
 	h.settle(h.update(eventsMsg{evs: []core.Event{{Type: kind, Data: data, Time: time.Now()}}}))
 }
 
@@ -137,11 +140,7 @@ func (h *hands) sees(words ...string) {
 }
 
 func (h *hands) foot() string {
-	raw, err := json.Marshal(h.scr.Slots[view.Foot])
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	return string(raw)
+	return renderNodes(h.scr.Slots[view.Foot])
 }
 
 func (h *hands) effect1(do string) view.Patch {
@@ -527,7 +526,7 @@ func TestTheFootSaysWhereAndHowMuch(t *testing.T) {
 	h.settle(nil)
 	foot := h.foot()
 	for _, want := range []string{"~/project (main)", "↑12.3k", "↓900", "80%/100", "(test) one • medium", "Test plan: 92% of 5-hour limit used"} {
-		if !strings.Contains(strings.ReplaceAll(strings.ReplaceAll(foot, `","o":"dim"},{"t":"`, ""), `"},{"t":"`, ""), want) {
+		if !strings.Contains(foot, want) {
 			t.Errorf("no %q in %s", want, foot)
 		}
 	}

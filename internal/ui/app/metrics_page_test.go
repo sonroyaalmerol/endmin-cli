@@ -262,7 +262,11 @@ func renderNodes(nodes []view.Node) string {
 	var walk func([]view.Node)
 	walk = func(nodes []view.Node) {
 		for _, n := range nodes {
-			b.WriteString(n.Label + " " + n.Text + "\n")
+			b.WriteString(n.Label + " " + n.Text)
+			for _, span := range n.Spans {
+				b.WriteString(span.Text)
+			}
+			b.WriteString("\n")
 			for _, row := range n.Rows {
 				for _, c := range row {
 					b.WriteString(c.Text + " ")
