@@ -653,7 +653,7 @@ const (
 	schemaWorkflowStart       = `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"context":{"type":"string","description":%s}}}`
 	schemaWorkflowControl     = `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"brief":{"type":"string","description":%s}}}`
 	schemaWorkflowHandoff     = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
-	schemaDiscoverWorker      = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s}},"additionalProperties":false}`
+	schemaDiscoverWorker      = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s},"background":{"type":"boolean","description":%s}},"additionalProperties":false}`
 	schemaImplementWorker     = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
 	schemaRefineWorker        = `{"type":"object","properties":{"focus":{"type":"string","description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
 	schemaWorkflowHandoffRead = `{"type":"object","additionalProperties":false,"properties":{"stage":{"type":"string","enum":["research","design","plan","execute"]},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
@@ -752,12 +752,14 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Label:            ToolDiscoverWorkerLabel,
 			Description:      DiscoverWorkerDescription(models),
 			PromptSnippet:    ToolDiscoverWorkerSnippet,
-			PromptGuidelines: []string{ToolDiscoverWorkerGuidelines, ToolDiscoverWorkerGuideline2},
+			PromptGuidelines: []string{ToolDiscoverWorkerGuidelines, ToolDiscoverWorkerGuideline2, ToolDiscoverWorkerGuideline3},
 			Parameters: schema(schemaDiscoverWorker,
 				ParamDiscoverPromptDesc, DiscoverModelParamDesc(models), ParamDiscoverStageDesc,
-				ParamDiscoverRunIDDesc, ParamDiscoverReviewPathsDesc,
+				ParamDiscoverRunIDDesc, ParamDiscoverReviewPathsDesc, ParamDiscoverBackgroundDesc,
 			),
-			ExecutionMode: adapter.ExecutionSequential,
+			// It never changes the working tree, so scouts and reviews may
+			// overlap each other and the caller's own reads.
+			ExecutionMode: adapter.ExecutionParallel,
 		},
 		{
 			Name:          ToolImplementWorkerName,

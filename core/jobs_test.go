@@ -11,6 +11,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -345,4 +346,26 @@ func TestBackgroundJobAnswersAtOnceAndLeavesReadsFree(t *testing.T) {
 	if done.IsError || !strings.HasPrefix(done.Text, "implemented") {
 		t.Fatalf("wait result = %+v, want the job's result", done)
 	}
+}
+
+func TestDiscoverWorkerMayRunInTheBackground(t *testing.T) {
+	for _, tool := range coding.Describe(spec.ModelConfig{}).Tools {
+		if tool.Name != coding.ToolDiscoverWorkerName {
+			continue
+		}
+		var schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := schema.Properties[backgroundParam]; !ok {
+			t.Fatalf("%s does not declare %s", tool.Name, backgroundParam)
+		}
+		if tool.ExecutionMode != adapter.ExecutionParallel {
+			t.Fatalf("%s runs %q, want parallel: it only reads", tool.Name, tool.ExecutionMode)
+		}
+		return
+	}
+	t.Fatal("no discover worker described")
 }
