@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/sonroyaalmerol/endmin-cli/core/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 )

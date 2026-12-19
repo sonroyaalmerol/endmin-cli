@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/core/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup/steps"

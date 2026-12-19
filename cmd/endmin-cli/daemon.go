@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/core/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
@@ -33,6 +32,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/service"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"

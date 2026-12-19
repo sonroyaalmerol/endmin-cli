@@ -28,7 +28,7 @@ var allow = map[string]string{
 	"internal/ui/daemon/client/screen.go:Client.RPC:R6": "os.Stdin cannot be unblocked; the process exits after",
 	"core/core.go:Run.Close:R6":                         "done closer bounded by the run wg",
 	"internal/llm/mcp/mcp.go:Serve:R6":                  "the reader blocks on stdin and drains through the buffered channel after Serve returns",
-	"core/rpc/rpc.go:Server.stop:R6":                    "done closer bounded by the handler wg",
+	"internal/ui/daemon/rpc/rpc.go:Server.stop:R6":      "done closer bounded by the handler wg",
 	"core/bridge.go:RunBridge:R6":                       "os.Stdin cannot be unblocked; the result is drained on return",
 	"core/bridge.go:bridge.close:R6":                    "done closer bounded by the bridge wg",
 	"core/workflow.go:Host.Close:R6":                    "done closer bounded by the host wg",
