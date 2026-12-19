@@ -194,7 +194,7 @@ func TestLayoutAsksForNesting(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"flat/a.go", "flat/b.go", "flat/c.go", "flat/d.go", "flat/e.go", "flat/f.go", "flat/g.go", "flat/h.go", "flat/i.go", "flat/j.go", "flat/k.go", "flat/k_test.go"} {
+	for _, name := range []string{"documented/a.go", "documented/b.go", "documented/c.go", "documented/d.go", "documented/e.go", "documented/f.go", "documented/g.go", "documented/h.go", "documented/i.go", "documented/j.go", "documented/doc.go", "flat/a.go", "flat/b.go", "flat/c.go", "flat/d.go", "flat/e.go", "flat/f.go", "flat/g.go", "flat/h.go", "flat/i.go", "flat/j.go", "flat/k.go", "flat/k_test.go"} {
 		write(name)
 	}
 	for _, name := range []string{"api/user_store.go", "api/user_handler.go", "api/userRoutes.go", "api/order.go", "jobs/queue.go", "jobs/queue_read.go", "jobs/queueWrite.go", "utils/strings.go", "nested/user/store.go", "remote/remotetest/fake.go", "proc/tree_unix.go", "proc/tree_windows.go", "proc/tree_other.go", "proc/run.go", "remote/fake/fake.go", "internal/agent/internal/child/child.go"} {
@@ -205,6 +205,7 @@ func TestLayoutAsksForNesting(t *testing.T) {
 		want  int
 	}{
 		"a crowded directory":            {[]string{"flat/k.go"}, 1},
+		"a package doc beside ten files": {[]string{"documented/j.go"}, 0},
 		"a test in a crowded directory":  {[]string{"flat/k_test.go"}, 0},
 		"files that share a word":        {[]string{"api/user_store.go"}, 1},
 		"a file beside them":             {[]string{"api/order.go"}, 0},

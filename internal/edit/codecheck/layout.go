@@ -97,7 +97,8 @@ func subjects(names []string) int {
 	return len(stems)
 }
 
-// codeFiles are the names of the files of code in dir, tests left out.
+// codeFiles are the names of the files of code in dir, tests and the doc.go
+// that only describes a Go package left out.
 func codeFiles(dir string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -105,7 +106,7 @@ func codeFiles(dir string) []string {
 	}
 	var names []string
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && checked(entry.Name(), "") && !testFile.MatchString(entry.Name()) {
+		if entry.Type().IsRegular() && entry.Name() != "doc.go" && checked(entry.Name(), "") && !testFile.MatchString(entry.Name()) {
 			names = append(names, entry.Name())
 		}
 	}
