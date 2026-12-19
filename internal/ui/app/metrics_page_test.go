@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +173,70 @@ func TestMetricsPageAppliesLoadedStoredRuns(t *testing.T) {
 	p.applyRunLoaded(load().(metricsRunLoadedMsg))
 	if again := p.ensureLoaded(); again != nil {
 		t.Fatalf("ensureLoaded returned a second command for a cached stored run, want the cache to serve it")
+	}
+}
+
+func TestMetricsPageBoundsCachedRuns(t *testing.T) {
+	source := newFakeMetricsSource(t, true)
+	p := newMetricsPage(source)
+	ids := make([]string, 0, maxCachedRuns+4)
+	for i := range maxCachedRuns + 4 {
+		ids = append(ids, fmt.Sprintf("run-%02d", i))
+	}
+	p.source = nil
+	p.stored = ids
+	p.rebuildScopes("", "")
+	for i, id := range ids {
+		p.scopeIdx = i + 1
+		if got := p.scope(); got.kind != scopeStored || got.id != id {
+			t.Fatalf("selected scope = %+v, want stored %s", got, id)
+		}
+		p.loading[id] = true
+		if cmd := p.applyRunLoaded(metricsRunLoadedMsg{runID: id, envelopes: source.storedRuns}); cmd != nil {
+			t.Fatalf("applyRunLoaded for %s returned an unexpected command", id)
+		}
+		if len(p.cache) > maxCachedRuns {
+			t.Fatalf("cache holds %d runs after loading %d, want at most %d", len(p.cache), i+1, maxCachedRuns)
+		}
+		if _, ok := p.cache[id]; !ok {
+			t.Fatalf("displayed run %s was evicted after loading %d runs", id, i+1)
+		}
+	}
+	if _, ok := p.cache[ids[0]]; ok {
+		t.Fatalf("oldest run %s is still cached, want it evicted", ids[0])
+	}
+	newest := ids[len(ids)-1]
+	if _, ok := p.cache[newest]; !ok {
+		t.Fatalf("newest run %s is not cached", newest)
+	}
+}
+
+func TestMetricsPageKeepsDisplayedRunWhileEvicting(t *testing.T) {
+	source := newFakeMetricsSource(t, true)
+	p := newMetricsPage(source)
+	ids := make([]string, 0, maxCachedRuns+2)
+	for i := range maxCachedRuns + 2 {
+		ids = append(ids, fmt.Sprintf("run-%02d", i))
+	}
+	p.source = nil
+	p.stored = ids
+	p.rebuildScopes("", "")
+	p.scopeIdx = 1
+	if got := p.scope(); got.kind != scopeStored || got.id != ids[0] {
+		t.Fatalf("selected scope = %+v, want stored %s", got, ids[0])
+	}
+	for _, id := range ids {
+		p.loading[id] = true
+		p.applyRunLoaded(metricsRunLoadedMsg{runID: id, envelopes: source.storedRuns})
+	}
+	if len(p.cache) > maxCachedRuns {
+		t.Fatalf("cache holds %d runs, want at most %d", len(p.cache), maxCachedRuns)
+	}
+	if _, ok := p.cache[ids[0]]; !ok {
+		t.Fatalf("displayed run %s was evicted", ids[0])
+	}
+	if _, ok := p.cache[ids[1]]; ok {
+		t.Fatalf("undisplayed old run %s is still cached, want it evicted instead of the displayed run", ids[1])
 	}
 }
 

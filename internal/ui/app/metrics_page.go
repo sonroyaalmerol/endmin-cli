@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -67,6 +68,8 @@ type metricsSection struct {
 	nodes []view.Node
 }
 
+const maxCachedRuns = 8
+
 type metricsPage struct {
 	source    MetricsSource
 	tab       int
@@ -75,6 +78,7 @@ type metricsPage struct {
 	stored    []string
 	storedErr error
 	cache     map[string]*storedMetrics
+	order     []string
 	loading   map[string]bool
 	loadErr   map[string]error
 
@@ -195,11 +199,33 @@ func (p *metricsPage) applyRunLoaded(msg metricsRunLoadedMsg) Cmd {
 	}
 	delete(p.loadErr, msg.runID)
 	p.cache[msg.runID] = &storedMetrics{snapshot: metrics.Replay(msg.envelopes), envelopes: msg.envelopes}
+	if at := slices.Index(p.order, msg.runID); at >= 0 {
+		p.order = slices.Delete(p.order, at, at+1)
+	}
+	p.order = append(p.order, msg.runID)
+	p.evictCache()
 	return nil
+}
+
+func (p *metricsPage) evictCache() {
+	displayed := ""
+	if s := p.scope(); s.kind == scopeStored {
+		displayed = s.id
+	}
+	for i := 0; len(p.cache) > maxCachedRuns && i < len(p.order); {
+		id := p.order[i]
+		if id == displayed {
+			i++
+			continue
+		}
+		delete(p.cache, id)
+		p.order = slices.Delete(p.order, i, i+1)
+	}
 }
 
 func (p *metricsPage) refresh() Cmd {
 	p.cache = map[string]*storedMetrics{}
+	p.order = nil
 	p.loading = map[string]bool{}
 	p.loadErr = map[string]error{}
 	p.stored = nil
