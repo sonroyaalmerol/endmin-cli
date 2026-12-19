@@ -1,11 +1,8 @@
 package view
 
 import (
-	"bytes"
 	"slices"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 )
 
 // Screen is a screen as patches left it. A frontend keeps one to draw from,
@@ -187,10 +184,45 @@ func Same(a, b []Node) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	left, err := cbor.Marshal(a)
-	if err != nil {
+	for i := range a {
+		if !sameNode(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameNode(a, b Node) bool {
+	if a.ID != b.ID || a.Kind != b.Kind || a.Text != b.Text || a.Tone != b.Tone ||
+		a.Lang != b.Lang || a.Label != b.Label || a.Detail != b.Detail ||
+		a.Marker != b.Marker || a.State != b.State || a.Since != b.Since ||
+		a.Took != b.Took || a.Fold != b.Fold || a.Folded != b.Folded ||
+		a.Peek != b.Peek || a.Tail != b.Tail || a.Class != b.Class ||
+		a.End != b.End || a.Filter != b.Filter || a.Numbered != b.Numbered ||
+		a.Cursor != b.Cursor || a.Empty != b.Empty || a.Value != b.Value ||
+		a.Hint != b.Hint || a.Secret != b.Secret || a.URL != b.URL ||
+		a.Open != b.Open || a.Do != b.Do {
 		return false
 	}
-	right, err := cbor.Marshal(b)
-	return err == nil && bytes.Equal(left, right)
+	return slices.Equal(a.Spans, b.Spans) &&
+		slices.Equal(a.Lines, b.Lines) &&
+		slices.Equal(a.Data, b.Data) &&
+		slices.Equal(a.Columns, b.Columns) &&
+		sameRows(a.Rows, b.Rows) &&
+		slices.Equal(a.Points, b.Points) &&
+		slices.Equal(a.Options, b.Options) &&
+		slices.Equal(a.Actions, b.Actions) &&
+		Same(a.Children, b.Children)
+}
+
+func sameRows(a, b [][]Cell) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !slices.Equal(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
 }
