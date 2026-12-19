@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -772,7 +772,7 @@ func (b *permissionBroker) close() {
 	}
 }
 
-type Subscription = base.Subscription[Event]
+type Subscription = pubsub.Subscription[Event]
 
 type EventType string
 

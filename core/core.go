@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
@@ -105,7 +106,7 @@ type Core struct {
 	order    []string
 	closed   bool
 	accounts map[string]string
-	notices  *base.Bus[RunNotice]
+	notices  *pubsub.Bus[RunNotice]
 	// stopFollow ends the runs following settings changes.
 	stopFollow func()
 
@@ -336,8 +337,8 @@ type Run struct {
 	runtimes     []*agent.Runtime
 	runtimeSub   []*agent.Subscription
 	waits        *toolbridge.WaitFold
-	bus          *base.Bus[Event]
-	sub          *base.Subscription[Event]
+	bus          *pubsub.Bus[Event]
+	sub          *pubsub.Subscription[Event]
 	stop         context.CancelFunc
 	model        string
 	effort       string
@@ -420,7 +421,7 @@ func New(opts ...Option) (*Core, error) {
 	c := &Core{
 		opts:    cfg,
 		runs:    make(map[string]*Run),
-		notices: base.NewBus[RunNotice](0),
+		notices: pubsub.New[RunNotice](0),
 	}
 	if cfg.metrics != nil {
 		c.metrics = cfg.metrics
@@ -692,7 +693,7 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, default
 	run := &Run{
 		id:     id,
 		core:   c,
-		bus:    base.NewBus[Event](base.DefaultBusBuffer),
+		bus:    pubsub.New[Event](pubsub.DefaultBuffer),
 		model:  defaults.model,
 		effort: defaults.effort,
 	}
@@ -1082,7 +1083,7 @@ func (r *Run) Events() <-chan Event {
 	return r.sub.Events()
 }
 
-func (r *Run) Subscribe() *base.Subscription[Event] {
+func (r *Run) Subscribe() *pubsub.Subscription[Event] {
 	return r.bus.Subscribe()
 }
 

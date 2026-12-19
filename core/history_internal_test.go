@@ -5,7 +5,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 )
 
 func TestRecordJoinsStreamedTextOfOneSession(t *testing.T) {
@@ -23,7 +23,7 @@ func TestRecordJoinsStreamedTextOfOneSession(t *testing.T) {
 	} {
 		r.record(event)
 	}
-	r.bus = base.NewBus[Event](0)
+	r.bus = pubsub.New[Event](0)
 	history, sub := r.Attach()
 	sub.Unsubscribe()
 	want := []string{"Hello", "hmm", "other", "", "after"}

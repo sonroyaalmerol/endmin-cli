@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
@@ -130,7 +130,7 @@ type fakeRun struct {
 	past        []core.Event
 	titles      []string
 	mu          sync.Mutex
-	bus         *base.Bus[core.Event]
+	bus         *pubsub.Bus[core.Event]
 	live        atomic.Int64
 	steers      []string
 	follows     []string
@@ -156,7 +156,7 @@ type fakeRun struct {
 }
 
 func newFakeRun() *fakeRun {
-	return &fakeRun{id: "run-1", bus: base.NewBus[core.Event](64)}
+	return &fakeRun{id: "run-1", bus: pubsub.New[core.Event](64)}
 }
 
 type fakeStream struct {

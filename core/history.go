@@ -9,6 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -40,7 +41,7 @@ const (
 )
 
 // WatchRuns tells of every run started or closed from now on.
-func (c *Core) WatchRuns() *base.Subscription[RunNotice] {
+func (c *Core) WatchRuns() *pubsub.Subscription[RunNotice] {
 	return c.notices.Subscribe()
 }
 
@@ -52,7 +53,7 @@ func (r *Run) Info() RunInfo {
 // in-memory history budget, and a subscription to the ones it publishes next,
 // with none lost or repeated in between: what a frontend needs to draw a run
 // it did not watch from the start.
-func (r *Run) Attach() ([]Event, *base.Subscription[Event]) {
+func (r *Run) Attach() ([]Event, *pubsub.Subscription[Event]) {
 	r.histMu.Lock()
 	defer r.histMu.Unlock()
 	events := append([]Event(nil), r.history...)

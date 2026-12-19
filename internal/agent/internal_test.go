@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -27,7 +27,7 @@ func newBenchRuntime(tb testing.TB) (*Runtime, *Session) {
 	tb.Helper()
 	done := make(chan struct{})
 	rt := &Runtime{
-		bus:      base.NewBus[Event](256),
+		bus:      pubsub.New[Event](256),
 		done:     done,
 		sessions: make(map[string]*Session),
 	}

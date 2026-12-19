@@ -18,6 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
@@ -85,7 +86,7 @@ type Options struct {
 
 type Runtime struct {
 	proc *acp.Process
-	bus  *base.Bus[Event]
+	bus  *pubsub.Bus[Event]
 
 	cancelGrace func() time.Duration
 	logger      *slog.Logger
@@ -224,7 +225,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	r := &Runtime{
-		bus:         base.NewBus[Event](opts.Buffer),
+		bus:         pubsub.New[Event](opts.Buffer),
 		cancelGrace: durationNow(opts.CancelGraceNow, opts.CancelGrace, DefaultCancelGrace),
 		logger:      opts.Logger,
 		ctx:         ctx,
