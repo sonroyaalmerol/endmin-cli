@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp/internal/child"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -213,12 +216,12 @@ func (p *Process) close(ctx context.Context) error {
 	exited, waitErr := p.waitExit(ctx, closeStdinWait)
 	if !exited {
 		if waitErr != nil {
-			err = errors.Join(err, p.kill(), waitErr, p.waitKill(ctx))
+			err = errors.Join(err, base.IgnoreClosed(p.Kill()), waitErr, p.waitKill(ctx))
 		} else {
 			err = errors.Join(err, p.terminate())
 			exited, waitErr = p.waitExit(ctx, termWait)
 			if !exited {
-				err = errors.Join(err, p.kill(), waitErr, p.waitKill(ctx))
+				err = errors.Join(err, base.IgnoreClosed(p.Kill()), waitErr, p.waitKill(ctx))
 			}
 		}
 	}
@@ -253,35 +256,14 @@ func (p *Process) terminate() error {
 	if p.command == nil {
 		return nil
 	}
-	return base.IgnoreClosed(termTree(p.command))
-}
-
-func (p *Process) kill() error {
-	if p.command == nil {
-		return nil
-	}
-	return base.IgnoreClosed(killTree(p.command))
+	return base.IgnoreClosed(child.Terminate(p.command))
 }
 
 func (p *Process) Kill() error {
 	if p.command == nil {
 		return nil
 	}
-	return killTree(p.command)
-}
-
-func processOf(cmd Command) *os.Process {
-	switch value := cmd.(type) {
-	case execCommand:
-		if value.cmd != nil {
-			return value.cmd.Process
-		}
-	case *execCommand:
-		if value != nil && value.cmd != nil {
-			return value.cmd.Process
-		}
-	}
-	return nil
+	return child.Kill(p.command)
 }
 
 func (p *Process) ExitErr() error {
@@ -292,7 +274,7 @@ func (p *Process) ExitErr() error {
 
 func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser, io.WriteCloser, Command, error) {
 	cmd := exec.CommandContext(ctx, cfg.Path, args...)
-	setProcAttr(cmd)
+	base.PrepareCmd(cmd)
 	cmd.Dir = cfg.Dir
 	if cfg.Env != nil {
 		cmd.Env = cfg.Env
@@ -303,7 +285,7 @@ func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser,
 		cmd.Stderr = cfg.Stderr
 	}
 	cmd.Cancel = func() error {
-		return killProcessGroup(cmd.Process)
+		return child.KillGroup(cmd.Process)
 	}
 	cmd.WaitDelay = termWait
 	stdoutR, stdoutW, err := os.Pipe()
@@ -322,27 +304,5 @@ func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser,
 	if err := errors.Join(stdoutW.Close(), stdinR.Close()); err != nil {
 		return nil, nil, nil, errors.Join(err, stdoutR.Close(), stdinW.Close(), base.IgnoreClosed(cmd.Process.Kill()), base.IgnoreClosed(cmd.Wait()))
 	}
-	return stdoutR, stdinW, execCommand{cmd: cmd}, nil
-}
-
-type execCommand struct {
-	cmd *exec.Cmd
-}
-
-func (c execCommand) Wait() error {
-	return c.cmd.Wait()
-}
-
-func (c execCommand) Kill() error {
-	if c.cmd.Process == nil {
-		return nil
-	}
-	return c.cmd.Process.Kill()
-}
-
-func (c execCommand) Signal(sig os.Signal) error {
-	if c.cmd.Process == nil {
-		return nil
-	}
-	return c.cmd.Process.Signal(sig)
+	return stdoutR, stdinW, child.Exec{Cmd: cmd}, nil
 }
