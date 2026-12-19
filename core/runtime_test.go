@@ -213,7 +213,7 @@ func (l *eventLog) sink(event HostEvent) {
 	l.mu.Unlock()
 }
 
-func (l *eventLog) count(kind EventType) int {
+func (l *eventLog) count(kind agent.EventType) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	total := 0
@@ -225,7 +225,7 @@ func (l *eventLog) count(kind EventType) int {
 	return total
 }
 
-func (l *eventLog) first(kind EventType) (HostEvent, bool) {
+func (l *eventLog) first(kind agent.EventType) (HostEvent, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, event := range l.events {

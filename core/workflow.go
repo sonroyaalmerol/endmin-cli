@@ -94,10 +94,10 @@ type BridgeCommand struct {
 }
 
 type HostEvent struct {
-	Type      EventType `json:"type"`
-	SessionID string    `json:"sessionId,omitempty"`
-	Time      time.Time `json:"time"`
-	Data      any       `json:"data,omitempty"`
+	Type      agent.EventType `json:"type"`
+	SessionID string          `json:"sessionId,omitempty"`
+	Time      time.Time       `json:"time"`
+	Data      any             `json:"data,omitempty"`
 }
 
 type EventSink func(HostEvent)
@@ -576,7 +576,7 @@ func closedChannel() chan struct{} {
 	return ch
 }
 
-func (h *Host) emit(kind EventType, sessionID string, data any) {
+func (h *Host) emit(kind agent.EventType, sessionID string, data any) {
 	if h.opts.Events == nil {
 		return
 	}
@@ -1467,8 +1467,6 @@ func Commands() []string {
 	return slices.Sorted(maps.Keys(commandNames))
 }
 
-type EventType = agent.EventType
-
 type ErrorData struct {
 	Message string `json:"message"`
 }
@@ -1492,37 +1490,37 @@ type AccountUpdate struct {
 }
 
 const (
-	EventError       EventType = "error"
-	EventStageUpdate EventType = "stage_update"
+	EventError       agent.EventType = "error"
+	EventStageUpdate agent.EventType = "stage_update"
 	// EventWorkflowUpdate says which workflow type the session runs, when it
 	// opens and after every switch.
-	EventWorkflowUpdate  EventType = "workflow_update"
-	EventSessionStart    EventType = "session_start"
-	EventModelUpdate     EventType = "model_update"
-	EventAccountUpdate   EventType = "account_update"
-	EventEffortUpdate    EventType = "effort_update"
-	EventToolsUpdate     EventType = "tools_update"
-	EventPolicyViolation EventType = "policy_violation"
-	EventAgentFallback   EventType = "agent_fallback"
-	EventAgentUnverified EventType = "agent_unverified"
-	EventBridgeReject    EventType = "bridge_reject"
-	EventUINotify        EventType = "ui_notify"
-	EventUIStatus        EventType = "ui_status"
-	EventUIWidget        EventType = "ui_widget"
-	EventWorkerActivity  EventType = "worker_activity"
+	EventWorkflowUpdate  agent.EventType = "workflow_update"
+	EventSessionStart    agent.EventType = "session_start"
+	EventModelUpdate     agent.EventType = "model_update"
+	EventAccountUpdate   agent.EventType = "account_update"
+	EventEffortUpdate    agent.EventType = "effort_update"
+	EventToolsUpdate     agent.EventType = "tools_update"
+	EventPolicyViolation agent.EventType = "policy_violation"
+	EventAgentFallback   agent.EventType = "agent_fallback"
+	EventAgentUnverified agent.EventType = "agent_unverified"
+	EventBridgeReject    agent.EventType = "bridge_reject"
+	EventUINotify        agent.EventType = "ui_notify"
+	EventUIStatus        agent.EventType = "ui_status"
+	EventUIWidget        agent.EventType = "ui_widget"
+	EventWorkerActivity  agent.EventType = "worker_activity"
 	// EventToolImages carries the images a tool showed the model.
-	EventToolImages EventType = "tool_images"
+	EventToolImages agent.EventType = "tool_images"
 	// EventUserImages carries the images of the user's last message.
-	EventUserImages EventType = "user_images"
-	EventUIRequest  EventType = "ui_request"
+	EventUserImages agent.EventType = "user_images"
+	EventUIRequest  agent.EventType = "ui_request"
 	// EventUIResolved takes back a ui_request that was not answered.
-	EventUIResolved     EventType = "ui_resolved"
-	EventQueueUpdate    EventType = "queue_update"
-	EventQueueRestored  EventType = "queue_restored"
-	EventUserMessage    EventType = "user_message"
-	EventOutputRejected EventType = coding.EventOutputRejected
-	EventOutputAccepted EventType = coding.EventOutputAccepted
-	EventVerdict        EventType = coding.EventVerdict
+	EventUIResolved     agent.EventType = "ui_resolved"
+	EventQueueUpdate    agent.EventType = "queue_update"
+	EventQueueRestored  agent.EventType = "queue_restored"
+	EventUserMessage    agent.EventType = "user_message"
+	EventOutputRejected agent.EventType = coding.EventOutputRejected
+	EventOutputAccepted agent.EventType = coding.EventOutputAccepted
+	EventVerdict        agent.EventType = coding.EventVerdict
 )
 
 func (h *Host) Resume() error {

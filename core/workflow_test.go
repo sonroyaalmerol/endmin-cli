@@ -582,7 +582,7 @@ const (
 	resumeSession = "session-resume-1"
 )
 
-func waitEvents(t *testing.T, log *eventLog, kind EventType, base int) {
+func waitEvents(t *testing.T, log *eventLog, kind agent.EventType, base int) {
 	t.Helper()
 	testkit.WaitFor(t, 10*time.Second, func() bool { return log.count(kind) > base }, string(kind))
 }

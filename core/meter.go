@@ -14,7 +14,7 @@ import (
 
 // EventSessionStatus carries Activity whenever it changes, and when the cache
 // goes cold, for frontends that do not ask for it.
-const EventSessionStatus EventType = "session_status"
+const EventSessionStatus agent.EventType = "session_status"
 
 // Usage is what the session's model has read and written.
 type Usage struct {

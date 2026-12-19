@@ -402,7 +402,7 @@ func TestAStringHiddenInAHurryIsAskedAboutLater(t *testing.T) {
 func TestAWorkflowTypeGetsTheGate(t *testing.T) {
 	f := newFixture(t, nil)
 	var got adapter.Deps
-	if _, err := f.host.newDriver(Type{New: func(deps adapter.Deps) (adapter.Driver, error) { got = deps; return &opsDriver{}, nil }}); err != nil {
+	if _, err := f.host.newDriver(adapter.Type{New: func(deps adapter.Deps) (adapter.Driver, error) { got = deps; return &opsDriver{}, nil }}); err != nil {
 		t.Fatal(err)
 	}
 	if got.ToModel == nil || got.ToModel != f.host.toModel {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -15,15 +16,15 @@ import (
 // switchWorkflow can replace the type underneath it between turns.
 type flowDriver struct {
 	mu     sync.RWMutex
-	typ    Type
+	typ    adapter.Type
 	prompt prompt.Text
-	driver Driver
+	driver adapter.Driver
 	// parallel are the bridge tools of the type whose calls may overlap.
 	parallel []string
 }
 
 // current is the driver of the type running now.
-func (f *flowDriver) current() Driver {
+func (f *flowDriver) current() adapter.Driver {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.driver
@@ -64,7 +65,7 @@ func (f *flowDriver) systemPrompt() prompt.Text {
 }
 
 // swap makes driver the running type and returns the one it replaced.
-func (f *flowDriver) swap(typ Type, system prompt.Text, driver Driver, parallel []string) Driver {
+func (f *flowDriver) swap(typ adapter.Type, system prompt.Text, driver adapter.Driver, parallel []string) adapter.Driver {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	old := f.driver
@@ -143,10 +144,10 @@ func (f *flowDriver) Close() error {
 	return f.current().Close()
 }
 
-var _ Driver = (*flowDriver)(nil)
+var _ adapter.Driver = (*flowDriver)(nil)
 
 // newDriver builds a session driver of type wt over this host.
-func (h *Host) newDriver(wt Type) (Driver, error) {
+func (h *Host) newDriver(wt adapter.Type) (adapter.Driver, error) {
 	return wt.New(adapter.Deps{
 		Host:      h,
 		Runner:    h.opts.Runner,
@@ -168,7 +169,7 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 		GitHub:    h.opts.GitHub,
 		Events: func(kind string, data any) {
 			h.recordWorkflowEvent(data)
-			h.emit(EventType(kind), h.SessionID(), data)
+			h.emit(agent.EventType(kind), h.SessionID(), data)
 		},
 		OnAccount: func(provider, from, to, reason string) {
 			h.emit(EventAccountUpdate, h.SessionID(), AccountUpdate{Provider: provider, Account: to, From: from, Reason: reason})
@@ -179,7 +180,7 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 // useType makes driver, of type wt, the one the session runs: its routing
 // prompt starts new agent sessions and its tools are the ones offered. It
 // returns the driver it replaced, nil the first time.
-func (h *Host) useType(wt Type, driver Driver) Driver {
+func (h *Host) useType(wt adapter.Type, driver adapter.Driver) adapter.Driver {
 	system := wt.Prompt
 	if h.opts.SystemPrompt != "" {
 		// The operator's own system prompt replaces the type's.

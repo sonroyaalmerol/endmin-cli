@@ -269,7 +269,7 @@ type Run struct {
 	runtimeSub   []*agent.Subscription
 	waits        *waitFold
 	bus          *base.Bus[Event]
-	sub          *Subscription
+	sub          *base.Subscription[Event]
 	stop         context.CancelFunc
 	model        string
 	effort       string
@@ -987,7 +987,7 @@ func (r *Run) Events() <-chan Event {
 	return r.sub.Events()
 }
 
-func (r *Run) Subscribe() *Subscription {
+func (r *Run) Subscribe() *base.Subscription[Event] {
 	return r.bus.Subscribe()
 }
 
@@ -1345,8 +1345,6 @@ func (e *ErrPrimaryModel) Error() string {
 	return msg
 }
 
-type Subscription = base.Subscription[Event]
-
 type Event struct {
 	RunID     string    `json:"runId"`
 	Type      string    `json:"type"`
@@ -1555,12 +1553,6 @@ func WithPricing(pricing spec.ModelInfoer) Option {
 	return func(o *options) { o.pricing = pricing }
 }
 
-// Driver is the workflow type running a session; see adapter.Driver.
-type Driver = adapter.Driver
-
-// Type is a workflow type the host can run; see adapter.Type.
-type Type = adapter.Type
-
 const (
 	TypeCoding  = coding.Name
 	DefaultType = TypeCoding
@@ -1572,7 +1564,7 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 // type is a package under internal/workflow that returns an adapter.Type;
 // adding it here makes it selectable with the default.workflow setting or a
 // task's workflowType.
-var builtinTypes = crossed([]Type{coding.Type(), ops.Type()}, rfc.Lending(), preview.Lending(), github.Lending())
+var builtinTypes = crossed([]adapter.Type{coding.Type(), ops.Type()}, rfc.Lending(), preview.Lending(), github.Lending())
 
 func NormalizeType(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
@@ -1582,17 +1574,17 @@ func NormalizeType(name string) string {
 	return name
 }
 
-func LookupType(name string) (Type, error) {
+func LookupType(name string) (adapter.Type, error) {
 	normalized := NormalizeType(name)
 	for _, t := range builtinTypes {
 		if t.Name == normalized {
 			return t, nil
 		}
 	}
-	return Type{}, fmt.Errorf("%w: %q", ErrUnknownType, name)
+	return adapter.Type{}, fmt.Errorf("%w: %q", ErrUnknownType, name)
 }
 
-func Types() []Type {
+func Types() []adapter.Type {
 	return slices.Clone(builtinTypes)
 }
 

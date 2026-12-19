@@ -65,7 +65,7 @@ func TestABorrowedToolIgnoresTheStageAndGetsWhatTheSessionKnows(t *testing.T) {
 			return adapter.ToolResult{Text: "done"}, nil
 		}}
 	}}
-	typ := borrowing(Type{
+	typ := borrowing(adapter.Type{
 		Name: "strict", Title: "Strict",
 		Describe: func(spec.ModelConfig) adapter.Description { return adapter.Description{} },
 		New:      func(adapter.Deps) (adapter.Driver, error) { return &strictDriver{}, nil },

@@ -52,7 +52,7 @@ func (r *Run) Info() RunInfo {
 // in-memory history budget, and a subscription to the ones it publishes next,
 // with none lost or repeated in between: what a frontend needs to draw a run
 // it did not watch from the start.
-func (r *Run) Attach() ([]Event, *Subscription) {
+func (r *Run) Attach() ([]Event, *base.Subscription[Event]) {
 	r.histMu.Lock()
 	defer r.histMu.Unlock()
 	events := append([]Event(nil), r.history...)
@@ -109,7 +109,7 @@ func (r *Run) closeStretch() {
 }
 
 func startsActivity(kind string) bool {
-	switch EventType(kind) {
+	switch agent.EventType(kind) {
 	case agent.EventTurnStart, agent.EventTurnEnd, EventUserMessage:
 		return true
 	}

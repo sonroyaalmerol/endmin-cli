@@ -20,8 +20,8 @@ import (
 
 // crossed gives every type the tools the others lend, and the shared ones
 // that belong to no workflow.
-func crossed(types []Type, shared ...adapter.Lending) []Type {
-	out := make([]Type, len(types))
+func crossed(types []adapter.Type, shared ...adapter.Lending) []adapter.Type {
+	out := make([]adapter.Type, len(types))
 	for i, t := range types {
 		lent := slices.Clone(shared)
 		for _, other := range types {
@@ -35,7 +35,7 @@ func crossed(types []Type, shared ...adapter.Lending) []Type {
 }
 
 // borrowing is a type with the tools of lent beside its own.
-func borrowing(t Type, lent []adapter.Lending) Type {
+func borrowing(t adapter.Type, lent []adapter.Lending) adapter.Type {
 	if len(lent) == 0 {
 		return t
 	}

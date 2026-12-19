@@ -74,7 +74,7 @@ func withOpsType(t *testing.T) *opsDriver {
 	t.Helper()
 	driver := &opsDriver{}
 	saved := builtinTypes
-	builtinTypes = []Type{coding.Type(), {
+	builtinTypes = []adapter.Type{coding.Type(), {
 		Name:        "ops",
 		Title:       "Ops",
 		Description: "Operating servers and services.",
@@ -239,7 +239,7 @@ func TestRoutingStaysAndDoesNotAskAgainWhenTheUserDeclines(t *testing.T) {
 
 func TestRoutingNeedsAnotherWorkflowType(t *testing.T) {
 	saved := builtinTypes
-	builtinTypes = []Type{coding.Type()}
+	builtinTypes = []adapter.Type{coding.Type()}
 	t.Cleanup(func() { builtinTypes = saved })
 	f := newFixture(t, func(opts *Options) { opts.HasUI = true })
 	router := &fakeRouter{pick: "ops"}

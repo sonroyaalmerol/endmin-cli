@@ -280,7 +280,7 @@ func (h *Host) pickType(ctx context.Context, current string) (string, bool) {
 }
 
 // TypeLabel is how a workflow type reads in a list to pick from.
-func TypeLabel(t Type, current string) string {
+func TypeLabel(t adapter.Type, current string) string {
 	title := t.Title
 	if t.Name == current {
 		title += " (current)"
