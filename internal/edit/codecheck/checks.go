@@ -140,11 +140,12 @@ func (c *check) swallowed() {
 }
 
 var (
-	branches  = regexp.MustCompile(`^\s*(\}\s*)?(else\s+if|elif|elsif|if|for|foreach|while|switch|match|try|select|unless|until|loop|do)\b`)
-	function  = regexp.MustCompile(`\b(func|function|def|fn|fun)\b|=>\s*\{?\s*$|^\s*[\w<>\[\],.\s*&:]+\s+\w+\s*\([^;]*\)\s*\{\s*$`)
-	elseAlone = regexp.MustCompile(`^\s*(\}\s*)?else\s*[:{]\s*$`)
-	plainIf   = regexp.MustCompile(`^\s*if\b`)
-	leaves    = regexp.MustCompile(`^\s*(return|continue|break|throw|raise)\b`)
+	branches   = regexp.MustCompile(`^\s*(\}\s*)?(else\s+if|elif|elsif|if|for|foreach|while|switch|match|try|select|unless|until|loop|do)\b`)
+	function   = regexp.MustCompile(`\b(func|function|def|fn|fun)\b|=>\s*\{?\s*$|^\s*[\w<>\[\],.\s*&:]+\s+\w+\s*\([^;]*\)\s*\{\s*$`)
+	elseAlone  = regexp.MustCompile(`^\s*(\}\s*)?else\s*[:{]\s*$`)
+	plainIf    = regexp.MustCompile(`^\s*if\b`)
+	goExit     = regexp.MustCompile(`^\s*(return|continue|break|goto)\b`)
+	branchExit = regexp.MustCompile(`^\s*(return|continue|break|throw|raise)\b`)
 )
 
 // nesting finds branches too deep inside others, and an else that a return
@@ -153,6 +154,10 @@ func (c *check) nesting() {
 	type level struct {
 		indent int
 		branch bool
+	}
+	leaves := branchExit
+	if c.ext == ".go" {
+		leaves = goExit
 	}
 	var stack []level
 	reported, end := -1, len(c.added)

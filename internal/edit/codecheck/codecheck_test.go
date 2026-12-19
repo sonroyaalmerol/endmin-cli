@@ -52,6 +52,7 @@ func TestCheckFindsWhatBreaksARule(t *testing.T) {
 		"an empty except":                  {"a.py", "", "try:\n    load()\nexcept OSError:\n    pass\n", RuleError},
 		"an empty error branch":            {"a.go", "", "package a\n\nfunc f() {\n\tif err := g(); err != nil {\n\t}\n}\n", RuleError},
 		"branches too deep":                {"a.go", "", "package a\n\nfunc f() {\n\tfor {\n\t\tif a {\n\t\t\tif b {\n\t\t\t\tfor {\n\t\t\t\t\tif c {\n\t\t\t\t\t\tg()\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n", RuleNesting},
+		"an else after a raise":            {"a.py", "", "def f(a):\n    if a:\n        raise ValueError()\n    else:\n        return a\n", RuleNesting},
 		"an else after a return":           {"a.py", "", "def f(a):\n    if a:\n        return 1\n    else:\n        return 2\n", RuleNesting},
 		"names that say nothing":           {"a.js", "", "function handleProcess() {\n  const data = load();\n}\n", RuleName + "," + RuleName},
 		"lines that were reindented":       {"a.js", "f();\n  g();\nh();\n", "f();\n    g();\nh();\n", RuleDiff},
@@ -69,6 +70,7 @@ func TestCheckFindsWhatBreaksARule(t *testing.T) {
 
 func TestCheckLeavesSoundCodeAlone(t *testing.T) {
 	for name, test := range map[string]struct{ path, before, after string }{
+		"Go call named raise":               {"a.go", "", "package a\n\nfunc f() {\n\tif write {\n\t\traise(writeRisk)\n\t} else {\n\t\traise(readRisk)\n\t}\n}\n"},
 		"a directive for a tool":            {"a.go", "", "package a\n\n//go:embed rules.md\nvar rules string\n"},
 		"a comment that moved":              {"a.go", "package a\n\n// the lock must be held\nvar x = g()\n", "package a\n\nvar y = g()\n\n// the lock must be held\nvar x = g()\n"},
 		"a number named once":               {"a.go", "", "package a\n\nconst (\n\ttimeout = 30\n\tsize    = 1 << 20\n)\n\nconst limit = 500\n"},
