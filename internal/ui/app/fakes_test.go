@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 )
 
 type fakeBackend struct {
@@ -394,7 +395,7 @@ var _ Backend = (*fakeBackend)(nil)
 var _ Runner = (*fakeRun)(nil)
 
 type fakeConfig struct {
-	agyUpdate   settings.AgyUpdate
+	agyUpdate   agy.Update
 	mu          sync.Mutex
 	entries     map[string]settings.Entry
 	chains      []settings.ConfigSlot
@@ -863,7 +864,7 @@ func (f *fakeConfig) AgyConnected(account string) bool {
 	return f.connected
 }
 
-func (f *fakeConfig) AgyUpdateNow(context.Context) (settings.AgyUpdate, error) {
+func (f *fakeConfig) AgyUpdateNow(context.Context) (agy.Update, error) {
 	return f.agyUpdate, nil
 }
 

@@ -5,16 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"slices"
-	"strconv"
-	"strings"
-	"time"
 )
 
 type ConfigModel struct {

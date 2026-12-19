@@ -2,6 +2,7 @@ package testkit
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -19,4 +20,10 @@ func (k Keys) APIKey(_ context.Context, provider string) (string, error) {
 		return key, nil
 	}
 	return "", fmt.Errorf("%w: %s", llm.ErrNoKey, provider)
+}
+
+// IDToken is an unsigned OpenID token that names email, as a sign-in returns.
+func IDToken(email string) string {
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"` + email + `"}`))
+	return "eyJhbGciOiJub25lIn0." + payload + ".sig"
 }

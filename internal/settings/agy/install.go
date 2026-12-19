@@ -1,14 +1,13 @@
-// Package settings is what the user configured, in one database under the agent
-// directory: settings, provider keys, models and saved sessions. Its Manager
-// keeps the agy CLI installed and up to date through the
-// official installer published at https://antigravity.google/cli.
+// Package agy installs, updates and signs in to agy, the Antigravity CLI that
+// runs Gemini models as an agent. It keeps agy installed and up to date through
+// the official installer published at https://antigravity.google/cli.
 //
-// It deliberately avoids reimplementing the manifest and tarball logic of the
-// official installer: it downloads the published script for the host platform,
-// runs it, and then uses the `agy update` subcommand the CLI itself ships. Every
-// failure is a warning, never a fatal error, so a host without network access,
-// bash or PowerShell still starts Endmin.
-package settings
+// It prefers the official installer: it downloads the published script for the
+// host platform, runs it, and then uses the `agy update` subcommand the CLI
+// itself ships. When the script cannot run, it installs the published release
+// from its manifest. Every failure is a warning, never a fatal error, so a host
+// without network access, bash or PowerShell still starts Endmin.
+package agy
 
 import (
 	"context"
@@ -33,7 +32,7 @@ import (
 
 const (
 	// DefaultInstallBaseURL is where the official agy CLI scripts are published.
-	AgyInstallBaseURL = "https://antigravity.google/cli"
+	InstallBaseURL = "https://antigravity.google/cli"
 	// DefaultInstallTimeout bounds one install script run.
 	DefaultInstallTimeout = 3 * time.Minute
 	// DefaultUpdateTimeout bounds one `agy update` run.
@@ -64,9 +63,9 @@ var errNoBinary = errors.New("agyinstall: the installer left no agy binary")
 
 // Config is what the caller knows about agy: where the agent state lives, an
 // explicit binary path when one is configured, and the two lifecycle options.
-type AgyInstallConfig struct {
+type InstallConfig struct {
 	AgentDir       string
-	AgyPath        string
+	Path           string
 	AutoInstall    bool
 	AutoUpdate     bool
 	UpdateInterval time.Duration
@@ -79,27 +78,27 @@ type AgyInstallConfig struct {
 	Logger         *slog.Logger
 }
 
-// Result reports what Ensure did, so a caller can pass AgyPath to the core
+// Result reports what Ensure did, so a caller can pass Path to the core
 // without re-running discovery.
-type AgyInstallResult struct {
-	AgyPath   string
+type InstallResult struct {
+	Path      string
 	Installed bool
 	Updated   bool
 	Skipped   bool
 }
 
 // RunFunc is the procexec shape the manager runs installers and updaters with.
-type AgyInstallRunFunc func(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, capBytes int) (process.RunResult, error)
+type InstallRunFunc func(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, capBytes int) (process.RunResult, error)
 
 // Manager finds, installs and updates the agy CLI. Every side effect it needs is
 // a field, so the whole lifecycle can be exercised without a network or a real
 // installer.
-type AgyInstallManager struct {
+type InstallManager struct {
 	GOOS           string
 	GOARCH         string
 	HTTPClient     *http.Client
 	LookPath       func(string) (string, error)
-	RunCommand     AgyInstallRunFunc
+	RunCommand     InstallRunFunc
 	Now            func() time.Time
 	UserHomeDir    func() (string, error)
 	Getenv         func(string) string
@@ -124,8 +123,8 @@ type AgyInstallManager struct {
 // NewManager returns a Manager wired to the real host. The HTTP client is the
 // default one on purpose: the installer download must honour the operator's
 // proxy configuration.
-func NewAgyInstallManager() *AgyInstallManager {
-	return &AgyInstallManager{
+func NewInstallManager() *InstallManager {
+	return &InstallManager{
 		GOOS:                 runtime.GOOS,
 		GOARCH:               runtime.GOARCH,
 		HTTPClient:           http.DefaultClient,
@@ -134,8 +133,8 @@ func NewAgyInstallManager() *AgyInstallManager {
 		Now:                  time.Now,
 		UserHomeDir:          os.UserHomeDir,
 		Getenv:               os.Getenv,
-		InstallBaseURL:       AgyInstallBaseURL,
-		ManifestBaseURL:      AgyManifestBaseURL,
+		InstallBaseURL:       InstallBaseURL,
+		ManifestBaseURL:      ManifestBaseURL,
 		IsMusl:               defaultIsMusl,
 		InstallTimeout:       DefaultInstallTimeout,
 		UpdateTimeout:        DefaultUpdateTimeout,
@@ -148,7 +147,7 @@ func NewAgyInstallManager() *AgyInstallManager {
 
 // withDefaults fills in a zero-valued Manager so a Manager literal built in a
 // test still behaves. It never mutates the receiver.
-func (m *AgyInstallManager) withDefaults() *AgyInstallManager {
+func (m *InstallManager) withDefaults() *InstallManager {
 	out := *m
 	if out.GOOS == "" {
 		out.GOOS = runtime.GOOS
@@ -175,11 +174,11 @@ func (m *AgyInstallManager) withDefaults() *AgyInstallManager {
 		out.Getenv = os.Getenv
 	}
 	if strings.TrimSpace(out.InstallBaseURL) == "" {
-		out.InstallBaseURL = AgyInstallBaseURL
+		out.InstallBaseURL = InstallBaseURL
 	}
 	out.InstallBaseURL = strings.TrimRight(out.InstallBaseURL, "/")
 	if strings.TrimSpace(out.ManifestBaseURL) == "" {
-		out.ManifestBaseURL = AgyManifestBaseURL
+		out.ManifestBaseURL = ManifestBaseURL
 	}
 	out.ManifestBaseURL = strings.TrimRight(out.ManifestBaseURL, "/")
 	if out.IsMusl == nil {
@@ -209,7 +208,7 @@ func (m *AgyInstallManager) withDefaults() *AgyInstallManager {
 // online runs the network probe. A Manager without an explicit CheckOnline
 // probes InstallBaseURL, which is re-read on every call so an override applied
 // after withDefaults is honoured.
-func (m *AgyInstallManager) online(ctx context.Context) error {
+func (m *InstallManager) online(ctx context.Context) error {
 	if m.CheckOnline != nil {
 		return m.CheckOnline(ctx)
 	}
@@ -263,17 +262,17 @@ func probeOnline(ctx context.Context, client *http.Client, base string, timeout 
 // Ensure resolves the agy CLI, installing it when it is missing and updating it
 // when it is present. It never returns an error: a failed lifecycle step is
 // logged and the caller carries on without a managed binary.
-func (m *AgyInstallManager) Ensure(ctx context.Context, cfg AgyInstallConfig) AgyInstallResult {
+func (m *InstallManager) Ensure(ctx context.Context, cfg InstallConfig) InstallResult {
 	if ctx == nil {
-		return AgyInstallResult{Skipped: true}
+		return InstallResult{Skipped: true}
 	}
 	mgr := m.withDefaults()
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if explicit := strings.TrimSpace(cfg.AgyPath); explicit != "" {
-		return AgyInstallResult{AgyPath: explicit, Skipped: true}
+	if explicit := strings.TrimSpace(cfg.Path); explicit != "" {
+		return InstallResult{Path: explicit, Skipped: true}
 	}
 	logger = logger.With("component", "agyinstall")
 	mgr.applyInstallBaseURL(cfg.InstallBaseURL, logger)
@@ -283,7 +282,7 @@ func (m *AgyInstallManager) Ensure(ctx context.Context, cfg AgyInstallConfig) Ag
 	}
 	if !cfg.AutoInstall {
 		logger.Debug("agy is not installed and auto-install is disabled")
-		return AgyInstallResult{Skipped: true}
+		return InstallResult{Skipped: true}
 	}
 	return mgr.install(ctx, cfg, logger)
 }
@@ -291,7 +290,7 @@ func (m *AgyInstallManager) Ensure(ctx context.Context, cfg AgyInstallConfig) Ag
 // applyInstallBaseURL honours an operator override for the installer base URL.
 // An invalid override is a warning, never an error: the built-in default keeps
 // working, which matters because the lifecycle must never block a start.
-func (m *AgyInstallManager) applyInstallBaseURL(raw string, logger *slog.Logger) {
+func (m *InstallManager) applyInstallBaseURL(raw string, logger *slog.Logger) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return
@@ -314,7 +313,7 @@ func (m *AgyInstallManager) applyInstallBaseURL(raw string, logger *slog.Logger)
 
 // resolve finds the agy binary: first on PATH, then at the location the official
 // installer uses on this platform.
-func (m *AgyInstallManager) resolve(logger *slog.Logger) string {
+func (m *InstallManager) resolve(logger *slog.Logger) string {
 	if path, err := m.LookPath("agy"); err == nil && strings.TrimSpace(path) != "" {
 		return strings.TrimSpace(path)
 	}
@@ -328,7 +327,7 @@ func (m *AgyInstallManager) resolve(logger *slog.Logger) string {
 
 // defaultPaths lists the paths the official installer writes to, most likely
 // first.
-func (m *AgyInstallManager) defaultPaths(logger *slog.Logger) []string {
+func (m *InstallManager) defaultPaths(logger *slog.Logger) []string {
 	switch m.GOOS {
 	case goosLinux, goosDarwin:
 		home, err := m.UserHomeDir()
@@ -358,7 +357,7 @@ func (m *AgyInstallManager) defaultPaths(logger *slog.Logger) []string {
 }
 
 // isExecutable reports whether path is a regular file that can be executed. On
-func (m *AgyInstallManager) isExecutable(path string) bool {
+func (m *InstallManager) isExecutable(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
@@ -371,7 +370,7 @@ func (m *AgyInstallManager) isExecutable(path string) bool {
 
 // supported reports whether the official installer publishes a script for this
 // platform.
-func (m *AgyInstallManager) supported() bool {
+func (m *InstallManager) supported() bool {
 	switch m.GOOS {
 	case goosLinux, goosDarwin, goosWindows:
 		return true
@@ -383,14 +382,14 @@ func (m *AgyInstallManager) supported() bool {
 // install runs the official installer under an exclusive lock, then records the
 // attempt so the next start knows how fresh the binary is. A successful install
 // already fetched the newest release, so no extra `agy update` follows it.
-func (m *AgyInstallManager) install(ctx context.Context, cfg AgyInstallConfig, logger *slog.Logger) AgyInstallResult {
+func (m *InstallManager) install(ctx context.Context, cfg InstallConfig, logger *slog.Logger) InstallResult {
 	if !m.supported() {
 		logger.Warn("agy is not installed and the official installer does not support this platform", "goos", m.GOOS)
-		return AgyInstallResult{Skipped: true}
+		return InstallResult{Skipped: true}
 	}
 	if err := ctx.Err(); err != nil {
 		logger.Info("agy install cancelled", "error", err)
-		return AgyInstallResult{Skipped: true}
+		return InstallResult{Skipped: true}
 	}
 	agentDir := strings.TrimSpace(cfg.AgentDir)
 	if agentDir == "" {
@@ -399,13 +398,13 @@ func (m *AgyInstallManager) install(ctx context.Context, cfg AgyInstallConfig, l
 		release, err := lockAgentDir(agentDir, logger)
 		if err != nil {
 			logger.Warn("cannot prepare the agent dir for the agy install", "agent_dir", agentDir, "error", err)
-			return AgyInstallResult{}
+			return InstallResult{}
 		}
 		defer release()
 	}
 	result, err := m.installLocked(ctx, agentDir, logger)
 	if err != nil {
-		return AgyInstallResult{}
+		return InstallResult{}
 	}
 	return result
 }
@@ -430,13 +429,13 @@ func lockAgentDir(agentDir string, logger *slog.Logger) (func(), error) {
 // installLocked is the install body that must run while holding the manage lock.
 // It re-checks for a binary first, so two processes starting together run the
 // official installer only once.
-func (m *AgyInstallManager) installLocked(ctx context.Context, agentDir string, logger *slog.Logger) (AgyInstallResult, error) {
+func (m *InstallManager) installLocked(ctx context.Context, agentDir string, logger *slog.Logger) (InstallResult, error) {
 	if path := m.resolve(logger); path != "" {
 		logger.Debug("agy appeared while waiting for the installer lock", "path", path)
 		// Another process installed it while this one waited for the lock. The
 		// binary is not this process's install, and its state is already correct,
 		// so neither claim nor overwrite it.
-		return AgyInstallResult{AgyPath: path, Skipped: true}, nil
+		return InstallResult{Path: path, Skipped: true}, nil
 	}
 	if !m.hasScriptTools() {
 		// The host has no shell, curl or sha512 helper: the script installer
@@ -447,12 +446,12 @@ func (m *AgyInstallManager) installLocked(ctx context.Context, agentDir string, 
 	scriptURL, argvFor, err := m.installCommand()
 	if err != nil {
 		logger.Warn("cannot prepare the official agy installer", "goos", m.GOOS, "error", err)
-		return AgyInstallResult{}, err
+		return InstallResult{}, err
 	}
 	dir, err := os.MkdirTemp("", "endmin-agy-install-*")
 	if err != nil {
 		logger.Warn("cannot create a temporary directory for the agy installer", "error", err)
-		return AgyInstallResult{}, err
+		return InstallResult{}, err
 	}
 	defer func() {
 		if err := os.RemoveAll(dir); err != nil {
@@ -472,7 +471,7 @@ func (m *AgyInstallManager) installLocked(ctx context.Context, agentDir string, 
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 			return m.nativeFallback(ctx, agentDir, data, logger)
 		}
-		return AgyInstallResult{}, err
+		return InstallResult{}, err
 	}
 	if res.Code != 0 || res.TimedOut || res.ContextErr != nil {
 		logger.Warn("the official agy installer failed",
@@ -481,30 +480,30 @@ func (m *AgyInstallManager) installLocked(ctx context.Context, agentDir string, 
 			"timed_out", res.TimedOut,
 			"stderr", strings.TrimSpace(res.Stderr),
 		)
-		return AgyInstallResult{}, fmt.Errorf("agyinstall: installer exit code %d", res.Code)
+		return InstallResult{}, fmt.Errorf("agyinstall: installer exit code %d", res.Code)
 	}
 	path := m.resolve(logger)
 	if path == "" {
 		logger.Warn("the official agy installer finished but no agy binary was found")
-		return AgyInstallResult{}, errNoBinary
+		return InstallResult{}, errNoBinary
 	}
 	if agentDir != "" {
 		m.recordInstall(agentDir, logger)
 	}
 	logger.Info("agy installed with the official installer", "path", path, "agent_dir", agentDir)
-	return AgyInstallResult{AgyPath: path, Installed: true}, nil
+	return InstallResult{Path: path, Installed: true}, nil
 }
 
 // nativeFallback runs the Go-native install after the script path failed. It
 // returns the native error so the caller still sees a failed install.
-func (m *AgyInstallManager) nativeFallback(ctx context.Context, agentDir string, scriptData []byte, logger *slog.Logger) (AgyInstallResult, error) {
+func (m *InstallManager) nativeFallback(ctx context.Context, agentDir string, scriptData []byte, logger *slog.Logger) (InstallResult, error) {
 	logger.Warn("falling back to the Go-native agy installer", "reason", "script_unavailable")
 	return m.installNative(ctx, agentDir, scriptData, logger)
 }
 
 // recordInstall persists the attempt the install just made, so the update
 // cooldown starts now instead of running `agy update` right after an install.
-func (m *AgyInstallManager) recordInstall(agentDir string, logger *slog.Logger) {
+func (m *InstallManager) recordInstall(agentDir string, logger *slog.Logger) {
 	now := m.Now()
 	state := updateState{LastAttemptAt: now, LastSuccessAt: now}
 	if err := saveState(statePath(agentDir), state); err != nil {
@@ -515,7 +514,7 @@ func (m *AgyInstallManager) recordInstall(agentDir string, logger *slog.Logger) 
 // installCommand returns the script URL and the argv builder for this platform.
 // Windows prefers PowerShell and falls back to the cmd wrapper the official
 // installer also publishes.
-func (m *AgyInstallManager) installCommand() (string, func(string) []string, error) {
+func (m *InstallManager) installCommand() (string, func(string) []string, error) {
 	switch m.GOOS {
 	case goosLinux, goosDarwin:
 		base := m.InstallBaseURL + "/install.sh"
@@ -541,7 +540,7 @@ func (m *AgyInstallManager) installCommand() (string, func(string) []string, err
 
 // powerShell returns the PowerShell host to run the installer with, preferring
 // the modern pwsh over the Windows PowerShell bundled with the OS.
-func (m *AgyInstallManager) powerShell() string {
+func (m *InstallManager) powerShell() string {
 	for _, name := range []string{"pwsh", "powershell.exe"} {
 		if path, err := m.LookPath(name); err == nil && strings.TrimSpace(path) != "" {
 			return strings.TrimSpace(path)
@@ -555,7 +554,7 @@ func (m *AgyInstallManager) powerShell() string {
 // caller context and the install timeout. The body close is joined into the
 // returned error so a failed close is never silently dropped. The payload is
 // validated before it is written, so an HTML error page never reaches bash.
-func (m *AgyInstallManager) download(ctx context.Context, scriptURL, path string) (data []byte, err error) {
+func (m *InstallManager) download(ctx context.Context, scriptURL, path string) (data []byte, err error) {
 	reqCtx := ctx
 	if m.InstallTimeout > 0 {
 		var cancel context.CancelFunc
@@ -597,16 +596,16 @@ func (m *AgyInstallManager) download(ctx context.Context, scriptURL, path string
 // reports Skipped when auto-update is off or the interval has not elapsed, and
 // it never blocks on another process: a held lock means somebody else is
 // already updating this binary.
-func (m *AgyInstallManager) update(ctx context.Context, cfg AgyInstallConfig, logger *slog.Logger, resolved string) AgyInstallResult {
+func (m *InstallManager) update(ctx context.Context, cfg InstallConfig, logger *slog.Logger, resolved string) InstallResult {
 	if !cfg.AutoUpdate {
 		logger.Debug("agy update is disabled", "path", resolved)
-		return AgyInstallResult{AgyPath: resolved, Skipped: true}
+		return InstallResult{Path: resolved, Skipped: true}
 	}
 	agentDir := strings.TrimSpace(cfg.AgentDir)
 	if agentDir != "" {
 		if err := os.MkdirAll(agentDir, 0o700); err != nil {
 			logger.Warn("cannot prepare the agent dir for the agy update", "agent_dir", agentDir, "error", err)
-			return AgyInstallResult{AgyPath: resolved, Skipped: true}
+			return InstallResult{Path: resolved, Skipped: true}
 		}
 	}
 	path := ""
@@ -615,7 +614,7 @@ func (m *AgyInstallManager) update(ctx context.Context, cfg AgyInstallConfig, lo
 	}
 	if state := m.readState(path, logger); m.coolingDown(cfg, state) {
 		logger.Debug("agy update is not due yet", "path", resolved, "last_attempt_at", state.LastAttemptAt)
-		return AgyInstallResult{AgyPath: resolved, Skipped: true}
+		return InstallResult{Path: resolved, Skipped: true}
 	}
 	if agentDir != "" {
 		unlock, err := fileio.TryLock(filepath.Join(agentDir, LockFileName))
@@ -625,7 +624,7 @@ func (m *AgyInstallManager) update(ctx context.Context, cfg AgyInstallConfig, lo
 			} else {
 				logger.Warn("cannot lock the agy manager", "error", err)
 			}
-			return AgyInstallResult{AgyPath: resolved, Skipped: true}
+			return InstallResult{Path: resolved, Skipped: true}
 		}
 		defer func() {
 			if err := unlock(); err != nil {
@@ -638,34 +637,34 @@ func (m *AgyInstallManager) update(ctx context.Context, cfg AgyInstallConfig, lo
 	// write reuses, so a failed attempt keeps the previous success timestamp.
 	state := m.readState(path, logger)
 	if m.coolingDown(cfg, state) {
-		return AgyInstallResult{AgyPath: resolved, Skipped: true}
+		return InstallResult{Path: resolved, Skipped: true}
 	}
 	if err := ctx.Err(); err != nil {
 		logger.Info("agy update cancelled", "error", err)
-		return AgyInstallResult{AgyPath: resolved, Skipped: true}
+		return InstallResult{Path: resolved, Skipped: true}
 	}
 	if err := m.online(ctx); err != nil {
 		if ctx.Err() != nil {
 			logger.Info("agy update cancelled", "error", ctx.Err())
-			return AgyInstallResult{AgyPath: resolved, Skipped: true}
+			return InstallResult{Path: resolved, Skipped: true}
 		}
 		logger.Warn("agy update skipped the network is unreachable", "path", resolved, "reason", "offline", "error", err)
 		m.recordFailureState(&state, m.Now(), cfg.RetryInterval, cfg.UpdateInterval, logger)
 		saveUpdateState(path, state, logger)
-		return AgyInstallResult{AgyPath: resolved}
+		return InstallResult{Path: resolved}
 	}
 	now := m.Now()
 	res, attempts, locked, cancelled, err := m.runUpdate(ctx, resolved)
 	if cancelled {
 		logger.Info("agy update cancelled", "error", ctx.Err())
-		return AgyInstallResult{AgyPath: resolved, Skipped: true}
+		return InstallResult{Path: resolved, Skipped: true}
 	}
 	if res.ContextErr != nil || ctx.Err() != nil {
 		// A cancelled run says nothing about the network, so the failure counter,
 		// the backoff and the attempt timestamp are all left alone: the next start
 		// retries immediately instead of entering a cooldown for nothing.
 		logger.Warn("agy update was cancelled", "path", resolved, "error", res.ContextErr)
-		return AgyInstallResult{AgyPath: resolved, Skipped: true}
+		return InstallResult{Path: resolved, Skipped: true}
 	}
 	updated := err == nil && res.Code == 0 && !res.TimedOut
 	if updated {
@@ -675,7 +674,7 @@ func (m *AgyInstallManager) update(ctx context.Context, cfg AgyInstallConfig, lo
 		state.NextRetryAt = time.Time{}
 		logger.Info("agy updated", "path", resolved)
 		saveUpdateState(path, state, logger)
-		return AgyInstallResult{AgyPath: resolved, Updated: true}
+		return InstallResult{Path: resolved, Updated: true}
 	}
 	switch {
 	case err != nil:
@@ -698,7 +697,7 @@ func (m *AgyInstallManager) update(ctx context.Context, cfg AgyInstallConfig, lo
 	}
 	m.recordFailureState(&state, now, cfg.RetryInterval, cfg.UpdateInterval, logger)
 	saveUpdateState(path, state, logger)
-	return AgyInstallResult{AgyPath: resolved}
+	return InstallResult{Path: resolved}
 }
 
 // saveUpdateState persists the state after an update attempt, logging instead of
@@ -717,7 +716,7 @@ func saveUpdateState(path string, state updateState, logger *slog.Logger) {
 // whether the last failure was that lock (so the caller can log the exact
 // reason) and whether the caller context was cancelled while waiting for a
 // retry, which must not count as a failure.
-func (m *AgyInstallManager) runUpdate(ctx context.Context, resolved string) (res process.RunResult, attempts int, locked, cancelled bool, err error) {
+func (m *InstallManager) runUpdate(ctx context.Context, resolved string) (res process.RunResult, attempts int, locked, cancelled bool, err error) {
 	attempts = 1
 	for attempt := 0; ; attempt++ {
 		res, err = m.RunCommand(ctx, "", []string{resolved, "update"}, nil, m.UpdateTimeout, scriptCapBytes)
@@ -767,7 +766,7 @@ func isWindowsLockError(err error, res process.RunResult) bool {
 // sooner than the delay; the delay starts at the retry interval, doubles per
 // consecutive failure and is capped by the update interval, so a long outage
 // costs at most one attempt per interval.
-func (m *AgyInstallManager) recordFailureState(state *updateState, now time.Time, retryBase, updateInterval time.Duration, logger *slog.Logger) {
+func (m *InstallManager) recordFailureState(state *updateState, now time.Time, retryBase, updateInterval time.Duration, logger *slog.Logger) {
 	state.LastAttemptAt = now
 	state.ConsecutiveFailures++
 	if retryBase <= 0 {
@@ -784,7 +783,7 @@ func (m *AgyInstallManager) recordFailureState(state *updateState, now time.Time
 
 // readState loads the persisted state, logging and ignoring a corrupt file so a
 // damaged state never keeps agy from being updated.
-func (m *AgyInstallManager) readState(path string, logger *slog.Logger) updateState {
+func (m *InstallManager) readState(path string, logger *slog.Logger) updateState {
 	if path == "" {
 		return updateState{}
 	}
@@ -800,7 +799,7 @@ func (m *AgyInstallManager) readState(path string, logger *slog.Logger) updateSt
 // interval or inside a backoff delay. A zero interval means "every start", a
 // missing attempt is never a cooldown, and the backoff deadline is clamped to the
 // update interval so lowering the interval also shortens a pending retry.
-func (m *AgyInstallManager) coolingDown(cfg AgyInstallConfig, state updateState) bool {
+func (m *InstallManager) coolingDown(cfg InstallConfig, state updateState) bool {
 	if cfg.UpdateInterval <= 0 || state.LastAttemptAt.IsZero() {
 		return false
 	}
@@ -814,56 +813,14 @@ func (m *AgyInstallManager) coolingDown(cfg AgyInstallConfig, state updateState)
 
 // statePath is where the manager keeps its state inside the agent dir.
 func statePath(agentDir string) string {
-	return filepath.Join(agentDir, AgyInstallStateFile)
+	return filepath.Join(agentDir, InstallStateFile)
 }
 
-// EnsureAgy runs the agy lifecycle for a serving process: it installs agy with the
-// official installer when it is missing and updates it when the interval elapsed.
-// It returns the resolved binary path, or an empty string when nothing was
-// resolved, so the caller can still start with the host default.
-func EnsureAgy(ctx context.Context, agentDir string, store *Store, logger *slog.Logger) (string, error) {
-	agyPath, err := store.String("agy.path")
-	if err != nil {
-		return "", err
-	}
-	autoInstall, err := store.Bool("agy.auto_install")
-	if err != nil {
-		return "", err
-	}
-	autoUpdate, err := store.Bool("agy.auto_update")
-	if err != nil {
-		return "", err
-	}
-	updateInterval, err := store.Duration("agy.update_interval")
-	if err != nil {
-		return "", err
-	}
-	retryInterval, err := store.Duration("agy.retry_interval")
-	if err != nil {
-		return "", err
-	}
-	installBaseURL, err := store.String("agy.install_base_url")
-	if err != nil {
-		return "", err
-	}
-	result := NewAgyInstallManager().Ensure(ctx, AgyInstallConfig{
-		AgentDir:       agentDir,
-		AgyPath:        agyPath,
-		AutoInstall:    autoInstall,
-		AutoUpdate:     autoUpdate,
-		UpdateInterval: updateInterval,
-		RetryInterval:  retryInterval,
-		InstallBaseURL: installBaseURL,
-		Logger:         logger,
-	})
-	return result.AgyPath, nil
-}
-
-// FindAgy is where agy is now: at the path set, or where it is found. It is
+// Find is where agy is now: at the path set, or where it is found. It is
 // empty when agy is not here.
-func FindAgy(set string) string {
+func Find(set string) string {
 	if set = strings.TrimSpace(set); set != "" {
 		return set
 	}
-	return NewAgyInstallManager().withDefaults().resolve(slog.New(slog.DiscardHandler))
+	return NewInstallManager().withDefaults().resolve(slog.New(slog.DiscardHandler))
 }

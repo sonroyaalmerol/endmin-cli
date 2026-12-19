@@ -28,6 +28,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
@@ -146,7 +147,7 @@ func serveOnce(args []string) (err error) {
 	}
 	acpTarget := strings.TrimSpace(cfg.acpCommand)
 	if acpTarget == "" {
-		agyPath = settings.FindAgy(agyPath)
+		agyPath = agy.Find(agyPath)
 	}
 	serveCtx, cancel := context.WithCancel(ctx)
 	var profiles sync.WaitGroup
@@ -171,7 +172,7 @@ func serveOnce(args []string) (err error) {
 	if err != nil {
 		home = ""
 	}
-	agySource := settings.NewAgySource(agyClientID(), strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET")), agyPath)
+	agySource := agy.NewSource(agyClientID(), strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET")), agyPath)
 	var moved func()
 	gh := &github.GitHub{Store: store}
 	skillKeeper := newSkillKeeper(agentDir, store, gh)
@@ -410,7 +411,7 @@ func keepAgy(ctx context.Context, agentDir string, store *settings.Store, logger
 			set, err := store.String("agy.path")
 			if err != nil {
 				logger.Warn("read agy.path", "error", err)
-			} else if path := cmp.Or(settings.FindAgy(set), ensured); path != "" {
+			} else if path := cmp.Or(agy.Find(set), ensured); path != "" {
 				use(path)
 			}
 		}
@@ -507,7 +508,7 @@ func agyClientID() string {
 	if id := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_ID")); id != "" {
 		return id
 	}
-	return settings.AgyConsumerClientID
+	return agy.ConsumerClientID
 }
 
 // startWeb makes the web UI and listens for it on this machine.

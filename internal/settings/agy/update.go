@@ -1,4 +1,4 @@
-package settings
+package agy
 
 import (
 	"cmp"
@@ -15,8 +15,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
-// AgyUpdate is what came of asking for agy to be installed or updated.
-type AgyUpdate struct {
+// Update is what came of asking for agy to be installed or updated.
+type Update struct {
 	Path          string
 	Before, After string
 	Installed     bool
@@ -34,15 +34,15 @@ const agyQueryTimeout = 10 * time.Second
 // UpdateNow installs agy when it is missing and updates it otherwise, because
 // the user asked: neither the automatic options nor the time since the last
 // attempt matter. agy that a package manager installed is left to that.
-func (m *AgyInstallManager) UpdateNow(ctx context.Context, cfg AgyInstallConfig) (AgyUpdate, error) {
+func (m *InstallManager) UpdateNow(ctx context.Context, cfg InstallConfig) (Update, error) {
 	mgr := m.withDefaults()
 	// What goes wrong is returned, so the log would only repeat it, on a
 	// terminal the UI draws on.
 	logger := slog.New(slog.DiscardHandler)
 	mgr.applyInstallBaseURL(cfg.InstallBaseURL, logger)
-	path := cmp.Or(strings.TrimSpace(cfg.AgyPath), mgr.resolve(logger))
+	path := cmp.Or(strings.TrimSpace(cfg.Path), mgr.resolve(logger))
 	if path != "" {
-		out := AgyUpdate{Path: path, Before: mgr.agyVersion(ctx, path)}
+		out := Update{Path: path, Before: mgr.agyVersion(ctx, path)}
 		if out.Package, out.Command = mgr.packaged(ctx, path); out.Package != "" {
 			return out, nil
 		}
@@ -51,23 +51,23 @@ func (m *AgyInstallManager) UpdateNow(ctx context.Context, cfg AgyInstallConfig)
 		return out, err
 	}
 	if !mgr.supported() {
-		return AgyUpdate{}, fmt.Errorf("agy has no installer for %s", mgr.GOOS)
+		return Update{}, fmt.Errorf("agy has no installer for %s", mgr.GOOS)
 	}
 	release, err := lockAgentDir(cfg.AgentDir, logger)
 	if err != nil {
-		return AgyUpdate{}, err
+		return Update{}, err
 	}
 	defer release()
 	result, err := mgr.installLocked(ctx, cfg.AgentDir, logger)
 	if err != nil {
-		return AgyUpdate{}, err
+		return Update{}, err
 	}
 	_, onPath := mgr.LookPath("agy")
-	return AgyUpdate{Path: result.AgyPath, After: mgr.agyVersion(ctx, result.AgyPath), Installed: true, Restart: onPath != nil}, nil
+	return Update{Path: result.Path, After: mgr.agyVersion(ctx, result.Path), Installed: true, Restart: onPath != nil}, nil
 }
 
 // lockedUpdate runs agy's own updater, unless another process does.
-func (m *AgyInstallManager) lockedUpdate(ctx context.Context, agentDir, path string, logger *slog.Logger) error {
+func (m *InstallManager) lockedUpdate(ctx context.Context, agentDir, path string, logger *slog.Logger) error {
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		return err
 	}
@@ -97,13 +97,13 @@ func (m *AgyInstallManager) lockedUpdate(ctx context.Context, agentDir, path str
 	return nil
 }
 
-func (m *AgyInstallManager) agyVersion(ctx context.Context, path string) string {
+func (m *InstallManager) agyVersion(ctx context.Context, path string) string {
 	line, _, _ := strings.Cut(m.output(ctx, path, "--version"), "\n")
 	return strings.TrimSpace(line)
 }
 
 // output is what a command prints when it works, and empty otherwise.
-func (m *AgyInstallManager) output(ctx context.Context, argv ...string) string {
+func (m *InstallManager) output(ctx context.Context, argv ...string) string {
 	res, err := m.RunCommand(ctx, "", argv, nil, agyQueryTimeout, 1<<16)
 	if err != nil || res.Code != 0 || res.TimedOut {
 		return ""
@@ -111,14 +111,14 @@ func (m *AgyInstallManager) output(ctx context.Context, argv ...string) string {
 	return strings.TrimSpace(res.Stdout)
 }
 
-func (m *AgyInstallManager) has(program string) bool {
+func (m *InstallManager) has(program string) bool {
 	_, err := m.LookPath(program)
 	return err == nil
 }
 
 // packaged is the package agy at path belongs to and the command that
 // updates it; empty when no package manager knows the file.
-func (m *AgyInstallManager) packaged(ctx context.Context, path string) (string, []string) {
+func (m *InstallManager) packaged(ctx context.Context, path string) (string, []string) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -180,17 +180,4 @@ func shellWord(name string) string {
 		}
 		return -1
 	}, name)
-}
-
-// AgyUpdateNow installs or updates the agy this configuration uses.
-func (s *ConfigService) AgyUpdateNow(ctx context.Context) (AgyUpdate, error) {
-	path, err := s.Store.String("agy.path")
-	if err != nil {
-		return AgyUpdate{}, err
-	}
-	base, err := s.Store.String("agy.install_base_url")
-	if err != nil {
-		return AgyUpdate{}, err
-	}
-	return NewAgyInstallManager().UpdateNow(ctx, AgyInstallConfig{AgentDir: s.AgentDir, AgyPath: path, InstallBaseURL: base})
 }

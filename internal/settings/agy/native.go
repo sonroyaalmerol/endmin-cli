@@ -1,4 +1,4 @@
-package settings
+package agy
 
 import (
 	"archive/tar"
@@ -27,11 +27,11 @@ const (
 	// DefaultManifestBaseURL publishes the per-platform release manifests the
 	// Go-native installer reads. It is only used when the official installer
 	// script cannot run on this host or the release is newer than the script.
-	AgyManifestBaseURL = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
-	// maxManifestBytes bounds one release manifest.
-	maxManifestBytes = 64 << 10
-	// maxBinaryBytes bounds the agy release payload and the extracted binary.
-	maxBinaryBytes = 256 << 20
+	ManifestBaseURL = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
+	// MaxManifestBytes bounds one release manifest.
+	MaxManifestBytes = 64 << 10
+	// MaxBinaryBytes bounds the agy release payload and the extracted binary.
+	MaxBinaryBytes = 256 << 20
 	// scriptTypePeekBytes bounds how much of a downloaded script is inspected for
 	// an HTML or XML error page.
 	scriptTypePeekBytes = 512
@@ -178,7 +178,7 @@ func parseDownloadBaseURL(script []byte, allowHTTP bool) string {
 }
 
 // musl reports whether the host links musl, tolerating an unset hook.
-func (m *AgyInstallManager) musl() bool {
+func (m *InstallManager) musl() bool {
 	if m.IsMusl == nil {
 		return false
 	}
@@ -190,27 +190,27 @@ func (m *AgyInstallManager) musl() bool {
 // binary into place. scriptData is the installer script that was already
 // downloaded, when there was one, so its DOWNLOAD_BASE_URL still wins over the
 // built-in default.
-func (m *AgyInstallManager) installNative(ctx context.Context, agentDir string, scriptData []byte, logger *slog.Logger) (AgyInstallResult, error) {
+func (m *InstallManager) installNative(ctx context.Context, agentDir string, scriptData []byte, logger *slog.Logger) (InstallResult, error) {
 	key, ok := platformKey(m.GOOS, m.GOARCH, m.musl())
 	if !ok {
 		logger.Warn("the Go-native agy installer does not support this platform", "goos", m.GOOS, "goarch", m.GOARCH)
-		return AgyInstallResult{Skipped: true}, nil
+		return InstallResult{Skipped: true}, nil
 	}
 	dest := m.nativeDestination(logger)
 	if dest == "" {
 		logger.Warn("the Go-native agy installer has no destination for this platform", "goos", m.GOOS)
-		return AgyInstallResult{}, errNoBinary
+		return InstallResult{}, errNoBinary
 	}
 	base := m.manifestBaseURL(scriptData, logger)
 	spec, err := m.fetchManifest(ctx, base, key)
 	if err != nil {
 		logger.Warn("cannot read the agy release manifest", "base_url", base, "platform", key, "error", err)
-		return AgyInstallResult{}, err
+		return InstallResult{}, err
 	}
 	dir, err := os.MkdirTemp("", "endmin-agy-install-*")
 	if err != nil {
 		logger.Warn("cannot create a temporary directory for the agy download", "error", err)
-		return AgyInstallResult{}, err
+		return InstallResult{}, err
 	}
 	defer func() {
 		if err := os.RemoveAll(dir); err != nil {
@@ -220,32 +220,32 @@ func (m *AgyInstallManager) installNative(ctx context.Context, agentDir string, 
 	payload, err := m.fetchPayload(ctx, spec.URL, dir, spec.SHA512)
 	if err != nil {
 		logger.Warn("cannot download the agy release", "url", spec.URL, "version", spec.Version, "error", err)
-		return AgyInstallResult{}, err
+		return InstallResult{}, err
 	}
 	binary, err := payloadBinary(payload, spec.URL, dir)
 	if err != nil {
 		logger.Warn("cannot unpack the agy release", "url", spec.URL, "error", err)
-		return AgyInstallResult{}, err
+		return InstallResult{}, err
 	}
 	if err := m.installBinary(ctx, binary, dest); err != nil {
 		logger.Warn("cannot install the downloaded agy binary", "dest", dest, "error", err)
-		return AgyInstallResult{}, err
+		return InstallResult{}, err
 	}
 	m.postInstallNative(ctx, dest, logger)
 	path := m.resolve(logger)
 	if path == "" {
 		logger.Warn("the Go-native agy installer finished but no agy binary was found", "dest", dest)
-		return AgyInstallResult{}, errNoBinary
+		return InstallResult{}, errNoBinary
 	}
 	if agentDir != "" {
 		m.recordInstall(agentDir, logger)
 	}
 	logger.Info("agy installed from the release manifest", "path", path, "version", spec.Version, "agent_dir", agentDir)
-	return AgyInstallResult{AgyPath: path, Installed: true}, nil
+	return InstallResult{Path: path, Installed: true}, nil
 }
 
 // nativeDestination is the first path the official installer writes to.
-func (m *AgyInstallManager) nativeDestination(logger *slog.Logger) string {
+func (m *InstallManager) nativeDestination(logger *slog.Logger) string {
 	paths := m.defaultPaths(logger)
 	if len(paths) == 0 {
 		return ""
@@ -255,22 +255,22 @@ func (m *AgyInstallManager) nativeDestination(logger *slog.Logger) string {
 
 // manifestBaseURL resolves where the release manifests are read from: an explicit
 // override, then the base URL the installer script published, then the default.
-func (m *AgyInstallManager) manifestBaseURL(scriptData []byte, logger *slog.Logger) string {
-	if base := strings.TrimSpace(m.ManifestBaseURL); base != "" && base != AgyManifestBaseURL {
+func (m *InstallManager) manifestBaseURL(scriptData []byte, logger *slog.Logger) string {
+	if base := strings.TrimSpace(m.ManifestBaseURL); base != "" && base != ManifestBaseURL {
 		return strings.TrimRight(base, "/")
 	}
 	if base := parseDownloadBaseURL(scriptData, m.allowPlainHTTP()); base != "" {
 		logger.Debug("using the download base URL the installer script published", "base_url", base)
 		return base
 	}
-	return AgyManifestBaseURL
+	return ManifestBaseURL
 }
 
 // allowPlainHTTP reports whether this host reads its releases from a cleartext
 // mirror. Only an explicitly configured http installer base URL does that, which
 // keeps a mirrored setup working without ever downgrading the official https
 // install to http because of the text of a script.
-func (m *AgyInstallManager) allowPlainHTTP() bool {
+func (m *InstallManager) allowPlainHTTP() bool {
 	parsed, err := url.Parse(strings.TrimSpace(m.InstallBaseURL))
 	if err != nil {
 		return false
@@ -279,7 +279,7 @@ func (m *AgyInstallManager) allowPlainHTTP() bool {
 }
 
 // fetchManifest reads and validates one platform manifest.
-func (m *AgyInstallManager) fetchManifest(ctx context.Context, base, key string) (manifest, error) {
+func (m *InstallManager) fetchManifest(ctx context.Context, base, key string) (manifest, error) {
 	manifestURL := base + "/manifests/" + key + ".json"
 	reqCtx := ctx
 	if m.InstallTimeout > 0 {
@@ -319,15 +319,15 @@ func readManifestBody(resp *http.Response, manifestURL string) (body []byte, err
 		err = errors.Join(err, resp.Body.Close())
 	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, drainErr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxManifestBytes))
+		_, drainErr := io.Copy(io.Discard, io.LimitReader(resp.Body, MaxManifestBytes))
 		return nil, errors.Join(fmt.Errorf("agyinstall: %s answered %s", manifestURL, resp.Status), drainErr)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxManifestBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxManifestBytes {
-		return nil, fmt.Errorf("agyinstall: %s is larger than %d bytes", manifestURL, maxManifestBytes)
+	if len(data) > MaxManifestBytes {
+		return nil, fmt.Errorf("agyinstall: %s is larger than %d bytes", manifestURL, MaxManifestBytes)
 	}
 	return data, nil
 }
@@ -370,7 +370,7 @@ func decodeSHA512(raw string) ([]byte, error) {
 
 // fetchPayload streams the release payload into dir while hashing it, so a
 // truncated, oversized or tampered download never becomes a binary.
-func (m *AgyInstallManager) fetchPayload(ctx context.Context, rawURL, dir, wantSHA string) (path string, err error) {
+func (m *InstallManager) fetchPayload(ctx context.Context, rawURL, dir, wantSHA string) (path string, err error) {
 	reqCtx := ctx
 	if m.InstallTimeout > 0 {
 		var cancel context.CancelFunc
@@ -398,9 +398,9 @@ func (m *AgyInstallManager) fetchPayload(ctx context.Context, rawURL, dir, wantS
 	}
 	name := file.Name()
 	digest := sha512.New()
-	written, err := io.Copy(io.MultiWriter(file, digest), io.LimitReader(resp.Body, maxBinaryBytes+1))
-	if err == nil && written > maxBinaryBytes {
-		err = fmt.Errorf("agyinstall: %s is larger than %d bytes", rawURL, maxBinaryBytes)
+	written, err := io.Copy(io.MultiWriter(file, digest), io.LimitReader(resp.Body, MaxBinaryBytes+1))
+	if err == nil && written > MaxBinaryBytes {
+		err = fmt.Errorf("agyinstall: %s is larger than %d bytes", rawURL, MaxBinaryBytes)
 	}
 	if err == nil {
 		err = file.Sync()
@@ -510,8 +510,8 @@ func extractBinary(payloadPath, dir string) (extracted string, err error) {
 		default:
 			continue
 		}
-		if header.Size > maxBinaryBytes {
-			return "", fmt.Errorf("agyinstall: the agy archive entry %q is larger than %d bytes", header.Name, maxBinaryBytes)
+		if header.Size > MaxBinaryBytes {
+			return "", fmt.Errorf("agyinstall: the agy archive entry %q is larger than %d bytes", header.Name, MaxBinaryBytes)
 		}
 		if !binaryNames[base] || extracted != "" {
 			continue
@@ -551,9 +551,9 @@ func writeEntry(reader io.Reader, dir, name string) (string, error) {
 		return "", err
 	}
 	target := file.Name()
-	written, err := io.Copy(file, io.LimitReader(reader, maxBinaryBytes+1))
-	if err == nil && written > maxBinaryBytes {
-		err = fmt.Errorf("agyinstall: the agy archive entry %q is larger than %d bytes", name, maxBinaryBytes)
+	written, err := io.Copy(file, io.LimitReader(reader, MaxBinaryBytes+1))
+	if err == nil && written > MaxBinaryBytes {
+		err = fmt.Errorf("agyinstall: the agy archive entry %q is larger than %d bytes", name, MaxBinaryBytes)
 	}
 	if joined := errors.Join(err, file.Close()); joined != nil {
 		return "", errors.Join(joined, os.Remove(target))
@@ -562,7 +562,7 @@ func writeEntry(reader io.Reader, dir, name string) (string, error) {
 }
 
 // installBinary atomically installs src at dest, replacing an existing binary.
-func (m *AgyInstallManager) installBinary(ctx context.Context, src, dest string) (err error) {
+func (m *InstallManager) installBinary(ctx context.Context, src, dest string) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -589,8 +589,8 @@ func (m *AgyInstallManager) installBinary(ctx context.Context, src, dest string)
 		}
 	}()
 	written, copyErr := io.Copy(tmp, in)
-	if copyErr == nil && written > maxBinaryBytes {
-		copyErr = fmt.Errorf("agyinstall: the agy binary is larger than %d bytes", maxBinaryBytes)
+	if copyErr == nil && written > MaxBinaryBytes {
+		copyErr = fmt.Errorf("agyinstall: the agy binary is larger than %d bytes", MaxBinaryBytes)
 	}
 	if copyErr == nil && m.GOOS != goosWindows {
 		copyErr = tmp.Chmod(0o755)
@@ -614,7 +614,7 @@ func (m *AgyInstallManager) installBinary(ctx context.Context, src, dest string)
 // postInstallNative runs the best-effort steps the official installer also runs:
 // clearing the macOS quarantine flag and letting agy finish its own install.
 // Every failure is a debug log, never an error.
-func (m *AgyInstallManager) postInstallNative(ctx context.Context, dest string, logger *slog.Logger) {
+func (m *InstallManager) postInstallNative(ctx context.Context, dest string, logger *slog.Logger) {
 	if m.GOOS == goosDarwin {
 		if xattr, err := m.LookPath("xattr"); err == nil && strings.TrimSpace(xattr) != "" {
 			res, runErr := m.RunCommand(ctx, "", []string{strings.TrimSpace(xattr), "-d", "com.apple.quarantine", dest}, nil, m.UpdateTimeout, scriptCapBytes)

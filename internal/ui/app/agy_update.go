@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 )
 
 // agyUpdateMsg is what came of /update-agy.
 type agyUpdateMsg struct {
-	out settings.AgyUpdate
+	out agy.Update
 	err error
 	// ran says the package manager was run for it already.
 	ran bool

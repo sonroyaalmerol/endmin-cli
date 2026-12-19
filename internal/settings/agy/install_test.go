@@ -1,4 +1,4 @@
-package settings_test
+package agy_test
 
 import (
 	"context"
@@ -20,7 +20,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 )
 
 const (
@@ -58,7 +58,7 @@ type testHost struct {
 	goos    string
 	home    string
 	agent   string
-	manager *settings.AgyInstallManager
+	manager *agy.InstallManager
 	server  *httptest.Server
 
 	mu       sync.Mutex
@@ -97,7 +97,7 @@ func newHost(t *testing.T, goosName string) *testHost {
 		_, _ = io.WriteString(w, payloadFor(r.URL.Path))
 	}))
 	t.Cleanup(h.server.Close)
-	h.manager = &settings.AgyInstallManager{
+	h.manager = &agy.InstallManager{
 		GOOS:            goosName,
 		GOARCH:          "amd64",
 		HTTPClient:      h.server.Client(),
@@ -114,8 +114,8 @@ func newHost(t *testing.T, goosName string) *testHost {
 		// assert on. The offline tests override it explicitly.
 		CheckOnline:    func(context.Context) error { return nil },
 		Sleep:          h.sleep,
-		InstallTimeout: settings.DefaultInstallTimeout,
-		UpdateTimeout:  settings.DefaultUpdateTimeout,
+		InstallTimeout: agy.DefaultInstallTimeout,
+		UpdateTimeout:  agy.DefaultUpdateTimeout,
 	}
 	h.findScriptTools(goosName)
 	return h
@@ -176,8 +176,8 @@ func (h *testHost) logger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(h, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
-func (h *testHost) config() settings.AgyInstallConfig {
-	return settings.AgyInstallConfig{
+func (h *testHost) config() agy.InstallConfig {
+	return agy.InstallConfig{
 		AgentDir:       h.agent,
 		AutoInstall:    true,
 		AutoUpdate:     true,
@@ -293,7 +293,7 @@ func (h *testHost) logsContain(sub string) bool {
 	return strings.Contains(h.logs.String(), sub)
 }
 
-func (h *testHost) ensure(cfg settings.AgyInstallConfig) settings.AgyInstallResult {
+func (h *testHost) ensure(cfg agy.InstallConfig) agy.InstallResult {
 	h.t.Helper()
 	return h.manager.Ensure(context.Background(), cfg)
 }
@@ -316,7 +316,7 @@ func mustWriteFile(t *testing.T, path string, perm os.FileMode) {
 
 func readStateFile(t *testing.T, agentDir string) persistedState {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(agentDir, settings.AgyInstallStateFile))
+	data, err := os.ReadFile(filepath.Join(agentDir, agy.InstallStateFile))
 	if err != nil {
 		t.Fatalf("read state: %v", err)
 	}
@@ -336,7 +336,7 @@ func writeStateFile(t *testing.T, agentDir string, state persistedState) {
 	if err != nil {
 		t.Fatalf("encode state: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(agentDir, settings.AgyInstallStateFile), data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(agentDir, agy.InstallStateFile), data, 0o600); err != nil {
 		t.Fatalf("write state: %v", err)
 	}
 }
@@ -360,7 +360,7 @@ func TestResolveFallsBackToTheOfficialDefaultPath(t *testing.T) {
 		mustWriteFile(t, want, 0o755)
 		cfg := h.config()
 		cfg.AutoUpdate = false
-		if res := h.ensure(cfg); res.AgyPath != want {
+		if res := h.ensure(cfg); res.Path != want {
 			t.Fatalf("result = %+v, want %s", res, want)
 		}
 	})
@@ -372,7 +372,7 @@ func TestResolveFallsBackToTheOfficialDefaultPath(t *testing.T) {
 		mustWriteFile(t, filepath.Join(h.home, ".local", "bin", "agy"), 0o644)
 		cfg := h.config()
 		cfg.AutoInstall = false
-		if res := h.ensure(cfg); res != (settings.AgyInstallResult{Skipped: true}) {
+		if res := h.ensure(cfg); res != (agy.InstallResult{Skipped: true}) {
 			t.Fatalf("result = %+v, want a skipped install", res)
 		}
 		if h.requestCount() != 0 {
@@ -385,7 +385,7 @@ func TestResolveFallsBackToTheOfficialDefaultPath(t *testing.T) {
 		mustWriteFile(t, want, 0o755)
 		cfg := h.config()
 		cfg.AutoUpdate = false
-		if res := h.ensure(cfg); res.AgyPath != want {
+		if res := h.ensure(cfg); res.Path != want {
 			t.Fatalf("result = %+v, want %s", res, want)
 		}
 	})
@@ -397,7 +397,7 @@ func TestResolveFallsBackToTheOfficialDefaultPath(t *testing.T) {
 		mustWriteFile(t, want, 0o644)
 		cfg := h.config()
 		cfg.AutoUpdate = false
-		if res := h.ensure(cfg); res.AgyPath != want {
+		if res := h.ensure(cfg); res.Path != want {
 			t.Fatalf("result = %+v, want %s", res, want)
 		}
 	})
@@ -407,7 +407,7 @@ func TestResolveFallsBackToTheOfficialDefaultPath(t *testing.T) {
 		mustWriteFile(t, want, 0o644)
 		cfg := h.config()
 		cfg.AutoUpdate = false
-		if res := h.ensure(cfg); res.AgyPath != want {
+		if res := h.ensure(cfg); res.Path != want {
 			t.Fatalf("result = %+v, want %s", res, want)
 		}
 	})
@@ -462,7 +462,7 @@ func TestEnsureInstallsOnWindows(t *testing.T) {
 			})
 
 			res := h.ensure(h.config())
-			if res.AgyPath != agyPath || !res.Installed || res.Skipped {
+			if res.Path != agyPath || !res.Installed || res.Skipped {
 				t.Fatalf("result = %+v, want a fresh install at %s", res, agyPath)
 			}
 			if paths := h.requestedPaths(); len(paths) != 1 || paths[0] != tc.wantURL {
@@ -486,7 +486,7 @@ func TestEnsureSerializesConcurrentInstalls(t *testing.T) {
 	})
 
 	var wg sync.WaitGroup
-	results := make([]settings.AgyInstallResult, 2)
+	results := make([]agy.InstallResult, 2)
 	for i := range results {
 		wg.Go(func() {
 			results[i] = h.manager.Ensure(context.Background(), h.config())
@@ -505,7 +505,7 @@ func TestEnsureSerializesConcurrentInstalls(t *testing.T) {
 		switch {
 		case res.Installed:
 			installed++
-		case res.Skipped && res.AgyPath == agyPath:
+		case res.Skipped && res.Path == agyPath:
 			skipped++
 		}
 	}
@@ -523,13 +523,13 @@ func TestInstallWithoutABinaryDoesNotRecordState(t *testing.T) {
 	// find: claiming an install would start a cooldown for a binary that does
 	// not exist, so the manager reports a plain failure.
 	res := h.ensure(h.config())
-	if res != (settings.AgyInstallResult{}) {
+	if res != (agy.InstallResult{}) {
 		t.Fatalf("result = %+v, want a non-fatal empty result", res)
 	}
 	if !h.logsContain("no agy binary was found") {
 		t.Fatalf("logs = %q, want a warning about the missing binary", h.logs.String())
 	}
-	if _, err := os.Stat(filepath.Join(h.agent, settings.AgyInstallStateFile)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(h.agent, agy.InstallStateFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("an install without a binary must not record state: %v", err)
 	}
 }
@@ -540,7 +540,7 @@ func TestUpdateHonoursTheInterval(t *testing.T) {
 		h.find("agy", "/usr/bin/agy")
 		writeStateFile(t, h.agent, persistedState{LastAttemptAt: h.currentTime().Add(-time.Hour)})
 		res := h.ensure(h.config())
-		if res != (settings.AgyInstallResult{AgyPath: "/usr/bin/agy", Skipped: true}) {
+		if res != (agy.InstallResult{Path: "/usr/bin/agy", Skipped: true}) {
 			t.Fatalf("result = %+v, want a skipped update", res)
 		}
 		if calls := h.calls(); len(calls) != 0 {
@@ -555,7 +555,7 @@ func TestUpdateHonoursTheInterval(t *testing.T) {
 			LastSuccessAt: h.currentTime().Add(-25 * time.Hour),
 		})
 		res := h.ensure(h.config())
-		if res != (settings.AgyInstallResult{AgyPath: "/usr/bin/agy", Updated: true}) {
+		if res != (agy.InstallResult{Path: "/usr/bin/agy", Updated: true}) {
 			t.Fatalf("result = %+v, want an update", res)
 		}
 		calls := h.calls()
@@ -563,8 +563,8 @@ func TestUpdateHonoursTheInterval(t *testing.T) {
 			t.Fatalf("commands = %v, want one agy update", calls)
 		}
 		assertArgv(t, calls[0].argv, "/usr/bin/agy", "update")
-		if calls[0].timeout != settings.DefaultUpdateTimeout {
-			t.Fatalf("update timeout = %v, want %v", calls[0].timeout, settings.DefaultUpdateTimeout)
+		if calls[0].timeout != agy.DefaultUpdateTimeout {
+			t.Fatalf("update timeout = %v, want %v", calls[0].timeout, agy.DefaultUpdateTimeout)
 		}
 		state := readStateFile(t, h.agent)
 		if !state.LastAttemptAt.Equal(h.currentTime()) || !state.LastSuccessAt.Equal(h.currentTime()) {
@@ -594,7 +594,7 @@ func TestUpdateHonoursTheInterval(t *testing.T) {
 		if err := os.MkdirAll(h.agent, 0o700); err != nil {
 			t.Fatalf("mkdir agent dir: %v", err)
 		}
-		if err := os.WriteFile(filepath.Join(h.agent, settings.AgyInstallStateFile), []byte("{not json"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(h.agent, agy.InstallStateFile), []byte("{not json"), 0o600); err != nil {
 			t.Fatalf("write corrupt state: %v", err)
 		}
 		res := h.ensure(h.config())
@@ -615,7 +615,7 @@ func TestUpdateSkipsWhenAnotherProcessHoldsTheLock(t *testing.T) {
 	if err := os.MkdirAll(h.agent, 0o700); err != nil {
 		t.Fatalf("mkdir agent dir: %v", err)
 	}
-	unlock, err := fileio.Lock(filepath.Join(h.agent, settings.LockFileName))
+	unlock, err := fileio.Lock(filepath.Join(h.agent, agy.LockFileName))
 	if err != nil {
 		t.Fatalf("hold the manage lock: %v", err)
 	}
@@ -626,7 +626,7 @@ func TestUpdateSkipsWhenAnotherProcessHoldsTheLock(t *testing.T) {
 	}()
 
 	res := h.ensure(cfg)
-	if res != (settings.AgyInstallResult{AgyPath: "/usr/bin/agy", Skipped: true}) {
+	if res != (agy.InstallResult{Path: "/usr/bin/agy", Skipped: true}) {
 		t.Fatalf("result = %+v, want a non-blocking skip", res)
 	}
 	if calls := h.calls(); len(calls) != 0 {
@@ -644,7 +644,7 @@ func TestFailedUpdateKeepsThePreviousSuccess(t *testing.T) {
 	})
 
 	res := h.ensure(h.config())
-	if res.Updated || res.AgyPath != "/usr/bin/agy" {
+	if res.Updated || res.Path != "/usr/bin/agy" {
 		t.Fatalf("result = %+v, want an unapplied update that still resolves agy", res)
 	}
 	if !h.logsContain("level=WARN") || !h.logsContain("network is unreachable") {
@@ -733,7 +733,7 @@ func TestInstallFailuresDegradeToWarnings(t *testing.T) {
 			h := newHost(t, "linux")
 			tc.setup(h)
 			res := h.ensure(h.config())
-			if res != (settings.AgyInstallResult{}) {
+			if res != (agy.InstallResult{}) {
 				t.Fatalf("result = %+v, want a non-fatal empty result", res)
 			}
 			if calls := h.calls(); len(calls) != tc.wantCalls {
@@ -742,7 +742,7 @@ func TestInstallFailuresDegradeToWarnings(t *testing.T) {
 			if !h.logsContain("level=WARN") {
 				t.Fatalf("logs = %q, want a warning", h.logs.String())
 			}
-			if _, err := os.Stat(filepath.Join(h.agent, settings.AgyInstallStateFile)); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(filepath.Join(h.agent, agy.InstallStateFile)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("a failed install must not record state: %v", err)
 			}
 		})
@@ -752,7 +752,7 @@ func TestInstallFailuresDegradeToWarnings(t *testing.T) {
 func TestInstallSkipsAnUnsupportedPlatform(t *testing.T) {
 	h := newHost(t, "freebsd")
 	res := h.ensure(h.config())
-	if res != (settings.AgyInstallResult{Skipped: true}) {
+	if res != (agy.InstallResult{Skipped: true}) {
 		t.Fatalf("result = %+v, want a skipped install", res)
 	}
 	if h.requestCount() != 0 {
@@ -771,7 +771,7 @@ func TestEnsureHonoursTheOptOuts(t *testing.T) {
 		h := newHost(t, "linux")
 		cfg := h.config()
 		cfg.AutoInstall = false
-		if res := h.ensure(cfg); res != (settings.AgyInstallResult{Skipped: true}) {
+		if res := h.ensure(cfg); res != (agy.InstallResult{Skipped: true}) {
 			t.Fatalf("result = %+v, want a skipped install", res)
 		}
 		if h.requestCount() != 0 {
@@ -786,7 +786,7 @@ func TestEnsureHonoursTheOptOuts(t *testing.T) {
 		h.find("agy", "/usr/bin/agy")
 		cfg := h.config()
 		cfg.AutoUpdate = false
-		if res := h.ensure(cfg); res != (settings.AgyInstallResult{AgyPath: "/usr/bin/agy", Skipped: true}) {
+		if res := h.ensure(cfg); res != (agy.InstallResult{Path: "/usr/bin/agy", Skipped: true}) {
 			t.Fatalf("result = %+v, want a skipped update", res)
 		}
 		if calls := h.calls(); len(calls) != 0 {
@@ -798,7 +798,7 @@ func TestEnsureHonoursTheOptOuts(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		res := h.manager.Ensure(ctx, h.config())
-		if res != (settings.AgyInstallResult{Skipped: true}) {
+		if res != (agy.InstallResult{Skipped: true}) {
 			t.Fatalf("result = %+v, want a skipped install", res)
 		}
 		if h.requestCount() != 0 || len(h.calls()) != 0 {
@@ -816,7 +816,7 @@ func TestEnsureWorksWithoutAnAgentDir(t *testing.T) {
 	cfg := h.config()
 	cfg.AgentDir = ""
 	res := h.ensure(cfg)
-	if !res.Installed || res.AgyPath != agyPath {
+	if !res.Installed || res.Path != agyPath {
 		t.Fatalf("result = %+v, want an install without state", res)
 	}
 	if !h.logsContain("no agent dir") {
@@ -854,14 +854,14 @@ func TestUpdateRetriesAWindowsBinaryLock(t *testing.T) {
 	})
 
 	res := h.ensure(h.config())
-	if !res.Updated || res.AgyPath != `C:\Tools\agy.exe` {
+	if !res.Updated || res.Path != `C:\Tools\agy.exe` {
 		t.Fatalf("result = %+v, want an update after the lock cleared", res)
 	}
 	if calls := h.calls(); len(calls) != 2 {
 		t.Fatalf("commands = %v, want the failed attempt and its retry", calls)
 	}
-	if sleeps := h.slept(); len(sleeps) != 1 || sleeps[0] != settings.DefaultUpdateLockRetryDelay {
-		t.Fatalf("sleeps = %v, want one %v pause", sleeps, settings.DefaultUpdateLockRetryDelay)
+	if sleeps := h.slept(); len(sleeps) != 1 || sleeps[0] != agy.DefaultUpdateLockRetryDelay {
+		t.Fatalf("sleeps = %v, want one %v pause", sleeps, agy.DefaultUpdateLockRetryDelay)
 	}
 	if state := readStateFile(t, h.agent); state.ConsecutiveFailures != 0 || !state.NextRetryAt.IsZero() {
 		t.Fatalf("state = %+v, want a cleared backoff after the retry succeeded", state)
@@ -877,18 +877,18 @@ func TestUpdateExhaustsTheWindowsBinaryLockRetries(t *testing.T) {
 	})
 
 	res := h.ensure(h.config())
-	if res.Updated || res.AgyPath != `C:\Tools\agy.exe` {
+	if res.Updated || res.Path != `C:\Tools\agy.exe` {
 		t.Fatalf("result = %+v, want a resolved binary and no update", res)
 	}
-	if calls := h.calls(); len(calls) != settings.DefaultUpdateLockRetries+1 {
-		t.Fatalf("commands = %d, want %d", len(calls), settings.DefaultUpdateLockRetries+1)
+	if calls := h.calls(); len(calls) != agy.DefaultUpdateLockRetries+1 {
+		t.Fatalf("commands = %d, want %d", len(calls), agy.DefaultUpdateLockRetries+1)
 	}
 	sleeps := h.slept()
-	if len(sleeps) != settings.DefaultUpdateLockRetries {
-		t.Fatalf("sleeps = %v, want %d backoff waits", sleeps, settings.DefaultUpdateLockRetries)
+	if len(sleeps) != agy.DefaultUpdateLockRetries {
+		t.Fatalf("sleeps = %v, want %d backoff waits", sleeps, agy.DefaultUpdateLockRetries)
 	}
 	for i := range sleeps {
-		want := settings.DefaultUpdateLockRetryDelay << i
+		want := agy.DefaultUpdateLockRetryDelay << i
 		if sleeps[i] != want {
 			t.Fatalf("sleeps = %v, want an exponential wait at index %d", sleeps, i)
 		}
@@ -900,7 +900,7 @@ func TestUpdateExhaustsTheWindowsBinaryLockRetries(t *testing.T) {
 	if !state.LastSuccessAt.Equal(prior) {
 		t.Fatalf("last_success_at = %v, want the previous success %v", state.LastSuccessAt, prior)
 	}
-	if state.ConsecutiveFailures != 1 || !state.NextRetryAt.Equal(h.currentTime().Add(settings.DefaultRetryInterval)) {
+	if state.ConsecutiveFailures != 1 || !state.NextRetryAt.Equal(h.currentTime().Add(agy.DefaultRetryInterval)) {
 		t.Fatalf("state = %+v, want a single failure and a 15m backoff", state)
 	}
 }
@@ -918,13 +918,13 @@ func TestUpdateLockRetryCancellationDoesNotCountAsFailure(t *testing.T) {
 	})
 
 	res := h.manager.Ensure(ctx, h.config())
-	if res != (settings.AgyInstallResult{AgyPath: `C:\Tools\agy.exe`, Skipped: true}) {
+	if res != (agy.InstallResult{Path: `C:\Tools\agy.exe`, Skipped: true}) {
 		t.Fatalf("result = %+v, want a skipped update", res)
 	}
 	if calls := h.calls(); len(calls) != 1 {
 		t.Fatalf("commands = %v, want the single attempt before the cancellation", calls)
 	}
-	if _, err := os.Stat(filepath.Join(h.agent, settings.AgyInstallStateFile)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(h.agent, agy.InstallStateFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a cancelled retry must not record a failure: %v", err)
 	}
 }
@@ -943,7 +943,7 @@ func TestUpdateBackoffIsCappedAndReset(t *testing.T) {
 		NextRetryAt:         h.currentTime().Add(-time.Minute),
 	})
 
-	if res := h.ensure(cfg); res != (settings.AgyInstallResult{AgyPath: "/usr/bin/agy"}) {
+	if res := h.ensure(cfg); res != (agy.InstallResult{Path: "/usr/bin/agy"}) {
 		t.Fatalf("result = %+v, want a failed offline update", res)
 	}
 	state := readStateFile(t, h.agent)
@@ -986,7 +986,7 @@ func TestUpdateProbesTheNetworkWithARealRequest(t *testing.T) {
 		h.manager.CheckOnline = nil
 		h.manager.InstallBaseURL = deadURL
 		res := h.ensure(h.config())
-		if res != (settings.AgyInstallResult{AgyPath: "/usr/bin/agy"}) {
+		if res != (agy.InstallResult{Path: "/usr/bin/agy"}) {
 			t.Fatalf("result = %+v, want a failed offline update", res)
 		}
 		if calls := h.calls(); len(calls) != 0 {

@@ -1,4 +1,4 @@
-package settings
+package agy
 
 import (
 	"bytes"
@@ -32,32 +32,32 @@ var (
 	secretPattern = regexp.MustCompile(`GOCSPX-[A-Za-z0-9_-]{28}`)
 )
 
-type AgySource struct {
+type Source struct {
 	clientID string
 	secret   string
 	agyPath  string
 
 	once   sync.Once
-	creds  AgyCredentials
+	creds  Credentials
 	err    error
 	static bool
 }
 
-func NewAgySource(clientID, clientSecret, agyPath string) *AgySource {
-	return &AgySource{
+func NewSource(clientID, clientSecret, agyPath string) *Source {
+	return &Source{
 		clientID: strings.TrimSpace(clientID),
 		secret:   strings.TrimSpace(clientSecret),
 		agyPath:  strings.TrimSpace(agyPath),
 	}
 }
 
-func NewAgyStaticSource(creds AgyCredentials) *AgySource {
-	return &AgySource{creds: creds, static: true}
+func NewStaticSource(creds Credentials) *Source {
+	return &Source{creds: creds, static: true}
 }
 
-func (s *AgySource) Credentials() (AgyCredentials, error) {
+func (s *Source) Credentials() (Credentials, error) {
 	if s == nil {
-		return AgyCredentials{}, ErrAgyUnavailable
+		return Credentials{}, ErrUnavailable
 	}
 	s.once.Do(func() {
 		if s.static {
@@ -66,32 +66,32 @@ func (s *AgySource) Credentials() (AgyCredentials, error) {
 		s.creds, s.err = s.resolve()
 	})
 	if s.err != nil {
-		return AgyCredentials{}, s.err
+		return Credentials{}, s.err
 	}
 	return s.creds, nil
 }
 
-func (s *AgySource) resolve() (AgyCredentials, error) {
+func (s *Source) resolve() (Credentials, error) {
 	clientID := strings.TrimSpace(s.clientID)
 	if clientID == "" {
-		clientID = AgyConsumerClientID
+		clientID = ConsumerClientID
 	}
 	if secret := strings.TrimSpace(s.secret); secret != "" {
-		return AgyCredentials{ClientID: clientID, Secrets: []string{secret}}, nil
+		return Credentials{ClientID: clientID, Secrets: []string{secret}}, nil
 	}
 	path := strings.TrimSpace(s.agyPath)
 	if path == "" {
 		found, err := exec.LookPath("agy")
 		if err != nil {
-			return AgyCredentials{}, ErrAgyUnavailable
+			return Credentials{}, ErrUnavailable
 		}
 		path = found
 	}
 	secrets, err := discover(clientID, resolveWrapper(path))
 	if err != nil {
-		return AgyCredentials{}, err
+		return Credentials{}, err
 	}
-	return AgyCredentials{ClientID: clientID, Secrets: secrets}, nil
+	return Credentials{ClientID: clientID, Secrets: secrets}, nil
 }
 
 const (
@@ -316,22 +316,22 @@ type secretCandidate struct {
 func discover(clientID, path string) ([]string, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, ErrAgyUnavailable
+		return nil, ErrUnavailable
 	}
 	info, statErr := file.Stat()
 	if statErr != nil || !info.Mode().IsRegular() || info.Size() > maxScanSize {
 		if closeErr := file.Close(); closeErr != nil {
-			return nil, ErrAgyUnavailable
+			return nil, ErrUnavailable
 		}
-		return nil, ErrAgyUnavailable
+		return nil, ErrUnavailable
 	}
 	byValue, idOffsets, scanErr := scanFile(file, clientID)
 	closeErr := file.Close()
 	if scanErr != nil || closeErr != nil {
-		return nil, ErrAgyUnavailable
+		return nil, ErrUnavailable
 	}
 	if len(byValue) == 0 {
-		return nil, ErrAgyUnavailable
+		return nil, ErrUnavailable
 	}
 	candidates := make([]secretCandidate, 0, len(byValue))
 	for _, candidate := range byValue {
@@ -348,7 +348,7 @@ func discover(clientID, path string) ([]string, error) {
 func scanFile(file *os.File, clientID string) (map[string]secretCandidate, map[int64]struct{}, error) {
 	id := []byte(clientID)
 	if len(id) == 0 {
-		return nil, nil, ErrAgyUnavailable
+		return nil, nil, ErrUnavailable
 	}
 	idOffsets := make(map[int64]struct{})
 	byValue := make(map[string]secretCandidate)
@@ -379,7 +379,7 @@ func scanFile(file *os.File, clientID string) (map[string]secretCandidate, map[i
 			break
 		}
 		if readErr != nil {
-			return nil, nil, ErrAgyUnavailable
+			return nil, nil, ErrUnavailable
 		}
 	}
 	return byValue, idOffsets, nil

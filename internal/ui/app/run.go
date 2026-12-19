@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -510,7 +511,7 @@ type Config interface {
 	AgySaveToken(raw, account string) error
 	AgyConnected(account string) bool
 	AgyIdentity(account string) string
-	AgyUpdateNow(ctx context.Context) (settings.AgyUpdate, error)
+	AgyUpdateNow(ctx context.Context) (agy.Update, error)
 }
 
 const maxFiles = 20000

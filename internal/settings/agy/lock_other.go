@@ -1,6 +1,6 @@
 //go:build !windows
 
-package settings
+package agy
 
 // isWindowsOSLockError reports whether err is a Windows sharing or locking
 // violation. Off Windows the syscall errors cannot occur, so the updater never

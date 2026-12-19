@@ -1,4 +1,4 @@
-package settings_test
+package agy_test
 
 import (
 	"context"

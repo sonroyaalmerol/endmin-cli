@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -97,7 +98,7 @@ type agyLogin struct {
 
 func (agyLogin) Name() string             { return "antigravity" }
 func (agyLogin) Label() string            { return "Google account" }
-func (agyLogin) Explain(err error) string { return AgyErrorMessage(err) }
+func (agyLogin) Explain(err error) string { return agy.ErrorMessage(err) }
 func (agyLogin) Todo() (string, bool) {
 	return "Sign in there, then paste the code it shows.", false
 }

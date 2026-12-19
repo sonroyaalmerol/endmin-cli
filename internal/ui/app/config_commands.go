@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -311,7 +312,7 @@ func (a *App) agyToken(account string) Cmd {
 	a.ask("paste the "+agyProvider+" token", true, "", func(raw string) Cmd {
 		return func() Msg {
 			if err := svc.AgySaveToken(raw, account); err != nil {
-				return configResultMsg{level: levelError, text: settings.AgyErrorMessage(err)}
+				return configResultMsg{level: levelError, text: agy.ErrorMessage(err)}
 			}
 			return configResultMsg{level: levelSuccess, text: "saved the " + agyProvider + " token", next: a.loadModels}
 		}
