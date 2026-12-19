@@ -635,7 +635,7 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 		if readErr != nil {
 			current = nil
 		}
-		if req.Content, err = gate.FromModel(req.Content, unsafe.String(unsafe.SliceData(current), len(current))); err != nil {
+		if req.Content, err = gate.FromModel(req.Content, base.Own(current)); err != nil {
 			return err
 		}
 	}
@@ -650,14 +650,19 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 	if !ok || !acp.IsAllowKind(option.Kind) {
 		return fmt.Errorf("%w: %s", ErrPermissionDenied, path)
 	}
-	if current, err := os.ReadFile(path); err == nil {
-		merged, err := session.files.Write(path, req.Path, string(current), req.Content)
-		if err != nil {
+	if session.files.Knows(path) {
+		current, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		req.Content = merged.Text
+		if err == nil {
+			merged, err := session.files.Write(path, req.Path, base.Own(current), req.Content)
+			if err != nil {
+				return err
+			}
+			req.Content = merged.Text
+		}
 	}
-	session.files.Note(path, req.Content)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -670,7 +675,11 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 	if writeErr != nil {
 		return writeErr
 	}
-	return closeErr
+	if closeErr != nil {
+		return closeErr
+	}
+	session.files.Note(path, req.Content)
+	return nil
 }
 
 func (s *Session) writeOptions() []acp.PermissionOption {

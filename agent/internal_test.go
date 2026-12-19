@@ -22,6 +22,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
@@ -108,6 +109,25 @@ func BenchmarkReadTextFile(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestWriteTracksOnlySuccessfulWrites(t *testing.T) {
+	rt, session := newBenchRuntime(t)
+	session.files = edit.New()
+	path := filepath.Join(session.Cwd(), "file")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	req := acp.WriteTextFileParams{SessionID: session.ID(), Path: "file", Content: "first"}
+	if err := rt.writeTextFile(t.Context(), req); err == nil || session.files.Knows(path) {
+		t.Fatal("failed write recorded")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.writeTextFile(t.Context(), req); err != nil || !session.files.Knows(path) {
+		t.Fatalf("successful write missing from ledger: %v", err)
 	}
 }
 

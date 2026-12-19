@@ -106,6 +106,16 @@ func (l *Ledger) Note(path, text string) {
 	l.files[path] = append(versions, text)
 }
 
+// Knows reports whether a write needs the current file for a possible merge.
+func (l *Ledger) Knows(path string) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.files[path]) != 0
+}
+
 // NoteFile is Note with the file as it is on disk.
 func (l *Ledger) NoteFile(path string) {
 	if l == nil {
