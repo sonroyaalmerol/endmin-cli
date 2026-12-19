@@ -1,4 +1,5 @@
-package opstools
+// Package versions compares image tags and Helm chart releases for ops sessions.
+package versions
 
 import (
 	"context"
@@ -11,13 +12,13 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
-// VersionsName is the tool that looks up newer versions.
-const VersionsName = "version_check"
+// Name is the tool that looks up newer versions.
+const Name = "version_check"
 
-func (k *kit) versions() toolkit.Tool {
+func Tool(cache string) toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:          VersionsName,
+			Name:          Name,
 			ExecutionMode: adapter.ExecutionParallel,
 			Label:         "Look up newer versions",
 			Description: "Find what container images and Helm charts can be upgraded to, read from their registry or repository now. " +
@@ -56,7 +57,7 @@ func (k *kit) versions() toolkit.Tool {
 			if args.Notes != nil {
 				notes = *args.Notes
 			}
-			client := &upgrades.Client{Cache: k.deps.Cache}
+			client := &upgrades.Client{Cache: cache}
 			var found []string
 			failed := 0
 			add := func(what string, look func() (string, error)) {

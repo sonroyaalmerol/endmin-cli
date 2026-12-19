@@ -1,8 +1,11 @@
 package opstools
 
-import "github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/versions"
+)
 
 // The tools this package names, for prompts to name them.
 func init() {
-	prompt.Tools(ExecName, HTTPCheckName, KubectlName, ManualName, NetCheckName, TargetsName, VersionsName, WaitName)
+	prompt.Tools(ExecName, HTTPCheckName, KubectlName, ManualName, NetCheckName, TargetsName, versions.Name, WaitName)
 }

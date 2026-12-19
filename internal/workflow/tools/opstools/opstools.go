@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/versions"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
@@ -60,7 +62,7 @@ func (k Kit) Again() Kit {
 
 // Tools are the read-only ops tools, in the order the model sees them.
 func (k Kit) Tools() []toolkit.Tool {
-	return []toolkit.Tool{k.targets(), k.manual(), k.exec(), k.kubectl(), k.httpCheck(), k.netCheck(), k.versions(), k.wait()}
+	return []toolkit.Tool{k.targets(), k.manual(), k.exec(), k.kubectl(), k.httpCheck(), k.netCheck(), versions.Tool(k.deps.Cache), k.wait()}
 }
 
 // kit holds what the tools share in a session.
