@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	external "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/editor"
+
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -209,12 +211,12 @@ func (a *ui) update(msg tea.Msg) tea.Cmd {
 		a.note = msg.text
 	case exitArmedMsg:
 		a.exitArmed = false
-	case externalEditMsg:
-		if msg.err != nil {
-			a.note = "editor: " + msg.err.Error()
+	case external.Result:
+		if msg.Err != nil {
+			a.note = "editor: " + msg.Err.Error()
 			return nil
 		}
-		a.ed.setValue(msg.text)
+		a.ed.setValue(msg.Text)
 		a.refreshCompletion()
 	case clipboardMsg:
 		switch {
@@ -568,7 +570,7 @@ func (a *ui) act(do, value, query string) tea.Cmd {
 	}
 	switch {
 	case do == view.OwnEdit:
-		return a.ed.externalEditor()
+		return external.Edit(a.ed.value())
 	case do == view.OwnLeave:
 		a.quitting = true
 		return tea.Quit

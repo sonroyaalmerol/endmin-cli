@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	external "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/editor"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -73,7 +75,7 @@ func (tm *term) run(cmd tea.Cmd) {
 			for _, one := range msg {
 				tm.run(one)
 			}
-		case noteMsg, externalEditMsg, clipboardMsg:
+		case noteMsg, external.Result, clipboardMsg:
 			tm.send(msg)
 		}
 	case <-tm.t.Context().Done():

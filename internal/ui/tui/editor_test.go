@@ -24,19 +24,3 @@ func TestRemovedText(t *testing.T) {
 		}
 	}
 }
-
-func TestEditorCommand(t *testing.T) {
-	t.Setenv("VISUAL", "code -w")
-	t.Setenv("EDITOR", "vim")
-	if got := editorCommand(); got != "code -w" {
-		t.Fatalf("editorCommand = %q", got)
-	}
-	t.Setenv("VISUAL", "")
-	if got := editorCommand(); got != "vim" {
-		t.Fatalf("editorCommand = %q", got)
-	}
-	t.Setenv("EDITOR", "")
-	if got := editorCommand(); got != defaultEditorCommand {
-		t.Fatalf("editorCommand = %q", got)
-	}
-}

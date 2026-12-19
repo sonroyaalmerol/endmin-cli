@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"os"
-	"os/exec"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -17,11 +15,6 @@ const (
 	maxHistory        = 200
 	editorPlaceholder = "Type a message…"
 )
-
-type externalEditMsg struct {
-	text string
-	err  error
-}
 
 type editor struct {
 	ta      textarea.Model
@@ -302,119 +295,6 @@ func (e *editor) maskedText() string {
 	}
 	e.ta.SetCursorColumn(column)
 	return view
-}
-
-func (e *editor) externalEditor() tea.Cmd {
-	file, err := os.CreateTemp("", "endmin-*.md")
-	if err != nil {
-		return func() tea.Msg { return externalEditMsg{err: err} }
-	}
-	path := file.Name()
-	_, writeErr := file.WriteString(e.ta.Value())
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		removeFile(path)
-		problem := writeErr
-		if problem == nil {
-			problem = closeErr
-		}
-		return func() tea.Msg { return externalEditMsg{err: problem} }
-	}
-	argv := splitEditorCommand(editorCommand())
-	if len(argv) == 0 {
-		argv = []string{defaultEditorCommand}
-	}
-	cmd := exec.Command(argv[0], append(argv[1:], path)...)
-	return tea.ExecProcess(cmd, func(runErr error) tea.Msg {
-		defer removeFile(path)
-		if runErr != nil {
-			return externalEditMsg{err: runErr}
-		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return externalEditMsg{err: readErr}
-		}
-		return externalEditMsg{text: string(data)}
-	})
-}
-
-func removeFile(path string) {
-	if err := os.Remove(path); err != nil {
-		return
-	}
-}
-
-func editorCommand() string {
-	if value := strings.TrimSpace(os.Getenv("VISUAL")); value != "" {
-		return value
-	}
-	if value := strings.TrimSpace(os.Getenv("EDITOR")); value != "" {
-		return value
-	}
-	return defaultEditorCommand
-}
-
-// splitEditorCommand splits an editor command line into argv. It is
-// quote-aware, so editor paths that contain spaces — the normal case on Windows,
-// where editors live under `C:\Program Files` — stay a single argument.
-// Both single and double quotes group a token, and a backslash escapes the next
-// character only when it precedes a quote or another backslash; that keeps
-// Windows paths such as `C:\Tools\ed.exe` intact.
-func splitEditorCommand(command string) []string {
-	argv := make([]string, 0, 4)
-	token := make([]byte, 0, 32)
-	var quote byte
-	started := false
-	flush := func() {
-		if started {
-			argv = append(argv, string(token))
-			token = token[:0]
-			started = false
-		}
-	}
-	for index := 0; index < len(command); index++ {
-		ch := command[index]
-		if quote != 0 {
-			if ch == quote {
-				quote = 0
-				continue
-			}
-			if ch == '\\' && quote == '"' && index+1 < len(command) {
-				next := command[index+1]
-				if next == '"' || next == '\\' {
-					index++
-					token = append(token, next)
-					continue
-				}
-			}
-			token = append(token, ch)
-			continue
-		}
-		switch ch {
-		case '\'', '"':
-			quote = ch
-			started = true
-		case '\\':
-			if index+1 < len(command) {
-				next := command[index+1]
-				if next == '\'' || next == '"' || next == '\\' || next == ' ' {
-					index++
-					token = append(token, next)
-					started = true
-					continue
-				}
-			}
-			token = append(token, ch)
-			started = true
-		case ' ', '\t', '\n', '\r':
-			flush()
-		default:
-			token = append(token, ch)
-			started = true
-		}
-	}
-	flush()
-	return argv
 }
 
 func removedText(before, after string) (string, bool) {

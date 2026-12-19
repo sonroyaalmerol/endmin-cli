@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/argv"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 )
 
@@ -29,12 +31,9 @@ func windowsCommand(script string) Command {
 		if _, err := exec.LookPath(value); err == nil {
 			return invocation([]string{value}, script)
 		}
-		if strings.HasPrefix(value, `"`) {
-			if path, flags, ok := strings.Cut(value[1:], `"`); ok {
-				return invocation(append([]string{path}, strings.Fields(flags)...), script)
-			}
+		if args := argv.Split(value); len(args) > 0 {
+			return invocation(args, script)
 		}
-		return invocation(strings.Fields(value), script)
 	}
 	for _, name := range []string{"bash.exe", "bash", "pwsh.exe", "powershell.exe"} {
 		if path, err := exec.LookPath(name); err == nil {
