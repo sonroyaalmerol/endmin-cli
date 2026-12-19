@@ -37,12 +37,12 @@ func (h *Host) Cwd() string {
 }
 
 func (h *Host) IsIdle() bool {
-	return h.queue.isIdle()
+	return h.queue.IsIdle()
 }
 
 func (h *Host) WaitForIdle(ctx context.Context) error {
 	for {
-		prompting, idle := h.queue.idleState()
+		prompting, idle := h.queue.IdleState()
 		if !prompting {
 			return nil
 		}
@@ -66,7 +66,7 @@ func (h *Host) StageMarker() (spec.Marker, bool) {
 }
 
 func (h *Host) LastAssistantStop() string {
-	return h.queue.lastStopValue()
+	return h.queue.LastStopValue()
 }
 
 func (h *Host) AppendEntry(customType string, data any) {
@@ -83,7 +83,7 @@ func (h *Host) SendUserMessage(text string, opts spec.SendOpts) {
 }
 
 func (h *Host) DropSteering() {
-	h.queue.dropHarnessSteer()
+	h.queue.DropHarnessSteer()
 }
 
 func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) (bool, error) {
@@ -561,4 +561,9 @@ func isAgyRuntime(hr *hostRuntime, model string) bool {
 		return true
 	}
 	return spec.IsAntigravity(model)
+}
+
+func isCommandText(text string) bool {
+	_, _, ok := parseCommand(text)
+	return ok
 }

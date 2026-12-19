@@ -184,7 +184,7 @@ func (h *Host) setAway(on bool, limit risk.Level) {
 	for _, prompt := range open {
 		h.spawn(func() { h.answerPermission(h.driverCtx, prompt) })
 	}
-	if on && !h.queue.isIdle() {
+	if on && !h.queue.IsIdle() {
 		// Mid-turn, the model hears at once that nobody will answer.
 		h.notesMu.Lock()
 		h.awayNote, h.awayTold = "", true
@@ -210,7 +210,7 @@ func (h *Host) noteAwayChange(on bool) {
 // tellModel has the model read text between two steps when it is at work, and
 // otherwise before its next turn.
 func (h *Host) tellModel(text string) {
-	if h.queue.isIdle() {
+	if h.queue.IsIdle() {
 		h.addNote(text + "\n\n")
 		return
 	}
@@ -502,7 +502,7 @@ func (h *Host) goOnAlone(reply string) {
 	}
 	h.away.mu.Unlock()
 	if nudge {
-		h.enqueue(queueItem{text: awayNudge, governance: true})
+		h.enqueue(conversation.Item{Text: awayNudge, Governance: true})
 	}
 }
 

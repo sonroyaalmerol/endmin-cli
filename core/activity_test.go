@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -15,15 +16,15 @@ func TestActivityIsWhatTheQueueHolds(t *testing.T) {
 	if h.Activity().Busy {
 		t.Fatal("busy without work")
 	}
-	h.queue.push(queueItem{start: true, text: "task"})
+	h.queue.Push(conversation.Item{Start: true, Text: "task"})
 	if !h.Activity().Busy {
 		t.Fatal("idle with work queued")
 	}
-	h.queue.next()
+	h.queue.Next()
 	if !h.Activity().Busy {
 		t.Fatal("idle with work in hand")
 	}
-	h.queue.abort() // gives the item back; the driver is still on it
+	h.queue.Abort() // gives the item back; the driver is still on it
 	if !h.Activity().Busy {
 		t.Fatal("idle before the driver let go")
 	}
@@ -32,7 +33,7 @@ func TestActivityIsWhatTheQueueHolds(t *testing.T) {
 		t.Fatalf("with a question open: %+v", activity)
 	}
 	h.ui.forget(id)
-	h.queue.release()
+	h.queue.Release()
 	if h.Activity().Busy {
 		t.Fatal("busy after the work was done")
 	}

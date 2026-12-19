@@ -186,7 +186,7 @@ func TestAwayATurnThatEndsWithAQuestionGoesOn(t *testing.T) {
 		}
 		return n
 	}
-	testkit.WaitFor(t, 10*time.Second, func() bool { return nudges() == awayNudges && !f.host.queue.busy() }, "the model to be told to go on")
+	testkit.WaitFor(t, 10*time.Second, func() bool { return nudges() == awayNudges && !f.host.queue.Busy() }, "the model to be told to go on")
 	if len(f.prompts()) != 1+awayNudges {
 		t.Fatalf("prompts = %q", f.prompts())
 	}

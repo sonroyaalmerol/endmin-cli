@@ -138,7 +138,7 @@ func (h *Host) keepSecretsOutOfChat(reply string) {
 	}
 	h.spawn(func() {
 		if h.asksForSecrets(h.driverCtx, reply) {
-			h.enqueue(queueItem{text: secretsInChat, governance: true})
+			h.enqueue(conversation.Item{Text: secretsInChat, Governance: true})
 		}
 	})
 }

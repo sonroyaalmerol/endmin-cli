@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -246,7 +247,7 @@ func (h *Host) answerChange(ctx context.Context, name string) error {
 		h.Editor(ctx, "Changes for "+requestName(edit), diff)
 		return nil
 	}
-	if h.queue.busy() || h.jobs.pending() != nil {
+	if h.queue.Busy() || h.jobs.pending() != nil {
 		h.Notify(LevelWarning, fmt.Sprintf(undoBusyFmt, name))
 		return nil
 	}
@@ -255,7 +256,7 @@ func (h *Host) answerChange(ctx context.Context, name string) error {
 		return err
 	}
 	// Between turns, so that no model works on the files meanwhile.
-	h.enqueue(queueItem{do: func(ctx context.Context) error {
+	h.enqueue(conversation.Item{Do: func(ctx context.Context) error {
 		if err := workspace.Apply(ctx, *plan, commits); err != nil {
 			return fmt.Errorf(undoChangedFmt, name, err)
 		}

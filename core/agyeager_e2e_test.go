@@ -1,12 +1,13 @@
 package core
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"

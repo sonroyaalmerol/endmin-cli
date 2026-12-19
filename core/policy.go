@@ -11,6 +11,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -458,8 +459,6 @@ func (h *Host) pathAllowed(tool, path string) bool {
 	return h.outsideAllowed(tool, resolved)
 }
 
-const maxGuardNotices = 3
-
 // governancePrefix tells the model which tool the workflow type blocked and why.
 const governancePrefix = "The %s call was blocked by the %s workflow: %s. Continue the current stage within its rules."
 
@@ -527,7 +526,7 @@ func (h *Host) observe(event agent.Event) {
 			return
 		}
 		call = value
-		h.queue.countTool()
+		h.queue.CountTool()
 	default:
 		return
 	}
@@ -563,7 +562,7 @@ func (h *Host) observe(event agent.Event) {
 	}
 	name, _ := canonicalCall(call)
 	if !h.opts.BypassToolGuard {
-		h.queue.setViolation()
+		h.queue.SetViolation()
 		h.blockNotice(event.SessionID, name, decision.Reason)
 		h.spawn(h.cancelTurn)
 	}
@@ -670,26 +669,26 @@ func (h *Host) failFallback(sessionID string, profile *agent.AgyProfile, tool st
 
 func (h *Host) blockNotice(sessionID, tool, reason string) {
 	notice := fmt.Sprintf(governancePrefix, tool, h.driver.TypeName(), reason)
-	if over := h.queue.guardBlocked(notice); over {
-		h.emitError(sessionID, fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", maxGuardNotices))
+	if over := h.queue.GuardBlocked(notice); over {
+		h.emitError(sessionID, fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", conversation.MaxGuardNotices))
 	}
 }
 
 func (h *Host) reviewGuard(violation bool) {
-	h.queue.reviewGuard(violation)
+	h.queue.ReviewGuard(violation)
 }
 
 func (h *Host) enqueueNotice(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	notice := h.queue.takeNotice()
+	notice := h.queue.TakeNotice()
 	if notice == "" {
 		return
 	}
-	h.enqueue(queueItem{text: notice, governance: true})
+	h.enqueue(conversation.Item{Text: notice, Governance: true})
 }
 
 func (h *Host) hasPendingPrompt() bool {
-	return h.queue.hasPendingPrompt()
+	return h.queue.HasPendingPrompt()
 }

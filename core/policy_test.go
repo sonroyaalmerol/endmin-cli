@@ -13,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -161,30 +162,30 @@ func TestGuardTimingAndScope(t *testing.T) {
 
 	edit := acp.ToolCallUpdate{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress}
 	host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: session, Data: edit})
-	if !host.queue.takeViolation() {
+	if !host.queue.TakeViolation() {
 		t.Fatal("an executing edit in research did not violate the stage policy")
 	}
 	host.observe(agent.Event{Type: agent.EventToolCall, SessionID: session, Data: acp.ToolCall{ToolCallID: "call-pending", Kind: acp.ToolKindEdit, Status: acp.ToolStatusPending}})
-	if host.queue.takeViolation() {
+	if host.queue.TakeViolation() {
 		t.Fatal("a pending edit was treated as an executing call")
 	}
 
 	foreign := acp.ToolCallUpdate{ToolCallID: "call-foreign", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress}
 	host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: "other-session", Data: foreign})
-	if host.queue.takeViolation() {
+	if host.queue.TakeViolation() {
 		t.Fatal("a foreign session call was guarded")
 	}
 
 	bridge := acp.ToolCallUpdate{ToolCallID: "call-bridge", Name: "mcp__workflow__workflow_handoff", Kind: acp.ToolKindOther, Status: acp.ToolStatusInProgress}
 	host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: session, Data: bridge})
-	if host.queue.takeViolation() {
+	if host.queue.TakeViolation() {
 		t.Fatal("a bridge tool call was guarded")
 	}
 
 	host.markPermission("call-seen")
 	seen := acp.ToolCallUpdate{ToolCallID: "call-seen", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress}
 	host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: session, Data: seen})
-	if host.queue.takeViolation() {
+	if host.queue.TakeViolation() {
 		t.Fatal("a call that went through the permission request was guarded")
 	}
 }
@@ -212,7 +213,7 @@ func TestGuardRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.WaitFor(t, 10*time.Second, func() bool {
-		return len(host.governanceNotices()) >= maxGuardNotices && host.IsIdle()
+		return len(host.governanceNotices()) >= conversation.MaxGuardNotices && host.IsIdle()
 	}, "the governance notices and a settled run")
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		mu.Lock()
@@ -220,8 +221,8 @@ func TestGuardRecovery(t *testing.T) {
 		return errors > 0
 	}, "the guard stop error")
 	notices := host.governanceNotices()
-	if len(notices) != maxGuardNotices {
-		t.Fatalf("governance notices = %d, want %d", len(notices), maxGuardNotices)
+	if len(notices) != conversation.MaxGuardNotices {
+		t.Fatalf("governance notices = %d, want %d", len(notices), conversation.MaxGuardNotices)
 	}
 	for _, notice := range notices {
 		if !strings.Contains(notice, "blocked by the coding workflow") {
@@ -229,8 +230,8 @@ func TestGuardRecovery(t *testing.T) {
 		}
 	}
 	prompts := testkit.PromptTexts(f.fake.Prompts())
-	if len(prompts) != maxGuardNotices+1 {
-		t.Fatalf("prompts = %d, want %d", len(prompts), maxGuardNotices+1)
+	if len(prompts) != conversation.MaxGuardNotices+1 {
+		t.Fatalf("prompts = %d, want %d", len(prompts), conversation.MaxGuardNotices+1)
 	}
 	sent := host.lastSent()
 	for _, prompt := range prompts {
@@ -247,7 +248,7 @@ func TestAbortWithoutPromptKeepsFlagClear(t *testing.T) {
 	if err := host.Abort(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if host.queue.wasAborted() {
+	if host.queue.Aborted() {
 		t.Fatal("abort without an active prompt set the aborted flag")
 	}
 }

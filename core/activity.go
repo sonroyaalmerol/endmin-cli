@@ -46,7 +46,7 @@ func (a Activity) Quiet(now time.Time) time.Duration {
 // Activity is what the session is doing right now.
 func (h *Host) Activity() Activity {
 	job := h.jobs.pending()
-	activity := Activity{Busy: h.queue.busy() || job != nil, LastSign: h.vitals.LastSign()}
+	activity := Activity{Busy: h.queue.Busy() || job != nil, LastSign: h.vitals.LastSign()}
 	activity.Models = h.modelStatus()
 	activity.Workflow = h.driver.TypeName()
 	activity.Stage = stageLabel(h.sess.stageInfo())

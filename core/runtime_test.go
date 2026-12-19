@@ -659,17 +659,17 @@ func TestTheQueueModesFollowTheSettingsUntilTheRunSetsItsOwn(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.QueueModes = func() (string, string) { return steer, "" }
 	})
-	if got, _ := f.host.queue.modes(); got != DeliveryAll {
+	if got, _ := f.host.queue.Modes(); got != DeliveryAll {
 		t.Fatalf("steering = %q, want the setting", got)
 	}
 	steer = "one-at-a-time"
-	if got, _ := f.host.queue.modes(); got != DeliveryOneAtATime {
+	if got, _ := f.host.queue.Modes(); got != DeliveryOneAtATime {
 		t.Fatalf("steering = %q, want the changed setting", got)
 	}
 	if err := f.host.SetSteeringMode("all"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := f.host.queue.modes(); got != DeliveryAll {
+	if got, _ := f.host.queue.Modes(); got != DeliveryAll {
 		t.Fatalf("steering = %q, want the run's own mode", got)
 	}
 }

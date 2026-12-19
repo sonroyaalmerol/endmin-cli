@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -198,8 +199,8 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.host.queue.beginPrompt(session)
-	defer f.host.queue.endPrompt()
+	f.host.queue.BeginPrompt(session)
+	defer f.host.queue.EndPrompt()
 	release := make(chan struct{})
 	job := slowJob(f.host, "job-steer", release)
 
@@ -298,14 +299,11 @@ func TestAStageDoesNotEndBeforeItHeardWhatTheUserWrote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.host.queue.beginPrompt(session)
-	defer f.host.queue.endPrompt()
-	f.host.queue.mu.Lock()
-	f.host.queue.items = append(f.host.queue.items,
-		queueItem{text: "keep it to one flag", steer: true, user: true},
-		queueItem{text: "and document it", steer: true, user: true},
-		queueItem{text: "then add a /wine command", user: true})
-	f.host.queue.mu.Unlock()
+	f.host.queue.BeginPrompt(session)
+	defer f.host.queue.EndPrompt()
+	f.host.queue.Push(conversation.Item{Text: "keep it to one flag", Steer: true, User: true})
+	f.host.queue.Push(conversation.Item{Text: "and document it", Steer: true, User: true})
+	f.host.queue.Push(conversation.Item{Text: "then add a /wine command", User: true})
 	held, err := handler.Call(t.Context(), "workflow_handoff", json.RawMessage(`{"markdown":"# Design","outcome":"advance"}`), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -313,8 +311,8 @@ func TestAStageDoesNotEndBeforeItHeardWhatTheUserWrote(t *testing.T) {
 	if !held.IsError || !strings.Contains(held.Text, "keep it to one flag") || !strings.Contains(held.Text, "and document it") || !strings.Contains(held.Text, "jump") {
 		t.Fatalf("handoff = %+v, want it held with both messages and the way back", held)
 	}
-	if strings.Contains(held.Text, "/wine") || f.host.queue.pending() != 1 {
-		t.Fatalf("the follow-up for after the run was taken, or steering was left: %d pending", f.host.queue.pending())
+	if strings.Contains(held.Text, "/wine") || f.host.queue.Pending() != 1 {
+		t.Fatalf("the follow-up for after the run was taken, or steering was left: %d pending", f.host.queue.Pending())
 	}
 }
 
@@ -381,13 +379,13 @@ func TestAHandedOffTurnEndsByItself(t *testing.T) {
 	if text, ended := h.pastEnd(); ended || text != "" {
 		t.Fatal("a turn that did not hand off is ended")
 	}
-	h.queue.setTerminate()
+	h.queue.SetTerminate()
 	for call := 1; call <= 2; call++ {
 		if text, ended := h.pastEnd(); !ended || !strings.Contains(text, "End your turn") {
 			t.Fatalf("call %d after the handoff: %q", call, text)
 		}
 	}
-	if !h.queue.takeTerminate() {
+	if !h.queue.TakeTerminate() {
 		t.Fatal("the turn does not end as handed off")
 	}
 	if _, ended := h.pastEnd(); ended {

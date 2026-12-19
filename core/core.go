@@ -859,7 +859,7 @@ func (c *Core) Run(id string) (*Run, error) {
 // restart in place waits until none is.
 func (c *Core) Busy() bool {
 	for _, run := range c.Runs() {
-		if run.host != nil && (!run.host.IsIdle() || run.host.queue.busy()) {
+		if run.host != nil && (!run.host.IsIdle() || run.host.queue.Busy()) {
 			return true
 		}
 	}

@@ -124,7 +124,7 @@ func (f *undoFixture) turn(text string, edit func(call func(tool, args string)))
 
 func (f *undoFixture) idle() {
 	f.t.Helper()
-	testkit.WaitFor(f.t, 10*time.Second, func() bool { return !f.host.queue.busy() }, "the turn to end")
+	testkit.WaitFor(f.t, 10*time.Second, func() bool { return !f.host.queue.Busy() }, "the turn to end")
 }
 
 func (f *undoFixture) command(name string) {

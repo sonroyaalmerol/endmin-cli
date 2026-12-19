@@ -111,7 +111,7 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 	if h.typeHasCommand(coding.CmdWorkflow) && len(images) == 0 {
 		return h.runCommand(ctx, coding.CmdWorkflow, text)
 	}
-	h.queue.recordSent(text)
+	h.queue.RecordSent(text)
 	return h.turnWith(ctx, text, images)
 }
 
@@ -235,8 +235,8 @@ func (h *Host) askSwitch(ctx context.Context, name string) error {
 		h.Notify(LevelInfo, fmt.Sprintf(alreadyFmt, wt.Title))
 		return nil
 	}
-	item := queueItem{switchTo: wt.Name}
-	if h.sess.state().Live || h.jobs.pending() != nil || !h.queue.isIdle() {
+	item := conversation.Item{SwitchTo: wt.Name}
+	if h.sess.state().Live || h.jobs.pending() != nil || !h.queue.IsIdle() {
 		if !h.HasUI() {
 			return ErrSwitchDuringRun
 		}
@@ -247,7 +247,7 @@ func (h *Host) askSwitch(ctx context.Context, name string) error {
 			return nil
 		}
 		if request := h.lastRequest.Load(); answer == carry && request != nil {
-			item.text = request.text
+			item.Text = request.text
 		}
 		if err := h.Abort(ctx); err != nil {
 			return err

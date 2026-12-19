@@ -292,7 +292,7 @@ func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (mcp.Result, 
 			b.host.jobs.remove(job.id)
 			job.cancel()
 			return mcp.Result{}, ctx.Err()
-		case <-b.host.queue.steered:
+		case <-b.host.queue.Steered():
 			// Agents such as agy never pull steering themselves; while they
 			// wait on a job, this call is the only way to reach them. A job
 			// that already finished delivers its result instead, and Call
@@ -353,7 +353,7 @@ const (
 // pastEnd refuses a call in a turn that handed off. A model that does not
 // stop is cancelled in the end.
 func (h *Host) pastEnd() (string, bool) {
-	ended, calls := h.queue.pastEnd()
+	ended, calls := h.queue.PastEnd()
 	if !ended {
 		return "", false
 	}
@@ -373,7 +373,7 @@ func (b *bridgeHandler) deliver(ctx context.Context, out jobOutcome) (mcp.Result
 	if out.terminate {
 		// The turn ends by itself: a cancel would reach the agent before the
 		// result, which it would then show as failed.
-		b.host.queue.setTerminate()
+		b.host.queue.SetTerminate()
 	}
 	return mcp.Result{Text: out.text, IsError: out.isError, Images: out.images}, nil
 }

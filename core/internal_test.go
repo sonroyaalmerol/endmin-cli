@@ -28,7 +28,7 @@ import (
 )
 
 func (h *Host) governanceNotices() []string {
-	return h.queue.notices()
+	return h.queue.Notices()
 }
 
 func (h *Host) policy() agent.PermissionPolicy {
@@ -36,29 +36,11 @@ func (h *Host) policy() agent.PermissionPolicy {
 }
 
 func (h *Host) pending() int {
-	return h.queue.pending()
+	return h.queue.Pending()
 }
 
 func (h *Host) lastSent() []string {
-	return h.queue.sentTexts()
-}
-
-func (q *runQueue) wasAborted() bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.aborted
-}
-
-func (q *runQueue) sentTexts() []string {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return slices.Clone(q.sent)
-}
-
-func (q *runQueue) notices() []string {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return slices.Clone(q.governance)
+	return h.queue.Sent()
 }
 
 func TestRuntimeAgentDirMatchesDefault(t *testing.T) {

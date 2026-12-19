@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets/scan"
 )
@@ -53,7 +54,7 @@ func (h *Host) gitInit(ctx context.Context) error {
 	if workspace == nil {
 		return fmt.Errorf(notRecordedFmt, CmdGitInit)
 	}
-	if h.queue.busy() || h.jobs.pending() != nil {
+	if h.queue.Busy() || h.jobs.pending() != nil {
 		h.Notify(LevelWarning, fmt.Sprintf(undoBusyFmt, CmdGitInit))
 		return nil
 	}
@@ -90,7 +91,7 @@ func (h *Host) gitInit(ctx context.Context) error {
 			leaveOut = append(leaveOut, strings.TrimSpace(name))
 		}
 	}
-	h.enqueue(queueItem{do: func(ctx context.Context) error {
+	h.enqueue(conversation.Item{Do: func(ctx context.Context) error {
 		made, err := workspace.Adopt(ctx, history, leaveOut)
 		if errors.Is(err, snapshots.ErrNoIdentity) {
 			h.Notify(LevelWarning, gitInitIdentity)

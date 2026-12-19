@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -174,14 +175,14 @@ func (h *Host) followSoon() {
 	if !h.following.CompareAndSwap(false, true) {
 		return
 	}
-	h.enqueue(queueItem{do: func(ctx context.Context) error {
+	h.enqueue(conversation.Item{Do: func(ctx context.Context) error {
 		h.following.Store(false)
 		session, err := h.sess.currentSession()
 		if err != nil {
 			return nil
 		}
 		if next := h.followSettings(ctx, session); next != session {
-			h.queue.setActive(next)
+			h.queue.SetActive(next)
 		}
 		return nil
 	}})

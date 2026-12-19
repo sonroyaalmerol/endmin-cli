@@ -3,12 +3,13 @@ package core
 import (
 	"context"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 type secretSourceStub struct{}

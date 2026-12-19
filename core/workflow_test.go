@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"io/fs"
 	"net"
@@ -21,6 +20,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
@@ -769,126 +771,8 @@ func TestResumeSavedOutcomeRebinds(t *testing.T) {
 	}
 }
 
-func newTestQueue() *runQueue {
-	return &runQueue{wake: make(chan struct{}, 1), steered: make(chan struct{}, 1)}
-}
-
-func TestQueueNextMergesInAllMode(t *testing.T) {
-	q := newTestQueue()
-	q.setModes(DeliveryAll, DeliveryAll)
-	q.push(queueItem{text: "first", user: true, followUp: true})
-	q.push(queueItem{text: "second", user: true, followUp: true})
-	q.push(queueItem{text: "third", user: true, followUp: true})
-	item, ok := q.next()
-	if !ok || item.text != "first\n\nsecond\n\nthird" {
-		t.Fatalf("merged item = %q, %v", item.text, ok)
-	}
-	if _, ok := q.next(); ok {
-		t.Fatal("all-mode merge left extra items behind")
-	}
-}
-
-func TestQueueNextDoesNotMergeCommands(t *testing.T) {
-	q := newTestQueue()
-	q.setModes(DeliveryAll, DeliveryAll)
-	q.push(queueItem{text: "first", user: true, followUp: true})
-	q.push(queueItem{text: "/workflow-next", user: true, followUp: true})
-	item, ok := q.next()
-	if !ok || item.text != "first" {
-		t.Fatalf("first item = %q, %v", item.text, ok)
-	}
-	next, ok := q.next()
-	if !ok || next.text != "/workflow-next" {
-		t.Fatalf("command item = %q, %v", next.text, ok)
-	}
-}
-
-func TestQueueClearUserKeepsGovernanceAndCommands(t *testing.T) {
-	q := newTestQueue()
-	q.push(queueItem{text: "steer", steer: true, user: true})
-	q.push(queueItem{text: "governance", governance: true})
-	q.push(queueItem{command: coding.CmdWorkflowNext})
-	q.push(queueItem{text: "follow", user: true, followUp: true})
-	cleared := q.clearUser()
-	if !slices.Equal(cleared.Steering, []string{"steer"}) || !slices.Equal(cleared.FollowUp, []string{"follow"}) {
-		t.Fatalf("cleared queue = %+v", cleared)
-	}
-	if q.pending() != 2 {
-		t.Fatalf("pending = %d, want 2", q.pending())
-	}
-	governance, ok := q.next()
-	if !ok || !governance.governance {
-		t.Fatalf("first remaining = %+v, %v", governance, ok)
-	}
-	command, ok := q.next()
-	if !ok || command.command != coding.CmdWorkflowNext {
-		t.Fatalf("second remaining = %+v, %v", command, ok)
-	}
-	if _, ok := q.next(); ok {
-		t.Fatal("clearUser dropped non-user items unexpectedly")
-	}
-	data, err := json.Marshal(cleared)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != `{"steering":["steer"],"followUp":["follow"]}` {
-		t.Fatalf("cleared json = %s", data)
-	}
-	empty := q.clearUser()
-	data, err = json.Marshal(empty)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != `{"steering":[],"followUp":[]}` {
-		t.Fatalf("empty cleared json = %s", data)
-	}
-}
-
-func TestQueueAbortRestoresClaimedItem(t *testing.T) {
-	q := newTestQueue()
-	q.push(queueItem{text: "claimed follow", user: true, followUp: true})
-	item, ok := q.next()
-	if !ok || item.text != "claimed follow" {
-		t.Fatalf("claimed item = %q, %v", item.text, ok)
-	}
-	session, prompting, removed := q.abort()
-	if session != nil || prompting {
-		t.Fatalf("abort state = %v, %v", session, prompting)
-	}
-	if len(removed) != 1 || removed[0].text != "claimed follow" {
-		t.Fatalf("removed = %+v", removed)
-	}
-	if !q.takeAborted() {
-		t.Fatal("abort after claim did not set the aborted flag")
-	}
-	cleared := q.clearUser()
-	if len(cleared.Steering) != 0 || len(cleared.FollowUp) != 0 {
-		t.Fatalf("queue after abort = %+v, want empty", cleared)
-	}
-}
-
-func TestQueueReleaseClearsStaleClaimAndAbort(t *testing.T) {
-	q := newTestQueue()
-	q.push(queueItem{text: "claimed follow", user: true, followUp: true})
-	if _, ok := q.next(); !ok {
-		t.Fatal("next did not pop the queued item")
-	}
-	q.abort()
-	if !q.takeAborted() {
-		t.Fatal("abort did not set the aborted flag")
-	}
-	q.release()
-	q.push(queueItem{text: "next prompt", user: true})
-	if _, ok := q.next(); !ok {
-		t.Fatal("next did not pop the next prompt")
-	}
-	if q.takeAborted() {
-		t.Fatal("release left the aborted flag set")
-	}
-	q.release()
-	if _, prompting, removed := q.abort(); prompting || len(removed) != 0 {
-		t.Fatalf("abort after release = %v, %+v", prompting, removed)
-	}
+func newTestQueue() *conversation.RunQueue {
+	return conversation.NewRunQueue(isCommandText, "", "", nil)
 }
 
 func stopDriver(t *testing.T, host *Host) {
@@ -908,11 +792,9 @@ func TestHostAbortRestoresClaimedAndSkipsPrompt(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
 	host := f.host
 	stopDriver(t, host)
-	host.queue.mu.Lock()
-	host.queue.items = append(host.queue.items, queueItem{text: "queued follow", user: true, followUp: true})
-	host.queue.mu.Unlock()
-	claimed, ok := host.queue.next()
-	if !ok || claimed.text != "queued follow" {
+	host.queue.Push(conversation.Item{Text: "queued follow", User: true, FollowUp: true})
+	claimed, ok := host.queue.Next()
+	if !ok || claimed.Text != "queued follow" {
 		t.Fatalf("claimed = %+v, %v", claimed, ok)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -932,7 +814,7 @@ func TestHostAbortRestoresClaimedAndSkipsPrompt(t *testing.T) {
 		t.Fatal("abort did not emit queue_update")
 	}
 	before := len(f.fake.Prompts())
-	if err := host.turn(ctx, claimed.text); err != nil {
+	if err := host.turn(ctx, claimed.Text); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(f.fake.Prompts()); got != before {
@@ -946,9 +828,7 @@ func TestHostAbortIdleAfterCommandReleaseDoesNotSkipPrompt(t *testing.T) {
 	host := f.host
 	host.sendInput("/workflow-next", spec.SendOpts{}, true)
 	testkit.WaitFor(t, 5*time.Second, func() bool {
-		host.queue.mu.Lock()
-		defer host.queue.mu.Unlock()
-		return len(host.queue.items) == 0 && host.queue.claimed == nil && !host.queue.prompting
+		return !host.queue.Busy() && host.queue.IsIdle()
 	}, "the command run to settle")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -970,9 +850,7 @@ func TestHostTakeSteeringRequiresActiveSession(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
 	host := f.host
 	stopDriver(t, host)
-	host.queue.mu.Lock()
-	host.queue.items = append(host.queue.items, queueItem{text: "steer", steer: true, user: true})
-	host.queue.mu.Unlock()
+	host.queue.Push(conversation.Item{Text: "steer", Steer: true, User: true})
 	if got := host.takeSteering("other"); len(got) != 0 {
 		t.Fatalf("takeSteering not prompting = %q", got)
 	}
@@ -980,8 +858,8 @@ func TestHostTakeSteeringRequiresActiveSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.queue.beginPrompt(session)
-	defer host.queue.endPrompt()
+	host.queue.BeginPrompt(session)
+	defer host.queue.EndPrompt()
 	if got := host.takeSteering("other"); len(got) != 0 {
 		t.Fatalf("takeSteering wrong session = %q", got)
 	}
@@ -995,7 +873,7 @@ func TestHostTakeSteeringRequiresActiveSession(t *testing.T) {
 	if log.count(EventQueueUpdate) == 0 {
 		t.Fatal("takeSteering did not emit queue_update")
 	}
-	if mid := host.queue.midTurnTexts(); !slices.Equal(mid, []string{"steer"}) {
+	if mid := host.queue.MidTurnTexts(); !slices.Equal(mid, []string{"steer"}) {
 		t.Fatalf("midTurnTexts = %q", mid)
 	}
 }
@@ -1018,12 +896,8 @@ func TestHostQueueStateAndClear(t *testing.T) {
 	if err := host.SetFollowUpMode(string(DeliveryAll)); err != nil {
 		t.Fatal(err)
 	}
-	host.queue.mu.Lock()
-	host.queue.items = append(host.queue.items,
-		queueItem{text: "steer", steer: true, user: true},
-		queueItem{text: "follow", user: true, followUp: true},
-	)
-	host.queue.mu.Unlock()
+	host.queue.Push(conversation.Item{Text: "steer", Steer: true, User: true})
+	host.queue.Push(conversation.Item{Text: "follow", User: true, FollowUp: true})
 	queue := host.Queue()
 	if !slices.Equal(queue.Steering, []string{"steer"}) || !slices.Equal(queue.FollowUp, []string{"follow"}) {
 		t.Fatalf("queue = %+v", queue)
@@ -1252,8 +1126,8 @@ func TestObserveUsageFeedsFastExecuteTokens(t *testing.T) {
 	if st.FastTokens != 12 || st.FastContext != 7 {
 		t.Fatalf("fast tokens = %d, context = %d, want 12 and 7", st.FastTokens, st.FastContext)
 	}
-	host.queue.beginPrompt(nil)
-	defer host.queue.endPrompt()
+	host.queue.BeginPrompt(nil)
+	defer host.queue.EndPrompt()
 	host.observe(agent.Event{Type: agent.EventUsage, SessionID: host.SessionID(), Data: acp.UsageUpdate{Size: 40000, Meta: &acp.UsageMeta{PromptTokens: 32000}}})
 	st, err = store.ReadState(marker.ID)
 	if err != nil {
@@ -1586,25 +1460,5 @@ func TestAResumedSessionGetsTheModelByTheAgentsName(t *testing.T) {
 	session, err := host.sess.currentSession()
 	if err != nil || session.ID() != "session-old" || session.Model() != "gemini-x" {
 		t.Fatalf("session %v on %q, %v", session.ID(), session.Model(), err)
-	}
-}
-
-func TestQueueDropHarnessSteerKeepsTypedAndCommands(t *testing.T) {
-	q := newTestQueue()
-	q.push(queueItem{text: "scope drift", steer: true})
-	q.push(queueItem{text: "/workflow-next --auto"})
-	q.push(queueItem{text: "typed steer", steer: true, user: true})
-	q.push(queueItem{text: "scope drift again", steer: true})
-	q.dropHarnessSteer()
-	var got []string
-	for {
-		item, ok := q.next()
-		if !ok {
-			break
-		}
-		got = append(got, item.text)
-	}
-	if want := []string{"typed steer", "/workflow-next --auto"}; !slices.Equal(got, want) {
-		t.Fatalf("queue after drop = %q, want %q", got, want)
 	}
 }
