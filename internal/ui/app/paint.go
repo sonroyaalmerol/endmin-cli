@@ -18,8 +18,9 @@ import (
 
 // screen is what the frontend has, and what it is to be told next.
 type screen struct {
-	scr  *view.Screen
-	next []view.Patch
+	scr    *view.Screen
+	next   []view.Patch
+	merged strings.Builder
 	// suggestions are for the word being written in the composer.
 	suggestions []view.Option
 	suggested   string
@@ -32,8 +33,18 @@ func (s *screen) init() { s.scr = view.NewScreen() }
 func (s *screen) patch(p view.Patch) {
 	// Text that streams in small pieces goes out as one.
 	if n := len(s.next); p.Op == view.Grow && n > 0 && s.next[n-1].Op == view.Grow && s.next[n-1].ID == p.ID {
-		s.next[n-1].Text += p.Text
+		if s.merged.Len() == 0 {
+			s.merged.Grow(len(s.next[n-1].Text) + len(p.Text))
+			if _, err := s.merged.WriteString(s.next[n-1].Text); err != nil {
+				panic(err)
+			}
+		}
+		if _, err := s.merged.WriteString(p.Text); err != nil {
+			panic(err)
+		}
+		s.next[n-1].Text = s.merged.String()
 	} else {
+		s.merged.Reset()
 		s.next = append(s.next, p)
 	}
 	s.scr.Apply(p)
@@ -53,6 +64,7 @@ func (s *screen) effect(do, id, text string) {
 func (s *screen) take() []view.Patch {
 	out := s.next
 	s.next = nil
+	s.merged.Reset()
 	return out
 }
 
@@ -209,9 +221,8 @@ func (a *App) doingNodes() []view.Node {
 
 func (a *App) composer() view.Node {
 	node := view.Node{ID: "composer", Kind: view.Composer, Hint: "Say what you want done…", Do: view.Send}
-	for _, command := range a.commands() {
-		node.Options = append(node.Options, view.Option{ID: command.name, Label: command.name, Detail: command.desc})
-	}
+	a.commands()
+	node.Options = a.commandOptions
 	if len(a.suggestions) > 0 {
 		node.Children = []view.Node{{ID: "suggest", Kind: view.List, Value: a.suggested, Options: a.suggestions}}
 	}
@@ -381,11 +392,16 @@ func (a *App) commands() []command {
 	key := a.opts.AgentDir + "\x00" + a.opts.Cwd
 	now := a.currentTime()
 	if key != a.skillsKey || now.Sub(a.skillsAt) >= skillRefresh {
-		a.skills = a.skillsRead(a.opts.AgentDir, a.opts.Cwd)
+		a.commandCache = withSkills(commandList(), a.skillsRead(a.opts.AgentDir, a.opts.Cwd))
+		// Previous patches can still reference the old options.
+		a.commandOptions = make([]view.Option, len(a.commandCache))
+		for i, cmd := range a.commandCache {
+			a.commandOptions[i] = view.Option{ID: cmd.name, Label: cmd.name, Detail: cmd.desc}
+		}
 		a.skillsKey = key
 		a.skillsAt = now
 	}
-	return withSkills(commandList(), a.skills)
+	return a.commandCache
 }
 
 func (a *App) invalidateSkills() {

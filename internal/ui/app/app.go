@@ -129,18 +129,19 @@ type App struct {
 	stage    string
 	// workflow is the type the session runs, or will start in; workflowPick
 	// is set when the user chose it for the session not started yet.
-	workflow      string
-	workflowPick  string
-	quota         []core.Quota
-	efforts       map[string][]string
-	quotaWarned   map[string]int
-	quotaKey      string
-	workerModel   string
-	accountChoice map[string]string
-	skills        []core.SkillCommand
-	skillsKey     string
-	skillsAt      time.Time
-	skillsRead    func(agentDir, cwd string) []core.SkillCommand
+	workflow       string
+	workflowPick   string
+	quota          []core.Quota
+	efforts        map[string][]string
+	quotaWarned    map[string]int
+	quotaKey       string
+	workerModel    string
+	accountChoice  map[string]string
+	commandCache   []command
+	commandOptions []view.Option
+	skillsKey      string
+	skillsAt       time.Time
+	skillsRead     func(agentDir, cwd string) []core.SkillCommand
 
 	mouse bool
 	// lastEventLocal says whether the frontend of the event being taken
