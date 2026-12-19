@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots/plumb"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 )
@@ -50,7 +52,7 @@ func (c command) git(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	if !git.UsesCLI() {
-		return runPlumb(ctx, c, args)
+		return plumb.Run(ctx, c.dir, c.stdin, c.env, args)
 	}
 	// Neither hooks nor a monitor the user configured for their own work.
 	argv := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)

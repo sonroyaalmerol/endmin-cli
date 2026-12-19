@@ -1,4 +1,4 @@
-package snapshots
+package plumb
 
 import (
 	"bufio"

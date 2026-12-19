@@ -1,4 +1,5 @@
-package snapshots
+// Package plumb runs snapshot commands with the Go Git backend.
+package plumb
 
 import (
 	"bufio"
@@ -43,9 +44,9 @@ type plumb struct {
 	refs     storer.ReferenceStorer
 }
 
-func runPlumb(ctx context.Context, c command, args []string) ([]byte, error) {
-	p := &plumb{ctx: ctx, cwd: c.dir, stdin: c.stdin, env: map[string]string{}, config: map[string]string{}}
-	for _, kv := range c.env {
+func Run(ctx context.Context, dir string, stdin []byte, env, args []string) ([]byte, error) {
+	p := &plumb{ctx: ctx, cwd: dir, stdin: stdin, env: map[string]string{}, config: map[string]string{}}
+	for _, kv := range env {
 		if k, v, ok := strings.Cut(kv, "="); ok {
 			p.env[k] = v
 		}
