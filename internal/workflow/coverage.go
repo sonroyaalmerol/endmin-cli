@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -64,7 +65,7 @@ func ConsumeCoverage(report *CheckReport) string {
 	return strings.Join(parts, "\n")
 }
 
-func DiffCoverage(profile, diff string, graph *CodeGraph) DiffCoverageResult {
+func DiffCoverage(profile, diff string, graph *codegraph.Graph) DiffCoverageResult {
 	result := DiffCoverageResult{}
 	if graph == nil || graph.Root == "" {
 		return result
@@ -247,7 +248,7 @@ func formatCoverageLines(lines map[string]map[int]bool) []string {
 	return formatted
 }
 
-func uncoveredDecls(graph *CodeGraph, uncovered map[string]map[int]bool) []CoverageDecl {
+func uncoveredDecls(graph *codegraph.Graph, uncovered map[string]map[int]bool) []CoverageDecl {
 	var out []CoverageDecl
 	for _, decl := range graph.Decls {
 		lines, ok := uncovered[decl.File]

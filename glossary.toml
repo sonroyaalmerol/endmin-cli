@@ -19,6 +19,11 @@ definition = "the Cloudflare account a tool reads and a change plan changes, thr
 aliases = ["cloudflares"]
 
 [[term]]
+id = "code-graph"
+canonical = "code graph"
+definition = "the declarations of a workspace and the call edges between them, built by internal/workflow/codegraph"
+
+[[term]]
 id = "driver"
 canonical = "driver"
 definition = "the workflow type that runs a session, its stages and its tool calls."

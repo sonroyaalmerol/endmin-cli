@@ -87,7 +87,8 @@
     - `tools/design`, `svg_design`: logos and drawings from geometry on a grid with a palette, never raw SVG.
     - `tools/backups`, keeps the files ops changes back up in restic repositories before it changes them.
     - `worker`, everything about worker models, for any workflow: model pools with inheritance and failover, teams of specialists, the one function that runs a worker's loop (in process or through agy), the live view of every worker in the UI, and its log under `<agentDir>/workflow-logs`, which `/workflow-workers` opens.
-    - the package itself is the runtime of staged runs: run store, virtual file system, checks and code graph.
+    - `codegraph`, the code graph: the declarations of a workspace and the call edges between them, with symbol search, impact, outlines and declaration source, built with tree-sitter and, in precise mode, go/types.
+    - the package itself is the runtime of staged runs: run store, virtual file system and checks.
 - `cmd/endmin-cli`: the one binary: the terminal UI, and with `daemon` the daemon that serves it and the web UI.
 
 `internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports the workflow types, through the one registry line in `core/core.go`. `internal/ops/command`, `internal/secrets` and `internal/llm/modelio` know nothing of workflows, and `workflow/tools` nothing of the types that use it. `internal/lint` fails the tests when a package points the wrong way or lacks a description.

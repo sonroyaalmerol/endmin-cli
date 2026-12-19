@@ -18,6 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
 func TestPresetBehavior(t *testing.T) {
@@ -805,26 +806,6 @@ func TestOpenUpgradesStockBriefsAndKeepsEditedOnes(t *testing.T) {
 	}
 }
 
-// TestIndexRegexFileStripsCRLF pins Windows line-ending handling in the regex
-// indexer: every declaration pattern is anchored at `^`, and a trailing `\r`
-// would not stop the match but would leak into the recorded line text, so the
-// parsed declaration must be identical to the LF version of the same file.
-func TestIndexRegexFileStripsCRLF(t *testing.T) {
-	lf := "message Foo {\n  string name = 1;\n}\n"
-	crlf := "message Foo {\r\n  string name = 1;\r\n}\r\n"
-	want := indexRegexFile("a.proto", []byte(lf))
-	if len(want) != 1 {
-		t.Fatalf("decls = %+v, want one", want)
-	}
-	got := indexRegexFile("a.proto", []byte(crlf))
-	if !slices.Equal(got, want) {
-		t.Fatalf("CRLF decls = %+v, want %+v", got, want)
-	}
-	if len(got) != 0 && got[0].Line != want[0].Line {
-		t.Fatalf("line = %d, want %d", got[0].Line, want[0].Line)
-	}
-}
-
 func TestFastPressureSignals(t *testing.T) {
 	limits := spec.FastBreaker{YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 1000}
 	cases := []struct {
@@ -949,14 +930,14 @@ func TestSelfGraph(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go is not on PATH")
 	}
-	graph, err := BuildCodeGraph(context.Background(), "../..", CodeGraphOptions{})
+	graph, err := codegraph.Build(context.Background(), "../..", codegraph.Options{})
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	if len(graph.Decls) < 100 {
 		t.Fatalf("decls = %d, want a populated module graph", len(graph.Decls))
 	}
-	var decode Decl
+	var decode codegraph.Decl
 	found := false
 	for _, decl := range graph.Symbols("DecodeArgs", 20) {
 		if decl.Name != "DecodeArgs" {

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
 func readStream(t *testing.T) string {
@@ -258,8 +259,8 @@ func TestSelectTakesKindsAndShortNames(t *testing.T) {
 
 func TestDiffCoverage(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join("testdata", "fixmod")
-	graph, err := workflow.BuildCodeGraph(context.Background(), root, workflow.CodeGraphOptions{})
+	root := filepath.Join("codegraph", "testdata", "fixmod")
+	graph, err := codegraph.Build(context.Background(), root, codegraph.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,8 +293,8 @@ fixmod/a/a.go:25.21,31.2 2 0
 
 func TestDiffCoverageIgnoresOtherFiles(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join("testdata", "fixmod")
-	graph, err := workflow.BuildCodeGraph(context.Background(), root, workflow.CodeGraphOptions{})
+	root := filepath.Join("codegraph", "testdata", "fixmod")
+	graph, err := codegraph.Build(context.Background(), root, codegraph.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

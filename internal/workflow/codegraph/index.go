@@ -1,4 +1,4 @@
-package workflow
+package codegraph
 
 import (
 	"context"
@@ -23,7 +23,7 @@ const (
 type graphCacheEntry struct {
 	key   string
 	sig   string
-	graph *CodeGraph
+	graph *Graph
 }
 
 var (
@@ -32,11 +32,11 @@ var (
 	cacheLRU []*graphCacheEntry
 )
 
-func cacheKey(root string, opts CodeGraphOptions) string {
+func cacheKey(root string, opts Options) string {
 	return root + "|" + strconv.FormatBool(opts.Precise)
 }
 
-func cachedGraph(key, sig string) *CodeGraph {
+func cachedGraph(key, sig string) *Graph {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
 	for _, entry := range cacheLRU {
@@ -51,7 +51,7 @@ func cachedGraph(key, sig string) *CodeGraph {
 	return nil
 }
 
-func storeGraph(key, sig string, graph *CodeGraph) {
+func storeGraph(key, sig string, graph *Graph) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
 	entry := &graphCacheEntry{key: key, sig: sig, graph: graph}

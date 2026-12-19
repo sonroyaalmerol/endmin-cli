@@ -1,4 +1,4 @@
-package workflow
+package codegraph
 
 import (
 	"cmp"
@@ -13,12 +13,28 @@ import (
 	"time"
 )
 
-func buildFixture(t *testing.T) *CodeGraph {
+func TestIndexRegexFileStripsCRLF(t *testing.T) {
+	lf := "message Foo {\n  string name = 1;\n}\n"
+	crlf := "message Foo {\r\n  string name = 1;\r\n}\r\n"
+	want := indexRegexFile("a.proto", []byte(lf))
+	if len(want) != 1 {
+		t.Fatalf("decls = %+v, want one", want)
+	}
+	got := indexRegexFile("a.proto", []byte(crlf))
+	if !slices.Equal(got, want) {
+		t.Fatalf("CRLF decls = %+v, want %+v", got, want)
+	}
+	if len(got) != 0 && got[0].Line != want[0].Line {
+		t.Fatalf("line = %d, want %d", got[0].Line, want[0].Line)
+	}
+}
+
+func buildFixture(t *testing.T) *Graph {
 	t.Helper()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go is not on PATH")
 	}
-	graph, err := BuildCodeGraph(context.Background(), "testdata/fixmod", CodeGraphOptions{})
+	graph, err := Build(context.Background(), "testdata/fixmod", Options{})
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -33,7 +49,7 @@ func names(decls []Decl) []string {
 	return out
 }
 
-func edgeLabel(graph *CodeGraph, from, to string) string {
+func edgeLabel(graph *Graph, from, to string) string {
 	for _, edge := range graph.Edges {
 		if edge.From == from && edge.To == to {
 			return edge.Label
@@ -143,7 +159,7 @@ func TestPreciseUpgradesMethodEdges(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go is not on PATH")
 	}
-	graph, err := BuildCodeGraph(context.Background(), "testdata/fixmod", CodeGraphOptions{Precise: true})
+	graph, err := Build(context.Background(), "testdata/fixmod", Options{Precise: true})
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -158,16 +174,16 @@ func TestPreciseUpgradesMethodEdges(t *testing.T) {
 	}
 }
 
-func polyglotGraph(t *testing.T) *CodeGraph {
+func polyglotGraph(t *testing.T) *Graph {
 	t.Helper()
-	graph, err := BuildCodeGraph(context.Background(), "testdata/polyglot", CodeGraphOptions{})
+	graph, err := Build(context.Background(), "testdata/polyglot", Options{})
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	return graph
 }
 
-func declIn(t *testing.T, graph *CodeGraph, file, name string) Decl {
+func declIn(t *testing.T, graph *Graph, file, name string) Decl {
 	t.Helper()
 	for _, decl := range graph.Decls {
 		if decl.File == file && decl.Name == name {
@@ -220,7 +236,7 @@ func TestTreeSitterGoIsolation(t *testing.T) {
 			t.Fatalf("write: %v", err)
 		}
 	}
-	graph, err := BuildCodeGraph(context.Background(), dir, CodeGraphOptions{})
+	graph, err := Build(context.Background(), dir, Options{})
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -735,7 +751,7 @@ func TestIndexGenericSkipsNestedTestdataDirectories(t *testing.T) {
 	}
 }
 
-func BenchmarkBuildCodeGraphSelf(b *testing.B) {
+func BenchmarkBuildSelf(b *testing.B) {
 	if testing.Short() {
 		b.Skip("the self graph walks the whole module")
 	}
@@ -748,7 +764,7 @@ func BenchmarkBuildCodeGraphSelf(b *testing.B) {
 		cacheMu.Lock()
 		cacheLRU = nil
 		cacheMu.Unlock()
-		if _, err := BuildCodeGraph(context.Background(), "../..", CodeGraphOptions{}); err != nil {
+		if _, err := Build(context.Background(), "../../..", Options{}); err != nil {
 			b.Fatalf("build: %v", err)
 		}
 	}

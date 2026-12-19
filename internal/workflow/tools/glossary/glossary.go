@@ -16,8 +16,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
@@ -307,7 +307,7 @@ func (t *tool) change(ctx context.Context, update adapter.Update, g *glossary.Gl
 	req := glossary.Request{
 		Root: t.deps.Root, Env: t.deps.Env, Swaps: swaps, Scope: t.p.Scope, Registry: g,
 		Foreign: func(file string, src []byte) ([]glossary.Foreign, []string, bool, error) {
-			found, declared, ok, err := workflow.Identifiers(ctx, file, src)
+			found, declared, ok, err := codegraph.Identifiers(ctx, file, src)
 			out := make([]glossary.Foreign, len(found))
 			for i, n := range found {
 				out[i] = glossary.Foreign(n)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
 func openStore(t *testing.T) *base.DB {
@@ -371,8 +372,8 @@ func (s synthFS) List(dir string) []fs.DirEntry {
 
 func TestImpactedNarrowsGoTests(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join("testdata", "fixmod")
-	graph, err := workflow.BuildCodeGraph(context.Background(), root, workflow.CodeGraphOptions{})
+	root := filepath.Join("codegraph", "testdata", "fixmod")
+	graph, err := codegraph.Build(context.Background(), root, codegraph.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

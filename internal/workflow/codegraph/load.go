@@ -1,4 +1,4 @@
-package workflow
+package codegraph
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 	"strings"
 )
 
-type CodeGraphOptions struct {
+type Options struct {
 	Precise bool
 	Env     []string
 }
@@ -80,7 +80,7 @@ type state struct {
 	src     []byte
 }
 
-func BuildCodeGraph(ctx context.Context, root string, opts CodeGraphOptions) (*CodeGraph, error) {
+func Build(ctx context.Context, root string, opts Options) (*Graph, error) {
 	if ctx == nil {
 		return nil, errors.New("codegraph: a context is required")
 	}
@@ -605,8 +605,8 @@ func skipWalkDir(name string) bool {
 	return false
 }
 
-func (s *state) buildGraph() (*CodeGraph, error) {
-	g := &CodeGraph{Root: s.root, Imports: make(map[string]map[string]string, len(s.units))}
+func (s *state) buildGraph() (*Graph, error) {
+	g := &Graph{Root: s.root, Imports: make(map[string]map[string]string, len(s.units))}
 	rels := make([]string, 0, len(s.units))
 	for rel := range s.units {
 		rels = append(rels, rel)
@@ -652,7 +652,7 @@ func (s *state) buildGraph() (*CodeGraph, error) {
 
 const maxHeuristicTargets = 8
 
-func resolveGenericRefs(g *CodeGraph, edges *edgeCollector, generic map[string]genericFile) {
+func resolveGenericRefs(g *Graph, edges *edgeCollector, generic map[string]genericFile) {
 	rels := make([]string, 0, len(generic))
 	for rel := range generic {
 		rels = append(rels, rel)
@@ -697,7 +697,7 @@ func resolveGenericRefs(g *CodeGraph, edges *edgeCollector, generic map[string]g
 	}
 }
 
-func enclosingDecl(g *CodeGraph, file string, line int) (int, bool) {
+func enclosingDecl(g *Graph, file string, line int) (int, bool) {
 	best := -1
 	bestSpan := 0
 	for _, idx := range g.byFile[file] {
@@ -715,7 +715,7 @@ func enclosingDecl(g *CodeGraph, file string, line int) (int, bool) {
 	return best, best >= 0
 }
 
-func callerRecv(g *CodeGraph, file string, line int) string {
+func callerRecv(g *Graph, file string, line int) string {
 	best := ""
 	bestSpan := -1
 	for _, idx := range g.byFile[file] {
@@ -737,7 +737,7 @@ var selfReceivers = map[string]bool{
 	"self": true, "this": true, "@": true, "$this": true, "Self": true, "static": true,
 }
 
-func classifyReceiver(g *CodeGraph, generic map[string]genericFile, stems map[string]bool, family string, ref tsRef) (string, string) {
+func classifyReceiver(g *Graph, generic map[string]genericFile, stems map[string]bool, family string, ref tsRef) (string, string) {
 	receiver := ref.receiver
 	if receiver == "" {
 		return "bare", ""
@@ -777,7 +777,7 @@ func dirOf(rel string) string {
 	return dir
 }
 
-func genericTargets(g *CodeGraph, generic map[string]genericFile, file, family string, ref tsRef, class, last, callerRecv string, caller Decl) []Decl {
+func genericTargets(g *Graph, generic map[string]genericFile, file, family string, ref tsRef, class, last, callerRecv string, caller Decl) []Decl {
 	base := make([]Decl, 0, len(g.byName[strings.ToLower(ref.name)]))
 	for _, idx := range g.byName[strings.ToLower(ref.name)] {
 		decl := g.Decls[idx]
@@ -843,7 +843,7 @@ func definitionKind(kind string) bool {
 	return kind == DeclFunc || kind == DeclMethod || kind == DeclType
 }
 
-func (c *edgeCollector) addSite(g *CodeGraph, site callSite, exact map[sitePos][]string) {
+func (c *edgeCollector) addSite(g *Graph, site callSite, exact map[sitePos][]string) {
 	from, ok := g.byID[site.from]
 	if !ok {
 		return
@@ -859,7 +859,7 @@ func (c *edgeCollector) addSite(g *CodeGraph, site callSite, exact map[sitePos][
 	}
 }
 
-func exactTargets(g *CodeGraph, ids []string) []edgeTarget {
+func exactTargets(g *Graph, ids []string) []edgeTarget {
 	var out []edgeTarget
 	for _, id := range ids {
 		if idx, ok := g.byID[id]; ok {
@@ -874,7 +874,7 @@ type edgeTarget struct {
 	label uint8
 }
 
-func resolveSyntactic(g *CodeGraph, site callSite) []edgeTarget {
+func resolveSyntactic(g *Graph, site callSite) []edgeTarget {
 	switch site.callee {
 	case calleeIdent:
 		id := site.qualifier + "." + site.name

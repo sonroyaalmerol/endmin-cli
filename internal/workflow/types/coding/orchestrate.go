@@ -28,6 +28,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
@@ -683,7 +684,7 @@ func SourcePath(path string) bool {
 			return false
 		}
 	}
-	return workflow.IsSourceFile(parts[len(parts)-1])
+	return codegraph.IsSourceFile(parts[len(parts)-1])
 }
 
 func VerifyCitations(text string, evidence map[string]bool) string {
@@ -1093,7 +1094,7 @@ func (e *Engine) verifyCitations(ctx context.Context, marker spec.Marker, markdo
 		}
 	}
 	if len(symbols) > 0 {
-		graph, err := workflow.BuildCodeGraph(ctx, cwd, e.codeGraphOptions())
+		graph, err := codegraph.Build(ctx, cwd, e.codeGraphOptions())
 		if err == nil {
 			for _, symbol := range symbols {
 				qual, name, ok := strings.Cut(symbol, ".")

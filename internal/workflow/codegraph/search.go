@@ -1,4 +1,4 @@
-package workflow
+package codegraph
 
 import (
 	"fmt"
@@ -18,7 +18,7 @@ type ImpactResult struct {
 	Tests      []Decl
 }
 
-func (g *CodeGraph) Symbols(query string, limit int) []Decl {
+func (g *Graph) Symbols(query string, limit int) []Decl {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -55,7 +55,7 @@ func (g *CodeGraph) Symbols(query string, limit int) []Decl {
 	return out
 }
 
-func (g *CodeGraph) Definition(sym string) (Decl, error) {
+func (g *Graph) Definition(sym string) (Decl, error) {
 	matches := g.resolve(sym)
 	if len(matches) == 0 {
 		return Decl{}, fmt.Errorf("%w: %s", ErrNoCodeMatch, sym)
@@ -74,15 +74,15 @@ func (g *CodeGraph) Definition(sym string) (Decl, error) {
 	return g.Decls[matches[0]], nil
 }
 
-func (g *CodeGraph) Callers(sym string, depth int) ([]Decl, error) {
+func (g *Graph) Callers(sym string, depth int) ([]Decl, error) {
 	return g.walk(sym, depth, func(id string) []int { return g.in[id] })
 }
 
-func (g *CodeGraph) Callees(sym string, depth int) ([]Decl, error) {
+func (g *Graph) Callees(sym string, depth int) ([]Decl, error) {
 	return g.walk(sym, depth, func(id string) []int { return g.out[id] })
 }
 
-func (g *CodeGraph) walk(sym string, depth int, neighbors func(string) []int) ([]Decl, error) {
+func (g *Graph) walk(sym string, depth int, neighbors func(string) []int) ([]Decl, error) {
 	seeds := g.resolve(sym)
 	if len(seeds) == 0 {
 		return nil, fmt.Errorf("%w: %s", ErrNoCodeMatch, sym)
@@ -122,7 +122,7 @@ func (g *CodeGraph) walk(sym string, depth int, neighbors func(string) []int) ([
 	return out, nil
 }
 
-func (g *CodeGraph) Impact(files, syms []string) ImpactResult {
+func (g *Graph) Impact(files, syms []string) ImpactResult {
 	seeds := map[int]bool{}
 	for _, file := range files {
 		clean := strings.TrimPrefix(strings.TrimSpace(file), "./")
@@ -186,7 +186,7 @@ func (g *CodeGraph) Impact(files, syms []string) ImpactResult {
 	return result
 }
 
-func (g *CodeGraph) DiffImpact(unifiedDiff string) ImpactResult {
+func (g *Graph) DiffImpact(unifiedDiff string) ImpactResult {
 	var ranges []diffRange
 	file := ""
 	for line := range strings.SplitSeq(unifiedDiff, "\n") {
@@ -346,7 +346,7 @@ func FormatImpact(result ImpactResult) string {
 	return strings.Join(lines, "\n")
 }
 
-func FormatSummary(g *CodeGraph) string {
+func FormatSummary(g *Graph) string {
 	if g == nil {
 		return "graph: unavailable"
 	}

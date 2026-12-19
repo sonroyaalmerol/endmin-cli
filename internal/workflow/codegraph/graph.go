@@ -1,4 +1,5 @@
-package workflow
+// Package codegraph is the code graph of a workspace: its declarations, the call edges between them, and searches, impact and outlines over them.
+package codegraph
 
 import (
 	"bytes"
@@ -60,16 +61,16 @@ type Decl struct {
 	Test    bool
 }
 
-type CodeEdge struct {
+type Edge struct {
 	From  string
 	To    string
 	Label string
 }
 
-type CodeGraph struct {
+type Graph struct {
 	Root    string
 	Decls   []Decl
-	Edges   []CodeEdge
+	Edges   []Edge
 	Imports map[string]map[string]string
 	Precise bool
 
@@ -83,7 +84,7 @@ type CodeGraph struct {
 	in         map[string][]int
 }
 
-func (g *CodeGraph) indexDecls(qualified []qualifiedName) {
+func (g *Graph) indexDecls(qualified []qualifiedName) {
 	g.byID = make(map[string]int, len(g.Decls))
 	g.byName = make(map[string][]int, len(g.Decls))
 	g.byFile = make(map[string][]int, len(g.Decls))
@@ -152,15 +153,15 @@ func (g *CodeGraph) indexDecls(qualified []qualifiedName) {
 	}
 }
 
-func (g *CodeGraph) HasQualifier(qual string) bool {
+func (g *Graph) HasQualifier(qual string) bool {
 	return g.qualifiers[strings.TrimSpace(qual)]
 }
 
-func (g *CodeGraph) HasQualified(qual, name string) bool {
+func (g *Graph) HasQualified(qual, name string) bool {
 	return g.byQual[strings.TrimSpace(qual)][strings.TrimSpace(name)]
 }
 
-func (g *CodeGraph) indexEdges() {
+func (g *Graph) indexEdges() {
 	g.out = make(map[string][]int, len(g.Decls))
 	g.in = make(map[string][]int, len(g.Decls))
 	for _, edge := range g.Edges {
@@ -211,15 +212,15 @@ func (c *edgeCollector) add(from, to int, label uint8) {
 	c.edges = append(c.edges, key)
 }
 
-func (c *edgeCollector) materialize(decls []Decl) []CodeEdge {
-	edges := make([]CodeEdge, 0, len(c.edges))
+func (c *edgeCollector) materialize(decls []Decl) []Edge {
+	edges := make([]Edge, 0, len(c.edges))
 	for _, key := range c.edges {
-		edges = append(edges, CodeEdge{From: decls[key.from].ID, To: decls[key.to].ID, Label: edgeLabelName(key.label)})
+		edges = append(edges, Edge{From: decls[key.from].ID, To: decls[key.to].ID, Label: edgeLabelName(key.label)})
 	}
 	return edges
 }
 
-func (g *CodeGraph) sort() {
+func (g *Graph) sort() {
 	sort.SliceStable(g.Decls, func(i, j int) bool {
 		left, right := g.Decls[i], g.Decls[j]
 		if left.File != right.File {
@@ -245,7 +246,7 @@ func (g *CodeGraph) sort() {
 	})
 }
 
-func (g *CodeGraph) resolve(sym string) []int {
+func (g *Graph) resolve(sym string) []int {
 	sym = strings.TrimSpace(sym)
 	sym = strings.TrimPrefix(sym, "./")
 	sym = normalizeReceiver(sym)
@@ -279,7 +280,7 @@ func containsInt(values []int, want int) bool {
 	return slices.Contains(values, want)
 }
 
-func (g *CodeGraph) declsInRange(file string, start, end int) []Decl {
+func (g *Graph) declsInRange(file string, start, end int) []Decl {
 	var out []Decl
 	for _, idx := range g.byFile[file] {
 		decl := g.Decls[idx]
@@ -314,7 +315,7 @@ type OutlineGroup struct {
 	Decls []Decl
 }
 
-func (g *CodeGraph) FileDecls(rel string) []Decl {
+func (g *Graph) FileDecls(rel string) []Decl {
 	key := filepath.ToSlash(filepath.Clean(rel))
 	indices := g.byFile[key]
 	decls := make([]Decl, 0, len(indices))
@@ -333,7 +334,7 @@ func (g *CodeGraph) FileDecls(rel string) []Decl {
 	return decls
 }
 
-func (g *CodeGraph) OutlineFiles(prefix string) []string {
+func (g *Graph) OutlineFiles(prefix string) []string {
 	clean := filepath.ToSlash(filepath.Clean(prefix))
 	if clean == "." {
 		clean = ""

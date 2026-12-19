@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/execute"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/plan"
@@ -349,7 +350,7 @@ func briefHash(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func ImpactedChecks(graph *CodeGraph, diff string, list []Check) []Check {
+func ImpactedChecks(graph *codegraph.Graph, diff string, list []Check) []Check {
 	if graph == nil || strings.TrimSpace(diff) == "" {
 		return list
 	}

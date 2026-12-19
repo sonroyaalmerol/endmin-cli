@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -109,7 +109,7 @@ func getSymbolsRepo(t *testing.T) string {
 
 func callGetSymbols(t *testing.T, repo, args string) (string, error) {
 	t.Helper()
-	return coding.GetSymbols(context.Background(), repo, workflow.CodeGraphOptions{}, json.RawMessage(args))
+	return coding.GetSymbols(context.Background(), repo, codegraph.Options{}, json.RawMessage(args))
 }
 
 func TestGetSymbolsLimit(t *testing.T) {

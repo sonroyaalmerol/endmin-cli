@@ -39,18 +39,19 @@ var layers = map[string][]string{
 	"internal/ui/app":             {"internal/ui/daemon", "internal/ui/tui", "internal/ui/web"},
 	// A frontend draws what the daemon says and knows nothing of what it is
 	// about, so that a new feature needs no change to any of them.
-	"internal/ui/view":          {"internal/ui/app", "internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/ui/tui":           {"internal/ui/app", "internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/ui/web":           {"internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/ui/daemon/wire":   {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/ui/daemon/client": {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
-	"internal/llm/metrics":      {"internal/", "agent", "core", "acp"},
-	"internal/llm/failover":     {"internal/llm/classifier", "internal/llm/toolloop", "internal/llm/mcp"},
-	"internal/llm/mcp":          {"internal/llm/classifier", "internal/llm/failover", "internal/llm/toolloop"},
-	"internal/llm/classifier":   {"internal/llm/toolloop", "internal/llm/mcp"},
-	"internal/llm/toolloop":     {"internal/llm/classifier"},
-	"internal/memory/hindsight": {"internal/memory", "internal/workflow", "agent", "core"},
-	"internal/edit/codecheck":   {"internal/llm", "internal/workflow", "agent", "core"},
+	"internal/ui/view":            {"internal/ui/app", "internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
+	"internal/ui/tui":             {"internal/ui/app", "internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
+	"internal/ui/web":             {"internal/ui/daemon", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
+	"internal/ui/daemon/wire":     {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
+	"internal/ui/daemon/client":   {"internal/ui/app", "internal/settings", "internal/ui/setup", "internal/llm", "agent", "core"},
+	"internal/llm/metrics":        {"internal/", "agent", "core", "acp"},
+	"internal/llm/failover":       {"internal/llm/classifier", "internal/llm/toolloop", "internal/llm/mcp"},
+	"internal/llm/mcp":            {"internal/llm/classifier", "internal/llm/failover", "internal/llm/toolloop"},
+	"internal/llm/classifier":     {"internal/llm/toolloop", "internal/llm/mcp"},
+	"internal/llm/toolloop":       {"internal/llm/classifier"},
+	"internal/memory/hindsight":   {"internal/memory", "internal/workflow", "agent", "core"},
+	"internal/workflow/codegraph": {"internal/workflow", "internal/llm", "agent", "core"},
+	"internal/edit/codecheck":     {"internal/llm", "internal/workflow", "agent", "core"},
 }
 
 var allowed = map[string][]string{

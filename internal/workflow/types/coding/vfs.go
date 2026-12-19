@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
 type workflowReadParams struct {
@@ -101,7 +102,7 @@ func (e *Engine) workflowHandoffRead(raw json.RawMessage) (adapter.ToolResult, e
 }
 
 func windowWorkflowLines(text string, offset, limit int) string {
-	lines := workflow.SplitLines(text)
+	lines := codegraph.SplitLines(text)
 	if offset > 1 {
 		if offset > len(lines) {
 			return ""
@@ -247,7 +248,7 @@ func (e *Engine) workflowGrep(ctx context.Context, raw json.RawMessage) (adapter
 		if err != nil {
 			return nil
 		}
-		for index, line := range workflow.SplitLines(string(data)) {
+		for index, line := range codegraph.SplitLines(string(data)) {
 			if !matcher.MatchString(line) {
 				continue
 			}

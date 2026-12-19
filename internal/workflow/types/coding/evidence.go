@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
 const (
@@ -394,7 +395,7 @@ func (e *Engine) impactedChecks(ctx context.Context, cwd string, list []workflow
 	if err != nil || strings.TrimSpace(diff) == "" {
 		return list
 	}
-	graph, err := workflow.BuildCodeGraph(ctx, cwd, e.codeGraphOptions())
+	graph, err := codegraph.Build(ctx, cwd, e.codeGraphOptions())
 	if err != nil {
 		return list
 	}
@@ -406,7 +407,7 @@ func (e *Engine) diffCoverage(ctx context.Context, cwd, profile string) *workflo
 	if err != nil || strings.TrimSpace(diff) == "" {
 		return nil
 	}
-	graph, err := workflow.BuildCodeGraph(ctx, cwd, e.codeGraphOptions())
+	graph, err := codegraph.Build(ctx, cwd, e.codeGraphOptions())
 	if err != nil {
 		return nil
 	}
@@ -772,7 +773,7 @@ func (e *Engine) reviewEvidenceFor(ctx context.Context, runID string) string {
 	cwd = strings.TrimSpace(cwd)
 	var lines []string
 	if diff, err := e.pendingDiff(ctx, cwd); err == nil && strings.TrimSpace(diff) != "" {
-		if graph, err := workflow.BuildCodeGraph(ctx, cwd, e.codeGraphOptions()); err == nil {
+		if graph, err := codegraph.Build(ctx, cwd, e.codeGraphOptions()); err == nil {
 			impact := graph.DiffImpact(diff)
 			lines = appendEvidenceDecls(lines, "Impacted declarations", impact.Decls, reviewEvidenceDeclCap)
 			lines = appendEvidenceDecls(lines, "Reached tests", impact.Tests, reviewEvidenceTestCap)
@@ -792,7 +793,7 @@ func (e *Engine) reviewEvidenceFor(ctx context.Context, runID string) string {
 	return clipText(strings.Join(lines, "\n"), reviewEvidenceCap)
 }
 
-func appendEvidenceDecls(lines []string, title string, decls []workflow.Decl, limit int) []string {
+func appendEvidenceDecls(lines []string, title string, decls []codegraph.Decl, limit int) []string {
 	if len(decls) == 0 {
 		return lines
 	}
