@@ -31,9 +31,9 @@ func chmodFile(*os.File, os.FileMode) error {
 	return nil
 }
 
-// syncDir is a no-op on Windows: directories cannot be fsynced and NTFS
+// SyncDir is a no-op on Windows: directories cannot be fsynced and NTFS
 // metadata updates are journaled by the operating system.
-func syncDir(string) error {
+func SyncDir(string) error {
 	return nil
 }
 

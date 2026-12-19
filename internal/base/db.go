@@ -411,7 +411,7 @@ func (db *DB) compactLocked() error {
 	if err := db.installFile(tmp); err != nil {
 		return errors.Join(err, removeFile(tmp))
 	}
-	if err := syncDir(filepath.Dir(db.path)); err != nil {
+	if err := SyncDir(filepath.Dir(db.path)); err != nil {
 		return err
 	}
 	return db.install(size, index)

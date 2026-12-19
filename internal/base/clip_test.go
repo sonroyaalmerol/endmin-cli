@@ -33,6 +33,52 @@ func TestHead(t *testing.T) {
 	}
 }
 
+func TestClipBytes(t *testing.T) {
+	mixed := "aé€😀"
+	tests := []struct {
+		name string
+		text string
+		max  int
+		want string
+	}{
+		{name: "zero", text: "hello", max: 0, want: "…"},
+		{name: "one", text: "hello", max: 1, want: "h…"},
+		{name: "equal length", text: "hello", max: 5, want: "hello"},
+		{name: "multibyte cut", text: mixed, max: 2, want: "a…"},
+		{name: "multibyte rune end", text: mixed, max: 3, want: "aé…"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := base.ClipBytes(tt.text, tt.max); got != tt.want {
+				t.Fatalf("ClipBytes(%q, %d) = %q, want %q, so the cut keeps whole runes and appends an ellipsis only when it cuts", tt.text, tt.max, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestClipRunes(t *testing.T) {
+	mixed := "aé€😀"
+	tests := []struct {
+		name string
+		text string
+		max  int
+		want string
+	}{
+		{name: "zero", text: "hello", max: 0, want: ""},
+		{name: "one", text: "hello", max: 1, want: "…"},
+		{name: "equal length", text: "hello", max: 5, want: "hello"},
+		{name: "multibyte cut", text: mixed, max: 3, want: "aé…"},
+		{name: "multibyte equal length", text: mixed, max: 4, want: mixed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := base.ClipRunes(tt.text, tt.max); got != tt.want {
+				t.Fatalf("ClipRunes(%q, %d) = %q, want %q, so the cut counts runes and appends an ellipsis only when it cuts", tt.text, tt.max, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestFirstLine(t *testing.T) {
 	tests := []struct {
 		name string

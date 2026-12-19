@@ -36,6 +36,27 @@ func Head(text string, max int) string {
 	return text[:cut]
 }
 
+// ClipBytes is at most max bytes of text followed by an ellipsis when it cuts.
+func ClipBytes(text string, max int) string {
+	if len(text) <= max {
+		return text
+	}
+	return Head(text, max) + "…"
+}
+
+// ClipRunes is at most max runes of text, cut to whole runes, with an ellipsis
+// when it cuts. A max below 1 keeps nothing.
+func ClipRunes(text string, max int) string {
+	if max < 1 {
+		return ""
+	}
+	runes := []rune(text)
+	if len(runes) <= max {
+		return text
+	}
+	return string(runes[:max-1]) + "…"
+}
+
 // FirstLine is text before its first newline.
 func FirstLine(text string) string {
 	line, _, _ := strings.Cut(text, "\n")

@@ -20,10 +20,10 @@ func ReplaceFile(tmp, path string) error {
 	return os.Rename(tmp, path)
 }
 
-// syncDir flushes the directory entry so a crash cannot lose the rename. Not
+// SyncDir flushes the directory entry so a crash cannot lose the rename. Not
 // every filesystem supports fsync on directories, so the errors that merely mean
 // "not supported here" are tolerated.
-func syncDir(dir string) error {
+func SyncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
