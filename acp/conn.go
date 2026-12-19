@@ -95,32 +95,6 @@ type outbound struct {
 	Error   *RPCError       `json:"error,omitempty"`
 }
 
-const (
-	maxPooledBuffer  = 4 << 20
-	maxPooledBuffers = 16
-	maxRetainedBytes = 8 << 20
-)
-
-var bufferPool = struct {
-	mu       sync.Mutex
-	free     []*bytes.Buffer
-	retained int
-}{}
-
-func getBuffer() *bytes.Buffer {
-	bufferPool.mu.Lock()
-	defer bufferPool.mu.Unlock()
-	n := len(bufferPool.free)
-	if n == 0 {
-		return new(bytes.Buffer)
-	}
-	buf := bufferPool.free[n-1]
-	bufferPool.free[n-1] = nil
-	bufferPool.free = bufferPool.free[:n-1]
-	bufferPool.retained -= buf.Cap()
-	return buf
-}
-
 type callResult struct {
 	result json.RawMessage
 	err    error
@@ -296,9 +270,9 @@ func encodeEnvelope(env outbound) (*bytes.Buffer, error) {
 			return encodeRawEnvelope(env, params, paramsPresent, result, resultPresent)
 		}
 	}
-	buf := getBuffer()
+	buf := base.Buffers.Get()
 	if err := json.NewEncoder(buf).Encode(env); err != nil {
-		releaseBuffer(buf)
+		base.Buffers.Put(buf)
 		return nil, err
 	}
 	return buf, nil
@@ -316,9 +290,9 @@ func envelopeRaw(v any) (json.RawMessage, bool, bool) {
 }
 
 func encodeRawEnvelope(env outbound, params json.RawMessage, paramsPresent bool, result json.RawMessage, resultPresent bool) (*bytes.Buffer, error) {
-	buf := getBuffer()
+	buf := base.Buffers.Get()
 	if err := appendEnvelope(buf, env, params, paramsPresent, result, resultPresent); err != nil {
-		releaseBuffer(buf)
+		base.Buffers.Put(buf)
 		return nil, err
 	}
 	return buf, nil
@@ -463,25 +437,12 @@ func appendJSONString(dst []byte, s string) []byte {
 	return append(dst, '"')
 }
 
-func releaseBuffer(buf *bytes.Buffer) {
-	if buf.Cap() > maxPooledBuffer {
-		return
-	}
-	buf.Reset()
-	bufferPool.mu.Lock()
-	if len(bufferPool.free) < maxPooledBuffers && bufferPool.retained+buf.Cap() <= maxRetainedBytes {
-		bufferPool.free = append(bufferPool.free, buf)
-		bufferPool.retained += buf.Cap()
-	}
-	bufferPool.mu.Unlock()
-}
-
 func (c *Conn) dispatch(buf *bytes.Buffer) error {
 	select {
 	case c.writeCh <- buf:
 		return nil
 	case <-c.done:
-		releaseBuffer(buf)
+		base.Buffers.Put(buf)
 		return ErrClosed
 	}
 }
@@ -516,7 +477,7 @@ func (c *Conn) writeLoop() {
 			return
 		case buf := <-c.writeCh:
 			_, err := c.w.Write(buf.Bytes())
-			releaseBuffer(buf)
+			base.Buffers.Put(buf)
 			if err != nil {
 				c.report(err)
 				if closeErr := base.IgnoreClosed(c.Close()); closeErr != nil {

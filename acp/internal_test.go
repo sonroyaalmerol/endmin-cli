@@ -153,7 +153,7 @@ func warmEnvelopeBuffer(b *testing.B, env outbound) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	releaseBuffer(buf)
+	base.Buffers.Put(buf)
 }
 
 func benchEncodeEnvelope(b *testing.B, env outbound) {
@@ -162,7 +162,7 @@ func benchEncodeEnvelope(b *testing.B, env outbound) {
 		b.Fatal(err)
 	}
 	encoded := buf.Len()
-	releaseBuffer(buf)
+	base.Buffers.Put(buf)
 	b.ReportAllocs()
 	b.SetBytes(int64(encoded))
 	for b.Loop() {
@@ -170,7 +170,7 @@ func benchEncodeEnvelope(b *testing.B, env outbound) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		releaseBuffer(buf)
+		base.Buffers.Put(buf)
 	}
 }
 
@@ -287,50 +287,7 @@ func TestParseID(t *testing.T) {
 }
 
 func drainBufferPool() {
-	bufferPool.mu.Lock()
-	bufferPool.free = nil
-	bufferPool.retained = 0
-	bufferPool.mu.Unlock()
-}
-
-func pooledBytes() (int, int) {
-	bufferPool.mu.Lock()
-	defer bufferPool.mu.Unlock()
-	return bufferPool.retained, len(bufferPool.free)
-}
-
-func TestBufferPoolRetainedBytesBounded(t *testing.T) {
-	drainBufferPool()
-	t.Cleanup(drainBufferPool)
-	sizes := []int{1 << 20, 3 << 20, 4 << 20}
-	for range 64 {
-		for _, size := range sizes {
-			releaseBuffer(bytes.NewBuffer(make([]byte, 0, size)))
-			retained, count := pooledBytes()
-			if retained > maxRetainedBytes {
-				t.Fatalf("released %d byte buffer: retained = %d bytes, want <= %d", size, retained, maxRetainedBytes)
-			}
-			if count > maxPooledBuffers {
-				t.Fatalf("released %d byte buffer: pooled buffers = %d, want <= %d", size, count, maxPooledBuffers)
-			}
-		}
-	}
-	retained, count := pooledBytes()
-	if count == 0 {
-		t.Fatal("pool retained nothing after releasing large buffers")
-	}
-	if retained > maxRetainedBytes {
-		t.Fatalf("retained = %d bytes, want <= %d", retained, maxRetainedBytes)
-	}
-}
-
-func TestBufferPoolSkipsOversizedBuffers(t *testing.T) {
-	drainBufferPool()
-	t.Cleanup(drainBufferPool)
-	releaseBuffer(bytes.NewBuffer(make([]byte, 0, maxPooledBuffer+1)))
-	if retained, count := pooledBytes(); retained != 0 || count != 0 {
-		t.Fatalf("pool retained oversized buffer: %d bytes in %d buffers", retained, count)
-	}
+	base.Buffers.Drain()
 }
 
 type nopWriteCloser struct{}
@@ -610,7 +567,7 @@ func TestEncodeEnvelopeRawMatchesEncoder(t *testing.T) {
 			if gotErr != nil {
 				return
 			}
-			defer releaseBuffer(got)
+			defer base.Buffers.Put(got)
 			if !bytes.HasSuffix(got.Bytes(), []byte("}\n")) {
 				t.Fatalf("missing trailing newline in %q", got.Bytes())
 			}
@@ -635,7 +592,7 @@ func TestEncodeEnvelopeInvalidRawErrors(t *testing.T) {
 	}
 	for i, env := range cases {
 		if buf, err := encodeEnvelope(env); err == nil {
-			releaseBuffer(buf)
+			base.Buffers.Put(buf)
 			t.Fatalf("case %d: expected error", i)
 		}
 	}
@@ -671,7 +628,7 @@ func FuzzEncodeEnvelopeRawMatchesEncoder(f *testing.F) {
 		if gotErr != nil {
 			return
 		}
-		defer releaseBuffer(got)
+		defer base.Buffers.Put(got)
 		fast := decodeEnvelope(t, got)
 		slow := decodeEnvelope(t, want)
 		if !reflect.DeepEqual(fast, slow) {
@@ -962,7 +919,7 @@ func TestZeroCopyInboundRequest(t *testing.T) {
 		for {
 			select {
 			case buf := <-c.writeCh:
-				releaseBuffer(buf)
+				base.Buffers.Put(buf)
 			default:
 				return
 			}
@@ -972,7 +929,7 @@ func TestZeroCopyInboundRequest(t *testing.T) {
 		delivered = nil
 		c.handleLine(line)
 		c.wg.Wait()
-		releaseBuffer(<-c.writeCh)
+		base.Buffers.Put(<-c.writeCh)
 		if !aliasedBytes(line, delivered) {
 			t.Fatal("request params do not alias the inbound line")
 		}
@@ -980,7 +937,7 @@ func TestZeroCopyInboundRequest(t *testing.T) {
 	allocs := bestAllocsPerRun(20, 3, func() {
 		c.handleLine(line)
 		c.wg.Wait()
-		releaseBuffer(<-c.writeCh)
+		base.Buffers.Put(<-c.writeCh)
 	})
 	if allocs > 12 {
 		t.Fatalf("request handleLine allocations = %v per op, want <= 12", allocs)

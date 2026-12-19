@@ -1348,3 +1348,53 @@ func TestIsBinaryIgnoresANULPastTheFirstEightKiB(t *testing.T) {
 		t.Fatal("IsBinary = true, want false for a NUL past the first 8 KiB")
 	}
 }
+
+func TestBufferPoolResetsReusedBuffer(t *testing.T) {
+	base.Buffers.Drain()
+	t.Cleanup(base.Buffers.Drain)
+	seeded := bytes.NewBufferString("pending")
+	seeded.Grow(1 << 10)
+	pooledCap := seeded.Cap()
+	base.Buffers.Put(seeded)
+	reused := base.Buffers.Get()
+	if reused.Len() != 0 {
+		t.Fatalf("Get returned buffer with len %d, want 0", reused.Len())
+	}
+	if reused.Cap() != pooledCap {
+		t.Fatalf("Get returned capacity %d, want pooled capacity %d", reused.Cap(), pooledCap)
+	}
+}
+
+func TestBufferPoolRetainedBytesBounded(t *testing.T) {
+	base.Buffers.Drain()
+	t.Cleanup(base.Buffers.Drain)
+	sizes := []int{1 << 20, 3 << 20, 4 << 20}
+	for range 64 {
+		for _, size := range sizes {
+			base.Buffers.Put(bytes.NewBuffer(make([]byte, 0, size)))
+			retained, count := base.Buffers.Stats()
+			if retained > base.MaxRetainedBytes {
+				t.Fatalf("released %d byte buffer: retained = %d bytes, want <= %d", size, retained, base.MaxRetainedBytes)
+			}
+			if count > base.MaxPooledBuffers {
+				t.Fatalf("released %d byte buffer: pooled buffers = %d, want <= %d", size, count, base.MaxPooledBuffers)
+			}
+		}
+	}
+	retained, count := base.Buffers.Stats()
+	if count == 0 {
+		t.Fatal("pool retained nothing after releasing large buffers")
+	}
+	if retained > base.MaxRetainedBytes {
+		t.Fatalf("retained = %d bytes, want <= %d", retained, base.MaxRetainedBytes)
+	}
+}
+
+func TestBufferPoolSkipsOversizedBuffers(t *testing.T) {
+	base.Buffers.Drain()
+	t.Cleanup(base.Buffers.Drain)
+	base.Buffers.Put(bytes.NewBuffer(make([]byte, 0, base.MaxPooledBuffer+1)))
+	if retained, count := base.Buffers.Stats(); retained != 0 || count != 0 {
+		t.Fatalf("pool retained oversized buffer: %d bytes in %d buffers", retained, count)
+	}
+}
