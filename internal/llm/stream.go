@@ -313,7 +313,7 @@ func isEventStream(contentType string) bool {
 // that wire traffic separately from the output we accumulate in memory.
 const maxStreamBytes = 64 << 20
 
-var errStreamTooLarge = errors.New("llm: event stream exceeds 64 MiB")
+var errStreamTooLarge = fmt.Errorf("llm: event stream exceeds %d MiB", maxStreamBytes>>20)
 
 type streamState struct {
 	outputBytes int
