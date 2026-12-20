@@ -2,7 +2,7 @@
 
 A coding and operations agent for your terminal. It works with Antigravity's `agy`, any ACP agent, and OpenAI-compatible APIs, and lets you mix them: a strong model decides, cheaper ones do the legwork.
 
-![endmin explaining a bug and showing the fix](docs/images/terminal.png)
+![endmin finding a bug, showing the fix and running the tests again](docs/images/terminal.png)
 
 ## Install
 
@@ -27,6 +27,8 @@ go build -trimpath -tags kustomize_disable_go_plugin_support,ts_omit_webclient -
 This build strips debug symbols and omits two unused components, kustomize’s Go plugin loader and Tailscale’s admin UI. Use `task debug` for a build with debug symbols.
 
 The installers check the release checksums. Set `ENDMIN_VERSION` to pick a version and `ENDMIN_INSTALL_DIR` to pick a folder.
+
+The command used to be `endmin-cli`. The installers replace it with `endmin` and keep your settings and runs in `~/.endmin-cli`. If you ran `endmin-cli daemon install`, run `endmin daemon install` once more, so the daemon starts with the new command.
 
 You don't need Git installed. endmin uses it when it's there, and otherwise does the same work itself: showing what changed, `/undo`, commits, and cloning and pushing GitOps repositories.
 
