@@ -12,9 +12,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/chatlog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/clock"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -86,18 +88,18 @@ func (a *App) paint() {
 	a.put(view.Foot, a.footNodes()...)
 	var dialog []view.Node
 	if top := a.overlay.Top(); top != nil {
-		if sel, ok := top.(*Selector); ok {
-			sel.actions = a.dialogActions(sel)
+		if sel, ok := top.(*overlay.Selector); ok {
+			sel.SetActions(a.dialogActions(sel))
 		}
-		dialog = append(dialog, top.node())
+		dialog = append(dialog, top.Node())
 	}
 	a.put(view.Dialog, dialog...)
 	var page []view.Node
 	switch {
 	case a.metricsPage != nil:
-		page = a.metricsPage.nodes()
+		page = a.metricsPage.Nodes()
 	case a.usagePage != nil:
-		page = a.usagePage.nodes(&a.tick, a.usageInUse())
+		page = a.usagePage.Nodes(&a.tick, a.usageInUse())
 	}
 	a.put(view.Page, page...)
 	if keys := a.screenKeys(); !slices.Equal(keys, a.scr.Keys) {
@@ -127,8 +129,10 @@ func (a *App) notifyChange(doing []view.Node) {
 	}
 }
 
+const interruptLabel = "interrupt"
+
 func text(tone view.Tone, words string) view.Node {
-	return view.Node{Kind: view.Text, Text: words, Tone: tone}
+	return pages.Text(tone, words)
 }
 
 func (a *App) headNodes() []view.Node {
@@ -149,14 +153,14 @@ func (a *App) screenKeys() []view.Action {
 		{Do: doNextModel, Key: "ctrl+p", Label: "next model"},
 		{Do: doPrevModel, Key: "ctrl+shift+p", Label: "previous model"},
 		{Do: doNextEffort, Key: "shift+tab", Label: "effort"},
-		{Do: view.OwnFold + classTools, Key: "ctrl+o", Label: "unfold tools"},
-		{Do: view.OwnFold + classThinking, Key: "ctrl+t", Label: "fold thinking"},
+		{Do: view.OwnFold + chatlog.ClassTools, Key: "ctrl+o", Label: "unfold tools"},
+		{Do: view.OwnFold + chatlog.ClassThinking, Key: "ctrl+t", Label: "fold thinking"},
 		{Do: view.OwnEdit, Key: "ctrl+g", Label: "external editor"},
 		{Do: "/metrics", Key: "alt+m", Label: "metrics"},
 		{Do: "/usage", Key: "alt+u", Label: "plans & usage"},
 	}
 	if a.working() {
-		keys = append(keys, view.Action{Do: doInterrupt, Key: "esc", Label: "interrupt", Danger: true})
+		keys = append(keys, view.Action{Do: doInterrupt, Key: "esc", Label: interruptLabel, Danger: true})
 	}
 	if len(a.pending) > 0 {
 		keys = append(keys, view.Action{Do: doUnqueue, Key: "alt+up", Label: "take back what is queued"})
@@ -164,20 +168,20 @@ func (a *App) screenKeys() []view.Action {
 	return keys
 }
 
-func (a *App) hotkeys() []blockRow {
-	rows := []blockRow{
-		{label: "enter", value: "send", accent: true},
-		{label: "alt+enter", value: "send after the work that goes on", accent: true},
-		{label: "shift+enter", value: "new line", accent: true},
-		{label: "esc", value: "interrupt", accent: true},
+func (a *App) hotkeys() []chatlog.BlockRow {
+	rows := []chatlog.BlockRow{
+		{Label: "enter", Value: "send", Accent: true},
+		{Label: "alt+enter", Value: "send after the work that goes on", Accent: true},
+		{Label: "shift+enter", Value: "new line", Accent: true},
+		{Label: "esc", Value: interruptLabel, Accent: true},
 	}
 	for _, key := range a.screenKeys() {
 		if key.Do != doInterrupt {
-			rows = append(rows, blockRow{label: key.Key, value: key.Label, accent: true})
+			rows = append(rows, chatlog.BlockRow{Label: key.Key, Value: key.Label, Accent: true})
 		}
 	}
 	for _, command := range a.commands() {
-		rows = append(rows, blockRow{label: command.name, value: command.desc})
+		rows = append(rows, chatlog.BlockRow{Label: command.name, Value: command.desc})
 	}
 	return rows
 }
@@ -227,7 +231,7 @@ func (a *App) doingNodes() []view.Node {
 		node.Detail = cmp.Or(activity.Doing, "the model is thinking") + " · nothing needed from you"
 	}
 	if a.run != nil {
-		node.Actions = []view.Action{{Do: doInterrupt, Key: "esc", Label: "interrupt"}}
+		node.Actions = []view.Action{{Do: doInterrupt, Key: "esc", Label: interruptLabel}}
 	}
 	return []view.Node{node}
 }
@@ -265,7 +269,7 @@ func (a *App) footNodes() []view.Node {
 		}
 		place.Children = append(place.Children, text(tone, workflowMark+workflowTitleOf(workflow)))
 	}
-	where := shortenHome(a.opts.Cwd, a.opts.Home)
+	where := chatlog.ShortenHome(a.opts.Cwd, a.opts.Home)
 	a.tick.At(a.branchAt.Add(branchEvery))
 	if a.branch != "" {
 		where += " (" + a.branch + ")"
@@ -298,8 +302,8 @@ func (a *App) footNodes() []view.Node {
 	if activity.Cache.Cold {
 		used.Children = append(used.Children, text(view.Warning, "cache cold"))
 	}
-	model := modelName(status.Current)
-	if !sameModel(status.Current, status.Primary) {
+	model := chatlog.ModelName(status.Current)
+	if !chatlog.SameModel(status.Current, status.Primary) {
 		model = "stage " + model
 	}
 	if status.Effort != "" {
@@ -375,25 +379,25 @@ func quotaSummary(quota core.Quota, c *clock.Frame) []view.Span {
 		if quota.Balance.Amount <= 0 {
 			tone = view.Error
 		}
-		return []view.Span{{Text: pool + ": ", Tone: view.Dim}, {Text: money(quota.Balance.Amount, quota.Balance.Currency) + " credit left", Tone: tone}}
+		return []view.Span{{Text: pool + ": ", Tone: view.Dim}, {Text: pages.Money(quota.Balance.Amount, quota.Balance.Currency) + " credit left", Tone: tone}}
 	}
 	buckets := make([]agent.QuotaBucket, len(quota.Buckets))
 	for i, bucket := range quota.Buckets {
-		buckets[i] = refilled(bucket, c)
+		buckets[i] = pages.Refilled(bucket, c)
 	}
-	worst := slices.MaxFunc(buckets, func(x, y agent.QuotaBucket) int { return quotaUsed(x) - quotaUsed(y) })
-	used := quotaUsed(worst)
-	tone := usedTone(used)
+	worst := slices.MaxFunc(buckets, func(x, y agent.QuotaBucket) int { return pages.Used(x) - pages.Used(y) })
+	used := pages.Used(worst)
+	tone := pages.UsedTone(used)
 	if tone == view.Accent {
 		tone = view.Dim
 	}
-	limit := strings.ToLower(windowName(worst.Window))
+	limit := strings.ToLower(pages.WindowName(worst.Window))
 	if worst.Scope != "" {
 		limit = worst.Scope + " " + limit
 	}
 	spans := []view.Span{{Text: pool + ": ", Tone: view.Dim}, {Text: fmt.Sprintf("%d%% of %s used", used, limit), Tone: tone}}
 	if !worst.Reset.IsZero() {
-		when := quotaResetTime(worst.Reset, c.Now)
+		when := pages.ResetTime(worst.Reset, c.Now)
 		if worst.Reset.Sub(c.Now) < 24*time.Hour {
 			when = "in " + c.Until(worst.Reset)
 		} else {
@@ -402,42 +406,6 @@ func quotaSummary(quota core.Quota, c *clock.Frame) []view.Span {
 		spans = append(spans, view.Span{Text: " · resets " + when, Tone: view.Dim})
 	}
 	return spans
-}
-
-// refilled is a bucket as it is now: one whose reset went by is empty again,
-// and the clock asks for what the provider says to it.
-func refilled(bucket agent.QuotaBucket, c *clock.Frame) agent.QuotaBucket {
-	if bucket.Reset.IsZero() || !c.Passed(bucket.Reset) {
-		return bucket
-	}
-	bucket.Remaining, bucket.Used, bucket.Reset = 1, 0, time.Time{}
-	return bucket
-}
-
-// sameModel says whether two names are of one model, or one is not known.
-func sameModel(a, b string) bool {
-	return a == "" || b == "" || spec.NormalizeModelKey(a) == spec.NormalizeModelKey(b)
-}
-
-func modelName(model string) string {
-	if model == "" {
-		return "no model"
-	}
-	if provider, name, ok := strings.Cut(model, "/"); ok {
-		return "(" + provider + ") " + name
-	}
-	return model
-}
-
-func shortenHome(path, home string) string {
-	home = strings.TrimSuffix(home, "/")
-	if home == "" {
-		return path
-	}
-	if rest, ok := strings.CutPrefix(path, home); ok && (rest == "" || rest[0] == '/') {
-		return "~" + rest
-	}
-	return path
 }
 
 const skillRefresh = 30 * time.Second

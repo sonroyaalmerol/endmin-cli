@@ -1,6 +1,8 @@
 package app
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -8,7 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 )
 
 const (
@@ -17,7 +25,6 @@ const (
 	settingsAskHint  = "enter save · esc back · empty resets to the default"
 	settingsListHint = "enter remove or add · esc back"
 
-	// Rows that open another dialog instead of holding a value.
 	linkModel    = "open:model"
 	linkAccounts = "open:accounts"
 	linkPools    = "open:pools"
@@ -33,8 +40,6 @@ func (a *App) settingsCommand() Cmd {
 	return a.openSettingsList("", "")
 }
 
-// openSettingsList shows every setting by section, with the model and sign-in
-// dialogs at the top, the cursor on key when it is given.
 func (a *App) openSettingsList(query, key string) Cmd {
 	svc := a.opts.Config
 	if svc == nil {
@@ -45,7 +50,7 @@ func (a *App) openSettingsList(query, key string) Cmd {
 		a.notice("error", "settings: "+err.Error())
 		return nil
 	}
-	a.chooseKeepID(dialogSettings, settingsTitle, a.settingsItems(entries), true, func(item DialogItem) Cmd {
+	a.chooseKeepID(dialogSettings, settingsTitle, a.settingsItems(entries), true, func(item overlay.DialogItem) Cmd {
 		return a.pickSetting(item.ID, a.currentQuery())
 	})
 	sel := a.selectorByID(dialogSettings)
@@ -61,14 +66,14 @@ func (a *App) openSettingsList(query, key string) Cmd {
 	return nil
 }
 
-func (a *App) settingsItems(entries []settings.Entry) []DialogItem {
+func (a *App) settingsItems(entries []settings.Entry) []overlay.DialogItem {
 	bySection := map[string][]settings.Entry{}
 	for _, entry := range entries {
 		bySection[entry.Section] = append(bySection[entry.Section], entry)
 	}
-	items := make([]DialogItem, 0, len(entries)+4)
+	items := make([]overlay.DialogItem, 0, len(entries)+4)
 	last := ""
-	add := func(group string, item DialogItem) {
+	add := func(group string, item overlay.DialogItem) {
 		if group != last {
 			item.Group, last = group, group
 		}
@@ -93,8 +98,7 @@ func (a *App) settingsItems(entries []settings.Entry) []DialogItem {
 	return items
 }
 
-// settingsLinks are the rows that open the model and sign-in dialogs.
-func (a *App) settingsLinks() []DialogItem {
+func (a *App) settingsLinks() []overlay.DialogItem {
 	model := "auto"
 	if pinned := a.modelStatus().Pinned; pinned != "" {
 		model = modelLabel(modelRow{ID: pinned})
@@ -119,7 +123,7 @@ func (a *App) settingsLinks() []DialogItem {
 			}
 		}
 	}
-	return []DialogItem{
+	return []overlay.DialogItem{
 		{ID: linkModel, Label: "Model", Value: model, Doc: "The model the main thread runs on. Ctrl+S there saves it as the default.", Search: "model primary /model"},
 		{ID: linkAccounts, Label: "Accounts", Value: count(accounts, "account"), Doc: "The accounts of each provider. Switch one for this session, make one the default, rename, sign in again or forget it. /account", Search: "accounts account /account"},
 		{ID: linkPools, Label: "Models by role", Value: count(pools, "role") + " set", Doc: "Which models each role, such as the scout or the reviewer, runs on, in the order they are tried.", Search: "scoped models pools roles /scoped-models"},
@@ -158,7 +162,6 @@ func (a *App) resetSetting(query string) Cmd {
 	return a.submitSetting(entry, "", query)
 }
 
-// pickSetting opens what a row links to, or changes the setting.
 func (a *App) pickSetting(key, query string) Cmd {
 	var cmd Cmd
 	switch key {
@@ -183,8 +186,6 @@ func (a *App) pickSetting(key, query string) Cmd {
 	return cmd
 }
 
-// pickEntry changes a setting the way its kind is best changed: a switch
-// flips, a choice opens its options, a list its entries, the rest a field.
 func (a *App) pickEntry(key, query string) Cmd {
 	entry, ok := a.settingEntry(key)
 	if !ok {
@@ -201,21 +202,20 @@ func (a *App) pickEntry(key, query string) Cmd {
 	return a.settingsAsk(entry, query, "")
 }
 
-// chooseSetting lists a choice's options, the one in use marked.
 func (a *App) chooseSetting(entry settings.Entry, query string) Cmd {
 	value := effective(entry)
-	items := make([]DialogItem, 0, len(entry.Enum)+1)
+	items := make([]overlay.DialogItem, 0, len(entry.Enum)+1)
 	for _, option := range entry.Enum {
-		item := DialogItem{ID: option, Label: option, Current: option == value}
+		item := overlay.DialogItem{ID: option, Label: option, Current: option == value}
 		if option == entry.Default {
 			item.Value = "default"
 		}
 		items = append(items, item)
 	}
 	if entry.Source == settings.SourceDB {
-		items = append(items, DialogItem{ID: settingReset, Label: "reset to the default", Value: entry.Default})
+		items = append(items, overlay.DialogItem{ID: settingReset, Label: "reset to the default", Value: entry.Default})
 	}
-	a.choose(settingLabel(entry), items, false, func(item DialogItem) Cmd {
+	a.choose(settingLabel(entry), items, false, func(item overlay.DialogItem) Cmd {
 		if item.ID == settingReset {
 			return a.submitSetting(entry, "", query)
 		}
@@ -229,16 +229,15 @@ func (a *App) chooseSetting(entry settings.Entry, query string) Cmd {
 	return nil
 }
 
-// editList shows a list setting's entries: picking one removes it.
 func (a *App) editList(entry settings.Entry, query string) Cmd {
 	list := listValues(effective(entry))
-	items := make([]DialogItem, 0, len(list)+2)
+	items := make([]overlay.DialogItem, 0, len(list)+2)
 	for i, value := range list {
-		items = append(items, DialogItem{ID: strconv.Itoa(i), Label: value, Doc: "Enter removes it."})
+		items = append(items, overlay.DialogItem{ID: strconv.Itoa(i), Label: value, Doc: "Enter removes it."})
 	}
-	items = append(items, DialogItem{ID: listAdd, Label: "add…"})
+	items = append(items, overlay.DialogItem{ID: listAdd, Label: "add…"})
 	if len(list) > 0 {
-		items = append(items, DialogItem{ID: listClear, Label: "remove all"})
+		items = append(items, overlay.DialogItem{ID: listClear, Label: "remove all"})
 	}
 	reopen := func() Cmd {
 		if fresh, ok := a.settingEntry(entry.Key); ok {
@@ -246,7 +245,7 @@ func (a *App) editList(entry settings.Entry, query string) Cmd {
 		}
 		return nil
 	}
-	a.choose(settingLabel(entry), items, false, func(item DialogItem) Cmd {
+	a.choose(settingLabel(entry), items, false, func(item overlay.DialogItem) Cmd {
 		switch item.ID {
 		case listAdd:
 			return a.openAsk(askState{
@@ -317,13 +316,12 @@ func (a *App) settingsAsk(entry settings.Entry, query, failed string) Cmd {
 		onSubmit: func(value string) Cmd { return a.submitSetting(entry, value, query) },
 		onCancel: func() Cmd { return a.openSettingsList(query, entry.Key) },
 	}, initial)
-	if ask, ok := a.overlay.Top().(*Ask); ok && failed != "" {
+	if ask, ok := a.overlay.Top().(*overlay.Ask); ok && failed != "" {
 		ask.SetErr(failed)
 	}
 	return cmd
 }
 
-// kindHint says what a field takes, before how to answer it.
 func kindHint(entry settings.Entry) string {
 	switch entry.Kind {
 	case settings.KindDuration:
@@ -334,8 +332,6 @@ func kindHint(entry settings.Entry) string {
 	return ""
 }
 
-// submitSetting saves value, or the default when it is empty, and goes back
-// to the list on the setting.
 func (a *App) submitSetting(entry settings.Entry, value, query string) Cmd {
 	if a.opts.Config == nil {
 		return a.configUnavailable()
@@ -350,7 +346,7 @@ func (a *App) submitSetting(entry settings.Entry, value, query string) Cmd {
 			return a.openSettingsList(query, entry.Key)
 		}
 		cmd := a.settingsAsk(entry, query, err.Error())
-		if ask, ok := a.overlay.Top().(*Ask); ok {
+		if ask, ok := a.overlay.Top().(*overlay.Ask); ok {
 			ask.Initial = value
 		}
 		return cmd
@@ -407,7 +403,7 @@ func (a *App) settingEntry(key string) (settings.Entry, bool) {
 	return settings.Entry{}, false
 }
 
-func settingItem(entry settings.Entry) DialogItem {
+func settingItem(entry settings.Entry) overlay.DialogItem {
 	var tag string
 	switch entry.Source {
 	case settings.SourceFlag:
@@ -415,7 +411,7 @@ func settingItem(entry settings.Entry) DialogItem {
 	case settings.SourceDB:
 		tag = "changed"
 	}
-	return DialogItem{
+	return overlay.DialogItem{
 		ID:     entry.Key,
 		Label:  settingLabel(entry),
 		Value:  shownValue(entry.Kind, effective(entry)),
@@ -432,7 +428,6 @@ func settingLabel(entry settings.Entry) string {
 	return entry.Key
 }
 
-// settingDoc explains a setting, then says its default and the key it is typed as in endmin-cli config.
 func settingDoc(entry settings.Entry) string {
 	parts := []string{strings.TrimSpace(entry.Doc)}
 	if entry.Default != "" || entry.Kind == settings.KindList {
@@ -449,7 +444,6 @@ func effective(entry settings.Entry) string {
 	return entry.Default
 }
 
-// shownValue writes a value for people: on and off, 30 days, a, b.
 func shownValue(kind settings.Kind, value string) string {
 	switch kind {
 	case settings.KindBool:
@@ -509,4 +503,287 @@ func count(n int, noun string) string {
 		return "1 " + noun
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+const metricsTickEvery = time.Second
+
+type metricsTickMsg struct {
+	gen int
+}
+
+type metricsStoredRunsMsg struct {
+	runs []string
+	err  error
+}
+
+type metricsRunLoadedMsg struct {
+	runID     string
+	envelopes []metrics.Envelope
+	err       error
+}
+
+type metricsInsightsMsg struct {
+	insights metrics.Insights
+	err      error
+}
+
+func (a *App) openMetricsPage() Cmd {
+	if a.metricsPage != nil {
+		return nil
+	}
+	a.usagePage = nil
+	a.metricsPage = pages.NewMetricsPage(a.opts.Metrics)
+	a.metricsPage.RebuildScopes(a.activeSession, a.currentRunID())
+	a.metricsTickGen++
+	a.metricsTickArmed = true
+	return Batch(a.metricsStoredRunsCmd(), a.metricsTickCmd(a.metricsTickGen))
+}
+
+func (a *App) closeMetricsPage() {
+	if a.metricsPage == nil {
+		return
+	}
+	a.metricsPage = nil
+	a.metricsTickArmed = false
+}
+
+func (a *App) toggleMetricsPage() Cmd {
+	if a.metricsPage != nil {
+		a.closeMetricsPage()
+		return nil
+	}
+	return a.openMetricsPage()
+}
+
+func (a *App) currentRunID() string {
+	if a.run == nil {
+		return ""
+	}
+	return a.run.Checkpoint().WorkflowRunID
+}
+
+func (a *App) metricsTick(msg metricsTickMsg) Cmd {
+	if a.metricsPage == nil || !a.metricsTickArmed || msg.gen != a.metricsTickGen {
+		return nil
+	}
+	return a.metricsTickCmd(msg.gen)
+}
+
+func (a *App) metricsTickCmd(gen int) Cmd {
+	return after(a.ctx, metricsTickEvery, metricsTickMsg{gen: gen})
+}
+
+func (a *App) metricsStoredRunsCmd() Cmd {
+	source := a.opts.Metrics
+	if source == nil {
+		return nil
+	}
+	return func() Msg {
+		runs, err := source.StoredRuns()
+		return metricsStoredRunsMsg{runs: runs, err: err}
+	}
+}
+
+func (a *App) metricsRunCmd(runID string) Cmd {
+	source := a.opts.Metrics
+	if source == nil {
+		return nil
+	}
+	return func() Msg {
+		envelopes, err := source.ReadRunMetrics(runID)
+		return metricsRunLoadedMsg{runID: runID, envelopes: envelopes, err: err}
+	}
+}
+
+func (a *App) metricsInsightsCmd(page *pages.MetricsPage) Cmd {
+	source := a.opts.Metrics
+	if source == nil || !page.StartInsights() {
+		return nil
+	}
+	return func() Msg {
+		history, err := source.MetricHistory(time.Time{})
+		return metricsInsightsMsg{insights: metrics.BuildInsights(history), err: err}
+	}
+}
+
+func (a *App) metricsStoredRuns(msg metricsStoredRunsMsg) Cmd {
+	if a.metricsPage == nil {
+		return nil
+	}
+	a.metricsPage.ApplyStoredRuns(msg.runs, msg.err)
+	a.metricsPage.RebuildScopes(a.activeSession, a.currentRunID())
+	if runID, ok := a.metricsPage.PrepareLoad(); ok {
+		return a.metricsRunCmd(runID)
+	}
+	return nil
+}
+
+func (a *App) metricsRunLoaded(msg metricsRunLoadedMsg) Cmd {
+	if a.metricsPage == nil {
+		return nil
+	}
+	a.metricsPage.ApplyRunLoaded(msg.runID, msg.envelopes, msg.err)
+	return nil
+}
+
+func (a *App) metricsEvent(do string) Cmd {
+	page := a.metricsPage
+	if page == nil {
+		return nil
+	}
+	switch do {
+	case "close":
+		a.closeMetricsPage()
+	case "next":
+		page.NextTab()
+	case "scope":
+		runID, ok := page.CycleScope()
+		if !ok {
+			return nil
+		}
+		return a.metricsRunCmd(runID)
+	case "refresh":
+		page.StartRefresh()
+		var cmds []Cmd
+		if a.opts.Metrics != nil {
+			cmds = append(cmds, a.metricsStoredRunsCmd())
+		}
+		if page.Tab() == dashboard.Insights {
+			if cmd := a.metricsInsightsCmd(page); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		}
+		return Batch(cmds...)
+	default:
+		index, err := strconv.Atoi(do)
+		if err != nil || index < 1 || index > len(dashboard.Tabs) {
+			return nil
+		}
+		page.SetTab(dashboard.Tab(index - 1))
+	}
+	if page.WantsInsights() {
+		return a.metricsInsightsCmd(page)
+	}
+	return nil
+}
+
+const doUsage = pages.DoUsage
+
+const usageTimeout = 30 * time.Second
+
+type usageLoadedMsg struct {
+	gen               int
+	provider, account string
+	quota             core.ProviderQuota
+	err               error
+}
+
+func (a *App) toggleUsagePage() Cmd {
+	if a.usagePage != nil {
+		a.usagePage = nil
+		return nil
+	}
+	a.closeMetricsPage()
+	a.usagePage = &pages.UsagePage{Entries: a.usageEntries()}
+	return a.loadUsage(false)
+}
+
+func (a *App) usageEntries() []*pages.UsageEntry {
+	var entries []*pages.UsageEntry
+	if svc := a.opts.Config; svc != nil {
+		statuses, err := svc.Providers()
+		if err != nil {
+			a.notice(levelWarning, "usage: "+err.Error())
+		}
+		for _, status := range statuses {
+			if !status.Configured {
+				continue
+			}
+			label := pages.ProviderLabel(status)
+			accounts, err := svc.Accounts(status.Name)
+			if err != nil || len(accounts) == 0 {
+				entries = append(entries, &pages.UsageEntry{Provider: status.Name, Label: label})
+				continue
+			}
+			for _, account := range accounts {
+				entry := &pages.UsageEntry{Provider: status.Name, Account: account.Slug, Label: label}
+				if len(accounts) > 1 {
+					entry.Label += " · " + cmp.Or(account.Name, account.Slug)
+				}
+				entries = append(entries, entry)
+			}
+		}
+	}
+	for _, model := range a.quotaModels() {
+		provider, _, ok := pages.SplitModelID(model)
+		if ok && !slices.ContainsFunc(entries, func(e *pages.UsageEntry) bool { return e.Provider == provider }) {
+			entries = append(entries, &pages.UsageEntry{Provider: provider, Label: failover.ProviderLabel(provider)})
+		}
+	}
+	slices.SortStableFunc(entries, func(x, y *pages.UsageEntry) int {
+		return strings.Compare(strings.ToLower(x.Label), strings.ToLower(y.Label))
+	})
+	return entries
+}
+
+func (a *App) usageInUse() func(e *pages.UsageEntry) bool {
+	chosen := map[string]string{}
+	for _, model := range a.quotaModels() {
+		if provider, _, ok := pages.SplitModelID(model); ok {
+			chosen[provider] = a.accountFor(provider)
+		}
+	}
+	return func(e *pages.UsageEntry) bool {
+		account, ok := chosen[e.Provider]
+		if !ok {
+			return false
+		}
+		if e.Account == "" || account == e.Account {
+			return true
+		}
+		return account == "" && e.Account == a.defaultAccountSlug(e.Provider)
+	}
+}
+
+func (a *App) loadUsage(fresh bool) Cmd {
+	page, backend := a.usagePage, a.opts.Backend
+	if page == nil || backend == nil {
+		return nil
+	}
+	page.Gen++
+	gen, ctx := page.Gen, a.ctx
+	cmds := make([]Cmd, 0, len(page.Entries))
+	for _, entry := range page.Entries {
+		entry.Loading = true
+		provider, account := entry.Provider, entry.Account
+		cmds = append(cmds, func() Msg {
+			ctx, cancel := context.WithTimeout(ctx, usageTimeout)
+			defer cancel()
+			quota, err := backend.ProviderQuota(ctx, provider, account, fresh)
+			return usageLoadedMsg{gen: gen, provider: provider, account: account, quota: quota, err: err}
+		})
+	}
+	return Batch(cmds...)
+}
+
+func (a *App) usageLoaded(msg usageLoadedMsg) {
+	page := a.usagePage
+	if page == nil || msg.gen != page.Gen {
+		return
+	}
+	for _, entry := range page.Entries {
+		if entry.Provider == msg.provider && entry.Account == msg.account {
+			entry.Loading, entry.Quota, entry.Err = false, msg.quota, msg.err
+		}
+	}
+}
+
+func (a *App) usageEvent(do string) Cmd {
+	switch do {
+	case "close":
+		a.usagePage = nil
+	case "refresh":
+		return Batch(a.loadUsage(true), a.refreshQuota(true, false))
+	}
+	return nil
 }

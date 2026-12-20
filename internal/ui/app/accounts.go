@@ -1,10 +1,15 @@
 package app
 
 import (
+	"context"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 )
 
 const (
@@ -22,7 +27,7 @@ const (
 
 	levelInfo    = "info"
 	levelError   = "error"
-	levelWarning = "warning"
+	levelWarning = pages.LevelWarning
 	levelSuccess = "success"
 
 	accountsPrefix      = "accounts: "
@@ -41,7 +46,7 @@ func (a *App) accountFor(provider string) string {
 }
 
 func (a *App) accountFootSuffix(model string) string {
-	provider, _, ok := splitModelID(model)
+	provider, _, ok := pages.SplitModelID(model)
 	if !ok {
 		return ""
 	}
@@ -127,7 +132,7 @@ func accountListText(accounts []settings.AccountStatus) string {
 
 func (a *App) providerDisplayLabel(provider string) string {
 	if status, ok := a.knownProviderStatus(provider); ok {
-		return providerLabel(status)
+		return pages.ProviderLabel(status)
 	}
 	return provider
 }
@@ -201,18 +206,18 @@ func (a *App) openAccountProviders(back func() Cmd) {
 		return
 	}
 	sortProviderStatuses(statuses)
-	items := make([]DialogItem, 0, len(statuses))
+	items := make([]overlay.DialogItem, 0, len(statuses))
 	for _, status := range statuses {
 		accounts, err := svc.Accounts(status.Name)
 		if err != nil || len(accounts) == 0 {
 			continue
 		}
-		items = append(items, DialogItem{
+		items = append(items, overlay.DialogItem{
 			ID:     status.Name,
-			Label:  providerLabel(status),
+			Label:  pages.ProviderLabel(status),
 			Tag:    "[" + status.Name + "]",
 			Value:  accountListText(accounts),
-			Doc:    "Choose an account of " + providerLabel(status) + ".",
+			Doc:    "Choose an account of " + pages.ProviderLabel(status) + ".",
 			Search: status.Name + " " + status.Label,
 		})
 	}
@@ -220,7 +225,7 @@ func (a *App) openAccountProviders(back func() Cmd) {
 		a.notice("info", "no provider has an account yet")
 		return
 	}
-	a.chooseDialog(dialogAccounts, "Accounts", items, true, false, func(item DialogItem) Cmd {
+	a.chooseDialog(dialogAccounts, "Accounts", items, true, false, func(item overlay.DialogItem) Cmd {
 		return a.openProviderAccounts(item.ID, back)
 	})
 	a.pick.onClose = back
@@ -245,12 +250,12 @@ func (a *App) openProviderAccounts(provider string, back func() Cmd) Cmd {
 	if selected == "" {
 		selected = defaultSlugOf(accounts)
 	}
-	items := make([]DialogItem, 0, len(accounts))
+	items := make([]overlay.DialogItem, 0, len(accounts))
 	for _, account := range accounts {
 		items = append(items, accountDialogItem(account, selected))
 	}
-	label := providerLabel(status)
-	a.chooseDialog(dialogAccounts, "Accounts: "+label, items, true, false, func(item DialogItem) Cmd {
+	label := pages.ProviderLabel(status)
+	a.chooseDialog(dialogAccounts, "Accounts: "+label, items, true, false, func(item overlay.DialogItem) Cmd {
 		account, ok := accountBySlug(accounts, item.ID)
 		if !ok {
 			return nil
@@ -268,9 +273,9 @@ func (a *App) openProviderAccounts(provider string, back func() Cmd) Cmd {
 	return nil
 }
 
-func accountDialogItem(account settings.AccountStatus, selected string) DialogItem {
+func accountDialogItem(account settings.AccountStatus, selected string) overlay.DialogItem {
 	label := providerAccountLabel(account)
-	item := DialogItem{
+	item := overlay.DialogItem{
 		ID:      account.Slug,
 		Label:   label,
 		Current: account.Slug == selected,
@@ -469,7 +474,7 @@ func (a *App) modelAccountAction() Cmd {
 	if !ok || model == autoModelID {
 		model = a.modelStatus().Current
 	}
-	provider, _, paired := splitModelID(model)
+	provider, _, paired := pages.SplitModelID(model)
 	if !paired {
 		a.notice(levelWarning, "pick a model to choose its provider's account")
 		return nil
@@ -525,7 +530,7 @@ func (a *App) askAPIKey(provider, slug string) Cmd {
 	label := provider
 	env := ""
 	if status, ok := a.knownProviderStatus(provider); ok {
-		label = providerLabel(status)
+		label = pages.ProviderLabel(status)
 		env = status.EnvVar
 	}
 	state := askState{
@@ -548,4 +553,155 @@ func (a *App) askAPIKey(provider, slug string) Cmd {
 		state.hint = "$" + env
 	}
 	return a.openAsk(state, "")
+}
+
+type cameBackMsg struct{ link, code string }
+
+func signInItems(logins []settings.SignIn) []overlay.DialogItem {
+	var items []overlay.DialogItem
+	for _, login := range logins {
+		provider, _, _ := strings.Cut(login.Name(), "-")
+		if slices.ContainsFunc(items, func(item overlay.DialogItem) bool { return item.ID == provider }) {
+			continue
+		}
+		label := login.Label()
+		if len(settings.SignInWays(logins, provider)) > 1 {
+			label = failover.ProviderLabel(provider)
+		}
+		items = append(items, overlay.DialogItem{ID: provider, Label: "Sign in: " + label})
+	}
+	return items
+}
+
+func (a *App) signInTo(ways []settings.SignIn, account string) Cmd {
+	for i, way := range ways {
+		ways[i] = way.For(account)
+	}
+	if len(ways) == 1 {
+		return a.signIn(ways[0])
+	}
+	items := make([]overlay.DialogItem, len(ways))
+	for i, way := range ways {
+		items[i] = overlay.DialogItem{ID: way.Name(), Label: way.Label()}
+	}
+	a.choose("Sign in", items, false, func(item overlay.DialogItem) Cmd {
+		for _, way := range ways {
+			if way.Name() == item.ID {
+				return a.signIn(way)
+			}
+		}
+		return nil
+	})
+	return nil
+}
+
+func (a *App) signIn(login settings.SignIn) Cmd {
+	if a.promptPending() {
+		a.notice("warning", "finish the pending prompt first")
+		return nil
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	return func() Msg {
+		link, err := login.Start(ctx)
+		return signInStartedMsg{login: login, link: link, err: err, ctx: ctx, cancel: cancel}
+	}
+}
+
+type signInStartedMsg struct {
+	login  settings.SignIn
+	link   string
+	err    error
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func (a *App) signInStarted(msg signInStartedMsg) Cmd {
+	ctx, cancel, login, link := msg.ctx, msg.cancel, msg.login, msg.link
+	if msg.err != nil {
+		cancel()
+		a.notice("error", login.Explain(msg.err))
+		return nil
+	}
+	if a.promptPending() {
+		cancel()
+		a.notice("warning", "finish the pending prompt first, then sign in again")
+		if page, ok := login.(settings.SelfReturning); ok {
+			return Batch(func() Msg {
+				if _, err := page.Wait(ctx); err != nil {
+					return nil
+				}
+				return nil
+			})
+		}
+		return nil
+	}
+	complete := func(code string) Cmd {
+		cancel()
+		return func() Msg {
+			done, err := login.Complete(a.ctx, code)
+			if err == nil && len(done.Choices) > 0 {
+				return configResultMsg{next: func() Cmd { return a.chooseAccount(login, done.Choices) }}
+			}
+			return a.signedIn(login, done.Account, err)
+		}
+	}
+	todo, secret := login.Todo()
+	a.openAsk(askState{
+		prompt:   "Sign in: " + login.Label(),
+		doc:      todo,
+		link:     link,
+		secret:   secret,
+		onSubmit: complete,
+		onCancel: func() Cmd { cancel(); return nil },
+	}, "")
+	if ask, ok := a.overlay.Top().(*overlay.Ask); ok {
+		ask.Opens = true
+	}
+	page, ok := login.(settings.SelfReturning)
+	if !ok {
+		return nil
+	}
+	return func() Msg {
+		code, err := page.Wait(ctx)
+		if err != nil {
+			return nil
+		}
+		return cameBackMsg{link: link, code: code}
+	}
+}
+
+func (a *App) cameBack(msg cameBackMsg) Cmd {
+	d, ok := a.overlay.Top().(*overlay.Ask)
+	if !ok || d.Link != msg.link {
+		return nil
+	}
+	return a.submitAsk(d.ID(), msg.code)
+}
+
+func (a *App) signedIn(login settings.SignIn, account string, err error) Msg {
+	if err != nil {
+		return configResultMsg{level: "error", text: login.Explain(err)}
+	}
+	if account == "" {
+		account = login.Label()
+	}
+	return configResultMsg{level: "success", text: "Connected as " + account, next: a.loadModels}
+}
+
+func (a *App) chooseAccount(login settings.SignIn, choices []settings.AccountChoice) Cmd {
+	items := make([]overlay.DialogItem, len(choices))
+	for i, choice := range choices {
+		items[i] = overlay.DialogItem{ID: strconv.Itoa(i), Label: choice.Label}
+	}
+	a.choose("Which account?", items, len(items) > 10, func(item overlay.DialogItem) Cmd {
+		return func() Msg {
+			at, err := strconv.Atoi(item.ID)
+			if err != nil {
+				return nil
+			}
+			account, err := choices[at].Pick(a.ctx)
+			return a.signedIn(login, account, err)
+		}
+	})
+	return nil
 }

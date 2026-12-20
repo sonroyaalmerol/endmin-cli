@@ -4,14 +4,19 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 )
 
 const (
@@ -29,14 +34,6 @@ type modelRow struct {
 	Name        string
 	Description string
 	Unavailable bool
-}
-
-func splitModelID(id string) (string, string, bool) {
-	provider, rest, ok := strings.Cut(id, "/")
-	if !ok || provider == "" || rest == "" {
-		return "", "", false
-	}
-	return provider, rest, true
 }
 
 // listedEffort reads key as an effort variant of a listed model, as agy names
@@ -73,7 +70,7 @@ func mergeModels(backend []core.Model, catalog []settings.ConfigModel, pin strin
 		if id == "" || seen[id] {
 			return
 		}
-		prefix, _, paired := splitModelID(id)
+		prefix, _, paired := pages.SplitModelID(id)
 		switch {
 		case paired:
 			if provider == "" {
@@ -103,7 +100,7 @@ func mergeModels(backend []core.Model, catalog []settings.ConfigModel, pin strin
 	}
 	pin = strings.TrimSpace(pin)
 	if base, _ := listedEffort(modelEfforts(backend), pin); pin != "" && !seen[base] {
-		if provider, _, paired := splitModelID(pin); paired {
+		if provider, _, paired := pages.SplitModelID(pin); paired {
 			rows = append(rows, modelRow{ID: pin, Provider: provider, Unavailable: true})
 		}
 	}
@@ -128,7 +125,7 @@ func (a *App) modelRows() []modelRow {
 	out := make([]modelRow, 0, len(a.models))
 	for _, model := range a.models {
 		row := modelRow{ID: model.ID, Name: model.Name, Description: model.Description}
-		if provider, _, ok := splitModelID(model.ID); ok {
+		if provider, _, ok := pages.SplitModelID(model.ID); ok {
 			row.Provider = provider
 		}
 		out = append(out, row)
@@ -137,7 +134,7 @@ func (a *App) modelRows() []modelRow {
 }
 
 func modelLabel(row modelRow) string {
-	if _, rest, ok := splitModelID(row.ID); ok {
+	if _, rest, ok := pages.SplitModelID(row.ID); ok {
 		return rest
 	}
 	return row.ID
@@ -227,15 +224,15 @@ func (a *App) primaryModel() string {
 	return ""
 }
 
-func (a *App) modelSelectorItems() []DialogItem {
+func (a *App) modelSelectorItems() []overlay.DialogItem {
 	rows := a.modelRows()
 	saved, savedEffort := listedEffort(a.efforts, strings.TrimSpace(a.primaryModel()))
 	status := a.modelStatus()
 	pinned, _ := listedEffort(a.efforts, status.Pinned)
 	accountLabels := map[string]string{}
-	items := make([]DialogItem, 0, len(rows)+1)
+	items := make([]overlay.DialogItem, 0, len(rows)+1)
 	if len(rows) > 0 {
-		items = append(items, DialogItem{
+		items = append(items, overlay.DialogItem{
 			ID:      autoModelID,
 			Label:   autoModelLabel,
 			Doc:     autoModelDoc,
@@ -248,7 +245,7 @@ func (a *App) modelSelectorItems() []DialogItem {
 		if !writes(row.ID) {
 			continue
 		}
-		item := DialogItem{
+		item := overlay.DialogItem{
 			ID:      row.ID,
 			Label:   modelLabel(row),
 			Tag:     modelTag(row),
@@ -261,7 +258,7 @@ func (a *App) modelSelectorItems() []DialogItem {
 		}
 		provider := row.Provider
 		if provider == "" {
-			provider, _, _ = splitModelID(row.ID)
+			provider, _, _ = pages.SplitModelID(row.ID)
 		}
 		label, cached := accountLabels[provider]
 		if !cached {
@@ -428,3 +425,137 @@ func (a *App) modelStatus() core.ModelStatus {
 	}
 	return status
 }
+
+type quotaMsg struct {
+	key      string
+	quota    []core.Quota
+	err      error
+	explicit bool
+}
+
+func (a *App) quotaModels() []string {
+	status := a.modelStatus()
+	models := make([]string, 0, 2)
+	for _, model := range []string{cmp.Or(status.Primary, status.Current), status.Worker} {
+		if model != "" && !slices.Contains(models, model) {
+			models = append(models, model)
+		}
+	}
+	return models
+}
+
+func (a *App) refreshQuota(due, explicit bool) Cmd {
+	return a.askQuota(due, explicit, explicit)
+}
+
+func (a *App) askQuota(due, fresh, explicit bool) Cmd {
+	models := a.quotaModels()
+	key := strings.Join(models, ",")
+	seen := make([]string, 0, 2)
+	for _, model := range models {
+		provider, _, ok := pages.SplitModelID(model)
+		if !ok || slices.Contains(seen, provider) {
+			continue
+		}
+		seen = append(seen, provider)
+		if choice := a.accountFor(provider); choice != "" {
+			key += "|" + provider + "=" + choice
+		}
+	}
+	if key == a.quotaKey && !due && !explicit {
+		return nil
+	}
+	a.quotaKey = key
+	if len(models) == 0 || a.opts.Backend == nil {
+		if explicit {
+			a.notice("info", "no model selected yet")
+		}
+		return nil
+	}
+	backend, ctx := a.opts.Backend, a.ctx
+	return func() Msg {
+		quota, err := backend.Quota(ctx, models, fresh)
+		return quotaMsg{key: key, quota: quota, err: err, explicit: explicit}
+	}
+}
+
+func (a *App) applyQuota(msg quotaMsg) {
+	if msg.key == a.quotaKey {
+		a.quota = msg.quota
+		a.warnQuota(time.Now())
+	}
+	if !msg.explicit {
+		return
+	}
+	switch {
+	case msg.err != nil:
+		a.notice("warning", "usage: "+msg.err.Error())
+	case len(msg.quota) == 0:
+		a.notice("info", "usage: these models' providers report no plan quota")
+	}
+}
+
+var quotaWarnLevels = []int{75, 90, 100}
+
+func (a *App) warnQuota(now time.Time) {
+	if a.quotaWarned == nil {
+		a.quotaWarned = map[string]int{}
+	}
+	seen := map[string]bool{}
+	for _, quota := range a.quota {
+		for _, bucket := range quota.Buckets {
+			key := quota.Group + "\x00" + bucket.Window
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			used := pages.Used(bucket)
+			level := 0
+			for _, threshold := range quotaWarnLevels {
+				if used >= threshold {
+					level = threshold
+				}
+			}
+			if level <= a.quotaWarned[key] {
+				a.quotaWarned[key] = level
+				continue
+			}
+			a.quotaWarned[key] = level
+			a.notice(quotaNoticeLevel(level), quotaWarning(quota, bucket, used, now))
+		}
+	}
+}
+
+func quotaNoticeLevel(level int) string {
+	if level >= 100 {
+		return "error"
+	}
+	return pages.LevelWarning
+}
+
+func quotaWarning(quota core.Quota, bucket agent.QuotaBucket, used int, now time.Time) string {
+	window := bucket.Window
+	if short, ok := quotaWindowLabels[window]; ok && short != "wk" && short != "mo" {
+		window = short
+	}
+	pool := quotaPool(quota.Group)
+	text := fmt.Sprintf("Approaching the %s usage limit for %s (%d%% used)", window, pool, used)
+	if used >= 100 {
+		text = fmt.Sprintf("%s usage limit reached for %s", strings.ToUpper(window[:1])+window[1:], pool)
+	}
+	if !bucket.Reset.IsZero() {
+		text += " · resets " + pages.ResetTime(bucket.Reset, now)
+	}
+	return text
+}
+
+func quotaPool(group string) string {
+	provider, pool, _ := strings.Cut(group, "/")
+	label := failover.ProviderLabel(provider)
+	if pool == "" || strings.EqualFold(pool, provider) || strings.EqualFold(pool, label) {
+		return label
+	}
+	return label + " " + pool
+}
+
+var quotaWindowLabels = map[string]string{"session": "5h", "weekly": "wk", "monthly": "mo"}

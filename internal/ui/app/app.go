@@ -1,7 +1,3 @@
-// Package app is what a frontend shows and what happens when the user does
-// something there. It runs in the daemon, one App for each frontend, and says
-// what is on the screen in the components of package view: the frontend only
-// draws them.
 package app
 
 import (
@@ -13,12 +9,19 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/chatlog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/clock"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/setup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
 const closeTimeout = 5 * time.Second
+
+type Log = chatlog.Log
+
+var NewLog = chatlog.New
 
 var effortLevels = []string{"low", "medium", "high"}
 
@@ -114,7 +117,7 @@ type App struct {
 	opts Options
 
 	tr         *Log
-	overlay    Overlay
+	overlay    overlay.Overlay
 	pick       pickState
 	askSpec    askHooks
 	permPrompt *permissionPromptData
@@ -155,8 +158,8 @@ type App struct {
 	// reached the daemon from this machine.
 	lastEventLocal bool
 
-	metricsPage      *metricsPage
-	usagePage        *usagePage
+	metricsPage      *pages.MetricsPage
+	usagePage        *pages.UsagePage
 	metricsTickGen   int
 	metricsTickArmed bool
 
@@ -203,7 +206,7 @@ func (a *App) enter(cwd string, addDirs []string) {
 	a.opts.AddDirs = addDirs
 	a.invalidateSkills()
 	a.branch, a.branchAt = a.opts.Branch(a.parent, a.opts.Cwd), a.currentTime()
-	a.tr.cwd, a.tr.home = a.opts.Cwd, a.opts.Home
+	a.tr.SetPaths(a.opts.Cwd, a.opts.Home)
 }
 
 // begin is what the app does first.
@@ -328,7 +331,7 @@ func (a *App) update(msg Msg) Cmd {
 		return a.metricsRunLoaded(msg)
 	case metricsInsightsMsg:
 		if a.metricsPage != nil {
-			a.metricsPage.applyInsights(msg)
+			a.metricsPage.ApplyInsights(msg.insights, msg.err)
 		}
 	case signInStartedMsg:
 		return a.signInStarted(msg)
@@ -378,7 +381,7 @@ const (
 	doNextModel  = "model:next"
 	doPrevModel  = "model:prev"
 	doNextEffort = "effort:next"
-	doMetrics    = "metrics/"
+	doMetrics    = pages.DoMetrics
 )
 
 // event does what the user asked for.
@@ -464,7 +467,7 @@ func (a *App) local(name, arg string) Cmd {
 		if name == "" {
 			name = "endmin-session-" + a.currentTime().Format("20060102-150405") + ".md"
 		}
-		a.effect(view.Save, name, export(a.scr.Slots[view.Log]))
+		a.effect(view.Save, name, chatlog.Export(a.scr.Slots[view.Log]))
 	case "/copy":
 		text := a.tr.LastAnswer()
 		if strings.TrimSpace(text) == "" {
@@ -555,3 +558,81 @@ func (a *App) sessionInfo() string {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+type Msg any
+
+type Cmd func() Msg
+
+type batchMsg []Cmd
+
+type sequenceMsg []Cmd
+
+func Batch(cmds ...Cmd) Cmd {
+	kept := make([]Cmd, 0, len(cmds))
+	for _, cmd := range cmds {
+		if cmd != nil {
+			kept = append(kept, cmd)
+		}
+	}
+	switch len(kept) {
+	case 0:
+		return nil
+	case 1:
+		return kept[0]
+	}
+	return func() Msg { return batchMsg(kept) }
+}
+
+func Sequence(cmds ...Cmd) Cmd {
+	return func() Msg { return sequenceMsg(cmds) }
+}
+
+func after(ctx context.Context, wait time.Duration, msg Msg) Cmd {
+	return func() Msg {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			return msg
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+type tickMsg struct{}
+
+const idleTick = time.Hour
+
+func (a *App) untilTick() time.Duration {
+	if a.tick.Next.IsZero() {
+		return idleTick
+	}
+	return max(a.tick.Next.Sub(a.currentTime()), 0)
+}
+
+func (a *App) follow() Cmd {
+	lapsed := a.tick.Lapsed
+	a.tick.Lapsed = false
+	cmds := []Cmd{a.askQuota(lapsed, lapsed, false), a.readBranch(false)}
+	if lapsed && a.usagePage != nil {
+		cmds = append(cmds, a.loadUsage(true))
+	}
+	return Batch(cmds...)
+}
+
+func (a *App) step(msg Msg) Cmd { return Batch(a.update(msg), a.follow()) }
+
+const branchEvery = 15 * time.Second
+
+type branchMsg struct{ cwd, branch string }
+
+func (a *App) readBranch(now bool) Cmd {
+	at := a.currentTime()
+	if a.branchReading || !now && at.Sub(a.branchAt) < branchEvery {
+		return nil
+	}
+	a.branchReading, a.branchAt = true, at
+	ctx, cwd, read := a.parent, a.opts.Cwd, a.opts.Branch
+	return func() Msg { return branchMsg{cwd: cwd, branch: read(ctx, cwd)} }
+}

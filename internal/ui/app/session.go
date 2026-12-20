@@ -1,10 +1,19 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -256,3 +265,331 @@ func (s *Session) Node(id string) *view.Node {
 
 // Done is closed when the session ended.
 func (s *Session) Done() <-chan struct{} { return s.ctx.Done() }
+
+const linger = 15 * time.Minute
+
+type Screens struct {
+	ctx     context.Context
+	options Options
+	viewers *preview.Viewers
+	linger  time.Duration
+
+	mu   sync.Mutex
+	open map[string]*Screen
+}
+
+type Screen struct {
+	*Session
+	all   *Screens
+	id    string
+	run   string
+	eyes  []*eye
+	gone  *time.Timer
+	taken uint64
+}
+
+type eye struct {
+	viewer preview.Viewer
+	leave  func()
+}
+
+func NewScreens(ctx context.Context, options Options, viewers *preview.Viewers) *Screens {
+	if viewers == nil {
+		viewers = preview.NewViewers()
+	}
+	return &Screens{ctx: ctx, options: options, viewers: viewers, linger: linger, open: map[string]*Screen{}}
+}
+
+func (s *Screens) Open(begin view.Begin, viewer preview.Viewer) (screen *Screen, leave func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	screen = s.open[begin.ID]
+	if screen == nil {
+		screen = &Screen{all: s, id: begin.ID}
+		options := s.begin(begin)
+		options.Shows = screen.shows
+		screen.Session = Start(s.ctx, options)
+		s.open[begin.ID] = screen
+	}
+	if screen.gone != nil {
+		screen.gone.Stop()
+		screen.gone = nil
+	}
+	at := &eye{viewer: viewer, leave: func() {}}
+	if screen.run != "" {
+		at.leave = s.viewers.Join(screen.run, viewer)
+	}
+	screen.eyes = append(screen.eyes, at)
+	var once sync.Once
+	return screen, func() { once.Do(func() { screen.left(at) }) }
+}
+
+func (s *Screens) begin(begin view.Begin) Options {
+	options := s.options
+	if options.Config != nil {
+		if entries, err := options.Config.Settings(); err == nil {
+			for _, entry := range entries {
+				switch entry.Key {
+				case "add_dirs":
+					if err := json.Unmarshal([]byte(entry.Value), &options.AddDirs); err != nil {
+						options.AddDirs = nil
+					}
+				}
+			}
+		}
+	}
+	options.Cwd, options.Pin, options.Prompt = begin.Cwd, begin.Pin, begin.Prompt
+	if options.Cwd == "" {
+		options.Cwd = options.Home
+	}
+	if begin.Effort != "" {
+		options.Effort = begin.Effort
+	}
+	if len(begin.AddDirs) > 0 {
+		options.AddDirs = begin.AddDirs
+	}
+	options.Run, options.Continue, options.Resume = begin.Run, begin.Continue, begin.Resume
+	if begin.Run != "" {
+		options.Prompt = ""
+	}
+	return options
+}
+
+func (s *Screen) shows(run string) {
+	s.all.mu.Lock()
+	defer s.all.mu.Unlock()
+	if s.run == run {
+		return
+	}
+	s.run = run
+	for _, at := range s.eyes {
+		at.leave()
+		at.leave = func() {}
+		if run != "" {
+			at.leave = s.all.viewers.Join(run, at.viewer)
+		}
+	}
+}
+
+func (s *Screen) Run() string {
+	s.all.mu.Lock()
+	defer s.all.mu.Unlock()
+	return s.run
+}
+
+func (s *Screen) Take(n uint64, msg Msg) {
+	s.all.mu.Lock()
+	again := n != 0 && n <= s.taken
+	if n != 0 && !again {
+		s.taken = n
+	}
+	s.all.mu.Unlock()
+	if !again {
+		s.Send(msg)
+	}
+}
+
+func (s *Screen) TakeEvent(n uint64, ev view.Event, local bool) {
+	s.Take(n, frontendEvent{event: ev, local: local})
+}
+
+func (s *Screens) Count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.open)
+}
+
+func (s *Screen) left(at *eye) {
+	s.all.mu.Lock()
+	defer s.all.mu.Unlock()
+	at.leave()
+	for i, one := range s.eyes {
+		if one == at {
+			s.eyes = append(s.eyes[:i], s.eyes[i+1:]...)
+			break
+		}
+	}
+	if len(s.eyes) == 0 && s.gone == nil {
+		s.gone = time.AfterFunc(s.all.linger, s.expire)
+	}
+}
+
+func (s *Screen) Quit() {
+	s.all.mu.Lock()
+	for _, at := range s.eyes {
+		at.leave()
+		at.leave = func() {}
+	}
+	s.eyes = nil
+	if s.all.open[s.id] == s {
+		delete(s.all.open, s.id)
+	}
+	if s.gone != nil {
+		s.gone.Stop()
+	}
+	s.all.mu.Unlock()
+	s.Leave()
+}
+
+func (s *Screen) expire() {
+	s.all.mu.Lock()
+	if len(s.eyes) > 0 || s.all.open[s.id] != s {
+		s.all.mu.Unlock()
+		return
+	}
+	delete(s.all.open, s.id)
+	s.all.mu.Unlock()
+	s.Close()
+}
+
+func (s *Screens) Watched(run string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, screen := range s.open {
+		if screen.run == run && len(screen.eyes) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Screens) Tell(msg Msg) {
+	s.mu.Lock()
+	all := make([]*Screen, 0, len(s.open))
+	for _, screen := range s.open {
+		all = append(all, screen)
+	}
+	s.mu.Unlock()
+	for _, screen := range all {
+		screen.Send(msg)
+	}
+}
+
+func (s *Screens) Close() {
+	s.mu.Lock()
+	all := s.open
+	s.open = map[string]*Screen{}
+	for _, screen := range all {
+		if screen.gone != nil {
+			screen.gone.Stop()
+		}
+	}
+	s.mu.Unlock()
+	for _, screen := range all {
+		screen.Close()
+	}
+}
+
+type Backend interface {
+	StartRun(ctx context.Context, task core.Task) (Runner, error)
+	Models(ctx context.Context) ([]core.Model, error)
+	Quota(ctx context.Context, models []string, fresh bool) ([]core.Quota, error)
+	ProviderQuota(ctx context.Context, provider, account string, fresh bool) (core.ProviderQuota, error)
+	UseAccount(provider, account string) error
+	Accounts() map[string]string
+	ContextWindow(model string) int64
+	Live() []core.State
+	Attach(ctx context.Context, runID string) (Runner, error)
+	Stored(cwd string, all bool) []core.StoredRun
+	Restore(ctx context.Context, runID string) (Runner, error)
+}
+
+type Stream interface {
+	Events() <-chan core.Event
+	Unsubscribe()
+}
+
+type Runner interface {
+	ID() string
+	SetTitle(title string)
+	Attach() ([]core.Event, Stream)
+	FollowUp(ctx context.Context, text string) error
+	SteerWith(ctx context.Context, text string, with core.Attached) error
+	FollowUpWith(ctx context.Context, text string, with core.Attached) error
+	ClearQueue(ctx context.Context) (core.Queue, error)
+	Abort(ctx context.Context) error
+	RespondPermission(requestID, optionID string) error
+	RespondUI(id, value string, ok bool) error
+	SetModel(ctx context.Context, model string) error
+	Unpin(ctx context.Context) error
+	SetEffort(ctx context.Context, effort string) error
+	State() core.State
+	Activity() core.Activity
+	Checkpoint() core.Checkpoint
+	Close(ctx context.Context) error
+}
+
+type coreBackend struct{ *core.Core }
+
+func CoreBackend(c *core.Core) Backend { return coreBackend{c} }
+
+type coreRun struct{ *core.Run }
+
+func (r coreRun) Attach() ([]core.Event, Stream) {
+	events, sub := r.Run.Attach()
+	return events, sub
+}
+
+func ran(run *core.Run, err error) (Runner, error) {
+	if err != nil {
+		return nil, err
+	}
+	return coreRun{run}, nil
+}
+
+func (b coreBackend) StartRun(ctx context.Context, task core.Task) (Runner, error) {
+	return ran(b.Core.StartRun(context.WithoutCancel(ctx), task))
+}
+
+func (b coreBackend) Live() []core.State {
+	var out []core.State
+	for _, run := range b.Runs() {
+		out = append(out, run.State())
+	}
+	return out
+}
+
+func (b coreBackend) Attach(ctx context.Context, runID string) (Runner, error) {
+	if run, err := b.Run(runID); err == nil {
+		return coreRun{run}, nil
+	}
+	return b.Restore(ctx, runID)
+}
+
+func (b coreBackend) Restore(ctx context.Context, runID string) (Runner, error) {
+	return ran(b.Core.Restore(context.WithoutCancel(ctx), runID))
+}
+
+func (b coreBackend) Stored(cwd string, all bool) []core.StoredRun {
+	runs, err := b.StoredRuns()
+	if err != nil {
+		return nil
+	}
+	runs = slices.DeleteFunc(runs, func(r core.StoredRun) bool {
+		_, err := b.Run(r.ID)
+		return err == nil || !all && r.Info.Cwd != cwd
+	})
+	slices.SortFunc(runs, func(x, y core.StoredRun) int { return cmp.Compare(y.Updated.UnixNano(), x.Updated.UnixNano()) })
+	return runs
+}
+
+func filesOf(files []view.File) (core.Attached, error) {
+	var out core.Attached
+	for _, file := range files {
+		switch {
+		case file.Path != "":
+			out.Files = append(out.Files, core.Attachment{Label: file.Label, Path: file.Path})
+		case strings.HasPrefix(file.Type, "image/"):
+			img, err := llm.PrepareImage(file.Data)
+			if err != nil {
+				return out, fmt.Errorf("%s: %w", file.Name, err)
+			}
+			out.Images = append(out.Images, img)
+		case utf8.Valid(file.Data):
+			out.Files = append(out.Files, core.Attachment{Label: file.Label, Name: file.Name, Content: string(file.Data)})
+		default:
+			return out, fmt.Errorf("%s is neither text nor an image, and it is not on the daemon's machine", file.Name)
+		}
+	}
+	return out, nil
+}

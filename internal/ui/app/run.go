@@ -1,16 +1,28 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/toolview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -414,18 +426,7 @@ type actionErrMsg struct {
 
 // MetricsSource is the read side of the metrics collector the metrics page
 // renders, plus the stored runs it can replay from disk.
-type MetricsSource interface {
-	Snapshot() metrics.MetricsSnapshot
-	RunSnapshot(runID string) (metrics.ScopeSnapshot, bool)
-	SessionSnapshot(sessionID string) (metrics.ScopeSnapshot, bool)
-	RunIDs() []string
-	SessionIDs() []string
-	Events(scope metrics.CallScope) []metrics.Envelope
-	StoredRuns() ([]string, error)
-	ReadRunMetrics(runID string) ([]metrics.Envelope, error)
-	// MetricHistory is every project's metrics since since, for insights.
-	MetricHistory(since time.Time) ([]metrics.Envelope, error)
-}
+type MetricsSource = pages.MetricsSource
 
 type coreMetrics struct {
 	core *core.Core
@@ -554,4 +555,395 @@ func (a *App) onRun(op string, do func(ctx context.Context, run Runner) error) C
 		}
 		return redrawMsg{}
 	}
+}
+
+const (
+	savedBlockLimit = 300
+	inUseSuffix     = " (open)"
+)
+
+type savedBlock struct {
+	Kind  string               `json:"kind"`
+	Text  string               `json:"text,omitempty"`
+	Level string               `json:"level,omitempty"`
+	Model string               `json:"model,omitempty"`
+	Tool  *toolview.ToolCall   `json:"tool,omitempty"`
+	Plan  []toolview.PlanEntry `json:"plan,omitempty"`
+}
+
+type savedCheckpoint struct {
+	Checkpoint core.Checkpoint `json:"checkpoint"`
+	Model      string          `json:"model,omitempty"`
+	Effort     string          `json:"effort,omitempty"`
+	Pinned     string          `json:"pinned,omitempty"`
+}
+
+func (a *App) takePickPrompt() string {
+	prompt := a.pickPrompt
+	a.pickPrompt = ""
+	return prompt
+}
+
+func (a *App) initialResume() Cmd {
+	if a.opts.Run != "" {
+		return a.restoreRunID(a.opts.Run)
+	}
+	if a.opts.Resume {
+		a.openResumeSelector(false)
+		return nil
+	}
+	if !a.opts.Continue {
+		return nil
+	}
+	if live := a.liveRuns(a.opts.Cwd, false); len(live) > 0 {
+		return a.attachRun(live[0].RunID)
+	}
+	if stored := a.storedRuns(a.opts.Cwd, false); len(stored) > 0 {
+		return a.restoreRun(stored[0])
+	}
+	if a.opts.Sessions != nil {
+		latest, err := a.opts.Sessions.Latest(a.opts.Cwd)
+		if err != nil {
+			a.notice("error", "resume: "+err.Error())
+			return nil
+		}
+		if latest != nil {
+			return a.resumeFrom(latest.Path)
+		}
+	}
+	a.notice("info", "no previous session; starting new")
+	return nil
+}
+
+func readSession(path string) (sessions.Log, error) {
+	journal, log, err := sessions.Open(path)
+	if err != nil {
+		return log, err
+	}
+	return log, journal.Close(log.Clean)
+}
+
+func (a *App) resumeFrom(path string) Cmd {
+	if a.opts.Sessions == nil {
+		return nil
+	}
+	log, err := readSession(path)
+	if err != nil {
+		if errors.Is(err, sessions.ErrInUse) {
+			err = errors.New("the session is open in another endmin-cli")
+		}
+		a.notice("error", "resume: "+err.Error())
+		return nil
+	}
+	if cwd := log.Header.Cwd; cwd != "" {
+		if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
+			a.notice("error", "the session's folder is gone: "+cwd)
+			return nil
+		}
+	}
+	var saved savedCheckpoint
+	if len(log.Checkpoint) > 0 {
+		if err := json.Unmarshal(log.Checkpoint, &saved); err != nil {
+			a.notice("warning", "session checkpoint ignored: "+err.Error())
+			saved = savedCheckpoint{}
+		}
+	}
+	closeCmd := a.closeRunCmd()
+	a.resetSession()
+	a.tr.Clear()
+	a.enter(log.Header.Cwd, log.Header.AddDirs)
+	a.sessionName, a.pendingName = log.Header.Title, log.Header.Title
+	a.draft = draftModels{pin: cmp.Or(a.opts.Pin, saved.Pinned), effort: cmp.Or(saved.Effort, a.draft.effort), model: saved.Model}
+	a.opts.Pin = ""
+	a.restoreBlocks(log.Blocks, path)
+	a.workflowPick = core.NormalizeType(saved.Checkpoint.WorkflowType)
+	return Batch(closeCmd, a.startTask(core.Task{
+		Cwd: a.opts.Cwd, AddDirs: a.opts.AddDirs, Model: a.draft.model, Pin: a.draft.pin, Effort: a.draft.effort,
+		Resume: &core.Resume{
+			SessionID: saved.Checkpoint.SessionID, Entries: saved.Checkpoint.Entries,
+			Interrupted: log.Interrupted, WorkflowType: saved.Checkpoint.WorkflowType,
+		},
+	}), a.loadFiles())
+}
+
+func (a *App) restoreBlocks(raws []json.RawMessage, path string) {
+	if skipped := len(raws) - savedBlockLimit; skipped > 0 {
+		a.tr.PushNotice("", fmt.Sprintf("… %d earlier blocks in %s", skipped, path))
+		raws = raws[skipped:]
+	}
+	primary := a.modelStatus().Primary
+	for _, raw := range raws {
+		var saved savedBlock
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			continue
+		}
+		a.tr.SetModelContext(saved.Model, primary)
+		switch saved.Kind {
+		case "user":
+			a.tr.PushUser(saved.Text)
+		case "assistant":
+			a.tr.PushAssistant(saved.Text)
+		case "thinking":
+			a.tr.AppendThinking(saved.Text)
+		case "tool":
+			if saved.Tool != nil {
+				a.tr.ApplyTool(*saved.Tool, time.Time{})
+			}
+		case "plan":
+			a.tr.ApplyPlan(saved.Plan)
+		default:
+			if name, ok := strings.CutPrefix(saved.Text, "── Stage: "); ok {
+				a.tr.PushBanner(name)
+			} else {
+				a.tr.PushNotice(saved.Level, saved.Text)
+			}
+		}
+		a.tr.FinishTurn()
+	}
+	a.tr.EndUnfinished(a.currentTime())
+	status := a.modelStatus()
+	a.logModel = status.Current
+	a.tr.SetModelContext(status.Current, status.Primary)
+}
+
+func (a *App) resetSession() {
+	a.closeDone()
+	a.ctx, a.cancel = context.WithCancel(a.parent)
+	a.gen++
+	a.forgetRun()
+	a.pick, a.askSpec = pickState{}, askHooks{}
+	a.overlay.Clear()
+	a.permPrompt, a.prompts, a.uiActive = nil, nil, nil
+	a.statuses, a.widgets = map[string]string{}, map[string][]string{}
+	a.resetWorkflow()
+	a.sessionName, a.pendingName = "", ""
+	a.resetAccounts()
+	a.invalidateSkills()
+}
+
+func (a *App) resetAccounts() {
+	var errs []error
+	if a.opts.Backend == nil {
+		return
+	}
+	for _, provider := range slices.Sorted(maps.Keys(a.opts.Backend.Accounts())) {
+		if err := a.useBackendAccount(provider, ""); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		a.notice(levelError, accountsPrefix+err.Error())
+	}
+}
+
+func (a *App) openResumeSelector(all bool) {
+	var infos []sessions.Info
+	if a.opts.Sessions != nil {
+		var err error
+		if infos, err = a.opts.Sessions.List(a.opts.Cwd, all); err != nil {
+			a.notice("error", "resume: "+err.Error())
+			return
+		}
+	}
+	live, stored := a.liveRuns(a.opts.Cwd, all), a.storedRuns(a.opts.Cwd, all)
+	items := make([]overlay.DialogItem, 0, len(live)+len(stored)+len(infos))
+	for _, state := range live {
+		items = append(items, overlay.DialogItem{ID: liveRunPrefix + state.RunID, Label: liveRunLabel(state)})
+	}
+	for _, run := range stored {
+		items = append(items, overlay.DialogItem{ID: storedRunPrefix + run.ID, Label: storedRunLabel(run)})
+	}
+	for _, info := range infos {
+		label := sessionLabel(info)
+		if info.InUse {
+			label += inUseSuffix
+		}
+		items = append(items, overlay.DialogItem{ID: info.Path, Label: label})
+	}
+	if len(items) == 0 && !all {
+		a.notice("info", "no sessions")
+		return
+	}
+	title := "Resume session"
+	if all {
+		title += " " + everywhere
+	}
+	a.overlay.Clear()
+	a.overlay.Push(overlay.NewSelector(dialogResume, title, items, true))
+}
+
+const everywhere = "(all folders)"
+
+func (a *App) toggleResumeScope() {
+	if sel := a.topSelector(); sel != nil {
+		a.openResumeSelector(!strings.HasSuffix(sel.Title(), everywhere))
+	}
+}
+
+func sessionLabel(info sessions.Info) string {
+	title := strings.TrimSpace(info.Title)
+	if title == "" {
+		title = "untitled"
+	}
+	return strings.Join([]string{title, relativeTime(info.Modified), info.Cwd}, " · ")
+}
+
+func relativeTime(at time.Time) string {
+	if at.IsZero() {
+		return "unknown"
+	}
+	elapsed := time.Since(at)
+	switch {
+	case elapsed < time.Minute:
+		return "just now"
+	case elapsed < time.Hour:
+		return fmt.Sprintf("%dm ago", int(elapsed.Minutes()))
+	case elapsed < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(elapsed.Hours()))
+	default:
+		return fmt.Sprintf("%dd ago", int(elapsed.Hours()/24))
+	}
+}
+
+type queueRestoredMsg struct{ queue core.Queue }
+
+func (a *App) applyQueue(q core.Queue) {
+	a.pending = nil
+	for _, text := range q.Steering {
+		a.pending = append(a.pending, pendingInput{text: text, kind: pendingSteer})
+	}
+	for _, text := range q.FollowUp {
+		a.pending = append(a.pending, pendingInput{text: text, kind: pendingFollow})
+	}
+}
+
+func (a *App) restoreQueue(q core.Queue) {
+	a.pending = nil
+	if text := q.Text(); text != "" {
+		a.effect(view.Draft, "before", text)
+	}
+}
+
+func (a *App) clearQueueCmd() Cmd {
+	run, ctx := a.run, a.ctx
+	if run == nil {
+		var q core.Queue
+		for _, item := range a.pending {
+			q.FollowUp = append(q.FollowUp, item.text)
+		}
+		return func() Msg { return queueRestoredMsg{queue: q} }
+	}
+	return func() Msg {
+		q, err := run.ClearQueue(ctx)
+		if err != nil {
+			return actionErrMsg{op: "restore queue", err: err}
+		}
+		return queueRestoredMsg{queue: q}
+	}
+}
+
+const liveRunPrefix = "run:"
+
+const runLabelRunes = 60
+
+func (a *App) liveRuns(cwd string, all bool) []core.State {
+	attacher := a.opts.Backend
+	var current string
+	if a.run != nil {
+		current = a.run.State().RunID
+	}
+	var out []core.State
+	for _, state := range attacher.Live() {
+		if state.Status == core.StatusClosed || state.RunID == current {
+			continue
+		}
+		if !all && state.Info.Cwd != cwd {
+			continue
+		}
+		out = append(out, state)
+	}
+	slices.SortFunc(out, func(x, y core.State) int { return y.Info.Started.Compare(x.Info.Started) })
+	return out
+}
+
+func liveRunLabel(state core.State) string {
+	status := "running"
+	switch {
+	case state.Activity.WaitingForUser:
+		status = "waiting for you"
+	case !state.Activity.Busy:
+		status = "idle"
+	}
+	title := strings.TrimSpace(base.FirstLine(state.Info.Text))
+	if title == "" {
+		title = "untitled"
+	}
+	return strings.Join([]string{"● " + status, base.ClipRunes(title, runLabelRunes), relativeTime(state.Info.Started), state.Info.Cwd}, " · ")
+}
+
+const storedRunPrefix = "saved:"
+
+func (a *App) storedRuns(cwd string, all bool) []core.StoredRun {
+	attacher := a.opts.Backend
+	return attacher.Stored(cwd, all)
+}
+
+func storedRunLabel(run core.StoredRun) string {
+	title := strings.TrimSpace(run.Title)
+	if title == "" {
+		title = strings.TrimSpace(base.FirstLine(run.Info.Text))
+	}
+	if title == "" {
+		title = "untitled"
+	}
+	return strings.Join([]string{base.ClipRunes(title, runLabelRunes), relativeTime(run.Updated), run.Info.Cwd}, " · ")
+}
+
+func (a *App) restoreRunID(runID string) Cmd {
+	for _, run := range a.storedRuns(a.opts.Cwd, true) {
+		if run.ID == runID {
+			return a.restoreRun(run)
+		}
+	}
+	return a.restoreRun(core.StoredRun{ID: runID})
+}
+
+func (a *App) restoreRun(run core.StoredRun) Cmd {
+	attacher := a.opts.Backend
+	return a.followRun(run.Info, run.Title, func(ctx context.Context) (Runner, error) {
+		return attacher.Restore(ctx, run.ID)
+	})
+}
+
+func (a *App) attachRun(runID string) Cmd {
+	attacher := a.opts.Backend
+	var runInfo core.RunInfo
+	for _, state := range attacher.Live() {
+		if state.RunID == runID {
+			runInfo = state.Info
+		}
+	}
+	return a.followRun(runInfo, "", func(ctx context.Context) (Runner, error) {
+		return attacher.Attach(ctx, runID)
+	})
+}
+
+func (a *App) followRun(info core.RunInfo, title string, open func(context.Context) (Runner, error)) Cmd {
+	a.resetSession()
+	a.tr.Clear()
+	a.enter(info.Cwd, info.AddDirs)
+	a.sessionName = title
+	if text := strings.TrimSpace(info.Text); text != "" {
+		a.tr.PushUser(text)
+	}
+	a.startPend = true
+	ctx, gen := a.ctx, a.gen
+	attach := func() Msg {
+		run, err := open(ctx)
+		if err != nil {
+			return runErrMsg{err: err, gen: gen}
+		}
+		return started(run, gen)
+	}
+	return attach
 }

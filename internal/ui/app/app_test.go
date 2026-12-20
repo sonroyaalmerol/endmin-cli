@@ -14,6 +14,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/chatlog"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/toolview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -139,6 +141,29 @@ func (h *hands) sees(words ...string) {
 	}
 }
 
+func renderNodes(nodes []view.Node) string {
+	var b strings.Builder
+	var walk func([]view.Node)
+	walk = func(nodes []view.Node) {
+		for _, n := range nodes {
+			b.WriteString(n.Label + " " + n.Text)
+			for _, span := range n.Spans {
+				b.WriteString(span.Text)
+			}
+			b.WriteString("\n")
+			for _, row := range n.Rows {
+				for _, c := range row {
+					b.WriteString(c.Text + " ")
+				}
+				b.WriteString("\n")
+			}
+			walk(n.Children)
+		}
+	}
+	walk(nodes)
+	return b.String()
+}
+
 func (h *hands) foot() string {
 	return renderNodes(h.scr.Slots[view.Foot])
 }
@@ -194,7 +219,7 @@ func TestInterruptingGivesTheQueueBack(t *testing.T) {
 }
 
 func permission(id string, kinds ...string) permissionPromptData {
-	p := permissionPromptData{RequestID: id, ToolCall: ToolCall{Title: "rm " + id}}
+	p := permissionPromptData{RequestID: id, ToolCall: toolview.ToolCall{Title: "rm " + id}}
 	for _, kind := range kinds {
 		p.Options = append(p.Options, permissionOptionData{OptionID: "o-" + kind, Name: kind, Kind: kind})
 	}
@@ -509,7 +534,7 @@ func TestWorkersKeepToTheirOwnBlock(t *testing.T) {
 	step("b", workerActivityData{Done: true, Summary: "all good"})
 	log := h.scr.Slots[view.Log]
 	a, b := log[len(log)-2], log[len(log)-1]
-	if a.State != view.Running || a.Detail != "1 tool use" || len(a.Children) != maxSteps || a.Children[maxSteps-1].Text != "step 99" {
+	if a.State != view.Running || a.Detail != "1 tool use" || len(a.Children) != chatlog.MaxSteps || a.Children[chatlog.MaxSteps-1].Text != "step 99" {
 		t.Errorf("a = %q %q with %d steps", a.State, a.Detail, len(a.Children))
 	}
 	if b.State != view.Done || b.Text != "all good" || len(b.Children) != 1 {

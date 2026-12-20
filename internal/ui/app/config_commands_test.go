@@ -3,6 +3,8 @@ package app
 import (
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
 )
 
 func TestSettingItemTagsAndDoc(t *testing.T) {
@@ -11,7 +13,7 @@ func TestSettingItemTagsAndDoc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]DialogItem{}
+	seen := map[string]overlay.DialogItem{}
 	for _, entry := range entries {
 		seen[entry.Key] = settingItem(entry)
 	}

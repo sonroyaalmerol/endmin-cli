@@ -3,6 +3,8 @@ package app
 import (
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/chatlog"
 )
 
 func BenchmarkUnchangedPaint(b *testing.B) {
@@ -34,7 +36,7 @@ func BenchmarkFullLog(b *testing.B) {
 	var s screen
 	s.init()
 	log := NewLog(s.patch)
-	for range maxLog {
+	for range chatlog.MaxLog {
 		log.PushUser("hi")
 	}
 	s.take()

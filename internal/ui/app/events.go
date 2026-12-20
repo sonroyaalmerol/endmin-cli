@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -12,6 +13,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/chatlog"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/toolview"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -135,7 +140,7 @@ func agentNotice(label string, value agentFallbackData) string {
 
 func policyNotice(value policyViolationData) string {
 	text := "policy violation"
-	if title := ToolTitle(value.ToolCall); title != "" {
+	if title := toolview.ToolTitle(value.ToolCall); title != "" {
 		text += ": " + title
 	}
 	if value.Reason != "" {
@@ -195,7 +200,7 @@ func (a *App) handleEvent(ev core.Event) {
 	if value, ok := payload.(core.ToolImagesData); ok && ev.Type == eventToolImages {
 		for _, sent := range value.Images {
 			if img, err := llm.DecodeImage(sent.MediaType, sent.Data); err == nil {
-				a.tr.PushImage(img, "from "+value.Tool)
+				a.tr.PushNode(view.Node{Kind: view.Image, Label: "from " + value.Tool, Lang: img.MediaType, Data: img.Data})
 			}
 		}
 	}
@@ -405,9 +410,9 @@ type userMessageData struct {
 	Kind string `json:"kind"`
 }
 
-type contentBlockData = ContentBlock
+type contentBlockData = toolview.ContentBlock
 
-type toolCallData = ToolCall
+type toolCallData = toolview.ToolCall
 
 type textChunkData struct {
 	Content contentBlockData `json:"content"`
@@ -438,7 +443,7 @@ type errorData struct {
 	Message string `json:"message"`
 }
 
-type planEntryData = PlanEntry
+type planEntryData = toolview.PlanEntry
 
 type planData struct {
 	Entries []planEntryData `json:"entries"`
@@ -509,19 +514,7 @@ type statusData struct {
 	Text string `json:"text"`
 }
 
-// workerActivityData is one live step of a worker run.
-type workerActivityData struct {
-	Worker  string `json:"worker"`
-	Label   string `json:"label"`
-	Model   string `json:"model"`
-	Done    bool   `json:"done"`
-	Summary string `json:"summary"`
-	Kind    string `json:"kind"`
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Text    string `json:"text"`
-	Failed  bool   `json:"failed"`
-}
+type workerActivityData = chatlog.WorkerActivity
 
 type widgetData struct {
 	Key   string   `json:"key"`
@@ -605,7 +598,7 @@ func decode(ev core.Event) any {
 	switch data := ev.Data.(type) {
 	case agent.TextChunk:
 		if ev.Type == eventMessageChunk || ev.Type == eventThoughtChunk {
-			return textChunkData{Content: ContentBlock{Type: data.Content.Type, Text: data.Content.Text}}
+			return textChunkData{Content: toolview.ContentBlock{Type: data.Content.Type, Text: data.Content.Text}}
 		}
 	case agent.TurnStart:
 		if ev.Type == eventTurnStart {
@@ -846,18 +839,18 @@ func convertToolCall(src acp.ToolCallUpdate) toolCallData {
 		Status:     src.Status,
 	}
 	if len(src.Content) > 0 {
-		out.Content = make([]ToolContent, len(src.Content))
+		out.Content = make([]toolview.ToolContent, len(src.Content))
 		for i, item := range src.Content {
-			var content *ContentBlock
+			var content *toolview.ContentBlock
 			if item.Content != nil {
-				content = &ContentBlock{Type: item.Content.Type, Text: item.Content.Text}
+				content = &toolview.ContentBlock{Type: item.Content.Type, Text: item.Content.Text}
 			}
 			var oldText *string
 			if item.OldText != nil {
 				value := *item.OldText
 				oldText = &value
 			}
-			out.Content[i] = ToolContent{
+			out.Content[i] = toolview.ToolContent{
 				Type:    item.Type,
 				Content: content,
 				Path:    item.Path,
@@ -867,14 +860,14 @@ func convertToolCall(src acp.ToolCallUpdate) toolCallData {
 		}
 	}
 	if len(src.Locations) > 0 {
-		out.Locations = make([]ToolLocation, len(src.Locations))
+		out.Locations = make([]toolview.ToolLocation, len(src.Locations))
 		for i, location := range src.Locations {
 			var line *int
 			if location.Line != nil {
 				value := *location.Line
 				line = &value
 			}
-			out.Locations[i] = ToolLocation{Path: location.Path, Line: line}
+			out.Locations[i] = toolview.ToolLocation{Path: location.Path, Line: line}
 		}
 	}
 	if len(src.RawInput) > 0 {
@@ -892,4 +885,93 @@ func decodeInto[T any](raw []byte, fallback rawEventData) any {
 		return fallback
 	}
 	return out
+}
+
+const (
+	dialogWorkflow      = "workflow"
+	workflowTitle       = "Switch to which workflow?"
+	workflowMark        = "◆ "
+	workflowPickedFmt   = "The next message starts in the %s workflow."
+	switchWorkflowSlash = "/" + core.CmdSwitchWorkflow
+	switchWorkflowDesc  = "switch between workflows, such as coding and ops"
+	secretsSlash        = "/" + core.CmdSecrets
+	secretsDesc         = "review what is hidden from the models and change it"
+	instructionsSlash   = "/" + core.CmdInstructions
+	instructionsDesc    = "edit your standing instructions, or whether this repository's own are followed"
+	memorySlash         = "/" + core.CmdMemory
+	memoryDesc          = "see what the models remember, and remove it"
+	skillsSlash         = "/" + core.CmdSkills
+	skillsDesc          = "add skills from GitHub, update or remove them"
+	undoSlash           = "/" + core.CmdUndo
+	undoDesc            = "undo the file changes made for your last message"
+	redoSlash           = "/" + core.CmdRedo
+	redoDesc            = "bring back what /undo undid"
+	changesSlash        = "/" + core.CmdChanges
+	changesDesc         = "show the file changes made for your last message"
+	awaySlash           = "/" + core.CmdAway
+	awayDesc            = "leave: the model answers for you until you run it again"
+	gitInitSlash        = "/" + core.CmdGitInit
+	gitInitDesc         = "make this folder a Git repository, with the history recorded so far"
+	opsWorkflow         = "ops"
+)
+
+type workflowUpdateData = core.WorkflowInfo
+
+func (a *App) applyWorkflow(info workflowUpdateData) {
+	if info.Name != a.widgetsOf {
+		a.statuses = map[string]string{}
+		a.widgets = map[string][]string{}
+	}
+	a.widgetsOf = info.Name
+}
+
+func (a *App) resetWorkflow() {
+	a.workflowPick = ""
+}
+
+func (a *App) workflowName() string {
+	if a.run != nil {
+		if name := a.activity().Workflow; name != "" {
+			return name
+		}
+	}
+	return cmp.Or(a.workflowPick, core.NormalizeType(a.settingValue("default.workflow")))
+}
+
+func (a *App) stage() string {
+	if a.run == nil {
+		return ""
+	}
+	return a.activity().Stage
+}
+
+func (a *App) pickWorkflow(name string) Cmd {
+	if name == "" {
+		types := core.Types()
+		items := make([]overlay.DialogItem, 0, len(types))
+		for _, t := range types {
+			items = append(items, overlay.DialogItem{ID: t.Name, Label: core.TypeLabel(t, a.workflowName())})
+		}
+		sel := overlay.NewSelector(dialogWorkflow, questionTitle, items, false)
+		sel.SetBody(workflowTitle)
+		sel.SetNumbered(true)
+		a.overlay.Push(sel)
+		sel.SetCursorID(a.workflowName())
+		return nil
+	}
+	t, err := core.LookupType(name)
+	if err != nil {
+		a.notice("error", err.Error())
+		return nil
+	}
+	a.workflowPick = t.Name
+	a.notice("info", fmt.Sprintf(workflowPickedFmt, t.Title))
+	return nil
+}
+
+func workflowTitleOf(name string) string {
+	if t, err := core.LookupType(name); err == nil {
+		return t.Title
+	}
+	return name
 }

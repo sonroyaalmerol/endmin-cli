@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -113,15 +114,15 @@ func TestTheUsagePageMarksTheAccountInUseNow(t *testing.T) {
 		page = h.usagePage
 	}
 	inUse := h.usageInUse()
-	if !slices.ContainsFunc(page.entries, func(e *usageEntry) bool { return e.provider == "test" && inUse(e) }) {
+	if !slices.ContainsFunc(page.Entries, func(e *pages.UsageEntry) bool { return e.Provider == "test" && inUse(e) }) {
 		t.Fatal("the provider in use is not marked")
 	}
 	if err := h.run.SetModel(t.Context(), "other/x"); err != nil {
 		t.Fatal(err)
 	}
 	inUse = h.usageInUse()
-	if slices.ContainsFunc(page.entries, func(e *usageEntry) bool { return e.provider == "test" && inUse(e) }) ||
-		!slices.ContainsFunc(page.entries, func(e *usageEntry) bool { return e.provider == "other" && inUse(e) }) {
+	if slices.ContainsFunc(page.Entries, func(e *pages.UsageEntry) bool { return e.Provider == "test" && inUse(e) }) ||
+		!slices.ContainsFunc(page.Entries, func(e *pages.UsageEntry) bool { return e.Provider == "other" && inUse(e) }) {
 		t.Fatal("the mark did not move with the model")
 	}
 }
