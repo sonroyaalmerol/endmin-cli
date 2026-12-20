@@ -36,3 +36,19 @@ func GetProgram(ctx context.Context, program string, err error) (again bool, _ e
 	}
 	return true, nil
 }
+
+// EnsureProgram resolves a runner without executing any project code.
+func EnsureProgram(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := exec.LookPath(name)
+	if err == nil {
+		return nil
+	}
+	if again, err := GetProgram(ctx, name, err); !again {
+		return err
+	}
+	_, err = exec.LookPath(name)
+	return err
+}

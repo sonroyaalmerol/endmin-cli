@@ -40,12 +40,6 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	if capBytes <= 0 {
 		capBytes = DefaultCap
 	}
-	runCtx := ctx
-	if timeout > 0 {
-		var cancel context.CancelFunc
-		runCtx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
 	stdout := &CapWriter{Limit: capBytes}
 	stderr := &CapWriter{Limit: capBytes}
 	actual, err := sandbox.CommandArgs(ctx, dir, argv)
@@ -56,13 +50,16 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	// program is missing. Resolve bare program names before crossing that
 	// boundary so the host's installer still gets its one chance.
 	if len(actual) != len(argv) && filepath.Base(argv[0]) == argv[0] {
-		if _, lookupErr := exec.LookPath(argv[0]); errors.Is(lookupErr, exec.ErrNotFound) {
-			again, getErr := base.GetProgram(ctx, argv[0], lookupErr)
-			if !again {
-				return RunResult{}, getErr
-			}
-			return RunCommandInput(base.WithProgramGetter(ctx, nil), dir, argv, env, timeout, capBytes, input)
+		if err := base.EnsureProgram(ctx, argv[0]); err != nil {
+			return RunResult{}, err
 		}
+	}
+	// Installation and approval time do not consume the command timeout.
+	runCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
 	cmd := exec.CommandContext(runCtx, actual[0], actual[1:]...)
 	if input != nil {
