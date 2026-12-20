@@ -66,9 +66,8 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 		cmd.Stdin = bytes.NewReader(input)
 	}
 	cmd.Dir = dir
-	if env != nil {
-		cmd.Env = env
-	}
+	var marker string
+	cmd.Env, marker = Mark(env)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	PrepareCmd(cmd)
@@ -98,6 +97,7 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	treeMu.Lock()
 	tree = attached
 	treeMu.Unlock()
+	KillLeftovers(cmd.Process.Pid, marker)
 	runErr := cmd.Wait()
 	treeErr := errors.Join(base.IgnoreClosed(attachErr), tree.Close())
 	result := RunResult{
