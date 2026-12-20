@@ -1,0 +1,114 @@
+package coding
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+)
+
+type PlanParams struct {
+	From  int    `json:"from,omitempty"`
+	Notes string `json:"notes,omitempty"`
+	RunID string `json:"runId,omitempty"`
+}
+
+type passVerdict int
+
+const (
+	passApproved passVerdict = iota
+	passChanges
+	passWaiting
+)
+
+func (e *Engine) passVerdict(runID string) (passVerdict, string) {
+	saved, err := e.store.ReadState(runID)
+	switch {
+	case err != nil:
+		return passWaiting, ""
+	case saved.PassReviewPending == "":
+		return passApproved, ""
+	case strings.HasPrefix(saved.PassReviewPending, fmt.Sprintf(PassReviewChangesFmt, ToolImplementWorkerName)):
+		return passChanges, saved.PassReviewPending
+	}
+	return passWaiting, saved.PassReviewPending
+}
+
+func (e *Engine) implementPlan(ctx context.Context, p PlanParams, onUpdate adapter.Update) (adapter.ToolResult, error) {
+	if p.RunID == "" {
+		return adapter.ToolResult{}, errors.New(ErrImplementPlanStage)
+	}
+	plan, err := e.store.ReadFile(filepath.Join(e.store.RunDir(p.RunID), "03_plan", "output", "plan.md"))
+	if err != nil {
+		return adapter.ToolResult{IsError: true, Text: PlanNoStepsText}, nil
+	}
+	steps := specpkg.Steps(string(plan))
+	if len(steps) == 0 {
+		return adapter.ToolResult{IsError: true, Text: PlanNoStepsText}, nil
+	}
+	from := max(p.From, 1)
+	if from > len(steps) {
+		return adapter.ToolResult{IsError: true, Text: fmt.Sprintf(PlanFromFmt, from, len(steps))}, nil
+	}
+	var done []string
+	for n := from; n <= len(steps); n++ {
+		line, stop, err := e.planStep(ctx, p, n, len(steps), steps[n-1], onUpdate)
+		if err != nil {
+			return adapter.ToolResult{}, err
+		}
+		if stop != "" {
+			return adapter.ToolResult{Text: planSummary(done) + fmt.Sprintf(PlanStoppedFmt, n, len(steps), stop, n+1)}, nil
+		}
+		done = append(done, line)
+	}
+	return adapter.ToolResult{Text: planSummary(done) + PlanDoneText}, nil
+}
+
+// planStep runs one plan step and the fixes its reviews ask for. It returns
+// the step's line when a review approved it, or why it stopped.
+func (e *Engine) planStep(ctx context.Context, p PlanParams, n, total int, step string, onUpdate adapter.Update) (string, string, error) {
+	prompt := fmt.Sprintf(PlanStepFmt, n, total, step)
+	if notes := strings.TrimSpace(p.Notes); notes != "" {
+		prompt += fmt.Sprintf(PlanNotesFmt, notes)
+	}
+	var changed []string
+	for pass := 1; ; pass++ {
+		if reason := e.reserveImplementCall(p.RunID); reason != "" {
+			return "", reason, nil
+		}
+		res, files, err := e.implementPass(ctx, ImplementParams{Prompt: prompt, RunID: p.RunID}, onUpdate)
+		if err != nil {
+			return "", "", err
+		}
+		changed = mergeSorted(changed, files)
+		if res.IsError {
+			return "", res.Text, nil
+		}
+		verdict, findings := e.passVerdict(p.RunID)
+		switch verdict {
+		case passApproved:
+			report, _ := res.Details[detailArtifactKey].(string)
+			return fmt.Sprintf(PlanStepDoneFmt, n, total, pass, report, strings.Join(changed, ", ")), "", nil
+		case passChanges:
+			if pass > maxStepFixes {
+				return "", res.Text, nil
+			}
+			prompt = fmt.Sprintf(PlanFixFmt, n, total, step, findings)
+		default:
+			return "", res.Text, nil
+		}
+	}
+}
+
+func planSummary(done []string) string {
+	if len(done) == 0 {
+		return ""
+	}
+	return strings.Join(done, "\n") + "\n\n"
+}
+
+const maxStepFixes = 2

@@ -374,27 +374,19 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 				p.RunID = marker.ID
 			}
 		}
-		var baseline error
-		if p.RunID != "" {
-			baseline = e.beginRun(ctx, p.RunID)
-		}
-		pass := e.watchPass(ctx, p.RunID)
-		res, err := e.impl.Execute(ctx, p, onUpdate)
-		changed := pass.done(ctx)
-		if err == nil && baseline != nil {
-			res.Text += fmt.Sprintf(baselineFailedFmt, baseline)
-		}
-		if err == nil && p.RunID != "" {
-			res.Text += e.checkPlanned(ctx, p.RunID)
-		}
-		if err == nil && !res.IsError {
-			err = e.reviewPass(ctx, p.RunID, p.Prompt, changed, &res, onUpdate)
-			res.Text += passChanged(changed)
-		}
-		if calls, ok := e.recordImplementResult(p.RunID, res, err); ok && err == nil {
-			res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)
-		}
+		res, _, err := e.implementPass(ctx, p, onUpdate)
 		return res, err
+	case ToolImplementPlanName:
+		var p PlanParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return adapter.ToolResult{}, err
+		}
+		if p.RunID == "" {
+			if marker, live := e.liveMarker(); live {
+				p.RunID = marker.ID
+			}
+		}
+		return e.implementPlan(ctx, p, onUpdate)
 	case ToolRefineWorkerName:
 		var p RefineParams
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -433,6 +425,30 @@ func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
 		return e.discover.BrowseLogs(ctx)
 	}
 	return fmt.Errorf(ErrUnknownCommandFmt, name)
+}
+
+func (e *Engine) implementPass(ctx context.Context, p ImplementParams, onUpdate adapter.Update) (adapter.ToolResult, []string, error) {
+	var baseline error
+	if p.RunID != "" {
+		baseline = e.beginRun(ctx, p.RunID)
+	}
+	pass := e.watchPass(ctx, p.RunID)
+	res, err := e.impl.Execute(ctx, p, onUpdate)
+	changed := pass.done(ctx)
+	if err == nil && baseline != nil {
+		res.Text += fmt.Sprintf(baselineFailedFmt, baseline)
+	}
+	if err == nil && p.RunID != "" {
+		res.Text += e.checkPlanned(ctx, p.RunID)
+	}
+	if err == nil && !res.IsError {
+		err = e.reviewPass(ctx, p.RunID, p.Prompt, changed, &res, onUpdate)
+		res.Text += passChanged(changed)
+	}
+	if calls, ok := e.recordImplementResult(p.RunID, res, err); ok && err == nil {
+		res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)
+	}
+	return res, changed, err
 }
 
 func passChanged(changed []string) string {
@@ -649,9 +665,9 @@ func ToolSets(desc adapter.Description) (all, active []string) {
 	return all, active
 }
 
-var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
+var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
 
-var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
+var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
 
 func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
@@ -717,6 +733,7 @@ const (
 	schemaWorkflowHandoff     = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
 	schemaDiscoverWorker      = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s},"background":{"type":"boolean","description":%s}},"additionalProperties":false}`
 	schemaImplementWorker     = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
+	schemaImplementPlan       = `{"type":"object","additionalProperties":false,"properties":{"from":{"type":"integer","minimum":1,"description":%s},"notes":{"type":"string","description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
 	schemaRefineWorker        = `{"type":"object","properties":{"focus":{"type":"string","description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
 	schemaWorkflowHandoffRead = `{"type":"object","additionalProperties":false,"properties":{"stage":{"type":"string","enum":["research","design","plan","execute"]},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
 	schemaWorkflowRead        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
@@ -830,6 +847,14 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			PromptSnippet: ToolImplementWorkerSnippet,
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaImplementWorker, ParamImplementPromptDesc, ParamImplementRunIDDesc),
+		},
+		{
+			Name:          ToolImplementPlanName,
+			Label:         ToolImplementPlanLabel,
+			Description:   ToolImplementPlanDescription,
+			PromptSnippet: ToolImplementPlanSnippet,
+			DefaultActive: inactive(),
+			Parameters:    schema(schemaImplementPlan, ParamPlanFromDesc, ParamPlanNotesDesc, ParamImplementRunIDDesc),
 		},
 		{
 			Name:          ToolRefineWorkerName,
@@ -1310,6 +1335,7 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: research | executing, Tools: ResearchWebTools},
 	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.GitInspectToolName}},
 	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always, Leaves: executing},
+	access.Rule[gate]{In: executing, Tools: []string{ToolImplementPlanName}, Check: checkPlanRun, Elsewhere: ErrImplementPlanStage, Changes: access.Always, Leaves: executing},
 	access.Rule[gate]{In: executing, Tools: []string{"edit", toolloop.WriteToolName, "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},
 	access.Rule[gate]{In: executing, Tools: []string{"bash", toolloop.ProjectCheckToolName}, Changes: access.Always},
 	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign, Leaves: executing},
@@ -1406,6 +1432,12 @@ func checkImplementer(_ context.Context, g gate, call access.Call) (string, map[
 	if reason := reserve(g.marker.ID); reason != "" {
 		return reason, nil
 	}
+	input := cloneInput(call.Input)
+	input["runId"] = g.marker.ID
+	return "", input
+}
+
+func checkPlanRun(_ context.Context, g gate, call access.Call) (string, map[string]any) {
 	input := cloneInput(call.Input)
 	input["runId"] = g.marker.ID
 	return "", input
