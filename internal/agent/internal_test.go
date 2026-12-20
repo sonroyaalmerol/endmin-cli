@@ -84,7 +84,10 @@ func BenchmarkReadTextFile(b *testing.B) {
 func TestWriteTracksOnlySuccessfulWrites(t *testing.T) {
 	rt, session := newBenchRuntime(t)
 	session.files = edit.New()
-	path := filepath.Join(session.Cwd(), "file")
+	path, err := session.resolvePath("file")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
