@@ -97,6 +97,8 @@ var all = []Program{
 	{Name: "ssh", Page: "https://www.openssh.com/portable.html", packages: map[string]string{"": "openssh", "apt-get": "openssh-client", "dnf": "openssh-clients", "yum": "openssh-clients", "zypper": "openssh-clients", "apk": "openssh-client", "winget": "Microsoft.OpenSSH.Preview", "pkg": "openssh-portable"}},
 	{Name: "bash", Page: "https://www.gnu.org/software/bash/", packages: map[string]string{"": "bash", "winget": "Git.Git", "scoop": "git", "choco": "git"}},
 	{Name: "go", Page: "https://go.dev/dl/", packages: map[string]string{"": "go", "apt-get": "golang-go", "dnf": "golang", "yum": "golang", "winget": "GoLang.Go", "choco": "golang"}},
+	{Name: "pytest", Page: "https://docs.pytest.org/", packages: map[string]string{"apt-get": "python3-pytest", "dnf": "python3-pytest", "pacman": "python-pytest", "apk": "py3-pytest", "nix": "python3Packages.pytest"}},
+	{Name: "task", Page: "https://taskfile.dev/", packages: map[string]string{"brew": "go-task", "nix": "go-task", "winget": "Task.Task", "scoop": "task"}},
 	{Name: "node", Page: "https://nodejs.org/en/download", packages: nodePackages},
 	{Name: "npm", Page: "https://nodejs.org/en/download", packages: npmPackages},
 	{Name: "cargo", Page: "https://rustup.rs", packages: map[string]string{"": "cargo", "pacman": "rust", "brew": "rust", "port": "cargo", "winget": "Rustlang.Rustup", "scoop": "rustup", "choco": "rustup.install", "pkg": "rust"}},
@@ -117,6 +119,9 @@ func linuxOnly(name string) map[string]string {
 // Find is the program called name, with or without .exe.
 func Find(name string) (Program, bool) {
 	name = strings.TrimSuffix(strings.ToLower(name), ".exe")
+	if name == "gofmt" {
+		name = "go"
+	}
 	i := slices.IndexFunc(all, func(p Program) bool { return p.Name == name })
 	if i < 0 {
 		return Program{Name: name}, false

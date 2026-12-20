@@ -1,6 +1,13 @@
 package core
 
 import (
+	"context"
+	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,5 +94,50 @@ func TestACodingSessionNeedsNoGit(t *testing.T) {
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the first turn")
 	if asked := o.asked(); len(asked) != 0 {
 		t.Fatalf("asked %q", asked)
+	}
+}
+
+func TestInstallationFailureUsesTechnicianAdviceOnce(t *testing.T) {
+	t.Setenv("INSTALL_TEST_KEY", "fixture")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || !strings.Contains(string(body), "offline mirror") || !strings.Contains(string(body), "diagnose-local") {
+			t.Errorf("expected the installer failure and technician model, got %s, %v", body, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := io.WriteString(w, testkit.LLMSubmit("## Findings\nPackage mirror unreachable.\n\n## Changes\nNone.\n\n## Next\nCheck mirror connectivity.\n", "done")); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	f, o := screened(t, func(opts *Options) {
+		opts.Models = spec.ModelConfig{Providers: map[string]spec.Provider{"fixture": {BaseURL: server.URL, APIKeyEnv: "INSTALL_TEST_KEY", Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)}}, Roles: map[spec.Role][]string{spec.Technician: {"fixture/diagnose-local"}}}
+	}, optionInstall, optionWithout)
+	onlyBrew(t, `echo "offline mirror" >&2; exit 1`)
+	ctx := base.WithProgramGetter(t.Context(), f.host.getProgram)
+	for range 2 {
+		if _, err := process.RunCommand(ctx, f.host.Cwd(), []string{"cargo", "test"}, nil, 0, 0); err == nil {
+			t.Fatal("missing runner unexpectedly started")
+		}
+	}
+	if got := o.asked(); len(got) != 2 || !strings.Contains(got[1], "Check mirror connectivity") {
+		t.Fatalf("expected one install and one recovery prompt with technician advice, got %q", got)
+	}
+}
+
+func TestMissingSandboxRunnerReachesInstallerBeforeChildStarts(t *testing.T) {
+	root := t.TempDir()
+	ctx, err := sandbox.WithMode(t.Context(), root, "workspace-write")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	ctx = base.WithProgramGetter(ctx, func(ctx context.Context, program string) error {
+		calls = append(calls, program)
+		return os.ErrPermission
+	})
+	_, err = process.RunCommand(ctx, root, []string{"endmin-missing-runner-for-test"}, nil, 0, 0)
+	if !errors.Is(err, os.ErrPermission) || len(calls) != 1 || calls[0] != "endmin-missing-runner-for-test" {
+		t.Fatalf("installer calls = %q, err = %v", calls, err)
 	}
 }

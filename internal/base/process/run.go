@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -50,6 +51,18 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	actual, err := sandbox.CommandArgs(ctx, dir, argv)
 	if err != nil {
 		return RunResult{}, err
+	}
+	// With a sandbox the child starts successfully even if the requested
+	// program is missing. Resolve bare program names before crossing that
+	// boundary so the host's installer still gets its one chance.
+	if len(actual) != len(argv) && filepath.Base(argv[0]) == argv[0] {
+		if _, lookupErr := exec.LookPath(argv[0]); errors.Is(lookupErr, exec.ErrNotFound) {
+			again, getErr := base.GetProgram(ctx, argv[0], lookupErr)
+			if !again {
+				return RunResult{}, getErr
+			}
+			return RunCommandInput(base.WithProgramGetter(ctx, nil), dir, argv, env, timeout, capBytes, input)
+		}
 	}
 	cmd := exec.CommandContext(runCtx, actual[0], actual[1:]...)
 	if input != nil {

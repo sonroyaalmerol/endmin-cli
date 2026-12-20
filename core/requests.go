@@ -189,6 +189,8 @@ var programUses = map[string]string{
 	"git":      "The command needs it.",
 	"ssh":      "It is how other machines are reached.",
 	"bash":     "It is the shell that commands are run with.",
+	"pytest":   "This project's Python tests run with it.",
+	"task":     "It runs the project's Taskfile.",
 	"go":       "This project's checks run with it.",
 	"node":     "This project's checks run with it.",
 	"npm":      "This project's checks run with it.",
@@ -231,10 +233,20 @@ func (h *Host) askToInstall(ctx context.Context, program programs.Program, name 
 	}
 	command, can := program.Install(programs.Here())
 	problem := ""
+	advised := false
 	for {
 		title := program.Name + " is not installed. " + programUses[program.Name]
 		if problem != "" {
 			title = problem
+		}
+		if (!can || problem != "") && !advised {
+			advised = true
+			if advice := h.installAdvice(ctx, program, command, problem); advice != "" {
+				title += "\n\nTechnician advice\n" + advice
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 		}
 		options := []string{optionRetry, optionWithout}
 		if can && problem == "" {
