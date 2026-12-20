@@ -158,7 +158,7 @@ func (s *sessionState) swap(session *agent.Session, runtime *hostRuntime) *agent
 	s.runtime = runtime
 	if session != nil {
 		if models := session.Models(); models != nil && models.CurrentModelID != "" {
-			s.model = models.CurrentModelID
+			s.takeModelLocked(models.CurrentModelID)
 		}
 		s.mode = session.Mode()
 	}
@@ -229,10 +229,38 @@ func (s *sessionState) modelStatus() ModelStatus {
 	return ModelStatus{Current: s.model, Pinned: s.pin, Effort: s.effortLocked(), EffortSet: s.effort != ""}
 }
 
+// effortLocked is the run's own level, else the one the model's pool entry
+// names, else the default.
 func (s *sessionState) effortLocked() string {
-	if s.effort == "" && s.effortNow != nil {
+	if s.effort != "" {
+		return s.effort
+	}
+	if _, effort := splitEntry(s.model); effort != "" {
+		return effort
+	}
+	if s.effortNow != nil {
 		return s.effortNow()
 	}
+	return ""
+}
+
+// splitEntry splits a pool entry into the model an agent reports for it and
+// the effort it names: zai/glm-5.4:high, or an agy effort variant such as
+// gemini-4-neon-high.
+func splitEntry(model string) (base, effort string) {
+	if base, effort := spec.SplitEffort(model); effort != "" {
+		return base, effort
+	}
+	if spec.IsAntigravity(model) {
+		return spec.SplitAgyEffort(model)
+	}
+	return model, ""
+}
+
+// ownEffort is the level the run set itself, if any.
+func (s *sessionState) ownEffort() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.effort
 }
 
@@ -305,8 +333,19 @@ func (s *sessionState) updateModel(id string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous := s.model
-	s.model = id
-	return previous, previous != id
+	s.takeModelLocked(id)
+	return previous, previous != s.model
+}
+
+// takeModelLocked takes id as the model the agent runs, keeping the entry the
+// run chose when id is that entry without its effort.
+func (s *sessionState) takeModelLocked(id string) {
+	if s.model == id {
+		return
+	}
+	if base, _ := splitEntry(s.model); base != id {
+		s.model = id
+	}
 }
 
 type toolState struct {

@@ -155,6 +155,11 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 			return false, err
 		}
 	}
+	if chosen != "" {
+		if wire, ok := h.normalizeModel(chosen); ok {
+			h.sess.setModel(wire)
+		}
+	}
 	previous := h.sess.swap(session, hr)
 	if !h.refreshModel() {
 		if model := h.announcedModel(session, chosen); model != "" {
@@ -204,6 +209,9 @@ func stageTitle(stage int, live bool) string {
 // without changing the server seen by other providers during failover.
 func (h *Host) sessionAttempt(options agent.SessionOptions, hr *hostRuntime, model, wire string, stage int) agent.SessionOptions {
 	options.Model = wire
+	if _, effort := splitEntry(wire); effort != "" && h.sess.ownEffort() == "" {
+		options.Effort = effort
+	}
 	if !isAgyRuntime(hr, model) {
 		return options
 	}
@@ -267,7 +275,7 @@ func (h *Host) openSession(ctx context.Context, options agent.SessionOptions, mo
 
 func (h *Host) confirmModel(ctx context.Context, hr *hostRuntime, session *agent.Session, model string) error {
 	models := session.Models()
-	if models == nil || models.CurrentModelID == model {
+	if base, _ := splitEntry(model); models == nil || models.CurrentModelID == model || models.CurrentModelID == base {
 		return nil
 	}
 	if !session.Offers(model) {

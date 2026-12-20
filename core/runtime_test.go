@@ -637,7 +637,7 @@ func TestAChangedPrimaryPoolMovesTheOpenStageAtItsNextTurn(t *testing.T) {
 func TestTheEffortFollowsTheDefaultUntilTheRunSetsItsOwn(t *testing.T) {
 	effort := "low"
 	f := newFixture(t, func(opts *Options) {
-		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
+		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon"})
 		opts.EffortNow = func() string { return effort }
 	})
 	if got := f.host.Current().Thinking; got != "low" {
@@ -649,6 +649,30 @@ func TestTheEffortFollowsTheDefaultUntilTheRunSetsItsOwn(t *testing.T) {
 	}
 	f.host.SetThinking("medium")
 	effort = "low"
+	if got := f.host.Current().Thinking; got != "medium" {
+		t.Fatalf("thinking = %q, want the run's own level", got)
+	}
+}
+
+func TestAPrimaryEntrysEffortWinsOverTheDefault(t *testing.T) {
+	f := newFixture(t, func(opts *Options) {
+		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon:xhigh"})
+		opts.EffortNow = func() string { return "low" }
+	})
+	if got := f.host.Current().Thinking; got != "xhigh" {
+		t.Fatalf("thinking = %q, want the entry's level", got)
+	}
+	var levels []string
+	for _, call := range f.fake.ConfigCalls() {
+		if call.ConfigID == "thought_level" {
+			levels = append(levels, call.Value)
+		}
+	}
+	// The agent offers no xhigh, so its highest level stands in.
+	if len(levels) == 0 || levels[len(levels)-1] != "high" {
+		t.Fatalf("the agent was set to %q, want it left at high", levels)
+	}
+	f.host.SetThinking("medium")
 	if got := f.host.Current().Thinking; got != "medium" {
 		t.Fatalf("thinking = %q, want the run's own level", got)
 	}
