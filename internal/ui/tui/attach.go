@@ -13,6 +13,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
+
+	dialogpkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/dialog"
+	stylepkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/style"
 )
 
 // What is dropped on the terminal or pasted does not all go into the message
@@ -112,7 +115,7 @@ func firstWords(text string) string {
 	if len(text) > 400 {
 		text = strings.ToValidUTF8(text[:400], "")
 	}
-	line := strings.Join(strings.Fields(shownText(text)), " ")
+	line := strings.Join(strings.Fields(dialogpkg.ShownText(text)), " ")
 	if runes := []rune(line); len(runes) > 40 {
 		line = string(runes[:40]) + "…"
 	}
@@ -120,7 +123,7 @@ func firstWords(text string) string {
 }
 
 func markerName(name string) string {
-	name = strings.NewReplacer("[", "(", "]", ")").Replace(strings.Join(strings.Fields(shownText(name)), " "))
+	name = strings.NewReplacer("[", "(", "]", ")").Replace(strings.Join(strings.Fields(dialogpkg.ShownText(name)), " "))
 	if runes := []rune(name); len(runes) > markerNameRunes {
 		// The end of a name says what it is.
 		name = string(runes[:markerNameRunes-13]) + "…" + string(runes[len(runes)-12:])
@@ -343,5 +346,5 @@ func (a *ui) attachmentView() string {
 		}
 		line += " · " + hint
 	}
-	return Indent(a.st.Base.Dim.Render(Fit(line, content)), Gutter)
+	return stylepkg.Indent(a.st.Base.Dim.Render(stylepkg.Fit(line, content)), stylepkg.Gutter)
 }

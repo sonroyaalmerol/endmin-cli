@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	stylepkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/style"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -86,7 +87,7 @@ func (tm *term) send(msg tea.Msg) {
 	tm.t.Helper()
 	next, cmd := tm.Model.Update(msg)
 	tm.Model = next.(Model)
-	if _, ok := msg.(animTickMsg); ok {
+	if _, ok := msg.(stylepkg.AnimTickMsg); ok {
 		return
 	}
 	if cmd != nil && tm.doing().State != view.Running && !tm.tr.Backlog() {
@@ -107,7 +108,7 @@ func (tm *term) settle() {
 		if !tm.tr.Backlog() {
 			return
 		}
-		tm.send(animTickMsg{})
+		tm.send(stylepkg.AnimTickMsg{})
 	}
 	tm.t.Fatal("the text never finishes to show")
 }

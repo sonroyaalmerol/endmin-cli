@@ -4,13 +4,15 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+
+	stylepkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/style"
 )
 
 // scrollThumb is where the scrollbar's thumb starts and how many rows it
 // takes, for a view of viewH rows out of total, scrolled to top.
 func scrollThumb(top, viewH, total int) (start, size int) {
-	size = clamp(viewH*viewH/total, 1, viewH)
-	start = clamp(top*(viewH-size)/max(total-viewH, 1), 0, viewH-size)
+	size = stylepkg.Clamp(viewH*viewH/total, 1, viewH)
+	start = stylepkg.Clamp(top*(viewH-size)/max(total-viewH, 1), 0, viewH-size)
 	return start, size
 }
 

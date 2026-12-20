@@ -8,6 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
+	chatpkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/chat"
+	stylepkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/style"
 )
 
 const (
@@ -28,21 +30,21 @@ type editor struct {
 	drawn string
 }
 
-func newEditor(width int, st Styles) editor {
+func newEditor(width int, st stylepkg.Styles) editor {
 	model := textarea.New()
 	model.Placeholder = editorPlaceholder
 	model.ShowLineNumbers = false
 	model.Prompt = ""
 	model.DynamicHeight = true
 	model.MinHeight = 1
-	model.MaxHeight = EditorMaxRows
+	model.MaxHeight = chatpkg.EditorMaxRows
 	model.SetStyles(textareaStyles(st))
 	e := editor{ta: model, hindex: -1, width: width}
-	e.setSize(width, EditorMaxRows)
+	e.setSize(width, chatpkg.EditorMaxRows)
 	return e
 }
 
-func textareaStyles(st Styles) textarea.Styles {
+func textareaStyles(st stylepkg.Styles) textarea.Styles {
 	out := textarea.DefaultDarkStyles()
 	base := lipgloss.NewStyle()
 	out.Focused.Base = base
@@ -56,7 +58,7 @@ func textareaStyles(st Styles) textarea.Styles {
 	out.Focused.Prompt = st.Editor.Accent
 	out.Blurred.Prompt = st.Editor.Dim
 	out.Cursor = textarea.CursorStyle{
-		Color: lipgloss.Color(HexText),
+		Color: lipgloss.Color(stylepkg.HexText),
 		Shape: tea.CursorBar,
 		Blink: true,
 	}
@@ -69,8 +71,8 @@ func (e *editor) setSize(width, maxRows int) {
 	}
 	e.width = width
 	// The limit first: setting the width works the height out from it.
-	e.ta.MaxHeight = min(max(maxRows, 1), EditorMaxRows)
-	e.ta.SetWidth(width - Gutter - EditorPromptWidth)
+	e.ta.MaxHeight = min(max(maxRows, 1), chatpkg.EditorMaxRows)
+	e.ta.SetWidth(width - stylepkg.Gutter - chatpkg.EditorPromptWidth)
 }
 
 // layout sizes the input and draws it. The textarea learns which rows there
@@ -266,10 +268,10 @@ func (e *editor) view() string {
 
 // indent puts the gutter in front of every line, in one pass.
 func (e *editor) indent(text string) string {
-	out := make([]byte, 0, len(text)+(strings.Count(text, "\n")+1)*Gutter)
+	out := make([]byte, 0, len(text)+(strings.Count(text, "\n")+1)*stylepkg.Gutter)
 	for rest := text; ; {
 		line, more, found := strings.Cut(rest, "\n")
-		for range Gutter {
+		for range stylepkg.Gutter {
 			out = append(out, ' ')
 		}
 		out = append(out, line...)

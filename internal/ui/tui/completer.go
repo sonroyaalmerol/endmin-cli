@@ -8,10 +8,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	stylepkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/style"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
-const maxCompletions = 5
+const (
+	maxCompletions = 5
+	minDetailWidth = 12
+)
 
 // completer offers what the word at the cursor may become: one of the
 // composer's options for a command, which are here already, or what the
@@ -34,7 +38,7 @@ func (c *completer) close() { c.items, c.cursor = nil, 0 }
 
 // word is where the word before the cursor starts.
 func word(value string, cursor int) int {
-	cursor = clamp(cursor, 0, len(value))
+	cursor = stylepkg.Clamp(cursor, 0, len(value))
 	return strings.LastIndexAny(value[:cursor], " \t\r\n") + 1
 }
 
@@ -131,7 +135,7 @@ func (a *ui) completerView(level int) string {
 	if level == 1 {
 		rows = 1
 	}
-	start := clamp(c.cursor-rows+1, 0, max(len(c.items)-rows, 0))
+	start := stylepkg.Clamp(c.cursor-rows+1, 0, max(len(c.items)-rows, 0))
 	shown := c.items[start:min(start+rows, len(c.items))]
 	names := 0
 	for _, item := range shown {
@@ -142,18 +146,18 @@ func (a *ui) completerView(level int) string {
 	for i, item := range shown {
 		name := item.Label + strings.Repeat(" ", max(names-lipgloss.Width(item.Label), 0))
 		desc := item.Detail
-		if a.lay.Compact && content-names-ColumnGap-2 < 12 {
+		if a.lay.Compact && content-names-stylepkg.ColumnGap-2 < minDetailWidth {
 			desc = ""
 		}
-		gap := strings.Repeat(" ", ColumnGap)
+		gap := strings.Repeat(" ", stylepkg.ColumnGap)
 		if start+i == c.cursor {
-			lines = append(lines, Indent(st.Dialog.Selected.Width(content).Render(Fit(strings.TrimRight("→ "+name+gap+desc, " "), content)), Gutter))
+			lines = append(lines, stylepkg.Indent(st.Dialog.Selected.Width(content).Render(stylepkg.Fit(strings.TrimRight("→ "+name+gap+desc, " "), content)), stylepkg.Gutter))
 			continue
 		}
-		lines = append(lines, Indent(Fit("  "+st.Dialog.Text.Render(name)+gap+st.Dialog.Dim.Render(desc), content), Gutter))
+		lines = append(lines, stylepkg.Indent(stylepkg.Fit("  "+st.Dialog.Text.Render(name)+gap+st.Dialog.Dim.Render(desc), content), stylepkg.Gutter))
 	}
 	if len(c.items) > rows {
-		lines = append(lines, Indent(st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", c.cursor+1, len(c.items))), Gutter))
+		lines = append(lines, stylepkg.Indent(st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", c.cursor+1, len(c.items))), stylepkg.Gutter))
 	}
 	return strings.Join(lines, "\n")
 }

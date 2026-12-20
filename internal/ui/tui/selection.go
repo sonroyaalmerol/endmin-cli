@@ -5,6 +5,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
+	chatpkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/chat"
+	stylepkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/style"
 )
 
 // Selecting text with the mouse works on the rows as they were when the
@@ -25,8 +27,8 @@ type selection struct {
 	rows []string
 	top  int
 	// spans say which item each row is of, and items are those.
-	spans   []Span
-	items   []ListItem
+	spans   []chatpkg.Span
+	items   []chatpkg.ListItem
 	dragged bool
 }
 
@@ -59,7 +61,7 @@ func (s *selection) span(row int) (from, to int, ok bool) {
 }
 
 func (s *selection) scroll(delta, height int) {
-	s.top = clamp(s.top+delta, 0, max(len(s.rows)-height, 0))
+	s.top = stylepkg.Clamp(s.top+delta, 0, max(len(s.rows)-height, 0))
 }
 
 // view is the rows in view with the selection highlighted; nil when nothing
@@ -68,7 +70,7 @@ func (s *selection) view(height int) []string {
 	if !s.active() || !s.dragged {
 		return nil
 	}
-	top := clamp(s.top, 0, max(len(s.rows)-height, 0))
+	top := stylepkg.Clamp(s.top, 0, max(len(s.rows)-height, 0))
 	out := append(make([]string, 0, height), s.rows[top:min(top+height, len(s.rows))]...)
 	for i := range out {
 		if from, to, ok := s.span(top + i); ok {
@@ -101,7 +103,7 @@ func (s *selection) text() string {
 	rows, first := s.raw()
 	start, _ := s.bounds()
 	for i, row := range rows {
-		for _, marker := range []string{assistantMarker, thinkingMarker} {
+		for _, marker := range []string{chatpkg.AssistantMarker, chatpkg.ThinkingMarker} {
 			if rest, ok := strings.CutPrefix(strings.TrimLeft(row, " "), marker+" "); ok {
 				rows[i] = strings.Repeat(" ", ansi.StringWidth(row)-ansi.StringWidth(rest)) + rest
 			}

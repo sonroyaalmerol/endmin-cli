@@ -23,6 +23,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/desktop"
+	chatpkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/chat"
+	dialogpkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/dialog"
+	stylepkg "github.com/sonroyaalmerol/endmin-cli/internal/ui/tui/style"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
 
@@ -59,11 +62,11 @@ const (
 type ui struct {
 	ctx  context.Context
 	opts Options
-	st   Styles
+	st   stylepkg.Styles
 	scr  *view.Screen
 
 	width, height int
-	lay           Layout
+	lay           stylepkg.Layout
 	level         int
 	viewH         int
 	top, total    int
@@ -73,14 +76,14 @@ type ui struct {
 	ruleText   string
 	ruleWidth  int
 
-	common *Common
-	md     *Markdown
-	tr     *Chat
+	common *chatpkg.Common
+	md     *chatpkg.Markdown
+	tr     *chatpkg.Chat
 	// head is what is above the conversation.
-	head *NodeItem
+	head *chatpkg.NodeItem
 	// folds are the classes of parts the user folded or unfolded.
 	folds map[string]bool
-	items map[string]ListItem
+	items map[string]chatpkg.ListItem
 	sel   selection
 
 	ed    editor
@@ -88,7 +91,7 @@ type ui struct {
 	draft string // what was in the composer when a question took its place
 
 	// dialog is the question on screen, and node what it was made from.
-	dialog Dialog
+	dialog dialogpkg.Dialog
 	node   view.Node
 	// pageTop is how far the page is scrolled.
 	pageTop int
@@ -118,18 +121,18 @@ type Model struct{ *ui }
 // New draws opts.Screen.
 func New(ctx context.Context, opts Options) Model {
 	a := &ui{
-		ctx: ctx, opts: opts, st: NewStyles(), scr: view.NewScreen(), width: DefaultWidth, height: DefaultHeight,
-		follow: true, folds: map[string]bool{}, items: map[string]ListItem{}, mouse: true,
+		ctx: ctx, opts: opts, st: stylepkg.NewStyles(), scr: view.NewScreen(), width: stylepkg.DefaultWidth, height: chatpkg.DefaultHeight,
+		follow: true, folds: map[string]bool{}, items: map[string]chatpkg.ListItem{}, mouse: true,
 		term: envTerminal,
 	}
-	a.lay = NewLayout(a.width, a.height)
-	a.common = &Common{Styles: &a.st}
+	a.lay = stylepkg.NewLayout(a.width, a.height)
+	a.common = &chatpkg.Common{Styles: &a.st}
 	if kittyPlaceholders() {
 		a.common.Images = &imageSet{}
 	}
-	a.md = NewMarkdown(a.st)
-	a.tr = NewChat(a.common)
-	a.head = &NodeItem{chatBase: newBase(a.common, a.md)}
+	a.md = chatpkg.NewMarkdown(a.st)
+	a.tr = chatpkg.New(a.common)
+	a.head = &chatpkg.NodeItem{Base: chatpkg.NewBase(a.common, a.md)}
 	a.tr.Append(a.head)
 	a.ed = newEditor(a.width, a.st)
 	a.relayout()
@@ -142,9 +145,9 @@ func Run(ctx context.Context, opts Options, in io.Reader, out io.Writer) error {
 	final, err := program.Run()
 	if done, ok := final.(Model); ok {
 		// What was said stays in the terminal.
-		width := WidthOr(done.width)
+		width := stylepkg.WidthOr(done.width)
 		done.tr.FinishTurn()
-		if text := FitBlock(done.tr.Render(width), width); text != "" {
+		if text := stylepkg.FitBlock(done.tr.Render(width), width); text != "" {
 			if _, writeErr := io.WriteString(out, text+"\n"); writeErr != nil {
 				err = writeErr
 			}
@@ -187,7 +190,7 @@ func (a *ui) update(msg tea.Msg) tea.Cmd {
 	case tea.WindowSizeMsg:
 		if msg.Width > 0 {
 			a.width, a.height = msg.Width, msg.Height
-			a.lay = NewLayout(msg.Width, msg.Height)
+			a.lay = stylepkg.NewLayout(msg.Width, msg.Height)
 		}
 		a.sel = selection{}
 	case tea.FocusMsg:
@@ -236,7 +239,7 @@ func (a *ui) update(msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		a.paste(msg.Content)
-	case animTickMsg:
+	case stylepkg.AnimTickMsg:
 		a.animArmed = false
 		state := a.doing().State
 		a.tr.SetQuiet(state == view.Waiting)
@@ -268,7 +271,7 @@ func (a *ui) ensureAnim() tea.Cmd {
 		return nil
 	}
 	a.animArmed = true
-	return tea.Tick(animTickDelay, func(time.Time) tea.Msg { return animTickMsg{} })
+	return tea.Tick(stylepkg.AnimTickDelay, func(time.Time) tea.Msg { return stylepkg.AnimTickMsg{} })
 }
 
 // apply takes in what changed on the daemon's screen.
@@ -300,7 +303,7 @@ func (a *ui) apply(patches []view.Patch) tea.Cmd {
 				a.add(node)
 			}
 		case p.Op == view.Put && p.Slot == view.Top:
-			a.head.Set(view.Node{Kind: stack, Children: p.Nodes})
+			a.head.Set(view.Node{Kind: chatpkg.Stack, Children: p.Nodes})
 		case p.Op == view.Put && p.Slot == view.Dialog:
 			cmds = append(cmds, a.showDialog())
 		case p.Op == view.Put && p.Slot == view.Write:
@@ -318,14 +321,14 @@ func (a *ui) apply(patches []view.Patch) tea.Cmd {
 			a.change(p)
 		}
 	}
-	if a.common.Images != nil {
-		cmds = append(cmds, a.common.Images.take()...)
+	if images, ok := a.common.Images.(*imageSet); ok {
+		cmds = append(cmds, images.take()...)
 	}
 	return tea.Batch(cmds...)
 }
 
 func (a *ui) add(node view.Node) {
-	item := newItem(a.common, a.md, node, a.folds)
+	item := chatpkg.NewItem(a.common, a.md, node, a.folds)
 	a.items[node.ID] = item
 	a.tr.Append(item)
 	if node.Kind == view.Message {
@@ -355,7 +358,7 @@ func (a *ui) change(p view.Patch) {
 	if node == nil {
 		return
 	}
-	if drawn, ok := item.(*NodeItem); ok {
+	if drawn, ok := item.(*chatpkg.NodeItem); ok {
 		drawn.Set(*node)
 	}
 }
@@ -466,31 +469,33 @@ func (a *ui) showDialog() tea.Cmd {
 	}
 	switch node.Kind {
 	case view.List:
-		sel, ok := a.dialog.(*Selector)
+		sel, ok := a.dialog.(*dialogpkg.Selector)
 		if !same || !ok {
-			sel = NewSelector(&a.st, node.ID, "", nil, node.Filter)
-			sel.query = node.Value
+			sel = dialogpkg.NewSelector(&a.st, node.ID, "", nil, node.Filter)
+			sel.SetQuery(node.Value)
 			a.dialog = sel
 			a.draft = a.ed.value()
 			a.comp.close()
 		}
-		sel.title, sel.subtitle, sel.empty, sel.numbered = node.Label, node.Detail, node.Empty, node.Numbered
-		sel.hint = dialogHint(node)
-		if sel.body != node.Text {
+		sel.SetTitle(node.Label)
+		sel.SetSubtitle(node.Detail)
+		sel.SetEmpty(node.Empty)
+		sel.SetNumbered(node.Numbered)
+		sel.SetHint(dialogHint(node))
+		if sel.Body() != node.Text {
 			sel.SetBody(node.Text)
 		}
 		if same {
 			sel.SetItemsKeep(node.Options)
 			return nil
 		}
-		sel.items = node.Options
-		sel.Refilter()
+		sel.SetItems(node.Options)
 		sel.SetCursorID(node.Cursor)
 		return nil
 	}
-	ask, ok := a.dialog.(*Ask)
+	ask, ok := a.dialog.(*dialogpkg.Ask)
 	if !same || !ok {
-		ask = NewAsk(&a.st, node.ID, "", node.Secret)
+		ask = dialogpkg.NewAsk(&a.st, node.ID, "", node.Secret)
 		a.draft = a.ed.value()
 		a.dialog = ask
 		a.comp.close()
@@ -543,7 +548,7 @@ func (a *ui) closeDialog() {
 	if a.dialog == nil {
 		return
 	}
-	if _, ok := a.dialog.(*Ask); ok {
+	if _, ok := a.dialog.(*dialogpkg.Ask); ok {
 		a.ed.mask = false
 		a.ed.kill = ""
 		a.ed.setPlaceholder(a.composerHint())
@@ -597,9 +602,9 @@ func (a *ui) foldAll(class string) {
 			continue
 		}
 		switch item := item.(type) {
-		case *NodeItem:
+		case *chatpkg.NodeItem:
 			item.SetFolded(!folded)
-		case *ThinkingItem:
+		case *chatpkg.ThinkingItem:
 			item.SetHidden(!folded)
 		}
 	}
@@ -679,7 +684,7 @@ func (a *ui) dialogKey(msg tea.KeyPressMsg) tea.Cmd {
 	if name == "ctrl+c" {
 		name = "esc"
 	}
-	sel, list := a.dialog.(*Selector)
+	sel, list := a.dialog.(*dialogpkg.Selector)
 	if list {
 		value := ""
 		if item, ok := sel.Selected(); ok {
@@ -687,11 +692,11 @@ func (a *ui) dialogKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		for _, action := range a.node.Actions {
 			if action.Key == name {
-				return a.act(action.Do, value, sel.query)
+				return a.act(action.Do, value, sel.Query())
 			}
 		}
-		if action, ok := sel.HandleMsg(msg).(ActionSelect); ok {
-			return a.act(a.node.Do, action.Value, sel.query)
+		if action, ok := sel.HandleMsg(msg).(dialogpkg.ActionSelect); ok {
+			return a.act(a.node.Do, action.Value, sel.Query())
 		}
 		return nil
 	}
@@ -700,12 +705,12 @@ func (a *ui) dialogKey(msg tea.KeyPressMsg) tea.Cmd {
 			return a.act(action.Do, "", "")
 		}
 	}
-	ask, ok := a.dialog.(*Ask)
+	ask, ok := a.dialog.(*dialogpkg.Ask)
 	if !ok {
 		return nil
 	}
 	switch {
-	case ask.text.key(msg):
+	case ask.ScrollKey(msg):
 		return nil
 	case ask.Link != "" && name == "ctrl+y":
 		a.note = "the link is on the clipboard"
@@ -790,23 +795,23 @@ func (a *ui) mousePress(mouse tea.Mouse) {
 			a.toBottom()
 		} else {
 			maxTop := a.total - a.viewH
-			a.top = clamp(mouse.Y*maxTop/max(a.viewH-1, 1), 0, maxTop)
+			a.top = stylepkg.Clamp(mouse.Y*maxTop/max(a.viewH-1, 1), 0, maxTop)
 			a.follow = a.top >= maxTop
 		}
 		return
 	}
 	top := a.viewportTop()
-	at := cell{row: top + mouse.Y, col: clamp(mouse.X, 0, max(a.width-1, 0))}
-	rows, spans, _ := a.tr.rowSpans(a.width)
+	at := cell{row: top + mouse.Y, col: stylepkg.Clamp(mouse.X, 0, max(a.width-1, 0))}
+	rows, spans, _ := a.tr.RowSpans(a.width)
 	a.sel = selection{anchor: at, end: at, top: top, rows: append(make([]string, 0, len(rows)+1), rows...),
-		spans: append([]Span(nil), spans...), items: append([]ListItem(nil), a.tr.l.Items()...)}
+		spans: append([]chatpkg.Span(nil), spans...), items: append([]chatpkg.ListItem(nil), a.tr.Items()...)}
 }
 
 func (a *ui) mouseMotion(mouse tea.Mouse) {
 	if !a.sel.active() {
 		return
 	}
-	a.sel.end = cell{row: a.sel.top + clamp(mouse.Y, 0, max(a.viewH-1, 0)), col: clamp(mouse.X, 0, max(a.width-1, 0))}
+	a.sel.end = cell{row: a.sel.top + stylepkg.Clamp(mouse.Y, 0, max(a.viewH-1, 0)), col: stylepkg.Clamp(mouse.X, 0, max(a.width-1, 0))}
 	a.sel.dragged = a.sel.dragged || a.sel.end != a.sel.anchor
 }
 
@@ -839,7 +844,7 @@ func (a *ui) wheel(mouse tea.Mouse) {
 	default:
 		return
 	}
-	long, scrolls := a.dialog.(scroller)
+	long, scrolls := a.dialog.(dialogpkg.Scroller)
 	switch {
 	case a.sel.active():
 		a.sel.scroll(delta, a.viewH)
@@ -853,7 +858,7 @@ func (a *ui) wheel(mouse tea.Mouse) {
 
 func (a *ui) scrollBy(delta int) {
 	maxTop := max(a.total-a.viewH, 0)
-	a.top = clamp(a.viewportTop()+delta, 0, maxTop)
+	a.top = stylepkg.Clamp(a.viewportTop()+delta, 0, maxTop)
 	a.follow = a.top >= maxTop
 }
 
@@ -939,36 +944,40 @@ func (a *ui) doing() view.Node {
 }
 
 func (a *ui) relayout() {
-	a.lay = NewLayout(a.width, a.height)
+	a.lay = stylepkg.NewLayout(a.width, a.height)
 	// The chrome gives up what it can spare before a dialog has to shrink.
 	// The input is sized before anything is measured and from the terminal
 	// alone: sized after, from what was measured, each redraw would undo the
 	// one before and the screen would flicker.
 	a.ed.layout(a.width, editorRowsFor(a.height))
-	a.dialogRows = noLimit
+	a.dialogRows = dialogpkg.NoLimit
 	level := 0
-	for level < maxChromeLevel && a.height-rowsOf(a.chrome(level), a.width)-1 < LiveMinRows {
+	for level < maxChromeLevel && a.height-stylepkg.RowsOf(a.chrome(level), a.width)-1 < chatpkg.LiveMinRows {
 		level++
 	}
 	a.level = level
-	chromeRows := rowsOf(a.chrome(level), a.width)
-	a.viewH = max(LiveMinRows, a.height-chromeRows-1)
+	chromeRows := stylepkg.RowsOf(a.chrome(level), a.width)
+	a.viewH = max(chatpkg.LiveMinRows, a.height-chromeRows-1)
 	if over := chromeRows + 1 + a.viewH - a.height; a.height > 0 && over > 0 {
 		// Still too tall. A dialog takes the transcript's last rows, then
 		// shrinks to what is left; without one the transcript gives way.
 		a.viewH = max(a.viewH-over, 0)
 		if a.dialog != nil {
-			own := rowsOf([]string{renderDialog(a.dialog, a.width, noLimit)}, a.width)
+			own := stylepkg.RowsOf([]string{dialogpkg.RenderDialog(a.dialog, a.width, dialogpkg.NoLimit)}, a.width)
 			a.dialogRows = max(a.height-1-(chromeRows-own), 1)
-			chromeRows = rowsOf(a.chrome(level), a.width)
+			chromeRows = stylepkg.RowsOf(a.chrome(level), a.width)
 			a.viewH = max(a.height-chromeRows-1, 0)
 		}
 	}
 	_, _, a.total = a.tr.RenderView(a.width, 0, 0)
-	a.top = clamp(a.viewportTop(), 0, max(a.total-a.viewH, 0))
+	a.top = stylepkg.Clamp(a.viewportTop(), 0, max(a.total-a.viewH, 0))
 }
 
-func editorRowsFor(height int) int { return clamp(height/3, 1, EditorMaxRows) }
+const editorRowsDivisor = 3
+
+func editorRowsFor(height int) int {
+	return stylepkg.Clamp(height/editorRowsDivisor, 1, chatpkg.EditorMaxRows)
+}
 
 // view is the whole screen: the rows of the transcript in view, then the
 // chrome.
@@ -1014,16 +1023,16 @@ func (a *ui) view() string {
 		put("\n")
 		put(part)
 	}
-	return lastRows(out.String(), a.height)
+	return stylepkg.LastRows(out.String(), a.height)
 }
 
 // draw is components as rows, a margin on either side.
 func (a *ui) draw(nodes []view.Node) []string {
 	var rows []string
-	item := &NodeItem{chatBase: newBase(a.common, a.md)}
+	item := &chatpkg.NodeItem{Base: chatpkg.NewBase(a.common, a.md)}
 	for _, node := range nodes {
-		for _, row := range item.rows(node, a.lay.Content()) {
-			rows = append(rows, Indent(Fit(row, a.lay.Content()), Gutter))
+		for _, row := range item.Rows(node, a.lay.Content()) {
+			rows = append(rows, stylepkg.Indent(stylepkg.Fit(row, a.lay.Content()), stylepkg.Gutter))
 		}
 	}
 	return rows
@@ -1048,12 +1057,12 @@ func (a *ui) pageView() string {
 		}
 	}
 	height := max(a.height-2, 1)
-	a.pageTop = clamp(a.pageTop, 0, max(len(rows)-height, 0))
+	a.pageTop = stylepkg.Clamp(a.pageTop, 0, max(len(rows)-height, 0))
 	out := append([]string(nil), rows[a.pageTop:min(a.pageTop+height, len(rows))]...)
 	for len(out) < height {
 		out = append(out, "")
 	}
-	out = append(out, "", Indent(a.st.Base.Dim.Render(Hints(a.lay.Content(), " · ", append(hints, "↑↓ scroll")...)), Gutter))
+	out = append(out, "", stylepkg.Indent(a.st.Base.Dim.Render(stylepkg.Hints(a.lay.Content(), " · ", append(hints, "↑↓ scroll")...)), stylepkg.Gutter))
 	return strings.Join(out, "\n")
 }
 
@@ -1069,28 +1078,28 @@ func (a *ui) chrome(level int) []string {
 	if !tight || a.dialog == nil {
 		aside := a.draw(a.scr.Slots[view.Aside])
 		for _, text := range a.sending {
-			aside = append(aside, Indent(a.st.Base.Dim.Render(Fit("↑ "+base.FirstLine(text), a.lay.Content())), Gutter))
+			aside = append(aside, stylepkg.Indent(a.st.Base.Dim.Render(stylepkg.Fit("↑ "+base.FirstLine(text), a.lay.Content())), stylepkg.Gutter))
 		}
 		if tight && len(aside) > 1 {
-			aside = append(aside[:1:1], Indent(a.st.Base.Dim.Render(fmt.Sprintf("+%d more", len(aside)-1)), Gutter))
+			aside = append(aside[:1:1], stylepkg.Indent(a.st.Base.Dim.Render(fmt.Sprintf("+%d more", len(aside)-1)), stylepkg.Gutter))
 		}
 		add(strings.Join(aside, "\n"))
 	}
-	_, list := a.dialog.(*Selector)
+	_, list := a.dialog.(*dialogpkg.Selector)
 	if a.dialog != nil {
-		parts = append(parts, FitBlock(renderDialog(a.dialog, a.width, a.dialogRows), a.width))
+		parts = append(parts, stylepkg.FitBlock(dialogpkg.RenderDialog(a.dialog, a.width, a.dialogRows), a.width))
 	}
 	if note := a.ownNote(); note != "" {
-		add(Indent(a.st.Base.Muted.Render(Fit(note, a.lay.Content())), Gutter))
+		add(stylepkg.Indent(a.st.Base.Muted.Render(stylepkg.Fit(note, a.lay.Content())), stylepkg.Gutter))
 	}
 	if !list {
 		if a.dialog == nil {
-			add(FitBlock(a.completerView(level), a.width))
+			add(stylepkg.FitBlock(a.completerView(level), a.width))
 			if !tight {
 				add(a.attachmentView())
 			}
 		}
-		parts = append(parts, a.rule(), FitBlock(a.ed.view(), a.width), a.plainRule())
+		parts = append(parts, a.rule(), stylepkg.FitBlock(a.ed.view(), a.width), a.plainRule())
 	}
 	foot := a.scr.Slots[view.Foot]
 	if (tight || a.lay.Short) && len(foot) > 1 {
@@ -1121,12 +1130,12 @@ func (a *ui) rule() string {
 	var labels []string
 	frame := ""
 	if doing.Kind == view.Status {
-		frame = quietFrame
+		frame = stylepkg.QuietFrame
 		switch doing.State {
 		case view.Running, view.Quiet:
-			frame = SpinnerFrame(time.Now())
+			frame = stylepkg.SpinnerFrame(time.Now())
 		case view.Waiting:
-			frame = a.st.Base.Warning.Render(waitingFrame)
+			frame = a.st.Base.Warning.Render(stylepkg.WaitingFrame)
 		}
 		status := doing.Label
 		elapsed := ""

@@ -111,7 +111,8 @@ type imageSet struct {
 }
 
 // rows are the cells that show an image, which is sent the first time.
-func (s *imageSet) rows(name string, img picture) []string {
+func (s *imageSet) Rows(name, mediaType string, data []byte) []string {
+	img := picture{MediaType: mediaType, Data: data}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data))
 	if err != nil || cfg.Width == 0 || cfg.Height == 0 {
 		return nil
