@@ -96,3 +96,19 @@ func TestRunShowsEveryWorkerItStarts(t *testing.T) {
 		t.Fatalf("steps = %q", steps)
 	}
 }
+
+func TestAWorkersReportEndsItsChat(t *testing.T) {
+	dir := t.TempDir()
+	ui := &sinkUI{FakePorts: testkit.NewFakePorts(dir, dir)}
+	feed := worker.NewMonitor(ui, dir).Start(spec.Reviewer, "antigravity/neon", nil)
+	agents := func(context.Context, string, *toolloop.Loop) (spec.StageOutput, error) {
+		return spec.StageOutput{Stage: spec.StageReview, Outcome: spec.OutcomeApprove, Markdown: "## Verdict\napprove\n"}, nil
+	}
+	if _, err := worker.RunLoop(t.Context(), agents, feed, &toolloop.Loop{Stage: spec.StageReview}); err != nil {
+		t.Fatal(err)
+	}
+	last := ui.got[len(ui.got)-1]
+	if last.Kind != toolloop.LoopText || last.Text != "## Verdict\napprove" {
+		t.Fatalf("the chat ends with %+v, not the report", last)
+	}
+}

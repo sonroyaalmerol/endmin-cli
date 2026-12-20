@@ -188,6 +188,9 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *to
 	output, err := run(ctx, agents, feed.model, loop)
 	if err == nil {
 		feed.monitor.measure(feed.role, output)
+		if report := strings.TrimSpace(output.Markdown); report != "" {
+			feed.Event(toolloop.LoopEvent{Kind: toolloop.LoopText, Text: report})
+		}
 	}
 	return output, err
 }
