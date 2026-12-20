@@ -1725,6 +1725,8 @@ func TestAntigravityWorkerPassesAnEffortTheModelLists(t *testing.T) {
 		{"antigravity/gemini-4-carbon", specpkg.LeastEffort, []string{"--model", "gemini-4-carbon", "--effort", "low"}},
 		{"antigravity/gemini-4-carbon-medium", "high", []string{"--model", "gemini-4-carbon-medium", "--log-file"}},
 		{"antigravity/orchestrator", "high", []string{"--model", "orchestrator", "--log-file"}},
+		{"antigravity/gemini-4-carbon:low", "high", []string{"--model", "gemini-4-carbon", "--effort", "low"}},
+		{"antigravity/gemini-4-carbon:max", "", []string{"--model", "gemini-4-carbon", "--effort", "high"}},
 	}
 	for _, tc := range cases {
 		agy := &runner{}

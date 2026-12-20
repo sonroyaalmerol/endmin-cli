@@ -354,6 +354,9 @@ func (b *acpBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 	if prompt == "" {
 		return WorkerResult{}, fmt.Errorf("backend: %s: the worker prompt is empty", b.name)
 	}
+	if base, effort := spec.SplitEffort(req.Model); effort != "" {
+		req.Model, req.Effort = base, effort
+	}
 	model := b.wireKey(req.Model)
 	timeout := req.Timeout
 	if timeout <= 0 {

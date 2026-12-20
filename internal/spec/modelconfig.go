@@ -917,10 +917,10 @@ func SplitAgyEffort(id string) (base, effort string) {
 	return id[:cut], id[cut+1:]
 }
 
-// AgyEffortFor picks the level among a model's efforts that comes closest to
-// want without going over, or its lowest when every level does: agy refuses a
-// level the model does not list. LeastEffort is the lowest level.
-func AgyEffortFor(efforts []string, want string) string {
+// EffortFor picks the level among a model's efforts, lowest first, that comes
+// closest to want without going over, or its lowest when every level does:
+// agents refuse a level the model does not list. LeastEffort is the lowest.
+func EffortFor(efforts []string, want string) string {
 	if want == "" || len(efforts) == 0 {
 		return ""
 	}

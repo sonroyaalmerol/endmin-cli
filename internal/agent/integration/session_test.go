@@ -84,6 +84,25 @@ func waitState(t *testing.T, session *agent.Session, want agent.State) {
 	}
 }
 
+func TestAModelEntryWithAnEffortSetsBoth(t *testing.T) {
+	rt, fake := newRuntime(t, nil)
+	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), Model: "gemini-4-neon:max"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var configs []string
+	for _, call := range fake.ConfigCalls() {
+		configs = append(configs, call.ConfigID+"="+call.Value)
+	}
+	// The agent offers no max, so its highest level stands in.
+	if !slices.Equal(configs, []string{"model=gemini-4-neon", "thought_level=high"}) {
+		t.Fatalf("config calls = %q", configs)
+	}
+	if session.Model() != "gemini-4-neon" || session.Effort() != "high" {
+		t.Fatalf("session runs %s at %s", session.Model(), session.Effort())
+	}
+}
+
 func TestNewSessionAppliesConfiguration(t *testing.T) {
 	rt, fake := newRuntime(t, nil)
 	dir := t.TempDir()

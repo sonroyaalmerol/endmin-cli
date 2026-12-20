@@ -473,11 +473,14 @@ func (s *Session) SetModel(ctx context.Context, model string) error {
 	return nil
 }
 
-// effortVariant splits a model id such as gemini-4-neon-high into the base
-// model and its effort when the agent offers them as two settings, as agy
-// does with its model and thought_level options. An agent that offers the
-// variant id itself keeps it whole.
+// effortVariant splits a model entry such as gemini-4-neon:high into the base
+// model and its effort. An id such as gemini-4-neon-high is split the same
+// way when the agent offers them as two settings, as agy does with its model
+// and thought_level options; an agent that offers the variant id keeps it.
 func effortVariant(configs []acp.ConfigOption, model string) (string, string) {
+	if base, effort := spec.SplitEffort(model); effort != "" {
+		return base, effort
+	}
 	base, effort := spec.SplitAgyEffort(model)
 	if effort == "" || configOffers(configs, "model", model) || !configOffers(configs, "model", base) || !configOffers(configs, "thought_level", effort) {
 		return model, ""
@@ -559,13 +562,30 @@ func (s *Session) least() string {
 	return ""
 }
 
-// SetEffort sets how hard the model thinks; spec.LeastEffort is the lowest
+// efforts are the levels of Efforts the agent offers, lowest first.
+func (s *Session) efforts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, effort := range spec.Efforts {
+		if configOffers(s.configs, "thought_level", effort) {
+			out = append(out, effort)
+		}
+	}
+	return out
+}
+
+// SetEffort sets how hard the model thinks; a level the agent does not offer
+// becomes the nearest one below it that it does; spec.LeastEffort is the lowest
 // level there is, or nothing to set when there are none.
 func (s *Session) SetEffort(ctx context.Context, effort string) error {
 	if effort == spec.LeastEffort {
 		if effort = s.least(); effort == "" {
 			return nil
 		}
+	}
+	if offered := s.efforts(); len(offered) > 0 && !slices.Contains(offered, effort) && slices.Contains(spec.Efforts, effort) {
+		effort = spec.EffortFor(offered, effort)
 	}
 	result, err := s.rt.proc.Agent.SetConfigOption(ctx, s.id, "thought_level", effort)
 	if err != nil {

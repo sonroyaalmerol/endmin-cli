@@ -675,6 +675,9 @@ func (b *antigravityBackend) ExecuteWorker(ctx context.Context, req WorkerReques
 	if ctx == nil {
 		return WorkerResult{}, fmt.Errorf("backend: %s: nil context", b.name)
 	}
+	if base, effort := specpkg.SplitEffort(req.Model); effort != "" {
+		req.Model, req.Effort = base, effort
+	}
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
 		return WorkerResult{}, fmt.Errorf("backend: %s: no model", b.name)
@@ -915,7 +918,7 @@ func (b *antigravityBackend) effortFor(ctx context.Context, model, want string) 
 	}
 	for _, m := range models {
 		if m.ID == model {
-			return specpkg.AgyEffortFor(m.Efforts, want)
+			return specpkg.EffortFor(m.Efforts, want)
 		}
 	}
 	return ""
