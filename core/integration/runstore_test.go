@@ -26,7 +26,7 @@ func TestARunGoesOnInTheNextProcess(t *testing.T) {
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Look", "ing"}})
 	first := newStoringCore(t, dir, starter)
-	run, err := first.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: repo})
+	run, err := first.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: repo})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -111,7 +111,6 @@ func (e *Engine) resetRuntimeState() {
 	e.handoffReady = ""
 	e.handoffRejects = map[string]int{}
 	e.baseTools = nil
-	e.adhoc = nil
 	e.mu.Unlock()
 	e.discover.ClearAwaiting()
 	e.discover.ClearSkipped()
@@ -124,7 +123,7 @@ func (e *Engine) resetRuntimeState() {
 func (e *Engine) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*workflow.Block, map[string]any) {
 	marker, gated := e.gatedMarker()
 	if !gated {
-		return e.adhocGate(ev), nil
+		return nil, nil
 	}
 	if reason := e.nativeVirtual(ev); reason != "" {
 		return &workflow.Block{Block: true, Reason: reason}, nil
@@ -141,36 +140,6 @@ func (e *Engine) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*wor
 func writesDesign(input map[string]any) bool {
 	action, ok := input["action"].(string)
 	return !ok || design.Writes(action)
-}
-
-func (e *Engine) adhocGate(ev adapter.ToolCallEvent) *workflow.Block {
-	if ev.ToolName != "edit" && ev.ToolName != "write" {
-		return nil
-	}
-	if _, _, done := e.completedRun(); !done {
-		return nil
-	}
-	path, ok := ev.Input["path"].(string)
-	if !ok || path == "" {
-		return nil
-	}
-	target := workflow.ResolveInput(e.host.Cwd(), strings.TrimPrefix(path, "@"))
-	if target == "" {
-		return nil
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.adhoc == nil {
-		e.adhoc = map[string]struct{}{}
-	}
-	if _, seen := e.adhoc[target]; seen {
-		return nil
-	}
-	if len(e.adhoc) >= adhocFileBudget {
-		return &workflow.Block{Block: true, Reason: workflow.ErrAdhocBudget}
-	}
-	e.adhoc[target] = struct{}{}
-	return nil
 }
 
 func cloneInput(input map[string]any) map[string]any {
@@ -348,88 +317,20 @@ func bindStageWorker(marker specpkg.Marker, input map[string]any) (*workflow.Blo
 func (e *Engine) OnInput(ctx context.Context, ev adapter.InputEvent) adapter.InputResult {
 	if ev.Source != SourceExtension {
 		e.discover.ClearAwaiting()
-		e.mu.Lock()
-		e.adhoc = nil
-		e.mu.Unlock()
 	}
 	return e.onInputSessions(ctx, ev)
 }
 
-func (e *Engine) onInputSessions(ctx context.Context, ev adapter.InputEvent) adapter.InputResult {
-	host := e.host
+// onInputSessions steers the run under way. A message with no run under way
+// is the stage session's to answer: starting runs is home's.
+func (e *Engine) onInputSessions(_ context.Context, ev adapter.InputEvent) adapter.InputResult {
 	if marker, live := e.syncSession(); live {
 		if res, ok := e.beginOnInput(marker, ev); ok {
 			return res
 		}
 		e.resumeOnInput(marker, ev)
-		return adapter.InputResult{}
 	}
-	if e.closedMarkerBlocksRouting() {
-		return adapter.InputResult{}
-	}
-	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !host.IsIdle() || len(ev.Text) > workflow.HandoffBytes {
-		return adapter.InputResult{}
-	}
-	task := e.routeInput(ev.Text)
-	if task == nil {
-		return adapter.InputResult{}
-	}
-	task.SessionID = host.SessionID()
-	e.emitTransition(true, workflow.Stages[task.Stage].Label)
-	e.setQueued(task)
-	if task.Stage == workflow.StageDesign {
-		e.host.Notify(specpkg.LevelInfo, fmt.Sprintf(workflow.NotifyContinueRunFmt, task.Earlier))
-	} else {
-		e.host.Notify(specpkg.LevelInfo, workflow.NotifyAutoStartResearch)
-	}
-	return adapter.InputResult{Action: adapter.InputHandled, SendAfter: dispatchSpec()}
-}
-
-// routeInput is the run an operator message starts, or nil when the session
-// answers it. After a finished run a follow-up builds on that run: a Research
-// that ended the run goes on to Design when the message approves its findings
-// or points at them, since researching again would only find them again; any
-// other follow-up that points back starts Research with that run's last
-// handoff.
-func (e *Engine) routeInput(text string) *queuedTask {
-	verbs := e.currentPreset().IntentVerbs
-	fresh := workflow.ShouldStartWorkflowWith(text, verbs)
-	id, saved, done := e.completedRun()
-	if !done {
-		if !fresh {
-			return nil
-		}
-		return &queuedTask{Task: text}
-	}
-	starts := fresh || workflow.ShouldStartFollowUpWith(text, verbs)
-	refers := workflow.RefersBack(text)
-	if saved.Stage == workflow.StageResearch && saved.Outcome == workflow.OutcomeDone && ((starts && refers) || workflow.IsGoAhead(text)) {
-		if task := e.continueResearch(id, text); task != nil {
-			return task
-		}
-	}
-	if !starts {
-		return nil
-	}
-	task := &queuedTask{Task: text}
-	if refers || !fresh {
-		task.Earlier = id
-	}
-	return task
-}
-
-// continueResearch takes a Research that ended its run on to Design.
-func (e *Engine) continueResearch(id, text string) *queuedTask {
-	_, findings, err := e.store.ReadHandoff(id, workflow.StageResearch)
-	if err != nil {
-		return nil
-	}
-	prior, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), "task.md"))
-	if err != nil {
-		return nil
-	}
-	task := fmt.Sprintf(workflow.ContinueTaskFmt, strings.TrimSpace(text), id, strings.TrimSpace(string(prior)))
-	return &queuedTask{Task: task, Stage: workflow.StageDesign, Context: &findings, Earlier: id}
+	return adapter.InputResult{}
 }
 
 // lastHandoff is the handoff a finished run ended on.
@@ -444,10 +345,6 @@ func (e *Engine) lastHandoff(id string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func dispatchSpec() *specpkg.SendSpec {
-	return &specpkg.SendSpec{Text: DispatchWorkflow, Opts: specpkg.SendOpts{ExpandTemplates: true}}
 }
 
 func (e *Engine) OnAgentSettled(ctx context.Context, ev adapter.SettledEvent) {
@@ -641,7 +538,7 @@ func (e *Engine) releaseStage(marker specpkg.Marker) {
 	if base == nil {
 		base = available
 	}
-	next := uniqueTools(append(slices.Clone(base), ToolWorkflowStart))
+	next := uniqueTools(slices.Clone(base))
 	next = slices.DeleteFunc(next, func(name string) bool {
 		return name == ToolWorkflowHandoff || name == ToolWorkflowControl || !slices.Contains(available, name)
 	})
@@ -662,7 +559,7 @@ func (e *Engine) activateStage(marker specpkg.Marker) {
 		if base == nil {
 			base = host.All()
 		}
-		wanted = uniqueTools(append(slices.DeleteFunc(slices.Clone(base), func(name string) bool { return name == ToolWorkflowStart }), wanted...))
+		wanted = uniqueTools(append(slices.Clone(base), wanted...))
 	}
 	available := host.All()
 	next := uniqueTools(wanted)
@@ -690,35 +587,6 @@ func toolsEqual(next, active []string) bool {
 		return false
 	}
 	return !slices.ContainsFunc(next, func(name string) bool { return !slices.Contains(active, name) })
-}
-
-func (e *Engine) closedMarkerBlocksRouting() bool {
-	marker, ok := workflow.StageMarker(e.host)
-	if !ok {
-		return false
-	}
-	saved, err := e.store.ReadState(marker.ID)
-	if err != nil {
-		return true
-	}
-	return saved.Cancelled || saved.Escalated || !saved.Completed
-}
-
-// completedRun is the run this session finished, when it ended on its own:
-// a stopped or escalated run is not one to build on.
-func (e *Engine) completedRun() (string, workflow.State, bool) {
-	marker, ok := workflow.StageMarker(e.host)
-	if !ok {
-		return "", workflow.State{}, false
-	}
-	if _, live := e.liveMarker(); live {
-		return "", workflow.State{}, false
-	}
-	saved, err := e.store.ReadState(marker.ID)
-	if err != nil {
-		return "", workflow.State{}, false
-	}
-	return marker.ID, saved, saved.Completed && !saved.Cancelled && !saved.Escalated
 }
 
 func (e *Engine) startStage(ctx context.Context, marker specpkg.Marker, carry workflow.State) (bool, error) {
@@ -1106,59 +974,6 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		_, err := e.startStage(ctx, specpkg.Marker{ID: marker.ID, Stage: step.Stage}, carry)
 		return err
 	}
-}
-
-type startParams struct {
-	Task    string  `json:"task"`
-	Stage   *string `json:"stage"`
-	Context *string `json:"context"`
-}
-
-func (e *Engine) workflowStart(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
-	var p startParams
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return adapter.ToolResult{}, err
-	}
-	host := e.host
-	if _, live := e.liveMarker(); live {
-		return adapter.ToolResult{}, errors.New(ErrStageAlreadyActive)
-	}
-	if e.hasQueued() {
-		return adapter.ToolResult{}, errors.New(ErrWorkflowQueued)
-	}
-	brief := strings.TrimSpace(p.Task)
-	if brief == "" {
-		return adapter.ToolResult{}, errors.New(ErrTaskInvalid)
-	}
-	entry := 0
-	if p.Stage != nil && *p.Stage != "" {
-		idx, ok := workflow.StageIndex(workflow.NormalizeEnum(*p.Stage, e.currentPreset().LenientArgs))
-		if !ok {
-			return adapter.ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
-		}
-		entry = idx
-	}
-	var context *string
-	if p.Context != nil {
-		trimmed := strings.TrimSpace(*p.Context)
-		context = &trimmed
-	}
-	if entry > 0 && (context == nil || *context == "") {
-		return adapter.ToolResult{}, fmt.Errorf(NeedsContextFmt, workflow.Stages[entry].Label)
-	}
-	text := fmt.Sprintf(OpeningSessionFmt, workflow.Stages[entry].Label)
-	if !e.inGit(ctx, host.Cwd()) {
-		if entry == workflow.StageExecute {
-			return adapter.ToolResult{}, errors.New(ErrNoGitHead)
-		}
-		text += "\n\n" + NoteExecuteNeedsGit
-	}
-	if len(brief) > workflow.HandoffBytes {
-		text += "\n\n" + fmt.Sprintf(NoteTaskLongFmt, len(brief), workflow.HandoffBytes)
-	}
-	e.emitTransition(true, workflow.Stages[entry].Label)
-	e.setQueued(&queuedTask{Task: brief, SessionID: host.SessionID(), Stage: entry, Context: context})
-	return adapter.ToolResult{Text: text, Terminate: true}, nil
 }
 
 type controlParams struct {

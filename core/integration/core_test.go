@@ -49,7 +49,7 @@ func executeRun(t *testing.T, starter *testkit.ACPHost, opts ...core.Option) (*c
 	script, errs := testkit.ProbeScript(5*time.Millisecond, "call-exec", starter)
 	starter.SetScript(script)
 	c := newCore(t, starter, opts...)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestLifecycle(t *testing.T) {
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	c := newCore(t, starter)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestAbortCancelsTurn(t *testing.T) {
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 2 * time.Second})
 	c := newCore(t, starter)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestAnApiAgentAccountUpdateBecomesACoreEvent(t *testing.T) {
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	c := newCore(t, starter)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestWorkflowErrorKeepsRunActive(t *testing.T) {
 		},
 	})
 	c := newCore(t, starter)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestStartRunAfterClose(t *testing.T) {
 	if err := c.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	run, err := c.StartRun(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	run, err := c.StartRun(ctx, core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if run != nil {
 		t.Fatalf("run = %v, want nil", run)
 	}
@@ -377,7 +377,7 @@ func TestSetModelAndEffort(t *testing.T) {
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 2 * time.Second})
 	c := newCore(t, starter)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +442,7 @@ func TestResumeRunReattachesTheSession(t *testing.T) {
 	agentDir := t.TempDir()
 	cwd := testkit.GitRepo(t)
 	first := resumeCore(t, starter, agentDir)
-	run, err := first.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: cwd})
+	run, err := first.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,8 +468,9 @@ func TestResumeRunReattachesTheSession(t *testing.T) {
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond, KnownSessions: []string{checkpoint.SessionID}})
 	second := resumeCore(t, starter, agentDir)
 	resumed, err := second.StartRun(context.Background(), core.Task{
-		Cwd:    cwd,
-		Resume: &core.Resume{SessionID: checkpoint.SessionID, Entries: checkpoint.Entries},
+		Cwd:          cwd,
+		WorkflowType: core.TypeCoding,
+		Resume:       &core.Resume{SessionID: checkpoint.SessionID, Entries: checkpoint.Entries},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -562,7 +563,7 @@ func TestStartRunUnknownWorkflowTypeCreatesNothing(t *testing.T) {
 	}
 }
 
-func TestStartRunDefaultsWorkflowTypeToCoding(t *testing.T) {
+func TestStartRunDefaultsWorkflowTypeToHome(t *testing.T) {
 	starter := testkit.NewACPHost()
 	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	c := resumeCore(t, starter, t.TempDir())
@@ -573,10 +574,10 @@ func TestStartRunDefaultsWorkflowTypeToCoding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := run.State().Workflow.WorkflowType; got != core.TypeCoding {
-		t.Fatalf("state workflowType = %q, want %q", got, core.TypeCoding)
+	if got := run.State().Workflow.WorkflowType; got != core.TypeHome {
+		t.Fatalf("state workflowType = %q, want %q", got, core.TypeHome)
 	}
-	if got := run.Checkpoint().WorkflowType; got != core.TypeCoding {
-		t.Fatalf("checkpoint workflowType = %q, want %q", got, core.TypeCoding)
+	if got := run.Checkpoint().WorkflowType; got != core.TypeHome {
+		t.Fatalf("checkpoint workflowType = %q, want %q", got, core.TypeHome)
 	}
 }

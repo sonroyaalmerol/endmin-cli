@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 
@@ -90,42 +89,5 @@ func TestABorrowedToolIgnoresTheStageAndGetsWhatTheSessionKnows(t *testing.T) {
 		if !strings.Contains(task, want) {
 			t.Fatalf("the task lacks %q:\n%s", want, task)
 		}
-	}
-}
-
-func TestASwitchHandsOverTheProject(t *testing.T) {
-	ops := withOpsType(t)
-	f := newFixture(t, nil)
-	cwd := f.host.opts.Cwd
-	for name, text := range map[string]string{
-		"Dockerfile":                "FROM scratch\n",
-		"deploy/api.yaml":           "apiVersion: apps/v1\nkind: Deployment\n",
-		"deploy/notes.yaml":         "just: yaml\n",
-		"node_modules/x/Dockerfile": "FROM x\n",
-	} {
-		full := filepath.Join(cwd, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := f.host.Input(t.Context(), "/switch-workflow ops", DeliverAsFollowUp); err != nil {
-		t.Fatal(err)
-	}
-	testkit.WaitFor(t, 5*time.Second, func() bool {
-		_, started := ops.snapshot()
-		return started == 1
-	}, "the ops driver to start its session")
-	sessions := f.fake.NewSessions()
-	prompt := sessions[len(sessions)-1].Meta.Antigravity.SystemPrompt.Append
-	for _, want := range []string{"<handover>", "Project: " + cwd, "Dockerfile", "deploy/api.yaml"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("the handover lacks %q:\n%s", want, prompt)
-		}
-	}
-	if strings.Contains(prompt, "notes.yaml") || strings.Contains(prompt, "node_modules") {
-		t.Fatalf("the handover names files that do not ship the project:\n%s", prompt)
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
@@ -37,7 +36,7 @@ const (
 	Question  = 24 << 10
 	Reply     = 2000
 	TitleClip = 90
-	Request   = conversation.RequestBudget * 4
+	Request   = 4 << 10
 
 	reasonClip = 300
 )

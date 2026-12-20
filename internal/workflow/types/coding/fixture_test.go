@@ -370,13 +370,7 @@ func (e *env) beginStage() {
 
 func (e *env) startResearch(task string) string {
 	e.t.Helper()
-	res, err := e.execute("workflow_start", fmt.Sprintf(`{"task":%q}`, task))
-	must(e.t, err)
-	if res.Text != "Opening a fresh Research session when this turn settles." || !res.Terminate {
-		e.t.Fatalf("workflow_start = %+v", res)
-	}
-	e.settle()
-	must(e.t, e.engine.RunCommand(e.ctx, "workflow", ""))
+	must(e.t, e.engine.Start(e.ctx, adapter.Brief{Task: task}))
 	id := e.runID()
 	e.beginStage()
 	return id

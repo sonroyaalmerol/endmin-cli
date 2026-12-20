@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/pages"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 type commandDef struct {
@@ -71,8 +72,8 @@ func commandList() []command {
 	for _, name := range core.Commands() {
 		item := command{name: "/" + name}
 		switch item.name {
-		case switchWorkflowSlash:
-			item.desc = switchWorkflowDesc
+		case stopSlash:
+			item.desc = stopDesc
 		case secretsSlash:
 			item.desc = secretsDesc
 		case instructionsSlash:
@@ -93,6 +94,9 @@ func commandList() []command {
 			item.desc = changesDesc
 		}
 		commands = append(commands, item)
+	}
+	for _, t := range core.Workflows() {
+		commands = append(commands, command{name: "/" + t.Name, desc: fmt.Sprintf(startWorkflowFmt, t.Title, strings.ToLower(strings.TrimSuffix(t.Description, ".")))})
 	}
 	return commands
 }
@@ -199,9 +203,6 @@ func (a *App) reloadCommand() Cmd {
 			case "tui.mouse":
 				a.setMouse(entry.Value != "off")
 			}
-		}
-		if a.run == nil && a.workflowPick == "" {
-			a.resetWorkflow()
 		}
 	}
 	a.notice("info", "reloaded")
@@ -1329,4 +1330,19 @@ func (a *App) daemonStopConfirm(msg daemonStopConfirmMsg) Cmd {
 		return daemonAction(a.parent, "daemon stop", a.opts.Daemon.Stop)
 	})
 	return nil
+}
+
+// startsWorkflow is /coding, /ops and the like: a workflow started with the
+// task that follows.
+func startsWorkflow(text string) (adapter.Type, bool) {
+	name, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(text), "/"), " ")
+	if !strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return adapter.Type{}, false
+	}
+	for _, t := range core.Workflows() {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return adapter.Type{}, false
 }

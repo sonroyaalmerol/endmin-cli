@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
@@ -299,12 +300,8 @@ func TestBridgeToolSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opsType, err := LookupType("ops")
-	if err != nil {
-		t.Fatal(err)
-	}
 	wantList := slices.DeleteFunc(slices.Clone(want), func(name string) bool {
-		return slices.Contains(opsType.Tools, name) && !slices.Contains(codingType.Tools, name)
+		return !slices.Contains(codingType.Tools, name) && slices.ContainsFunc(Types(), func(t adapter.Type) bool { return slices.Contains(t.Tools, name) })
 	})
 	if got := names(); !slices.Equal(got, wantList) {
 		t.Fatalf("tools/list = %v, want %v", got, wantList)

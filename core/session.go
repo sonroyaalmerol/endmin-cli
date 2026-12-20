@@ -102,7 +102,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 	entries := slices.Clone(sessionSpec.Entries)
 	stage, live := stageOf(entries)
 	toolStage := -1
-	if live && h.driver.TypeName() == TypeCoding {
+	if live && !h.homeInFront() {
 		toolStage = stage
 	}
 	h.resetMemory()
@@ -111,7 +111,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 		Cwd:          h.opts.Cwd,
 		AddDirs:      h.sessionDirs(),
 		McpServers:   []acp.McpServer{h.bridge.StageServer(toolStage)},
-		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.guide.Primary(), prompt.Content(h.carriedFor(live))), nil),
+		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.guide.Primary(), prompt.Content(h.conversationFor())), nil),
 		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
 	}
@@ -425,8 +425,7 @@ type runDefaults struct {
 }
 
 type settingValues struct {
-	addDirs      []string
-	workflowType string
+	addDirs []string
 }
 
 func resolveRunDefaults(task Task, opt options, values settingValues) runDefaults {
@@ -434,18 +433,20 @@ func resolveRunDefaults(task Task, opt options, values settingValues) runDefault
 		model:        firstNonEmpty(task.Model, opt.model),
 		effort:       firstNonEmpty(task.Effort, opt.effort),
 		addDirs:      fspath.NormalizeDirs(opt.addDirs, values.addDirs, task.AddDirs),
-		workflowType: resolveWorkflowType(task, values.workflowType),
+		workflowType: resolveWorkflowType(task),
 	}
 }
 
-func resolveWorkflowType(task Task, setting string) string {
+// resolveWorkflowType is the workflow a run starts in: the one its caller
+// chose or was in front when it stopped, else home.
+func resolveWorkflowType(task Task) string {
 	if task.WorkflowType != "" {
 		return NormalizeType(task.WorkflowType)
 	}
 	if task.Resume != nil {
 		return NormalizeType(task.Resume.WorkflowType)
 	}
-	return NormalizeType(setting)
+	return DefaultType
 }
 
 func firstNonEmpty(values ...string) string {
@@ -461,10 +462,7 @@ func (c *Core) settingValues() settingValues {
 	if c.opts.settings == nil {
 		return settingValues{}
 	}
-	return settingValues{
-		addDirs:      c.settingList("add_dirs"),
-		workflowType: c.settingString("default.workflow"),
-	}
+	return settingValues{addDirs: c.settingList("add_dirs")}
 }
 
 // cancelGraceNow and permissionTimeoutNow are read whenever a runtime needs

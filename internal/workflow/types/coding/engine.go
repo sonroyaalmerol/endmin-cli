@@ -150,7 +150,6 @@ type Engine struct {
 	handoffRejects map[string]int
 	plansChecked   map[string]bool // by run, see frontendGate
 	baseTools      []string
-	adhoc          map[string]struct{}
 	scopeTurns     map[string]*scopeTurnState
 	// scopeChecks is the check that runs beside the work, if one does, and
 	// stopScope ends it.
@@ -297,8 +296,6 @@ func (e *Engine) Describe() adapter.Description {
 
 func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate adapter.Update) (adapter.ToolResult, error) {
 	switch tool {
-	case ToolWorkflowStart:
-		return e.workflowStart(ctx, params)
 	case ToolWorkflowControl:
 		return e.workflowControl(ctx, params)
 	case ToolWorkflowHandoff:
@@ -670,9 +667,9 @@ func ToolSets(desc adapter.Description) (all, active []string) {
 	return all, active
 }
 
-var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
+var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
 
-var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
+var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName}
 
 func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
@@ -725,15 +722,12 @@ func handoffOutcomeDesc(enum []string) string {
 }
 
 const (
-	ParamStartStageDesc     = "Entry stage; defaults to research. Use execute for small, concrete changes when context holds the plan."
-	ParamStartContextDesc   = "Required after research: findings, decisions, or plan the entry stage builds on."
 	ParamControlStageDesc   = "Target stage for jump."
 	ParamControlBriefDesc   = "For jump: when skipping ahead, everything the target stage relies on; when going back, what to change or redo."
 	ParamHandoffOutcomeDesc = "advance: continue to the next stage. fast: Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."
 )
 
 const (
-	schemaWorkflowStart       = `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"context":{"type":"string","description":%s}}}`
 	schemaWorkflowControl     = `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"brief":{"type":"string","description":%s}}}`
 	schemaWorkflowHandoff     = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
 	schemaDiscoverWorker      = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s},"background":{"type":"boolean","description":%s}},"additionalProperties":false}`
@@ -806,14 +800,6 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Label:       "Design a logo or drawing",
 			Description: designSpec.Description,
 			Parameters:  designSpec.Parameters,
-		},
-		{
-			Name:        ToolWorkflowStart,
-			Label:       workflow.ToolWorkflowStartLabel,
-			Description: workflow.ToolWorkflowStartDesc,
-			Parameters: schema(schemaWorkflowStart,
-				ParamStartStageDesc, ParamStartContextDesc,
-			),
 		},
 		{
 			Name:          ToolWorkflowControl,
@@ -1333,7 +1319,6 @@ var (
 var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool}
 
 var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.Always},
-	access.Rule[gate]{Tools: []string{ToolWorkflowStart}, Elsewhere: workflow.ErrRunUnderWay},
 	access.Rule[gate]{In: access.Every, Tools: []string{"read", "read_file"}, Check: checkRead},
 	access.Rule[gate]{In: research | executing, Tools: []string{ToolDiscoverWorkerName}, Check: checkScout, Elsewhere: workflow.ErrWorkerResearchOnly},
 	access.Rule[gate]{In: access.Every, Tools: ResearchListTools, Check: checkList},

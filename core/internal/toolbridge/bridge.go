@@ -29,6 +29,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/home"
 )
 
 const (
@@ -243,7 +244,7 @@ func (s *stageHandler) Tools() []mcp.Tool {
 			return false
 		}
 		if s.stage == workflow.StageExecute {
-			return name == coding.ToolWorkflowStart
+			return name == home.StartName
 		}
 		return !slices.Contains(offered, name)
 	})

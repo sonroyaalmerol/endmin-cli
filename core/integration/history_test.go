@@ -15,7 +15,7 @@ func TestAttachReplaysWhatALateFrontendMissed(t *testing.T) {
 	c := newCore(t, starter)
 	watch := c.WatchRuns()
 	defer watch.Unsubscribe()
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

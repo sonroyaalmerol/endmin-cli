@@ -104,7 +104,7 @@ func TestLeftoverPastesAreSweptAtTheNextStart(t *testing.T) {
 	}
 }
 
-// The first message of a coding session reaches the model with its image.
+// A first message with an image goes to home, whose model sees the image.
 func TestTheFirstCodingMessageKeepsItsImage(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.WorkflowType, opts.TypeChosen = coding.Name, true })
 	img := llm.Image{MediaType: "image/png", Data: []byte("\x89PNG\r\n\x1a\nfake")}

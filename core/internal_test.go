@@ -414,8 +414,8 @@ func TestTypesListsEveryBuiltinType(t *testing.T) {
 	for _, typ := range types {
 		names = append(names, typ.Name)
 	}
-	if !reflect.DeepEqual(names, []string{"coding", "ops"}) {
-		t.Fatalf("Types() = %v, want [coding ops]", names)
+	if !reflect.DeepEqual(names, []string{"home", "coding", "ops"}) {
+		t.Fatalf("Types() = %v, want [home coding ops]", names)
 	}
 }
 
@@ -429,15 +429,15 @@ func TestNewRejectsUnknownWorkflowType(t *testing.T) {
 	}
 }
 
-func TestHostDefaultsToCodingWorkflowType(t *testing.T) {
-	fixture := newFixture(t, nil)
-	if got := fixture.host.WorkflowType(); got != TypeCoding {
-		t.Fatalf("WorkflowType() = %q, want %q", got, TypeCoding)
+func TestHostDefaultsToHome(t *testing.T) {
+	fixture := newFixture(t, atHome)
+	if got := fixture.host.WorkflowType(); got != TypeHome {
+		t.Fatalf("WorkflowType() = %q, want %q", got, TypeHome)
 	}
-	if got := fixture.host.State().WorkflowType; got != TypeCoding {
-		t.Fatalf("State().WorkflowType = %q, want %q", got, TypeCoding)
+	if got := fixture.host.State().WorkflowType; got != TypeHome {
+		t.Fatalf("State().WorkflowType = %q, want %q", got, TypeHome)
 	}
-	if got := fixture.host.Snapshot().WorkflowType; got != TypeCoding {
-		t.Fatalf("Snapshot().WorkflowType = %q, want %q", got, TypeCoding)
+	if got := fixture.host.Snapshot().WorkflowType; got != TypeHome {
+		t.Fatalf("Snapshot().WorkflowType = %q, want %q", got, TypeHome)
 	}
 }

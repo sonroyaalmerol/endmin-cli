@@ -134,14 +134,11 @@ type App struct {
 	branch        string
 	branchAt      time.Time
 	branchReading bool
-	// workflowPick is the type chosen for the session not started yet;
-	// widgetsOf is the type the status lines and widgets came from.
-	workflowPick string
-	widgetsOf    string
-	quota        []core.Quota
-	efforts      map[string][]string
-	quotaWarned  map[string]int
-	quotaKey     string
+	widgetsOf     string
+	quota         []core.Quota
+	efforts       map[string][]string
+	quotaWarned   map[string]int
+	quotaKey      string
 	// painted is the run's activity while a paint reads it.
 	painted *core.Activity
 	// tick is the time of the last paint, and when the screen next reads
@@ -190,7 +187,6 @@ func New(ctx context.Context, opts Options) *App {
 	}
 	a.tr = NewLog(a.patch)
 	a.enter(a.opts.Cwd, a.opts.AddDirs)
-	a.resetWorkflow()
 	a.setMouse(a.settingValue("tui.mouse") != "off")
 	status := a.modelStatus()
 	a.logModel = status.Current

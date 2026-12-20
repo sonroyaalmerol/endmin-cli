@@ -40,7 +40,8 @@ func newFixtureWith(t testing.TB, fakeHost *testkit.ACPHost, mutate func(*Option
 			t.Error(err)
 		}
 	})
-	opts := Options{AgentDir: t.TempDir(), Cwd: testkit.GitRepo(t)}
+	// Most of these tests are of coding's runs: the first message starts one.
+	opts := Options{AgentDir: t.TempDir(), Cwd: testkit.GitRepo(t), WorkflowType: TypeCoding, TypeChosen: true}
 	if mutate != nil {
 		mutate(&opts)
 	}

@@ -9,17 +9,10 @@ The endmin plugin runs the coding workflow (Research → Design → Plan → Exe
 conversation. Use the workflow tools available in this session. A stage refuses the
 tools it does not allow and says why: change course instead of retrying.
 
-## Starting a run
+## Steering
 
-- Questions, small fixes and commands: answer or do them directly, without a run.
-- Substantial work (a feature, a refactor, a multi-file fix, an audit followed by "fix it"):
-  call {{tool "workflow_start"}} with a self-contained {{arg "workflow_start" "task"}} (goal, constraints, acceptance
-  criteria; never secrets or the transcript) and the entry {{arg "workflow_start" "stage"}}: {{val "workflow_start" "stage" "research"}} when facts
-  are missing, {{val "workflow_start" "stage" "design"}} when the findings exist and an approach must be chosen, {{val "workflow_start" "stage" "plan"}} when
-  the approach is decided, {{val "workflow_start" "stage" "execute"}} when the change is concrete enough to make now. A
-  stage after research needs {{arg "workflow_start" "context"}} with what it builds on.
-- One request is one run. While a run is active, steer it with {{tool "workflow_control"}}; do not
-  start another.
+- One request is one run. While it is under way, the user's messages steer it: change course
+  with {{tool "workflow_control"}}.
 
 ## In a stage
 

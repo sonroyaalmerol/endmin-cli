@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
@@ -34,31 +36,28 @@ func TestRestoreKeepsRecentConversationBeyondReplayWindow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "events.cbor"), file.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, recent, err := readForRestore(dir, "first question")
+	_, said, err := readForRestore(dir, "first question")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recent != "User: first question\nAssistant: first answer\nUser: follow up\nAssistant: second answer\n" {
-		t.Fatalf("recent=%q", recent)
+	var got []string
+	for _, item := range said {
+		got = append(got, string(item.Kind)+": "+item.Text)
+	}
+	want := []string{"asked: first question", "answered: first answer", "asked: follow up", "answered: second answer"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("a run kept before the transcript makes one of its messages: %q", got)
 	}
 }
 
-func TestRestoreOnlySuppliesEarlierTextToReplacementSession(t *testing.T) {
-	for _, supportsResume := range []bool{true, false} {
-		f := resumeFixture(t, nil, func(fake *testkit.ACPHost) {
-			if supportsResume {
-				knownResumeHost(fake)
-			} else {
-				fake.DisableResume()
-			}
-		}, func(opts *Options) {
-			opts.Resume = &HostResume{SessionID: resumeSession, recent: "User: earlier task\n"}
-		})
-		if got := f.host.takeNotes(); strings.Contains(got, "earlier task") == supportsResume {
-			t.Fatalf("supports resume=%v notes=%q", supportsResume, got)
-		}
-		if got := f.host.takeNotes(); strings.Contains(got, "earlier task") {
-			t.Fatal("restored twice")
-		}
+// A conversation restored without its agent session goes on in a new one
+// that starts from the transcript.
+func TestARestoredConversationStartsFromItsTranscript(t *testing.T) {
+	f := resumeFixture(t, nil, func(fake *testkit.ACPHost) { fake.DisableResume() }, func(opts *Options) {
+		atHome(opts)
+		opts.Resume = &HostResume{SessionID: resumeSession, transcript: []transcript.Item{{Kind: transcript.Asked, Text: "earlier task"}}}
+	})
+	if prompt := lastSystemPrompt(f); !strings.Contains(prompt, "User: earlier task") {
+		t.Fatalf("the new session does not know the conversation:\n%s", prompt)
 	}
 }

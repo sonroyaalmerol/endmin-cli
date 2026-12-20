@@ -121,6 +121,18 @@ func (f *Driver) OnSessionReplaced(ctx context.Context, previous string) {
 	f.Current().OnSessionReplaced(ctx, previous)
 }
 
+// Stop winds down the work of the type running now, when it knows how.
+func (f *Driver) Stop(ctx context.Context) error {
+	driver := f.Current()
+	if guest, ok := driver.(*guestDriver); ok {
+		driver = guest.Driver
+	}
+	if stopper, ok := driver.(adapter.Stopper); ok {
+		return stopper.Stop(ctx)
+	}
+	return nil
+}
+
 func (f *Driver) Start(ctx context.Context, brief adapter.Brief) error {
 	return f.Current().Start(ctx, brief)
 }

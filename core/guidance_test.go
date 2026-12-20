@@ -15,11 +15,11 @@ import (
 // yes, and the session starts again to follow it; a skill the user runs is
 // sent with its instructions but shown as typed.
 func TestTheUsersGuidanceReachesThePrimaryModel(t *testing.T) {
-	withOpsType(t)
 	answers := &selectAnswerer{prefix: guide.TrustYes}
 	var log eventLog
 	f := newFixture(t, func(opts *Options) {
-		opts.HasUI, opts.WorkflowType, opts.TypeChosen = true, "ops", true
+		atHome(opts)
+		opts.HasUI = true
 		opts.Events = func(event HostEvent) { answers.sink(event); log.sink(event) }
 		if err := os.WriteFile(filepath.Join(opts.Cwd, "AGENTS.md"), []byte("Indent with tabs."), 0o600); err != nil {
 			t.Fatal(err)

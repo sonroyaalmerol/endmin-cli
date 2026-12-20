@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -84,15 +85,18 @@ func TestAFailedAgyAttemptDoesNotLeakToolSignaturesToTheApiAttempt(t *testing.T)
 	}
 }
 
-func TestAStageSessionDoesNotHearTheConversationBeforeASwitch(t *testing.T) {
+// A workflow's session starts from its brief; only home's has the
+// transcript.
+func TestOnlyHomesSessionHasTheTranscript(t *testing.T) {
 	f := newFixture(t, nil)
-	carried := "what the ops workflow did"
-	f.host.carried.Store(&carried)
-	if got := f.host.carriedFor(true); got != "" {
-		t.Fatalf("a stage session got %q", got)
+	f.host.home.log.Add(transcript.Item{Kind: transcript.Asked, Text: "what the user said before"})
+	if got := f.host.conversationFor(); got != "" {
+		t.Fatalf("a workflow session got %q", got)
 	}
-	if got := f.host.carriedFor(false); got != carried {
-		t.Fatalf("the chat session got %q, want what was carried", got)
+	f = newFixture(t, atHome)
+	f.host.home.log.Add(transcript.Item{Kind: transcript.Asked, Text: "what the user said before"})
+	if got := f.host.conversationFor(); !strings.Contains(got, "what the user said before") {
+		t.Fatalf("home's session got %q", got)
 	}
 }
 
@@ -144,7 +148,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 				}
 			}
 			execute := stage == workflow.StageExecute
-			for tool, want := range map[string]bool{"read_file": true, "grep_search": true, "edit_file": execute, "bash": execute, "project_check": execute, coding.ToolImplementWorkerName: execute, coding.ToolDiscoverWorkerName: stage == workflow.StageResearch || execute, coding.ToolWorkflowStart: false, coding.ToolWorkflowHandoff: true, WaitToolName: true, AskUserToolName: true} {
+			for tool, want := range map[string]bool{"read_file": true, "grep_search": true, "edit_file": execute, "bash": execute, "project_check": execute, coding.ToolImplementWorkerName: execute, coding.ToolDiscoverWorkerName: stage == workflow.StageResearch || execute, "workflow_start": false, coding.ToolWorkflowHandoff: true, WaitToolName: true, AskUserToolName: true} {
 				if offered[tool] != want {
 					t.Errorf("%s offered = %v, want %v", tool, offered[tool], want)
 				}

@@ -132,8 +132,15 @@ func (a *App) submit(text string, followUp bool, with core.Attached) Cmd {
 	if name, ok := workflowCommand(text); ok && name == skillsSlash {
 		a.invalidateSkills()
 	}
-	if name, ok := workflowCommand(text); ok && name == switchWorkflowSlash && a.run == nil && !a.startPend {
-		return a.pickWorkflow(strings.ToLower(strings.TrimSpace(strings.TrimPrefix(text, name))))
+	if t, ok := startsWorkflow(text); ok && a.run == nil && !a.startPend {
+		task := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "/"+t.Name))
+		if task == "" {
+			a.notice("warning", fmt.Sprintf("/%s needs the task, such as /%s fix the flaky retry test.", t.Name, t.Name))
+			return nil
+		}
+		a.tr.PushUser(text)
+		a.startPend = true
+		return a.startRunIn(t.Name, task, with)
 	}
 	if name, ok := workflowCommand(text); ok && name == awaySlash && a.run == nil && !a.startPend {
 		next := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(text, name)))
@@ -180,6 +187,12 @@ func (a *App) submit(text string, followUp bool, with core.Attached) Cmd {
 }
 
 func (a *App) startRun(text string, with core.Attached) Cmd {
+	return a.startRunIn("", text, with)
+}
+
+// startRunIn starts a run with text, in the workflow named, or home when
+// none is.
+func (a *App) startRunIn(workflow, text string, with core.Attached) Cmd {
 	return a.startTask(core.Task{
 		Text:    text,
 		Images:  with.Images,
@@ -190,7 +203,7 @@ func (a *App) startRun(text string, with core.Attached) Cmd {
 		Pin:     a.draft.pin,
 		Effort:  a.draft.effort,
 
-		WorkflowType: a.workflowPick,
+		WorkflowType: workflow,
 		Away:         a.awayNext,
 	})
 }
@@ -656,7 +669,6 @@ func (a *App) resumeFrom(path string) Cmd {
 	a.draft = draftModels{pin: cmp.Or(a.opts.Pin, saved.Pinned), effort: cmp.Or(saved.Effort, a.draft.effort), model: saved.Model}
 	a.opts.Pin = ""
 	a.restoreBlocks(log.Blocks, path)
-	a.workflowPick = core.NormalizeType(saved.Checkpoint.WorkflowType)
 	return Batch(closeCmd, a.startTask(core.Task{
 		Cwd: a.opts.Cwd, AddDirs: a.opts.AddDirs, Model: a.draft.model, Pin: a.draft.pin, Effort: a.draft.effort,
 		Resume: &core.Resume{
@@ -715,7 +727,6 @@ func (a *App) resetSession() {
 	a.overlay.Clear()
 	a.permPrompt, a.prompts, a.uiActive = nil, nil, nil
 	a.statuses, a.widgets = map[string]string{}, map[string][]string{}
-	a.resetWorkflow()
 	a.sessionName, a.pendingName = "", ""
 	a.resetAccounts()
 	a.invalidateSkills()

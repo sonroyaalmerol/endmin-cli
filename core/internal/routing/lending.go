@@ -15,8 +15,8 @@ import (
 )
 
 // Crossing between workflows is normal: a coding session changes data in a
-// test database, an ops session fixes the Dockerfile it deploys, and either
-// moves on to the other with /switch-workflow. Every type lends one tool to
+// test database, an ops session fixes the Dockerfile it deploys, and home
+// hands larger work to either. Every type lends one tool to
 // the others (adapter.Lending), and every handing over carries what the
 // session knows: the project, and what its workflow did (adapter.Handover).
 

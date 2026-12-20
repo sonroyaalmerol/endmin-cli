@@ -3,22 +3,30 @@ package core
 import (
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 )
 
-// readForRestore rebuilds the same bounded text history used for workflow
-// switches. In-process API agents lose their session when the daemon exits.
-// Neither tool output nor private reasoning belongs in a replayed prompt.
-func readForRestore(dir, first string) (runs.HistoryRead, string, error) {
-	var recent conversation.History
+// readForRestore reads back the conversation's transcript. A run kept before
+// the transcript was has none; its messages and answers make one, whole.
+// Neither tool output nor private reasoning belongs in it.
+func readForRestore(dir, first string) (runs.HistoryRead, []transcript.Item, error) {
+	var kept, derived []transcript.Item
+	var reply []byte
+	endReply := func() {
+		if text := strings.TrimSpace(string(reply)); text != "" {
+			derived = append(derived, transcript.Item{Kind: transcript.Answered, Text: text})
+		}
+		reply = reply[:0]
+	}
 	asked := func(text string) {
 		if text = strings.TrimSpace(text); text == "" || strings.HasPrefix(text, "/") {
 			return
 		}
-		recent.Asked(text)
+		endReply()
+		derived = append(derived, transcript.Item{Kind: transcript.Asked, Text: text})
 	}
 	asked(first)
 	history, err := runs.ReadEventsWith(dir, func(event runs.Event) {
@@ -35,9 +43,18 @@ func readForRestore(dir, first string) (runs.HistoryRead, string, error) {
 		case agent.EventMessageChunk:
 			var chunk agent.TextChunk
 			if cbor.Unmarshal(raw, &chunk) == nil {
-				recent.Said(chunk.Content.Text)
+				reply = append(reply, chunk.Content.Text...)
+			}
+		case EventTranscript:
+			var item transcript.Item
+			if cbor.Unmarshal(raw, &item) == nil {
+				kept = append(kept, item)
 			}
 		}
 	})
-	return history, recent.Render(), err
+	endReply()
+	if len(kept) == 0 {
+		kept = derived
+	}
+	return history, kept, err
 }

@@ -133,7 +133,7 @@ func TestTheTableNamesEveryToolOfTheWorkflow(t *testing.T) {
 		}
 	}
 	for stage := range workflow.Stages {
-		if slices.Contains(StageTools(stage), ToolWorkflowStart) {
+		if slices.Contains(StageTools(stage), "workflow_start") {
 			t.Errorf("stage %d offers to start a run", stage)
 		}
 	}

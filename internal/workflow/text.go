@@ -31,8 +31,6 @@ const (
 	HandoffRejectedTailFmt = "Required ## headings: %s. Allowed outcomes: %s. Save %s and call workflow_handoff again (attempt %d of %d)."
 	HandoffRepairFmt       = "The %s stage has no accepted handoff yet. Write %s with these ## headings, each with real content: %s. Allowed outcomes: %s. Then call workflow_handoff with that markdown; it is validated against the stage's Output contract."
 
-	ErrAdhocBudget = "The last workflow run finished and this request already changes more than 3 files. Substantial work goes through Endmin: call workflow_start with a self-contained task, the fitting entry stage (execute when the change is concrete) and context from the finished run, or stop and ask the operator. Small localized fixes stay allowed."
-
 	ErrJumpCurrentStage = "That is the current stage; keep working here instead."
 	ErrJumpNeedsTarget  = "Jump needs a target stage."
 	JumpNeedsBriefFmt   = "Skipping ahead needs a brief: write what %s should rely on (findings, decisions, the plan) so it replaces the skipped handoffs."
@@ -59,16 +57,11 @@ const (
 
 	NotifyTurnInterrupted       = "The autonomous workflow stopped because the turn was interrupted. Your next message continues it."
 	NotifyHaltWithoutHandoffFmt = "The workflow halted after a recovery pass without an accepted handoff: %s. Your next message is kept as guidance for every later stage and continues the run."
-	NotifyAutoStartResearch     = "Opening a fresh Endmin Research session."
-	NotifyContinueRunFmt        = "Continuing %s in a fresh Endmin Design session from its Research findings."
-	// ContinueTaskFmt is the task of a run that takes a finished Research
-	// on to Design: what the operator just said, then what that run was for.
-	ContinueTaskFmt         = "%s\n\nThis continues %s, whose task was:\n\n%s\n\nIts Research handoff is the previous handoff; it holds the findings this request refers to."
-	NotifyVerdictHaltFmt    = "The workflow halted on the classifier verdict: %s"
-	NotifyNoStageInSession  = "No workflow stage in this session."
-	NotifyNoPrimaryModel    = "No primary model is selected. Choose a model with /model; your next message starts the stage."
-	NotifyStageStillRunning = "This stage is still running. Message it to steer it, or start the new task after it finishes."
-	NotifyUsageWorkflow     = "Usage: /workflow <task>"
+	NotifyVerdictHaltFmt        = "The workflow halted on the classifier verdict: %s"
+	NotifyNoStageInSession      = "No workflow stage in this session."
+	NotifyNoPrimaryModel        = "No primary model is selected. Choose a model with /model; your next message starts the stage."
+	NotifyStageStillRunning     = "This stage is still running. Message it to steer it, or start the new task after it finishes."
+	NotifyUsageWorkflow         = "Usage: /workflow <task>"
 
 	ReviseHeadFmt = "The %s stage output needs revision: %s"
 	ReviseNoteFmt = "- (revise %s) %s\n"
@@ -77,8 +70,6 @@ const (
 	CmdWorkflowBeginDesc = "Start a pending stage with the inherited primary model"
 	CmdWorkflowNextDesc  = "Apply the saved stage outcome now (used automatically between stages)"
 
-	ToolWorkflowStartLabel   = "Start coding workflow"
-	ToolWorkflowStartDesc    = "Start the autonomous workflow for a substantial coding request (including follow-ups like 'fix it' after an audit) once this turn settles. Choose the entry stage from what the user asked and what is already known: research when facts are missing (default), design when findings exist and the user wants a fix or approach chosen, plan when the approach is decided, execute when the change is concrete enough to implement now. Pass a self-contained task, never secrets or the transcript. For stages after research, pass context with the findings/decisions that stage relies on. Do not use for questions or small fixes."
 	ToolWorkflowControlLabel = "Change workflow course"
 	ToolWorkflowControlDesc  = "Act on the operator's natural-language request to change the workflow: jump to a stage (skip ahead or go back/redo), pause after this stage, resume, or stop the workflow entirely. Only call this when the operator asked for it."
 	ToolWorkflowHandoffLabel = "Save workflow handoff"

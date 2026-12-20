@@ -555,16 +555,6 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
-		Key:            "default.workflow",
-		Label:          "Default workflow",
-		Section:        SectionWorkflow,
-		Doc:            "Workflow type a new run uses unless the run picks one.",
-		Kind:           KindEnum,
-		Default:        "coding",
-		Enum:           []string{"coding", "ops"},
-		RemoteWritable: true,
-	},
-	{
 		Key:            "backup.repository",
 		Label:          "Backup location",
 		Section:        SectionStorageBackups,

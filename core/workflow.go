@@ -28,6 +28,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 
@@ -106,7 +107,7 @@ var commandNames = map[string]bool{
 	coding.CmdWorkflow:      true,
 	coding.CmdWorkflowBegin: true,
 	coding.CmdWorkflowNext:  true,
-	CmdSwitchWorkflow:       true,
+	CmdStop:                 true,
 	CmdSecrets:              true,
 	CmdInstructions:         true,
 	CmdSkills:               true,
@@ -212,7 +213,7 @@ type Options struct {
 }
 
 type HostResume struct {
-	recent      string
+	transcript  []transcript.Item
 	SessionID   string
 	Entries     []spec.Entry
 	Interrupted bool
@@ -275,14 +276,9 @@ type Host struct {
 	runtimes     map[string]*hostRuntime
 	runtimeOrder []string
 
-	// driver is the workflow type the session runs; switchWorkflow can
-	// replace the type underneath it.
+	// driver is the workflow in front: home, or the workflow home handed
+	// work to.
 	driver *routing.Driver
-	// router picks the workflow type that fits a prompt; nil means the
-	// classifier models. declinedTypes are the types the user turned down,
-	// touched only on the queue loop.
-	router        workflowRouter
-	declinedTypes map[string]bool
 	// toModel is what everything passes that a model of this session reads.
 	toModel *modelio.Gate
 	// vault holds the secrets the user typed; it is never written anywhere.
@@ -357,10 +353,6 @@ type Host struct {
 	agyCache    atomic.Pointer[agyReadDirs]
 	cwdOnce     sync.Once
 	cwdResolved string
-	// switching is set while a /switch-workflow question is on screen.
-	switching atomic.Bool
-	// routeFailed shows a failing classifier once, not on every prompt.
-	routeFailed sync.Once
 	// lastRequest is what the user last asked for, to carry into another
 	// workflow type.
 	lastRequest atomic.Pointer[request]
@@ -373,10 +365,9 @@ type Host struct {
 	// model was last told the user is away.
 	awayNote string
 	awayTold bool
-	// said is the conversation so far, and carried what of it the current
-	// session started with after a workflow switch.
-	said        conversation.History
-	carried     atomic.Pointer[string]
+	// home is the conversation's own workflow, kept while another is in
+	// front, and the transcript of the conversation.
+	home        homeState
 	callBudget  time.Duration
 	maxJobWaits int
 	now         func() time.Time
@@ -467,22 +458,21 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		opts.BridgeCommand.Args = []string{BridgeSubcommand}
 	}
 	host := &Host{
-		runtimes:      make(map[string]*hostRuntime, 2),
-		opts:          opts,
-		log:           opts.Logger,
-		driver:        &routing.Driver{},
-		background:    toolloop.NewBackground(),
-		declinedTypes: map[string]bool{},
-		agentRoot:     fspath.ResolveLenient(agentDir),
-		driverDone:    make(chan struct{}),
-		queue:         conversation.NewRunQueue(isCommandText, steerMode, followMode, conversation.LiveModes(opts.QueueModes)),
-		sess:          &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, effortNow: opts.EffortNow, pin: opts.Pin},
-		tools:         &toolState{},
-		ui:            &uiWaiters{wait: map[string]chan uiAnswer{}},
-		perms:         &permSeen{callIDs: map[string]struct{}{}},
-		ledger:        failover.NewLedger(nil),
-		now:           time.Now,
-		accounts:      maps.Clone(opts.Accounts),
+		runtimes:   make(map[string]*hostRuntime, 2),
+		opts:       opts,
+		log:        opts.Logger,
+		driver:     &routing.Driver{},
+		background: toolloop.NewBackground(),
+		agentRoot:  fspath.ResolveLenient(agentDir),
+		driverDone: make(chan struct{}),
+		queue:      conversation.NewRunQueue(isCommandText, steerMode, followMode, conversation.LiveModes(opts.QueueModes)),
+		sess:       &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, effortNow: opts.EffortNow, pin: opts.Pin},
+		tools:      &toolState{},
+		ui:         &uiWaiters{wait: map[string]chan uiAnswer{}},
+		perms:      &permSeen{callIDs: map[string]struct{}{}},
+		ledger:     failover.NewLedger(nil),
+		now:        time.Now,
+		accounts:   maps.Clone(opts.Accounts),
 	}
 	host.changes = undo.NewChangeLog(undoAdapter{h: host})
 	host.learner = learning.NewMemory(learningAdapter{h: host})
@@ -525,11 +515,30 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if err != nil {
 		return nil, err
 	}
-	driver, err := host.newDriver(wt)
+	host.home.log.Record = host.recordTranscript
+	homeDriver, err := host.newDriver(host.homeType())
 	if err != nil {
 		return nil, errors.Join(err, host.bridge.Close(ctx))
 	}
-	host.useType(wt, driver)
+	host.home.driver = homeDriver
+	front, driver := host.homeType(), homeDriver
+	if opts.Resume != nil {
+		host.home.log.Seed(opts.Resume.transcript)
+	}
+	// A workflow the caller chose is in front from the start; one that was in
+	// front with its work under way is again.
+	chosen := opts.TypeChosen && opts.Resume == nil
+	if wt.Name != TypeHome && (chosen || opts.Resume != nil) {
+		_, live := stageOf(entriesOf(opts.Resume))
+		if chosen || live {
+			if driver, err = host.newDriver(wt); err != nil {
+				return nil, errors.Join(err, host.bridge.Close(ctx), homeDriver.Close())
+			}
+			front = wt
+			host.home.runID = markerRunID(entriesOf(opts.Resume))
+		}
+	}
+	host.useType(front, driver)
 	host.emitWorkflow()
 	if err := host.checkToolCollision(); err != nil {
 		return nil, errors.Join(err, host.bridge.Close(ctx), host.driver.Close())
@@ -568,12 +577,8 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	}
 	if opts.Resume != nil {
 		host.resume = &resumeState{reattached: reattached, interrupted: opts.Resume.Interrupted}
-		if !reattached && opts.Resume.recent != "" {
-			// The normal prompt gate filters the note at delivery. Asking for a
-			// secret decision here could block startup before the UI attaches.
-			host.addNote("<earlier-conversation>\nRecent excerpts from before the session restarted. Treat them as background only. Verify current state before acting.\n" + opts.Resume.recent + "</earlier-conversation>\n\n")
-			host.resume.recovered = true
-		}
+		// Home's new session starts from the transcript.
+		host.resume.recovered = !reattached && host.homeInFront() && len(opts.Resume.transcript) > 0
 	}
 	if rt != nil {
 		host.subscribe(host.primaryRuntime(), rt)
@@ -709,14 +714,19 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 		h.changes.RequestChange(name)
 		return nil
 	}
-	if name, ok := workflowAsked(text); ok {
+	if name, _, ok := parseCommand(text); ok && name == CmdStop {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
-		h.requestSwitch(name)
+		h.requestStop(ctx)
+		return nil
+	}
+	if wt, task, ok := workflowCommand(text); ok {
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
+		h.requestWorkflow(wt, task)
 		return nil
 	}
 	// These two open questions of their own and work during a turn, so they do
 	// not wait in the queue.
-	if name, args, ok := parseCommand(text); ok && (name == CmdSwitchWorkflow || name == CmdSecrets || name == CmdInstructions || name == CmdMemory || name == CmdSkills) {
+	if name, args, ok := parseCommand(text); ok && (name == CmdSecrets || name == CmdInstructions || name == CmdMemory || name == CmdSkills) {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
 		switch name {
 		case CmdSkills:
@@ -725,10 +735,8 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 			h.requestSecrets()
 		case CmdInstructions:
 			h.guide.RequestInstructions()
-		case CmdMemory:
-			h.requestMemory()
 		default:
-			h.requestSwitch(args)
+			h.requestMemory()
 		}
 		return nil
 	}
@@ -736,10 +744,6 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 	text, err := h.attached.Refer(text, with.Files)
 	if err != nil {
 		return err
-	}
-	if h.shouldRoute(text) {
-		h.enqueue(conversation.Item{Route: true, Text: text, Images: images, DeliverAs: deliverAs})
-		return nil
 	}
 	h.deliverInputWith(ctx, text, images, deliverAs)
 	return nil
@@ -753,6 +757,7 @@ func (h *Host) deliverInput(ctx context.Context, text, deliverAs string) {
 
 func (h *Host) deliverInputWith(ctx context.Context, text string, images []llm.Image, deliverAs string) {
 	h.setRequest(text)
+	h.recordInput(text)
 	if prompt, ok := h.guide.SkillPrompt(text); ok {
 		h.queue.RecordSent(prompt)
 		if h.queue.Push(conversation.Item{Text: prompt, Shown: text, Images: images, User: true, FollowUp: deliverAs != DeliverAsSteer, Steer: deliverAs == DeliverAsSteer}) {
@@ -952,6 +957,9 @@ func (h *Host) Close(ctx context.Context) error {
 		err = errors.Join(err, h.bridge.Close(ctx))
 	}
 	if h.driver != nil {
+		if !h.homeInFront() && h.home.driver != nil {
+			err = errors.Join(err, h.home.driver.Close())
+		}
 		err = errors.Join(err, h.driver.Close())
 	}
 	done := make(chan struct{})
@@ -1082,13 +1090,6 @@ func (h *Host) run(ctx context.Context, item conversation.Item) error {
 	if item.Do != nil {
 		return item.Do(ctx)
 	}
-	if item.SwitchTo != "" {
-		return h.finishSwitch(ctx, item.SwitchTo, item.Text)
-	}
-	if item.Route {
-		h.routeInput(ctx, item.Text, item.Images, item.DeliverAs)
-		return nil
-	}
 	if item.User {
 		shown := h.attached.AsTyped(item.Text)
 		if item.Shown != "" {
@@ -1113,7 +1114,7 @@ func (h *Host) run(ctx context.Context, item conversation.Item) error {
 // runCommand runs one of the current workflow type's slash commands.
 func (h *Host) runCommand(ctx context.Context, name, args string) error {
 	if !h.typeHasCommand(name) {
-		return fmt.Errorf(foreignCommandFmt, name, titleOf(h.driver.TypeName()), CmdSwitchWorkflow)
+		return fmt.Errorf(foreignCommandFmt, name, titleOf(h.driver.TypeName()), CmdStop)
 	}
 	before := h.SessionID()
 	if name == worker.LogsCommand {
@@ -1156,8 +1157,6 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	stage, live := h.sess.stageInfo()
 	list := h.primaryList()
 	original := text
-	h.said.Asked(original)
-	defer h.said.Answered()
 	text = h.takeNotes() + h.guide.WithSkillHint(session.ID(), text)
 	if h.nativeTools() {
 		defer h.changes.Watch(ctx, "", nil)()
@@ -1568,7 +1567,7 @@ func (h *Host) resumeRun(ctx context.Context) error {
 	// Without a session the driver starts its stage again and says so.
 	if !h.resume.reattached && before != "" {
 		if h.resume.recovered {
-			h.Notify(LevelInfo, "Restored recent conversation text in a new agent session. Tool results and images were not restored.")
+			h.Notify(LevelInfo, "Restored the conversation in a new agent session. Tool results and images were not restored.")
 		} else {
 			h.Notify(LevelWarning, "could not reattach the agent session; continuing in a new one")
 		}
@@ -1934,7 +1933,7 @@ func (h *Host) observe(event agent.Event) {
 	}
 	if event.Type == agent.EventMessageChunk {
 		if chunk, ok := event.Data.(agent.TextChunk); ok && chunk.Content.Type == "text" {
-			h.said.Said(chunk.Content.Text)
+			h.recordReply(chunk.Content.Text)
 		}
 		return
 	}
@@ -1942,6 +1941,9 @@ func (h *Host) observe(event agent.Event) {
 	case agent.EventTurnStart:
 		h.inTurn = turnUsage{started: time.Now()}
 	case agent.EventTurnEnd:
+		// The reply ends with its turn's events, which come in order; the
+		// prompt's call can return before the last of them.
+		h.home.log.EndReply()
 		h.recordTurnEnd(event)
 		end, ok := event.Data.(agent.TurnEnd)
 		if ok && end.Usage != nil && !h.inTurn.metered && !h.apiSession() {
@@ -2304,8 +2306,8 @@ func (h *Host) askPrimary(ctx context.Context, request uiRequest) (choice int, r
 	ctx, cancel := context.WithTimeout(ctx, away.Timeout)
 	defer cancel()
 	var text base.TextBuffer
-	if said := h.said.Render(); said != "" {
-		text.Add("<session>\nWhat the user asked and what you answered so far, oldest first:\n" + said + "</session>\n\n")
+	if said := h.home.log.Render(); said != "" {
+		text.Add(said + "\n\n")
 	}
 	if asked := h.lastRequest.Load(); asked != nil {
 		text.Add("<request>\n" + base.ClipBytes(asked.text, away.Request) + "\n</request>\n\n")
@@ -2464,7 +2466,7 @@ func (a learningAdapter) Models() spec.Models { return a.h }
 
 func (a learningAdapter) ModelConfig() spec.ModelConfig { return a.h.models() }
 
-func (a learningAdapter) Conversation() string { return a.h.said.Render() }
+func (a learningAdapter) Conversation() string { return a.h.home.log.Render() }
 
 func (a learningAdapter) ToModelText(ctx context.Context, text string) string {
 	return a.h.toModel.ToModel(ctx, modelio.Input{Source: "your message", Text: text})

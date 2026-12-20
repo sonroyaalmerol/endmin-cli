@@ -328,7 +328,7 @@ func TestEffortsAreCycledAndKept(t *testing.T) {
 func TestSettingsAreChangedInPlace(t *testing.T) {
 	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
 		cfg.seed("fs.advertise", "false").seed("default.effort", "medium").seed("add_dirs", `["/a","/b"]`).
-			seedDefault("default.workflow").seedFlag("log.level", "info", "--log-level")
+			seedDefault("afk.risk").seedFlag("log.level", "info", "--log-level")
 	})
 	h.do("/settings", "")
 	h.do(h.dialog().Do, "fs.advertise")
@@ -340,13 +340,13 @@ func TestSettingsAreChangedInPlace(t *testing.T) {
 		t.Errorf("calls = %v", calls)
 	}
 
-	h.do(h.dialog().Do, "default.workflow")
-	if d := h.dialog(); d.Label != "Default workflow" || d.Cursor != "coding" {
+	h.do(h.dialog().Do, "afk.risk")
+	if d := h.dialog(); d.Cursor != "high" {
 		t.Fatalf("a choice opens its options: %+v", d)
 	}
-	h.pick("ops")
-	if h.cfg.value("default.workflow") != "ops" || h.dialog().Cursor != "default.workflow" {
-		t.Errorf("default.workflow = %q, cursor at %q", h.cfg.value("default.workflow"), h.dialog().Cursor)
+	h.pick("low")
+	if h.cfg.value("afk.risk") != "low" || h.dialog().Cursor != "afk.risk" {
+		t.Errorf("afk.risk = %q, cursor at %q", h.cfg.value("afk.risk"), h.dialog().Cursor)
 	}
 
 	h.do(h.dialog().Do, "add_dirs")
@@ -591,14 +591,8 @@ func TestTheFootSaysWhereAndHowMuch(t *testing.T) {
 
 func TestThePlaceAndTheWorkflowFollowTheRun(t *testing.T) {
 	h := newHands(t, nil)
-	h.do(view.Send, "/switch-workflow")
-	if h.dialog().Text != workflowTitle {
-		t.Fatalf("dialog = %+v", h.dialog())
-	}
-	h.do(h.dialog().Do, "ops")
-	h.sees("The next message starts in the Ops workflow.")
-	h.write("look at the server")
-	if starts := h.backend.starts(); starts[0].WorkflowType != "ops" {
+	h.write("/ops look at the server")
+	if starts := h.backend.starts(); starts[0].WorkflowType != "ops" || starts[0].Text != "look at the server" {
 		t.Errorf("task = %+v", starts[0])
 	}
 	h.happen(eventTransition, transitionData{Active: true, Label: "Execute"})

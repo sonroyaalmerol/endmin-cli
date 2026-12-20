@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -14,7 +13,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/chatlog"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/toolview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -888,31 +886,29 @@ func decodeInto[T any](raw []byte, fallback rawEventData) any {
 }
 
 const (
-	dialogWorkflow      = "workflow"
-	workflowTitle       = "Switch to which workflow?"
-	workflowMark        = "◆ "
-	workflowPickedFmt   = "The next message starts in the %s workflow."
-	switchWorkflowSlash = "/" + core.CmdSwitchWorkflow
-	switchWorkflowDesc  = "switch between workflows, such as coding and ops"
-	secretsSlash        = "/" + core.CmdSecrets
-	secretsDesc         = "review what is hidden from the models and change it"
-	instructionsSlash   = "/" + core.CmdInstructions
-	instructionsDesc    = "edit your standing instructions, or whether this repository's own are followed"
-	memorySlash         = "/" + core.CmdMemory
-	memoryDesc          = "see what the models remember, and remove it"
-	skillsSlash         = "/" + core.CmdSkills
-	skillsDesc          = "add skills from GitHub, update or remove them"
-	undoSlash           = "/" + core.CmdUndo
-	undoDesc            = "undo the file changes made for your last message"
-	redoSlash           = "/" + core.CmdRedo
-	redoDesc            = "bring back what /undo undid"
-	changesSlash        = "/" + core.CmdChanges
-	changesDesc         = "show the file changes made for your last message"
-	awaySlash           = "/" + core.CmdAway
-	awayDesc            = "leave: the model answers for you until you run it again"
-	gitInitSlash        = "/" + core.CmdGitInit
-	gitInitDesc         = "make this folder a Git repository, with the history recorded so far"
-	opsWorkflow         = "ops"
+	workflowMark      = "◆ "
+	stopSlash         = "/" + core.CmdStop
+	stopDesc          = "end the workflow under way and go back to the conversation"
+	startWorkflowFmt  = "start the %s workflow with the task that follows: %s"
+	secretsSlash      = "/" + core.CmdSecrets
+	secretsDesc       = "review what is hidden from the models and change it"
+	instructionsSlash = "/" + core.CmdInstructions
+	instructionsDesc  = "edit your standing instructions, or whether this repository's own are followed"
+	memorySlash       = "/" + core.CmdMemory
+	memoryDesc        = "see what the models remember, and remove it"
+	skillsSlash       = "/" + core.CmdSkills
+	skillsDesc        = "add skills from GitHub, update or remove them"
+	undoSlash         = "/" + core.CmdUndo
+	undoDesc          = "undo the file changes made for your last message"
+	redoSlash         = "/" + core.CmdRedo
+	redoDesc          = "bring back what /undo undid"
+	changesSlash      = "/" + core.CmdChanges
+	changesDesc       = "show the file changes made for your last message"
+	awaySlash         = "/" + core.CmdAway
+	awayDesc          = "leave: the model answers for you until you run it again"
+	gitInitSlash      = "/" + core.CmdGitInit
+	gitInitDesc       = "make this folder a Git repository, with the history recorded so far"
+	opsWorkflow       = "ops"
 )
 
 type workflowUpdateData = core.WorkflowInfo
@@ -925,17 +921,13 @@ func (a *App) applyWorkflow(info workflowUpdateData) {
 	a.widgetsOf = info.Name
 }
 
-func (a *App) resetWorkflow() {
-	a.workflowPick = ""
-}
-
 func (a *App) workflowName() string {
 	if a.run != nil {
 		if name := a.activity().Workflow; name != "" {
 			return name
 		}
 	}
-	return cmp.Or(a.workflowPick, core.NormalizeType(a.settingValue("default.workflow")))
+	return core.DefaultType
 }
 
 func (a *App) stage() string {
@@ -943,30 +935,6 @@ func (a *App) stage() string {
 		return ""
 	}
 	return a.activity().Stage
-}
-
-func (a *App) pickWorkflow(name string) Cmd {
-	if name == "" {
-		types := core.Types()
-		items := make([]overlay.DialogItem, 0, len(types))
-		for _, t := range types {
-			items = append(items, overlay.DialogItem{ID: t.Name, Label: core.TypeLabel(t, a.workflowName())})
-		}
-		sel := overlay.NewSelector(dialogWorkflow, questionTitle, items, false)
-		sel.SetBody(workflowTitle)
-		sel.SetNumbered(true)
-		a.overlay.Push(sel)
-		sel.SetCursorID(a.workflowName())
-		return nil
-	}
-	t, err := core.LookupType(name)
-	if err != nil {
-		a.notice("error", err.Error())
-		return nil
-	}
-	a.workflowPick = t.Name
-	a.notice("info", fmt.Sprintf(workflowPickedFmt, t.Title))
-	return nil
 }
 
 func workflowTitleOf(name string) string {

@@ -16,7 +16,7 @@ const TaskName = "ops_task"
 var TaskPrompt = prompt.New("ops/task", "## Work on servers, databases and clusters\n\n"+
 	"When the work needs a system outside this project, such as changing data in a test database in Kubernetes or on a host reached by ssh, or looking at logs of a deployed version, hand it to {{tool \"ops_task\"}} instead of using bash with ssh, kubectl or a database client. "+
 	"It works by the rules of ops: it reads first, changes only through plans the user approves, and backs up the files it changes. Give it the whole task with what you know: names, namespaces, hosts, what the code expects. "+
-	"For deploying the project or longer work on systems, suggest that the user switch to the ops workflow with /switch-workflow ops; what this session did goes along.")
+	"Deploying the project or longer work on systems is work for the ops workflow, not for this tool.")
 
 const taskDescription = "Hand a task on systems outside this project to an ops technician: servers over ssh, Kubernetes clusters, databases and the like. " +
 	"It investigates with read-only tools, reads manuals on the target, and changes only through change plans the user approves, backing up what they change. " +

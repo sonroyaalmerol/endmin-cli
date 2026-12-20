@@ -229,9 +229,6 @@ func (a *App) selectedDialog(closed *overlay.Selector, value string) Cmd {
 	case id == dialogEffort:
 		a.removeDialog(id)
 		return a.applyEffort(value)
-	case id == dialogWorkflow:
-		a.removeDialog(id)
-		return a.pickWorkflow(value)
 	case id == dialogResume:
 		a.removeDialog(id)
 		a.pick = pickState{}

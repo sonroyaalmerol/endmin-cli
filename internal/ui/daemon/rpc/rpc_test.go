@@ -260,7 +260,7 @@ func TestScriptedRun(t *testing.T) {
 	script, errs := testkit.ProbeScript(2*time.Second, "call-edit", starter)
 	starter.SetScript(script)
 	h := newHarnessWithStarter(t, starter)
-	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "cwd": testkit.GitRepo(t)})
+	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "workflowType": "coding", "cwd": testkit.GitRepo(t)})
 
 	start := h.wait(10*time.Second, "the start_run response", response("start_run"))
 	if start["id"] != "1" {
@@ -491,7 +491,7 @@ func TestQueueCommands(t *testing.T) {
 		},
 	})
 	h := newHarnessWithStarter(t, starter)
-	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "cwd": testkit.GitRepo(t)})
+	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "workflowType": "coding", "cwd": testkit.GitRepo(t)})
 	start := h.wait(10*time.Second, "the start_run response", response("start_run"))
 	if success, _ := start["success"].(bool); !success {
 		t.Fatalf("start_run response = %v", start)

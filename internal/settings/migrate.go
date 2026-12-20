@@ -525,8 +525,9 @@ func (s *Store) storedValue(key string) (string, error) {
 var (
 	// retiredValueKeys picked the backend before every model named its own
 	// provider, listed the models to cycle through before role chains, and
-	// limited the runs of the first web UI.
-	retiredValueKeys = []string{"driver", "driver.command", "models.cycle", "web.max_runs"}
+	// limited the runs of the first web UI, and the workflow a run started
+	// in before every run started in home.
+	retiredValueKeys = []string{"driver", "driver.command", "models.cycle", "web.max_runs", "default.workflow"}
 	// retiredModelKeys are the model config's transport switch, the
 	// per-stage model pools that scoped role pools replaced, and the skill
 	// selection that the models' own choice from the skills list replaced.

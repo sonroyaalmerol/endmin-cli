@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 
@@ -46,6 +47,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/home"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
 
@@ -520,7 +522,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		Pricing:       c.opts.pricing,
 	}
 	if restore != nil {
-		hostOpts.Resume.recent = restore.recent
+		hostOpts.Resume.transcript = restore.transcript
 	}
 	hostOpts.GitHub = c.opts.gitHub
 	hostOpts.Accounts = c.Accounts()
@@ -1472,7 +1474,7 @@ func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	history, recent, err := readForRestore(dir, meta.Info.Text)
+	history, said, err := readForRestore(dir, meta.Info.Text)
 	if err != nil {
 		return nil, err
 	}
@@ -1492,7 +1494,7 @@ func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
 			WorkflowType: cp.WorkflowType,
 		},
 	}
-	return c.startRun(ctx, task, &restoring{meta: meta, history: history, recent: recent})
+	return c.startRun(ctx, task, &restoring{meta: meta, history: history, transcript: said})
 }
 
 func (c *Core) RestoreLive(ctx context.Context) ([]*Run, error) {
@@ -1528,9 +1530,9 @@ func (c *Core) ForgetRun(id string) error {
 }
 
 type restoring struct {
-	meta    runs.Meta
-	history runs.HistoryRead
-	recent  string
+	meta       runs.Meta
+	history    runs.HistoryRead
+	transcript []transcript.Item
 }
 
 func (c *Core) tidyKeptRuns(now time.Time, keep time.Duration) (int, error) {
@@ -1742,7 +1744,8 @@ func WithPricing(pricing spec.ModelInfoer) Option {
 
 const (
 	TypeCoding  = coding.Name
-	DefaultType = TypeCoding
+	TypeHome    = home.Name
+	DefaultType = TypeHome
 )
 
 var ErrUnknownType = errors.New("workflow: unknown workflow type")
@@ -1751,7 +1754,10 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 // type is a package under internal/workflow that returns an adapter.Type;
 // adding it here makes it selectable with the default.workflow setting or a
 // task's workflowType.
-var builtinTypes = routing.Crossed([]adapter.Type{coding.Type(), ops.Type()}, rfc.Lending(), preview.Lending(), github.Lending())
+var builtinTypes = func() []adapter.Type {
+	workflows := []adapter.Type{coding.Type(), ops.Type()}
+	return routing.Crossed(append([]adapter.Type{home.Type(workflows)}, workflows...), rfc.Lending(), preview.Lending(), github.Lending())
+}()
 
 func NormalizeType(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
@@ -1773,6 +1779,11 @@ func LookupType(name string) (adapter.Type, error) {
 
 func Types() []adapter.Type {
 	return slices.Clone(builtinTypes)
+}
+
+// Workflows are the types home hands work to: every type but home.
+func Workflows() []adapter.Type {
+	return slices.DeleteFunc(Types(), func(t adapter.Type) bool { return t.Name == TypeHome })
 }
 
 const (

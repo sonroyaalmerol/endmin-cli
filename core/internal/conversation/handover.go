@@ -1,3 +1,6 @@
+// Package conversation is what the host keeps around a conversation: the
+// queue of what is said to the agent, attachments, typed secrets, and the
+// project facts a workflow starts with.
 package conversation
 
 import (

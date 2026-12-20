@@ -191,6 +191,12 @@ type Driver interface {
 	Close() error
 }
 
+// Stopper is a driver that winds its work down itself when the user ends
+// the workflow, rather than only being left.
+type Stopper interface {
+	Stop(ctx context.Context) error
+}
+
 // Handover is a driver that can say what the next workflow of the session
 // needs to know of its work, when the user moves on to another one.
 type Handover interface {

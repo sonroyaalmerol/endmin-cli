@@ -35,7 +35,7 @@ func TestExecuteAndCommandDispatch(t *testing.T) {
 	expectError(t, err, coding.ErrImplementerStage)
 	_, err = e.execute("discover_worker", `{"prompt":"Review","stage":"review"}`)
 	expectError(t, err, coding.ErrDiscoverRunID)
-	_, err = e.execute("workflow_start", `{"task":5}`)
+	_, err = e.execute("workflow_control", `{"action":5}`)
 	if err == nil {
 		t.Fatal("invalid parameters must fail")
 	}
@@ -1076,16 +1076,8 @@ func TestStagePreset(t *testing.T) {
 			}
 			e.fake.SetCurrentModel(&spec.Current{Provider: provider, ID: id})
 			p := testkit.TestPrefs().PresetFor(provider, id)
-			_, err := e.execute("workflow_start", `{"stage":" Design ","task":"task","context":"findings"}`)
-			if provider == "anthropic" {
-				if err == nil {
-					t.Fatal("accepted padded stage")
-				}
-				_, err = e.execute("workflow_start", `{"stage":"design","task":"task","context":"findings"}`)
-			}
+			err := e.engine.Start(e.ctx, adapter.Brief{Task: "task", Entry: " Design ", Context: "findings"})
 			must(t, err)
-			e.settle()
-			must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
 			e.beginStage()
 			run := e.runID()
 			tail := strings.Join(append([]string{workflow.KickoffTail}, p.KickoffExtra...), " ")

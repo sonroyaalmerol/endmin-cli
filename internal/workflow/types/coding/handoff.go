@@ -534,7 +534,7 @@ var lentSchema = json.RawMessage(`{"type":"object","additionalProperties":false,
 var lentPrompt = prompt.New("coding/lend", "## Changes to the project's code\n\n"+
 	"When the work needs a change in the project's own files, such as its Dockerfile, its manifests or Helm chart in the repository, its configuration or a fix in its code, hand it to {{tool \"coding_task\"}} instead of editing the files yourself. "+
 	"A coding worker makes the change by the rules of the coding workflow and runs the checks you name; /undo takes it back. Give it the whole change and how to check it. "+
-	"For a feature or a larger change, suggest that the user switch to the coding workflow with /switch-workflow coding; what this session did goes along.")
+	"A feature or a larger change is work for the coding workflow, not for this tool.")
 
 func Lending() *adapter.Lending {
 	return &adapter.Lending{Tool: lent, Prompt: lentPrompt.Text(), Purpose: lentPurpose}
