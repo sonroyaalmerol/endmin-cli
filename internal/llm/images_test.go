@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -138,4 +139,23 @@ func TestReadFileShowsImages(t *testing.T) {
 		return
 	}
 	t.Fatal("no read_file")
+}
+
+func TestDescriptionsRespectFocusSessionAndClient(t *testing.T) {
+	srv, hts := newServer(t)
+	makeClient := func() *llm.Client {
+		return &llm.Client{Providers: map[string]spec.Provider{"p": {BaseURL: hts.URL}}, Keys: testkit.Keys{"p": testkit.TestKey}, Vision: []string{"p/seer"}}
+	}
+	c := makeClient()
+	img := llm.Image{MediaType: "image/png", Data: pngOf(t, 8, 8)}
+	first := metrics.WithScope(t.Context(), metrics.CallScope{SessionID: "first"})
+	second := metrics.WithScope(t.Context(), metrics.CallScope{SessionID: "second"})
+	c.Describe(first, img, "login")
+	c.Describe(first, img, "login")
+	c.Describe(first, img, "status")
+	c.Describe(second, img, "login")
+	makeClient().Describe(first, img, "login")
+	if got := srv.count(); got != 4 {
+		t.Fatalf("vision calls = %d, want one cache hit and four distinct requests", got)
+	}
 }

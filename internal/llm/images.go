@@ -21,6 +21,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // decodes WebP images
 )
@@ -115,13 +116,35 @@ func PrepareImage(data []byte) (Image, error) {
 
 var _ = gif.Decode // GIF decoding is registered by the import
 
-// The models that cannot see images, and what images looked like to the
-// vision models: both are kept for the process, so a model is found blind
-// once and an image is described once, however often it is sent again.
-var (
-	blindModels  sync.Map // provider/model -> true
-	descriptions sync.Map // image hash -> description
-)
+// ImagePromptBytes budgets roughly a thousand tokens per image. Compressed
+// file size is a poor predictor of the provider's visual token count.
+const ImagePromptBytes = 4 << 10
+
+type descriptionKey struct {
+	run, session string
+	image, focus [sha256.Size]byte
+}
+
+type imageCache struct {
+	blind        sync.Map
+	mu           sync.Mutex
+	descriptions map[descriptionKey]string
+}
+
+func (cache *imageCache) remember(key descriptionKey, text string) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.descriptions == nil {
+		cache.descriptions = make(map[descriptionKey]string)
+	}
+	if len(cache.descriptions) >= 64 {
+		for old := range cache.descriptions {
+			delete(cache.descriptions, old)
+			break
+		}
+	}
+	cache.descriptions[key] = text
+}
 
 // imageRefusalRe matches what providers answer to an image a model cannot
 // read.
@@ -134,7 +157,7 @@ func hasImages(messages []Message) bool {
 // blind says whether model was found not to see images: its provider
 // refused them.
 func (c *Client) blind(provider, model string) bool {
-	_, ok := blindModels.Load(provider + "/" + model)
+	_, ok := c.images.blind.Load(provider + "/" + model)
 	return ok
 }
 
@@ -148,7 +171,7 @@ func (c *Client) refusedImages(req ChatRequest, err error) bool {
 	if !errors.As(err, &status) || status.Status < 400 || status.Status >= 500 || !imageRefusalRe.MatchString(status.Body) {
 		return false
 	}
-	blindModels.Store(req.Provider+"/"+req.Model, true)
+	c.images.blind.Store(req.Provider+"/"+req.Model, true)
 	return true
 }
 
@@ -214,11 +237,16 @@ func imageContext(messages []Message, at int) string {
 
 // describe is what img shows, from the first vision model that can say.
 func (c *Client) describe(ctx context.Context, img Image, focus string) string {
-	if cached, ok := descriptions.Load(img.Hash()); ok {
-		return cached.(string)
-	}
 	if len(c.Vision) == 0 {
 		return "an image is here, but this model cannot see images and no vision model is configured to describe it; set the vision role"
+	}
+	scope := metrics.ScopeFromContext(ctx)
+	cacheKey := descriptionKey{run: scope.RunID, session: scope.SessionID, image: sha256.Sum256(img.Data), focus: sha256.Sum256([]byte(focus))}
+	c.images.mu.Lock()
+	cached, ok := c.images.descriptions[cacheKey]
+	c.images.mu.Unlock()
+	if ok {
+		return cached
 	}
 	var failures []string
 	for _, key := range c.Vision {
@@ -241,7 +269,7 @@ func (c *Client) describe(ctx context.Context, img Image, focus string) string {
 			continue
 		}
 		text := "described by " + key + ": " + strings.TrimSpace(resp.Content)
-		descriptions.Store(img.Hash(), text)
+		c.images.remember(cacheKey, text)
 		return text
 	}
 	return "an image is here, but no vision model could describe it (" + base.ClipBytes(strings.Join(failures, "; "), contextFailureBytes) + ")"

@@ -198,6 +198,7 @@ type Delta struct {
 }
 
 type Client struct {
+	images    imageCache
 	Providers map[string]spec.Provider
 	// Vision are the models that describe images, in order, for a model
 	// whose provider refused them.
