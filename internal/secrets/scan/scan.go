@@ -87,8 +87,11 @@ var (
 
 	// notSecretName are names that mention a secret without holding one.
 	notSecretName = regexp.MustCompile(`(?i)tokens$|tokeni[sz]|token[_-]?(?:count|limit|usage|budget|type|s[_-]|url|endpoint|name|id$)|(?:max|min|num|total|prompt|completion|input|output|context|cache|per)[_-]?\w*token|(?:password|secret|key|token|credential|passwd)s?[_.-]?(?:file|path|name|policy|length|len|hint|reset|field|label|id|ref|env|expiry|expires\w*|ttl|age|prompt|placeholder|regex|pattern|rule|kind|mode|status|store|source|manager|provider|rotation)s?$|^public|[_-]public|^(?:old)?pwd$`)
-	identifier    = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)+$`)
-	dummy         = regexp.MustCompile(`(?i)example|placeholder|dummy|redacted|change[_-]?me|your[_-]|my[_-]?(?:secret|password|token|key)|^x{3,}|^\*+|^\.{3}|^<|\$\{|\{\{|\$\(|^\$[A-Za-z_]|^%[\w({]|^@|…|^\{[A-Z_]+|^_[A-Za-z_]+$|^[A-Za-z][\w.+-]*:\$[A-Za-z_]\w*$`)
+	// envName is the name of a variable, such as S3_SECRET_ACCESS_KEY, which
+	// a program reads the secret from.
+	envName    = regexp.MustCompile(`^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$`)
+	identifier = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)+$`)
+	dummy      = regexp.MustCompile(`(?i)example|placeholder|dummy|redacted|change[_-]?me|your[_-]|my[_-]?(?:secret|password|token|key)|^x{3,}|^\*+|^\.{3}|^<|\$\{|\{\{|\$\(|^\$[A-Za-z_]|^%[\w({]|^@|…|^\{[A-Z_]+|^_[A-Za-z_]+$|^[A-Za-z][\w.+-]*:\$[A-Za-z_]\w*$`)
 	// translation files are full of names such as passwordRequired whose
 	// values are words for people.
 	translation = regexp.MustCompile(`(?i)(?:^|[/\\\s])(?:locales?|i18n|l10n|lang|langs|languages|translations?|messages)[/\\]|\.(?:po|pot|xlf|xliff|arb|strings)\b`)
@@ -213,7 +216,7 @@ func plausible(name, value string, isQuoted, code bool) bool {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	password := strings.Contains(strings.ToLower(name), "pass") || strings.Contains(strings.ToLower(name), "pwd")
 	switch {
-	case notSecretName.MatchString(name), plainWords[lower], dummy.MatchString(value), identifier.MatchString(value) && !hasDigit(value):
+	case notSecretName.MatchString(name), plainWords[lower], dummy.MatchString(value), identifier.MatchString(value) && !hasDigit(value), envName.MatchString(value):
 		return false
 	case strings.HasPrefix(value, "/"), strings.HasPrefix(value, "./"), strings.HasPrefix(value, "~/"), strings.Contains(value, "://"):
 		return false
