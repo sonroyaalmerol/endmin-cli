@@ -551,7 +551,7 @@ var defs = []Def{
 		Section:        SectionModels,
 		Doc:            "Reasoning effort used by a run unless the run picks one. A model that lacks the level runs at the nearest one it has.",
 		Kind:           KindEnum,
-		Enum:           spec.AgyEfforts,
+		Enum:           spec.Efforts,
 		RemoteWritable: true,
 	},
 	{

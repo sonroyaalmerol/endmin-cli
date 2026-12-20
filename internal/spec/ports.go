@@ -44,8 +44,10 @@ type Model struct {
 }
 
 // Matches reports whether id names this model, either directly or as one of
-// its effort variants, such as gemini-4-neon-high for gemini-4-neon.
+// its effort variants, such as gemini-4-neon-high or gemini-4-neon:high for
+// gemini-4-neon.
 func (m Model) Matches(id string) bool {
+	id, _ = SplitEffort(id)
 	if id == m.ID {
 		return true
 	}

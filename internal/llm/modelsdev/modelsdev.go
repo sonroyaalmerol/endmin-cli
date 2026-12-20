@@ -130,6 +130,7 @@ func (c *Catalog) Model(provider, id string) (Model, bool) {
 	if c == nil {
 		return Model{}, false
 	}
+	id, _ = spec.SplitEffort(id)
 	models := c.Providers[strings.ToLower(strings.TrimSpace(provider))]
 	if m, ok := models[id]; ok {
 		return m, true

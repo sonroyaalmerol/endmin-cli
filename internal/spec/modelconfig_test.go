@@ -547,3 +547,35 @@ func TestInvalidPresets(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitEffort(t *testing.T) {
+	cases := []struct{ key, base, effort string }{
+		{"zai/glm-5.4:high", "zai/glm-5.4", "high"},
+		{"antigravity/gemini-4-neon:none", "antigravity/gemini-4-neon", "none"},
+		{"ollama/qwen3:32b", "ollama/qwen3:32b", ""},
+		{"ollama/qwen3:32b:low", "ollama/qwen3:32b", "low"},
+		{"zai/glm-5.4", "zai/glm-5.4", ""},
+		{":high", ":high", ""},
+	}
+	for _, c := range cases {
+		if base, effort := spec.SplitEffort(c.key); base != c.base || effort != c.effort {
+			t.Errorf("SplitEffort(%q) = %q, %q; want %q, %q", c.key, base, effort, c.base, c.effort)
+		}
+	}
+	if got := spec.WithEffort("zai/glm-5.4:low", "max"); got != "zai/glm-5.4:max" {
+		t.Errorf("WithEffort replaced = %q", got)
+	}
+	if got := spec.WithEffort("zai/glm-5.4:low", ""); got != "zai/glm-5.4" {
+		t.Errorf("WithEffort cleared = %q", got)
+	}
+}
+
+func TestLimitsIgnoreTheEffort(t *testing.T) {
+	cfg := spec.ModelConfig{MaxTokens: map[string]int{"zai/glm-5.4": 4096}, ContextWindows: map[string]int{"zai/glm-5.4": 200000}}
+	if cfg.MaxTokensFor("zai/glm-5.4:high") != 4096 || cfg.ContextWindowFor("zai/glm-5.4:high") != 200000 {
+		t.Fatal("an entry with an effort lost its model's limits")
+	}
+	if !(spec.Model{Provider: "zai", ID: "glm-5.4"}).Matches("glm-5.4:xhigh") {
+		t.Fatal("an entry with an effort does not match its model")
+	}
+}

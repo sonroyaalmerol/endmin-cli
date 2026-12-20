@@ -551,7 +551,7 @@ func (s *Session) SetConfig(ctx context.Context, id, value string) error {
 func (s *Session) least() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, effort := range append([]string{"none", "minimal"}, spec.AgyEfforts...) {
+	for _, effort := range append([]string{"none", "minimal"}, spec.Efforts...) {
 		if configOffers(s.configs, "thought_level", effort) {
 			return effort
 		}

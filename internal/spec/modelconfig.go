@@ -497,12 +497,14 @@ func (c *ModelConfig) applyRoles(l layer, subject string) error {
 // MaxTokensFor reports the completion limit configured for a model, resolving
 // the key the same way a configured map key is normalized.
 func (c ModelConfig) MaxTokensFor(model string) int {
+	model, _ = SplitEffort(model)
 	return c.MaxTokens[NormalizeModelKey(model)]
 }
 
 // ContextWindowFor reports the context window configured for a model, resolving
 // the key the same way a configured map key is normalized.
 func (c ModelConfig) ContextWindowFor(model string) int {
+	model, _ = SplitEffort(model)
 	return c.ContextWindows[NormalizeModelKey(model)]
 }
 
@@ -751,7 +753,8 @@ func CapMaxTokens(models Models, ref ModelRef, limit int) int {
 	if !ok {
 		return limit
 	}
-	info, ok := informer.Info(ref.Provider, ref.ID)
+	id, _ := SplitEffort(ref.ID)
+	info, ok := informer.Info(ref.Provider, id)
 	if !ok {
 		return limit
 	}
@@ -875,15 +878,40 @@ var (
 // LeastEffort asks for as little thinking as a model allows, none if it can.
 const LeastEffort = "least"
 
-// AgyEfforts are agy's effort levels, lowest first.
-var AgyEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
+// Efforts are the effort levels a model can be asked for, lowest first. A
+// model without a level runs at the nearest one it has.
+var Efforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
+
+// effortMark separates a model key from the effort its entry asks for, as in
+// zai/glm-5.4:high.
+const effortMark = ":"
+
+// SplitEffort splits the effort an entry such as zai/glm-5.4:high asks for
+// off its key. The suffix counts only when it is one of Efforts, so an id
+// with a colon of its own, such as ollama/qwen3:32b, comes back whole.
+func SplitEffort(key string) (base, effort string) {
+	cut := strings.LastIndex(key, effortMark)
+	if cut <= 0 || !slices.Contains(Efforts, key[cut+len(effortMark):]) {
+		return key, ""
+	}
+	return key[:cut], key[cut+len(effortMark):]
+}
+
+// WithEffort is key asking for effort; an empty effort leaves key as it is.
+func WithEffort(key, effort string) string {
+	base, _ := SplitEffort(key)
+	if effort == "" {
+		return base
+	}
+	return base + effortMark + effort
+}
 
 // SplitAgyEffort splits a trailing effort level off an agy model id:
 // gemini-4-neon-high is gemini-4-neon at high. An id without one comes back
 // whole with no effort.
 func SplitAgyEffort(id string) (base, effort string) {
 	cut := strings.LastIndexByte(id, '-')
-	if cut <= 0 || !slices.Contains(AgyEfforts, id[cut+1:]) {
+	if cut <= 0 || !slices.Contains(Efforts, id[cut+1:]) {
 		return id, ""
 	}
 	return id[:cut], id[cut+1:]
@@ -899,10 +927,10 @@ func AgyEffortFor(efforts []string, want string) string {
 	if want == LeastEffort {
 		return efforts[0]
 	}
-	limit := slices.Index(AgyEfforts, want)
+	limit := slices.Index(Efforts, want)
 	best := efforts[0]
 	for _, effort := range efforts {
-		if at := slices.Index(AgyEfforts, effort); at >= 0 && at <= limit {
+		if at := slices.Index(Efforts, effort); at >= 0 && at <= limit {
 			best = effort
 		}
 	}
@@ -939,7 +967,7 @@ func ParseAgyModels(stdout string) []Model {
 		if effort != "" && !slices.Contains(out[at].Efforts, effort) {
 			out[at].Efforts = append(out[at].Efforts, effort)
 			slices.SortFunc(out[at].Efforts, func(a, b string) int {
-				return slices.Index(AgyEfforts, a) - slices.Index(AgyEfforts, b)
+				return slices.Index(Efforts, a) - slices.Index(Efforts, b)
 			})
 		}
 	}

@@ -150,8 +150,8 @@ func validateSetting(key, value string, models []modelRow) (string, error) {
 	}
 	switch key {
 	case "default.effort":
-		if !slices.Contains(spec.AgyEfforts, value) {
-			return "", fmt.Errorf("default.effort must be one of %s", strings.Join(spec.AgyEfforts, ", "))
+		if !slices.Contains(spec.Efforts, value) {
+			return "", fmt.Errorf("default.effort must be one of %s", strings.Join(spec.Efforts, ", "))
 		}
 	}
 	return "", nil
