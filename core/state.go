@@ -460,6 +460,11 @@ type Activity struct {
 	Models         ModelStatus `json:"models"`
 	Workflow       string      `json:"workflow,omitempty"`
 	Stage          string      `json:"stage,omitempty"`
+	// Stack is home and the workflows called on top of it, the one in
+	// front last; empty while home is alone.
+	Stack []StackFrame `json:"stack,omitempty"`
+	// Leases is how many leases the harness keeps.
+	Leases int `json:"leases,omitempty"`
 }
 
 func (a Activity) Quiet(now time.Time) time.Duration {
@@ -475,6 +480,10 @@ func (h *Host) Activity() Activity {
 	activity.Models = h.modelStatus()
 	activity.Workflow = h.driver.TypeName()
 	activity.Stage = stageLabel(h.sess.stageInfo())
+	if frames := h.stackFrames(); len(frames) > 1 {
+		activity.Stack = frames
+	}
+	activity.Leases = len(h.heldLeases())
 	activity.Usage, activity.Cache = h.meter.Status(activity.Busy, time.Now())
 	activity.Usage.Window = h.contextWindow(activity.Models.Current)
 	if !activity.Busy {

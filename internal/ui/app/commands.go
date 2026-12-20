@@ -74,6 +74,8 @@ func commandList() []command {
 		switch item.name {
 		case stopSlash:
 			item.desc = stopDesc
+		case leasesSlash:
+			item.desc = leasesDesc
 		case secretsSlash:
 			item.desc = secretsDesc
 		case instructionsSlash:

@@ -20,11 +20,14 @@ const foreignCommandFmt = "/%s is not a command of the %s workflow; /%s ends it 
 type WorkflowInfo struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
+	// Stack is home and the workflows called on top of it, the one in
+	// front last.
+	Stack []StackFrame `json:"stack,omitempty"`
 }
 
 func (h *Host) emitWorkflow() {
 	name := h.driver.TypeName()
-	h.emit(EventWorkflowUpdate, h.SessionID(), WorkflowInfo{Name: name, Title: titleOf(name)})
+	h.emit(EventWorkflowUpdate, h.SessionID(), WorkflowInfo{Name: name, Title: titleOf(name), Stack: h.stackFrames()})
 }
 
 func (h *Host) typeHasCommand(name string) bool {

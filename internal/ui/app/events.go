@@ -887,8 +887,13 @@ func decodeInto[T any](raw []byte, fallback rawEventData) any {
 
 const (
 	workflowMark      = "◆ "
+	stackSeparator    = " › "
+	leasesFmt         = "%d leases"
+	leaseOne          = "1 lease"
 	stopSlash         = "/" + core.CmdStop
-	stopDesc          = "end the workflow under way and go back to the conversation"
+	stopDesc          = "end the workflow in front, and the one that called it carries on; /stop all ends them all"
+	leasesSlash       = "/" + core.CmdLeases
+	leasesDesc        = "list what the harness keeps up for the work; /leases stop <id> or /leases stop all stops it"
 	startWorkflowFmt  = "start the %s workflow with the task that follows: %s"
 	secretsSlash      = "/" + core.CmdSecrets
 	secretsDesc       = "review what is hidden from the models and change it"

@@ -747,3 +747,18 @@ func TestTheUserIsToldWhenTheWorkWaitsOrStops(t *testing.T) {
 		t.Errorf("told %q when it stopped", got)
 	}
 }
+
+// The foot shows the workflows waiting below the one in front, and how many
+// leases the harness keeps, which opens /leases.
+func TestTheFootShowsTheStackAndTheLeases(t *testing.T) {
+	h := newHands(t, nil)
+	h.write("go")
+	h.run.setActivity(core.Activity{Workflow: "ops", Leases: 2, Stack: []core.StackFrame{{Workflow: "home", Title: "Home"}, {Workflow: "coding", Title: "Coding"}, {Workflow: "ops", Title: "Ops"}}})
+	h.settle(nil)
+	foot := h.foot()
+	for _, want := range []string{"◆ Home › Coding › Ops", "2 leases"} {
+		if !strings.Contains(foot, want) {
+			t.Errorf("no %q in %s", want, foot)
+		}
+	}
+}

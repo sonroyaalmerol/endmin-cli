@@ -283,7 +283,21 @@ func (a *App) footNodes() []view.Node {
 			// Ops works on live systems, so it stands out.
 			tone = view.Warning
 		}
-		place.Children = append(place.Children, text(tone, workflowMark+workflowTitleOf(workflow)))
+		// The workflows waiting below the one in front, which carry on
+		// once it ended.
+		var below []string
+		if a.run != nil {
+			if stack := a.activity().Stack; len(stack) > 1 {
+				for _, frame := range stack[:len(stack)-1] {
+					below = append(below, frame.Title)
+				}
+			}
+		}
+		if len(below) > 0 {
+			place.Children = append(place.Children, view.Node{Kind: view.Text, Spans: []view.Span{{Text: workflowMark + strings.Join(below, stackSeparator) + stackSeparator, Tone: view.Muted}, {Text: workflowTitleOf(workflow), Tone: tone}}})
+		} else {
+			place.Children = append(place.Children, text(tone, workflowMark+workflowTitleOf(workflow)))
+		}
 	}
 	where := chatlog.ShortenHome(a.opts.Cwd, a.opts.Home)
 	a.tick.At(a.branchAt.Add(branchEvery))
@@ -293,6 +307,15 @@ func (a *App) footNodes() []view.Node {
 	place.Children = append(place.Children, text(view.Muted, where))
 	if stage := a.stage(); stage != "" {
 		place.Children = append(place.Children, text(view.Muted, "• "+stage))
+	}
+	if a.run != nil {
+		if n := a.activity().Leases; n > 0 {
+			label := fmt.Sprintf(leasesFmt, n)
+			if n == 1 {
+				label = leaseOne
+			}
+			place.Children = append(place.Children, view.Node{Kind: view.Text, Spans: []view.Span{{Text: label, Tone: view.Muted}}, Do: "/" + core.CmdLeases})
+		}
 	}
 	for _, spans := range a.quotaSpans() {
 		place.Children = append(place.Children, view.Node{Kind: view.Text, Spans: spans, End: true, Do: "/usage"})
