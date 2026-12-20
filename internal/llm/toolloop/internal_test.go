@@ -435,7 +435,7 @@ func TestReadFileTruncationReasons(t *testing.T) {
 	}
 	write("lines.txt", "a\nb\nc\nd\n")
 	out := mustRun(t, w, ReadFileToolName, `{"path":"lines.txt","limit":2}`)
-	if !strings.Contains(out, "[lines 1-2 of 4 | bytes shown 2 of 8 | truncated: lines]") {
+	if !strings.Contains(out, "[lines 1-2 of 4 | bytes shown 2 of 8 | truncated: lines | read on with offset 3]") {
 		t.Fatalf("lines footer = %q", out)
 	}
 	var wide strings.Builder
@@ -445,7 +445,7 @@ func TestReadFileTruncationReasons(t *testing.T) {
 	}
 	write("bytes.txt", wide.String())
 	out = mustRun(t, w, ReadFileToolName, `{"path":"bytes.txt"}`)
-	if !strings.Contains(out, "truncated: bytes]") {
+	if !strings.Contains(out, "truncated: bytes | read on with offset ") {
 		t.Fatalf("bytes footer = %q", out)
 	}
 	write("width.txt", strings.Repeat("y", 3000)+"\n")
@@ -1022,7 +1022,7 @@ func TestGrepCollectorAcrossReaderBoundary(t *testing.T) {
 func TestReadFileCountsSkippedLinesAcrossBuffers(t *testing.T) {
 	data := strings.Repeat("abc\r\n", 30000) + "end"
 	out := readContent(t, data, -1, readFileArgs{Offset: 1, Limit: 1})
-	want := "[lines 1-1 of 30001 | bytes shown 3 of 150003 | truncated: lines]"
+	want := "[lines 1-1 of 30001 | bytes shown 3 of 150003 | truncated: lines | read on with offset 2]"
 	if footerOf(out) != want {
 		t.Fatalf("footer = %q, want %q", footerOf(out), want)
 	}

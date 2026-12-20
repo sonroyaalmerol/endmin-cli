@@ -770,8 +770,10 @@ const (
 	maxReadFileScanBytes   = 32 << 20
 	maxReadFileOutputBytes = 48 << 10
 	maxReadFileLineBytes   = 2000
-	maxReadFileLimit       = 5000
-	defaultReadFileLimit   = 2000
+	// ReadLineClippedNote says how to see a line read_file clipped.
+	ReadLineClippedNote  = "\n[Lines past 2000 bytes were clipped. Search one with grep_search, whose matches show where in the line, or print it in parts with run_script.]"
+	maxReadFileLimit     = 5000
+	defaultReadFileLimit = 2000
 )
 
 var ReadFileArgKeys = []string{"path", "offset", "limit"}
@@ -1057,7 +1059,14 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	out = strconv.AppendInt(out, sizeShown, decimalBase)
 	out = append(out, " | truncated: "...)
 	out = append(out, reason...)
+	if reason == "lines" || reason == "bytes" {
+		out = append(out, " | read on with offset "...)
+		out = strconv.AppendInt(out, int64(lastShown+1), decimalBase)
+	}
 	out = append(out, ']')
+	if widthClipped {
+		out = append(out, ReadLineClippedNote...)
+	}
 	return borrow.Own(out), nil
 }
 
