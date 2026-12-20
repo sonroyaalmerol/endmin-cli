@@ -66,7 +66,7 @@ func (f *hostFixture) inFront(t *testing.T, stack string) {
 	t.Helper()
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		started := f.host.homeInFront() || f.host.workflowRun() != ""
-		return f.stackNames() == stack && started && len(f.host.stack.log.Stack()) == strings.Count(stack, ">") && f.host.IsIdle()
+		return f.stackNames() == stack && started && len(f.host.stack.log.Stack()) == strings.Count(stack, ">") && !f.host.queue.Busy()
 	}, "the stack "+stack)
 }
 

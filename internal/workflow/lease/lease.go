@@ -124,7 +124,7 @@ func (s Spec) Check() error {
 				return fmt.Errorf(errRunFmt, Self, Caller)
 			}
 		case After:
-			if c.Minutes <= 0 {
+			if c.Minutes <= 0 || int64(c.Minutes) > (1<<63-1)/int64(time.Minute) {
 				return errors.New(errMinutes)
 			}
 		case Home, ConversationCloses:
@@ -165,7 +165,8 @@ func (s Spec) Resolve(self, caller string, called bool) Spec {
 	out := make([]Condition, 0, len(until))
 	for _, c := range until {
 		if c.Kind == RunEnds {
-			switch strings.TrimSpace(c.Run) {
+			c.Run = strings.TrimSpace(c.Run)
+			switch c.Run {
 			case Self:
 				c.Run = self
 			case Caller:

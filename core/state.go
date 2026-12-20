@@ -538,7 +538,7 @@ func (h *Host) statusChanged() {
 		return
 	}
 	wait := max(statusEvery-time.Since(s.last), 0)
-	s.pending = time.AfterFunc(wait, h.sendStatus)
+	s.pending = time.AfterFunc(wait, func() { h.spawn(h.sendStatus) })
 }
 
 func (h *Host) sendStatus() {

@@ -158,3 +158,11 @@ func runs(items []Item) string {
 	}
 	return strings.Join(ids, ",")
 }
+
+func TestMalformedLeaseEntriesDoNotBreakRestore(t *testing.T) {
+	var l Log
+	l.Seed([]Item{{Kind: LeaseStarted}, {Kind: LeaseEnded}, {Kind: Asked, Text: "continue"}})
+	if !strings.Contains(l.Render(), "continue") {
+		t.Fatal("lost conversation")
+	}
+}

@@ -253,6 +253,9 @@ func render(item Item) string {
 
 // renderFor is item as the run self reads it; empty self is home.
 func renderFor(item Item, self string) string {
+	if (item.Kind == LeaseStarted || item.Kind == LeaseEnded) && item.Lease == nil {
+		return ""
+	}
 	switch item.Kind {
 	case Asked:
 		return "User: " + item.Text + "\n"

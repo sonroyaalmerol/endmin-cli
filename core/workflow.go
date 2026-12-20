@@ -589,6 +589,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if rt != nil {
 		host.subscribe(host.primaryRuntime(), rt)
 	}
+	host.armLeaseTimers()
 	host.wg.Go(func() {
 		defer base.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
 		host.drive(host.driverCtx)

@@ -68,10 +68,14 @@ var leaseReadyWait = 5 * time.Minute
 
 // leaseKeeper is what a host keeps of its leases.
 type leaseKeeper struct {
-	mu     sync.Mutex
-	held   []lease.Lease
-	timers map[string]*time.Timer
-	closed bool
+	mu           sync.Mutex
+	held         []lease.Lease
+	timers       map[string]*time.Timer
+	closed       bool
+	ending       bool
+	starting     sync.WaitGroup
+	cancelStarts map[string]context.CancelFunc
+	nextID       int
 
 	once sync.Once
 	exec *remote.Executor
@@ -107,15 +111,46 @@ func (h *Host) startLease(ctx context.Context, spec lease.Spec) (lease.Lease, er
 	i := len(h.stack.frames) - 1
 	starter, caller := h.stack.frames[i], h.stack.byOf(i)
 	called := i > 1
-	h.stack.mu.Unlock()
 	spec = spec.Resolve(starter.runID, caller, called)
-	l := lease.Lease{ID: h.nextLeaseID(), Spec: spec, Workflow: starter.workflow, Run: starter.runID, Holder: lease.Holder(starter.runID, caller, called), Started: time.Now()}
+	for _, c := range spec.Until {
+		if c.Kind == lease.RunEnds && !slices.ContainsFunc(h.stack.frames, func(f frame) bool { return f.runID == c.Run }) {
+			h.stack.mu.Unlock()
+			return lease.Lease{}, fmt.Errorf("until: run %q is not active in this conversation", c.Run)
+		}
+	}
+	h.stack.mu.Unlock()
+	l := lease.Lease{ID: h.nextLeaseID(), Spec: spec, Workflow: starter.workflow, Run: starter.runID, Holder: lease.Holder(starter.runID, caller, called)}
 	if !h.HasUI() {
 		return lease.Lease{}, errors.New(errLeaseNoUI)
 	}
 	if choice, ok := h.Select(risk.With(ctx, leaseLevel(spec)), leaseQuestion(l), []string{leaseStartOption, leaseRefuse}); !ok || choice != leaseStartOption {
 		return lease.Lease{}, errors.New(errLeaseRefused)
 	}
+	h.leases.mu.Lock()
+	if h.leases.closed || h.leases.ending {
+		h.leases.mu.Unlock()
+		return lease.Lease{}, errors.New("the conversation is closing")
+	}
+	l.Started = time.Now()
+	var cancel context.CancelFunc
+	if at, ok := l.Deadline(); ok {
+		ctx, cancel = context.WithDeadline(ctx, at)
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
+	}
+	if h.leases.cancelStarts == nil {
+		h.leases.cancelStarts = map[string]context.CancelFunc{}
+	}
+	h.leases.cancelStarts[l.ID] = cancel
+	h.leases.starting.Add(1)
+	h.leases.mu.Unlock()
+	defer func() {
+		cancel()
+		h.leases.mu.Lock()
+		delete(h.leases.cancelStarts, l.ID)
+		h.leases.mu.Unlock()
+		h.leases.starting.Done()
+	}()
 	// Kept before it starts, so a daemon that stops while it starts still
 	// stops it.
 	h.stack.log.Add(transcript.Item{Kind: transcript.LeaseStarted, Workflow: l.Workflow, RunID: l.Run, Lease: &l})
@@ -134,20 +169,27 @@ func (h *Host) startLease(ctx context.Context, spec lease.Spec) (lease.Lease, er
 }
 
 func (h *Host) nextLeaseID() string {
-	n := 1
-	for _, item := range h.stack.log.Items() {
-		if item.Kind == transcript.LeaseStarted {
-			n++
+	h.leases.mu.Lock()
+	defer h.leases.mu.Unlock()
+	if h.leases.nextID == 0 {
+		for _, item := range h.stack.log.Items() {
+			if item.Kind == transcript.LeaseStarted && item.Lease != nil {
+				var id int
+				if _, err := fmt.Sscanf(item.Lease.ID, "lease-%d", &id); err == nil {
+					h.leases.nextID = max(id, h.leases.nextID)
+				}
+			}
 		}
 	}
-	return fmt.Sprintf("lease-%d", n)
+	h.leases.nextID++
+	return fmt.Sprintf("lease-%d", h.leases.nextID)
 }
 
 // leaseLevel is how risky starting and stopping spec is: at least high, as
 // both change a live system.
 func leaseLevel(spec lease.Spec) risk.Level {
 	level := risk.High
-	for _, command := range []string{spec.Start, spec.Stop} {
+	for _, command := range []string{spec.Start, spec.Ready, spec.Stop, spec.Gone} {
 		for _, dialect := range []shell.Dialect{shell.Sh, shell.PowerShell} {
 			level = max(level, shell.Assess(dialect, command, shell.Where{}).Level)
 		}
@@ -169,17 +211,19 @@ func leaseQuestion(l lease.Lease) string {
 // waitFor runs check until it passes or wait is over, and says what it
 // said last.
 func (h *Host) waitFor(ctx context.Context, target remote.Target, check string, wait time.Duration) (string, bool) {
-	deadline := time.Now().Add(wait)
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	for {
 		res, err := h.leaseExec().Run(ctx, target, check, leaseCheckTimeout)
 		if err == nil && res.OK() {
 			return "", true
 		}
-		if ctx.Err() != nil || time.Now().After(deadline) {
+		if ctx.Err() != nil {
 			return output(res, err), false
 		}
 		select {
 		case <-ctx.Done():
+			return output(res, err), false
 		case <-time.After(leasePoll):
 		}
 	}
@@ -215,10 +259,24 @@ func (h *Host) keep(l lease.Lease) {
 		return
 	}
 	h.leases.held = append(h.leases.held, l)
+	if h.leases.timers != nil {
+		h.armLeaseTimer(l)
+	}
+}
+
+// Restored leases are visible in the first status. Only arm timers once
+// the driver and its context are ready to handle an expired lease.
+func (h *Host) armLeaseTimers() {
+	h.leases.mu.Lock()
+	defer h.leases.mu.Unlock()
+	h.leases.timers = map[string]*time.Timer{}
+	for _, l := range h.leases.held {
+		h.armLeaseTimer(l)
+	}
+}
+
+func (h *Host) armLeaseTimer(l lease.Lease) {
 	if at, ok := l.Deadline(); ok {
-		if h.leases.timers == nil {
-			h.leases.timers = map[string]*time.Timer{}
-		}
 		h.leases.timers[l.ID] = time.AfterFunc(time.Until(at), func() { h.leaseEvent(h.driverCtx, lease.Event{Kind: lease.After, Now: time.Now()}) })
 	}
 }
@@ -280,7 +338,9 @@ func (h *Host) stopLease(ctx context.Context, id, why string) (lease.Lease, erro
 	if len(taken) == 0 {
 		return lease.Lease{}, fmt.Errorf(errLeaseUnknownFmt, id, h.leaseIDs())
 	}
-	if err := h.endLease(ctx, taken[0], why); err != nil {
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaseRunTimeout)
+	defer cancel()
+	if err := h.endLease(stopCtx, taken[0], why); err != nil {
 		return taken[0], err
 	}
 	return taken[0], nil
@@ -327,6 +387,13 @@ func (h *Host) endLease(ctx context.Context, l lease.Lease, why string) error {
 
 // EndLeases stops every lease, as the conversation closes for good.
 func (h *Host) EndLeases(ctx context.Context) {
+	h.leases.mu.Lock()
+	h.leases.ending = true
+	for _, cancel := range h.leases.cancelStarts {
+		cancel()
+	}
+	h.leases.mu.Unlock()
+	h.leases.starting.Wait()
 	var wg sync.WaitGroup
 	for _, l := range h.take(func(lease.Lease) bool { return true }) {
 		wg.Go(func() {
@@ -359,7 +426,8 @@ func (h *Host) restoreLeases(items []transcript.Item) {
 		}
 	}
 	for _, item := range items {
-		if item.Kind == transcript.LeaseStarted && item.Lease != nil && !ended[item.Lease.ID] {
+		if item.Kind == transcript.LeaseStarted && item.Lease != nil && item.Lease.ID != "" && !ended[item.Lease.ID] {
+			ended[item.Lease.ID] = true
 			h.keep(*item.Lease)
 		}
 	}

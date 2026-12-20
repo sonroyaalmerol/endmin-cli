@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -236,5 +237,69 @@ func TestARestoredConversationHoldsItsLeases(t *testing.T) {
 	}
 	if activity := f.host.Activity(); activity.Leases != 1 || len(activity.Stack) != 2 {
 		t.Fatalf("activity = %+v", activity)
+	}
+}
+
+func TestExpiredLeaseStopsOnceOnRestore(t *testing.T) {
+	spec, path := fileLease(t)
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	spec.Until = []lease.Condition{{Kind: lease.After, Minutes: 1}}
+	l := lease.Lease{ID: "lease-7", Spec: spec, Started: time.Now().Add(-time.Hour)}
+	f := newFixture(t, func(opts *Options) {
+		atHome(opts)
+		opts.Resume = &HostResume{transcript: []transcript.Item{{Kind: transcript.LeaseStarted, Lease: &l}}}
+	})
+	if err := f.host.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.leaseItems(transcript.LeaseEnded)) > 0 }, "expired lease")
+	if exists(path) || len(f.leaseItems(transcript.LeaseEnded)) != 1 {
+		t.Fatal("expected one successful stop")
+	}
+	if id := f.host.nextLeaseID(); id != "lease-8" {
+		t.Fatal(id)
+	}
+}
+
+func TestCancelledStopStillCleansUpWorkspaceLease(t *testing.T) {
+	f, _ := leaseFixture(t)
+	spec, _ := fileLease(t)
+	spec.Start, spec.Stop, spec.Ready, spec.Gone = "touch up", "rm up", "test -f up", "test ! -f up"
+	l, err := f.host.startLease(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(f.host.Cwd(), "up")
+	if !exists(path) {
+		t.Fatal("start ran outside workspace")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := f.host.stopLease(ctx, l.ID, whyStopped); err != nil || exists(path) {
+		t.Fatalf("stop: %v", err)
+	}
+}
+
+func TestCloseCancelsLeaseWaitingForReadiness(t *testing.T) {
+	f, _ := leaseFixture(t)
+	spec, path := fileLease(t)
+	spec.Ready = "false"
+	done := make(chan error, 1)
+	go func() { _, err := f.host.startLease(t.Context(), spec); done <- err }()
+	testkit.WaitFor(t, 5*time.Second, func() bool { return exists(path) }, "lease start")
+	f.host.EndLeases(t.Context())
+	if err := <-done; err == nil || exists(path) || len(f.leaseItems(transcript.LeaseEnded)) != 1 {
+		t.Fatalf("start error %v, left up %v", err, exists(path))
+	}
+}
+
+func TestLeaseNeedsAnActiveRun(t *testing.T) {
+	f, _ := leaseFixture(t)
+	spec, path := fileLease(t)
+	spec.Until = []lease.Condition{{Kind: lease.RunEnds, Run: "gone"}}
+	if _, err := f.host.startLease(t.Context(), spec); err == nil || exists(path) {
+		t.Fatalf("start error %v, up %v", err, exists(path))
 	}
 }
