@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
 )
 
 // A workflow is work that home, or another workflow, hands off: it starts
@@ -58,19 +60,6 @@ type Finished struct {
 	// Changed are the project's files, by their paths in it, that changed
 	// while the workflow ran.
 	Changed []string
-	// Leases are what the workflow left up for its caller, to be taken down
-	// once the caller is done with them.
-	Leases []Lease
-}
-
-// Lease is something a workflow set up for its caller, such as a database
-// for its tests, and how to take it down.
-type Lease struct {
-	// Workflow is the type that set it up, and takes it down; the host
-	// fills it in.
-	Workflow string `json:"workflow,omitempty"`
-	What     string `json:"what"`
-	Teardown string `json:"teardown"`
 }
 
 // Call is a workflow, or home, handing work to another workflow and waiting
@@ -100,6 +89,8 @@ type Return struct {
 	Result *Finished
 	// Interrupted says the run was in front when the daemon stopped.
 	Interrupted bool
+	// Held are the leases the harness keeps until the run ends.
+	Held []lease.Lease
 }
 
 const (
@@ -129,8 +120,8 @@ const (
 	returnInterrupted    = " The daemon stopped while it ran; nothing of the session it ran in is left but what follows."
 	returnResultFmt      = "The %s workflow you called ended: %s. Its report, as written:\n\n<called-report>\n%s\n</called-report>"
 	returnChangedFmt     = "\n\nFiles of the project it changed: %s."
-	returnLeasesHead     = "\n\nWhat it left up for you, taken down when you finish:"
-	returnLeaseFmt       = "\n- %s"
+	returnHeldHead       = "Leases you hold:"
+	returnHeldFmt        = "\n- %s"
 	returnCallLostFmt    = "You had called the %s workflow, but the daemon stopped before it ended; call it again if you still need it."
 	returnCarryOn        = "Carry on from where you called it. Background jobs of the earlier session are gone: start again what you still need."
 	returnCarryOnResumed = "Carry on from where the work stopped."
@@ -150,7 +141,17 @@ func (r Return) Text() string {
 		parts = append(parts, checkpoint)
 	}
 	if result := r.ResultText(); result != "" {
-		parts = append(parts, result, returnCarryOn)
+		parts = append(parts, result)
+	}
+	if len(r.Held) > 0 {
+		held := returnHeldHead
+		for _, l := range r.Held {
+			held += fmt.Sprintf(returnHeldFmt, l.Told())
+		}
+		parts = append(parts, held)
+	}
+	if r.Result != nil || r.Call != nil {
+		parts = append(parts, returnCarryOn)
 	} else {
 		parts = append(parts, returnCarryOnResumed)
 	}
@@ -165,12 +166,6 @@ func (r Return) ResultText() string {
 		text := fmt.Sprintf(returnResultFmt, r.Result.Workflow, r.Result.Outcome, strings.TrimSpace(r.Result.Report))
 		if len(r.Result.Changed) > 0 {
 			text += fmt.Sprintf(returnChangedFmt, strings.Join(r.Result.Changed, ", "))
-		}
-		if len(r.Result.Leases) > 0 {
-			text += returnLeasesHead
-			for _, lease := range r.Result.Leases {
-				text += fmt.Sprintf(returnLeaseFmt, lease.What)
-			}
 		}
 		return text
 	case r.Call != nil:

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
 )
 
 func TestFinishToolHandsBackOnce(t *testing.T) {
@@ -47,10 +49,11 @@ func TestReturnTextCarriesTheRunOnWithHowTheCallEnded(t *testing.T) {
 		Checkpoint:   "Systems worked on: staging.",
 		Conversation: "<run-so-far>\nUser: it is the staging box\n</run-so-far>",
 		Call:         call,
-		Result:       &Finished{Workflow: "coding", RunID: "c1", Outcome: OutcomeDone, Report: "## Changes\nloader.go", Changed: []string{"loader.go"}, Leases: []Lease{{What: "namespace pr-1", Teardown: "delete it"}}},
+		Result:       &Finished{Workflow: "coding", RunID: "c1", Outcome: OutcomeDone, Report: "## Changes\nloader.go", Changed: []string{"loader.go"}},
+		Held:         []lease.Lease{{ID: "lease-1", Spec: lease.Spec{What: "namespace pr-1", Target: "staging"}}},
 	}
 	text := ret.Text()
-	for _, want := range []string{"run ops-1 of the ops workflow", "fix the crash on empty config", "it is the staging box", "## Changes\nloader.go", "loader.go.", "namespace pr-1", "Carry on from where you called it"} {
+	for _, want := range []string{"run ops-1 of the ops workflow", "fix the crash on empty config", "it is the staging box", "## Changes\nloader.go", "loader.go.", "lease-1: namespace pr-1, on staging.", "Carry on from where you called it"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("return text lacks %q:\n%s", want, text)
 		}

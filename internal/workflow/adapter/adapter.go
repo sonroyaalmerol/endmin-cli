@@ -11,9 +11,11 @@ package adapter
 import (
 	"context"
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io/fs"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
@@ -149,6 +151,9 @@ type Deps struct {
 	// says what keeps the call from being made, such as a workflow that is
 	// in the stack already or a run named in From that never finished.
 	Call func(Call) error
+	// Leases starts, keeps and stops what the session needs for a while;
+	// nil keeps none.
+	Leases lease.Host
 }
 
 // ModelConfig is the model config as it is now; empty without Models.

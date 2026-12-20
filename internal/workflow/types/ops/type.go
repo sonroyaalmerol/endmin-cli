@@ -72,7 +72,7 @@ func Type() adapter.Type {
 
 // New builds the driver of one ops session.
 func New(deps adapter.Deps) (adapter.Driver, error) {
-	executor := newExecutor(deps)
+	executor := NewExecutor(deps)
 	monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
 	options := toolkit.Options{Blocked: blocked, Commands: []toolkit.Command{{
 		Spec: worker.LogsCommandSpec,
@@ -87,8 +87,8 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	return toolkit.NewDriver(build(executor, deps, monitor, done), options)
 }
 
-// newExecutor runs commands on the targets of a session.
-func newExecutor(deps adapter.Deps) *remote.Executor {
+// NewExecutor runs commands on the targets of a session.
+func NewExecutor(deps adapter.Deps) *remote.Executor {
 	runner := deps.Runner
 	if runner == nil {
 		runner = execrun.Runner{Env: deps.Env}

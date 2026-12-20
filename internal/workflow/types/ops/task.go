@@ -38,7 +38,7 @@ func Task(deps adapter.Deps) toolkit.Tool {
 	spec.Name, spec.Label, spec.Description = TaskName, "Hand a task on systems to ops", taskDescription
 	return adapter.LazyTool(spec, func() adapter.Tool {
 		monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
-		p := newParts(newExecutor(deps), deps, nil)
+		p := newParts(NewExecutor(deps), deps, nil)
 		return workerTool(deps, monitor, p.kit, p.technician)
 	})
 }
