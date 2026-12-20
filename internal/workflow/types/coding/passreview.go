@@ -32,7 +32,7 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 		if diff == "" {
 			diff = PassReviewNoDiff
 		}
-		paths, earlier := strings.Join(changed, "\n"), prior
+		paths, earlier := strings.Join(unreviewed, "\n"), prior
 		if paths == "" {
 			paths = PassReviewNone
 		}

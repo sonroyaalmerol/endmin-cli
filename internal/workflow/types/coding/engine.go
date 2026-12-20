@@ -443,6 +443,15 @@ func (e *Engine) implementPass(ctx context.Context, p ImplementParams, onUpdate 
 	if err == nil && p.RunID != "" {
 		res.Text += e.checkPlanned(ctx, p.RunID)
 	}
+	if p.RunID != "" && len(changed) > 0 && (err != nil || res.IsError) {
+		_, saveErr := e.store.UpdateState(p.RunID, func(s *workflow.State) {
+			s.PassReviewFiles = mergeSorted(s.PassReviewFiles, changed)
+			if s.PassReviewPending == "" {
+				s.PassReviewPending = PassReviewWaiting
+			}
+		})
+		err = errors.Join(err, saveErr)
+	}
 	if err == nil && !res.IsError {
 		err = e.reviewPass(ctx, p.RunID, p.Prompt, changed, &res, onUpdate)
 		res.Text += passChanged(changed)
