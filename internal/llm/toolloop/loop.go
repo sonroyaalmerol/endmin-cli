@@ -288,6 +288,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	// A worker out of time has its findings asked for before the deadline
 	// cuts it off, so its work is not lost.
 	var timeNoticeAt, submitAt time.Time
+	exhausted := ErrMaxTurns
 	if l.Deadline > 0 {
 		started := time.Now()
 		timeNoticeAt = started.Add(l.Deadline * 3 / 4)
@@ -298,6 +299,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 			messages = append(messages, wrapUpNotice(maxTurns-turn))
 		}
 		if !submitAt.IsZero() && time.Now().After(submitAt) {
+			exhausted = ErrNoSubmission
 			break
 		}
 		if !timeNoticeAt.IsZero() && time.Now().After(timeNoticeAt) {
@@ -314,12 +316,14 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		messages = append(messages, assistantMessage(response))
 		if len(response.ToolCalls) == 0 {
 			messages = append(messages, submitNudge())
-			forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
+			forced, err := l.call(ctx, messages, []llm.ToolSpec{index[SubmitToolName].ToolSpec}, forcedSubmitChoice(), cacheKey())
 			if err != nil {
 				return spec.StageOutput{}, err
 			}
 			if len(forced.ToolCalls) == 0 {
-				return spec.StageOutput{}, ErrNoSubmission
+				messages = append(messages, assistantMessage(forced))
+				exhausted = ErrNoSubmission
+				break
 			}
 			ids.normalize(forced.ToolCalls)
 			l.emitResponse(forced)
@@ -356,12 +360,23 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	}
 	// Out of turns: ask for the submission, feeding each rejection back so a
 	// worker with useful findings is not discarded over one malformed answer.
+	submitOnly := []llm.ToolSpec{index[SubmitToolName].ToolSpec}
+	final := submitNudge()
+	final.Content += " No further work is possible. Report what you completed and what remains unverified. " + submitDescription(schema)
+	if slices.Contains(schema.Outcomes, spec.OutcomeBlocked) {
+		final.Content += " Use blocked if unfinished."
+	}
 	for attempt := 0; attempt < maxForcedSubmits; attempt++ {
 		messages = l.compact(ctx, messages, budget)
-		messages = append(messages, submitNudge())
-		forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
+		messages = append(messages, final)
+		forced, err := l.call(ctx, messages, submitOnly, forcedSubmitChoice(), cacheKey())
 		if err != nil {
 			return spec.StageOutput{}, err
+		}
+		l.emitResponse(forced)
+		if len(forced.ToolCalls) == 0 && strings.HasPrefix(strings.TrimSpace(forced.Content), "{") && json.Valid([]byte(forced.Content)) {
+			forced.ToolCalls = []llm.ToolCall{{Name: SubmitToolName, Arguments: forced.Content}}
+			forced.Content = ""
 		}
 		ids.normalize(forced.ToolCalls)
 		messages = append(messages, assistantMessage(forced))
@@ -373,6 +388,9 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 					return spec.StageOutput{}, err
 				}
 				if done {
+					if l.Stage == spec.StageImplement && output.Outcome == spec.OutcomeBlocked {
+						return output, exhausted
+					}
 					return output, nil
 				}
 				text = reply
@@ -380,7 +398,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 			messages = append(messages, llm.Message{Role: "tool", ToolCallID: call.ID, Content: text})
 		}
 	}
-	return spec.StageOutput{}, ErrMaxTurns
+	return spec.StageOutput{}, exhausted
 }
 
 // wrapUpNotice tells a worker its turns are nearly spent, so it submits what
@@ -498,7 +516,7 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 	if call.Name == SubmitToolName {
 		output, done, text, err := l.submit(schema, call, repairs)
 		status := "ok"
-		if err != nil {
+		if err != nil || !done {
 			status = "error"
 		}
 		record(status, text)

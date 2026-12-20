@@ -665,3 +665,44 @@ func TestAWorkerOutOfTimeSubmitsWhatItHasBeforeTheDeadline(t *testing.T) {
 		t.Fatal("the worker was not told its time was nearly spent")
 	}
 }
+
+func TestFinalSubmissionOnlyOffersSubmitAndValidatesJSON(t *testing.T) {
+	srv, hts := newScript(t, func(index int, request map[string]any) string {
+		if index == 0 {
+			return toolReply("read", toolloop.ListToolName, `{"path":"."}`)
+		}
+		if index == 1 {
+			return textReply(`{"markdown":"missing headings","outcome":"done"}`)
+		}
+		return textReply(`{"markdown":"## Changes\nFinished.\n\n## Checks\nRan tests.","outcome":"done"}`)
+	})
+	reviews := 0
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageImplement, func(l *toolloop.Loop) {
+		l.MaxTurns = 1
+		l.Review = func(spec.StageOutput) error { reviews++; return nil }
+	})
+	out, err := loop.Run(t.Context())
+	if err != nil || out.Outcome != spec.OutcomeDone || reviews != 1 || srv.count() != 3 {
+		t.Fatalf("output=%+v reviews=%d requests=%d error=%v", out, reviews, srv.count(), err)
+	}
+	for _, i := range []int{1, 2} {
+		names := toolNames(t, srv.request(i))
+		if len(names) != 1 || !names[toolloop.SubmitToolName] {
+			t.Fatalf("wrap-up tools = %v", names)
+		}
+	}
+}
+
+func TestImplementerPreservesPartialReportAtTurnLimit(t *testing.T) {
+	_, hts := newScript(t, func(index int, request map[string]any) string {
+		if index == 0 {
+			return toolReply("read", toolloop.ListToolName, `{"path":"."}`)
+		}
+		return submitReply("## Changes\nPartial.\n\n## Checks\nStill pending.", "blocked")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageImplement, func(l *toolloop.Loop) { l.MaxTurns = 1 })
+	out, err := loop.Run(t.Context())
+	if !errors.Is(err, toolloop.ErrMaxTurns) || !strings.Contains(out.Markdown, "Still pending") {
+		t.Fatalf("output=%+v error=%v", out, err)
+	}
+}
