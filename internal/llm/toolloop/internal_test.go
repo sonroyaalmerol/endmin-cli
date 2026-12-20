@@ -1082,3 +1082,24 @@ func TestACutToolResultCanBeReadWhole(t *testing.T) {
 		t.Fatalf("grep of the saved text = %q", grep)
 	}
 }
+
+func TestInputReaderIsBoundToOneReview(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "review-diff.patch")
+	files := map[string]string{path: "first\nsecond\nthird\n"}
+	reader := InputReader(files)
+	files[path] = "different review"
+	read := func(name string) (string, error) {
+		return reader.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"path":%q,"offset":2,"limit":1}`, name)))
+	}
+	got, err := read(path)
+	if err != nil || !strings.Contains(got, "second") || strings.Contains(got, "third") {
+		t.Fatalf("%q %v", got, err)
+	}
+	other := filepath.Join(t.TempDir(), "review-diff.patch")
+	if err := os.WriteFile(other, []byte("other review"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(other); err == nil || reader.RunImages != nil {
+		t.Fatal("reader can access other files")
+	}
+}

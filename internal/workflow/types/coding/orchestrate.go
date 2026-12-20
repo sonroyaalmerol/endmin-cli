@@ -307,6 +307,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		}
 	}
 
+	reviewFiles := make(map[string]string, 2)
 	base := fmt.Sprintf(BaseTaskFmt, params.Prompt)
 	if stage != "" {
 		contract, err := store.ReadFile(filepath.Join(workspace, "workers", stage+".md"))
@@ -341,6 +342,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 							return adapter.ToolResult{}, err
 						}
 					}
+					reviewFiles[note] = changeNote
 					base += fmt.Sprintf(HandoffFileFmt, note)
 				}
 			}
@@ -393,6 +395,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			if err != nil {
 				return "", err
 			}
+			reviewFiles[path] = diff
 			built += fmt.Sprintf(ScopedDiffFileReviewFmt, len(diff), path, strings.Join(diffFiles(diff), "\n"))
 		}
 		return built, nil
@@ -429,14 +432,15 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			}
 			var scoutOutput *spec.StageOutput
 			result, scoutOutput, err = RunScout(ctx, w.deps.Runner, w.deps.Config, ScoutParams{
-				Client: w.deps.client(),
-				Model:  ref,
-				Task:   task,
-				Cwd:    cwd,
-				Diff:   diff,
-				Review: workerRole == spec.Reviewer,
-				Feed:   feed,
-				Mount:  w.deps.mount(runID),
+				Client:      w.deps.client(),
+				Model:       ref,
+				Task:        task,
+				Cwd:         cwd,
+				Diff:        diff,
+				Review:      workerRole == spec.Reviewer,
+				Feed:        feed,
+				Mount:       w.deps.mount(runID),
+				reviewFiles: reviewFiles,
 			})
 			handoff = scoutOutput
 		} else {
@@ -905,15 +909,16 @@ const (
 )
 
 type ScoutParams struct {
-	Client  *llm.Client
-	Model   spec.ModelRef
-	Task    string
-	Cwd     string
-	Diff    string
-	Review  bool
-	Feed    *worker.Feed
-	Mount   *toolloop.Mount
-	MaxTurn int
+	Client      *llm.Client
+	Model       spec.ModelRef
+	Task        string
+	Cwd         string
+	Diff        string
+	Review      bool
+	Feed        *worker.Feed
+	Mount       *toolloop.Mount
+	MaxTurn     int
+	reviewFiles map[string]string
 }
 
 func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, params ScoutParams) (adapter.Result, *spec.StageOutput, error) {
@@ -931,6 +936,9 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 	}
 	// A scout reads curated repository memory but never writes it.
 	tools := scoutTools(cwd, evidence, cfg.Env)
+	if params.Review && len(params.reviewFiles) > 0 {
+		tools = append(tools, toolloop.InputReader(params.reviewFiles))
+	}
 	if cfg.Memory != nil {
 		tools = append(tools, memorytool.WorkerRead(cfg.Memory))
 	}

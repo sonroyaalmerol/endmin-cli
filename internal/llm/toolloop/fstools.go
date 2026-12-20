@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -857,7 +858,7 @@ func readImage(w workspace, path string) (llm.Image, error) {
 	return llm.ReadImage(resolved)
 }
 
-func readText(ctx context.Context, w workspace, parsed readFileArgs) (string, error) {
+func (parsed *readFileArgs) normalizeRange() {
 	parsed.lines()
 	if parsed.Offset < 1 {
 		parsed.Offset = 1
@@ -866,6 +867,35 @@ func readText(ctx context.Context, w workspace, parsed readFileArgs) (string, er
 		parsed.Limit = defaultReadFileLimit
 	}
 	parsed.Limit = min(parsed.Limit, maxReadFileLimit)
+}
+
+// InputReader offers read_file for the exact, immutable inputs of one worker.
+// It cannot fall through to the host filesystem or another run's mount.
+func InputReader(files map[string]string) Tool {
+	files = maps.Clone(files)
+	t := readFileTool(workspace{})
+	t.Description = "Read one of the supplied review files by its exact path. Use offset and limit for a range of lines. Use scout_read for working tree source."
+	t.RunImages = nil
+	t.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		var parsed readFileArgs
+		if err := DecodeArgs(args, &parsed); err != nil {
+			return "", err
+		}
+		data, ok := files[parsed.Path]
+		if !ok {
+			return "", errors.New("use the exact handoff or diff path from the review request, or scout_read for source")
+		}
+		parsed.normalizeRange()
+		return readFileContent(strings.NewReader(data), int64(len(data)), parsed)
+	}
+	return t
+}
+
+func readText(ctx context.Context, w workspace, parsed readFileArgs) (string, error) {
+	parsed.normalizeRange()
 	if key, fsys, ok := w.mountKey(parsed.Path); ok {
 		info, err := fs.Stat(fsys, key)
 		if err != nil {

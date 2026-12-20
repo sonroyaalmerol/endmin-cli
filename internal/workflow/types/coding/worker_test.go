@@ -1120,3 +1120,37 @@ func TestAnAgyReviewerReadsItsDiffWholeFromAFile(t *testing.T) {
 		t.Fatalf("the prompt must name the saved diff and its files instead of inlining it: %d bytes", len(prompt))
 	}
 }
+
+func TestReviewerCanReadBothFilesNamedInItsPrompt(t *testing.T) {
+	e := workerNewEnv(t)
+	e.stagedRun(true)
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.4"}
+	e.discover = coding.NewDiscoverWorker(e.deps(cfg))
+	store := workflow.New(e.agentDir, coding.Contracts())
+	e.llmScript = func(index int, req map[string]any) string {
+		switch index {
+		case 0, 1:
+			if !strings.Contains(fmt.Sprint(req["tools"]), "read_file") {
+				t.Error("reviewer lacks read_file")
+			}
+			name := []string{"review-handoff.md", "review-diff.patch"}[index]
+			return testkit.LLMToolCall(fmt.Sprintf("read%d", index), "read_file", fmt.Sprintf(`{"path":%q}`, filepath.Join(store.RunDir(runID), name)))
+		}
+		return ""
+	}
+	params := coding.DiscoverParams{Prompt: "Verify it", Stage: "review", RunID: runID, Verify: &coding.VerifyInput{Handoff: "unsaved review handoff", Diff: "diff --git a/cache.go b/cache.go\n+unique review change\n"}}
+	_, err := e.discover.Execute(t.Context(), params, nil)
+	workerMust(t, err)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.llmRequests) < 3 {
+		t.Fatal("review did not finish reading both inputs")
+	}
+	messages := fmt.Sprint(e.llmRequests[2]["messages"])
+	for _, want := range []string{"unsaved review handoff", "unique review change"} {
+		if !strings.Contains(messages, want) {
+			t.Errorf("reviewer did not receive %q", want)
+		}
+	}
+}
