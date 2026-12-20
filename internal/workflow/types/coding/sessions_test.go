@@ -1792,6 +1792,7 @@ func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
 	e := newEnvWithModels(t, cfg)
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
+	var seen []string
 	e.set(func() {
 		e.llmScript = func(_ int, request map[string]any) string {
 			if testkit.LLMStage(request) == "implement" {
@@ -1800,6 +1801,7 @@ func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
 				}
 				return testkit.LLMSubmit("## Changes\nAdded cache.go.\n\n## Checks\nRan focused tests.", "done")
 			}
+			seen = append(seen, e.reviewSaw(id, request))
 			return testkit.LLMSubmit("## Verdict\nchanges\n\n## Findings\ncache.go:1 missing key handling.", "changes")
 		}
 	})
@@ -1813,7 +1815,15 @@ func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
 	if !done.IsError || !strings.Contains(done.Text, "missing key handling") {
 		t.Fatalf("primary bypassed review: %+v", done)
 	}
-	e.set(func() { e.llmScript = nil })
+	e.set(func() {
+		e.llmScript = func(_ int, request map[string]any) string {
+			if testkit.LLMStage(request) == "review" {
+				seen = append(seen, e.reviewSaw(id, request))
+				return testkit.LLMSubmit("## Verdict\napprove\n\n## Findings\nnone", "approve")
+			}
+			return testkit.LLMSubmit("## Changes\nFixed it.\n\n## Checks\nRan focused tests.", "done")
+		}
+	})
 	fix, err := e.execute("implement_worker", `{"prompt":"Fix the key handling"}`)
 	must(t, err)
 	if !strings.Contains(fix.Text, "Reviewer approved") || e.readState(id).PassReviewPending != "" {
@@ -1824,17 +1834,13 @@ func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
 	if !strings.Contains(refined.Text, "Reviewer approved") {
 		t.Fatalf("refinement review: %+v", refined)
 	}
-	var prompts []string
 	for _, req := range e.llmRequests {
-		if testkit.LLMStage(req) == "review" {
-			if req["model"] != "glm-5.3-flash" {
-				t.Fatalf("review used %v", req["model"])
-			}
-			prompts = append(prompts, fmt.Sprint(req["messages"]))
+		if testkit.LLMStage(req) == "review" && req["model"] != "glm-5.3-flash" {
+			t.Fatalf("review used %v", req["model"])
 		}
 	}
-	if len(prompts) != 3 || !strings.Contains(prompts[0], "Implement the cache step") || !strings.Contains(prompts[0], "+package retry") || !strings.Contains(prompts[0], "Ran focused tests") || !strings.Contains(prompts[1], "missing key handling") {
-		t.Fatalf("review prompts: %v", prompts)
+	if len(seen) != 3 || !strings.Contains(seen[0], "Implement the cache step") || !strings.Contains(seen[0], "+package retry") || !strings.Contains(seen[0], "Ran focused tests") || !strings.Contains(seen[1], "missing key handling") {
+		t.Fatalf("reviews saw: %v", seen)
 	}
 }
 
@@ -1859,6 +1865,7 @@ func TestAPassReviewSeesOnlyFilesNoReviewApproved(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
 	step, verdict := "", "approve"
+	var seen []string
 	e.set(func() {
 		e.llmScript = func(_ int, request map[string]any) string {
 			if testkit.LLMStage(request) == "implement" {
@@ -1868,6 +1875,7 @@ func TestAPassReviewSeesOnlyFilesNoReviewApproved(t *testing.T) {
 				}
 				return testkit.LLMSubmit("## Changes\nAdded "+name+".\n\n## Checks\nRan focused tests.", "done")
 			}
+			seen = append(seen, e.reviewSaw(id, request))
 			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\nnone", verdict)
 		}
 	})
@@ -1880,12 +1888,7 @@ func TestAPassReviewSeesOnlyFilesNoReviewApproved(t *testing.T) {
 		_, err := e.execute("implement_worker", `{"prompt":"Implement step `+step+`"}`)
 		must(t, err)
 	}
-	var prompts []string
-	for _, req := range e.llmRequests {
-		if testkit.LLMStage(req) == "review" {
-			prompts = append(prompts, fmt.Sprint(req["messages"]))
-		}
-	}
+	prompts := seen
 	if len(prompts) != 3 {
 		t.Fatalf("%d reviews", len(prompts))
 	}
@@ -1898,4 +1901,16 @@ func TestAPassReviewSeesOnlyFilesNoReviewApproved(t *testing.T) {
 	if files := e.readState(id).PassReviewFiles; len(files) != 0 {
 		t.Fatalf("approved files stay pending: %v", files)
 	}
+}
+
+// reviewSaw is a review's prompt with the handoff and diff it was handed as
+// files.
+func (e *env) reviewSaw(id string, request map[string]any) string {
+	saw := fmt.Sprint(request["messages"])
+	for _, name := range []string{"review-handoff.md", "review-diff.patch"} {
+		if data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), name)); err == nil {
+			saw += "\n" + string(data)
+		}
+	}
+	return saw
 }

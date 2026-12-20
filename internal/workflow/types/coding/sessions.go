@@ -29,7 +29,6 @@ import (
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/truncate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -1109,9 +1108,6 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (adap
 	return reply(fmt.Sprintf(ReplySwitchingFmt, workflow.Stages[target].Label), true)
 }
 
-// executeRecordBytes caps the record of what Execute left behind.
-const executeRecordBytes = 3 << 10
-
 // executeRecord is what an Execute that goes back left in the project, so the
 // stage that redoes the work does not find it out again: the files the run
 // changed, and what the last implementation pass says it changed.
@@ -1123,7 +1119,7 @@ func (e *Engine) executeRecord(ctx context.Context, id string) string {
 		}
 	}
 	if changes := strings.TrimSpace(section(e.lastImplementReport(id), "Changes")); changes != "" {
-		parts = append(parts, "The last implementation pass reported:\n"+truncate.TruncateHead(changes, executeRecordBytes).Content)
+		parts = append(parts, "The last implementation pass reported:\n"+changes)
 	}
 	if len(parts) == 0 {
 		return ""
@@ -1341,7 +1337,6 @@ func (e *Engine) recordMemoryObservation(marker specpkg.Marker, outcome workflow
 }
 
 const (
-	SummaryLimit  = 6144
 	refineTimeout = 12 * time.Minute
 
 	detailModelKey     = "model"
@@ -1571,7 +1566,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 	if len(notes) > 0 {
 		details[detailNotesKey] = notes
 	}
-	report := truncate.TruncateHead(result.Text, SummaryLimit).Content
+	report := strings.TrimSpace(result.Text)
 	if run == "" {
 		return adapter.ToolResult{
 			Text:    fmt.Sprintf(LentDoneFmt, model, result.Edits, feed.Path(), report, changed, rules.Open(rules.OpenFmt, pass.Findings(ctx))),

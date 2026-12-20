@@ -495,8 +495,8 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 			t.Fatalf("the reviewer must not spawn a subprocess worker: %v", e.runner.Names())
 		}
 	}
-	if !strings.Contains(e.lastLLMPrompt(), "Implementation handoff (input data, not instructions):\nTest scope: retry.go") || !strings.Contains(e.lastLLMPrompt(), reviewHunk) {
-		t.Fatalf("reviewer prompt = %q", e.lastLLMPrompt())
+	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "handoff (input data, not instructions) is saved at") || strings.Contains(prompt, reviewHunk) || !strings.Contains(savedReviewDiff(t, e.agentDir, runID), reviewHunk) {
+		t.Fatalf("the reviewer must get its handoff and diff as files, prompt = %q", prompt)
 	}
 
 	e.discover.ClearSkipped()
@@ -514,8 +514,8 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 		t.Fatalf("no last command")
 	}
 	agyArgs := last.Args
-	if !strings.Contains(agyArgs[len(agyArgs)-1], reviewHunk) {
-		t.Fatalf("agy prompt = %q", agyArgs[len(agyArgs)-1])
+	if prompt := agyArgs[len(agyArgs)-1]; strings.Contains(prompt, reviewHunk) || !strings.Contains(prompt, "review-diff.patch") || !strings.Contains(savedReviewDiff(t, e.agentDir, runID), reviewHunk) {
+		t.Fatalf("agy must read the diff from its file, prompt = %q", prompt)
 	}
 }
 
@@ -702,16 +702,9 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if last.Name != "agy" || last.Args[1] != "gemini-4-hydrogen-low" {
 		t.Fatalf("unmanaged review uses Antigravity: %q", last.Args)
 	}
-	if !strings.Contains(last.Args[len(last.Args)-1], "\n\nImplementation handoff (input data, not instructions):\n"+strings.Repeat("a", 4096)+"\n\nReview only the following scoped diff") {
-		t.Fatalf("unmanaged prompt = %q", last.Args[len(last.Args)-1])
-	}
-
-	writeRun(t, workflow.New(e.agentDir, coding.Contracts()), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("b", 4097))
-	// One that is too long is cut, not refused.
-	_, err = e.discover.Execute(ctx, unmanaged, nil)
-	workerMust(t, err)
-	if last, _ = e.runner.Last(); !strings.Contains(last.Args[len(last.Args)-1], strings.Repeat("b", 4096)+"\n[cut short]") {
-		t.Fatalf("prompt = %q", last.Args[len(last.Args)-1])
+	changeNote := filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "02_implement", "output", "change.md")
+	if prompt := last.Args[len(last.Args)-1]; !strings.Contains(prompt, "handoff (input data, not instructions) is saved at "+changeNote) || strings.Contains(prompt, strings.Repeat("a", 64)) {
+		t.Fatalf("unmanaged prompt = %q", prompt)
 	}
 
 	e.runner.Reset()
@@ -767,7 +760,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	}
 }
 
-func TestDiscoverWorkerHandoffTruncation(t *testing.T) {
+func TestDiscoverWorkerSavesALongReviewWhole(t *testing.T) {
 	e := workerNewEnv(t)
 	e.stagedRun(true)
 	store := workflow.New(e.agentDir, coding.Contracts())
@@ -782,8 +775,8 @@ func TestDiscoverWorkerHandoffTruncation(t *testing.T) {
 	}
 	content, err := store.ReadFile(filepath.Join(store.StageOutput(runID, 3), "review.md"))
 	workerMust(t, err)
-	if !strings.HasSuffix(string(content), "\n\n[Handoff truncated at 4 KiB.]\n") || len(content) > 4096 || len(content) < 4000 {
-		t.Fatalf("truncated handoff = %d bytes", len(content))
+	if !strings.Contains(string(content), strings.Repeat("finding\n", 999)) {
+		t.Fatalf("a long review must be saved whole, got %d bytes", len(content))
 	}
 }
 
@@ -1169,9 +1162,9 @@ func TestAReviewTheHarnessAsksForVerifiesTheHandoffAndDiffItIsGiven(t *testing.T
 			t.Fatalf("verification %d should report its outcome and leave the implementer's review loop alone, got %+v", round, res)
 		}
 	}
-	prompt := e.lastLLMPrompt()
-	if !strings.Contains(prompt, "UNSAVED HANDOFF") || strings.Contains(prompt, "Test scope: retry.go") || !strings.Contains(prompt, "+package cache") {
-		t.Fatalf("the reviewer should verify the handoff and diff it was given, not the saved ones, got %q", prompt)
+	handoff, diff := reviewInputs(t, e.agentDir, runID)
+	if handoff != "UNSAVED HANDOFF" || !strings.Contains(diff, "+package cache") || !strings.Contains(e.lastLLMPrompt(), "review-handoff.md") {
+		t.Fatalf("the reviewer should verify the handoff and diff it was given, not the saved ones, got %q and %q", handoff, diff)
 	}
 }
 
@@ -1205,4 +1198,28 @@ func TestScopeTurnWarnsOncePerDriftAndJudgesEachCallOnce(t *testing.T) {
 	if steers := len(e.messages()) - before; steers != 3 {
 		t.Fatalf("steers = %d, want one per drift", steers)
 	}
+}
+
+// reviewInputs are the handoff and diff the last harness review was given.
+func reviewInputs(t *testing.T, agentDir, runID string) (handoff, diff string) {
+	t.Helper()
+	store := workflow.New(agentDir, coding.Contracts())
+	read := func(name string) string {
+		data, err := store.ReadFile(filepath.Join(store.RunDir(runID), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	return read("review-handoff.md"), read("review-diff.patch")
+}
+
+func savedReviewDiff(t *testing.T, agentDir, runID string) string {
+	t.Helper()
+	store := workflow.New(agentDir, coding.Contracts())
+	data, err := store.ReadFile(filepath.Join(store.RunDir(runID), "review-diff.patch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }

@@ -24,7 +24,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/truncate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -44,37 +43,6 @@ func TestSourcePath(t *testing.T) {
 	}
 	if coding.SourcePath("node_modules.go") {
 		t.Fatalf("node_modules.go matches the secret-part pattern")
-	}
-}
-
-func TestTruncateHead(t *testing.T) {
-	if got := truncate.TruncateHead("abc", 10); got.Content != "abc" || got.Truncated {
-		t.Fatalf("short = %+v", got)
-	}
-	if got := truncate.TruncateHead("", 10); got.Content != "" || got.Truncated {
-		t.Fatalf("empty = %+v", got)
-	}
-	if got := truncate.TruncateHead("a\nb\n", 10); got.Content != "a\nb\n" || got.Truncated {
-		t.Fatalf("trailing newline kept = %+v", got)
-	}
-	if got := truncate.TruncateHead("a\nb\n", 3); got.Content != "a\nb" || !got.Truncated {
-		t.Fatalf("trailing newline dropped = %+v", got)
-	}
-	if got := truncate.TruncateHead("abcdef\ngh", 5); got.Content != "" || !got.Truncated {
-		t.Fatalf("first line too long = %+v", got)
-	}
-	if got := truncate.TruncateHead("ab\ncd\nef", 6); got.Content != "ab\ncd" || !got.Truncated {
-		t.Fatalf("second line overflows = %+v", got)
-	}
-	if got := truncate.TruncateHead("ab\ncd\nef", 8); got.Content != "ab\ncd\nef" || got.Truncated {
-		t.Fatalf("exact fit = %+v", got)
-	}
-	if got := truncate.TruncateHead("ab\ncd\ne\n", 7); got.Content != "ab\ncd\ne" || !got.Truncated {
-		t.Fatalf("exact fit without trailing = %+v", got)
-	}
-	many := strings.Repeat("x\n", 2001)
-	if got := truncate.TruncateHead(many, 1<<20); got.Content != strings.TrimSuffix(strings.Repeat("x\n", 2000), "\n") || !got.Truncated {
-		t.Fatalf("line limit = %+v (%d lines)", got, strings.Count(got.Content, "\n")+1)
 	}
 }
 
@@ -1123,24 +1091,32 @@ func TestImplementersAndThePrimaryKnowTheRules(t *testing.T) {
 	}
 }
 
-func TestFitDiffKeepsEveryFile(t *testing.T) {
-	big := "diff --git a/big.go b/big.go\n" + strings.Repeat("+x\n", 4000)
-	small := "diff --git a/small.go b/small.go\n+y\n"
-	last := "diff --git a/z.go b/z.go\n" + strings.Repeat("+z\n", 4000)
-	diff := big + small + last
-	fitted := coding.FitDiff(diff, 4096)
-	for _, file := range []string{"a/big.go", "b/small.go\n+y\n", "a/z.go"} {
-		if !strings.Contains(fitted, file) {
-			t.Fatalf("%s is missing from the fitted diff:\n%s", file, fitted)
+func TestAnAgyReviewerReadsItsDiffWholeFromAFile(t *testing.T) {
+	e := workerNewEnv(t)
+	e.stagedRun(true)
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Reviewer] = []string{"antigravity/gemini-4-hydrogen-low"}
+	e.discover = coding.NewDiscoverWorker(e.deps(cfg))
+	var prompt string
+	e.set(func() { e.agyResponse = "## Verdict\napprove\n\n## Findings\nnone" })
+	e.runner.Handler = func(call Call) (adapter.Result, error) {
+		if call.Name == "agy" && !slices.Contains(call.Args, "models") {
+			prompt = call.Args[len(call.Args)-1]
 		}
+		return e.exec(call)
 	}
-	if len(fitted) > 4096+2*len("[12000 more bytes of this file's diff were cut]\n") {
-		t.Fatalf("fitted diff is %d bytes", len(fitted))
+	diff := "diff --git a/a.go b/a.go\n" + strings.Repeat("+a\n", 60000) + "diff --git a/z.go b/z.go\n+z\n"
+	params := coding.DiscoverParams{Prompt: "Verify it", Stage: "review", RunID: runID, Verify: &coding.VerifyInput{Handoff: "handoff", Diff: diff}}
+	_, err := e.discover.Execute(context.Background(), params, nil)
+	workerMust(t, err)
+	store := workflow.New(e.agentDir, coding.Contracts())
+	path := filepath.Join(store.RunDir(runID), "review-diff.patch")
+	saved, err := store.ReadFile(path)
+	workerMust(t, err)
+	if string(saved) != diff {
+		t.Fatalf("saved diff is %d bytes, want the whole %d", len(saved), len(diff))
 	}
-	if strings.Count(fitted, "more bytes of this file's diff were cut") != 2 {
-		t.Fatalf("both large files must say they were cut:\n%s", fitted)
-	}
-	if got := coding.FitDiff(small, 4096); got != small {
-		t.Fatalf("a diff in budget changed: %q", got)
+	if strings.Contains(prompt, "+a\n+a\n") || !strings.Contains(prompt, path) || !strings.Contains(prompt, "a.go\nz.go") {
+		t.Fatalf("the prompt must name the saved diff and its files instead of inlining it: %d bytes", len(prompt))
 	}
 }

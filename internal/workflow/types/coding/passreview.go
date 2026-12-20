@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -57,11 +56,10 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 		pending = PassReviewWaiting
 	}
 	if pending != "" {
-		pending += "\n" + base.Head(report, verifyContextBytes)
+		pending += "\n" + report
 		if verdict != spec.OutcomeChanges && prior != "" {
 			pending += "\n" + prior
 		}
-		pending = base.Head(pending, verifyContextBytes)
 		res.Text += "\n\n" + pending
 	} else {
 		res.Text += "\n\n" + PassReviewApproved + "\n" + report

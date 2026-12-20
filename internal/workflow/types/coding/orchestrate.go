@@ -31,20 +31,21 @@ import (
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/truncate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 const (
-	reviewTimeout    = 175 * time.Second
-	reviewMaxBuffer  = 8 * 1024 * 1024
-	handoffReserve   = 64
-	diagnosticBytes  = 1024
-	scoutOutputBytes = 8192
-	artifactReserve  = HandoffLimit - handoffReserve
-	unmanagedNote    = "02_implement"
-	findingsName     = "findings"
+	reviewTimeout = 175 * time.Second
+	// A reviewer reads its diff and handoff from the run, so it pulls only
+	// what it needs and no backend cuts a long prompt.
+	reviewDiffNote    = "review-diff.patch"
+	reviewHandoffNote = "review-handoff.md"
+	reviewMaxBuffer   = 8 * 1024 * 1024
+	diagnosticBytes   = 1024
+	scoutOutputBytes  = 8192
+	unmanagedNote     = "02_implement"
+	findingsName      = "findings"
 )
 
 var errStageAttempt = errors.New("worker stage attempt failed")
@@ -332,7 +333,16 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				} else if changeNote, err = ReadChangeNote(store, note); err != nil {
 					return adapter.ToolResult{}, err
 				}
-				base += fmt.Sprintf(ImplementationHandoffFmt, changeNote)
+				if !workflow.ValidRunID(runID) {
+					base += fmt.Sprintf(ImplementationHandoffFmt, changeNote)
+				} else {
+					if params.Verify != nil {
+						if note, err = store.WriteNote(runID, reviewHandoffNote, changeNote); err != nil {
+							return adapter.ToolResult{}, err
+						}
+					}
+					base += fmt.Sprintf(HandoffFileFmt, note)
+				}
 			}
 		}
 	}
@@ -375,7 +385,15 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 					return "", err
 				}
 			}
-			built += fmt.Sprintf(ScopedDiffReviewFmt, diff)
+			if !workflow.ValidRunID(runID) {
+				built += fmt.Sprintf(ScopedDiffReviewFmt, diff)
+				break
+			}
+			path, err := store.WriteNote(runID, reviewDiffNote, diff)
+			if err != nil {
+				return "", err
+			}
+			built += fmt.Sprintf(ScopedDiffFileReviewFmt, len(diff), path, strings.Join(diffFiles(diff), "\n"))
 		}
 		return built, nil
 	}
@@ -566,7 +584,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	case code != 0:
 		diagnostic := firstNonEmpty(stderr, stdout)
 		if stage != "" {
-			diagnostic = truncate.TruncateHead(stderr, diagnosticBytes).Content
+			diagnostic = stderr
 		}
 		if diagnostic == "" {
 			diagnostic = fmt.Sprintf(ExitedWithCodeFmt, workerName, code)
@@ -636,12 +654,7 @@ func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, 
 			folder = workflow.Stages[workflow.StageExecute].Folder
 		}
 	}
-	bounded := truncate.TruncateHead(opts.stdout, artifactReserve)
-	content := bounded.Content
-	if bounded.Truncated {
-		content += HandoffTruncNote
-	}
-	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, folder, "output"), name, content+"\n")
+	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, folder, "output"), name, opts.stdout+"\n")
 	if err != nil {
 		return adapter.ToolResult{}, err
 	}
@@ -654,7 +667,7 @@ func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, 
 		})
 	}
 	return adapter.ToolResult{
-		Text:    fmt.Sprintf(StageCompleteFmt, opts.stage, filepath.Base(run), artifact) + "\n\n" + strings.TrimSpace(content) + opts.suffix,
+		Text:    fmt.Sprintf(StageCompleteFmt, opts.stage, filepath.Base(run), artifact) + "\n\n" + strings.TrimSpace(opts.stdout) + opts.suffix,
 		Details: opts.details,
 	}, nil
 }
@@ -825,9 +838,12 @@ func ScoutSearch(ctx context.Context, cwd, query, path string) (string, error) {
 	if walkErr != nil && !errors.Is(walkErr, errScoutLimit) {
 		return "", walkErr
 	}
-	content := truncate.TruncateHead(strings.Join(matches, "\n"), scoutOutputBytes).Content
+	content := strings.Join(matches, "\n")
 	if content == "" {
 		return NoMatchingLines, nil
+	}
+	if len(matches) >= scoutMatchLimit {
+		content += "\n" + ScoutMoreMatches
 	}
 	return content, nil
 }
@@ -863,9 +879,19 @@ func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, 
 	for i, text := range lines[start:end] {
 		excerpt = append(excerpt, fmt.Sprintf("%s:%d: %s", path, line+i, text))
 	}
-	content := truncate.TruncateHead(strings.Join(excerpt, "\n"), scoutOutputBytes).Content
+	shown, size := 0, 0
+	for ; shown < len(excerpt); shown++ {
+		size += len(excerpt[shown]) + 1
+		if shown > 0 && size > scoutOutputBytes {
+			break
+		}
+	}
+	content := strings.Join(excerpt[:shown], "\n")
 	if content == "" {
 		return NoLinesInRange, nil
+	}
+	if shown < len(excerpt) {
+		content += "\n" + fmt.Sprintf(ScoutReadMoreFmt, line+shown)
 	}
 	return content, nil
 }

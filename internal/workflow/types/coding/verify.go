@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
@@ -35,9 +34,7 @@ const (
 	// Execute; the verdict after the last return is recorded, not enforced.
 	MaxVerifyReturns = 3
 
-	verifyContextBytes = 6 << 10
-	verifyDiffBytes    = 192 << 10
-	verificationHead   = "## Verification"
+	verificationHead = "## Verification"
 )
 
 // verifier asks a reviewer, in a session of its own, whether a finished change
@@ -159,7 +156,7 @@ func (e *Engine) verifyPrompt(runID string) string {
 		if err != nil {
 			return ""
 		}
-		return base.Head(strings.TrimSpace(string(data)), verifyContextBytes)
+		return strings.TrimSpace(string(data))
 	}
 	task := read(filepath.Join(e.store.RunDir(runID), "task.md"))
 	plan := read(e.store.ArtifactPath(runID, workflow.StagePlan))
@@ -179,8 +176,7 @@ func (e *Engine) runDiff(ctx context.Context, runID string) (string, error) {
 	return e.filesDiff(ctx, files)
 }
 
-// filesDiff is the change of files against HEAD, created files included,
-// fitted to the review budget.
+// filesDiff is the whole change of files against HEAD, created files included.
 func (e *Engine) filesDiff(ctx context.Context, files []string) (string, error) {
 	if len(files) == 0 {
 		return "", nil
@@ -217,60 +213,7 @@ func (e *Engine) filesDiff(ctx context.Context, files []string) (string, error) 
 		}
 		diff += newFileDiff(file, data)
 	}
-	return FitDiff(diff, verifyDiffBytes), nil
-}
-
-// FitDiff cuts a diff to about limit bytes, sharing the room among its files so
-// each one still shows its header and the start of its change.
-func FitDiff(diff string, limit int) string {
-	if len(diff) <= limit {
-		return diff
-	}
-	var sections []string
-	for rest := diff; rest != ""; {
-		next := strings.Index(rest[1:], "\ndiff --git ")
-		if next < 0 {
-			sections = append(sections, rest)
-			break
-		}
-		sections = append(sections, rest[:next+2])
-		rest = rest[next+2:]
-	}
-	sizes := make([]int, len(sections))
-	for i, section := range sections {
-		sizes[i] = len(section)
-	}
-	share := fairShare(sizes, limit)
-	var out strings.Builder
-	out.Grow(limit + len(sections)*len(VerifyDiffCutFmt))
-	for _, section := range sections {
-		if len(section) <= share {
-			out.WriteString(section)
-			continue
-		}
-		kept := base.Head(section, share)
-		out.WriteString(kept)
-		if !strings.HasSuffix(kept, "\n") {
-			out.WriteByte('\n')
-		}
-		fmt.Fprintf(&out, VerifyDiffCutFmt, len(section)-len(kept))
-	}
-	return out.String()
-}
-
-// fairShare is the most any one size may keep so that all of them fit in
-// limit, small ones whole and the rest cut to the same length.
-func fairShare(sizes []int, limit int) int {
-	sorted := slices.Sorted(slices.Values(sizes))
-	room := limit
-	for i, size := range sorted {
-		even := room / (len(sorted) - i)
-		if size > even {
-			return max(even, 1)
-		}
-		room -= size
-	}
-	return limit
+	return diff, nil
 }
 
 // newFileDiff is a created file as a diff from nothing, in the form
@@ -288,15 +231,9 @@ func newFileDiff(file string, data []byte) string {
 	return head + fmt.Sprintf("@@ -0,0 +1,%d @@\n+", len(lines)) + strings.Join(lines, "\n+") + "\n"
 }
 
-// withVerification adds what verification left open to a handoff, in the room
-// the handoff limit leaves.
+// withVerification adds what verification left open to a handoff.
 func withVerification(markdown, text string) string {
-	markdown = strings.TrimSpace(markdown)
-	room := workflow.HandoffBytes - len(markdown) - len(verificationHead) - 4
-	if room <= 0 {
-		return markdown
-	}
-	return markdown + "\n\n" + verificationHead + "\n" + base.Head(nested(strings.TrimSpace(text)), room)
+	return strings.TrimSpace(markdown) + "\n\n" + verificationHead + "\n" + nested(strings.TrimSpace(text))
 }
 
 // nested puts the top headings of a report under the section it is added to,
@@ -343,7 +280,6 @@ const (
 	EventEvidence      = evidence.EventEvidence
 
 	ReviewChangeLimit = evidence.ReviewChangeLimit
-	HandoffLimit      = evidence.HandoffLimit
 	ViolationEvidence = evidence.ViolationEvidence
 
 	ErrCheckScope          = evidence.ErrCheckScope
@@ -554,4 +490,17 @@ func (e *Engine) reviseFile(ctx context.Context, path string) (prosecheck.Revisi
 		err = errors.Join(err, fileio.WriteAtomic(full, []byte(text), info.Mode().Perm()))
 	}
 	return r, err
+}
+
+// diffFiles are the files a diff changes, in its order.
+func diffFiles(diff string) []string {
+	var files []string
+	for line := range strings.Lines(diff) {
+		if rest, ok := strings.CutPrefix(line, "diff --git "); ok {
+			if _, file, found := strings.Cut(strings.TrimSuffix(rest, "\n"), " b/"); found {
+				files = append(files, file)
+			}
+		}
+	}
+	return files
 }
