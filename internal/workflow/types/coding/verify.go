@@ -173,8 +173,17 @@ func (e *Engine) verifyPrompt(runID string) string {
 // included, which a plain diff leaves out while they are untracked.
 func (e *Engine) runDiff(ctx context.Context, runID string) (string, error) {
 	files, err := e.ownFiles(ctx, runID)
-	if err != nil || len(files) == 0 {
+	if err != nil {
 		return "", err
+	}
+	return e.filesDiff(ctx, files)
+}
+
+// filesDiff is the change of files against HEAD, created files included,
+// fitted to the review budget.
+func (e *Engine) filesDiff(ctx context.Context, files []string) (string, error) {
+	if len(files) == 0 {
+		return "", nil
 	}
 	cwd := e.host.Cwd()
 	g := git.Open(cwd, git.WithEnv(e.cfg.Env))
@@ -208,10 +217,60 @@ func (e *Engine) runDiff(ctx context.Context, runID string) (string, error) {
 		}
 		diff += newFileDiff(file, data)
 	}
-	if len(diff) > verifyDiffBytes {
-		return base.Head(diff, verifyDiffBytes) + "\n" + VerifyDiffCut, nil
+	return FitDiff(diff, verifyDiffBytes), nil
+}
+
+// FitDiff cuts a diff to about limit bytes, sharing the room among its files so
+// each one still shows its header and the start of its change.
+func FitDiff(diff string, limit int) string {
+	if len(diff) <= limit {
+		return diff
 	}
-	return diff, nil
+	var sections []string
+	for rest := diff; rest != ""; {
+		next := strings.Index(rest[1:], "\ndiff --git ")
+		if next < 0 {
+			sections = append(sections, rest)
+			break
+		}
+		sections = append(sections, rest[:next+2])
+		rest = rest[next+2:]
+	}
+	sizes := make([]int, len(sections))
+	for i, section := range sections {
+		sizes[i] = len(section)
+	}
+	share := fairShare(sizes, limit)
+	var out strings.Builder
+	out.Grow(limit + len(sections)*len(VerifyDiffCutFmt))
+	for _, section := range sections {
+		if len(section) <= share {
+			out.WriteString(section)
+			continue
+		}
+		kept := base.Head(section, share)
+		out.WriteString(kept)
+		if !strings.HasSuffix(kept, "\n") {
+			out.WriteByte('\n')
+		}
+		fmt.Fprintf(&out, VerifyDiffCutFmt, len(section)-len(kept))
+	}
+	return out.String()
+}
+
+// fairShare is the most any one size may keep so that all of them fit in
+// limit, small ones whole and the rest cut to the same length.
+func fairShare(sizes []int, limit int) int {
+	sorted := slices.Sorted(slices.Values(sizes))
+	room := limit
+	for i, size := range sorted {
+		even := room / (len(sorted) - i)
+		if size > even {
+			return max(even, 1)
+		}
+		room -= size
+	}
+	return limit
 }
 
 // newFileDiff is a created file as a diff from nothing, in the form

@@ -271,7 +271,7 @@ const (
 	VerifyUnresolvedFmt       = "An independent review still found work left after %d returns to Execute. Its last findings:\n\n%s"
 	VerifySkippedFmt          = "Not verified: %s"
 	VerifyNoVerdict           = "the reviewer gave no verdict."
-	VerifyDiffCut             = "[the diff was cut short here]"
+	VerifyDiffCutFmt          = "[%d more bytes of this file's diff were cut]\n"
 	NotifyVerified            = "Verified: an independent review found nothing left to fix."
 	NotifyVerifyReturnFmt     = "An independent review found work left; Execute goes on with its findings (return %d of %d)."
 	NotifyVerifyUnresolvedFmt = "An independent review still found work left after %d returns; its findings are in the handoff."

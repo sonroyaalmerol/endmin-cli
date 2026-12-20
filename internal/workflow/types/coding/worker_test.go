@@ -1122,3 +1122,25 @@ func TestImplementersAndThePrimaryKnowTheRules(t *testing.T) {
 		t.Fatal("the primary model is not told the rules")
 	}
 }
+
+func TestFitDiffKeepsEveryFile(t *testing.T) {
+	big := "diff --git a/big.go b/big.go\n" + strings.Repeat("+x\n", 4000)
+	small := "diff --git a/small.go b/small.go\n+y\n"
+	last := "diff --git a/z.go b/z.go\n" + strings.Repeat("+z\n", 4000)
+	diff := big + small + last
+	fitted := coding.FitDiff(diff, 4096)
+	for _, file := range []string{"a/big.go", "b/small.go\n+y\n", "a/z.go"} {
+		if !strings.Contains(fitted, file) {
+			t.Fatalf("%s is missing from the fitted diff:\n%s", file, fitted)
+		}
+	}
+	if len(fitted) > 4096+2*len("[12000 more bytes of this file's diff were cut]\n") {
+		t.Fatalf("fitted diff is %d bytes", len(fitted))
+	}
+	if strings.Count(fitted, "more bytes of this file's diff were cut") != 2 {
+		t.Fatalf("both large files must say they were cut:\n%s", fitted)
+	}
+	if got := coding.FitDiff(small, 4096); got != small {
+		t.Fatalf("a diff in budget changed: %q", got)
+	}
+}
