@@ -17,7 +17,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -599,7 +598,7 @@ func (r *Recorder) WorkflowCheck(ctx context.Context, raw json.RawMessage) (adap
 	if delta != nil {
 		text += "\n\n" + delta.Summary()
 	}
-	return adapter.ToolResult{Text: toolloop.ClipToolText(text + "\n\nevidence: " + stored.ID)}, nil
+	return adapter.ToolResult{Text: text + "\n\nevidence: " + stored.ID}, nil
 }
 
 func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Delta) string {
@@ -712,7 +711,7 @@ func (r *Recorder) WorkflowEvidence(ctx context.Context, raw json.RawMessage) (a
 		for _, name := range ids {
 			lines = append(lines, strings.TrimSuffix(name, ".md"))
 		}
-		return adapter.ToolResult{Text: toolloop.ClipToolText("evidence records:\n" + strings.Join(lines, "\n") + "\n\nRead one with workflow_evidence {id:\"ev-<n>\"}.")}, nil
+		return adapter.ToolResult{Text: "evidence records:\n" + strings.Join(lines, "\n") + "\n\nRead one with workflow_evidence {id:\"ev-<n>\"}."}, nil
 	}
 	match := ""
 	for _, name := range ids {
@@ -733,7 +732,7 @@ func (r *Recorder) WorkflowEvidence(ctx context.Context, raw json.RawMessage) (a
 	if data, err := r.cfg.Store.ReadFile(filepath.Join(dir, match+".json")); err == nil {
 		text += "\n\n" + clipText(string(data), evidenceReadCap)
 	}
-	return adapter.ToolResult{Text: toolloop.ClipToolText(text)}, nil
+	return adapter.ToolResult{Text: text}, nil
 }
 
 func normalizeEvidenceID(id string) string {

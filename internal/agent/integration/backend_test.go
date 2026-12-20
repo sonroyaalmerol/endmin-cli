@@ -1584,8 +1584,8 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 	if len(toolOutput) >= 4000 || strings.Contains(toolOutput, strings.Repeat("x", 4000)) {
 		t.Fatalf("tool output = %d bytes, want it clipped", len(toolOutput))
 	}
-	if !strings.HasSuffix(toolOutput, "\n[truncated]\n") {
-		t.Fatalf("clipped tool output = %q, want the truncation note", toolOutput[len(toolOutput)-40:])
+	if !strings.Contains(toolOutput, "is saved at") {
+		t.Fatalf("clipped tool output = %q, want the note naming the saved whole", toolOutput)
 	}
 }
 

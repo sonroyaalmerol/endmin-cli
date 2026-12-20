@@ -112,7 +112,7 @@ func (g gitops) repoAt(dir string) *git.Git {
 }
 
 func failed(what string, err error) adapter.ToolResult {
-	return toolkit.Fail("%s failed: %s", what, toolloop.ClipToolText(err.Error()))
+	return toolkit.Fail("%s failed: %s", what, err.Error())
 }
 
 // checkoutDir is the directory of the checkout named name, which must exist.
@@ -204,7 +204,7 @@ func (g gitops) checkout() toolkit.Tool {
 				return failed("git status", err), ctx.Err()
 			}
 			return toolkit.Text(fmt.Sprintf("Checkout %s of %s is ready; paths for the gitops file tools start with %s/.\n%s",
-				name, url, name, toolloop.ClipToolText(strings.TrimSpace(git.StatusText(branch, entries))))), nil
+				name, url, name, strings.TrimSpace(git.StatusText(branch, entries)))), nil
 		},
 	}
 }
@@ -435,7 +435,7 @@ func (g gitops) evaluate() toolkit.Tool {
 				}
 				bad = bad || problems
 			}
-			text := toolloop.ClipToolText(strings.TrimRight(out.String(), "\n"))
+			text := strings.TrimRight(out.String(), "\n")
 			if bad {
 				return toolkit.Fail("%s", text), nil
 			}
@@ -630,7 +630,7 @@ func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.
 		if ctx.Err() != nil {
 			return adapter.ToolResult{}, push{}, ctx.Err()
 		}
-		return toolkit.Fail("%s failed: %s", what, toolloop.ClipToolText(err.Error())), push{}, nil
+		return toolkit.Fail("%s failed: %s", what, err.Error()), push{}, nil
 	}
 	if branch == "" {
 		current, err := repo.Branch(ctx)

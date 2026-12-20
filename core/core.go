@@ -31,6 +31,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
@@ -309,6 +310,7 @@ func New(opts ...Option) (*Core, error) {
 	if err := os.MkdirAll(agentDir, 0o755); err != nil {
 		return nil, err
 	}
+	spill.Use(spill.Dir(filepath.Join(agentDir, "tmp", "spill")))
 	for _, ext := range cfg.extensions {
 		if ext == nil {
 			return nil, ErrInvalidExtension

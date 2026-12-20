@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 )
 
@@ -1019,32 +1020,14 @@ func clipBlob(history []llm.Message, index, call int, excess int64) []llm.Messag
 	out := slices.Clone(history)
 	message := out[index]
 	if call < 0 {
-		message.Content = clipText(message.Content, excess)
+		message.Content = spill.Clip(message.Content, len(message.Content)-int(excess))
 		out[index] = message
 		return out
 	}
 	message.ToolCalls = slices.Clone(message.ToolCalls)
-	message.ToolCalls[call].Arguments = clipText(message.ToolCalls[call].Arguments, excess)
+	message.ToolCalls[call].Arguments = spill.Clip(message.ToolCalls[call].Arguments, len(message.ToolCalls[call].Arguments)-int(excess))
 	out[index] = message
 	return out
-}
-
-// clippedTextNote marks a blob that compaction shortened.
-const clippedTextNote = "\n[truncated]\n"
-
-// clipText cuts text down by excess bytes, keeping the head and appending the
-// truncation note. The cut moves back onto a rune boundary so a multi-byte
-// character is never split.
-func clipText(text string, excess int64) string {
-	limit := int64(len(text)) - excess
-	if limit <= int64(len(clippedTextNote)) {
-		return clippedTextNote
-	}
-	cut := limit - int64(len(clippedTextNote))
-	for cut > 0 && text[cut]&0xC0 == 0x80 {
-		cut--
-	}
-	return text[:cut] + clippedTextNote
 }
 
 // sameMessage reports whether two messages carry the same replayable payload, so
@@ -1455,7 +1438,7 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 		s.recordToolCall(ctx, call, "error", started, text)
 		return text, nil, ctx.Err() == nil
 	}
-	text = toolloop.ClipToolText(result.Text)
+	text = spill.Clip(result.Text, toolloop.MaxToolTextBytes)
 	s.emitToolResult(call.ID, title, kind, input, text, result.IsError)
 	status := "ok"
 	if result.IsError {

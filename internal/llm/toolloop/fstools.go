@@ -396,7 +396,7 @@ func globFilesTool(w workspace) Tool {
 					return nil
 				})
 			} else {
-				resolved, resolveErr := w.resolve(parsed.Path, true)
+				resolved, resolveErr := w.resolveRead(parsed.Path)
 				if resolveErr != nil {
 					return "", resolveErr
 				}
@@ -721,7 +721,7 @@ func grepSearchTool(w workspace) Tool {
 					return nil
 				})
 			} else {
-				resolved, resolveErr := w.resolve(parsed.Path, true)
+				resolved, resolveErr := w.resolveRead(parsed.Path)
 				if resolveErr != nil {
 					return "", resolveErr
 				}
@@ -886,7 +886,7 @@ func readText(ctx context.Context, w workspace, parsed readFileArgs) (string, er
 		}
 		return text, nil
 	}
-	resolved, err := w.resolve(parsed.Path, true)
+	resolved, err := w.resolveRead(parsed.Path)
 	if err != nil {
 		return "", err
 	}

@@ -114,7 +114,7 @@ func (e *Engine) getSymbols(ctx context.Context, raw json.RawMessage) (adapter.T
 	if err != nil {
 		return adapter.ToolResult{}, err
 	}
-	return adapter.ToolResult{Text: toolloop.ClipToolText(text)}, nil
+	return adapter.ToolResult{Text: text}, nil
 }
 
 func (e *Engine) codeSymbols(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
@@ -139,7 +139,7 @@ func (e *Engine) codeSymbols(ctx context.Context, raw json.RawMessage) (adapter.
 	if len(decls) == 0 {
 		return adapter.ToolResult{Text: ErrCodeMissing + "\n\n" + codegraph.FormatSummary(graph)}, nil
 	}
-	return adapter.ToolResult{Text: toolloop.ClipToolText(text + "\n\n" + codegraph.FormatSummary(graph))}, nil
+	return adapter.ToolResult{Text: text + "\n\n" + codegraph.FormatSummary(graph)}, nil
 }
 
 func (e *Engine) codeDefinition(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
@@ -170,7 +170,7 @@ func (e *Engine) codeDefinition(ctx context.Context, raw json.RawMessage) (adapt
 		}
 		text += "\n" + strings.TrimSuffix(source, "\n")
 	}
-	return adapter.ToolResult{Text: toolloop.ClipToolText(text + "\n\n" + codegraph.FormatSummary(graph))}, nil
+	return adapter.ToolResult{Text: text + "\n\n" + codegraph.FormatSummary(graph)}, nil
 }
 
 func (e *Engine) codeCallers(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
@@ -220,7 +220,7 @@ func (e *Engine) codeWalk(ctx context.Context, raw json.RawMessage, callers bool
 	if len(decls) == 0 {
 		return adapter.ToolResult{Text: "No " + label + " at depth " + strconv.Itoa(depth) + ".\n\n" + codegraph.FormatSummary(graph)}, nil
 	}
-	return adapter.ToolResult{Text: toolloop.ClipToolText(codegraph.FormatDecls(decls) + "\n\n" + codegraph.FormatSummary(graph))}, nil
+	return adapter.ToolResult{Text: codegraph.FormatDecls(decls) + "\n\n" + codegraph.FormatSummary(graph)}, nil
 }
 
 func (e *Engine) codeImpact(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
@@ -251,7 +251,7 @@ func (e *Engine) codeImpact(ctx context.Context, raw json.RawMessage) (adapter.T
 	default:
 		return adapter.ToolResult{}, errors.New(ErrCodeImpact)
 	}
-	return adapter.ToolResult{Text: toolloop.ClipToolText(codegraph.FormatImpact(result) + "\n\n" + codegraph.FormatSummary(graph))}, nil
+	return adapter.ToolResult{Text: codegraph.FormatImpact(result) + "\n\n" + codegraph.FormatSummary(graph)}, nil
 }
 
 func (e *Engine) pendingDiff(ctx context.Context, cwd string) (string, error) {
@@ -338,7 +338,7 @@ func workerCodeTools(cwd string, env []string) []toolloop.Tool {
 				if err != nil {
 					return "", err
 				}
-				return toolloop.ClipToolText(codegraph.FormatDecl(decl) + "\n" + source), nil
+				return codegraph.FormatDecl(decl) + "\n" + source, nil
 			},
 		},
 		{

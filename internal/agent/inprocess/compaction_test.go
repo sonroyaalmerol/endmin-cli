@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -158,15 +157,15 @@ func TestCallIDsIgnoresEmptyIDs(t *testing.T) {
 }
 
 func TestClipBlobClipsContentAndClonesToolCalls(t *testing.T) {
-	content := strings.Repeat("c", 100)
-	arguments := strings.Repeat("j", 100)
+	content := strings.Repeat("c", 2000)
+	arguments := strings.Repeat("j", 2000)
 	calls := []llm.ToolCall{{ID: "call_1", Arguments: arguments}}
 	history := []llm.Message{
 		{Role: "user", Content: content},
 		{Role: "assistant", ToolCalls: calls},
 	}
-	out := clipBlob(history, 0, -1, 40)
-	if want := 100 - 40; len(out[0].Content) != want || !strings.HasSuffix(out[0].Content, clippedTextNote) {
+	out := clipBlob(history, 0, -1, 1000)
+	if want := 2000 - 1000; len(out[0].Content) > want || !strings.Contains(out[0].Content, savedNote) {
 		t.Fatalf("clipped content = %d bytes, want %d ending in the note", len(out[0].Content), want)
 	}
 	if history[0].Content != content {
@@ -175,8 +174,8 @@ func TestClipBlobClipsContentAndClonesToolCalls(t *testing.T) {
 	if &out[0] == &history[0] {
 		t.Fatal("clipBlob must return a clone")
 	}
-	out = clipBlob(history, 1, 0, 40)
-	if want := 100 - 40; len(out[1].ToolCalls[0].Arguments) != want {
+	out = clipBlob(history, 1, 0, 1000)
+	if want := 2000 - 1000; len(out[1].ToolCalls[0].Arguments) > want {
 		t.Fatalf("clipped arguments = %d bytes, want %d", len(out[1].ToolCalls[0].Arguments), want)
 	}
 	if calls[0].Arguments != arguments {
@@ -187,29 +186,6 @@ func TestClipBlobClipsContentAndClonesToolCalls(t *testing.T) {
 	}
 }
 
-func TestClipTextRetreatsToARuneBoundary(t *testing.T) {
-	text := strings.Repeat("é", 100) // 200 bytes, two per rune
-	// excess 181 leaves 19 bytes, so the cut lands on index 7 — the second byte
-	// of the fourth rune — and has to retreat to 6.
-	got := clipText(text, int64(len(text)-19))
-	if !strings.HasSuffix(got, clippedTextNote) {
-		t.Fatalf("clipText = %q, want the truncation note", got)
-	}
-	// The cut retreats onto a rune boundary, so the result is one byte shorter
-	// than the limit rather than a broken rune.
-	if want := text[:6] + clippedTextNote; got != want {
-		t.Fatalf("clipText = %q, want %q", got, want)
-	}
-	if !utf8.ValidString(got) {
-		t.Fatalf("clipText split a multi-byte rune: %q", got)
-	}
-	for _, excess := range []int64{int64(len(text) - len(clippedTextNote)), int64(len(text) - 3), int64(len(text))} {
-		if got := clipText(text, excess); got != clippedTextNote {
-			t.Fatalf("clipText with excess %d = %q, want only the note", excess, got)
-		}
-	}
-}
-
 func TestClipOversizedTurnsClipsContent(t *testing.T) {
 	content := strings.Repeat("c", 4000)
 	history := []llm.Message{{Role: "user", Content: content}}
@@ -217,7 +193,7 @@ func TestClipOversizedTurnsClipsContent(t *testing.T) {
 	if estimatePromptTokens(out) > 500 {
 		t.Fatalf("clipOversizedTurns left %d tokens, want at most 500", estimatePromptTokens(out))
 	}
-	if len(out[0].Content) >= len(content) || !strings.HasSuffix(out[0].Content, clippedTextNote) {
+	if len(out[0].Content) >= len(content) || !strings.Contains(out[0].Content, savedNote) {
 		t.Fatalf("content = %d bytes, want a clipped blob", len(out[0].Content))
 	}
 	if history[0].Content != content {
@@ -286,7 +262,7 @@ func TestCompactHistoryDropsOldTurnsAfterCompacting(t *testing.T) {
 
 func TestCompactHistoryClipsALoneOversizedTurn(t *testing.T) {
 	tools := compactionTools()
-	content := strings.Repeat("c", 1200)
+	content := strings.Repeat("c", 12000)
 	history := []llm.Message{
 		{Role: "system", Content: "sys"},
 		{Role: "user", Content: "task"},
@@ -295,12 +271,12 @@ func TestCompactHistoryClipsALoneOversizedTurn(t *testing.T) {
 		{Role: "assistant", Content: content},
 	}
 	s := &session{history: history, toolList: tools}
-	target := int64(30)
+	target := int64(300)
 	out := s.compactHistory(context.Background(), compactionSize(target, tools), "watermark")
 	if len(out) != 2 || out[0].Role != "system" {
 		t.Fatalf("compactHistory = %+v, want the system prompt and the final turn", out)
 	}
-	if last := out[1]; len(last.Content) >= len(content) || !strings.HasSuffix(last.Content, clippedTextNote) {
+	if last := out[1]; len(last.Content) >= len(content) || !strings.Contains(last.Content, savedNote) {
 		t.Fatalf("final content = %d bytes, want pass 3 to clip it", len(last.Content))
 	}
 	if got := estimatePromptTokens(out); got > target {
@@ -318,3 +294,6 @@ func TestDialEnvFallsBackToProcessEnvironment(t *testing.T) {
 		t.Fatalf("env = %v, want %v", got, want)
 	}
 }
+
+// savedNote is in every cut that saved the whole text.
+const savedNote = "is saved at"

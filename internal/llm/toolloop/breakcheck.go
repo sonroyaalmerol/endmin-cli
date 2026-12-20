@@ -93,7 +93,7 @@ func breakCheckTool(w workspace) Tool {
 				}
 				env = append(env[:len(env):len(env)], "PYTHONDONTWRITEBYTECODE=1", "PYTHONPYCACHEPREFIX="+cache)
 			}
-			baseline, err := process.RunCommand(ctx, w.root, argv, env, timeout, maxToolTextBytes)
+			baseline, err := process.RunCommand(ctx, w.root, argv, env, timeout, maxCaptureBytes)
 			if err != nil {
 				return "", err
 			}
@@ -129,7 +129,7 @@ func breakCheckTool(w workspace) Tool {
 			if err := os.WriteFile(resolved, broken, info.Mode().Perm()); err != nil {
 				return "", err
 			}
-			result, runErr := process.RunCommand(ctx, w.root, argv, env, timeout, maxToolTextBytes)
+			result, runErr := process.RunCommand(ctx, w.root, argv, env, timeout, maxCaptureBytes)
 			if err := restore(); err != nil {
 				return "", fmt.Errorf("the break was NOT undone: %s still holds it (%w); undo it with edit_file, old %q and new %q", args.Path, err, args.New, args.Old)
 			}

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/kube/upgrades"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -82,7 +81,7 @@ func Tool(cache string) toolkit.Tool {
 			if ctx.Err() != nil {
 				return adapter.ToolResult{}, ctx.Err()
 			}
-			return adapter.ToolResult{Text: toolloop.ClipToolText(strings.Join(found, "\n\n")), IsError: failed == items}, nil
+			return adapter.ToolResult{Text: strings.Join(found, "\n\n"), IsError: failed == items}, nil
 		},
 	}
 }

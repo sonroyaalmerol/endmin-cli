@@ -16,7 +16,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -281,11 +280,11 @@ func TestLoopTruncatesToolOutput(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("tool results = %d", len(results))
 	}
-	if len(results[0]) > (64<<10)+128 {
-		t.Fatalf("tool result is %d bytes, want at most 64 KiB", len(results[0]))
+	if len(results[0]) > toolloop.MaxToolTextBytes {
+		t.Fatalf("tool result is %d bytes, want at most %d", len(results[0]), toolloop.MaxToolTextBytes)
 	}
-	if !strings.Contains(results[0], "truncated") {
-		t.Fatalf("the result holds no truncation marker")
+	if !strings.Contains(results[0], "bytes cut here. The whole text, ") {
+		t.Fatalf("the result does not say where its whole output is: %q", results[0][:200])
 	}
 }
 
@@ -407,31 +406,6 @@ func TestLoopCompactsHistoryUnderThePromptBudget(t *testing.T) {
 	}
 	if tools >= turns && !placeholder {
 		t.Fatalf("no compaction happened: the last request holds every tool result unclipped: %d results, %+v", tools, last)
-	}
-}
-
-func TestClipToolTextStaysWithinTheCapOnAMultiByteBoundary(t *testing.T) {
-	// Three-byte runes guarantee the naive head and tail cuts land inside a
-	// rune, so the clip has to snap both edges before it can assemble the text.
-	text := strings.Repeat("字", 30000)
-	clipped := toolloop.ClipToolText(text)
-	if len(clipped) > 32<<10 {
-		t.Fatalf("clipped output = %d bytes, want at most 32 KiB", len(clipped))
-	}
-	if !utf8.ValidString(clipped) {
-		t.Fatal("the clip split a multi-byte rune")
-	}
-	if !strings.Contains(clipped, "\n[output truncated]\n") {
-		t.Fatalf("clipped output holds no truncation marker")
-	}
-	if !strings.HasPrefix(clipped, "字字") || !strings.HasSuffix(clipped, "字") {
-		t.Fatalf("clipped output lost its head or its tail: %q ... %q", clipped[:8], clipped[len(clipped)-8:])
-	}
-
-	// A four-byte rune at the cap boundary must not grow the output either.
-	wide := strings.Repeat("😀", 20000)
-	if got := toolloop.ClipToolText(wide); len(got) > 32<<10 || !utf8.ValidString(got) {
-		t.Fatalf("four-byte rune clip = %d bytes, want at most 32 KiB of valid UTF-8", len(got))
 	}
 }
 

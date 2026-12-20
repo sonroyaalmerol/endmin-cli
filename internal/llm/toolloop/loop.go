@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -34,15 +35,10 @@ const (
 	// minWrapUpTurns is the smallest warning a worker gets before its turns
 	// run out; longer budgets warn a tenth of the way from the end.
 	minWrapUpTurns = 5
-	// maxToolTextBytes caps one tool result in the prompt. 32 KiB keeps a full
-	// file read useful while leaving room for the rest of the turn.
-	maxToolTextBytes = 32 << 10
-	// clipHeadShare is the fraction of the cap kept from the start of an
-	// oversized tool result; the rest goes to the tail so trailing errors and
-	// summaries survive.
-	clipHeadShare = 6
-	clipHeadParts = 10
-	truncatedMark = "\n[output truncated]\n"
+	// MaxToolTextBytes is how much of one tool result the prompt shows; the
+	// rest is saved for the model to read. 32 KiB keeps a full file read
+	// useful while leaving room for the rest of the turn.
+	MaxToolTextBytes = 32 << 10
 
 	// defaultPromptByteBudget bounds the whole message history of one loop run.
 	// 512 KiB is roughly 128k tokens, the window most current models publish.
@@ -510,7 +506,7 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 		}
 		text = toolText(err)
 	} else {
-		text = ClipToolText(text)
+		text = spill.Clip(text, MaxToolTextBytes)
 	}
 	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil})
 	record(status, text)
@@ -783,7 +779,7 @@ func clipOversizedMessages(messages []llm.Message, budget int) []llm.Message {
 			return out
 		}
 		next := slices.Clone(out)
-		next[index].Content = clipToolText(next[index].Content, len(next[index].Content)-excess)
+		next[index].Content = spill.Clip(next[index].Content, len(next[index].Content)-excess)
 		out = next
 	}
 	return out
@@ -827,55 +823,4 @@ func toolText(err error) string {
 		return "error: the tool failed"
 	}
 	return "error: " + err.Error()
-}
-
-func ClipToolText(text string) string {
-	return clipToolText(text, maxToolTextBytes)
-}
-
-// clipToolText truncates text to limit bytes while keeping both ends: the head
-// carries the opening context and the tail carries the error or the summary.
-// Slice indices are moved onto UTF-8 rune boundaries so a multi-byte rune is
-// never split in half.
-func clipToolText(text string, limit int) string {
-	if len(text) <= limit {
-		return text
-	}
-	if limit <= 0 {
-		return ""
-	}
-	// The marker counts against the limit, otherwise the clipped output would be
-	// longer than the cap it was supposed to enforce.
-	budget := limit - len(truncatedMark)
-	if budget <= 0 {
-		return truncatedMark[:min(len(truncatedMark), limit)]
-	}
-	head := budget * clipHeadShare / clipHeadParts
-	head = runeBoundaryFloor(text, head)
-	// tailStart only ever moves forward onto a rune boundary, so the kept tail
-	// shrinks and head+marker+tail stays inside the limit.
-	tailStart := runeBoundaryCeil(text, len(text)-(budget-head))
-	return text[:head] + truncatedMark + text[tailStart:]
-}
-
-// runeBoundaryFloor moves index back onto the first byte of a rune.
-func runeBoundaryFloor(text string, index int) int {
-	if index >= len(text) {
-		return len(text)
-	}
-	for index > 0 && text[index]&0xC0 == 0x80 {
-		index--
-	}
-	return index
-}
-
-// runeBoundaryCeil moves index forward onto the first byte of a rune.
-func runeBoundaryCeil(text string, index int) int {
-	if index <= 0 {
-		return 0
-	}
-	for index < len(text) && text[index]&0xC0 == 0x80 {
-		index++
-	}
-	return index
 }

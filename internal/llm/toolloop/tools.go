@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
@@ -34,11 +35,15 @@ import (
 )
 
 const (
-	ReadToolName  = "read"
-	ListToolName  = guard.List
-	EditToolName  = "edit"
-	WriteToolName = guard.Write
-	BashToolName  = "bash"
+	ReadToolName = "read"
+	// maxCaptureBytes is how much of a command's output is kept; past it the
+	// output is gone, so the note says to write it to a file instead.
+	maxCaptureBytes    = 16 << 20
+	CaptureDroppedNote = "[Output past 16 MiB was not kept. Write it to a file and read or search that.]"
+	ListToolName       = guard.List
+	EditToolName       = "edit"
+	WriteToolName      = guard.Write
+	BashToolName       = "bash"
 
 	GitInspectToolName   = guard.GitInspect
 	ProjectCheckToolName = guard.ProjectCheck
@@ -192,6 +197,15 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 		return "", fmt.Errorf("%w: %s; the allowed root is %s", ErrPathEscape, arg, w.root)
 	}
 	return resolved, nil
+}
+
+// resolveRead is resolve for a read, which may also open a text saved whole
+// when a tool result was cut.
+func (w workspace) resolveRead(arg string) (string, error) {
+	if target := filepath.Clean(strings.TrimSpace(arg)); spill.Readable(target) {
+		return target, nil
+	}
+	return w.resolve(arg, true)
 }
 
 func (w workspace) relative(path string) string {
@@ -470,7 +484,7 @@ type bashArgs struct {
 func bashTool(w workspace) Tool {
 	return Tool{
 		Name:        BashToolName,
-		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run supported build, lint and test targets with project_check, use run_script for one-off inline data processing, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
+		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The whole process group is killed on timeout or cancellation. Output past 32 KiB is shown in part, and the whole is saved for you to read. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run supported build, lint and test targets with project_check, use run_script for one-off inline data processing, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"measure":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed bashArgs
@@ -493,7 +507,7 @@ func bashTool(w workspace) Tool {
 				return "", err
 			}
 			if len(notices) > 0 {
-				return ClipToolText(strings.Join(notices, "\n") + "\n" + output), nil
+				return strings.Join(notices, "\n") + "\n" + output, nil
 			}
 			return output, nil
 		},
@@ -511,7 +525,7 @@ type runScriptArgs struct {
 func runScriptTool(w workspace) Tool {
 	return Tool{
 		Name:        RunScriptToolName,
-		Description: "Process data or transform files with a one-off inline script, such as parsing JSON, filtering records or computing statistics. Use Go syntax with package main and func main() in the embedded Yaegi interpreter, regardless of project language. No Go installation is required. The whole process group is killed on timeout or cancellation, and the output is truncated. The script is read-only unless write is true; args is passed as os.Args[1:] and stdin as os.Stdin. Use the project runner for existing scripts, tests and builds.",
+		Description: "Process data or transform files with a one-off inline script, such as parsing JSON, filtering records or computing statistics. Use Go syntax with package main and func main() in the embedded Yaegi interpreter, regardless of project language. No Go installation is required. The whole process group is killed on timeout or cancellation. Output past 32 KiB is shown in part, and the whole is saved for you to read. The script is read-only unless write is true; args is passed as os.Args[1:] and stdin as os.Stdin. Use the project runner for existing scripts, tests and builds.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code"],"properties":{"code":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"stdin":{"type":"string"},"write":{"type":"boolean","default":false},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -529,7 +543,7 @@ func runScriptTool(w workspace) Tool {
 				timeout = min(time.Duration(parsed.TimeoutMS)*time.Millisecond, maxBashTimeout)
 			}
 			req := gorun.Request{Code: parsed.Code, Args: parsed.Args, Stdin: parsed.Stdin, ReadOnly: !parsed.Write}
-			result, err := gorun.Exec(ctx, w.root, w.env, req, timeout, maxToolTextBytes)
+			result, err := gorun.Exec(ctx, w.root, w.env, req, timeout, maxCaptureBytes)
 			if err != nil {
 				return "", err
 			}
@@ -548,7 +562,7 @@ func (w workspace) bash(ctx context.Context, argv []string, args bashArgs) (stri
 	if args.Measure {
 		start = time.Now()
 	}
-	result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
+	result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxCaptureBytes)
 	if err != nil {
 		return "", err
 	}
@@ -572,7 +586,7 @@ func bashReport(result process.RunResult) string {
 		parts = append(parts, "command killed: "+result.ContextErr.Error())
 	}
 	if result.Dropped {
-		parts = append(parts, "[output truncated at 64 KiB]")
+		parts = append(parts, CaptureDroppedNote)
 	}
 	parts = append(parts, fmt.Sprintf("exit code: %d", result.Code))
 	return strings.Join(parts, "\n")
@@ -611,7 +625,7 @@ func gitInspectTool(w workspace) Tool {
 			if out == "" {
 				return "(no output)", nil
 			}
-			return ClipToolText(out), nil
+			return out, nil
 		},
 	}
 }
@@ -701,7 +715,7 @@ func projectCheckTool(w workspace) Tool {
 					return report + goCheckSame, nil
 				}
 			}
-			result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
+			result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxCaptureBytes)
 			if err != nil {
 				return "", err
 			}

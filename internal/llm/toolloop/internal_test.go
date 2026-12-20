@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -1062,5 +1063,22 @@ func TestListMeasuresOnlyWorkspaceFiles(t *testing.T) {
 		if _, err := tool.Run(t.Context(), json.RawMessage(`{"path":`+strconvQuote(path)+`,"size":true}`)); err == nil {
 			t.Fatalf("accepted %q as a workspace file", path)
 		}
+	}
+}
+
+func TestACutToolResultCanBeReadWhole(t *testing.T) {
+	spill.Use(spill.Dir(t.TempDir()))
+	w := workspace{root: t.TempDir()}
+	text := strings.Repeat("line of output\n", 5000)
+	clipped := spill.Clip(text, MaxToolTextBytes)
+	_, rest, _ := strings.Cut(clipped, "is saved at ")
+	path, _, _ := strings.Cut(rest, ":")
+	out := mustRun(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q,"offset":4999,"limit":2}`, path))
+	if !strings.Contains(out, "line of output") || !strings.Contains(out, "of 5000") {
+		t.Fatalf("read of the saved text = %q", out)
+	}
+	grep := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"line of","path":%q}`, path))
+	if !strings.Contains(grep, "line of output") {
+		t.Fatalf("grep of the saved text = %q", grep)
 	}
 }
