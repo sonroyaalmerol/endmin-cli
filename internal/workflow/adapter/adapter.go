@@ -185,6 +185,13 @@ type Driver interface {
 	OnSessionReplaced(ctx context.Context, previous string)
 	// Start begins the work of brief, opening the session it runs in.
 	Start(ctx context.Context, brief Brief) error
+	// Suspend pauses the work for call, as the session's turn ends; the
+	// driver is closed after. It returns what only the driver knows of the
+	// work so far, which Resume gets back.
+	Suspend(ctx context.Context, call Call) (checkpoint string, err error)
+	// Resume carries paused or interrupted work on in a new session. The
+	// driver is new: it knows only what ret and its own store hold.
+	Resume(ctx context.Context, ret Return) error
 	ContainsVirtual(path string) bool
 	ReadVirtual(path string) ([]byte, error)
 	Describe() Description

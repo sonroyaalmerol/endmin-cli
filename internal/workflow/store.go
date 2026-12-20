@@ -566,6 +566,8 @@ type State struct {
 	FastTouched       []string `json:"fastTouched,omitempty"`
 	NoFast            bool     `json:"noFast,omitempty"`
 	NoImplementer     bool     `json:"noImplementer,omitempty"`
+	// Waiting names the workflow the run called and waits for.
+	Waiting string `json:"waiting,omitempty"`
 }
 
 func (s Store) ReadState(id string) (State, error) {
@@ -718,7 +720,7 @@ func (s Store) stageNotes(id string) ([]string, error) {
 	var names []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if recoveryNoteRe.MatchString(name) || name == OverridesNote || name == EarlierRunNote || name == "fast-stop.md" || strings.HasPrefix(name, redoNotePrefix) {
+		if recoveryNoteRe.MatchString(name) || name == OverridesNote || name == EarlierRunNote || name == ReturnedNote || name == "fast-stop.md" || strings.HasPrefix(name, redoNotePrefix) {
 			names = append(names, name)
 		}
 	}

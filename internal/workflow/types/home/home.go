@@ -91,12 +91,21 @@ func Type(workflows []adapter.Type) adapter.Type {
 			return slices.Concat(own, known), slices.Concat(own, active)
 		},
 		New: func(deps adapter.Deps) (adapter.Driver, error) {
-			kit, err := toolkit.NewDriver(tools(deps), toolkit.Options{})
+			kit, err := toolkit.NewDriver(tools(deps), toolkit.Options{Resume: resumer(deps)})
 			if err != nil {
 				return nil, err
 			}
 			return &Driver{Driver: kit, cwd: cwdOf(deps)}, nil
 		},
+	}
+}
+
+// resumer opens home's next session, which starts from the transcript, with
+// how the call ended in it; home answers the user's next message.
+func resumer(deps adapter.Deps) func(context.Context, adapter.Return) error {
+	return func(ctx context.Context, _ adapter.Return) error {
+		_, err := deps.Host.NewSession(ctx, spec.NewSessionSpec{})
+		return err
 	}
 }
 

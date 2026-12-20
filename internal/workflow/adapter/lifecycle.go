@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
-// A workflow is work that home hands off: it starts from a Brief, runs in
-// sessions of its own, and ends once with a Finished, after which the
-// conversation is home's again.
+// A workflow is work that home, or another workflow, hands off: it starts
+// from a Brief, runs in sessions of its own, and ends once with a Finished.
+// Its caller pauses meanwhile (Driver.Suspend) and carries on once it ended
+// (Driver.Resume), in a new driver and session built from what was kept, as
+// after a restart.
 
 // Entry is a point a workflow can start at, such as a coding run's design
 // stage.
@@ -52,6 +55,51 @@ type Finished struct {
 	Outcome  Outcome
 	// Report is the workflow's last report, whole.
 	Report string
+	// Changed are the project's files, by their paths in it, that changed
+	// while the workflow ran.
+	Changed []string
+	// Leases are what the workflow left up for its caller, to be taken down
+	// once the caller is done with them.
+	Leases []Lease
+}
+
+// Lease is something a workflow set up for its caller, such as a database
+// for its tests, and how to take it down.
+type Lease struct {
+	// Workflow is the type that set it up, and takes it down; the host
+	// fills it in.
+	Workflow string `json:"workflow,omitempty"`
+	What     string `json:"what"`
+	Teardown string `json:"teardown"`
+}
+
+// Call is a workflow, or home, handing work to another workflow and waiting
+// for it to end.
+type Call struct {
+	Brief
+	Workflow string
+	// Why the caller needs it, for the user and for the caller once it
+	// carries on.
+	Why string
+}
+
+// Return is what a paused run carries on from in a new session.
+type Return struct {
+	// Workflow and RunID are the run's own.
+	Workflow string
+	RunID    string
+	Brief    Brief
+	// Checkpoint is what Suspend gave when the run paused.
+	Checkpoint string
+	// Conversation is the run's own part of the transcript, which holds
+	// the checkpoint too.
+	Conversation string
+	// Call is the call the run paused for; Result is how it ended, nil when
+	// the daemon stopped before it did.
+	Call   *Call
+	Result *Finished
+	// Interrupted says the run was in front when the daemon stopped.
+	Interrupted bool
 }
 
 const (
@@ -74,6 +122,61 @@ func (b Brief) Text() string {
 		text += fmt.Sprintf(briefProjectFmt, project)
 	}
 	return text
+}
+
+const (
+	returnHeadFmt        = "You are carrying on run %s of the %s workflow in a new session."
+	returnInterrupted    = " The daemon stopped while it ran; nothing of the session it ran in is left but what follows."
+	returnResultFmt      = "The %s workflow you called ended: %s. Its report, as written:\n\n<called-report>\n%s\n</called-report>"
+	returnChangedFmt     = "\n\nFiles of the project it changed: %s."
+	returnLeasesHead     = "\n\nWhat it left up for you, taken down when you finish:"
+	returnLeaseFmt       = "\n- %s"
+	returnCallLostFmt    = "You had called the %s workflow, but the daemon stopped before it ended; call it again if you still need it."
+	returnCarryOn        = "Carry on from where you called it. Background jobs of the earlier session are gone: start again what you still need."
+	returnCarryOnResumed = "Carry on from where the work stopped."
+)
+
+// Text is what a session that carries a run on starts from: the run's brief,
+// its part of the conversation, and how the call it waited for ended.
+func (r Return) Text() string {
+	head := fmt.Sprintf(returnHeadFmt, r.RunID, r.Workflow)
+	if r.Interrupted {
+		head += returnInterrupted
+	}
+	parts := []string{head, r.Brief.Text()}
+	if conversation := strings.TrimSpace(r.Conversation); conversation != "" {
+		parts = append(parts, conversation)
+	} else if checkpoint := strings.TrimSpace(r.Checkpoint); checkpoint != "" {
+		parts = append(parts, checkpoint)
+	}
+	if result := r.ResultText(); result != "" {
+		parts = append(parts, result, returnCarryOn)
+	} else {
+		parts = append(parts, returnCarryOnResumed)
+	}
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return strings.TrimSpace(p) == "" }), "\n\n")
+}
+
+// ResultText is how the call the run waited for ended; empty when it made
+// none.
+func (r Return) ResultText() string {
+	switch {
+	case r.Result != nil:
+		text := fmt.Sprintf(returnResultFmt, r.Result.Workflow, r.Result.Outcome, strings.TrimSpace(r.Result.Report))
+		if len(r.Result.Changed) > 0 {
+			text += fmt.Sprintf(returnChangedFmt, strings.Join(r.Result.Changed, ", "))
+		}
+		if len(r.Result.Leases) > 0 {
+			text += returnLeasesHead
+			for _, lease := range r.Result.Leases {
+				text += fmt.Sprintf(returnLeaseFmt, lease.What)
+			}
+		}
+		return text
+	case r.Call != nil:
+		return fmt.Sprintf(returnCallLostFmt, r.Call.Workflow)
+	}
+	return ""
 }
 
 // FinishToolName is the tool a workflow without an end of its own finishes

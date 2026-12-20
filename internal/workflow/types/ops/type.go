@@ -83,7 +83,7 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	}
 	done := &journal{}
 	options.Handover = done.text
-	options.Start = starter(deps)
+	options.Open = opener(deps)
 	return toolkit.NewDriver(build(executor, deps, monitor, done), options)
 }
 
@@ -173,11 +173,10 @@ func finisher(deps adapter.Deps, done *journal) func(adapter.Finished) {
 	}
 }
 
-// starter opens the session a brief's work runs in, the brief its first
-// message.
-func starter(deps adapter.Deps) func(context.Context, adapter.Brief) error {
-	return func(ctx context.Context, brief adapter.Brief) error {
-		_, err := deps.Host.NewSession(ctx, spec.NewSessionSpec{Send: &spec.SendSpec{Text: brief.Text()}})
+// opener opens an ops session with first as its first message.
+func opener(deps adapter.Deps) func(context.Context, string) error {
+	return func(ctx context.Context, first string) error {
+		_, err := deps.Host.NewSession(ctx, spec.NewSessionSpec{Send: &spec.SendSpec{Text: first}})
 		return err
 	}
 }

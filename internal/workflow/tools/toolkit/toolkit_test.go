@@ -67,3 +67,38 @@ func TestTheDriverBlocksToolKindsAndRedactsResults(t *testing.T) {
 		t.Fatal("two tools with one name were accepted")
 	}
 }
+
+// A workflow with no stages keeps its handover when it pauses, and carries on
+// in a session that starts from the run's Return.
+func TestTheDriverPausesWithItsHandoverAndCarriesOnFromTheReturn(t *testing.T) {
+	var opened []string
+	driver, err := toolkit.NewDriver(nil, toolkit.Options{
+		Handover: func() string { return "Systems worked on: web1." },
+		Open:     func(_ context.Context, first string) error { opened = append(opened, first); return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint, err := driver.Suspend(t.Context(), adapter.Call{Workflow: "coding"})
+	if err != nil || checkpoint != "Systems worked on: web1." {
+		t.Fatalf("checkpoint %q, %v", checkpoint, err)
+	}
+	if err := driver.Start(t.Context(), adapter.Brief{Task: "restart nginx"}); err != nil {
+		t.Fatal(err)
+	}
+	ret := adapter.Return{Workflow: "ops", RunID: "ops-1", Brief: adapter.Brief{Task: "restart nginx"}, Checkpoint: checkpoint,
+		Result: &adapter.Finished{Workflow: "coding", Outcome: adapter.OutcomeDone, Report: "config fixed"}}
+	if err := driver.Resume(t.Context(), ret); err != nil {
+		t.Fatal(err)
+	}
+	if len(opened) != 2 || opened[0] != "restart nginx" || !strings.Contains(opened[1], "config fixed") || !strings.Contains(opened[1], "web1") {
+		t.Fatalf("opened %q", opened)
+	}
+	bare, err := toolkit.NewDriver(nil, toolkit.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bare.Resume(t.Context(), ret) == nil {
+		t.Fatal("a driver that cannot open a session carried work on")
+	}
+}

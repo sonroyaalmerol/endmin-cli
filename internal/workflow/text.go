@@ -145,6 +145,7 @@ const (
 	KickoffFastStopFmt     = "The fast Execute path was stopped before finishing; its note below records why, what was already changed in the working tree, and what remains."
 	KickoffRedoFmt         = "This stage is done again; why, and what to change, is below. Earlier handoffs of later stages are superseded."
 	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults; they are below."
+	KickoffReturnedFmt     = "The run called other workflows; how each ended is below, the latest last. Carry on from where the run called: build on what they did and verify what you rely on."
 	KickoffEarlierRunFmt   = "The task follows up an earlier run in this conversation; that run's last handoff is below. Resolve references such as \"it\", \"those\" or \"the rest\" against it, and verify what it claims before you rely on it."
 	// KickoffFileFmt holds a file the stage starts from: what it is, where it
 	// is kept, and what it says.

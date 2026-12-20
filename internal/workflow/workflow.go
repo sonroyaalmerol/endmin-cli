@@ -259,6 +259,10 @@ const OverridesNote = "overrides.md"
 // follow-up refers to, for Research to resolve what the task points at.
 const EarlierRunNote = "earlier-run.md"
 
+// ReturnedNote is the run note that holds how each workflow the run called
+// ended, for the stages after the call to build on.
+const ReturnedNote = "returned.md"
+
 // shippedBriefs are the briefs shipped before the store recorded what it
 // seeded, so those stores can still tell a stock copy from an edited one.
 var shippedBriefs = map[string][]string{
@@ -371,7 +375,7 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 		return "", err
 	}
 	var recoveries, overrides []string
-	var fastStop, redo, earlier string
+	var fastStop, redo, earlier, returned string
 	for _, p := range notes {
 		base := filepath.Base(p)
 		switch {
@@ -389,6 +393,8 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 			fastStop = p
 		case base == EarlierRunNote && stage == StageResearch:
 			earlier = p
+		case base == ReturnedNote:
+			returned = p
 		}
 	}
 	parts := []string{fmt.Sprintf(KickoffHeadFmt, Stages[stage].Label, id, prior)}
@@ -406,6 +412,9 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	}
 	if len(overrides) > 0 {
 		parts = append(parts, KickoffOverridesFmt)
+	}
+	if returned != "" {
+		parts = append(parts, KickoffReturnedFmt)
 	}
 	parts = append(parts, fmt.Sprintf(KickoffStoreFmt, s.Workspace()))
 	if stageSchema, ok := spec.LookupSchema(spec.StageID(Stages[stage].Name)); ok {
@@ -436,6 +445,9 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	}
 	if len(overrides) > 0 {
 		files = append(files, struct{ tag, path string }{"overrides", overrides[0]})
+	}
+	if returned != "" {
+		files = append(files, struct{ tag, path string }{"returned", returned})
 	}
 	for _, f := range files {
 		data, err := s.ReadFile(f.path)

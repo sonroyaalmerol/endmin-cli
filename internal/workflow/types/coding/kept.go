@@ -2,15 +2,14 @@ package coding
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"maps"
-	"os"
 	slashpath "path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	projectfiles "github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
@@ -224,15 +223,7 @@ func (e *Engine) touched(run string) map[string]bool {
 
 // changedPrints is what each uncommitted file of the project holds.
 func (e *Engine) changedPrints(ctx context.Context) (map[string]string, error) {
-	changed, err := e.changedFiles(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]string, len(changed))
-	for _, file := range changed {
-		out[file] = e.fingerprint(file)
-	}
-	return out, nil
+	return projectfiles.Uncommitted(ctx, e.host.Cwd())
 }
 
 func (e *Engine) baseline(run string) map[string]string {
@@ -251,12 +242,7 @@ func (e *Engine) baseline(run string) map[string]string {
 
 // fingerprint is what a file of the project holds, or "-" for none.
 func (e *Engine) fingerprint(file string) string {
-	data, err := os.ReadFile(filepath.Join(e.host.Cwd(), filepath.FromSlash(file)))
-	if err != nil {
-		return "-"
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return projectfiles.Print(e.host.Cwd(), file)
 }
 
 // named says whether a plan names a file, by its path or its name.

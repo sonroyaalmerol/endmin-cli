@@ -30,6 +30,8 @@ type opsDriver struct {
 	started int
 	briefs  []adapter.Brief
 	stopped int
+	calls   []adapter.Call
+	returns []adapter.Return
 }
 
 func (d *opsDriver) OnToolCall(context.Context, adapter.ToolCallEvent) (*adapter.Block, map[string]any) {
@@ -54,6 +56,18 @@ func (d *opsDriver) Start(_ context.Context, brief adapter.Brief) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.briefs = append(d.briefs, brief)
+	return nil
+}
+func (d *opsDriver) Suspend(_ context.Context, call adapter.Call) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls = append(d.calls, call)
+	return "ops checkpoint", nil
+}
+func (d *opsDriver) Resume(_ context.Context, ret adapter.Return) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.returns = append(d.returns, ret)
 	return nil
 }
 func (d *opsDriver) Stop(context.Context) error {

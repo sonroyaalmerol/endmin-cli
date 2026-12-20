@@ -137,6 +137,14 @@ func (f *Driver) Start(ctx context.Context, brief adapter.Brief) error {
 	return f.Current().Start(ctx, brief)
 }
 
+func (f *Driver) Suspend(ctx context.Context, call adapter.Call) (string, error) {
+	return f.Current().Suspend(ctx, call)
+}
+
+func (f *Driver) Resume(ctx context.Context, ret adapter.Return) error {
+	return f.Current().Resume(ctx, ret)
+}
+
 func (f *Driver) ContainsVirtual(path string) bool {
 	return f.Current().ContainsVirtual(path)
 }

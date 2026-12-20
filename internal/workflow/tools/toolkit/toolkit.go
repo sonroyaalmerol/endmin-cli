@@ -36,8 +36,13 @@ type Options struct {
 	// Handover says what the next workflow needs to know of this one's work;
 	// nil says nothing.
 	Handover func() string
-	// Start opens the session a brief's work runs in; nil cannot start one.
-	Start func(ctx context.Context, brief adapter.Brief) error
+	// Open opens a session of the workflow with first as its first
+	// message: a brief starts there, and paused work carries on there with
+	// what it kept. Nil can do neither.
+	Open func(ctx context.Context, first string) error
+	// Resume carries paused work on in its own way; nil opens a session
+	// with the work's Return as its first message.
+	Resume func(ctx context.Context, ret adapter.Return) error
 }
 
 // Command is a slash command and the code that runs it.
@@ -141,10 +146,26 @@ func (d *Driver) OnSessionStart(context.Context)                     {}
 func (d *Driver) OnSessionReplaced(context.Context, string)          {}
 func (d *Driver) ContainsVirtual(string) bool                        { return false }
 func (d *Driver) Start(ctx context.Context, brief adapter.Brief) error {
-	if d.options.Start == nil {
+	if d.options.Open == nil {
 		return errors.New("toolkit: this workflow cannot be started with a brief")
 	}
-	return d.options.Start(ctx, brief)
+	return d.options.Open(ctx, brief.Text())
+}
+
+// Suspend keeps what the workflow would hand over: a driver with no stages
+// holds nothing else.
+func (d *Driver) Suspend(ctx context.Context, _ adapter.Call) (string, error) {
+	return d.Handover(ctx), nil
+}
+
+func (d *Driver) Resume(ctx context.Context, ret adapter.Return) error {
+	if d.options.Resume != nil {
+		return d.options.Resume(ctx, ret)
+	}
+	if d.options.Open == nil {
+		return errors.New("toolkit: this workflow cannot carry paused work on")
+	}
+	return d.options.Open(ctx, ret.Text())
 }
 func (d *Driver) ReadVirtual(path string) ([]byte, error) {
 	return nil, fmt.Errorf("toolkit: no virtual file %s", path)

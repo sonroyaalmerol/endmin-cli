@@ -386,6 +386,11 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	if err != nil {
 		return
 	}
+	if saved.Waiting != "" {
+		// The turn ended with a call; the run carries on once it ended.
+		e.endTransition()
+		return
+	}
 	if saved.Outcome != "" {
 		e.advanceSaved(marker, saved)
 		return

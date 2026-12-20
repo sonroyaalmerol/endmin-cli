@@ -547,6 +547,10 @@ func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, fmt.Sprintf("invalid stage %d", saved.Stage)))
 		return false
 	}
+	if saved.Waiting != "" {
+		// The host carries a run that waited for a call on with Resume.
+		return false
+	}
 	if saved.Completed || saved.Cancelled || saved.Escalated {
 		switch {
 		case saved.Completed:

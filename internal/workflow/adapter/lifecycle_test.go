@@ -38,3 +38,30 @@ func TestBriefTextCarriesThePriorReportWhole(t *testing.T) {
 		}
 	}
 }
+
+func TestReturnTextCarriesTheRunOnWithHowTheCallEnded(t *testing.T) {
+	call := &Call{Workflow: "coding", Why: "the loader panics", Brief: Brief{Task: "fix the loader"}}
+	ret := Return{
+		Workflow: "ops", RunID: "ops-1",
+		Brief:        Brief{Task: "fix the crash on empty config"},
+		Checkpoint:   "Systems worked on: staging.",
+		Conversation: "<run-so-far>\nUser: it is the staging box\n</run-so-far>",
+		Call:         call,
+		Result:       &Finished{Workflow: "coding", RunID: "c1", Outcome: OutcomeDone, Report: "## Changes\nloader.go", Changed: []string{"loader.go"}, Leases: []Lease{{What: "namespace pr-1", Teardown: "delete it"}}},
+	}
+	text := ret.Text()
+	for _, want := range []string{"run ops-1 of the ops workflow", "fix the crash on empty config", "it is the staging box", "## Changes\nloader.go", "loader.go.", "namespace pr-1", "Carry on from where you called it"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("return text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Systems worked on") {
+		t.Errorf("the checkpoint is repeated beside the conversation that holds it:\n%s", text)
+	}
+	lost := Return{Workflow: "ops", RunID: "ops-1", Brief: ret.Brief, Checkpoint: "Systems worked on: staging.", Call: call, Interrupted: true}.Text()
+	for _, want := range []string{"daemon stopped", "Systems worked on: staging.", "call it again"} {
+		if !strings.Contains(lost, want) {
+			t.Errorf("a return after a restart lacks %q:\n%s", want, lost)
+		}
+	}
+}
