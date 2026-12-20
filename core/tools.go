@@ -890,4 +890,6 @@ func (a bridgeHost) SessionID() string { return a.h.SessionID() }
 
 func (a bridgeHost) FinishJob(job string, result mcp.Result) { a.h.finishJob(job, result) }
 
+func (a bridgeHost) TakeFinishedJob(job string) (mcp.Result, bool) { return a.h.takeFinishedJob(job) }
+
 func (a bridgeHost) PastEnd() (string, bool) { return a.h.pastEnd() }

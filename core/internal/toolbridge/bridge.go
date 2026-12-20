@@ -86,6 +86,9 @@ type JobSink interface {
 	TakeSteering(sessionID string) []string
 	TakeTyped(sessionID string) []string
 	FinishJob(job string, result mcp.Result)
+	// TakeFinishedJob takes the result of a job that finished in the
+	// background and waits to reach the agent as a message.
+	TakeFinishedJob(job string) (mcp.Result, bool)
 	SessionID() string
 	PastEnd() (string, bool)
 }

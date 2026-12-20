@@ -13,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -153,6 +154,31 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	}
 }
 
+func TestAWaitTakesAResultStillWaitingToComeAsAMessage(t *testing.T) {
+	f := newFixture(t, nil)
+	stopDriver(t, f.host)
+	f.host.callBudget = 10 * time.Millisecond
+	handler := newBridgeHandler(f.host)
+	release := make(chan struct{})
+	job := slowJob(f.host, "job-late", release)
+	if _, err := handler.Await(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.jobs.Get("job-late") == nil && f.host.queue.Pending() > 0 }, "the queued result")
+	res, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-late"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError || !strings.Contains(res.Text, "implemented") {
+		t.Fatalf("wait = %+v, want the queued result", res)
+	}
+	if item, ok := f.host.queue.Next(); ok {
+		f.host.queue.Release()
+		t.Fatalf("message %+v still came after the wait took the result", item)
+	}
+}
+
 func TestAWaitAndTheNextMessageNeverBothGetAResult(t *testing.T) {
 	f := newFixture(t, nil)
 	stopDriver(t, f.host)
@@ -176,7 +202,7 @@ func TestAWaitAndTheNextMessageNeverBothGetAResult(t *testing.T) {
 	if ok {
 		f.host.queue.Release()
 	}
-	gotWait := text == "implemented"
+	gotWait := strings.Contains(text, "implemented")
 	gotMessage := ok && strings.Contains(item.Text, "implemented")
 	if gotWait == gotMessage {
 		t.Fatalf("wait %q and message %+v: want the result exactly once", text, item)

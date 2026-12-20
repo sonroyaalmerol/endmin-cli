@@ -279,6 +279,20 @@ func (q *RunQueue) ClearUser() Queue {
 	return QueueOf(removed)
 }
 
+// TakeJob takes the queued result of a background job, for the agent that
+// asks for it within its turn.
+func (q *RunQueue) TakeJob(job string) (Item, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	index := slices.IndexFunc(q.items, func(item Item) bool { return job != "" && item.Job == job })
+	if index < 0 {
+		return Item{}, false
+	}
+	item := q.items[index]
+	q.items = slices.Delete(q.items, index, index+1)
+	return item, true
+}
+
 func (q *RunQueue) DropHarnessSteer() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -523,6 +537,8 @@ type Item struct {
 	Shown string
 	// Images go with text.
 	Images []llm.Image
+	// Job is the background job whose result the item carries.
+	Job string
 }
 
 // QueueOf is what the user queued among items, as the composer shows it.

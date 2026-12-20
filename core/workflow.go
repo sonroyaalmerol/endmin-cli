@@ -1400,7 +1400,12 @@ func (h *Host) finishJob(job string, result mcp.Result) {
 		(*shown)(job, session, result.IsError, result.Text)
 	}
 	result = h.fit(result)
-	h.enqueue(conversation.Item{Text: result.Text, Images: result.Images, Governance: true})
+	h.enqueue(conversation.Item{Text: result.Text, Images: result.Images, Governance: true, Job: job})
+}
+
+func (h *Host) takeFinishedJob(job string) (mcp.Result, bool) {
+	item, ok := h.queue.TakeJob(job)
+	return mcp.Result{Text: item.Text, Images: item.Images}, ok
 }
 
 func (h *Host) awaitingJobs() bool {

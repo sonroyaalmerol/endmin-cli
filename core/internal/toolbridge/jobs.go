@@ -29,10 +29,10 @@ const (
 	jobBlocksChanges    = "Until it finishes, only tools that read are available."
 	jobAbandonedFmt     = "%s showed no progress for %d waits of %s and was cancelled. Edits it made remain in the working tree; inspect them with read-only tools before dispatching again with a narrower prompt."
 	jobBusyFmt          = "%s is still running as job %s. Call %s with {\"job\":%q} first."
-	jobUnknownFmt       = "no running job %q; it was cancelled, or it finished and its result comes to you as a message"
+	jobUnknownFmt       = "no running job %q; it was cancelled, or its result already came to you as a message"
 	jobSteeredFmt       = "The user sent a message while %s keeps running in the background as job %s:\n\n%s\n\nAnswer it briefly, then end your turn: the job keeps running and its result comes back to you as the next message."
-	jobFinishedFmt      = "%s, job %s, finished after your turn ended. Its result:\n\n%s"
-	jobFailedFmt        = "%s, job %s, failed after your turn ended:\n\n%s"
+	jobFinishedFmt      = "%s, job %s, finished in the background. Its result:\n\n%s"
+	jobFailedFmt        = "%s, job %s, failed in the background:\n\n%s"
 	jobDeliveredFmt     = "%s, job %s, already finished and its result came to you as a message."
 	handoffHeldFmt      = "Not saved: the user wrote while you worked:\n%s\n\nIf it changes what an earlier stage settled, call workflow_control with action jump, that stage and a brief of the change. Otherwise take it into this stage's handoff, and save it again."
 	steeringNoteFmt     = "\n\n[The user sent a message while you were working. Address it before continuing.]\n%s"
@@ -267,6 +267,9 @@ func (b *Handler) wait(ctx context.Context, args json.RawMessage, progress func(
 	id := strings.TrimSpace(p.Job)
 	job := b.host.Jobs().Get(id)
 	if job == nil {
+		if result, ok := b.host.TakeFinishedJob(id); ok {
+			return result, nil
+		}
 		return mcp.Result{IsError: true, Text: fmt.Sprintf(jobUnknownFmt, id)}, nil
 	}
 	job.setSink(progress)
@@ -283,6 +286,9 @@ func (b *Handler) Await(ctx context.Context, job *Job) (mcp.Result, error) {
 		case <-job.Done:
 			b.host.Jobs().Remove(job.ID)
 			if !job.claim() {
+				if result, ok := b.host.TakeFinishedJob(job.ID); ok {
+					return result, nil
+				}
 				return mcp.Result{Text: fmt.Sprintf(jobDeliveredFmt, job.Tool, job.ID)}, nil
 			}
 			return b.deliver(ctx, job.Out)
