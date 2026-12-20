@@ -21,7 +21,7 @@
 | `close_run` | `runId` | `{runId}` |
 | `shutdown` | none | `{status}` |
 
-`workflowType` on `start_run` is optional. `interactive: true` says the client answers `ui_request` events with `ui_response`; without it every question, change approval and secret prompt is refused at once, and the first message never changes workflow. Runs are a coding workflow feature; an empty value uses the `default.workflow` setting, or `coding` when resuming a legacy run.
+`workflowType` on `start_run` is optional. `interactive: true` says the client answers `ui_request` events with `ui_response`; without it every question, change approval and secret prompt is refused at once, An empty value starts the conversation in home, which hands work to a workflow itself; a named workflow starts at once with the message as its task, and the conversation goes to home when it ends.
 
 A `session_status` event carries the session's status whenever it changes: `busy`, `waitingForUser`, `doing`, `lastSign`, `usage` (`context` and `window` of the last request, `input` and `output` for the whole session, and `estimated` while part of it is counted from streamed text) and `cache` (`expiresAt`, and `cold` once it expired while the session was idle). Every frontend shows this one status; the raw `usage` and `cache_state` events are the agent's own and are not added up. A `ui_resolved` event with the `requestId` takes a `ui_request` back that needs no answer any more. A `ui_request` with `sensitive: true` shows a secret, such as a password the harness made: show it, and keep nothing of it once it is answered. `away` on `start_run` starts the session with `/afk` on: `on`, or the risk the model may agree to (`low`, `medium`, `high`, `extreme`).
 
