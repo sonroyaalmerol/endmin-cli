@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -541,7 +542,25 @@ var lentPrompt = prompt.New("coding/lend", "## Changes to the project's code\n\n
 const wholeCodingRefusal = "This reads like a feature or a larger change, which is the coding workflow's whole process: call it with workflow_start, and you carry on with its report and the files it changed. " +
 	"If it is one small change after all, call coding_task again with single set to true."
 
-func wholeCoding(task string) bool { return workflow.ShouldStartWorkflowWith(task, nil) }
+var (
+	taskSteps = regexp.MustCompile(`(?m)^\s*(\d+[.)]|[-*])\s+\S`)
+	taskFiles = regexp.MustCompile(`[\w./-]+\.(go|py|ts|tsx|js|jsx|rs|java|kt|rb|php|cs|c|h|cpp|swift|md|ya?ml|json|toml|sql|sh)\b`)
+	taskNew   = regexp.MustCompile(`(?i)\b(new|add an?|create an?|build an?)\s+(\w+\s+)?(package|module|cli|command|program|service|feature|endpoint|api|subsystem|binary)\b`)
+)
+
+// wholeCoding finds tasks for the coding workflow's whole process: as a
+// message would read, in three steps or more, over four files or more, or
+// adding a package, program or feature of its own.
+func wholeCoding(task string) bool {
+	if workflow.ShouldStartWorkflowWith(task, nil) || taskNew.MatchString(task) {
+		return true
+	}
+	files := map[string]bool{}
+	for _, file := range taskFiles.FindAllString(task, -1) {
+		files[file] = true
+	}
+	return len(taskSteps.FindAllString(task, -1)) >= 3 || len(files) >= 4
+}
 
 func Lending() *adapter.Lending {
 	return &adapter.Lending{Tool: lent, Prompt: lentPrompt.Text(), Purpose: lentPurpose}
