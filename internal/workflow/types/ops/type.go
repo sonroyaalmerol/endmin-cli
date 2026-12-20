@@ -113,19 +113,10 @@ type journal struct {
 	targets func() []string
 }
 
-// keptPlans and planText bound what the journal keeps.
-const (
-	keptPlans = 6
-	planText  = 800
-)
-
 func (j *journal) applied(report string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if len(j.plans) == keptPlans {
-		j.plans = j.plans[1:]
-	}
-	j.plans = append(j.plans, base.Clip(report, planText))
+	j.plans = append(j.plans, report)
 }
 
 func (j *journal) text() string {
