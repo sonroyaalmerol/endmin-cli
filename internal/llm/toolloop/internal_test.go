@@ -1071,8 +1071,8 @@ func TestACutToolResultCanBeReadWhole(t *testing.T) {
 	w := workspace{root: t.TempDir()}
 	text := strings.Repeat("line of output\n", 5000)
 	clipped := spill.Clip(text, MaxToolTextBytes)
-	_, rest, _ := strings.Cut(clipped, "is saved at ")
-	path, _, _ := strings.Cut(rest, ":")
+	_, rest, _ := strings.Cut(clipped, "is saved at `")
+	path, _, _ := strings.Cut(rest, "`")
 	out := mustRun(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q,"offset":4999,"limit":2}`, path))
 	if !strings.Contains(out, "line of output") || !strings.Contains(out, "of 5000") {
 		t.Fatalf("read of the saved text = %q", out)

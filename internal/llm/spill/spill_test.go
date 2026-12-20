@@ -16,8 +16,8 @@ func TestACutSavesTheWholeTextAndSaysWhere(t *testing.T) {
 		if len(clipped) > 32<<10 || !utf8.ValidString(clipped) {
 			t.Fatalf("clipped to %d bytes, valid UTF-8 %v", len(clipped), utf8.ValidString(clipped))
 		}
-		_, rest, ok := strings.Cut(clipped, "is saved at ")
-		path, _, _ := strings.Cut(rest, ":")
+		_, rest, ok := strings.Cut(clipped, "is saved at `")
+		path, _, _ := strings.Cut(rest, "`")
 		if !ok || !spill.Readable(path) {
 			t.Fatalf("the cut names no readable file: %q", clipped[:min(len(clipped), 200)])
 		}

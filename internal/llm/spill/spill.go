@@ -51,7 +51,7 @@ const (
 	shareParts = 10
 	// KeptNoteFmt and LostNoteFmt read in the cut; LostNoteFmt is the rare
 	// case where the whole could not be saved.
-	KeptNoteFmt = "\n[%d bytes cut here. The whole text, %d bytes, is saved at %s: read it with read_file, paging with offset and limit, or search it with grep_search.]\n"
+	KeptNoteFmt = "\n[%d bytes cut here. The whole text, %d bytes, is saved at `%s`. Read it with read_file, paging with offset and limit, or search it with grep_search.]\n"
 	LostNoteFmt = "\n[%d bytes cut here and could not be saved (%v). Narrow the command or query to see them.]\n"
 )
 
