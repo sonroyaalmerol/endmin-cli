@@ -16,6 +16,11 @@ const maxBraces = 64
 // cannot turn into an option, unless the script sets it itself.
 var givenVariables = []string{"HOME", "USER", "LOGNAME", "PWD", "OLDPWD", "TMPDIR", "HOSTNAME", "SHELL", "PATH", "LANG", "UID", "EUID", "PPID", "RANDOM", "SECONDS", "?", "$", "!", "#"}
 
+// givenQueries are commands that only print a folder the system or project
+// sets, such as where go installs programs; their output is no more open
+// than a given variable.
+var givenQueries = []string{"go env GOPATH", "go env GOBIN", "go env GOROOT", "pwd", "git rev-parse --show-toplevel"}
+
 // shReader walks the tree of a shell script.
 type shReader struct {
 	script *Script
@@ -351,6 +356,12 @@ func (r *shReader) parts(parts []syntax.WordPart, quotes bool, out *Word) {
 			r.parts(p.Parts, true, out)
 		case *syntax.ParamExp:
 			r.param(p, quotes, out)
+		case *syntax.CmdSubst:
+			if len(p.Stmts) == 1 && slices.Contains(givenQueries, strings.Join(strings.Fields(r.text(p.Stmts[0])), " ")) {
+				out.Text += r.text(p)
+				continue
+			}
+			r.open(part, quotes, out)
 		default:
 			r.open(part, quotes, out)
 		}

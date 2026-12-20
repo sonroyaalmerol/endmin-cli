@@ -78,6 +78,10 @@ func (c Call) readOnly() error {
 
 var systemPaths = []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/local/bin/", "/usr/local/sbin/", "/opt/homebrew/bin/", "/snap/bin/"}
 
+// goBins are where go install puts the programs it builds, as scripts name
+// them.
+var goBins = []string{"$(go env GOPATH)/bin/", "$(go env GOBIN)/", "$HOME/go/bin/", "~/go/bin/"}
+
 func readsProgram(c Call) error {
 	if free[c.Name] {
 		return nil

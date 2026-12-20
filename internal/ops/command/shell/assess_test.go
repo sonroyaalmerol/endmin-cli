@@ -53,6 +53,8 @@ func TestAScriptIsAsRiskyAsItsRiskiestPart(t *testing.T) {
 			"sed -i 's/a/b/' main.go",
 			"mv a.go b.go",
 			"npm install left-pad",
+			"\"$(go env GOPATH)/bin/golangci-lint\" run ./... 2>&1 | tail -n 40",
+			"$(go env GOBIN)/goimports -w internal/ui && go build ./...",
 		}},
 		{risk.High, []string{
 			"git push",
@@ -69,6 +71,8 @@ func TestAScriptIsAsRiskyAsItsRiskiestPart(t *testing.T) {
 			"cp secrets.txt link/cron.d/x",
 			"cat ~/.ssh/id_ed25519",
 			"$CMD --version",
+			"$(go env GOPATH)/../x/tool --apply",
+			"$(cat which)/bin/tool",
 			"LD_PRELOAD=./x.so ls",
 			"git config --global user.name x",
 			"cat list | xargs rm",
