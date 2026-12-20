@@ -157,7 +157,7 @@ type ChatRequest struct {
 	ResponseFormat  *ResponseFormat
 	MaxTokens       int
 	ReasoningEffort string
-	// least is how Complete asks for the least thinking; see completeLeast.
+	// least is how a request asks for the least thinking; see sendLeast.
 	least *leastSetting
 	// CacheRetention selects the prompt cache lifetime: "" and "short" keep
 	// the provider default, "long" asks for the extended window and "none"
@@ -357,9 +357,10 @@ func joinEndpoint(base, path string) (string, error) {
 // is given descriptions of them instead, also when its provider refuses
 // them only now.
 func (c *Client) Complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
-	if req.ReasoningEffort == spec.LeastEffort {
-		return c.completeLeast(ctx, req)
-	}
+	return c.atEffort(ctx, req, c.completeSighted)
+}
+
+func (c *Client) completeSighted(ctx context.Context, req ChatRequest) (ChatResponse, error) {
 	resp, err := c.complete(ctx, c.withSight(ctx, req))
 	if c.refusedImages(req, err) {
 		return c.complete(ctx, c.withSight(ctx, req))

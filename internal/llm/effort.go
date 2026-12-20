@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -50,12 +51,31 @@ var leastKnown sync.Map
 
 var effortRefusalRe = regexp.MustCompile(`(?i)reasoning|effort|thinking`)
 
-// completeLeast completes req with as little thinking as the model allows.
-func (c *Client) completeLeast(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+// send makes one request the way Complete or Stream does.
+type send func(context.Context, ChatRequest) (ChatResponse, error)
+
+// atEffort sends req at the effort it asks for: in ReasoningEffort, or as the
+// suffix of a model entry such as glm-5.4:high, which the user chose and so
+// wins over the caller's. none asks for as little thinking as the model allows.
+func (c *Client) atEffort(ctx context.Context, req ChatRequest, send send) (ChatResponse, error) {
+	if id, effort := spec.SplitEffort(req.Model); effort != "" {
+		req.Model, req.ReasoningEffort = id, effort
+	}
+	switch req.ReasoningEffort {
+	case "":
+		return send(ctx, req)
+	case spec.LeastEffort, "none":
+		return c.sendLeast(ctx, req, send)
+	}
+	return c.sendStepping(ctx, req, send)
+}
+
+// sendLeast sends req with as little thinking as the model allows.
+func (c *Client) sendLeast(ctx context.Context, req ChatRequest, send send) (ChatResponse, error) {
 	req.ReasoningEffort = ""
 	provider, ok := spec.LookupProvider(c.Providers, req.Provider)
 	if !ok {
-		return c.Complete(ctx, req)
+		return send(ctx, req)
 	}
 	if req.MaxTokens > 0 {
 		req.MaxTokens += thinkRoom
@@ -68,16 +88,56 @@ func (c *Client) completeLeast(ctx context.Context, req ChatRequest) (ChatRespon
 	}
 	for ; ; at++ {
 		req.least = &settings[min(at, len(settings)-1)]
-		response, err := c.Complete(ctx, req)
+		response, err := send(ctx, req)
 		if err == nil {
 			leastKnown.Store(key, at)
 			return response, nil
 		}
-		var status *HTTPError
-		if at >= len(settings)-1 || !errors.As(err, &status) || status.Status != 400 && status.Status != 422 || !effortRefusalRe.MatchString(status.Body) {
+		if at >= len(settings)-1 || !refusesEffort(err) {
 			return response, err
 		}
 	}
+}
+
+// steppedKnown is the level each model took for a level it was asked for.
+var steppedKnown sync.Map
+
+// sendStepping sends req at its effort, or at the nearest lower level the
+// model takes when it refuses that one, down to its own default.
+func (c *Client) sendStepping(ctx context.Context, req ChatRequest, send send) (ChatResponse, error) {
+	provider, ok := spec.LookupProvider(c.Providers, req.Provider)
+	if !ok {
+		return send(ctx, req)
+	}
+	key := provider.BaseURL + " " + req.Model + " " + req.ReasoningEffort
+	if known, ok := steppedKnown.Load(key); ok {
+		req.ReasoningEffort, _ = known.(string)
+	}
+	for {
+		response, err := send(ctx, req)
+		if err == nil {
+			steppedKnown.Store(key, req.ReasoningEffort)
+			return response, nil
+		}
+		if req.ReasoningEffort == "" || !refusesEffort(err) {
+			return response, err
+		}
+		req.ReasoningEffort = lowerEffort(req.ReasoningEffort)
+	}
+}
+
+// lowerEffort is the level below effort, or none at all below low, as a
+// model that refuses low takes no effort setting.
+func lowerEffort(effort string) string {
+	if at := slices.Index(spec.Efforts, effort); at > 1 {
+		return spec.Efforts[at-1]
+	}
+	return ""
+}
+
+func refusesEffort(err error) bool {
+	var status *HTTPError
+	return errors.As(err, &status) && (status.Status == 400 || status.Status == 422) && effortRefusalRe.MatchString(status.Body)
 }
 
 // wireThinking is the switch of providers that have one for thinking.

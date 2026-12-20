@@ -73,3 +73,46 @@ func TestTheLeastThinkingIsFoundOnceAndRemembered(t *testing.T) {
 		})
 	}
 }
+
+func TestAModelEntryRunsAtItsEffort(t *testing.T) {
+	yes := true
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model  string `json:"model"`
+			Effort string `json:"reasoning_effort"`
+		}
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || json.Unmarshal(raw, &request) != nil {
+			t.Errorf("read %s: %v", raw, err)
+		}
+		if request.Model != "m" {
+			t.Errorf("model sent as %q", request.Model)
+		}
+		asked = append(asked, request.Effort)
+		if request.Effort == "max" || request.Effort == "xhigh" {
+			w.WriteHeader(http.StatusBadRequest)
+			if _, err := io.WriteString(w, `{"error":{"message":"unsupported reasoning_effort"}}`); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if _, err := io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("EFFORT_KEY", "k")
+	providers := map[string]spec.Provider{"stepped": {BaseURL: srv.URL, APIKeyEnv: "EFFORT_KEY", Compat: &spec.ProviderCompat{SupportsReasoningEffort: &yes}}}
+	client := NewClient(spec.ModelConfig{Providers: providers}, KeyResolver{Providers: providers}, nil, nil)
+	for _, entry := range []string{"m:max", "m:max", "m:low", "m:none"} {
+		answer, err := client.Stream(t.Context(), ChatRequest{Provider: "stepped", Model: entry, ReasoningEffort: "medium", Messages: []Message{{Role: "user", Content: "hi"}}}, nil)
+		if err != nil || answer.Content != "ok" {
+			t.Fatalf("%s: %+v, %v", entry, answer, err)
+		}
+	}
+	if want := []string{"max", "xhigh", "high", "high", "low", "none"}; !slices.Equal(asked, want) {
+		t.Fatalf("asked at %q, want %q", asked, want)
+	}
+}

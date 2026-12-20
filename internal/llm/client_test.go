@@ -1416,7 +1416,7 @@ func TestAnthropicReasoningEffortEnablesThinking(t *testing.T) {
 			t.Fatalf("%s: max_tokens = %v, want it above the %v budget", tc.effort, body["max_tokens"], tc.budget)
 		}
 	}
-	for _, effort := range []string{"", "none", "off"} {
+	for _, effort := range []string{"", "off"} {
 		req := anthropicRequest()
 		req.ReasoningEffort = effort
 		if _, err := client.Complete(context.Background(), req); err != nil {
@@ -1425,6 +1425,14 @@ func TestAnthropicReasoningEffortEnablesThinking(t *testing.T) {
 		if _, ok := srv.call(srv.count() - 1).Body["thinking"]; ok {
 			t.Fatalf("%q sent a thinking config: %v", effort, srv.call(srv.count() - 1).Body["thinking"])
 		}
+	}
+	req := anthropicRequest()
+	req.ReasoningEffort = "none"
+	if _, err := client.Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if thinking, _ := srv.call(srv.count() - 1).Body["thinking"].(map[string]any); thinking["type"] != "disabled" {
+		t.Fatalf("none sent thinking %v, want it disabled", thinking)
 	}
 }
 

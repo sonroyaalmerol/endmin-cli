@@ -123,11 +123,13 @@ type wireStreamChunk struct {
 // onDelta gets the text as it arrives; without one, a stream that breaks off
 // is asked for again, as nobody has seen its start.
 func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta)) (ChatResponse, error) {
-	resp, err := c.stream(ctx, c.withSight(ctx, req), onDelta)
-	if c.refusedImages(req, err) {
-		return c.stream(ctx, c.withSight(ctx, req), onDelta)
-	}
-	return resp, err
+	return c.atEffort(ctx, req, func(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+		resp, err := c.stream(ctx, c.withSight(ctx, req), onDelta)
+		if c.refusedImages(req, err) {
+			return c.stream(ctx, c.withSight(ctx, req), onDelta)
+		}
+		return resp, err
+	})
 }
 
 func (c *Client) stream(ctx context.Context, req ChatRequest, onDelta func(Delta)) (ChatResponse, error) {
