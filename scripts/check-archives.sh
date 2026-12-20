@@ -10,11 +10,11 @@ for os in linux darwin windows; do
         if [ "$os" = windows ]; then
             archive="$dir.zip"
             files=$(unzip -Z1 "$archive")
-            bin=endmin-cli.exe
+            bin=endmin.exe
         else
             archive="$dir.tar.gz"
             files=$(tar -tzf "$archive")
-            bin=endmin-cli
+            bin=endmin
         fi
         awk -v name="$archive" '$2 == name { found=1 } END { exit !found }' checksums.txt
         printf '%s\n' "$files" | grep -Fx "$dir/$bin"

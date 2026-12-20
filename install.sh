@@ -117,7 +117,7 @@ main() {
 	src_dir="${tmpdir}/endmin-${VERSION}-${os}-${arch}"
 
 	mkdir -p "$INSTALL_DIR"
-	bin=endmin-cli
+	bin=endmin
 	if [ ! -f "${src_dir}/${bin}" ]; then
 		err "binary ${bin} not found in archive"
 	fi
@@ -125,18 +125,24 @@ main() {
 	cp "${src_dir}/${bin}" "$tmp_bin"
 	chmod 755 "$tmp_bin"
 	mv -f "$tmp_bin" "${INSTALL_DIR}/${bin}"
-	# endmin-web became endmin-cli daemon, which serves the web UI.
+	# endmin-web became endmin daemon, which serves the web UI.
 	rm -f "${INSTALL_DIR}/endmin-web"
+	# endmin-cli became endmin.
+	if [ -f "${INSTALL_DIR}/endmin-cli" ]; then
+		"${INSTALL_DIR}/endmin-cli" daemon stop >/dev/null 2>&1 || true
+		rm -f "${INSTALL_DIR}/endmin-cli"
+		say "endmin-cli is now endmin. If you ran endmin-cli daemon install, run endmin daemon install again."
+	fi
 	# A daemon still running the old version stops; the next start runs this one.
 	"${INSTALL_DIR}/${bin}" daemon stop >/dev/null 2>&1 || true
 
-	say "Installed endmin-cli (${VERSION}) to ${INSTALL_DIR}"
+	say "Installed endmin (${VERSION}) to ${INSTALL_DIR}"
 
 	case ":${PATH}:" in
 		*":${INSTALL_DIR}:"*) ;;
 		*)
 			say ""
-			say "Add ${INSTALL_DIR} to your PATH to run endmin-cli:"
+			say "Add ${INSTALL_DIR} to your PATH to run endmin:"
 			say "  export PATH=\"${INSTALL_DIR}:\$PATH\""
 			;;
 	esac

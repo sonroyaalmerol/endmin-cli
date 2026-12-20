@@ -101,7 +101,7 @@ var dangers = []danger{
 	named("shows a password or token of the user", func(c Call) bool {
 		return c.names("credential") && c.names("fill") || slices.ContainsFunc(c.plain(), func(word string) bool { return strings.HasPrefix(word, "credential-") })
 	}, "git"),
-	named("shows a password or token of the user", func(c Call) bool { return c.sub("git-credential") }, "endmin-cli"),
+	named("shows a password or token of the user", func(c Call) bool { return c.sub("git-credential") }, "endmin"),
 	named("shows a password or token of the user", func(c Call) bool {
 		return c.sub("auth") && (c.names("token") || c.has("-t", "--show-token"))
 	}, "gh", "glab"),

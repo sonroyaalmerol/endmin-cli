@@ -254,7 +254,7 @@ func (a *App) selectedDialog(closed *overlay.Selector, value string) Cmd {
 			return cmd
 		}
 		if strings.HasSuffix(item.Label, inUseSuffix) {
-			a.notice("error", "session is open in another endmin-cli")
+			a.notice("error", "session is open in another endmin")
 			return nil
 		}
 		cmd := a.resumeFrom(item.ID)

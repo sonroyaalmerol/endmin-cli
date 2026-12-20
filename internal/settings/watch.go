@@ -15,7 +15,7 @@ const WatchInterval = 2 * time.Second
 
 // Watch calls onChange with the keys whose values changed, looking every
 // interval until ctx ends. It reads the database, so a value written by any
-// process, such as endmin-cli config set, is seen.
+// process, such as endmin config set, is seen.
 func Watch(ctx context.Context, store *Store, interval time.Duration, logger *slog.Logger, onChange func(keys []string)) {
 	if interval <= 0 {
 		interval = WatchInterval

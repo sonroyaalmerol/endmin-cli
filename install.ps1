@@ -80,7 +80,7 @@ try {
     $SrcDir = Join-Path $ExtractDir "endmin-$Version-windows-$Arch"
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 
-    $bin = 'endmin-cli.exe'
+    $bin = 'endmin.exe'
     $src = Join-Path $SrcDir $bin
     if (-not (Test-Path -LiteralPath $src)) {
         throw "Binary $bin not found in archive"
@@ -91,10 +91,17 @@ try {
         & $dest daemon stop *> $null
     }
     Copy-Item -LiteralPath $src -Destination $dest -Force
-    # endmin-web became endmin-cli daemon, which serves the web UI.
+    # endmin-web became endmin daemon, which serves the web UI.
     Remove-Item -LiteralPath (Join-Path $InstallDir 'endmin-web.exe') -Force -ErrorAction SilentlyContinue
+    # endmin-cli became endmin.
+    $old = Join-Path $InstallDir 'endmin-cli.exe'
+    if (Test-Path -LiteralPath $old) {
+        & $old daemon stop *> $null
+        Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+        Write-Host "endmin-cli is now endmin. If you ran endmin-cli daemon install, run endmin daemon install again."
+    }
 
-    Write-Host "Installed endmin-cli.exe ($Version) to $InstallDir"
+    Write-Host "Installed endmin.exe ($Version) to $InstallDir"
 
     if ($env:ENDMIN_NO_MODIFY_PATH -ne '1') {
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')

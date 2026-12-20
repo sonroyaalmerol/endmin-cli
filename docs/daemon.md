@@ -3,8 +3,8 @@
 endmin runs as one daemon per agent directory. The daemon does everything: it owns the runs, and it decides what each frontend shows and what happens when you do something there. The terminal UI and the web UI only draw.
 
 ```
-endmin-cli (terminal) ─┐
-endmin-cli (terminal) ─┼─ unix socket ── endmin-cli daemon ── runs, models, settings
+endmin (terminal) ─┐
+endmin (terminal) ─┼─ unix socket ── endmin daemon ── runs, models, settings
 browser ───────────────┴─ HTTP (web.addr) ─┘
 ```
 
@@ -12,13 +12,13 @@ browser ───────────────┴─ HTTP (web.addr) ─�
 
 | Command | What it does |
 |---|---|
-| `endmin-cli` | Opens the terminal UI on the daemon, and starts the daemon in the background when none runs (it logs to `<agent-dir>/daemon.log`). |
-| `endmin-cli daemon` | Runs the daemon in the foreground. Flags that change the daemon go here: `--acp-command`, `--acp-arg`, `--agy`, `--addr`, `--fs`, `--log-level`, `--permission-timeout`, `--cancel-grace`, `--no-web`. |
-| `endmin-cli daemon install` | Starts the daemon at login: a systemd user service on Linux, a launchd agent on macOS, a logon task on Windows. `uninstall` removes it. |
-| `endmin-cli daemon status` | Says whether a daemon runs, where its web UI is and how many runs it has. |
-| `endmin-cli daemon stop` | Stops the daemon and every run with it. A service manager starts it again. |
-| `endmin-cli setup` | Goes through the setup in plain text, such as where there is no real terminal. |
-| `endmin-cli web` | Opens the web UI in the browser, starting the daemon when none runs. |
+| `endmin` | Opens the terminal UI on the daemon, and starts the daemon in the background when none runs (it logs to `<agent-dir>/daemon.log`). |
+| `endmin daemon` | Runs the daemon in the foreground. Flags that change the daemon go here: `--acp-command`, `--acp-arg`, `--agy`, `--addr`, `--fs`, `--log-level`, `--permission-timeout`, `--cancel-grace`, `--no-web`. |
+| `endmin daemon install` | Starts the daemon at login: a systemd user service on Linux, a launchd agent on macOS, a logon task on Windows. `uninstall` removes it. |
+| `endmin daemon status` | Says whether a daemon runs, where its web UI is and how many runs it has. |
+| `endmin daemon stop` | Stops the daemon and every run with it. A service manager starts it again. |
+| `endmin setup` | Goes through the setup in plain text, such as where there is no real terminal. |
+| `endmin web` | Opens the web UI in the browser, starting the daemon when none runs. |
 
 Only one daemon runs per agent directory (`<agent-dir>/daemon.lock`). It listens on `<agent-dir>/daemon.sock`, which only the user can open, and serves the web UI on `web.addr`.
 
@@ -30,7 +30,7 @@ A screen waits 15 minutes for a frontend whose link dropped, or a tab that was r
 
 ## Runs outlive their frontends
 
-Closing the terminal or the browser tab leaves a run going. `/resume` lists the runs going on first, marked running, waiting for you or idle, and then the saved ones; `endmin-cli -c` goes on with the newest of the folder. `/new` ends the run on the screen.
+Closing the terminal or the browser tab leaves a run going. `/resume` lists the runs going on first, marked running, waiting for you or idle, and then the saved ones; `endmin -c` goes on with the newest of the folder. `/new` ends the run on the screen.
 
 Runs are saved in `<agent-dir>/runs` as they go. A daemon that starts again, after a crash, an update or a reboot, takes up those that were going on. A run that did nothing for 2 hours (`daemon.idle_close`) with nobody looking is closed, which ends its agent processes, and stays saved. Restoring a run does not count as doing something.
 
@@ -46,7 +46,7 @@ GitHub is signed in to with a token whose page comes filled in, or by a code in 
 
 With `tailscale.enabled`, which the step "Your other devices" sets, the daemon is a machine of its own on your tailnet, without Tailscale being installed:
 
-- `endmin-cli --remote <name>` opens the terminal on it, and the web UI is at `http://<name>`, or `https` where your tailnet has certificates.
+- `endmin --remote <name>` opens the terminal on it, and the web UI is at `http://<name>`, or `https` where your tailnet has certificates.
 - Only the Tailscale user who owns the daemon gets in, and those in `tailscale.allow`. Tagged machines never do.
 - A sign-in that sends the browser back to `localhost` works from a remote terminal too: the terminal catches it and passes it on.
 - The `preview` tool serves what is being built, a dev server or a folder, the way each viewer reaches the machine: on this machine directly, over the LAN or an SSH session's address, or on the tailnet. A public link, by Tailscale Funnel, is only made with your yes.

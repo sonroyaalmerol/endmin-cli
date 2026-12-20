@@ -82,7 +82,7 @@ func serveDaemon(args []string) error {
 
 func daemonFlags() (*flag.FlagSet, *daemonConfig) {
 	cfg := &daemonConfig{}
-	flags := flag.NewFlagSet("endmin-cli daemon", flag.ContinueOnError)
+	flags := flag.NewFlagSet("endmin daemon", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	flags.StringVar(&cfg.agentDir, "agent-dir", "", "agent state directory")
 	flags.StringVar(&cfg.model, "model", "", "default model as <provider>/<id> (default: the settings db)")
@@ -546,7 +546,7 @@ func listenWeb(addr string, logger *slog.Logger) (net.Listener, error) {
 	ln, err := net.Listen("tcp", addr)
 	if portTaken(err) {
 		// Something else has the port: the daemon still starts, on a port of
-		// its own, which endmin-cli web finds.
+		// its own, which endmin web finds.
 		if host, _, splitErr := net.SplitHostPort(addr); splitErr == nil {
 			logger.Warn("the web UI's port is taken, so it listens on another", "addr", addr)
 			ln, err = net.Listen("tcp", net.JoinHostPort(host, "0"))

@@ -17,9 +17,9 @@ import (
 )
 
 const workflowUsage = `workflow commands:
-  endmin-cli workflow export [--all] [--agent-dir <path>] <run-id> <dir>
-  endmin-cli workflow ls [--agent-dir <path>] <vpath>
-  endmin-cli workflow cat [--agent-dir <path>] <vpath>
+  endmin workflow export [--all] [--agent-dir <path>] <run-id> <dir>
+  endmin workflow ls [--agent-dir <path>] <vpath>
+  endmin workflow cat [--agent-dir <path>] <vpath>
 
 The store lives in the agent directory (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
 A vpath is an absolute path under <agent-dir>/workflows/workflow or a workspace-relative key.
@@ -72,7 +72,7 @@ func runWorkflowExport(args []string) (err error) {
 	case !*all && len(rest) == 2:
 		runID, target = rest[0], rest[1]
 	default:
-		return errors.New("workflow export: usage: endmin-cli workflow export [--all] [--agent-dir <path>] <run-id> <dir>")
+		return errors.New("workflow export: usage: endmin workflow export [--all] [--agent-dir <path>] <run-id> <dir>")
 	}
 	store, err := openWorkflowStore(*agentDir)
 	if err != nil {
@@ -194,7 +194,7 @@ func runWorkflowLs(args []string) (err error) {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return errors.New("workflow ls: usage: endmin-cli workflow ls [--agent-dir <path>] <vpath>")
+		return errors.New("workflow ls: usage: endmin workflow ls [--agent-dir <path>] <vpath>")
 	}
 	store, err := openWorkflowStore(*agentDir)
 	if err != nil {
@@ -249,7 +249,7 @@ func runWorkflowCat(args []string) (err error) {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return errors.New("workflow cat: usage: endmin-cli workflow cat [--agent-dir <path>] <vpath>")
+		return errors.New("workflow cat: usage: endmin workflow cat [--agent-dir <path>] <vpath>")
 	}
 	store, err := openWorkflowStore(*agentDir)
 	if err != nil {

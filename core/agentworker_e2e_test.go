@@ -26,8 +26,8 @@ func liveHost(t *testing.T, dir string, models spec.ModelConfig) *Host {
 	if os.Getenv("ENDMIN_E2E") != "1" {
 		t.Skip("set ENDMIN_E2E=1 to run against the real agy acp")
 	}
-	bin := filepath.Join(t.TempDir(), "endmin-cli")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/endmin-cli").CombinedOutput(); err != nil {
+	bin := filepath.Join(t.TempDir(), "endmin")
+	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/endmin").CombinedOutput(); err != nil {
 		t.Fatal(string(out))
 	}
 	c, err := New(WithAgentDir(t.TempDir()), WithAgyPath("agy"), WithBridgeCommand(BridgeCommand{Path: bin, Args: []string{"mcp-bridge"}}), WithLogger(slog.New(slog.NewTextHandler(os.Stderr, nil))))

@@ -151,7 +151,7 @@ func daemonServiceState(agentDir string) string {
 }
 
 func manageService(name string, args []string) error {
-	flags := flag.NewFlagSet("endmin-cli daemon "+name, flag.ContinueOnError)
+	flags := flag.NewFlagSet("endmin daemon "+name, flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	dir := flags.String("agent-dir", "", "agent state directory")
 	if err := flags.Parse(args); err != nil {

@@ -135,7 +135,7 @@ func normalizeTools(tools []string) ([]string, error) {
 }
 
 // Install renders the agent definition into the shared agent directory and links
-// the agy app data. Concurrent endmin-cli processes share that directory, so the
+// the agy app data. Concurrent endmin processes share that directory, so the
 // symlink replacement and the agent file write happen under an exclusive lock.
 func InstallAgyAgent(agentDir, home, account string, spec AgyAgentSpec, runID string) (profile AgyProfile, err error) {
 	data, err := RenderAgyAgent(spec)

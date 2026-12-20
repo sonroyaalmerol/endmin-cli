@@ -630,7 +630,7 @@ func (a *App) resumeFrom(path string) Cmd {
 	log, err := readSession(path)
 	if err != nil {
 		if errors.Is(err, sessions.ErrInUse) {
-			err = errors.New("the session is open in another endmin-cli")
+			err = errors.New("the session is open in another endmin")
 		}
 		a.notice("error", "resume: "+err.Error())
 		return nil

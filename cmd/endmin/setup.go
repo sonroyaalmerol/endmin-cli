@@ -23,7 +23,7 @@ import (
 // runSetup goes through the daemon's setup in plain text, line by line, such
 // as over a connection that has no real terminal.
 func runSetup(args []string, in io.Reader, out io.Writer) (err error) {
-	flags := flag.NewFlagSet("endmin-cli setup", flag.ContinueOnError)
+	flags := flag.NewFlagSet("endmin setup", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	dir := flags.String("agent-dir", "", "agent state directory")
 	remote := flags.String("remote", "", remoteUsage)

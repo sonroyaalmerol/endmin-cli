@@ -753,7 +753,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if !store.HasWorkerReceipt(e.fake, runID, "discover") || !slices.Equal(store.ResearchInputs(e.fake, runID), []string{scoutPath}) {
 		t.Fatalf("discover receipt missing")
 	}
-	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "Stage contract (follow the worker instructions only; endmin-cli handles approvals and saves your response):\nDISCOVER CONTRACT.") || strings.Contains(prompt, "Implementation handoff") {
+	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "Stage contract (follow the worker instructions only; endmin handles approvals and saves your response):\nDISCOVER CONTRACT.") || strings.Contains(prompt, "Implementation handoff") {
 		t.Fatalf("discover task = %q", prompt)
 	}
 	if info, err := store.Stat(scoutPath); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {

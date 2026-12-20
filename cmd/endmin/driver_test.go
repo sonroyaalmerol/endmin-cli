@@ -13,7 +13,7 @@ import (
 // gone and the model/ACP flags still parse.
 func serveFlags(t *testing.T, args []string) (*flag.FlagSet, *string, *string, *cli.Strings, error) {
 	t.Helper()
-	flags := flag.NewFlagSet("endmin-cli", flag.ContinueOnError)
+	flags := flag.NewFlagSet("endmin", flag.ContinueOnError)
 	flags.SetOutput(nil)
 	model := flags.String("model", "", "default model as <provider>/<id>")
 	acpCommand := flags.String("acp-command", "", "register an ephemeral acp provider")

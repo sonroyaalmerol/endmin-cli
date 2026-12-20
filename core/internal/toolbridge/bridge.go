@@ -171,7 +171,7 @@ func (b *Bridge) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	handler := b.ForStage(stage)
-	if err := mcp.Serve(ctx, reader, conn, handler, mcp.ServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
+	if err := mcp.Serve(ctx, reader, conn, handler, mcp.ServerInfo{Name: "endmin", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
 		b.host.Log().Debug(logBridge, fieldError, err)
 	}
 }

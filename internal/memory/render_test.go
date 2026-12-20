@@ -133,7 +133,7 @@ func TestMatchRules(t *testing.T) {
 		{"exact file", []string{"./go.mod"}, []string{"always", "root-file"}},
 		{"single star is one segment", []string{"docs/readme.md"}, []string{"always", "unrelated"}},
 		{"single star does not cross segments", []string{"docs/deep/readme.md"}, []string{"always"}},
-		{"unrelated path", []string{"cmd/endmin-cli/main.go"}, []string{"always"}},
+		{"unrelated path", []string{"cmd/endmin/main.go"}, []string{"always"}},
 	}
 	for _, tc := range cases {
 		got := MatchRules(rules, tc.paths)

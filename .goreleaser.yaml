@@ -2,8 +2,8 @@ version: 2
 project_name: endmin
 
 builds:
-  - main: ./cmd/endmin-cli
-    binary: endmin-cli
+  - main: ./cmd/endmin
+    binary: endmin
     env: [CGO_ENABLED=0]
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]

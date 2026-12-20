@@ -127,7 +127,7 @@ func (db *DB) Update(fn func(*Tx) error) (err error) {
 }
 
 // refreshLocked reloads the database from disk while holding the cross-process
-// lock, so a concurrent endmin-cli process can never expose a partial append or a
+// lock, so a concurrent endmin process can never expose a partial append or a
 // half-written compaction file. db.mu must be held for writing.
 func (db *DB) refreshLocked() (err error) {
 	if db.closed {

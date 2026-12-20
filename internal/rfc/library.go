@@ -28,7 +28,7 @@ const (
 	maxDownload = 64 << 20
 	// keptDocuments is how many parsed RFCs are kept in memory.
 	keptDocuments = 8
-	userAgent     = "endmin-cli"
+	userAgent     = "endmin"
 	textDir       = "text"
 )
 

@@ -5,19 +5,19 @@ tasks:
     cmds: [task --list]
 
   build:
-    desc: Build a stripped endmin-cli for this machine
+    desc: Build a stripped endmin for this machine
     cmds:
-      - go build -trimpath -tags kustomize_disable_go_plugin_support,ts_omit_webclient -ldflags="-s -w" ./cmd/endmin-cli
+      - go build -trimpath -tags kustomize_disable_go_plugin_support,ts_omit_webclient -ldflags="-s -w" ./cmd/endmin
 
   debug:
-    desc: Build endmin-cli with debug symbols and source paths
+    desc: Build endmin with debug symbols and source paths
     cmds:
-      - go build -tags kustomize_disable_go_plugin_support ./cmd/endmin-cli
+      - go build -tags kustomize_disable_go_plugin_support ./cmd/endmin
 
   compact:
     desc: Build the optimized release binary for this machine without publishing
     cmds:
-      - goreleaser build --clean --snapshot --single-target --output ./endmin-cli{{exeExt}}
+      - goreleaser build --clean --snapshot --single-target --output ./endmin{{exeExt}}
 
   spec:
     platforms: [linux]

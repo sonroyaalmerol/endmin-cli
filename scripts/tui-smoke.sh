@@ -46,7 +46,7 @@ if ! command -v tmux >/dev/null 2>&1; then
 	exit 2
 fi
 
-(cd "$repo" && go build -o "$bin/endmin" ./cmd/endmin-cli && go build -o "$bin/fakeacp" ./internal/ui/tui/testdata/fakeacp)
+(cd "$repo" && go build -o "$bin/endmin" ./cmd/endmin && go build -o "$bin/fakeacp" ./internal/ui/tui/testdata/fakeacp)
 "$bin/fakeacp" --emit-script "$dir/fake-script.jsonl"
 "$bin/fakeacp" --emit-script "$dir/fake-expand-script.jsonl" expand
 "$bin/fakeacp" --emit-script "$dir/fake-think-script.jsonl" think

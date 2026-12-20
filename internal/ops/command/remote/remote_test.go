@@ -140,7 +140,7 @@ func (v *fakeVault) Redact(text string) string {
 }
 
 func newExecutor(runner command.Runner, vault *fakeVault) *remote.Executor {
-	return &remote.Executor{Runner: runner, Vault: vault, Askpass: []string{"/usr/bin/endmin-cli", "askpass"}}
+	return &remote.Executor{Runner: runner, Vault: vault, Askpass: []string{"/usr/bin/endmin", "askpass"}}
 }
 
 func web1(t *testing.T) remote.Target {
@@ -278,7 +278,7 @@ func TestSSHAsksForAPasswordOnlyWhenKeysAreRefused(t *testing.T) {
 	if !slices.Contains(first.args, "BatchMode=yes") {
 		t.Fatalf("first try = %v, want batch mode", first.args)
 	}
-	if !slices.Contains(retry.args, "BatchMode=no") || !slices.Contains(retry.env, "SSH_ASKPASS=/usr/bin/endmin-cli") {
+	if !slices.Contains(retry.args, "BatchMode=no") || !slices.Contains(retry.env, "SSH_ASKPASS=/usr/bin/endmin") {
 		t.Fatalf("retry args %v env %v, want the askpass helper", retry.args, retry.env)
 	}
 	for _, c := range h.calls {

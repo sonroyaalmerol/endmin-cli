@@ -78,7 +78,7 @@ const (
 	ToolWorkflowControlLabel = "Change workflow course"
 	ToolWorkflowControlDesc  = "Act on the operator's natural-language request to change the workflow: jump to a stage (skip ahead or go back/redo), pause after this stage, resume, or stop the workflow entirely. Only call this when the operator asked for it."
 	ToolWorkflowHandoffLabel = "Save workflow handoff"
-	ToolWorkflowHandoffDesc  = "Save the Markdown handoff for the active workflow stage and choose its outcome. endmin-cli continues automatically: advance opens the next stage, fast (Research only) skips Design and Plan and opens Execute with the handoff's ## Plan, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass."
+	ToolWorkflowHandoffDesc  = "Save the Markdown handoff for the active workflow stage and choose its outcome. endmin continues automatically: advance opens the next stage, fast (Research only) skips Design and Plan and opens Execute with the handoff's ## Plan, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass."
 )
 
 func JumpNeedsBriefText(stage int) string {
@@ -132,7 +132,7 @@ const (
 	ErrWorkspaceNotExistFmt = "No such file in the workspace: %s. Find it with glob_files or grep_search."
 	ErrRunNotExistFmt       = "No such file: %s. Check the path, or read earlier handoffs with workflow_handoff_read by stage name."
 	ErrReadResearchBlocked  = "Research reads the project and its own run, not .git or other runs"
-	ErrReadRunBookkeeping   = "That file is endmin-cli's own bookkeeping for this run, not for reading. Read the task, the notes and the handoffs: the .md files workflow_ls lists, or workflow_handoff_read by stage name"
+	ErrReadRunBookkeeping   = "That file is endmin's own bookkeeping for this run, not for reading. Read the task, the notes and the handoffs: the .md files workflow_ls lists, or workflow_handoff_read by stage name"
 	ErrReadStageBlocked     = "That path is not readable in this stage; readable are the task, run notes, earlier handoffs and project files"
 	ErrListResearchBlocked  = "Research lists the project and paths outside it, not .git, the harness files or a whole parent of the project"
 	ErrNativeVirtual        = "This is a workflow virtual file. Use workflow_read / workflow_ls / workflow_grep with the same path."

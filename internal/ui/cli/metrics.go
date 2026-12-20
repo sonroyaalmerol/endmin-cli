@@ -17,7 +17,7 @@ import (
 )
 
 const metricsUsage = `metrics commands:
-  endmin-cli metrics insights [--agent-dir <path>] [--since <duration>] [--json]
+  endmin metrics insights [--agent-dir <path>] [--since <duration>] [--json]
 
 insights reads the metrics history of every project and reports which models work best in
 endmin, which tools and skills each uses and fails at, where each leaves its stage's scope, and

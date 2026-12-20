@@ -24,21 +24,21 @@ const (
 )
 
 const configUsage = `config commands:
-  endmin-cli config ls [--agent-dir <path>]
-  endmin-cli config get [--agent-dir <path>] <key>
-  endmin-cli config set [--agent-dir <path>] <key> <value>
-  endmin-cli config unset [--agent-dir <path>] <key>
-  endmin-cli config secret ls [--agent-dir <path>]
-  endmin-cli config secret set [--agent-dir <path>] <name>
-  endmin-cli config secret rm [--agent-dir <path>] <name>
-  endmin-cli config account ls [--agent-dir <path>] [PROVIDER]
-  endmin-cli config account add [--agent-dir <path>] PROVIDER NAME
-  endmin-cli config account default [--agent-dir <path>] PROVIDER NAME
-  endmin-cli config account use [--agent-dir <path>] PROVIDER NAME
-  endmin-cli config account rm [--agent-dir <path>] PROVIDER NAME
-  endmin-cli config models export [--agent-dir <path>] [file|-]
-  endmin-cli config models import [--agent-dir <path>] <file|->
-  endmin-cli config import [--force] [--agent-dir <path>]
+  endmin config ls [--agent-dir <path>]
+  endmin config get [--agent-dir <path>] <key>
+  endmin config set [--agent-dir <path>] <key> <value>
+  endmin config unset [--agent-dir <path>] <key>
+  endmin config secret ls [--agent-dir <path>]
+  endmin config secret set [--agent-dir <path>] <name>
+  endmin config secret rm [--agent-dir <path>] <name>
+  endmin config account ls [--agent-dir <path>] [PROVIDER]
+  endmin config account add [--agent-dir <path>] PROVIDER NAME
+  endmin config account default [--agent-dir <path>] PROVIDER NAME
+  endmin config account use [--agent-dir <path>] PROVIDER NAME
+  endmin config account rm [--agent-dir <path>] PROVIDER NAME
+  endmin config models export [--agent-dir <path>] [file|-]
+  endmin config models import [--agent-dir <path>] <file|->
+  endmin config import [--force] [--agent-dir <path>]
 
 The settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
 config set writes a value to the db; the apply column tells whether a running process needs a restart.
@@ -79,7 +79,7 @@ func runConfigLs(args []string, stdout io.Writer) error {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("config ls: usage: endmin-cli config ls [--agent-dir <path>]")
+		return errors.New("config ls: usage: endmin config ls [--agent-dir <path>]")
 	}
 	return WithStore(*agentDir, func(store *settings.Store) error {
 		entries, err := store.Entries()
@@ -125,7 +125,7 @@ func runConfigGet(args []string, stdout io.Writer) error {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return errors.New("config get: usage: endmin-cli config get [--agent-dir <path>] <key>")
+		return errors.New("config get: usage: endmin config get [--agent-dir <path>] <key>")
 	}
 	key := flags.Arg(0)
 	return WithStore(*agentDir, func(store *settings.Store) error {
@@ -144,7 +144,7 @@ func runConfigSet(args []string, stdout io.Writer) error {
 		return err
 	}
 	if flags.NArg() != 2 {
-		return errors.New("config set: usage: endmin-cli config set [--agent-dir <path>] <key> <value>")
+		return errors.New("config set: usage: endmin config set [--agent-dir <path>] <key> <value>")
 	}
 	key, value := flags.Arg(0), flags.Arg(1)
 	return WithStore(*agentDir, func(store *settings.Store) error {
@@ -168,7 +168,7 @@ func runConfigUnset(args []string, stdout io.Writer) error {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return errors.New("config unset: usage: endmin-cli config unset [--agent-dir <path>] <key>")
+		return errors.New("config unset: usage: endmin config unset [--agent-dir <path>] <key>")
 	}
 	key := flags.Arg(0)
 	return WithStore(*agentDir, func(store *settings.Store) error {
@@ -186,7 +186,7 @@ func runConfigUnset(args []string, stdout io.Writer) error {
 
 func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("config secret: usage: endmin-cli config secret ls|set <name>|rm <name>")
+		return errors.New("config secret: usage: endmin config secret ls|set <name>|rm <name>")
 	}
 	flags, agentDir := Flags("config secret")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -196,7 +196,7 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 	switch args[0] {
 	case "ls":
 		if len(rest) != 0 {
-			return errors.New("config secret ls: usage: endmin-cli config secret ls [--agent-dir <path>]")
+			return errors.New("config secret ls: usage: endmin config secret ls [--agent-dir <path>]")
 		}
 		return WithStore(*agentDir, func(store *settings.Store) error {
 			statuses, err := store.SecretStatuses()
@@ -211,7 +211,7 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 		})
 	case "set":
 		if len(rest) != 1 {
-			return errors.New("config secret set: usage: endmin-cli config secret set [--agent-dir <path>] <name>")
+			return errors.New("config secret set: usage: endmin config secret set [--agent-dir <path>] <name>")
 		}
 		name := rest[0]
 		value, err := io.ReadAll(stdin)
@@ -228,7 +228,7 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 		})
 	case "rm":
 		if len(rest) != 1 {
-			return errors.New("config secret rm: usage: endmin-cli config secret rm [--agent-dir <path>] <name>")
+			return errors.New("config secret rm: usage: endmin config secret rm [--agent-dir <path>] <name>")
 		}
 		name := rest[0]
 		return WithStore(*agentDir, func(store *settings.Store) error {
@@ -239,12 +239,12 @@ func runConfigSecret(args []string, stdin io.Reader, stdout io.Writer) error {
 			return err
 		})
 	case helpCommand, helpCommandShort, helpCommandLong:
-		return errors.New("config secret: usage: endmin-cli config secret ls|set <name>|rm <name>")
+		return errors.New("config secret: usage: endmin config secret ls|set <name>|rm <name>")
 	}
 	return fmt.Errorf("config secret: unknown subcommand %q", args[0])
 }
 
-const configAccountUsage = "config account: usage: endmin-cli config account ls|add|default|use|rm [--agent-dir <path>]"
+const configAccountUsage = "config account: usage: endmin config account ls|add|default|use|rm [--agent-dir <path>]"
 
 func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
@@ -258,7 +258,7 @@ func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
 	switch args[0] {
 	case "ls":
 		if len(rest) > 1 {
-			return errors.New("config account ls: usage: endmin-cli config account ls [--agent-dir <path>] [PROVIDER]")
+			return errors.New("config account ls: usage: endmin config account ls [--agent-dir <path>] [PROVIDER]")
 		}
 		provider := ""
 		if len(rest) == 1 {
@@ -277,7 +277,7 @@ func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
 		})
 	case "add":
 		if len(rest) != 2 {
-			return errors.New("config account add: usage: endmin-cli config account add [--agent-dir <path>] PROVIDER NAME")
+			return errors.New("config account add: usage: endmin config account add [--agent-dir <path>] PROVIDER NAME")
 		}
 		provider, slug := rest[0], rest[1]
 		raw, err := io.ReadAll(stdin)
@@ -315,7 +315,7 @@ func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
 		})
 	case "default", "use":
 		if len(rest) != 2 {
-			return fmt.Errorf("config account %s: usage: endmin-cli config account %s [--agent-dir <path>] PROVIDER NAME", args[0], args[0])
+			return fmt.Errorf("config account %s: usage: endmin config account %s [--agent-dir <path>] PROVIDER NAME", args[0], args[0])
 		}
 		provider, slug := rest[0], rest[1]
 		return WithStore(*agentDir, func(store *settings.Store) error {
@@ -327,7 +327,7 @@ func runConfigAccount(args []string, stdin io.Reader, stdout io.Writer) error {
 		})
 	case "rm":
 		if len(rest) != 2 {
-			return errors.New("config account rm: usage: endmin-cli config account rm [--agent-dir <path>] PROVIDER NAME")
+			return errors.New("config account rm: usage: endmin config account rm [--agent-dir <path>] PROVIDER NAME")
 		}
 		provider, slug := rest[0], rest[1]
 		return WithStore(*agentDir, func(store *settings.Store) error {
@@ -417,7 +417,7 @@ func configSignInProvider(provider string) bool {
 
 func runConfigModels(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("config models: usage: endmin-cli config models export|import [--agent-dir <path>] [file|-]")
+		return errors.New("config models: usage: endmin config models export|import [--agent-dir <path>] [file|-]")
 	}
 	flags, agentDir := Flags("config models")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -427,7 +427,7 @@ func runConfigModels(args []string, stdin io.Reader, stdout io.Writer) error {
 	switch args[0] {
 	case "export":
 		if len(rest) > 1 {
-			return errors.New("config models export: usage: endmin-cli config models export [--agent-dir <path>] [file|-]")
+			return errors.New("config models export: usage: endmin config models export [--agent-dir <path>] [file|-]")
 		}
 		target := "-"
 		if len(rest) == 1 {
@@ -452,7 +452,7 @@ func runConfigModels(args []string, stdin io.Reader, stdout io.Writer) error {
 		})
 	case "import":
 		if len(rest) != 1 {
-			return errors.New("config models import: usage: endmin-cli config models import [--agent-dir <path>] <file|->")
+			return errors.New("config models import: usage: endmin config models import [--agent-dir <path>] <file|->")
 		}
 		source := rest[0]
 		var raw []byte
@@ -477,7 +477,7 @@ func runConfigModels(args []string, stdin io.Reader, stdout io.Writer) error {
 			return err
 		})
 	case helpCommand, helpCommandShort, helpCommandLong:
-		return errors.New("config models: usage: endmin-cli config models export|import [--agent-dir <path>] [file|-]")
+		return errors.New("config models: usage: endmin config models export|import [--agent-dir <path>] [file|-]")
 	}
 	return fmt.Errorf("config models: unknown subcommand %q", args[0])
 }
@@ -489,7 +489,7 @@ func runConfigImport(ctx context.Context, args []string, stdout io.Writer) (err 
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("config import: usage: endmin-cli config import [--force] [--agent-dir <path>]")
+		return errors.New("config import: usage: endmin config import [--force] [--agent-dir <path>]")
 	}
 	dir, err := AgentDir(*agentDir)
 	if err != nil {

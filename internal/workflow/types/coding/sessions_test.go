@@ -153,7 +153,7 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	e.expectNotify("warning", "Cannot advance the workflow: This stage has not saved a handoff yet")
 
 	res := e.handoff("# Findings", "advance")
-	want := fmt.Sprintf(`Handoff saved: %s. Stop now; endmin-cli applies outcome "advance" automatically when this turn settles.`, e.store.ArtifactPath(id, 0))
+	want := fmt.Sprintf(`Handoff saved: %s. Stop now; endmin applies outcome "advance" automatically when this turn settles.`, e.store.ArtifactPath(id, 0))
 	if res.Text != want || !res.Terminate || res.IsError {
 		t.Fatalf("handoff = %+v, want %q", res, want)
 	}
@@ -728,7 +728,7 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	e.advanceWithReceipt("advance")
 	res, err = e.execute("workflow_control", `{"action":"resume"}`)
 	must(t, err)
-	if res.Text != "Resuming; endmin-cli continues when this turn settles. Stop now." || !res.Terminate {
+	if res.Text != "Resuming; endmin continues when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("resume with outcome = %+v", res)
 	}
 	e.nextAuto()

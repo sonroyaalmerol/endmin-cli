@@ -19,10 +19,10 @@ import (
 )
 
 const skillsUsage = `skills commands:
-  endmin-cli skills ls [--agent-dir <path>]
-  endmin-cli skills add [--agent-dir <path>] [--all | --skill <name>...] <GitHub URL>
-  endmin-cli skills rm [--agent-dir <path>] <GitHub URL>
-  endmin-cli skills update [--agent-dir <path>]
+  endmin skills ls [--agent-dir <path>]
+  endmin skills add [--agent-dir <path>] [--all | --skill <name>...] <GitHub URL>
+  endmin skills rm [--agent-dir <path>] <GitHub URL>
+  endmin skills update [--agent-dir <path>]
 
 add installs the skills of a GitHub repository, https://github.com/<owner>/<repo>, or of one
 folder of it, https://github.com/<owner>/<repo>/tree/<ref>/<folder>; owner/repo is short for the
@@ -31,7 +31,7 @@ add asks which to use, or takes the ones --skill names, or all of them with --al
 terminal. All of them includes those the repository adds later. Running add again for the same
 URL picks again. The URL is kept in the skills.sources setting, so the skills come along with the
 settings, and the daemon keeps them up to date with their branch. Private repositories need GitHub
-sign-in (endmin-cli setup).`
+sign-in (endmin setup).`
 
 func runSkills(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
@@ -136,7 +136,7 @@ func newSkillKeeper(agentDir string, store *settings.Store, gh *github.GitHub) *
 
 func printSkills(stdout io.Writer, installed []skillsource.Installed) error {
 	if len(installed) == 0 {
-		_, err := fmt.Fprintln(stdout, "no skills from GitHub; endmin-cli skills add <GitHub URL> adds some")
+		_, err := fmt.Fprintln(stdout, "no skills from GitHub; endmin skills add <GitHub URL> adds some")
 		return err
 	}
 	for _, item := range installed {

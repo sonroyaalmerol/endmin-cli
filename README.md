@@ -1,4 +1,4 @@
-# endmin-cli
+# endmin
 
 A coding and operations agent for your terminal. It works with Antigravity's `agy`, any ACP agent, and OpenAI-compatible APIs, and lets you mix them: a strong model decides, cheaper ones do the legwork.
 
@@ -21,7 +21,7 @@ irm https://raw.githubusercontent.com/sonroyaalmerol/endmin-cli/main/install.ps1
 Or build it yourself with Go:
 
 ```sh
-go build -trimpath -tags kustomize_disable_go_plugin_support,ts_omit_webclient -ldflags="-s -w" ./cmd/endmin-cli
+go build -trimpath -tags kustomize_disable_go_plugin_support,ts_omit_webclient -ldflags="-s -w" ./cmd/endmin
 ```
 
 This build strips debug symbols and omits two unused components, kustomize’s Go plugin loader and Tailscale’s admin UI. Use `task debug` for a build with debug symbols.
@@ -42,7 +42,7 @@ New to AI coding tools? A few words first:
 
 ```sh
 cd your-project
-endmin-cli
+endmin
 ```
 
 **2. Connect a model.** The first time, endmin opens a short setup. Only the first step is needed: how endmin reaches an AI model. Not sure what to pick? Take the one marked *recommended*: you sign in with a Google account, with no key and no card. Each choice says what it is and what it costs while the cursor is on it. If you write to endmin before you have connected one, the setup opens by itself, and your message goes out as soon as a model is there.
@@ -53,7 +53,7 @@ Models can come from:
 
 - **A sign-in:** your Google account (Antigravity's models, through the `agy` program, which endmin installs when you sign in without it), OpenRouter (the sign-in makes an API key you can revoke there), or Cloudflare (Workers AI).
 - **An API key** for Anthropic, OpenAI, Google Gemini, xAI, Mistral, DeepSeek, Groq, Cerebras, Together AI, Fireworks AI, Hugging Face, NVIDIA, Baseten, OpenRouter, Vercel AI Gateway, OpenCode Zen and Go, Ollama Cloud, Moonshot, MiniMax, Xiaomi MiMo, Ant Ling, and the coding subscriptions of Z.ai, Zhipu, Kimi, Qwen and Xiaomi.
-- **Any other** OpenAI- or Anthropic-compatible API, or an ACP agent, with `endmin-cli config`.
+- **Any other** OpenAI- or Anthropic-compatible API, or an ACP agent, with `endmin config`.
 
 What endmin knows about each model, such as its name, how much it can read at once and what it costs, comes from [models.dev](https://models.dev). A copy is built in, and the daemon fetches a fresh one once a day.
 
@@ -99,11 +99,11 @@ Other commands worth knowing:
 | `/settings` | Change settings, by section: models, sign-in, workflow, remote access, storage and more |
 | `/hotkeys` | Show every command and shortcut |
 
-`endmin-cli --help` lists the flags.
+`endmin --help` lists the flags.
 
-**5. Close the terminal whenever you like.** Your runs live in a background daemon that `endmin-cli` starts by itself, and go on without the terminal, also when the daemon restarts. `endmin-cli -c` goes on with the run of your folder, and `endmin-cli web` opens the browser instead, which can do everything the terminal can. Each terminal and each tab is a place of its own; open the same run in two and both follow it.
+**5. Close the terminal whenever you like.** Your runs live in a background daemon that `endmin` starts by itself, and go on without the terminal, also when the daemon restarts. `endmin -c` goes on with the run of your folder, and `endmin web` opens the browser instead, which can do everything the terminal can. Each terminal and each tab is a place of its own; open the same run in two and both follow it.
 
-**6. Use it from anywhere.** Take the step "Your other devices" of `/setup` to put the daemon on your [Tailscale](https://tailscale.com) network. Then the web UI is at its name there, and `endmin-cli --remote <name>` is the terminal on another machine. Ask to see what is being built and endmin gives you a link that works from where you are: nobody forwards a port. Only your own Tailscale user gets in. See [the daemon](docs/daemon.md).
+**6. Use it from anywhere.** Take the step "Your other devices" of `/setup` to put the daemon on your [Tailscale](https://tailscale.com) network. Then the web UI is at its name there, and `endmin --remote <name>` is the terminal on another machine. Ask to see what is being built and endmin gives you a link that works from where you are: nobody forwards a port. Only your own Tailscale user gets in. See [the daemon](docs/daemon.md).
 
 ## Coding
 
@@ -125,7 +125,7 @@ Put project rules in `AGENTS.md` or `CLAUDE.md`, and skills in `.agents/skills` 
 
 Docs, commit messages and pull requests that endmin writes follow the unslop and technical writing rules. Before a run is committed, and before a pull request is opened, a Reviewer model rewrites the sentences that break a rule. endmin keeps a rewrite only when every code span, link and number in it stays the same. `/unslop` and `/technical-writing` run the same rules on any text you give them. Code follows a set of engineering principles, such as `/principle-fix-root-causes` and `/principle-test-behavior-not-implementation`. The reviewer that verifies a finished run checks every place where a fixed rule finds a sign of a broken principle. The `workflow.unslop` setting turns the rewrite off.
 
-Skills published on GitHub install with `/skills add obra/superpowers` (or any repository or folder URL, such as `https://github.com/cursor/plugins/tree/main/pstack`), or `endmin-cli skills add <url>`. endmin finds every skill in it, lets you tick the ones to use, a folder at a time if you like, and follows the branch from then on. The URLs live in the `skills.sources` setting, so your skills move with your settings.
+Skills published on GitHub install with `/skills add obra/superpowers` (or any repository or folder URL, such as `https://github.com/cursor/plugins/tree/main/pstack`), or `endmin skills add <url>`. endmin finds every skill in it, lets you tick the ones to use, a folder at a time if you like, and follows the branch from then on. The URLs live in the `skills.sources` setting, so your skills move with your settings.
 
 ## Ops
 
@@ -164,8 +164,8 @@ One limit: a random string with nothing nearby to say what it is may not be reco
 Everything lives in `~/.endmin-cli`, or wherever `ENDMIN_DIR` points. Use `/settings` in the terminal, or:
 
 ```sh
-endmin-cli config ls
-endmin-cli config set default.effort high
+endmin config ls
+endmin config set default.effort high
 ```
 
 API keys can also come from the environment, for example `OPENAI_API_KEY` or `OPENROUTER_API_KEY`. OpenAI, Z.ai, Ollama Cloud, OpenCode, DeepSeek and OpenRouter work out of the box. Other OpenAI-compatible endpoints and ACP agents can be added under `providers` in `workflow-models.json`.

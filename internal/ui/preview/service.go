@@ -428,7 +428,7 @@ func (s *Service) openPublic(at *site) error {
 	}
 	up, name, _ := node.Status()
 	if !up {
-		return errors.New("a public link needs Tailscale Funnel, and the daemon is not on the tailnet yet; see endmin-cli daemon status")
+		return errors.New("a public link needs Tailscale Funnel, and the daemon is not on the tailnet yet; see endmin daemon status")
 	}
 	var errs error
 	for _, port := range funnelPorts {

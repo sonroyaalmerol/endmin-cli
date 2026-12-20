@@ -23,11 +23,11 @@ func TestAgyResearchTurn(t *testing.T) {
 		t.Fatal("cannot locate the repository root")
 	}
 	root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
-	bin := filepath.Join(t.TempDir(), "endmin-cli")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/endmin-cli")
+	bin := filepath.Join(t.TempDir(), "endmin")
+	build := exec.Command("go", "build", "-o", bin, "./cmd/endmin")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build endmin-cli: %v: %s", err, out)
+		t.Fatalf("build endmin: %v: %s", err, out)
 	}
 
 	cwd := testkit.GitRepo(t)

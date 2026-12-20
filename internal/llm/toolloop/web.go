@@ -26,7 +26,7 @@ const (
 
 	defaultCount   = 5
 	maxCount       = 10
-	userAgent      = "endmin-cli"
+	userAgent      = "endmin"
 	truncateMarker = "\n[truncated]"
 )
 

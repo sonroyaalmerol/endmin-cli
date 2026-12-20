@@ -61,7 +61,7 @@ func signInGit(ctx context.Context, agentDir string, credentials *setupsteps.Cre
 // not work. It never starts a daemon, and says nothing when it knows none, so
 // that git goes on as it would without.
 func gitCredential(args []string, in io.Reader, out io.Writer) (err error) {
-	flags := flag.NewFlagSet("endmin-cli "+gitCredentialCommand, flag.ContinueOnError)
+	flags := flag.NewFlagSet("endmin "+gitCredentialCommand, flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	dir := flags.String("agent-dir", "", "agent state directory")
 	if err := flags.Parse(args); err != nil {

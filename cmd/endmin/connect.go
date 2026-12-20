@@ -56,7 +56,7 @@ func connectRemote(ctx context.Context, host, name string, logger *slog.Logger) 
 	case err == nil:
 		return c, nil
 	case errors.Is(err, wire.ErrVersion):
-		return nil, fmt.Errorf("%w; update endmin-cli here or on %s", err, host)
+		return nil, fmt.Errorf("%w; update endmin here or on %s", err, host)
 	case errors.Is(err, wire.ErrDisconnected):
 		return nil, fmt.Errorf("%s hung up: your tailnet login may not be allowed in; see tailscale.allow there", host)
 	}
@@ -128,7 +128,7 @@ func startDaemon(agentDir string) (err error) {
 
 // reach links to a daemon that runs already, without starting one.
 func reach(args []string, name string) (*client.Client, error) {
-	flags := flag.NewFlagSet("endmin-cli daemon "+name, flag.ContinueOnError)
+	flags := flag.NewFlagSet("endmin daemon "+name, flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	dir := flags.String("agent-dir", "", "agent state directory")
 	if err := flags.Parse(args); err != nil {
@@ -161,7 +161,7 @@ func daemonStatus(args []string, out io.Writer) (err error) {
 		}
 		switch {
 		case place.Up:
-			_, err = fmt.Fprintf(out, "tailnet: %s\n  web UI: %s\n  terminal: endmin-cli --remote %s\n", place.Name, place.URL, place.Name)
+			_, err = fmt.Fprintf(out, "tailnet: %s\n  web UI: %s\n  terminal: endmin --remote %s\n", place.Name, place.URL, place.Name)
 		case place.LoginURL != "":
 			_, err = fmt.Fprintf(out, "tailnet: sign in at %s\n", place.LoginURL)
 		default:
@@ -173,7 +173,7 @@ func daemonStatus(args []string, out io.Writer) (err error) {
 }
 
 func stopDaemon(args []string) error {
-	flags := flag.NewFlagSet("endmin-cli daemon stop", flag.ContinueOnError)
+	flags := flag.NewFlagSet("endmin daemon stop", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	dir := flags.String("agent-dir", "", "agent state directory")
 	if err := flags.Parse(args); err != nil {
@@ -191,7 +191,7 @@ func stopDaemon(args []string) error {
 // runWeb opens the daemon's web UI in the browser, starting the daemon
 // when none runs.
 func runWeb(args []string) (err error) {
-	flags := flag.NewFlagSet("endmin-cli web", flag.ContinueOnError)
+	flags := flag.NewFlagSet("endmin web", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	dir := flags.String("agent-dir", "", "agent state directory")
 	remote := flags.String("remote", "", remoteUsage)

@@ -89,7 +89,7 @@ func (r *Repository) Backup(ctx context.Context, src filesystem.FS, opts Options
 		return Result{}, err
 	}
 	a.summary.BackupEnd = time.Now()
-	snap := Snapshot{Time: a.summary.BackupStart, Parent: parent, Tree: &treeID, Paths: paths, Hostname: src.Host(), Excludes: opts.Excludes, Tags: opts.Tags, ProgramVersion: "endmin-cli", Summary: &a.summary}
+	snap := Snapshot{Time: a.summary.BackupStart, Parent: parent, Tree: &treeID, Paths: paths, Hostname: src.Host(), Excludes: opts.Excludes, Tags: opts.Tags, ProgramVersion: "endmin", Summary: &a.summary}
 	id, err := r.saveJSON(ctx, snapshotsDir, snap)
 	if err != nil {
 		return Result{}, err

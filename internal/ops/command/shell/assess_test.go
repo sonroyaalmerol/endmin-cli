@@ -191,7 +191,7 @@ func TestEveryChangeOfALiveSystemIsHigh(t *testing.T) {
 		"gh auth token":                           risk.Extreme,
 		"git credential fill":                     risk.Extreme,
 		"git credential-libsecret get":            risk.Extreme,
-		"endmin-cli git-credential get":           risk.Extreme,
+		"endmin git-credential get":               risk.Extreme,
 		"argocd app delete web":                   risk.Extreme,
 		"iptables -F":                             risk.Extreme,
 		"sudo sed -i s/a/b/ /etc/ssh/sshd_config": risk.Extreme,

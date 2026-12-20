@@ -7,7 +7,7 @@ import (
 	"errors"
 )
 
-var errNoServiceManager = errors.New("this system has no service manager endmin knows; run endmin-cli daemon from its own start-up instead")
+var errNoServiceManager = errors.New("this system has no service manager endmin knows; run endmin daemon from its own start-up instead")
 
 func (s Daemon) Start() error { return errNoServiceManager }
 

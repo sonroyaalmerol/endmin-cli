@@ -54,7 +54,7 @@ const (
 
 var (
 	ErrSecretName     = errors.New("secret: a name is a letter followed by up to 63 letters, digits or underscores")
-	ErrSecretNoUI     = errors.New("secret: no interactive client can ask for it; set " + secretEnvPrefix + "<NAME> before starting endmin-cli")
+	ErrSecretNoUI     = errors.New("secret: no interactive client can ask for it; set " + secretEnvPrefix + "<NAME> before starting endmin")
 	ErrSecretNotGiven = errors.New("secret: the user did not enter it")
 	ErrSecretAway     = errors.New("secret: the user is away, and nobody else is ever asked for one. Do not ask for it again: go on with what works without it, and name in your report what it is needed for")
 	ErrSecretShort    = fmt.Errorf("secret: values shorter than %d characters cannot be kept out of tool output", secretMinRunes)

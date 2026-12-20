@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	// AskpassSubcommand is the endmin-cli subcommand ssh runs as its askpass
+	// AskpassSubcommand is the endmin subcommand ssh runs as its askpass
 	// program.
 	AskpassSubcommand = "askpass"
 	// AskpassEnv carries the password from the executor to the askpass
@@ -21,7 +21,7 @@ const (
 func RunAskpass(out io.Writer) error {
 	password, ok := os.LookupEnv(AskpassEnv)
 	if !ok {
-		return fmt.Errorf("askpass: %s is not set; this program is run by ssh for endmin-cli", AskpassEnv)
+		return fmt.Errorf("askpass: %s is not set; this program is run by ssh for endmin", AskpassEnv)
 	}
 	_, err := fmt.Fprintln(out, password)
 	return err

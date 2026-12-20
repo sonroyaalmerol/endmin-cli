@@ -92,31 +92,31 @@ func run(args []string) error {
 }
 
 func printVersion() error {
-	_, err := fmt.Fprintln(os.Stdout, "endmin-cli "+version)
+	_, err := fmt.Fprintln(os.Stdout, "endmin "+version)
 	return err
 }
 
 func usage() error {
-	_, err := fmt.Fprintln(os.Stderr, `usage: endmin-cli [flags] [prompt]
-       endmin-cli daemon [run|install|uninstall|status|stop] [--agent-dir <path>]
-       endmin-cli setup [--agent-dir <path>] [--remote <host>]
-       endmin-cli web [--agent-dir <path>] [--remote <host>]
-       endmin-cli mcp-bridge --socket <path>
-       endmin-cli workflow export [--all] [--agent-dir <path>] <run-id> <dir>
-       endmin-cli workflow ls [--agent-dir <path>] <vpath>
-       endmin-cli workflow cat [--agent-dir <path>] <vpath>
-       endmin-cli config ls|get|set|unset|secret|models|import [--agent-dir <path>]
-       endmin-cli memory show|set-instructions|set-rule|consolidate|clear [--agent-dir <path>]
-       endmin-cli skills ls|add|rm|update [--agent-dir <path>] [GitHub URL]
-       endmin-cli metrics insights [--agent-dir <path>] [--since <duration>] [--json]
-       endmin-cli version
+	_, err := fmt.Fprintln(os.Stderr, `usage: endmin [flags] [prompt]
+       endmin daemon [run|install|uninstall|status|stop] [--agent-dir <path>]
+       endmin setup [--agent-dir <path>] [--remote <host>]
+       endmin web [--agent-dir <path>] [--remote <host>]
+       endmin mcp-bridge --socket <path>
+       endmin workflow export [--all] [--agent-dir <path>] <run-id> <dir>
+       endmin workflow ls [--agent-dir <path>] <vpath>
+       endmin workflow cat [--agent-dir <path>] <vpath>
+       endmin config ls|get|set|unset|secret|models|import [--agent-dir <path>]
+       endmin memory show|set-instructions|set-rule|consolidate|clear [--agent-dir <path>]
+       endmin skills ls|add|rm|update [--agent-dir <path>] [GitHub URL]
+       endmin metrics insights [--agent-dir <path>] [--since <duration>] [--json]
+       endmin version
 
 The settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
 Every flag overrides its setting for this process only; the db stays the source of truth.
-The config subcommand reads and writes those settings; run endmin-cli config help for details.
+The config subcommand reads and writes those settings; run endmin config help for details.
 The memory subcommand reads and curates the persistent user and repo memory in
 <agent-dir>/memory.db, which never lives inside a project repository.
-The interactive UI starts when stdin and stdout are both terminals; otherwise endmin-cli speaks JSON-RPC.
+The interactive UI starts when stdin and stdout are both terminals; otherwise endmin speaks JSON-RPC.
 The terminal UI and the web UI are frontends of one daemon, which keeps the runs going when they
 close; the terminal UI starts the daemon when none runs. daemon install starts it at login instead,
 and web opens its web UI. Flags that change the daemon itself, such as --acp-command, go to daemon.
@@ -189,7 +189,7 @@ func openTUILog(agentDir string) (*os.File, error) {
 		return nil, err
 	}
 	path := filepath.Join(agentDir, "endmin-cli.log")
-	// On Windows another endmin-cli may hold it open; a later start rotates it.
+	// On Windows another endmin may hold it open; a later start rotates it.
 	rotateErr := storage.Rotate(path, maxLogSize, time.Now())
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -231,14 +231,14 @@ func defaultModelKey() string {
 }
 
 func runServe(args []string) (err error) {
-	flags := flag.NewFlagSet("endmin-cli", flag.ContinueOnError)
+	flags := flag.NewFlagSet("endmin", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	flags.String("agy", "", "path to the agy binary (default: the settings db)")
 	agentDir := flags.String("agent-dir", "", "agent state directory")
 	modelFlag := flags.String("model", "", "default model as <provider>/<id> (default: the settings db)")
 	// Flags that change the daemon are known only to say they belong to it.
-	flags.String("acp-command", "", "register an ephemeral acp provider that runs this command (endmin-cli daemon only)")
-	flags.Var(&cli.Strings{}, "acp-arg", "argument for --acp-command, repeatable (endmin-cli daemon only)")
+	flags.String("acp-command", "", "register an ephemeral acp provider that runs this command (endmin daemon only)")
+	flags.Var(&cli.Strings{}, "acp-arg", "argument for --acp-command, repeatable (endmin daemon only)")
 	flags.String("effort", "", "default effort level (default: the settings db)")
 	flags.Duration("permission-timeout", 0, "permission response timeout (default: the settings db)")
 	flags.Duration("cancel-grace", 0, "cancel grace period (default: the settings db)")
@@ -293,7 +293,7 @@ func checkFrontendFlags(flags *flag.FlagSet) error {
 	var err error
 	flags.Visit(func(f *flag.Flag) {
 		if slices.Contains(daemonOnly, f.Name) && err == nil {
-			err = fmt.Errorf("--%s changes the daemon: pass it to endmin-cli daemon", f.Name)
+			err = fmt.Errorf("--%s changes the daemon: pass it to endmin daemon", f.Name)
 		}
 	})
 	return err

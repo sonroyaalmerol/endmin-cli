@@ -16,11 +16,11 @@ import (
 )
 
 const memoryUsage = `memory commands:
-  endmin-cli memory show [--agent-dir <path>] [--cwd <path>] [--scope user|repo]
-  endmin-cli memory set-instructions [--scope user|repo] [--for workflow:<type>|role:<role>] [--agent-dir <path>] [--cwd <path>] <text|->
-  endmin-cli memory set-rule [--scope user|repo] [--name <name>] [--glob <glob>]... [--delete] [--agent-dir <path>] [--cwd <path>] [<content|->]
-  endmin-cli memory consolidate [--agent-dir <path>] [--cwd <path>]
-  endmin-cli memory clear --scope user|repo [--agent-dir <path>] [--cwd <path>]
+  endmin memory show [--agent-dir <path>] [--cwd <path>] [--scope user|repo]
+  endmin memory set-instructions [--scope user|repo] [--for workflow:<type>|role:<role>] [--agent-dir <path>] [--cwd <path>] <text|->
+  endmin memory set-rule [--scope user|repo] [--name <name>] [--glob <glob>]... [--delete] [--agent-dir <path>] [--cwd <path>] [<content|->]
+  endmin memory consolidate [--agent-dir <path>] [--cwd <path>]
+  endmin memory clear --scope user|repo [--agent-dir <path>] [--cwd <path>]
 
 Persistent memory lives in <agent-dir>/memory.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli),
 never inside the project: it is one file, so writing it stays sequential on an HDD.
@@ -123,7 +123,7 @@ func runMemoryShow(ctx context.Context, args []string, stdout io.Writer) (err er
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("memory show: usage: endmin-cli memory show [--agent-dir <path>] [--cwd <path>] [--scope user|repo]")
+		return errors.New("memory show: usage: endmin memory show [--agent-dir <path>] [--cwd <path>] [--scope user|repo]")
 	}
 	chosen, err := resolvedScope(*scope)
 	if err != nil {
@@ -286,7 +286,7 @@ func runMemoryConsolidate(ctx context.Context, args []string, stdout io.Writer) 
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("memory consolidate: usage: endmin-cli memory consolidate [--agent-dir <path>] [--cwd <path>]")
+		return errors.New("memory consolidate: usage: endmin memory consolidate [--agent-dir <path>] [--cwd <path>]")
 	}
 	store, err := openMemory(ctx, *agentDir, *cwd)
 	if err != nil {
@@ -314,7 +314,7 @@ func runMemoryClear(ctx context.Context, args []string, stdout io.Writer) (err e
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("memory clear: usage: endmin-cli memory clear --scope user|repo [--agent-dir <path>] [--cwd <path>]")
+		return errors.New("memory clear: usage: endmin memory clear --scope user|repo [--agent-dir <path>] [--cwd <path>]")
 	}
 	if strings.TrimSpace(*scope) == "" {
 		return errors.New("memory clear: --scope user|repo is required")
