@@ -207,6 +207,7 @@ func launch(id, command, dir string, argv, env []string) (*backgroundJob, error)
 	cmd.Stdout, cmd.Stderr = log, log
 	var marker string
 	cmd.Env, marker = process.Mark(env)
+	cmd.Env = append(cmd.Env, "PYTHONUNBUFFERED=1")
 	process.PrepareCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, errors.Join(err, log.Close(), os.Remove(log.Name()))

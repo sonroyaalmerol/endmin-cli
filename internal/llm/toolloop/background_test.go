@@ -121,6 +121,16 @@ func TestABackgroundJobThatExitsSaysSoAndTheSessionEndStopsTheRest(t *testing.T)
 	}
 }
 
+func TestABackgroundPythonJobShowsItsOutputAsItPrints(t *testing.T) {
+	jobs := toolloop.NewBackground()
+	t.Cleanup(func() { _ = jobs.Close() })
+	tool := workspaceTool(t, t.TempDir(), toolloop.BackgroundToolName, toolloop.WithBackground(jobs))
+	out, err := call(t, tool, map[string]any{"action": "start", "command": "python3 -c 'import time; print(\"ready\"); time.sleep(300)'", "until": "ready", "timeoutMs": 10000})
+	if err != nil || !strings.Contains(out, "running") || !strings.Contains(out, "ready") {
+		t.Fatalf("start = %q, %v", out, err)
+	}
+}
+
 func TestBashRefusesToDetachAProcessAndNamesTheBackgroundTool(t *testing.T) {
 	bash := workspaceTool(t, t.TempDir(), toolloop.BashToolName)
 	for _, command := range []string{"npm run dev &", "nohup ./server", "setsid -f ./server", "./server & disown"} {
