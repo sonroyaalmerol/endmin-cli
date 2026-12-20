@@ -74,7 +74,7 @@ func WithHead(ctx context.Context, agentDir, cwd string, env []string, fn func(d
 	if err != nil {
 		return err
 	}
-	rel, ok := fspath.Rel(p.root, fspath.ResolveLenient(abs))
+	rel, ok := fspath.Rel(resolvedPath(p.root), resolvedPath(abs))
 	if !ok {
 		return fmt.Errorf("snapshots: %q is outside the repository", cwd)
 	}
@@ -93,4 +93,13 @@ func WithHead(ctx context.Context, agentDir, cwd string, env []string, fn func(d
 		return fmt.Errorf("snapshots: %q resolves outside the checkout", rel)
 	}
 	return fn(dirInHead)
+}
+
+// resolvedPath also expands Windows short names such as RUNNER~1, which git
+// never reports in a repository root.
+func resolvedPath(path string) string {
+	if full, err := filepath.EvalSymlinks(path); err == nil {
+		return full
+	}
+	return fspath.ResolveLenient(path)
 }
