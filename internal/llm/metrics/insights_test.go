@@ -155,3 +155,14 @@ func TestACompactionCountsForTheModelThatCompacted(t *testing.T) {
 		t.Fatalf("compactions = %v, want one each for a/one and b/two", compactions)
 	}
 }
+
+func TestBaselineFailuresStayVisibleOutsideModelCheckScores(t *testing.T) {
+	c := metrics.NewCollector()
+	ctx := metrics.WithScope(t.Context(), metrics.CallScope{RunID: "example"})
+	c.RecordEvent(ctx, metrics.HarnessEvent{Kind: metrics.EventBaselineCheck, Subject: metrics.CheckFailed})
+	c.RecordEvent(ctx, metrics.HarnessEvent{Kind: metrics.EventCheck, Subject: metrics.CheckPassed})
+	in := metrics.BuildInsights(c.Events(metrics.CallScope{}))
+	if in.Total.ChecksFailed != 0 || in.Total.ChecksPassed != 1 || len(in.Events) != 2 {
+		t.Fatalf("%+v", in)
+	}
+}

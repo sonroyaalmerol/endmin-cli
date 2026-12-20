@@ -146,6 +146,7 @@ const (
 	EventHandoffAccepted = "handoff_accepted"
 	EventHandoffRejected = "handoff_rejected"
 	EventCheck           = "check"
+	EventBaselineCheck   = "baseline_check"
 	EventVerdict         = "verdict"
 	EventSkillInvoked    = "skill_invoked"
 	EventTurnEnd         = "turn_end"

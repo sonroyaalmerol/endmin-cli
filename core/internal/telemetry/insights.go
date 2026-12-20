@@ -116,7 +116,11 @@ func (i *Insights) RecordWorkflowEvent(data any) {
 		if d.Failed > 0 || d.New > 0 {
 			subject = metrics.CheckFailed
 		}
-		i.RecordEvent(metrics.EventCheck, subject, "")
+		kind := metrics.EventCheck
+		if d.Baseline {
+			kind = metrics.EventBaselineCheck
+		}
+		i.RecordEvent(kind, subject, "")
 	case coding.ScopeDriftData:
 		i.RecordEvent(metrics.EventScopeDrift, d.Mode, d.Reason)
 	}

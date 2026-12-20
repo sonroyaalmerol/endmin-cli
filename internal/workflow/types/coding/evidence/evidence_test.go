@@ -53,3 +53,17 @@ func TestAFailureNoParserReadShowsItsOutput(t *testing.T) {
 		t.Fatalf("a baseline must say it ran without uncommitted files:\n%s", summary)
 	}
 }
+
+func TestNeverCacheIncompleteBaseline(t *testing.T) {
+	r := New(Config{})
+	for _, result := range []checks.Result{{Error: "context canceled"}, {TimedOut: true}, {Code: -1}} {
+		r.rememberBaseline("dir", "head", "key", checks.Report{Results: []checks.Result{result}})
+		if len(r.baselines) != 0 {
+			t.Fatalf("cached %+v", result)
+		}
+	}
+	r.rememberBaseline("dir", "head", "key", checks.Report{Results: []checks.Result{{Code: 1}}})
+	if len(r.baselines) != 1 {
+		t.Fatal("lost a genuine failure")
+	}
+}

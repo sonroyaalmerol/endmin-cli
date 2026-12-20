@@ -80,13 +80,14 @@ type CheckStartedData struct {
 }
 
 type CheckFinishedData struct {
-	ID      string `json:"id"`
-	Passed  int    `json:"passed"`
-	Failed  int    `json:"failed"`
-	New     int    `json:"new"`
-	Unknown int    `json:"unknown"`
-	Fixed   int    `json:"fixed"`
-	Flaky   int    `json:"flaky"`
+	ID       string `json:"id"`
+	Baseline bool   `json:"baseline,omitempty"`
+	Passed   int    `json:"passed"`
+	Failed   int    `json:"failed"`
+	New      int    `json:"new"`
+	Unknown  int    `json:"unknown"`
+	Fixed    int    `json:"fixed"`
+	Flaky    int    `json:"flaky"`
 }
 
 type EvidenceReportData struct {
@@ -190,6 +191,15 @@ func (r *Recorder) writeEvidence(marker spec.Marker, rec evidenceRecord, summary
 	}
 	if len(data) > evidenceJSONCap {
 		rec.Timed = true
+		// Pruning the stored copy must not mutate the in-memory baseline.
+		if rec.Report != nil {
+			report := *rec.Report
+			report.Results = slices.Clone(report.Results)
+			for i := range report.Results {
+				report.Results[i].Tests = slices.Clone(report.Results[i].Tests)
+			}
+			rec.Report = &report
+		}
 		trimEvidence(&rec)
 		if data, err = json.Marshal(rec); err != nil {
 			return rec, err
@@ -313,7 +323,16 @@ func (r *Recorder) withoutAgentDir(cwd, status string) string {
 	return strings.Join(kept, "\x00")
 }
 
+// A canceled invocation or a missing runner says nothing about HEAD.
+// Reusing either would keep reporting it even after the tool was installed.
+func reusableBaseline(report checks.Report) bool {
+	return len(report.Results) > 0 && !slices.ContainsFunc(report.Results, checks.Result.Incomplete)
+}
+
 func (r *Recorder) rememberBaseline(cwd, head, commandKey string, report checks.Report) {
+	if !reusableBaseline(report) {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.baselines == nil {
@@ -329,7 +348,7 @@ func baselineKey(cwd, head, commandKey string) string {
 func baselineCommandKey(list []checks.Check) string {
 	commands := commandsOf(list)
 	slices.Sort(commands)
-	sum := sha256.Sum256([]byte(strings.Join(commands, "\n")))
+	sum := sha256.Sum256([]byte("v2\n" + strings.Join(commands, "\n")))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
@@ -387,7 +406,7 @@ func (r *Recorder) readBaseline(id, head, commandKey string) (checks.Report, boo
 			continue
 		}
 		var rec evidenceRecord
-		if err := json.Unmarshal(data, &rec); err != nil || rec.Head != head || rec.CommandKey != commandKey || rec.Report == nil {
+		if err := json.Unmarshal(data, &rec); err != nil || rec.Head != head || rec.CommandKey != commandKey || rec.Report == nil || rec.Timed || !reusableBaseline(*rec.Report) {
 			continue
 		}
 		best = *rec.Report
@@ -519,6 +538,8 @@ func (r *Recorder) WorkflowCheck(ctx context.Context, raw json.RawMessage) (adap
 	}
 	r.cfg.Emit(EventCheckStarted, CheckStartedData{Run: marker.ID, Stage: r.cfg.StageName(marker.Stage), Checks: checks.Names(list), Scope: scope})
 	opts := checks.Options{Coverage: wantCoverage, MaxCheckMS: evidenceCfg.MaxCheckMS, Env: r.cfg.Env}
+	baselineOpts := opts
+	baselineOpts.Baseline = true
 	kind := evidenceKindCheck
 	commandKey := baselineCommandKey(list)
 	var report checks.Report
@@ -536,10 +557,13 @@ func (r *Recorder) WorkflowCheck(ctx context.Context, raw json.RawMessage) (adap
 			report = cached
 		} else {
 			runErr := snapshots.WithHead(ctx, r.cfg.AgentDir, cwd, r.cfg.Env, func(dir string) error {
-				report = checks.Run(ctx, dir, list, opts)
+				report = checks.Run(ctx, dir, list, baselineOpts)
 				checks.ConsumeCoverage(&report)
-				return nil
+				return ctx.Err()
 			})
+			if ctx.Err() != nil {
+				return adapter.ToolResult{}, ctx.Err()
+			}
 			if runErr != nil {
 				return adapter.ToolResult{Text: runErr.Error() + "\n\n" + checks.Describe(list)}, nil
 			}
@@ -553,10 +577,13 @@ func (r *Recorder) WorkflowCheck(ctx context.Context, raw json.RawMessage) (adap
 		if !ok && strings.TrimSpace(head) != "" {
 			var gathered checks.Report
 			runErr := snapshots.WithHead(ctx, r.cfg.AgentDir, cwd, r.cfg.Env, func(dir string) error {
-				gathered = checks.Run(ctx, dir, list, opts)
+				gathered = checks.Run(ctx, dir, list, baselineOpts)
 				checks.ConsumeCoverage(&gathered)
-				return nil
+				return ctx.Err()
 			})
+			if ctx.Err() != nil {
+				return adapter.ToolResult{}, ctx.Err()
+			}
 			if runErr == nil {
 				gathered.Cwd = cwd
 				baseline = gathered
@@ -579,6 +606,9 @@ func (r *Recorder) WorkflowCheck(ctx context.Context, raw json.RawMessage) (adap
 			coverage = r.diffCoverage(ctx, cwd, profile)
 		}
 	}
+	if ctx.Err() != nil {
+		return adapter.ToolResult{}, ctx.Err()
+	}
 	rec := evidenceRecord{ID: fmt.Sprintf("ev-%d", r.nextEvidenceSeq(marker.ID)), Kind: kind, Run: marker.ID, Stage: r.cfg.StageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Checks: names, Commands: commandsOf(list), CommandKey: commandKey, Report: &report, Delta: delta, Coverage: coverage}
 	summary := evidenceSummary(rec, report, delta)
 	stored, err := r.writeEvidence(marker, rec, summary)
@@ -586,7 +616,7 @@ func (r *Recorder) WorkflowCheck(ctx context.Context, raw json.RawMessage) (adap
 		return adapter.ToolResult{}, err
 	}
 	passed, failed := report.Counts()
-	finished := CheckFinishedData{ID: stored.ID, Passed: passed, Failed: failed}
+	finished := CheckFinishedData{ID: stored.ID, Baseline: kind == evidenceKindBaseline, Passed: passed, Failed: failed}
 	if delta != nil {
 		finished.New = len(delta.New)
 		finished.Unknown = len(delta.Unknown)
