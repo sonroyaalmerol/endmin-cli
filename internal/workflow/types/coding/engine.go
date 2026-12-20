@@ -601,7 +601,7 @@ func (e *Engine) preExecuteBlock(marker spec.Marker, tool string) *workflow.Bloc
 }
 
 var (
-	NativeTools       = []string{"read", "edit", "write", "bash", "ls", "grep", "find", "read_file", "glob_files", "grep_search", toolloop.GitInspectToolName, toolloop.GoCheckToolName}
+	NativeTools       = []string{"read", "edit", toolloop.WriteToolName, "bash", "ls", "grep", "find", "read_file", "glob_files", "grep_search", toolloop.GitInspectToolName, toolloop.GoCheckToolName, toolloop.RunGoToolName}
 	ResearchWebTools  = []string{"web_enable", "web_search", "fetch_content", "get_search_content", "source_check", "ollama_web_search", "ollama_web_fetch"}
 	ResearchListTools = []string{"grep", "find", "ls", "glob_files", "grep_search"}
 )
@@ -1255,10 +1255,11 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: research | executing, Tools: ResearchWebTools},
 	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.GitInspectToolName}},
 	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always, Leaves: executing},
-	access.Rule[gate]{In: executing, Tools: []string{"edit", "write", "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},
+	access.Rule[gate]{In: executing, Tools: []string{"edit", toolloop.WriteToolName, "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},
 	access.Rule[gate]{In: executing, Tools: []string{"bash", toolloop.GoCheckToolName}, Changes: access.Always},
 	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: []string{glossarytool.Name}, Check: onlyExecuteChanges(glossarytool.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossarytool.Changes, Leaves: executing},
+	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.RunGoToolName}, Check: onlyExecuteChanges(runGoWrites, "run_go with write=true is only allowed in the Execute stage; run read-only here or move writes to Execute"), Changes: runGoWrites, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: append(append([]string{
 		ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolMemoryRead, ToolMemoryWrite, browser.Name,
 	}, codeTools...), append(EveryStage, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowHandoff, ToolWorkflowControl)...)},
@@ -1290,6 +1291,11 @@ func onlyExecuteChanges(changes func(map[string]any) bool, why string) access.Ch
 		}
 		return "", nil
 	}
+}
+
+func runGoWrites(input map[string]any) bool {
+	write, _ := input["write"].(bool)
+	return write
 }
 
 func path(input map[string]any) (string, bool) {

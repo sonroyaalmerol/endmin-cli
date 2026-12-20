@@ -53,7 +53,8 @@ tools it does not allow and says why: change course instead of retrying.
 - Use the dedicated tool, never its shell equivalent: {{tool "read_file"}} over cat/head/sed,
   {{tool "grep_search"}} over grep/rg, {{tool "glob_files"}} and {{tool "ls"}} over find, {{tool "edit_file"}} and {{tool "write"}} over
   shell rewrites, {{tool "git_inspect"}} over git status/diff/log/show, {{tool "go_check"}} over go
-  build/vet/test and gofmt, {{tool "workflow_handoff_read"}} over building handoff paths. Keep {{tool "bash"}}
+build, vet, and test and gofmt, {{tool "run_go"}} over python and {{lit "python3"}} for scripted data processing
+  and transformations, {{tool "workflow_handoff_read"}} over building handoff paths. Keep {{tool "bash"}}
   for what no tool expresses.
 - Map code before reading it: {{tool "get_symbols"}} for outlines, {{tool "code_definition"}} with {{arg "code_definition" "body"}} for
   one function, {{tool "code_callers"}} and {{tool "code_impact"}} for what a change reaches.

@@ -165,6 +165,13 @@ func (c *ChangeLog) recordChanges(ctx context.Context, tool string, args json.Ra
 			return func() {}
 		}
 		file = named.Path
+	case toolloop.RunGoToolName:
+		var parsed struct {
+			Write bool `json:"write"`
+		}
+		if err := base.Unmarshal(args, &parsed); err != nil || !parsed.Write {
+			return func() {}
+		}
 	case "", glossary.Name, toolloop.BashToolName, toolloop.GoCheckToolName, coding.ToolWorkflowCheck:
 	default:
 		return func() {}
