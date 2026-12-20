@@ -70,7 +70,7 @@ func NewJob(id, tool string, cancel context.CancelFunc) *Job {
 	return &Job{ID: id, Tool: tool, Cancel: cancel, Done: make(chan struct{})}
 }
 
-func (j *Job) stalled(max int) bool {
+func (j *Job) stalled(max int, bounded bool) bool {
 	j.tickMu.Lock()
 	defer j.tickMu.Unlock()
 	moves := j.moves.Load()
@@ -81,7 +81,7 @@ func (j *Job) stalled(max int) bool {
 	}
 	j.seen = moves
 	j.total++
-	return j.waits >= max || j.total >= max*busyWaits
+	return j.waits >= max || bounded && j.total >= max*busyWaits
 }
 
 func (j *Job) claim() bool { return j.claimed.CompareAndSwap(false, true) }
@@ -306,7 +306,7 @@ func (b *Handler) Await(ctx context.Context, job *Job) (mcp.Result, error) {
 			Defer(b.host, job)
 			return mcp.Result{Text: fmt.Sprintf(jobSteeredFmt, job.Tool, job.ID, strings.Join(texts, "\n\n"))}, nil
 		case <-timer.C:
-			if !job.Deferred() && job.stalled(max) {
+			if !job.Deferred() && job.stalled(max, true) {
 				b.host.Jobs().Remove(job.ID)
 				job.claim()
 				return mcp.Result{IsError: true, Text: abandon(job, max, budget)}, nil
@@ -348,7 +348,7 @@ func Defer(host JobSink, job *Job) {
 				}
 				return
 			case <-ticker.C:
-				if !job.stalled(max) {
+				if !job.stalled(max, false) {
 					continue
 				}
 				host.Jobs().Remove(job.ID)

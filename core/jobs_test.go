@@ -77,8 +77,8 @@ func TestBridgeJobWaitLimitCancelsJob(t *testing.T) {
 	}
 }
 
-// A job that shows progress is waited for past the limit of waits without
-// any, up to a bound.
+// A job that shows progress is kept past the limit of waits without any, and
+// past the bound on waits while no turn waits for it.
 func TestBridgeJobAtWorkIsNotGivenUp(t *testing.T) {
 	f := newFixture(t, nil)
 	stopDriver(t, f.host)
@@ -98,12 +98,12 @@ func TestBridgeJobAtWorkIsNotGivenUp(t *testing.T) {
 			}
 		}
 	}()
-	defer close(stop)
 	f.host.endPrompt()
-	time.Sleep(4 * f.host.callBudget)
+	time.Sleep(time.Duration(3*f.host.maxJobWaits*4) * f.host.callBudget / 2)
 	if f.host.jobs.Get("job-busy") == nil {
-		t.Fatal("a job at work was given up")
+		t.Fatal("a job at work was given up while no turn waited for it")
 	}
+	close(stop)
 	queued(t, f.host, "showed no progress")
 }
 
