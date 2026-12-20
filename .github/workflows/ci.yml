@@ -48,7 +48,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: go test -v -count=1 -run TestSandboxBoundaries ./internal/base
+      - run: go test -v -count=1 -run TestSandboxBoundaries ./internal/base/sandbox
 
   snapshot:
     runs-on: ubuntu-latest
