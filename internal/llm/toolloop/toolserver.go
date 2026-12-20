@@ -142,6 +142,7 @@ func (w *WaitingTools) Tools() []mcp.Tool {
 		Name:        w.wait,
 		Description: "Wait for a tool call that is still running and return its result. Pass the job id from the notice.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["job"],"properties":{"job":{"type":"string"}}}`),
+		Meta:        mcp.ToolMeta{AlwaysLoad: true},
 	})
 }
 

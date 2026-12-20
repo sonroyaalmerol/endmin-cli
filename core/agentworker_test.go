@@ -17,6 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -114,10 +115,13 @@ func TestAnAgentWorkerGetsTheLoopsToolsAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"tools: []", "name: endmin-implement", "read_file: {eager: true}", `"path"`} {
+	for _, want := range []string{"tools: []", "name: endmin-implement", "read_file: {eager: true}", "worker_wait: {eager: true}"} {
 		if !strings.Contains(string(definition), want) {
 			t.Errorf("the agent definition lacks %q:\n%s", want, definition)
 		}
+	}
+	if strings.Contains(string(definition), `"path"`) {
+		t.Errorf("the agent definition repeats schemas agy shows the model itself:\n%s", definition)
 	}
 	if strings.Contains(string(definition), "bash") || f.start.Agent == agent.AgyAgentName {
 		t.Errorf("the worker shares the main session's definition or has a tool its loop has not:\n%s", definition)
@@ -288,5 +292,17 @@ func TestThePrimaryModelClassifiesWhenNothingElseCan(t *testing.T) {
 	}
 	if !strings.Contains(asked, "restart nginx") || !strings.Contains(asked, "workflow: Which workflow type") {
 		t.Fatalf("asked:\n%s", asked)
+	}
+}
+
+func TestAnAgentWorkersBodyLeavesOutTheSchemasAgyShowsItself(t *testing.T) {
+	eager := mcp.Tool{Name: "scout_read", Description: "Read.", InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`), Meta: mcp.ToolMeta{AlwaysLoad: true}}
+	hidden := mcp.Tool{Name: "rare_tool", Description: "Rare.", InputSchema: json.RawMessage(`{"type":"object","properties":{"mode":{"type":"string"}}}`)}
+	if text := describeTools([]mcp.Tool{eager}).String(); text != "" {
+		t.Fatalf("eager tools were described again: %q", text)
+	}
+	text := describeTools([]mcp.Tool{eager, hidden}).String()
+	if strings.Contains(text, "scout_read") || !strings.Contains(text, "rare_tool") || !strings.Contains(text, `"mode"`) {
+		t.Fatalf("tool description = %q, want only the tool agy hides", text)
 	}
 }

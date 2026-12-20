@@ -1156,8 +1156,15 @@ func (w *workerSaid) flush() {
 
 func describeTools(tools []mcp.Tool) prompt.Text {
 	var text base.TextBuffer
+	described := false
 	for _, tool := range tools {
-		text.Addf("\n- %s: %s\n  %s\n", tool.Name, base.OneLine(tool.Description), tool.InputSchema)
+		if !tool.Meta.AlwaysLoad {
+			text.Addf("\n- %s: %s\n  %s\n", tool.Name, base.OneLine(tool.Description), tool.InputSchema)
+			described = true
+		}
+	}
+	if !described {
+		return prompt.Text{}
 	}
 	return toolsPrompt.With(map[string]any{"Tools": text.String()})
 }
