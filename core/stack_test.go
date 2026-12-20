@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -231,5 +232,38 @@ func TestACallLostInARestartIsMadeAgain(t *testing.T) {
 	}
 	if !strings.Contains(ret.Text(), "call it again") {
 		t.Fatalf("the return does not say the call was lost:\n%s", ret.Text())
+	}
+}
+
+// The update that puts a called workflow in front carries the stack with it
+// on top.
+func TestTheWorkflowUpdateCarriesTheStackWithTheCallee(t *testing.T) {
+	fakeWorkflows(t, "ops", "build")
+	var mu sync.Mutex
+	var updates []WorkflowInfo
+	f := newFixture(t, func(opts *Options) {
+		atHome(opts)
+		opts.Events = func(event HostEvent) {
+			if info, ok := event.Data.(WorkflowInfo); ok && event.Type == EventWorkflowUpdate {
+				mu.Lock()
+				updates = append(updates, info)
+				mu.Unlock()
+			}
+		}
+	})
+	if err := f.host.Input(t.Context(), "/ops fix the crash", DeliverAsFollowUp); err != nil {
+		t.Fatal(err)
+	}
+	f.inFront(t, "home>ops")
+	if err := f.host.callWorkflow(adapter.Call{Workflow: "build", Why: "needs a fix", Brief: adapter.Brief{Task: "fix it"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.inFront(t, "home>ops>build")
+	mu.Lock()
+	defer mu.Unlock()
+	for _, info := range updates {
+		if top := info.Stack[len(info.Stack)-1].Workflow; top != info.Name {
+			t.Errorf("%s in front with %s on top of the stack", info.Name, top)
+		}
 	}
 }

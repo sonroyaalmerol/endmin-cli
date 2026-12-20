@@ -278,10 +278,11 @@ func (h *Host) push(ctx context.Context, wt adapter.Type, call adapter.Call) err
 		h.Notify(LevelInfo, fmt.Sprintf(notifyCalledFmt, titleOf(caller.workflow), wt.Title, call.Why))
 	}
 	h.sess.moveSeat(caller.workflow, wt.Name)
-	h.front(ctx, wt, driver)
+	// In the stack before it is in front, so the frontends see both at once.
 	h.stack.mu.Lock()
 	h.stack.frames = append(h.stack.frames, frame{workflow: wt.Name, call: &call})
 	h.stack.mu.Unlock()
+	h.front(ctx, wt, driver)
 	return h.launch(ctx, wt, call)
 }
 

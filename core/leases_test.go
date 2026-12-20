@@ -226,7 +226,10 @@ func TestARestoredConversationHoldsItsLeases(t *testing.T) {
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	testkit.WaitFor(t, 5*time.Second, func() bool { _, _, returns, _ := drivers["build"].record(); return len(returns) == 1 && !exists(endedPath) }, "build to carry on and the ended run's lease to stop")
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		_, _, returns, _ := drivers["build"].record()
+		return len(returns) == 1 && !exists(endedPath)
+	}, "build to carry on and the ended run's lease to stop")
 	_, _, returns, _ := drivers["build"].record()
 	if !exists(heldPath) || !strings.Contains(returns[0].Text(), "lease-2") || !strings.Contains(returns[0].Text(), "once the tests pass") {
 		t.Fatalf("held up %v; return:\n%s", exists(heldPath), returns[0].Text())
