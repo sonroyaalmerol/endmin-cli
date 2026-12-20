@@ -389,6 +389,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		}
 		if err == nil && !res.IsError {
 			err = e.reviewPass(ctx, p.RunID, p.Prompt, changed, &res, onUpdate)
+			res.Text += passChanged(changed)
 		}
 		if calls, ok := e.recordImplementResult(p.RunID, res, err); ok && err == nil {
 			res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)
@@ -412,6 +413,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		changed := pass.done(ctx)
 		if err == nil && !res.IsError {
 			err = e.reviewPass(ctx, p.RunID, RefineInstructions+"\n"+p.Focus, changed, &res, onUpdate)
+			res.Text += passChanged(changed)
 		}
 		e.recordImplementResult(p.RunID, res, err)
 		return res, err
@@ -431,6 +433,13 @@ func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
 		return e.discover.BrowseLogs(ctx)
 	}
 	return fmt.Errorf(ErrUnknownCommandFmt, name)
+}
+
+func passChanged(changed []string) string {
+	if len(changed) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(PassChangedFmt, strings.Join(changed, "\n"))
 }
 
 func reviewWorkerCall(p DiscoverParams) bool {

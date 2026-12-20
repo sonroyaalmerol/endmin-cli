@@ -319,12 +319,12 @@ func TestImplementWorker(t *testing.T) {
 	if !strings.HasPrefix(done.Text, "Implementation by antigravity/gemini-4-carbon-medium (0 edits). Report: "+artifact) {
 		t.Fatalf("done text = %q", done.Text)
 	}
-	if !strings.Contains(done.Text, "## Changes\nDone.\n\n## Checks\nnone") || !strings.HasSuffix(done.Text, "\n\nWorking tree:\nM retry.go\n\nFollow the reviewer worker’s verdict and run the plan's checks."+coding.ImplementNextHint) {
-		t.Fatalf("done text = %q", done.Text)
+	if strings.Contains(done.Text, "## Changes") || !strings.HasSuffix(done.Text, "Follow the reviewer worker’s verdict and run the plan's checks."+coding.ImplementNextHint) {
+		t.Fatalf("done text = %q, want the report left in its file", done.Text)
 	}
 	content, err := store.ReadFile(artifact)
 	workerMust(t, err)
-	if !strings.Contains(string(content), "## Changes\nDone.\n\n## Checks\nnone") {
+	if !strings.Contains(string(content), "## Changes\nDone.\n\n## Checks\nnone") || !strings.Contains(string(content), "Working tree:\nM retry.go") {
 		t.Fatalf("artifact = %q", content)
 	}
 	if !store.HasWorkerReceipt(e.fake, "run-impl1", "implement") {

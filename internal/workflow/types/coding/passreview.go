@@ -40,7 +40,7 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 			earlier = PassReviewNone
 		}
 		task := fmt.Sprintf(PassReviewTaskFmt, assignment, paths, earlier)
-		verdict, report, err = e.verify(ctx, run, task, VerifyInput{Pass: true, Handoff: res.Text, Diff: diff}, update)
+		verdict, report, err = e.verify(ctx, run, task, VerifyInput{Pass: true, Handoff: e.passHandoff(*res), Diff: diff}, update)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -82,6 +82,18 @@ func unresolvedChanges(prior string) string {
 		return ""
 	}
 	return "\n" + prior[at:]
+}
+
+func (e *Engine) passHandoff(res adapter.ToolResult) string {
+	artifact, _ := res.Details[detailArtifactKey].(string)
+	if artifact == "" {
+		return res.Text
+	}
+	report, err := e.store.ReadFile(artifact)
+	if err != nil {
+		return res.Text
+	}
+	return res.Text + "\n\n" + string(report)
 }
 
 // mergeSorted adds files to a sorted set of them.

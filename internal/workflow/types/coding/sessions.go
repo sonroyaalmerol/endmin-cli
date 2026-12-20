@@ -1340,6 +1340,7 @@ const (
 	refineTimeout = 12 * time.Minute
 
 	detailModelKey     = "model"
+	detailArtifactKey  = "artifact"
 	detailNotesKey     = "notes"
 	workerReceiptRunID = "runId"
 	workerReceiptStage = "stage"
@@ -1580,11 +1581,12 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 	host.AppendEntry(workflow.WorkerReceiptType, map[string]any{
 		workerReceiptRunID: params.RunID,
 		workerReceiptStage: string(specpkg.Implementer.Spec().Stage),
-		"artifact":         artifact,
+		detailArtifactKey:  artifact,
 		detailModelKey:     model,
 	})
+	details[detailArtifactKey] = artifact
 	return adapter.ToolResult{
-		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed, rules.Open(rules.OpenFmt, pass.Findings(ctx))+next),
+		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), rules.Open(rules.OpenFmt, pass.Findings(ctx))+next),
 		Details: details,
 	}, nil
 }

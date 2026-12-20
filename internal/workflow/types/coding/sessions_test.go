@@ -1903,14 +1903,15 @@ func TestAPassReviewSeesOnlyFilesNoReviewApproved(t *testing.T) {
 	}
 }
 
-func TestAPassResultCarriesOnlyTheLastRequestedChanges(t *testing.T) {
+func TestAPassResultNamesItsFilesAndCarriesOnlyTheLastRequestedChanges(t *testing.T) {
 	cfg := testkit.TestPrefs()
 	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4"}
 	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.3-flash"}
 	e := newEnvWithModels(t, cfg)
-	e.startResearch(startPrompt)
+	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
 	step, verdict, findings := "", "", ""
+	var seen []string
 	e.set(func() {
 		e.llmScript = func(_ int, request map[string]any) string {
 			if testkit.LLMStage(request) == "implement" {
@@ -1920,6 +1921,7 @@ func TestAPassResultCarriesOnlyTheLastRequestedChanges(t *testing.T) {
 				}
 				return testkit.LLMSubmit("## Changes\nAdded "+name+" with report-"+step+".\n\n## Checks\nRan focused tests.", "done")
 			}
+			seen = append(seen, e.reviewSaw(id, request))
 			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\n"+findings, verdict)
 		}
 	})
@@ -1937,6 +1939,12 @@ func TestAPassResultCarriesOnlyTheLastRequestedChanges(t *testing.T) {
 	last := results[2]
 	if strings.Contains(last, "blocked-two") || !strings.Contains(last, "blocked-three") || strings.Count(last, "fix-one") != 1 {
 		t.Fatalf("third result = %s, want its own report and the requested changes once, without the second", last)
+	}
+	if strings.Contains(last, "report-three") || !strings.Contains(last, "three.go") {
+		t.Fatalf("third result = %s, want the changed file and the report left in its file", last)
+	}
+	if !strings.Contains(seen[2], "report-three") {
+		t.Fatalf("the reviewer did not get the implementer's report: %s", seen[2])
 	}
 }
 
