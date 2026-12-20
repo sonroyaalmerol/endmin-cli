@@ -1,8 +1,10 @@
 package wire
 
 import (
+	"bytes"
 	"io"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 )
 
@@ -17,11 +19,16 @@ func Marshal(v any) ([]byte, error) { return cbor.Marshal(v) }
 
 func Unmarshal(data []byte, v any) error { return cbor.Unmarshal(data, v) }
 
-type Encoder struct{ enc *cbor.Encoder }
-
-func NewEncoder(w io.Writer) *Encoder { return &Encoder{enc: cbor.NewEncoder(w)} }
-
-func (e *Encoder) Encode(v any) error { return e.enc.Encode(v) }
+// EncodeFrame gives the outgoing queue its own copy so the sender can
+// immediately reuse its input. Return the buffer to base.Buffers after writing.
+func EncodeFrame(v ValueFrame) (*bytes.Buffer, error) {
+	buf := base.Buffers.Get()
+	if err := cbor.MarshalToBuffer(v, buf); err != nil {
+		base.Buffers.Put(buf)
+		return nil, err
+	}
+	return buf, nil
+}
 
 // Decoder reads frames one after another from a stream.
 type Decoder struct{ dec *cbor.Decoder }

@@ -5,6 +5,7 @@
 package cbor
 
 import (
+	"bytes"
 	"io"
 	"math"
 	"reflect"
@@ -13,7 +14,7 @@ import (
 )
 
 var (
-	encMode fxcbor.EncMode
+	encMode fxcbor.UserBufferEncMode
 	decMode fxcbor.DecMode
 )
 
@@ -22,7 +23,7 @@ func init() {
 	opts.Time = fxcbor.TimeUnixMicro
 	opts.TimeTag = fxcbor.EncTagNone
 	var err error
-	if encMode, err = opts.EncMode(); err != nil {
+	if encMode, err = opts.UserBufferEncMode(); err != nil {
 		panic(err)
 	}
 	decMode, err = fxcbor.DecOptions{
@@ -43,6 +44,9 @@ func init() {
 type Raw = fxcbor.RawMessage
 
 func Marshal(v any) ([]byte, error) { return encMode.Marshal(v) }
+
+// MarshalToBuffer appends v directly. On error, discard any partial output.
+func MarshalToBuffer(v any, buf *bytes.Buffer) error { return encMode.MarshalToBuffer(v, buf) }
 
 func Unmarshal(data []byte, v any) error { return decMode.Unmarshal(data, v) }
 

@@ -295,15 +295,6 @@ func flush(w *bufio.Writer, nc net.Conn) error {
 	return nil
 }
 
-func (c *conn) encodeFrame(v any) (*bytes.Buffer, error) {
-	buf := base.Buffers.Get()
-	if err := wire.NewEncoder(buf).Encode(v); err != nil {
-		base.Buffers.Put(buf)
-		return nil, err
-	}
-	return buf, nil
-}
-
 func (c *conn) enqueue(buf *bytes.Buffer) bool {
 	select {
 	case c.out <- buf:
@@ -326,7 +317,7 @@ func (c *conn) releaseQueued() {
 }
 
 func (c *conn) push(kind, key string, value any) bool {
-	buf, err := c.encodeFrame(wire.ValueFrame{Push: kind, Key: key, Data: value})
+	buf, err := wire.EncodeFrame(wire.ValueFrame{Push: kind, Key: key, Data: value})
 	if err != nil {
 		c.s.log.Warn("daemon: encode a push", "push", kind, errorAttr, err)
 		return false
@@ -348,7 +339,7 @@ func (c *conn) reply(req wire.Frame, result any, err error) {
 	if result == nil {
 		result = (*struct{})(nil)
 	}
-	buf, encErr := c.encodeFrame(wire.ValueFrame{ID: req.ID, Result: result})
+	buf, encErr := wire.EncodeFrame(wire.ValueFrame{ID: req.ID, Result: result})
 	if encErr != nil {
 		c.replyValue(wire.ValueFrame{ID: req.ID, Error: wire.Fail(encErr)})
 		return
@@ -357,7 +348,7 @@ func (c *conn) reply(req wire.Frame, result any, err error) {
 }
 
 func (c *conn) replyValue(frame wire.ValueFrame) {
-	buf, err := c.encodeFrame(frame)
+	buf, err := wire.EncodeFrame(frame)
 	if err != nil {
 		c.s.log.Warn("daemon: encode a frame", errorAttr, err)
 		return

@@ -1,10 +1,13 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/daemon/wire"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
-	"testing"
 )
 
 func BenchmarkReceivePatches(b *testing.B) {
@@ -16,17 +19,17 @@ func BenchmarkReceivePatches(b *testing.B) {
 	}
 }
 func BenchmarkQueueRPC(b *testing.B) {
-	l := &link{out: make(chan []byte, 1), done: make(chan struct{})}
+	l := &link{out: make(chan *bytes.Buffer, 1), done: make(chan struct{})}
 	c := &Client{ctx: context.Background(), link: l}
 	buf := make([]byte, 64<<10)
 	for b.Loop() {
 		c.tell(wire.RPCWrite, wire.RPCParams{Data: buf})
-		<-l.out
+		base.Buffers.Put(<-l.out)
 	}
 }
 
 func TestAcknowledgedEventReleasesAttachments(t *testing.T) {
-	c := &Client{ctx: context.Background(), pending: map[uint64]func(wire.Frame){}, link: &link{out: make(chan []byte, 2), done: make(chan struct{})}}
+	c := &Client{ctx: context.Background(), pending: map[uint64]func(wire.Frame){}, link: &link{out: make(chan *bytes.Buffer, 2), done: make(chan struct{})}}
 	s := &Screen{c: c}
 	s.Do(view.Event{Files: []view.File{{Data: []byte("file")}}})
 	s.Do(view.Event{Value: "next"})
@@ -38,5 +41,31 @@ func TestAcknowledgedEventReleasesAttachments(t *testing.T) {
 	c.pending[2](wire.Frame{})
 	if s.sent != nil {
 		t.Fatal("drained queue retained")
+	}
+}
+
+func TestQueuedRPCOwnsData(t *testing.T) {
+	l := &link{out: make(chan *bytes.Buffer, 2), done: make(chan struct{})}
+	c := &Client{ctx: context.Background(), link: l}
+	data := []byte("first")
+	c.tell(wire.RPCWrite, wire.RPCParams{Data: data})
+	copy(data, "other")
+	c.tell(wire.RPCWrite, wire.RPCParams{Data: data})
+	clear(data)
+	for _, want := range []string{"first", "other"} {
+		buf := <-l.out
+		var frame wire.Frame
+		err := wire.Unmarshal(buf.Bytes(), &frame)
+		base.Buffers.Put(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var params wire.RPCParams
+		if err := wire.Unmarshal(frame.Params, &params); err != nil {
+			t.Fatal(err)
+		}
+		if string(params.Data) != want {
+			t.Fatalf("queued data = %q, want %q", params.Data, want)
+		}
 	}
 }

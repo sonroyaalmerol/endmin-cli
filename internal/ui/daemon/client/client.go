@@ -4,6 +4,7 @@ package client
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -62,7 +63,7 @@ type Client struct {
 
 type link struct {
 	nc   net.Conn
-	out  chan []byte
+	out  chan *bytes.Buffer
 	done chan struct{}
 	once sync.Once
 	log  *slog.Logger
@@ -164,7 +165,7 @@ func (c *Client) connect(ctx context.Context) (*link, error) {
 	if c.opts.Compress {
 		nc = wire.Compress(nc)
 	}
-	l := &link{nc: nc, out: make(chan []byte, outQueue), done: make(chan struct{}), log: c.log}
+	l := &link{nc: nc, out: make(chan *bytes.Buffer, outQueue), done: make(chan struct{}), log: c.log}
 	c.wg.Go(func() { c.write(l) })
 	c.wg.Go(func() { c.read(l) })
 	reply := make(chan wire.Frame, 1)
@@ -281,7 +282,9 @@ func (c *Client) write(l *link) {
 	for {
 		select {
 		case frame := <-l.out:
-			if _, err := w.Write(frame); err != nil {
+			_, err := w.Write(frame.Bytes())
+			base.Buffers.Put(frame)
+			if err != nil {
 				l.close()
 				return
 			}
@@ -357,7 +360,7 @@ func (c *Client) sendOn(l *link, method string, params any, reply func(wire.Fram
 		c.pending[frame.ID] = reply
 		c.mu.Unlock()
 	}
-	data, err := wire.Marshal(frame)
+	data, err := wire.EncodeFrame(frame)
 	if err != nil {
 		if reply != nil {
 			c.mu.Lock()
@@ -370,6 +373,7 @@ func (c *Client) sendOn(l *link, method string, params any, reply func(wire.Fram
 	case l.out <- data:
 		return frame.ID, nil
 	case <-l.done:
+		base.Buffers.Put(data)
 		if reply != nil {
 			c.mu.Lock()
 			delete(c.pending, frame.ID)

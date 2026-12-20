@@ -68,4 +68,11 @@ func TestEncoderMatchesMarshal(t *testing.T) {
 	if !bytes.Equal(buf.Bytes(), want) {
 		t.Fatalf("Encode wrote %x, want Marshal bytes %x", buf.Bytes(), want)
 	}
+	buf.Reset()
+	if err := MarshalToBuffer(in, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(buf.Bytes(), want) {
+		t.Fatalf("MarshalToBuffer wrote %x, want Marshal bytes %x", buf.Bytes(), want)
+	}
 }
