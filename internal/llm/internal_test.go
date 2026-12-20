@@ -50,3 +50,16 @@ func TestAnthropicStreamAsksForTheModelCeiling(t *testing.T) {
 		t.Fatalf("explicit max_tokens = %d, want 500", set.MaxTokens)
 	}
 }
+
+func TestStreamBudgetIncludesToolArguments(t *testing.T) {
+	a := anthropicStreamState{outputBytes: maxResponseBytes - 1}
+	o := streamState{outputBytes: maxResponseBytes - 1}
+	for _, err := range []error{
+		a.apply([]byte(`{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{}"}}`), nil),
+		o.apply([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}]}`), nil),
+	} {
+		if err != ErrResponseTooLarge {
+			t.Fatalf("tool argument limit returned %v", err)
+		}
+	}
+}

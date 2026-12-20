@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/anthropic"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 )
@@ -432,7 +433,7 @@ type anthropicStreamEvent struct {
 		Name     string          `json:"name"`
 		Input    json.RawMessage `json:"input"`
 	} `json:"content_block"`
-	Delta *struct {
+	Delta struct {
 		Type        string `json:"type"`
 		Text        string `json:"text"`
 		Thinking    string `json:"thinking"`
@@ -447,11 +448,14 @@ type anthropicStreamEvent struct {
 }
 
 type anthropicStreamState struct {
-	content   []byte
-	reasoning []byte
-	blocks    map[int]*anthropicStreamBlock
-	order     []int
-	finish    string
+	// Decode into one event per stream, including the inline token delta.
+	event       anthropicStreamEvent
+	outputBytes int
+	content     []byte
+	reasoning   []byte
+	blocks      map[int]*anthropicStreamBlock
+	order       []int
+	finish      string
 	// usage merges message_start.message.usage with message_delta.usage: the
 	// prompt and cache counts arrive first, the output count last.
 	usage   map[string]json.RawMessage
@@ -513,8 +517,9 @@ func (s *anthropicStreamState) response() ChatResponse {
 }
 
 func (s *anthropicStreamState) apply(payload []byte, onDelta func(Delta)) error {
-	var event anthropicStreamEvent
-	if err := json.Unmarshal(payload, &event); err != nil {
+	s.event = anthropicStreamEvent{}
+	event := &s.event
+	if err := base.Unmarshal(payload, event); err != nil {
 		return fmt.Errorf("llm: decode the response: %w", err)
 	}
 	if event.Type == "error" {
@@ -523,6 +528,13 @@ func (s *anthropicStreamState) apply(payload []byte, onDelta func(Delta)) error 
 			message = event.Error.Message
 		}
 		return fmt.Errorf("%w: %s", ErrProviderError, message)
+	}
+	if b := event.ContentBlock; b != nil {
+		s.outputBytes += len(b.ID) + len(b.Name) + len(b.Text) + len(b.Thinking) + len(b.Input)
+	}
+	s.outputBytes += len(event.Delta.Text) + len(event.Delta.Thinking) + len(event.Delta.PartialJSON)
+	if s.outputBytes > maxResponseBytes {
+		return ErrResponseTooLarge
 	}
 	switch event.Type {
 	case "message_start":
@@ -554,9 +566,6 @@ func (s *anthropicStreamState) apply(payload []byte, onDelta func(Delta)) error 
 		}
 	case "content_block_delta":
 		s.started = true
-		if event.Delta == nil {
-			return nil
-		}
 		switch event.Delta.Type {
 		case "thinking_delta":
 			if event.Delta.Thinking != "" {
@@ -575,7 +584,7 @@ func (s *anthropicStreamState) apply(payload []byte, onDelta func(Delta)) error 
 			}
 		}
 	case "message_delta":
-		if event.Delta != nil && event.Delta.StopReason != "" {
+		if event.Delta.StopReason != "" {
 			s.finish = event.Delta.StopReason
 		}
 		accumulateUsage(&s.usage, event.Usage)

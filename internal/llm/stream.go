@@ -253,7 +253,7 @@ func (c *Client) streamAttempt(ctx context.Context, prepared preparedRequest, on
 // delta is indistinguishable from an early transport failure, so it is worth
 // another attempt.
 func retryableStream(err error, delivered int) bool {
-	if delivered > 0 {
+	if delivered > 0 || errors.Is(err, ErrResponseTooLarge) || errors.Is(err, errStreamTooLarge) {
 		return false
 	}
 	if errors.Is(err, ErrStreamIdle) || errors.Is(err, ErrStreamIncomplete) {
@@ -309,10 +309,17 @@ func isEventStream(contentType string) bool {
 	return strings.Contains(strings.ToLower(contentType), "event-stream")
 }
 
+// Providers repeat the model, request ID and usage on every token. Bound
+// that wire traffic separately from the output we accumulate in memory.
+const maxStreamBytes = 64 << 20
+
+var errStreamTooLarge = errors.New("llm: event stream exceeds 64 MiB")
+
 type streamState struct {
-	content   []byte
-	reasoning []byte
-	calls     []ToolCall
+	outputBytes int
+	content     []byte
+	reasoning   []byte
+	calls       []ToolCall
 	// args are the calls' arguments, built in place: they come in many
 	// small deltas, and adding each to a string would copy all before it.
 	args       [][]byte
@@ -439,10 +446,15 @@ func mergeUsage(fields map[string]json.RawMessage) json.RawMessage {
 }
 
 func (s *streamState) apply(payload []byte, onDelta func(Delta)) error {
-	// Elements are cleared too: the decoder reuses them and keeps a field
-	// the next event leaves out.
-	choices := s.chunk.Choices[:cap(s.chunk.Choices)]
-	clear(choices)
+	// Reuse the first choice's tool slice across argument fragments. Clear
+	// decoded fields so an omitted name, index or argument stays absent.
+	choices := s.chunk.Choices
+	if len(choices) > 0 {
+		calls := choices[0].Delta.ToolCalls
+		clear(calls)
+		clear(choices)
+		choices[0].Delta.ToolCalls = calls[:0]
+	}
 	s.chunk = wireStreamChunk{Choices: choices[:0]}
 	chunk := &s.chunk
 	if err := base.Unmarshal(payload, chunk); err != nil {
@@ -460,11 +472,19 @@ func (s *streamState) apply(payload []byte, onDelta func(Delta)) error {
 	if choice.FinishReason != "" {
 		s.finish = choice.FinishReason
 	}
-	s.mergeCalls(choice.Delta.ToolCalls)
+
 	reasoning := choice.Delta.Reasoning
 	if reasoning == "" {
 		reasoning = choice.Delta.ReasoningContent
 	}
+	s.outputBytes += len(reasoning) + len(choice.Delta.Content)
+	for _, call := range choice.Delta.ToolCalls {
+		s.outputBytes += len(call.ID) + len(call.Function.Name) + len(call.Function.Arguments)
+	}
+	if s.outputBytes > maxResponseBytes {
+		return ErrResponseTooLarge
+	}
+	s.mergeCalls(choice.Delta.ToolCalls)
 	if reasoning != "" {
 		s.reasoning = append(s.reasoning, reasoning...)
 		onDelta(Delta{Reasoning: reasoning})
@@ -581,6 +601,13 @@ func readEvents(body io.Reader, data func(payload []byte) (done bool, err error)
 		// A line is read in place; only one longer than the buffer is put
 		// together in long.
 		line, readErr := reader.ReadSlice('\n')
+		total += len(line)
+		if total > maxStreamBytes {
+			return nil, sawData, false, errStreamTooLarge
+		}
+		if len(long)+len(line) > maxResponseBytes {
+			return nil, sawData, false, ErrResponseTooLarge
+		}
 		if errors.Is(readErr, bufio.ErrBufferFull) {
 			long = append(long, line...)
 			continue
@@ -593,18 +620,17 @@ func readEvents(body io.Reader, data func(payload []byte) (done bool, err error)
 			return raw, sawData, false, fmt.Errorf("llm: read the response: %w", readErr)
 		}
 		if len(line) > 0 {
-			total += len(line)
-			if total > maxResponseBytes {
-				return raw, sawData, false, ErrResponseTooLarge
-			}
-			if !sawData {
-				raw = append(raw, line...)
-			}
 			if payload, ok := eventStreamData(bytes.TrimRight(line, "\r\n")); ok {
 				sawData = true
+				raw = nil
 				if done, err := data(payload); done || err != nil {
 					return raw, true, done, err
 				}
+			} else if !sawData {
+				if len(raw)+len(line) > maxResponseBytes {
+					return nil, false, false, ErrResponseTooLarge
+				}
+				raw = append(raw, line...)
 			}
 		}
 		long = long[:0]
