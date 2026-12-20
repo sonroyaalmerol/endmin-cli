@@ -1002,3 +1002,22 @@ func TestSkillOfIncludesReferenceReads(t *testing.T) {
 		}
 	}
 }
+
+func TestGrepCollectorAcrossReaderBoundary(t *testing.T) {
+	c := &grepCollector{pattern: regexp.MustCompile("needle[0-9]"), limit: 100}
+	data := strings.Repeat("a\n", 32767) + "needle1\r\n" + strings.Repeat("b", 70000) + "needle2\nneedle3"
+	c.file("f", strings.NewReader(data))
+	want := "f:32768:needle1\nf:32769:" + strings.Repeat("b", maxGrepSearchLine) + "\nf:32770:needle3\n"
+	if string(c.out) != want {
+		t.Fatalf("output = %q, want %q", c.out, want)
+	}
+}
+
+func TestReadFileCountsSkippedLinesAcrossBuffers(t *testing.T) {
+	data := strings.Repeat("abc\r\n", 30000) + "end"
+	out := readContent(t, data, -1, readFileArgs{Offset: 1, Limit: 1})
+	want := "[lines 1-1 of 30001 | bytes shown 3 of 150003 | truncated: lines]"
+	if footerOf(out) != want {
+		t.Fatalf("footer = %q, want %q", footerOf(out), want)
+	}
+}

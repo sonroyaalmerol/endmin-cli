@@ -461,7 +461,6 @@ const (
 	defaultGrepSearchLimit = 100
 	maxGrepSearchLine      = 300
 	filePeekBytes          = 8 << 10
-	lineBufferBytes        = 256
 	decimalBase            = 10
 	grepOutputBytes        = 4 << 10
 )
@@ -521,6 +520,27 @@ func (c *grepCollector) allowedAny(names ...string) bool {
 	return true
 }
 
+// Skip complete buffered lines before the next possible match, or all
+// complete lines when prefix is empty. Leave any partial line for ReadSlice.
+func skipCompleteLines(r *bufio.Reader, prefix string) (lines, skipped int, err error) {
+	block, err := r.Peek(r.Buffered())
+	if err != nil {
+		return 0, 0, err
+	}
+	if prefix != "" {
+		if pos := strings.Index(borrow.View(block), prefix); pos >= 0 {
+			block = block[:pos]
+		}
+	}
+	n := bytes.LastIndexByte(block, '\n') + 1
+	if n == 0 {
+		return 0, 0, nil
+	}
+	lines = bytes.Count(block[:n], []byte("\n"))
+	skipped, err = r.Discard(n)
+	return lines, skipped, err
+}
+
 func (c *grepCollector) file(rel string, r io.Reader) {
 	remaining := c.limit - c.matches
 	if remaining <= 0 {
@@ -541,7 +561,14 @@ func (c *grepCollector) file(rel string, r io.Reader) {
 		return
 	}
 	ring := make([][]byte, c.context)
-	line := make([]byte, 0, lineBufferBytes)
+	// Complete lines can be matched directly in the reader's buffer.
+	// Keep scratch space only for lines that span multiple reads.
+	var partial []byte
+	prefix, _ := c.pattern.LiteralPrefix()
+	// A regexp can match a replacement rune against invalid UTF-8.
+	if c.context != 0 || strings.ContainsRune(prefix, '\uFFFD') {
+		prefix = ""
+	}
 	fileHits := 0
 	lastEmitted := -1
 	emittedInFile := false
@@ -564,10 +591,21 @@ func (c *grepCollector) file(rel string, r io.Reader) {
 	}
 	index := 0
 	for {
-		fragment, readErr := buffered.ReadSlice('\n')
-		line = append(line, fragment...)
+		if len(partial) == 0 && prefix != "" {
+			lines, _, skipErr := skipCompleteLines(buffered, prefix)
+			if skipErr != nil {
+				break
+			}
+			index += lines
+		}
+		line, readErr := buffered.ReadSlice('\n')
 		if errors.Is(readErr, bufio.ErrBufferFull) {
+			partial = append(partial, line...)
 			continue
+		}
+		if len(partial) > 0 {
+			line = append(partial, line...)
+			partial = line[:0]
 		}
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			break
@@ -612,7 +650,6 @@ func (c *grepCollector) file(rel string, r io.Reader) {
 		if fileHits == remaining && index >= activeEnd {
 			break
 		}
-		line = line[:0]
 		index++
 	}
 	if fileHits > 0 {
@@ -939,6 +976,16 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	}
 	done := false
 	for !done {
+		// After the requested range we need only the total line count.
+		// Near the scan cap keep the usual line-by-line stopping point.
+		if shown >= args.Limit && !lineOpen && bytesRead+int64(buffered.Buffered()) < maxReadFileScanBytes {
+			lines, skipped, skipErr := skipCompleteLines(buffered, "")
+			if skipErr != nil {
+				return "", skipErr
+			}
+			lineNo += lines
+			bytesRead += int64(skipped)
+		}
 		fragment, readErr := buffered.ReadSlice('\n')
 		bytesRead += int64(len(fragment))
 		switch {
