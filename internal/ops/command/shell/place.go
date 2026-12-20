@@ -84,15 +84,15 @@ var drive = regexp.MustCompile(`^[A-Za-z]:`)
 // resolve returns the path a name means from a folder; false for one that
 // begins with a variable or a home other than the user's.
 func (f *folders) resolve(from, name string) (string, bool) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = ""
-	}
 	slashed := name
 	if runtime.GOOS == "windows" || drive.MatchString(name) {
 		slashed = strings.ReplaceAll(name, `\`, "/")
 	}
 	for _, variable := range []string{"~", "$HOME", "$home", "$env:USERPROFILE", "$Home"} {
+		home := shellHome()
+		if variable == "$env:USERPROFILE" {
+			home = userHome()
+		}
 		if rest, ok := strings.CutPrefix(slashed, variable); ok && home != "" && (rest == "" || rest[0] == '/') {
 			return filepath.Join(home, rest), true
 		}
@@ -117,7 +117,7 @@ func (f *folders) resolve(from, name string) (string, bool) {
 // onPath reports whether dir is a folder of this machine's PATH, whose
 // programs the bare name runs anyway.
 func (f *folders) onPath(dir string) bool {
-	if f.where.Root == "" || !strings.ContainsAny(dir[:1], "/~$") {
+	if f.where.Root == "" || !strings.ContainsAny(dir[:1], "/~$") && !drive.MatchString(dir) {
 		return false
 	}
 	full, ok := f.resolve(f.where.Root, strings.TrimSuffix(dir, "/"))
@@ -125,8 +125,25 @@ func (f *folders) onPath(dir string) bool {
 		return false
 	}
 	return slices.ContainsFunc(filepath.SplitList(os.Getenv("PATH")), func(entry string) bool {
-		return filepath.IsAbs(entry) && filepath.Clean(entry) == full
+		return filepath.IsAbs(entry) && fspath.Same(entry, full)
 	})
+}
+
+// shellHome is the folder a shell expands ~ and $HOME to: HOME when set, as
+// Git Bash sets it on Windows, else the user's profile.
+func shellHome() string {
+	if home := os.Getenv("HOME"); filepath.IsAbs(home) {
+		return home
+	}
+	return userHome()
+}
+
+func userHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return home
 }
 
 // of is the most that any meaning of a word puts at stake.
@@ -172,7 +189,10 @@ func (f *folders) near(full string) place {
 	if _, above := fspath.Rel(full, f.where.Root); above {
 		return whole
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	for _, home := range []string{shellHome(), userHome()} {
+		if home == "" {
+			continue
+		}
 		if rest, ok := fspath.Rel(fspath.ResolveLenient(home), full); ok {
 			if rest == "" || rest == "*" || rest == ".*" {
 				return whole

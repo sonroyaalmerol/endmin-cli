@@ -168,6 +168,12 @@ func Within(root, path string) bool {
 	return relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
+// Same reports whether a and b name one folder or file, as Within compares
+// them.
+func Same(a, b string) bool {
+	return pathKey(a) == pathKey(b)
+}
+
 // Rel is the slash-separated path of path below root. It reports ("", true)
 // when path is root itself, and "", false when the volumes differ or path is
 // outside root.
