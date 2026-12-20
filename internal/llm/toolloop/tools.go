@@ -227,6 +227,7 @@ func builtinTools(w workspace) []Tool {
 }
 
 type listArgs struct {
+	Size bool   `json:"size,omitempty"`
 	Path string `json:"path,omitempty"`
 }
 
@@ -234,8 +235,8 @@ func listTool(w workspace) Tool {
 	return Tool{
 		Name:        ListToolName,
 		Parallel:    true,
-		Description: "List a directory inside the workspace. Directories carry a trailing slash.",
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}}}`),
+		Description: "List a directory inside the workspace. Directories carry a trailing slash. For a single file, set size to true to get its exact byte count without reading its contents.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"},"size":{"type":"boolean"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -245,6 +246,9 @@ func listTool(w workspace) Tool {
 				return "", err
 			}
 			if key, fsys, ok := w.mountKey(parsed.Path); ok {
+				if parsed.Size {
+					return fileSize(fs.Stat(fsys, key))
+				}
 				entries, err := fs.ReadDir(fsys, key)
 				if err != nil {
 					return "", err
@@ -266,6 +270,9 @@ func listTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
+			if parsed.Size {
+				return fileSize(os.Stat(resolved))
+			}
 			entries, err := os.ReadDir(resolved)
 			if err != nil {
 				return "", err
@@ -284,6 +291,16 @@ func listTool(w workspace) Tool {
 			return strings.Join(names, "\n"), nil
 		},
 	}
+}
+
+func fileSize(info fs.FileInfo, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("size requires a regular file")
+	}
+	return strconv.FormatInt(info.Size(), 10) + " bytes", nil
 }
 
 type writeArgs struct {
@@ -444,6 +461,7 @@ const (
 )
 
 type bashArgs struct {
+	Measure   bool   `json:"measure,omitempty"`
 	Command   string `json:"command"`
 	TimeoutMS int    `json:"timeoutMs,omitempty"`
 }
@@ -451,8 +469,8 @@ type bashArgs struct {
 func bashTool(w workspace) Tool {
 	return Tool{
 		Name:        BashToolName,
-		Description: "Run a bash command in the workspace root. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run Go build, vet and test with go_check, run scripted data processing with run_go, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run Go build, vet and test with go_check, run scripted data processing with run_go, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"measure":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed bashArgs
 			if err := DecodeArgs(args, &parsed); err != nil {
@@ -469,7 +487,7 @@ func bashTool(w workspace) Tool {
 			if deny {
 				return "", errors.New(strings.Join(notices, "\n"))
 			}
-			output, err := w.bash(ctx, cmd.Args, parsed.TimeoutMS)
+			output, err := w.bash(ctx, cmd.Args, parsed)
 			if err != nil {
 				return "", err
 			}
@@ -519,15 +537,22 @@ func runGoTool(w workspace) Tool {
 	}
 }
 
-func (w workspace) bash(ctx context.Context, argv []string, timeoutMS int) (string, error) {
+func (w workspace) bash(ctx context.Context, argv []string, args bashArgs) (string, error) {
 	timeout := defaultBashTimeout
-	if timeoutMS > 0 {
-		timeout = time.Duration(timeoutMS) * time.Millisecond
+	if args.TimeoutMS > 0 {
+		timeout = time.Duration(args.TimeoutMS) * time.Millisecond
 	}
 	timeout = min(timeout, maxBashTimeout)
+	var start time.Time
+	if args.Measure {
+		start = time.Now()
+	}
 	result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
 	if err != nil {
 		return "", err
+	}
+	if args.Measure {
+		return "wall time (including startup): " + time.Since(start).String() + "\n" + bashReport(result), nil
 	}
 	return bashReport(result), nil
 }

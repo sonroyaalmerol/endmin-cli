@@ -833,17 +833,21 @@ func TestGoCheckReportKeepsOnlyFailures(t *testing.T) {
 
 func TestShellGuardRedirectsOnlyExpressibleDevCommands(t *testing.T) {
 	for command, want := range map[string]string{
-		"git status":               "git_inspect",
-		"git diff --stat -- a.go":  "git_inspect",
-		"go test -run TestX ./pkg": "go_check",
-		"go vet ./...":             "go_check",
-		"go test -race ./...":      "go_check",
-		"gofmt -l .":               "go_check",
-		"gofmt -w a.go":            "",
-		"git diff --name-only":     "",
-		"git diff | head":          "",
-		"go build ./... && go vet": "",
-		"git commit -m x":          "",
+		"git status":                        "git_inspect",
+		"git diff --stat -- a.go":           "git_inspect",
+		"go test -run TestX ./pkg":          "go_check",
+		"go vet ./...":                      "go_check",
+		"go test -race ./...":               "go_check",
+		"gofmt -l .":                        "go_check",
+		"gofmt -w a.go":                     "",
+		"git diff --name-only":              "",
+		"git diff | head":                   "",
+		"go build ./... && go vet":          "",
+		"cargo bench":                       "",
+		"npm run bench":                     "",
+		"python -m pytest --benchmark-only": "",
+		"go test -bench=. -benchmem ./pkg":  "",
+		"git commit -m x":                   "",
 	} {
 		notices, _ := guard.Check(guard.Warn, command)
 		got := ""
@@ -1019,5 +1023,43 @@ func TestReadFileCountsSkippedLinesAcrossBuffers(t *testing.T) {
 	want := "[lines 1-1 of 30001 | bytes shown 3 of 150003 | truncated: lines]"
 	if footerOf(out) != want {
 		t.Fatalf("footer = %q, want %q", footerOf(out), want)
+	}
+}
+
+func TestMeasurePreservesCommandOutputAndStatus(t *testing.T) {
+	tool := bashTool(workspace{root: t.TempDir(), guard: guard.Strict})
+	out, err := tool.Run(t.Context(), json.RawMessage(`{"command":"echo sample","measure":true}`))
+	if err != nil || !strings.HasPrefix(out, "wall time (including startup): ") || !strings.Contains(out, "sample") || !strings.Contains(out, "exit code: 0") {
+		t.Fatalf("measured command lost timing, output or status: %q, %v", out, err)
+	}
+	out, err = tool.Run(t.Context(), json.RawMessage(`{"command":"exit 7","measure":true}`))
+	if err != nil || !strings.Contains(out, "exit code: 7") {
+		t.Fatalf("measured failure = %q, %v", out, err)
+	}
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"command":"cat file","measure":true}`)); err == nil || !strings.Contains(err.Error(), "shell-guard") {
+		t.Fatalf("timing bypassed the shell guard: %v", err)
+	}
+}
+
+func TestListMeasuresOnlyWorkspaceFiles(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "project")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{parent, root} {
+		if err := os.WriteFile(filepath.Join(dir, "artifact"), []byte{0, 255, 0}, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tool := listTool(workspace{root: root})
+	out, err := tool.Run(t.Context(), json.RawMessage(`{"path":"artifact","size":true}`))
+	if err != nil || out != "3 bytes" {
+		t.Fatalf("artifact size = %q, %v", out, err)
+	}
+	for _, path := range []string{".", "../artifact"} {
+		if _, err := tool.Run(t.Context(), json.RawMessage(`{"path":`+strconvQuote(path)+`,"size":true}`)); err == nil {
+			t.Fatalf("accepted %q as a workspace file", path)
+		}
 	}
 }
