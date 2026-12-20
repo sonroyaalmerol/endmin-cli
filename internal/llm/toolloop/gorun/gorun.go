@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"sync"
-	"syscall"
 	"time"
 
 	_ "github.com/traefik/yaegi/v2/aot/all"
@@ -116,7 +115,7 @@ func swapStdin(input string) (func() error, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		if _, err := io.WriteString(writer, input); err != nil && !errors.Is(err, syscall.EPIPE) {
+		if _, err := io.WriteString(writer, input); err != nil && !isBrokenPipe(err) {
 			writeErr = base.IgnoreClosed(err)
 		}
 		if err := writer.Close(); err != nil {
