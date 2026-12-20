@@ -273,3 +273,16 @@ func TestRemoteWorkAsGitDoes(t *testing.T) {
 		t.Error("ValidBranch")
 	}
 }
+
+func TestTreeFilesUsesCommitAndWorkingDirectory(t *testing.T) {
+	root := fixture(t)
+	for _, mode := range []string{"cli", "go"} {
+		t.Setenv(ModeEnv, mode)
+		for dir, want := range map[string][]string{root: {".gitignore", "a.txt", "dir/b.txt", "gone.txt"}, filepath.Join(root, "dir"): {"b.txt"}} {
+			got, err := Open(dir).TreeFiles(t.Context(), "HEAD")
+			if err != nil || !slices.Equal(got, want) {
+				t.Fatalf("%s: got %v err=%v want %v", mode, got, err, want)
+			}
+		}
+	}
+}

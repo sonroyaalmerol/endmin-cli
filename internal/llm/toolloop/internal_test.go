@@ -1103,3 +1103,29 @@ func TestInputReaderIsBoundToOneReview(t *testing.T) {
 		t.Fatal("reader can access other files")
 	}
 }
+
+func TestGitInspectReadsCommittedTextAndTree(t *testing.T) {
+	testkit.RequireGit(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "gone.go"), []byte("package gone\n\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, dir, "add", "-A")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+	if err := os.Remove(filepath.Join(dir, "gone.go")); err != nil {
+		t.Fatal(err)
+	}
+	tool := gitInspectTool(workspace{root: dir})
+	for action, want := range map[string]string{"file": "package gone\n\n", "tree": "gone.go"} {
+		got, err := tool.Run(t.Context(), json.RawMessage(`{"action":"`+action+`","paths":["gone.go"]}`))
+		if err != nil || got != want {
+			t.Fatalf("%s=%q %v", action, got, err)
+		}
+	}
+	for _, raw := range []string{`{"action":"file","paths":["../outside"]}`, `{"action":"file","ref":"HEAD:a","paths":["b"]}`, `{"action":"tree","ref":"--help"}`, `{"action":"file"}`} {
+		if _, err := tool.Run(t.Context(), json.RawMessage(raw)); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+}

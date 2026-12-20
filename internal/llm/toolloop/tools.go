@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
@@ -608,8 +609,8 @@ func gitInspectTool(w workspace) Tool {
 	return Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        GitInspectToolName,
-			Description: "Inspect the repository with git, read-only. status: short status with branch. diff: working tree changes (staged for the index, ref to compare against a commit, stat for a summary). log: one line per commit, newest first (limit, default 20). show: one commit (ref, default HEAD), as a stat summary unless paths narrow it. paths restricts any action to those files or directories.",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["status","diff","log","show"]},"ref":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"staged":{"type":"boolean"},"stat":{"type":"boolean"},"limit":{"type":"integer","minimum":1}}}`),
+			Description: "Inspect the repository with git, read-only. status: short status with branch. diff: working tree changes (staged for the index, ref to compare against a commit, stat for a summary). log: one line per commit, newest first (limit, default 20). show: one commit (ref, default HEAD), as a stat summary unless paths narrow it. file: exact text at ref (default HEAD) for one path. tree: list paths at ref, including files deleted locally. Use relative slash paths.",
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["status","diff","log","show","file","tree"]},"ref":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"staged":{"type":"boolean"},"stat":{"type":"boolean"},"limit":{"type":"integer","minimum":1}}}`),
 		},
 		Parallel: true,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -620,6 +621,9 @@ func gitInspectTool(w workspace) Tool {
 			out, err := gitInspect(ctx, git.Open(w.root, git.WithEnv(w.env)), args)
 			if err != nil {
 				return "", err
+			}
+			if args.Action == "file" || args.Action == "tree" {
+				return out, nil
 			}
 			out = strings.TrimRight(out, "\n")
 			if out == "" {
@@ -636,6 +640,45 @@ func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs) (string, e
 		return "", errors.New("ref must name a commit, not an option")
 	}
 	switch args.Action {
+	case "file", "tree":
+		if strings.Contains(ref, ":") {
+			return "", errors.New("use ref for the commit and paths for file names")
+		}
+		for _, name := range args.Paths {
+			if !fs.ValidPath(name) || name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, "\\:") {
+				return "", errors.New("use workspace-relative slash paths without . or ..")
+			}
+		}
+		if args.Action == "file" {
+			if len(args.Paths) != 1 {
+				return "", errors.New("file needs exactly one path")
+			}
+			data, err := g.FileAt(ctx, cmp.Or(ref, "HEAD"), args.Paths[0])
+			if err != nil {
+				return "", err
+			}
+			if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+				return "", errors.New("git file is not UTF-8 text")
+			}
+			return string(data), nil
+		}
+		names, err := g.TreeFiles(ctx, cmp.Or(ref, "HEAD"))
+		if err != nil {
+			return "", err
+		}
+		if len(args.Paths) > 0 {
+			filtered := names[:0]
+			for _, name := range names {
+				for _, prefix := range args.Paths {
+					if name == prefix || strings.HasPrefix(name, prefix+"/") {
+						filtered = append(filtered, name)
+						break
+					}
+				}
+			}
+			names = filtered
+		}
+		return strings.Join(names, "\n"), nil
 	case "status":
 		branch, err := g.Branch(ctx)
 		if err != nil {
@@ -668,7 +711,7 @@ func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs) (string, e
 	case "show":
 		return g.Show(ctx, cmp.Or(ref, "HEAD"), args.Stat || len(args.Paths) == 0, args.Paths...)
 	}
-	return "", fmt.Errorf("unknown action %q: use status, diff, log or show", args.Action)
+	return "", fmt.Errorf("unknown action %q: use status, diff, log, show, file or tree", args.Action)
 }
 
 func projectCheckTool(w workspace) Tool {
