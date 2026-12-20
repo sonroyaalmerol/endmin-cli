@@ -24,13 +24,17 @@ var (
 )
 
 // DetachesContainer says whether command starts a container that outlives
-// it: run or create with --detach, start without --attach, or compose up
+// it: run with --detach, start without --attach, or compose up
 // with --detach.
 func DetachesContainer(command string) bool {
 	script, err := shell.Parse(shell.Sh, command)
 	if err != nil {
 		return false
 	}
+	return detachesContainer(script)
+}
+
+func detachesContainer(script *shell.Script) bool {
 	return slices.ContainsFunc(script.Calls, func(call shell.Call) bool {
 		name := filepath.Base(call.Name)
 		args := callArgs(call)
@@ -58,9 +62,15 @@ func DetachesContainer(command string) bool {
 
 // subcommand is the first argument that is no flag, and what follows it.
 func subcommand(args []string) (string, []string) {
-	for i, arg := range args {
-		if !strings.HasPrefix(arg, "-") {
-			return arg, args[i+1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "-H", "--host", "-c", "--context", "--config", "--log-level", "-l", "--tlscacert", "--tlscert", "--tlskey", "--connection", "--url", "--namespace", "-n", "--address", "-a", "-f", "--file", "-p", "--project-name", "--project-directory", "--profile", "--env-file", "--parallel", "--progress", "--ansi":
+			i++
+		default:
+			if !strings.HasPrefix(arg, "-") {
+				return arg, args[i+1:]
+			}
 		}
 	}
 	return "", nil
@@ -68,7 +78,15 @@ func subcommand(args []string) (string, []string) {
 
 func composeDetaches(args []string) bool {
 	sub, rest := subcommand(args)
-	return sub == "up" && hasFlag(rest, 'd', "--detach")
+	switch sub {
+	case "start", "restart":
+		return true
+	case "up":
+		return hasFlag(rest, 'd', "--detach") || hasFlag(rest, 0, "--wait")
+	case "run":
+		return runDetaches(rest)
+	}
+	return false
 }
 
 // runDetaches reads run's flags up to the image, past which the arguments
@@ -79,18 +97,23 @@ func runDetaches(args []string) bool {
 		switch {
 		case arg == "--":
 			return false
-		case arg == "--detach" || strings.HasPrefix(arg, "--detach=") && arg != "--detach=false":
+		case enabled(arg, "--detach"):
 			return true
 		case strings.HasPrefix(arg, "--"):
 			if !strings.Contains(arg, "=") && !booleanRunFlag(arg) {
 				i++
 			}
 		case strings.HasPrefix(arg, "-") && len(arg) > 1:
-			if strings.ContainsRune(arg[1:], 'd') && !strings.ContainsAny(arg[1:len(arg)-1], runValues) {
-				return true
-			}
-			if strings.ContainsRune(runValues, rune(arg[len(arg)-1])) {
-				i++
+			for j := 1; j < len(arg); j++ {
+				if arg[j] == 'd' {
+					return !strings.HasPrefix(arg[j+1:], "=") || enabled(arg[j:], "d")
+				}
+				if strings.ContainsRune(runValues, rune(arg[j])) {
+					if j == len(arg)-1 {
+						i++
+					}
+					break
+				}
 			}
 		default:
 			return false
@@ -109,6 +132,14 @@ func booleanRunFlag(flag string) bool {
 
 func hasFlag(args []string, short byte, long string) bool {
 	return slices.ContainsFunc(args, func(arg string) bool {
-		return arg == long || strings.HasPrefix(arg, long+"=") && arg != long+"=false"
-	}) || hasShellShortFlag(args, short)
+		return enabled(arg, long)
+	}) || short != 0 && hasShellShortFlag(args, short)
+}
+
+func enabled(arg, flag string) bool {
+	if arg == flag {
+		return true
+	}
+	value, ok := strings.CutPrefix(arg, flag+"=")
+	return ok && value != "0" && !strings.EqualFold(value, "false") && !strings.EqualFold(value, "f")
 }

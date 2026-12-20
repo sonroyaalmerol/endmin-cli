@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -134,6 +135,7 @@ type Loop struct {
 	SystemPrompt prompt.Text
 	Prompt       string
 	Workspace    string
+	AgentDir     string
 	Mount        *Mount
 	Tools        []Tool
 	Builtins     []string
@@ -196,6 +198,9 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []llm.ToolSpec, error) {
 	}
 	workspace = workspace.withMount(l.Mount)
 	workspace.builtins = l.Builtins
+	if l.AgentDir != "" {
+		workspace.agentDir = fspath.ResolveLenient(l.AgentDir)
+	}
 	workspace.guard = l.ShellGuard
 	workspace.approve = l.ShellApproval
 	workspace.env = l.Env

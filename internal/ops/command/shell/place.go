@@ -245,3 +245,44 @@ func (f *folders) workspaceProgram(c Call) bool {
 	info, err := os.Stat(resolved)
 	return err == nil && info.Mode().IsRegular() && (info.Mode().Perm()&0111 != 0 || c.Dialect == PowerShell)
 }
+
+// ReferencesSettings checks literal arguments and redirects from each possible working directory.
+func (s *Script) ReferencesSettings(where Where, agentDir string) bool {
+	file := filepath.Join(agentDir, "settings.db")
+	at := newFolders(where, s)
+	matches := func(arg string) bool {
+		if strings.HasPrefix(arg, "-") {
+			_, arg, _ = strings.Cut(arg, "=")
+		}
+		if arg == "" {
+			return false
+		}
+		if rest, ok := strings.CutPrefix(arg, "$ENDMIN_DIR/"); ok {
+			arg = filepath.Join(agentDir, rest)
+		}
+		for _, from := range at.at {
+			name, ok := at.resolve(from, arg)
+			if !ok {
+				continue
+			}
+			resolved := fspath.ResolveLenient(name)
+			if fspath.Same(resolved, file) || strings.HasPrefix(resolved, file+"-") {
+				return true
+			}
+		}
+		return false
+	}
+	for _, c := range s.Calls {
+		for _, arg := range c.Args {
+			if matches(arg.Text) {
+				return true
+			}
+		}
+		for _, redir := range c.Redirects {
+			if matches(redir.Text) {
+				return true
+			}
+		}
+	}
+	return false
+}

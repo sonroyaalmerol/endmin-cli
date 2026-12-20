@@ -164,3 +164,44 @@ func TestDetachedContainersAreRefusedForALease(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceCommandsStayOutOfAgentSettingsAndUseHarnessWorkers(t *testing.T) {
+	root, agent := t.TempDir(), t.TempDir()
+	db := filepath.Join(agent, "settings.db")
+	if err := os.WriteFile(db, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(db, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	jobs := toolloop.NewBackground()
+	t.Cleanup(func() {
+		if err := jobs.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, name := range []string{toolloop.BashToolName, toolloop.BackgroundToolName} {
+		tool := workspaceTool(t, root, name, toolloop.WithBackground(jobs), toolloop.WithAgentDir(agent))
+		for cmd, reason := range map[string]string{
+			"env /dummy/agy --help":                   "harness runs agy",
+			"sh -c 'agy --version'":                   "harness runs agy",
+			"strings " + db:                           "settings database",
+			"cat < " + db + "-wal":                    "settings database",
+			"cd " + agent + " && strings settings.db": "settings database",
+			"strings ./link":                          "settings database",
+			"cat \"$ENDMIN_DIR/settings.db\"":         "settings database",
+		} {
+			args := map[string]any{"command": cmd}
+			if name == toolloop.BackgroundToolName {
+				args["action"] = "start"
+			}
+			if _, err := call(t, tool, args); err == nil || !strings.Contains(err.Error(), reason) {
+				t.Errorf("%s %q: %v", name, cmd, err)
+			}
+		}
+	}
+	bash := workspaceTool(t, root, toolloop.BashToolName, toolloop.WithAgentDir(agent))
+	if _, err := call(t, bash, map[string]any{"command": "echo agy settings.db"}); err != nil {
+		t.Fatal(err)
+	}
+}

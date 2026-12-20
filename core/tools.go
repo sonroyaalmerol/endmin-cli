@@ -409,7 +409,7 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, 
 			log.Debug("workflow: skipping a workspace root inside the agent directory", "root", root)
 			continue
 		}
-		tools, err := toolloop.WorkspaceTools(resolved, toolloop.WithShellGuard(guardMode), toolloop.WithOutsideAllow(allow), toolloop.WithShellApproval(approve), toolloop.WithBackground(background))
+		tools, err := toolloop.WorkspaceTools(resolved, toolloop.WithAgentDir(agentRoot), toolloop.WithShellGuard(guardMode), toolloop.WithOutsideAllow(allow), toolloop.WithShellApproval(approve), toolloop.WithBackground(background))
 		if err != nil {
 			log.Warn("workflow: workspace tools", "root", root, "error", err)
 			continue

@@ -77,6 +77,7 @@ func WithMount(prefix string, fsys fs.FS) *Mount {
 type workspace struct {
 	builtins []string
 	root     string
+	agentDir string
 	mount    *Mount
 	guard    string
 	env      []string
@@ -94,6 +95,10 @@ func WithShellApproval(approve guard.Approval) WorkspaceOption {
 	return func(w *workspace) {
 		w.approve = approve
 	}
+}
+
+func WithAgentDir(dir string) WorkspaceOption {
+	return func(w *workspace) { w.agentDir = dir }
 }
 
 func WithBackground(background *Background) WorkspaceOption {
@@ -511,11 +516,8 @@ func bashTool(w workspace) Tool {
 			if guard.Detaches(parsed.Command) {
 				return "", errors.New(DetachRefusal)
 			}
-			if guard.DetachesContainer(parsed.Command) {
-				return "", errors.New(guard.ContainerRefusal)
-			}
 			cmd := localshell.Resolve(parsed.Command)
-			if err := guard.Allow(ctx, w.root, cmd.Dialect, parsed.Command, w.approve); err != nil {
+			if err := guard.Allow(ctx, w.root, w.agentDir, cmd.Dialect, parsed.Command, w.approve); err != nil {
 				return "", err
 			}
 			notices, deny := guard.Check(w.guard, parsed.Command)

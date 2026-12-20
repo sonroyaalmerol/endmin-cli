@@ -178,6 +178,9 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *to
 		feed.Event(event)
 	}
 	loop.OnAlive = feed.alive
+	if loop.AgentDir == "" {
+		loop.AgentDir = feed.monitor.agentDir
+	}
 	if guide := feed.monitor.guide; guide != nil {
 		loop.SystemPrompt = prompt.Join(loop.SystemPrompt, guide.Text(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role, Task: loop.Prompt}))
 		loop.Tools = append(loop.Tools, guide.Tool())

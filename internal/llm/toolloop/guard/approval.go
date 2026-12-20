@@ -2,7 +2,9 @@ package guard
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
@@ -28,8 +30,26 @@ const (
 // Allow assesses a command as a whole and decides whether it may run:
 // below high risk it does, a Git command that drops uncommitted work never
 // does, and the rest needs a person.
-func Allow(ctx context.Context, root string, dialect shell.Dialect, command string, approve Approval) error {
-	assessed := shell.Assess(dialect, command, shell.Where{Root: root})
+func Allow(ctx context.Context, root, agentDir string, dialect shell.Dialect, command string, approve Approval) error {
+	where := shell.Where{Root: root}
+	var assessed shell.Assessment
+	script, err := shell.Parse(dialect, command)
+	if err != nil {
+		assessed = shell.Assess(dialect, command, where)
+	} else {
+		if detachesContainer(script) {
+			return errors.New(ContainerRefusal)
+		}
+		for _, c := range script.Calls {
+			if strings.EqualFold(c.Name, "agy") {
+				return errors.New("the harness runs agy itself. Use the workflow's worker tools and stay on the current task")
+			}
+		}
+		if agentDir != "" && script.ReferencesSettings(where, agentDir) {
+			return errors.New("the agent settings database is private. Stay on the current task")
+		}
+		assessed = script.Assess(where)
+	}
 	if assessed.Discards != "" {
 		return fmt.Errorf(discardRefusal, assessed.Discards)
 	}

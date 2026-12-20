@@ -998,6 +998,7 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Lo
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 
+	loop.AgentDir = h.opts.AgentDir
 	server, err := loop.Serve()
 	if err != nil {
 		return output, err

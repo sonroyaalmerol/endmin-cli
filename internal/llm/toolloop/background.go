@@ -148,10 +148,7 @@ func (b *Background) start(ctx context.Context, w workspace, args backgroundArgs
 		return "", errors.New("start needs the command to run")
 	}
 	shellCmd := localshell.Resolve(command)
-	if guard.DetachesContainer(command) {
-		return "", errors.New(guard.ContainerRefusal)
-	}
-	if err := guard.Allow(ctx, w.root, shellCmd.Dialect, command, w.approve); err != nil {
+	if err := guard.Allow(ctx, w.root, w.agentDir, shellCmd.Dialect, command, w.approve); err != nil {
 		return "", err
 	}
 	if notices, deny := guard.Check(w.guard, command); deny {

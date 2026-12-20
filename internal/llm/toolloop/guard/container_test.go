@@ -4,6 +4,14 @@ import "testing"
 
 func TestDetachedContainersAreFound(t *testing.T) {
 	for command, want := range map[string]bool{
+		"docker --context dev run -d postgres":                true,
+		"docker compose -p demo -f compose.yaml up -d":        true,
+		"docker compose up --wait":                            true,
+		"docker compose start db":                             true,
+		"docker compose run --rm -d web":                      true,
+		"docker run -dp 8000:80 app":                          true,
+		"docker run -eMODE=dev alpine":                        false,
+		"docker run -p80:80 alpine -d":                        false,
 		"docker run -d --name pg postgres:16":                 true,
 		"docker run --rm -itd postgres":                       true,
 		"docker run --name pg --detach postgres":              true,
