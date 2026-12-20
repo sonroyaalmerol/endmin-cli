@@ -47,5 +47,5 @@ func (h *Host) installAdvice(ctx context.Context, program programs.Program, cmd 
 		h.log.Warn("installation technician unavailable", "program", program.Name, "error", err)
 		return ""
 	}
-	return base.Clip(strings.TrimSpace(out.Markdown), 1200)
+	return strings.TrimSpace(out.Markdown)
 }
