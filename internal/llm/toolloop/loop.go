@@ -176,6 +176,7 @@ type Loop struct {
 	ledger *edit.Ledger
 	// noForcedChoice is set once the model refused a forced tool_choice.
 	noForcedChoice atomic.Bool
+	background     *Background
 }
 
 // prepare builds the tools of the loop, each behind the gate, and the one that
@@ -198,6 +199,10 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []llm.ToolSpec, error) {
 	workspace.guard = l.ShellGuard
 	workspace.approve = l.ShellApproval
 	workspace.env = l.Env
+	if l.background == nil {
+		l.background = NewBackground()
+	}
+	workspace.background = l.background
 	tools, err := l.assemble(workspace)
 	if err != nil {
 		return spec.Schema{}, nil, nil, err
@@ -225,7 +230,7 @@ func (l *Loop) metrics() metrics.Recorder {
 	return metrics.Nop()
 }
 
-func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
+func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	if ctx == nil {
 		return spec.StageOutput{}, llm.ErrNilContext
 	}
@@ -245,6 +250,7 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 		defer cancel()
 	}
 	schema, index, specs, err := l.prepare()
+	defer func() { err = errors.Join(err, l.background.Close()) }()
 	if err != nil {
 		return spec.StageOutput{}, err
 	}
@@ -815,7 +821,7 @@ func gatedTool(name string, args json.RawMessage) bool {
 		var parsed runScriptArgs
 		return DecodeArgs(args, &parsed) == nil && parsed.Write
 	}
-	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == BashToolName || name == ProjectCheckToolName || name == BreakCheckToolName
+	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == BashToolName || name == BackgroundToolName || name == ProjectCheckToolName || name == BreakCheckToolName
 }
 
 func toolText(err error) string {

@@ -61,7 +61,7 @@ func RestoreArgs(gate *modelio.Gate, root, name string, args json.RawMessage) (j
 	if !strings.Contains(borrow.View(args), "{{secret:") {
 		return args, nil
 	}
-	if name == BashToolName {
+	if name == BashToolName || name == BackgroundToolName {
 		if _, err := gate.FromModel(borrow.View(args), ""); err != nil {
 			return nil, ErrPlaceholderInShell
 		}

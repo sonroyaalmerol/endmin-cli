@@ -19,6 +19,7 @@ const (
 	GrepSearch   = "grep_search"
 	ReadFile     = "read_file"
 	RunScript    = "run_script"
+	Background   = "background"
 
 	Off    = "off"
 	Warn   = "warn"
@@ -368,4 +369,15 @@ func onlyFlags(args []string, allowed ...string) bool {
 		}
 	}
 	return true
+}
+
+func Detaches(command string) bool {
+	script, err := shell.Parse(shell.Sh, command)
+	if err != nil {
+		return false
+	}
+	waits := slices.ContainsFunc(script.Calls, func(call shell.Call) bool { return call.Name == "wait" })
+	return slices.ContainsFunc(script.Calls, func(call shell.Call) bool {
+		return call.Detached || call.Name == "disown" || call.Background && !waits
+	})
 }

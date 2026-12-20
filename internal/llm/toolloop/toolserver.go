@@ -97,6 +97,8 @@ func (s *ToolServer) finish(output *spec.StageOutput, err error) {
 // Done is closed once the model submitted its report or may no longer try.
 func (s *ToolServer) Done() <-chan struct{} { return s.done }
 
+func (s *ToolServer) Close() error { return s.loop.background.Close() }
+
 // Output is the accepted report, if there is one yet.
 func (s *ToolServer) Output() (spec.StageOutput, bool, error) {
 	s.mu.Lock()

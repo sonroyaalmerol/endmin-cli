@@ -45,6 +45,7 @@ const (
 	EditToolName       = "edit"
 	WriteToolName      = guard.Write
 	BashToolName       = "bash"
+	DetachRefusal      = "bash runs a command to its end and kills whatever it leaves running, so &, nohup, setsid and disown cannot keep a process alive. Start a long-lived process, such as a server or watcher, with the background tool, look at it with action output and end it with action stop. To run commands side by side and wait for all of them, end the script with wait."
 
 	GitInspectToolName   = guard.GitInspect
 	ProjectCheckToolName = guard.ProjectCheck
@@ -81,7 +82,8 @@ type workspace struct {
 	env      []string
 	allow    func(string) bool
 	// approve decides about commands of high risk; nil refuses them.
-	approve guard.Approval
+	approve    guard.Approval
+	background *Background
 }
 
 type WorkspaceOption func(*workspace)
@@ -91,6 +93,12 @@ type WorkspaceOption func(*workspace)
 func WithShellApproval(approve guard.Approval) WorkspaceOption {
 	return func(w *workspace) {
 		w.approve = approve
+	}
+}
+
+func WithBackground(background *Background) WorkspaceOption {
+	return func(w *workspace) {
+		w.background = background
 	}
 }
 
@@ -228,7 +236,7 @@ func builtinTools(w workspace) []Tool {
 	writeTools.allow = nil
 	localTools := w
 	localTools.allow = nil
-	return []Tool{
+	tools := []Tool{
 		listTool(w),
 		writeTool(writeTools),
 		bashTool(writeTools),
@@ -241,6 +249,10 @@ func builtinTools(w workspace) []Tool {
 		breakCheckTool(writeTools),
 		runScriptTool(writeTools),
 	}
+	if w.background != nil {
+		tools = append(tools, backgroundTool(writeTools))
+	}
+	return tools
 }
 
 type listArgs struct {
@@ -495,6 +507,9 @@ func bashTool(w workspace) Tool {
 			}
 			if strings.TrimSpace(parsed.Command) == "" {
 				return "", errors.New("the command is empty")
+			}
+			if guard.Detaches(parsed.Command) {
+				return "", errors.New(DetachRefusal)
 			}
 			cmd := localshell.Resolve(parsed.Command)
 			if err := guard.Allow(ctx, w.root, cmd.Dialect, parsed.Command, w.approve); err != nil {

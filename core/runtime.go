@@ -1006,6 +1006,7 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Lo
 	defer func() {
 		stop(nil)
 		tools.Close()
+		err = errors.Join(err, server.Close())
 	}()
 	name := agentWorkerPrefix + string(loop.Stage)
 	socket, err := newBridge(ctx, h, name, tools)
