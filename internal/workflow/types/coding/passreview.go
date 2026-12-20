@@ -57,8 +57,8 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 	}
 	if pending != "" {
 		pending += "\n" + report
-		if verdict != spec.OutcomeChanges && prior != "" {
-			pending += "\n" + prior
+		if verdict != spec.OutcomeChanges {
+			pending += unresolvedChanges(prior)
 		}
 		res.Text += "\n\n" + pending
 	} else {
@@ -71,6 +71,17 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 		}
 	})
 	return err
+}
+
+// unresolvedChanges is the last review that asked for changes within prior,
+// so a review that could not judge carries those findings on without the
+// reports that came between.
+func unresolvedChanges(prior string) string {
+	at := strings.Index(prior, fmt.Sprintf(PassReviewChangesFmt, ToolImplementWorkerName))
+	if at < 0 {
+		return ""
+	}
+	return "\n" + prior[at:]
 }
 
 // mergeSorted adds files to a sorted set of them.

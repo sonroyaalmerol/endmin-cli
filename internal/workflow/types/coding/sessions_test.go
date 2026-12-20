@@ -1903,6 +1903,43 @@ func TestAPassReviewSeesOnlyFilesNoReviewApproved(t *testing.T) {
 	}
 }
 
+func TestAPassResultCarriesOnlyTheLastRequestedChanges(t *testing.T) {
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4"}
+	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.3-flash"}
+	e := newEnvWithModels(t, cfg)
+	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	step, verdict, findings := "", "", ""
+	e.set(func() {
+		e.llmScript = func(_ int, request map[string]any) string {
+			if testkit.LLMStage(request) == "implement" {
+				name := step + ".go"
+				if err := os.WriteFile(filepath.Join(e.project, name), []byte("package retry\n// "+name+"\n"), 0600); err != nil {
+					t.Error(err)
+				}
+				return testkit.LLMSubmit("## Changes\nAdded "+name+" with report-"+step+".\n\n## Checks\nRan focused tests.", "done")
+			}
+			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\n"+findings, verdict)
+		}
+	})
+	var results []string
+	for _, pass := range []struct{ step, verdict, findings string }{
+		{"one", "changes", "fix-one"},
+		{"two", "blocked", "blocked-two"},
+		{"three", "blocked", "blocked-three"},
+	} {
+		step, verdict, findings = pass.step, pass.verdict, pass.findings
+		res, err := e.execute("implement_worker", `{"prompt":"Implement step `+step+`"}`)
+		must(t, err)
+		results = append(results, res.Text)
+	}
+	last := results[2]
+	if strings.Contains(last, "blocked-two") || !strings.Contains(last, "blocked-three") || strings.Count(last, "fix-one") != 1 {
+		t.Fatalf("third result = %s, want its own report and the requested changes once, without the second", last)
+	}
+}
+
 // reviewSaw is a review's prompt with the handoff and diff it was handed as
 // files.
 func (e *env) reviewSaw(id string, request map[string]any) string {
