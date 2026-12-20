@@ -131,7 +131,7 @@ func TestTheHolderStopsALease(t *testing.T) {
 func TestAStopThatFailsIsToldToHome(t *testing.T) {
 	f, _ := leaseFixture(t)
 	spec, _ := fileLease(t)
-	spec.Stop, spec.Gone = "echo cannot reach the cluster; exit 3", ""
+	spec.Stop, spec.Gone = "echo 'cannot reach the cluster'; exit 3", ""
 	l, err := leaseHost{f.host}.Start(t.Context(), spec)
 	if err != nil {
 		t.Fatal(err)
