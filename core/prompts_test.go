@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -48,6 +49,16 @@ func TestEveryOfferedToolIsKnownToPrompts(t *testing.T) {
 // tool's schema has, and a value it gives is one the schema takes.
 func TestEveryPromptArgumentFitsItsTool(t *testing.T) {
 	schemas := map[string]json.RawMessage{}
+	// The host supplies workspace tools separately from workflow descriptions.
+	workspace, err := toolloop.WorkspaceTools(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range workspace {
+		if slices.Contains(WorkspaceToolNames, tool.Name) {
+			schemas[tool.Name] = tool.Parameters
+		}
+	}
 	for _, typ := range builtinTypes {
 		for _, tool := range typ.Describe(spec.ModelConfig{}).Tools {
 			schemas[tool.Name] = tool.Parameters
@@ -57,7 +68,7 @@ func TestEveryPromptArgumentFitsItsTool(t *testing.T) {
 		for _, arg := range source.Args() {
 			raw, ok := schemas[arg.Tool]
 			if !ok {
-				t.Errorf("%s gives %s an argument, but no workflow describes that tool", source.Name(), arg.Tool)
+				t.Errorf("%s gives %s an argument, but no workspace or workflow schema describes that tool", source.Name(), arg.Tool)
 				continue
 			}
 			var schema struct {
