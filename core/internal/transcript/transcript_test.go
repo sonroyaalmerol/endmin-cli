@@ -14,10 +14,10 @@ func TestReplyClosesWhenTheNextItemComes(t *testing.T) {
 	var recorded []Item
 	l := &Log{Record: func(item Item) { recorded = append(recorded, item) }}
 	l.Add(Item{Kind: Asked, Text: "your opinion?"})
-	l.Say("Split the ")
-	l.Say("scheduler.")
+	l.Say("", "Split the ")
+	l.Say("", "scheduler.")
 	l.Add(Item{Kind: Asked, Text: "implement all that"})
-	l.Say("Starting.")
+	l.Say("", "Starting.")
 	l.EndReply()
 	l.EndReply()
 	got := make([]string, 0, len(recorded))
@@ -78,4 +78,83 @@ func TestRenderIsEmptyBeforeAnything(t *testing.T) {
 	if l.Render() != "" {
 		t.Fatal("nothing happened, so nothing to render")
 	}
+}
+
+func TestTheStackIsTheRunsStillOpen(t *testing.T) {
+	var l Log
+	l.Add(Item{Kind: Asked, Text: "add an integration test against postgres"})
+	l.Add(Item{Kind: Started, Workflow: "coding", RunID: "c1", Text: "add the test"})
+	l.Add(Item{Kind: Paused, RunID: "c1"})
+	l.Add(Item{Kind: Started, Workflow: "ops", RunID: "o1", By: "c1", Why: "needs a database", Text: "start postgres"})
+	if got := runs(l.Stack()); got != "c1,o1" {
+		t.Fatalf("stack = %s", got)
+	}
+	l.Add(Item{Kind: Ended, Workflow: "ops", RunID: "o1", By: "c1", Outcome: "done", Text: "postgres at db:5432"})
+	if got := runs(l.Stack()); got != "c1" {
+		t.Fatalf("after the call returned: %s", got)
+	}
+	l.Add(Item{Kind: Ended, Workflow: "kube", By: "c1", Outcome: "blocked", Text: "no such workflow"})
+	if got := runs(l.Stack()); got != "c1" {
+		t.Fatalf("a call that never started changed the stack: %s", got)
+	}
+	l.Add(Item{Kind: Ended, Workflow: "coding", RunID: "c1", Outcome: "done", Text: "test added"})
+	if got := l.Stack(); len(got) != 0 {
+		t.Fatalf("everything ended, yet %v", got)
+	}
+	if last, ok := l.LastRun(); !ok || last.RunID != "c1" {
+		t.Fatalf("last run home called = %+v", last)
+	}
+}
+
+// A run that ends takes the runs it called with it, as /stop all does.
+func TestARunEndingClosesWhatItCalled(t *testing.T) {
+	var l Log
+	l.Add(Item{Kind: Started, Workflow: "ops", RunID: "o1"})
+	l.Add(Item{Kind: Started, Workflow: "coding", RunID: "c1", By: "o1"})
+	l.Add(Item{Kind: Ended, Workflow: "ops", RunID: "o1", Outcome: "stopped"})
+	if got := l.Stack(); len(got) != 0 {
+		t.Fatalf("stack = %v", got)
+	}
+}
+
+func TestARunReadsOnlyItsOwnPart(t *testing.T) {
+	var l Log
+	l.Add(Item{Kind: Asked, Text: "home question"})
+	l.Say("", "home answer")
+	l.Add(Item{Kind: Started, Workflow: "ops", RunID: "o1", Text: "fix the crash on empty config", Context: "seen in the logs"})
+	l.Say("o1", "The config loader panics; it needs a code fix.")
+	l.Add(Item{Kind: Steered, Workflow: "ops", RunID: "o1", Text: "it is the staging box"})
+	l.Add(Item{Kind: Paused, RunID: "o1", Text: "Systems worked on: staging."})
+	l.Add(Item{Kind: Started, Workflow: "coding", RunID: "c1", By: "o1", Why: "the loader needs a fix", Text: "make the loader accept an empty config"})
+	l.Say("c1", "coding chatter")
+	l.Add(Item{Kind: Ended, Workflow: "coding", RunID: "c1", By: "o1", Outcome: "done", Text: "fixed in loader.go"})
+	run := l.RenderRun("o1")
+	for _, want := range []string{"fix the crash on empty config", "seen in the logs", "The config loader panics", "User: it is the staging box", "Systems worked on: staging.", "You called the coding workflow", "the loader needs a fix", "fixed in loader.go"} {
+		if !strings.Contains(run, want) {
+			t.Errorf("the run's part lacks %q:\n%s", want, run)
+		}
+	}
+	for _, foreign := range []string{"home question", "home answer", "coding chatter"} {
+		if strings.Contains(run, foreign) {
+			t.Errorf("the run's part has %q, which is not its own", foreign)
+		}
+	}
+	home := l.Render()
+	if strings.Contains(home, "The config loader panics") || strings.Contains(home, "coding chatter") || strings.Contains(home, "Systems worked on") {
+		t.Errorf("home reads the workflows' own words:\n%s", home)
+	}
+	if !strings.Contains(home, "called by run o1") || !strings.Contains(home, "fixed in loader.go") {
+		t.Errorf("home does not see the call and how it ended:\n%s", home)
+	}
+	if l.RenderRun("nope") != "" || l.RenderRun("") != "" {
+		t.Error("a run with no part renders something")
+	}
+}
+
+func runs(items []Item) string {
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.RunID
+	}
+	return strings.Join(ids, ",")
 }

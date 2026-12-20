@@ -90,10 +90,13 @@ func (h *Host) recordInput(text string) {
 	}
 }
 
-// recordReply keeps home's answer as it streams.
+// recordReply keeps the answer of home, or of the run in front, as it
+// streams.
 func (h *Host) recordReply(text string) {
 	if h.homeInFront() {
-		h.home.log.Say(text)
+		h.home.log.Say("", text)
+	} else if run := h.workflowRun(); run != "" {
+		h.home.log.Say(run, text)
 	}
 }
 
