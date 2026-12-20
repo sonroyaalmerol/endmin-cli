@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/guide"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -15,7 +16,7 @@ import (
 // sent with its instructions but shown as typed.
 func TestTheUsersGuidanceReachesThePrimaryModel(t *testing.T) {
 	withOpsType(t)
-	answers := &selectAnswerer{prefix: trustYes}
+	answers := &selectAnswerer{prefix: guide.TrustYes}
 	var log eventLog
 	f := newFixture(t, func(opts *Options) {
 		opts.HasUI, opts.WorkflowType, opts.TypeChosen = true, "ops", true

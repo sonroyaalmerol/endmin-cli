@@ -6,7 +6,9 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -404,4 +406,121 @@ func (p *permSeen) has(callID string) bool {
 	defer p.mu.Unlock()
 	_, ok := p.callIDs[callID]
 	return ok
+}
+
+type Activity struct {
+	Busy           bool        `json:"busy"`
+	WaitingForUser bool        `json:"waitingForUser,omitempty"`
+	Doing          string      `json:"doing,omitempty"`
+	LastSign       time.Time   `json:"lastSign,omitzero"`
+	Usage          Usage       `json:"usage"`
+	Cache          Cache       `json:"cache"`
+	Models         ModelStatus `json:"models"`
+	Workflow       string      `json:"workflow,omitempty"`
+	Stage          string      `json:"stage,omitempty"`
+}
+
+func (a Activity) Quiet(now time.Time) time.Duration {
+	if !a.Busy || a.WaitingForUser || a.LastSign.IsZero() {
+		return 0
+	}
+	return max(now.Sub(a.LastSign), 0)
+}
+
+func (h *Host) Activity() Activity {
+	job := h.jobs.Pending()
+	activity := Activity{Busy: h.queue.Busy() || job != nil, LastSign: h.vitals.LastSign()}
+	activity.Models = h.modelStatus()
+	activity.Workflow = h.driver.TypeName()
+	activity.Stage = stageLabel(h.sess.stageInfo())
+	activity.Usage, activity.Cache = h.meter.Status(activity.Busy, time.Now())
+	activity.Usage.Window = h.contextWindow(activity.Models.Current)
+	if !activity.Busy {
+		return activity
+	}
+	activity.WaitingForUser = h.ui.waiting()
+	if job != nil {
+		activity.Doing = h.vitals.Doing()
+		if activity.Doing == "" {
+			activity.Doing = job.Tool
+		}
+	}
+	return activity
+}
+
+func (h *Host) WorkerAlive() { h.vitals.Sign() }
+
+func (r *Run) Activity() Activity {
+	activity := r.host.Activity()
+	if at := r.runtimeSigns.LastSign(); at.After(activity.LastSign) {
+		activity.LastSign = at
+	}
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed {
+		activity.Busy = false
+	}
+	return activity
+}
+
+const EventSessionStatus agent.EventType = "session_status"
+
+type Usage = telemetry.Usage
+type Cache = telemetry.Cache
+
+const statusEvery = 500 * time.Millisecond
+
+type statusSender struct {
+	mu      sync.Mutex
+	pending *time.Timer
+	cold    *time.Timer
+	last    time.Time
+	closed  bool
+}
+
+func (h *Host) statusChanged() {
+	s := &h.status
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.pending != nil {
+		return
+	}
+	wait := max(statusEvery-time.Since(s.last), 0)
+	s.pending = time.AfterFunc(wait, h.sendStatus)
+}
+
+func (h *Host) sendStatus() {
+	s := &h.status
+	s.mu.Lock()
+	s.pending = nil
+	s.last = time.Now()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return
+	}
+	h.emit(EventSessionStatus, h.SessionID(), h.Activity())
+	if expiry := h.meter.Expiry(); expiry.After(time.Now()) {
+		s.mu.Lock()
+		if !s.closed {
+			if s.cold != nil {
+				s.cold.Stop()
+			}
+			s.cold = time.AfterFunc(time.Until(expiry)+time.Second, h.statusChanged)
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (h *Host) stopStatus() {
+	s := &h.status
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for _, timer := range []*time.Timer{s.pending, s.cold} {
+		if timer != nil {
+			timer.Stop()
+		}
+	}
 }

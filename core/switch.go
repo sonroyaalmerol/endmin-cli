@@ -84,13 +84,13 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 	h.emitUserImages(images)
 	// The first session started before anyone could be asked; it has said
 	// nothing yet, so starting again costs nothing.
-	if h.settleTrust(ctx) {
+	if h.guide.SettleTrust(ctx) {
 		if _, err := h.NewSession(ctx, spec.NewSessionSpec{}); err != nil {
 			return err
 		}
 	}
 	skill := false
-	if prompt, ok := h.skillPrompt(text); ok {
+	if prompt, ok := h.guide.SkillPrompt(text); ok {
 		text, skill = prompt, true
 	}
 	// Settled before the classifier and the run store get the text, while the
@@ -133,7 +133,7 @@ func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) err
 		if h.sess.state().Live {
 			return ErrSwitchDuringRun
 		}
-		if h.jobs.pending() != nil {
+		if h.jobs.Pending() != nil {
 			return ErrSwitchDuringJob
 		}
 	}
@@ -236,7 +236,7 @@ func (h *Host) askSwitch(ctx context.Context, name string) error {
 		return nil
 	}
 	item := conversation.Item{SwitchTo: wt.Name}
-	if h.sess.state().Live || h.jobs.pending() != nil || !h.queue.IsIdle() {
+	if h.sess.state().Live || h.jobs.Pending() != nil || !h.queue.IsIdle() {
 		if !h.HasUI() {
 			return ErrSwitchDuringRun
 		}
@@ -402,7 +402,7 @@ func (h *Host) newDriver(wt adapter.Type) (adapter.Driver, error) {
 		AgentDir:  h.opts.AgentDir,
 		Models:    h.models,
 		Secrets:   h.opts.Secrets,
-		Guide:     h.guide,
+		Guide:     h.guide.Guide,
 		Setting:   h.opts.Setting,
 		Env:       h.opts.Env,
 		Registry:  h.opts.Registry,
@@ -411,7 +411,7 @@ func (h *Host) newDriver(wt adapter.Type) (adapter.Driver, error) {
 		ToModel:   h.toModel,
 		AgentLoop: h.runAgentLoop,
 		Metrics:   h.metrics,
-		Watch:     h.watchChanges,
+		Watch:     h.changes.Watch,
 		Previews:  h.opts.Previews,
 		GitHub:    h.opts.GitHub,
 		Events: func(kind string, data any) {

@@ -122,7 +122,7 @@ func TestWhatTheUserSaysIsFiledWhereTheDecisionModelPutsIt(t *testing.T) {
 	if !strings.Contains(l.asked[1], "One line, no co-author.") {
 		t.Fatalf("the writer does not know what is remembered: %s", l.asked[1])
 	}
-	if rules := h.memoryRules(); len(rules) != 1 || rules[0].rule.Content != "Conventional commits, no co-author." {
+	if rules := h.memoryRules(); len(rules) != 1 || rules[0].Rule.Content != "Conventional commits, no co-author." {
 		t.Fatalf("rules = %+v", rules)
 	}
 }
@@ -159,7 +159,7 @@ func TestMemoryWorksWithoutADecisionModel(t *testing.T) {
 	if err := h.learn(t.Context(), []string{"we use pnpm in this repo, not npm"}); err != nil {
 		t.Fatal(err)
 	}
-	if rules := h.memoryRules(); len(rules) != 1 || rules[0].scope != memory.ScopeRepo || rules[0].rule.Category != "workflow" {
+	if rules := h.memoryRules(); len(rules) != 1 || rules[0].Scope != memory.ScopeRepo || rules[0].Rule.Category != "workflow" {
 		t.Fatalf("rules = %+v", rules)
 	}
 }
@@ -170,7 +170,7 @@ func TestAClassifierThatWritesAnswersTheSameQuestions(t *testing.T) {
 	if err := h.learn(t.Context(), []string{"please keep it short with me"}); err != nil {
 		t.Fatal(err)
 	}
-	if rules := h.memoryRules(); len(rules) != 1 || rules[0].scope != memory.ScopeUser || rules[0].rule.Category != "workflow" {
+	if rules := h.memoryRules(); len(rules) != 1 || rules[0].Scope != memory.ScopeUser || rules[0].Rule.Category != "workflow" {
 		t.Fatalf("rules = %+v", rules)
 	}
 }

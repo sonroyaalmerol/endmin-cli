@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/away"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
@@ -84,7 +85,7 @@ func TestAwayThePrimaryModelAnswersWithinTheRiskLimit(t *testing.T) {
 		t.Fatalf("report = %s", report)
 	}
 	f.host.requestAway("everything")
-	f.desk.last(t, &f.desk.notices, awayUsage)
+	f.desk.last(t, &f.desk.notices, away.Usage)
 	if f.host.Away() {
 		t.Fatal("an unknown level turned it on")
 	}
@@ -120,7 +121,7 @@ func TestAwayDoesNotAnswerTheSameQuestionForEver(t *testing.T) {
 			answered++
 		}
 	}
-	if answered != awaySame || f.model.count() != awaySame {
+	if answered != away.Same || f.model.count() != away.Same {
 		t.Fatalf("answered %d times, asked %d", answered, f.model.count())
 	}
 	f.answer = "I would rather not say"
@@ -180,14 +181,14 @@ func TestAwayATurnThatEndsWithAQuestionGoesOn(t *testing.T) {
 	nudges := func() int {
 		n := 0
 		for _, prompt := range f.prompts() {
-			if strings.Contains(prompt, awayNudge) {
+			if strings.Contains(prompt, away.Nudge) {
 				n++
 			}
 		}
 		return n
 	}
-	testkit.WaitFor(t, 10*time.Second, func() bool { return nudges() == awayNudges && !f.host.queue.Busy() }, "the model to be told to go on")
-	if len(f.prompts()) != 1+awayNudges {
+	testkit.WaitFor(t, 10*time.Second, func() bool { return nudges() == away.Nudges && !f.host.queue.Busy() }, "the model to be told to go on")
+	if len(f.prompts()) != 1+away.Nudges {
 		t.Fatalf("prompts = %q", f.prompts())
 	}
 }
@@ -202,14 +203,6 @@ func TestAwayAnswersPermissionPrompts(t *testing.T) {
 	f.host.requestAway("medium")
 	if decision := f.host.decidePermission(t.Context(), request); decision.Verdict != agent.VerdictAllow {
 		t.Fatalf("decision = %+v", decision)
-	}
-}
-
-func TestEndsWithQuestion(t *testing.T) {
-	for text, want := range map[string]bool{"Done.": false, "Shall I?": true, "**Shall I?**\n": true, "Why? Because.": false, "": false} {
-		if endsWithQuestion(text) != want {
-			t.Errorf("%q: want %v", text, want)
-		}
 	}
 }
 
@@ -233,7 +226,7 @@ func TestComingBackIsNotedForTheNextPromptAndAnUndoneAbsenceSaysNothing(t *testi
 		t.Fatalf("notes = %q, want the absence", notes)
 	}
 	f.host.requestAway("off")
-	if notes := f.host.takeNotes(); !strings.Contains(notes, strings.TrimSpace(backNote)[:20]) {
+	if notes := f.host.takeNotes(); !strings.Contains(notes, strings.TrimSpace(away.BackNote)[:20]) {
 		t.Fatalf("notes = %q, want the return", notes)
 	}
 	if prompts := f.prompts(); len(prompts) != 0 {

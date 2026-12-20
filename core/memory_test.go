@@ -9,6 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -96,7 +97,7 @@ func TestNoStageTurnsMemoryOrBorrowedToolsOff(t *testing.T) {
 			if !slices.Contains(f.host.ActiveTools(), tool) {
 				t.Errorf("stage %d does not list %s", stage, tool)
 			}
-			result, err := (&bridgeHandler{host: f.host}).Call(t.Context(), tool, []byte(`{"name":"nothing-here","question":"q"}`), nil)
+			result, err := newBridgeHandler(f.host).Call(t.Context(), tool, []byte(`{"name":"nothing-here","question":"q"}`), nil)
 			if err != nil || strings.Contains(result.Text, "not active") || strings.Contains(result.Text, ErrPolicyReject.Error()) {
 				t.Errorf("stage %d refuses %s: %v %s", stage, tool, err, result.Text)
 			}
@@ -131,10 +132,10 @@ func TestBridgeMemoryReminderFiresOnce(t *testing.T) {
 		return result.Text
 	}
 	first := call()
-	if !strings.Contains(first, memoryReminderOpen) || !strings.Contains(first, "tests") {
+	if !strings.Contains(first, learning.ReminderOpen) || !strings.Contains(first, "tests") {
 		t.Fatalf("first read = %q, want the rule reminder", first)
 	}
-	if second := call(); strings.Contains(second, memoryReminderOpen) {
+	if second := call(); strings.Contains(second, learning.ReminderOpen) {
 		t.Fatalf("second read repeated the reminder: %q", second)
 	}
 }

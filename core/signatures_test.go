@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -104,7 +105,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 	h.SetActive(coding.StageTools(workflow.StageExecute))
 	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
 		t.Run(workflow.StageName(stage), func(t *testing.T) {
-			opts := agent.SessionOptions{McpServers: []acp.McpServer{h.bridge.stageServer(stage)}, SystemPrompt: bridgeGuidance.Text()}
+			opts := agent.SessionOptions{McpServers: []acp.McpServer{h.bridge.StageServer(stage)}, SystemPrompt: bridgeGuidance.Text()}
 			agy := h.sessionAttempt(opts, nil, "antigravity/gemini-4-hydrogen-low", "gemini-4-hydrogen-low", stage)
 			api := h.sessionAttempt(opts, &hostRuntime{key: "api"}, "zai/glm-5", "glm-5", stage)
 			other := h.sessionAttempt(opts, &hostRuntime{key: "acp"}, "acp/example", "example", stage)
@@ -115,7 +116,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 				t.Fatal("provider guidance leaked or displaced the common prompt")
 			}
 			server := agy.McpServers[0]
-			if server.Name != agyServerName(stage) || !strings.Contains(agy.SystemPrompt.String(), "ServerName: "+server.Name+".") {
+			if server.Name != policy.AgyServerName(stage) || !strings.Contains(agy.SystemPrompt.String(), "ServerName: "+server.Name+".") {
 				t.Fatal("AGY signature list points at the wrong server")
 			}
 			var dialer net.Dialer
@@ -149,7 +150,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 				}
 			}
 			for _, call := range []acp.ToolCallUpdate{{Name: "mcp_" + server.Name + "_read_file"}, {Name: "call_mcp_tool", RawInput: json.RawMessage(fmt.Sprintf(`{"ServerName":%q,"ToolName":"read_file"}`, server.Name))}} {
-				if name, ok := bridgeCall(call); !ok || name != "read_file" {
+				if name, ok := policy.BridgeCall(call, bridgeToolCatalog()); !ok || name != "read_file" {
 					t.Errorf("bridge call %s resolved to %q", call.Name, name)
 				}
 			}

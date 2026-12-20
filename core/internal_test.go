@@ -32,7 +32,7 @@ func (h *Host) governanceNotices() []string {
 }
 
 func (h *Host) policy() agent.PermissionPolicy {
-	return &StagePolicy{host: h, profile: h.opts.AgentProfile}
+	return h.stagePolicy(h.opts.AgentProfile)
 }
 
 func (h *Host) pending() int {

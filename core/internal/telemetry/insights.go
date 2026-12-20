@@ -1,4 +1,4 @@
-package core
+package telemetry
 
 import (
 	"cmp"
@@ -13,22 +13,50 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
-// The host records, beside the model calls, what the harness sees of the
-// model's work: each tool call with the model that made it, and what the
-// workflow said of it. metrics.BuildInsights reads them back across runs.
+type Recorder interface {
+	RecordEvent(ctx context.Context, rec metrics.HarnessEvent)
+	RecordToolCall(ctx context.Context, rec metrics.ToolRecord)
+	RecordRunInfo(ctx context.Context, rec metrics.RunInfo)
+}
 
-// liveScope is the run and stage the session works in at this moment.
-func (h *Host) liveScope() metrics.CallScope {
-	scope := metrics.CallScope{SessionID: h.SessionID()}
-	if marker, ok := h.StageMarker(); ok {
+type Host interface {
+	SessionID() string
+	StageMarker() (spec.Marker, bool)
+	Cwd() string
+	DriverContext() context.Context
+	WorkflowType() string
+	DesiredModel() string
+	Registry() *agent.BackendRegistry
+	APISession() bool
+	Recorder() Recorder
+	BridgeTools() policy.Tools
+}
+
+type Insights struct {
+	host      Host
+	native    nativeCalls
+	infoNoted sync.Map
+	infoOnce  sync.Once
+	info      metrics.RunInfo
+}
+
+func NewInsights(host Host) *Insights {
+	return &Insights{host: host}
+}
+
+func (i *Insights) LiveScope() metrics.CallScope {
+	scope := metrics.CallScope{SessionID: i.host.SessionID()}
+	if marker, ok := i.host.StageMarker(); ok {
 		scope.RunID = marker.ID
 		if workflow.ValidStage(marker.Stage) {
 			scope.Stage = workflow.Stages[marker.Stage].Name
@@ -37,23 +65,18 @@ func (h *Host) liveScope() metrics.CallScope {
 	return scope
 }
 
-// metricsCtx scopes ctx to the session, reading its run and stage at each
-// record, and notes the session's environment the first time.
-func (h *Host) metricsCtx(ctx context.Context) context.Context {
-	scope := h.liveScope()
-	h.noteRunInfo(scope)
-	return metrics.WithLiveScope(ctx, h.liveScope)
+func (i *Insights) MetricsCtx(ctx context.Context) context.Context {
+	scope := i.LiveScope()
+	i.noteRunInfo(scope)
+	return metrics.WithLiveScope(ctx, i.LiveScope)
 }
 
-func (h *Host) model() (string, string) {
-	return h.modelRef(h.sess.desiredModel())
+func (i *Insights) Model() (string, string) {
+	return i.ModelRef(i.host.DesiredModel())
 }
 
-// modelRef names a model by its provider and id as the registry resolves it,
-// so a bare agy id is filed under antigravity as an API model is under its
-// provider.
-func (h *Host) modelRef(model string) (string, string) {
-	if reg := h.opts.Registry; reg != nil {
+func (i *Insights) ModelRef(model string) (string, string) {
+	if reg := i.host.Registry(); reg != nil {
 		if _, ref, err := reg.Resolve(model); err == nil {
 			return ref.Provider, ref.ID
 		}
@@ -61,63 +84,52 @@ func (h *Host) modelRef(model string) (string, string) {
 	return metrics.SplitModelRef(model)
 }
 
-// recordEvent records what the harness observed of the session model's work.
-func (h *Host) recordEvent(kind, subject, detail string) {
-	provider, model := h.model()
-	h.metrics.RecordEvent(h.metricsCtx(h.driverCtx), metrics.HarnessEvent{
+func (i *Insights) RecordEvent(kind, subject, detail string) {
+	provider, model := i.Model()
+	i.host.Recorder().RecordEvent(i.MetricsCtx(i.host.DriverContext()), metrics.HarnessEvent{
 		Kind: kind, Subject: subject, Provider: provider, Model: model, Detail: detail,
 	})
 }
 
-// recordTool records one tool call of the session's model.
-func (h *Host) recordTool(name string, args []byte, failed bool, started time.Time, resultBytes int) {
-	provider, model := h.model()
+func (i *Insights) RecordTool(name string, args []byte, failed bool, started time.Time, resultBytes int) {
+	provider, model := i.Model()
 	status := metrics.ToolOK
 	if failed {
 		status = metrics.ToolError
 	}
-	h.metrics.RecordToolCall(h.metricsCtx(h.driverCtx), metrics.ToolRecord{
+	i.host.Recorder().RecordToolCall(i.MetricsCtx(i.host.DriverContext()), metrics.ToolRecord{
 		Name: name, Status: status, Duration: time.Since(started), ResultBytes: int64(resultBytes),
 		Provider: provider, Model: model, Skill: toolloop.SkillOf(name, args),
 	})
 }
 
-// recordWorkflowEvent turns what the workflow type says of a stage into the
-// events that rate the model that worked it.
-func (h *Host) recordWorkflowEvent(data any) {
+func (i *Insights) RecordWorkflowEvent(data any) {
 	switch d := data.(type) {
 	case coding.OutputAcceptedData:
-		h.recordEvent(metrics.EventHandoffAccepted, d.Outcome, "")
+		i.RecordEvent(metrics.EventHandoffAccepted, d.Outcome, "")
 	case coding.OutputRejectedData:
-		h.recordEvent(metrics.EventHandoffRejected, "", strings.Join(d.Violations, "; "))
+		i.RecordEvent(metrics.EventHandoffRejected, "", strings.Join(d.Violations, "; "))
 	case coding.VerdictData:
-		h.recordEvent(metrics.EventVerdict, d.Verdict, d.Reason)
+		i.RecordEvent(metrics.EventVerdict, d.Verdict, d.Reason)
 	case coding.CheckFinishedData:
 		subject := metrics.CheckPassed
 		if d.Failed > 0 || d.New > 0 {
 			subject = metrics.CheckFailed
 		}
-		h.recordEvent(metrics.EventCheck, subject, "")
+		i.RecordEvent(metrics.EventCheck, subject, "")
 	case coding.ScopeDriftData:
-		h.recordEvent(metrics.EventScopeDrift, d.Mode, d.Reason)
+		i.RecordEvent(metrics.EventScopeDrift, d.Mode, d.Reason)
 	}
 }
 
-// nativeCalls times the agent's own tool calls, which never pass the bridge,
-// from their first update to their last.
 type nativeCalls struct {
 	mu      sync.Mutex
 	started map[string]time.Time
 }
 
-// maxNativeCalls bounds the calls timed at once; a call whose end never came
-// is forgotten with the rest.
 const maxNativeCalls = 256
 
-// observeNativeCall records a tool call of an agent process, such as Claude
-// Code's own Bash, once it ends. API sessions record theirs themselves, and
-// the bridge records the calls made to it.
-func (h *Host) observeNativeCall(event agent.Event) {
+func (i *Insights) ObserveNativeCall(event agent.Event) {
 	if event.Type != agent.EventToolCall && event.Type != agent.EventToolCallUpdate {
 		return
 	}
@@ -125,10 +137,10 @@ func (h *Host) observeNativeCall(event agent.Event) {
 	if !ok || call.ToolCallID == "" || call.Kind == acp.ToolKindThink {
 		return
 	}
-	if _, bridge := bridgeCall(call); bridge || h.apiSession() {
+	if _, bridge := policy.BridgeCall(call, i.host.BridgeTools()); bridge || i.host.APISession() {
 		return
 	}
-	n := &h.native
+	n := &i.native
 	n.mu.Lock()
 	if n.started == nil || len(n.started) >= maxNativeCalls {
 		n.started = map[string]time.Time{}
@@ -146,53 +158,51 @@ func (h *Host) observeNativeCall(event agent.Event) {
 	if !done {
 		return
 	}
-	name, _ := canonicalCall(call)
+	name, _ := policy.CanonicalCall(call)
 	size := len(call.RawOutput)
 	for _, c := range call.Content {
 		if c.Content != nil {
 			size += len(c.Content.Text)
 		}
 	}
-	h.recordTool(cmp.Or(name, call.Title, string(call.Kind)), call.RawInput, call.Status == acp.ToolStatusFailed, started, size)
+	i.RecordTool(cmp.Or(name, call.Title, string(call.Kind)), call.RawInput, call.Status == acp.ToolStatusFailed, started, size)
 }
 
-// recordTurnEnd records why a turn of the session's model ended.
-func (h *Host) recordTurnEnd(event agent.Event) {
+func (i *Insights) RecordTurnEnd(event agent.Event) {
 	end, ok := event.Data.(agent.TurnEnd)
 	if !ok || end.StopReason == "" {
 		return
 	}
-	h.recordEvent(metrics.EventTurnEnd, string(end.StopReason), "")
+	i.RecordEvent(metrics.EventTurnEnd, string(end.StopReason), "")
 }
 
-// noteRunInfo records the environment once for each run and session.
-func (h *Host) noteRunInfo(scope metrics.CallScope) {
+func (i *Insights) noteRunInfo(scope metrics.CallScope) {
 	for _, unit := range []metrics.CallScope{{RunID: scope.RunID}, {SessionID: scope.SessionID}} {
 		key := unit.RunID + "|" + unit.SessionID
 		if key == "|" {
 			continue
 		}
-		if _, loaded := h.infoNoted.LoadOrStore(key, true); loaded {
+		if _, loaded := i.infoNoted.LoadOrStore(key, true); loaded {
 			continue
 		}
-		ctx := metrics.WithScope(context.WithoutCancel(h.driverCtx), unit)
-		h.metrics.RecordRunInfo(ctx, h.runInfo())
+		ctx := metrics.WithScope(context.WithoutCancel(i.host.DriverContext()), unit)
+		i.host.Recorder().RecordRunInfo(ctx, i.runInfo())
 	}
 }
 
-func (h *Host) runInfo() metrics.RunInfo {
-	h.infoOnce.Do(func() {
-		h.info = metrics.RunInfo{
+func (i *Insights) runInfo() metrics.RunInfo {
+	i.infoOnce.Do(func() {
+		i.info = metrics.RunInfo{
 			OS:        runtime.GOOS,
 			Arch:      runtime.GOARCH,
 			Shell:     filepath.Base(os.Getenv("SHELL")),
 			Version:   buildVersion(),
-			Project:   h.Cwd(),
-			Languages: detectLanguages(h.Cwd()),
+			Project:   i.host.Cwd(),
+			Languages: detectLanguages(i.host.Cwd()),
 		}
 	})
-	runMetadata := h.info
-	runMetadata.Workflow = h.driver.TypeName()
+	runMetadata := i.info
+	runMetadata.Workflow = i.host.WorkflowType()
 	return runMetadata
 }
 
@@ -203,12 +213,9 @@ func buildVersion() string {
 	return ""
 }
 
-// Language detection counts the files of the workspace by extension, so runs
-// can be compared by the languages they work in.
 const (
 	maxLanguageFiles = 20000
 	maxLanguages     = 3
-	// minLanguageShare is the share of the counted files a language needs.
 	minLanguageShare = 0.05
 )
 

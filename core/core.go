@@ -13,10 +13,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/quota"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
@@ -37,6 +38,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/github"
@@ -59,6 +61,17 @@ const (
 )
 
 const closeTimeout = 5 * time.Second
+
+const logErrorKey = "error"
+
+type RunInfo = runs.RunInfo
+type RunNotice = runs.RunNotice
+type StoredRun = runs.StoredRun
+
+const (
+	RunStarted = runs.RunStarted
+	RunClosed  = runs.RunClosed
+)
 
 type Task struct {
 	Text         string   `json:"text"`
@@ -122,30 +135,15 @@ type Core struct {
 
 	// quota caches each provider's quota report, so a footer refreshing
 	// after every turn does not run the provider's usage command each time.
-	quotaMu sync.Mutex
-	quota   map[string]quotaReport
+	quotaCache quota.Cache
 
 	metrics       *metrics.Collector
 	metricsStore  endminworkflow.Store
 	metricsOpened bool
 }
 
-// quotaTTL is how long a provider's quota report is reused.
-const quotaTTL = time.Minute
-
-type quotaReport struct {
-	groups  []agent.QuotaGroup
-	fetched time.Time
-}
-
-// Quota is the account quota a model draws from.
-type Quota struct {
-	Model   string
-	Group   string
-	Kind    agent.PlanKind
-	Buckets []agent.QuotaBucket
-	Balance *agent.Balance
-}
+type Quota = quota.Quota
+type ProviderQuota = quota.ProviderQuota
 
 // Quota reports the quota each model draws from. Models whose provider has
 // no quota, or that match no quota group, are left out; a provider that fails
@@ -159,42 +157,7 @@ func (c *Core) Quota(ctx context.Context, models []string, fresh bool) ([]Quota,
 	if err != nil {
 		return nil, err
 	}
-	registry := c.registry(cfg)
-	out := make([]Quota, 0, len(models))
-	var errs []error
-	for _, model := range models {
-		backend, ref, err := registry.Resolve(model)
-		if err != nil {
-			continue
-		}
-		source, ok := backend.(agent.QuotaSource)
-		if !ok {
-			continue
-		}
-		groups, err := c.quotaGroups(ctx, backend.Name(), source, fresh)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if group, ok := agent.QuotaFor(groups, ref.ID); ok {
-			out = append(out, Quota{Model: model, Group: backend.Name() + "/" + group.Name, Kind: group.Kind, Buckets: group.Buckets, Balance: group.Balance})
-		}
-	}
-	return out, errors.Join(errs...)
-}
-
-func (c *Core) quotaGroups(ctx context.Context, provider string, source agent.QuotaSource, fresh bool) ([]agent.QuotaGroup, error) {
-	report, err := c.quotaReport(ctx, provider, c.quotaAccount(provider), source, fresh)
-	return report.groups, err
-}
-
-// ProviderQuota is what one account of a provider has left.
-type ProviderQuota struct {
-	Groups []agent.QuotaGroup
-	// Fetched is when the provider was asked.
-	Fetched time.Time
-	// Reported says whether the provider can report quota at all.
-	Reported bool
+	return quota.ForModels(ctx, models, fresh, c.registry(cfg), c.quotaAccount, &c.quotaCache)
 }
 
 // ProviderQuota asks a provider what an account has left; an empty account
@@ -207,45 +170,7 @@ func (c *Core) ProviderQuota(ctx context.Context, provider, account string, fres
 	if err != nil {
 		return ProviderQuota{}, err
 	}
-	backend, ok := c.registry(cfg).Backend(provider)
-	if !ok {
-		return ProviderQuota{}, nil
-	}
-	source, ok := backend.(agent.QuotaSource)
-	if !ok {
-		return ProviderQuota{}, nil
-	}
-	if account == "" {
-		account = c.quotaAccount(provider)
-	}
-	report, err := c.quotaReport(ctx, provider, account, source, fresh)
-	return ProviderQuota{Groups: report.groups, Fetched: report.fetched, Reported: err != nil || len(report.groups) > 0}, err
-}
-
-func (c *Core) quotaReport(ctx context.Context, provider, account string, source agent.QuotaSource, fresh bool) (quotaReport, error) {
-	key := provider + "/" + account
-	if account == "" {
-		key = provider + "/" + settings.DefaultAccount
-	}
-	c.quotaMu.Lock()
-	report, ok := c.quota[key]
-	c.quotaMu.Unlock()
-	if ok && !fresh && time.Since(report.fetched) < quotaTTL {
-		return report, nil
-	}
-	// Providers are asked side by side; the lock guards only the cache.
-	groups, err := source.Quota(llm.WithAccount(ctx, provider, account))
-	if err != nil {
-		return quotaReport{}, err
-	}
-	c.quotaMu.Lock()
-	defer c.quotaMu.Unlock()
-	if c.quota == nil {
-		c.quota = map[string]quotaReport{}
-	}
-	report = quotaReport{groups: groups, fetched: time.Now()}
-	c.quota[key] = report
-	return report, nil
+	return quota.ForProvider(ctx, provider, account, fresh, c.registry(cfg), c.quotaAccount, &c.quotaCache)
 }
 
 func (c *Core) quotaAccount(provider string) string {
@@ -254,14 +179,7 @@ func (c *Core) quotaAccount(provider string) string {
 	if !ok {
 		return choice
 	}
-	accounts, err := source.Accounts(provider)
-	if err != nil || len(accounts) == 0 {
-		return choice
-	}
-	if choice != "" && slices.Contains(accounts, choice) {
-		return choice
-	}
-	return accounts[0]
+	return quota.Account(choice, source, provider)
 }
 
 func (c *Core) accountChoice(provider string) string {
@@ -345,19 +263,7 @@ type Run struct {
 	effort       string
 	info         RunInfo
 	title        string
-
-	// histMu orders recording and publishing, so Attach misses nothing.
-	// log keeps the run on disk; unkept are the events published before it
-	// did.
-	log          *runLog
-	metaDirty    atomic.Bool
-	unkept       []Event
-	histMu       sync.Mutex
-	history      []Event
-	historyBytes int
-	stretch      []byte
-	seq          uint64
-	lastActive   time.Time
+	history      runs.History
 
 	wg sync.WaitGroup
 
@@ -414,7 +320,7 @@ func New(opts ...Option) (*Core, error) {
 	if cfg.settings != nil {
 		model, err := cfg.settings.MigrateLegacyDefaultModel()
 		if err != nil {
-			cfg.logger.Warn("settings: migrate default.model", "error", err)
+			cfg.logger.Warn("settings: migrate default.model", logErrorKey, err)
 		} else if model != "" {
 			cfg.logger.Info("settings: migrated default.model into roles.primary", "model", model)
 		}
@@ -533,7 +439,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		run.id = restore.meta.ID
 		run.info = restore.meta.Info
 		run.title = restore.meta.Title
-		run.seed(restore.history)
+		run.history.Seed(restore.history)
 	}
 	cleanup := func(cause error) error {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
@@ -577,7 +483,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		}
 		startedMu.Unlock()
 		if err := r.attachRuntime(runCtx, rt); err != nil {
-			c.opts.logger.Warn("core: attach runtime", "run", r.id, "error", err)
+			c.opts.logger.Warn("core: attach runtime", "run", r.id, logErrorKey, err)
 		}
 	})
 	hostOpts := Options{
@@ -637,7 +543,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	}
 	run.host = host
 	rm.setScope(host.liveScope)
-	run.waits = toolbridge.NewWaitFold(host.jobs.wasIssued, isWait)
+	run.waits = toolbridge.NewWaitFold(host.jobs.WasIssued, isWait)
 	// The run now exists: from here on runtimes attach as they start, and the
 	// ones already started while workflow.New was opening its first session are
 	// attached now.
@@ -662,7 +568,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	c.mu.Unlock()
 	if c.opts.runStore {
 		if err := run.keep(task.Pin); err != nil {
-			c.opts.logger.Warn("core: keep a run", "run", run.id, "error", err)
+			c.opts.logger.Warn("core: keep a run", "run", run.id, logErrorKey, err)
 		}
 	}
 	c.notices.Publish(RunNotice{Type: RunStarted, RunID: run.id})
@@ -1377,19 +1283,7 @@ func (r *Run) publish(event Event) {
 	for _, ext := range r.core.opts.extensions {
 		ext.OnEvent(event)
 	}
-	r.histMu.Lock()
-	r.seq++
-	event.Seq = r.seq
-	if kept, ok := replayed(event); ok {
-		r.record(kept)
-		if r.log != nil {
-			r.log.pending = append(r.log.pending, kept)
-		} else if r.core.opts.runStore {
-			r.unkept = append(r.unkept, kept)
-		}
-	}
-	r.bus.Publish(event)
-	r.histMu.Unlock()
+	r.history.Publish(event, r.bus, r.core.opts.runStore)
 }
 
 func (r *Run) markFailed() {
@@ -1442,15 +1336,199 @@ func (e *ErrPrimaryModel) Error() string {
 	return msg
 }
 
-type Event struct {
-	RunID     string    `json:"runId"`
-	Type      string    `json:"type"`
-	SessionID string    `json:"sessionId,omitempty"`
-	Time      time.Time `json:"time"`
-	Data      any       `json:"data,omitempty"`
-	// Seq counts the run's events from 1. A gap tells a subscriber it lost
-	// events, which it gets back by attaching again.
-	Seq uint64 `json:"seq,omitempty"`
+type Event = runs.Event
+
+func WithRunStore() Option {
+	return func(o *options) { o.runStore = true }
+}
+
+var errNoRunStore = fmt.Errorf("%w: runs are not kept; see WithRunStore", ErrNotFound)
+
+func (c *Core) WatchRuns() *pubsub.Subscription[RunNotice] {
+	return c.notices.Subscribe()
+}
+
+func (r *Run) Info() RunInfo {
+	return r.info
+}
+
+func (r *Run) Attach() ([]Event, *pubsub.Subscription[Event]) {
+	return r.history.Attach(r.bus)
+}
+
+func (r *Run) keep(pin string) error {
+	log, err := runs.OpenLog(r.core.opts.agentDir, r.id, pin, r.core.opts.logger)
+	if err != nil {
+		return err
+	}
+	log.SetMeta(func() runs.Meta { return r.meta(log) })
+	r.history.StartLog(log)
+	r.wg.Go(func() { r.flushing(log) })
+	return nil
+}
+
+func (r *Run) flushing(log *runs.RunLog) {
+	ticker := time.NewTicker(runs.FlushEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			if err := r.flush(log, true); err != nil {
+				r.core.opts.logger.Warn("core: keep a run", "run", r.id, logErrorKey, err)
+			}
+		case <-log.Stopped():
+			return
+		}
+	}
+}
+
+func (r *Run) flush(log *runs.RunLog, live bool) error {
+	return log.Flush(&r.history, live)
+}
+
+func (r *Run) meta(log *runs.RunLog) runs.Meta {
+	meta := runs.Meta{ID: r.id, Info: r.info, Title: r.Title(), Pin: log.Pin()}
+	if r.host != nil {
+		state := r.host.State()
+		meta.Model, meta.Effort = state.Model, state.Effort
+		meta.Checkpoint = r.Checkpoint()
+		meta.Busy = r.Activity().Busy
+	}
+	return meta
+}
+
+func (r *Run) unkeep(live bool) error {
+	log := r.history.CurrentLog()
+	if log == nil {
+		return nil
+	}
+	return log.Close(&r.history, live)
+}
+
+func (r *Run) Title() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.title
+}
+
+func (r *Run) SetTitle(title string) {
+	title = strings.TrimSpace(title)
+	r.mu.Lock()
+	changed := r.title != title
+	r.title = title
+	r.mu.Unlock()
+	if changed {
+		r.history.MarkMetaDirty()
+	}
+}
+
+func (r *Run) LastActive() time.Time {
+	return r.history.LastActive(r.info.Started)
+}
+
+func (c *Core) runDir(id string) (string, error) {
+	dir, err := runs.RunDir(c.opts.agentDir, id)
+	if err != nil {
+		return "", fmt.Errorf("%w: run %q", ErrNotFound, id)
+	}
+	return dir, nil
+}
+
+func (c *Core) StoredRuns() ([]StoredRun, error) {
+	if !c.opts.runStore {
+		return nil, nil
+	}
+	return runs.StoredRuns(c.opts.agentDir)
+}
+
+func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
+	if !c.opts.runStore {
+		return nil, errNoRunStore
+	}
+	c.restoreMu.Lock()
+	defer c.restoreMu.Unlock()
+	if run, err := c.Run(id); err == nil {
+		return run, nil
+	}
+	dir, err := c.runDir(id)
+	if err != nil {
+		return nil, err
+	}
+	meta, err := runs.ReadMeta(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: run %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	history, err := runs.ReadEvents(dir)
+	if err != nil {
+		return nil, err
+	}
+	cp := meta.Checkpoint
+	task := Task{
+		Cwd:          meta.Info.Cwd,
+		AddDirs:      meta.Info.AddDirs,
+		Model:        meta.Model,
+		Pin:          meta.Pin,
+		Effort:       meta.Effort,
+		WorkflowType: cp.WorkflowType,
+		Interactive:  true,
+		Resume: &Resume{
+			SessionID:    cp.SessionID,
+			Entries:      cp.Entries,
+			Interrupted:  meta.Busy,
+			WorkflowType: cp.WorkflowType,
+		},
+	}
+	return c.startRun(ctx, task, &restoring{meta: meta, history: history})
+}
+
+func (c *Core) RestoreLive(ctx context.Context) ([]*Run, error) {
+	stored, err := c.StoredRuns()
+	if err != nil {
+		return nil, err
+	}
+	var runs []*Run
+	var errs error
+	for _, kept := range stored {
+		if !kept.Live {
+			continue
+		}
+		run, err := c.Restore(ctx, kept.ID)
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("run %s: %w", kept.ID, err))
+			continue
+		}
+		runs = append(runs, run)
+	}
+	return runs, errs
+}
+
+func (c *Core) ForgetRun(id string) error {
+	if _, err := c.Run(id); err == nil {
+		return fmt.Errorf("run %s is going on; close it first", id)
+	}
+	dir, err := c.runDir(id)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
+type restoring struct {
+	meta    runs.Meta
+	history runs.HistoryRead
+}
+
+func (c *Core) tidyKeptRuns(now time.Time, keep time.Duration) (int, error) {
+	if !c.opts.runStore || keep <= 0 {
+		return 0, nil
+	}
+	return runs.TidyKeptRuns(c.opts.agentDir, now, keep, func(id string) bool {
+		_, err := c.Run(id)
+		return err == nil
+	})
 }
 
 type Extension interface {
@@ -1727,3 +1805,11 @@ func (e entrySet) CustomEntries(customType string) []json.RawMessage {
 	}
 	return out
 }
+
+func init() {
+	prompt.Tools(WaitToolName, TodoToolName)
+	prompt.Tools(WorkspaceToolNames...)
+	prompt.Tools(PassthroughToolNames...)
+}
+
+var bridgeGuidance = prompt.New("core/bridgeGuidance", `Batch independent reads. For a pending job, call {{tool "worker_wait"}} with its ID until it finishes. Ask via {{tool "ask_user"}}. If nobody can answer, proceed on the safest assumption and record it.`)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
@@ -48,8 +49,8 @@ func TestActivityNamesTheStepAWorkerIsOn(t *testing.T) {
 	if h.Activity().Busy {
 		t.Fatal("a worker without a tool call that runs it makes the session busy")
 	}
-	job := &bridgeJob{id: "j", tool: "discover_worker"}
-	h.jobs.add(job)
+	job := toolbridge.NewJob("j", "discover_worker", nil)
+	h.jobs.Add(job)
 	expect := func(want string) {
 		t.Helper()
 		if activity := h.Activity(); !activity.Busy || activity.Doing != want || activity.LastSign.IsZero() {
@@ -64,7 +65,7 @@ func TestActivityNamesTheStepAWorkerIsOn(t *testing.T) {
 	expect("Scout a: scout_read")
 	step("a", toolloop.LoopEvent{}, true)
 	expect("discover_worker")
-	h.jobs.remove("j")
+	h.jobs.Remove("j")
 	if h.Activity().Busy {
 		t.Fatal("busy after the tool call ended")
 	}

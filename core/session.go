@@ -11,8 +11,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
@@ -104,8 +110,8 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 	options := agent.SessionOptions{
 		Cwd:          h.opts.Cwd,
 		AddDirs:      h.sessionDirs(),
-		McpServers:   []acp.McpServer{h.bridge.stageServer(toolStage)},
-		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.primaryGuidance(), prompt.Content(h.carriedFor(live))), nil),
+		McpServers:   []acp.McpServer{h.bridge.StageServer(toolStage)},
+		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.guide.Primary(), prompt.Content(h.carriedFor(live))), nil),
 		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
 	}
@@ -204,7 +210,7 @@ func (h *Host) sessionAttempt(options agent.SessionOptions, hr *hostRuntime, mod
 	options.McpServers = slices.Clone(options.McpServers)
 	for i := range options.McpServers {
 		if options.McpServers[i].Name == BridgeServerURL {
-			options.McpServers[i].Name = agyServerName(stage)
+			options.McpServers[i].Name = policy.AgyServerName(stage)
 		}
 	}
 	options.SystemPrompt = prompt.Join(options.SystemPrompt, h.agyNotesFor(hr, model, stage))
@@ -550,7 +556,7 @@ func (h *Host) agyNotesFor(hr *hostRuntime, model string, stage int) prompt.Text
 	if !isAgyRuntime(hr, model) {
 		return prompt.Text{}
 	}
-	return toolbridge.Signatures(agyServerName(stage), h.bridge.forStage(stage).Tools())
+	return toolbridge.Signatures(policy.AgyServerName(stage), h.bridge.ForStage(stage).Tools())
 }
 
 // isAgyRuntime reports whether a session on model served by hr runs on agy. The
@@ -566,4 +572,133 @@ func isAgyRuntime(hr *hostRuntime, model string) bool {
 func isCommandText(text string) bool {
 	_, _, ok := parseCommand(text)
 	return ok
+}
+
+func (h *Host) completeWithAgent(ctx context.Context, key string, req spec.CompleteRequest) (spec.CompleteResponse, error) {
+	var prompt base.TextBuffer
+	for i, message := range req.Messages {
+		if i > 0 {
+			prompt.Add("\n\n")
+		}
+		if message.Role == "assistant" {
+			prompt.Add("You answered before:\n")
+		}
+		prompt.Add(message.Content)
+	}
+	if req.ResponseFormat != nil && len(req.ResponseFormat.Schema) > 0 {
+		prompt.Add("\n\nThe answer is only one JSON object of this schema, without code fences:\n")
+		prompt.Add(string(req.ResponseFormat.Schema))
+	}
+	text, err := h.askAgent(ctx, key, req.Reasoning, req.SystemPrompt, prompt.String())
+	if err != nil {
+		return spec.CompleteResponse{}, err
+	}
+	return completionResponse(llm.ChatResponse{Content: strings.TrimSpace(text), FinishReason: "stop"}), nil
+}
+
+func (h *Host) askAgent(ctx context.Context, key, effort string, system prompt.Text, prompt string) (string, error) {
+	if spec.IsAntigravity(key) {
+		output, err := h.runAgentLoop(ctx, key, &toolloop.Loop{
+			Client: h.client(), Stage: spec.StageBrief, SystemPrompt: system,
+			Prompt:    prompt + "\n\nHand the answer in as the markdown of the report, with outcome advance, and nothing else in it.",
+			Workspace: os.TempDir(), Builtins: []string{}, Effort: effort,
+		})
+		return output.Markdown, err
+	}
+	if h.opts.Registry == nil {
+		return "", fmt.Errorf("%w: %s", ErrUnsupported, key)
+	}
+	backend, ref, err := h.opts.Registry.Resolve(key)
+	if err != nil {
+		return "", err
+	}
+	if backend.Kind() != agent.KindACP {
+		return "", fmt.Errorf("%w: %s", ErrUnsupported, key)
+	}
+	dir, err := os.MkdirTemp("", "endmin-ask-")
+	if err != nil {
+		return "", err
+	}
+	result, err := backend.ExecuteWorker(ctx, agent.WorkerRequest{Model: ref.ID, Prompt: system.String() + "\n\n" + prompt + "\n\nAnswer directly, without using any tool.", Cwd: dir, ReadOnly: true, Effort: effort, Gate: h.toModel})
+	return result.Text, errors.Join(err, os.RemoveAll(dir))
+}
+
+func (h *Host) agentModel(ref spec.ModelRef) (string, bool) {
+	key := ref.Provider + "/" + ref.ID
+	if ref.Provider == spec.DriverProvider {
+		if strings.Contains(ref.ID, "/") {
+			key = ref.ID
+		}
+	}
+	if spec.IsAntigravity(key) {
+		return key, true
+	}
+	name, _, _ := strings.Cut(key, "/")
+	provider, known := h.models().Provider(name)
+	return key, known && provider.TransportKind() == spec.ProviderKindACP
+}
+
+func (h *Host) openHindsight() {
+	if h.opts.AgentDir == "" {
+		return
+	}
+	e, err := hindsight.Open(h.opts.AgentDir, h.memRepo.ID)
+	if err != nil {
+		h.log.Warn("workflow: open hindsight rules; learned tool-call rules are unavailable", "error", err)
+		return
+	}
+	h.hind = e
+}
+
+func (h *Host) hindsightEngine() *hindsight.Engine {
+	if h.hind == nil || h.models().HindsightConfig().Mode == spec.GateOff {
+		return nil
+	}
+	return h.hind
+}
+
+type ToolImagesData = runs.ToolImagesData
+type ImageData = runs.ImageData
+type UserImagesData = runs.UserImagesData
+
+func (h *Host) emitUserImages(images []llm.Image) {
+	if len(images) > 0 {
+		h.emit(EventUserImages, h.SessionID(), UserImagesData{Images: toolImages("", images).Images})
+	}
+}
+
+func toolImages(tool string, images []llm.Image) ToolImagesData {
+	out := ToolImagesData{Tool: tool, Images: make([]ImageData, len(images))}
+	for i, img := range images {
+		out.Images[i] = ImageData{MediaType: img.MediaType, Data: img.Base64()}
+	}
+	return out
+}
+
+func (h *Host) promptBlocks(ctx context.Context, text string, images []llm.Image) []acp.ContentBlock {
+	blocks := []acp.ContentBlock{acp.TextBlock(text)}
+	if len(images) == 0 {
+		return blocks
+	}
+	if h.agentSeesImages() {
+		for _, img := range images {
+			blocks = append(blocks, acp.ContentBlock{Type: "image", MimeType: img.MediaType, Data: img.Base64()})
+		}
+		return blocks
+	}
+	client := h.client()
+	notes := make([]string, 0, len(images))
+	for i, img := range images {
+		notes = append(notes, fmt.Sprintf("[Image %d: %s]", i+1, client.Describe(ctx, img, "The user's message: "+text)))
+	}
+	blocks[0] = acp.TextBlock(strings.TrimSpace(text + "\n" + strings.Join(notes, "\n")))
+	return blocks
+}
+
+func (h *Host) agentSeesImages() bool {
+	hr := h.activeRuntime()
+	if hr == nil || hr.runtime() == nil {
+		return false
+	}
+	return hr.runtime().Info().AgentCapabilities.PromptCapabilities.Image
 }

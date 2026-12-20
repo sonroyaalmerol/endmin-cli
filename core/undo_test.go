@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/undo"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -170,11 +171,7 @@ func TestUndoPutsBackWhatTheModelChangedAndTellsIt(t *testing.T) {
 	f.desk.last(t, &f.desk.shown, "Undo what was changed for “change the greeting”")
 	f.desk.yes = true
 	testkit.WaitFor(t, 10*time.Second, func() bool {
-		if !f.host.changes.asking.TryLock() {
-			return false
-		}
-		f.host.changes.asking.Unlock()
-		return true
+		return f.host.changes.Idle()
 	}, "the question to close")
 	if f.read("a.txt") != "model\n" {
 		t.Fatal("it undid although the user said no")
@@ -208,7 +205,7 @@ func TestUndoPutsBackWhatTheModelChangedAndTellsIt(t *testing.T) {
 func TestUndoWaitsForTheTurnAndSaysWhenThereIsNothing(t *testing.T) {
 	f := newUndoFixture(t)
 	f.command(CmdUndo)
-	f.desk.last(t, &f.desk.notices, undoWords.nothing)
+	f.desk.last(t, &f.desk.notices, undo.NothingToUndo)
 	f.turn("work", func(call func(tool, args string)) {
 		f.command(CmdUndo)
 		f.desk.last(t, &f.desk.notices, "waits until the files are at rest")

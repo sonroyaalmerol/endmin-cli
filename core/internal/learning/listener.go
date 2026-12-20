@@ -1,4 +1,3 @@
-// Package learning collects requests that may guide future sessions.
 package learning
 
 import (

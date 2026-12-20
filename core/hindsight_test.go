@@ -48,7 +48,7 @@ func seedHindsightRule(t *testing.T, f *hostFixture, tool, mainArg, hint, action
 
 func readFileViaBridge(t *testing.T, host *Host, path string) mcp.Result {
 	t.Helper()
-	result, err := (&bridgeHandler{host: host}).Call(t.Context(), "read_file", json.RawMessage(`{"path":"`+path+`"}`), nil)
+	result, err := newBridgeHandler(host).Call(t.Context(), "read_file", json.RawMessage(`{"path":"`+path+`"}`), nil)
 	if err != nil {
 		t.Fatalf("read_file call: %v", err)
 	}

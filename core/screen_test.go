@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
@@ -377,7 +379,7 @@ func (leaky) Call(_ context.Context, _ string, _ json.RawMessage, progress func(
 
 func TestEverythingAToolCallReturnsIsScreened(t *testing.T) {
 	f, _ := screened(t, nil, hideOne)
-	tools := &gatedTools{Handler: leaky{}, gate: f.host.toModel, patience: f.host.callBudgetValue}
+	tools := toolbridge.NewGated(leaky{}, f.host.toModel, f.host.callBudgetValue)
 	var progress string
 	result, err := tools.Call(t.Context(), "x", nil, func(text string) { progress = text })
 	for what, got := range map[string]string{"progress": progress, "result": result.Text, "error": err.Error()} {

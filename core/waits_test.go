@@ -21,15 +21,15 @@ func toolEvent(id, name, status, input, text string) agent.Event {
 }
 
 func pendingText(job string) string {
-	return fmt.Sprintf(jobPendingFmt, "implement_worker", job, defaultCallBudget, 1, 8, WaitToolName, job, jobBlocksAll)
+	return fmt.Sprintf(toolbridge.JobPendingFmt, "implement_worker", job, defaultCallBudget, 1, 8, WaitToolName, job, toolbridge.JobBlocksAll)
 }
 
 func TestWaitingForAWorkerIsPartOfTheCallThatStartedIt(t *testing.T) {
-	var table jobTable
+	var table toolbridge.JobTable
 	for _, id := range []string{"job-a", "job-b"} {
-		table.add(&bridgeJob{id: id})
+		table.Add(toolbridge.NewJob(id, "", nil))
 	}
-	f := toolbridge.NewWaitFold(table.wasIssued, isWait)
+	f := toolbridge.NewWaitFold(table.WasIssued, isWait)
 	for n, step := range []struct {
 		event  agent.Event
 		id     string // of the call shown; empty for nothing shown

@@ -5,23 +5,43 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+)
+
+const (
+	WaitToolName       = toolbridge.WaitToolName
+	BridgeTokenEnv     = toolbridge.TokenEnv
+	defaultCallBudget  = 150 * time.Second
+	defaultMaxJobWaits = 8
+	endedTurnCalls     = 3
+	endedTurnText      = "Your handoff is saved and this stage is over. End your turn now with a short reply: nothing else runs in this stage."
 )
 
 func (h *Host) All() []string {
@@ -274,8 +294,8 @@ func todoTool(h *Host) toolloop.Tool {
 	}
 }
 
-func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args json.RawMessage) (mcp.Result, error) {
-	host := b.host
+func (a bridgeHost) CallPassthrough(ctx context.Context, name string, args json.RawMessage, decide toolbridge.DecideFunc) (mcp.Result, error) {
+	host := a.h
 	if host.toolKnown(name) && !host.toolActive(name) {
 		return mcp.Result{IsError: true, Text: host.inactiveTool(name)}, nil
 	}
@@ -283,7 +303,7 @@ func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args j
 	if err != nil {
 		return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := b.decide(ctx, name, input)
+	block, rewritten := decide(ctx, name, input)
 	if block != nil && block.Block {
 		return mcp.Result{IsError: true, Text: block.Reason}, nil
 	}
@@ -476,7 +496,7 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	if !ok {
 		return workspaceSet{}, toolloop.ErrNoWorkspace
 	}
-	path := inputPath(input)
+	path := policy.InputPath(input)
 	if path == "" {
 		return set, nil
 	}
@@ -546,7 +566,7 @@ func (h *Host) outsideReadable(resolved string) bool {
 // hasRelativePath says whether input has a relative path workspaceParams
 // would change.
 func hasRelativePath(input map[string]any) bool {
-	for _, key := range inputPathKeys {
+	for _, key := range policy.InputPathKeys {
 		if value, ok := input[key].(string); ok && value != "" && !filepath.IsAbs(value) {
 			return true
 		}
@@ -557,7 +577,7 @@ func hasRelativePath(input map[string]any) bool {
 func workspaceParams(input map[string]any, root string) map[string]any {
 	params := make(map[string]any, len(input))
 	maps.Copy(params, input)
-	for _, key := range inputPathKeys {
+	for _, key := range policy.InputPathKeys {
 		value, ok := params[key].(string)
 		if !ok || value == "" || filepath.IsAbs(value) {
 			continue
@@ -568,17 +588,11 @@ func workspaceParams(input map[string]any, root string) map[string]any {
 }
 
 func workspaceCanonical(name string) string {
-	switch name {
-	case toolloop.ListToolName, toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName:
-		return toolloop.ReadToolName
-	case toolloop.EditFileToolName:
-		return toolloop.EditToolName
-	}
-	return name
+	return policy.WorkspaceCanonical(name)
 }
 
-func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args json.RawMessage) (mcp.Result, error) {
-	host := b.host
+func (a bridgeHost) CallWorkspace(ctx context.Context, name string, args json.RawMessage, decide toolbridge.DecideFunc) (mcp.Result, error) {
+	host := a.h
 	if !host.toolActive(workspaceCanonical(name)) {
 		return mcp.Result{IsError: true, Text: host.inactiveTool(name)}, nil
 	}
@@ -586,7 +600,7 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if err != nil {
 		return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := b.decide(ctx, workspaceCanonical(name), input)
+	block, rewritten := decide(ctx, workspaceCanonical(name), input)
 	if block != nil && block.Block {
 		return mcp.Result{IsError: true, Text: block.Reason}, nil
 	}
@@ -623,7 +637,7 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
 	note := ""
-	done := host.watchModel(ctx, name, params, &note)
+	done := host.changes.WatchModel(ctx, name, params, &note)
 	text, images, err := tool.Call(ctx, params)
 	done()
 	if err != nil {
@@ -652,3 +666,221 @@ func (h *Host) checkToolCollision() error {
 	}
 	return nil
 }
+
+func newBridge(ctx context.Context, host *Host, name string, tools mcp.Handler) (*toolbridge.Bridge, error) {
+	return toolbridge.NewBridge(ctx, bridgeHost{h: host}, name, tools)
+}
+
+func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, stdout io.Writer) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
+	return toolbridge.RunBridge(ctx, socketPath, token, stdin, stdout)
+}
+
+func newBridgeHandler(h *Host) *toolbridge.Handler {
+	return toolbridge.NewHandler(bridgeHost{h: h})
+}
+
+func (h *Host) toolHandler() mcp.Handler {
+	return toolbridge.NewGated(newBridgeHandler(h), h.toModel, h.callBudgetValue)
+}
+
+func (h *Host) fit(result mcp.Result) mcp.Result {
+	if len(result.Text) <= workflow.ReadMorePartBytes || h.profileFor(h.SessionID()) == nil {
+		return result
+	}
+	result.Text = h.pages.Keep(result.Text)
+	return result
+}
+
+func (h *Host) callBudgetValue() time.Duration {
+	if h.callBudget > 0 {
+		return h.callBudget
+	}
+	return defaultCallBudget
+}
+
+func (h *Host) maxJobWaitsValue() int {
+	if h.maxJobWaits > 0 {
+		return h.maxJobWaits
+	}
+	return defaultMaxJobWaits
+}
+
+func (h *Host) cancelJobs() {
+	h.jobs.CancelAll()
+}
+
+func (h *Host) pastEnd() (string, bool) {
+	ended, calls := h.queue.PastEnd()
+	if !ended {
+		return "", false
+	}
+	if calls >= endedTurnCalls {
+		h.spawn(h.cancelTurn)
+	}
+	return endedTurnText, true
+}
+
+func isWait(call acp.ToolCallUpdate) bool {
+	if call.Name == WaitToolName || call.Title == WaitToolName {
+		return true
+	}
+	tool, bridged := policy.BridgeCall(call, bridgeToolCatalog())
+	return bridged && tool == WaitToolName
+}
+
+type bridgeHost struct {
+	h *Host
+}
+
+func (a bridgeHost) Log() *slog.Logger { return a.h.log }
+
+func (a bridgeHost) BridgeCommand() (string, []string, []string) {
+	command := a.h.opts.BridgeCommand
+	return command.Path, command.Args, command.Env
+}
+
+func (a bridgeHost) EmitBridgeReject(reason string) {
+	a.h.emit(EventBridgeReject, "", map[string]any{"reason": reason})
+}
+
+func (a bridgeHost) EmitToolImages(tool string, images []llm.Image) {
+	a.h.emit(EventToolImages, a.h.SessionID(), toolImages(tool, images))
+}
+
+func (a bridgeHost) Ledger() *edit.Ledger { return a.h.files.Load() }
+
+func (a bridgeHost) Hindsight() *hindsight.Engine { return a.h.hindsightEngine() }
+
+func (a bridgeHost) Hook(ctx context.Context, event, name string, args json.RawMessage, failed bool) error {
+	return a.h.hook(ctx, event, name, args, failed)
+}
+
+func (a bridgeHost) APISession() bool { return a.h.apiSession() }
+
+func (a bridgeHost) RecordTool(name string, args []byte, failed bool, started time.Time, resultBytes int) {
+	a.h.recordTool(name, args, failed, started, resultBytes)
+}
+
+func (a bridgeHost) MemoryReminder(tool string, args json.RawMessage) string {
+	return a.h.memoryReminder(a.h.agentSession(), tool, args)
+}
+
+func (a bridgeHost) Fit(result mcp.Result) mcp.Result { return a.h.fit(result) }
+
+func (a bridgeHost) Describe() adapter.Description { return a.h.describe() }
+
+func (a bridgeHost) DriverTools() []string { return a.h.driver.Tools() }
+
+func (a bridgeHost) DriverBorrows(name string) bool { return a.h.driver.Borrows(name) }
+
+func (a bridgeHost) DriverOnToolCall(ctx context.Context, name string, input map[string]any) (*workflow.Block, map[string]any) {
+	return a.h.driver.OnToolCall(ctx, adapter.ToolCallEvent{ToolName: name, Input: input})
+}
+
+func (a bridgeHost) DriverExecute(ctx context.Context, name, id string, params json.RawMessage, progress func(string)) (adapter.ToolResult, error) {
+	return a.h.driver.Execute(ctx, name, id, params, progress)
+}
+
+func (a bridgeHost) WorkspaceTools() []toolloop.Tool {
+	set, ok := a.h.cwdWorkspace()
+	if !ok {
+		return nil
+	}
+	return set.tools
+}
+
+func (a bridgeHost) WorkspaceCallable(name string) bool { return workspaceCallable(name) }
+
+func (a bridgeHost) PassthroughTools() map[string]toolloop.Tool { return a.h.passthrough }
+
+func (a bridgeHost) PassthroughCallable(name string) bool {
+	return slices.Contains(PassthroughToolNames, name)
+}
+
+func (a bridgeHost) ExternalToolSpecs() []mcp.Tool {
+	tools := a.h.harness.Tools()
+	specs := make([]mcp.Tool, 0, len(tools))
+	for _, ext := range tools {
+		specs = append(specs, ext.Spec)
+	}
+	return specs
+}
+
+func (a bridgeHost) ExternalCall(ctx context.Context, name string, args json.RawMessage) (mcp.Result, bool, error) {
+	for _, ext := range a.h.harness.Tools() {
+		if ext.Spec.Name == name {
+			callCtx, cancel := context.WithTimeout(ctx, a.h.callBudgetValue())
+			defer cancel()
+			result, err := ext.Conn.CallTool(callCtx, ext.Remote, args)
+			return result, true, err
+		}
+	}
+	return mcp.Result{}, false, nil
+}
+
+func (a bridgeHost) ToolKnown(name string) bool { return a.h.toolKnown(name) }
+
+func (a bridgeHost) ToolActive(name string) bool { return a.h.toolActive(name) }
+
+func (a bridgeHost) InactiveTool(name string) string { return a.h.inactiveTool(name) }
+
+func (a bridgeHost) ToolParallel(name string) bool {
+	if workspaceCallable(name) {
+		set, ok := a.h.cwdWorkspace()
+		return ok && set.index[name].Parallel
+	}
+	if tool, ok := a.h.passthrough[name]; ok {
+		return tool.Parallel
+	}
+	return a.h.driver.RunsParallel(name)
+}
+
+func (a bridgeHost) EagerTools() []string { return eagerToolNames }
+
+func (a bridgeHost) BridgeToolNames() []string { return BridgeToolNames() }
+
+func (a bridgeHost) RecordPolicyBlock(name, reason string) {
+	a.h.recordEvent(metrics.EventPolicyBlock, name, reason)
+}
+
+func (a bridgeHost) Jobs() *toolbridge.JobTable { return &a.h.jobs }
+
+func (a bridgeHost) CallBudget() time.Duration { return a.h.callBudgetValue() }
+
+func (a bridgeHost) MaxJobWaits() int { return a.h.maxJobWaitsValue() }
+
+func (a bridgeHost) NewID() string { return a.h.NewID() }
+
+func (a bridgeHost) Spawn(fn func()) bool { return a.h.spawn(fn) }
+
+func (a bridgeHost) VitalSign() { a.h.vitals.Sign() }
+
+func (a bridgeHost) JobContext(ctx context.Context) (context.Context, context.CancelFunc, func() bool) {
+	jobCtx, cancel := context.WithCancel(basepkg.WithProgramGetter(context.WithoutCancel(ctx), a.h.getProgram))
+	stop := func() bool { return false }
+	if a.h.driverCtx != nil {
+		stop = context.AfterFunc(a.h.driverCtx, cancel)
+	}
+	return jobCtx, cancel, stop
+}
+
+func (a bridgeHost) WatchModel(ctx context.Context, tool string, args json.RawMessage, note *string) func() {
+	return a.h.changes.WatchModel(ctx, tool, args, note)
+}
+
+func (a bridgeHost) Gate() *modelio.Gate { return a.h.toModel }
+
+func (a bridgeHost) Steered() <-chan struct{} { return a.h.queue.Steered() }
+
+func (a bridgeHost) SetTerminate() { a.h.queue.SetTerminate() }
+
+func (a bridgeHost) TakeSteering(sessionID string) []string { return a.h.takeSteering(sessionID) }
+
+func (a bridgeHost) TakeTyped(sessionID string) []string { return a.h.takeTyped(sessionID) }
+
+func (a bridgeHost) SessionID() string { return a.h.SessionID() }
+
+func (a bridgeHost) PastEnd() (string, bool) { return a.h.pastEnd() }

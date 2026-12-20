@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,17 +17,17 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
-func slowJob(h *Host, id string, release <-chan struct{}) *bridgeJob {
+func slowJob(h *Host, id string, release <-chan struct{}) *toolbridge.Job {
 	ctx, cancel := context.WithCancel(context.Background())
-	job := &bridgeJob{id: id, tool: "implement_worker", cancel: cancel, done: make(chan struct{})}
-	h.jobs.add(job)
+	job := toolbridge.NewJob(id, "implement_worker", cancel)
+	h.jobs.Add(job)
 	go func() {
-		defer close(job.done)
+		defer close(job.Done)
 		select {
 		case <-release:
-			job.out = jobOutcome{text: "implemented"}
+			job.Out = toolbridge.JobOutcome{Text: "implemented"}
 		case <-ctx.Done():
-			job.out = jobOutcome{err: ctx.Err()}
+			job.Out = toolbridge.JobOutcome{Err: ctx.Err()}
 		}
 	}()
 	return job
@@ -38,10 +37,10 @@ func TestBridgeJobWaitLimitCancelsJob(t *testing.T) {
 	f := newFixture(t, nil)
 	f.host.callBudget = 5 * time.Millisecond
 	f.host.maxJobWaits = 2
-	handler := &bridgeHandler{host: f.host}
+	handler := newBridgeHandler(f.host)
 	job := slowJob(f.host, "job-limit", make(chan struct{}))
 
-	first, err := handler.await(context.Background(), job)
+	first, err := handler.Await(context.Background(), job)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,18 +57,15 @@ func TestBridgeJobWaitLimitCancelsJob(t *testing.T) {
 	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
 	select {
-	case <-job.done:
+	case <-job.Done:
 	case <-timer.C:
 		t.Fatal("job kept running after the wait limit")
 	}
-	if job.out.err == nil {
+	if job.Out.Err == nil {
 		t.Fatal("job did not observe context cancellation")
 	}
-	f.host.jobs.mu.Lock()
-	pending := len(f.host.jobs.jobs)
-	f.host.jobs.mu.Unlock()
-	if pending != 0 || f.host.jobs.pending() != nil {
-		t.Fatalf("jobs remain tracked after the wait limit: %d", pending)
+	if f.host.jobs.Get("job-limit") != nil || f.host.jobs.Pending() != nil {
+		t.Fatal("jobs remain tracked after the wait limit")
 	}
 }
 
@@ -79,18 +75,18 @@ func TestBridgeJobAtWorkIsNotGivenUp(t *testing.T) {
 	f := newFixture(t, nil)
 	f.host.callBudget = 5 * time.Millisecond
 	f.host.maxJobWaits = 2
-	handler := &bridgeHandler{host: f.host}
+	handler := newBridgeHandler(f.host)
 	job := slowJob(f.host, "job-busy", make(chan struct{}))
 	for i := range 4 {
-		job.progress("edited a file")
-		res, err := handler.await(context.Background(), job)
+		job.Progress("edited a file")
+		res, err := handler.Await(context.Background(), job)
 		if err != nil || res.IsError {
 			t.Fatalf("wait %d gave up a job at work: %+v %v", i+1, res, err)
 		}
 	}
 	for range 4 {
-		job.progress("still editing")
-		res, err := handler.await(context.Background(), job)
+		job.Progress("still editing")
+		res, err := handler.Await(context.Background(), job)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,11 +100,11 @@ func TestBridgeJobAtWorkIsNotGivenUp(t *testing.T) {
 func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	f := newFixture(t, nil)
 	f.host.callBudget = 20 * time.Millisecond
-	handler := &bridgeHandler{host: f.host}
+	handler := newBridgeHandler(f.host)
 	release := make(chan struct{})
 	job := slowJob(f.host, "job-1", release)
 
-	res, err := handler.await(context.Background(), job)
+	res, err := handler.Await(context.Background(), job)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +112,7 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 		t.Fatalf("pending result = %+v", res)
 	}
 	select {
-	case <-job.done:
+	case <-job.Done:
 		t.Fatal("job stopped when the call budget expired")
 	default:
 	}
@@ -138,7 +134,7 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	if done.IsError || done.Text != "implemented" {
 		t.Fatalf("wait result = %+v", done)
 	}
-	if f.host.jobs.get("job-1") != nil {
+	if f.host.jobs.Get("job-1") != nil {
 		t.Fatal("finished job still tracked")
 	}
 	again, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-1"}`), nil)
@@ -153,21 +149,21 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 func TestBridgeJobCancelledWithCall(t *testing.T) {
 	f := newFixture(t, nil)
 	f.host.callBudget = time.Minute
-	handler := &bridgeHandler{host: f.host}
+	handler := newBridgeHandler(f.host)
 	job := slowJob(f.host, "job-2", make(chan struct{}))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := handler.await(ctx, job); !errors.Is(err, context.Canceled) {
+	if _, err := handler.Await(ctx, job); !errors.Is(err, context.Canceled) {
 		t.Fatalf("await err = %v, want canceled", err)
 	}
 	firstTimer := time.NewTimer(time.Second)
 	defer firstTimer.Stop()
 	select {
-	case <-job.done:
+	case <-job.Done:
 	case <-firstTimer.C:
 		t.Fatal("job kept running after its call was cancelled")
 	}
-	if f.host.jobs.get("job-2") != nil {
+	if f.host.jobs.Get("job-2") != nil {
 		t.Fatal("cancelled job still tracked")
 	}
 }
@@ -179,11 +175,11 @@ func TestBridgeJobsCancelledAtTurnEnd(t *testing.T) {
 	secondTimer := time.NewTimer(time.Second)
 	defer secondTimer.Stop()
 	select {
-	case <-job.done:
+	case <-job.Done:
 	case <-secondTimer.C:
 		t.Fatal("job outlived the turn")
 	}
-	if f.host.jobs.pending() != nil {
+	if f.host.jobs.Pending() != nil {
 		t.Fatal("jobs remain after the turn ended")
 	}
 }
@@ -194,7 +190,7 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 	f := newFixture(t, nil)
 	stopDriver(t, f.host)
 	f.host.callBudget = time.Minute
-	handler := &bridgeHandler{host: f.host}
+	handler := newBridgeHandler(f.host)
 	session, err := f.host.sess.currentSession()
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +202,7 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 
 	results := make(chan string, 1)
 	go func() {
-		res, err := handler.await(context.Background(), job)
+		res, err := handler.Await(context.Background(), job)
 		if err != nil {
 			results <- err.Error()
 			return
@@ -224,13 +220,13 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 	case <-timer.C:
 		t.Fatal("the waiting call did not wake for the steer message")
 	}
-	if f.host.jobs.get("job-steer") == nil {
+	if f.host.jobs.Get("job-steer") == nil {
 		t.Fatal("the job must keep running after the agent is told about the message")
 	}
 
 	f.host.sendInput("also add a test", spec.SendOpts{DeliverAs: DeliverAsSteer}, true)
 	close(release)
-	<-job.done
+	<-job.Done
 	done, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-steer"}`), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -242,59 +238,30 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 
 func TestReadsMayJoinARunningReadButNotAChange(t *testing.T) {
 	f := newFixture(t, nil)
-	handler := &bridgeHandler{host: f.host}
+	handler := newBridgeHandler(f.host)
 	if !handler.Parallel(toolloop.ReadFileToolName) || handler.Parallel(toolloop.BashToolName) || handler.Parallel(toolloop.EditFileToolName) || handler.Parallel(AskUserToolName) || !handler.Parallel(WaitToolName) {
 		t.Fatal("only tools that read may overlap")
 	}
 	release := make(chan struct{})
 	defer close(release)
 	job := slowJob(f.host, "reading", release)
-	job.parallel = true
-	if _, busy := handler.busy(toolloop.ReadFileToolName); busy {
+	job.Parallel = true
+	if _, busy := handler.Busy(toolloop.ReadFileToolName); busy {
 		t.Fatal("a read had to wait for another read")
 	}
-	if _, busy := handler.busy(toolloop.BashToolName); !busy {
+	if _, busy := handler.Busy(toolloop.BashToolName); !busy {
 		t.Fatal("bash ran beside a read")
 	}
 	slowJob(f.host, "changing", release)
-	if _, busy := handler.busy(toolloop.ReadFileToolName); !busy {
+	if _, busy := handler.Busy(toolloop.ReadFileToolName); !busy {
 		t.Fatal("a read ran beside a change")
-	}
-}
-
-func TestJobTableKeepsOnlyRecentIssuedIDs(t *testing.T) {
-	var table jobTable
-	for i := range issuedMax + 1 {
-		table.add(&bridgeJob{id: fmt.Sprintf("job-%d", i)})
-	}
-	if len(table.issued) > issuedMax || len(table.order) > issuedMax {
-		t.Fatalf("issued ids kept %d in the map and %d in order, want at most %d", len(table.issued), len(table.order), issuedMax)
-	}
-	if newest := fmt.Sprintf("job-%d", issuedMax); !table.wasIssued(newest) {
-		t.Fatalf("newest id %s is not issued", newest)
-	}
-	if table.wasIssued("job-0") {
-		t.Fatalf("oldest id job-0 is still issued after %d newer ids", issuedMax)
-	}
-}
-
-func TestJobTableKeepsARepeatedIDIssued(t *testing.T) {
-	var table jobTable
-	for range issuedMax + 1 {
-		table.add(&bridgeJob{id: "job-0"})
-	}
-	if !table.wasIssued("job-0") {
-		t.Fatalf("job-0 is not issued after %d adds of the same id", issuedMax+1)
-	}
-	if len(table.order) != 1 {
-		t.Fatalf("order holds %d entries for one id, want 1", len(table.order))
 	}
 }
 
 func TestAStageDoesNotEndBeforeItHeardWhatTheUserWrote(t *testing.T) {
 	f := newFixture(t, nil)
 	stopDriver(t, f.host)
-	handler := &bridgeHandler{host: f.host}
+	handler := newBridgeHandler(f.host)
 	session, err := f.host.sess.currentSession()
 	if err != nil {
 		t.Fatal(err)
@@ -318,23 +285,23 @@ func TestAStageDoesNotEndBeforeItHeardWhatTheUserWrote(t *testing.T) {
 
 func TestBackgroundJobAnswersAtOnceAndLeavesReadsFree(t *testing.T) {
 	f := newFixture(t, nil)
-	handler := &bridgeHandler{host: f.host}
+	handler := newBridgeHandler(f.host)
 	release := make(chan struct{})
 	job := slowJob(f.host, "scout-1", release)
-	job.tool = coding.ToolDiscoverWorkerName
-	job.parallel = true
+	job.Tool = coding.ToolDiscoverWorkerName
+	job.Parallel = true
 
-	notice := handler.detach(job)
+	notice := handler.Detach(job)
 	if notice.IsError || !strings.Contains(notice.Text, `{"job":"scout-1"}`) {
 		t.Fatalf("notice = %+v, want how to wait for scout-1", notice)
 	}
 	if m := toolbridge.JobID(notice.Text); m != "scout-1" {
 		t.Fatalf("the event fold finds job %v in %q, want scout-1", m, notice.Text)
 	}
-	if _, busy := handler.busy(toolloop.ReadFileToolName); busy {
+	if _, busy := handler.Busy(toolloop.ReadFileToolName); busy {
 		t.Fatal("a read had to wait for a background scout")
 	}
-	if _, busy := handler.busy(coding.ToolImplementWorkerName); !busy {
+	if _, busy := handler.Busy(coding.ToolImplementWorkerName); !busy {
 		t.Fatal("a change ran beside a background scout")
 	}
 
@@ -359,8 +326,8 @@ func TestDiscoverWorkerMayRunInTheBackground(t *testing.T) {
 		if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := schema.Properties[backgroundParam]; !ok {
-			t.Fatalf("%s does not declare %s", tool.Name, backgroundParam)
+		if _, ok := schema.Properties[toolbridge.BackgroundParam]; !ok {
+			t.Fatalf("%s does not declare %s", tool.Name, toolbridge.BackgroundParam)
 		}
 		if tool.ExecutionMode != adapter.ExecutionParallel {
 			t.Fatalf("%s runs %q, want parallel: it only reads", tool.Name, tool.ExecutionMode)

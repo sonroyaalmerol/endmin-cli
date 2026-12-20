@@ -151,7 +151,7 @@ func TestAskUserCancelled(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	result, err := (&bridgeHandler{host: f.host}).Call(ctx, AskUserToolName, []byte(`{"question":"anyone?"}`), nil)
+	result, err := newBridgeHandler(f.host).Call(ctx, AskUserToolName, []byte(`{"question":"anyone?"}`), nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
@@ -285,7 +285,7 @@ func TestBridgeToolSurface(t *testing.T) {
 			t.Fatalf("bridge tools %v lack the engine tool %q", want, name)
 		}
 	}
-	handler := &bridgeHandler{host: f.host}
+	handler := newBridgeHandler(f.host)
 	names := func() []string {
 		out := make([]string, 0, len(want))
 		for _, tool := range handler.Tools() {
@@ -499,7 +499,7 @@ func TestNewRequiresCwdWorkspaceWithAgentProfile(t *testing.T) {
 
 func TestOpsDoesNotOfferToolsItRefuses(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.WorkflowType = ops.Name })
-	handler := &bridgeHandler{host: f.host}
+	handler := newBridgeHandler(f.host)
 	var names []string
 	for _, tool := range handler.Tools() {
 		names = append(names, tool.Name)
@@ -589,7 +589,7 @@ func TestBridgeLoadsOnlyTheHotToolsEagerly(t *testing.T) {
 	f := newFixture(t, nil)
 	var eager []string
 	eagerBytes := 0
-	for _, tool := range (&bridgeHandler{host: f.host}).Tools() {
+	for _, tool := range newBridgeHandler(f.host).Tools() {
 		if !tool.Meta.AlwaysLoad {
 			continue
 		}

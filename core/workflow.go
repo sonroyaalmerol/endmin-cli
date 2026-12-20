@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,15 +10,22 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/away"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/guide"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/harness"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/undo"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
@@ -33,7 +39,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
@@ -43,6 +48,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -59,12 +66,23 @@ const (
 	defaultUITimeout = time.Hour
 	defaultTimeout   = 30 * time.Second
 
-	BridgeTokenEnv   = "ENDMIN_BRIDGE_TOKEN"
-	BridgeServerURL  = "workflow"
-	BridgeSocketArg  = "--socket"
+	BridgeServerURL  = policy.BridgeServerURL
+	BridgeSocketArg  = toolbridge.SocketArg
 	BridgeSubcommand = "mcp-bridge"
 
 	ProviderName = "Antigravity"
+)
+
+const (
+	CmdAway      = away.Cmd
+	CmdMemory    = learning.CmdMemory
+	LearnSetting = learning.LearnSetting
+	uiSelect     = "select"
+)
+
+type (
+	StagePolicy     = policy.StagePolicy
+	PolicyViolation = policy.PolicyViolation
 )
 
 var (
@@ -73,10 +91,10 @@ var (
 	ErrEmptyTask     = errors.New("the task must not be empty")
 	ErrUnsupported   = errors.New("workflow: model completion and API keys are not available; agy runs the model")
 	ErrUIRequest     = errors.New("workflow: ui request not found")
-	ErrBridgeToken   = errors.New("workflow: bridge token mismatch")
-	ErrUnknownTool   = errors.New("workflow: unknown bridge tool")
+	ErrBridgeToken   = toolbridge.ErrBridgeToken
+	ErrUnknownTool   = toolbridge.ErrUnknownTool
 	ErrInactiveTool  = errors.New("workflow: tool is not active in the current stage")
-	ErrPolicyReject  = errors.New("workflow: the stage policy rejected the call")
+	ErrPolicyReject  = policy.ErrPolicyReject
 	ErrSessionAbsent = errors.New("workflow: no agent session is open")
 	ErrAgentDirPath  = errors.New("workflow: the path is inside the harness agent directory")
 	ErrNoWorkspace   = errors.New("workflow: the cwd workspace tools are unavailable; the custom agent cannot advertise them")
@@ -236,11 +254,18 @@ type uiAnswer struct {
 	byModel bool
 }
 
+type request struct{ id, text string }
+
+func (h *Host) setRequest(text string) {
+	h.lastRequest.Store(&request{id: h.NewID(), text: text})
+	h.listener.Hear(text)
+}
+
 type Host struct {
 	// lastModels is the last model config read; see models.
 	lastModels atomic.Pointer[spec.ModelConfig]
 
-	harness      harness
+	harness      harness.Harness
 	pages        toolbridge.Pages
 	asked        questions
 	runtimesMu   sync.Mutex
@@ -265,12 +290,7 @@ type Host struct {
 	metrics       *metrics.Collector
 	metricsStore  endminworkflow.Store
 	metricsOpened bool
-	// native times the agent's own tool calls; see observeNativeCall.
-	native nativeCalls
-	// infoNoted are the runs and sessions whose environment was recorded.
-	infoNoted sync.Map
-	infoOnce  sync.Once
-	info      metrics.RunInfo
+	insights      *telemetry.Insights
 
 	// dirsMu guards the directories and workspace tools, which follow the
 	// add_dirs and shell guard settings; see workspaceSets.
@@ -308,34 +328,25 @@ type Host struct {
 	mem      *memory.Store
 	memOwned bool
 	memRepo  memory.RepoIdentity
-	memMu    sync.Mutex
-	track    memoryTrack
+	learner  *learning.Memory
 	// hind holds the learned tool-call rules of this repository.
 	hind *hindsight.Engine
-	// consolidating holds at most one background consolidation pass at a time.
-	consolidating bool
 
 	passthrough map[string]toolloop.Tool
 
-	bridge *bridge
-	jobs   jobTable
+	bridge *toolbridge.Bridge
+	jobs   toolbridge.JobTable
 	// reviewing is set while /secrets is open.
 	reviewing atomic.Bool
 	// programs remembers what the user was asked to install.
 	programs programRequests
 	// attached is what the user attached to messages by reference.
 	attached conversation.Files
-	// instructing is set while /instructions is open.
-	instructing atomic.Bool
-	// installingSkills is set while /skills works.
-	installingSkills atomic.Bool
-	// recalling is set while /memory is open.
-	recalling atomic.Bool
-	listener  learning.Listener
+	listener learning.Listener
 	// files is what the session's model saw of the files.
 	files atomic.Pointer[edit.Ledger]
 	// guide is the user's guidance for every model of the session.
-	guide *guidance.Guide
+	guide *guide.Session
 	// agyCache, cwdOnce and cwdResolved keep paths that tool calls check
 	// against, resolved once.
 	agyCache    atomic.Pointer[agyReadDirs]
@@ -348,10 +359,8 @@ type Host struct {
 	// lastRequest is what the user last asked for, to carry into another
 	// workflow type.
 	lastRequest atomic.Pointer[request]
-	// Only the queue loop sends skill hints, once per request and session.
-	skillHintRequest, skillHintSession string
-	changes                            changeLog
-	away                               away
+	changes     *undo.ChangeLog
+	away        away.State
 	// notes are for the model to read before its next prompt.
 	notesMu sync.Mutex
 	notes   string
@@ -409,7 +418,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		return nil, err
 	}
 	opts.AgentDir = agentDir
-	hc, err := readHarness(os.Getenv("ENDMIN_HARNESS"))
+	hc, err := harness.Read(os.Getenv("ENDMIN_HARNESS"))
 	if err != nil {
 		return nil, fmt.Errorf("harness configuration: %w", err)
 	}
@@ -469,6 +478,9 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		now:           time.Now,
 		accounts:      maps.Clone(opts.Accounts),
 	}
+	host.changes = undo.NewChangeLog(undoAdapter{h: host})
+	host.learner = learning.NewMemory(learningAdapter{h: host})
+	host.insights = telemetry.NewInsights(insightsHost{h: host})
 	host.vault = newVault(host)
 	host.toModel = modelio.NewGate(append([]modelio.Middleware{host.vault}, opts.ToModel...)...)
 	host.openMetrics()
@@ -480,7 +492,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if err := host.openMemory(ctx); err != nil {
 		return nil, err
 	}
-	host.guide = newGuide(host)
+	host.guide = guide.New(guideAdapter{h: host}, host.mem, host.opts.AgentDir, host.opts.Cwd, host.opts.Skills)
 	conversation.SweepPasted(host.log)
 	if opts.AgentProfile != nil {
 		if _, ok := host.cwdWorkspace(); !ok {
@@ -495,12 +507,12 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	started := false
 	defer func() {
 		if !started {
-			if closeErr := host.harness.close(); closeErr != nil {
+			if closeErr := host.harness.Close(); closeErr != nil {
 				host.log.Warn("close MCP servers", "error", closeErr)
 			}
 		}
 	}()
-	if err := host.openHarness(ctx, hc); err != nil {
+	if err := host.harness.Open(ctx, host.opts.Cwd, host.opts.Env, hc); err != nil {
 		return nil, err
 	}
 	host.bridge, err = newBridge(ctx, host, BridgeServerURL, host.toolHandler())
@@ -509,12 +521,12 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	}
 	driver, err := host.newDriver(wt)
 	if err != nil {
-		return nil, errors.Join(err, host.bridge.close(ctx))
+		return nil, errors.Join(err, host.bridge.Close(ctx))
 	}
 	host.useType(wt, driver)
 	host.emitWorkflow()
 	if err := host.checkToolCollision(); err != nil {
-		return nil, errors.Join(err, host.bridge.close(ctx), host.driver.Close())
+		return nil, errors.Join(err, host.bridge.Close(ctx), host.driver.Close())
 	}
 	if rt != nil {
 		host.attach(rt, opts.AgentProfile)
@@ -530,7 +542,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	reattached := false
 	if _, err := host.NewSession(ctx, sessionSpec); err != nil {
 		if sessionSpec.ResumeID == "" {
-			return nil, errors.Join(err, host.bridge.close(ctx))
+			return nil, errors.Join(err, host.bridge.Close(ctx))
 		}
 		host.log.Warn("workflow: resume the agent session", "error", err)
 		sessionSpec.ResumeID = ""
@@ -540,7 +552,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		// one opened here would be replaced at once.
 		if !host.driver.RestartsOnResume() {
 			if _, err := host.NewSession(ctx, sessionSpec); err != nil {
-				return nil, errors.Join(err, host.bridge.close(ctx))
+				return nil, errors.Join(err, host.bridge.Close(ctx))
 			}
 		}
 	} else if sessionSpec.ResumeID != "" {
@@ -680,7 +692,7 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 	}
 	if name, _, ok := parseCommand(text); ok && (name == CmdUndo || name == CmdRedo || name == CmdChanges) {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
-		h.requestChange(name)
+		h.changes.RequestChange(name)
 		return nil
 	}
 	if name, ok := workflowAsked(text); ok {
@@ -694,11 +706,11 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
 		switch name {
 		case CmdSkills:
-			h.requestSkills(args)
+			h.guide.RequestSkills(args)
 		case CmdSecrets:
 			h.requestSecrets()
 		case CmdInstructions:
-			h.requestInstructions()
+			h.guide.RequestInstructions()
 		case CmdMemory:
 			h.requestMemory()
 		default:
@@ -727,7 +739,7 @@ func (h *Host) deliverInput(ctx context.Context, text, deliverAs string) {
 
 func (h *Host) deliverInputWith(ctx context.Context, text string, images []llm.Image, deliverAs string) {
 	h.setRequest(text)
-	if prompt, ok := h.skillPrompt(text); ok {
+	if prompt, ok := h.guide.SkillPrompt(text); ok {
 		h.queue.RecordSent(prompt)
 		if h.queue.Push(conversation.Item{Text: prompt, Shown: text, Images: images, User: true, FollowUp: deliverAs != DeliverAsSteer, Steer: deliverAs == DeliverAsSteer}) {
 			h.emitQueue()
@@ -923,7 +935,7 @@ func (h *Host) Close(ctx context.Context) error {
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
 	if h.bridge != nil {
-		err = errors.Join(err, h.bridge.close(ctx))
+		err = errors.Join(err, h.bridge.Close(ctx))
 	}
 	if h.driver != nil {
 		err = errors.Join(err, h.driver.Close())
@@ -943,7 +955,7 @@ func (h *Host) Close(ctx context.Context) error {
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
 	// The agent is gone, so nothing can read what was attached any more.
-	err = errors.Join(err, h.closeRuntimes(ctx), h.attached.Close(), h.harness.close(), h.hook(ctx, "SessionEnd", "", nil, false))
+	err = errors.Join(err, h.closeRuntimes(ctx), h.attached.Close(), h.harness.Close(), h.hook(ctx, "SessionEnd", "", nil, false))
 	if h.mem != nil && h.memOwned {
 		err = errors.Join(err, h.mem.Close())
 	}
@@ -1132,11 +1144,11 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	original := text
 	h.said.Asked(original)
 	defer h.said.Answered()
-	text = h.takeNotes() + h.withSkillHint(session.ID(), text)
+	text = h.takeNotes() + h.guide.WithSkillHint(session.ID(), text)
 	if h.nativeTools() {
-		defer h.watchChanges(ctx, "", nil)()
+		defer h.changes.Watch(ctx, "", nil)()
 	} else {
-		h.prepareChanges(ctx)
+		h.changes.Prepare(ctx)
 	}
 	h.beginPrompt(session)
 	if h.queue.TakeAborted() {
@@ -1444,18 +1456,7 @@ func (h *Host) permissionSeen(callID string) bool {
 }
 
 func decodeInput(raw json.RawMessage) (map[string]any, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return map[string]any{}, nil
-	}
-	var input map[string]any
-	if err := base.Unmarshal(trimmed, &input); err != nil {
-		return nil, err
-	}
-	if input == nil {
-		return map[string]any{}, nil
-	}
-	return input, nil
+	return policy.DecodeInput(raw)
 }
 
 func Commands() []string {
@@ -1512,7 +1513,7 @@ const (
 	EventUIResolved     agent.EventType = "ui_resolved"
 	EventQueueUpdate    agent.EventType = "queue_update"
 	EventQueueRestored  agent.EventType = "queue_restored"
-	EventUserMessage    agent.EventType = "user_message"
+	EventUserMessage    agent.EventType = runs.EventUserMessage
 	EventOutputRejected agent.EventType = coding.EventOutputRejected
 	EventOutputAccepted agent.EventType = coding.EventOutputAccepted
 	EventVerdict        agent.EventType = coding.EventVerdict
@@ -1558,28 +1559,9 @@ func (h *Host) resumeRun(ctx context.Context) error {
 	return nil
 }
 
-type Entry struct {
-	Type string          `json:"type"`
-	Data json.RawMessage `json:"data"`
-}
-
-type Resume struct {
-	SessionID    string  `json:"sessionId"`
-	Entries      []Entry `json:"entries"`
-	Interrupted  bool    `json:"interrupted"`
-	WorkflowType string  `json:"workflowType,omitempty"`
-}
-
-type Checkpoint struct {
-	SessionID     string  `json:"sessionId"`
-	WorkflowRunID string  `json:"workflowRunId,omitempty"`
-	Stage         int     `json:"stage"`
-	Live          bool    `json:"live"`
-	Model         string  `json:"model,omitempty"`
-	Effort        string  `json:"effort,omitempty"`
-	Entries       []Entry `json:"entries,omitempty"`
-	WorkflowType  string  `json:"workflowType,omitempty"`
-}
+type Entry = runs.Entry
+type Resume = runs.Resume
+type Checkpoint = runs.Checkpoint
 
 func (r *Run) Checkpoint() Checkpoint {
 	if r.host == nil {
@@ -1686,10 +1668,7 @@ type uiStatus struct {
 	Text string `json:"text"`
 }
 
-type uiWidget struct {
-	Key   string   `json:"key"`
-	Lines []string `json:"lines"`
-}
+type uiWidget = runs.Widget
 
 type uiRequest struct {
 	RequestID string   `json:"requestId"`
@@ -1738,8 +1717,8 @@ func (h *Host) selectAt(ctx context.Context, title string, options []string, cur
 	if !h.opts.HasUI {
 		return "", false
 	}
-	answer, ok := h.requestUI(ctx, "select", func(id string) uiRequest {
-		return uiRequest{RequestID: id, Kind: "select", Title: title, Options: append([]string(nil), options...), Cursor: cursor, Sensitive: ctx.Value(aboutSecret{}) != nil}
+	answer, ok := h.requestUI(ctx, uiSelect, func(id string) uiRequest {
+		return uiRequest{RequestID: id, Kind: uiSelect, Title: title, Options: append([]string(nil), options...), Cursor: cursor, Sensitive: ctx.Value(aboutSecret{}) != nil}
 	})
 	if !ok {
 		return "", false
@@ -1809,4 +1788,869 @@ func (h *Host) dropUI(id string) {
 
 func (h *Host) forgetUI(id string) {
 	h.ui.forget(id)
+}
+
+type policyHost struct {
+	h *Host
+}
+
+func (p policyHost) MarkPermission(callID string) { p.h.markPermission(callID) }
+
+func (p policyHost) RecordPolicyBlock(name, reason string) {
+	p.h.recordEvent(metrics.EventPolicyBlock, name, reason)
+}
+
+func (p policyHost) Away() bool { return p.h.Away() }
+
+func (p policyHost) DecidePermission(ctx context.Context, req agent.PermissionRequest) agent.Decision {
+	return p.h.decidePermission(ctx, req)
+}
+
+func (p policyHost) PastEnd() (string, bool) { return p.h.pastEnd() }
+
+func (p policyHost) FailFallback(profile *agent.AgyProfile, tool string) {
+	p.h.failFallback(p.h.SessionID(), profile, tool)
+}
+
+func (p policyHost) ToolKnown(name string) bool  { return p.h.toolKnown(name) }
+func (p policyHost) ToolActive(name string) bool { return p.h.toolActive(name) }
+
+func (p policyHost) InactiveTool(name string) string { return p.h.inactiveTool(name) }
+
+func (p policyHost) PathAllowed(tool, path string) bool { return p.h.pathAllowed(tool, path) }
+
+func (p policyHost) OnToolCall(ctx context.Context, event adapter.ToolCallEvent) *adapter.Block {
+	if p.h.driver == nil {
+		return nil
+	}
+	block, _ := p.h.driver.OnToolCall(ctx, event)
+	return block
+}
+
+func (p policyHost) Cwd() string { return p.h.Cwd() }
+
+func (p policyHost) Tools() policy.Tools { return bridgeToolCatalog() }
+
+func bridgeToolCatalog() policy.Tools {
+	return policy.Tools{Bridge: BridgeToolNames(), Types: typeToolNames()}
+}
+
+func (h *Host) stagePolicy(profile *agent.AgyProfile) *policy.StagePolicy {
+	return policy.New(policyHost{h: h}, profile)
+}
+
+const governancePrefix = "The %s call was blocked by the %s workflow: %s. Continue the current stage within its rules."
+
+func (h *Host) pathAllowed(tool, path string) bool {
+	if path == "" {
+		return true
+	}
+	cwd, dirs := h.paths()
+	candidate := path
+	if !filepath.IsAbs(candidate) {
+		if runtime.GOOS == "windows" && policy.RootedLikeUnix(candidate) {
+			candidate = filepath.Join(filepath.VolumeName(cwd)+string(filepath.Separator), candidate)
+		} else {
+			candidate = filepath.Join(cwd, candidate)
+		}
+	}
+	absolute, err := filepath.Abs(candidate)
+	if err != nil {
+		return false
+	}
+	resolved := fspath.ResolveLenient(absolute)
+	for i := -1; i < len(dirs); i++ {
+		root := cwd
+		if i >= 0 {
+			root = dirs[i]
+		}
+		rootResolved := fspath.ResolveLenient(root)
+		if fspath.Within(rootResolved, resolved) {
+			return true
+		}
+	}
+	return h.outsideAllowed(tool, resolved)
+}
+
+func (h *Host) watch(sub *agent.Subscription) {
+	for {
+		select {
+		case event, ok := <-sub.Events():
+			if !ok {
+				return
+			}
+			h.observe(event)
+		case <-h.driverCtx.Done():
+			return
+		}
+	}
+}
+
+func (h *Host) observe(event agent.Event) {
+	if event.SessionID != "" && event.SessionID != h.SessionID() {
+		return
+	}
+	if h.meter.Observe(event, h.sess.desiredModel(), time.Now()) {
+		h.statusChanged()
+	}
+	h.notePermission(event)
+	h.observeNativeCall(event)
+	if h.inTurn.firstOut.IsZero() && !h.inTurn.started.IsZero() && agentOutput(event.Type) {
+		h.inTurn.firstOut = time.Now()
+	}
+	if event.Type == agent.EventMessageChunk {
+		if chunk, ok := event.Data.(agent.TextChunk); ok && chunk.Content.Type == "text" {
+			h.said.Said(chunk.Content.Text)
+		}
+		return
+	}
+	switch event.Type {
+	case agent.EventTurnStart:
+		h.inTurn = turnUsage{started: time.Now()}
+	case agent.EventTurnEnd:
+		h.recordTurnEnd(event)
+		end, ok := event.Data.(agent.TurnEnd)
+		if ok && end.Usage != nil && !h.inTurn.metered && !h.apiSession() {
+			h.recordTurnUsage(*end.Usage, h.inTurn)
+		}
+		h.inTurn = turnUsage{}
+	case agent.EventUsage:
+		usage, ok := event.Data.(acp.UsageUpdate)
+		if !ok || usage.Meta == nil {
+			return
+		}
+		h.driver.OnUsage(h.driverCtx, adapter.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
+		if usage.Meta.PromptTokens+usage.Meta.CompletionTokens > 0 && !h.apiSession() {
+			h.inTurn.metered = true
+			h.recordUsage(usage)
+		}
+		return
+	}
+	var call acp.ToolCallUpdate
+	switch event.Type {
+	case agent.EventToolCall, agent.EventToolCallUpdate:
+		value, ok := event.Data.(acp.ToolCallUpdate)
+		if !ok {
+			return
+		}
+		call = value
+		h.queue.CountTool()
+	default:
+		return
+	}
+	if call.ToolCallID == "" || h.permissionSeen(call.ToolCallID) {
+		return
+	}
+	if call.Status != acp.ToolStatusInProgress && call.Status != acp.ToolStatusCompleted {
+		return
+	}
+	if call.Kind == acp.ToolKindThink {
+		return
+	}
+	if _, bridge := policy.BridgeCall(call, bridgeToolCatalog()); bridge {
+		return
+	}
+	profile := h.profileFor(event.SessionID)
+	if profile != nil {
+		if policy.ResidualAgyTool(call) != "" {
+			return
+		}
+		name, native := policy.NativeAgyTool(call)
+		if !native {
+			h.log.Debug("workflow: unrecognised tool call", "name", call.Name, "title", call.Title, "kind", call.Kind)
+			return
+		}
+		h.failFallback(event.SessionID, profile, name)
+		return
+	}
+	stage := h.stagePolicy(profile)
+	decision := stage.Check(h.driverCtx, call, nil, nil)
+	if decision.Verdict != agent.VerdictReject {
+		return
+	}
+	name, _ := policy.CanonicalCall(call)
+	if !h.opts.BypassToolGuard {
+		h.queue.SetViolation()
+		h.blockNotice(event.SessionID, name, decision.Reason)
+		h.spawn(h.cancelTurn)
+	}
+	h.emit(EventPolicyViolation, event.SessionID, PolicyViolation{ToolCall: call, Reason: decision.Reason})
+	h.recordEvent(metrics.EventPolicyBlock, name, decision.Reason)
+}
+
+func (h *Host) apiSession() bool {
+	if reg := h.opts.Registry; reg != nil {
+		if backend, _, err := reg.Resolve(h.sess.desiredModel()); err == nil {
+			return backend.Kind() == agent.KindAPI
+		}
+	}
+	return h.activeRuntime().runtimeKey() == "api"
+}
+
+func (h *Host) recordUsage(usage acp.UsageUpdate) {
+	ctx := metrics.WithScope(h.metricsCtx(h.driverCtx), metrics.CallScope{Operation: "chat"})
+	h.metrics.RecordCall(ctx, h.usageCallRecord(h.sess.desiredModel(), usage))
+}
+
+type turnUsage struct {
+	started  time.Time
+	firstOut time.Time
+	metered  bool
+}
+
+func (t turnUsage) ttft() time.Duration {
+	if t.firstOut.IsZero() {
+		return 0
+	}
+	return t.firstOut.Sub(t.started)
+}
+
+func agentOutput(kind agent.EventType) bool {
+	switch kind {
+	case agent.EventMessageChunk, agent.EventThoughtChunk, agent.EventToolCall:
+		return true
+	}
+	return false
+}
+
+func (h *Host) recordTurnUsage(usage acp.PromptUsage, turn turnUsage) {
+	if usage.InputTokens+usage.OutputTokens+usage.CachedReadTokens == 0 {
+		return
+	}
+	ctx := metrics.WithScope(h.metricsCtx(h.driverCtx), metrics.CallScope{Operation: "chat"})
+	provider, id := h.model()
+	h.metrics.RecordCall(ctx, metrics.CallRecord{
+		Provider:         provider,
+		RequestModel:     id,
+		PromptTokens:     usage.InputTokens + usage.CachedReadTokens,
+		CompletionTokens: usage.OutputTokens,
+		ReasoningTokens:  usage.ThoughtTokens,
+		CacheReadTokens:  usage.CachedReadTokens,
+		CacheWriteTokens: usage.CachedWriteTokens,
+		Duration:         time.Since(turn.started),
+		TTFT:             turn.ttft(),
+	})
+}
+
+func (h *Host) usageCallRecord(model string, usage acp.UsageUpdate) metrics.CallRecord {
+	provider, id := h.modelRef(model)
+	return metrics.CallRecord{
+		Provider:         provider,
+		RequestModel:     id,
+		PromptTokens:     usage.Meta.PromptTokens,
+		CompletionTokens: usage.Meta.CompletionTokens,
+		ReasoningTokens:  usage.Meta.ReasoningTokens,
+		CacheReadTokens:  usage.Meta.CacheReadTokens,
+		CacheWriteTokens: usage.Meta.CacheWriteTokens,
+		ContextWindow:    int(usage.Size),
+	}
+}
+
+func (h *Host) failFallback(sessionID string, profile *agent.AgyProfile, tool string) {
+	if profile == nil {
+		return
+	}
+	reason := "native tool " + tool
+	h.fallbackOnce.Do(func() {
+		h.emit(EventAgentFallback, sessionID, AgentFallback{Agent: profile.Name, LogFile: profile.LogFile, Reason: reason})
+		h.emitError(sessionID, fmt.Sprintf("%s: %s", agent.ErrAgyAgentFallback.Error(), reason))
+		h.spawn(h.cancelTurn)
+		if h.driverCancel != nil {
+			h.driverCancel()
+		}
+	})
+}
+
+func (h *Host) blockNotice(sessionID, tool, reason string) {
+	notice := fmt.Sprintf(governancePrefix, tool, h.driver.TypeName(), reason)
+	if over := h.queue.GuardBlocked(notice); over {
+		h.emitError(sessionID, fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", conversation.MaxGuardNotices))
+	}
+}
+
+func (h *Host) reviewGuard(violation bool) {
+	h.queue.ReviewGuard(violation)
+}
+
+func (h *Host) enqueueNotice(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	notice := h.queue.TakeNotice()
+	if notice == "" {
+		return
+	}
+	h.enqueue(conversation.Item{Text: notice, Governance: true})
+}
+
+func (h *Host) hasPendingPrompt() bool {
+	return h.queue.HasPendingPrompt()
+}
+
+func (h *Host) Away() bool {
+	return h.away.On()
+}
+
+func (h *Host) ends() <-chan struct{} {
+	return h.away.Ends()
+}
+
+func (h *Host) begins() <-chan struct{} {
+	return h.away.Begins()
+}
+
+type (
+	forUser     struct{}
+	aboutSecret struct{}
+)
+
+func askUser(ctx context.Context) context.Context { return context.WithValue(ctx, forUser{}, true) }
+
+func (h *Host) answersItself(ctx context.Context) bool {
+	return ctx.Value(forUser{}) == nil && h.Away()
+}
+
+func (h *Host) requestAway(args string) {
+	next, err := away.Parse(args, away.Command{On: h.Away(), Limit: h.awayRisk()})
+	if err != nil {
+		h.Notify(LevelWarning, away.Usage)
+		return
+	}
+	h.setAway(next.On, next.Limit)
+}
+
+func (h *Host) awayRisk() risk.Level {
+	if h.opts.AwayRisk != nil {
+		if level, err := risk.Parse(h.opts.AwayRisk()); err == nil {
+			return level
+		}
+	}
+	return risk.High
+}
+
+func (h *Host) setAway(on bool, limit risk.Level) {
+	t := h.away.Set(on, limit)
+	if on {
+		h.SetStatus(CmdAway, fmt.Sprintf(away.StatusFmt, limit))
+		h.Notify(LevelInfo, fmt.Sprintf(away.OnFmt, limit, limit.Covers()))
+	} else {
+		h.SetStatus(CmdAway, "")
+		h.Notify(LevelInfo, away.Report(t.Decided, t.Missed, t.Hidden, CmdSecrets))
+	}
+	if !t.Changed {
+		return
+	}
+	for _, prompt := range t.Open {
+		h.spawn(func() { h.answerPermission(h.driverCtx, prompt) })
+	}
+	if on && !h.queue.IsIdle() {
+		h.notesMu.Lock()
+		h.awayNote, h.awayTold = "", true
+		h.notesMu.Unlock()
+		h.tellModel(strings.TrimSpace(away.Note))
+		return
+	}
+	h.noteAwayChange(on)
+}
+
+func (h *Host) noteAwayChange(on bool) {
+	h.notesMu.Lock()
+	defer h.notesMu.Unlock()
+	h.awayNote = ""
+	if on != h.awayTold {
+		h.awayNote = strings.TrimSpace(map[bool]string{true: away.Note, false: away.BackNote}[on]) + "\n\n"
+	}
+}
+
+func (h *Host) tellModel(text string) {
+	if h.queue.IsIdle() {
+		h.addNote(text + "\n\n")
+		return
+	}
+	h.SendUserMessage(text, spec.SendOpts{DeliverAs: DeliverAsSteer})
+}
+
+func (h *Host) awayLimit() risk.Level {
+	return h.away.Limit()
+}
+
+func (h *Host) leftToModel() string {
+	limit := h.awayLimit()
+	return fmt.Sprintf(away.Decide, limit, limit.Covers())
+}
+
+func (h *Host) noteAway() {
+	if !h.Away() {
+		return
+	}
+	note := strings.TrimSpace(away.Note) + "\n\n"
+	h.notesMu.Lock()
+	if !strings.Contains(h.notes, note) {
+		h.notes += note
+	}
+	h.notesMu.Unlock()
+}
+
+func (h *Host) answerForUser(ctx context.Context, request uiRequest) (uiAnswer, bool) {
+	back := h.ends()
+	if !h.Away() {
+		return uiAnswer{}, false
+	}
+	about := base.Clip(request.Title, away.TitleClip)
+	if ctx.Value(aboutSecret{}) != nil {
+		h.away.HideSecret()
+		return uiAnswer{}, false
+	}
+	if request.Kind != uiSelect || len(request.Options) == 0 {
+		if request.Kind == "secret" {
+			h.missed(about + ": needs a secret")
+		}
+		return uiAnswer{}, false
+	}
+	if level := risk.Of(ctx); level > h.awayLimit() {
+		h.missed(fmt.Sprintf("%s: %s risk", about, level))
+		h.tellModel(fmt.Sprintf(away.Risky, about, level, h.awayLimit()))
+		return uiAnswer{}, false
+	}
+	key := request.Title + "\x00" + strings.Join(request.Options, "\x00")
+	if h.away.Ask(key) {
+		h.decided(fmt.Sprintf("“%s”: not answered, as it was asked %d times before", about, away.Same))
+		return uiAnswer{}, false
+	}
+	askCtx, stop := context.WithCancel(ctx)
+	var watcher sync.WaitGroup
+	watcher.Add(1)
+	go func() {
+		defer watcher.Done()
+		select {
+		case <-back:
+			stop()
+		case <-askCtx.Done():
+		}
+	}()
+	defer func() {
+		stop()
+		watcher.Wait()
+	}()
+	choice, reason, err := h.askPrimary(askCtx, request)
+	select {
+	case <-back:
+		return uiAnswer{}, false
+	default:
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			h.decided(fmt.Sprintf("“%s”: not answered, %v", about, err))
+		}
+		return uiAnswer{}, false
+	}
+	h.decided(fmt.Sprintf("“%s”: %s. %s", about, request.Options[choice], strings.TrimSpace(reason)))
+	return uiAnswer{value: request.Options[choice], ok: true, byModel: true}, true
+}
+
+func (h *Host) decided(line string) {
+	h.Notify(LevelInfo, "While you are away: "+line)
+	h.away.Decided(line)
+}
+
+func (h *Host) missed(about string) {
+	if !h.away.Missed(about) {
+		return
+	}
+	h.Notify(LevelWarning, "While you are away, left for you: "+about+".")
+}
+
+func (h *Host) askPrimary(ctx context.Context, request uiRequest) (choice int, reason string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, away.Timeout)
+	defer cancel()
+	var text base.TextBuffer
+	if said := h.said.Render(); said != "" {
+		text.Add("<session>\nWhat the user asked and what you answered so far, oldest first:\n" + said + "</session>\n\n")
+	}
+	if asked := h.lastRequest.Load(); asked != nil {
+		text.Add("<request>\n" + base.ClipBytes(asked.text, away.Request) + "\n</request>\n\n")
+	}
+	text.Addf("The user accepts up to %s risk while they are away, which the harness has checked this question against.\n\n", h.awayLimit())
+	text.Add("<question>\n" + base.ClipBytes(request.Title, away.Question) + "\n</question>\n\nThe options:\n")
+	for i, option := range request.Options {
+		text.Addf("%d. %s\n", i+1, option)
+	}
+	models := h.primaryList()
+	if key := h.Current().ModelKey(); key != "" {
+		models = append([]string{key}, slices.DeleteFunc(models, func(m string) bool { return m == key })...)
+	}
+	err = away.ErrAnswer
+	for _, model := range models {
+		provider, id, ok := strings.Cut(model, "/")
+		if !ok || spec.IsPattern(model) {
+			continue
+		}
+		response, askErr := h.Complete(ctx, spec.CompleteRequest{
+			Model:          spec.ModelRef{Provider: provider, ID: id},
+			SystemPrompt:   away.System.Text(),
+			Messages:       []spec.Message{{Role: "user", Content: text.String()}},
+			MaxTokens:      away.Reply,
+			Reasoning:      "low",
+			ResponseFormat: &spec.ResponseFormat{Type: "json_schema", Name: "answer", Schema: away.Schema, Strict: true},
+		})
+		if askErr != nil {
+			if ctx.Err() != nil {
+				return 0, "", ctx.Err()
+			}
+			err = fmt.Errorf("%s: %w", model, askErr)
+			continue
+		}
+		body := ""
+		for _, block := range response.Content {
+			body += block.Text
+		}
+		if choice, reason, parseErr := away.ParseAnswer(body, len(request.Options)); parseErr == nil {
+			return choice, reason, nil
+		}
+		err = fmt.Errorf("%s: %w", model, away.ErrAnswer)
+	}
+	return 0, "", err
+}
+
+func (h *Host) decidePermission(ctx context.Context, req agent.PermissionRequest) agent.Decision {
+	if h.allowsTool(ctx, req.Request.ToolCall) {
+		return agent.Decision{Verdict: agent.VerdictAllow}
+	}
+	return policy.RejectDecision("the user is away, and this was refused in their place; do it another way or go on without")
+}
+
+func (h *Host) allowsTool(ctx context.Context, call acp.ToolCallUpdate) bool {
+	const allow, refuse = "Allow it", "Refuse it"
+	title := fmt.Sprintf("The agent wants to use a tool (%s): %s\n\n%s", call.Kind, call.Title, base.ClipBytes(string(call.RawInput), away.Question/2))
+	level := risk.Medium
+	if call.Kind == acp.ToolKindDelete {
+		level = risk.High
+	}
+	if command := policy.ShellCommandOf(call); command != "" {
+		level = max(level, shell.Assess(shell.Sh, command, shell.Where{Root: h.Cwd()}).Level)
+	}
+	answer, ok := h.Select(risk.With(ctx, level), title, []string{allow, refuse})
+	return ok && answer == allow
+}
+
+func (h *Host) notePermission(event agent.Event) {
+	if note := h.away.NotePermission(event); note.Safer {
+		h.tellModel(fmt.Sprintf(away.SaferTool, note.Title, risk.SaferWay))
+	}
+}
+
+func (h *Host) answerPermission(ctx context.Context, prompt agent.PermissionPrompt) {
+	allowed := h.allowsTool(ctx, prompt.ToolCall)
+	option := ""
+	for _, o := range prompt.Options {
+		if allowed && o.Kind == acp.PermissionAllowOnce || !allowed && acp.IsRejectKind(o.Kind) {
+			option = o.OptionID
+			break
+		}
+	}
+	for _, hr := range h.allRuntimes() {
+		if rt := hr.runtime(); rt != nil && rt.RespondPermission(prompt.RequestID, option) == nil {
+			return
+		}
+	}
+}
+
+func (h *Host) goOnAlone(reply string) {
+	if !away.EndsWithQuestion(reply) {
+		return
+	}
+	if h.away.TakeNudge() {
+		h.enqueue(conversation.Item{Text: away.Nudge, Governance: true})
+	}
+}
+
+func (h *Host) addNote(text string) {
+	h.notesMu.Lock()
+	h.notes += text
+	h.notesMu.Unlock()
+}
+
+func (h *Host) takeNotes() string {
+	h.notesMu.Lock()
+	defer h.notesMu.Unlock()
+	notes := h.awayNote + h.notes
+	if h.awayNote != "" {
+		h.awayTold = !h.awayTold
+	}
+	h.notes, h.awayNote = "", ""
+	return notes
+}
+
+type learningAdapter struct{ h *Host }
+
+func (a learningAdapter) Cwd() string { return a.h.Cwd() }
+
+func (a learningAdapter) SessionID() string { return a.h.SessionID() }
+
+func (a learningAdapter) HasUI() bool { return a.h.HasUI() }
+
+func (a learningAdapter) EmitError(sessionID, message string) { a.h.emitError(sessionID, message) }
+
+func (a learningAdapter) Notify(level, message string) { a.h.Notify(level, message) }
+
+func (a learningAdapter) Select(ctx context.Context, title string, options []string) (string, bool) {
+	return a.h.Select(ctx, title, options)
+}
+
+func (a learningAdapter) ForUser(ctx context.Context) context.Context { return askUser(ctx) }
+
+func (a learningAdapter) MemoryStore() *memory.Store { return a.h.mem }
+
+func (a learningAdapter) SetLedger(ledger *edit.Ledger) { a.h.files.Store(ledger) }
+
+func (a learningAdapter) Setting(key string) string {
+	if a.h.opts.Setting == nil {
+		return ""
+	}
+	return a.h.opts.Setting(key)
+}
+
+func (a learningAdapter) Listener() *learning.Listener { return &a.h.listener }
+
+func (a learningAdapter) Spawn(fn func()) bool { return a.h.spawn(fn) }
+
+func (a learningAdapter) DriverContext() context.Context { return a.h.driverCtx }
+
+func (a learningAdapter) Logger() *slog.Logger { return a.h.log }
+
+func (a learningAdapter) Now() time.Time { return a.h.now() }
+
+func (a learningAdapter) Models() spec.Models { return a.h }
+
+func (a learningAdapter) ModelConfig() spec.ModelConfig { return a.h.models() }
+
+func (a learningAdapter) Conversation() string { return a.h.said.Render() }
+
+func (a learningAdapter) ToModelText(ctx context.Context, text string) string {
+	return a.h.toModel.ToModel(ctx, modelio.Input{Source: "your message", Text: text})
+}
+
+func (a learningAdapter) Complete(ctx context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
+	return a.h.Complete(ctx, req)
+}
+
+type insightsHost struct{ h *Host }
+
+func (a insightsHost) SessionID() string { return a.h.SessionID() }
+
+func (a insightsHost) StageMarker() (spec.Marker, bool) { return a.h.StageMarker() }
+
+func (a insightsHost) Cwd() string { return a.h.Cwd() }
+
+func (a insightsHost) DriverContext() context.Context { return a.h.driverCtx }
+
+func (a insightsHost) WorkflowType() string { return a.h.WorkflowType() }
+
+func (a insightsHost) DesiredModel() string { return a.h.sess.desiredModel() }
+
+func (a insightsHost) Registry() *agent.BackendRegistry { return a.h.opts.Registry }
+
+func (a insightsHost) APISession() bool { return a.h.apiSession() }
+
+func (a insightsHost) Recorder() telemetry.Recorder { return a.h.metrics }
+
+func (a insightsHost) BridgeTools() policy.Tools { return bridgeToolCatalog() }
+
+func (h *Host) liveScope() metrics.CallScope { return h.insights.LiveScope() }
+
+func (h *Host) metricsCtx(ctx context.Context) context.Context { return h.insights.MetricsCtx(ctx) }
+
+func (h *Host) model() (string, string) { return h.insights.Model() }
+
+func (h *Host) modelRef(model string) (string, string) { return h.insights.ModelRef(model) }
+
+func (h *Host) recordEvent(kind, subject, detail string) {
+	h.insights.RecordEvent(kind, subject, detail)
+}
+
+func (h *Host) recordTool(name string, args []byte, failed bool, started time.Time, resultBytes int) {
+	h.insights.RecordTool(name, args, failed, started, resultBytes)
+}
+
+func (h *Host) recordWorkflowEvent(data any) { h.insights.RecordWorkflowEvent(data) }
+
+func (h *Host) observeNativeCall(event agent.Event) { h.insights.ObserveNativeCall(event) }
+
+func (h *Host) recordTurnEnd(event agent.Event) { h.insights.RecordTurnEnd(event) }
+
+func (h *Host) resetMemory() { h.learner.Reset() }
+
+func (h *Host) withMemory(base prompt.Text, paths []string) prompt.Text {
+	return h.learner.WithMemory(base, paths)
+}
+
+func (h *Host) memoryReminder(session *agent.Session, toolName string, args json.RawMessage) string {
+	return h.learner.Reminder(session, toolName, args)
+}
+
+func (h *Host) maybeConsolidateMemory() { h.learner.MaybeConsolidate() }
+
+func (h *Host) requestMemory() { h.learner.Request() }
+
+func (h *Host) learnFromTurn() { h.learner.LearnFromTurn() }
+
+func (h *Host) learn(ctx context.Context, heard []string) error { return h.learner.Learn(ctx, heard) }
+
+func (h *Host) memoryRules() []learning.ScopedRule { return h.learner.Rules() }
+
+type Previews interface {
+	For(runID string, dirs []string) preview.ForRun
+}
+
+func WithPreviews(p Previews) Option {
+	return func(o *options) { o.previews = p }
+}
+
+func (r *Run) Notify(level, message string) {
+	if r.host != nil {
+		r.host.Notify(level, message)
+	}
+}
+
+func WithGitHub(g adapter.GitHub) Option {
+	return func(o *options) { o.gitHub = g }
+}
+
+func (h *Host) hook(ctx context.Context, event, name string, args json.RawMessage, failed bool) error {
+	return h.harness.Hook(ctx, h.opts.Cwd, h.opts.Env, event, name, args, failed)
+}
+
+func (h *Host) nativeTools() bool {
+	return strings.HasPrefix(h.activeRuntime().runtimeKey(), "acp")
+}
+
+type SkillSettings = guide.SkillSettings
+
+type SkillCommand = guide.SkillCommand
+
+const (
+	CmdInstructions = guide.CmdInstructions
+	CmdSkills       = guide.CmdSkills
+	CmdUndo         = undo.CmdUndo
+	CmdRedo         = undo.CmdRedo
+	CmdChanges      = undo.CmdChanges
+)
+
+func WithSkillSources(k *skillsource.Keeper) Option {
+	return func(o *options) { o.skillSources = k }
+}
+
+func SkillCommands(agentDir, cwd string, settings SkillSettings) []SkillCommand {
+	return guide.SkillCommands(agentDir, cwd, settings, commandNames)
+}
+
+type undoAdapter struct{ h *Host }
+
+func (a undoAdapter) Cwd() string { return a.h.opts.Cwd }
+
+func (a undoAdapter) AgentDir() string { return a.h.opts.AgentDir }
+
+func (a undoAdapter) Env() []string { return a.h.opts.Env }
+
+func (a undoAdapter) WorkDirs() []string { return a.h.workDirs() }
+
+func (a undoAdapter) Log() *slog.Logger { return a.h.log }
+
+func (a undoAdapter) Spawn(fn func()) bool { return a.h.spawn(fn) }
+
+func (a undoAdapter) ToolKnown(name string) bool { return a.h.toolKnown(name) }
+
+func (a undoAdapter) DriverChanged(ctx context.Context, tool string, args json.RawMessage, changed []string) ([]string, string) {
+	input, err := decodeInput(args)
+	if err != nil {
+		input = nil
+	}
+	return a.h.driver.Changed(ctx, adapter.ToolCallEvent{ToolName: workspaceCanonical(tool), Input: input}, changed)
+}
+
+func (a undoAdapter) Notify(level, message string) { a.h.Notify(level, message) }
+
+func (a undoAdapter) SessionID() string { return a.h.SessionID() }
+
+func (a undoAdapter) LastRequest() (string, string, bool) {
+	req := a.h.lastRequest.Load()
+	if req == nil {
+		return "", "", false
+	}
+	return req.id, req.text, true
+}
+
+func (a undoAdapter) HasUI() bool { return a.h.HasUI() }
+
+func (a undoAdapter) Select(ctx context.Context, title string, options []string) (string, bool) {
+	return a.h.Select(ctx, title, options)
+}
+
+func (a undoAdapter) Busy() bool { return a.h.queue.Busy() || a.h.jobs.Pending() != nil }
+
+func (a undoAdapter) Editor(ctx context.Context, title, content string) {
+	a.h.Editor(ctx, title, content)
+}
+
+func (a undoAdapter) Enqueue(fn func(context.Context) error) {
+	a.h.enqueue(conversation.Item{Do: fn})
+}
+
+func (a undoAdapter) AddNote(text string) { a.h.addNote(text) }
+
+func (a undoAdapter) EmitError(sessionID, message string) { a.h.emitError(sessionID, message) }
+
+func (a undoAdapter) UserContext() context.Context { return askUser(a.h.driverCtx) }
+
+type guideAdapter struct{ h *Host }
+
+func (a guideAdapter) SessionID() string { return a.h.SessionID() }
+
+func (a guideAdapter) HasUI() bool { return a.h.HasUI() }
+
+func (a guideAdapter) Away() bool { return a.h.Away() }
+
+func (a guideAdapter) TypeName() string { return a.h.driver.TypeName() }
+
+func (a guideAdapter) TypeHasCommand(name string) bool { return a.h.typeHasCommand(name) }
+
+func (a guideAdapter) IsCommand(text string) bool { _, _, ok := parseCommand(text); return ok }
+
+func (a guideAdapter) UserContext() context.Context { return askUser(a.h.driverCtx) }
+
+func (a guideAdapter) Spawn(fn func()) bool { return a.h.spawn(fn) }
+
+func (a guideAdapter) EmitError(sessionID, message string) { a.h.emitError(sessionID, message) }
+
+func (a guideAdapter) Notify(level, message string) { a.h.Notify(level, message) }
+
+func (a guideAdapter) Select(ctx context.Context, title string, options []string) (string, bool) {
+	return a.h.Select(ctx, title, options)
+}
+
+func (a guideAdapter) SelectAt(ctx context.Context, title string, options []string, cursor string) (string, bool) {
+	return a.h.selectAt(ctx, title, options, cursor)
+}
+
+func (a guideAdapter) RequestEditor(ctx context.Context, title, content string) (string, bool) {
+	answer, ok := a.h.requestUI(ctx, "editor", func(id string) uiRequest {
+		return uiRequest{RequestID: id, Kind: "editor", Title: title, Content: content}
+	})
+	return answer.value, ok && answer.ok
+}
+
+func (a guideAdapter) RecordSkillInvoked(name string) {
+	a.h.recordEvent(metrics.EventSkillInvoked, name, "")
+}
+
+func (a guideAdapter) Types() []adapter.Type { return Types() }
+
+func (a guideAdapter) SkillKeeper() *skillsource.Keeper { return a.h.opts.SkillSources }
+
+func (a guideAdapter) LastRequest() (string, string, bool) {
+	req := a.h.lastRequest.Load()
+	if req == nil {
+		return "", "", false
+	}
+	return req.id, req.text, true
 }

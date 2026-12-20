@@ -6,22 +6,26 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 )
 
-func newFlushTestRun(tb testing.TB, dir string) (*Run, *runLog) {
+func newFlushTestRun(tb testing.TB, dir string) (*Run, *runs.RunLog) {
 	tb.Helper()
-	file, err := os.OpenFile(filepath.Join(dir, eventsFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	logger := slog.New(slog.DiscardHandler)
+	r := &Run{id: "run", core: &Core{opts: options{logger: logger}}}
+	r.history.MarkMetaDirty()
+	log, err := runs.OpenLogAt(dir, "run", "", logger)
 	if err != nil {
 		tb.Fatal(err)
 	}
+	log.SetMeta(func() runs.Meta { return r.meta(log) })
 	tb.Cleanup(func() {
-		if err := file.Close(); err != nil {
+		if err := log.Close(&r.history, true); err != nil {
 			tb.Error(err)
 		}
 	})
-	r := &Run{id: "run", core: &Core{opts: options{logger: slog.New(slog.DiscardHandler)}}}
-	r.metaDirty.Store(true)
-	return r, &runLog{dir: dir, file: file, live: true}
+	return r, log
 }
 
 func BenchmarkIdleFlush(b *testing.B) {
@@ -48,7 +52,7 @@ func TestSetTitleWritesMetaOnNextFlush(t *testing.T) {
 	if err := r.flush(log, true); err != nil {
 		t.Fatal(err)
 	}
-	meta, err := readMeta(dir)
+	meta, err := runs.ReadMeta(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +69,7 @@ func TestSetTitleUnchangedLeavesMetaClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.SetTitle("parser")
-	if r.metaDirty.Load() {
+	if r.history.MetaDirty() {
 		t.Fatal("setting the same title marked metadata dirty")
 	}
 }
@@ -76,7 +80,7 @@ func TestIdleFlushLeavesMetaFileUntouched(t *testing.T) {
 	if err := r.flush(log, true); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, metaFile)
+	path := filepath.Join(dir, runs.MetaFile)
 	beforeData, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +121,7 @@ func TestFlushWritesMetaWhenLiveChanges(t *testing.T) {
 	if err := r.flush(log, false); err != nil {
 		t.Fatal(err)
 	}
-	meta, err := readMeta(dir)
+	meta, err := runs.ReadMeta(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,28 +133,36 @@ func TestFlushWritesMetaWhenLiveChanges(t *testing.T) {
 func TestFailedMetaSaveRetriesOnNextFlush(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "run")
-	file, err := os.OpenFile(filepath.Join(root, eventsFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.DiscardHandler)
+	log, err := runs.OpenLogAt(dir, "run", "", logger)
 	if err != nil {
 		t.Fatal(err)
 	}
+	r := &Run{id: "run", core: &Core{opts: options{logger: logger}}}
+	log.SetMeta(func() runs.Meta { return r.meta(log) })
 	t.Cleanup(func() {
-		if err := file.Close(); err != nil {
+		if err := log.Close(&r.history, true); err != nil {
 			t.Error(err)
 		}
 	})
-	r := &Run{id: "run", core: &Core{opts: options{logger: slog.New(slog.DiscardHandler)}}}
 	r.SetTitle("parser")
-	log := &runLog{dir: dir, file: file, live: true}
-	if err := r.flush(log, true); err == nil {
-		t.Fatal("flush to a missing run directory succeeded, want a write error")
+	metaPath := filepath.Join(dir, runs.MetaFile)
+	if err := os.MkdirAll(filepath.Join(metaPath, "block"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := r.flush(log, true); err == nil {
+		t.Fatal("flush while the meta target is a directory succeeded, want a write error")
+	}
+	if err := os.RemoveAll(metaPath); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.flush(log, true); err != nil {
 		t.Fatalf("retry flush = %v, want nil", err)
 	}
-	meta, err := readMeta(dir)
+	meta, err := runs.ReadMeta(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
