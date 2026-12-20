@@ -105,11 +105,17 @@ func (e *HTTPError) UsageExhausted() bool {
 	if e.Status != http.StatusTooManyRequests {
 		return false
 	}
-	body := strings.ToLower(e.Body)
-	return strings.Contains(body, "weekly usage limit") ||
-		strings.Contains(body, "daily usage limit") ||
-		strings.Contains(body, "monthly usage limit") ||
-		strings.Contains(body, "insufficient_quota")
+	return UsageExhaustedText(e.Body)
+}
+
+// UsageExhaustedText says whether a failure's text tells of an allowance used
+// up for a day or longer, rather than a short burst limit.
+func UsageExhaustedText(text string) bool {
+	text = strings.ToLower(text)
+	return strings.Contains(text, "weekly usage limit") ||
+		strings.Contains(text, "daily usage limit") ||
+		strings.Contains(text, "monthly usage limit") ||
+		strings.Contains(text, "insufficient_quota")
 }
 
 func (e *HTTPError) Error() string {

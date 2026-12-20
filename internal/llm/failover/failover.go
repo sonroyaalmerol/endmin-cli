@@ -161,15 +161,19 @@ func With(kind Kind, err error) error {
 
 // Cooldown returns the provider's reset delay, or zero to use the ledger default.
 func Cooldown(err error, kind Kind) time.Duration {
-	reset := ResetIn(err.Error())
+	text := err.Error()
+	reset := ResetIn(text)
+	exhausted := llm.UsageExhaustedText(text)
 	var failure *llm.HTTPError
 	if errors.As(err, &failure) {
 		reset = max(reset, failure.RetryAfter)
-		// Probe again in an hour if the provider gave no reset time. The
-		// allowance may renew or be upgraded during a long session.
-		if reset == 0 && kind == Quota && failure.UsageExhausted() {
-			return time.Hour
-		}
+		exhausted = exhausted || failure.UsageExhausted()
+	}
+	// Probe again in an hour if the provider gave no reset time. The
+	// allowance may renew or be upgraded during a long session. A worker's
+	// failure often comes back as its text alone, without the HTTP error.
+	if reset == 0 && kind == Quota && exhausted {
+		return time.Hour
 	}
 	return reset
 }

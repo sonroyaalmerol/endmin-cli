@@ -839,3 +839,13 @@ func TestWeeklyLimitSkipsFurtherAttemptsUntilProbe(t *testing.T) {
 		}
 	}
 }
+
+func TestAUsedUpAllowanceIsProbedHourlyEvenAsText(t *testing.T) {
+	err := failover.With(failover.Quota, errors.New(`failed: llm: http 429: {"error":{"message":"you have reached your weekly usage limit"}}`))
+	if got := failover.Cooldown(err, failover.Quota); got != time.Hour {
+		t.Fatalf("cooldown = %v, want an hour", got)
+	}
+	if got := failover.Cooldown(errors.New("rate limited"), failover.RateLimit); got != 0 {
+		t.Fatalf("cooldown of a burst limit = %v, want the ledger default", got)
+	}
+}
