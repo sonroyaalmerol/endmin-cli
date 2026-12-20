@@ -9,6 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 )
 
@@ -67,5 +68,29 @@ func WithHead(ctx context.Context, agentDir, cwd string, env []string, fn func(d
 		_, err := git.git(context.WithoutCancel(ctx), "worktree", "remove", "--force", "--force", tree)
 		return err
 	})
-	return fn(tree)
+	// Run the same relative project in a monorepo. A module directory
+	// may be missing or a symlink in HEAD even when it exists locally.
+	abs, err := filepath.Abs(cwd)
+	if err != nil {
+		return err
+	}
+	rel, ok := fspath.Rel(p.root, fspath.ResolveLenient(abs))
+	if !ok {
+		return fmt.Errorf("snapshots: %q is outside the repository", cwd)
+	}
+	if rel == "" {
+		return fn(tree)
+	}
+	root, err := filepath.EvalSymlinks(tree)
+	if err != nil {
+		return err
+	}
+	dirInHead, err := filepath.EvalSymlinks(filepath.Join(root, rel))
+	if err != nil {
+		return err
+	}
+	if !fspath.Within(root, dirInHead) {
+		return fmt.Errorf("snapshots: %q resolves outside the checkout", rel)
+	}
+	return fn(dirInHead)
 }

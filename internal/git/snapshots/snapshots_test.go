@@ -881,3 +881,18 @@ func TestSinceAMark(t *testing.T) {
 		t.Fatalf("changes = %+v", changes)
 	}
 }
+
+func TestWithHeadPreservesNestedProject(t *testing.T) {
+	f := newFixture(t)
+	f.write("dir/b.txt", "local edit")
+	err := snapshots.WithHead(t.Context(), f.agent, filepath.Join(f.root, "dir"), nil, func(at string) error {
+		b, err := os.ReadFile(filepath.Join(at, "b.txt"))
+		if err == nil && string(b) != "two\r\nlines\r\n" {
+			t.Fatalf("got %q", b)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
