@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 )
 
 const (
@@ -188,11 +189,11 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) Resul
 
 func clipResult(result *Result) {
 	if len(result.Stdout) > MaxCheckTextBytes {
-		result.Stdout = result.Stdout[:MaxCheckTextBytes] + "\n[output truncated]"
+		result.Stdout = spill.Clip(result.Stdout, MaxCheckTextBytes)
 		result.Truncated = true
 	}
 	if len(result.Stderr) > MaxCheckTextBytes {
-		result.Stderr = result.Stderr[:MaxCheckTextBytes] + "\n[output truncated]"
+		result.Stderr = spill.Clip(result.Stderr, MaxCheckTextBytes)
 		result.Truncated = true
 	}
 	if len(result.Tests) > MaxCheckEntries {
