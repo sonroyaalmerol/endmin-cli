@@ -451,7 +451,7 @@ type bashArgs struct {
 func bashTool(w workspace) Tool {
 	return Tool{
 		Name:        BashToolName,
-		Description: "Run a bash command in the workspace root. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run Go build, vet and test with go_check, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
+		Description: "Run a bash command in the workspace root. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run Go build, vet and test with go_check, run scripted data processing with run_go, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed bashArgs

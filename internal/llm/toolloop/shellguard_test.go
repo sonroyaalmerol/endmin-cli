@@ -321,16 +321,21 @@ func TestShellGuardSkipsHeredocBodies(t *testing.T) {
 
 func TestShellGuardIgnoresInterpreterScriptArguments(t *testing.T) {
 	for command, want := range map[string]string{
-		"python3 x.py -c":            "",
-		"python3 -m pytest -k ec":    "",
-		"python3 -m pytest":          "",
-		"ruby script.rb -e 'puts 1'": "",
-		"node app.js -e x":           "",
-		"python3 -c 'print(1)'":      "run_go",
-		"python3 -B -c 'print(1)'":   "run_go",
-		"perl -pi -e 's/a/b/' f":     "edit_file",
-		"node -e 'x'":                "edit_file",
-		"python3 x.py":               "",
+		"python3 x.py -c":                     "",
+		"python3 x.py - < input.json":         "",
+		"python3 -m json.tool - < input.json": "",
+		"python3 -m pytest -k ec":             "",
+		"python3 -m pytest":                   "",
+		"python3 -m unittest":                 "",
+		"python3 -m pip list":                 "",
+		"ruby script.rb -e 'puts 1'":          "",
+		"node app.js -e x":                    "",
+		"python3 -c 'print(1)'":               "run_go",
+		"python3 -B -c 'print(1)'":            "run_go",
+		"python3 -B - <<EOF\nprint(1)\nEOF":   "run_go",
+		"perl -pi -e 's/a/b/' f":              "edit_file",
+		"node -e 'x'":                         "edit_file",
+		"python3 x.py":                        "",
 	} {
 		notices := guardNotices(t, command)
 		if want == "" {

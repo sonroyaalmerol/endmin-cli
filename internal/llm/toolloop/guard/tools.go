@@ -148,7 +148,7 @@ func shellGuardTool(call shell.Call) (string, bool) {
 		if hasShellShortFlag(flags, 'c') || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-c") || hasShellFlag(flags, "-e") {
 			return RunGo, true
 		}
-		if slices.Contains(args, "-") && call.Given {
+		if len(args) > len(flags) && args[len(flags)] == "-" && call.Given {
 			return RunGo, true
 		}
 	case "ruby", "node":
@@ -156,7 +156,7 @@ func shellGuardTool(call shell.Call) (string, bool) {
 		if hasShellShortFlag(flags, 'c') || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-c") || hasShellFlag(flags, "-e") {
 			return EditFile, true
 		}
-		if slices.Contains(args, "-") && call.Given {
+		if len(args) > len(flags) && args[len(flags)] == "-" && call.Given {
 			return Write, true
 		}
 	case "get-content":
