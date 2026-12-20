@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -15,14 +16,17 @@ import (
 // the orchestrator. Only a reviewer can clear a pending pass across resumes.
 func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed []string, res *adapter.ToolResult, update adapter.Update) error {
 	var prior string
+	var unreviewed []string
 	_, err := e.store.UpdateState(run, func(s *workflow.State) {
 		prior = s.PassReviewPending
 		s.PassReviewPending = PassReviewWaiting
+		s.PassReviewFiles = mergeSorted(s.PassReviewFiles, changed)
+		unreviewed = slices.Clone(s.PassReviewFiles)
 	})
 	if err != nil {
 		return err
 	}
-	diff, err := e.runDiff(ctx, run)
+	diff, err := e.filesDiff(ctx, unreviewed)
 	var verdict spec.Outcome
 	var report string
 	if err == nil {
@@ -62,8 +66,23 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 	} else {
 		res.Text += "\n\n" + PassReviewApproved + "\n" + report
 	}
-	_, err = e.store.UpdateState(run, func(s *workflow.State) { s.PassReviewPending = pending })
+	_, err = e.store.UpdateState(run, func(s *workflow.State) {
+		s.PassReviewPending = pending
+		if pending == "" {
+			s.PassReviewFiles = slices.DeleteFunc(s.PassReviewFiles, func(file string) bool { return slices.Contains(unreviewed, file) })
+		}
+	})
 	return err
+}
+
+// mergeSorted adds files to a sorted set of them.
+func mergeSorted(set, files []string) []string {
+	for _, file := range files {
+		if i, found := slices.BinarySearch(set, file); !found {
+			set = slices.Insert(set, i, file)
+		}
+	}
+	return set
 }
 
 // markdownVerdict reads the outcome under a review's Verdict heading. It

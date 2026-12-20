@@ -1850,3 +1850,52 @@ func TestPassReviewCannotFallBackToPrimary(t *testing.T) {
 		t.Fatalf("pass without independent reviewer: %+v", res)
 	}
 }
+
+func TestAPassReviewSeesOnlyFilesNoReviewApproved(t *testing.T) {
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4"}
+	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.3-flash"}
+	e := newEnvWithModels(t, cfg)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	step, verdict := "", "approve"
+	e.set(func() {
+		e.llmScript = func(_ int, request map[string]any) string {
+			if testkit.LLMStage(request) == "implement" {
+				name := step + ".go"
+				if err := os.WriteFile(filepath.Join(e.project, name), []byte("package retry\n// "+name+"\n"), 0600); err != nil {
+					t.Error(err)
+				}
+				return testkit.LLMSubmit("## Changes\nAdded "+name+".\n\n## Checks\nRan focused tests.", "done")
+			}
+			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\nnone", verdict)
+		}
+	})
+	for _, step = range []string{"one", "two", "three"} {
+		if step == "two" {
+			verdict = "changes"
+		} else {
+			verdict = "approve"
+		}
+		_, err := e.execute("implement_worker", `{"prompt":"Implement step `+step+`"}`)
+		must(t, err)
+	}
+	var prompts []string
+	for _, req := range e.llmRequests {
+		if testkit.LLMStage(req) == "review" {
+			prompts = append(prompts, fmt.Sprint(req["messages"]))
+		}
+	}
+	if len(prompts) != 3 {
+		t.Fatalf("%d reviews", len(prompts))
+	}
+	if strings.Contains(prompts[1], "// one.go") || !strings.Contains(prompts[1], "// two.go") {
+		t.Fatalf("the second review must show only its own pass: %s", prompts[1])
+	}
+	if strings.Contains(prompts[2], "// one.go") || !strings.Contains(prompts[2], "// two.go") || !strings.Contains(prompts[2], "// three.go") {
+		t.Fatalf("the third review must keep the blocked pass: %s", prompts[2])
+	}
+	if files := e.readState(id).PassReviewFiles; len(files) != 0 {
+		t.Fatalf("approved files stay pending: %v", files)
+	}
+}
