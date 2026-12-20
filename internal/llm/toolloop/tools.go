@@ -503,7 +503,7 @@ type bashArgs struct {
 func bashTool(w workspace) Tool {
 	return Tool{
 		Name:        BashToolName,
-		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The command runs to its end, and everything it leaves running is killed then: start servers, watchers and other long-lived processes with background instead. Output past 32 KiB is shown in part, and the whole is saved for you to read. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run supported build, lint and test targets with project_check, use run_script for inline Go statements instead of python -c or heredocs, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
+		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The command runs to its end, and everything it leaves running is killed then: start servers, watchers and other long-lived processes with " + BackgroundToolName + " instead. Output past " + fmt.Sprint(MaxToolTextBytes>>10) + " KiB is shown in part, and the whole is saved for you to read. The workflow store mount is not visible to " + BashToolName + ". Use it only for what no dedicated tool expresses: inspect git with " + GitInspectToolName + ", run supported build, lint and test targets with " + ProjectCheckToolName + ", use " + RunScriptToolName + " for inline Go statements instead of python -c or heredocs, and read, search and edit files with " + ReadFileToolName + ", " + GlobFilesToolName + ", " + GrepSearchToolName + " and " + EditFileToolName + ". The shell guard warns about or refuses shell work a tool covers.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"measure":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed bashArgs
@@ -585,7 +585,7 @@ func runScriptTool(w workspace) Tool {
 			if result.Code != 0 || result.ContextErr != nil {
 				if strings.Contains(result.Stderr, `import "os/exec" is not allowed`) {
 					if names := w.scriptInputNames(); len(names) > 0 {
-						report += "\nUse run_script inputs with " + strings.Join(names, ", ") + ". Read their results from os.Args[1:]."
+						report += "\nUse " + RunScriptToolName + " inputs with " + strings.Join(names, ", ") + ". Read their results from os.Args[1:]."
 					}
 				}
 				return "", errors.New(report)

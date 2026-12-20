@@ -21,7 +21,7 @@ type scriptInput struct {
 
 func (w workspace) scriptInputs(ctx context.Context, inputs []scriptInput) ([]string, error) {
 	if len(inputs) > maxScriptInputs {
-		return nil, fmt.Errorf("run_script accepts up to %d inputs", maxScriptInputs)
+		return nil, fmt.Errorf("%s accepts up to %d inputs", RunScriptToolName, maxScriptInputs)
 	}
 	w.allow = nil
 	w.mount = nil
@@ -43,7 +43,7 @@ func (w workspace) scriptInputs(ctx context.Context, inputs []scriptInput) ([]st
 		case GrepSearchToolName:
 			tool = grepSearchTool(w)
 		default:
-			return nil, fmt.Errorf("input %d: use git_inspect, glob_files or grep_search", i+1)
+			return nil, fmt.Errorf("input %d: use %s", i+1, strings.Join(scriptInputTools, ", "))
 		}
 		if len(input.Args) == 0 || input.Args[0] != '{' {
 			return nil, fmt.Errorf("input %d: args must be an object", i+1)
@@ -57,12 +57,14 @@ func (w workspace) scriptInputs(ctx context.Context, inputs []scriptInput) ([]st
 		}
 		remaining -= len(text)
 		if remaining < 0 {
-			return nil, fmt.Errorf("run_script inputs exceed %d MiB in total. Narrow the paths or filter the search", maxScriptMiB)
+			return nil, fmt.Errorf("%s inputs exceed %d MiB in total. Narrow the paths or filter the search", RunScriptToolName, maxScriptMiB)
 		}
 		out = append(out, text)
 	}
 	return out, nil
 }
+
+var scriptInputTools = []string{GitInspectToolName, GlobFilesToolName, GrepSearchToolName}
 
 const (
 	maxScriptInputs = 16
@@ -73,7 +75,7 @@ var scriptDescription = "Prefer Yaegi for custom processing over inline Python. 
 
 func (w workspace) scriptInputNames() []string {
 	var names []string
-	for _, name := range []string{GitInspectToolName, GlobFilesToolName, GrepSearchToolName} {
+	for _, name := range scriptInputTools {
 		if w.builtins == nil || slices.Contains(w.builtins, name) {
 			names = append(names, name)
 		}
@@ -87,7 +89,7 @@ func (w workspace) scriptSpec() llm.ToolSpec {
 	if names := w.scriptInputNames(); len(names) > 0 {
 		desc += fmt.Sprintf(" Code Mode passes up to %d read results (%d MiB total) as os.Args[1:] in input order. Use inputs or args. Reads share the script timeout.", maxScriptInputs, maxScriptMiB)
 		if slices.Contains(names, GitInspectToolName) {
-			desc += ` Example: {"code":"b, err := os.ReadFile(\"a.go\"); if err != nil { panic(err) }; fmt.Println(string(b) == os.Args[1])","inputs":[{"tool":"git_inspect","args":{"action":"file","paths":["a.go"]}}]}`
+			desc += ` Example: {"code":"b, err := os.ReadFile(\"a.go\"); if err != nil { panic(err) }; fmt.Println(string(b) == os.Args[1])","inputs":[{"tool":"` + GitInspectToolName + `","args":{"action":"file","paths":["a.go"]}}]}`
 		}
 		inputs = fmt.Sprintf(`"inputs":{"type":"array","maxItems":%d,"items":{"type":"object","additionalProperties":false,"required":["tool","args"],"properties":{"tool":{"type":"string","enum":["%s"]},"args":{"type":"object","description":"Use the chosen tool's normal arguments."}}}},`, maxScriptInputs, strings.Join(names, `","`))
 	}

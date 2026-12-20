@@ -808,7 +808,7 @@ func readFileTool(w workspace) Tool {
 	return Tool{
 		Name:        ReadFileToolName,
 		Parallel:    true,
-		Description: "Read a file inside the workspace with line numbers. Prefer this over cat, head, tail, sed -n and python for reading files. Streams any offset, clips each line at 2000 bytes, caps output at 48 KiB and ends with a lines and bytes footer. An image file (PNG, JPEG, GIF or WebP) is shown to you as the image.",
+		Description: fmt.Sprintf("Read a file inside the workspace with line numbers. Prefer this over cat, head, tail, sed -n and python for reading files. Streams any offset, clips each line at %d bytes, caps output at %d KiB and ends with a lines and bytes footer.", maxReadFileLineBytes, maxReadFileOutputBytes>>10) + " An image file (PNG, JPEG, GIF or WebP) is shown to you as the image.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":5000}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			text, _, err := readFile(ctx, w, args, false)
@@ -871,10 +871,10 @@ func (parsed *readFileArgs) normalizeRange() {
 
 // InputReader offers read_file for the exact, immutable inputs of one worker.
 // It cannot fall through to the host filesystem or another run's mount.
-func InputReader(files map[string]string) Tool {
+func InputReader(files map[string]string, sourceTool string) Tool {
 	files = maps.Clone(files)
 	t := readFileTool(workspace{})
-	t.Description = "Read one of the supplied review files by its exact path. Use offset and limit for a range of lines. Use scout_read for working tree source."
+	t.Description = "Read one of the supplied review files by its exact path. Use offset and limit for a range of lines. Use " + sourceTool + " for working tree source."
 	t.RunImages = nil
 	t.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
 		if err := ctx.Err(); err != nil {
@@ -886,7 +886,7 @@ func InputReader(files map[string]string) Tool {
 		}
 		data, ok := files[parsed.Path]
 		if !ok {
-			return "", errors.New("use the exact handoff or diff path from the review request, or scout_read for source")
+			return "", errors.New("use the exact handoff or diff path from the review request, or " + sourceTool + " for source")
 		}
 		parsed.normalizeRange()
 		return readFileContent(strings.NewReader(data), int64(len(data)), parsed)

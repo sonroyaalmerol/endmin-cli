@@ -943,7 +943,7 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 	// A scout reads curated repository memory but never writes it.
 	tools := scoutTools(cwd, evidence, cfg.Env)
 	if params.Review && len(params.reviewFiles) > 0 {
-		tools = append(tools, toolloop.InputReader(params.reviewFiles))
+		tools = append(tools, toolloop.InputReader(params.reviewFiles, scoutReadTool))
 	}
 	if cfg.Memory != nil {
 		tools = append(tools, memorytool.WorkerRead(cfg.Memory))
