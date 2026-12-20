@@ -32,8 +32,8 @@ func TestShellGuardTable(t *testing.T) {
 		{"ls -R", "glob_files", true},
 		{"sed -i s/a/b/ f", "edit_file", true},
 		{"perl -pi -e 's/a/b/' f", "edit_file", true},
-		{"python3 -c 'print(1)'", "run_go", true},
-		{"python3 - <<EOF", "run_go", true},
+		{"python3 -c 'print(1)'", "run_script", true},
+		{"python3 - <<EOF", "run_script", true},
 		{"FOO=1 sudo cat f", "read_file", true},
 		{"git grep x", "", false},
 		{"go test ./... | grep FAIL", "", false},
@@ -250,7 +250,7 @@ func TestShellGuardCommandForms(t *testing.T) {
 		"grep x f":             "grep_search",
 		"ls":                   "",
 		"sudo env cat a":       "read_file",
-		"python -c 'print(1)'": "run_go",
+		"python -c 'print(1)'": "run_script",
 		"python -":             "",
 	} {
 		notices, _ := guard.Check(guard.Warn, command)
@@ -310,7 +310,7 @@ func TestShellGuardSkipsHeredocBodies(t *testing.T) {
 		t.Fatalf("notices = %v", notices)
 	}
 	notices = guardNotices(t, "python3 - <<EOF\ncat foo\nEOF")
-	if len(notices) != 1 || !strings.Contains(notices[0], "use run_go instead") {
+	if len(notices) != 1 || !strings.Contains(notices[0], "use run_script instead") {
 		t.Fatalf("notices = %v", notices)
 	}
 	notices = guardNotices(t, "cat > f <<EOF\nls -R\nEOF\nsed -i s/a/b/ f")
@@ -330,11 +330,15 @@ func TestShellGuardIgnoresInterpreterScriptArguments(t *testing.T) {
 		"python3 -m pip list":                 "",
 		"ruby script.rb -e 'puts 1'":          "",
 		"node app.js -e x":                    "",
-		"python3 -c 'print(1)'":               "run_go",
-		"python3 -B -c 'print(1)'":            "run_go",
-		"python3 -B - <<EOF\nprint(1)\nEOF":   "run_go",
+		"python3 -c 'print(1)'":               "run_script",
+		"python3 -B -c 'print(1)'":            "run_script",
+		"python3 -B - <<EOF\nprint(1)\nEOF":   "run_script",
 		"perl -pi -e 's/a/b/' f":              "edit_file",
-		"node -e 'x'":                         "edit_file",
+		"node -e 'x'":                         "run_script",
+		"node -c index.js":                    "",
+		"node --eval '1+1'":                   "run_script",
+		"ruby -e 'puts 1'":                    "run_script",
+		"perl -e 'print 1'":                   "run_script",
 		"python3 x.py":                        "",
 	} {
 		notices := guardNotices(t, command)

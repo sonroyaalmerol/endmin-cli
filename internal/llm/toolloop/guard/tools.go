@@ -17,7 +17,7 @@ const (
 	GlobFiles  = "glob_files"
 	GrepSearch = "grep_search"
 	ReadFile   = "read_file"
-	RunGo      = "run_go"
+	RunScript  = "run_script"
 
 	Off    = "off"
 	Warn   = "warn"
@@ -134,30 +134,24 @@ func shellGuardTool(call shell.Call) (string, bool) {
 		if hasShellFlag(args, "--in-place") || hasShellShortFlag(args, 'i') {
 			return EditFile, true
 		}
-	case "perl":
-		flags := leadingShellFlags(args)
-		if hasShellShortFlag(flags, 'i') || hasShellFlag(flags, "-i") || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-e") {
-			return EditFile, true
-		}
 	case "awk":
 		if hasShellShortFlag(args, 'i') && strings.Contains(strings.Join(args, " "), "inplace") {
 			return EditFile, true
 		}
-	case "python", "python3":
+	case "python", "python3", "ruby", "node", "perl":
 		flags := leadingShellFlags(args)
-		if hasShellShortFlag(flags, 'c') || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-c") || hasShellFlag(flags, "-e") {
-			return RunGo, true
-		}
-		if len(args) > len(flags) && args[len(flags)] == "-" && call.Given {
-			return RunGo, true
-		}
-	case "ruby", "node":
-		flags := leadingShellFlags(args)
-		if hasShellShortFlag(flags, 'c') || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-c") || hasShellFlag(flags, "-e") {
+		if argv0 == "perl" && hasShellShortFlag(flags, 'i') {
 			return EditFile, true
 		}
-		if len(args) > len(flags) && args[len(flags)] == "-" && call.Given {
-			return Write, true
+		inline := hasShellShortFlag(flags, 'e')
+		switch argv0 {
+		case "python", "python3":
+			inline = hasShellShortFlag(flags, 'c')
+		case "node":
+			inline = inline || hasShellShortFlag(flags, 'p') || hasShellFlag(flags, "--eval") || hasShellFlag(flags, "--print")
+		}
+		if inline || (len(args) > len(flags) && args[len(flags)] == "-" && call.Given) {
+			return RunScript, true
 		}
 	case "get-content":
 		if !call.Piped && hasShellFileArg(args) {

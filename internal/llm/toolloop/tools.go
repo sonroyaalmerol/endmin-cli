@@ -41,7 +41,7 @@ const (
 
 	GitInspectToolName = guard.GitInspect
 	GoCheckToolName    = guard.GoCheck
-	RunGoToolName      = guard.RunGo
+	RunScriptToolName  = guard.RunScript
 
 	defaultGitLogLimit = 20
 	maxGitLogLimit     = 200
@@ -222,7 +222,7 @@ func builtinTools(w workspace) []Tool {
 		gitInspectTool(localTools),
 		goCheckTool(writeTools),
 		goBreakCheckTool(writeTools),
-		runGoTool(writeTools),
+		runScriptTool(writeTools),
 	}
 }
 
@@ -469,7 +469,7 @@ type bashArgs struct {
 func bashTool(w workspace) Tool {
 	return Tool{
 		Name:        BashToolName,
-		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run Go build, vet and test with go_check, run scripted data processing with run_go, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
+		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run Go build, vet and test with go_check, use run_script for one-off inline data processing, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"measure":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed bashArgs
@@ -499,7 +499,7 @@ func bashTool(w workspace) Tool {
 	}
 }
 
-type runGoArgs struct {
+type runScriptArgs struct {
 	Code      string   `json:"code"`
 	Args      []string `json:"args,omitempty"`
 	Stdin     string   `json:"stdin,omitempty"`
@@ -507,16 +507,16 @@ type runGoArgs struct {
 	TimeoutMS int      `json:"timeoutMs"`
 }
 
-func runGoTool(w workspace) Tool {
+func runScriptTool(w workspace) Tool {
 	return Tool{
-		Name:        RunGoToolName,
-		Description: "Run a Go script in a confined Yaegi subprocess in the workspace root. The script must be package main with func main. The whole process group is killed on timeout or cancellation, and the output is truncated. The script is read-only unless write is true; args is passed as os.Args[1:] and stdin as os.Stdin. Use it for scripted data processing or transformations instead of python.",
+		Name:        RunScriptToolName,
+		Description: "Process data or transform files with a one-off inline script, such as parsing JSON, filtering records or computing statistics. Use Go syntax with package main and func main() in the embedded Yaegi interpreter, regardless of project language. No Go installation is required. The whole process group is killed on timeout or cancellation, and the output is truncated. The script is read-only unless write is true; args is passed as os.Args[1:] and stdin as os.Stdin. Use the project runner for existing scripts, tests and builds.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code"],"properties":{"code":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"stdin":{"type":"string"},"write":{"type":"boolean","default":false},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			var parsed runGoArgs
+			var parsed runScriptArgs
 			if err := DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}

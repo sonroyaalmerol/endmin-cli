@@ -67,30 +67,30 @@ func newChangeLogHost(t *testing.T) (host, context.Context) {
 	return host{cwd: root, agentDir: t.TempDir(), env: env}, t.Context()
 }
 
-func TestRunGoWriteFalseSkipsSnapshot(t *testing.T) {
+func TestRunScriptWriteFalseSkipsSnapshot(t *testing.T) {
 	h, ctx := newChangeLogHost(t)
 	changes := undo.NewChangeLog(h)
-	done := changes.Watch(ctx, toolloop.RunGoToolName, json.RawMessage(`{"code":"package main","write":false}`))
+	done := changes.Watch(ctx, toolloop.RunScriptToolName, json.RawMessage(`{"code":"package main","write":false}`))
 	if err := os.WriteFile(filepath.Join(h.cwd, "a.txt"), []byte("two\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	done()
 	if _, err := changes.Recorded(ctx).Undo(ctx); !errors.Is(err, snapshots.ErrNothing) {
-		t.Fatalf("run_go with write=false recorded an undoable change, err = %v, want ErrNothing", err)
+		t.Fatalf("run_script with write=false recorded an undoable change, err = %v, want ErrNothing", err)
 	}
 }
 
-func TestRunGoWriteTrueRecordsSnapshot(t *testing.T) {
+func TestRunScriptWriteTrueRecordsSnapshot(t *testing.T) {
 	h, ctx := newChangeLogHost(t)
 	changes := undo.NewChangeLog(h)
-	done := changes.Watch(ctx, toolloop.RunGoToolName, json.RawMessage(`{"code":"package main","write":true}`))
+	done := changes.Watch(ctx, toolloop.RunScriptToolName, json.RawMessage(`{"code":"package main","write":true}`))
 	if err := os.WriteFile(filepath.Join(h.cwd, "a.txt"), []byte("two\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	done()
 	plan, err := changes.Recorded(ctx).Undo(ctx)
 	if err != nil {
-		t.Fatalf("Undo after run_go with write=true = %v, want a recorded change", err)
+		t.Fatalf("Undo after run_script with write=true = %v, want a recorded change", err)
 	}
 	if len(plan.Changes) != 1 || plan.Changes[0].Path != "a.txt" {
 		t.Fatalf("Undo changes = %+v, want a.txt", plan.Changes)

@@ -38,7 +38,7 @@ func main() {
 }
 `
 
-type runGoToolInput struct {
+type runScriptToolInput struct {
 	Code      string   `json:"code"`
 	Args      []string `json:"args,omitempty"`
 	Stdin     string   `json:"stdin,omitempty"`
@@ -46,7 +46,7 @@ type runGoToolInput struct {
 	TimeoutMS int      `json:"timeoutMs,omitempty"`
 }
 
-func runGoScript(t *testing.T, workspace string, input runGoToolInput, mutate func(*toolloop.Loop)) (*script, *toolloop.Loop) {
+func callInlineScript(t *testing.T, workspace string, input runScriptToolInput, mutate func(*toolloop.Loop)) (*script, *toolloop.Loop) {
 	t.Helper()
 	encoded, err := json.Marshal(input)
 	if err != nil {
@@ -54,16 +54,16 @@ func runGoScript(t *testing.T, workspace string, input runGoToolInput, mutate fu
 	}
 	srv, hts := newScript(t, func(index int, _ map[string]any) string {
 		if index == 0 {
-			return toolReply("call_go", toolloop.RunGoToolName, string(encoded))
+			return toolReply("call_go", toolloop.RunScriptToolName, string(encoded))
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})
 	return srv, testLoop(t, hts.URL, workspace, spec.StageDiscover, mutate)
 }
 
-func TestLoopRunGoReadOnlySkipsTheGate(t *testing.T) {
+func TestLoopRunScriptReadOnlySkipsTheGate(t *testing.T) {
 	workspace := t.TempDir()
-	srv, loop := runGoScript(t, workspace, runGoToolInput{Code: "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello from go\")\n}\n"}, nil)
+	srv, loop := callInlineScript(t, workspace, runScriptToolInput{Code: "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello from go\")\n}\n"}, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -73,9 +73,9 @@ func TestLoopRunGoReadOnlySkipsTheGate(t *testing.T) {
 	}
 }
 
-func TestLoopRunGoReadOnlyRefusesFileWrites(t *testing.T) {
+func TestLoopRunScriptReadOnlyRefusesFileWrites(t *testing.T) {
 	workspace := t.TempDir()
-	srv, loop := runGoScript(t, workspace, runGoToolInput{Code: writeFileGoCode}, nil)
+	srv, loop := callInlineScript(t, workspace, runScriptToolInput{Code: writeFileGoCode}, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -88,9 +88,9 @@ func TestLoopRunGoReadOnlyRefusesFileWrites(t *testing.T) {
 	}
 }
 
-func TestLoopRunGoWriteRequiresTheGate(t *testing.T) {
+func TestLoopRunScriptWriteRequiresTheGate(t *testing.T) {
 	workspace := t.TempDir()
-	srv, loop := runGoScript(t, workspace, runGoToolInput{Code: "package main\n\nfunc main() {}\n", Write: true}, nil)
+	srv, loop := callInlineScript(t, workspace, runScriptToolInput{Code: "package main\n\nfunc main() {}\n", Write: true}, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -100,10 +100,10 @@ func TestLoopRunGoWriteRequiresTheGate(t *testing.T) {
 	}
 }
 
-func TestLoopRunGoWriteHitsTheGateAndWrites(t *testing.T) {
+func TestLoopRunScriptWriteHitsTheGateAndWrites(t *testing.T) {
 	workspace := t.TempDir()
 	gated := 0
-	srv, loop := runGoScript(t, workspace, runGoToolInput{Code: writeFileGoCode, Write: true}, func(l *toolloop.Loop) {
+	srv, loop := callInlineScript(t, workspace, runScriptToolInput{Code: writeFileGoCode, Write: true}, func(l *toolloop.Loop) {
 		l.Gate = func(context.Context, llm.ToolCall) error {
 			gated++
 			return nil
@@ -125,9 +125,9 @@ func TestLoopRunGoWriteHitsTheGateAndWrites(t *testing.T) {
 	}
 }
 
-func TestLoopRunGoTimeoutReportsTheKill(t *testing.T) {
+func TestLoopRunScriptTimeoutReportsTheKill(t *testing.T) {
 	workspace := t.TempDir()
-	srv, loop := runGoScript(t, workspace, runGoToolInput{Code: "package main\n\nfunc main() {\n\tfor {\n\t}\n}\n", TimeoutMS: 500}, nil)
+	srv, loop := callInlineScript(t, workspace, runScriptToolInput{Code: "package main\n\nfunc main() {\n\tfor {\n\t}\n}\n", TimeoutMS: 500}, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}

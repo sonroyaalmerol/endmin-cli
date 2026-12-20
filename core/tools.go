@@ -345,7 +345,7 @@ var WorkspaceToolNames = []string{
 	toolloop.BashToolName,
 	toolloop.GitInspectToolName,
 	toolloop.GoCheckToolName,
-	toolloop.RunGoToolName,
+	toolloop.RunScriptToolName,
 }
 
 // eagerToolNames are the bridge tools agy loads as

@@ -814,8 +814,8 @@ func messageBytes(messages []llm.Message) int {
 }
 
 func gatedTool(name string, args json.RawMessage) bool {
-	if name == RunGoToolName {
-		var parsed runGoArgs
+	if name == RunScriptToolName {
+		var parsed runScriptArgs
 		return DecodeArgs(args, &parsed) == nil && parsed.Write
 	}
 	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == BashToolName || name == GoCheckToolName

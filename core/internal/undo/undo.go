@@ -165,7 +165,7 @@ func (c *ChangeLog) recordChanges(ctx context.Context, tool string, args json.Ra
 			return func() {}
 		}
 		file = named.Path
-	case toolloop.RunGoToolName:
+	case toolloop.RunScriptToolName:
 		var parsed struct {
 			Write bool `json:"write"`
 		}
