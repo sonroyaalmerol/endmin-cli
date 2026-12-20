@@ -293,7 +293,11 @@ func (f *Feed) Event(event toolloop.LoopEvent) {
 	}
 	if len(event.Text) > workerEventTextMax {
 		cut := strings.LastIndexByte(event.Text[:workerEventTextMax], '\n')
-		event.Text = event.Text[:max(cut, 0)] + "\n" + "…"
+		if cut > 0 {
+			event.Text = event.Text[:cut] + "\n…"
+		} else {
+			event.Text = base.ClipBytes(event.Text, workerEventTextMax)
+		}
 	}
 	f.send(Activity{LoopEvent: event})
 }

@@ -112,3 +112,14 @@ func TestAWorkersReportEndsItsChat(t *testing.T) {
 		t.Fatalf("the chat ends with %+v, not the report", last)
 	}
 }
+
+func TestLongSingleLineWorkerEventKeepsItsPrefix(t *testing.T) {
+	dir := t.TempDir()
+	ui := &sinkUI{FakePorts: testkit.NewFakePorts(dir, dir)}
+	feed := worker.NewMonitor(ui, dir).Start(spec.Scout, "zai/glm-5.4", nil)
+	feed.Event(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Text: "input " + strings.Repeat("文", 20000)})
+	feed.Finish(worker.Done)
+	if text := ui.got[1].Text; !strings.HasPrefix(text, "input 文") || !strings.HasSuffix(text, "…") || strings.Contains(text, "�") {
+		t.Fatalf("missing or broken input prefix (%d bytes)", len(text))
+	}
+}
