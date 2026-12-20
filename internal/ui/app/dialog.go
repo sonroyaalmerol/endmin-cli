@@ -352,8 +352,9 @@ func (a *App) saveSelectorDefault() Cmd {
 	return Batch(apply)
 }
 
-// saveDefaultModel makes the selected model the head of the primary pool and
-// keeps the rest of the pool as fallbacks.
+// saveDefaultModel makes the selected model the head of the pool leading
+// what is in front, home's or the workflow's, and keeps the rest of that pool
+// as fallbacks.
 func (a *App) saveDefaultModel(id string) Cmd {
 	if id == autoModelID {
 		return a.applyAutoModel()
@@ -363,12 +364,18 @@ func (a *App) saveDefaultModel(id string) Cmd {
 	if svc == nil {
 		return Batch(apply, a.configUnavailable())
 	}
-	next := promoteModel(a.primaryChain(), id)
-	if err := svc.SetChain(spec.Primary.String(), next); err != nil {
+	role, leader := spec.Home, spec.Home.Spec().Label
+	if status := a.modelStatus(); status.Role != "" {
+		if r, ok := spec.ParseRole(status.Role); ok {
+			role, leader = r, cmp.Or(status.Leader, r.Spec().Label)
+		}
+	}
+	next := promoteModel(a.leadChain(role), id)
+	if err := svc.SetChain(role.String(), next); err != nil {
 		a.notice("error", "models: "+err.Error())
 		return Batch(apply)
 	}
-	a.notice("success", "saved as primary model")
+	a.notice("success", "saved as the "+leader+" model")
 	return Batch(apply)
 }
 
@@ -799,7 +806,7 @@ func (a *App) drawSetup() Cmd {
 	}
 	if step.State == setup.Done {
 		a.notice("success", strings.TrimSuffix(step.Title+": "+step.Detail, ": "))
-		if a.modelStatus().Primary == "" {
+		if a.modelStatus().Lead == "" {
 			return Batch(a.loadModels(), a.drawSetup())
 		}
 	} else if step.Detail != "" {
@@ -829,7 +836,7 @@ func (a *App) listSetup(status setup.Status) {
 		if step.ID == steps.Models {
 			connecting = step.State != setup.Done
 		}
-		if connecting && step.ID == steps.Primary && step.State != setup.Done {
+		if connecting && step.ID == steps.Lead && step.State != setup.Done {
 			continue
 		}
 		mark, title := "○", step.Title
@@ -1011,7 +1018,7 @@ func upperFirst(text string) string {
 }
 
 func (a *App) needsSetup() bool {
-	if a.opts.Setup == nil || a.modelStatus().Primary != "" || len(a.models) > 0 {
+	if a.opts.Setup == nil || a.modelStatus().Lead != "" || len(a.models) > 0 {
 		return false
 	}
 	status := a.opts.Setup.Status()
@@ -1023,7 +1030,7 @@ func (a *App) modelStep() string {
 		return ""
 	}
 	for _, step := range a.opts.Setup.Status().Steps {
-		if (step.ID == steps.Models || step.ID == steps.Primary) && step.State != setup.Done {
+		if (step.ID == steps.Models || step.ID == steps.Lead) && step.State != setup.Done {
 			return step.ID
 		}
 	}
@@ -1031,7 +1038,7 @@ func (a *App) modelStep() string {
 }
 
 func noModel(err error) bool {
-	var none *core.ErrPrimaryModel
+	var none *core.ErrLeadModel
 	return errors.As(err, &none) || errors.Is(err, core.ErrNoPrimaryModel)
 }
 

@@ -1,6 +1,6 @@
 # Coding workspace
 
-Type a substantial coding request normally in a Git repository. A clear request opens Research in a fresh agent session before the primary model runs; a contextual follow-up can be routed with `workflow_start` using a short task brief. Questions and small fixes stay in the current session. `/workflow <task>` remains an explicit override.
+Home starts a run when a request needs one, at the entry that fits, and gets the conversation back when it ends; `/coding <task>` starts one directly. Questions and small fixes stay with home.
 
 | Stage | Handoff |
 |---|---|
@@ -11,13 +11,13 @@ Type a substantial coding request normally in a Git repository. A clear request 
 
 The workflow runs autonomously. Each stage loads only its contract, the task, the previous handoff, and any run notes, then ends with `workflow_handoff` and an outcome:
 
-- `advance` opens the next stage in a fresh session with the same primary model and thinking level.
-- `done` ends the run: Research for audit-only tasks, or Execute after the primary has reviewed and verified the change.
+- `advance` opens the next stage in a fresh session with the same orchestrator model and thinking level.
+- `done` ends the run: Research for audit-only tasks, or Execute after the orchestrator has reviewed and verified the change.
 - `blocked` saves the evidence as `recovery-<n>.md` and restarts Research to find a different safe approach. After two recovery passes endmin stops until the operator writes.
 
 Each handoff is validated against its stage's `## Output` section before it is saved: the listed `##` headings must be present with real content and the outcome must be allowed for that stage. A stage that ends without an accepted handoff is re-opened with a repair message naming the file, headings and outcomes; after two repairs the stage records a blocked handoff and Research recovers.
 
-Conversation stays natural. Ask questions at any point; a stage answers and continues, and a message sent while it works reaches it before it hands off, so it can take it in or go back to the stage it changes; and a finished session becomes an ordinary chat with all tools. Say what you want next ("fix it", "just implement that", "go back and redesign", "pause after this", "stop the workflow"): the primary model starts a follow-up run at the stage that fits, passing the earlier findings as the new run's `context`, or redirects the active run with `workflow_control`. Durable lessons from earlier runs live in persistent memory under `ENDMIN_DIR`, never in the repository.
+Conversation stays natural. Ask questions at any point; a stage answers and continues, and a message sent while it works reaches it before it hands off, so it can take it in or go back to the stage it changes; and when the run ends the conversation goes back to home, which knows its report. Say what you want next ("fix it", "just implement that", "go back and redesign", "pause after this", "stop the workflow"): during a run the orchestrator redirects it with `workflow_control`; after it, home starts a follow-up run at the stage that fits, from the earlier run. Durable lessons from earlier runs live in persistent memory under `ENDMIN_DIR`, never in the repository.
 
 Nothing needs a command to resume. When a run stops, the operator's next message continues it:
 
@@ -26,4 +26,4 @@ Nothing needs a command to resume. When a run stops, the operator's next message
 - After a pause ("pause after this") or an escalation, the next message is saved to `overrides.md`, which takes precedence in every later stage, and the run goes on: the next stage, or another recovery pass.
 - `/workflow-next` applies the saved outcome immediately.
 
-Project edits happen only in Execute, and only through the implementation worker (the Implementer models of `/scoped-models`, chosen by quota); the primary model briefs it and reviews and verifies every pass itself. Execute work that changes no file, such as a push, needs no worker. Stable stage contracts are references; `runs/<id>/` contains private working artifacts. Prefer paths and decisions over pasted logs. If a model becomes unavailable, endmin offers eligible replacements or Wait. A replacement survives stage changes and is cleared when the original's quota is verified. Failed requests are never rerun automatically. Workflow sessions block automatic compaction; explicit emergency `/compact` stays within the configured dedicated compaction models and never uses the primary model.
+Project edits happen only in Execute, and only through the implementation worker (the Implementer models of `/models`, chosen by quota); the orchestrator briefs it and reviews and verifies every pass itself. Execute work that changes no file, such as a push, needs no worker. Stable stage contracts are references; `runs/<id>/` contains private working artifacts. Prefer paths and decisions over pasted logs. If a model becomes unavailable, endmin offers eligible replacements or Wait. A replacement survives stage changes and is cleared when the original's quota is verified. Failed requests are never rerun automatically. Workflow sessions block automatic compaction; explicit emergency `/compact` stays within the configured dedicated compaction models and never uses the orchestrator's models.

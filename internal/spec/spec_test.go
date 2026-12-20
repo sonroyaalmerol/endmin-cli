@@ -974,9 +974,10 @@ func TestAnEmptyPoolUsesTheOneItInheritsFrom(t *testing.T) {
 		role  Role
 		want  string
 	}{
-		"its own":                  {map[Role][]string{Scout: {"a/b"}, Primary: {"c/d"}}, Scout, "a/b"},
-		"the primary's":            {map[Role][]string{Primary: {"c/d"}}, Implementer, "c/d"},
-		"two steps up":             {map[Role][]string{Implementer: {"e/f"}}, LinuxTechnician, "e/f"},
+		"its own":                  {map[Role][]string{Scout: {"a/b"}, Home: {"c/d"}}, Scout, "a/b"},
+		"home's":                   {map[Role][]string{Home: {"c/d"}}, Implementer, "c/d"},
+		"the workflow's":           {map[Role][]string{CodingOrchestrator: {"g/h"}, Home: {"c/d"}}, Implementer, "g/h"},
+		"two steps up":             {map[Role][]string{OpsOrchestrator: {"e/f"}}, LinuxTechnician, "e/f"},
 		"what the session runs on": {nil, Reviewer, "zai/glm"},
 	} {
 		if got := (ModelConfig{Roles: tc.roles}).ChainFor(tc.role, current); len(got) != 1 || got[0] != tc.want {

@@ -80,7 +80,7 @@ func TestTheRepositoryGuidesOnlyOnceTrusted(t *testing.T) {
 	if got := names(f.guide.Skills()); got != "deploy=Deploys; golang=second copy; helper=Only for models; golang-folded=Go patterns, folded" {
 		t.Fatalf("untrusted skills = %s", got)
 	}
-	text := f.guide.Text(Audience{Workflow: "coding", Role: spec.Primary}).String()
+	text := f.guide.Text(Audience{Workflow: "coding", Role: spec.Home}).String()
 	if strings.Contains(text, "make test") || strings.Contains(text, "gRPC") || strings.Contains(text, "deploy") {
 		t.Fatalf("an untrusted repository reached the models, or a hidden skill was listed:\n%s", text)
 	}
@@ -93,7 +93,7 @@ func TestTheRepositoryGuidesOnlyOnceTrusted(t *testing.T) {
 	if s, _ := f.guide.Skill("golang"); s.Description != "the repository's own Go rules" || !s.FromRepo {
 		t.Fatalf("the repository's skill does not come first: %+v", s)
 	}
-	text = f.guide.Text(Audience{Workflow: "coding", Role: spec.Primary}).String()
+	text = f.guide.Text(Audience{Workflow: "coding", Role: spec.Home}).String()
 	for _, want := range []string{"Run make test before handing off.", "The service talks gRPC.", "- golang: the repository's own Go rules", ReadSkillName} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("trusted guidance lacks %q:\n%s", want, text)

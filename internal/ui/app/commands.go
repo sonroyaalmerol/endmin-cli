@@ -36,7 +36,7 @@ var localCommands = []commandDef{
 	{name: "/model", desc: "choose the model"},
 	{name: "/thinking", desc: "choose the thinking effort"},
 	{name: "/effort", desc: "choose the thinking effort"},
-	{name: "/scoped-models", desc: "configure primary and scoped task model pools"},
+	{name: "/models", desc: "choose the models of home, each workflow and the workers"},
 	{name: "/new", desc: "start a new session"},
 	{name: "/resume", desc: "resume a previous session"},
 	{name: "/session", desc: "show session info"},
@@ -501,8 +501,8 @@ func (a *App) logoutProvider(name string) Cmd {
 }
 
 const (
-	scopedTitle    = "Scoped models"
-	scopedSubtitle = "primary runs the main thread; each scoped pool feeds the matching worker tool."
+	scopedTitle    = "Models"
+	scopedSubtitle = "Home holds the conversation, each workflow's orchestrator leads its runs, and the workers do their tasks. An empty pool falls back to the one named."
 	scopedHint     = "enter pick a pool · esc close"
 	scopedResetAll = "reset"
 
@@ -513,6 +513,7 @@ const (
 	scopedUp        = "up"
 	scopedDown      = "down"
 	scopedReset     = "reset"
+	scopedCopy      = "copy"
 	scopedDone      = "done"
 	scopedKeyFormat = "provider/id"
 
@@ -543,26 +544,37 @@ func scopedEffective(r spec.Role, slots []settings.ConfigSlot, session string, e
 	if slot, ok := slotByRole(slots, r); ok && len(slot.List) > 0 {
 		return poolText(slot.List, efforts)
 	}
-	if r == spec.Primary {
-		if session == "" {
-			session = "none"
-		}
-		return "falls back to the session model (" + session + ")"
-	}
 	for parent := r.Spec().Inherits; parent != ""; parent = parent.Spec().Inherits {
 		if slot, found := slotByRole(slots, parent); found && len(slot.List) > 0 {
-			return "inherits " + parent.String() + ": " + poolText(slot.List, efforts)
+			return "as " + roleName(parent) + ": " + poolText(slot.List, efforts)
 		}
 	}
-	return "inherits primary (unset)"
+	if session == "" {
+		session = "none"
+	}
+	return "unset: the session's model (" + session + ")"
+}
+
+// roleName is a role as the Models screen names it, with its scope where
+// the label alone is ambiguous.
+func roleName(r spec.Role) string {
+	about := r.Spec()
+	if about.Leads && about.Scope != spec.ScopeConversation && about.Scope != spec.ScopeShared {
+		return string(about.Scope) + " " + strings.ToLower(about.Label)
+	}
+	return about.Label
 }
 
 func scopedHintFor(r spec.Role) string {
 	about := r.Spec()
-	if about.Inherits == "" {
-		return about.Hint + " Ctrl+P cycles this pool."
+	hint := about.Hint
+	if about.Leads {
+		hint += " /model and Ctrl+P change it for one conversation."
 	}
-	return about.Hint + " Falls back to the " + about.Inherits.String() + " pool when empty."
+	if about.Inherits == "" {
+		return hint
+	}
+	return hint + " Empty, it uses the " + roleName(about.Inherits) + " pool."
 }
 
 func (a *App) scopedSlots() []settings.ConfigSlot {
@@ -649,14 +661,20 @@ func (a *App) returnToScopedList(cursor string) Cmd {
 
 func scopedItems(slots []settings.ConfigSlot, session string, efforts map[string][]string) []overlay.DialogItem {
 	items := make([]overlay.DialogItem, 0, len(spec.AllRoles))
-	for _, r := range spec.AllRoles {
-		items = append(items, overlay.DialogItem{
-			ID:     r.String(),
-			Label:  r.Spec().Label,
-			Value:  scopedEffective(r, slots, session, efforts),
-			Doc:    scopedHintFor(r),
-			Search: r.String() + " " + r.Spec().Label,
-		})
+	for _, scope := range spec.Scopes {
+		for _, r := range spec.AllRoles {
+			if r.Spec().Scope != scope {
+				continue
+			}
+			items = append(items, overlay.DialogItem{
+				ID:     r.String(),
+				Label:  r.Spec().Label,
+				Value:  scopedEffective(r, slots, session, efforts),
+				Doc:    scopedHintFor(r),
+				Search: r.String() + " " + r.Spec().Label + " " + string(scope),
+				Group:  string(scope),
+			})
+		}
 	}
 	return items
 }
@@ -675,7 +693,8 @@ func (a *App) scopedMenuItems(r spec.Role) []overlay.DialogItem {
 		{ID: scopedRemove, Label: "remove model"},
 		{ID: scopedUp, Label: "move up"},
 		{ID: scopedDown, Label: "move down"},
-		{ID: scopedReset, Label: "reset to the inherited pool"},
+		{ID: scopedCopy, Label: "copy another pool", Doc: "make " + roleName(r) + " use the same models as another pool, to change from there"},
+		{ID: scopedReset, Label: "clear", Doc: emptyDoc(r)},
 		{ID: scopedDone, Label: "done"},
 	}
 }
@@ -722,13 +741,61 @@ func (a *App) scopedAction(r spec.Role, action string) Cmd {
 		return a.chooseScopedAdd(r, slot)
 	case scopedRemove, scopedUp, scopedDown, scopedEffort:
 		return a.chooseScopedEntry(r, slot, action)
+	case scopedCopy:
+		return a.chooseScopedCopy(r, slots)
 	case scopedReset:
 		if err := svc.ResetChain(r.String()); err != nil {
 			a.notice(levelError, scopedModelsPrefix+err.Error())
 			return nil
 		}
-		return a.scopedSaved("reset "+r.String(), r)
+		return a.scopedSaved("cleared "+roleName(r), r)
 	}
+	return nil
+}
+
+func emptyDoc(r spec.Role) string {
+	if parent := r.Spec().Inherits; parent != "" {
+		return "empty the pool, so it uses the " + roleName(parent) + " pool"
+	}
+	return "empty the pool, so it uses the session's model"
+}
+
+// chooseScopedCopy gives r the models of a pool the user picks.
+func (a *App) chooseScopedCopy(r spec.Role, slots []settings.ConfigSlot) Cmd {
+	var items []overlay.DialogItem
+	for _, other := range spec.AllRoles {
+		slot, ok := slotByRole(slots, other)
+		if other == r || !ok || len(slot.List) == 0 {
+			continue
+		}
+		items = append(items, overlay.DialogItem{ID: other.String(), Label: roleName(other), Value: poolText(slot.List, a.efforts), Group: string(other.Spec().Scope)})
+	}
+	if len(items) == 0 {
+		a.notice(levelInfo, "no other pool has models yet")
+		return nil
+	}
+	a.choose("Copy which pool to "+roleName(r)+"?", items, false, func(item overlay.DialogItem) Cmd {
+		from, ok := spec.ParseRole(item.ID)
+		if !ok {
+			return nil
+		}
+		slot, _ := slotByRole(slots, from)
+		var list []string
+		for _, key := range slot.List {
+			if scopedAllows(r, key) {
+				list = append(list, key)
+			}
+		}
+		if len(list) == 0 {
+			a.notice(levelWarning, "none of the "+roleName(from)+" models can be used for "+roleName(r))
+			return nil
+		}
+		if err := a.opts.Config.SetChain(r.String(), list); err != nil {
+			a.notice(levelError, scopedModelsPrefix+err.Error())
+			return nil
+		}
+		return a.scopedSaved(roleName(r)+" now uses the "+roleName(from)+" models", r)
+	})
 	return nil
 }
 
@@ -842,7 +909,7 @@ func (a *App) chooseScopedEffort(r spec.Role, base, current string, onPick func(
 		levels = spec.Efforts
 	}
 	standard := overlay.DialogItem{ID: scopedEffortDefault, Label: "model default", Doc: "Send no effort: the model thinks as it does by default."}
-	if r == spec.Primary {
+	if r.Spec().Leads {
 		standard = overlay.DialogItem{ID: scopedEffortDefault, Label: "session effort", Doc: "Follow the effort set with /effort."}
 	}
 	standard.Current = current == ""

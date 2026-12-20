@@ -57,6 +57,7 @@ var blocked = map[string]string{
 func Type() adapter.Type {
 	return adapter.Type{
 		Name:        Name,
+		Lead:        spec.OpsOrchestrator,
 		Title:       "Ops",
 		Description: "Operating live systems, including the user’s own computer. Choose Ops for installing applications or games, configuring launchers, troubleshooting peripherals and drivers, changing kernel settings, and managing local users or permissions. Also covers inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl, the Cloudflare API and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply.",
 		Prompt:      routingPrompt.Text(),

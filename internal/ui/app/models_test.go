@@ -51,7 +51,7 @@ func TestAgyEffortVariantCountsAsItsListedModel(t *testing.T) {
 	if len(rows) != 1 || rows[0].Unavailable {
 		t.Fatalf("rows = %+v, want the pinned variant to match the listed model", rows)
 	}
-	items := scopedAddItems(rows, spec.Primary, []string{"antigravity/gemini-4-neon-medium", "antigravity/gemini-4-neon-high"}, modelEfforts(backend))
+	items := scopedAddItems(rows, spec.Home, []string{"antigravity/gemini-4-neon-medium", "antigravity/gemini-4-neon-high"}, modelEfforts(backend))
 	if !items[0].Current || items[0].Value != "in pool · medium, high" {
 		t.Fatalf("item = %+v, want it in the pool at medium and high", items[0])
 	}

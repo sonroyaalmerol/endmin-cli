@@ -739,7 +739,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	e := newEnvWithModels(t, spec.ModelConfig{Roles: map[spec.Role][]string{
 		spec.Reviewer: {"antigravity/gemini-4-hydrogen-low"},
 		spec.Scout:    {"zai/glm-5.3-flash"},
-		spec.Primary:  {"zai/glm-5.3-flash"},
+		spec.Home:     {"zai/glm-5.3-flash"},
 	}})
 	e.set(func() { e.failedReview = true })
 	e.runner.Reset()

@@ -1155,7 +1155,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 		h.queue.SetActive(session)
 	}
 	stage, live := h.sess.stageInfo()
-	list := h.primaryList()
+	list := h.leadList()
 	original := text
 	text = h.takeNotes() + h.guide.WithSkillHint(session.ID(), text)
 	if h.nativeTools() {
@@ -1245,11 +1245,11 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 }
 
 // followSettings brings the open session in line with settings changed since
-// it started, before its next turn: a changed primary pool moves it to the
+// it started, before its next turn: a changed lead pool moves it to the
 // pool's first usable model, and the thinking level follows the default
 // unless the run chose its own. It returns the session to prompt.
 func (h *Host) followSettings(ctx context.Context, session *agent.Session) *agent.Session {
-	list := h.primaryList()
+	list := h.leadList()
 	if h.sess.poolChanged(list) {
 		if next, ok := h.firstUsable(list); ok && next != session.Model() {
 			stage, live := h.sess.stageInfo()
@@ -2317,7 +2317,7 @@ func (h *Host) askPrimary(ctx context.Context, request uiRequest) (choice int, r
 	for i, option := range request.Options {
 		text.Addf("%d. %s\n", i+1, option)
 	}
-	models := h.primaryList()
+	models := h.leadList()
 	if key := h.Current().ModelKey(); key != "" {
 		models = append([]string{key}, slices.DeleteFunc(models, func(m string) bool { return m == key })...)
 	}

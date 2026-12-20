@@ -41,7 +41,7 @@ func TestAMixedFailoverGivesToolSignaturesOnlyToTheAgyAttempt(t *testing.T) {
 	mgr.hosts["api"].SetScript(testkit.Script{NewSessionErr: "api down", NewSessionFail: 1})
 	host := newPoolHost(t, mgr)
 	host.opts.Models = spec.ModelConfig{Roles: map[spec.Role][]string{
-		spec.Primary: {"zai/glm-5", "antigravity/gemini-4-neon"},
+		spec.Home: {"zai/glm-5", "antigravity/gemini-4-neon"},
 	}}
 	if _, err := host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestAFailedAgyAttemptDoesNotLeakToolSignaturesToTheApiAttempt(t *testing.T)
 	mgr.hosts["antigravity"].SetScript(testkit.Script{NewSessionErr: "agy down", NewSessionFail: 1})
 	host := newPoolHost(t, mgr)
 	host.opts.Models = spec.ModelConfig{Roles: map[spec.Role][]string{
-		spec.Primary: {"antigravity/gemini-4-neon", "zai/glm-5"},
+		spec.Home: {"antigravity/gemini-4-neon", "zai/glm-5"},
 	}}
 	if _, err := host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
 		t.Fatal(err)

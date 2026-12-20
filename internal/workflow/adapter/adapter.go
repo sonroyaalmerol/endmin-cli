@@ -35,12 +35,14 @@ type Type struct {
 	Name string
 	// Title is how the type is shown to people.
 	Title string
-	// Description says what the type is for, in a sentence the classifier
-	// reads when it decides whether a request fits another type better.
+	// Description says what the type is for, in a sentence home's prompt
+	// lists the type with.
 	Description string
 	// Entries are where a run of the type can start, the first being the
 	// default; nil is one start.
 	Entries []Entry
+	// Lead is the model role whose pool leads the type's sessions.
+	Lead spec.Role
 	// Prompt is the routing system prompt every session of this type starts with.
 	Prompt prompt.Text
 	// Contracts is the tree the run store serves to the type's sessions; build

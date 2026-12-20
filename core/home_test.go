@@ -89,6 +89,7 @@ func withOpsType(t *testing.T) *opsDriver {
 	workflows := []adapter.Type{coding.Type(), {
 		Name:        "ops",
 		Title:       "Ops",
+		Lead:        spec.OpsOrchestrator,
 		Description: "Operating servers and services.",
 		Prompt:      prompt.New("test/ops", opsPrompt).Text(),
 		Describe:    func(spec.ModelConfig) adapter.Description { return adapter.Description{} },
@@ -275,4 +276,31 @@ func (a *selectAnswerer) shown() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return append([]string(nil), a.titles...)
+}
+
+// Home runs on home's pool and a workflow on its orchestrator's; a model
+// pinned at home stays home's, and is home's again after the run.
+func TestEachSessionInFrontRunsOnItsOwnPool(t *testing.T) {
+	withOpsType(t)
+	f := newFixture(t, func(opts *Options) {
+		atHome(opts)
+		opts.Models.Roles = map[spec.Role][]string{spec.Home: {"zai/home"}, spec.OpsOrchestrator: {"zai/ops"}}
+	})
+	f.host.sess.setPin("zai/pinned")
+	if got := f.host.leadList(); strings.Join(got, ",") != "zai/pinned,zai/home" || f.host.modelStatus().Role != "home" {
+		t.Fatalf("at home: %v, %+v", got, f.host.modelStatus())
+	}
+	if err := f.host.Input(t.Context(), "/ops restart nginx", DeliverAsFollowUp); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.driver.TypeName() == "ops" }, "ops in front")
+	status := f.host.modelStatus()
+	if got := f.host.leadList(); strings.Join(got, ",") != "zai/ops" || status.Role != string(spec.OpsOrchestrator) || status.Leader != "Ops orchestrator" {
+		t.Fatalf("in ops: %v, %+v", got, status)
+	}
+	f.host.workflowFinished(adapter.Finished{Workflow: "ops", Outcome: adapter.OutcomeDone, Report: "done"})
+	testkit.WaitFor(t, 5*time.Second, f.host.homeInFront, "home in front again")
+	if got := f.host.leadList(); strings.Join(got, ",") != "zai/pinned,zai/home" {
+		t.Fatalf("back home: %v", got)
+	}
 }

@@ -466,6 +466,12 @@ func (s *Store) ModelConfig() (spec.ModelConfig, error) {
 }
 
 func (s *Store) SetModelConfig(raw []byte) error {
+	// A document an older release exported may name roles that are now
+	// others.
+	raw, _, err := renameRetiredRoles(raw)
+	if err != nil {
+		return err
+	}
 	if _, err := spec.ParseModelConfig(raw, nil); err != nil {
 		return fmt.Errorf("settings: model config: %w", err)
 	}

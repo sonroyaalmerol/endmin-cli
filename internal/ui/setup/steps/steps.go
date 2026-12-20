@@ -21,8 +21,10 @@ import (
 
 // IDs of the steps.
 const (
-	Models    = "models"
-	Primary   = "primary"
+	Models = "models"
+	// Lead keeps the name it had when one model led everything, so a setup
+	// done then counts.
+	Lead      = "primary"
 	GitHub    = "github"
 	Identity  = "git-identity"
 	Tailscale = "tailscale"
@@ -98,7 +100,7 @@ func (d Deps) models() setup.Task {
 			if slot := d.lead(); slot != "" {
 				return nil
 			}
-			return d.pickPrimary(ctx, talk)
+			return d.pickLeads(ctx, talk)
 		},
 	}
 }
@@ -404,7 +406,7 @@ func (d Deps) lead() string {
 		return ""
 	}
 	for _, slot := range slots {
-		if slot.Name == spec.Primary.String() && len(slot.List) > 0 {
+		if slot.Name == spec.Home.String() && len(slot.List) > 0 {
 			return slot.List[0]
 		}
 	}
@@ -413,8 +415,8 @@ func (d Deps) lead() string {
 
 func (d Deps) primary() setup.Task {
 	return setup.Task{
-		ID: Primary, Title: "Choose the main model", Required: true,
-		Why:   "The model you talk to: it plans and decides. Pick the strongest you have. Cheaper ones can do the legwork later, with /scoped-models.",
+		ID: Lead, Title: "Choose your models", Required: true,
+		Why:   "The model you talk to, and the one that leads the coding and ops workflows. Workers and each workflow can get their own later, with /models.",
 		Check: func(context.Context) (bool, string) { lead := d.lead(); return lead != "", lead },
 		Run: func(ctx context.Context, talk *setup.Talk) error {
 			if len(d.ready()) == 0 {
@@ -422,12 +424,12 @@ func (d Deps) primary() setup.Task {
 					return err
 				}
 			}
-			return d.pickPrimary(ctx, talk)
+			return d.pickLeads(ctx, talk)
 		},
 	}
 }
 
-func (d Deps) pickPrimary(ctx context.Context, talk *setup.Talk) error {
+func (d Deps) pickLeads(ctx context.Context, talk *setup.Talk) error {
 	talk.Doing("Looking up your models")
 	models, err := d.Config.Catalog(ctx)
 	if err != nil {
@@ -444,12 +446,26 @@ func (d Deps) pickPrimary(ctx context.Context, talk *setup.Talk) error {
 		}
 		options[i] = setup.Option{ID: model.ID, Label: label, Note: failover.ProviderLabel(model.Provider)}
 	}
-	picked, err := talk.Choose("Which model should lead?", "It talks to you, plans and decides. /model changes it any time.", options)
+	picked, err := talk.Choose("Which model should you talk to?", "It answers, makes small changes, and hands larger work to a workflow. /model changes it any time.", options)
 	if err != nil {
 		return err
 	}
-	return d.Config.SetChain(spec.Primary.String(), []string{picked})
+	if err := d.Config.SetChain(spec.Home.String(), []string{picked}); err != nil {
+		return err
+	}
+	workflows := append([]setup.Option{{ID: sameModel, Label: "The same model"}}, options...)
+	lead, err := talk.Choose("Which model should lead the workflows?", "It runs coding and ops work through their stages. A stronger model than the one you talk to pays off here.", workflows)
+	if err != nil {
+		return err
+	}
+	if lead == sameModel {
+		return nil
+	}
+	return d.Config.SetChain(spec.Orchestrator.String(), []string{lead})
 }
+
+// sameModel is the choice that leaves the workflows on the model you talk to.
+const sameModel = "\x00same"
 
 func (d Deps) gitHub() setup.Task {
 	return setup.Task{

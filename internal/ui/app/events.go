@@ -172,7 +172,7 @@ func (a *App) notice(level, text string) {
 
 func (a *App) events(evs []core.Event) Cmd {
 	a.listening = false
-	a.tr.SetPrimary(a.modelStatus().Primary)
+	a.tr.SetPrimary(a.modelStatus().Lead)
 	for _, ev := range evs {
 		a.handleEvent(ev)
 	}

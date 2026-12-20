@@ -46,12 +46,12 @@ func TestTheFootShowsAModelChangeMadeElsewhereAtOnce(t *testing.T) {
 func TestBeforeARunTheFootFollowsTheSettings(t *testing.T) {
 	h := newHands(t, func(_ *Options, b *fakeBackend, cfg *fakeConfig) {
 		b.windows = map[string]int64{"test/one": 100_000, "test/two": 1_000_000}
-		cfg.chains = []settings.ConfigSlot{{Name: "primary", List: []string{"test/one"}}}
+		cfg.chains = []settings.ConfigSlot{{Name: "home", List: []string{"test/one"}}}
 	})
 	if foot := h.foot(); !strings.Contains(foot, "(test) one") || !strings.Contains(foot, "0%/100k") {
 		t.Fatalf("foot = %s", foot)
 	}
-	if err := h.cfg.SetChain("primary", []string{"test/two", "test/one"}); err != nil {
+	if err := h.cfg.SetChain("home", []string{"test/two", "test/one"}); err != nil {
 		t.Fatal(err)
 	}
 	h.settle(nil)
@@ -154,7 +154,7 @@ func TestTheBranchFollowsACheckoutElsewhere(t *testing.T) {
 
 func TestAScreenLeavesTheModelAndEffortToTheSettings(t *testing.T) {
 	cfg := newFakeConfig()
-	cfg.chains = []settings.ConfigSlot{{Name: "primary", List: []string{"test/one"}}}
+	cfg.chains = []settings.ConfigSlot{{Name: "home", List: []string{"test/one"}}}
 	cfg.entries["default.effort"] = settings.Entry{Def: settings.Def{Key: "default.effort"}, Value: "low"}
 	screens := NewScreens(t.Context(), Options{Config: cfg}, nil)
 	if opts := screens.begin(view.Begin{}); opts.Model != "" || opts.Effort != "" {

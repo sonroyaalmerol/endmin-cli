@@ -259,7 +259,7 @@ func TestOpenDropsRetiredKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig after open = %v, want the retired keys gone so the strict parser accepts it", err)
 	}
-	if got := cfg.Chain(spec.Primary); len(got) != 1 || got[0] != "zai/a" {
+	if got := cfg.Chain(spec.Home); len(got) != 1 || got[0] != "zai/a" {
 		t.Fatalf("primary chain = %v, want the roles kept", got)
 	}
 	doc, err := store.ModelConfigDoc()
@@ -286,7 +286,7 @@ func TestOpenDropsRetiredKeys(t *testing.T) {
 
 func TestOpenWithoutRetiredKeysDoesNotWrite(t *testing.T) {
 	dir := t.TempDir()
-	seedRaw(t, dir, map[string]string{"default.effort": "high"}, `{"roles":{"primary":["zai/a"]}}`)
+	seedRaw(t, dir, map[string]string{"default.effort": "high"}, `{"roles":{"home":["zai/a"]}}`)
 	before, err := os.Stat(filepath.Join(dir, settings.DBName))
 	if err != nil {
 		t.Fatal(err)
@@ -906,7 +906,7 @@ func topOf(t *testing.T, s *settings.ConfigService) map[string]json.RawMessage {
 
 func TestResetChainRestoresInheritance(t *testing.T) {
 	s := newService(t)
-	if err := s.SetChain("primary", []string{"zai/a"}); err != nil {
+	if err := s.SetChain("home", []string{"zai/a"}); err != nil {
 		t.Fatalf("SetChain primary: %v", err)
 	}
 	if err := s.SetChain("reviewer", []string{"zai/b"}); err != nil {
@@ -940,9 +940,9 @@ func TestSetChainRejectsInvalidAssignments(t *testing.T) {
 	}{
 		{"unknown role", "boss", []string{"zai/a"}},
 		{"legacy stage name", "research", []string{"zai/a"}},
-		{"missing id", "primary", []string{"zai/"}},
-		{"missing provider", "primary", []string{"/a"}},
-		{"whitespace", "primary", []string{"zai/a b"}},
+		{"missing id", "home", []string{"zai/"}},
+		{"missing provider", "home", []string{"/a"}},
+		{"whitespace", "home", []string{"zai/a b"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -960,7 +960,7 @@ func TestSetChainRejectsInvalidAssignments(t *testing.T) {
 
 func TestResetAllChains(t *testing.T) {
 	s := newService(t)
-	if err := s.Store.SetModelConfig([]byte(`{"roles":{"primary":["zai/a"]}}`)); err != nil {
+	if err := s.Store.SetModelConfig([]byte(`{"roles":{"home":["zai/a"]}}`)); err != nil {
 		t.Fatalf("seed model config: %v", err)
 	}
 	if err := s.ResetAllChains(); err != nil {
@@ -1094,24 +1094,24 @@ func TestModelsThatCannotTalkAreLeftOut(t *testing.T) {
 
 func TestTheModelConfigFollowsTheStoredDocument(t *testing.T) {
 	store := open(t, t.TempDir())
-	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["zai/a"]}}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{"roles":{"home":["zai/a"]}}`)); err != nil {
 		t.Fatal(err)
 	}
 	first, err := store.ModelConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := first.Chain(spec.Primary); len(got) != 1 || got[0] != "zai/a" {
+	if got := first.Chain(spec.Home); len(got) != 1 || got[0] != "zai/a" {
 		t.Fatalf("primary = %v", got)
 	}
-	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["zai/b"]}}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{"roles":{"home":["zai/b"]}}`)); err != nil {
 		t.Fatal(err)
 	}
 	second, err := store.ModelConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := second.Chain(spec.Primary); len(got) != 1 || got[0] != "zai/b" {
+	if got := second.Chain(spec.Home); len(got) != 1 || got[0] != "zai/b" {
 		t.Fatalf("primary after the change = %v", got)
 	}
 }
@@ -1129,7 +1129,49 @@ func TestAnotherProcessChangingTheModelConfigIsSeen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Chain(spec.Primary); len(got) != 1 || got[0] != "zai/c" {
+	if got := cfg.Chain(spec.Home); len(got) != 1 || got[0] != "zai/c" {
 		t.Fatalf("primary = %v", got)
+	}
+}
+
+// One pool led every session before home and the workflows had their own:
+// it becomes home's, unless home already has one.
+func TestThePrimaryPoolBecomesHomes(t *testing.T) {
+	dir := t.TempDir()
+	seedRaw(t, dir, nil, `{"roles":{"primary":["zai/a"],"scout":["zai/s"]}}`)
+	store := open(t, dir)
+	cfg, err := store.ModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Chain(spec.Home); strings.Join(got, ",") != "zai/a" || len(cfg.Chain(spec.Scout)) != 1 {
+		t.Fatalf("roles = %v", cfg.Roles)
+	}
+	doc, err := store.ModelConfigDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(doc), "primary") {
+		t.Fatalf("the stored config still names primary: %s", doc)
+	}
+	if err := store.SetModelConfig([]byte(`{"roles":{"home":["zai/h"],"primary":["zai/old"]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = store.ModelConfig(); err != nil || strings.Join(cfg.Chain(spec.Home), ",") != "zai/h" {
+		t.Fatalf("home = %v, %v", cfg.Chain(spec.Home), err)
+	}
+}
+
+// Technicians of a config that old fell back to the implementers; they keep
+// that pool, since the ops orchestrator they fall back to now has none.
+func TestTechniciansKeepTheImplementersPool(t *testing.T) {
+	dir := t.TempDir()
+	seedRaw(t, dir, nil, `{"roles":{"primary":["zai/a"],"implementer":["zai/i"]}}`)
+	cfg, err := open(t, dir).ModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Chain(spec.Technician); strings.Join(got, ",") != "zai/i" {
+		t.Fatalf("technician = %v", got)
 	}
 }

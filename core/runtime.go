@@ -485,19 +485,19 @@ func pinList(pin string, list []string) []string {
 	return out
 }
 
-// preflightPrimaryWithRegistry checks that the primary model pool has at least
-// one runnable model. Every model key is answered by the same runnable
+// preflightLead checks that role's pool, the one leading the run's first
+// session, has at least one runnable model. Every model key is answered by the same runnable
 // predicate, so an api, antigravity and acp model are all just models here.
-func preflightPrimaryWithRegistry(ctx context.Context, cfg spec.ModelConfig, pin string, runnable failover.Runnable) error {
+func preflightLead(ctx context.Context, cfg spec.ModelConfig, role spec.Role, pin string, runnable failover.Runnable) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if runnable == nil {
 		runnable = func(string) (bool, string) { return true, "" }
 	}
-	list := pinList(pin, cfg.Chain(spec.Primary))
+	list := pinList(pin, cfg.Pool(role))
 	if len(list) == 0 {
-		return &ErrPrimaryModel{}
+		return &ErrLeadModel{Role: role}
 	}
 	attempts := make([]failover.Attempt, 0, len(list))
 	for _, model := range list {
@@ -510,7 +510,7 @@ func preflightPrimaryWithRegistry(ctx context.Context, cfg spec.ModelConfig, pin
 		}
 		attempts = append(attempts, failover.Attempt{Model: model, Reason: reason})
 	}
-	return &ErrPrimaryModel{Attempts: attempts}
+	return &ErrLeadModel{Role: role, Attempts: attempts}
 }
 
 // primaryRuntimeKey addresses the runtime the host was created with. Every

@@ -60,14 +60,14 @@ func (c *ScopeChecker) Rewrite(ctx context.Context, rules prompt.Text, texts, no
 	return out, err
 }
 
-// rewriters are the reviewers, then the primary models, then the model the
+// rewriters are the reviewers, then home's models, then the model the
 // session runs on.
 func (c *ScopeChecker) rewriters() []string {
 	if c == nil {
 		return nil
 	}
 	cfg := c.config()
-	list := slices.Concat(cfg.Chain(spec.Reviewer), cfg.Chain(spec.Primary))
+	list := slices.Concat(cfg.Chain(spec.Reviewer), cfg.Chain(spec.Home))
 	if c.Models != nil {
 		if key := c.Models.Current().ModelKey(); key != "" {
 			list = append(list, key)

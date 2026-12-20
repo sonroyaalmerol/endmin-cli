@@ -38,7 +38,7 @@ func TestLoadFileReplacesOnlyItsKey(t *testing.T) {
 		{"preferences migrate to primary", `{"preferences":[]}`, spec.ModelConfig{}},
 		{"excludeProviders", `{"excludeProviders":["cloudflare-workers-ai"]}`, spec.ModelConfig{ExcludeProviders: []string{"cloudflare-workers-ai"}}},
 		{"empty lists mean inventory order", `{"roles":{"primary":[],"scout":[],"reviewer":[],"implementer":[],"compactor":[]}}`, spec.ModelConfig{Roles: map[spec.Role][]string{
-			spec.Primary:     {},
+			spec.Home:        {},
 			spec.Scout:       {},
 			spec.Reviewer:    {},
 			spec.Implementer: {},
@@ -151,7 +151,7 @@ func TestLoadErrors(t *testing.T) {
 		{"a role chain is not a string", `{"roles":{"scout":"glm"}}`, "", `workflow-models.json: json: cannot unmarshal string`},
 		{"scout key without an id", `{"roles":{"scout":["zai/"]}}`, "", `workflow-models.json: roles.scout: "zai/": must be provider/id`},
 		{"duplicate scout", `{"roles":{"scout":["zai/a","zai/a"]}}`, "", `workflow-models.json: roles.scout: "zai/a": duplicate entry`},
-		{"duplicate preference", `{"preferences":["zai/a","zai/b","zai/a"]}`, "", `workflow-models.json: roles.primary: "zai/a": duplicate entry`},
+		{"duplicate preference", `{"preferences":["zai/a","zai/b","zai/a"]}`, "", `workflow-models.json: roles.home: "zai/a": duplicate entry`},
 		{"excluded provider empty", `{"excludeProviders":[""]}`, "", `workflow-models.json: excludeProviders: ""`},
 		{"excluded provider has a slash", `{"excludeProviders":["a/b"]}`, "", `workflow-models.json: excludeProviders: "a/b"`},
 		{"excluded provider has whitespace", `{"excludeProviders":["a b"]}`, "", `workflow-models.json: excludeProviders: "a b"`},
@@ -406,7 +406,7 @@ func TestSpecs(t *testing.T) {
 		antigravity bool
 		replaceable bool
 	}{
-		{spec.Primary, "", true, true},
+		{spec.Home, "", true, true},
 		{spec.Scout, spec.StageDiscover, false, true},
 		{spec.Reviewer, spec.StageReview, true, true},
 		{spec.Implementer, spec.StageImplement, true, false},

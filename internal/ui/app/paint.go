@@ -319,7 +319,7 @@ func (a *App) footNodes() []view.Node {
 		used.Children = append(used.Children, text(view.Warning, "cache cold"))
 	}
 	model := chatlog.ModelName(status.Current)
-	if !chatlog.SameModel(status.Current, status.Primary) {
+	if !chatlog.SameModel(status.Current, status.Lead) {
 		model = "stage " + model
 	}
 	if status.Effort != "" {

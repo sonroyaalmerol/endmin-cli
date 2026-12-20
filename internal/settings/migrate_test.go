@@ -322,7 +322,7 @@ func contains(list []string, want string) bool {
 	return false
 }
 
-func TestMigrateLegacyDefaultModelPrependsPrimary(t *testing.T) {
+func TestMigrateLegacyDefaultModelPrependsHome(t *testing.T) {
 	dir := t.TempDir()
 	store := open(t, dir)
 	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["a/b"]}}`)); err != nil {
@@ -351,7 +351,7 @@ func TestMigrateLegacyDefaultModelPrependsPrimary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(spec.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
+	if got := cfg.Chain(spec.Home); strings.Join(got, ",") != "foo/bar,a/b" {
 		t.Fatalf("primary = %v", got)
 	}
 	second, err := store.MigrateLegacyDefaultModel()
@@ -365,7 +365,7 @@ func TestMigrateLegacyDefaultModelPrependsPrimary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := after.Chain(spec.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
+	if got := after.Chain(spec.Home); strings.Join(got, ",") != "foo/bar,a/b" {
 		t.Fatalf("primary after the second migration = %v", got)
 	}
 }

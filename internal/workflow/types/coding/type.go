@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -336,6 +337,7 @@ var Contracts = sync.OnceValue(func() fs.FS {
 func Type() adapter.Type {
 	return adapter.Type{
 		Name:        Name,
+		Lead:        spec.CodingOrchestrator,
 		Title:       "Coding",
 		Description: "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops.",
 		Prompt:      prompt.Join(routingPrompt.Text(), codecheck.Rules.Text(), principles.Rules(principles.ForLeads), prosecheck.WriterRules()),

@@ -250,7 +250,7 @@ func (c *Core) UseAccount(provider, account string) error {
 }
 
 type Run struct {
-	// runtimeSigns are the signs of life of the primary model's runtimes,
+	// runtimeSigns are the signs of life of the lead model's runtimes,
 	// which can start before the host is there.
 	runtimeSigns telemetry.Vitals
 	id           string
@@ -540,7 +540,11 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	}
 	hostOpts.Runnable = reg.Runnable(runCtx)
 	if c.opts.starter == nil && strings.TrimSpace(task.Model) == "" {
-		if err := preflightPrimaryWithRegistry(runCtx, c.mergeExtraProviders(cfg), task.Pin, hostOpts.Runnable); err != nil {
+		lead := spec.Home
+		if wt, err := LookupType(defaults.workflowType); err == nil && task.WorkflowType != "" && wt.Lead != "" {
+			lead = wt.Lead
+		}
+		if err := preflightLead(runCtx, c.mergeExtraProviders(cfg), lead, task.Pin, hostOpts.Runnable); err != nil {
 			return nil, cleanup(err)
 		}
 	}
@@ -1332,17 +1336,23 @@ var (
 	ErrNoPrimaryModel = errors.New("core: no model is available")
 )
 
-// ErrPrimaryModel reports that the primary model pool has no runnable model, so
+// ErrLeadModel reports that the pool leading a run's first session has no
+// runnable model, so
 // the run cannot start at all.
-type ErrPrimaryModel struct {
+type ErrLeadModel struct {
+	Role     spec.Role
 	Attempts []failover.Attempt
 }
 
-func (e *ErrPrimaryModel) Error() string {
+func (e *ErrLeadModel) Error() string {
 	if e == nil {
 		return ""
 	}
-	msg := "Primary model: no runnable model"
+	label := "Home"
+	if e.Role != "" {
+		label = e.Role.Spec().Label
+	}
+	msg := label + " model: no runnable model"
 	if len(e.Attempts) > 0 {
 		msg += " — " + failover.FmtAttempts(e.Attempts)
 	}

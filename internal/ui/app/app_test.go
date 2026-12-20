@@ -307,7 +307,7 @@ func TestChoosingAModelPinsItAndAutomaticTakesItBack(t *testing.T) {
 	}
 	h.do("/model", "")
 	h.press("ctrl+s", "test/two")
-	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain primary=test/two") {
+	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain home=test/two") {
 		t.Errorf("calls = %v", calls)
 	}
 }
@@ -478,14 +478,14 @@ func TestLoginRoutesClaudeTokenAndAnthropicKey(t *testing.T) {
 
 func TestPoolsOfModelsAreEdited(t *testing.T) {
 	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
-		cfg.seedChain("primary", "test/one")
+		cfg.seedChain("home", "test/one")
 	})
-	h.do("/scoped-models", "")
-	h.pick("Primary")
+	h.do("/models", "")
+	h.pick("Home")
 	h.pick("add model")
 	h.pick("two")
 	h.pick("session effort")
-	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain primary=test/one,test/two") {
+	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain home=test/one,test/two") {
 		t.Errorf("calls = %v", calls)
 	}
 	if h.dialog().Kind != view.List {
@@ -497,7 +497,7 @@ func TestAPoolEntryRunsAtTheEffortChosenForIt(t *testing.T) {
 	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
 		cfg.seedChain("reviewer", "test/one")
 	})
-	h.do("/scoped-models", "")
+	h.do("/models", "")
 	h.pick("Reviewer")
 	h.pick("add model")
 	h.pick("two")
@@ -681,7 +681,7 @@ func TestNamesAndCommands(t *testing.T) {
 		t.Errorf("title = %q", h.scr.Title)
 	}
 	h.write("/hotkeys")
-	h.sees("ctrl+l", "/scoped-models")
+	h.sees("ctrl+l", "/models")
 	h.write("/copy")
 	h.sees("there is no answer to copy")
 	h.write("/mouse")

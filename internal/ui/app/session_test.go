@@ -440,7 +440,7 @@ func (b modelless) StartRun(ctx context.Context, task core.Task) (app.Runner, er
 	case <-b.ready:
 		return b.Backend.StartRun(ctx, task)
 	default:
-		return nil, &core.ErrPrimaryModel{}
+		return nil, &core.ErrLeadModel{}
 	}
 }
 

@@ -160,6 +160,7 @@ func (h *Host) startWorkflow(ctx context.Context, wt adapter.Type, brief adapter
 		h.startFailed(wt, err)
 		return nil
 	}
+	h.sess.moveSeat(TypeHome, wt.Name)
 	h.useType(wt, driver)
 	h.emitWorkflow()
 	if err := h.restartRuntimes(ctx); err != nil {
@@ -235,6 +236,10 @@ func (h *Host) backHome(ctx context.Context) error {
 	if h.homeInFront() {
 		return nil
 	}
+	// A workflow run starts from its own pool each time; only home's seat
+	// is kept.
+	h.sess.moveSeat(h.driver.TypeName(), TypeHome)
+	h.sess.forgetSeat(h.driver.TypeName())
 	old := h.useType(h.homeType(), h.home.driver)
 	h.emitWorkflow()
 	if err := h.restartRuntimes(ctx); err != nil {

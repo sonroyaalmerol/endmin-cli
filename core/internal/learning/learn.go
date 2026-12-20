@@ -223,7 +223,7 @@ func scopeTitle(scope string) string {
 func (m *Memory) textModels() []string {
 	var out []string
 	models := m.host.ModelConfig()
-	for _, list := range [][]string{models.Chain(spec.Compactor), models.Chain(spec.Classifier), models.Chain(spec.Primary), {m.host.Models().Current().ModelKey()}} {
+	for _, list := range [][]string{models.Chain(spec.Compactor), models.Chain(spec.Classifier), models.Chain(spec.Home), {m.host.Models().Current().ModelKey()}} {
 		for _, model := range list {
 			if model == "" || spec.IsPattern(model) || spec.IsDecisionModel(model) || slices.Contains(out, model) {
 				continue

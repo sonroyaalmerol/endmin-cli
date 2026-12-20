@@ -306,7 +306,7 @@ func audienceKeys(all map[string]string, audience Audience) []string {
 	role := string(audience.Role)
 	var roles []string
 	for key := range all {
-		if name, ok := strings.CutPrefix(key, memory.AudienceRole); ok && role != "" && (name == role || strings.HasPrefix(role, name+"-")) {
+		if name, ok := strings.CutPrefix(key, memory.AudienceRole); ok && role != "" && (name == role || strings.HasPrefix(role, name+"-") || retiredLead(name, audience.Role)) {
 			roles = append(roles, key)
 		}
 	}
@@ -661,4 +661,11 @@ func splitArguments(args string) []string {
 		out = append(out, string(word))
 	}
 	return out
+}
+
+// retiredLead says that instructions for the role older releases called
+// primary, which led every session the user talks to, reach role.
+func retiredLead(name string, role spec.Role) bool {
+	_, retired := spec.RetiredRole(name)
+	return retired && role.Spec().Leads
 }

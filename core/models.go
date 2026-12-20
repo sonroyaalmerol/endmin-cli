@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
@@ -118,11 +119,15 @@ func (h *Host) UnpinModel() {
 type ModelStatus struct {
 	// Current is the model of the open session.
 	Current string `json:"current,omitempty"`
-	// Primary leads the main thread: the pinned model, or else the first
-	// usable one of the primary pool.
-	Primary string `json:"primary,omitempty"`
-	Pinned  string `json:"pinned,omitempty"`
-	Effort  string `json:"effort,omitempty"`
+	// Lead leads the session in front: the pinned model, or else the first
+	// usable one of its pool.
+	Lead string `json:"lead,omitempty"`
+	// Role is the model role whose pool leads it, and Leader what that is
+	// as the user reads it: Home, or a workflow's orchestrator.
+	Role   string `json:"role,omitempty"`
+	Leader string `json:"leader,omitempty"`
+	Pinned string `json:"pinned,omitempty"`
+	Effort string `json:"effort,omitempty"`
 	// EffortSet says the run chose Effort itself; otherwise it follows the
 	// default in the settings.
 	EffortSet bool `json:"effortSet,omitempty"`
@@ -137,17 +142,18 @@ func (h *Host) modelStatus() ModelStatus {
 	status := h.sess.modelStatus()
 	status.Worker = h.vitals.WorkerModel()
 	status.Accounts = h.accountChoices()
-	status.Primary = status.Pinned
-	if status.Primary == "" {
-		for _, model := range h.normalizeModels(h.models().Chain(spec.Primary)) {
+	status.Role, status.Leader = h.leadRole().String(), h.leadLabel()
+	status.Lead = status.Pinned
+	if status.Lead == "" {
+		for _, model := range h.normalizeModels(h.models().Pool(h.leadRole())) {
 			if ok, _ := h.ledger.Usable(model); ok {
-				status.Primary = model
+				status.Lead = model
 				break
 			}
 		}
 	}
-	if status.Primary == "" {
-		status.Primary = status.Current
+	if status.Lead == "" {
+		status.Lead = status.Current
 	}
 	return status
 }
@@ -197,13 +203,22 @@ func (h *Host) wouldFollow() bool {
 	if want := h.sess.desiredEffort(); want != "" && want != session.Effort() {
 		return true
 	}
-	return h.sess.poolDiffers(h.primaryList())
+	return h.sess.poolDiffers(h.leadList())
 }
 
-// primaryList is the model pool for the main thread: the configured primary
-// chain with the pinned model, when any, in front.
-func (h *Host) primaryList() []string {
-	models := h.normalizeModels(h.models().Chain(spec.Primary))
+// leadRole is the role whose pool leads the session in front: home's, or
+// the orchestrator of the workflow in front.
+func (h *Host) leadRole() spec.Role {
+	if t, err := LookupType(h.driver.TypeName()); err == nil && t.Lead != "" {
+		return t.Lead
+	}
+	return spec.Orchestrator
+}
+
+// leadList is the model pool of the session in front, with the model pinned
+// for it, when any, first.
+func (h *Host) leadList() []string {
+	models := h.normalizeModels(h.models().Pool(h.leadRole()))
 	pin, ok := h.normalizeModel(h.sess.pinModel())
 	if !ok {
 		return models
@@ -496,4 +511,14 @@ func (h *Host) SetModelID(model string) bool {
 
 func (h *Host) SetEffortLevel(level string) {
 	h.SetThinking(level)
+}
+
+// leadLabel names what leads the session in front: Home, or the workflow's
+// orchestrator.
+func (h *Host) leadLabel() string {
+	role := h.leadRole()
+	if role == spec.Home {
+		return role.Spec().Label
+	}
+	return titleOf(h.driver.TypeName()) + " " + strings.ToLower(role.Spec().Label)
 }

@@ -285,9 +285,9 @@ func (c *ModelConfig) apply(raw []byte, subject string) error {
 	if err := c.applyRoles(l, subject); err != nil {
 		return err
 	}
-	if l.Preferences != nil && len(*l.Preferences) > 0 && len(c.Chain(Primary)) == 0 {
-		if _, ok := l.Roles[Primary.String()]; !ok {
-			c.setChain(Primary, *l.Preferences)
+	if l.Preferences != nil && len(*l.Preferences) > 0 && len(c.Chain(Home)) == 0 {
+		if _, ok := l.Roles[Home.String()]; !ok {
+			c.setChain(Home, *l.Preferences)
 		}
 	}
 	if l.ExcludeProviders != nil {
@@ -444,9 +444,31 @@ func (c ModelConfig) ChainFor(r Role, current *Current) []string {
 }
 
 // ScopeList are the models that may classify, the ones meant for it first:
-// when none of those can, the reviewers do, and then the primary models.
+// when none of those can, the reviewers do, and then home's models.
 func (c ModelConfig) ScopeList() []string {
-	return slices.Concat(c.Chain(Classifier), c.Chain(Reviewer), c.Chain(Primary))
+	return slices.Concat(c.Chain(Classifier), c.Chain(Reviewer), c.Chain(Home))
+}
+
+// Pool is the pool of a role, or of the nearest role it inherits from that
+// has one; empty when none has.
+func (c ModelConfig) Pool(r Role) []string {
+	for ; r != ""; r = r.Spec().Inherits {
+		if list := c.Chain(r); len(list) > 0 {
+			return list
+		}
+	}
+	return nil
+}
+
+// PoolOf is the role whose pool r uses: r, or the nearest role it inherits
+// from that has one; empty when none has.
+func (c ModelConfig) PoolOf(r Role) Role {
+	for ; r != ""; r = r.Spec().Inherits {
+		if len(c.Chain(r)) > 0 {
+			return r
+		}
+	}
+	return ""
 }
 
 func (c ModelConfig) ScopeConfig() ScopeConfig {
@@ -486,7 +508,12 @@ func (c *ModelConfig) applyRoles(l layer, subject string) error {
 	slices.Sort(names)
 	for _, name := range names {
 		r, ok := ParseRole(name)
-		if !ok || r.String() != strings.TrimSpace(name) {
+		if retired, old := RetiredRole(name); old {
+			if _, set := l.Roles[retired.String()]; set {
+				continue
+			}
+			r, ok = retired, true
+		} else if !ok || r.String() != strings.TrimSpace(name) {
 			return fmt.Errorf("%s: roles: %q: unknown role", subject, name)
 		}
 		c.setChain(r, l.Roles[name])
@@ -771,10 +798,16 @@ func CapMaxTokens(models Models, ref ModelRef, limit int) int {
 type Role string
 
 const (
-	Primary     Role = "primary"
-	Scout       Role = "scout"
-	Reviewer    Role = "reviewer"
-	Implementer Role = "implementer"
+	// Home holds the conversation: every message reaches it first.
+	Home Role = "home"
+	// Orchestrator leads every workflow's sessions; a workflow's own
+	// orchestrator role falls back to it.
+	Orchestrator       Role = "orchestrator"
+	CodingOrchestrator Role = "orchestrator-coding"
+	OpsOrchestrator    Role = "orchestrator-ops"
+	Scout              Role = "scout"
+	Reviewer           Role = "reviewer"
+	Implementer        Role = "implementer"
 	// Technician works on live systems; the others are the specialists for
 	// one platform.
 	Technician           Role = "technician"
@@ -788,6 +821,19 @@ const (
 	Classifier Role = "classifier"
 )
 
+// Scope is where a role's models work, as the model settings group them.
+type Scope string
+
+const (
+	ScopeConversation Scope = "Conversation"
+	ScopeCoding       Scope = "Coding"
+	ScopeOps          Scope = "Ops"
+	ScopeShared       Scope = "Shared"
+)
+
+// Scopes are the scopes in the order the user sees them.
+var Scopes = []Scope{ScopeConversation, ScopeCoding, ScopeOps, ScopeShared}
+
 // RoleSpec is everything there is to know about a role. A new role is a new
 // entry of roleSpecs; the settings and both UIs list what is there.
 type RoleSpec struct {
@@ -797,9 +843,13 @@ type RoleSpec struct {
 	// Antigravity says whether the role may use agy models.
 	Antigravity bool
 	Replaceable bool
+	// Leads says the role's models hold a session the user talks to, home
+	// or a workflow's, rather than doing a worker's task.
+	Leads bool
 	// Inherits is the role whose models stand in while this one has none;
-	// empty for the primary role.
+	// empty for home, whose fallback is the model the session runs on.
 	Inherits Role
+	Scope    Scope
 	Label    string
 	// Hint says what the role does.
 	Hint string
@@ -807,18 +857,32 @@ type RoleSpec struct {
 
 // roleSpecs are the roles in the order the user sees them.
 var roleSpecs = []RoleSpec{
-	{Role: Primary, Antigravity: true, Replaceable: true, Label: "Primary", Hint: "Runs the main thread."},
-	{Role: Scout, Stage: StageDiscover, Replaceable: true, Inherits: Primary, Label: "Scout", Hint: "Researches the repo for a coding task."},
-	{Role: Reviewer, Stage: StageReview, Antigravity: true, Replaceable: true, Inherits: Primary, Label: "Reviewer", Hint: "Reviews a code change before it lands."},
-	{Role: Implementer, Stage: StageImplement, Antigravity: true, Inherits: Primary, Label: "Implementer", Hint: "Writes the code for a coding task."},
-	{Role: Technician, Stage: StageOperate, Antigravity: true, Inherits: Implementer, Label: "Technician", Hint: "Does ops work that spans platforms."},
-	{Role: LinuxTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Linux technician", Hint: "Does ops work on Linux and other Unix servers."},
-	{Role: WindowsTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Windows technician", Hint: "Does ops work on Windows hosts."},
-	{Role: NetworkTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Network technician", Hint: "Does ops work on firewalls and routers."},
-	{Role: KubernetesTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Kubernetes technician", Hint: "Does ops work on clusters, plain or run with Helm, Argo CD or Flux."},
-	{Role: Compactor, Replaceable: true, Inherits: Primary, Label: "Compactor", Hint: "Summarizes long runs when the context fills up."},
-	{Role: Classifier, Replaceable: true, Inherits: Reviewer, Label: "Classifier", Hint: "Picks the workflow for a request, checks that a turn stays in scope, and screens strings that look like secrets. Decision models such as ollama-cloud/clef fit it best."},
-	{Role: Vision, Replaceable: true, Label: "Vision", Hint: "Describes images, with what the conversation needs from each, for models that cannot see them."},
+	{Role: Home, Antigravity: true, Replaceable: true, Leads: true, Scope: ScopeConversation, Label: "Home", Hint: "Holds the conversation: answers, makes small changes, and hands larger work to a workflow."},
+	{Role: Orchestrator, Antigravity: true, Replaceable: true, Leads: true, Inherits: Home, Scope: ScopeShared, Label: "Workflow orchestrator", Hint: "Leads every workflow's sessions unless the workflow has its own."},
+	{Role: CodingOrchestrator, Antigravity: true, Replaceable: true, Leads: true, Inherits: Orchestrator, Scope: ScopeCoding, Label: "Orchestrator", Hint: "Leads the coding workflow's stages: research, design, plan and execute."},
+	{Role: Scout, Stage: StageDiscover, Replaceable: true, Inherits: CodingOrchestrator, Scope: ScopeCoding, Label: "Scout", Hint: "Researches the repo for a coding task."},
+	{Role: Reviewer, Stage: StageReview, Antigravity: true, Replaceable: true, Inherits: CodingOrchestrator, Scope: ScopeCoding, Label: "Reviewer", Hint: "Reviews a code change before it lands."},
+	{Role: Implementer, Stage: StageImplement, Antigravity: true, Inherits: CodingOrchestrator, Scope: ScopeCoding, Label: "Implementer", Hint: "Writes the code for a coding task."},
+	{Role: OpsOrchestrator, Antigravity: true, Replaceable: true, Leads: true, Inherits: Orchestrator, Scope: ScopeOps, Label: "Orchestrator", Hint: "Leads the ops workflow: investigates, plans changes and hands work to technicians."},
+	{Role: Technician, Stage: StageOperate, Antigravity: true, Inherits: OpsOrchestrator, Scope: ScopeOps, Label: "Technician", Hint: "Does ops work that spans platforms."},
+	{Role: LinuxTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Scope: ScopeOps, Label: "Linux technician", Hint: "Does ops work on Linux and other Unix servers."},
+	{Role: WindowsTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Scope: ScopeOps, Label: "Windows technician", Hint: "Does ops work on Windows hosts."},
+	{Role: NetworkTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Scope: ScopeOps, Label: "Network technician", Hint: "Does ops work on firewalls and routers."},
+	{Role: KubernetesTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Scope: ScopeOps, Label: "Kubernetes technician", Hint: "Does ops work on clusters, plain or run with Helm, Argo CD or Flux."},
+	{Role: Compactor, Replaceable: true, Inherits: Home, Scope: ScopeShared, Label: "Compactor", Hint: "Summarizes long sessions when the context fills up."},
+	{Role: Classifier, Replaceable: true, Inherits: Reviewer, Scope: ScopeShared, Label: "Classifier", Hint: "Checks that a turn stays in scope and screens strings that look like secrets. Decision models such as ollama-cloud/clef fit it best."},
+	{Role: Vision, Replaceable: true, Scope: ScopeShared, Label: "Vision", Hint: "Describes images, with what the conversation needs from each, for models that cannot see them."},
+}
+
+// retiredRoles are role names older releases wrote, and the role each is
+// now: one pool ran every session before home and the workflows had their
+// own.
+var retiredRoles = map[string]Role{"primary": Home}
+
+// RetiredRole is the role a name older releases wrote is now.
+func RetiredRole(name string) (Role, bool) {
+	r, ok := retiredRoles[strings.TrimSpace(name)]
+	return r, ok
 }
 
 // AllRoles are the roles of roleSpecs, in the same order.

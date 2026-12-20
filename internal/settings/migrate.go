@@ -475,16 +475,16 @@ func (s *Store) MigrateLegacyDefaultModel() (string, error) {
 			return "", fmt.Errorf("settings: model config roles: %w", err)
 		}
 	}
-	primary := make([]string, 0, len(roles[string(spec.Primary)])+1)
-	seen := make(map[string]bool, len(roles[string(spec.Primary)])+1)
-	for _, key := range append([]string{model}, roles[string(spec.Primary)]...) {
+	primary := make([]string, 0, len(roles[string(spec.Home)])+1)
+	seen := make(map[string]bool, len(roles[string(spec.Home)])+1)
+	for _, key := range append([]string{model}, roles[string(spec.Home)]...) {
 		if key == "" || seen[key] {
 			continue
 		}
 		seen[key] = true
 		primary = append(primary, key)
 	}
-	roles[string(spec.Primary)] = primary
+	roles[string(spec.Home)] = primary
 	rawRoles, err := json.Marshal(roles)
 	if err != nil {
 		return "", fmt.Errorf("settings: model config roles: %w", err)
@@ -535,7 +535,7 @@ var (
 )
 
 // dropRetiredModelKeys removes the retired top-level keys from a model config
-// document and reports whether any was there. A document that is not a JSON
+// document, renames its retired roles, and reports whether any was there. A document that is not a JSON
 // object is returned as it is, for the parser to report.
 func dropRetiredModelKeys(doc []byte) ([]byte, bool, error) {
 	top := map[string]json.RawMessage{}
@@ -548,6 +548,12 @@ func dropRetiredModelKeys(doc []byte) ([]byte, bool, error) {
 			delete(top, key)
 			changed = true
 		}
+	}
+	if roles, renamed, err := renameRoles(top["roles"]); err != nil {
+		return doc, false, err
+	} else if renamed {
+		top["roles"] = roles
+		changed = true
 	}
 	if !changed {
 		return doc, false, nil
@@ -611,4 +617,60 @@ func (s *Store) deleteValue(key string) error {
 		return fmt.Errorf("settings: delete %s: %w", key, err)
 	}
 	return nil
+}
+
+// renameRetiredRoles gives the roles of a model config document that older
+// releases wrote the names they have now, and reports whether any was there.
+func renameRetiredRoles(doc []byte) ([]byte, bool, error) {
+	top := map[string]json.RawMessage{}
+	if blankDoc(doc) || json.Unmarshal(doc, &top) != nil {
+		return doc, false, nil
+	}
+	roles, renamed, err := renameRoles(top["roles"])
+	if err != nil || !renamed {
+		return doc, false, err
+	}
+	top["roles"] = roles
+	out, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		return doc, false, fmt.Errorf("settings: model config: %w", err)
+	}
+	return out, true, nil
+}
+
+// renameRoles is renameRetiredRoles for the roles object alone. A pool
+// already set under the new name wins over the retired one. Technicians fell
+// back to the implementers in a config that old, and to the ops orchestrator
+// now, which has none: they keep the implementers' pool.
+func renameRoles(raw json.RawMessage) (json.RawMessage, bool, error) {
+	roles := map[string]json.RawMessage{}
+	if len(raw) == 0 || json.Unmarshal(raw, &roles) != nil {
+		return raw, false, nil
+	}
+	renamed := false
+	for name, pool := range roles {
+		now, retired := spec.RetiredRole(name)
+		if !retired {
+			continue
+		}
+		if _, set := roles[now.String()]; !set {
+			roles[now.String()] = pool
+		}
+		delete(roles, name)
+		renamed = true
+	}
+	if !renamed {
+		return raw, false, nil
+	}
+	technician, implementer := spec.Technician.String(), spec.Implementer.String()
+	if _, set := roles[technician]; !set {
+		if pool, ok := roles[implementer]; ok {
+			roles[technician] = pool
+		}
+	}
+	out, err := json.Marshal(roles)
+	if err != nil {
+		return raw, false, fmt.Errorf("settings: model config roles: %w", err)
+	}
+	return out, true, nil
 }

@@ -35,10 +35,13 @@ type sessionState struct {
 	// effortNow, the default in the settings as it is now.
 	effort    string
 	effortNow func() string
-	// pool is the primary pool the open session was started from; a turn that
+	// pool is the lead pool the open session was started from; a turn that
 	// finds the pool changed in the settings moves the session onto it.
-	pool    []string
-	pin     string
+	pool []string
+	pin  string
+	// seats are the model and pin of each session that is not in front,
+	// home's or a workflow's, by its type.
+	seats   map[string]seat
 	kickoff string
 	pending string
 	first   string
@@ -562,4 +565,27 @@ func (h *Host) stopStatus() {
 			timer.Stop()
 		}
 	}
+}
+
+// seat is the model a session in front ran on and the one pinned for it.
+type seat struct{ model, pin string }
+
+// moveSeat keeps the model and pin of from's session and takes up to's: the
+// one it had before, or none, so its own pool leads.
+func (s *sessionState) moveSeat(from, to string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seats == nil {
+		s.seats = map[string]seat{}
+	}
+	s.seats[from] = seat{model: s.model, pin: s.pin}
+	next := s.seats[to]
+	delete(s.seats, to)
+	s.model, s.pin, s.pool, s.first = next.model, next.pin, nil, ""
+}
+
+func (s *sessionState) forgetSeat(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.seats, name)
 }

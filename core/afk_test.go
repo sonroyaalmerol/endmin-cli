@@ -37,7 +37,7 @@ func newAwayFixture(t *testing.T, limit string) *awayFixture {
 		opts.HasUI, opts.TypeChosen, opts.UITimeout = true, true, 20*time.Second
 		opts.Events = f.desk.sink
 		opts.Models = workerConfig(srv.URL)
-		opts.Models.Roles = map[spec.Role][]string{spec.Primary: {"test/worker-model"}}
+		opts.Models.Roles = map[spec.Role][]string{spec.Home: {"test/worker-model"}}
 		opts.AwayRisk = func() string { return limit }
 	})
 	f.desk.host = f.host
@@ -248,7 +248,7 @@ func TestAwayComingBackBeforeTheModelChoseGivesTheQuestionBack(t *testing.T) {
 		opts.HasUI, opts.TypeChosen, opts.UITimeout = true, true, 20*time.Second
 		opts.Events = desk.sink
 		opts.Models = workerConfig(srv.URL)
-		opts.Models.Roles = map[spec.Role][]string{spec.Primary: {"test/worker-model"}}
+		opts.Models.Roles = map[spec.Role][]string{spec.Home: {"test/worker-model"}}
 		opts.AwayRisk = func() string { return "high" }
 	})
 	desk.host = f.host

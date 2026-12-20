@@ -29,23 +29,23 @@ func names(desc adapter.Description) []string {
 	return out
 }
 
-func TestThePrimaryModelDelegatesWhenAWorkerIsConfigured(t *testing.T) {
+func TestTheOrchestratorDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 	withWorker := spec.ModelConfig{
-		Roles: map[spec.Role][]string{spec.Implementer: {"ollama-cloud/deepseek-v4.1-flash"}},
+		Roles: map[spec.Role][]string{spec.Technician: {"ollama-cloud/deepseek-v4.1-flash"}},
 	}
 	typ := ops.Type()
 	primary := names(typ.Describe(withWorker))
 	if want := []string{"ops_worker", "ops_targets", "ops_manual", "ops_wait", "change_plan", "backup", "secret_request", "secret_generate", "workflow_finish", "memory_read", "memory_write"}; !slices.Equal(primary, want) {
-		t.Fatalf("with a worker the primary model gets %v, want %v", primary, want)
+		t.Fatalf("with a worker the orchestrator gets %v, want %v", primary, want)
 	}
 	partly := names(typ.Describe(spec.ModelConfig{Roles: map[spec.Role][]string{spec.WindowsTechnician: {"ollama-cloud/deepseek-v4.1-flash"}}}))
 	if !slices.Contains(partly, "ops_worker") || !slices.Contains(partly, "ops_exec") {
-		t.Fatalf("with a worker for one platform only, the primary model gets %v", partly)
+		t.Fatalf("with a worker for one platform only, the orchestrator gets %v", partly)
 	}
 	alone := names(typ.Describe(spec.ModelConfig{}))
 	want := append([]string{"ops_targets", "ops_manual", "ops_exec", "kubectl_read", "http_check", "net_check", "version_check", "ops_wait"}, gitops.Names()...)
 	if want = append(want, "cloudflare", "change_plan", "backup", "secret_request", "secret_generate", "workflow_finish", "memory_read", "memory_write"); !slices.Equal(alone, want) {
-		t.Fatalf("without a worker the primary model gets %v, want %v", alone, want)
+		t.Fatalf("without a worker the orchestrator gets %v, want %v", alone, want)
 	}
 	for _, name := range append(primary, alone...) {
 		if !slices.Contains(typ.Tools, name) {
@@ -91,7 +91,7 @@ func TestTheOpsWorkersRequestsAreScreened(t *testing.T) {
 		})),
 		Models: spec.ModelConfig{
 			Providers: map[string]spec.Provider{"test": {BaseURL: srv.URL, APIKeyEnv: "OPS_TEST_KEY", Tools: spec.BoolPtr(true)}},
-			Roles:     map[spec.Role][]string{spec.Implementer: {"test/worker"}},
+			Roles:     map[spec.Role][]string{spec.Technician: {"test/worker"}},
 		}.Now,
 	})
 	if err != nil {

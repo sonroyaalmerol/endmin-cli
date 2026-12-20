@@ -401,8 +401,8 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(cfg.Chain(spec.Primary), tt.want) {
-				t.Fatalf("primary = %q, want %q", cfg.Chain(spec.Primary), tt.want)
+			if !slices.Equal(cfg.Chain(spec.Home), tt.want) {
+				t.Fatalf("primary = %q, want %q", cfg.Chain(spec.Home), tt.want)
 			}
 		})
 	}

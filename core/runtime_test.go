@@ -38,7 +38,7 @@ const failoverRunID = "run-abcdef"
 func primaryModelConfig(primary []string) func() (spec.ModelConfig, error) {
 	return func() (spec.ModelConfig, error) {
 		return spec.ModelConfig{
-			Roles: map[spec.Role][]string{spec.Primary: primary},
+			Roles: map[spec.Role][]string{spec.Home: primary},
 		}, nil
 	}
 }
@@ -199,7 +199,7 @@ func TestAntigravityPinKeepsCanonicalPrefix(t *testing.T) {
 	if !f.host.PinModel("antigravity/a") {
 		t.Fatal("PinModel failed")
 	}
-	list := f.host.primaryList()
+	list := f.host.leadList()
 	if len(list) != 2 || list[0] != "antigravity/a" || list[1] != "antigravity/b" {
 		t.Fatalf("primary list = %v, want [antigravity/a antigravity/b]", list)
 	}
@@ -602,11 +602,11 @@ func TestTheModelPoolsFollowTheSettingsMidRun(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(*primary.Load())() }
 	})
-	if list := f.host.primaryList(); len(list) != 2 || list[0] != "antigravity/a" {
+	if list := f.host.leadList(); len(list) != 2 || list[0] != "antigravity/a" {
 		t.Fatalf("primary list = %v", list)
 	}
 	primary.Store(&[]string{"antigravity/c"})
-	if list := f.host.primaryList(); len(list) != 1 || list[0] != "antigravity/c" {
+	if list := f.host.leadList(); len(list) != 1 || list[0] != "antigravity/c" {
 		t.Fatalf("primary list after the change = %v, want [antigravity/c]", list)
 	}
 }
@@ -955,14 +955,14 @@ func TestUnpinMovesTheIdleSessionAtOnce(t *testing.T) {
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.host.Activity().Models; got.Current != "antigravity/gemini-4-carbon" || got.Pinned != got.Current || got.Primary != got.Current {
+	if got := f.host.Activity().Models; got.Current != "antigravity/gemini-4-carbon" || got.Pinned != got.Current || got.Lead != got.Current {
 		t.Fatalf("pinned models = %+v", got)
 	}
 	f.host.UnpinModel()
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		return f.host.Activity().Models.Current == "antigravity/gemini-4-neon-high"
 	}, "the unpinned session to move to the pool's first model without a turn")
-	if got := f.host.Activity().Models; got.Pinned != "" || got.Primary != "antigravity/gemini-4-neon-high" {
+	if got := f.host.Activity().Models; got.Pinned != "" || got.Lead != "antigravity/gemini-4-neon-high" {
 		t.Fatalf("unpinned models = %+v", got)
 	}
 	if prompts := len(f.fake.Prompts()); prompts != 0 {
@@ -985,7 +985,7 @@ func TestAChangedPrimaryPoolMovesTheIdleSessionAtOnce(t *testing.T) {
 		t.Fatal("an unchanged pool queued work")
 	}
 	primary.Store(&[]string{"antigravity/gemini-4-neon-low"})
-	if got := f.host.Activity().Models.Primary; got != "antigravity/gemini-4-neon-low" {
+	if got := f.host.Activity().Models.Lead; got != "antigravity/gemini-4-neon-low" {
 		t.Fatalf("primary = %q, want the pool's new head as soon as it is set", got)
 	}
 	f.host.followSoon()
@@ -998,7 +998,7 @@ func TestTheWindowIsTheCurrentModelsFromTheMomentItChanges(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.ModelConfig = func() (spec.ModelConfig, error) {
 			return spec.ModelConfig{
-				Roles:          map[spec.Role][]string{spec.Primary: {"antigravity/gemini-4-neon-high"}},
+				Roles:          map[spec.Role][]string{spec.Home: {"antigravity/gemini-4-neon-high"}},
 				ContextWindows: map[string]int{"antigravity/gemini-4-neon-high": 1_000_000, "antigravity/gemini-4-carbon": 200_000},
 			}, nil
 		}

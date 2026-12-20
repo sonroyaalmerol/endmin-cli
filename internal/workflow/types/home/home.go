@@ -77,6 +77,7 @@ func Type(workflows []adapter.Type) adapter.Type {
 	}
 	return adapter.Type{
 		Name:        Name,
+		Lead:        spec.Home,
 		Title:       "Endmin",
 		Description: "The conversation itself: questions, opinions, reviews and small changes, and handing larger work to the workflow it fits.",
 		Prompt:      prompt.Join(homePrompt.With(map[string]any{"Workflows": listWorkflows(workflows)}), codecheck.Rules.Text(), principles.Rules(principles.ForLeads), prosecheck.WriterRules()),

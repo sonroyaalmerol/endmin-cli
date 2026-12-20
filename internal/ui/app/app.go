@@ -190,7 +190,7 @@ func New(ctx context.Context, opts Options) *App {
 	a.setMouse(a.settingValue("tui.mouse") != "off")
 	status := a.modelStatus()
 	a.logModel = status.Current
-	a.tr.SetModelContext(status.Current, status.Primary)
+	a.tr.SetModelContext(status.Current, status.Lead)
 	return a
 }
 
@@ -429,7 +429,7 @@ func (a *App) local(name, arg string) Cmd {
 		a.openModelSelector()
 	case "/thinking", "/effort":
 		a.openEffortSelector()
-	case "/scoped-models":
+	case "/models", "/scoped-models":
 		return a.scopedModelsCommand(arg)
 	case "/new":
 		return a.newSession()

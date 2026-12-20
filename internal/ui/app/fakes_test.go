@@ -259,7 +259,7 @@ func (r *fakeRun) SetModel(ctx context.Context, model string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.models = append(r.models, model)
-	r.status.Current, r.status.Primary, r.status.Pinned = model, model, model
+	r.status.Current, r.status.Lead, r.status.Pinned = model, model, model
 	return nil
 }
 
@@ -276,7 +276,7 @@ func (r *fakeRun) start(task core.Task) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	model := cmp.Or(task.Pin, task.Model)
-	r.status = core.ModelStatus{Current: model, Primary: model, Pinned: task.Pin, Effort: task.Effort, EffortSet: task.Effort != ""}
+	r.status = core.ModelStatus{Current: model, Lead: model, Pinned: task.Pin, Effort: task.Effort, EffortSet: task.Effort != ""}
 	r.workflow = cmp.Or(task.WorkflowType, "coding")
 }
 

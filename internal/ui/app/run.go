@@ -371,7 +371,7 @@ func (a *App) cycleModel(delta int) Cmd {
 	return a.applyModel(ids[next])
 }
 
-// cycleModels is the Ctrl+P ring: the primary pool first, every available
+// cycleModels is the Ctrl+P ring: the pool in front first, every available
 // model when the pool names fewer than two runnable entries.
 func (a *App) cycleModels() []string {
 	if len(a.models) == 0 {
@@ -386,16 +386,17 @@ func (a *App) cycleModels() []string {
 		all = append(all, model.ID)
 		known[model.ID] = true
 	}
-	seen := make(map[string]bool, len(a.primaryChain()))
-	primary := make([]string, 0, len(a.primaryChain()))
-	for _, id := range a.primaryChain() {
+	pool := a.leadChain(a.leadRole())
+	seen := make(map[string]bool, len(pool))
+	cycle := make([]string, 0, len(pool))
+	for _, id := range pool {
 		if base, _ := listedEffort(a.efforts, id); known[base] && !seen[id] {
-			primary = append(primary, id)
+			cycle = append(cycle, id)
 			seen[id] = true
 		}
 	}
-	if len(primary) >= 2 {
-		return primary
+	if len(cycle) >= 2 {
+		return cycle
 	}
 	return all
 }
@@ -683,7 +684,7 @@ func (a *App) restoreBlocks(raws []json.RawMessage, path string) {
 		a.tr.PushNotice("", fmt.Sprintf("… %d earlier blocks in %s", skipped, path))
 		raws = raws[skipped:]
 	}
-	primary := a.modelStatus().Primary
+	primary := a.modelStatus().Lead
 	for _, raw := range raws {
 		var saved savedBlock
 		if err := json.Unmarshal(raw, &saved); err != nil {
@@ -715,7 +716,7 @@ func (a *App) restoreBlocks(raws []json.RawMessage, path string) {
 	a.tr.EndUnfinished(a.currentTime())
 	status := a.modelStatus()
 	a.logModel = status.Current
-	a.tr.SetModelContext(status.Current, status.Primary)
+	a.tr.SetModelContext(status.Current, status.Lead)
 }
 
 func (a *App) resetSession() {

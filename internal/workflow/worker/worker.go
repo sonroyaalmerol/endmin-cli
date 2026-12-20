@@ -65,12 +65,13 @@ type Config struct {
 }
 
 // Chain are the models that can be workers in role's pool, or in the first
-// pool it inherits from that has any. The primary pool is not among those: a
-// task the primary model would do is better not handed over. Workers are
+// pool it inherits from that has any. The pools of the roles that lead a
+// session are not among those: a task its own lead would do is better not
+// handed over. Workers are
 // models with an API, and agy, whose process the host restricts to the
 // worker's tools; other agents bring tools the harness does not control.
 func Chain(models spec.ModelConfig, role spec.Role) []string {
-	for ; role != "" && role != spec.Primary; role = role.Spec().Inherits {
+	for ; role != "" && !role.Spec().Leads; role = role.Spec().Inherits {
 		var chain []string
 		for _, key := range models.Chain(role) {
 			if canWork(models, key) {

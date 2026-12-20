@@ -85,7 +85,7 @@ func learningHost(t *testing.T, l *learner) *Host {
 		o.Models.Providers = map[string]spec.Provider{"p": {BaseURL: server.URL + "/v1", APIKeyEnv: "LEARN_KEY"}}
 		o.Models.Roles = map[spec.Role][]string{spec.Classifier: {"p/clef"}, spec.Compactor: {"p/writer"}}
 		if l.noDecisions {
-			o.Models.Roles = map[spec.Role][]string{spec.Primary: {"p/writer"}}
+			o.Models.Roles = map[spec.Role][]string{spec.Home: {"p/writer"}}
 		}
 		if l.writes2 != "" {
 			o.Models.Roles[spec.Classifier] = []string{"p/classifier"}

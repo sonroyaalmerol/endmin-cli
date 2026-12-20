@@ -34,7 +34,7 @@ endmin picks the coding or ops workflow itself. Runs live in a background daemon
 | Command | What it does |
 |---|---|
 | `/model`, `/effort` | The model you talk to, and how hard it thinks |
-| `/scoped-models` | Cheaper models for Scout, Implementer, Reviewer, Technician, Classifier and more, with fallbacks |
+| `/models` | The models of home, each workflow's orchestrator and every worker, grouped by where they work, with fallbacks |
 | `/changes`, `/undo`, `/redo` | What changed for your last message, and taking it back, with or without Git |
 | `/afk` | The model answers questions for you, up to a risk limit |
 | `/memory`, `/secrets`, `/instructions` | What is remembered, what is hidden from models, standing instructions |
@@ -42,7 +42,7 @@ endmin picks the coding or ops workflow itself. Runs live in a background daemon
 
 ## What it insists on
 
-- **Coding** goes through research, design, plan and execute for anything non-trivial. A Reviewer model that is not the primary reviews every pass and the final diff, and the run can't finish with findings open. Work is committed as small one-line commits in your repository's style.
+- **Coding** goes through research, design, plan and execute for anything non-trivial. A Reviewer model that is not the orchestrator reviews every pass and the final diff, and the run can't finish with findings open. Work is committed as small one-line commits in your repository's style.
 - **Ops** only reads until you approve a plan. Each step has a check and usually a rollback, files are backed up before they change, and GitOps repositories change through commits.
 - **Every command** is read in full and judged by its riskiest part. Anything outside the project or on live systems waits for you.
 - **Secrets** are replaced with placeholders before any model reads them. Passwords go into a masked prompt.

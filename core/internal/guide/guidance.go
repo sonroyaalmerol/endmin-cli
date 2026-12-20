@@ -98,8 +98,9 @@ func RepoRoot(dir string) string {
 	return ""
 }
 
-func (s *Session) Primary() prompt.Text {
-	return s.Guide.Text(guidance.Audience{Workflow: s.host.TypeName(), Role: spec.Primary})
+// Lead is the guidance of the session the user talks to, led by role.
+func (s *Session) Lead(role spec.Role) prompt.Text {
+	return s.Guide.Text(guidance.Audience{Workflow: s.host.TypeName(), Role: role})
 }
 
 func (s *Session) WithSkillHint(session, text string) string {
@@ -250,7 +251,7 @@ func instructionAudiences(types []adapter.Type) (keys, labels []string) {
 		labels = append(labels, fmt.Sprintf(audienceWorkflowFmt, t.Title))
 	}
 	for _, role := range spec.AllRoles {
-		if s := role.Spec(); s.Stage != "" || role == spec.Primary {
+		if s := role.Spec(); s.Stage != "" || s.Leads {
 			keys = append(keys, "role:"+role.String())
 			labels = append(labels, fmt.Sprintf(audienceRoleFmt, s.Label, s.Hint))
 		}

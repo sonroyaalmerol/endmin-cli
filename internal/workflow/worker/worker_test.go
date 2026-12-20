@@ -504,8 +504,9 @@ func TestAPoolFallsBackToTheOneItInherits(t *testing.T) {
 	}{
 		"its own":                      {map[spec.Role][]string{spec.LinuxTechnician: {agy}, spec.Technician: {api}}, []string{agy}},
 		"the technician's":             {map[spec.Role][]string{spec.Technician: {api}, spec.Implementer: {agy}}, []string{api}},
-		"the implementer's":            {map[spec.Role][]string{spec.Implementer: {agy, api}}, []string{agy, api}},
-		"never the primary's":          {map[spec.Role][]string{spec.Primary: {api}}, nil},
+		"not the implementer's":        {map[spec.Role][]string{spec.Implementer: {agy, api}}, nil},
+		"never home's":                 {map[spec.Role][]string{spec.Home: {api}}, nil},
+		"never the orchestrator's":     {map[spec.Role][]string{spec.OpsOrchestrator: {api}}, nil},
 		"past what cannot be a worker": {map[spec.Role][]string{spec.LinuxTechnician: {"custom/agent", "broken", "openai/*"}, spec.Technician: {api}}, []string{api}},
 	} {
 		models := spec.ModelConfig{Roles: tc.roles, Providers: map[string]spec.Provider{"custom": {Kind: spec.ProviderKindACP}}}

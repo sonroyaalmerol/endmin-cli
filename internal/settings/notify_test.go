@@ -29,7 +29,7 @@ func TestEveryWriteTellsThoseWhoListen(t *testing.T) {
 	if err := store.Set("default.effort", "high"); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&settings.ConfigService{Store: overlay}).SetChain("primary", []string{"zai/glm-5"}); err != nil {
+	if err := (&settings.ConfigService{Store: overlay}).SetChain("home", []string{"zai/glm-5"}); err != nil {
 		t.Fatal(err)
 	}
 	if heard != 2 {

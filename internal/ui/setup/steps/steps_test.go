@@ -143,10 +143,11 @@ func TestModelsAreSetUpInOneGo(t *testing.T) {
 		t.Error("a bad key counts as set up")
 	}
 	h.answer(t, Models, "API key", "does not accept", "good-key")
-	h.answer(t, Models, "Which model should lead", "", "openai/large")
+	h.answer(t, Models, "Which model should you talk to", "", "openai/large")
+	h.answer(t, Models, "Which model should lead the workflows", "", "openai/large")
 	waitFor(t, "models", func() bool { return h.step(Models).State == setup.Done })
 	h.engine.Check(t.Context())
-	if lead := h.step(Primary); lead.State != setup.Done || lead.Detail != "openai/large" {
+	if lead := h.step(Lead); lead.State != setup.Done || lead.Detail != "openai/large" {
 		t.Fatalf("main model = %+v", lead)
 	}
 	if !h.engine.Status().Ready {
@@ -346,7 +347,8 @@ func TestASecondAccountCanBeAddedDuringSetup(t *testing.T) {
 	h.answer(t, Models, "Account name", "letter or digit", settings.DefaultAccount)
 	h.answer(t, Models, "Account name", "already", "work")
 	h.answer(t, Models, "Sign in: OpenRouter", "", "https://openrouter.ai/callback?code=the-code")
-	h.answer(t, Models, "Which model should lead", "", spec.ProviderOpenRouter+"/large")
+	h.answer(t, Models, "Which model should you talk to", "", spec.ProviderOpenRouter+"/large")
+	h.answer(t, Models, "Which model should lead the workflows", "", sameModel)
 	waitFor(t, "models", func() bool { return h.step(Models).State == setup.Done })
 	accounts, err := h.cfg.Accounts(spec.ProviderOpenRouter)
 	if err != nil {
@@ -414,7 +416,8 @@ func TestAClaudeAccountIsAddedUnderClaudeOAuthDuringSetup(t *testing.T) {
 	h.answer(t, Models, "Account name", "", settings.DefaultAccount)
 	h.answer(t, Models, "Account name", "already", "work")
 	h.answer(t, Models, "Sign in: Claude subscription", "", "the-code")
-	h.answer(t, Models, "Which model should lead", "", spec.ProviderClaudeOAuth+"/claude-live")
+	h.answer(t, Models, "Which model should you talk to", "", spec.ProviderClaudeOAuth+"/claude-live")
+	h.answer(t, Models, "Which model should lead the workflows", "", sameModel)
 	waitFor(t, "models", func() bool { return h.step(Models).State == setup.Done })
 	accounts, err := h.cfg.Accounts(spec.ProviderClaudeOAuth)
 	if err != nil {

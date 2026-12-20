@@ -211,7 +211,7 @@ func serveOnce(args []string) (err error) {
 	if acpTarget != "" {
 		// The agent that was named brings its own models.
 		tasks = slices.DeleteFunc(tasks, func(task setup.Task) bool {
-			return task.ID == setupsteps.Models || task.ID == setupsteps.Primary
+			return task.ID == setupsteps.Models || task.ID == setupsteps.Lead
 		})
 	}
 	ready := make(chan struct{})

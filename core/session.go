@@ -111,7 +111,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 		Cwd:          h.opts.Cwd,
 		AddDirs:      h.sessionDirs(),
 		McpServers:   []acp.McpServer{h.bridge.StageServer(toolStage)},
-		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.guide.Primary(), prompt.Content(h.conversationFor())), nil),
+		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.guide.Lead(h.leadRole()), prompt.Content(h.conversationFor())), nil),
 		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
 	}
@@ -121,7 +121,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 			offsets[hr] = h.logSize(profile.LogFile)
 		}
 	}
-	list := h.primaryList()
+	list := h.leadList()
 	if first := h.sess.takeForceFirst(); first != "" {
 		list = leadModel(list, first)
 	}
@@ -142,7 +142,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 	if chosen != "" {
 		h.configureFallbacks(ctx, session, list, chosen)
 	}
-	h.sess.setPool(h.primaryList())
+	h.sess.setPool(h.leadList())
 	profile := hr.profileOf()
 	if profile != nil {
 		if err := h.checkFallback(ctx, profile, offsets[hr]); err != nil {

@@ -55,7 +55,7 @@ func TestAgySeesAnImageItIsSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
-	models := spec.ModelConfig{Roles: map[spec.Role][]string{spec.Primary: {"antigravity/gemini-4-neon-medium"}}}
+	models := spec.ModelConfig{Roles: map[spec.Role][]string{spec.Home: {"antigravity/gemini-4-neon-medium"}}}
 	m := &runtimeManager{core: c, reg: c.registry(models), runID: "e2e", cwd: dir}
 	h, err := NewHost(t.Context(), nil, Options{AgentDir: c.opts.agentDir, Cwd: dir, Runtimes: m, Registry: m.reg, Models: models, BridgeCommand: c.opts.bridge, Logger: c.opts.logger, WorkflowType: ops.Name, TypeChosen: true})
 	if err != nil {

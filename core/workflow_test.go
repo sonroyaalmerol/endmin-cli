@@ -1224,11 +1224,11 @@ func uniformConfig() spec.ModelConfig {
 
 // TestPreflightPrimaryUniformAcrossBackends checks that preflight treats api,
 // antigravity and acp models identically: one runnable model anywhere in the
-// primary pool is enough, and a pool with none reports *ErrPrimaryModel.
+// primary pool is enough, and a pool with none reports *ErrLeadModel.
 func TestPreflightPrimaryUniformAcrossBackends(t *testing.T) {
 	cfg := uniformConfig()
 	cfg.Roles = map[spec.Role][]string{
-		spec.Primary: {"api-prov/api-model", "antigravity/gemini-4-neon-high", "claude-acp/sonnet"},
+		spec.Home: {"api-prov/api-model", "antigravity/gemini-4-neon-high", "claude-acp/sonnet"},
 	}
 	registry := agent.NewBackendRegistry(agent.BackendDeps{
 		Config:  cfg,
@@ -1239,31 +1239,31 @@ func TestPreflightPrimaryUniformAcrossBackends(t *testing.T) {
 	})
 	runnable := registry.Runnable(t.Context())
 
-	if err := preflightPrimaryWithRegistry(t.Context(), cfg, "", runnable); err != nil {
+	if err := preflightLead(t.Context(), cfg, spec.Home, "", runnable); err != nil {
 		t.Fatalf("preflight across api, antigravity and acp models: %v", err)
 	}
 
 	// A primary pool whose only model resolves to an unknown provider has
 	// nothing runnable.
 	broken := cfg
-	broken.Roles = map[spec.Role][]string{spec.Primary: {"nobody/no-such-model"}}
-	err := preflightPrimaryWithRegistry(t.Context(), broken, "", runnable)
-	var primaryErr *ErrPrimaryModel
+	broken.Roles = map[spec.Role][]string{spec.Home: {"nobody/no-such-model"}}
+	err := preflightLead(t.Context(), broken, spec.Home, "", runnable)
+	var primaryErr *ErrLeadModel
 	if !errors.As(err, &primaryErr) {
-		t.Fatalf("preflight with no runnable model: got %v, want *ErrPrimaryModel", err)
+		t.Fatalf("preflight with no runnable model: got %v, want *ErrLeadModel", err)
 	}
 	if len(primaryErr.Attempts) != 1 || primaryErr.Attempts[0].Model != "nobody/no-such-model" {
 		t.Fatalf("attempts: %+v", primaryErr.Attempts)
 	}
-	if !strings.Contains(err.Error(), "Primary model: no runnable model") {
+	if !strings.Contains(err.Error(), "Home model: no runnable model") {
 		t.Fatalf("error = %q", err.Error())
 	}
 
 	// An empty pool is a preflight failure too, reported without attempts.
-	failed := preflightPrimaryWithRegistry(t.Context(), uniformConfig(), "", runnable)
-	var emptyErr *ErrPrimaryModel
+	failed := preflightLead(t.Context(), uniformConfig(), spec.Home, "", runnable)
+	var emptyErr *ErrLeadModel
 	if !errors.As(failed, &emptyErr) || len(emptyErr.Attempts) != 0 {
-		t.Fatalf("empty pool: got %v, want *ErrPrimaryModel without attempts", failed)
+		t.Fatalf("empty pool: got %v, want *ErrLeadModel without attempts", failed)
 	}
 }
 

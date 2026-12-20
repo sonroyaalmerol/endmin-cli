@@ -24,8 +24,8 @@ const (
 	modelSelectorHint  = "Enter to select · Ctrl+S to set as default · Esc to cancel"
 	modelSelectorTitle = "Model"
 	autoModelID        = "auto"
-	autoModelLabel     = "auto (primary model)"
-	autoModelDoc       = "follow the configured primary model pool"
+	autoModelLabel     = "auto (the pool in front)"
+	autoModelDoc       = "follow the configured pool of what is in front: home's, or the workflow's orchestrator"
 )
 
 type modelRow struct {
@@ -200,9 +200,10 @@ func modelDoc(row modelRow) string {
 	return strings.Join(parts, " ")
 }
 
-// primaryChain is the configured primary pool. It is empty when the settings
-// store is unavailable, so callers fall back to the session model.
-func (a *App) primaryChain() []string {
+// leadChain is the pool role uses: its own, or the nearest one it falls
+// back to. It is empty when the settings store is unavailable, so callers
+// fall back to the session model.
+func (a *App) leadChain(role spec.Role) []string {
 	svc := a.opts.Config
 	if svc == nil {
 		return nil
@@ -211,17 +212,18 @@ func (a *App) primaryChain() []string {
 	if err != nil {
 		return nil
 	}
-	slot, ok := slotByRole(slots, spec.Primary)
-	if !ok {
-		return nil
+	for ; role != ""; role = role.Spec().Inherits {
+		if slot, ok := slotByRole(slots, role); ok && len(slot.List) > 0 {
+			return slot.List
+		}
 	}
-	return slot.List
+	return nil
 }
 
-// primaryModel is the head of the primary pool: the model the main thread
-// starts on when nothing is pinned.
-func (a *App) primaryModel() string {
-	if list := a.primaryChain(); len(list) > 0 {
+// homeModel is the head of home's pool: the model a conversation starts on
+// when nothing is pinned.
+func (a *App) homeModel() string {
+	if list := a.leadChain(spec.Home); len(list) > 0 {
 		return list[0]
 	}
 	return ""
@@ -229,7 +231,7 @@ func (a *App) primaryModel() string {
 
 func (a *App) modelSelectorItems() []overlay.DialogItem {
 	rows := a.modelRows()
-	saved, savedEffort := listedEffort(a.efforts, strings.TrimSpace(a.primaryModel()))
+	saved, savedEffort := listedEffort(a.efforts, strings.TrimSpace(a.homeModel()))
 	status := a.modelStatus()
 	pinned, _ := listedEffort(a.efforts, status.Pinned)
 	accountLabels := map[string]string{}
@@ -306,7 +308,7 @@ func withEffort(label, effort string) string {
 }
 
 func modelSelectorGuidance() string {
-	return "no models — /login a provider or edit /scoped-models"
+	return "no models — /login a provider or edit /models"
 }
 
 func (a *App) modelSelectorEmpty() string {
@@ -333,7 +335,7 @@ func (a *App) loadModels() Cmd {
 	a.refreshOpenModelLists()
 	backend := a.opts.Backend
 	svc := a.opts.Config
-	pin := strings.TrimSpace(a.primaryModel())
+	pin := strings.TrimSpace(a.homeModel())
 	if pin == "" {
 		pin = a.modelStatus().Current
 	}
@@ -417,9 +419,9 @@ func (a *App) modelStatus() core.ModelStatus {
 	if a.run != nil {
 		return a.activity().Models
 	}
-	status := core.ModelStatus{Pinned: a.draft.pin, Effort: a.draft.effort}
-	status.Primary = cmp.Or(status.Pinned, a.primaryModel(), a.draft.model)
-	status.Current = status.Primary
+	status := core.ModelStatus{Pinned: a.draft.pin, Effort: a.draft.effort, Role: spec.Home.String(), Leader: spec.Home.Spec().Label}
+	status.Lead = cmp.Or(status.Pinned, a.homeModel(), a.draft.model)
+	status.Current = status.Lead
 	if status.Effort == "" {
 		status.Effort = a.settingValue("default.effort")
 	}
@@ -439,7 +441,7 @@ type quotaMsg struct {
 func (a *App) quotaModels() []string {
 	status := a.modelStatus()
 	models := make([]string, 0, 2)
-	for _, model := range []string{cmp.Or(status.Primary, status.Current), status.Worker} {
+	for _, model := range []string{cmp.Or(status.Lead, status.Current), status.Worker} {
 		if model != "" && !slices.Contains(models, model) {
 			models = append(models, model)
 		}
@@ -562,3 +564,11 @@ func quotaPool(group string) string {
 }
 
 var quotaWindowLabels = map[string]string{"session": "5h", "weekly": "wk", "monthly": "mo"}
+
+// leadRole is the role leading what is in front: home before a run starts.
+func (a *App) leadRole() spec.Role {
+	if r, ok := spec.ParseRole(a.modelStatus().Role); ok {
+		return r
+	}
+	return spec.Home
+}
