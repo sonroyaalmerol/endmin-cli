@@ -276,7 +276,10 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 	}
 	output, err := worker.RunLoop(ctx, cfg.AgentLoop, in.Feed, loop)
 	if err != nil {
-		return ImplementResult{Edits: edits, Error: err.Error()}, err
+		return ImplementResult{Edits: edits, Text: strings.TrimSpace(output.Markdown), Error: err.Error()}, err
+	}
+	if output.Outcome == spec.OutcomeBlocked {
+		return ImplementResult{Edits: edits, Error: "Implementation blocked: " + strings.TrimSpace(output.Markdown)}, nil
 	}
 	return ImplementResult{OK: true, Edits: edits, Text: strings.TrimSpace(output.Markdown)}, nil
 }

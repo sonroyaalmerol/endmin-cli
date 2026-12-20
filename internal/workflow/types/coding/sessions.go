@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"io/fs"
 	"maps"
 	"os"
@@ -15,11 +14,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -1293,9 +1295,15 @@ func (e *Engine) recordMemoryObservation(marker specpkg.Marker, outcome workflow
 const (
 	refineTimeout = 12 * time.Minute
 
-	detailModelKey     = "model"
-	detailArtifactKey  = "artifact"
-	detailNotesKey     = "notes"
+	detailModelKey      = "model"
+	detailArtifactKey   = "artifact"
+	detailNotesKey      = "notes"
+	detailUnsubmitted   = "unsubmitted"
+	detailRecentTools   = "recentTools"
+	detailPartialReport = "partialReport"
+	// partialReportBytes bounds what a resumed worker is shown inline; the
+	// rest stays readable through the spill note.
+	partialReportBytes = 4096
 	workerReceiptRunID = "runId"
 	workerReceiptStage = "stage"
 	handoffPathMaxLen  = 240
@@ -1472,12 +1480,26 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 			}
 			return adapter.ToolResult{}, ctxErr
 		}
-		if lastRunErr != nil && errors.Is(lastRunErr, toolloop.ErrMaxTurns) {
-			details := map[string]any{detailModelKey: model}
+		if errors.Is(lastRunErr, toolloop.ErrMaxTurns) || errors.Is(lastRunErr, toolloop.ErrNoSubmission) || errors.Is(lastRunErr, specpkg.ErrInvalidOutput) {
+			details := map[string]any{detailModelKey: model, detailUnsubmitted: true, detailRecentTools: feed.RecentTools(), "edits": result.Edits}
 			if len(notes) > 0 {
 				details[detailNotesKey] = notes
 			}
-			return adapter.ToolResult{Text: fmt.Sprintf(MaxTurnsAdviceFmt, toolloop.DefaultMaxTurns), Details: details, IsError: true}, nil
+			reason := fmt.Sprintf(MaxTurnsAdviceFmt, toolloop.DefaultMaxTurns)
+			if errors.Is(lastRunErr, toolloop.ErrNoSubmission) {
+				reason = UnsubmittedText
+			}
+			if errors.Is(lastRunErr, specpkg.ErrInvalidOutput) {
+				reason = lastRunErr.Error()
+			}
+			if result.Text != "" {
+				reason = fmt.Sprintf(PartialReportFmt, result.Text)
+				details[detailPartialReport] = spill.Clip(result.Text, partialReportBytes)
+			}
+			if path := feed.Path(); path != "" {
+				reason += fmt.Sprintf(ActivityLogFmt, path)
+			}
+			return adapter.ToolResult{Text: reason, Details: details, IsError: true}, nil
 		}
 		if lastRunErr != nil && errors.Is(walkErr, lastRunErr) {
 			return adapter.ToolResult{}, lastRunErr

@@ -231,6 +231,20 @@ func (f *Feed) Path() string {
 	return f.path
 }
 
+// RecentTools gives a continuation a bounded trail of calls from the previous worker.
+func (f *Feed) RecentTools() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var calls []string
+	for _, line := range f.recent {
+		if strings.HasPrefix(line, "→ ") {
+			name, _, _ := strings.Cut(strings.TrimPrefix(line, "→ "), " ")
+			calls = append(calls, name)
+		}
+	}
+	return strings.Join(calls[max(0, len(calls)-feedTail):], ", ")
+}
+
 // Add records a line about the worker that is not a step of its loop.
 func (f *Feed) Add(line string) {
 	f.mu.Lock()

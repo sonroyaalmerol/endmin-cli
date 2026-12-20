@@ -61,7 +61,11 @@ func (e *Engine) implementPlan(ctx context.Context, p PlanParams, onUpdate adapt
 			return adapter.ToolResult{}, err
 		}
 		if stop != "" {
-			return adapter.ToolResult{Text: planSummary(done) + fmt.Sprintf(PlanStoppedFmt, n, len(steps), stop, n+1)}, nil
+			text := planSummary(done) + fmt.Sprintf(PlanStoppedFmt, n, len(steps), stop)
+			if n < len(steps) {
+				text += fmt.Sprintf(PlanGoOnFmt, n+1)
+			}
+			return adapter.ToolResult{Text: text}, nil
 		}
 		done = append(done, line)
 	}
@@ -70,29 +74,48 @@ func (e *Engine) implementPlan(ctx context.Context, p PlanParams, onUpdate adapt
 
 func (e *Engine) planStep(ctx context.Context, p PlanParams, n, total int, step string, onUpdate adapter.Update) (string, string, error) {
 	prompt := fmt.Sprintf(PlanStepFmt, n, total, step)
-	if notes := strings.TrimSpace(p.Notes); notes != "" {
-		prompt += fmt.Sprintf(PlanNotesFmt, notes)
+	var notes string
+	if text := strings.TrimSpace(p.Notes); text != "" {
+		notes = fmt.Sprintf(PlanNotesFmt, text)
 	}
+	var fixes, resumes int
+	var continuation string
 	var changed []string
 	for pass := 1; ; pass++ {
+		if err := ctx.Err(); err != nil {
+			return "", "", err
+		}
 		if reason := e.reserveImplementCall(p.RunID); reason != "" {
 			return "", reason, nil
 		}
-		res, files, err := e.implementPass(ctx, ImplementParams{Prompt: prompt, RunID: p.RunID}, onUpdate)
+		res, files, err := e.implementPass(ctx, ImplementParams{Prompt: prompt + notes + continuation, RunID: p.RunID}, onUpdate)
 		if err != nil {
 			return "", "", err
 		}
 		changed = mergeSorted(changed, files)
 		if res.IsError {
-			return "", res.Text, nil
+			if res.Details[detailUnsubmitted] == true && resumes < maxStepResumes {
+				resumes++
+				continuation = PlanResumeText + passChanged(changed)
+				if report, _ := res.Details[detailPartialReport].(string); report != "" {
+					continuation += fmt.Sprintf(PlanResumeReportFmt, report)
+				}
+				if recent, _ := res.Details[detailRecentTools].(string); recent != "" {
+					continuation += fmt.Sprintf(PlanResumeToolsFmt, recent)
+				}
+				continue
+			}
+			return "", res.Text + passChanged(changed), nil
 		}
+		continuation = ""
 		verdict, findings := e.passVerdict(p.RunID)
 		switch verdict {
 		case passApproved:
 			report, _ := res.Details[detailArtifactKey].(string)
 			return fmt.Sprintf(PlanStepDoneFmt, n, total, pass, report, strings.Join(changed, ", ")), "", nil
 		case passChanges:
-			if pass > maxStepFixes {
+			fixes++
+			if fixes > maxStepFixes {
 				return "", res.Text, nil
 			}
 			prompt = fmt.Sprintf(PlanFixFmt, n, total, step, findings)
@@ -109,4 +132,7 @@ func planSummary(done []string) string {
 	return strings.Join(done, "\n") + "\n\n"
 }
 
-const maxStepFixes = 2
+const (
+	maxStepFixes   = 2
+	maxStepResumes = 2
+)

@@ -503,7 +503,7 @@ func TestImplementWorkerMaxTurnsAdvice(t *testing.T) {
 	result, err := e.impl.Execute(context.Background(), coding.ImplementParams{Prompt: "Fix retry", RunID: runID}, nil)
 	workerMust(t, err)
 	want := fmt.Sprintf(coding.MaxTurnsAdviceFmt, toolloop.DefaultMaxTurns)
-	if !result.IsError || result.Text != want {
+	if !result.IsError || !strings.HasPrefix(result.Text, want+"\nActivity log: ") || result.Details["unsubmitted"] != true {
 		t.Fatalf("result = %+v, want error %q", result, want)
 	}
 }

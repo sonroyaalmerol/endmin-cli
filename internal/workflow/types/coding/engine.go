@@ -859,7 +859,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 		{
 			Name:          ToolImplementPlanName,
 			Label:         ToolImplementPlanLabel,
-			Description:   ToolImplementPlanDescription,
+			Description:   fmt.Sprintf(ToolImplementPlanDescriptionFmt, maxStepResumes),
 			PromptSnippet: ToolImplementPlanSnippet,
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaImplementPlan, ParamPlanFromDesc, ParamPlanNotesDesc, ParamImplementRunIDDesc),

@@ -108,3 +108,72 @@ func askedFor(prompts []string, parts ...string) bool {
 	}
 	return false
 }
+
+func TestImplementPlanResumesExhaustedStepBeforeReview(t *testing.T) {
+	e, id, _ := planEnv(t, threeSteps, nil)
+	turns, finals, reviews := 0, 0, 0
+	resumed, reviewed := false, false
+	e.set(func() {
+		e.llmScript = func(_ int, req map[string]any) string {
+			if testkit.LLMStage(req) == "review" {
+				reviews++
+				if reviews == 1 {
+					reviewed = strings.Contains(e.reviewSaw(id, req), "const Partial = 1")
+				}
+				return testkit.LLMSubmit("## Verdict\napprove\n\n## Findings\nnone", "approve")
+			}
+			if req["tool_choice"] != "auto" {
+				finals++
+				return testkit.LLMToolCall("more", "list", `{"path":"."}`)
+			}
+			turns++
+			if turns == 1 {
+				if err := os.WriteFile(filepath.Join(e.project, "partial.go"), []byte("package retry\nconst Partial = 1\n"), 0600); err != nil {
+					t.Error(err)
+				}
+			}
+			if finals == 0 {
+				return testkit.LLMToolCall("more", "read_file", `{"path":"partial.go"}`)
+			}
+			if reviews == 0 {
+				prompt := e.reviewSaw(id, req)
+				resumed = strings.Contains(prompt, "Continue this same step") && strings.Contains(prompt, "partial.go") && strings.Contains(prompt, "keep-constraint") && strings.Contains(prompt, "step 1 of 3")
+			}
+			return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nVerified.", "done")
+		}
+	})
+	res, err := e.execute("implement_plan", `{"notes":"keep-constraint"}`)
+	must(t, err)
+	state := e.readState(id)
+	if !resumed || !reviewed || reviews != 3 || state.ImplementCalls != 4 || state.ImplementFailures != 0 || len(state.PassReviewFiles) != 0 || !strings.Contains(res.Text, "Step 3 of 3 approved") {
+		t.Fatalf("resumed=%v reviewed=%v reviews=%d passes=%d failures=%d result=%s", resumed, reviewed, reviews, state.ImplementCalls, state.ImplementFailures, res.Text)
+	}
+}
+
+func TestImplementPlanStopsAfterBoundedContinuations(t *testing.T) {
+	e, id, _ := planEnv(t, threeSteps, nil)
+	e.set(func() {
+		e.llmScript = func(_ int, req map[string]any) string {
+			return `{"choices":[{"message":{"role":"assistant","content":"I am finished."},"finish_reason":"stop"}]}`
+		}
+	})
+	res, err := e.execute("implement_plan", `{"from":3}`)
+	must(t, err)
+	if state := e.readState(id); state.ImplementCalls != 3 || state.ImplementFailures != 3 || !strings.Contains(res.Text, "Stopped at step 3 of 3") || strings.Contains(res.Text, "from 4") {
+		t.Fatalf("calls=%d failures=%d result=%s", state.ImplementCalls, state.ImplementFailures, res.Text)
+	}
+}
+
+func TestImplementPlanDoesNotApproveOrRetryExplicitBlock(t *testing.T) {
+	e, id, _ := planEnv(t, threeSteps, nil)
+	e.set(func() {
+		e.llmScript = func(_ int, req map[string]any) string {
+			return testkit.LLMSubmit("## Changes\nCannot proceed.\n\n## Checks\nMissing fixture.", "blocked")
+		}
+	})
+	res, err := e.execute("implement_plan", `{}`)
+	must(t, err)
+	if e.readState(id).ImplementCalls != 1 || !strings.Contains(res.Text, "Stopped at step 1") || !strings.Contains(res.Text, "Missing fixture") {
+		t.Fatalf("result=%s", res.Text)
+	}
+}
