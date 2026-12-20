@@ -241,10 +241,11 @@ func (s *session) maskColdLocked(size int64) coldCompaction {
 	total := estimatePromptBytes(history)
 	for i := 0; i < recent && total > budget; i++ {
 		message := history[i]
-		if message.Role != "tool" || message.Content == compactedToolPlaceholder || len(message.Content) <= compactMinToolBytes {
+		if message.Role != "tool" || len(message.Images) == 0 && len(message.Content) <= compactMinToolBytes {
 			continue
 		}
-		total -= int64(len(message.Content) - len(compactedToolPlaceholder))
+		total -= int64(len(message.Images)*llm.ImagePromptBytes + len(message.Content) - len(compactedToolPlaceholder))
+		message.Images = nil
 		message.Content = compactedToolPlaceholder
 		history[i] = message
 		masked = true

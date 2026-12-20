@@ -2,6 +2,7 @@
 package inprocess
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -851,9 +852,9 @@ func (s *session) compactHistory(ctx context.Context, size int64, trigger string
 	}
 	generation := s.compactionGen
 	s.history = compacted
-	s.lastPromptTokens = estimatePromptTokens(s.history) + framing
-	messagesAfter := len(s.history)
 	tokensAfter := estimatePromptTokens(s.history)
+	s.lastPromptTokens = tokensAfter + framing
+	messagesAfter := len(s.history)
 	out := slices.Clone(s.history)
 	s.mu.Unlock()
 	if changed {
@@ -894,13 +895,14 @@ func recentTurnStart(history []llm.Message) int {
 func compactToolOutput(history []llm.Message, recent int) []llm.Message {
 	out := slices.Clone(history)
 	for i := 0; i < recent && i < len(out); i++ {
-		if out[i].Role != "tool" || out[i].Content == compactedToolPlaceholder {
+		if out[i].Role != "tool" {
 			continue
 		}
-		if len(out[i].Content) <= compactMinToolBytes {
+		if len(out[i].Images) == 0 && len(out[i].Content) <= compactMinToolBytes {
 			continue
 		}
 		out[i].Content = compactedToolPlaceholder
+		out[i].Images = nil
 	}
 	return out
 }
@@ -989,9 +991,16 @@ func clipOversizedTurns(history []llm.Message, target int64) []llm.Message {
 		}
 		excess := (total - target) * bytesPerToken
 		if size <= excess {
+			if size <= compactMinToolBytes {
+				return out
+			}
+			excess = size / 2
+		}
+		next := clipBlob(out, index, call, excess)
+		if sameMessage(next[index], out[index]) {
 			return out
 		}
-		out = clipBlob(out, index, call, excess)
+		out = next
 	}
 	return out
 }
@@ -1033,8 +1042,13 @@ func clipBlob(history []llm.Message, index, call int, excess int64) []llm.Messag
 // sameMessage reports whether two messages carry the same replayable payload, so
 // compaction can tell whether it actually changed anything.
 func sameMessage(a, b llm.Message) bool {
-	if a.Role != b.Role || a.Content != b.Content || a.ToolCallID != b.ToolCallID || a.Name != b.Name || len(a.ToolCalls) != len(b.ToolCalls) {
+	if a.Reasoning != b.Reasoning || len(a.Images) != len(b.Images) || a.Role != b.Role || a.Content != b.Content || a.ToolCallID != b.ToolCallID || a.Name != b.Name || len(a.ToolCalls) != len(b.ToolCalls) {
 		return false
+	}
+	for i, img := range a.Images {
+		if img.MediaType != b.Images[i].MediaType || !bytes.Equal(img.Data, b.Images[i].Data) {
+			return false
+		}
 	}
 	for i := range a.ToolCalls {
 		if a.ToolCalls[i] != b.ToolCalls[i] {
@@ -1050,7 +1064,7 @@ func sameMessage(a, b llm.Message) bool {
 func estimatePromptBytes(history []llm.Message) int64 {
 	var total int64
 	for _, message := range history {
-		total += int64(len(message.Role) + len(message.Content) + len(message.ToolCallID) + len(message.Name) + compactFramingBytes)
+		total += int64(len(message.Images)*llm.ImagePromptBytes + len(message.Role) + len(message.Content) + len(message.ToolCallID) + len(message.Name) + compactFramingBytes)
 		for _, call := range message.ToolCalls {
 			total += int64(len(call.ID) + len(call.Name) + len(call.Arguments) + compactFramingBytes)
 		}

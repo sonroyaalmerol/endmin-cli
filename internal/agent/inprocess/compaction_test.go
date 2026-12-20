@@ -297,3 +297,23 @@ func TestDialEnvFallsBackToProcessEnvironment(t *testing.T) {
 
 // savedNote is in every cut that saved the whole text.
 const savedNote = "is saved at"
+
+func TestCompactDropsOnlyOldToolImages(t *testing.T) {
+	images := []llm.Image{{Data: []byte("image")}}
+	history := []llm.Message{{Role: "user", Images: images}, {Role: "tool", Images: images}, {Role: "tool", Images: images}}
+	out := compactToolOutput(history, 2)
+	if len(out[0].Images) != 1 || len(out[1].Images) != 0 || len(out[2].Images) != 1 || len(history[1].Images) != 1 || sameMessage(history[1], llm.Message{Role: "tool"}) || estimatePromptBytes(out) >= estimatePromptBytes(history) {
+		t.Fatal("stale tool image must be removed and counted without changing the original or recent images")
+	}
+}
+
+func TestClipOversizedBatch(t *testing.T) {
+	history := make([]llm.Message, 5)
+	for i := range history {
+		history[i] = llm.Message{Role: "tool", Content: strings.Repeat("x", 4000)}
+	}
+	out := clipOversizedTurns(history, 2000)
+	if estimatePromptTokens(out) > 2000 || len(history[0].Content) != 4000 {
+		t.Fatal("failed to compact several oversized results independently")
+	}
+}

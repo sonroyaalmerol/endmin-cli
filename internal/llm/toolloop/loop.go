@@ -162,7 +162,7 @@ type Loop struct {
 	// empty leaves it at its own.
 	Effort string
 	// CacheRetention selects the prompt cache lifetime for every turn of the
-	// run. A zero value keeps the short-lived default.
+	// run. A zero value inherits the provider's setting.
 	CacheRetention string
 	// PromptByteBudget bounds the whole message history. Once it is crossed the
 	// loop compacts the older turns before the next request, so a long tool
@@ -466,10 +466,13 @@ func rejectsToolChoice(err error) bool {
 // cacheRetention resolves the configured retention, defaulting to the
 // short-lived cache the loop has always asked for.
 func (l *Loop) cacheRetention() string {
-	if strings.TrimSpace(l.CacheRetention) == "" {
-		return "short"
+	if strings.TrimSpace(l.CacheRetention) != "" {
+		return l.CacheRetention
 	}
-	return l.CacheRetention
+	if l.Client == nil {
+		return spec.CacheRetentionShort
+	}
+	return (spec.ModelConfig{Providers: l.Client.Providers}).CacheRetentionFor(l.Model.Key())
 }
 
 // runCacheKey returns the cache key that ties every turn of one loop run
@@ -637,6 +640,9 @@ func (ids *toolCallIDs) mint() string {
 // history actually changed.
 func (l *Loop) compact(ctx context.Context, messages []llm.Message, budget int) []llm.Message {
 	beforeBytes := messageBytes(messages)
+	if budget <= 0 || beforeBytes <= budget {
+		return messages
+	}
 	compacted := compactHistory(messages, budget)
 	afterBytes := messageBytes(compacted)
 	if len(compacted) == len(messages) && afterBytes == beforeBytes {
@@ -684,10 +690,11 @@ func clipOldToolOutput(messages []llm.Message, recentTurns int) ([]llm.Message, 
 	out := slices.Clone(messages)
 	changed := false
 	for i := 0; i < start; i++ {
-		if out[i].Role != "tool" || out[i].Content == compactedToolText {
+		if out[i].Role != "tool" || len(out[i].Images) == 0 && len(out[i].Content) <= len(compactedToolText) {
 			continue
 		}
 		out[i].Content = compactedToolText
+		out[i].Images = nil
 		changed = true
 	}
 	return out, changed
@@ -786,12 +793,18 @@ func clipOversizedMessages(messages []llm.Message, budget int) []llm.Message {
 			return out
 		}
 		excess := total - budget
-		if len(out[index].Content) <= excess {
+		size := len(out[index].Content)
+		if size <= excess {
+			excess = size / 2
+		}
+		clipped := spill.Clip(out[index].Content, size-excess)
+		if len(clipped) >= size {
 			return out
 		}
-		next := slices.Clone(out)
-		next[index].Content = spill.Clip(next[index].Content, len(next[index].Content)-excess)
-		out = next
+		if &out[0] == &messages[0] {
+			out = slices.Clone(messages)
+		}
+		out[index].Content = clipped
 	}
 	return out
 }
@@ -813,7 +826,7 @@ func largestContent(messages []llm.Message) int {
 func messageBytes(messages []llm.Message) int {
 	total := 0
 	for _, message := range messages {
-		total += len(message.Role) + len(message.Content) + len(message.ToolCallID) + len(message.Name)
+		total += len(message.Images)*llm.ImagePromptBytes + len(message.Role) + len(message.Content) + len(message.ToolCallID) + len(message.Name)
 		for _, call := range message.ToolCalls {
 			total += len(call.ID) + len(call.Name) + len(call.Arguments)
 		}
