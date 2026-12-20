@@ -2,6 +2,7 @@
 package guard
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -62,7 +63,11 @@ func shellGuardNotices(script *shell.Script) []string {
 }
 
 func shellGuardNotice(call shell.Call, tool string) string {
-	return "[shell-guard] `" + clipShellSegment(call.Text) + "`: use " + tool + " instead"
+	notice := "[shell-guard] `" + clipShellSegment(call.Text) + "`: use " + tool + " instead"
+	if tool == RunScript {
+		notice += ". Use short Go statements like b, err := os.ReadFile(\"a.go\"); fmt.Println(len(b), err). For Git, pass git_inspect inputs via os.Args[1:]."
+	}
+	return notice
 }
 
 func clipShellSegment(text string) string {
@@ -94,6 +99,9 @@ func shellGuardTool(call shell.Call) (string, bool) {
 	}
 	argv0 := windowsAliasCommand(strings.ToLower(call.Name))
 	args := callArgs(call)
+	if strings.HasPrefix(argv0, "python") && pythonName.MatchString(argv0) && inlinePython(args, call.Given) {
+		return RunScript, true
+	}
 	switch argv0 {
 	case "git", "go", "make", "task", "npm", "pnpm", "yarn", "cargo", "gofmt", "staticcheck", "golangci-lint", "echo", "printf":
 		return "", false
@@ -138,16 +146,13 @@ func shellGuardTool(call shell.Call) (string, bool) {
 		if hasShellShortFlag(args, 'i') && strings.Contains(strings.Join(args, " "), "inplace") {
 			return EditFile, true
 		}
-	case "python", "python3", "ruby", "node", "perl":
+	case "ruby", "node", "perl":
 		flags := leadingShellFlags(args)
 		if argv0 == "perl" && hasShellShortFlag(flags, 'i') {
 			return EditFile, true
 		}
 		inline := hasShellShortFlag(flags, 'e')
-		switch argv0 {
-		case "python", "python3":
-			inline = hasShellShortFlag(flags, 'c')
-		case "node":
+		if argv0 == "node" {
 			inline = inline || hasShellShortFlag(flags, 'p') || hasShellFlag(flags, "--eval") || hasShellFlag(flags, "--print")
 		}
 		if inline || (len(args) > len(flags) && args[len(flags)] == "-" && call.Given) {
@@ -195,6 +200,43 @@ func windowsAliasCommand(name string) string {
 
 func hasShellFlag(args []string, name string) bool {
 	return slices.Contains(args, name)
+}
+
+var pythonName = regexp.MustCompile(`^python([23](\.[0-9]+)?)?(\.exe)?$`)
+
+// Stop at the script or module. Its arguments and stdin belong to the project.
+func inlinePython(args []string, given bool) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-":
+			return given
+		case arg == "--":
+			return given && (i+1 == len(args) || args[i+1] == "-")
+		case !strings.HasPrefix(arg, "-"):
+			return false
+		case arg == "--check-hash-based-pycs":
+			i++
+			continue
+		case strings.HasPrefix(arg, "--"):
+			continue
+		}
+	flags:
+		for j := 1; j < len(arg); j++ {
+			switch arg[j] {
+			case 'm':
+				return false
+			case 'c':
+				return true
+			case 'W', 'X':
+				if j+1 == len(arg) {
+					i++
+				}
+				break flags
+			}
+		}
+	}
+	return given
 }
 
 func leadingShellFlags(args []string) []string {

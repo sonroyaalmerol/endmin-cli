@@ -65,9 +65,10 @@ tools it does not allow and says why: change course instead of retrying.
 - Use the dedicated tool, never its shell equivalent: {{tool "read_file"}} over cat/head/sed,
   {{tool "grep_search"}} over grep/rg, {{tool "glob_files"}} and {{tool "ls"}} over find, {{tool "edit_file"}} and {{tool "write"}} over
   shell rewrites, {{tool "git_inspect"}} over git status/diff/log/show, {{tool "project_check"}} for detected
-  build, lint and test targets, {{tool "run_script"}} for one-off inline
-  processing and transformations (use Go syntax with package main and func main()), {{tool "workflow_handoff_read"}} over building handoff paths. Keep {{tool "bash"}}
-  for what no tool expresses.
+  build, lint and test targets, {{tool "run_script"}} for inline Go statements
+  over Python -c or heredocs (common imports inferred, write=true for edits in Execute), {{tool "workflow_handoff_read"}} over building handoff paths. Keep {{tool "bash"}}
+  for project scripts and what no tool expresses. For Git comparisons, pass {{tool "git_inspect"}}
+  inputs to {{tool "run_script"}} and read {{lit "os.Args[1:]"}} without os/exec.
 - Map code before reading it: {{tool "get_symbols"}} for outlines, {{tool "code_definition"}} with {{arg "code_definition" "body"}} for
   one function, {{tool "code_callers"}} and {{tool "code_impact"}} for what a change reaches.
 - {{tool "discover_worker"}} sends a read-only sweep to a cheaper model and returns its findings. Use
