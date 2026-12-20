@@ -70,11 +70,12 @@ func WithHead(ctx context.Context, agentDir, cwd string, env []string, fn func(d
 	})
 	// Run the same relative project in a monorepo. A module directory
 	// may be missing or a symlink in HEAD even when it exists locally.
+	// git may report the root with Windows short names such as RUNNER~1.
 	abs, err := filepath.Abs(cwd)
 	if err != nil {
 		return err
 	}
-	rel, ok := fspath.Rel(resolvedPath(p.root), resolvedPath(abs))
+	rel, ok := fspath.Rel(fspath.ResolveLenient(p.root), fspath.ResolveLenient(abs))
 	if !ok {
 		return fmt.Errorf("snapshots: %q is outside the repository", cwd)
 	}
@@ -93,13 +94,4 @@ func WithHead(ctx context.Context, agentDir, cwd string, env []string, fn func(d
 		return fmt.Errorf("snapshots: %q resolves outside the checkout", rel)
 	}
 	return fn(dirInHead)
-}
-
-// resolvedPath also expands Windows short names such as RUNNER~1, which git
-// never reports in a repository root.
-func resolvedPath(path string) string {
-	if full, err := filepath.EvalSymlinks(path); err == nil {
-		return full
-	}
-	return fspath.ResolveLenient(path)
 }
