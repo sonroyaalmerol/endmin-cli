@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
@@ -26,6 +27,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -976,18 +978,17 @@ type ScopeDriftData struct {
 }
 
 type scopeTurnState struct {
-	stage int
-	calls []string
-	// changed are the calls that change something, of those in calls.
-	changed  []bool
-	ids      []string
-	last     string
-	turns    int
-	pending  int
-	fallback int
-	seen     bool
-	due      bool
-	drifts   int
+	stage              int
+	calls              []string
+	serial, lastChange uint64
+	ids                []string
+	last               string
+	turns              int
+	pending            int
+	fallback           int
+	seen               bool
+	due                bool
+	drifts             int
 }
 
 func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev adapter.ToolCallEvent) *workflow.Block {
@@ -1003,7 +1004,7 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev adap
 	if slow {
 		every = max(every, 1) * slowScopeFactor
 	}
-	calls, due := e.recordScopeCall(marker, ev, every)
+	batch, due := e.recordScopeCall(marker, ev, every)
 	if !due || e.handedOff(marker) {
 		return nil
 	}
@@ -1013,13 +1014,19 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev adap
 	}
 	label := workflow.Stages[marker.Stage].Label
 	if slow {
-		e.checkScopeLater(ctx, label, workflow.Stages[marker.Stage].Name, string(contract), calls)
+		e.checkScopeLater(ctx, marker.ID, label, workflow.Stages[marker.Stage].Name, string(contract), batch)
 		return nil
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, scopeTurnTimeout)
 	defer cancel()
-	inScope, reason, err := e.cfg.ScopeTurn.Turn(checkCtx, workflow.Stages[marker.Stage].Name, string(contract), calls)
-	if err != nil || inScope {
+	inScope, reason, err := e.cfg.ScopeTurn.Turn(checkCtx, workflow.Stages[marker.Stage].Name, string(contract), batch.summary)
+	if err != nil || reason == classifier.ScopeVerdictReasonUnavailable || checkCtx.Err() != nil {
+		return nil
+	}
+	if !e.finishScopeBatch(marker, batch) {
+		return nil
+	}
+	if inScope {
 		e.resetScopeDrift(marker)
 		return nil
 	}
@@ -1045,7 +1052,7 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev adap
 
 // checkScopeLater checks the recent work beside it, one check at a time, and
 // tells the agent when it drifted. It is for models too slow to wait for.
-func (e *Engine) checkScopeLater(ctx context.Context, label, stage, contract, calls string) {
+func (e *Engine) checkScopeLater(ctx context.Context, id, label, stage, contract string, batch scopeBatch) {
 	if !e.scopeBusy.CompareAndSwap(false, true) {
 		return
 	}
@@ -1054,13 +1061,13 @@ func (e *Engine) checkScopeLater(ctx context.Context, label, stage, contract, ca
 	e.scopeChecks.Go(func() {
 		defer e.scopeBusy.Store(false)
 		defer cancel()
-		inScope, reason, err := e.cfg.ScopeTurn.Turn(ctx, stage, contract, calls)
-		if err != nil || ctx.Err() != nil {
+		inScope, reason, err := e.cfg.ScopeTurn.Turn(ctx, stage, contract, batch.summary)
+		if err != nil || reason == classifier.ScopeVerdictReasonUnavailable || ctx.Err() != nil {
 			return
 		}
 		// The stage may be over by now; what was said about it is then moot.
 		marker, live := e.liveMarker()
-		if !live || workflow.Stages[marker.Stage].Name != stage || e.handedOff(marker) {
+		if !live || marker.ID != id || workflow.Stages[marker.Stage].Name != stage || e.handedOff(marker) || !e.finishScopeBatch(marker, batch) {
 			return
 		}
 		if inScope {
@@ -1084,28 +1091,62 @@ func (e *Engine) handedOff(marker spec.Marker) bool {
 	return err == nil && saved.Stage == marker.Stage && saved.Outcome != ""
 }
 
-func (e *Engine) recordScopeCall(marker spec.Marker, ev adapter.ToolCallEvent, every int) (string, bool) {
+type scopeBatch struct {
+	state   *scopeTurnState
+	through uint64
+	summary string
+}
+
+// Retire only calls covered by a verdict. A slow check may finish after
+// later edits, or even after a restart of the same stage.
+func (e *Engine) finishScopeBatch(marker spec.Marker, batch scopeBatch) bool {
+	e.scopeMu.Lock()
+	defer e.scopeMu.Unlock()
+	st := e.scopeTurns[marker.ID]
+	if st != batch.state {
+		return false
+	}
+	keep := min(len(st.calls), int(st.serial-batch.through))
+	st.calls = slices.Delete(st.calls, 0, len(st.calls)-keep)
+	return true
+}
+
+// The access gate treats all bash calls as potentially mutating. For
+// drift alone, omit inspections the shell checker can prove read-only.
+func scopeChange(ev adapter.ToolCallEvent) bool {
+	if ev.ToolName == "bash" {
+		if cmd, _ := ev.Input["command"].(string); cmd != "" && shell.ReadOnly(shell.Sh, cmd) == nil {
+			return false
+		}
+	}
+	return changes(ev)
+}
+
+func (e *Engine) recordScopeCall(marker spec.Marker, ev adapter.ToolCallEvent, every int) (scopeBatch, bool) {
 	entry := scopeCallEntry(ev)
+	changed := scopeChange(ev)
 	e.scopeMu.Lock()
 	defer e.scopeMu.Unlock()
 	st := e.scopeState(marker)
 	if ev.ID != "" {
 		if slices.Contains(st.ids, ev.ID) {
-			return "", false
+			return scopeBatch{}, false
+		}
+		if len(st.ids) == scopeCallIDs {
+			st.ids = slices.Delete(st.ids, 0, 1)
 		}
 		st.ids = append(st.ids, ev.ID)
-		if len(st.ids) > scopeCallIDs {
-			st.ids = append([]string(nil), st.ids[len(st.ids)-scopeCallIDs:]...)
-		}
 	} else if entry == st.last {
-		return "", false
+		return scopeBatch{}, false
 	}
 	st.last = entry
+	if len(st.calls) == scopeCalls {
+		st.calls = slices.Delete(st.calls, 0, 1)
+	}
 	st.calls = append(st.calls, entry)
-	st.changed = append(st.changed, changes(ev))
-	if len(st.calls) > scopeCalls {
-		st.calls = append([]string(nil), st.calls[len(st.calls)-scopeCalls:]...)
-		st.changed = append([]bool(nil), st.changed[len(st.changed)-scopeCalls:]...)
+	st.serial++
+	if changed {
+		st.lastChange = st.serial
 	}
 	st.pending++
 	if !st.seen {
@@ -1116,15 +1157,13 @@ func (e *Engine) recordScopeCall(marker spec.Marker, ev adapter.ToolCallEvent, e
 		}
 	}
 	if !st.due {
-		return "", false
+		return scopeBatch{}, false
 	}
 	st.due = false
-	// Only a change can belong to another stage: what only looks never does,
-	// and the stage's gate refuses the tools it may not use.
-	if !slices.Contains(st.changed, true) {
-		return "", false
+	if st.serial-st.lastChange >= uint64(len(st.calls)) {
+		return scopeBatch{}, false
 	}
-	return strings.Join(st.calls, "\n"), true
+	return scopeBatch{state: st, through: st.serial, summary: strings.Join(st.calls, "\n")}, true
 }
 
 func (e *Engine) scopeTurnUsage(marker spec.Marker) {
@@ -1153,16 +1192,11 @@ func (st *scopeTurnState) advanceTurn(every int) {
 	st.due = true
 }
 
-// judgedScopeDrift drops the calls a check found out of scope, so the next
-// check judges only the work after it and not the same calls again. It says
-// whether the drift starts a streak, which is all the user needs to hear of:
-// the agent is steered on every one.
+// Warn the user once per streak and steer the agent on every drift.
 func (e *Engine) judgedScopeDrift(marker spec.Marker) bool {
 	e.scopeMu.Lock()
 	defer e.scopeMu.Unlock()
-	st := e.scopeState(marker)
-	st.calls, st.changed = nil, nil
-	return st.drifts == 0
+	return e.scopeState(marker).drifts == 0
 }
 
 func (e *Engine) resetScopeDrift(marker spec.Marker) {
@@ -1196,17 +1230,23 @@ func (e *Engine) scopeState(marker spec.Marker) *scopeTurnState {
 }
 
 func scopeCallEntry(ev adapter.ToolCallEvent) string {
-	line := ev.ToolName
-	if len(ev.Input) > 0 {
-		if data, err := json.Marshal(ev.Input); err == nil {
-			line += " " + string(data)
-		}
+	if len(ev.Input) == 0 {
+		return ev.ToolName
 	}
-	runes := []rune(line)
-	if len(runes) <= scopeCallChars {
-		return line
+	data, err := json.Marshal(ev.Input)
+	if err != nil {
+		return ev.ToolName
 	}
-	return string(runes[:scopeCallChars])
+	// Call inputs can include whole files. Copy only the prefix used by
+	// the classifier, without decoding the rest into a rune slice.
+	left := scopeCallChars - utf8.RuneCountInString(ev.ToolName) - 1
+	n := 0
+	for n < len(data) && left > 0 {
+		_, width := utf8.DecodeRune(data[n:])
+		n += width
+		left--
+	}
+	return ev.ToolName + " " + string(data[:n])
 }
 
 type FastBreakerData = fastbreaker.FastBreakerData
