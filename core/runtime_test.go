@@ -1041,3 +1041,28 @@ func TestAnAgentWorkerSaysWhatItThinksAndWrites(t *testing.T) {
 		t.Fatalf("steps = %+v", got)
 	}
 }
+
+func TestAPoolChangeKeepsAStageThatRunsTheFirstEntryAtItsEffort(t *testing.T) {
+	log := &eventLog{}
+	var primary atomic.Pointer[[]string]
+	primary.Store(&[]string{"antigravity/gemini-4-neon:medium", "antigravity/gemini-4-neon-low"})
+	f := newFixture(t, func(opts *Options) {
+		opts.Events = log.sink
+		opts.ModelConfig = func() (spec.ModelConfig, error) { return primaryModelConfig(*primary.Load())() }
+	})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
+		t.Fatal(err)
+	}
+	f.host.SendUserMessage("first", spec.SendOpts{})
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 1 && f.host.IsIdle() }, "the first turn")
+
+	primary.Store(&[]string{"antigravity/gemini-4-neon:medium"})
+	f.host.SendUserMessage("second", spec.SendOpts{})
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the second turn")
+	for _, notice := range log.notices() {
+		if strings.Contains(notice, "switching") {
+			t.Fatalf("notice %q, want the stage kept on the model it runs", notice)
+		}
+	}
+}

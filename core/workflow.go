@@ -1261,7 +1261,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 func (h *Host) followSettings(ctx context.Context, session *agent.Session) *agent.Session {
 	list := h.leadList()
 	if h.sess.poolChanged(list) {
-		if next, ok := h.firstUsable(list); ok && next != session.Model() {
+		if next, ok := h.firstUsable(list); ok && !session.Runs(next) {
 			stage, live := h.sess.stageInfo()
 			if h.serves(h.activeRuntime(), next) {
 				h.Notify(LevelInfo, fmt.Sprintf("%s: switching %s → %s (the model settings changed)", stageTitle(stage, live), session.Model(), next))

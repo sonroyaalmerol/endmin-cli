@@ -490,6 +490,18 @@ func effortVariant(configs []acp.ConfigOption, model string) (string, string) {
 	return base, effort
 }
 
+// Runs reports whether the session already runs model, an entry such as
+// gemini-4-neon:medium matching the base model at that effort.
+func (s *Session) Runs(model string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if model == s.model {
+		return true
+	}
+	base, effort := effortVariant(s.configs, model)
+	return base == s.model && effort != "" && effort == s.effort
+}
+
 // Offers reports whether the agent can run model: as listed in its model
 // config option or its model list, or as an effort variant of a listed base.
 // An agent that lists no models offers whatever it is asked for.
