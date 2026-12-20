@@ -2,6 +2,6 @@
 
 package process
 
-func KillLeftovers(int, string) {}
+func KillLeftovers(int, string) error { return nil }
 
-func KillMarked(string) {}
+func KillMarked(string) error { return nil }

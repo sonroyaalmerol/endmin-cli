@@ -11,27 +11,29 @@ import (
 
 const sweepRounds = 5
 
-func KillLeftovers(pid int, marker string) {
+func KillLeftovers(pid int, marker string) error {
 	if pid <= 0 {
-		return
+		return nil
 	}
 	WaitExited(pid)
-	if err := unix.Kill(-pid, unix.SIGKILL); err != nil && !errors.Is(err, unix.ESRCH) {
-		return
+	err := unix.Kill(-pid, unix.SIGKILL)
+	if errors.Is(err, unix.ESRCH) {
+		err = nil
 	}
-	KillMarked(marker)
+	return errors.Join(err, KillMarked(marker))
 }
 
-func KillMarked(marker string) {
+func KillMarked(marker string) error {
 	if marker == "" {
-		return
+		return nil
 	}
 	tag := []byte("\x00" + markerEnv + "=" + marker + "\x00")
 	self := os.Getpid()
+	var errs []error
 	for range sweepRounds {
 		entries, err := os.ReadDir("/proc")
 		if err != nil {
-			return
+			return err
 		}
 		found := false
 		for _, entry := range entries {
@@ -40,12 +42,13 @@ func KillMarked(marker string) {
 				continue
 			}
 			found = true
-			killPID(pid, tag)
+			errs = append(errs, killPID(pid, tag))
 		}
 		if !found {
-			return
+			break
 		}
 	}
+	return errors.Join(errs...)
 }
 
 func carries(pid int, tag []byte) bool {
@@ -53,13 +56,19 @@ func carries(pid int, tag []byte) bool {
 	return err == nil && bytes.Contains(append([]byte{0}, env...), tag)
 }
 
-func killPID(pid int, tag []byte) {
+func killPID(pid int, tag []byte) error {
 	fd, err := unix.PidfdOpen(pid, 0)
+	if errors.Is(err, unix.ESRCH) {
+		return nil
+	}
 	if err != nil {
-		return
+		return err
 	}
-	defer unix.Close(fd)
 	if carries(pid, tag) {
-		_ = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
+		err = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
+		if errors.Is(err, unix.ESRCH) {
+			err = nil
+		}
 	}
+	return errors.Join(err, unix.Close(fd))
 }

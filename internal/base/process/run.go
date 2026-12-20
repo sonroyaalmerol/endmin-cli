@@ -97,9 +97,9 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	treeMu.Lock()
 	tree = attached
 	treeMu.Unlock()
-	KillLeftovers(cmd.Process.Pid, marker)
+	leftErr := KillLeftovers(cmd.Process.Pid, marker)
 	runErr := cmd.Wait()
-	treeErr := errors.Join(base.IgnoreClosed(attachErr), tree.Close())
+	treeErr := errors.Join(base.IgnoreClosed(attachErr), leftErr, tree.Close())
 	result := RunResult{
 		Stdout:     stdout.String(),
 		Stderr:     stderr.String(),
