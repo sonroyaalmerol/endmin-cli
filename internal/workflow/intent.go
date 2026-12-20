@@ -18,6 +18,7 @@ const (
 	gitVerbPattern        = `(?:push|commit|amend|tag|release|cut a release|merge|rebase|cherry-?pick|(?:open|create|make) (?:a )?(?:pr|pull request)|deploy|ship it|publish)`
 	stageNamePattern      = `(?:research|design|plan|execute|(?:this|that|the previous|the next|previous|next) stage)`
 	stageMovePattern      = `(?:(?:skip(?: ahead)?|jump|go back) to (?:the )?` + stageNamePattern + `|(?:redo|rerun) the ` + stageNamePattern + `)`
+	goAheadObjectPattern  = `(?:it|this|that|them|those|it all|them all|everything|all of (?:it|that|them)|(?:the|your|those|these|all the|all your) (?:\w+ )?(?:plan|recommendations|suggestions|proposals|changes|fixes|findings|ideas|improvements))`
 	controlVerbPattern    = `(?:pause(?: the workflow)?(?: after this stage)?|stop (?:the workflow|the run|this run|run)|resume|continue the workflow|abort the run|` + stageMovePattern + `)\b`
 )
 
@@ -62,6 +63,10 @@ var (
 	questionOpenRe   = intentPattern(`(?i)^(?:what|why|which|is there|are there|is it|does|do (?:we|you|i)|did|has|have you|should (?:we|i|you|it|this|that)|how (?:do|does|did|is|are|was|can|could|should|would|come|many|much)|(?:when|where) (?:is|are|was|does|do|did|will|should|can)|considering .* is there)\b`)
 	requestOpenRe    = intentPattern(`(?i)^(?:can|could|would|will) you \w+`)
 	imperativeTailRe = intentPattern(`(?i)[,;]\s*(?:please\s+|now\s+|also\s+|then\s+|just\s+)?(?:add|build|change|clean up|debug|design|fix|implement|improve|investigate|make|migrate|optimize|remove|refactor|replace|resolve|rewrite|solve|update|wire)\b`)
+	refersBackRe     = intentPattern(`(?i)\b(?:all|each|every one|any|some|most|both|the rest|none) of (?:that|this|those|these|them|it|the above|what)\b|\ball (?:that|this|those|these)\b|\b(?:them|those|these|it) all\b|\b(?:that|those|these|them)\s*[.!]*$|\b(?:your|the|those|these|all the|the suggested|the proposed|the recommended) (?:\w+ ){0,2}?(?:findings|recommendations|suggestions|proposals|ideas|improvements|opinions|points|options|next steps|action items)\b|\b(?:all|every|the remaining|remaining|the rest of the|those|these|the above) (?:\w+ )?(?:issues|bugs|risks|problems|gaps|findings|todos|items|changes|fixes)\b|\bthe rest\b|\bwhat (?:you|we) (?:found|suggested|proposed|recommended|said|listed|described|outlined|discussed|agreed)\b|\babove\b|\b(?:as|like) (?:you |we )?(?:suggested|proposed|recommended|discussed|planned|agreed)\b|\b(?:implement|do|apply|fix|resolve|address|tackle) (?:it all|everything|them all)\b|^(?:(?:ok(?:ay)?|yes|yeah|yep|sure|great|perfect|nice|cool|alright)\W+)*(?:that|this|those|these|it|all (?:of )?(?:that|this|it)|everything|they) (?:all )?(?:feels?|looks?|sounds?|seems?|is|are)\b`)
+	goAheadClauseRe  = intentPattern(`(?i)^(?:(?:please|now|then|so|just|and|ok(?:ay)?|alright|yes|yeah|yep|sure)\s+)*(?:(?:go ahead|go for it|proceed|continue|start|begin|let(?:'|’)s (?:go|proceed|start|begin))(?: with ` + goAheadObjectPattern + `)?|make it so|yes please|(?:do|implement|apply|fix|resolve|address|let(?:'|’)s do) ` + goAheadObjectPattern + `)(?:\s+(?:please|now|then|already))*$`)
+	ackClauseRe      = intentPattern(`(?i)^(?:please|now|then|thanks|thank you|ok(?:ay)?|alright|all right|yes|yeah|yep|yup|sure|great|perfect|nice|cool|good|fine|agreed|approved|lgtm|(?:that |this |it |all (?:of )?(?:that|this|it) |everything )?(?:all )?(?:sounds?|looks?|feels?|seems?) (?:good|great|fine|right|ok(?:ay)?|solid))$`)
+	clauseSplitRe    = intentPattern(`(?i)\s*(?:[,.!;:]+|\s(?:and|then|so)\s)\s*`)
 )
 
 func IsQuestion(input string) bool { return isQuestion(normalize(input)) }
@@ -262,6 +267,32 @@ func ShouldStartFollowUpWith(input string, extra []string) bool {
 	}
 	scopeText := errorPhraseRe().ReplaceAllString(text, "")
 	return followUpScopeRe().MatchString(scopeText) || (largerTask(taskText) && !scopeOnlyWithFile(taskText, extraHit))
+}
+
+// RefersBack reports whether the text points at something said before it,
+// such as "all of that", "your recommendations" or "the rest".
+func RefersBack(input string) bool {
+	return refersBackRe().MatchString(normalize(input))
+}
+
+// IsGoAhead reports whether the text only approves going on with what came
+// before it, as "go ahead", "yes, do it" or "looks good, implement it" do.
+func IsGoAhead(input string) bool {
+	text := normalize(input)
+	if text == "" || isQuestion(text) || isGitAction(text) || isSteer(text) {
+		return false
+	}
+	goes := false
+	for _, clause := range clauseSplitRe().Split(text, -1) {
+		switch {
+		case clause == "":
+		case goAheadClauseRe().MatchString(clause):
+			goes = true
+		case !ackClauseRe().MatchString(clause):
+			return false
+		}
+	}
+	return goes
 }
 
 func normalize(input string) string {
