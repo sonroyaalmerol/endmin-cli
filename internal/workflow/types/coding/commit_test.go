@@ -147,8 +147,8 @@ func TestCommitEntriesMayBeDirectoriesAndGlobs(t *testing.T) {
 			t.Fatalf("%s = %q, want %q (all %v)", message, got[message], files, got)
 		}
 	}
-	if _, problem := placeCommits([]commit{{message: "x", files: []string{"cmd/"}}}, changed); !strings.Contains(problem, "cmd/") {
-		t.Fatalf("an entry that matches nothing: %q", problem)
+	if _, problem := placeCommits([]commit{{message: "x", files: []string{"cmd/", "go.mod"}}}, changed); !strings.Contains(problem, "cmd/, go.mod") || !strings.Contains(problem, changed[0]) {
+		t.Fatalf("entries that match nothing: %q, want both named with the files changed", problem)
 	}
 	if _, problem := placeCommits([]commit{{message: "x", files: []string{"Taskfile.yml"}}, {message: "y", files: []string{"Taskfile.yml"}}}, changed); !strings.Contains(problem, "more than one") {
 		t.Fatalf("a file named twice: %q", problem)

@@ -33,7 +33,7 @@ const (
 	commitBadLineFmt  = "Not saved: %q under ## Commits is not `- <message> | <file>, <file>`."
 	commitAttribution = "Not saved: a commit message names no model, tool or co-author; it says only what changed: %q"
 	commitStyleFmt    = "Not saved: the repository's commits start with a type and a colon, such as %q; write %q the same way."
-	commitUnknownFmt  = "Not saved: %s under ## Commits names no file this run changed."
+	commitUnknownFmt  = "Not saved: under ## Commits, %s names no file this run changed. Files changed: %s"
 	commitTwiceFmt    = "Not saved: %s is in more than one commit; each file goes in exactly one."
 	commitLeftFmt     = "Not saved: every file the run changed goes in one commit; these are in none: %s"
 	commitLargeFmt    = "The commit %q changes %d lines, more than a person reads at once (%d). It was accepted as it is; next time split such a change into commits that each make one change."
@@ -173,10 +173,14 @@ func placeCommits(commits []commit, changed []string) ([]commit, string) {
 			owner[file] = best.commit
 		}
 	}
+	var unknown []string
 	for _, p := range patterns {
 		if p.hits == 0 {
-			return nil, fmt.Sprintf(commitUnknownFmt, p.entry)
+			unknown = append(unknown, p.entry)
 		}
+	}
+	if len(unknown) > 0 {
+		return nil, fmt.Sprintf(commitUnknownFmt, strings.Join(unknown, ", "), strings.Join(changed, ", "))
 	}
 	placed := make([]commit, len(commits))
 	for i, c := range commits {
