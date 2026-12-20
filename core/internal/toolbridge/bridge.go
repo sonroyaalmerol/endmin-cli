@@ -236,7 +236,7 @@ func (s *stageHandler) Parallel(name string) bool { return mcp.RunsParallel(s.Ha
 func (s *stageHandler) Tools() []mcp.Tool {
 	offered := coding.StageTools(s.stage)
 	tools := s.Handler.Tools()
-	return slices.DeleteFunc(tools, func(tool mcp.Tool) bool {
+	tools = slices.DeleteFunc(tools, func(tool mcp.Tool) bool {
 		name := policy.WorkspaceCanonical(tool.Name)
 		if name == WaitToolName || s.host.DriverBorrows(name) {
 			return false
@@ -246,6 +246,15 @@ func (s *stageHandler) Tools() []mcp.Tool {
 		}
 		return !slices.Contains(offered, name)
 	})
+	if schema, ok := coding.HandoffSchema(s.stage); ok {
+		for i := range tools {
+			if tools[i].Name == coding.ToolWorkflowHandoff {
+				tools[i].InputSchema = schema
+				break
+			}
+		}
+	}
+	return tools
 }
 
 type Handler struct {

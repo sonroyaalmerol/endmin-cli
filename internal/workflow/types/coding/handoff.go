@@ -325,6 +325,14 @@ func (e *Engine) finalizeMissingHandoff(ctx context.Context, marker spec.Marker,
 	e.host.SendUserMessage(NextAuto, spec.SendOpts{ExpandTemplates: true})
 }
 
+func HandoffSchema(stage int) (json.RawMessage, bool) {
+	s, ok := spec.LookupSchema(stageID(stage))
+	if !ok {
+		return nil, false
+	}
+	return handoffSchema(s.OutcomeEnum()), true
+}
+
 func handoffSchema(enum []string) json.RawMessage {
 	return schema(schemaWorkflowHandoff, outcomeEnumJSON(enum), handoffOutcomeDesc(enum))
 }
