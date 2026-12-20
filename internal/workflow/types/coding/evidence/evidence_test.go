@@ -39,3 +39,21 @@ func TestAppendReviewEvidenceGolden(t *testing.T) {
 		t.Fatalf("capped prompt must mark the truncation")
 	}
 }
+
+func TestAFailureNoParserReadShowsItsOutput(t *testing.T) {
+	report := checks.Report{Results: []checks.Result{
+		{Name: "go-build", Stderr: "go: go.mod file not found in current directory or any parent directory\n"},
+		{Name: "go-vet", Diags: []checks.Diag{{File: "a.go", Line: 3, Msg: "unreachable code"}}, Stderr: "noise"},
+		{Name: "go-test", Passed: true, Stdout: "ok"},
+	}}
+	summary := evidenceSummary(evidenceRecord{ID: "ev-1", Kind: evidenceKindBaseline, Head: "abc"}, report, nil)
+	if !strings.Contains(summary, "- output go-build\ngo: go.mod file not found") {
+		t.Fatalf("the unparsed build failure is missing:\n%s", summary)
+	}
+	if strings.Contains(summary, "noise") || strings.Contains(summary, "- output go-test") {
+		t.Fatalf("only failures nothing else explains show output:\n%s", summary)
+	}
+	if !strings.Contains(summary, BaselineHeadNote) {
+		t.Fatalf("a baseline must say it ran without uncommitted files:\n%s", summary)
+	}
+}

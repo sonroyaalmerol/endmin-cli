@@ -40,6 +40,7 @@ const (
 	ReviewMaxPaths    = 16
 	ReviewEvidenceCap = 4 << 10
 	ReviewEvidenceFmt = "\n\n## Evidence\n%s"
+	BaselineHeadNote  = "- ran on: a clean checkout of head, without uncommitted or untracked files"
 	ReviewChangeLimit = 2
 	DeviationsHeading = "Deviations"
 
@@ -53,6 +54,7 @@ const (
 	ErrEvidenceDeviations = "new failures not addressed in Deviations"
 	ErrEvidenceOverride   = "the detected checks could not be read; fix .endmin/checks.json"
 
+	failureOutputBytes    = 1 << 10
 	evidenceKindCheck     = "check"
 	evidenceKindBaseline  = "baseline"
 	evidenceDirRel        = "evidence"
@@ -618,6 +620,9 @@ func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Del
 		lines = append(lines, "- head: "+rec.Head)
 	}
 	lines = append(lines, "- checks: "+strings.Join(checks.ReportNames(report), ", "))
+	if rec.Kind == evidenceKindBaseline && rec.Head != "" {
+		lines = append(lines, BaselineHeadNote)
+	}
 	lines = append(lines, fmt.Sprintf("- counts: checks=%d passed=%d failed=%d", len(report.Results), passed, failed))
 	for _, command := range rec.Commands {
 		lines = append(lines, "- command: "+command)
@@ -638,6 +643,11 @@ func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Del
 		}
 		if result.Error != "" {
 			lines = append(lines, "- error "+result.Name+" "+result.Error)
+		}
+		if !result.Passed && result.Error == "" && len(result.Diags) == 0 && !slices.ContainsFunc(result.Tests, func(test checks.TestResult) bool { return test.Action == "fail" }) {
+			if output := failureOutput(result); output != "" {
+				lines = append(lines, "- output "+result.Name+"\n"+output)
+			}
 		}
 	}
 	if rec.Coverage != nil {
@@ -661,6 +671,19 @@ func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Del
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// failureOutput is the end of what a failed check printed, the only account of
+// a failure no parser understood, such as go build outside any module.
+func failureOutput(result checks.Result) string {
+	text := strings.TrimSpace(result.Stderr)
+	if text == "" {
+		text = strings.TrimSpace(result.Stdout)
+	}
+	if len(text) > failureOutputBytes {
+		text = "[...]" + text[len(text)-failureOutputBytes:]
+	}
+	return text
 }
 
 func (r *Recorder) WorkflowEvidence(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
