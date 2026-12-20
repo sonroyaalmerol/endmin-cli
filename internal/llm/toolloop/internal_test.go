@@ -1157,7 +1157,16 @@ fmt.Println(string(b) == strings.ReplaceAll(os.Args[1],"old","changed"), os.Args
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := runScriptTool(workspace{root: dir}).Run(t.Context(), raw)
+	tool := runScriptTool(workspace{root: dir})
+	_, example, ok := strings.Cut(tool.Description, " Example: ")
+	if !ok || !json.Valid([]byte(example)) {
+		t.Fatalf("missing script example in %q", tool.Description)
+	}
+	got, _, err := tool.Call(t.Context(), json.RawMessage(example))
+	if err != nil || !strings.HasPrefix(got, "false\n") {
+		t.Fatalf("script example returned %q, err %v", got, err)
+	}
+	got, err = tool.Run(t.Context(), raw)
 	if err != nil || !strings.Contains(got, "true a.go true true") {
 		t.Fatalf("output %q, err %v", got, err)
 	}
@@ -1185,5 +1194,23 @@ func TestScriptInputsRestricted(t *testing.T) {
 	w.builtins = []string{RunScriptToolName}
 	if _, err := w.scriptInputs(t.Context(), []scriptInput{{GlobFilesToolName, json.RawMessage(`{"pattern":"*"}`)}}); err == nil || !strings.Contains(err.Error(), "unavailable") {
 		t.Fatal(err)
+	}
+}
+
+func TestScriptSpecOnlyOffersAvailableInputs(t *testing.T) {
+	for _, builtins := range [][]string{nil, {RunScriptToolName}, {RunScriptToolName, GrepSearchToolName}} {
+		spec := (workspace{builtins: builtins}).scriptSpec()
+		if !json.Valid(spec.Parameters) {
+			t.Fatalf("bad script schema %s", spec.Parameters)
+		}
+		for _, name := range []string{GitInspectToolName, GlobFilesToolName, GrepSearchToolName} {
+			want := builtins == nil || slices.Contains(builtins, name)
+			if strings.Contains(string(spec.Parameters), name) != want || (!want && strings.Contains(spec.Description, name)) {
+				t.Errorf("incorrectly described %s for %v", name, builtins)
+			}
+		}
+		if len(builtins) == 1 && (strings.Contains(spec.Description, "Code Mode") || strings.Contains(string(spec.Parameters), `"inputs"`)) {
+			t.Error("offered inputs when no input tools available")
+		}
 	}
 }

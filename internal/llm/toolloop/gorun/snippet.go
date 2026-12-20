@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,9 @@ var snippetImports = map[string]string{
 	"regexp": "regexp", "sha256": "crypto/sha256", "sort": "sort", "strconv": "strconv",
 	"strings": "strings", "time": "time",
 }
+
+// SnippetPackages lists the identifiers Yaegi can import for short statements.
+func SnippetPackages() []string { return slices.Sorted(maps.Keys(snippetImports)) }
 
 func program(code string) (string, error) {
 	if _, err := parser.ParseFile(token.NewFileSet(), "", code, parser.PackageClauseOnly); err == nil {

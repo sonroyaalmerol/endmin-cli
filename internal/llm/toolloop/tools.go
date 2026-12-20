@@ -527,9 +527,7 @@ type runScriptArgs struct {
 
 func runScriptTool(w workspace) Tool {
 	return Tool{
-		Name:        RunScriptToolName,
-		Description: "Run Go statements or a full package main in Yaegi. For inline work use this instead of Python. Common imports inferred, e.g. b, err := os.ReadFile(\"a.go\"); fmt.Println(len(b),err). No os/exec. Code Mode: inputs runs up to 16 local read tools (2 MiB total) and passes their text in order as os.Args[1:], instead of args. For HEAD use {\"tool\":\"git_inspect\",\"args\":{\"action\":\"file\",\"paths\":[\"a.go\"]}}. stdin is os.Stdin. Writes require write=true in Execute. Use native runners for project scripts.",
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code"],"properties":{"code":{"type":"string"},"inputs":{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["tool","args"],"properties":{"tool":{"type":"string","enum":["git_inspect","glob_files","grep_search"]},"args":{"type":"object"}}}},"args":{"type":"array","items":{"type":"string"}},"stdin":{"type":"string"},"write":{"type":"boolean","default":false},"timeoutMs":{"type":"integer","minimum":1}}}`),
+		ToolSpec: w.scriptSpec(),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -566,7 +564,9 @@ func runScriptTool(w workspace) Tool {
 			report := bashReport(result)
 			if result.Code != 0 || result.ContextErr != nil {
 				if strings.Contains(result.Stderr, `import "os/exec" is not allowed`) {
-					report += "\nUse run_script inputs with git_inspect, glob_files or grep_search. Read their results from os.Args[1:]."
+					if names := w.scriptInputNames(); len(names) > 0 {
+						report += "\nUse run_script inputs with " + strings.Join(names, ", ") + ". Read their results from os.Args[1:]."
+					}
 				}
 				return "", errors.New(report)
 			}

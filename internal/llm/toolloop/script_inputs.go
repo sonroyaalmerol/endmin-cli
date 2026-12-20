@@ -3,10 +3,13 @@ package toolloop
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 )
 
 // Inputs run before the interpreter starts. Only workspace-local reads
@@ -17,13 +20,13 @@ type scriptInput struct {
 }
 
 func (w workspace) scriptInputs(ctx context.Context, inputs []scriptInput) ([]string, error) {
-	if len(inputs) > 16 {
-		return nil, errors.New("run_script accepts up to 16 inputs")
+	if len(inputs) > maxScriptInputs {
+		return nil, fmt.Errorf("run_script accepts up to %d inputs", maxScriptInputs)
 	}
 	w.allow = nil
 	w.mount = nil
 	var out []string
-	remaining := 2 << 20
+	remaining := maxScriptMiB << 20
 	for i, input := range inputs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -54,9 +57,43 @@ func (w workspace) scriptInputs(ctx context.Context, inputs []scriptInput) ([]st
 		}
 		remaining -= len(text)
 		if remaining < 0 {
-			return nil, errors.New("run_script inputs exceed 2 MiB in total. Narrow the paths or filter the search")
+			return nil, fmt.Errorf("run_script inputs exceed %d MiB in total. Narrow the paths or filter the search", maxScriptMiB)
 		}
 		out = append(out, text)
 	}
 	return out, nil
+}
+
+const (
+	maxScriptInputs = 16
+	maxScriptMiB    = 2
+)
+
+var scriptDescription = "Prefer Yaegi for custom processing over inline Python. Go statements auto-import " + strings.Join(gorun.SnippetPackages(), ", ") + ". Full package main programs use explicit imports. No os/exec. Read-only by default. Writes require write=true in Execute."
+
+func (w workspace) scriptInputNames() []string {
+	var names []string
+	for _, name := range []string{GitInspectToolName, GlobFilesToolName, GrepSearchToolName} {
+		if w.builtins == nil || slices.Contains(w.builtins, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func (w workspace) scriptSpec() llm.ToolSpec {
+	desc := scriptDescription
+	inputs := ""
+	if names := w.scriptInputNames(); len(names) > 0 {
+		desc += fmt.Sprintf(" Code Mode passes up to %d read results (%d MiB total) as os.Args[1:] in input order. Use inputs or args. Reads share the script timeout.", maxScriptInputs, maxScriptMiB)
+		if slices.Contains(names, GitInspectToolName) {
+			desc += ` Example: {"code":"b, err := os.ReadFile(\"a.go\"); if err != nil { panic(err) }; fmt.Println(string(b) == os.Args[1])","inputs":[{"tool":"git_inspect","args":{"action":"file","paths":["a.go"]}}]}`
+		}
+		inputs = fmt.Sprintf(`"inputs":{"type":"array","maxItems":%d,"items":{"type":"object","additionalProperties":false,"required":["tool","args"],"properties":{"tool":{"type":"string","enum":["%s"]},"args":{"type":"object","description":"Use the chosen tool's normal arguments."}}}},`, maxScriptInputs, strings.Join(names, `","`))
+	}
+	return llm.ToolSpec{
+		Name:        RunScriptToolName,
+		Description: desc,
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code"],"properties":{` + inputs + `"code":{"type":"string"},"args":{"type":"array","items":{"type":"string"},"description":"Literal os.Args[1:]"},"stdin":{"type":"string","description":"Text for os.Stdin"},"write":{"type":"boolean","default":false},"timeoutMs":{"type":"integer","minimum":1}}}`),
+	}
 }
