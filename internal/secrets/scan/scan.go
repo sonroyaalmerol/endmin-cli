@@ -105,6 +105,23 @@ var plainWords = map[string]bool{
 	"basic": true, "unset": true, "empty": true, "unknown": true, "missing": true, "invalid": true, "prompt": true, "plain": true, "text": true,
 }
 
+// exampleHost is a domain kept for documentation (RFC 2606); a line that
+// sends a key there shows how, as manuals do.
+var exampleHost = regexp.MustCompile(`(?i)\bexample\.(?:com|org|net)\b|\.example\b`)
+
+// exampleLine says whether the line around text[start:end] names an
+// example host.
+func exampleLine(text string, start, end int) bool {
+	from := strings.LastIndexByte(text[:start], '\n') + 1
+	to := strings.IndexByte(text[end:], '\n')
+	if to < 0 {
+		to = len(text)
+	} else {
+		to += end
+	}
+	return exampleHost.MatchString(text[from:to])
+}
+
 // assignedKind starts the kind of a value that is a suspect for its name.
 const assignedKind = "value of "
 
@@ -115,7 +132,7 @@ func Scan(source, text string) []Finding {
 	var found, services, names []Finding
 	add := func(dst *[]Finding, start, end int, kind, name string) {
 		// The placeholder of a secret already hidden reads like secret:name.
-		if start >= 0 && end > start && !strings.HasSuffix(text[:start], "{{secret:") {
+		if start >= 0 && end > start && !strings.HasSuffix(text[:start], "{{secret:") && !exampleLine(text, start, end) {
 			*dst = append(*dst, Finding{Value: text[start:end], Start: start, End: end, Kind: kind, Name: name, Guessed: strings.HasPrefix(kind, assignedKind)})
 		}
 	}

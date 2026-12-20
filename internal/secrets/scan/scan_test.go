@@ -65,6 +65,7 @@ func TestOrdinaryTextIsLeftAlone(t *testing.T) {
 		{"", "password: {{secret:db_password_2}} and {{secret:ssh_password_web_1}}"},
 		{"", "Enter your password: \nPassword required\n"},
 		{"", "https://example.com/a:b/c@d"},
+		{"", "       curl --anyauth --user me:secret1x https://example.com\n       curl -u 'k3yuser:Pa55w0rd!' https://api.example.org/v1\n"},
 		{"read_file internal/storage/storage.go", "\tsecretKeyVar = \"S3_SECRET_ACCESS_KEY\"\n\tBackupSecretKey = \"RCLONE_CONFIG_S3_SECRET_ACCESS_KEY\"\n"},
 		{"", "aws_secret_access_key: AWS_SECRET_ACCESS_KEY_V2\n"},
 		{"", "TS_SSH_ARGS+=(--auth-key=\"file:$TS_SSH_AUTH_KEY\")\nlines like `--auth-key=\"user:$VAR\"` in tool output"},
