@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -77,5 +79,18 @@ func TestRunRejectsResumeFlagsInRPC(t *testing.T) {
 	}
 	if err := run([]string{"--tui", "-r", "-c"}); err == nil || err.Error() != "--continue and --resume are mutually exclusive" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDaemonFindsGoToolsAfterSystemPrograms(t *testing.T) {
+	home := t.TempDir()
+	bin := filepath.Join(home, "go", "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := t.TempDir()
+	want := path + string(os.PathListSeparator) + bin
+	if got := withGoBin(path, home); got != want || withGoBin(got, home) != want {
+		t.Fatalf("PATH=%q", got)
 	}
 }

@@ -72,12 +72,36 @@ func runDaemon(args []string) error {
 // serveDaemon serves until a signal or a frontend stops it, starting again
 // in place when the web config page asks for a restart.
 func serveDaemon(args []string) error {
+	// Service managers often omit the directory where go install puts
+	// task and other build tools. Keep the existing PATH in front.
+	if home, err := os.UserHomeDir(); err == nil {
+		path := os.Getenv("PATH")
+		if updated := withGoBin(path, home); updated != path {
+			if err := os.Setenv("PATH", updated); err != nil {
+				return err
+			}
+		}
+	}
 	for {
 		err := serveOnce(args)
 		if !errors.Is(err, errRestart) {
 			return err
 		}
 	}
+}
+
+func withGoBin(path, home string) string {
+	bin := filepath.Join(home, "go", "bin")
+	if !filepath.IsAbs(bin) || strings.ContainsRune(bin, os.PathListSeparator) || slices.Contains(filepath.SplitList(path), bin) {
+		return path
+	}
+	if info, err := os.Stat(bin); err != nil || !info.IsDir() {
+		return path
+	}
+	if path == "" {
+		return bin
+	}
+	return path + string(os.PathListSeparator) + bin
 }
 
 func daemonFlags() (*flag.FlagSet, *daemonConfig) {
