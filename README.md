@@ -85,6 +85,8 @@ Leaving your desk? `/afk` has the model answer the questions you would have been
 
 A good start is a strong Primary, and one cheap, fast model for Scout, Implementer and Classifier.
 
+Each model in a job can run at its own effort, from `none` to `max`. You choose it when you add the model, and **set effort** changes it later. The same model can be in a job twice, such as at `high` and then at `low` as the fallback. In `workflow-models.json` the effort follows the model after a colon, as in `zai/glm-5.4:high`. A model without that level runs at the nearest lower level it has. In the Primary job, a level you set with `/effort` during a run takes precedence over the model's level, and a model without an effort follows `/effort`.
+
 Other commands worth knowing:
 
 | Command | What it does |
