@@ -255,6 +255,10 @@ const briefBucket = "briefs"
 // run was paused or escalated.
 const OverridesNote = "overrides.md"
 
+// EarlierRunNote is the run note that holds the last handoff of the run a
+// follow-up refers to, for Research to resolve what the task points at.
+const EarlierRunNote = "earlier-run.md"
+
 // shippedBriefs are the briefs shipped before the store recorded what it
 // seeded, so those stores can still tell a stock copy from an edited one.
 var shippedBriefs = map[string][]string{
@@ -367,7 +371,7 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 		return "", err
 	}
 	var recoveries, overrides []string
-	var fastStop, redo string
+	var fastStop, redo, earlier string
 	for _, p := range notes {
 		base := filepath.Base(p)
 		switch {
@@ -383,9 +387,14 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 			overrides = append(overrides, p)
 		case base == "fast-stop.md":
 			fastStop = p
+		case base == EarlierRunNote && stage == StageResearch:
+			earlier = p
 		}
 	}
 	parts := []string{fmt.Sprintf(KickoffHeadFmt, Stages[stage].Label, id, prior)}
+	if earlier != "" {
+		parts = append(parts, KickoffEarlierRunFmt)
+	}
 	if len(recoveries) > 0 {
 		parts = append(parts, KickoffRecoveryFmt)
 	}
@@ -412,6 +421,9 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	files := []struct{ tag, path string }{{"stage-contract", s.ContractPath(stage)}, {"task", filepath.Join(s.RunDir(id), "task.md")}}
 	if stage > 0 {
 		files = append(files, struct{ tag, path string }{"handoff-" + Stages[stage-1].Name, s.ArtifactPath(id, stage-1)})
+	}
+	if earlier != "" {
+		files = append(files, struct{ tag, path string }{"earlier-run", earlier})
 	}
 	for _, p := range recoveries {
 		files = append(files, struct{ tag, path string }{"recovery", p})

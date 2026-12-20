@@ -147,7 +147,7 @@ func (e *Engine) adhocGate(ev adapter.ToolCallEvent) *workflow.Block {
 	if ev.ToolName != "edit" && ev.ToolName != "write" {
 		return nil
 	}
-	if !e.afterCompletedRun() {
+	if _, _, done := e.completedRun(); !done {
 		return nil
 	}
 	path, ok := ev.Input["path"].(string)
@@ -367,13 +367,83 @@ func (e *Engine) onInputSessions(ctx context.Context, ev adapter.InputEvent) ada
 	if e.closedMarkerBlocksRouting() {
 		return adapter.InputResult{}
 	}
-	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !host.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !e.wantsWorkflow(ev.Text) {
+	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !host.IsIdle() || len(ev.Text) > workflow.HandoffBytes {
 		return adapter.InputResult{}
 	}
-	e.emitTransition(true, workflow.Stages[workflow.StageResearch].Label)
-	e.setQueued(&queuedTask{Task: ev.Text, SessionID: host.SessionID()})
-	e.host.Notify(specpkg.LevelInfo, workflow.NotifyAutoStartResearch)
+	task := e.routeInput(ev.Text)
+	if task == nil {
+		return adapter.InputResult{}
+	}
+	task.SessionID = host.SessionID()
+	e.emitTransition(true, workflow.Stages[task.Stage].Label)
+	e.setQueued(task)
+	if task.Stage == workflow.StageDesign {
+		e.host.Notify(specpkg.LevelInfo, fmt.Sprintf(workflow.NotifyContinueRunFmt, task.Earlier))
+	} else {
+		e.host.Notify(specpkg.LevelInfo, workflow.NotifyAutoStartResearch)
+	}
 	return adapter.InputResult{Action: adapter.InputHandled, SendAfter: dispatchSpec()}
+}
+
+// routeInput is the run an operator message starts, or nil when the session
+// answers it. After a finished run a follow-up builds on that run: a Research
+// that ended the run goes on to Design when the message approves its findings
+// or points at them, since researching again would only find them again; any
+// other follow-up that points back starts Research with that run's last
+// handoff.
+func (e *Engine) routeInput(text string) *queuedTask {
+	verbs := e.currentPreset().IntentVerbs
+	fresh := workflow.ShouldStartWorkflowWith(text, verbs)
+	id, saved, done := e.completedRun()
+	if !done {
+		if !fresh {
+			return nil
+		}
+		return &queuedTask{Task: text}
+	}
+	starts := fresh || workflow.ShouldStartFollowUpWith(text, verbs)
+	refers := workflow.RefersBack(text)
+	if saved.Stage == workflow.StageResearch && saved.Outcome == workflow.OutcomeDone && ((starts && refers) || workflow.IsGoAhead(text)) {
+		if task := e.continueResearch(id, text); task != nil {
+			return task
+		}
+	}
+	if !starts {
+		return nil
+	}
+	task := &queuedTask{Task: text}
+	if refers || !fresh {
+		task.Earlier = id
+	}
+	return task
+}
+
+// continueResearch takes a Research that ended its run on to Design.
+func (e *Engine) continueResearch(id, text string) *queuedTask {
+	_, findings, err := e.store.ReadHandoff(id, workflow.StageResearch)
+	if err != nil {
+		return nil
+	}
+	prior, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), "task.md"))
+	if err != nil {
+		return nil
+	}
+	task := fmt.Sprintf(workflow.ContinueTaskFmt, strings.TrimSpace(text), id, strings.TrimSpace(string(prior)))
+	return &queuedTask{Task: task, Stage: workflow.StageDesign, Context: &findings, Earlier: id}
+}
+
+// lastHandoff is the handoff a finished run ended on.
+func (e *Engine) lastHandoff(id string) (string, bool) {
+	saved, err := e.store.ReadState(id)
+	if err != nil || !workflow.ValidStage(saved.Stage) {
+		return "", false
+	}
+	for stage := saved.Stage; stage >= 0; stage-- {
+		if _, markdown, err := e.store.ReadHandoff(id, stage); err == nil {
+			return markdown, true
+		}
+	}
+	return "", false
 }
 
 func dispatchSpec() *specpkg.SendSpec {
@@ -634,24 +704,21 @@ func (e *Engine) closedMarkerBlocksRouting() bool {
 	return saved.Cancelled || saved.Escalated || !saved.Completed
 }
 
-func (e *Engine) afterCompletedRun() bool {
+// completedRun is the run this session finished, when it ended on its own:
+// a stopped or escalated run is not one to build on.
+func (e *Engine) completedRun() (string, workflow.State, bool) {
 	marker, ok := workflow.StageMarker(e.host)
 	if !ok {
-		return false
+		return "", workflow.State{}, false
 	}
 	if _, live := e.liveMarker(); live {
-		return false
+		return "", workflow.State{}, false
 	}
 	saved, err := e.store.ReadState(marker.ID)
 	if err != nil {
-		return false
+		return "", workflow.State{}, false
 	}
-	return saved.Completed && !saved.Cancelled && !saved.Escalated
-}
-
-func (e *Engine) wantsWorkflow(text string) bool {
-	verbs := e.currentPreset().IntentVerbs
-	return workflow.ShouldStartWorkflowWith(text, verbs) || (e.afterCompletedRun() && workflow.ShouldStartFollowUpWith(text, verbs))
+	return marker.ID, saved, saved.Completed && !saved.Cancelled && !saved.Escalated
 }
 
 func (e *Engine) startStage(ctx context.Context, marker specpkg.Marker, carry workflow.State) (bool, error) {
@@ -719,12 +786,13 @@ func (e *Engine) cmdWorkflow(ctx context.Context, args string) error {
 	host := e.host
 	mine := e.queuedFor(host.SessionID())
 	entry := 0
-	var deferred string
+	var deferred, earlier string
 	var context *string
 	if mine != nil {
 		deferred = mine.Task
 		entry = mine.Stage
 		context = mine.Context
+		earlier = mine.Earlier
 	}
 	e.clearQueued()
 	task := strings.TrimSpace(args)
@@ -750,6 +818,11 @@ func (e *Engine) cmdWorkflow(ctx context.Context, args string) error {
 	id, root, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: task, Context: seed, Stage: entry})
 	if err == nil && entry > 0 {
 		err = e.storeBrief(root, seed)
+	}
+	if err == nil && entry == workflow.StageResearch && earlier != "" {
+		if markdown, ok := e.lastHandoff(earlier); ok {
+			_, err = e.store.AppendNote(id, workflow.EarlierRunNote, markdown)
+		}
 	}
 	if err != nil {
 		e.endTransition()

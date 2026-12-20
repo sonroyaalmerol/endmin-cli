@@ -306,6 +306,86 @@ func TestGuardrails_FollowUpAfterCompletedRunStartsNewWorkflow(t *testing.T) {
 	}
 }
 
+func TestGuardrails_FollowUpAfterFinishedResearch(t *testing.T) {
+	researched := func(t *testing.T) (*env, string) {
+		t.Helper()
+		e := newEnv(t)
+		id := e.startResearch("Give me your opinions on this project and how to improve it.")
+		e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+		e.handoff("Split the scheduler and inject a clock.", "done")
+		e.nextAuto()
+		if st := e.readState(id); !st.Completed || st.Stage != workflow.StageResearch {
+			t.Fatalf("state after Research done = %+v", st)
+		}
+		e.fake.SetIdle(true)
+		return e, id
+	}
+	newRun := func(t *testing.T, e *env, id string) string {
+		t.Helper()
+		must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
+		runs := e.runIDs()
+		if len(runs) != 2 {
+			t.Fatalf("runs = %v, want a follow-up run", runs)
+		}
+		if runs[0] == id {
+			return runs[1]
+		}
+		return runs[0]
+	}
+
+	for _, text := range []string{
+		"all of that feels good. let's go ahead and resolve all that and actually implement all that.",
+		"go ahead",
+		"implement the recommendations",
+	} {
+		t.Run(text, func(t *testing.T) {
+			e, id := researched(t)
+			findings := e.readFile(e.store.ArtifactPath(id, workflow.StageResearch))
+			expectInput(t, e.engine.OnInput(e.ctx, adapter.InputEvent{Text: text, Source: "interactive"}), adapter.InputResult{Action: adapter.InputHandled, SendAfter: &spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}})
+			e.expectNotify("info", fmt.Sprintf(workflow.NotifyContinueRunFmt, id))
+			next := newRun(t, e, id)
+			if marker := e.marker(); marker.ID != next || marker.Stage != workflow.StageDesign {
+				t.Fatalf("marker = %+v, want Design for %s", marker, next)
+			}
+			if got := e.readFile(e.store.ArtifactPath(next, workflow.StageResearch)); got != findings {
+				t.Fatalf("Design must start from the finished Research handoff, got %q", got)
+			}
+			task := e.readFile(filepath.Join(e.store.RunDir(next), "task.md"))
+			if !strings.HasPrefix(task, text) || !strings.Contains(task, id) || !strings.Contains(task, "Give me your opinions") {
+				t.Fatalf("task.md = %q", task)
+			}
+			e.beginStage()
+			if kickoff := e.lastMessage().Text; !strings.Contains(kickoff, "Split the scheduler and inject a clock.") {
+				t.Fatalf("Design kickoff lacks the findings: %q", kickoff)
+			}
+		})
+	}
+
+	t.Run("unrelated task researches afresh", func(t *testing.T) {
+		e, id := researched(t)
+		expectInput(t, e.engine.OnInput(e.ctx, adapter.InputEvent{Text: startPrompt, Source: "interactive"}), adapter.InputResult{Action: adapter.InputHandled, SendAfter: &spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}})
+		next := newRun(t, e, id)
+		if marker := e.marker(); marker.ID != next || marker.Stage != workflow.StageResearch {
+			t.Fatalf("marker = %+v, want Research for %s", marker, next)
+		}
+		if _, err := e.store.Stat(filepath.Join(e.store.RunDir(next), workflow.EarlierRunNote)); !os.IsNotExist(err) {
+			t.Fatalf("an unrelated task must not carry the earlier run: %v", err)
+		}
+	})
+
+	t.Run("acknowledgement passes through", func(t *testing.T) {
+		e, _ := researched(t)
+		for _, text := range []string{"thanks", "ok", "why the scheduler first?"} {
+			if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: text, Source: "interactive"}); res != (adapter.InputResult{}) {
+				t.Fatalf("%q must pass through: %+v", text, res)
+			}
+		}
+		if runs := e.runIDs(); len(runs) != 1 {
+			t.Fatalf("runs = %v, want no new run", runs)
+		}
+	})
+}
+
 func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 	finished := func(t *testing.T) (*env, string) {
 		t.Helper()
@@ -339,8 +419,20 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 		if got := e.readFile(filepath.Join(root, "task.md")); got != prompt+"\n" {
 			t.Fatalf("task.md = %q", got)
 		}
-		if _, err := e.store.Stat(filepath.Join(root, "prior.md")); !os.IsNotExist(err) {
-			t.Fatalf("a follow-up run must not copy a prior handoff into the run: %v", err)
+		executed := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
+		if got := e.readFile(filepath.Join(root, workflow.EarlierRunNote)); got != executed {
+			t.Fatalf("%s = %q, want the finished run's last handoff", workflow.EarlierRunNote, got)
+		}
+		e.beginStage()
+		if kickoff := e.lastMessage().Text; !strings.Contains(kickoff, workflow.KickoffEarlierRunFmt) || !strings.Contains(kickoff, "<earlier-run path=") {
+			t.Fatalf("Research kickoff lacks the earlier run: %q", kickoff)
+		}
+	})
+
+	t.Run("go-ahead after Execute passes through", func(t *testing.T) {
+		e, _ := finished(t)
+		if res := e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "go ahead", Source: "interactive"}); res != (adapter.InputResult{}) {
+			t.Fatalf("nothing is left to go ahead with: %+v", res)
 		}
 	})
 

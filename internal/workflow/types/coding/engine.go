@@ -113,6 +113,9 @@ type queuedTask struct {
 	SessionID string
 	Stage     int
 	Context   *string
+	// Earlier is the finished run a follow-up refers to; its last handoff
+	// goes to the new run's Research.
+	Earlier string
 }
 
 type Engine struct {

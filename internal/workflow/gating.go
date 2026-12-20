@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	runFilePattern   = regexp.MustCompile(`^(?:0[1-4]_[a-z]+/output/[^/]+\.md|task\.md|overrides\.md|fast-stop\.md|recovery-\d+\.md)$`)
+	runFilePattern   = regexp.MustCompile(`^(?:0[1-4]_[a-z]+/output/[^/]+\.md|task\.md|overrides\.md|earlier-run\.md|fast-stop\.md|recovery-\d+\.md)$`)
 	scoutFilePattern = regexp.MustCompile(`^scout(?:-[0-9a-f-]{36})?\.md$`)
 )
 

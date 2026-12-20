@@ -718,7 +718,7 @@ func (s Store) stageNotes(id string) ([]string, error) {
 	var names []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if recoveryNoteRe.MatchString(name) || name == OverridesNote || name == "fast-stop.md" || strings.HasPrefix(name, redoNotePrefix) {
+		if recoveryNoteRe.MatchString(name) || name == OverridesNote || name == EarlierRunNote || name == "fast-stop.md" || strings.HasPrefix(name, redoNotePrefix) {
 			names = append(names, name)
 		}
 	}

@@ -60,6 +60,10 @@ const (
 	NotifyTurnInterrupted       = "The autonomous workflow stopped because the turn was interrupted. Your next message continues it."
 	NotifyHaltWithoutHandoffFmt = "The workflow halted after a recovery pass without an accepted handoff: %s. Your next message is kept as guidance for every later stage and continues the run."
 	NotifyAutoStartResearch     = "Opening a fresh Endmin Research session."
+	NotifyContinueRunFmt        = "Continuing %s in a fresh Endmin Design session from its Research findings."
+	// ContinueTaskFmt is the task of a run that takes a finished Research
+	// on to Design: what the operator just said, then what that run was for.
+	ContinueTaskFmt = "%s\n\nThis continues %s, whose task was:\n\n%s\n\nIts Research handoff is the previous handoff; it holds the findings this request refers to."
 	NotifyVerdictHaltFmt        = "The workflow halted on the classifier verdict: %s"
 	NotifyNoStageInSession      = "No workflow stage in this session."
 	NotifyNoPrimaryModel        = "No primary model is selected. Choose a model with /model; your next message starts the stage."
@@ -150,6 +154,7 @@ const (
 	KickoffFastStopFmt     = "The fast Execute path was stopped before finishing; its note below records why, what was already changed in the working tree, and what remains."
 	KickoffRedoFmt         = "This stage is done again; why, and what to change, is below. Earlier handoffs of later stages are superseded."
 	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults; they are below."
+	KickoffEarlierRunFmt   = "The task follows up an earlier run in this conversation; that run's last handoff is below. Resolve references such as \"it\", \"those\" or \"the rest\" against it, and verify what it claims before you rely on it."
 	// KickoffFileFmt holds a file the stage starts from: what it is, where it
 	// is kept, and what it says.
 	KickoffFileFmt     = "\n\n<%s path=\"%s\">\n%s\n</%s>"
