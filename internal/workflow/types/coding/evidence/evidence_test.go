@@ -30,13 +30,9 @@ func TestAppendReviewEvidenceGolden(t *testing.T) {
 	if got := AppendReviewEvidence(task, "  \n "); got != task {
 		t.Fatalf("an empty evidence block must not change the prompt: %q", got)
 	}
-	long := strings.Repeat("x", ReviewEvidenceCap+10)
-	capped := AppendReviewEvidence(task, long)
-	if len(capped) > len(task)+len(ReviewEvidenceFmt)+ReviewEvidenceCap+len("\n[truncated]") {
-		t.Fatalf("capped prompt is %d bytes", len(capped))
-	}
-	if !strings.Contains(capped, "\n[truncated]") {
-		t.Fatalf("capped prompt must mark the truncation")
+	long := strings.Repeat("x", 64<<10)
+	if whole := AppendReviewEvidence(task, long); !strings.HasSuffix(whole, long) {
+		t.Fatalf("long evidence must reach the prompt whole, got %d bytes", len(whole))
 	}
 }
 

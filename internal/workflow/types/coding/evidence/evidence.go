@@ -36,9 +36,7 @@ const (
 	ErrChecksDisabled      = "Evidence checks are disabled by the evidence.enabled config."
 	ErrPreExecuteChecks    = "Pre-execute checks are disabled; run workflow_check in Execute."
 
-	HandoffLimit      = 4096
 	ReviewMaxPaths    = 16
-	ReviewEvidenceCap = 4 << 10
 	ReviewEvidenceFmt = "\n\n## Evidence\n%s"
 	BaselineHeadNote  = "- ran on: a clean checkout of head, without uncommitted or untracked files"
 	ReviewChangeLimit = 2
@@ -54,7 +52,6 @@ const (
 	ErrEvidenceDeviations = "new failures not addressed in Deviations"
 	ErrEvidenceOverride   = "the detected checks could not be read; fix .endmin/checks.json"
 
-	failureOutputBytes    = 1 << 10
 	evidenceKindCheck     = "check"
 	evidenceKindBaseline  = "baseline"
 	evidenceDirRel        = "evidence"
@@ -673,17 +670,13 @@ func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Del
 	return strings.Join(lines, "\n")
 }
 
-// failureOutput is the end of what a failed check printed, the only account of
-// a failure no parser understood, such as go build outside any module.
+// failureOutput is what a failed check printed, the only account of a failure
+// no parser understood, such as go build outside any module.
 func failureOutput(result checks.Result) string {
-	text := strings.TrimSpace(result.Stderr)
-	if text == "" {
-		text = strings.TrimSpace(result.Stdout)
+	if text := strings.TrimSpace(result.Stderr); text != "" {
+		return text
 	}
-	if len(text) > failureOutputBytes {
-		text = "[...]" + text[len(text)-failureOutputBytes:]
-	}
-	return text
+	return strings.TrimSpace(result.Stdout)
 }
 
 func (r *Recorder) WorkflowEvidence(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
@@ -762,9 +755,6 @@ func AppendReviewEvidence(task, text string) string {
 	if text == "" {
 		return task
 	}
-	if len(text) > ReviewEvidenceCap {
-		text = text[:ReviewEvidenceCap] + "\n[truncated]"
-	}
 	return task + fmt.Sprintf(ReviewEvidenceFmt, text)
 }
 
@@ -795,9 +785,6 @@ func ReadChangeNote(store workflow.Store, path string) (string, error) {
 	data, err := store.ReadFile(path)
 	if err != nil {
 		return "", err
-	}
-	if len(data) > HandoffLimit {
-		return base.Head(string(data), HandoffLimit) + "\n[cut short]", nil
 	}
 	if len(data) == 0 {
 		return "", errors.New(ErrHandoffNoteSize)
@@ -838,7 +825,7 @@ func (r *Recorder) ReviewEvidenceFor(ctx context.Context, runID string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return clipText(strings.Join(lines, "\n"), ReviewEvidenceCap)
+	return strings.Join(lines, "\n")
 }
 
 func appendEvidenceDecls(lines []string, title string, decls []codegraph.Decl, limit int) []string {
