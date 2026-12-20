@@ -92,7 +92,8 @@ func TestALeaseForTheCallerIsToldToItAndEndsWithItsRun(t *testing.T) {
 	if !exists(path) {
 		t.Fatal("the lease ended with the run that started it, not the one it is for")
 	}
-	_, _, returns, _ := drivers["build"].record()
+	var returns []adapter.Return
+	testkit.WaitFor(t, 5*time.Second, func() bool { _, _, returns, _ = drivers["build"].record(); return len(returns) > 0 }, "build carrying on")
 	if text := returns[0].Text(); !strings.Contains(text, "lease_stop once the integration tests pass") || !strings.Contains(text, "run "+buildRun+" ends") {
 		t.Fatalf("build is not told how and when to stop it:\n%s", text)
 	}
