@@ -174,6 +174,42 @@ func TestCommitTakesOnlyTheFilesItNames(t *testing.T) {
 	}
 }
 
+// A rename staged with git mv is committed whole when both its paths are
+// named: the source goes from HEAD as the destination comes in.
+func TestCommitTakesAStagedRename(t *testing.T) {
+	for _, useCLI := range []bool{true, false} {
+		dir := fixture(t)
+		cli, gogit := both(dir)
+		g := gogit
+		if useCLI {
+			g = cli
+		}
+		cmd := exec.Command("git", "mv", "dir/b.txt", "dir/c.txt")
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), identity...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git mv: %v %s", err, out)
+		}
+		ctx := context.Background()
+		if _, err := g.Commit(ctx, "refactor: rename b", "dir/b.txt", "dir/c.txt"); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		files, err := cli.Files(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(files, "dir/b.txt") || !slices.Contains(files, "dir/c.txt") {
+			t.Errorf("cli=%v files after commit: %v", useCLI, files)
+		}
+		status, err := cli.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(status, func(e Entry) bool { return e.Path == "dir/b.txt" || e.From == "dir/b.txt" }) {
+			t.Errorf("cli=%v status after commit: %+v", useCLI, status)
+		}
+	}
+}
+
 // git before 2.31 rejects --path-format and answers relative to the
 // directory it ran in.
 func TestCommonDirOnOldGit(t *testing.T) {

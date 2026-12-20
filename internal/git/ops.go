@@ -3,7 +3,9 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +18,15 @@ type Entry struct {
 	X, Y byte
 	Path string
 	From string
+}
+
+// Paths are the files the entry changes: a rename changes where it came from
+// as well.
+func (e Entry) Paths() []string {
+	if e.From == "" {
+		return []string{e.Path}
+	}
+	return []string{e.Path, e.From}
 }
 
 // FileStat is how many lines a diff adds to and takes from a file.
@@ -262,7 +273,25 @@ func (g *Git) Add(ctx context.Context, paths ...string) error {
 	if !g.cli {
 		return g.goAdd(paths)
 	}
-	_, err := g.run(ctx, append([]string{"--literal-pathspecs", "add", "--all", "--"}, paths...)...)
+	// A path gone from the working tree whose removal is already staged,
+	// such as the source of a git mv, matches nothing git add looks at.
+	var present, gone []string
+	for _, path := range paths {
+		if _, err := os.Lstat(filepath.Join(g.Dir, filepath.FromSlash(path))); errors.Is(err, os.ErrNotExist) {
+			gone = append(gone, path)
+		} else {
+			present = append(present, path)
+		}
+	}
+	if len(gone) > 0 {
+		if _, err := g.run(ctx, append([]string{"--literal-pathspecs", "rm", "--cached", "--quiet", "--ignore-unmatch", "--"}, gone...)...); err != nil {
+			return err
+		}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	_, err := g.run(ctx, append([]string{"--literal-pathspecs", "add", "--all", "--"}, present...)...)
 	return err
 }
 
