@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -286,6 +287,7 @@ const (
 )
 
 type Failure struct {
+	Pkg   string `json:"pkg,omitempty"`
 	Key   string `json:"key"`
 	Check string `json:"check"`
 	Name  string `json:"name,omitempty"`
@@ -366,7 +368,7 @@ func ConfirmFlaky(ctx context.Context, root string, env []string, delta Delta, c
 			continue
 		}
 		confirmed++
-		if rerunPasses(ctx, root, env, result, failure.Name) {
+		if rerunPasses(ctx, root, env, result, failure) {
 			delta.Flaky = append(delta.Flaky, failure.Name)
 			continue
 		}
@@ -376,15 +378,45 @@ func ConfirmFlaky(ctx context.Context, root string, env []string, delta Delta, c
 	return delta
 }
 
-func rerunPasses(ctx context.Context, root string, env []string, result Result, name string) bool {
-	argv := append([]string(nil), result.Argv...)
-	argv = append(argv, "-run", "^"+regexp.QuoteMeta(name)+"$")
+// Narrow the built-in whole-module check to the failed package. Preserve
+// custom commands and any package selection the original check made.
+func rerunArgs(root string, result Result, failure Failure) []string {
+	argv := slices.Clone(result.Argv)
+	if result.Source == CheckSourceAuto {
+		argv = slices.DeleteFunc(argv, func(arg string) bool { return strings.HasPrefix(arg, "-coverprofile=") })
+		if at := slices.Index(argv, "./..."); at >= 0 {
+			module := checksModulePath(root)
+			pkg := failure.Pkg
+			if module != "" && pkg == module {
+				argv[at] = "."
+			} else if rel, ok := strings.CutPrefix(pkg, module+"/"); module != "" && ok && fs.ValidPath(rel) && !strings.ContainsAny(rel, "\\:") && !strings.Contains(rel, "...") {
+				argv[at] = "./" + rel
+			}
+		}
+	}
+	// Go matches each slash-separated component of a subtest separately.
+	parts := strings.Split(failure.Name, "/")
+	for i, part := range parts {
+		parts[i] = "^" + regexp.QuoteMeta(part) + "$"
+	}
+	return append(argv, "-run", strings.Join(parts, "/"))
+}
+
+func rerunPasses(ctx context.Context, root string, env []string, result Result, failure Failure) bool {
+	argv := rerunArgs(root, result, failure)
 	timeout := time.Duration(rerunTimeoutMS) * time.Millisecond
 	raw, err := process.RunCommand(ctx, root, argv, env, timeout, DefaultCheckCap)
-	if err != nil {
+	if err != nil || raw.Code != 0 || raw.TimedOut || raw.ContextErr != nil || raw.Dropped {
 		return false
 	}
-	return raw.Code == 0 && !raw.TimedOut && raw.ContextErr == nil
+	// A skipped or absent test also exits zero. Only a positive result
+	// from the original package can clear a new failure.
+	for _, test := range ParseTests(raw.Stdout) {
+		if test.Name == failure.Name && test.Pkg == failure.Pkg {
+			return test.Action == "pass"
+		}
+	}
+	return false
 }
 
 func executedKeys(report Report) map[string]bool {
@@ -418,6 +450,7 @@ func failures(report Report) map[string]Failure {
 			}
 			local = append(local, Failure{
 				Key:   result.Name + "/" + test.Pkg + "/" + test.Name,
+				Pkg:   test.Pkg,
 				Check: result.Name,
 				Name:  test.Name,
 				Msg:   firstLine(test.Output),
