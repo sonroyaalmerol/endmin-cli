@@ -75,12 +75,19 @@ func TestLoopRunScriptReadOnlySkipsTheGate(t *testing.T) {
 
 func TestLoopRunScriptReadOnlyRefusesFileWrites(t *testing.T) {
 	workspace := t.TempDir()
-	srv, loop := callInlineScript(t, workspace, runScriptToolInput{Code: writeFileGoCode}, nil)
+	var failed bool
+	srv, loop := callInlineScript(t, workspace, runScriptToolInput{Code: writeFileGoCode}, func(l *toolloop.Loop) {
+		l.OnEvent = func(e toolloop.LoopEvent) {
+			if e.Kind == toolloop.LoopToolResult && e.Name == toolloop.RunScriptToolName {
+				failed = e.Failed
+			}
+		}
+	})
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	results := toolMessages(t, srv.request(1))
-	if len(results) != 1 || !strings.Contains(results[0], "exit code: 1") {
+	if !failed || len(results) != 1 || !strings.Contains(results[0], "exit code: 1") {
 		t.Fatalf("tool results = %v, want a failed read-only script", results)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "out.txt")); !errors.Is(err, os.ErrNotExist) {
@@ -103,7 +110,13 @@ func TestLoopRunScriptWriteRequiresTheGate(t *testing.T) {
 func TestLoopRunScriptWriteHitsTheGateAndWrites(t *testing.T) {
 	workspace := t.TempDir()
 	gated := 0
-	srv, loop := callInlineScript(t, workspace, runScriptToolInput{Code: writeFileGoCode, Write: true}, func(l *toolloop.Loop) {
+	if err := os.WriteFile(filepath.Join(workspace, "out.txt"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const rewrite = `b, err := os.ReadFile("out.txt")
+if err != nil { panic(err) }
+if err := os.WriteFile("out.txt", bytes.ReplaceAll(b, []byte("old"), []byte("hello")), 0600); err != nil { panic(err) }`
+	srv, loop := callInlineScript(t, workspace, runScriptToolInput{Code: rewrite, Write: true}, func(l *toolloop.Loop) {
 		l.Gate = func(context.Context, llm.ToolCall) error {
 			gated++
 			return nil

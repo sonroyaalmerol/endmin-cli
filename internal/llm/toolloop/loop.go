@@ -194,6 +194,7 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []llm.ToolSpec, error) {
 		return spec.Schema{}, nil, nil, err
 	}
 	workspace = workspace.withMount(l.Mount)
+	workspace.builtins = l.Builtins
 	workspace.guard = l.ShellGuard
 	workspace.approve = l.ShellApproval
 	workspace.env = l.Env
@@ -505,9 +506,8 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 			status = "denied"
 		}
 		text = toolText(err)
-	} else {
-		text = spill.Clip(text, MaxToolTextBytes)
 	}
+	text = spill.Clip(text, MaxToolTextBytes)
 	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil})
 	record(status, text)
 	return spec.StageOutput{}, false, text, images, nil

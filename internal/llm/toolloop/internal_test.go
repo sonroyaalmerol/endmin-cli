@@ -1129,3 +1129,61 @@ func TestGitInspectReadsCommittedTextAndTree(t *testing.T) {
 		}
 	}
 }
+
+func TestScriptInputsCompareCommittedTextWithWorkspace(t *testing.T) {
+	testkit.RequireGit(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q")
+	file := filepath.Join(dir, "a.go")
+	if err := os.WriteFile(file, []byte("package old\n// \"quotes\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, dir, "add", "-A")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+	if err := os.WriteFile(file, []byte("package changed\n// \"quotes\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(runScriptArgs{
+		Code: `b, err := os.ReadFile("a.go")
+if err != nil { panic(err) }
+fmt.Println(string(b) == strings.ReplaceAll(os.Args[1],"old","changed"), os.Args[2], strings.Contains(os.Args[3],"a.go"), strings.Contains(os.Args[4],"changed"))`,
+		Inputs: []scriptInput{
+			{GitInspectToolName, json.RawMessage(`{"action":"file","paths":["a.go"]}`)},
+			{GitInspectToolName, json.RawMessage(`{"action":"tree"}`)},
+			{GlobFilesToolName, json.RawMessage(`{"pattern":"*.go"}`)},
+			{GrepSearchToolName, json.RawMessage(`{"pattern":"changed"}`)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := runScriptTool(workspace{root: dir}).Run(t.Context(), raw)
+	if err != nil || !strings.Contains(got, "true a.go true true") {
+		t.Fatalf("output %q, err %v", got, err)
+	}
+}
+
+func TestScriptInputsRestricted(t *testing.T) {
+	w := workspace{root: t.TempDir()}
+	for _, tool := range []string{"bash", "run_script", "write", "edit_file"} {
+		if _, err := w.scriptInputs(t.Context(), []scriptInput{{tool, json.RawMessage("{}")}}); err == nil || !strings.Contains(err.Error(), "use git_inspect") {
+			t.Fatalf("%s: %v", tool, err)
+		}
+	}
+	if _, err := w.scriptInputs(t.Context(), make([]scriptInput, 17)); err == nil || !strings.Contains(err.Error(), "16") {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		`{"code":"fmt.Println(1)","inputs":[{"tool":"git_inspect","args":null}]}`,
+		`{"code":"fmt.Println(1)","inputs":[{"tool":"git_inspect","args":{"action":"file","paths":["../outside"]}}]}`,
+		`{"code":"fmt.Println(1)","inputs":[{"tool":"glob_files","args":{"pattern":"*"}}],"args":["other"]}`,
+	} {
+		if _, err := runScriptTool(w).Run(t.Context(), json.RawMessage(raw)); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+	w.builtins = []string{RunScriptToolName}
+	if _, err := w.scriptInputs(t.Context(), []scriptInput{{GlobFilesToolName, json.RawMessage(`{"pattern":"*"}`)}}); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatal(err)
+	}
+}
