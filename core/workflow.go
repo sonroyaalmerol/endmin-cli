@@ -337,10 +337,8 @@ type Host struct {
 
 	passthrough map[string]toolloop.Tool
 
-	bridge *toolbridge.Bridge
-	jobs   toolbridge.JobTable
-	// jobShown ends, for whoever watches, the call whose job finished after
-	// its turn.
+	bridge   *toolbridge.Bridge
+	jobs     toolbridge.JobTable
 	jobShown atomic.Pointer[func(job, sessionID string, failed bool, text string)]
 	// reviewing is set while /secrets is open.
 	reviewing atomic.Bool

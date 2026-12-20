@@ -328,8 +328,6 @@ func abandon(job *Job, max int, budget time.Duration) string {
 	return fmt.Sprintf(jobAbandonedFmt, job.Tool, max, budget)
 }
 
-// Defer hands a job's result to the host once it finishes, as the next
-// message, so the turn that started it can end without waiting for it.
 func Defer(host JobSink, job *Job) {
 	if !job.deferred.CompareAndSwap(false, true) {
 		return

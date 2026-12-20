@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// Section is the body under a level-two heading of markdown.
 func Section(markdown, heading string) (string, bool) {
 	body, ok := parseSections(markdown)[normalizeHeading(heading)]
 	return body, ok
@@ -17,9 +16,6 @@ var (
 	bulletItem   = regexp.MustCompile(`^[-*+]\s+\S`)
 )
 
-// Steps splits a plan's Steps section into its steps: at its level-three
-// headings, else at its top-level numbered items, else at its top-level
-// bullets. A plan whose steps none of these mark has none.
 func Steps(plan string) []string {
 	body, ok := Section(plan, StepsHeading)
 	if !ok {
@@ -63,5 +59,4 @@ func splitAt(lines []string, start *regexp.Regexp) []string {
 	return steps
 }
 
-// StepsHeading is the plan section that lists its steps.
 const StepsHeading = "Steps"

@@ -108,8 +108,6 @@ func (f *WaitFold) jobIn(call acp.ToolCallUpdate) string {
 	return find(string(call.RawOutput))
 }
 
-// Finish ends the call that started job with the result that came after its
-// turn; false when no call waits for it.
 func (f *WaitFold) Finish(job, sessionID string, failed bool, text string) (agent.Event, bool) {
 	f.mu.Lock()
 	owner, ok := f.owners[job]

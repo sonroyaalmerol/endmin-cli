@@ -68,8 +68,6 @@ func (e *Engine) implementPlan(ctx context.Context, p PlanParams, onUpdate adapt
 	return adapter.ToolResult{Text: planSummary(done) + PlanDoneText}, nil
 }
 
-// planStep runs one plan step and the fixes its reviews ask for. It returns
-// the step's line when a review approved it, or why it stopped.
 func (e *Engine) planStep(ctx context.Context, p PlanParams, n, total int, step string, onUpdate adapter.Update) (string, string, error) {
 	prompt := fmt.Sprintf(PlanStepFmt, n, total, step)
 	if notes := strings.TrimSpace(p.Notes); notes != "" {
