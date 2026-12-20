@@ -30,7 +30,7 @@ func TestWorkerShellProtectsAgentSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.background.Close()
-	args, err := json.Marshal(bashArgs{Command: "strings " + filepath.Join(l.AgentDir, "settings.db")})
+	args, err := json.Marshal(bashArgs{Command: "strings '" + filepath.Join(l.AgentDir, "settings.db") + "'"})
 	if err != nil {
 		t.Fatal(err)
 	}
