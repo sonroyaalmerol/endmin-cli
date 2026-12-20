@@ -323,7 +323,7 @@ func (e *Engine) changedFiles(ctx context.Context) ([]string, error) {
 	}
 	files := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		files = append(files, entry.Path)
+		files = append(files, entry.Paths()...)
 	}
 	return files, nil
 }

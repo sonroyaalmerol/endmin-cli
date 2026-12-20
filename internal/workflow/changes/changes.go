@@ -42,7 +42,9 @@ func Uncommitted(ctx context.Context, dir string) (map[string]string, error) {
 	}
 	out := make(map[string]string, len(entries))
 	for _, entry := range entries {
-		out[entry.Path] = Print(dir, entry.Path)
+		for _, path := range entry.Paths() {
+			out[path] = Print(dir, path)
+		}
 	}
 	return out, nil
 }

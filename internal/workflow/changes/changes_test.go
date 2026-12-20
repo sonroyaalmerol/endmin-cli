@@ -51,3 +51,20 @@ func TestSinceSeesCommittedAndUncommittedChanges(t *testing.T) {
 		t.Fatalf("changed = %v, want %v", got, want)
 	}
 }
+
+// A file moved with git mv is gone from where it was: both paths changed.
+func TestUncommittedHoldsBothPathsOfARename(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "init", "-q")
+	write(t, dir, "old.go", "a")
+	run(t, dir, "add", "-A")
+	run(t, dir, "commit", "-qm", "init")
+	run(t, dir, "mv", "old.go", "new.go")
+	got, err := Uncommitted(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["old.go"] != "-" || got["new.go"] == "" || got["new.go"] == "-" {
+		t.Fatalf("uncommitted = %v, want the gone source and the new file", got)
+	}
+}
