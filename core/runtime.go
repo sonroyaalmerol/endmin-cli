@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1047,10 +1048,13 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Lo
 	usageCtx := metrics.WithScope(h.metricsCtx(ctx), metrics.CallScope{Stage: string(loop.Stage), Operation: "agent_worker"})
 	var watching sync.WaitGroup
 	watching.Go(func() {
+		said := workerSaid{emit: loop.OnEvent}
+		defer said.flush()
 		for event := range events.Events() {
 			if loop.OnAlive != nil {
 				loop.OnAlive()
 			}
+			said.observe(event)
 			if event.Type == agent.EventUsage {
 				h.recordWorkerUsage(usageCtx, model, event.Data)
 			}
@@ -1096,6 +1100,47 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Lo
 		prompt = agentWorkerNudge
 	}
 	return spec.StageOutput{}, toolloop.ErrNoSubmission
+}
+
+// workerSaid turns an agent worker's streamed thinking and text into whole
+// loop steps, as a worker on the API reports them.
+type workerSaid struct {
+	emit func(toolloop.LoopEvent)
+	kind string
+	// text is reused across steps, so a step costs only the string it emits.
+	text []byte
+}
+
+func (w *workerSaid) observe(event agent.Event) {
+	kind := ""
+	switch event.Type {
+	case agent.EventThoughtChunk:
+		kind = toolloop.LoopThinking
+	case agent.EventMessageChunk:
+		kind = toolloop.LoopText
+	case agent.EventToolCall, agent.EventToolCallUpdate, agent.EventTurnEnd:
+		w.flush()
+		return
+	default:
+		return
+	}
+	chunk, ok := event.Data.(agent.TextChunk)
+	if !ok || chunk.Content.Type != "text" {
+		return
+	}
+	if kind != w.kind {
+		w.flush()
+		w.kind = kind
+	}
+	w.text = append(w.text, chunk.Content.Text...)
+}
+
+func (w *workerSaid) flush() {
+	if text := bytes.TrimSpace(w.text); len(text) > 0 && w.emit != nil {
+		w.emit(toolloop.LoopEvent{Kind: w.kind, Text: string(text)})
+	}
+	w.text = w.text[:0]
+	w.kind = ""
 }
 
 func describeTools(tools []mcp.Tool) prompt.Text {

@@ -25,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -1014,5 +1015,29 @@ func TestTheWindowIsTheCurrentModelsFromTheMomentItChanges(t *testing.T) {
 	}
 	if got := f.host.Activity().Usage.Window; got != 200_000 {
 		t.Fatalf("window after the pin = %d, want the pinned model's", got)
+	}
+}
+
+func TestAnAgentWorkerSaysWhatItThinksAndWrites(t *testing.T) {
+	var got []toolloop.LoopEvent
+	said := workerSaid{emit: func(event toolloop.LoopEvent) { got = append(got, event) }}
+	chunk := func(kind agent.EventType, text string) {
+		said.observe(agent.Event{Type: kind, Data: agent.TextChunk{Content: acp.TextBlock(text)}})
+	}
+	chunk(agent.EventThoughtChunk, "read the ")
+	chunk(agent.EventThoughtChunk, "diff")
+	chunk(agent.EventMessageChunk, "Looks ")
+	said.observe(agent.Event{Type: agent.EventUsage})
+	chunk(agent.EventMessageChunk, "fine.")
+	said.observe(agent.Event{Type: agent.EventToolCall})
+	chunk(agent.EventMessageChunk, "Done.")
+	said.flush()
+	want := []toolloop.LoopEvent{
+		{Kind: toolloop.LoopThinking, Text: "read the diff"},
+		{Kind: toolloop.LoopText, Text: "Looks fine."},
+		{Kind: toolloop.LoopText, Text: "Done."},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("steps = %+v", got)
 	}
 }
