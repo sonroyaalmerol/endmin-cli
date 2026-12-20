@@ -250,7 +250,7 @@ var defaultSchemas = Schemas{
 		Name:     "plan",
 		File:     "plan.md",
 		MaxBytes: DefaultOutputMaxBytes,
-		Headings: []string{"Steps", "Verification", "Risks"},
+		Headings: []string{StepsHeading, "Verification", "Risks"},
 		Outcomes: []Outcome{OutcomeAdvance, OutcomeBlocked},
 	},
 	StageExecute: {
