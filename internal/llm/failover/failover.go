@@ -75,6 +75,9 @@ func Classify(err error) Kind {
 	}
 	var httpErr *llm.HTTPError
 	if errors.As(err, &httpErr) {
+		if httpErr.UsageExhausted() {
+			return Quota
+		}
 		if kind := statusKind(httpErr.Status); kind != None {
 			return kind
 		}
@@ -154,6 +157,21 @@ func With(kind Kind, err error) error {
 		return nil
 	}
 	return &KindError{Kind: kind, Err: err}
+}
+
+// Cooldown returns the provider's reset delay, or zero to use the ledger default.
+func Cooldown(err error, kind Kind) time.Duration {
+	reset := ResetIn(err.Error())
+	var failure *llm.HTTPError
+	if errors.As(err, &failure) {
+		reset = max(reset, failure.RetryAfter)
+		// Probe again in an hour if the provider gave no reset time. The
+		// allowance may renew or be upgraded during a long session.
+		if reset == 0 && kind == Quota && failure.UsageExhausted() {
+			return time.Hour
+		}
+	}
+	return reset
 }
 
 func statusKind(status int) Kind {
@@ -319,7 +337,7 @@ func Walk(ctx context.Context, o WalkOptions) (string, error) {
 			return "", err
 		}
 		reason, message := FailureText(err, kind)
-		o.Ledger.Mark(model, kind, ResetIn(err.Error()))
+		o.Ledger.Mark(model, kind, Cooldown(err, kind))
 		attempts = append(attempts, Attempt{Model: model, Reason: message})
 		notifySkip(o.OnSkip, model, message)
 		recordFailover(ctx, recorder, o.List, seen, model, reason)

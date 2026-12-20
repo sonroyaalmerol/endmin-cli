@@ -2086,3 +2086,24 @@ func TestDeepSeekGetsReasoningBack(t *testing.T) {
 		}
 	}
 }
+
+func TestWeeklyLimitDoesNotRetry(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		srv, hts := newServer(t)
+		srv.statuses = []int{429}
+		srv.replies = []string{`{"error":{"message":"you have reached your weekly usage limit"}}`}
+		srv.headers = []http.Header{{"Retry-After": {"7200"}}}
+		client, delays := testClient(t, hts.URL, nil)
+		req := llm.ChatRequest{Provider: "test", Model: "m"}
+		var err error
+		if stream {
+			_, err = client.Stream(t.Context(), req, nil)
+		} else {
+			_, err = client.Complete(t.Context(), req)
+		}
+		var failure *llm.HTTPError
+		if !errors.As(err, &failure) || failure.RetryAfter != 2*time.Hour || srv.count() != 1 || len(*delays) != 0 {
+			t.Fatalf("stream=%v err=%v calls=%d delays=%v", stream, err, srv.count(), *delays)
+		}
+	}
+}

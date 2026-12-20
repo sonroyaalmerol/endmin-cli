@@ -1238,7 +1238,7 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 			continue
 		}
 		reason, message := failover.FailureText(err, kind)
-		s.ledger.Mark(model, kind, retryAfterHint(err))
+		s.ledger.Mark(model, kind, failover.Cooldown(err, kind))
 		attempts = append(attempts, failover.Attempt{Model: model, Reason: message})
 		next, ok := s.nextFallback()
 		if !ok {
@@ -1267,16 +1267,6 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 // send the request away from the cache that still holds them.
 func (s *session) cacheKey(provider string) string {
 	return fmt.Sprintf("%s:%s", s.id, provider)
-}
-
-// retryAfterHint extracts the delay a provider asked us to wait so the ledger
-// can bench the model for exactly that long.
-func retryAfterHint(err error) time.Duration {
-	var httpErr *llm.HTTPError
-	if errors.As(err, &httpErr) {
-		return httpErr.RetryAfter
-	}
-	return 0
 }
 
 // switchModel records the model change and tells the client about it.

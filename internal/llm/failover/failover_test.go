@@ -810,3 +810,32 @@ func TestTheWalkBenchesAModelUntilItsLimitResets(t *testing.T) {
 		t.Fatal("a is still benched after its limit reset")
 	}
 }
+
+func TestWeeklyLimitSkipsFurtherAttemptsUntilProbe(t *testing.T) {
+	for _, delay := range []time.Duration{0, 2 * time.Hour} {
+		now := time.Unix(0, 0)
+		ledger := failover.NewLedger(func() time.Time { return now })
+		attempts := 0
+		options := failover.WalkOptions{List: []string{"limited", "fallback"}, Ledger: ledger, Try: func(model string) error {
+			if model == "limited" {
+				attempts++
+				return &llm.HTTPError{Status: 429, Body: "weekly usage limit reached", RetryAfter: delay}
+			}
+			return nil
+		}}
+		for range 2 {
+			model, err := failover.Walk(t.Context(), options)
+			if err != nil || model != "fallback" {
+				t.Fatalf("model=%q err=%v", model, err)
+			}
+			now = now.Add(10 * time.Minute)
+		}
+		if attempts != 1 {
+			t.Fatalf("attempts=%d", attempts)
+		}
+		now = time.Unix(0, 0).Add(max(time.Hour, delay))
+		if ledger.Dead("limited") {
+			t.Fatal("model still unavailable at probe time")
+		}
+	}
+}

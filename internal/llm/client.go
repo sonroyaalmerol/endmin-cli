@@ -99,6 +99,19 @@ type HTTPError struct {
 	RetryAfter time.Duration
 }
 
+// UsageExhausted distinguishes an exhausted allowance from a burst limit.
+// Sending the same request again after a few seconds cannot restore it.
+func (e *HTTPError) UsageExhausted() bool {
+	if e.Status != http.StatusTooManyRequests {
+		return false
+	}
+	body := strings.ToLower(e.Body)
+	return strings.Contains(body, "weekly usage limit") ||
+		strings.Contains(body, "daily usage limit") ||
+		strings.Contains(body, "monthly usage limit") ||
+		strings.Contains(body, "insufficient_quota")
+}
+
 func (e *HTTPError) Error() string {
 	if e.Body == "" {
 		return fmt.Sprintf("llm: http %d", e.Status)
@@ -575,10 +588,13 @@ func statusError(resp *http.Response, data []byte) (bool, time.Duration, error) 
 	failure := newHTTPError(resp.StatusCode, data)
 	if hasDelay {
 		failure.RetryAfter = delay
+		delay = min(delay, maxRetryAfter)
 	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return false, 0, fmt.Errorf("%w: http %d", ErrAuth, resp.StatusCode)
+	case failure.UsageExhausted():
+		return false, 0, failure
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return true, delay, failure
 	case resp.StatusCode == http.StatusRequestTimeout, resp.StatusCode == http.StatusConflict, resp.StatusCode >= 500:
@@ -667,7 +683,7 @@ func retryAfter(resp *http.Response) (time.Duration, bool) {
 	} else {
 		return 0, false
 	}
-	return min(max(delay, 0), maxRetryAfter), true
+	return max(delay, 0), true
 }
 
 type wireMessage struct {
