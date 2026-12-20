@@ -314,6 +314,7 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 				return spec.StageOutput{}, ErrNoSubmission
 			}
 			ids.normalize(forced.ToolCalls)
+			l.emitResponse(forced)
 			response = forced
 			messages = append(messages, assistantMessage(response))
 		}
