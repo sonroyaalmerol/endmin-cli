@@ -655,22 +655,15 @@ func (c *Conn) CallTool(ctx context.Context, name string, args json.RawMessage) 
 	if err := c.request(ctx, MethodToolsCall, params, &result); err != nil {
 		return Result{}, err
 	}
-	var text strings.Builder
+	// Join returns a single block unchanged and sizes longer results once.
+	parts := make([]string, 0, 8)
 	var images []llm.Image
 	for _, block := range result.Content {
 		switch block.Type {
 		case "text":
-			if text.Len() == 0 {
-				if _, err := text.WriteString(block.Text); err != nil {
-					return Result{}, err
-				}
-			} else {
-				if err := text.WriteByte('\n'); err != nil {
-					return Result{}, err
-				}
-				if _, err := text.WriteString(block.Text); err != nil {
-					return Result{}, err
-				}
+			// Only empty blocks after the first nonempty one add a newline.
+			if block.Text != "" || len(parts) > 0 {
+				parts = append(parts, block.Text)
 			}
 		case "image":
 			if img, err := llm.DecodeImage(block.MimeType, block.Data); err == nil {
@@ -678,7 +671,7 @@ func (c *Conn) CallTool(ctx context.Context, name string, args json.RawMessage) 
 			}
 		}
 	}
-	return Result{Text: text.String(), IsError: result.IsError, Images: images}, nil
+	return Result{Text: strings.Join(parts, "\n"), IsError: result.IsError, Images: images}, nil
 }
 
 func (c *Conn) Close() error {
