@@ -27,7 +27,9 @@ type Brief struct {
 	Entry string
 	// Context is what the entry builds on, in home's words.
 	Context string
-	// Prior is the finished run the work builds on, its report whole.
+	// From names the finished run the work builds on; the host puts that
+	// run, its report whole, in Prior.
+	From  string
 	Prior *Finished
 	// Project is the state of the project the work happens in, such as its
 	// Git branch and changes.

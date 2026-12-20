@@ -142,6 +142,10 @@ type Deps struct {
 	// Finish ends the workflow and hands the conversation back; a driver
 	// calls it once, when its work is over. Nil hands nothing back.
 	Finish func(Finished)
+	// Begin hands work to the workflow named, which starts from brief once
+	// the turn that asked for it settles. It says what keeps the work from
+	// starting, such as a run named in From that never finished.
+	Begin func(workflow string, brief Brief) error
 }
 
 // ModelConfig is the model config as it is now; empty without Models.
