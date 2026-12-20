@@ -321,6 +321,9 @@ func TestAFailedStepGetsItsFilesBackFromTheBackup(t *testing.T) {
 }
 
 func TestManualExceptionIsLocalAndSpecificToEachExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake target speaks sh, which needs exec bits Windows files lack")
+	}
 	root := t.TempDir()
 	file := filepath.Join(root, "retryctl")
 	outside := filepath.Join(t.TempDir(), "retryctl")
