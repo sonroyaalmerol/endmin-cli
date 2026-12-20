@@ -2,11 +2,13 @@ package coding
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 )
 
 // TestEveryPromptNamesOnlyToolsItsReaderHas: a tool another session has is
@@ -24,6 +26,7 @@ func TestEveryPromptNamesOnlyToolsItsReaderHas(t *testing.T) {
 	}
 	readers := map[*prompt.Source][]string{
 		ImplementerSystemPrompt:     implementer,
+		implement.ScriptGuidance:    implementer,
 		ScoutSystemPrompt:           scout,
 		ReviewerSystemPrompt:        scout,
 		workerBriefs["discover.md"]: scout,
@@ -39,6 +42,23 @@ func TestEveryPromptNamesOnlyToolsItsReaderHas(t *testing.T) {
 		for _, name := range source.Tools() {
 			if !slices.Contains(offered, name) {
 				t.Errorf("%s names %s, which its reader is not offered", source.Name(), name)
+			}
+		}
+	}
+}
+
+func TestScriptGuidanceReachesCodingRolesWithScripts(t *testing.T) {
+	guide := implement.ScriptGuidance.Text().String()
+	for _, src := range []*prompt.Source{routingPrompt, ImplementerSystemPrompt, ScoutSystemPrompt, ReviewerSystemPrompt} {
+		want := src == routingPrompt || src == ImplementerSystemPrompt
+		if got := strings.Count(src.Text().String(), guide); (want && got != 1) || (!want && got != 0) {
+			t.Errorf("%s includes script guidance %d times", src.Name(), got)
+		}
+	}
+	for stage := range workflow.Stages {
+		for _, name := range implement.ScriptGuidance.Tools() {
+			if !slices.Contains(StageTools(stage), name) {
+				t.Errorf("stage %d lacks %s named in script guidance", stage, name)
 			}
 		}
 	}
