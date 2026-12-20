@@ -549,6 +549,12 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	run.host = host
 	rm.setScope(host.liveScope)
 	run.waits = toolbridge.NewWaitFold(host.jobs.WasIssued, isWait)
+	shown := func(job, sessionID string, failed bool, text string) {
+		if event, ok := run.waits.Finish(job, sessionID, failed, text); ok {
+			run.publishEvent(event.Type, event.SessionID, time.Now(), event.Data)
+		}
+	}
+	host.jobShown.Store(&shown)
 	// The run now exists: from here on runtimes attach as they start, and the
 	// ones already started while workflow.New was opening its first session are
 	// attached now.
@@ -786,7 +792,7 @@ func (c *Core) Run(id string) (*Run, error) {
 // restart in place waits until none is.
 func (c *Core) Busy() bool {
 	for _, run := range c.Runs() {
-		if run.host != nil && (!run.host.IsIdle() || run.host.queue.Busy()) {
+		if run.host != nil && (!run.host.IsIdle() || run.host.queue.Busy() || run.host.awaitingJobs()) {
 			return true
 		}
 	}
@@ -1818,4 +1824,4 @@ func init() {
 	prompt.Tools(PassthroughToolNames...)
 }
 
-var bridgeGuidance = prompt.New("core/bridgeGuidance", `Batch independent reads. For a pending job, call {{tool "worker_wait"}} with its ID until it finishes. Ask via {{tool "ask_user"}}. If nobody can answer, proceed on the safest assumption and record it.`)
+var bridgeGuidance = prompt.New("core/bridgeGuidance", `Batch independent reads. When a call comes back as a job still running, end your turn with one short line: its result comes back to you as the next message. Use {{tool "worker_wait"}} only for a job you expect to finish within moments. Ask via {{tool "ask_user"}}. If nobody can answer, proceed on the safest assumption and record it.`)

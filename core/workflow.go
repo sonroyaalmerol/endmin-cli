@@ -42,6 +42,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -338,6 +339,9 @@ type Host struct {
 
 	bridge *toolbridge.Bridge
 	jobs   toolbridge.JobTable
+	// jobShown ends, for whoever watches, the call whose job finished after
+	// its turn.
+	jobShown atomic.Pointer[func(job, sessionID string, failed bool, text string)]
 	// reviewing is set while /secrets is open.
 	reviewing atomic.Bool
 	// programs remembers what the user was asked to install.
@@ -1227,10 +1231,11 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	h.queue.SetLastStop(reason)
 	h.endPrompt()
 	h.enqueueNotice(ctx)
-	if ctx.Err() == nil && !h.hasPendingPrompt() {
+	awaiting := h.awaitingJobs()
+	if ctx.Err() == nil && !h.hasPendingPrompt() && !awaiting {
 		h.driver.OnAgentSettled(ctx, adapter.SettledEvent{Aborted: aborted})
 	}
-	if promptErr == nil && stop == acp.StopEndTurn && !aborted && !h.hasPendingPrompt() {
+	if promptErr == nil && stop == acp.StopEndTurn && !aborted && !h.hasPendingPrompt() && !awaiting {
 		reply := session.LastAssistantText()
 		h.goOnAlone(reply)
 		h.keepSecretsOutOfChat(reply)
@@ -1374,8 +1379,23 @@ func (h *Host) sessionReplaced(ctx context.Context, previous string) {
 }
 
 func (h *Host) endPrompt() {
-	h.cancelJobs()
+	for _, job := range h.jobs.All() {
+		toolbridge.Defer(bridgeHost{h: h}, job)
+	}
 	h.queue.EndPrompt()
+}
+
+func (h *Host) finishJob(job string, result mcp.Result) {
+	session := h.SessionID()
+	if shown := h.jobShown.Load(); shown != nil {
+		(*shown)(job, session, result.IsError, result.Text)
+	}
+	result = h.fit(result)
+	h.enqueue(conversation.Item{Text: result.Text, Images: result.Images, Governance: true})
+}
+
+func (h *Host) awaitingJobs() bool {
+	return h.jobs.Pending() != nil
 }
 
 func (h *Host) cancelActive() error {

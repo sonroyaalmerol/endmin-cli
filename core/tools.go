@@ -887,4 +887,6 @@ func (a bridgeHost) TakeTyped(sessionID string) []string { return a.h.takeTyped(
 
 func (a bridgeHost) SessionID() string { return a.h.SessionID() }
 
+func (a bridgeHost) FinishJob(job string, result mcp.Result) { a.h.finishJob(job, result) }
+
 func (a bridgeHost) PastEnd() (string, bool) { return a.h.pastEnd() }

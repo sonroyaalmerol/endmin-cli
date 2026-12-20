@@ -33,8 +33,26 @@ func slowJob(h *Host, id string, release <-chan struct{}) *toolbridge.Job {
 	return job
 }
 
+func queued(t *testing.T, h *Host, want string) conversation.Item {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if item, ok := h.queue.Next(); ok {
+			h.queue.Release()
+			if strings.Contains(item.Text, want) {
+				return item
+			}
+			continue
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("no message with %q came", want)
+	return conversation.Item{}
+}
+
 func TestBridgeJobWaitLimitCancelsJob(t *testing.T) {
 	f := newFixture(t, nil)
+	stopDriver(t, f.host)
 	f.host.callBudget = 5 * time.Millisecond
 	f.host.maxJobWaits = 2
 	handler := newBridgeHandler(f.host)
@@ -44,27 +62,17 @@ func TestBridgeJobWaitLimitCancelsJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.IsError || !strings.Contains(first.Text, "1 of 2 waits without progress") {
+	if first.IsError || !strings.Contains(first.Text, "End your turn") {
 		t.Fatalf("first pending result = %+v", first)
 	}
-	second, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-limit"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !second.IsError || !strings.Contains(second.Text, "showed no progress for 2 waits") {
-		t.Fatalf("abandoned result = %+v", second)
-	}
-	timer := time.NewTimer(time.Second)
-	defer timer.Stop()
-	select {
-	case <-job.Done:
-	case <-timer.C:
-		t.Fatal("job kept running after the wait limit")
+	item := queued(t, f.host, "showed no progress for 2 waits")
+	if !item.Governance {
+		t.Fatalf("the abandoned job came back as %+v, want a harness message", item)
 	}
 	if job.Out.Err == nil {
 		t.Fatal("job did not observe context cancellation")
 	}
-	if f.host.jobs.Get("job-limit") != nil || f.host.jobs.Pending() != nil {
+	if f.host.jobs.Get("job-limit") != nil || f.host.awaitingJobs() {
 		t.Fatal("jobs remain tracked after the wait limit")
 	}
 }
@@ -73,32 +81,35 @@ func TestBridgeJobWaitLimitCancelsJob(t *testing.T) {
 // any, up to a bound.
 func TestBridgeJobAtWorkIsNotGivenUp(t *testing.T) {
 	f := newFixture(t, nil)
-	f.host.callBudget = 5 * time.Millisecond
+	stopDriver(t, f.host)
+	f.host.callBudget = 20 * time.Millisecond
 	f.host.maxJobWaits = 2
-	handler := newBridgeHandler(f.host)
 	job := slowJob(f.host, "job-busy", make(chan struct{}))
-	for i := range 4 {
-		job.Progress("edited a file")
-		res, err := handler.Await(context.Background(), job)
-		if err != nil || res.IsError {
-			t.Fatalf("wait %d gave up a job at work: %+v %v", i+1, res, err)
+	stop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(2 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				job.Progress("editing")
+			}
 		}
+	}()
+	defer close(stop)
+	f.host.endPrompt()
+	time.Sleep(4 * f.host.callBudget)
+	if f.host.jobs.Get("job-busy") == nil {
+		t.Fatal("a job at work was given up")
 	}
-	for range 4 {
-		job.Progress("still editing")
-		res, err := handler.Await(context.Background(), job)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.IsError {
-			return
-		}
-	}
-	t.Fatal("a job at work was waited for without end")
+	queued(t, f.host, "showed no progress")
 }
 
 func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	f := newFixture(t, nil)
+	stopDriver(t, f.host)
 	f.host.callBudget = 20 * time.Millisecond
 	handler := newBridgeHandler(f.host)
 	release := make(chan struct{})
@@ -108,7 +119,7 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.IsError || !strings.Contains(res.Text, "job-1") || !strings.Contains(res.Text, WaitToolName) {
+	if res.IsError || toolbridge.JobID(res.Text) != "job-1" || !strings.Contains(res.Text, "End your turn") {
 		t.Fatalf("pending result = %+v", res)
 	}
 	select {
@@ -126,13 +137,9 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	}
 
 	close(release)
-	f.host.callBudget = time.Second
-	done, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-1"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if done.IsError || done.Text != "implemented" {
-		t.Fatalf("wait result = %+v", done)
+	item := queued(t, f.host, "implemented")
+	if !item.Governance || !strings.Contains(item.Text, "job-1") {
+		t.Fatalf("result message = %+v", item)
 	}
 	if f.host.jobs.Get("job-1") != nil {
 		t.Fatal("finished job still tracked")
@@ -142,7 +149,37 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !again.IsError {
-		t.Fatalf("second wait = %+v, want an error", again)
+		t.Fatalf("wait after the result came = %+v, want an error", again)
+	}
+}
+
+func TestAWaitAndTheNextMessageNeverBothGetAResult(t *testing.T) {
+	f := newFixture(t, nil)
+	stopDriver(t, f.host)
+	f.host.callBudget = 10 * time.Millisecond
+	handler := newBridgeHandler(f.host)
+	release := make(chan struct{})
+	job := slowJob(f.host, "job-once", release)
+	if _, err := handler.Await(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	f.host.callBudget = time.Second
+	waited := make(chan string, 1)
+	go func() {
+		res, _ := handler.Await(context.Background(), job)
+		waited <- res.Text
+	}()
+	close(release)
+	text := <-waited
+	time.Sleep(50 * time.Millisecond)
+	item, ok := f.host.queue.Next()
+	if ok {
+		f.host.queue.Release()
+	}
+	gotWait := text == "implemented"
+	gotMessage := ok && strings.Contains(item.Text, "implemented")
+	if gotWait == gotMessage {
+		t.Fatalf("wait %q and message %+v: want the result exactly once", text, item)
 	}
 }
 
@@ -168,19 +205,42 @@ func TestBridgeJobCancelledWithCall(t *testing.T) {
 	}
 }
 
-func TestBridgeJobsCancelledAtTurnEnd(t *testing.T) {
+func TestBridgeJobsOutliveTheirTurnAndComeBackAsTheNextMessage(t *testing.T) {
 	f := newFixture(t, nil)
-	job := slowJob(f.host, "job-3", make(chan struct{}))
+	stopDriver(t, f.host)
+	release := make(chan struct{})
+	job := slowJob(f.host, "job-3", release)
 	f.host.endPrompt()
-	secondTimer := time.NewTimer(time.Second)
-	defer secondTimer.Stop()
 	select {
 	case <-job.Done:
-	case <-secondTimer.C:
-		t.Fatal("job outlived the turn")
+		t.Fatal("the turn end cancelled the job")
+	case <-time.After(20 * time.Millisecond):
 	}
-	if f.host.jobs.Pending() != nil {
-		t.Fatal("jobs remain after the turn ended")
+	if !f.host.awaitingJobs() {
+		t.Fatal("the host does not know it awaits a job")
+	}
+	close(release)
+	item := queued(t, f.host, "implemented")
+	if !item.Governance || item.User {
+		t.Fatalf("the result came as %+v, want a harness message", item)
+	}
+	if f.host.awaitingJobs() {
+		t.Fatal("the job is still awaited after its result came")
+	}
+}
+
+func TestAbortCancelsAJobThatOutlivedItsTurn(t *testing.T) {
+	f := newFixture(t, nil)
+	stopDriver(t, f.host)
+	job := slowJob(f.host, "job-4", make(chan struct{}))
+	f.host.endPrompt()
+	if err := f.host.Abort(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	<-job.Done
+	time.Sleep(20 * time.Millisecond)
+	if item, ok := f.host.queue.Next(); ok {
+		t.Fatalf("an aborted job came back as %+v", item)
 	}
 }
 
@@ -214,8 +274,8 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 	defer timer.Stop()
 	select {
 	case text := <-results:
-		if !strings.Contains(text, "use the v2 API instead") || !strings.Contains(text, `{"job":"job-steer"}`) {
-			t.Fatalf("early result = %q, want the message and how to keep waiting", text)
+		if !strings.Contains(text, "use the v2 API instead") || !strings.Contains(text, "end your turn") {
+			t.Fatalf("early result = %q, want the message and to end the turn", text)
 		}
 	case <-timer.C:
 		t.Fatal("the waiting call did not wake for the steer message")
@@ -224,15 +284,9 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 		t.Fatal("the job must keep running after the agent is told about the message")
 	}
 
-	f.host.sendInput("also add a test", spec.SendOpts{DeliverAs: DeliverAsSteer}, true)
 	close(release)
-	<-job.Done
-	done, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-steer"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(done.Text, "implemented") || !strings.Contains(done.Text, "also add a test") {
-		t.Fatalf("wait result = %q, want the job result with the queued message appended", done.Text)
+	if item := queued(t, f.host, "implemented"); !strings.Contains(item.Text, "job-steer") {
+		t.Fatalf("result message = %+v", item)
 	}
 }
 

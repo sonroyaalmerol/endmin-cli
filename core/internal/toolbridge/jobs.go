@@ -19,18 +19,21 @@ import (
 const (
 	WaitToolName        = "worker_wait"
 	BackgroundParam     = "background"
-	JobPendingFmt       = "%s is still running in the background as job %s after %s (%d of %d waits without progress). Call %s with {\"job\":%q} to keep waiting for its result. %s"
+	JobPendingFmt       = "%s is still running in the background as job %s after %s. End your turn now with one short line and no other tool call: ending the turn does not cancel the job, and its result comes back to you as the next message once it finishes. %s"
 	JobBlocksAll        = "Other tools are unavailable until it finishes."
 	jobAbandonWait      = 10 * time.Second
-	waitToolDescription = "Keep waiting for a bridge tool call that is still running in the background, such as implement_worker or discover_worker, and return its result once it finishes. Pass the job id from the pending notice."
+	waitToolDescription = "Wait for a bridge tool call that is still running in the background, such as implement_worker or discover_worker, and return its result if it finishes within this call. Pass the job id from the pending notice. If it is still running after that, end your turn: its result comes back to you as the next message."
 	waitToolSchema      = `{"type":"object","additionalProperties":false,"required":["job"],"properties":{"job":{"type":"string","description":"The job id from the still-running notice."}}}`
 	busyWaits           = 4
-	jobDetachedFmt      = "%s is running in the background as job %s while you work. Call %s with {\"job\":%q} for its result before you end your turn, which cancels it. %s"
+	jobDetachedFmt      = "%s is running in the background as job %s while you work. Call %s with {\"job\":%q} for its result, or end your turn: its result then comes back to you as the next message. %s"
 	jobBlocksChanges    = "Until it finishes, only tools that read are available."
 	jobAbandonedFmt     = "%s showed no progress for %d waits of %s and was cancelled. Edits it made remain in the working tree; inspect them with read-only tools before dispatching again with a narrower prompt."
 	jobBusyFmt          = "%s is still running as job %s. Call %s with {\"job\":%q} first."
-	jobUnknownFmt       = "no running job %q; it already finished or was cancelled"
-	jobSteeredFmt       = "The user sent a message while %s keeps running in the background as job %s:\n\n%s\n\nAnswer it briefly, then call %s with {\"job\":%q} to keep waiting. Ending your turn cancels the job, so only do that when told to stop."
+	jobUnknownFmt       = "no running job %q; it was cancelled, or it finished and its result comes to you as a message"
+	jobSteeredFmt       = "The user sent a message while %s keeps running in the background as job %s:\n\n%s\n\nAnswer it briefly, then end your turn: the job keeps running and its result comes back to you as the next message."
+	jobFinishedFmt      = "%s, job %s, finished after your turn ended. Its result:\n\n%s"
+	jobFailedFmt        = "%s, job %s, failed after your turn ended:\n\n%s"
+	jobDeliveredFmt     = "%s, job %s, already finished and its result came to you as a message."
 	handoffHeldFmt      = "Not saved: the user wrote while you worked:\n%s\n\nIf it changes what an earlier stage settled, call workflow_control with action jump, that stage and a brief of the change. Otherwise take it into this stage's handoff, and save it again."
 	steeringNoteFmt     = "\n\n[The user sent a message while you were working. Address it before continuing.]\n%s"
 )
@@ -51,10 +54,14 @@ type Job struct {
 	Done     chan struct{}
 	Out      JobOutcome
 
-	sinkMu sync.Mutex
-	sink   func(string)
+	sinkMu   sync.Mutex
+	sink     func(string)
+	moves    atomic.Int64
+	deferred atomic.Bool
+	claimed  atomic.Bool
+
+	tickMu sync.Mutex
 	waits  int
-	moves  atomic.Int64
 	seen   int64
 	total  int
 }
@@ -63,12 +70,23 @@ func NewJob(id, tool string, cancel context.CancelFunc) *Job {
 	return &Job{ID: id, Tool: tool, Cancel: cancel, Done: make(chan struct{})}
 }
 
-func (j *Job) idle() bool {
+func (j *Job) stalled(max int) bool {
+	j.tickMu.Lock()
+	defer j.tickMu.Unlock()
 	moves := j.moves.Load()
-	idle := moves == j.seen
+	if moves == j.seen {
+		j.waits++
+	} else {
+		j.waits = 0
+	}
 	j.seen = moves
-	return idle
+	j.total++
+	return j.waits >= max || j.total >= max*busyWaits
 }
+
+func (j *Job) claim() bool { return j.claimed.CompareAndSwap(false, true) }
+
+func (j *Job) Deferred() bool { return j.deferred.Load() }
 
 func (j *Job) blocks() string {
 	if j.Parallel {
@@ -169,8 +187,15 @@ func (t *JobTable) CancelAll() {
 	t.jobs = nil
 	t.mu.Unlock()
 	for _, job := range jobs {
+		job.claim()
 		job.Cancel()
 	}
+}
+
+func (t *JobTable) All() []*Job {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.jobs)
 }
 
 func waitTool() mcp.Tool {
@@ -257,48 +282,100 @@ func (b *Handler) Await(ctx context.Context, job *Job) (mcp.Result, error) {
 		select {
 		case <-job.Done:
 			b.host.Jobs().Remove(job.ID)
+			if !job.claim() {
+				return mcp.Result{Text: fmt.Sprintf(jobDeliveredFmt, job.Tool, job.ID)}, nil
+			}
 			return b.deliver(ctx, job.Out)
 		case <-ctx.Done():
 			job.setSink(nil)
-			b.host.Jobs().Remove(job.ID)
-			job.Cancel()
+			if !job.Deferred() {
+				b.host.Jobs().Remove(job.ID)
+				job.Cancel()
+			}
 			return mcp.Result{}, ctx.Err()
 		case <-b.host.Steered():
 			select {
 			case <-job.Done:
-				b.host.Jobs().Remove(job.ID)
-				return b.deliver(ctx, job.Out)
+				continue
 			default:
 			}
 			texts := b.host.TakeSteering(b.host.SessionID())
 			if len(texts) == 0 {
 				continue
 			}
-			job.setSink(nil)
-			return mcp.Result{Text: fmt.Sprintf(jobSteeredFmt, job.Tool, job.ID, strings.Join(texts, "\n\n"), WaitToolName, job.ID)}, nil
+			Defer(b.host, job)
+			return mcp.Result{Text: fmt.Sprintf(jobSteeredFmt, job.Tool, job.ID, strings.Join(texts, "\n\n"))}, nil
 		case <-timer.C:
-			job.setSink(nil)
-			job.total++
-			if job.idle() {
-				job.waits++
-			} else {
-				job.waits = 0
-			}
-			if job.waits >= max || job.total >= max*busyWaits {
+			if !job.Deferred() && job.stalled(max) {
 				b.host.Jobs().Remove(job.ID)
-				job.Cancel()
-				waitTimer := time.NewTimer(jobAbandonWait)
-				defer waitTimer.Stop()
-				select {
-				case <-job.Done:
-				case <-ctx.Done():
-				case <-waitTimer.C:
-				}
-				return mcp.Result{IsError: true, Text: fmt.Sprintf(jobAbandonedFmt, job.Tool, max, budget)}, nil
+				job.claim()
+				return mcp.Result{IsError: true, Text: abandon(job, max, budget)}, nil
 			}
-			return mcp.Result{Text: fmt.Sprintf(JobPendingFmt, job.Tool, job.ID, budget, job.waits, max, WaitToolName, job.ID, job.blocks())}, nil
+			Defer(b.host, job)
+			return mcp.Result{Text: fmt.Sprintf(JobPendingFmt, job.Tool, job.ID, budget, job.blocks())}, nil
 		}
 	}
+}
+
+func abandon(job *Job, max int, budget time.Duration) string {
+	job.Cancel()
+	timer := time.NewTimer(jobAbandonWait)
+	defer timer.Stop()
+	select {
+	case <-job.Done:
+	case <-timer.C:
+	}
+	return fmt.Sprintf(jobAbandonedFmt, job.Tool, max, budget)
+}
+
+// Defer hands a job's result to the host once it finishes, as the next
+// message, so the turn that started it can end without waiting for it.
+func Defer(host JobSink, job *Job) {
+	if !job.deferred.CompareAndSwap(false, true) {
+		return
+	}
+	job.setSink(nil)
+	budget, max := host.CallBudget(), host.MaxJobWaits()
+	watched := host.Spawn(func() {
+		ticker := time.NewTicker(budget)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-job.Done:
+				host.Jobs().Remove(job.ID)
+				if job.claim() {
+					host.FinishJob(job.ID, finished(job))
+				}
+				return
+			case <-ticker.C:
+				if !job.stalled(max) {
+					continue
+				}
+				host.Jobs().Remove(job.ID)
+				text := abandon(job, max, budget)
+				if job.claim() {
+					host.FinishJob(job.ID, mcp.Result{IsError: true, Text: fmt.Sprintf(jobFailedFmt, job.Tool, job.ID, text)})
+				}
+				return
+			}
+		}
+	})
+	if !watched {
+		host.Jobs().Remove(job.ID)
+		job.claim()
+		job.Cancel()
+	}
+}
+
+func finished(job *Job) mcp.Result {
+	out := job.Out
+	switch {
+	case out.Err != nil:
+		return mcp.Result{IsError: true, Text: fmt.Sprintf(jobFailedFmt, job.Tool, job.ID, out.Err.Error())}
+	case out.IsError:
+		return mcp.Result{IsError: true, Text: fmt.Sprintf(jobFailedFmt, job.Tool, job.ID, out.Text), Images: out.Images}
+	}
+	return mcp.Result{Text: fmt.Sprintf(jobFinishedFmt, job.Tool, job.ID, out.Text), Images: out.Images}
 }
 
 func (b *Handler) withSteering(result mcp.Result) mcp.Result {

@@ -21,7 +21,7 @@ func toolEvent(id, name, status, input, text string) agent.Event {
 }
 
 func pendingText(job string) string {
-	return fmt.Sprintf(toolbridge.JobPendingFmt, "implement_worker", job, defaultCallBudget, 1, 8, WaitToolName, job, toolbridge.JobBlocksAll)
+	return fmt.Sprintf(toolbridge.JobPendingFmt, "implement_worker", job, defaultCallBudget, toolbridge.JobBlocksAll)
 }
 
 func TestWaitingForAWorkerIsPartOfTheCallThatStartedIt(t *testing.T) {
@@ -69,5 +69,24 @@ func TestWaitingForAWorkerIsPartOfTheCallThatStartedIt(t *testing.T) {
 	}
 	if _, shown := f.Fold(toolEvent("late", WaitToolName, acp.ToolStatusInProgress, `{"job":"job-a"}`, "")); shown {
 		t.Fatal("a late wait reopened a finished job")
+	}
+}
+
+func TestAJobThatFinishesAfterItsTurnEndsTheCallThatStartedIt(t *testing.T) {
+	var table toolbridge.JobTable
+	table.Add(toolbridge.NewJob("job-a", "", nil))
+	f := toolbridge.NewWaitFold(table.WasIssued, isWait)
+	f.Fold(toolEvent("a", "implement_worker", acp.ToolStatusInProgress, `{}`, ""))
+	f.Fold(toolEvent("a", "", acp.ToolStatusCompleted, ``, pendingText("job-a")))
+	event, ok := f.Finish("job-a", "s1", false, "implemented")
+	if !ok {
+		t.Fatal("no call shown as finished")
+	}
+	call := event.Data.(acp.ToolCallUpdate)
+	if call.ToolCallID != "a" || call.Status != acp.ToolStatusCompleted || call.Content[0].Content.Text != "implemented" || event.SessionID != "s1" {
+		t.Fatalf("finished call = %+v in %s", call, event.SessionID)
+	}
+	if _, ok := f.Finish("job-a", "s1", false, "again"); ok {
+		t.Fatal("a job was finished twice")
 	}
 }

@@ -108,6 +108,30 @@ func (f *WaitFold) jobIn(call acp.ToolCallUpdate) string {
 	return find(string(call.RawOutput))
 }
 
+// Finish ends the call that started job with the result that came after its
+// turn; false when no call waits for it.
+func (f *WaitFold) Finish(job, sessionID string, failed bool, text string) (agent.Event, bool) {
+	f.mu.Lock()
+	owner, ok := f.owners[job]
+	if ok {
+		f.ended(owner)
+	}
+	f.mu.Unlock()
+	if !ok {
+		return agent.Event{}, false
+	}
+	status := acp.ToolStatusCompleted
+	if failed {
+		status = acp.ToolStatusFailed
+	}
+	block := acp.TextBlock(text)
+	return agent.Event{
+		Type:      agent.EventToolCallUpdate,
+		SessionID: sessionID,
+		Data:      acp.ToolCallUpdate{ToolCallID: owner, Status: status, Content: []acp.ToolCallContent{{Type: "content", Content: &block}}},
+	}, true
+}
+
 func (f *WaitFold) ended(owner string) {
 	maps.DeleteFunc(f.owners, func(_, id string) bool { return id == owner })
 }

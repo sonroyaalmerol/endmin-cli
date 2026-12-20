@@ -85,6 +85,7 @@ type JobSink interface {
 	SetTerminate()
 	TakeSteering(sessionID string) []string
 	TakeTyped(sessionID string) []string
+	FinishJob(job string, result mcp.Result)
 	SessionID() string
 	PastEnd() (string, bool)
 }
