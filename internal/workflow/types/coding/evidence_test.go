@@ -136,27 +136,6 @@ func TestWorkflowCheckRequiresStage(t *testing.T) {
 	expectError(t, err, coding.ErrCheckScope)
 }
 
-func TestAppendReviewEvidenceGolden(t *testing.T) {
-	task := "Review the retry change"
-	evidence := "Impacted declarations:\n- internal/retry/retry.go:12 retry.Retry\nCheck delta: new=1"
-	got := coding.AppendReviewEvidence(task, evidence)
-	want := "Review the retry change\n\n## Evidence\nImpacted declarations:\n- internal/retry/retry.go:12 retry.Retry\nCheck delta: new=1"
-	if got != want {
-		t.Fatalf("prompt = %q\nwant %q", got, want)
-	}
-	if got := coding.AppendReviewEvidence(task, "  \n "); got != task {
-		t.Fatalf("an empty evidence block must not change the prompt: %q", got)
-	}
-	long := strings.Repeat("x", coding.ReviewEvidenceCap+10)
-	capped := coding.AppendReviewEvidence(task, long)
-	if len(capped) > len(task)+len(coding.ReviewEvidenceFmt)+coding.ReviewEvidenceCap+len("\n[truncated]") {
-		t.Fatalf("capped prompt is %d bytes", len(capped))
-	}
-	if !strings.Contains(capped, "\n[truncated]") {
-		t.Fatalf("capped prompt must mark the truncation")
-	}
-}
-
 func strictEnv(t *testing.T) *env {
 	t.Helper()
 	models := testkit.TestPrefs()

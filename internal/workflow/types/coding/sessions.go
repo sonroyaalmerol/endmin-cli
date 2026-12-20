@@ -12,12 +12,25 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
+	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/truncate"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 func (e *Engine) presetFor(cur *specpkg.Current) specpkg.Preset {
@@ -117,7 +130,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*wor
 	if reason := e.nativeVirtual(ev); reason != "" {
 		return &workflow.Block{Block: true, Reason: reason}, nil
 	}
-	if block := e.fastBreakerBlock(ctx, marker, ev.ToolName, ev.Input); block != nil {
+	if block := e.fast.Block(ctx, marker, ev.ToolName, ev.Input); block != nil {
 		return block, nil
 	}
 	if block := e.scopeTurnBlock(ctx, marker, ev); block != nil {
@@ -369,7 +382,7 @@ func dispatchSpec() *specpkg.SendSpec {
 }
 
 func (e *Engine) OnAgentSettled(ctx context.Context, ev adapter.SettledEvent) {
-	e.fastWindowSettle(ctx)
+	e.fast.WindowSettle(ctx)
 	e.onSettledSessions(ctx, ev.Aborted)
 }
 
@@ -396,7 +409,7 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 			host.Notify(specpkg.LevelWarning, workflow.NotifyTurnInterrupted)
 			return
 		}
-		e.markFastSent(marker.ID)
+		e.fast.MarkSent(marker.ID)
 		host.SendUserMessage(NextAuto, specpkg.SendOpts{ExpandTemplates: true})
 		return
 	}
@@ -949,14 +962,14 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 				return err
 			}
 			carry.Fast = true
-			if tuned, samples := e.fastTunedConfig(); samples > 0 {
+			if tuned, samples := e.fast.TunedConfig(); samples > 0 {
 				carry.FastYellowTokens = int64(tuned.YellowTokens)
 				carry.FastRedTokens = int64(tuned.RedTokens)
 				carry.FastYellowTurns = tuned.YellowTurns
 				carry.FastRedTurns = tuned.RedTurns
 				carry.FastTuneSamples = samples
 			}
-			e.captureFastBaseline(ctx, marker.ID)
+			e.fast.CaptureBaseline(ctx, marker.ID)
 		}
 		_, err := e.startStage(ctx, specpkg.Marker{ID: marker.ID, Stage: step.Stage}, carry)
 		return err
@@ -1078,7 +1091,7 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (adap
 			if p.Brief != nil {
 				brief = strings.TrimSpace(*p.Brief)
 			}
-			e.writeFastStopReport(ctx, marker, saved, target, brief, true)
+			e.fast.WriteStopReport(ctx, marker, saved, target, brief, true)
 		} else if target < marker.Stage {
 			record = e.executeRecord(ctx, marker.ID)
 		}
@@ -1110,7 +1123,7 @@ func (e *Engine) executeRecord(ctx context.Context, id string) string {
 		}
 	}
 	if changes := strings.TrimSpace(section(e.lastImplementReport(id), "Changes")); changes != "" {
-		parts = append(parts, "The last implementation pass reported:\n"+TruncateHead(changes, executeRecordBytes).Content)
+		parts = append(parts, "The last implementation pass reported:\n"+truncate.TruncateHead(changes, executeRecordBytes).Content)
 	}
 	if len(parts) == 0 {
 		return ""
@@ -1227,7 +1240,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	if problem := workflow.HandoffProblem(marker.Stage, outcome, implemented); problem != "" {
 		return adapter.ToolResult{}, errors.New(problem)
 	}
-	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fastReturnLabel(saved)); problem != "" {
+	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fast.ReturnLabel(saved)); problem != "" {
 		return adapter.ToolResult{}, errors.New(problem)
 	}
 	// Every refusal counts toward the cap, so a model that never writes a
@@ -1287,7 +1300,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	saved.Outcome = outcome
 	e.emitTransition(true, transitionLabel(marker.Stage, saved))
 	e.recordMemoryObservation(marker, outcome, p.Markdown)
-	e.emitFastBreakerComplete(marker, saved, outcome)
+	e.fast.Complete(marker, saved, outcome)
 	e.setHandoffReady(host.SessionID())
 	note := ""
 	if schema, ok := specpkg.LookupSchema(stageID(marker.Stage)); ok {
@@ -1323,3 +1336,350 @@ func (e *Engine) recordMemoryObservation(marker specpkg.Marker, outcome workflow
 		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyMemoryJournalFmt, err))
 	}
 }
+
+const (
+	SummaryLimit  = 6144
+	refineTimeout = 12 * time.Minute
+
+	detailModelKey     = "model"
+	detailNotesKey     = "notes"
+	workerReceiptRunID = "runId"
+	workerReceiptStage = "stage"
+	handoffPathMaxLen  = 240
+)
+
+var errImplementerStop = errors.New("implementer: stop")
+
+type ImplementWorker struct {
+	deps Deps
+	skipLedger
+}
+
+type skipLedger struct {
+	mu     sync.Mutex
+	ledger *failover.Ledger
+}
+
+func newSkipLedger() skipLedger { return skipLedger{ledger: failover.NewLedger(nil)} }
+
+func (l *skipLedger) ClearSkipped() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ledger = failover.NewLedger(nil)
+}
+
+func (l *skipLedger) failoverLedger() *failover.Ledger {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ledger
+}
+
+func NewImplementWorker(deps Deps) *ImplementWorker {
+	return &ImplementWorker{deps: deps.withDefaults(), skipLedger: newSkipLedger()}
+}
+
+func (w *ImplementWorker) walk(ctx context.Context, ledger *failover.Ledger, notes *[]string, try func(string) error) (string, error) {
+	return failover.Walk(ctx, failover.WalkOptions{
+		Slot:     string(specpkg.Implementer),
+		List:     w.deps.Config.ModelConfig().ChainFor(specpkg.Implementer, w.deps.Host.Current()),
+		Runnable: w.deps.runnable(ctx),
+		Ledger:   ledger,
+		Metrics:  w.deps.Config.Metrics,
+		Try:      try,
+		OnSkip: func(model, reason string) {
+			*notes = append(*notes, fmt.Sprintf("%s: %s", model, reason))
+		},
+	})
+}
+
+func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, onUpdate adapter.Update) (adapter.ToolResult, error) {
+	return w.execute(ctx, params, ImplementNextHint, onUpdate)
+}
+
+func (w *ImplementWorker) Refine(ctx context.Context, params RefineParams, onUpdate adapter.Update) (adapter.ToolResult, error) {
+	prompt := RefineInstructions
+	if focus := strings.TrimSpace(params.Focus); focus != "" {
+		prompt += fmt.Sprintf(RefineFocusFmt, focus)
+	}
+	return w.execute(ctx, ImplementParams{Prompt: prompt, RunID: params.RunID, Deadline: refineTimeout}, RefineNextHint, onUpdate)
+}
+
+func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, next string, onUpdate adapter.Update) (adapter.ToolResult, error) {
+	host := w.deps.Host
+	store := w.deps.Store
+	if params.RunID == "" {
+		return adapter.ToolResult{}, errors.New(ErrImplementerStage)
+	}
+	if w.deps.Loop != nil && w.deps.Loop.Exhausted(params.RunID) {
+		return adapter.ToolResult{Text: ReviewLoopStopText, IsError: true}, nil
+	}
+	run := store.RunDir(params.RunID)
+	cwdNote, err := store.ReadFile(filepath.Join(run, "cwd.txt"))
+	if err != nil {
+		return adapter.ToolResult{}, err
+	}
+	cwd := host.Cwd()
+	if strings.TrimSpace(string(cwdNote)) != cwd {
+		return adapter.ToolResult{}, errors.New(ErrRunDifferentDir2)
+	}
+	taskBytes, err := store.ReadFile(filepath.Join(run, "task.md"))
+	if err != nil {
+		return adapter.ToolResult{}, err
+	}
+	plan := NoPlanFile
+	if planBytes, err := store.ReadFile(filepath.Join(run, "03_plan", "output", "plan.md")); err == nil {
+		plan = string(planBytes)
+	}
+	prompt := ImplementerPrompt(string(taskBytes), plan, params.Prompt)
+	if advice := frontend.Scan(cwd).Guidance(string(taskBytes) + "\n" + params.Prompt); advice != "" {
+		prompt += "\n\n" + advice
+	}
+	if advice := design.Guidance(string(taskBytes) + "\n" + params.Prompt); advice != "" {
+		prompt += "\n\n" + advice
+	}
+	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
+	said := []string{string(taskBytes)}
+	if overrides, err := store.ReadFile(filepath.Join(run, workflow.OverridesNote)); err == nil {
+		said = append(said, string(overrides))
+	}
+	return w.pass(ctx, passInput{runID: params.RunID, run: run, cwd: cwd, prompt: prompt, brief: brief, said: said, next: next, deadline: params.Deadline}, onUpdate)
+}
+
+type passInput struct {
+	runID, run, cwd string
+	prompt, brief   string
+	said            []string
+	next            string
+	deadline        time.Duration
+}
+
+func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapter.Update) (adapter.ToolResult, error) {
+	host, store, runner := w.deps.Host, w.deps.Store, w.deps.Runner
+	params := struct {
+		RunID    string
+		deadline time.Duration
+	}{in.runID, in.deadline}
+	prompt, cwd, run, next := in.prompt, in.cwd, in.run, in.next
+	if block := workerMemoryBlock(w.deps.Memory, handoffPaths(in.cwd, in.brief)); block != "" {
+		prompt += "\n\n" + block
+	}
+	rulesID := params.RunID
+	if rulesID == "" {
+		rulesID = "lent-" + host.NewID()
+	}
+	var (
+		model      string
+		notes      []string
+		failures   []implementerFailure
+		feed       *worker.Feed
+		result     ImplementResult
+		lastRunErr error
+	)
+	pass := w.deps.rules.Begin(ctx, rulesID, cwd, in.said...)
+	try := func(candidate string) error {
+		feed = w.deps.Monitor.Start(specpkg.Implementer, candidate, onUpdate, notes...)
+		model = candidate
+		result, lastRunErr = implement.RunImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Deadline: params.deadline, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory, Tools: implementerTools(cwd, w.deps.Memory, w.deps.Config.Env), Rules: pass, Review: rules.Review})
+		feed.Finish(implementFeedSummary(result, lastRunErr))
+		if lastRunErr != nil {
+			failures = append(failures, implementerFailure{model: candidate, err: lastRunErr.Error()})
+			return lastRunErr
+		}
+		if result.OK {
+			return nil
+		}
+		failures = append(failures, implementerFailure{model: candidate, err: result.Error})
+		if result.Killed || result.Edits != 0 {
+			return errImplementerStop
+		}
+		kind := failover.ClassifyText(result.Error)
+		if kind == failover.None && implement.QuotaError(result.Error) {
+			kind = failover.RateLimit
+			if failover.QuotaFailure(result.Error) {
+				kind = failover.Quota
+			}
+		}
+		if kind != failover.None {
+			return failover.With(kind, errImplementerStop)
+		}
+		return errImplementerStop
+	}
+	ledger := w.failoverLedger()
+	if params.RunID != "" {
+		ctx = metrics.WithScope(ctx, metrics.CallScope{RunID: params.RunID})
+	}
+	walked, walkErr := w.walk(ctx, ledger, &notes, try)
+	if walked != "" {
+		model = walked
+	}
+	if walkErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if lastRunErr != nil {
+				return adapter.ToolResult{}, lastRunErr
+			}
+			return adapter.ToolResult{}, ctxErr
+		}
+		if lastRunErr != nil && errors.Is(lastRunErr, toolloop.ErrMaxTurns) {
+			details := map[string]any{detailModelKey: model}
+			if len(notes) > 0 {
+				details[detailNotesKey] = notes
+			}
+			return adapter.ToolResult{Text: fmt.Sprintf(MaxTurnsAdviceFmt, toolloop.DefaultMaxTurns), Details: details, IsError: true}, nil
+		}
+		if lastRunErr != nil && errors.Is(walkErr, lastRunErr) {
+			return adapter.ToolResult{}, lastRunErr
+		}
+	}
+	entries, statusErr := git.Open(cwd).Status(ctx)
+	changed := strings.TrimSpace(git.StatusText("", entries))
+	switch {
+	case statusErr != nil:
+		changed = "unknown, as git status failed: " + implement.TailRunes(statusErr.Error(), implement.ErrorTailRunes)
+	case changed == "":
+		changed = NoWorkingTreeChanges
+	}
+	if walkErr != nil {
+		if len(failures) == 0 {
+			details := map[string]any{DetailNoModel: true}
+			if len(notes) > 0 {
+				details[detailNotesKey] = notes
+			}
+			return adapter.ToolResult{
+				Text:    fmt.Sprintf(NoImplementationModelFmt, strings.Join(notes, "; ")),
+				Details: details,
+				IsError: true,
+			}, nil
+		}
+		next := ""
+		if ledger.Dead(model) {
+			next = ProviderSkippedNote
+		}
+		details := map[string]any{detailModelKey: model, "edits": result.Edits}
+		if len(notes) > 0 {
+			details[detailNotesKey] = notes
+		}
+		return adapter.ToolResult{
+			Text:    fmt.Sprintf(ImplementerFailedFmt, model, implementerFailureSummary(failures), next, feed.Path(), changed),
+			Details: details,
+			IsError: true,
+		}, nil
+	}
+	details := map[string]any{detailModelKey: model, "edits": result.Edits}
+	if len(notes) > 0 {
+		details[detailNotesKey] = notes
+	}
+	report := truncate.TruncateHead(result.Text, SummaryLimit).Content
+	if run == "" {
+		return adapter.ToolResult{
+			Text:    fmt.Sprintf(LentDoneFmt, model, result.Edits, feed.Path(), report, changed, rules.Open(rules.OpenFmt, pass.Findings(ctx))),
+			Details: details,
+		}, nil
+	}
+	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, "04_execute", "output"), string(specpkg.Implementer.Spec().Stage), fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
+	if err != nil {
+		return adapter.ToolResult{}, err
+	}
+	host.AppendEntry(workflow.WorkerReceiptType, map[string]any{
+		workerReceiptRunID: params.RunID,
+		workerReceiptStage: string(specpkg.Implementer.Spec().Stage),
+		"artifact":         artifact,
+		detailModelKey:     model,
+	})
+	return adapter.ToolResult{
+		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed, rules.Open(rules.OpenFmt, pass.Findings(ctx))+next),
+		Details: details,
+	}, nil
+}
+
+func RunImplementer(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, client *llm.Client, in ImplementInput) (ImplementResult, error) {
+	if in.Tools == nil {
+		in.Tools = implementerTools(in.Cwd, in.Memory, cfg.Env)
+	}
+	if in.Review == nil {
+		in.Review = rules.Review
+	}
+	return implement.RunImplementer(ctx, runner, cfg, client, in)
+}
+
+type implementerFailure struct {
+	model string
+	err   string
+}
+
+func implementerFailureSummary(failures []implementerFailure) string {
+	if len(failures) == 1 {
+		return failures[0].err
+	}
+	parts := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		parts = append(parts, fmt.Sprintf("%s: %s", failure.model, failure.err))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func implementFeedSummary(result ImplementResult, runErr error) string {
+	if runErr != nil {
+		return worker.Outcome(runErr)
+	}
+	if result.Killed {
+		return worker.Killed
+	}
+	if !result.OK {
+		return worker.Failure(result.Error)
+	}
+	return worker.Done
+}
+
+const (
+	ToolMemoryRead  = memorytool.ReadName
+	ToolMemoryWrite = memorytool.WriteName
+)
+
+func workerMemoryBlock(store *memory.Store, paths []string) string {
+	if store == nil {
+		return ""
+	}
+	block, _ := store.RenderFor(paths, memory.ModeWorker)
+	return block.String()
+}
+
+func (w *DiscoverWorker) memoryBlock(paths []string) string {
+	return workerMemoryBlock(w.deps.Memory, paths)
+}
+
+func implementerTools(cwd string, store *memory.Store, env []string) []toolloop.Tool {
+	tools := implementerCodeTools(cwd, env)
+	if store != nil {
+		tools = append(tools, memorytool.WorkerRead(store))
+	}
+	return tools
+}
+
+func handoffSummary(markdown string) string {
+	return base.Head(strings.TrimSpace(markdown), memoryJournalSummaryBytes)
+}
+
+func handoffPaths(root, markdown string) []string {
+	out := make([]string, 0, memoryJournalPathLimit)
+	seen := make(map[string]bool, memoryJournalPathLimit)
+	for _, field := range strings.Fields(markdown) {
+		token, _, _ := strings.Cut(strings.Trim(field, "`'\",.;:()[]*"), ":")
+		if token == "" || len(token) > handoffPathMaxLen || seen[token] || !filepath.IsLocal(token) {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(token))); err != nil || info.IsDir() {
+			continue
+		}
+		seen[token] = true
+		out = append(out, token)
+		if len(out) >= memoryJournalPathLimit {
+			break
+		}
+	}
+	return out
+}
+
+const (
+	memoryJournalSummaryBytes = 1600
+	memoryJournalPathLimit    = 16
+)

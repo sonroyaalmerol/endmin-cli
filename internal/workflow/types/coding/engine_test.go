@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
 )
 
 func TestExecuteAndCommandDispatch(t *testing.T) {
@@ -659,9 +660,9 @@ func TestDiscoverWorkerKilledAndFailed(t *testing.T) {
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "x", Model: "gemini-4-carbon-medium", RunID: "run-abc12"}, nil)
 	expectResultError(t, adapter.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "x", Model: "gemini-4-hydrogen-low", Stage: "discover"}, nil)
-	expectResultError(t, adapter.ToolResult{}, err, coding.DiscoverModelChoiceText(testkit.TestPrefs()))
+	expectResultError(t, adapter.ToolResult{}, err, workers.DiscoverModelChoiceText(testkit.TestPrefs()))
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "x", Model: "zai/glm-5.3-flash", Stage: "review", RunID: runID}, nil)
-	expectResultError(t, adapter.ToolResult{}, err, coding.DiscoverModelChoiceText(testkit.TestPrefs()))
+	expectResultError(t, adapter.ToolResult{}, err, workers.DiscoverModelChoiceText(testkit.TestPrefs()))
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "x", RunID: "run-abc123", Stage: "review"}, nil)
 	expectResultError(t, adapter.ToolResult{}, err, "cwd.txt")
 }

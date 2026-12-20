@@ -148,7 +148,7 @@ func TestTheLinesOfANewFileCanBeCited(t *testing.T) {
 
 func TestTheReviewerJudgesWhereThePrinciplesMayBeBroken(t *testing.T) {
 	e, marker, calls := verifying(t, spec.OutcomeApprove)
-	e.impl.deps.rules.begin(t.Context(), marker.ID, e.host.Cwd())
+	e.impl.deps.rules.Begin(t.Context(), marker.ID, e.host.Cwd())
 	writeFile(t, e.host.Cwd(), "cache/load.go", "package cache\n\nfunc load() {\n\tdefer func() { recover() }()\n}\n")
 	e.host.AppendEntry(workflow.WorkerReceiptType, map[string]any{"runId": marker.ID, "stage": "implement", "artifact": "report.md", "model": "m"})
 	handOff(t, e, doneHandoff)

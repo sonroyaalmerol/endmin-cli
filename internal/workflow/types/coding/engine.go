@@ -30,13 +30,17 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/access"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	glossarytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/evidence"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/fastbreaker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -129,9 +133,10 @@ type Engine struct {
 	impl     *ImplementWorker
 	verify   verifier
 	ledger   *failover.Ledger
+	evidence *evidence.Recorder
+	fast     *fastbreaker.Breaker
 
 	mu             sync.Mutex
-	fastWindowMu   sync.Mutex
 	scopeMu        sync.Mutex
 	queued         *queuedTask
 	handoffReady   string
@@ -139,7 +144,6 @@ type Engine struct {
 	plansChecked   map[string]bool // by run, see frontendGate
 	baseTools      []string
 	adhoc          map[string]struct{}
-	baselines      map[string]checks.Report
 	scopeTurns     map[string]*scopeTurnState
 	// scopeChecks is the check that runs beside the work, if one does, and
 	// stopScope ends it.
@@ -186,9 +190,48 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		impl:           NewImplementWorker(deps),
 		ledger:         failover.NewLedger(nil),
 		handoffRejects: map[string]int{},
-		baselines:      map[string]checks.Report{},
 	}
 	e.verify = e.reviewHandoff
+	e.evidence = evidence.New(evidence.Config{
+		Store:            deps.Store,
+		AgentDir:         agentDir,
+		Env:              cfg.Env,
+		Emit:             e.emit,
+		EvidenceConfig:   func() spec.EvidenceConfig { return cfg.ModelConfig().EvidenceConfig() },
+		LiveMarker:       e.liveMarker,
+		RunCwd:           e.runCwd,
+		PendingDiff:      e.pendingDiff,
+		CodeGraphOptions: e.codeGraphOptions,
+		InGit:            e.inGit,
+		StageName:        stageName,
+		HasUI:            func() bool { return host != nil && host.HasUI() },
+		Select: func(ctx context.Context, title string, options []string) (string, bool) {
+			return host.Select(ctx, title, options)
+		},
+	})
+	e.fast = fastbreaker.New(fastbreaker.Config{
+		Store:       deps.Store,
+		AgentDir:    agentDir,
+		Env:         cfg.Env,
+		ModelConfig: cfg.ModelConfig,
+		Cwd:         func() string { return e.host.Cwd() },
+		Changes: func(tool string, input map[string]any) bool {
+			return changes(adapter.ToolCallEvent{ToolName: tool, Input: input})
+		},
+		Emit:         e.emit,
+		Notify:       func(level, msg string) { e.host.Notify(level, msg) },
+		LiveMarker:   e.liveMarker,
+		Jump:         e.jumpLocked,
+		SessionID:    func() string { return e.host.SessionID() },
+		Idle:         func() bool { return e.host.IsIdle() },
+		Transition:   e.emitTransition,
+		HandoffReady: e.setHandoffReady,
+		TakeReady:    e.takeHandoffReady,
+		SendAuto:     func() { e.host.SendUserMessage(NextAuto, spec.SendOpts{ExpandTemplates: true}) },
+		Control:      fastBreakerControl,
+		Allowed:      fastBreakerAllowed,
+		StageName:    stageName,
+	})
 	return e
 }
 
@@ -264,7 +307,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolWorkflowCheck:
 		result, err := e.workflowCheck(ctx, params)
 		if marker, ok := e.liveMarker(); ok && err == nil && marker.Stage == workflow.StageExecute {
-			result.Text += openRules(rulesCheckFmt, e.impl.deps.rules.findings(ctx, marker.ID))
+			result.Text += rules.Open(rules.CheckFmt, e.impl.deps.rules.Findings(ctx, marker.ID))
 		}
 		return result, err
 	case ToolWorkflowEvidence:
@@ -752,11 +795,11 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 		{
 			Name:             ToolDiscoverWorkerName,
 			Label:            ToolDiscoverWorkerLabel,
-			Description:      DiscoverWorkerDescription(models),
+			Description:      workers.DiscoverWorkerDescription(models),
 			PromptSnippet:    ToolDiscoverWorkerSnippet,
 			PromptGuidelines: []string{ToolDiscoverWorkerGuidelines, ToolDiscoverWorkerGuideline2, ToolDiscoverWorkerGuideline3},
 			Parameters: schema(schemaDiscoverWorker,
-				ParamDiscoverPromptDesc, DiscoverModelParamDesc(models), ParamDiscoverStageDesc,
+				ParamDiscoverPromptDesc, workers.DiscoverModelParamDesc(models), ParamDiscoverStageDesc,
 				ParamDiscoverRunIDDesc, ParamDiscoverReviewPathsDesc, ParamDiscoverBackgroundDesc,
 			),
 			// It never changes the working tree, so scouts and reviews may
@@ -1158,4 +1201,166 @@ func scopeCallEntry(ev adapter.ToolCallEvent) string {
 		return line
 	}
 	return string(runes[:scopeCallChars])
+}
+
+type FastBreakerData = fastbreaker.FastBreakerData
+
+const (
+	EventFastBreaker         = fastbreaker.EventFastBreaker
+	FastBookkeepingFailedFmt = fastbreaker.FastBookkeepingFailedFmt
+)
+
+func (e *Engine) OnUsage(ctx context.Context, ev adapter.UsageEvent) {
+	marker, live := e.liveMarker()
+	if !live {
+		return
+	}
+	e.scopeTurnUsage(marker)
+	e.fast.OnUsage(ctx, marker, ev)
+}
+
+func fastBreakerControl(tool string) bool {
+	switch tool {
+	case ToolWorkflowControl:
+		return true
+	}
+	return false
+}
+
+func fastBreakerAllowed(tool string) bool {
+	switch tool {
+	case ToolWorkflowHandoff, ToolWorkflowControl:
+		return true
+	}
+	return false
+}
+
+type gate struct {
+	e      *Engine
+	marker spec.Marker
+}
+
+var (
+	research  = access.In(workflow.StageResearch)
+	executing = access.In(workflow.StageExecute)
+)
+
+var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool}
+
+var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.Always},
+	access.Rule[gate]{Tools: []string{ToolWorkflowStart}, Elsewhere: workflow.ErrRunUnderWay},
+	access.Rule[gate]{In: access.Every, Tools: []string{"read", "read_file"}, Check: checkRead},
+	access.Rule[gate]{In: research | executing, Tools: []string{ToolDiscoverWorkerName}, Check: checkScout, Elsewhere: workflow.ErrWorkerResearchOnly},
+	access.Rule[gate]{In: access.Every, Tools: ResearchListTools, Check: checkList},
+	access.Rule[gate]{In: research | executing, Tools: ResearchWebTools},
+	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.GitInspectToolName}},
+	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always, Leaves: executing},
+	access.Rule[gate]{In: executing, Tools: []string{"edit", "write", "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},
+	access.Rule[gate]{In: executing, Tools: []string{"bash", toolloop.GoCheckToolName}, Changes: access.Always},
+	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign, Leaves: executing},
+	access.Rule[gate]{In: access.Every, Tools: []string{glossarytool.Name}, Check: onlyExecuteChanges(glossarytool.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossarytool.Changes, Leaves: executing},
+	access.Rule[gate]{In: access.Every, Tools: append(append([]string{
+		ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolMemoryRead, ToolMemoryWrite, browser.Name,
+	}, codeTools...), append(EveryStage, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowHandoff, ToolWorkflowControl)...)},
+)
+
+func changes(ev adapter.ToolCallEvent) bool {
+	return stageAccess.Changes(access.Call{Tool: ev.ToolName, Input: ev.Input})
+}
+
+func StageTools(stage int) []string { return stageAccess.Offers(stage) }
+
+func (e *Engine) decide(ctx context.Context, marker spec.Marker, ev adapter.ToolCallEvent) (*workflow.Block, map[string]any) {
+	d := stageAccess.Decide(ctx, gate{e: e, marker: marker}, access.Call{Stage: marker.Stage, Tool: ev.ToolName, Input: ev.Input})
+	switch {
+	case d.OK():
+		return nil, d.Input
+	case d.Refused == "" || d.Refused == workflow.ErrPreExecuteToolBlocked:
+		return e.preExecuteBlock(marker, ev.ToolName), nil
+	case workflow.IsRefusal(d.Refused):
+		return &workflow.Block{Block: true, Reason: e.refusal(marker, ev.ToolName, d.Refused)}, nil
+	}
+	return &workflow.Block{Block: true, Reason: d.Refused}, nil
+}
+
+func onlyExecuteChanges(changes func(map[string]any) bool, why string) access.Check[gate] {
+	return func(_ context.Context, _ gate, call access.Call) (string, map[string]any) {
+		if call.Stage != workflow.StageExecute && changes(call.Input) {
+			return why, nil
+		}
+		return "", nil
+	}
+}
+
+func path(input map[string]any) (string, bool) {
+	value, given := input["path"]
+	if !given {
+		return "", true
+	}
+	text, ok := value.(string)
+	return text, ok
+}
+
+func checkRead(_ context.Context, g gate, call access.Call) (string, map[string]any) {
+	if call.Stage == workflow.StageExecute {
+		return "", nil
+	}
+	target, ok := path(call.Input)
+	if !ok {
+		return workflow.ErrPreExecuteToolBlocked, nil
+	}
+	return g.e.store.StageReadProblem(g.e.host.Cwd(), g.marker, target), nil
+}
+
+func checkList(_ context.Context, g gate, call access.Call) (string, map[string]any) {
+	if call.Stage == workflow.StageExecute {
+		return "", nil
+	}
+	target, ok := path(call.Input)
+	if !ok {
+		return workflow.ErrPreExecuteToolBlocked, nil
+	}
+	if call.Stage == workflow.StageResearch {
+		return g.e.store.StageListProblem(g.e.host.Cwd(), g.marker, call.Tool, target), nil
+	}
+	return g.e.store.StageReadProblem(g.e.host.Cwd(), g.marker, target), nil
+}
+
+func checkScout(_ context.Context, g gate, call access.Call) (string, map[string]any) {
+	block, input := bindStageWorker(g.marker, call.Input)
+	if block != nil {
+		return block.Reason, nil
+	}
+	if call.Stage == workflow.StageResearch {
+		return g.e.reserveScoutCall(g.marker.ID), input
+	}
+	return "", input
+}
+
+func checkImplementer(_ context.Context, g gate, call access.Call) (string, map[string]any) {
+	reserve := g.e.reserveImplementCall
+	if call.Tool == ToolRefineWorkerName {
+		reserve = g.e.reserveRefineCall
+	}
+	if reason := reserve(g.marker.ID); reason != "" {
+		return reason, nil
+	}
+	input := cloneInput(call.Input)
+	input["runId"] = g.marker.ID
+	return "", input
+}
+
+func checkWrite(_ context.Context, g gate, call access.Call) (string, map[string]any) {
+	target := ""
+	text, ok := call.Input["path"].(string)
+	if !ok {
+		text, ok = call.Input["file_path"].(string)
+	}
+	if ok {
+		target = workflow.ResolveInput(g.e.host.Cwd(), strings.TrimPrefix(text, "@"))
+	}
+	if strings.HasPrefix(target, g.e.store.RunDir(g.marker.ID)+"/") {
+		return "", nil
+	}
+	return workflow.ErrExecuteDirectWrite, nil
 }

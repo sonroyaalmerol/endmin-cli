@@ -13,6 +13,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 const (
@@ -463,4 +471,101 @@ func randomID() string {
 		b[i] = '-'
 	}
 	return string(b[:])
+}
+
+const (
+	handoverTask   = 1500
+	handoverReport = 3000
+)
+
+func (e *Engine) Handover(context.Context) string {
+	marker, ok := workflow.StageMarker(e.host)
+	if !ok {
+		return ""
+	}
+	state, err := e.store.ReadState(marker.ID)
+	if err != nil {
+		return ""
+	}
+	run := e.store.RunDir(marker.ID)
+	var b base.TextBuffer
+	b.Addf("Coding run %s, in %s. ", marker.ID, run)
+	switch {
+	case state.Completed && !state.Cancelled:
+		b.Add("It was finished.\n")
+	case state.Cancelled:
+		b.Add("It was stopped.\n")
+	default:
+		b.Addf("It was stopped in its %s stage when the user moved on; its files keep what it did.\n", workflow.StageName(state.Stage))
+	}
+	if task, err := e.store.ReadFile(run + "/task.md"); err == nil {
+		b.Addf("Task:\n%s\n", base.Clip(strings.TrimSpace(string(task)), handoverTask))
+	}
+	for stage := workflow.StageExecute; stage >= workflow.StageResearch; stage-- {
+		report, err := e.store.ReadFile(e.store.ArtifactPath(marker.ID, stage))
+		if err != nil {
+			continue
+		}
+		b.Addf("What its %s stage handed on (%s):\n%s\n", workflow.StageName(stage), e.store.ArtifactPath(marker.ID, stage), base.Clip(strings.TrimSpace(string(report)), handoverReport))
+		break
+	}
+	return strings.TrimSpace(b.String())
+}
+
+const TaskName = "coding_task"
+
+const (
+	lentPurpose      = " Small changes to the project's own files that the work needs, such as its Dockerfile or manifests, are made from here too; features are coding work."
+	lentInstructions = "Make the whole change of the task above in the project, then run the checks it names."
+	lentDescription  = "Hand a change of the project's own files to a coding worker: its Dockerfile, manifests or chart in the repository, configuration, or a fix in its code. It edits the working tree, runs the checks you name, and reports Changes and Checks; /undo takes it back."
+)
+
+var lentSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task"],"properties":{"task":{"type":"string","description":"The whole change: what, where, why, and how to check it. The worker sees nothing else."}}}`)
+
+var lentPrompt = prompt.New("coding/lend", "## Changes to the project's code\n\n"+
+	"When the work needs a change in the project's own files, such as its Dockerfile, its manifests or Helm chart in the repository, its configuration or a fix in its code, hand it to {{tool \"coding_task\"}} instead of editing the files yourself. "+
+	"A coding worker makes the change by the rules of the coding workflow and runs the checks you name; /undo takes it back. Give it the whole change and how to check it. "+
+	"For a feature or a larger change, suggest that the user switch to the coding workflow with /switch-workflow coding; what this session did goes along.")
+
+func Lending() *adapter.Lending {
+	return &adapter.Lending{Tool: lent, Prompt: lentPrompt.Text(), Purpose: lentPurpose}
+}
+
+func lent(deps adapter.Deps) adapter.Tool {
+	lentSpec := adapter.ToolSpec{Name: TaskName, Label: "Hand a change of the project to coding", Description: lentDescription, Parameters: lentSchema}
+	return adapter.LazyTool(lentSpec, func() adapter.Tool {
+		runner := deps.Runner
+		if runner == nil {
+			runner = execrun.Runner{Env: deps.Env}
+		}
+		impl := NewImplementWorker(Deps{
+			Host: deps.Host, Runner: runner, Doer: deps.Doer, Registry: deps.Registry, Memory: deps.Memory,
+			Store:   workflow.New(deps.AgentDir, Contracts()),
+			Monitor: worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name),
+			Config: WorkerConfig{
+				Models: deps.Models, Secrets: deps.Secrets, ToModel: deps.ToModel, AgentLoop: deps.AgentLoop,
+				Watch: deps.Watch, Env: deps.Env, Registry: deps.Registry, Memory: deps.Memory, Ask: asker(deps.Host),
+				Metrics: deps.Metrics,
+			},
+		})
+		return adapter.Tool{
+			Spec: lentSpec,
+			Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
+				var args struct {
+					Task string `json:"task"`
+				}
+				if err := json.Unmarshal(params, &args); err != nil || strings.TrimSpace(args.Task) == "" {
+					return adapter.ToolResult{Text: "give the worker the whole change as task", IsError: true}, nil
+				}
+				cwd := deps.Host.Cwd()
+				prompt := ImplementerPrompt(args.Task, NoPlanFile, lentInstructions)
+				for _, advice := range []string{frontend.Scan(cwd).Guidance(args.Task), design.Guidance(args.Task)} {
+					if advice != "" {
+						prompt += "\n\n" + advice
+					}
+				}
+				return impl.pass(ctx, passInput{cwd: cwd, prompt: prompt, brief: args.Task}, adapter.Update(update))
+			},
+		}
+	})
 }

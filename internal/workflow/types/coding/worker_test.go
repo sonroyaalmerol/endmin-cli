@@ -24,6 +24,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/truncate"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -46,32 +48,32 @@ func TestSourcePath(t *testing.T) {
 }
 
 func TestTruncateHead(t *testing.T) {
-	if got := coding.TruncateHead("abc", 10); got.Content != "abc" || got.Truncated {
+	if got := truncate.TruncateHead("abc", 10); got.Content != "abc" || got.Truncated {
 		t.Fatalf("short = %+v", got)
 	}
-	if got := coding.TruncateHead("", 10); got.Content != "" || got.Truncated {
+	if got := truncate.TruncateHead("", 10); got.Content != "" || got.Truncated {
 		t.Fatalf("empty = %+v", got)
 	}
-	if got := coding.TruncateHead("a\nb\n", 10); got.Content != "a\nb\n" || got.Truncated {
+	if got := truncate.TruncateHead("a\nb\n", 10); got.Content != "a\nb\n" || got.Truncated {
 		t.Fatalf("trailing newline kept = %+v", got)
 	}
-	if got := coding.TruncateHead("a\nb\n", 3); got.Content != "a\nb" || !got.Truncated {
+	if got := truncate.TruncateHead("a\nb\n", 3); got.Content != "a\nb" || !got.Truncated {
 		t.Fatalf("trailing newline dropped = %+v", got)
 	}
-	if got := coding.TruncateHead("abcdef\ngh", 5); got.Content != "" || !got.Truncated {
+	if got := truncate.TruncateHead("abcdef\ngh", 5); got.Content != "" || !got.Truncated {
 		t.Fatalf("first line too long = %+v", got)
 	}
-	if got := coding.TruncateHead("ab\ncd\nef", 6); got.Content != "ab\ncd" || !got.Truncated {
+	if got := truncate.TruncateHead("ab\ncd\nef", 6); got.Content != "ab\ncd" || !got.Truncated {
 		t.Fatalf("second line overflows = %+v", got)
 	}
-	if got := coding.TruncateHead("ab\ncd\nef", 8); got.Content != "ab\ncd\nef" || got.Truncated {
+	if got := truncate.TruncateHead("ab\ncd\nef", 8); got.Content != "ab\ncd\nef" || got.Truncated {
 		t.Fatalf("exact fit = %+v", got)
 	}
-	if got := coding.TruncateHead("ab\ncd\ne\n", 7); got.Content != "ab\ncd\ne" || !got.Truncated {
+	if got := truncate.TruncateHead("ab\ncd\ne\n", 7); got.Content != "ab\ncd\ne" || !got.Truncated {
 		t.Fatalf("exact fit without trailing = %+v", got)
 	}
 	many := strings.Repeat("x\n", 2001)
-	if got := coding.TruncateHead(many, 1<<20); got.Content != strings.TrimSuffix(strings.Repeat("x\n", 2000), "\n") || !got.Truncated {
+	if got := truncate.TruncateHead(many, 1<<20); got.Content != strings.TrimSuffix(strings.Repeat("x\n", 2000), "\n") || !got.Truncated {
 		t.Fatalf("line limit = %+v (%d lines)", got, strings.Count(got.Content, "\n")+1)
 	}
 }
@@ -431,7 +433,7 @@ func TestWorkerModelsSkipConfiguredGlobs(t *testing.T) {
 			"zai": {BaseURL: "http://127.0.0.1:1", APIKeyEnv: "TEST_WORKER_MODELS_KEY", Tools: spec.BoolPtr(true)},
 		},
 	}
-	models, err := coding.WorkerModels(context.Background(), cfg, t.TempDir(), nil)
+	models, err := workers.WorkerModels(context.Background(), cfg, t.TempDir(), nil)
 	workerMust(t, err)
 	if want := []spec.Model{{Provider: "zai", ID: "glm-5.4"}}; !reflect.DeepEqual(models, want) {
 		t.Fatalf("models = %+v, want %+v", models, want)
@@ -932,5 +934,191 @@ func TestBlockedOutcomeSkipsTheJudge(t *testing.T) {
 	}
 	if classifier.count() != 0 {
 		t.Fatalf("a blocked outcome routes itself: %d calls", classifier.count())
+	}
+}
+
+func (e *workerEnv) useModels(models spec.ModelConfig) {
+	e.t.Helper()
+	e.useInventory(workerTestPiInventory(), defaultAgyListing, models)
+}
+
+func (e *workerEnv) useInventory(keys []string, agy string, models spec.ModelConfig) {
+	e.t.Helper()
+	e.fake.AvailableFn = workerListModels(keys...)
+	e.set(func() { e.agyListing = agy })
+	if models.Providers == nil {
+		models.Providers = map[string]spec.Provider{}
+	}
+	for _, key := range keys {
+		provider, _, ok := strings.Cut(key, "/")
+		if !ok || provider == "" {
+			continue
+		}
+		if _, exists := models.Providers[provider]; !exists {
+			models.Providers[provider] = spec.Provider{Tools: spec.BoolPtr(true)}
+		}
+	}
+	deps := e.deps(models)
+	e.discover = coding.NewDiscoverWorker(deps)
+	e.impl = coding.NewImplementWorker(deps)
+}
+
+func TestDiscoverWorkerRequestedModelMustBeListed(t *testing.T) {
+	e := workerNewEnv(t)
+	e.useModels(testkit.TestPrefs())
+	ctx := context.Background()
+
+	_, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map", Model: "zai/not-listed"}, nil)
+	expectResultError(t, adapter.ToolResult{}, err, `model "zai/not-listed" is not an available model. Available: Worker models zai/glm-5.3-flash, zai/glm-5.4, ollama-cloud/mimo-v2.6-flash, opencode-go/mimo-v2.6-flash, ollama-cloud/kimi-k2.7-code, or opencode-go/deepseek-v4.1-flash; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium.`)
+	if calls := e.runner.Calls(); len(calls) != 0 {
+		t.Fatalf("a rejected request must dispatch nothing: %+v", calls)
+	}
+
+	e.resetLLM()
+	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map", Model: "glm-5.3-flash"}, nil)
+	workerMust(t, err)
+	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.3-flash"}) {
+		t.Fatalf("scout models = %q", models)
+	}
+	e.useInventory(workerTestPiInventory(), defaultAgyListing+"glm-5.3-flash\tAlso on agy\n", testkit.TestPrefs())
+	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map", Model: "glm-5.3-flash"}, nil)
+	expectResultError(t, adapter.ToolResult{}, err, `model "glm-5.3-flash" matches several available models; name it as provider/id: zai/glm-5.3-flash or antigravity/glm-5.3-flash`)
+}
+
+func TestDiscoverWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
+	e := workerNewEnv(t)
+	e.useInventory([]string{"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"}, "gemini-x\tGemini X\n", spec.ModelConfig{Roles: map[spec.Role][]string{
+		spec.Scout:     {"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"},
+		spec.Reviewer:  {"antigravity/gemini-x", "zai/glm-5.4"},
+		spec.Compactor: {"zai/glm-5.3-flash"},
+	}})
+	e.stagedRun(true)
+	ctx := context.Background()
+
+	scout, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map the architecture"}, nil)
+	workerMust(t, err)
+	if scout.Details["model"] != "ollama-cloud/mimo-v2.6-flash" {
+		t.Fatalf("without scout preferences the first listed worker model runs: %+v", scout)
+	}
+	review, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
+	workerMust(t, err)
+	if review.Details["model"] != "gemini-x" {
+		t.Fatalf("without Antigravity preferences the first listed agy model reviews: %+v", review)
+	}
+
+	e.useInventory(nil, "", spec.ModelConfig{})
+	blocked, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map the architecture"}, nil)
+	workerMust(t, err)
+	if !blocked.IsError || !strings.HasPrefix(blocked.Text, "No scout model is available right now (") {
+		t.Fatalf("empty chain = %+v", blocked)
+	}
+}
+
+func TestImplementWorkerCustomChain(t *testing.T) {
+	e := workerNewEnv(t)
+	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{spec.Implementer: {"zai/glm-5.4", "antigravity/gemini-4-carbon-medium"}}}
+	e.useModels(cfg)
+	store := workflow.New(e.agentDir, coding.Contracts())
+	run := store.RunDir("run-cstm1")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
+	ctx := context.Background()
+
+	e.runner.Reset()
+	done, err := e.impl.Execute(ctx, coding.ImplementParams{Prompt: "Only step 1", RunID: "run-cstm1"}, nil)
+	workerMust(t, err)
+	if done.IsError || done.Details["model"] != "zai/glm-5.4" {
+		t.Fatalf("done = %+v, want the first configured implementer", done)
+	}
+	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.4"}) {
+		t.Fatalf("implementer models = %q", models)
+	}
+
+	e.t.Setenv(spec.APIKeyEnvName("zai"), "")
+	e.runner.Reset()
+	blocked, err := e.impl.Execute(ctx, coding.ImplementParams{Prompt: "Only step 1", RunID: "run-cstm1"}, nil)
+	workerMust(t, err)
+	if blocked.Details["model"] != "antigravity/gemini-4-carbon-medium" {
+		t.Fatalf("blocked = %+v, want the next configured model", blocked)
+	}
+	notes, _ := blocked.Details["notes"].([]string)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "zai/glm-5.4: no API key") {
+		t.Fatalf("notes = %q, want the configured order", notes)
+	}
+	if names := e.runner.Names(); !slices.Contains(names, "agy") {
+		t.Fatalf("commands = %v, want the Gemini implementer after the keyless chain head", names)
+	}
+
+	runner := &Runner{}
+	runner.Handler = func(Call) (adapter.Result, error) {
+		return adapter.Result{Code: 1, Killed: true}, nil
+	}
+	killed, err := coding.RunImplementer(ctx, runner, coding.WorkerConfig{AgentLoop: agentLoop(runner)}, &llm.Client{}, coding.ImplementInput{Key: "antigravity/gemini-x", Prompt: "prompt", Cwd: e.repo, Feed: quietFeed("antigravity/gemini-x")})
+	if !errors.Is(err, context.DeadlineExceeded) || killed.OK {
+		t.Fatalf("a worker that ran out of time: %+v, %v", killed, err)
+	}
+	call, _ := runner.Last()
+	if call.Name != "agy" || !slices.Equal(call.Args[:2], []string{"--model", "gemini-x"}) {
+		t.Fatalf("an Antigravity key runs agy: %q", call.Args)
+	}
+}
+
+func TestImplementWorkerMarksAPassWithNoModel(t *testing.T) {
+	e := workerNewEnv(t)
+	e.useModels(spec.ModelConfig{Roles: map[spec.Role][]string{spec.Implementer: {"zai/glm-5.4"}}})
+	e.t.Setenv(spec.APIKeyEnvName("zai"), "")
+	store := workflow.New(e.agentDir, coding.Contracts())
+	run := store.RunDir("run-nomdl")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
+	res, err := e.impl.Execute(context.Background(), coding.ImplementParams{Prompt: "Only step 1", RunID: "run-nomdl"}, nil)
+	workerMust(t, err)
+	if !res.IsError || res.Details[coding.DetailNoModel] != true {
+		t.Fatalf("res = %+v, want a failed pass marked as finding no model", res)
+	}
+}
+
+func TestARuleBrokenByTheImplementerComesBack(t *testing.T) {
+	testkit.RequireGit(t)
+	e := workerNewEnv(t)
+	e.repo = workerInitRepo(t)
+	e.fake.SetCwd(e.repo)
+	prepareImplementRun(e, "run-rules1")
+	e.runner.Handler = func(call Call) (adapter.Result, error) {
+		if call.Name != "git" {
+			return e.exec(call)
+		}
+		return execrun.Runner{}.Run(t.Context(), call.Name, call.Args, call.Opts, nil)
+	}
+	e.useModels(spec.ModelConfig{Roles: map[spec.Role][]string{spec.Implementer: {"zai/glm-5.4"}}})
+	var results []string
+	e.llmScript = func(index int, request map[string]any) string {
+		if index == 0 {
+			return testkit.LLMToolCall("call_write", "write", `{"path":"retry_rules.go","content":"package a\n\n// TODO: retry\nvar tries = 1\n"}`)
+		}
+		messages, _ := request["messages"].([]any)
+		last, _ := messages[len(messages)-1].(map[string]any)
+		content, _ := last["content"].(string)
+		results = append(results, content)
+		return testkit.LLMSubmit("## Changes\nWrote retry_rules.go.\n\n## Checks\nnone\n", "done")
+	}
+	done, err := e.impl.Execute(t.Context(), coding.ImplementParams{Prompt: "Only step 1", RunID: "run-rules1"}, nil)
+	workerMust(t, err)
+	const finding = "retry_rules.go:3 placeholder"
+	if len(results) != 2 || !strings.Contains(results[0], finding) || !strings.Contains(results[1], finding) {
+		t.Fatalf("the worker read %q, want the finding after its edit and after its first report", results)
+	}
+	if done.IsError || !strings.Contains(done.Text, finding) {
+		t.Fatalf("done = %+v, want the finding for the orchestrator", done)
+	}
+}
+
+func TestImplementersAndThePrimaryKnowTheRules(t *testing.T) {
+	const rule = "**No comments.**"
+	if prompt := coding.ImplementerPrompt("task", "plan", "step"); !strings.Contains(prompt, rule) {
+		t.Fatal("the implementer is not told the rules")
+	}
+	if !strings.Contains(coding.Type().Prompt.String(), rule) {
+		t.Fatal("the primary model is not told the rules")
 	}
 }

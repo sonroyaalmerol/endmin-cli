@@ -3,6 +3,7 @@ package coding
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,12 +13,18 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/evidence"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
 )
 
 const (
@@ -106,7 +113,7 @@ const premiseReturns = 2
 func (e *Engine) principleCandidates(ctx context.Context, runID string) string {
 	var found []codecheck.Finding
 	var named []string
-	for _, f := range e.impl.deps.rules.findings(ctx, runID) {
+	for _, f := range e.impl.deps.rules.Findings(ctx, runID) {
 		if name := f.Principle(); name != "" {
 			found = append(found, f)
 			if !slices.Contains(named, name) {
@@ -245,4 +252,247 @@ func nested(text string) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+const rulesGateFmt = "the change breaks rules for code that are no matter of taste: work left undone, dropped errors, comments, or the user's instructions written into the project; fix it, or name the file under ## " + evidence.DeviationsHeading + " with the reason:\n%s"
+
+func (e *Engine) rulesGate(ctx context.Context, marker spec.Marker, markdown string) []spec.Violation {
+	explained := evidence.SectionBody(markdown, evidence.DeviationsHeading)
+	var open []codecheck.Finding
+	for _, found := range e.impl.deps.rules.Findings(ctx, marker.ID) {
+		if found.Must() && !strings.Contains(explained, found.Path) {
+			open = append(open, found)
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	return []spec.Violation{{Code: ViolationEvidence, Detail: rules.Open(rulesGateFmt, open)}}
+}
+
+type CheckStartedData = evidence.CheckStartedData
+
+type CheckFinishedData = evidence.CheckFinishedData
+
+type EvidenceReportData = evidence.EvidenceReportData
+
+type ReviewLoop = evidence.ReviewLoop
+
+const (
+	EventCheckStarted  = evidence.EventCheckStarted
+	EventCheckFinished = evidence.EventCheckFinished
+	EventEvidence      = evidence.EventEvidence
+
+	ReviewChangeLimit = evidence.ReviewChangeLimit
+	HandoffLimit      = evidence.HandoffLimit
+	ViolationEvidence = evidence.ViolationEvidence
+
+	ErrCheckScope          = evidence.ErrCheckScope
+	ErrProjectChecksDenied = evidence.ErrProjectChecksDenied
+	ErrChecksDisabled      = evidence.ErrChecksDisabled
+	ErrPreExecuteChecks    = evidence.ErrPreExecuteChecks
+	ErrEvidenceStale       = evidence.ErrEvidenceStale
+	ErrEvidencePartial     = evidence.ErrEvidencePartial
+	ErrEvidenceDeviations  = evidence.ErrEvidenceDeviations
+	ErrEvidenceOverride    = evidence.ErrEvidenceOverride
+)
+
+func NewReviewLoop() *ReviewLoop {
+	return evidence.NewReviewLoop()
+}
+
+func AppendReviewEvidence(task, text string) string {
+	return evidence.AppendReviewEvidence(task, text)
+}
+
+func ReviewDiff(ctx context.Context, runner adapter.Runner, cwd string, paths []string) (string, error) {
+	if len(paths) == 0 || len(paths) > evidence.ReviewMaxPaths || slices.ContainsFunc(paths, func(path string) bool { return !SourcePath(path) }) {
+		return "", errors.New(ErrReviewPaths)
+	}
+	return evidence.ReviewDiff(ctx, cwd, paths)
+}
+
+func ReadChangeNote(store workflow.Store, path string) (string, error) {
+	return evidence.ReadChangeNote(store, path)
+}
+
+func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
+	return e.evidence.WorkflowCheck(ctx, raw)
+}
+
+func (e *Engine) workflowEvidence(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
+	return e.evidence.WorkflowEvidence(ctx, raw)
+}
+
+func (e *Engine) reviewEvidenceFor(ctx context.Context, runID string) string {
+	return e.evidence.ReviewEvidenceFor(ctx, runID)
+}
+
+func (e *Engine) evidenceGateEnabled() bool {
+	return e.evidence.GateEnabled()
+}
+
+func (e *Engine) evidenceGateMode() string {
+	return e.evidence.GateMode()
+}
+
+func (e *Engine) evidenceGate(ctx context.Context, marker spec.Marker, markdown string) ([]spec.Violation, error) {
+	return e.evidence.Gate(ctx, marker, markdown)
+}
+
+const ViolationFrontend = spec.ViolationCode("frontend")
+
+func (e *Engine) frontendProject(marker spec.Marker) (frontend.Project, string) {
+	task, err := e.store.ReadFile(filepath.Join(e.store.RunDir(marker.ID), "task.md"))
+	if err != nil {
+		return frontend.Project{}, ""
+	}
+	cwd, err := e.runCwd(marker.ID)
+	if err != nil || strings.TrimSpace(cwd) == "" {
+		return frontend.Project{}, ""
+	}
+	return frontend.Scan(strings.TrimSpace(cwd)), string(task)
+}
+
+func (e *Engine) frontendAdvice(marker spec.Marker) []string {
+	if marker.Stage == workflow.StageExecute {
+		e.look.Seen()
+	}
+	project, task := e.frontendProject(marker)
+	var advice []string
+	for _, text := range []string{project.Guidance(task), design.Guidance(task)} {
+		if text != "" {
+			advice = append(advice, text)
+		}
+	}
+	return advice
+}
+
+func (e *Engine) frontendGate(marker spec.Marker, outcome workflow.Outcome, markdown string) []spec.Violation {
+	switch {
+	case marker.Stage == workflow.StageResearch && outcome == workflow.OutcomeFast:
+		if project, task := e.frontendProject(marker); project.Fresh(task) {
+			return []spec.Violation{{Code: ViolationFrontend, Detail: "New UI or a redesign is not a fast change: its component library has to be designed and planned first. Use outcome advance."}}
+		}
+	case marker.Stage == workflow.StagePlan && outcome == workflow.OutcomeAdvance:
+		if !e.firstAsk(marker.ID) {
+			return nil
+		}
+		project, task := e.frontendProject(marker)
+		if !project.Fresh(task) {
+			return nil
+		}
+		missing := project.Unplanned(markdown)
+		if len(missing) == 0 {
+			return nil
+		}
+		return []spec.Violation{{Code: ViolationFrontend, Detail: "The plan does not say what happens with these components: " + strings.Join(missing, ", ") +
+			". New UI starts with its component library: name each one in the step that builds it, as provided by a library or component that exists, or as not needed with a reason particular to this project."}}
+	case marker.Stage == workflow.StageExecute && outcome == workflow.OutcomeDone:
+		if err := e.look.Check(); err != nil {
+			return []spec.Violation{{Code: ViolationFrontend, Detail: "You review the result, so look at it yourself: " + strings.ReplaceAll(err.Error(), "\n", "; ") + "."}}
+		}
+	}
+	return nil
+}
+
+func (e *Engine) firstAsk(runID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.plansChecked == nil {
+		e.plansChecked = map[string]bool{}
+	}
+	first := !e.plansChecked[runID]
+	e.plansChecked[runID] = true
+	return first
+}
+
+const (
+	UnslopSetting = prosecheck.Setting
+
+	unslopDoneFmt     = "Unslop rewrote %d passages of the run's documents and %d commit messages."
+	unslopLeftFmt     = "Unslop left %d findings in the run's prose:\n%s"
+	unslopErrorFmt    = "Unslop could not finish the rewrite, so some prose has only the fixes that need no judgement: %v"
+	unslopAttribution = "the rewrite of a commit message named a model or tool"
+)
+
+func (e *Engine) unslops() bool {
+	return e.cfg.Setting == nil || e.cfg.Setting(UnslopSetting) != "false"
+}
+
+func (e *Engine) rewriter() prosecheck.Rewrite {
+	if e.cfg.Rewrite == nil {
+		return nil
+	}
+	return e.cfg.Rewrite.Rewrite
+}
+
+func (e *Engine) unslop(ctx context.Context, commits []commit) []commit {
+	if !e.unslops() {
+		return commits
+	}
+	var errs []error
+	var left []prosecheck.Finding
+	passages := 0
+	for _, c := range commits {
+		for _, path := range c.files {
+			r, err := e.reviseFile(ctx, path)
+			errs = append(errs, err)
+			passages += r.Rewritten
+			left = append(left, r.Left...)
+		}
+	}
+	messages := make([]string, len(commits))
+	for i, c := range commits {
+		messages[i] = c.message
+	}
+	revised, r, err := prosecheck.ReviseMessages(ctx, messages, e.rewriter())
+	errs = append(errs, err)
+	left = append(left, r.Left...)
+	for i := range commits {
+		if attribution.MatchString(revised[i]) && !attribution.MatchString(commits[i].message) {
+			errs = append(errs, errors.New(unslopAttribution))
+			r.Rewritten--
+			continue
+		}
+		commits[i].message = revised[i]
+	}
+	if passages+r.Rewritten > 0 {
+		e.host.Notify(spec.LevelInfo, fmt.Sprintf(unslopDoneFmt, passages, r.Rewritten))
+	}
+	if err := errors.Join(errs...); err != nil {
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(unslopErrorFmt, err))
+	} else if len(left) > 0 {
+		e.host.Notify(spec.LevelInfo, fmt.Sprintf(unslopLeftFmt, len(left), prosecheck.List(left)))
+	}
+	return commits
+}
+
+func (e *Engine) reviseFile(ctx context.Context, path string) (prosecheck.Revision, error) {
+	if !prosecheck.Prose(path) {
+		return prosecheck.Revision{}, nil
+	}
+	cwd := e.host.Cwd()
+	full := filepath.Join(cwd, filepath.FromSlash(path))
+	info, err := os.Stat(full)
+	if err != nil || !info.Mode().IsRegular() {
+		return prosecheck.Revision{}, nil
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return prosecheck.Revision{}, err
+	}
+	before, err := git.Open(cwd, git.WithEnv(e.cfg.Env)).FileAt(ctx, "HEAD", path)
+	if err != nil {
+		before = nil
+	}
+	r, err := prosecheck.ReviseFile(ctx, path, string(before), string(data), e.rewriter())
+	text := r.Text
+	if strings.Contains(string(data), "\r\n") {
+		text = strings.ReplaceAll(text, "\n", "\r\n")
+	}
+	if text != string(data) {
+		err = errors.Join(err, fileio.WriteAtomic(full, []byte(text), info.Mode().Perm()))
+	}
+	return r, err
 }

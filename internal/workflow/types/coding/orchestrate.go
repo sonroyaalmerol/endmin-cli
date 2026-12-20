@@ -22,63 +22,41 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/truncate"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 const (
-	reviewTimeout   = 175 * time.Second
-	reviewMaxBuffer = 8 * 1024 * 1024
-	handoffReserve  = 64
-	diagnosticBytes = 1024
-	artifactReserve = HandoffLimit - handoffReserve
-	unmanagedNote   = "02_implement"
-	findingsName    = "findings"
+	reviewTimeout    = 175 * time.Second
+	reviewMaxBuffer  = 8 * 1024 * 1024
+	handoffReserve   = 64
+	diagnosticBytes  = 1024
+	scoutOutputBytes = 8192
+	artifactReserve  = HandoffLimit - handoffReserve
+	unmanagedNote    = "02_implement"
+	findingsName     = "findings"
 )
 
 var errStageAttempt = errors.New("worker stage attempt failed")
 
-type WorkerConfig struct {
-	Models  func() spec.ModelConfig
-	Secrets llm.SecretSource
-	ToModel *modelio.Gate
-	// AgentLoop runs workers on models that come as an agent process.
-	AgentLoop adapter.AgentLoop
-	// Watch records what the implementer changes; see adapter.Deps.
-	Watch func(ctx context.Context, tool string, args json.RawMessage) (done func())
-	// Browser is the session's web browser, which the implementer may use;
-	// nil gives it none.
-	Browser  *browser.Browser
-	Env      []string
-	Registry *agent.BackendRegistry
-	// Ask puts a command of high risk to the user; nil refuses those.
-	Ask guard.Asker
-	// Look notes the UI files the implementer changes, for the review.
-	Look *frontend.Look
-	// Memory is readable persistent memory. The zero value is fine: a worker
-	// then gets no memory tools and no memory slice.
-	Memory *memory.Store
-	// Metrics receives token, tool and failover events of the workers; nil
-	// discards them.
-	Metrics metrics.Recorder
-}
+type WorkerConfig = implement.Config
 
-// ModelConfig is the model config as it is now; empty without Models.
-func (c WorkerConfig) ModelConfig() spec.ModelConfig {
-	if c.Models == nil {
-		return spec.ModelConfig{}
+func modelRef(key string) (spec.ModelRef, error) {
+	provider, id, ok := strings.Cut(key, "/")
+	if !ok || provider == "" || id == "" {
+		return spec.ModelRef{}, fmt.Errorf("%w: %q", llm.ErrInvalidRequest, key)
 	}
-	return c.Models()
+	return spec.ModelRef{Provider: provider, ID: id}, nil
 }
 
 type Deps struct {
@@ -97,7 +75,7 @@ type Deps struct {
 	// delegated pass must never curate memory on its own.
 	Memory *memory.Store
 
-	rules *ruleBook
+	rules *rules.RuleBook
 }
 
 type DiscoverParams struct {
@@ -138,7 +116,7 @@ func (d Deps) withDefaults() Deps {
 		d.Agy = NewAgyCatalog(d.Runner)
 	}
 	if d.rules == nil {
-		d.rules = newRuleBook(d.Runner)
+		d.rules = rules.New(d.Runner)
 	}
 	if d.Loop == nil {
 		d.Loop = NewReviewLoop()
@@ -211,7 +189,7 @@ func (d Deps) registry() *agent.BackendRegistry {
 }
 
 func (d Deps) inventory(ctx context.Context) failover.ModelSet {
-	workerModels, workerErr := WorkerModels(ctx, d.Config.ModelConfig(), d.Store.AgentDir, d.Config.Secrets)
+	workerModels, workerErr := workers.WorkerModels(ctx, d.Config.ModelConfig(), d.Store.AgentDir, d.Config.Secrets)
 	var agy []spec.Model
 	var agyErr error
 	if d.registry().Policy().DisableAntigravity {
@@ -286,13 +264,13 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		}
 		requested = model.Key()
 	}
-	research := researchModel(cfg, requested)
+	research := workers.ResearchModel(cfg, requested)
 	workerRole := spec.Reviewer
 	if stage == string(spec.Scout.Spec().Stage) || stage == "" && (requested != "" && research || requested == "" && len(reviewPaths) == 0) {
 		workerRole = spec.Scout
 	}
 	if stage != "" && requested != "" && (workerRole == spec.Scout) != research {
-		return adapter.ToolResult{}, errors.New(DiscoverModelChoiceText(cfg))
+		return adapter.ToolResult{}, errors.New(workers.DiscoverModelChoiceText(cfg))
 	}
 	if w.isAwaiting(workerRole) {
 		return adapter.ToolResult{}, errors.New(ErrWaitForUser)
@@ -409,7 +387,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		case workerRole == spec.Scout:
 			workerName = WorkerDiscovery
 		case useReviewer:
-			workerName = ReviewerWorkerName(candidate)
+			workerName = workers.ReviewerWorkerName(candidate)
 		}
 		task, err := buildTask()
 		if err != nil {
@@ -572,7 +550,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	case code != 0:
 		diagnostic := firstNonEmpty(stderr, stdout)
 		if stage != "" {
-			diagnostic = TruncateHead(stderr, diagnosticBytes).Content
+			diagnostic = truncate.TruncateHead(stderr, diagnosticBytes).Content
 		}
 		if diagnostic == "" {
 			diagnostic = fmt.Sprintf(ExitedWithCodeFmt, workerName, code)
@@ -642,7 +620,7 @@ func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, 
 			folder = workflow.Stages[workflow.StageExecute].Folder
 		}
 	}
-	bounded := TruncateHead(opts.stdout, artifactReserve)
+	bounded := truncate.TruncateHead(opts.stdout, artifactReserve)
 	content := bounded.Content
 	if bounded.Truncated {
 		content += HandoffTruncNote
@@ -831,7 +809,7 @@ func ScoutSearch(ctx context.Context, cwd, query, path string) (string, error) {
 	if walkErr != nil && !errors.Is(walkErr, errScoutLimit) {
 		return "", walkErr
 	}
-	content := TruncateHead(strings.Join(matches, "\n"), 8192).Content
+	content := truncate.TruncateHead(strings.Join(matches, "\n"), scoutOutputBytes).Content
 	if content == "" {
 		return NoMatchingLines, nil
 	}
@@ -869,7 +847,7 @@ func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, 
 	for i, text := range lines[start:end] {
 		excerpt = append(excerpt, fmt.Sprintf("%s:%d: %s", path, line+i, text))
 	}
-	content := TruncateHead(strings.Join(excerpt, "\n"), 8192).Content
+	content := truncate.TruncateHead(strings.Join(excerpt, "\n"), scoutOutputBytes).Content
 	if content == "" {
 		return NoLinesInRange, nil
 	}
