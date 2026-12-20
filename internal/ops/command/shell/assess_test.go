@@ -270,3 +270,25 @@ func TestAProgramOfPathRunsLikeItsBareName(t *testing.T) {
 		t.Errorf("a program outside PATH and the project is %s, want high", got.Level)
 	}
 }
+
+func TestACommandUnderNohupOrSetsidIsDetached(t *testing.T) {
+	for command, want := range map[string]bool{
+		"nohup npm run dev > log 2>&1 &": true,
+		"setsid -f ./server":             true,
+		"env FOO=1 nohup sleep 9":        true,
+		"go test ./...":                  false,
+		"timeout 5 sleep 1":              false,
+	} {
+		script, err := shell.Parse(shell.Sh, command)
+		if err != nil {
+			t.Fatal(command, err)
+		}
+		detached := false
+		for _, call := range script.Calls {
+			detached = detached || call.Detached
+		}
+		if detached != want {
+			t.Errorf("%q detached = %v, want %v: %+v", command, detached, want, script.Calls)
+		}
+	}
+}

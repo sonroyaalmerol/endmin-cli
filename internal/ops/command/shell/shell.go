@@ -92,6 +92,7 @@ type Call struct {
 	Given bool
 	// Background is set when the script goes on without waiting for it.
 	Background bool
+	Detached   bool
 	Dialect    Dialect
 }
 

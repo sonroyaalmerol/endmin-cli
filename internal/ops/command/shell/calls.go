@@ -61,6 +61,7 @@ func (s *Script) run(call Call, words []Word, in context) error {
 			// The wrapper does something of its own.
 			return s.add(call)
 		}
+		call.Detached = call.Detached || call.Name == "nohup" || call.Name == "setsid"
 		return s.run(call, inner, in)
 	}
 	if err := s.add(call); err != nil {
