@@ -438,3 +438,22 @@ func BenchmarkMessageChunk(b *testing.B) {
 		<-sub.Events()
 	}
 }
+
+func TestASessionRunsAnEntryThatNamesItsModelAndEffort(t *testing.T) {
+	s := &Session{model: "gemini-4-neon", effort: "medium", configs: []acp.ConfigOption{
+		{ID: "model", Options: []acp.ConfigOptionValue{{Value: "gemini-4-neon"}}},
+		{ID: "thought_level", Options: []acp.ConfigOptionValue{{Value: "low"}, {Value: "medium"}}},
+	}}
+	for model, want := range map[string]bool{
+		"gemini-4-neon":        true,
+		"gemini-4-neon:medium": true,
+		"gemini-4-neon-medium": true,
+		"gemini-4-neon:low":    false,
+		"gemini-4-neon-low":    false,
+		"gemini-4-carbon":      false,
+	} {
+		if got := s.Runs(model); got != want {
+			t.Errorf("Runs(%q) = %v, want %v", model, got, want)
+		}
+	}
+}
