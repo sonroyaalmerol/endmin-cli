@@ -736,7 +736,7 @@ func (tx *Tx) Delete(bucket, key string) error {
 }
 
 func (tx *Tx) Scan(bucket, prefix string, fn func(key string, value []byte) error) error {
-	for _, key := range tx.scanKeys(bucket, prefix) {
+	for _, key := range tx.Keys(bucket, prefix) {
 		value, ok := tx.Get(bucket, key)
 		if !ok {
 			if tx.err != nil {
@@ -757,26 +757,36 @@ func (tx *Tx) fail(err error) {
 	}
 }
 
-func (tx *Tx) scanKeys(bucket, prefix string) []string {
-	set := make(map[string]struct{}, len(tx.db.index[bucket]))
-	for key := range tx.db.index[bucket] {
-		if strings.HasPrefix(key, prefix) {
-			set[key] = struct{}{}
+// Keys returns a sorted snapshot including pending writes, without reading values.
+func (tx *Tx) Keys(bucket, prefix string) []string {
+	return tx.matchingKeys(bucket, func(k string) bool { return strings.HasPrefix(k, prefix) })
+}
+
+// RangeKeys returns the keys from start (inclusive) to end (exclusive).
+func (tx *Tx) RangeKeys(bucket, start, end string) []string {
+	return tx.matchingKeys(bucket, func(k string) bool { return k >= start && k < end })
+}
+
+func (tx *Tx) matchingKeys(bucket string, matches func(string) bool) []string {
+	var keys []string
+	index := tx.db.index[bucket]
+	for key := range index {
+		if !matches(key) {
+			continue
 		}
+		if len(tx.ops) > 0 {
+			if op := tx.ops[cacheKey(bucket, key)]; op != nil && op.deleted {
+				continue
+			}
+		}
+		keys = append(keys, key)
 	}
 	for _, op := range tx.ops {
-		if op.bucket != bucket || !strings.HasPrefix(op.key, prefix) {
-			continue
+		if op.bucket == bucket && !op.deleted && matches(op.key) {
+			if _, exists := index[op.key]; !exists {
+				keys = append(keys, op.key)
+			}
 		}
-		if op.deleted {
-			delete(set, op.key)
-			continue
-		}
-		set[op.key] = struct{}{}
-	}
-	keys := make([]string, 0, len(set))
-	for key := range set {
-		keys = append(keys, key)
 	}
 	slices.Sort(keys)
 	return keys

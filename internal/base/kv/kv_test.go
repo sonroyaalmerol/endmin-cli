@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -505,4 +506,34 @@ func TestPendingTailReplayAfterCommit(t *testing.T) {
 	if info.Size() <= 0 {
 		t.Fatalf("file size = %d", info.Size())
 	}
+}
+
+func TestKeySnapshotsIncludePendingChanges(t *testing.T) {
+	db := open(t, filepath.Join(t.TempDir(), "keys.db"))
+	put(t, db, "a", "item1", "1")
+	put(t, db, "a", "item2", "2")
+	update(t, db, func(tx *kv.Tx) error {
+		if err := tx.Delete("a", "item2"); err != nil {
+			return err
+		}
+		for _, key := range []string{"item3", "item1", "other", "item0"} {
+			if err := tx.Put("a", key, []byte("new")); err != nil {
+				return err
+			}
+		}
+		if err := tx.Put("b", "item2", nil); err != nil {
+			return err
+		}
+		keys := tx.Keys("a", "item")
+		if got := tx.RangeKeys("a", "item1", "other"); !slices.Equal(got, []string{"item1", "item3"}) {
+			t.Errorf("range = %q", got)
+		}
+		if err := tx.Delete("a", "item0"); err != nil {
+			return err
+		}
+		if !slices.Equal(keys, []string{"item0", "item1", "item3"}) {
+			t.Errorf("snapshot = %q", keys)
+		}
+		return nil
+	})
 }

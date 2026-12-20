@@ -253,17 +253,21 @@ func (s Store) ReadMetricHistory(since time.Time) ([]metrics.Envelope, error) {
 	from := historyKey(since, 0)
 	var out []metrics.Envelope
 	err := s.db.View(func(tx *kv.Tx) error {
-		return tx.Scan(historyBucket, "", func(key string, value []byte) error {
-			if key < from || key == historyFilled {
-				return nil
+		keys := tx.RangeKeys(historyBucket, from, historyFilled)
+		if len(keys) > 0 {
+			out = make([]metrics.Envelope, 0, len(keys))
+		}
+		for _, key := range keys {
+			value, ok := tx.Get(historyBucket, key)
+			if !ok {
+				break
 			}
 			var envelope metrics.Envelope
-			if json.Unmarshal(value, &envelope) != nil {
-				return nil
+			if json.Unmarshal(value, &envelope) == nil {
+				out = append(out, envelope)
 			}
-			out = append(out, envelope)
-			return nil
-		})
+		}
+		return nil
 	})
 	return out, err
 }
@@ -309,22 +313,25 @@ func (s Store) PruneMetricHistory(before time.Time) (int, error) {
 	until := historyKey(before, 0)
 	removed := 0
 	err := s.db.Update(func(tx *kv.Tx) error {
-		return tx.Scan(historyBucket, "", func(key string, _ []byte) error {
-			if key >= until || key == historyFilled {
-				return nil
+		for _, key := range tx.RangeKeys(historyBucket, "", until) {
+			if err := tx.Delete(historyBucket, key); err != nil {
+				return err
 			}
 			removed++
-			return tx.Delete(historyBucket, key)
-		})
+		}
+		return nil
 	})
 	return removed, err
 }
 
 func (s Store) removeMetrics(runID string) error {
 	return s.db.Update(func(tx *kv.Tx) error {
-		return tx.Scan(metricsBucket, runID+"/", func(key string, _ []byte) error {
-			return tx.Delete(metricsBucket, key)
-		})
+		for _, key := range tx.Keys(metricsBucket, runID+"/") {
+			if err := tx.Delete(metricsBucket, key); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -333,32 +340,25 @@ func (s Store) ListRuns() ([]string, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	entries, err := s.FS.Stored(s.RunsDir())
-	if err != nil {
-		return nil, err
-	}
-	// Stored keys are relative to the VFS root, so the prefix must be too.
 	root, ok := s.FS.Rel(s.RunsDir())
 	if !ok {
 		return nil, nil
 	}
 	prefix := root + "/"
-	seen := map[string]bool{}
 	var out []string
-	for _, entry := range entries {
-		rel, ok := strings.CutPrefix(entry.Path, prefix)
-		if !ok {
-			continue
+	err := s.db.View(func(tx *kv.Tx) error {
+		for _, key := range tx.Keys(VFSBucket, prefix) {
+			id, _, _ := strings.Cut(key[len(prefix):], "/")
+			if len(out) > 0 && id == out[len(out)-1] {
+				continue
+			}
+			if ValidRunID(id) {
+				out = append(out, id)
+			}
 		}
-		id, _, _ := strings.Cut(rel, "/")
-		if !ValidRunID(id) || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, id)
-	}
-	slices.Sort(out)
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 // ReadMetrics returns a run's metrics envelopes in the order they were

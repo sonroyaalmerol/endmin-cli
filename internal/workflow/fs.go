@@ -196,14 +196,7 @@ func (f *VFS) Remove(name string) error {
 			}
 			removed = true
 		}
-		var nested []string
-		err := tx.Scan(VFSBucket, key+"/", func(k string, _ []byte) error {
-			nested = append(nested, k)
-			return nil
-		})
-		if err != nil {
-			return err
-		}
+		nested := tx.Keys(VFSBucket, key+"/")
 		for _, k := range nested {
 			if err := tx.Delete(VFSBucket, k); err != nil {
 				return err
@@ -232,22 +225,18 @@ func (f *VFS) Open(name string) (fs.File, error) {
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
-	info, err := f.statKey(key)
+	node, err := f.lookup(key)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
-	if info.IsDir() {
-		entries, err := f.readDirKey(key)
+	if node.info.IsDir() {
+		entries, err := f.directory(key, node)
 		if err != nil {
 			return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 		}
-		return &dirFile{info: info, entries: entries}, nil
+		return &dirFile{info: node.info, entries: entries}, nil
 	}
-	data, err := f.readKey(key)
-	if err != nil {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
-	}
-	return &file{info: info, data: data}, nil
+	return &file{info: node.info, data: node.data}, nil
 }
 
 func (f *VFS) ReadFile(name string) ([]byte, error) {
@@ -267,7 +256,11 @@ func (f *VFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	if err != nil {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: err}
 	}
-	entries, err := f.readDirKey(key)
+	node, err := f.lookup(key)
+	if err != nil {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: err}
+	}
+	entries, err := f.directory(key, node)
 	if err != nil {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: err}
 	}
@@ -279,11 +272,11 @@ func (f *VFS) Stat(name string) (fs.FileInfo, error) {
 	if err != nil {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: err}
 	}
-	info, err := f.statKey(key)
+	node, err := f.lookup(key)
 	if err != nil {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: err}
 	}
-	return info, nil
+	return node.info, nil
 }
 
 func (f *VFS) Glob(pattern string) ([]string, error) {
@@ -378,57 +371,61 @@ func (f *VFS) readKey(key string) ([]byte, error) {
 	return out, nil
 }
 
-func (f *VFS) statKey(key string) (fs.FileInfo, error) {
+// Keep the lookup result together so Open and ReadDir use one snapshot.
+type vfsNode struct {
+	info     fs.FileInfo
+	data     []byte
+	children map[string]fs.FileInfo
+}
+
+func (f *VFS) lookup(key string) (vfsNode, error) {
 	if key == "" {
-		return newDirInfo("."), nil
+		return vfsNode{info: newDirInfo(".")}, nil
 	}
 	name := path.Base(key)
 	if file, ok := f.overlay.files[key]; ok {
-		return file.info(name), nil
+		return vfsNode{info: file.info(name), data: file.data}, nil
 	}
 	if _, ok := f.overlay.dirs[key]; ok {
-		return newDirInfo(name), nil
+		return vfsNode{info: newDirInfo(name)}, nil
 	}
 	if data, ok := f.synthesize(key); ok {
-		return newFileInfo(name, int64(len(data)), 0o600, time.Time{}), nil
+		return vfsNode{info: newFileInfo(name, int64(len(data)), 0600, time.Time{}), data: data}, nil
 	}
 	var value []byte
 	var found bool
-	err := f.db.View(func(tx *kv.Tx) error {
-		value, found = tx.Get(VFSBucket, key)
-		return nil
-	})
+	err := f.db.View(func(tx *kv.Tx) error { value, found = tx.Get(VFSBucket, key); return nil })
 	if err != nil {
-		return nil, err
+		return vfsNode{}, err
 	}
 	if found {
 		contents, perm, mtime, err := decodeValue(value)
 		if err != nil {
-			return nil, err
+			return vfsNode{}, err
 		}
-		return newFileInfo(name, int64(len(contents)), perm, mtime), nil
+		return vfsNode{info: newFileInfo(name, int64(len(contents)), perm, mtime), data: contents}, nil
 	}
 	children, err := f.children(key)
 	if err != nil {
-		return nil, err
+		return vfsNode{}, err
 	}
-	if len(children) > 0 {
-		return newDirInfo(name), nil
+	if len(children) == 0 {
+		return vfsNode{}, fs.ErrNotExist
 	}
-	return nil, fs.ErrNotExist
+	return vfsNode{info: newDirInfo(name), children: children}, nil
 }
 
-func (f *VFS) readDirKey(key string) ([]fs.DirEntry, error) {
-	info, err := f.statKey(key)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
+func (f *VFS) directory(key string, node vfsNode) ([]fs.DirEntry, error) {
+	if !node.info.IsDir() {
 		return nil, fs.ErrInvalid
 	}
-	children, err := f.children(key)
-	if err != nil {
-		return nil, err
+	children := node.children
+	if children == nil {
+		var err error
+		children, err = f.children(key)
+		if err != nil {
+			return nil, err
+		}
 	}
 	names := slices.Sorted(maps.Keys(children))
 	entries := make([]fs.DirEntry, 0, len(names))
@@ -445,26 +442,30 @@ func (f *VFS) children(key string) (map[string]fs.FileInfo, error) {
 	}
 	out := make(map[string]fs.FileInfo)
 	err := f.db.View(func(tx *kv.Tx) error {
-		return tx.Scan(VFSBucket, prefix, func(k string, value []byte) error {
-			rest := strings.TrimPrefix(k, prefix)
+		for _, k := range tx.Keys(VFSBucket, prefix) {
+			rest := k[len(prefix):]
 			if rest == "" {
-				return nil
+				continue
 			}
 			name, _, nested := strings.Cut(rest, "/")
+			if existing, ok := out[name]; ok && existing.IsDir() {
+				continue
+			}
 			if nested {
 				out[name] = newDirInfo(name)
-				return nil
+				continue
 			}
-			if existing, ok := out[name]; ok && existing.IsDir() {
-				return nil
+			value, ok := tx.Get(VFSBucket, k)
+			if !ok {
+				break
 			}
 			contents, perm, mtime, err := decodeValue(value)
 			if err != nil {
 				return err
 			}
 			out[name] = newFileInfo(name, int64(len(contents)), perm, mtime)
-			return nil
-		})
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -499,7 +500,8 @@ func decodeValue(value []byte) ([]byte, fs.FileMode, time.Time, error) {
 	}
 	perm := fs.FileMode(binary.BigEndian.Uint32(value[:4]))
 	mtime := time.Unix(0, int64(binary.BigEndian.Uint64(value[4:valueHeader])))
-	return bytes.Clone(value[valueHeader:]), perm, mtime, nil
+	// Tx.Get returns a private copy, including for pending writes.
+	return value[valueHeader:], perm, mtime, nil
 }
 
 type fileInfo struct {
