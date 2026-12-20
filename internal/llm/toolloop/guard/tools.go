@@ -17,6 +17,7 @@ const (
 	GlobFiles  = "glob_files"
 	GrepSearch = "grep_search"
 	ReadFile   = "read_file"
+	RunGo      = "run_go"
 
 	Off    = "off"
 	Warn   = "warn"
@@ -142,7 +143,15 @@ func shellGuardTool(call shell.Call) (string, bool) {
 		if hasShellShortFlag(args, 'i') && strings.Contains(strings.Join(args, " "), "inplace") {
 			return EditFile, true
 		}
-	case "python", "python3", "ruby", "node":
+	case "python", "python3":
+		flags := leadingShellFlags(args)
+		if hasShellShortFlag(flags, 'c') || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-c") || hasShellFlag(flags, "-e") {
+			return RunGo, true
+		}
+		if slices.Contains(args, "-") && call.Given {
+			return RunGo, true
+		}
+	case "ruby", "node":
 		flags := leadingShellFlags(args)
 		if hasShellShortFlag(flags, 'c') || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-c") || hasShellFlag(flags, "-e") {
 			return EditFile, true

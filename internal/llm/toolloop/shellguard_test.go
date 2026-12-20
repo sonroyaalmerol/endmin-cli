@@ -32,8 +32,8 @@ func TestShellGuardTable(t *testing.T) {
 		{"ls -R", "glob_files", true},
 		{"sed -i s/a/b/ f", "edit_file", true},
 		{"perl -pi -e 's/a/b/' f", "edit_file", true},
-		{"python3 -c 'print(1)'", "edit_file", true},
-		{"python3 - <<EOF", "write", true},
+		{"python3 -c 'print(1)'", "run_go", true},
+		{"python3 - <<EOF", "run_go", true},
 		{"FOO=1 sudo cat f", "read_file", true},
 		{"git grep x", "", false},
 		{"go test ./... | grep FAIL", "", false},
@@ -250,7 +250,7 @@ func TestShellGuardCommandForms(t *testing.T) {
 		"grep x f":             "grep_search",
 		"ls":                   "",
 		"sudo env cat a":       "read_file",
-		"python -c 'print(1)'": "edit_file",
+		"python -c 'print(1)'": "run_go",
 		"python -":             "",
 	} {
 		notices, _ := guard.Check(guard.Warn, command)
@@ -310,7 +310,7 @@ func TestShellGuardSkipsHeredocBodies(t *testing.T) {
 		t.Fatalf("notices = %v", notices)
 	}
 	notices = guardNotices(t, "python3 - <<EOF\ncat foo\nEOF")
-	if len(notices) != 1 || !strings.Contains(notices[0], "use write instead") {
+	if len(notices) != 1 || !strings.Contains(notices[0], "use run_go instead") {
 		t.Fatalf("notices = %v", notices)
 	}
 	notices = guardNotices(t, "cat > f <<EOF\nls -R\nEOF\nsed -i s/a/b/ f")
@@ -326,8 +326,8 @@ func TestShellGuardIgnoresInterpreterScriptArguments(t *testing.T) {
 		"python3 -m pytest":          "",
 		"ruby script.rb -e 'puts 1'": "",
 		"node app.js -e x":           "",
-		"python3 -c 'print(1)'":      "edit_file",
-		"python3 -B -c 'print(1)'":   "edit_file",
+		"python3 -c 'print(1)'":      "run_go",
+		"python3 -B -c 'print(1)'":   "run_go",
 		"perl -pi -e 's/a/b/' f":     "edit_file",
 		"node -e 'x'":                "edit_file",
 		"python3 x.py":               "",

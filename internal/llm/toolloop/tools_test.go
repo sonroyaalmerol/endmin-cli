@@ -2,6 +2,7 @@ package toolloop_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,10 +13,129 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
+
+func TestMain(m *testing.M) {
+	sandbox.Main()
+	gorun.Main()
+	os.Exit(m.Run())
+}
+
+const writeFileGoCode = `package main
+
+import "os"
+
+func main() {
+	if err := os.WriteFile("out.txt", []byte("hello"), 0o600); err != nil {
+		panic(err)
+	}
+}
+`
+
+type runGoToolInput struct {
+	Code      string   `json:"code"`
+	Args      []string `json:"args,omitempty"`
+	Stdin     string   `json:"stdin,omitempty"`
+	Write     bool     `json:"write,omitempty"`
+	TimeoutMS int      `json:"timeoutMs,omitempty"`
+}
+
+func runGoScript(t *testing.T, workspace string, input runGoToolInput, mutate func(*toolloop.Loop)) (*script, *toolloop.Loop) {
+	t.Helper()
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index == 0 {
+			return toolReply("call_go", toolloop.RunGoToolName, string(encoded))
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	return srv, testLoop(t, hts.URL, workspace, spec.StageDiscover, mutate)
+}
+
+func TestLoopRunGoReadOnlySkipsTheGate(t *testing.T) {
+	workspace := t.TempDir()
+	srv, loop := runGoScript(t, workspace, runGoToolInput{Code: "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello from go\")\n}\n"}, nil)
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	results := toolMessages(t, srv.request(1))
+	if len(results) != 1 || !strings.Contains(results[0], "hello from go") || !strings.Contains(results[0], "exit code: 0") {
+		t.Fatalf("tool results = %v, want read-only stdout and exit code 0 without a gate", results)
+	}
+}
+
+func TestLoopRunGoReadOnlyRefusesFileWrites(t *testing.T) {
+	workspace := t.TempDir()
+	srv, loop := runGoScript(t, workspace, runGoToolInput{Code: writeFileGoCode}, nil)
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	results := toolMessages(t, srv.request(1))
+	if len(results) != 1 || !strings.Contains(results[0], "exit code: 1") {
+		t.Fatalf("tool results = %v, want a failed read-only script", results)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "out.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("out.txt exists after a read-only run: %v", err)
+	}
+}
+
+func TestLoopRunGoWriteRequiresTheGate(t *testing.T) {
+	workspace := t.TempDir()
+	srv, loop := runGoScript(t, workspace, runGoToolInput{Code: "package main\n\nfunc main() {}\n", Write: true}, nil)
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	results := toolMessages(t, srv.request(1))
+	if len(results) != 1 || !strings.Contains(results[0], toolloop.ErrToolNotPermitted.Error()) {
+		t.Fatalf("tool results = %v, want the gate to refuse a write with %q", results, toolloop.ErrToolNotPermitted)
+	}
+}
+
+func TestLoopRunGoWriteHitsTheGateAndWrites(t *testing.T) {
+	workspace := t.TempDir()
+	gated := 0
+	srv, loop := runGoScript(t, workspace, runGoToolInput{Code: writeFileGoCode, Write: true}, func(l *toolloop.Loop) {
+		l.Gate = func(context.Context, llm.ToolCall) error {
+			gated++
+			return nil
+		}
+	})
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if gated != 1 {
+		t.Fatalf("gate calls = %d, want 1", gated)
+	}
+	results := toolMessages(t, srv.request(1))
+	if len(results) != 1 || !strings.Contains(results[0], "exit code: 0") {
+		t.Fatalf("tool results = %v, want a successful write", results)
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, "out.txt"))
+	if err != nil || string(data) != "hello" {
+		t.Fatalf("out.txt = %q, err %v; want hello", data, err)
+	}
+}
+
+func TestLoopRunGoTimeoutReportsTheKill(t *testing.T) {
+	workspace := t.TempDir()
+	srv, loop := runGoScript(t, workspace, runGoToolInput{Code: "package main\n\nfunc main() {\n\tfor {\n\t}\n}\n", TimeoutMS: 500}, nil)
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	results := toolMessages(t, srv.request(1))
+	if len(results) != 1 || !strings.Contains(results[0], "command killed: timeout") {
+		t.Fatalf("tool results = %v, want command killed: timeout", results)
+	}
+}
 
 func TestLoopRunsTheBuiltinTools(t *testing.T) {
 	workspace := t.TempDir()

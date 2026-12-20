@@ -534,7 +534,7 @@ func (l *Loop) execTool(ctx context.Context, tool Tool, call llm.ToolCall) (stri
 			}
 		}
 	}
-	if gatedTool(call.Name) {
+	if gatedTool(call.Name, json.RawMessage(call.Arguments)) {
 		if l.Gate == nil {
 			return "", nil, &toolDeniedError{err: ErrToolNotPermitted}
 		}
@@ -813,7 +813,11 @@ func messageBytes(messages []llm.Message) int {
 	return total
 }
 
-func gatedTool(name string) bool {
+func gatedTool(name string, args json.RawMessage) bool {
+	if name == RunGoToolName {
+		var parsed runGoArgs
+		return DecodeArgs(args, &parsed) == nil && parsed.Write
+	}
 	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == BashToolName || name == GoCheckToolName
 }
 

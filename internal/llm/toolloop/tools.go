@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -40,6 +41,7 @@ const (
 
 	GitInspectToolName = guard.GitInspect
 	GoCheckToolName    = guard.GoCheck
+	RunGoToolName      = guard.RunGo
 
 	defaultGitLogLimit = 20
 	maxGitLogLimit     = 200
@@ -220,6 +222,7 @@ func builtinTools(w workspace) []Tool {
 		gitInspectTool(localTools),
 		goCheckTool(writeTools),
 		goBreakCheckTool(writeTools),
+		runGoTool(writeTools),
 	}
 }
 
@@ -474,6 +477,44 @@ func bashTool(w workspace) Tool {
 				return ClipToolText(strings.Join(notices, "\n") + "\n" + output), nil
 			}
 			return output, nil
+		},
+	}
+}
+
+type runGoArgs struct {
+	Code      string   `json:"code"`
+	Args      []string `json:"args,omitempty"`
+	Stdin     string   `json:"stdin,omitempty"`
+	Write     bool     `json:"write,omitempty"`
+	TimeoutMS int      `json:"timeoutMs"`
+}
+
+func runGoTool(w workspace) Tool {
+	return Tool{
+		Name:        RunGoToolName,
+		Description: "Run a Go script in a confined Yaegi subprocess in the workspace root. The script must be package main with func main. The whole process group is killed on timeout or cancellation, and the output is truncated. The script is read-only unless write is true; args is passed as os.Args[1:] and stdin as os.Stdin. Use it for scripted data processing or transformations instead of python.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code"],"properties":{"code":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"stdin":{"type":"string"},"write":{"type":"boolean","default":false},"timeoutMs":{"type":"integer","minimum":1}}}`),
+		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			var parsed runGoArgs
+			if err := DecodeArgs(args, &parsed); err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(parsed.Code) == "" {
+				return "", errors.New("the code is empty")
+			}
+			timeout := defaultBashTimeout
+			if parsed.TimeoutMS > 0 {
+				timeout = min(time.Duration(parsed.TimeoutMS)*time.Millisecond, maxBashTimeout)
+			}
+			req := gorun.Request{Code: parsed.Code, Args: parsed.Args, Stdin: parsed.Stdin, ReadOnly: !parsed.Write}
+			result, err := gorun.Exec(ctx, w.root, w.env, req, timeout, maxToolTextBytes)
+			if err != nil {
+				return "", err
+			}
+			return bashReport(result), nil
 		},
 	}
 }
