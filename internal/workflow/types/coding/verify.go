@@ -390,7 +390,7 @@ func (e *Engine) frontendGate(marker spec.Marker, outcome workflow.Outcome, mark
 			". New UI starts with its component library: name each one in the step that builds it, as provided by a library or component that exists, or as not needed with a reason particular to this project."}}
 	case marker.Stage == workflow.StageExecute && outcome == workflow.OutcomeDone:
 		if err := e.look.Check(); err != nil {
-			return []spec.Violation{{Code: ViolationFrontend, Detail: "You review the result, so look at it yourself: " + strings.ReplaceAll(err.Error(), "\n", "; ") + "."}}
+			return []spec.Violation{{Code: ViolationFrontend, Detail: "Check the rendered UI in the browser: " + strings.ReplaceAll(err.Error(), "\n", "; ") + "."}}
 		}
 	}
 	return nil

@@ -1,0 +1,93 @@
+package coding
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+)
+
+// reviewPass waits for the independent reviewer before returning control to
+// the orchestrator. Only a reviewer can clear a pending pass across resumes.
+func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed []string, res *adapter.ToolResult, update adapter.Update) error {
+	var prior string
+	_, err := e.store.UpdateState(run, func(s *workflow.State) {
+		prior = s.PassReviewPending
+		s.PassReviewPending = PassReviewWaiting
+	})
+	if err != nil {
+		return err
+	}
+	diff, err := e.runDiff(ctx, run)
+	var verdict spec.Outcome
+	var report string
+	if err == nil {
+		if diff == "" {
+			diff = PassReviewNoDiff
+		}
+		paths, earlier := strings.Join(changed, "\n"), prior
+		if paths == "" {
+			paths = PassReviewNone
+		}
+		if earlier == "" {
+			earlier = PassReviewNone
+		}
+		task := fmt.Sprintf(PassReviewTaskFmt, assignment, paths, earlier)
+		verdict, report, err = e.verify(ctx, run, task, VerifyInput{Pass: true, Handoff: res.Text, Diff: diff}, update)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	pending := ""
+	switch {
+	case err != nil:
+		report = err.Error()
+		pending = PassReviewWaiting
+	case verdict == spec.OutcomeChanges:
+		pending = fmt.Sprintf(PassReviewChangesFmt, ToolImplementWorkerName)
+	case verdict != spec.OutcomeApprove:
+		pending = PassReviewWaiting
+	}
+	if pending != "" {
+		pending += "\n" + base.Head(report, verifyContextBytes)
+		if verdict != spec.OutcomeChanges && prior != "" {
+			pending += "\n" + prior
+		}
+		pending = base.Head(pending, verifyContextBytes)
+		res.Text += "\n\n" + pending
+	} else {
+		res.Text += "\n\n" + PassReviewApproved + "\n" + report
+	}
+	_, err = e.store.UpdateState(run, func(s *workflow.State) { s.PassReviewPending = pending })
+	return err
+}
+
+// markdownVerdict reads the outcome under a review's Verdict heading. It
+// accepts the verdict on the heading line or the next non-empty one, with
+// emphasis or trailing punctuation, since weak models rarely match the format.
+func markdownVerdict(text string) (spec.Outcome, bool) {
+	const trim = " \t#*_`:.-"
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lead := strings.TrimSpace(line)
+		rest, ok := strings.CutPrefix(strings.ToLower(strings.Trim(lead, trim)), "verdict")
+		if !ok || !strings.HasPrefix(lead, "#") && !strings.HasPrefix(lead, "*") {
+			continue
+		}
+		value := strings.Trim(rest, trim)
+		for j := i + 1; value == "" && j < len(lines); j++ {
+			value = strings.ToLower(strings.Trim(lines[j], trim))
+		}
+		word, _, _ := strings.Cut(value, " ")
+		switch verdict := spec.Outcome(strings.Trim(word, trim)); verdict {
+		case spec.OutcomeApprove, spec.OutcomeChanges, spec.OutcomeBlocked:
+			return verdict, true
+		}
+		return "", false
+	}
+	return "", false
+}

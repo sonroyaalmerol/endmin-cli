@@ -107,6 +107,8 @@ Other commands worth knowing:
 
 Small requests are answered directly. Larger ones go through research, design, plan and execute, each in a fresh session, and the result is reviewed and tested before you get it. You can type at any point to steer.
 
+A Reviewer model reads every implementation, fix and refinement pass as soon as it ends. The primary model sends its findings back to the implementer and runs the checks, but never reviews a pass itself, and the run cannot finish as done while findings are open. Pass review never falls back to the primary model, so set a Reviewer model that differs from it.
+
 Before a task counts as done, a Reviewer model that did not write the change checks the whole diff against your task and the plan. When it finds something left, the work goes back with its findings, at most three times; what is still open then is written in the report. Turn it off with the `workflow.verify` setting.
 
 In design, you are asked about the choices that shape the result and that nothing in the project settles: one question at a time, with a recommended answer first. It asks at most eight, never what it can find out by reading, and never the same thing twice in a task. Your answers go into the design, and those that hold beyond the task into memory. With `/afk`, the model takes its own recommendation.

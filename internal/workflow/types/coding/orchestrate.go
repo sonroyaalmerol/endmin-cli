@@ -90,9 +90,9 @@ type DiscoverParams struct {
 	Verify *VerifyInput `json:"-"`
 }
 
-// VerifyInput is an Execute handoff not saved yet and the whole diff of its
-// run, new files included.
+// VerifyInput holds a pass report or final handoff and the run diff, including new files.
 type VerifyInput struct {
+	Pass    bool
 	Handoff string
 	Diff    string
 }
@@ -276,7 +276,15 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		return adapter.ToolResult{}, errors.New(ErrWaitForUser)
 	}
 
-	chain := cfg.ChainFor(workerRole, host.Current())
+	current := host.Current()
+	chain := cfg.ChainFor(workerRole, current)
+	if params.Verify != nil && params.Verify.Pass {
+		primary := current.ModelKey()
+		chain = slices.DeleteFunc(slices.Clone(chain), func(key string) bool { return key == primary })
+		if len(chain) == 0 {
+			return adapter.ToolResult{}, errors.New(ErrPassReviewerSameAsPrimary)
+		}
+	}
 	if requested != "" {
 		chain = lead(requested, chain)
 	}
@@ -419,6 +427,9 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				return failover.With(failover.Unavailable, resolveErr)
 			}
 			if kind == agent.KindACP {
+				if params.Verify != nil {
+					task += ACPVerdictFormat
+				}
 				workerResult, workerErr := b.ExecuteWorker(ctx, agent.WorkerRequest{
 					Model:    ref.ID,
 					Prompt:   task + worker.AgentGuidance(feed, task),
@@ -513,6 +524,11 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	details := map[string]any{"model": modelID, "exitCode": code}
 	if handoff != nil {
 		details["outcome"] = handoff.Outcome
+	} else if params.Verify != nil && code == 0 && !result.Killed && !result.Truncated {
+		// ACP returns Markdown without the API worker's structured outcome.
+		if verdict, ok := markdownVerdict(stdout); ok {
+			details["outcome"] = verdict
+		}
 	}
 	if len(notes) > 0 {
 		details["notes"] = notes

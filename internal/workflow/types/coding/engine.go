@@ -378,12 +378,15 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		}
 		pass := e.watchPass(ctx, p.RunID)
 		res, err := e.impl.Execute(ctx, p, onUpdate)
-		pass.done(ctx)
+		changed := pass.done(ctx)
 		if err == nil && baseline != nil {
 			res.Text += fmt.Sprintf(baselineFailedFmt, baseline)
 		}
 		if err == nil && p.RunID != "" {
 			res.Text += e.checkPlanned(ctx, p.RunID)
+		}
+		if err == nil && !res.IsError {
+			err = e.reviewPass(ctx, p.RunID, p.Prompt, changed, &res, onUpdate)
 		}
 		if calls, ok := e.recordImplementResult(p.RunID, res, err); ok && err == nil {
 			res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)
@@ -404,7 +407,10 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		}
 		pass := e.watchPass(ctx, p.RunID)
 		res, err := e.impl.Refine(ctx, p, onUpdate)
-		pass.done(ctx)
+		changed := pass.done(ctx)
+		if err == nil && !res.IsError {
+			err = e.reviewPass(ctx, p.RunID, RefineInstructions+"\n"+p.Focus, changed, &res, onUpdate)
+		}
 		e.recordImplementResult(p.RunID, res, err)
 		return res, err
 	}

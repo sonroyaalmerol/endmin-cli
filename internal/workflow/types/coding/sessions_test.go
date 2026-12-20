@@ -1784,3 +1784,69 @@ func TestALongTaskIsAcceptedWithANote(t *testing.T) {
 		t.Fatalf("a long task = %+v", res)
 	}
 }
+
+func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4"}
+	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.4", "zai/glm-5.3-flash"}
+	e := newEnvWithModels(t, cfg)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	e.set(func() {
+		e.llmScript = func(_ int, request map[string]any) string {
+			if testkit.LLMStage(request) == "implement" {
+				if err := os.WriteFile(filepath.Join(e.project, "cache.go"), []byte("package retry\n"+strings.Repeat("// cache\n", 80)), 0600); err != nil {
+					t.Error(err)
+				}
+				return testkit.LLMSubmit("## Changes\nAdded cache.go.\n\n## Checks\nRan focused tests.", "done")
+			}
+			return testkit.LLMSubmit("## Verdict\nchanges\n\n## Findings\ncache.go:1 missing key handling.", "changes")
+		}
+	})
+	first, err := e.execute("implement_worker", `{"prompt":"Implement the cache step"}`)
+	must(t, err)
+	if !strings.Contains(first.Text, "missing key handling") || e.readState(id).PassReviewPending == "" {
+		t.Fatalf("first review: %+v", first)
+	}
+	done, err := e.execute("workflow_handoff", `{"markdown":"I approve","outcome":"done"}`)
+	must(t, err)
+	if !done.IsError || !strings.Contains(done.Text, "missing key handling") {
+		t.Fatalf("primary bypassed review: %+v", done)
+	}
+	e.set(func() { e.llmScript = nil })
+	fix, err := e.execute("implement_worker", `{"prompt":"Fix the key handling"}`)
+	must(t, err)
+	if !strings.Contains(fix.Text, "Reviewer approved") || e.readState(id).PassReviewPending != "" {
+		t.Fatalf("fix review: %+v", fix)
+	}
+	refined, err := e.execute("refine_worker", `{}`)
+	must(t, err)
+	if !strings.Contains(refined.Text, "Reviewer approved") {
+		t.Fatalf("refinement review: %+v", refined)
+	}
+	var prompts []string
+	for _, req := range e.llmRequests {
+		if testkit.LLMStage(req) == "review" {
+			if req["model"] != "glm-5.3-flash" {
+				t.Fatalf("review used %v", req["model"])
+			}
+			prompts = append(prompts, fmt.Sprint(req["messages"]))
+		}
+	}
+	if len(prompts) != 3 || !strings.Contains(prompts[0], "Implement the cache step") || !strings.Contains(prompts[0], "+package retry") || !strings.Contains(prompts[0], "Ran focused tests") || !strings.Contains(prompts[1], "missing key handling") {
+		t.Fatalf("review prompts: %v", prompts)
+	}
+}
+
+func TestPassReviewCannotFallBackToPrimary(t *testing.T) {
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.4"}
+	e := newEnvWithModels(t, cfg)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	res, err := e.execute("implement_worker", `{"prompt":"Implement the cache step"}`)
+	must(t, err)
+	if !strings.Contains(res.Text, "distinct from the active primary") || e.readState(id).PassReviewPending == "" {
+		t.Fatalf("pass without independent reviewer: %+v", res)
+	}
+}

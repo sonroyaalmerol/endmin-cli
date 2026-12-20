@@ -536,6 +536,7 @@ type State struct {
 	ImplementCalls    int      `json:"implementCalls,omitempty"`
 	ImplementFailures int      `json:"implementFailures,omitempty"`
 	RefineCalls       int      `json:"refineCalls,omitempty"`
+	PassReviewPending string   `json:"passReviewPending,omitempty"`
 	VerifyReturns     int      `json:"verifyReturns,omitempty"`
 	Completed         bool     `json:"completed,omitempty"`
 	Paused            bool     `json:"paused,omitempty"`

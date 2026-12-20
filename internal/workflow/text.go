@@ -11,7 +11,7 @@ const (
 	StatusKey = "workflow"
 
 	ErrOutcomeInvalid        = "outcome must be exactly one of: advance, fast, done, blocked"
-	ErrExecuteNeedsImplement = "Execute changes go through implement_worker. Delegate the plan to it, then review and verify the result yourself. If no implementation model is available, use outcome blocked."
+	ErrExecuteNeedsImplement = "Execute changes go through implement_worker. Delegate the plan to it, then follow the reviewer worker’s findings and run the checks. If no implementation model is available, use outcome blocked."
 	ErrFastResearchOnly      = "Only Research can use outcome fast. Use advance, done, or blocked as the stage allows."
 	ErrFastDisabled          = "Fast is not allowed in a recovery pass that follows a tripped fast path; use advance."
 	ErrFastTrippedFmt        = "The fast Execute path was stopped; the workflow is returning to %s, so this handoff is not accepted. End the turn, or use workflow_control jump with a brief that lists what was changed and what remains."
@@ -37,7 +37,7 @@ const (
 	ErrJumpNeedsTarget  = "Jump needs a target stage."
 	JumpNeedsBriefFmt   = "Skipping ahead needs a brief: write what %s should rely on (findings, decisions, the plan) so it replaces the skipped handoffs."
 
-	ErrExecuteWorkerReview   = "In Execute you review the implementation yourself; discover_worker is only for quick read-only exploration of committed source here."
+	ErrExecuteWorkerReview   = "In Execute a reviewer worker automatically checks each pass. discover_worker is only for quick read-only exploration of committed source here."
 	ErrWorkerResearchOnly    = "Use the worker only for this run's Research discovery."
 	ErrScoutCapFmt           = "This run already used %d scout passes, the cap for one Research visit. Write the Research handoff from the evidence you have; name any gap in it instead of dispatching another scout."
 	ErrScoutFailCapFmt       = "%d worker dispatches failed this stage. Stop dispatching; hand off with what you have (outcome blocked naming what Research must still establish if evidence is insufficient)."

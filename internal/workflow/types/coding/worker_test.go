@@ -351,7 +351,7 @@ func TestImplementWorker(t *testing.T) {
 	if !strings.HasPrefix(done.Text, "Implementation by antigravity/gemini-4-carbon-medium (0 edits). Report: "+artifact) {
 		t.Fatalf("done text = %q", done.Text)
 	}
-	if !strings.Contains(done.Text, "## Changes\nDone.\n\n## Checks\nnone") || !strings.HasSuffix(done.Text, "\n\nWorking tree:\nM retry.go\n\nVerify before finishing: inspect the diff and run the plan's checks."+coding.ImplementNextHint) {
+	if !strings.Contains(done.Text, "## Changes\nDone.\n\n## Checks\nnone") || !strings.HasSuffix(done.Text, "\n\nWorking tree:\nM retry.go\n\nFollow the reviewer worker’s verdict and run the plan's checks."+coding.ImplementNextHint) {
 		t.Fatalf("done text = %q", done.Text)
 	}
 	content, err := store.ReadFile(artifact)

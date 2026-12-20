@@ -172,7 +172,7 @@ func (e *Engine) watchPass(ctx context.Context, run string) passWatch {
 }
 
 // done adds the files the pass changed to the run's touched note.
-func (w passWatch) done(ctx context.Context) {
+func (w passWatch) done(ctx context.Context) (changed []string) {
 	if w.e == nil {
 		return
 	}
@@ -186,9 +186,16 @@ func (w passWatch) done(ctx context.Context) {
 	}
 	for file, print := range after {
 		if w.before[file] != print {
+			changed = append(changed, file)
 			touched[file] = true
 		}
 	}
+	for file := range w.before {
+		if _, ok := after[file]; !ok {
+			changed = append(changed, file)
+		}
+	}
+	slices.Sort(changed)
 	files := slices.Sorted(maps.Keys(touched))
 	var lines base.TextBuffer
 	for _, file := range files {
@@ -197,6 +204,7 @@ func (w passWatch) done(ctx context.Context) {
 	if _, err := w.e.store.WriteNote(w.run, touchedNote, lines.String()); err != nil {
 		w.e.host.Notify(spec.LevelWarning, strings.TrimSpace(fmt.Sprintf(touchedFailedFmt, err)))
 	}
+	return changed
 }
 
 // touched are the files the run's passes changed, or nil when it has no note.

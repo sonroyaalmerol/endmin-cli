@@ -336,7 +336,7 @@ func TailRunes(text string, n int) string {
 }
 
 const (
-	implementerPromptRole            = "You are the implementation worker for an autonomous coding workflow. An orchestrator reviews your result."
+	implementerPromptRole            = "You are the implementation worker for an autonomous coding workflow. A separate reviewer worker assesses each pass."
 	implementerPromptRules           = "Implement only the scope assigned in the Orchestrator instructions for this pass: edit files, then run the checks that scope names and fix failures you caused. The attached plan is context only: leave unassigned plan steps untouched. Follow the repository's conventions. Do not commit, push, or switch branches unless the task says so. Do not touch unrelated files or revert changes you did not make. Bash already runs in the workspace root, so never prefix a command with cd. Use the project’s native test and benchmark commands. Use bash for benchmarks and profiling, preserving the samples and units. Use project_check for supported checks. List targets with kind list and select the relevant runner in mixed workspaces. Let the host handle missing runners. Do not read a file again after edit_file: the diff it returns is the change. " + TestUsefulnessRule + " " + TestWritingRule
 	implementerPromptTaskFmt         = "Task:\n%s"
 	implementerPromptPlanFmt         = "Plan (context only; implement only the step or fix assigned in Orchestrator instructions below):\n%s"

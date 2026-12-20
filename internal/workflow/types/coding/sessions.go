@@ -1251,6 +1251,9 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 		}
 		return adapter.ToolResult{Text: problem, IsError: true}, nil
 	}
+	if marker.Stage == workflow.StageExecute && outcome == workflow.OutcomeDone && saved.PassReviewPending != "" {
+		return refuse(saved.PassReviewPending)
+	}
 	if problem := e.unfinishedRecovery(ctx, marker, saved, outcome); problem != "" {
 		return refuse(problem)
 	}

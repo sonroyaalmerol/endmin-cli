@@ -206,7 +206,7 @@ func covers(entry, file string) bool {
 // changedLines are the lines each file changed against the last commit; a
 // new file counts all its lines.
 // refineMinLines is the smallest change a separate refinement pass is worth:
-// below it, the orchestrator's own review of the diff covers it.
+// below it, the automatic pass review covers it.
 const refineMinLines = 60
 
 // smallChange says whether the run's change is too small to refine, and how
