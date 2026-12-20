@@ -202,7 +202,13 @@ func output(res remote.Result, err error) string {
 // keepLease holds l until something ends it, with a timer for an after
 // condition.
 func (h *Host) keepLease(l lease.Lease) {
-	defer h.statusChanged()
+	h.keep(l)
+	h.statusChanged()
+}
+
+// keep holds l without telling the frontends, as the host restores it
+// before it can.
+func (h *Host) keep(l lease.Lease) {
 	h.leases.mu.Lock()
 	defer h.leases.mu.Unlock()
 	if h.leases.closed {
@@ -354,7 +360,7 @@ func (h *Host) restoreLeases(items []transcript.Item) {
 	}
 	for _, item := range items {
 		if item.Kind == transcript.LeaseStarted && item.Lease != nil && !ended[item.Lease.ID] {
-			h.keepLease(*item.Lease)
+			h.keep(*item.Lease)
 		}
 	}
 }

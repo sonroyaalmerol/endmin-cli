@@ -199,3 +199,39 @@ func TestLeasesComeBackAndWhatEndedThemMeanwhileEndsThem(t *testing.T) {
 		t.Fatal("closing the conversation left a lease up")
 	}
 }
+
+// A conversation that comes back holds its leases again: one whose holder
+// ended meanwhile stops, and the run in front is told of the one it holds.
+func TestARestoredConversationHoldsItsLeases(t *testing.T) {
+	drivers := fakeWorkflows(t, "build", "ops")
+	ended, endedPath := fileLease(t)
+	held, heldPath := fileLease(t)
+	for _, path := range []string{endedPath, heldPath} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held.StopWhen = "once the tests pass"
+	items := []transcript.Item{
+		{Kind: transcript.Started, Workflow: "build", RunID: "build-1", Text: "add the test"},
+		{Kind: transcript.Started, Workflow: "ops", RunID: "ops-1", By: "build-1", Text: "start postgres"},
+		{Kind: transcript.LeaseStarted, Lease: &lease.Lease{ID: "lease-1", Spec: ended.Resolve("ops-1", "build-1", false), Workflow: "ops", Run: "ops-1", Holder: "ops-1", Started: time.Now()}},
+		{Kind: transcript.LeaseStarted, Lease: &lease.Lease{ID: "lease-2", Spec: held.Resolve("ops-1", "build-1", true), Workflow: "ops", Run: "ops-1", Holder: "build-1", Started: time.Now()}},
+		{Kind: transcript.Ended, Workflow: "ops", RunID: "ops-1", By: "build-1", Outcome: "done", Text: "up"},
+	}
+	f := newFixture(t, func(opts *Options) {
+		atHome(opts)
+		opts.Resume = &HostResume{transcript: items}
+	})
+	if err := f.host.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 5*time.Second, func() bool { _, _, returns, _ := drivers["build"].record(); return len(returns) == 1 && !exists(endedPath) }, "build to carry on and the ended run's lease to stop")
+	_, _, returns, _ := drivers["build"].record()
+	if !exists(heldPath) || !strings.Contains(returns[0].Text(), "lease-2") || !strings.Contains(returns[0].Text(), "once the tests pass") {
+		t.Fatalf("held up %v; return:\n%s", exists(heldPath), returns[0].Text())
+	}
+	if activity := f.host.Activity(); activity.Leases != 1 || len(activity.Stack) != 2 {
+		t.Fatalf("activity = %+v", activity)
+	}
+}
