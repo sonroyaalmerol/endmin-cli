@@ -253,3 +253,20 @@ func BenchmarkAssess(b *testing.B) {
 		})
 	}
 }
+
+func TestAProgramOfPathRunsLikeItsBareName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := filepath.Join(home, "go", "bin")
+	t.Setenv("PATH", "/usr/bin"+string(filepath.ListSeparator)+bin)
+	where := shell.Where{Root: filepath.Join(home, "project")}
+	bare := shell.Assess(shell.Sh, "golangci-lint run ./...", where).Level
+	for _, command := range []string{bin + "/golangci-lint run ./...", "~/go/bin/golangci-lint run ./...", "$HOME/go/bin/golangci-lint run ./..."} {
+		if got := shell.Assess(shell.Sh, command, where); got.Level != bare {
+			t.Errorf("%q is %s, want %s like its bare name: %v", command, got.Level, bare, got.Findings)
+		}
+	}
+	if got := shell.Assess(shell.Sh, filepath.Join(home, "other", "tool")+" run", where); got.Level < risk.High {
+		t.Errorf("a program outside PATH and the project is %s, want high", got.Level)
+	}
+}

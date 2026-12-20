@@ -114,6 +114,21 @@ func (f *folders) resolve(from, name string) (string, bool) {
 	return filepath.Join(from, filepath.FromSlash(slashed)), true
 }
 
+// onPath reports whether dir is a folder of this machine's PATH, whose
+// programs the bare name runs anyway.
+func (f *folders) onPath(dir string) bool {
+	if f.where.Root == "" || !strings.ContainsAny(dir[:1], "/~$") {
+		return false
+	}
+	full, ok := f.resolve(f.where.Root, strings.TrimSuffix(dir, "/"))
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(filepath.SplitList(os.Getenv("PATH")), func(entry string) bool {
+		return filepath.IsAbs(entry) && filepath.Clean(entry) == full
+	})
+}
+
 // of is the most that any meaning of a word puts at stake.
 func (f *folders) of(word Word) place {
 	name := word.Text

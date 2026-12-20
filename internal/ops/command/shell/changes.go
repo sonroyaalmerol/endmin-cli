@@ -196,7 +196,7 @@ func (c Call) changes(at *folders) (risk.Level, string) {
 	if high != "" {
 		return risk.High, high
 	}
-	if c.Path != "" && !strings.HasPrefix(c.Path, "./") && !slices.Contains(systemPaths, c.Path) {
+	if c.Path != "" && !strings.HasPrefix(c.Path, "./") && !slices.Contains(systemPaths, c.Path) && !at.onPath(c.Path) {
 		if at.of(Word{Text: c.Path + c.Name}) > project {
 			return risk.High, "runs " + base.Clip(c.Path+c.Name, clipped) + ", a program from outside of the project"
 		}
