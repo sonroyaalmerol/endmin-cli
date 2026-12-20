@@ -243,6 +243,10 @@ type eventWindow struct {
 	events  []Event
 	storage []Event
 	bytes   int
+	// settled is how many of the oldest events hold no progress, so a sweep
+	// starts after them.
+	settled int
+	drop    []bool
 }
 
 func (w *eventWindow) push(event Event) {
@@ -262,17 +266,105 @@ func (w *eventWindow) push(event Event) {
 	w.trim()
 }
 
+func (w *eventWindow) over() bool {
+	return len(w.events) > historyMaxEvents || w.bytes > historyMaxBytes
+}
+
 func (w *eventWindow) trim() {
 	before := len(w.events)
-	for len(w.events) > 1 && (len(w.events) > historyMaxEvents || w.bytes > historyMaxBytes) {
+	if w.over() {
+		w.sweep()
+	}
+	for len(w.events) > 1 && w.over() {
 		w.bytes -= eventBytes(w.events[0])
 		w.events[0] = Event{}
 		w.events = w.events[1:]
+		w.settled = max(w.settled-1, 0)
 	}
 	if before-len(w.events) > len(w.events) {
 		w.events = slices.Clone(w.events)
 		w.storage = w.events[:cap(w.events)]
 	}
+}
+
+// snapshots are events that each tell a whole state, so a later one makes
+// the earlier ones moot.
+var snapshots = [...]string{"session_status", "usage", "cache_state", "queue_update"}
+
+// sweep drops the progress of finished steps, and snapshots a later one
+// replaces, from all but the newest quarter of the window, so that a
+// tool-heavy run evicts them before it evicts what was said.
+func (w *eventWindow) sweep() {
+	end := len(w.events) - len(w.events)/4
+	if end-w.settled <= len(w.events)/8 {
+		return
+	}
+	var later [len(snapshots)]bool
+	for _, event := range w.events[end:] {
+		if i := slices.Index(snapshots[:], event.Type); i >= 0 {
+			later[i] = true
+		}
+	}
+	w.drop = slices.Grow(w.drop[:0], end-w.settled)[:end-w.settled]
+	drop := w.drop
+	for i := end - 1; i >= w.settled; i-- {
+		event := w.events[i]
+		if j := slices.Index(snapshots[:], event.Type); j >= 0 {
+			drop[i-w.settled] = later[j]
+			later[j] = true
+			continue
+		}
+		drop[i-w.settled] = progress(event)
+	}
+	kept := w.events[:w.settled]
+	for i, event := range w.events[w.settled:end] {
+		if drop[i] {
+			w.bytes -= eventBytes(event)
+			continue
+		}
+		kept = append(kept, event)
+	}
+	tail := copy(w.events[len(kept):], w.events[end:])
+	clear(w.events[len(kept)+tail:])
+	w.events = w.events[:len(kept)+tail]
+	w.settled = len(kept)
+}
+
+// progress is an event that only shows a step underway: a worker's tool
+// call, or a tool call not yet finished. Its outcome comes in a later event.
+func progress(event Event) bool {
+	switch event.Type {
+	case "worker_activity":
+		switch data := event.Data.(type) {
+		case worker.Activity:
+			return !data.Done
+		case cbor.Raw:
+			done, _, ok := storedState(data)
+			return ok && !done
+		}
+	case string(agent.EventToolCallUpdate):
+		var status string
+		switch data := event.Data.(type) {
+		case acp.ToolCallUpdate:
+			status = data.Status
+		case cbor.Raw:
+			_, status, _ = storedState(data)
+		}
+		return status == acp.ToolStatusPending || status == acp.ToolStatusInProgress
+	}
+	return false
+}
+
+// storedState reads whether a stored event's step is done, and its status.
+func storedState(data cbor.Raw) (done bool, status string, ok bool) {
+	var state struct {
+		Done   bool   `json:"done"`
+		Status string `json:"status"`
+	}
+	if cbor.Unmarshal(data, &state) != nil {
+		return false, "", false
+	}
+	return state.Done, state.Status, true
 }
 
 func eventBytes(event Event) int {
