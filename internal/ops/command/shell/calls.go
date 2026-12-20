@@ -14,13 +14,22 @@ import (
 // Programs lists the programs a script runs, each once and in order, without
 // those that need no manual. A script that cannot be read has none.
 func Programs(dialect Dialect, command string) []string {
+	return RequiredManuals(dialect, command, Where{})
+}
+
+// RequiredManuals omits executables invoked by path inside a local workspace.
+func RequiredManuals(dialect Dialect, command string, where Where) []string {
 	script, err := Parse(dialect, command)
 	if err != nil {
 		return nil
 	}
+	at := newFolders(where, script)
 	var programs []string
 	for _, call := range script.Calls {
 		if call.Name == "" || call.Open || strings.HasPrefix(call.Name, "{{") || slices.Contains(trivial, strings.ToLower(call.Name)) || slices.Contains(programs, call.Name) {
+			continue
+		}
+		if at.workspaceProgram(call) {
 			continue
 		}
 		programs = append(programs, call.Name)
@@ -46,6 +55,7 @@ func (s *Script) run(call Call, words []Word, in context) error {
 		return s.add(call)
 	}
 	call.Open = words[0].Open
+	call.Program = words[0].Text
 	call.Name, call.Path = programName(words[0].Text, call.Dialect)
 	call.Args = words[1:]
 	if in.depth > maxDepth {

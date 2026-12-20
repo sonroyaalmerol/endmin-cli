@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
@@ -315,5 +317,59 @@ func TestAFailedStepGetsItsFilesBackFromTheBackup(t *testing.T) {
 	}
 	if got, err := os.ReadFile(conf); err != nil || string(got) != "port=80\n" {
 		t.Fatalf("app.conf = %q, %v; want it as it was before the step", got, err)
+	}
+}
+
+func TestManualExceptionIsLocalAndSpecificToEachExecutable(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "retryctl")
+	outside := filepath.Join(t.TempDir(), "retryctl")
+	for _, p := range []string{file, outside} {
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		target, cmd string
+		allowed     bool
+	}{
+		{"", "./retryctl --help", true}, {"local", file, true},
+		{"", "retryctl", false}, {"", "./retryctl && retryctl", false},
+		{"", "./escape", false}, {"", outside, false}, {"", "./missing", false},
+		{"", "cd /tmp && ./retryctl", false}, {"", "sudo ./retryctl", false},
+		{"web1", file, false},
+	} {
+		t.Run(tc.target+tc.cmd, func(t *testing.T) {
+			host := &targets.Host{Respond: failing()}
+			executor := targets.Executor(host, targets.NewVault(nil))
+			executor.LocalDir = root
+			ui := &approver{choices: []string{reject}}
+			deps := changeplan.Deps{Exec: executor, Approver: ui, Consulted: func(remote.Target, remote.Dialect, string) bool { return false }}
+			result := run(t, deps, changeplan.Plan{Title: "Check program", Steps: []changeplan.Step{{Target: tc.target, Run: tc.cmd, Check: "true"}}})
+			if (len(ui.questions) > 0) != tc.allowed || !tc.allowed && !strings.Contains(result.Text, "manual") {
+				t.Fatalf("questions %v, result %+v", ui.questions, result)
+			}
+		})
+	}
+}
+
+func TestApprovedWorkspaceExecutableRunsWithoutInstallation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a sh executable")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "retryctl"), []byte("#!/bin/sh\nprintf ok > result\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ui := &approver{choices: []string{"Apply it"}}
+	executor := &remote.Executor{Runner: execrun.Runner{}, LocalDir: dir, Vault: targets.NewVault(nil)}
+	deps := changeplan.Deps{Exec: executor, Approver: ui, Consulted: func(remote.Target, remote.Dialect, string) bool { return false }}
+	result := run(t, deps, changeplan.Plan{Title: "Run local program", Steps: []changeplan.Step{{Run: "./retryctl", Check: "test -s result"}}})
+	data, err := os.ReadFile(filepath.Join(dir, "result"))
+	if result.IsError || len(ui.questions) != 1 || err != nil || string(data) != "ok" {
+		t.Fatalf("plan %+v, file %q, error %v", result, data, err)
 	}
 }

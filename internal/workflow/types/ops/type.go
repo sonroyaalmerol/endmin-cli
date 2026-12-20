@@ -101,6 +101,7 @@ func NewExecutor(deps adapter.Deps) *remote.Executor {
 		executor.ControlDir = filepath.Join(deps.AgentDir, "ssh")
 	}
 	if deps.Host != nil {
+		executor.LocalDir = deps.Host.Cwd()
 		executor.Approver = deps.Host
 	}
 	return executor

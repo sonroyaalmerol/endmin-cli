@@ -79,6 +79,7 @@ type Call struct {
 	Open bool
 	// Path is the directory part of the name, if it was given one.
 	Path      string
+	Program   string // original program word, including directory and extension
 	Redirects []Redirect
 	// Elevated is set below sudo and the like.
 	Elevated bool

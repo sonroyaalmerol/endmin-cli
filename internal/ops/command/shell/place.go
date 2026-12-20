@@ -226,3 +226,22 @@ func far(name string) place {
 	}
 	return outside
 }
+
+func (f *folders) workspaceProgram(c Call) bool {
+	if f.where.Root == "" || c.Path == "" || c.Elevated {
+		return false
+	}
+	name := c.Program
+	if !filepath.IsAbs(name) {
+		if f.lost || len(f.at) != 1 || !filepath.IsLocal(name) || strings.Contains(filepath.ToSlash(name), "/../") {
+			return false
+		}
+		name = filepath.Join(f.where.Root, name)
+	}
+	resolved, err := filepath.EvalSymlinks(name)
+	if err != nil || !fspath.Within(f.where.Root, resolved) {
+		return false
+	}
+	info, err := os.Stat(resolved)
+	return err == nil && info.Mode().IsRegular() && (info.Mode().Perm()&0111 != 0 || c.Dialect == PowerShell)
+}

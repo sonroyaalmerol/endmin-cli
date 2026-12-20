@@ -98,8 +98,9 @@ func (r Result) OK() bool { return r.Code == 0 && !r.TimedOut }
 
 // Executor runs commands on targets for one session.
 type Executor struct {
-	Runner command.Runner
-	Vault  secrets.Vault
+	LocalDir string
+	Runner   command.Runner
+	Vault    secrets.Vault
 	// ToModel is what output passes before a tool shortens it. It passes again
 	// on its way out of the host, but by then a string may have been cut.
 	ToModel *modelio.Gate
@@ -257,7 +258,7 @@ func (e *Executor) sudoPrelude(ctx context.Context, target Target, profile Profi
 func (e *Executor) runScript(ctx context.Context, target Target, dialect Dialect, script string, timeout time.Duration) (Result, error) {
 	interpreter := dialect.interpreter()
 	if target.Host == "" {
-		return e.send(ctx, interpreter[0], interpreter[1:], nil, script, timeout)
+		return e.sendFrom(ctx, e.LocalDir, interpreter[0], interpreter[1:], nil, script, timeout)
 	}
 	return e.exchange(ctx, target, strings.Join(interpreter, " "), script, timeout)
 }
@@ -347,8 +348,13 @@ func sudoFunction(password string) string {
 
 // send starts one process with stdin as its input.
 func (e *Executor) send(ctx context.Context, name string, args, env []string, stdin string, timeout time.Duration) (Result, error) {
+	return e.sendFrom(ctx, "", name, args, env, stdin, timeout)
+}
+
+func (e *Executor) sendFrom(ctx context.Context, dir, name string, args, env []string, stdin string, timeout time.Duration) (Result, error) {
 	start := time.Now()
 	out, err := e.Runner.Run(ctx, name, args, command.RunOpts{
+		Cwd:       dir,
 		Env:       env,
 		Stdin:     strings.NewReader(stdin),
 		Timeout:   timeout,

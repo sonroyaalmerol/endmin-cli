@@ -300,8 +300,12 @@ func (a *applier) validate(ctx context.Context, plan Plan) ([]remote.Target, err
 		if a.deps.Consulted == nil {
 			continue
 		}
+		var where shell.Where
+		if target.Host == "" {
+			where.Root = a.deps.Exec.LocalDir
+		}
 		for _, command := range []string{step.Run, step.Check, step.Rollback} {
-			for _, program := range shell.Programs(shell.Dialect(profile.Dialect), command) {
+			for _, program := range shell.RequiredManuals(shell.Dialect(profile.Dialect), command, where) {
 				entry := program + " on " + target.String()
 				if !a.deps.Consulted(target, profile.Dialect, program) && !slices.Contains(unread, entry) {
 					unread = append(unread, entry)
