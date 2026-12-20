@@ -78,6 +78,8 @@ type Config struct {
 	// Metrics receives the token, tool and failover events of every worker;
 	// nil discards them.
 	Metrics metrics.Recorder
+	// Finish hands a run that is over back to home; see adapter.Deps.
+	Finish func(adapter.Finished)
 }
 
 // ModelConfig is the model config as it is now; empty without Models.

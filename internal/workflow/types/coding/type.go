@@ -345,6 +345,7 @@ func Type() adapter.Type {
 		Description: "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops.",
 		Prompt:      prompt.Join(routingPrompt.Text(), codecheck.Rules.Text(), principles.Rules(principles.ForLeads), prosecheck.WriterRules()),
 		Contracts:   Contracts(),
+		Entries:     Entries,
 		Describe:    Describe,
 		Tools:       ExposedToolNames(),
 		ToolSets:    ToolSets,
@@ -369,12 +370,21 @@ func Type() adapter.Type {
 				Memory:    deps.Memory,
 				Events:    deps.Events,
 				Setting:   deps.Setting,
+				Finish:    deps.Finish,
 			}), nil
 		},
 	}
 }
 
 var _ adapter.Driver = (*Engine)(nil)
+
+// Entries are the stages a coding run can start at.
+var Entries = []adapter.Entry{
+	{Name: workflow.Stages[workflow.StageResearch].Name, Description: "facts are missing: find out what the code does and where the change goes"},
+	{Name: workflow.Stages[workflow.StageDesign].Name, Description: "the findings exist and an approach must be chosen"},
+	{Name: workflow.Stages[workflow.StagePlan].Name, Description: "the approach is decided and the steps must be laid out"},
+	{Name: workflow.Stages[workflow.StageExecute].Name, Description: "the change is concrete enough to make now"},
+}
 
 const (
 	fastFiles                = 3

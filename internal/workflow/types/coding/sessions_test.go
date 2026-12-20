@@ -2051,3 +2051,76 @@ func (e *env) reviewSaw(id string, request map[string]any) string {
 	}
 	return saw
 }
+
+func TestGuardrails_StartFromABrief(t *testing.T) {
+	prior := &adapter.Finished{Workflow: "coding", RunID: "run-prior1", Outcome: adapter.OutcomeDone, Report: "## Findings\nSplit the scheduler."}
+	for _, tc := range []struct {
+		entry      string
+		stage      int
+		prior      *adapter.Finished
+		context    string
+		wantSeed   string
+		wantEarly  bool
+		wantErrFmt string
+	}{
+		{entry: "", stage: workflow.StageResearch},
+		{entry: "research", stage: workflow.StageResearch, prior: prior, wantEarly: true},
+		{entry: "design", stage: workflow.StageDesign, prior: prior, context: "Keep the public API.", wantSeed: "## Findings\nSplit the scheduler.\n\nKeep the public API."},
+		{entry: "Plan", stage: workflow.StagePlan, context: "Use a clock interface.", wantSeed: "Use a clock interface."},
+		{entry: "design", wantErrFmt: coding.NeedsContextFmt},
+	} {
+		t.Run(tc.entry, func(t *testing.T) {
+			e := newEnv(t)
+			e.fake.SetIdle(true)
+			err := e.engine.Start(e.ctx, adapter.Brief{Task: startPrompt, Entry: tc.entry, Context: tc.context, Prior: tc.prior})
+			if tc.wantErrFmt != "" {
+				expectError(t, err, fmt.Sprintf(tc.wantErrFmt, "Design"))
+				return
+			}
+			must(t, err)
+			id := e.runID()
+			if marker := e.marker(); marker.ID != id || marker.Stage != tc.stage {
+				t.Fatalf("marker = %+v, want stage %d", marker, tc.stage)
+			}
+			if tc.wantSeed != "" {
+				if got := e.readFile(e.store.ArtifactPath(id, tc.stage-1)); got != tc.wantSeed+"\n" {
+					t.Fatalf("previous handoff = %q, want %q", got, tc.wantSeed)
+				}
+			}
+			_, err = e.store.Stat(filepath.Join(e.store.RunDir(id), workflow.EarlierRunNote))
+			if got := err == nil; got != tc.wantEarly {
+				t.Fatalf("earlier-run note present = %v, want %v", got, tc.wantEarly)
+			}
+		})
+	}
+}
+
+func TestGuardrails_RunHandsBackWhenItEnds(t *testing.T) {
+	t.Run("done", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+		e.handoff("Nothing to change.", "done")
+		e.nextAuto()
+		if len(e.finished) != 1 || e.finished[0].RunID != id || e.finished[0].Outcome != adapter.OutcomeDone || !strings.Contains(e.finished[0].Report, "Nothing to change.") {
+			t.Fatalf("finished = %+v", e.finished)
+		}
+	})
+	t.Run("stopped", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		_, err := e.execute("workflow_control", `{"action":"stop"}`)
+		must(t, err)
+		if len(e.finished) != 1 || e.finished[0].RunID != id || e.finished[0].Outcome != adapter.OutcomeStopped {
+			t.Fatalf("finished = %+v", e.finished)
+		}
+	})
+	t.Run("advancing is not the end", func(t *testing.T) {
+		e := newEnv(t)
+		e.startResearch(startPrompt)
+		e.advanceTo(workflow.StageDesign)
+		if len(e.finished) != 0 {
+			t.Fatalf("a run that goes on must not hand back: %+v", e.finished)
+		}
+	})
+}

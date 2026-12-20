@@ -58,6 +58,7 @@ type env struct {
 	llmOutcome   string
 	llmStatus    int
 	llmScript    func(index int, request map[string]any) string
+	finished     []adapter.Finished
 	llmRequests  []map[string]any
 	selects      []selectCall
 	events       []eventRecord
@@ -116,7 +117,11 @@ func newEnvWith(t *testing.T, models spec.ModelConfig, contracts bool) *env {
 		}
 	})
 	e.memory = mem
-	e.engine = coding.New(e.fake, e.runner, llm.DefaultDoer(), coding.Config{AgentDir: agentDir, AgentLoop: agentLoop(e.runner), Models: e.withLLM(models).Now, Memory: mem, Events: e.captureEvent})
+	e.engine = coding.New(e.fake, e.runner, llm.DefaultDoer(), coding.Config{AgentDir: agentDir, AgentLoop: agentLoop(e.runner), Models: e.withLLM(models).Now, Memory: mem, Events: e.captureEvent, Finish: func(f adapter.Finished) {
+		e.mu.Lock()
+		e.finished = append(e.finished, f)
+		e.mu.Unlock()
+	}})
 	return e
 }
 

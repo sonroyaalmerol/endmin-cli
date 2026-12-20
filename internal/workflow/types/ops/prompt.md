@@ -31,9 +31,9 @@ What outlives a session is in the `<persistent-memory>` block of this prompt: ru
 
 The harness keeps what the user says that should last by itself. Use {{tool "memory_write"}} for what it cannot hear: what you found out about a system that the next session would have to find out again, such as what a host runs, where its configuration is managed, or a trap. Systems are the user's and not a folder's, so write those in scope {{val "memory_write" "scope" "user"}}, one topic for each system. Check what memory says of a system before you rely on it: it may have changed. Never write secrets or progress.
 
-## Reporting
+## Ending
 
-After the work, tell the user in a few lines what was wrong, what changed and what was checked.
+Once the task is done, or cannot be done, end the workflow with {{tool "workflow_finish"}}: outcome {{val "workflow_finish" "outcome" "done"}} or {{val "workflow_finish" "outcome" "blocked"}}, and a report of what was wrong, what changed and what was checked, under Findings, Changes and Next. The conversation then goes back to Endmin, which reads the report. Do not end it while a change plan is still running or the user is still answering.
 
 ## When a host cannot be reached
 

@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -35,6 +36,8 @@ type Options struct {
 	// Handover says what the next workflow needs to know of this one's work;
 	// nil says nothing.
 	Handover func() string
+	// Start opens the session a brief's work runs in; nil cannot start one.
+	Start func(ctx context.Context, brief adapter.Brief) error
 }
 
 // Command is a slash command and the code that runs it.
@@ -137,6 +140,12 @@ func (d *Driver) OnResume(context.Context, adapter.ResumeEvent) bool { return fa
 func (d *Driver) OnSessionStart(context.Context)                     {}
 func (d *Driver) OnSessionReplaced(context.Context, string)          {}
 func (d *Driver) ContainsVirtual(string) bool                        { return false }
+func (d *Driver) Start(ctx context.Context, brief adapter.Brief) error {
+	if d.options.Start == nil {
+		return errors.New("toolkit: this workflow cannot be started with a brief")
+	}
+	return d.options.Start(ctx, brief)
+}
 func (d *Driver) ReadVirtual(path string) ([]byte, error) {
 	return nil, fmt.Errorf("toolkit: no virtual file %s", path)
 }

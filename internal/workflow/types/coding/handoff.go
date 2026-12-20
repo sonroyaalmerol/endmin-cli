@@ -405,6 +405,7 @@ func (e *Engine) haltWorkflow(marker spec.Marker, reason string) error {
 	host := e.host
 	host.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
 	host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyVerdictHaltFmt, reason))
+	e.finish(marker.ID, adapter.OutcomeBlocked)
 	return nil
 }
 

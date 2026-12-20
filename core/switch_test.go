@@ -49,7 +49,8 @@ func (d *opsDriver) OnSessionStart(context.Context) {
 	defer d.mu.Unlock()
 	d.started++
 }
-func (d *opsDriver) OnSessionReplaced(context.Context, string) {}
+func (d *opsDriver) OnSessionReplaced(context.Context, string)  {}
+func (d *opsDriver) Start(context.Context, adapter.Brief) error { return nil }
 func (d *opsDriver) Changed(context.Context, adapter.ToolCallEvent, []string) ([]string, string) {
 	return nil, ""
 }

@@ -82,6 +82,7 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	}
 	done := &journal{}
 	options.Handover = done.text
+	options.Start = starter(deps)
 	return toolkit.NewDriver(build(executor, deps, monitor, done), options)
 }
 
@@ -161,8 +162,32 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		}
 		tools = slices.Insert(tools, 0, handOver)
 	}
-	tools = append(tools, changeplan.Tool(p.plans), p.store, p.secrets, p.makes)
+	tools = append(tools, changeplan.Tool(p.plans), p.store, p.secrets, p.makes, adapter.FinishTool(Name, finisher(deps, done)))
 	return append(tools, memory.Tools(deps.Memory)...)
+}
+
+// finisher hands the session's work back, with what it did to systems after
+// the report.
+func finisher(deps adapter.Deps, done *journal) func(adapter.Finished) {
+	return func(f adapter.Finished) {
+		if done != nil {
+			if text := done.text(); text != "" {
+				f.Report = strings.TrimSpace(f.Report) + "\n\n" + text
+			}
+		}
+		if deps.Finish != nil {
+			deps.Finish(f)
+		}
+	}
+}
+
+// starter opens the session a brief's work runs in, the brief its first
+// message.
+func starter(deps adapter.Deps) func(context.Context, adapter.Brief) error {
+	return func(ctx context.Context, brief adapter.Brief) error {
+		_, err := deps.Host.NewSession(ctx, spec.NewSessionSpec{Send: &spec.SendSpec{Text: brief.Text()}})
+		return err
+	}
 }
 
 // parts are the tools of ops, put together once for a session.

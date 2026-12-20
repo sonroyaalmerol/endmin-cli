@@ -807,22 +807,32 @@ func (e *Engine) cmdWorkflow(ctx context.Context, args string) error {
 		host.Notify(specpkg.LevelWarning, workflow.NotifyStageStillRunning)
 		return nil
 	}
-	if err := host.WaitForIdle(ctx); err != nil {
-		return err
-	}
 	seed := task
 	if context != nil {
 		seed = *context
+	}
+	var prior string
+	if earlier != "" {
+		prior, _ = e.lastHandoff(earlier)
+	}
+	return e.openRun(ctx, task, entry, seed, prior)
+}
+
+// openRun creates a run for task and opens its entry stage. seed is what a
+// later entry builds on; prior is the last handoff of a finished run that a
+// Research entry reads beside the task.
+func (e *Engine) openRun(ctx context.Context, task string, entry int, seed, prior string) error {
+	host := e.host
+	if err := host.WaitForIdle(ctx); err != nil {
+		return err
 	}
 	e.emitTransition(true, workflow.Stages[entry].Label)
 	id, root, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: task, Context: seed, Stage: entry})
 	if err == nil && entry > 0 {
 		err = e.storeBrief(root, seed)
 	}
-	if err == nil && entry == workflow.StageResearch && earlier != "" {
-		if markdown, ok := e.lastHandoff(earlier); ok {
-			_, err = e.store.AppendNote(id, workflow.EarlierRunNote, markdown)
-		}
+	if err == nil && entry == workflow.StageResearch && strings.TrimSpace(prior) != "" {
+		_, err = e.store.AppendNote(id, workflow.EarlierRunNote, prior)
 	}
 	if err != nil {
 		e.endTransition()
@@ -836,6 +846,55 @@ func (e *Engine) cmdWorkflow(ctx context.Context, args string) error {
 		host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyNotStartedFmt, workflow.Stages[entry].Label, root))
 	}
 	return nil
+}
+
+// Start opens a run for brief at its entry stage. A later entry builds on the
+// prior run's report and what the conversation settled; Research reads the
+// prior report beside the task.
+func (e *Engine) Start(ctx context.Context, brief adapter.Brief) error {
+	task := strings.TrimSpace(brief.Task)
+	if task == "" {
+		return errors.New(ErrTaskInvalid)
+	}
+	entry := 0
+	if brief.Entry != "" {
+		idx, ok := workflow.StageIndex(workflow.NormalizeEnum(brief.Entry, true))
+		if !ok {
+			return fmt.Errorf(ErrInvalidStageFmt, brief.Entry)
+		}
+		entry = idx
+	}
+	if _, live := e.liveMarker(); live {
+		return errors.New(ErrStageAlreadyActive)
+	}
+	var prior string
+	if brief.Prior != nil {
+		prior = strings.TrimSpace(brief.Prior.Report)
+	}
+	seed := task
+	if entry > 0 {
+		seed = strings.TrimSpace(strings.Join([]string{prior, strings.TrimSpace(brief.Context)}, "\n\n"))
+		if seed == "" {
+			return fmt.Errorf(NeedsContextFmt, workflow.Stages[entry].Label)
+		}
+	}
+	if entry == workflow.StageExecute && !e.inGit(ctx, e.host.Cwd()) {
+		return errors.New(ErrNoGitHead)
+	}
+	if entry > 0 {
+		prior = ""
+	}
+	return e.openRun(ctx, task, entry, seed, prior)
+}
+
+// finish hands the run back once it is over, with its last handoff as the
+// report.
+func (e *Engine) finish(id string, outcome adapter.Outcome) {
+	if e.cfg.Finish == nil {
+		return
+	}
+	report, _ := e.lastHandoff(id)
+	e.cfg.Finish(adapter.Finished{Workflow: Name, RunID: id, Outcome: outcome, Report: report})
 }
 
 func (e *Engine) cmdWorkflowBegin(ctx context.Context, args string) error {
@@ -1007,6 +1066,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		if marker.Stage == workflow.StageExecute && saved.Outcome == workflow.OutcomeDone {
 			e.commitRun(ctx, marker)
 		}
+		e.finish(marker.ID, adapter.OutcomeDone)
 		return nil
 	case workflow.TransitionEscalate:
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Escalated = true }); err != nil {
@@ -1144,6 +1204,7 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (adap
 			return adapter.ToolResult{}, err
 		}
 		e.releaseStage(marker)
+		e.finish(marker.ID, adapter.OutcomeStopped)
 		return reply(ReplyStopped, false)
 	}
 	if p.Stage == nil || *p.Stage == "" {

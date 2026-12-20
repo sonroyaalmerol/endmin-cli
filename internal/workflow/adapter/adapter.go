@@ -38,6 +38,9 @@ type Type struct {
 	// Description says what the type is for, in a sentence the classifier
 	// reads when it decides whether a request fits another type better.
 	Description string
+	// Entries are where a run of the type can start, the first being the
+	// default; nil is one start.
+	Entries []Entry
 	// Prompt is the routing system prompt every session of this type starts with.
 	Prompt prompt.Text
 	// Contracts is the tree the run store serves to the type's sessions; build
@@ -136,6 +139,9 @@ type Deps struct {
 	Previews preview.ForRun
 	// GitHub is GitHub as the user; nil outside a daemon.
 	GitHub GitHub
+	// Finish ends the workflow and hands the conversation back; a driver
+	// calls it once, when its work is over. Nil hands nothing back.
+	Finish func(Finished)
 }
 
 // ModelConfig is the model config as it is now; empty without Models.
@@ -171,6 +177,8 @@ type Driver interface {
 	OnResume(ctx context.Context, ev ResumeEvent) bool
 	OnSessionStart(ctx context.Context)
 	OnSessionReplaced(ctx context.Context, previous string)
+	// Start begins the work of brief, opening the session it runs in.
+	Start(ctx context.Context, brief Brief) error
 	ContainsVirtual(path string) bool
 	ReadVirtual(path string) ([]byte, error)
 	Describe() Description
@@ -226,6 +234,7 @@ func init() {
 	for alias, kind := range nativeToolNames {
 		prompt.Tools(alias, kind)
 	}
+	prompt.Tools(FinishToolName)
 }
 
 // NativeToolName is the kind of an agent's built-in tool, such as bash for

@@ -121,6 +121,10 @@ func (f *Driver) OnSessionReplaced(ctx context.Context, previous string) {
 	f.Current().OnSessionReplaced(ctx, previous)
 }
 
+func (f *Driver) Start(ctx context.Context, brief adapter.Brief) error {
+	return f.Current().Start(ctx, brief)
+}
+
 func (f *Driver) ContainsVirtual(path string) bool {
 	return f.Current().ContainsVirtual(path)
 }
