@@ -234,6 +234,12 @@ func ReadMeta(dir string) (Meta, error) {
 }
 
 func ReadEvents(dir string) (HistoryRead, error) {
+	return ReadEventsWith(dir, nil)
+}
+
+// ReadEventsWith observes events during the original scan, before the
+// replay window can evict early messages in a tool-heavy run.
+func ReadEventsWith(dir string, observe func(Event)) (HistoryRead, error) {
 	file, err := os.Open(filepath.Join(dir, eventsFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return HistoryRead{}, nil
@@ -267,6 +273,9 @@ func ReadEvents(dir string) (HistoryRead, error) {
 		}
 		if startsActivity(event.Type) {
 			out.LastActive = event.Time
+		}
+		if observe != nil {
+			observe(event)
 		}
 		window.push(event)
 	}

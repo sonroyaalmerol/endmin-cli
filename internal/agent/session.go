@@ -100,6 +100,11 @@ type promptResult struct {
 }
 
 func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
+	// Reject an unsupported resume before filtering a system prompt that
+	// would be discarded and filtered again for the replacement session.
+	if opts.ResumeID != "" && !r.Info().AgentCapabilities.CanResume() {
+		return nil, ErrResumeUnsupported
+	}
 	cwd, err := fspath.Cwd(opts.Cwd)
 	if err != nil {
 		return nil, err
@@ -114,9 +119,6 @@ func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session
 	}
 	var result acp.NewSessionResult
 	if opts.ResumeID != "" {
-		if !r.Info().AgentCapabilities.CanResume() {
-			return nil, ErrResumeUnsupported
-		}
 		resumed, err := r.proc.Agent.ResumeSession(ctx, acp.ResumeSessionParams{
 			SessionID:             opts.ResumeID,
 			Cwd:                   cwd,

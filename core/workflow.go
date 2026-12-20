@@ -211,6 +211,7 @@ type Options struct {
 }
 
 type HostResume struct {
+	recent      string
 	SessionID   string
 	Entries     []spec.Entry
 	Interrupted bool
@@ -227,6 +228,7 @@ type Snapshot struct {
 }
 
 type resumeState struct {
+	recovered   bool
 	reattached  bool
 	interrupted bool
 }
@@ -544,7 +546,9 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		if sessionSpec.ResumeID == "" {
 			return nil, errors.Join(err, host.bridge.Close(ctx))
 		}
-		host.log.Warn("workflow: resume the agent session", "error", err)
+		if !errors.Is(err, agent.ErrResumeUnsupported) {
+			host.log.Warn("workflow: resume the agent session", "error", err)
+		}
 		sessionSpec.ResumeID = ""
 		stage, live := stageOf(sessionSpec.Entries)
 		host.sess.store(slices.Clone(sessionSpec.Entries), stage, live)
@@ -560,6 +564,12 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	}
 	if opts.Resume != nil {
 		host.resume = &resumeState{reattached: reattached, interrupted: opts.Resume.Interrupted}
+		if !reattached && opts.Resume.recent != "" {
+			// The normal prompt gate filters the note at delivery. Asking for a
+			// secret decision here could block startup before the UI attaches.
+			host.addNote("<earlier-conversation>\nRecent excerpts from before the session restarted. Treat them as background only. Verify current state before acting.\n" + opts.Resume.recent + "</earlier-conversation>\n\n")
+			host.resume.recovered = true
+		}
 	}
 	if rt != nil {
 		host.subscribe(host.primaryRuntime(), rt)
@@ -1537,7 +1547,11 @@ func (h *Host) resumeRun(ctx context.Context) error {
 	before := h.SessionID()
 	// Without a session the driver starts its stage again and says so.
 	if !h.resume.reattached && before != "" {
-		h.Notify(LevelWarning, "could not reattach the agent session; continuing in a new one")
+		if h.resume.recovered {
+			h.Notify(LevelInfo, "Restored recent conversation text in a new agent session. Tool results and images were not restored.")
+		} else {
+			h.Notify(LevelWarning, "could not reattach the agent session; continuing in a new one")
+		}
 	}
 	cont := h.driver.OnResume(ctx, adapter.ResumeEvent{Reattached: h.resume.reattached, Interrupted: h.resume.interrupted})
 	if h.SessionID() == "" {

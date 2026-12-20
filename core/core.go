@@ -31,10 +31,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -518,6 +518,9 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		ToModel:       c.opts.toModel,
 		Metrics:       c.metrics,
 		Pricing:       c.opts.pricing,
+	}
+	if restore != nil {
+		hostOpts.Resume.recent = restore.recent
 	}
 	hostOpts.GitHub = c.opts.gitHub
 	hostOpts.Accounts = c.Accounts()
@@ -1463,7 +1466,7 @@ func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	history, err := runs.ReadEvents(dir)
+	history, recent, err := readForRestore(dir, meta.Info.Text)
 	if err != nil {
 		return nil, err
 	}
@@ -1483,7 +1486,7 @@ func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
 			WorkflowType: cp.WorkflowType,
 		},
 	}
-	return c.startRun(ctx, task, &restoring{meta: meta, history: history})
+	return c.startRun(ctx, task, &restoring{meta: meta, history: history, recent: recent})
 }
 
 func (c *Core) RestoreLive(ctx context.Context) ([]*Run, error) {
@@ -1521,6 +1524,7 @@ func (c *Core) ForgetRun(id string) error {
 type restoring struct {
 	meta    runs.Meta
 	history runs.HistoryRead
+	recent  string
 }
 
 func (c *Core) tidyKeptRuns(now time.Time, keep time.Duration) (int, error) {
