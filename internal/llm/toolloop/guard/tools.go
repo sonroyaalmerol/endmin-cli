@@ -76,7 +76,7 @@ func clipShellSegment(text string) string {
 	if len(runes) <= maxShellGuardSegment {
 		return text
 	}
-	return string(runes[:maxShellGuardSegment])
+	return string(runes[:maxShellGuardSegment]) + "…"
 }
 
 // writesFile says whether a call sends its output to a file.

@@ -152,8 +152,8 @@ func TestShellGuardModes(t *testing.T) {
 	if start < 0 || end <= start {
 		t.Fatalf("notice = %q", notices[0])
 	}
-	if count := len([]rune(notices[0][start+1 : end])); count != 80 {
-		t.Fatalf("segment length = %d, want 80", count)
+	if segment := []rune(notices[0][start+1 : end]); len(segment) != 81 || segment[80] != '…' {
+		t.Fatalf("segment = %q, want 80 runes and a mark of the cut", string(segment))
 	}
 }
 
