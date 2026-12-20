@@ -10,6 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
@@ -38,7 +39,7 @@ func (k *kit) manual() toolkit.Tool {
 			Label:         "Read a command's manual",
 			Description: "Read the manual of a command as installed on a target: man, --help or git help on Unix-like hosts, Get-Help or /? on Windows. " +
 				"Versions differ between hosts, so look up every flag and subcommand you are not certain of on that target before using it; " +
-				"change_plan refuses steps whose programs were not looked up on their target, except local workspace executables invoked by path. Give topic to get only the lines about a flag or word.",
+				changeplan.Name + " refuses steps whose programs were not looked up on their target, except local workspace executables invoked by path. Give topic to get only the lines about a flag or word.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{` + targetProperty + `,` +
 				`"command":{"type":"string","description":"The program and up to two subcommands, such as \"ss\", \"kubectl rollout\" or \"Get-Service\""},` +
 				`"topic":{"type":"string","description":"A flag or word to find, such as --since or restart"}}}`),
