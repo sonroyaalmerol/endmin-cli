@@ -849,3 +849,12 @@ func TestAUsedUpAllowanceIsProbedHourlyEvenAsText(t *testing.T) {
 		t.Fatalf("cooldown of a burst limit = %v, want the ledger default", got)
 	}
 }
+
+func TestARunawayReplyMovesOnToTheNextModel(t *testing.T) {
+	if got := failover.Classify(fmt.Errorf("review: %w", llm.ErrResponseTooLarge)); got != failover.Provider {
+		t.Fatalf("classify = %v, want provider", got)
+	}
+	if got := failover.ClassifyText("failed: " + llm.ErrResponseTooLarge.Error()); got != failover.Provider {
+		t.Fatalf("classify text = %v, want provider", got)
+	}
+}

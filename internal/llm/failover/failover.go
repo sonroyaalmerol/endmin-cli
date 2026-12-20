@@ -54,7 +54,10 @@ var (
 	rejectTextRe        = regexp.MustCompile(`(?i)\bmodel not found\b|\bmodel (?:is )?unavailable\b|\bmodel .* not (?:found|supported|available)\b|\bnot available on\b[^\n]*\bplan\b`)
 	requestRejectTextRe = regexp.MustCompile(`(?i)\bcontext length\b|\bmaximum context length\b|\bcontext_length_exceeded\b|\bmax[ _-]tokens\b|\binvalid[_ ]params\b|\bdoes not support\b|\bunsupported\b`)
 	contextOverflowRE   = regexp.MustCompile(`(?i)context[_ ]length[_ ]exceeded|\bmaximum context length\b|\bcontext length\b|\bprompt (?:is too long|too long)\b|\btoo many (?:input )?tokens\b|\bexceeds? the (?:model'?s? )?(?:maximum )?context\b`)
-	overloadTextRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded?\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b|\btimed? ?out\b|\bconnection (?:closed|refused|reset)\b`)
+	// runawayTextRe is a reply that ran on without end, as a model caught in
+	// a loop writes; another model may well answer.
+	runawayTextRe  = regexp.MustCompile(`(?i)\bresponse is larger than\b`)
+	overloadTextRe = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded?\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b|\btimed? ?out\b|\bconnection (?:closed|refused|reset)\b`)
 )
 
 func Classify(err error) Kind {
@@ -68,7 +71,7 @@ func Classify(err error) Kind {
 	switch {
 	case errors.Is(err, llm.ErrNoKey):
 		return NoKey
-	case errors.Is(err, llm.ErrStreamIdle), errors.Is(err, llm.ErrStreamIncomplete):
+	case errors.Is(err, llm.ErrStreamIdle), errors.Is(err, llm.ErrStreamIncomplete), errors.Is(err, llm.ErrResponseTooLarge):
 		return Provider
 	case errors.Is(err, llm.ErrAuth):
 		return Auth
@@ -111,7 +114,7 @@ func ClassifyText(text string) Kind {
 		return Rejected
 	case requestRejectTextRe.MatchString(text):
 		return RequestRejected
-	case overloadTextRe.MatchString(text):
+	case overloadTextRe.MatchString(text), runawayTextRe.MatchString(text):
 		return Provider
 	case availabilityFailureRe.MatchString(text):
 		return Provider
