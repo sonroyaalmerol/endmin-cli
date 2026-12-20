@@ -812,6 +812,12 @@ const maxCacheBreakpoints = 4
 
 func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
 	out := wireRequest{Model: req.Model}
+	if len(req.Messages) > 0 {
+		out.Messages = make([]wireMessage, 0, len(req.Messages))
+	}
+	if len(req.Tools) > 0 {
+		out.Tools = make([]wireTool, 0, len(req.Tools))
+	}
 	// reasoning_effort is an OpenAI-family field: a custom or third-party
 	// endpoint that does not document it rejects the whole request.
 	if compat.supportsReasoningEffort {
@@ -882,7 +888,10 @@ func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
 			Name:       message.Name,
 		}
 		if compat.returnsReasoning && message.Role == "assistant" {
-			wire.ReasoningContent = &message.Reasoning
+			wire.ReasoningContent = &req.Messages[i].Reasoning
+		}
+		if len(message.ToolCalls) > 0 {
+			wire.ToolCalls = make([]wireToolCall, 0, len(message.ToolCalls))
 		}
 		for _, call := range message.ToolCalls {
 			wire.ToolCalls = append(wire.ToolCalls, wireToolCall{
@@ -1415,6 +1424,13 @@ func (w *appendWriter) Write(p []byte) (int, error) {
 // cost.
 func encodeRequest(v any, req ChatRequest) ([]byte, error) {
 	size := 1024
+	if wire, ok := v.(wireRequest); ok {
+		for _, m := range wire.Messages {
+			if m.ReasoningContent != nil {
+				size += len(*m.ReasoningContent)
+			}
+		}
+	}
 	for _, message := range req.Messages {
 		size += len(message.Content) + 64
 		for _, call := range message.ToolCalls {
