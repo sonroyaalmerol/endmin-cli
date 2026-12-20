@@ -248,7 +248,7 @@ func (f *folders) workspaceProgram(c Call) bool {
 
 // ReferencesSettings checks literal arguments and redirects from each possible working directory.
 func (s *Script) ReferencesSettings(where Where, agentDir string) bool {
-	file := filepath.Join(agentDir, "settings.db")
+	file := filepath.Join(fspath.ResolveLenient(agentDir), "settings.db")
 	at := newFolders(where, s)
 	matches := func(arg string) bool {
 		if strings.HasPrefix(arg, "-") {
