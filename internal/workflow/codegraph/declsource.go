@@ -44,7 +44,7 @@ func DeclSource(root string, decl Decl) (string, error) {
 			out = append(out, fmt.Sprintf("[%d more lines omitted; read them with read_file offset %d]", end-line+1, line))
 			break
 		}
-		out = append(out, fmt.Sprintf("%6d\t%s", line, strings.TrimSuffix(lines[line-1], "\r")))
+		out = append(out, fmt.Sprintf("%d\t%s", line, strings.TrimSuffix(lines[line-1], "\r")))
 	}
 	return strings.Join(out, "\n") + "\n", nil
 }

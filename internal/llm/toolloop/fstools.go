@@ -936,7 +936,26 @@ func readText(ctx context.Context, w workspace, parsed readFileArgs) (string, er
 		}
 		return "", errors.Join(err, closeErr)
 	}
-	text, readErr := readFileContent(file, info.Size(), parsed)
+	// The edit ledger must see the same bytes as the reader, even if a
+	// formatter replaces the path while this descriptor is open.
+	var reader io.Reader = file
+	var snapshot []byte
+	ledger := edit.From(ctx)
+	if ledger != nil && info.Mode().IsRegular() && info.Size() >= 0 && info.Size() <= edit.MaxVersionBytes {
+		data := make([]byte, info.Size()+1)
+		n, err := io.ReadFull(file, data)
+		switch err {
+		case io.EOF, io.ErrUnexpectedEOF:
+			snapshot = data[:n]
+			reader = bytes.NewReader(snapshot)
+		case nil:
+			// The file grew. Stream the rest without keeping an unbounded version.
+			reader = io.MultiReader(bytes.NewReader(data), file)
+		default:
+			return "", errors.Join(err, file.Close())
+		}
+	}
+	text, readErr := readFileContent(reader, info.Size(), parsed)
 	closeErr := file.Close()
 	if readErr != nil {
 		return "", readErr
@@ -944,7 +963,9 @@ func readText(ctx context.Context, w workspace, parsed readFileArgs) (string, er
 	if closeErr != nil {
 		return "", closeErr
 	}
-	edit.From(ctx).NoteFile(resolved)
+	if snapshot != nil {
+		ledger.Note(resolved, borrow.Own(snapshot))
+	}
 	return text, nil
 }
 

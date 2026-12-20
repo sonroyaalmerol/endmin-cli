@@ -17,7 +17,7 @@ func TestDeclSourceReturnsOnlyTheDeclarationNumberedLikeReadFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "     3\tfunc Retry(n int) int {\n     4\t\treturn n\n     5\t}\n"
+	want := "3\tfunc Retry(n int) int {\n4\t\treturn n\n5\t}\n"
 	if got != want {
 		t.Fatalf("DeclSource = %q, want lines 3-5 only, numbered like read_file: %q", got, want)
 	}

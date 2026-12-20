@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 )
 
 var grepSearchSink string
@@ -131,4 +133,24 @@ func BenchmarkReadFileContent(b *testing.B) {
 			}
 		})
 	}
+}
+
+func BenchmarkWorkerRead(b *testing.B) {
+	root := b.TempDir()
+	text := strings.Repeat("func Run(ctx context.Context) error { return nil }\n", 700)
+	if err := os.WriteFile(filepath.Join(root, "source.go"), []byte(text), 0600); err != nil {
+		b.Fatal(err)
+	}
+	ctx := edit.With(b.Context(), edit.New())
+	w := workspace{root: root}
+	b.ReportAllocs()
+	var out string
+	for b.Loop() {
+		var err error
+		out, err = readText(ctx, w, readFileArgs{Path: "source.go", Offset: 81, Limit: 160})
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(len(out)), "bytes/result")
 }

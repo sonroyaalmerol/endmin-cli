@@ -1465,7 +1465,7 @@ func (b *ByteBudget) Bytes() []byte {
 	return b.buffer
 }
 
-// WriteLine appends line n, numbered as cat -n does, and reports whether it
+// WriteLine appends line n, with an unpadded line number, and reports whether it
 // fit; see Write.
 func (b *ByteBudget) WriteLine(n int, text []byte) bool {
 	if b.reason != "" {
@@ -1475,13 +1475,10 @@ func (b *ByteBudget) WriteLine(n int, text []byte) bool {
 	for v := n; v >= 10; v /= 10 {
 		digits++
 	}
-	need := max(digits, 6) + 1 + len(text) + 1
+	need := digits + 1 + len(text) + 1
 	if remaining := b.limit - len(b.buffer); remaining <= 0 || need > remaining {
 		b.SetReason("bytes")
 		return false
-	}
-	for range 6 - digits {
-		b.buffer = append(b.buffer, ' ')
 	}
 	b.buffer = strconv.AppendInt(b.buffer, int64(n), 10)
 	b.buffer = append(b.buffer, '\t')

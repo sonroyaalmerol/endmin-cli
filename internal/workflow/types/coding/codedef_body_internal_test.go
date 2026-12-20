@@ -29,7 +29,7 @@ func TestWorkerCodeDefinitionBodyReturnsTheSource(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out, "     6\t\treturn n * 2") || strings.Contains(out, "func Retry(") {
+		if !strings.Contains(out, "6\t\treturn n * 2") || strings.Contains(out, "func Retry(") {
 			t.Fatalf("worker code_definition body = %q, want backoff's numbered source only", out)
 		}
 	}

@@ -23,7 +23,7 @@ func TestCodeDefinitionBodyReturnsOnlyThatDeclaration(t *testing.T) {
 
 	res, err := e.execute(coding.ToolCodeDefinition, `{"symbol":"retrymod.backoff","body":true}`)
 	must(t, err)
-	if !strings.Contains(res.Text, "     6\t\treturn n * 2") {
+	if !strings.Contains(res.Text, "6\t\treturn n * 2") {
 		t.Fatalf("code_definition body = %q, want backoff's numbered source", res.Text)
 	}
 	if strings.Contains(res.Text, "func Retry(") {
