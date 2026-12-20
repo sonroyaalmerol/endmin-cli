@@ -608,7 +608,7 @@ func TestThePlaceAndTheWorkflowFollowTheRun(t *testing.T) {
 	h.happen(eventStageUpdate, stageUpdateData{Name: "Execute"})
 	h.happen(eventTurnStart, turnStartData{Model: "test/two"})
 	h.happen(eventMessageChunk, agent.TextChunk{Content: acp.TextBlock("hi")})
-	h.sees("Stage: Execute", "◆ (test) two", "Working…")
+	h.sees("Stage: Execute", "◆ (test) two", workVerb(h.workStart)+"…")
 	if foot := h.foot(); !strings.Contains(foot, "◆ Ops") || !strings.Contains(foot, "• Execute") {
 		t.Errorf("foot = %s, want the run's workflow and stage", foot)
 	}

@@ -132,6 +132,14 @@ func class(names ...string) string {
 	return strings.Join(strings.Fields(strings.Join(names, " ")), " ")
 }
 
+// visorSVG is endmin's mark: a helm with a slit visor and two fins.
+const visorSVG = `<svg viewBox="0 0 96 64" aria-hidden="true">` +
+	`<path class="fin" d="M6 4h8v10H6zM82 4h8v10h-8z"/>` +
+	`<path class="shell" d="M6 14h84v6l-6 6H12l-6-6zM6 26h10v20H6zM80 26h10v20H80zM10 46h76l-10 12H20z"/>` +
+	`<rect class="visor" x="22" y="33" width="52" height="5" rx="1"/>` +
+	`<rect class="glint" x="22" y="33" width="10" height="5" rx="1"/>` +
+	`</svg>`
+
 // node draws any component; one it does not know as the text in it.
 func (p *page) node(node view.Node) {
 	switch node.Kind {
@@ -203,6 +211,12 @@ func (p *page) node(node view.Node) {
 		}
 		p.actions(node.Actions)
 		p.put("</div>")
+	case view.Emblem:
+		p.put(tag("div", "id", node.ID, "class", "emblem"), visorSVG, "<div>")
+		for _, child := range node.Children {
+			p.node(child)
+		}
+		p.put("</div></div>")
 	case view.List:
 		p.list(node)
 	case view.Field:

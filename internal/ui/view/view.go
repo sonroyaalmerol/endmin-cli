@@ -58,6 +58,9 @@ const (
 	Field Kind = "field"
 	// Composer is where the user writes to the models.
 	Composer Kind = "composer"
+	// Emblem is endmin's mark with Children beside it, each frontend drawing
+	// the mark its own way.
+	Emblem Kind = "emblem"
 )
 
 // Tone is what a text means, for a frontend to pick a color.

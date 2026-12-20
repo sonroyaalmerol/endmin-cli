@@ -1128,16 +1128,28 @@ func (a *ui) plainRule() string {
 func (a *ui) rule() string {
 	doing := a.doing()
 	var labels []string
-	frame := ""
+	frame, painted := "", ""
+	status := ""
+	now := time.Now()
 	if doing.Kind == view.Status {
 		frame = stylepkg.QuietFrame
+		painted = a.st.Rule.Accent.Render(frame)
 		switch doing.State {
-		case view.Running, view.Quiet:
-			frame = stylepkg.SpinnerFrame(time.Now())
+		case view.Running:
+			painted = stylepkg.ScanFrame(now, a.st)
+			frame = ansi.Strip(painted)
+			if a.width < stylepkg.MinWidth {
+				frame = stylepkg.SpinnerFrame(now)
+				painted = a.st.Rule.Accent.Render(frame)
+			}
+		case view.Quiet:
+			frame = stylepkg.SpinnerFrame(now)
+			painted = a.st.Rule.Accent.Render(frame)
 		case view.Waiting:
-			frame = a.st.Base.Warning.Render(stylepkg.WaitingFrame)
+			frame = stylepkg.WaitingFrame
+			painted = a.st.Base.Warning.Render(frame)
 		}
-		status := doing.Label
+		status = doing.Label
 		elapsed := ""
 		if doing.Since > 0 {
 			elapsed = fmt.Sprintf("%ds", max(time.Now().UnixMilli()-doing.Since, 0)/1000)
@@ -1174,13 +1186,15 @@ func (a *ui) rule() string {
 	if frame == "" && chosen == "" && tag == "" {
 		return a.plainRule()
 	}
+	pad := max(a.width-ansi.StringWidth("── "+frame+map[bool]string{true: " "}[chosen != "" && frame != ""]+chosen)-1-tagW, 0)
+	out := a.st.Rule.Dim.Render("── ") + painted
 	if chosen != "" && frame != "" {
-		chosen = " " + chosen
+		out += " "
 	}
-	pad := max(a.width-ansi.StringWidth("── "+frame+chosen)-1-tagW, 0)
-	out := a.st.Rule.Dim.Render("── ")
-	if frame != "" {
-		out += a.st.Rule.Accent.Render(frame)
+	// The words of what goes on shimmer while it goes on; the rest is quiet.
+	if doing.State == view.Running && status != "" && strings.HasPrefix(chosen, status) {
+		out += stylepkg.Shimmer(status, now, a.st)
+		chosen = chosen[len(status):]
 	}
 	return out + a.st.Rule.Dim.Render(chosen+" ") + a.st.Rule.Dim.Render(strings.Repeat("─", pad)) + a.st.Rule.Accent.Render(tag)
 }

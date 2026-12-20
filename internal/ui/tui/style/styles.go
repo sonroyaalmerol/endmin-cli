@@ -6,39 +6,45 @@ import (
 )
 
 const (
-	HexText   = "#dee0e1"
-	HexMuted  = "#9da5a9"
-	HexDim    = "#7e888e"
-	HexAccent = "#a798d7"
-	HexBlue   = "#69add0"
-	HexGreen  = "#68b78d"
-	HexRed    = "#ea7f81"
-	HexYellow = "#cd9a22"
-	HexViolet = "#a798d7"
+	HexText   = "#e8e6df"
+	HexMuted  = "#aaa79d"
+	HexDim    = "#807d74"
+	HexAccent = "#f4c430"
+	HexBlue   = "#56c2d6"
+	HexGreen  = "#86c98f"
+	HexRed    = "#f0705f"
+	HexYellow = "#ff9f2e"
+	HexViolet = "#c3a8ec"
 
-	HexBorder       = "#5fa8cc"
-	HexBorderAccent = "#a08ed5"
-	HexBorderMuted  = "#768186"
-	HexThinkingText = "#96a0a4"
+	// HexGlint is the brightest point of a shimmer over accent text.
+	HexGlint = "#fff6d6"
+	HexSheen = "#fbe08a"
+	// HexShell is the body of the mark, between the frame and the text.
+	HexShell = "#5a5850"
 
-	HexUserMessageBg = "#213b49"
-	HexSelectedBg    = "#213b49"
-	HexToolPendingBg = "#34383a"
-	HexToolSuccessBg = "#254131"
-	HexToolErrorBg   = "#5b282a"
+	HexBorder       = "#f4c430"
+	HexBorderAccent = "#f4c430"
+	HexBorderMuted  = "#55534c"
+	HexThinkingText = "#a29f95"
 
-	HexThinkingOff     = "#6c767b"
-	HexThinkingMinimal = "#68808d"
-	HexThinkingLow     = "#5489a4"
-	HexThinkingMedium  = "#6185cc"
-	HexThinkingHigh    = "#9776e5"
-	HexThinkingXhigh   = "#de54c1"
-	HexThinkingMax     = "#fe5462"
+	HexUserMessageBg = "#2c2a22"
+	HexSelectedBg    = "#3b3520"
+	HexToolPendingBg = "#2a2925"
+	HexToolSuccessBg = "#1f3326"
+	HexToolErrorBg   = "#4a2420"
+
+	HexThinkingOff     = "#6c6a63"
+	HexThinkingMinimal = "#7d7864"
+	HexThinkingLow     = "#9c9160"
+	HexThinkingMedium  = "#c4a84a"
+	HexThinkingHigh    = "#f4c430"
+	HexThinkingXhigh   = "#ff9f2e"
+	HexThinkingMax     = "#ff5c4d"
 
 	HexMDHeading         = HexYellow
 	HexMDLink            = HexBlue
 	HexMDLinkURL         = HexMuted
-	HexMDCode            = HexViolet
+	HexMDCode            = HexBlue
 	HexMDCodeBlock       = HexText
 	HexMDCodeBlockBorder = HexMuted
 	HexMDQuote           = HexMuted
@@ -138,6 +144,9 @@ type DialogStyles struct {
 type RuleStyles struct {
 	Dim    lipgloss.Style
 	Accent lipgloss.Style
+	// Sheen and Glint are the light of a shimmer, Glint its brightest.
+	Sheen lipgloss.Style
+	Glint lipgloss.Style
 }
 
 type MarkdownStyles struct {
@@ -257,6 +266,8 @@ func NewStyles() Styles {
 		Rule: RuleStyles{
 			Dim:    dim,
 			Accent: accent,
+			Sheen:  fg(HexSheen),
+			Glint:  fg(HexGlint).Bold(true),
 		},
 		Markdown: MarkdownStyles{
 			Heading:         fg(HexMDHeading).Bold(true),

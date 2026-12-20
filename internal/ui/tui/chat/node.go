@@ -147,6 +147,8 @@ func (i *NodeItem) Rows(node view.Node, w int) []string {
 			rows = append(rows, i.Rows(child, w)...)
 		}
 		return rows
+	case view.Emblem:
+		return i.emblemRows(node, w)
 	case view.Markdown:
 		return strings.Split(i.md.Render(node.Text, w), "\n")
 	case view.Code:

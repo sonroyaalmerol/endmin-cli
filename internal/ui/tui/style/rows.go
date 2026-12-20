@@ -91,17 +91,80 @@ const AnimTickDelay = 33 * time.Millisecond
 
 type AnimTickMsg struct{}
 
-var SpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+var SpinnerFrames = []string{"·", "◇", "◈", "◆", "◈", "◇"}
 
-const frameDelay = 80 * time.Millisecond
+const frameDelay = 110 * time.Millisecond
 
 func SpinnerFrame(now time.Time) string {
+	return SpinnerFrames[step(now, frameDelay, len(SpinnerFrames))]
+}
+
+func step(now time.Time, every time.Duration, n int) int {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	idx := int(now.UnixMilli()/frameDelay.Milliseconds()) % len(SpinnerFrames)
+	idx := int(now.UnixMilli()/every.Milliseconds()) % n
 	if idx < 0 {
-		idx += len(SpinnerFrames)
+		idx += n
 	}
-	return SpinnerFrames[idx]
+	return idx
+}
+
+const (
+	scanCells = 5
+	scanDelay = 90 * time.Millisecond
+)
+
+// ScanFrame is a visor whose glint sweeps from end to end and back.
+func ScanFrame(now time.Time, st Styles) string {
+	at := step(now, scanDelay, 2*scanCells-2)
+	if at >= scanCells {
+		at = 2*scanCells - 2 - at
+	}
+	out := ""
+	for n := range scanCells {
+		switch d := at - n; {
+		case d == 0:
+			out += st.Rule.Glint.Render("━")
+		case d == 1 || d == -1:
+			out += st.Rule.Accent.Render("━")
+		default:
+			out += st.Rule.Dim.Render("━")
+		}
+	}
+	return out
+}
+
+const (
+	shimmerDelay = 45 * time.Millisecond
+	shimmerSpan  = 12
+)
+
+// Shimmer is text in accent with a glint that runs across it.
+func Shimmer(text string, now time.Time, st Styles) string {
+	runes := []rune(text)
+	at := step(now, shimmerDelay, len(runes)+2*shimmerSpan) - shimmerSpan
+	out := ""
+	from := 0
+	flush := func(to int, style lipgloss.Style) {
+		if to > from {
+			out += style.Render(string(runes[from:to]))
+			from = to
+		}
+	}
+	for n := range runes {
+		d := n - at
+		if d < -2 || d > 2 {
+			continue
+		}
+		flush(n, st.Rule.Accent)
+		style := st.Rule.Sheen
+		if d == 0 {
+			style = st.Rule.Glint
+		}
+		out += style.Render(string(runes[n]))
+		from = n + 1
+	}
+	flush(len(runes), st.Rule.Accent)
+	return out
 }

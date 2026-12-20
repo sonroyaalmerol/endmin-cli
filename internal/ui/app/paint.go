@@ -137,14 +137,15 @@ func text(tone view.Tone, words string) view.Node {
 
 func (a *App) headNodes() []view.Node {
 	out := []view.Node{
-		text(view.Accent, strings.TrimSpace("endmin "+a.opts.Version)),
+		{Kind: view.Text, Spans: []view.Span{{Tone: view.Accent, Text: "endmin"}, {Tone: view.Dim, Text: strings.TrimRight(" "+a.opts.Version, " ")}, {Tone: view.Dim, Text: " · operator on duty"}}},
 		text(view.Plain, "An assistant for your code and your servers. Say what you want done, in your own words, and press enter."),
 		text(view.Muted, `For example: "what does this project do?" · "the tests fail, find out why and fix it" · "why is web-1 slow?"`),
 	}
 	if a.modelStep() != "" {
 		out = append(out, text(view.Warning, "First, connect an AI model: type /setup and press enter. It takes a minute."))
 	}
-	return append(out, text(view.Dim, "/ for commands · @ to point at a file · /hotkeys for keys · /setup to set things up"))
+	out = append(out, text(view.Dim, "/ for commands · @ to point at a file · /hotkeys for keys · /setup to set things up"))
+	return []view.Node{{Kind: view.Emblem, Children: out}}
 }
 
 func (a *App) screenKeys() []view.Action {
@@ -214,7 +215,7 @@ func (a *App) doingNodes() []view.Node {
 		return nil
 	}
 	now, activity := a.currentTime(), a.activity()
-	node := view.Node{Kind: view.Status, Label: "Working…", State: view.Running, Since: view.Millis(a.workStart), Detail: activity.Doing}
+	node := view.Node{Kind: view.Status, Label: workVerb(a.workStart) + "…", State: view.Running, Since: view.Millis(a.workStart), Detail: activity.Doing}
 	if a.transitioning && a.turns == 0 {
 		node.Label = "Transitioning…"
 		if a.transitionLabel != "" {
@@ -234,6 +235,21 @@ func (a *App) doingNodes() []view.Node {
 		node.Actions = []view.Action{{Do: doInterrupt, Key: "esc", Label: interruptLabel}}
 	}
 	return []view.Node{node}
+}
+
+// workVerbs say that the work goes on, one for each turn.
+var workVerbs = [...]string{
+	"Working", "Surveying", "Calibrating", "Charting", "Triangulating", "Assembling",
+	"Reconnoitering", "Plotting", "Dispatching", "Synthesizing", "Deliberating",
+	"Mapping", "Cross-checking", "Configuring", "Drafting", "Inspecting", "Orchestrating",
+}
+
+// workVerb stays the same for a turn, so the word does not flicker.
+func workVerb(start time.Time) string {
+	if start.IsZero() {
+		return workVerbs[0]
+	}
+	return workVerbs[uint64(start.UnixNano()/int64(time.Millisecond))%uint64(len(workVerbs))]
 }
 
 func (a *App) composer() view.Node {
