@@ -41,13 +41,20 @@ var loadProviders = sync.OnceValue(func() *providers {
 		panic("scan: embedded rules: " + err.Error()) // fixed at build time; a test reads them all
 	}
 	p := &providers{rules: file.Rules}
-	words := make([][]string, len(p.rules))
+	keywords := make([][]string, len(p.rules), len(p.rules)+len(formats)+len(words))
 	for i := range p.rules {
 		r := &p.rules[i]
 		r.pattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(r.Regex) })
-		words[i] = r.Keywords
+		keywords[i] = r.Keywords
 	}
-	p.keywords = newAutomaton(words)
+	// Share one pass across provider keywords, format hints and name stems.
+	for i := range formats {
+		keywords = append(keywords, formats[i].hints)
+	}
+	for _, word := range words {
+		keywords = append(keywords, []string{word})
+	}
+	p.keywords = newAutomaton(keywords)
 	return p
 })
 
@@ -99,7 +106,8 @@ func window(text string, at int) (from, to int) {
 }
 
 // scan reports the keys of known services in text.
-func (p *providers) scan(text string, report func(start, end int, r *providerRule)) {
+func (p *providers) scan(text string, report func(start, end int, r *providerRule), line func(int, int)) (hinted [len(formats)]bool) {
+	lineEnd := 0
 	// tried is, per rule, how far it was already tried; most texts need none.
 	var tried map[uint16]int
 	for pos, state := 0, 0; ; {
@@ -109,6 +117,35 @@ func (p *providers) scan(text string, report func(start, end int, r *providerRul
 		}
 		pos, state = at, after
 		for _, group := range groups {
+			if index := int(group) - len(p.rules); index >= 0 {
+				if index < len(formats) {
+					// The automaton folds ASCII case, but format hints are exact.
+					if !hinted[index] {
+						for _, hint := range formats[index].hints {
+							if strings.HasSuffix(text[:at], hint) {
+								hinted[index] = true
+								break
+							}
+						}
+					}
+					continue
+				}
+				if at <= lineEnd {
+					continue
+				}
+				word := words[index-len(formats)]
+				start := at - len(word)
+				if word == "key" && !ownedKey(text[max(start-12, 0):start]) {
+					continue
+				}
+				from := lineEnd + strings.LastIndexByte(text[lineEnd:start], '\n') + 1
+				lineEnd = len(text)
+				if n := strings.IndexByte(text[at:], '\n'); n >= 0 {
+					lineEnd = at + n
+				}
+				line(from, lineEnd)
+				continue
+			}
 			from, to := window(text, at)
 			if done := tried[group]; done >= to {
 				continue

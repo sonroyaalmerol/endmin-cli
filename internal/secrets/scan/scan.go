@@ -35,7 +35,7 @@ type Finding struct {
 
 // rule is a format that is recognisable by itself. The value is group 1.
 // Every match contains one of hints, so a text without them is dismissed by a
-// plain substring search and never reaches the pattern. Rules whose hint is
+// shared keyword search and never reaches the pattern. Rules whose hint is
 // empty look for words in any case and run on the lines that hold need.
 type rule struct {
 	kind, name string
@@ -52,7 +52,7 @@ func worded(kind, name, need, pattern string) rule {
 	return rule{kind: kind, name: name, need: need, pattern: regexp.MustCompile(pattern)}
 }
 
-var formats = []rule{
+var formats = [...]rule{
 	format("private key", "private_key", "-----BEGIN", `(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[^-]{64,}?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)`),
 	// A key whose end was cut off.
 	format("private key", "private_key", "-----BEGIN", `(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\sA-Za-z0-9+/=\\:,|]{64,})`),
@@ -109,39 +109,35 @@ const assignedKind = "value of "
 // source says where the text came from; a file name in it tells code, where
 // unquoted words are identifiers, from configuration.
 func Scan(source, text string) []Finding {
-	var found []Finding
-	add := func(start, end int, kind, name string) {
+	var found, services, names []Finding
+	add := func(dst *[]Finding, start, end int, kind, name string) {
 		// The placeholder of a secret already hidden reads like secret:name.
 		if start >= 0 && end > start && !strings.HasSuffix(text[:start], "{{secret:") {
-			found = append(found, Finding{Value: text[start:end], Start: start, End: end, Kind: kind, Name: name, Guessed: strings.HasPrefix(kind, assignedKind)})
+			*dst = append(*dst, Finding{Value: text[start:end], Start: start, End: end, Kind: kind, Name: name, Guessed: strings.HasPrefix(kind, assignedKind)})
 		}
 	}
-	match := func(r *rule, from, to int) {
+	match := func(dst *[]Finding, r *rule, from, to int) {
 		for _, m := range r.pattern.FindAllStringSubmatchIndex(text[from:to], -1) {
 			start, end := trimQuotes(text, from+m[2], from+m[3])
 			if value := text[start:end]; !dummy.MatchString(value) && !plainWords[strings.ToLower(value)] {
-				add(start, end, r.kind, r.name)
+				add(dst, start, end, r.kind, r.name)
 			}
 		}
 	}
-	for i := range formats {
-		r := &formats[i]
-		if len(r.hints) > 0 && containsAny(text, r.hints) {
-			match(r, 0, len(text))
-		}
-	}
-	loadProviders().scan(text, func(start, end int, r *providerRule) { add(start, end, r.kind(), r.name()) })
 	code := codeFile.MatchString(source)
 	assignments := !translation.MatchString(source)
-	for from, to := nextWordLine(text, 0); from >= 0; from, to = nextWordLine(text, to) {
+	// Keep the original tie order for identical spans: formats, providers, names.
+	hinted := loadProviders().scan(text, func(start, end int, r *providerRule) {
+		add(&services, start, end, r.kind(), r.name())
+	}, func(from, to int) {
 		for i := range formats {
 			if r := &formats[i]; len(r.hints) == 0 && containsFold(text[from:to], r.need) {
-				match(r, from, to)
+				match(&names, r, from, to)
 			}
 		}
 		line := text[from:to]
 		if !assignments || strings.IndexByte(line, '=') < 0 && strings.IndexByte(line, ':') < 0 && !strings.Contains(line, "</") && !containsFold(line, " is") {
-			continue
+			return
 		}
 		for _, m := range quoted.FindAllStringSubmatchIndex(line, -1) {
 			start, end := m[4], m[5]
@@ -149,38 +145,42 @@ func Scan(source, text string) []Finding {
 				start, end = m[6], m[7]
 			}
 			if name := line[m[2]:m[3]]; plausible(name, line[start:end], true, code) {
-				add(from+start, from+end, assignedKind+name, Identifier(name))
+				add(&names, from+start, from+end, assignedKind+name, Identifier(name))
 			}
 		}
 		if !code {
 			for _, m := range inline.FindAllStringSubmatchIndex(line, -1) {
 				start, end := m[4], m[4]+len(strings.TrimRight(line[m[4]:m[5]], ".:"))
 				if name := line[m[2]:m[3]]; mixed(line[start:end]) && plausible(name, line[start:end], false, false) {
-					add(from+start, from+end, assignedKind+name, Identifier(name))
+					add(&names, from+start, from+end, assignedKind+name, Identifier(name))
 				}
 			}
 			if m := bare.FindStringSubmatchIndex(line); m != nil {
 				if name := line[m[2]:m[3]]; plausible(name, line[m[4]:m[5]], false, false) {
-					add(from+m[4], from+m[5], assignedKind+name, Identifier(name))
+					add(&names, from+m[4], from+m[5], assignedKind+name, Identifier(name))
 				}
 			}
 		}
 		for _, m := range tag.FindAllStringSubmatchIndex(line, -1) {
 			if name := line[m[2]:m[3]]; plausible(name, line[m[4]:m[5]], true, false) {
-				add(from+m[4], from+m[5], assignedKind+name, Identifier(name))
+				add(&names, from+m[4], from+m[5], assignedKind+name, Identifier(name))
 			}
 		}
-	}
-	return withoutOverlaps(found)
-}
-
-func containsAny(text string, hints []string) bool {
-	for _, hint := range hints {
-		if strings.Contains(text, hint) {
-			return true
+	})
+	for i, hit := range hinted {
+		if hit {
+			match(&found, &formats[i], 0, len(text))
 		}
 	}
-	return false
+	if len(found) == 0 {
+		found = services
+	} else {
+		found = append(found, services...)
+	}
+	if len(found) == 0 {
+		return withoutOverlaps(names)
+	}
+	return withoutOverlaps(append(found, names...))
 }
 
 func containsFold(text, word string) bool {
@@ -207,32 +207,6 @@ func ownedKey(before string) bool {
 
 // words are the stems, in lower case, that every name-based rule needs.
 var words = [...]string{"pass", "pwd", "secret", "token", "key", "psk", "credential", "connection", "authorization", "bearer"}
-
-// nextWordLine is the first line at or after from that holds one of words in
-// any case, or -1. It walks the text once and copies nothing.
-func nextWordLine(text string, from int) (start, end int) {
-	for i := from; i < len(text); i++ {
-		switch text[i] | 0x20 {
-		case 'p', 's', 't', 'k', 'c', 'a', 'b':
-		default:
-			continue
-		}
-		for _, word := range words {
-			if len(text)-i >= len(word) && text[i]|0x20 == word[0] && strings.EqualFold(text[i:i+len(word)], word) {
-				if word == "key" && !ownedKey(text[max(i-12, 0):i]) {
-					continue
-				}
-				start = strings.LastIndexByte(text[:i], '\n') + 1
-				end = len(text)
-				if n := strings.IndexByte(text[i:], '\n'); n >= 0 {
-					end = i + n
-				}
-				return max(start, from), end
-			}
-		}
-	}
-	return -1, -1
-}
 
 // plausible says whether value, assigned to name, could be a secret.
 func plausible(name, value string, isQuoted, code bool) bool {

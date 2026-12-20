@@ -95,3 +95,12 @@ func TestCleanTextCostsNoAllocation(t *testing.T) {
 		t.Fatalf("%v allocations for text without a secret", n)
 	}
 }
+
+func TestSharedKeywordsKeepFormatPriority(t *testing.T) {
+	token := fake("ghp", "_", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z45")
+	text := "key = ignored\nPaSsWoRd=\"" + token + "\"\n\nAPI_KEY=\"mix7Vx3pL9ab\""
+	got := Scan("config.env", text)
+	if len(got) != 2 || got[0].Value != token || got[0].Kind != "GitHub token" || got[1].Value != "mix7Vx3pL9ab" {
+		t.Fatalf("unexpected findings %v", got)
+	}
+}
