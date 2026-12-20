@@ -198,3 +198,13 @@ func TestSnippetHasLocalNamesAndNoUnusedImports(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
+
+func TestSnippetEncodesBinaryHeader(t *testing.T) {
+	code := `header := make([]byte, 3600)
+binary.BigEndian.PutUint32(header, 0xc340f140)
+fmt.Println(base64.StdEncoding.EncodeToString(header[:4]), len(base64.StdEncoding.EncodeToString(header)))`
+	result, err := gorun.Exec(t.Context(), t.TempDir(), nil, gorun.Request{Code: code, ReadOnly: true}, 30*time.Second, 64<<10)
+	if err != nil || result.Code != 0 || strings.TrimSpace(result.Stdout) != "w0DxQA== 4800" {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}

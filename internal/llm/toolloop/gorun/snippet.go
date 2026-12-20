@@ -12,6 +12,7 @@ import (
 // Snippets can only infer a fixed set of standard library imports. A
 // complete program keeps its own imports and source positions.
 var snippetImports = map[string]string{
+	"base64": "encoding/base64", "binary": "encoding/binary",
 	"bytes": "bytes", "bufio": "bufio", "csv": "encoding/csv", "fmt": "fmt",
 	"filepath": "path/filepath", "fs": "io/fs", "hex": "encoding/hex", "io": "io",
 	"json": "encoding/json", "math": "math", "os": "os", "path": "path",
