@@ -71,7 +71,7 @@ func RestoreArgs(gate *modelio.Gate, root, name string, args json.RawMessage) (j
 	switch name {
 	case WriteToolName:
 		fields = []string{"content"}
-	case EditToolName, EditFileToolName, GoBreakCheckToolName:
+	case EditToolName, EditFileToolName, BreakCheckToolName:
 		fields = []string{"old", "new"}
 	default:
 		return args, nil

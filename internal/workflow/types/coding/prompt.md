@@ -57,11 +57,15 @@ tools it does not allow and says why: change course instead of retrying.
 - Follow the repository’s build, test and benchmark commands in its own language.
   Use {{tool "bash"}} for project runners, profilers and benchmark flags the dedicated
   tools cannot express. Keep the measurements in the result.
+- In Execute, use {{tool "project_check"}} with {{arg "project_check" "kind" "list"}} to discover targets.
+  Select the runner explicitly in mixed workspaces. To request a runner without
+  executing project code, use {{arg "project_check" "kind" "prepare"}} with its runner. The host handles missing runners
+  and consults a technician if installation needs diagnosis. Respect a declined install.
 
 - Use the dedicated tool, never its shell equivalent: {{tool "read_file"}} over cat/head/sed,
   {{tool "grep_search"}} over grep/rg, {{tool "glob_files"}} and {{tool "ls"}} over find, {{tool "edit_file"}} and {{tool "write"}} over
-  shell rewrites, {{tool "git_inspect"}} over git status/diff/log/show, {{tool "go_check"}} for ordinary Go
-  build, vet, test and formatting checks, {{tool "run_script"}} for one-off inline
+  shell rewrites, {{tool "git_inspect"}} over git status/diff/log/show, {{tool "project_check"}} for detected
+  build, lint and test targets, {{tool "run_script"}} for one-off inline
   processing and transformations (use Go syntax with package main and func main()), {{tool "workflow_handoff_read"}} over building handoff paths. Keep {{tool "bash"}}
   for what no tool expresses.
 - Map code before reading it: {{tool "get_symbols"}} for outlines, {{tool "code_definition"}} with {{arg "code_definition" "body"}} for

@@ -4,5 +4,5 @@ import "github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 // The tools this package names, for prompts to name them.
 func init() {
-	prompt.Tools(GoBreakCheckToolName, EditFileToolName, GlobFilesToolName, GrepSearchToolName, ReadFileToolName, ReadToolName, ListToolName, EditToolName, WriteToolName, BashToolName, GitInspectToolName, GoCheckToolName, RunScriptToolName, SubmitToolName, WebSearchToolName, WebFetchToolName)
+	prompt.Tools(BreakCheckToolName, EditFileToolName, GlobFilesToolName, GrepSearchToolName, ReadFileToolName, ReadToolName, ListToolName, EditToolName, WriteToolName, BashToolName, GitInspectToolName, ProjectCheckToolName, RunScriptToolName, SubmitToolName, WebSearchToolName, WebFetchToolName)
 }

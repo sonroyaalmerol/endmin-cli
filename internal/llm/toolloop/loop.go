@@ -818,7 +818,7 @@ func gatedTool(name string, args json.RawMessage) bool {
 		var parsed runScriptArgs
 		return DecodeArgs(args, &parsed) == nil && parsed.Write
 	}
-	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == BashToolName || name == GoCheckToolName
+	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == BashToolName || name == ProjectCheckToolName || name == BreakCheckToolName
 }
 
 func toolText(err error) string {

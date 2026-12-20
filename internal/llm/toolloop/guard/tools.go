@@ -9,15 +9,15 @@ import (
 )
 
 const (
-	List       = "ls"
-	Write      = "write"
-	GitInspect = "git_inspect"
-	GoCheck    = "go_check"
-	EditFile   = "edit_file"
-	GlobFiles  = "glob_files"
-	GrepSearch = "grep_search"
-	ReadFile   = "read_file"
-	RunScript  = "run_script"
+	List         = "ls"
+	Write        = "write"
+	GitInspect   = "git_inspect"
+	ProjectCheck = "project_check"
+	EditFile     = "edit_file"
+	GlobFiles    = "glob_files"
+	GrepSearch   = "grep_search"
+	ReadFile     = "read_file"
+	RunScript    = "run_script"
 
 	Off    = "off"
 	Warn   = "warn"
@@ -283,7 +283,7 @@ func onlyMutatingFind(args []string) bool {
 }
 
 // devToolFor names the dedicated tool for a command that is only a git
-// inspection or a Go check the tool can express exactly. Pipelines, compound
+// inspection or a project check the tool can express exactly. Pipelines, compound
 // commands and flags the tool lacks (-tags, --name-only) are left to bash.
 func devToolFor(call shell.Call) (string, bool) {
 	if call.Piped || call.Open || len(call.Args) == 0 || len(call.Redirects) > 0 {
@@ -296,14 +296,16 @@ func devToolFor(call shell.Call) (string, bool) {
 		case "status", "diff", "log", "show":
 			return GitInspect, onlyFlags(args[1:], "--short", "-s", "--branch", "-b", "--cached", "--staged", "--stat", "--oneline", "-n", "--")
 		}
+	case "node":
+		return ProjectCheck, len(args) == 1 && args[0] == "--test"
 	case "go":
 		switch args[0] {
 		case "build", "vet", "test":
-			return GoCheck, onlyFlags(args[1:], "-run", "-count=1", "-v", "-race")
+			return ProjectCheck, onlyFlags(args[1:], "-run", "-count=1", "-v", "-race")
 		}
 	case "gofmt":
-		// Listing and diffing are what go_check fmt does; -w rewrites files.
-		return GoCheck, onlyFlags(args, "-l", "-d") && slices.ContainsFunc(args, func(arg string) bool { return arg == "-l" || arg == "-d" })
+		// Listing and diffing are what project_check fmt does; -w rewrites files.
+		return ProjectCheck, onlyFlags(args, "-l", "-d") && slices.ContainsFunc(args, func(arg string) bool { return arg == "-l" || arg == "-d" })
 	}
 	return "", false
 }

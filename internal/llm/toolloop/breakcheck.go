@@ -12,11 +12,13 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 )
 
-const GoBreakCheckToolName = "go_break_check"
+const BreakCheckToolName = "break_check"
 
-type goBreakCheckArgs struct {
+type breakCheckArgs struct {
+	Runner    string   `json:"runner,omitempty"`
 	Path      string   `json:"path"`
 	Old       string   `json:"old"`
 	New       string   `json:"new"`
@@ -26,22 +28,19 @@ type goBreakCheckArgs struct {
 	TimeoutMS int      `json:"timeoutMs,omitempty"`
 }
 
-// goBreakCheckTool proves a test guards a line in one call: it applies a
+// breakCheckTool proves a test guards a line in one call: it applies a
 // temporary edit, runs only the named tests, restores the file byte for byte
 // and reports whether the tests caught the break. Done by hand that is an
 // edit, a test run and a reverting edit, each a model turn.
-func goBreakCheckTool(w workspace) Tool {
+func breakCheckTool(w workspace) Tool {
 	return Tool{
-		Name:        GoBreakCheckToolName,
-		Description: "Prove a test guards a line: replace old with new in path (old must occur exactly once), run go test -run run on packages (default ./...), then restore the file exactly. Reports caught (the tests failed, with the failing lines), NOT caught (they still passed), not checked (run matched no test) or inconclusive (the break did not compile or timed out). Use it after writing a test, once per line the test guards.",
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new","run"],"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"run":{"type":"string"},"packages":{"type":"array","items":{"type":"string"}},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+		Name:        BreakCheckToolName,
+		Description: "Prove a test guards a line. Run a clean baseline, replace old once with new in path, rerun the same test and restore the file byte for byte. Select runner as in project_check. Use run for a focused test or omit it for the full suite. Reports caught only for recognizable test failures. Timeouts and build failures are inconclusive.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node"]},"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"run":{"type":"string"},"packages":{"type":"array","items":{"type":"string"}},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, raw json.RawMessage) (out string, err error) {
-			var args goBreakCheckArgs
+			var args breakCheckArgs
 			if err := DecodeArgs(raw, &args); err != nil {
 				return "", err
-			}
-			if strings.TrimSpace(args.Run) == "" {
-				return "", errors.New("run is required: name the test that should catch the break")
 			}
 			if args.Old == "" || args.Old == args.New {
 				return "", errors.New("old must be nonempty and differ from new")
@@ -49,7 +48,7 @@ func goBreakCheckTool(w workspace) Tool {
 			if _, _, ok := w.mountKey(args.Path); ok {
 				return "", fmt.Errorf("%w: %s", ErrMountReadOnly, args.Path)
 			}
-			argv, err := goCheckArgv(goCheckArgs{Kind: "test", Packages: args.Packages, Run: args.Run, Race: args.Race})
+			argv, err := (projectcheck.Request{Runner: args.Runner, Kind: "test", Packages: args.Packages, Run: args.Run, Race: args.Race}).Argv(w.root)
 			if err != nil {
 				return "", err
 			}
@@ -76,8 +75,36 @@ func goBreakCheckTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
-			if err := os.WriteFile(resolved, broken, info.Mode().Perm()); err != nil {
+			timeout := defaultBashTimeout
+			if args.TimeoutMS > 0 {
+				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxBashTimeout)
+			}
+			// Python can reuse bytecode for a same-size edit in the same second.
+			// Isolate both runs from existing caches and leave no mutated bytecode.
+			env := w.env
+			if argv[0] == "pytest" {
+				cache, cacheErr := os.MkdirTemp("", "endmin-break-*")
+				if cacheErr != nil {
+					return "", cacheErr
+				}
+				defer func() { err = errors.Join(err, os.RemoveAll(cache)) }()
+				if env == nil {
+					env = os.Environ()
+				}
+				env = append(env[:len(env):len(env)], "PYTHONDONTWRITEBYTECODE=1", "PYTHONPYCACHEPREFIX="+cache)
+			}
+			baseline, err := process.RunCommand(ctx, w.root, argv, env, timeout, maxToolTextBytes)
+			if err != nil {
 				return "", err
+			}
+			if noTests(argv[0], baseline) {
+				return "not checked: no test matched before the break. The file is unchanged.", nil
+			}
+			if baseline.Code != 0 || baseline.ContextErr != nil || baseline.Dropped {
+				return "inconclusive: baseline failed or was incomplete. No break applied.\n" + bashReport(baseline), nil
+			}
+			if now, err := os.ReadFile(resolved); err != nil || !bytes.Equal(now, original) {
+				return "", errors.New("the source changed during the baseline, no break applied")
 			}
 			restored := false
 			restore := func() error {
@@ -99,18 +126,17 @@ func goBreakCheckTool(w workspace) Tool {
 					out, err = "", errors.Join(err, fmt.Errorf("the break was NOT undone: %s still holds it: %w", args.Path, restoreErr))
 				}
 			}()
-			timeout := defaultBashTimeout
-			if args.TimeoutMS > 0 {
-				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxBashTimeout)
+			if err := os.WriteFile(resolved, broken, info.Mode().Perm()); err != nil {
+				return "", err
 			}
-			result, runErr := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
+			result, runErr := process.RunCommand(ctx, w.root, argv, env, timeout, maxToolTextBytes)
 			if err := restore(); err != nil {
 				return "", fmt.Errorf("the break was NOT undone: %s still holds it (%w); undo it with edit_file, old %q and new %q", args.Path, err, args.New, args.Old)
 			}
 			if runErr != nil {
 				return "", runErr
 			}
-			return breakVerdict(strings.Join(argv, " "), args.Run, result), nil
+			return breakVerdict(argv, args.Run, result), nil
 		},
 	}
 }
@@ -138,16 +164,59 @@ func applyBreak(data []byte, old, replacement, path string) ([]byte, error) {
 	return []byte(out), nil
 }
 
-func breakVerdict(command, run string, result process.RunResult) string {
+func breakVerdict(argv []string, run string, result process.RunResult) string {
 	const restored = " The file is restored."
-	report := goCheckReport(command, result)
+	report := checkReport(strings.Join(argv, " "), result)
 	switch {
-	case result.Code == 0 && result.ContextErr == nil && noTestRan(result.Stdout):
+	case result.ContextErr != nil || result.TimedOut || result.Dropped:
+		return "inconclusive: the test run was interrupted or truncated." + restored + "\n" + report
+	case noTests(argv[0], result):
 		return fmt.Sprintf("not checked: no test matched run %q, so nothing ran against the break.%s", run, restored)
 	case result.Code == 0 && result.ContextErr == nil:
 		return fmt.Sprintf("NOT caught: %q still passes with the break, so it does not guard this line.%s", run, restored)
-	case strings.Contains(result.Stdout, "--- FAIL"):
+	case testFailure(result.Stdout + "\n" + result.Stderr):
 		return "caught: the break made the tests fail." + restored + "\n" + report
 	}
 	return "inconclusive: the tests reached no verdict with the break (it did not compile, or the run timed out), so it says nothing about the test." + restored + "\n" + report
+}
+
+// A successful runner exit alone does not establish that a test ran.
+func noTests(runner string, result process.RunResult) bool {
+	if result.ContextErr != nil || result.Dropped {
+		return false
+	}
+	if runner == "pytest" && result.Code == 5 {
+		return true
+	}
+	if result.Code != 0 {
+		return false
+	}
+	if runner == "go" {
+		return noTestRan(result.Stdout) || strings.Contains(result.Stdout, "[no test files]") && !strings.Contains(result.Stdout, "ok\t") && !strings.Contains(result.Stdout, "ok ")
+	}
+	zero := false
+	for line := range strings.Lines(result.Stdout + "\n" + result.Stderr) {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "running ") && (strings.HasSuffix(line, " tests") || strings.HasSuffix(line, " test")):
+			if line != "running 0 tests" {
+				return false
+			}
+			zero = true
+		case line == "# tests 0", line == "ℹ tests 0", line == "# pass 0", line == "ℹ pass 0", strings.HasPrefix(line, "No tests found"), strings.HasPrefix(line, "0 passing"):
+			zero = true
+		}
+	}
+	return zero
+}
+
+func testFailure(output string) bool {
+	for line := range strings.Lines(output) {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "--- FAIL:"), strings.HasPrefix(line, "test result: FAILED."), strings.HasPrefix(line, "FAILED ") && strings.Contains(line, "::"), strings.HasPrefix(line, "FAIL ") && strings.Contains(line, ".test."), strings.Contains(line, "ERR_ASSERTION"):
+			return true
+		}
+	}
+	return false
 }

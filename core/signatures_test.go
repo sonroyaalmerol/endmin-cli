@@ -144,7 +144,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 				}
 			}
 			execute := stage == workflow.StageExecute
-			for tool, want := range map[string]bool{"read_file": true, "grep_search": true, "edit_file": execute, "bash": execute, "go_check": execute, coding.ToolImplementWorkerName: execute, coding.ToolDiscoverWorkerName: stage == workflow.StageResearch || execute, coding.ToolWorkflowStart: false, coding.ToolWorkflowHandoff: true, WaitToolName: true, AskUserToolName: true} {
+			for tool, want := range map[string]bool{"read_file": true, "grep_search": true, "edit_file": execute, "bash": execute, "project_check": execute, coding.ToolImplementWorkerName: execute, coding.ToolDiscoverWorkerName: stage == workflow.StageResearch || execute, coding.ToolWorkflowStart: false, coding.ToolWorkflowHandoff: true, WaitToolName: true, AskUserToolName: true} {
 				if offered[tool] != want {
 					t.Errorf("%s offered = %v, want %v", tool, offered[tool], want)
 				}

@@ -172,7 +172,7 @@ func (c *ChangeLog) recordChanges(ctx context.Context, tool string, args json.Ra
 		if err := base.Unmarshal(args, &parsed); err != nil || !parsed.Write {
 			return func() {}
 		}
-	case "", glossary.Name, toolloop.BashToolName, toolloop.GoCheckToolName, coding.ToolWorkflowCheck:
+	case "", glossary.Name, toolloop.BashToolName, toolloop.ProjectCheckToolName, coding.ToolWorkflowCheck:
 	default:
 		return func() {}
 	}

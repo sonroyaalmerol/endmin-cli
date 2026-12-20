@@ -18,8 +18,8 @@ func TestAgyToolSchemasAreReadableButNotWritable(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	schema := filepath.Join(dir, "go_check.json")
-	const body = `{"name":"go_check","parameters":{"required":["kind"]}}`
+	schema := filepath.Join(dir, "project_check.json")
+	const body = `{"name":"project_check","parameters":{"required":["kind"]}}`
 	if err := os.WriteFile(schema, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

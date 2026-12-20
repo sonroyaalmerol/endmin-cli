@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -795,7 +796,7 @@ func TestGitInspectRejectsOptionInjection(t *testing.T) {
 	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "push"}); err == nil || !strings.Contains(err.Error(), "unknown action") {
 		t.Fatalf("an unknown action was accepted: %v", err)
 	}
-	if _, err := goCheckArgv(goCheckArgs{Kind: "test", Packages: []string{"-exec=sh"}}); err == nil {
+	if _, err := (projectcheck.Request{Runner: "go", Kind: "test", Packages: []string{"-exec=sh"}}).Argv(t.TempDir()); err == nil {
 		t.Fatal("a package that is a flag was accepted")
 	}
 }
@@ -822,10 +823,10 @@ func TestGitInspectToolReadsARepository(t *testing.T) {
 }
 
 func TestGoCheckReportKeepsOnlyFailures(t *testing.T) {
-	if got := goCheckReport("go test ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s\n"}); got != "go test ./...: pass" {
+	if got := checkReport("go test ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s\n"}); got != "go test ./...: pass" {
 		t.Fatalf("pass report = %q", got)
 	}
-	got := goCheckReport("go test ./...", process.RunResult{Code: 1, Stdout: "ok  \tpkg/a\t0.1s\n?   \tpkg/b\t[no test files]\n--- FAIL: TestX (0.00s)\n    x_test.go:9: boom\nFAIL\tpkg/c\t0.2s\n"})
+	got := checkReport("go test ./...", process.RunResult{Code: 1, Stdout: "ok  \tpkg/a\t0.1s\n?   \tpkg/b\t[no test files]\n--- FAIL: TestX (0.00s)\n    x_test.go:9: boom\nFAIL\tpkg/c\t0.2s\n"})
 	if strings.Contains(got, "pkg/a") || strings.Contains(got, "pkg/b") || !strings.Contains(got, "x_test.go:9: boom") || !strings.Contains(got, "FAIL\tpkg/c") {
 		t.Fatalf("fail report = %q", got)
 	}
@@ -835,10 +836,10 @@ func TestShellGuardRedirectsOnlyExpressibleDevCommands(t *testing.T) {
 	for command, want := range map[string]string{
 		"git status":                        "git_inspect",
 		"git diff --stat -- a.go":           "git_inspect",
-		"go test -run TestX ./pkg":          "go_check",
-		"go vet ./...":                      "go_check",
-		"go test -race ./...":               "go_check",
-		"gofmt -l .":                        "go_check",
+		"go test -run TestX ./pkg":          "project_check",
+		"go vet ./...":                      "project_check",
+		"go test -race ./...":               "project_check",
+		"gofmt -l .":                        "project_check",
 		"gofmt -w a.go":                     "",
 		"git diff --name-only":              "",
 		"git diff | head":                   "",
@@ -862,39 +863,39 @@ func TestShellGuardRedirectsOnlyExpressibleDevCommands(t *testing.T) {
 
 func TestGoCheckRaceAddsTheFlagToBuildAndTest(t *testing.T) {
 	for _, kind := range []string{"build", "test"} {
-		argv, err := goCheckArgv(goCheckArgs{Kind: kind, Race: true})
+		argv, err := (projectcheck.Request{Runner: "go", Kind: kind, Race: true}).Argv(t.TempDir())
 		if err != nil || !slices.Contains(argv, "-race") {
-			t.Fatalf("go_check %s with race = %v, %v; want -race in the command", kind, argv, err)
+			t.Fatalf("project_check %s with race = %v, %v; want -race in the command", kind, argv, err)
 		}
-		argv, err = goCheckArgv(goCheckArgs{Kind: kind})
+		argv, err = (projectcheck.Request{Runner: "go", Kind: kind}).Argv(t.TempDir())
 		if err != nil || slices.Contains(argv, "-race") {
-			t.Fatalf("go_check %s without race = %v, %v; want no -race", kind, argv, err)
+			t.Fatalf("project_check %s without race = %v, %v; want no -race", kind, argv, err)
 		}
 	}
-	if _, err := goCheckArgv(goCheckArgs{Kind: "vet", Race: true}); err == nil {
-		t.Fatal("go_check vet with race was accepted; go vet has no race detector")
+	if _, err := (projectcheck.Request{Runner: "go", Kind: "vet", Race: true}).Argv(t.TempDir()); err == nil {
+		t.Fatal("project_check vet with race was accepted; go vet has no race detector")
 	}
 }
 
 func TestGoCheckReportFlagsARunPatternThatMatchedNothing(t *testing.T) {
-	none := goCheckReport("go test -count=1 -run TestTypo ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\n?   \tpkg/b\t[no test files]\n"})
+	none := checkReport("go test -count=1 -run TestTypo ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\n?   \tpkg/b\t[no test files]\n"})
 	if !strings.Contains(none, "no test matched") {
 		t.Fatalf("report when no test ran = %q, want it to say no test matched", none)
 	}
-	some := goCheckReport("go test -count=1 -run TestX ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\nok  \tpkg/c\t0.2s\n"})
+	some := checkReport("go test -count=1 -run TestX ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\nok  \tpkg/c\t0.2s\n"})
 	if some != "go test -count=1 -run TestX ./...: pass" {
 		t.Fatalf("report when one package ran a test = %q, want a plain pass", some)
 	}
 }
 
 func TestGoCheckTakesActionLikeGitInspect(t *testing.T) {
-	var args goCheckArgs
+	var args projectcheck.Request
 	if err := DecodeArgs(json.RawMessage(`{"action":"vet"}`), &args); err != nil {
-		t.Fatalf("go_check with action = %v; want it accepted as kind, the name git_inspect uses", err)
+		t.Fatalf("project_check with action = %v; want it accepted as kind, the name git_inspect uses", err)
 	}
-	argv, err := goCheckArgv(args)
+	argv, err := args.Argv(t.TempDir())
 	if err != nil || strings.Join(argv, " ") != "go vet ./..." {
-		t.Fatalf("go_check action vet = %v, %v; want go vet ./...", argv, err)
+		t.Fatalf("project_check action vet = %v, %v; want go vet ./...", argv, err)
 	}
 }
 
@@ -906,33 +907,33 @@ func TestGoCheckFmtListsUnformattedFilesWithTheirDiff(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte("package a\n\nfunc B() {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tool := goCheckTool(workspace{root: dir})
+	tool := projectCheckTool(workspace{root: dir})
 	out, err := tool.Run(t.Context(), json.RawMessage(`{"kind":"fmt"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out, "fail") || !strings.Contains(out, "a.go") || !strings.Contains(out, "+func A() {}") {
-		t.Fatalf("go_check fmt with an unformatted a.go = %q, want a failure naming a.go with its diff", out)
+		t.Fatalf("project_check fmt with an unformatted a.go = %q, want a failure naming a.go with its diff", out)
 	}
 	if strings.Contains(out, "b.go") {
-		t.Fatalf("go_check fmt = %q, want only the unformatted file named", out)
+		t.Fatalf("project_check fmt = %q, want only the unformatted file named", out)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, err = tool.Run(t.Context(), json.RawMessage(`{"kind":"fmt"}`))
 	if err != nil || !strings.HasSuffix(out, ": pass") {
-		t.Fatalf("go_check fmt on formatted files = %q, %v; want a pass", out, err)
+		t.Fatalf("project_check fmt on formatted files = %q, %v; want a pass", out, err)
 	}
 }
 
 func TestGoCheckFmtTurnsPackagePatternsIntoDirectories(t *testing.T) {
-	argv, err := goCheckArgv(goCheckArgs{Kind: "fmt", Packages: []string{"./...", "./internal/x/..."}})
+	argv, err := (projectcheck.Request{Runner: "go", Kind: "fmt", Packages: []string{"./...", "./internal/x/..."}}).Argv(t.TempDir())
 	if err != nil || strings.Join(argv, " ") != "gofmt -l -d . ./internal/x" {
-		t.Fatalf("go_check fmt argv = %v, %v; want gofmt -l -d . ./internal/x", argv, err)
+		t.Fatalf("project_check fmt argv = %v, %v; want gofmt -l -d . ./internal/x", argv, err)
 	}
-	if _, err := goCheckArgv(goCheckArgs{Kind: "fmt", Race: true}); err == nil {
-		t.Fatal("go_check fmt with race was accepted")
+	if _, err := (projectcheck.Request{Runner: "go", Kind: "fmt", Race: true}).Argv(t.TempDir()); err == nil {
+		t.Fatal("project_check fmt with race was accepted")
 	}
 }
 
@@ -966,7 +967,7 @@ func TestGoCheckAgainOnTheSameSourcesSaysNothingChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool := goCheckTool(ws)
+	tool := projectCheckTool(ws)
 	run := func() string {
 		out, err := tool.Run(t.Context(), json.RawMessage(`{"kind":"vet"}`))
 		if err != nil {

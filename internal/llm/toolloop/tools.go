@@ -29,6 +29,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -39,9 +40,9 @@ const (
 	WriteToolName = guard.Write
 	BashToolName  = "bash"
 
-	GitInspectToolName = guard.GitInspect
-	GoCheckToolName    = guard.GoCheck
-	RunScriptToolName  = guard.RunScript
+	GitInspectToolName   = guard.GitInspect
+	ProjectCheckToolName = guard.ProjectCheck
+	RunScriptToolName    = guard.RunScript
 
 	defaultGitLogLimit = 20
 	maxGitLogLimit     = 200
@@ -220,8 +221,8 @@ func builtinTools(w workspace) []Tool {
 		grepSearchTool(localTools),
 		editFileTool(writeTools),
 		gitInspectTool(localTools),
-		goCheckTool(writeTools),
-		goBreakCheckTool(writeTools),
+		projectCheckTool(writeTools),
+		breakCheckTool(writeTools),
 		runScriptTool(writeTools),
 	}
 }
@@ -469,7 +470,7 @@ type bashArgs struct {
 func bashTool(w workspace) Tool {
 	return Tool{
 		Name:        BashToolName,
-		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run Go build, vet and test with go_check, use run_script for one-off inline data processing, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
+		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run supported build, lint and test targets with project_check, use run_script for one-off inline data processing, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"measure":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed bashArgs
@@ -656,33 +657,35 @@ func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs) (string, e
 	return "", fmt.Errorf("unknown action %q: use status, diff, log or show", args.Action)
 }
 
-type goCheckArgs struct {
-	Kind      string   `json:"kind"`
-	Packages  []string `json:"packages,omitempty"`
-	Run       string   `json:"run,omitempty"`
-	Race      bool     `json:"race,omitempty"`
-	TimeoutMS int      `json:"timeoutMs,omitempty"`
-	// Action stands in for kind: git_inspect names its mode action, and
-	// models carry that name over.
-	Action string `json:"action,omitempty"`
-}
-
-// goCheckTool runs go build, vet or test and reports only what failed, so a
-// passing check costs one line instead of the whole compiler or test output.
-func goCheckTool(w workspace) Tool {
+func projectCheckTool(w workspace) Tool {
 	last := &checkMemo{}
 	return Tool{
 		ToolSpec: llm.ToolSpec{
-			Name:        GoCheckToolName,
-			Description: "Run a Go check in the workspace root: build, vet, test, or fmt (gofmt, read-only: lists unformatted files with their diff). packages defaults to ./...; run is a go test -run pattern; race adds the race detector to build or test. Reports a one-line pass, a warning when run matched no test, or only the failing lines (compiler and vet diagnostics, failing tests and their output, panics).",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["build","vet","test","fmt"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+			Name:        ProjectCheckToolName,
+			Description: "Run a native project check. Use kind list for detected targets. Set runner to disambiguate mixed projects. Missing runners use the host installer when available. Use kind prepare with a runner to request it without running project code. For test, run filters names with go, cargo, pytest or node. Omit run for a full suite. Go also accepts packages, race, vet and read-only fmt. Use the shell for unsupported flags and benchmarks.",
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["list","prepare","build","lint","test","typecheck","vet","fmt"]},"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		},
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			var args goCheckArgs
+			var args projectcheck.Request
 			if err := DecodeArgs(raw, &args); err != nil {
 				return "", err
 			}
-			argv, err := goCheckArgv(args)
+			args.Kind = cmp.Or(args.Kind, args.Action)
+			if args.Kind == "list" {
+				return projectcheck.List(w.root), nil
+			}
+			if args.Kind == "prepare" {
+				switch args.Runner {
+				case "go", "cargo", "npm", "make", "task", "pytest", "node":
+					if err := base.EnsureProgram(ctx, args.Runner); err != nil {
+						return "", err
+					}
+					return args.Runner + " is available", nil
+				default:
+					return "", errors.New("prepare requires a supported runner")
+				}
+			}
+			argv, err := args.Argv(w.root)
 			if err != nil {
 				return "", err
 			}
@@ -692,7 +695,7 @@ func goCheckTool(w workspace) Tool {
 			}
 			command := strings.Join(argv, " ")
 			print := ""
-			if args.Kind != "test" {
+			if args.Kind != "test" && (argv[0] == "go" || argv[0] == "gofmt") {
 				print = goSourcePrint(w.root)
 				if report, ok := last.same(command, print); ok {
 					return report + goCheckSame, nil
@@ -702,7 +705,13 @@ func goCheckTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
-			report := goCheckReport(command, result)
+			if args.Kind == "test" && noTests(argv[0], result) {
+				return command + ": no tests ran, check the filter and test discovery", nil
+			}
+			if args.Kind == "test" && result.Dropped {
+				return command + ": incomplete test output, narrow the selection\n" + bashReport(result), nil
+			}
+			report := checkReport(command, result)
 			if print != "" {
 				last.keep(command, print, report)
 			}
@@ -771,55 +780,6 @@ func goSourcePrint(root string) string {
 	return strconv.FormatUint(sum, 16)
 }
 
-func goCheckArgv(args goCheckArgs) ([]string, error) {
-	if args.Kind == "" {
-		args.Kind = args.Action
-	}
-	packages := args.Packages
-	if len(packages) == 0 {
-		packages = []string{"./..."}
-	}
-	for _, pkg := range packages {
-		if strings.HasPrefix(strings.TrimSpace(pkg), "-") {
-			return nil, errors.New("packages must be import paths or patterns, not flags")
-		}
-	}
-	var argv []string
-	switch args.Kind {
-	case "build", "vet":
-		argv = []string{"go", args.Kind}
-	case "test":
-		argv = []string{"go", "test", "-count=1"}
-		if run := strings.TrimSpace(args.Run); run != "" {
-			argv = append(argv, "-run", run)
-		}
-	case "fmt":
-		if args.Race {
-			return nil, errors.New("race applies to build and test; gofmt has no race detector")
-		}
-		// gofmt takes directories and walks them, so a ./... pattern names
-		// the directory it starts from.
-		argv = []string{"gofmt", "-l", "-d"}
-		for _, pkg := range packages {
-			dir := strings.TrimSuffix(strings.TrimSpace(pkg), "/...")
-			if dir == "" {
-				dir = "."
-			}
-			argv = append(argv, dir)
-		}
-		return argv, nil
-	default:
-		return nil, fmt.Errorf("unknown kind %q: use build, vet, test or fmt", args.Kind)
-	}
-	if args.Race {
-		if args.Kind == "vet" {
-			return nil, errors.New("race applies to build and test; go vet has no race detector")
-		}
-		argv = append(argv, "-race")
-	}
-	return append(argv, packages...), nil
-}
-
 // noTestRan reports whether go test ran no test in any package: each ok line
 // carries [no tests to run], which a -run pattern that matches nothing gives.
 func noTestRan(stdout string) bool {
@@ -837,10 +797,10 @@ func noTestRan(stdout string) bool {
 	return matched
 }
 
-// goCheckReport keeps the lines that explain a failure: diagnostics, failing
+// checkReport keeps the lines that explain a failure: diagnostics, failing
 // tests with their output, panics and FAIL summaries. ok and no-test-files
 // lines are dropped.
-func goCheckReport(command string, result process.RunResult) string {
+func checkReport(command string, result process.RunResult) string {
 	if result.Code == 0 && result.ContextErr == nil {
 		if noTestRan(result.Stdout) {
 			return command + ": pass, but no test matched: check the run pattern"

@@ -3,8 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +16,11 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 // onlyBrew leaves this process a PATH with a shell and a Homebrew that
@@ -139,5 +141,20 @@ func TestMissingSandboxRunnerReachesInstallerBeforeChildStarts(t *testing.T) {
 	_, err = process.RunCommand(ctx, root, []string{"endmin-missing-runner-for-test"}, nil, 0, 0)
 	if !errors.Is(err, os.ErrPermission) || len(calls) != 1 || calls[0] != "endmin-missing-runner-for-test" {
 		t.Fatalf("installer calls = %q, err = %v", calls, err)
+	}
+}
+
+func TestPrepareRunnerThroughBridge(t *testing.T) {
+	f, o := screened(t, nil, optionInstall)
+	inRun(t, f.host, workflow.StageExecute)
+	onlyBrew(t, `[ "$1 $2" = "install rust" ] && printf '#!/bin/sh\nexit 42\n' > "$d/cargo" && chmod 700 "$d/cargo"`)
+	for range 2 {
+		result, err := callBridgeTool(t, f.host, toolloop.ProjectCheckToolName, map[string]any{"kind": "prepare", "runner": "cargo"})
+		if err != nil || result.IsError || !strings.Contains(result.Text, "cargo is available") {
+			t.Fatalf("prepare: %+v %v", result, err)
+		}
+	}
+	if len(o.asked()) != 1 {
+		t.Fatalf("asked %q", o.asked())
 	}
 }

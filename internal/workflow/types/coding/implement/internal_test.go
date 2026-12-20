@@ -7,7 +7,7 @@ import (
 )
 
 func TestAPassThatChangedGoAfterItsLastPassingCheckIsSentBackOnce(t *testing.T) {
-	g := &goChecked{}
+	g := &projectChecked{}
 	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.EditFileToolName, Text: `{"path":"a.go","old":"x","new":"y"}`})
 	if g.problem() == nil {
 		t.Fatal("an unchecked Go edit was not sent back")
@@ -15,16 +15,32 @@ func TestAPassThatChangedGoAfterItsLastPassingCheckIsSentBackOnce(t *testing.T) 
 	if g.problem() != nil {
 		t.Fatal("it was sent back twice")
 	}
-	g = &goChecked{}
+	g = &projectChecked{}
 	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.EditFileToolName, Text: `{"path":"a.go"}`})
-	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, Name: toolloop.GoCheckToolName, Text: "go build ./...: pass"})
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, Name: toolloop.ProjectCheckToolName, Text: "go build ./...: pass"})
 	if g.problem() != nil {
 		t.Fatal("a checked edit was sent back")
 	}
-	g = &goChecked{}
+	g = &projectChecked{}
 	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.EditFileToolName, Text: `{"path":"a.go"}`})
-	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, Name: toolloop.GoCheckToolName, Text: "go test ./...: FAIL\n--- FAIL: TestX"})
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, Name: toolloop.ProjectCheckToolName, Text: "go test ./...: FAIL\n--- FAIL: TestX"})
 	if g.problem() == nil {
 		t.Fatal("a failing check counted as passing")
+	}
+}
+
+func TestProjectGateTracksSourcePathsAndInlineWrites(t *testing.T) {
+	for _, path := range []string{"calc.py", "src/main.rs", "lib/math.ts"} {
+		g := &projectChecked{}
+		g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.WriteToolName, Text: `{"path":"` + path + `"}`})
+		if g.problem() == nil {
+			t.Fatalf("%s was not checked", path)
+		}
+	}
+	g := &projectChecked{}
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.RunScriptToolName, Text: `{"write":true}`})
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, Name: toolloop.ProjectCheckToolName, Text: "pytest: no tests ran"})
+	if g.problem() == nil {
+		t.Fatal("an empty test selection cleared the gate")
 	}
 }
