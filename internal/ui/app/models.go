@@ -36,11 +36,14 @@ type modelRow struct {
 	Unavailable bool
 }
 
-// listedEffort reads key as an effort variant of a listed model, as agy names
-// them: antigravity/gemini-4-neon-medium is antigravity/gemini-4-neon at
-// medium. A key that is listed itself, or names no listed effort, comes back
-// whole.
+// listedEffort splits the effort off a pool entry: zai/glm-5.4:high, or an
+// effort variant of a listed model, as agy names them, where
+// antigravity/gemini-4-neon-medium is antigravity/gemini-4-neon at medium. A
+// key that is listed itself, or names no listed effort, comes back whole.
 func listedEffort(efforts map[string][]string, key string) (string, string) {
+	if base, effort := spec.SplitEffort(key); effort != "" {
+		return base, effort
+	}
 	if _, ok := efforts[key]; ok {
 		return key, ""
 	}

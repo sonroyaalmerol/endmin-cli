@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -506,6 +507,7 @@ const (
 
 	scopedCustom    = "\x00custom"
 	scopedAdd       = "add"
+	scopedEffort    = "effort"
 	scopedRemove    = "remove"
 	scopedUp        = "up"
 	scopedDown      = "down"
@@ -527,9 +529,18 @@ func slotByRole(slots []settings.ConfigSlot, r spec.Role) (settings.ConfigSlot, 
 	return settings.ConfigSlot{}, false
 }
 
-func scopedEffective(r spec.Role, slots []settings.ConfigSlot, session string) string {
+// poolText shows a pool's entries in order, each with the effort it names.
+func poolText(list []string, efforts map[string][]string) string {
+	labels := make([]string, 0, len(list))
+	for _, key := range list {
+		labels = append(labels, withEffort(listedEffort(efforts, key)))
+	}
+	return strings.Join(labels, " → ")
+}
+
+func scopedEffective(r spec.Role, slots []settings.ConfigSlot, session string, efforts map[string][]string) string {
 	if slot, ok := slotByRole(slots, r); ok && len(slot.List) > 0 {
-		return strings.Join(slot.List, " → ")
+		return poolText(slot.List, efforts)
 	}
 	if r == spec.Primary {
 		if session == "" {
@@ -539,7 +550,7 @@ func scopedEffective(r spec.Role, slots []settings.ConfigSlot, session string) s
 	}
 	for parent := r.Spec().Inherits; parent != ""; parent = parent.Spec().Inherits {
 		if slot, found := slotByRole(slots, parent); found && len(slot.List) > 0 {
-			return "inherits " + parent.String() + ": " + strings.Join(slot.List, " → ")
+			return "inherits " + parent.String() + ": " + poolText(slot.List, efforts)
 		}
 	}
 	return "inherits primary (unset)"
@@ -566,7 +577,7 @@ func (a *App) scopedSlots() []settings.ConfigSlot {
 }
 
 func (a *App) scopedListItems() []overlay.DialogItem {
-	return scopedItems(a.scopedSlots(), a.modelStatus().Current)
+	return scopedItems(a.scopedSlots(), a.modelStatus().Current, a.efforts)
 }
 
 func (a *App) scopedModelsCommand(arg string) Cmd {
@@ -594,7 +605,7 @@ func (a *App) scopedModelsCommand(arg string) Cmd {
 
 func (a *App) openScopedList(slots []settings.ConfigSlot, cursor string) {
 	a.scopedName = ""
-	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(slots, a.modelStatus().Current), true, func(item overlay.DialogItem) Cmd {
+	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(slots, a.modelStatus().Current, a.efforts), true, func(item overlay.DialogItem) Cmd {
 		r, ok := spec.ParseRole(item.ID)
 		if !ok {
 			return nil
@@ -624,7 +635,7 @@ func (a *App) returnToScopedList(cursor string) Cmd {
 	}
 	if sel := a.selectorByID(dialogScoped); sel != nil {
 		query := sel.Query()
-		sel.SetItemsKeep(scopedItems(slots, a.modelStatus().Current))
+		sel.SetItemsKeep(scopedItems(slots, a.modelStatus().Current, a.efforts))
 		sel.SetQuery(query)
 		if cursor != "" {
 			sel.SetCursorID(cursor)
@@ -635,13 +646,13 @@ func (a *App) returnToScopedList(cursor string) Cmd {
 	return nil
 }
 
-func scopedItems(slots []settings.ConfigSlot, session string) []overlay.DialogItem {
+func scopedItems(slots []settings.ConfigSlot, session string, efforts map[string][]string) []overlay.DialogItem {
 	items := make([]overlay.DialogItem, 0, len(spec.AllRoles))
 	for _, r := range spec.AllRoles {
 		items = append(items, overlay.DialogItem{
 			ID:     r.String(),
 			Label:  r.Spec().Label,
-			Value:  scopedEffective(r, slots, session),
+			Value:  scopedEffective(r, slots, session, efforts),
 			Doc:    scopedHintFor(r),
 			Search: r.String() + " " + r.Spec().Label,
 		})
@@ -659,6 +670,7 @@ func (a *App) scopedSlotRole() (spec.Role, bool) {
 func (a *App) scopedMenuItems(r spec.Role) []overlay.DialogItem {
 	return []overlay.DialogItem{
 		{ID: scopedAdd, Label: "add model", Doc: "append a model to " + r.String()},
+		{ID: scopedEffort, Label: "set effort", Doc: "choose how hard a model of " + r.String() + " thinks"},
 		{ID: scopedRemove, Label: "remove model"},
 		{ID: scopedUp, Label: "move up"},
 		{ID: scopedDown, Label: "move down"},
@@ -686,7 +698,7 @@ func (a *App) openScopedMenu(r spec.Role) Cmd {
 	if sel == nil {
 		return nil
 	}
-	sel.SetSubtitle(scopedEffective(r, slots, a.modelStatus().Current))
+	sel.SetSubtitle(scopedEffective(r, slots, a.modelStatus().Current, a.efforts))
 	sel.SetHint(scopedHintFor(r))
 	return nil
 }
@@ -707,7 +719,7 @@ func (a *App) scopedAction(r spec.Role, action string) Cmd {
 		return a.returnToScopedList(r.String())
 	case scopedAdd:
 		return a.chooseScopedAdd(r, slot)
-	case scopedRemove, scopedUp, scopedDown:
+	case scopedRemove, scopedUp, scopedDown, scopedEffort:
 		return a.chooseScopedEntry(r, slot, action)
 	case scopedReset:
 		if err := svc.ResetChain(r.String()); err != nil {
@@ -798,29 +810,54 @@ func (a *App) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) Cmd {
 			})
 			return nil
 		}
-		if levels := a.efforts[item.ID]; len(levels) > 0 {
-			return a.chooseScopedEffort(r, slot, item.ID, levels)
+		if !writes(item.ID) {
+			return a.setChainList(r, appendModel(slot.List, item.ID))
 		}
-		return a.setChainList(r, appendModel(slot.List, item.ID))
+		return a.chooseScopedEffort(r, item.ID, "", func(key string) Cmd {
+			return a.setChainList(r, appendModel(slot.List, key))
+		})
 	})
 	return nil
 }
 
-const scopedEffortDefault = "session"
+const scopedEffortDefault = "\x00default"
 
-func (a *App) chooseScopedEffort(r spec.Role, slot settings.ConfigSlot, id string, levels []string) Cmd {
-	items := make([]overlay.DialogItem, 0, len(levels)+1)
-	items = append(items, overlay.DialogItem{ID: scopedEffortDefault, Label: "session effort", Doc: "follow the effort set with /effort"})
-	for _, level := range levels {
-		items = append(items, overlay.DialogItem{ID: level, Label: level})
+// effortDocs say what each effort level asks of a model.
+var effortDocs = map[string]string{
+	"none":   "No thinking, or as little as the model allows.",
+	"low":    "Quick answers with little thinking.",
+	"medium": "A balance of speed and depth.",
+	"high":   "Thinks harder before it answers.",
+	"xhigh":  "Thinks longer still, for hard problems.",
+	"max":    "As much thinking as the model allows.",
+}
+
+// chooseScopedEffort asks at which effort base runs in r's pool, with
+// current, the level it runs at now, under the cursor. A model that lacks a
+// level runs at the nearest one it has.
+func (a *App) chooseScopedEffort(r spec.Role, base, current string, onPick func(key string) Cmd) Cmd {
+	levels := a.efforts[base]
+	if len(levels) == 0 {
+		levels = spec.Efforts
 	}
-	a.choose("Effort for "+modelLabel(modelRow{ID: id}), items, false, func(item overlay.DialogItem) Cmd {
-		key := id
-		if item.ID != scopedEffortDefault {
-			key += "-" + item.ID
+	standard := overlay.DialogItem{ID: scopedEffortDefault, Label: "model default", Doc: "Send no effort: the model thinks as it does by default."}
+	if r == spec.Primary {
+		standard = overlay.DialogItem{ID: scopedEffortDefault, Label: "session effort", Doc: "Follow the effort set with /effort."}
+	}
+	standard.Current = current == ""
+	items := append(make([]overlay.DialogItem, 0, len(levels)+1), standard)
+	for _, level := range levels {
+		items = append(items, overlay.DialogItem{ID: level, Label: level, Doc: effortDocs[level], Current: level == current})
+	}
+	a.choose("Effort for "+modelLabel(modelRow{ID: base}), items, false, func(item overlay.DialogItem) Cmd {
+		if item.ID == scopedEffortDefault {
+			return onPick(base)
 		}
-		return a.setChainList(r, appendModel(slot.List, key))
+		return onPick(spec.WithEffort(base, item.ID))
 	})
+	if sel := a.selectorByID(dialogChoose); sel != nil {
+		sel.SetCursorID(cmp.Or(current, scopedEffortDefault))
+	}
 	return nil
 }
 
@@ -829,16 +866,21 @@ func (a *App) chooseScopedEntry(r spec.Role, slot settings.ConfigSlot, action st
 		a.notice("info", r.Spec().Label+" has no models")
 		return nil
 	}
+	if action == scopedEffort && len(slot.List) == 1 {
+		return a.setScopedEffort(r, slot.List, 0)
+	}
 	title := "Move up"
 	switch action {
 	case scopedRemove:
 		title = "Remove model"
 	case scopedDown:
 		title = "Move down"
+	case scopedEffort:
+		title = "Set effort"
 	}
 	items := make([]overlay.DialogItem, 0, len(slot.List))
 	for i, id := range slot.List {
-		items = append(items, overlay.DialogItem{ID: strconv.Itoa(i), Label: id})
+		items = append(items, overlay.DialogItem{ID: strconv.Itoa(i), Label: withEffort(listedEffort(a.efforts, id)), Search: id})
 	}
 	a.scopedName = r.String()
 	a.choose(title, items, false, func(item overlay.DialogItem) Cmd {
@@ -848,6 +890,8 @@ func (a *App) chooseScopedEntry(r spec.Role, slot settings.ConfigSlot, action st
 		}
 		list := append([]string(nil), slot.List...)
 		switch action {
+		case scopedEffort:
+			return a.setScopedEffort(r, list, index)
 		case scopedRemove:
 			list = append(list[:index], list[index+1:]...)
 		case scopedUp:
@@ -864,6 +908,20 @@ func (a *App) chooseScopedEntry(r spec.Role, slot settings.ConfigSlot, action st
 		return a.setChainList(r, list)
 	})
 	return nil
+}
+
+// setScopedEffort asks at which effort the entry at index of r's pool runs and
+// saves the pool with it, dropping the entry where the pool already holds the
+// model at that level.
+func (a *App) setScopedEffort(r spec.Role, list []string, index int) Cmd {
+	base, effort := listedEffort(a.efforts, list[index])
+	return a.chooseScopedEffort(r, base, effort, func(key string) Cmd {
+		if at := slices.Index(list, key); at >= 0 && at != index {
+			return a.setChainList(r, slices.Delete(list, index, index+1))
+		}
+		list[index] = key
+		return a.setChainList(r, list)
+	})
 }
 
 func (a *App) setChainList(r spec.Role, list []string) Cmd {

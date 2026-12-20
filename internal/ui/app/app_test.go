@@ -484,11 +484,42 @@ func TestPoolsOfModelsAreEdited(t *testing.T) {
 	h.pick("Primary")
 	h.pick("add model")
 	h.pick("two")
+	h.pick("session effort")
 	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain primary=test/one,test/two") {
 		t.Errorf("calls = %v", calls)
 	}
 	if h.dialog().Kind != view.List {
 		t.Errorf("the pool's menu does not come back: %+v", h.dialog())
+	}
+}
+
+func TestAPoolEntryRunsAtTheEffortChosenForIt(t *testing.T) {
+	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
+		cfg.seedChain("reviewer", "test/one")
+	})
+	h.do("/scoped-models", "")
+	h.pick("Reviewer")
+	h.pick("add model")
+	h.pick("two")
+	if d := h.dialog(); d.Label != "Effort for two" || d.Options[0].Label != "model default" || !d.Options[0].Current {
+		t.Fatalf("dialog = %+v, want the effort asked with the model's default first", d)
+	}
+	h.pick("xhigh")
+	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain reviewer=test/one,test/two:xhigh") {
+		t.Fatalf("calls = %v", calls)
+	}
+	h.pick("set effort")
+	h.pick("two · xhigh")
+	if d := h.dialog(); !slices.ContainsFunc(d.Options, func(o view.Option) bool { return o.ID == "xhigh" && o.Current }) {
+		t.Fatalf("dialog = %+v, want xhigh marked as the level now", d)
+	}
+	h.pick("low")
+	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain reviewer=test/one,test/two:low") {
+		t.Fatalf("calls = %v", calls)
+	}
+	h.pick("done")
+	if !strings.Contains(h.screen(), "test/one → test/two · low") {
+		t.Errorf("the pool does not show its efforts: %s", h.screen())
 	}
 }
 
