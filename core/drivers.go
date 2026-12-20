@@ -86,7 +86,12 @@ func titleOf(name string) string {
 
 // newDriver builds a session driver of type wt over this host.
 func (h *Host) newDriver(wt adapter.Type) (adapter.Driver, error) {
-	return wt.New(adapter.Deps{
+	return wt.New(h.deps())
+}
+
+// deps are what a session of any type needs of this host.
+func (h *Host) deps() adapter.Deps {
+	return adapter.Deps{
 		Host:      h,
 		Runner:    h.opts.Runner,
 		Doer:      h.opts.Doer,
@@ -114,7 +119,8 @@ func (h *Host) newDriver(wt adapter.Type) (adapter.Driver, error) {
 		OnAccount: func(provider, from, to, reason string) {
 			h.emit(EventAccountUpdate, h.SessionID(), AccountUpdate{Provider: provider, Account: to, From: from, Reason: reason})
 		},
-	})
+		Leases: leaseHost{h},
+	}
 }
 
 // useType makes driver, of type wt, the one the session runs: its routing

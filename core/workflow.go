@@ -108,6 +108,7 @@ var commandNames = map[string]bool{
 	coding.CmdWorkflowBegin: true,
 	coding.CmdWorkflowNext:  true,
 	CmdStop:                 true,
+	CmdLeases:               true,
 	CmdSecrets:              true,
 	CmdInstructions:         true,
 	CmdSkills:               true,
@@ -370,6 +371,7 @@ type Host struct {
 	// stack is home and the workflows called on top of it, and the
 	// transcript of the conversation.
 	stack       stackState
+	leases      leaseKeeper
 	callBudget  time.Duration
 	maxJobWaits int
 	now         func() time.Time
@@ -527,6 +529,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	// front. A workflow the caller chose is in front from the start, and so
 	// is the run of an older conversation whose start the transcript lacks.
 	host.stack.frames = restoreStack(restored)
+	host.restoreLeases(restored)
 	if wt.Name != TypeHome && len(host.stack.frames) == 1 {
 		_, live := stageOf(entriesOf(opts.Resume))
 		if opts.TypeChosen && opts.Resume == nil || opts.Resume != nil && live {
@@ -715,6 +718,11 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 	if name, _, ok := parseCommand(text); ok && (name == CmdUndo || name == CmdRedo || name == CmdChanges) {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
 		h.changes.RequestChange(name)
+		return nil
+	}
+	if name, args, ok := parseCommand(text); ok && name == CmdLeases {
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
+		h.requestLeases(ctx, args)
 		return nil
 	}
 	if name, args, ok := parseCommand(text); ok && name == CmdStop {
@@ -939,6 +947,7 @@ func (h *Host) Close(ctx context.Context) error {
 	if !h.queue.Close() {
 		return nil
 	}
+	h.closeLeases()
 	h.stopStatus()
 	h.goMu.Lock()
 	h.goDone = true
@@ -1563,6 +1572,7 @@ func (h *Host) resumeRun(ctx context.Context) error {
 	if h.resume == nil {
 		return nil
 	}
+	h.settleLeases(ctx)
 	before := h.SessionID()
 	// Without a session the driver starts its stage again and says so.
 	if !h.resume.reattached && before != "" {

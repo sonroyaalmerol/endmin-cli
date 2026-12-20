@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	leasetools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/leases"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/quota"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
@@ -1203,6 +1205,9 @@ func (r *Run) Close(ctx context.Context) error {
 		}
 	}
 	var err error
+	if r.host != nil && !ending {
+		r.host.EndLeases(ctx)
+	}
 	if r.host != nil {
 		// The host owns the runtimes it started through the runtime manager and
 		// closes them, and their profiles, when it closes.
@@ -1768,7 +1773,7 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 var builtinTypes = func() []adapter.Type {
 	workflows := []adapter.Type{coding.Type(), ops.Type()}
 	calls := func(t adapter.Type) []adapter.Lending { return []adapter.Lending{call.Lending(workflows, t.Name)} }
-	return routing.Crossed(append([]adapter.Type{home.Type(workflows)}, workflows...), calls, rfc.Lending(), preview.Lending(), github.Lending())
+	return routing.Crossed(append([]adapter.Type{home.Type(workflows)}, workflows...), calls, slices.Concat([]adapter.Lending{rfc.Lending(), preview.Lending(), github.Lending()}, leasetools.Lendings())...)
 }()
 
 func NormalizeType(name string) string {

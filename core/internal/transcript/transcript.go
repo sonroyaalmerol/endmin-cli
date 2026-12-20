@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 )
 
@@ -33,9 +35,13 @@ const (
 	// Paused is a run pausing for a workflow it called, with what only its
 	// workflow knows of the work so far.
 	Paused Kind = "paused"
-	// Leftover is something a workflow left up that nothing took down.
-	Leftover Kind = "leftover"
+	// LeaseStarted and LeaseEnded bound a lease the harness kept.
+	LeaseStarted Kind = "lease_started"
+	LeaseEnded   Kind = "lease_ended"
 )
+
+// LeaseLeft is the outcome of a LeaseEnded item whose stop failed.
+const LeaseLeft = "left"
 
 // Item is one thing that happened in the conversation.
 type Item struct {
@@ -52,9 +58,11 @@ type Item struct {
 	// Called is the workflow a Paused run called.
 	Called string `json:"called,omitempty"`
 	// Changed are the project's files an Ended run changed.
-	Changed []string  `json:"changed,omitempty"`
-	Outcome string    `json:"outcome,omitempty"`
-	Time    time.Time `json:"time"`
+	Changed []string `json:"changed,omitempty"`
+	// Lease is what a LeaseStarted or LeaseEnded item is about.
+	Lease   *lease.Lease `json:"lease,omitempty"`
+	Outcome string       `json:"outcome,omitempty"`
+	Time    time.Time    `json:"time"`
 }
 
 // Log is the transcript of one conversation. Record is called with every
@@ -288,8 +296,13 @@ func renderFor(item Item, self string) string {
 			return ""
 		}
 		return "[You paused to call another workflow. What you had done:\n" + item.Text + "\n]\n"
-	case Leftover:
-		return fmt.Sprintf("[Left up after run %s of the %s workflow, with nothing to take it down: %s]\n", item.RunID, item.Workflow, item.Text)
+	case LeaseStarted:
+		return "[The harness started lease " + item.Lease.Told() + "]\n"
+	case LeaseEnded:
+		if item.Outcome == LeaseLeft {
+			return fmt.Sprintf("[Lease %s, %s, could not be stopped and may still be up: %s To stop it: %s]\n", item.Lease.ID, item.Lease.What, item.Text, item.Lease.Stop)
+		}
+		return fmt.Sprintf("[The harness stopped lease %s, %s: %s]\n", item.Lease.ID, item.Lease.What, item.Text)
 	}
 	return ""
 }

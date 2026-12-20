@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/home"
 )
 
@@ -416,6 +417,9 @@ func (h *Host) ended(ctx context.Context, done frame, by string, f adapter.Finis
 		}
 	}
 	h.stack.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: f.Workflow, RunID: f.RunID, By: by, Outcome: string(f.Outcome), Changed: f.Changed, Text: strings.TrimSpace(f.Report)})
+	if f.RunID != "" {
+		h.leaseEvent(ctx, lease.Event{Kind: lease.RunEnds, Run: f.RunID})
+	}
 	return f
 }
 
@@ -436,6 +440,9 @@ func (h *Host) carryOn(ctx context.Context, caller frame, call *adapter.Call, re
 	h.stack.mu.Lock()
 	h.stack.finished = false
 	h.stack.mu.Unlock()
+	if caller.isHome() {
+		h.leaseEvent(ctx, lease.Event{Kind: lease.Home})
+	}
 	before := h.SessionID()
 	err = h.driver.Resume(ctx, h.returnFor(caller, call, result, interrupted))
 	if h.SessionID() != before {
@@ -452,7 +459,7 @@ func (h *Host) carryOn(ctx context.Context, caller frame, call *adapter.Call, re
 
 // returnFor is what caller carries on from.
 func (h *Host) returnFor(caller frame, call *adapter.Call, result *adapter.Finished, interrupted bool) adapter.Return {
-	ret := adapter.Return{Workflow: caller.workflow, RunID: caller.runID, Call: call, Result: result, Interrupted: interrupted}
+	ret := adapter.Return{Workflow: caller.workflow, RunID: caller.runID, Call: call, Result: result, Interrupted: interrupted, Held: h.leaseHeldBy(caller.runID)}
 	if caller.call != nil {
 		ret.Brief = caller.call.Brief
 	}
