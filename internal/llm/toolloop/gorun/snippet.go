@@ -1,0 +1,54 @@
+package gorun
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Snippets can only infer a fixed set of standard library imports. A
+// complete program keeps its own imports and source positions.
+var snippetImports = map[string]string{
+	"bytes": "bytes", "bufio": "bufio", "csv": "encoding/csv", "fmt": "fmt",
+	"filepath": "path/filepath", "fs": "io/fs", "hex": "encoding/hex", "io": "io",
+	"json": "encoding/json", "math": "math", "os": "os", "path": "path",
+	"regexp": "regexp", "sha256": "crypto/sha256", "sort": "sort", "strconv": "strconv",
+	"strings": "strings", "time": "time",
+}
+
+func program(code string) (string, error) {
+	if _, err := parser.ParseFile(token.NewFileSet(), "", code, parser.PackageClauseOnly); err == nil {
+		return code, nil
+	}
+	const head = "package main\n"
+	body := "func main(){\n//line snippet.go:1\n" + code + "\n}\n"
+	file, err := parser.ParseFile(token.NewFileSet(), "", head+body, 0)
+	if err != nil {
+		return "", err
+	}
+	var imports []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		id, ok := sel.X.(*ast.Ident)
+		if !ok || id.Obj != nil {
+			return true
+		}
+		if pkg := snippetImports[id.Name]; pkg != "" && !slices.Contains(imports, pkg) {
+			imports = append(imports, pkg)
+		}
+		return true
+	})
+	if len(imports) == 0 {
+		return head + body, nil
+	}
+	for i, pkg := range imports {
+		imports[i] = strconv.Quote(pkg)
+	}
+	return head + "import (\n" + strings.Join(imports, "\n") + "\n)\n" + body, nil
+}

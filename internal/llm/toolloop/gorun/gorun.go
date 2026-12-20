@@ -71,6 +71,10 @@ func Run(ctx context.Context, req Request, stdout, stderr io.Writer) (err error)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	code, err := program(req.Code)
+	if err != nil {
+		return err
+	}
 	restoreStdin, err := swapStdin(req.Stdin)
 	if err != nil {
 		return err
@@ -96,7 +100,7 @@ func Run(ctx context.Context, req Request, stdout, stderr io.Writer) (err error)
 	if err != nil {
 		return err
 	}
-	if _, err := session.Eval(ctx, req.Code); err != nil {
+	if _, err := session.Eval(ctx, code); err != nil {
 		return err
 	}
 	_, err = session.Eval(ctx, "main()")

@@ -168,3 +168,33 @@ func TestLargeUnreadStdinDoesNotFailTheScript(t *testing.T) {
 		t.Fatalf("script ignoring stdin = %+v, want code 0 and stdout ok", result)
 	}
 }
+
+func TestSnippetWalksAndHashesFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code := `err:=filepath.WalkDir(".",func(path string, entry fs.DirEntry, err error) error {
+ if err!=nil || entry.IsDir() || !strings.HasSuffix(path,".go"){return err}
+ b,err:=os.ReadFile(path)
+ if err!=nil{return err}
+ fmt.Printf("%s %x",path,sha256.Sum256(b))
+ return nil
+ })
+ if err!=nil {panic(err)}`
+	result, err := gorun.Exec(t.Context(), dir, nil, gorun.Request{Code: code, ReadOnly: true}, 30*time.Second, 64<<10)
+	if err != nil || result.Code != 0 || !strings.Contains(result.Stdout, "a.go ba7816bf") {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}
+
+func TestSnippetHasLocalNamesAndNoUnusedImports(t *testing.T) {
+	code := `type X struct{Value string}
+ json:=X{Value:"os.ReadFile"}
+ // strings.Trim
+ fmt.Println(json.Value)`
+	result, err := gorun.Exec(t.Context(), t.TempDir(), nil, gorun.Request{Code: code, ReadOnly: true}, 30*time.Second, 64<<10)
+	if err != nil || result.Code != 0 || strings.TrimSpace(result.Stdout) != "os.ReadFile" {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}
