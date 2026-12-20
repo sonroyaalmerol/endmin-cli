@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // Completer is the one-shot JSON completion a model-backed consolidation needs.
@@ -18,15 +16,6 @@ type Completer interface {
 	// CompleteJSON asks model for one JSON object and returns the reply text.
 	CompleteJSON(ctx context.Context, model string, system prompt.Text, user string) (string, error)
 }
-
-// Consolidation prompt and limits. The pass is deliberately narrow: it sees the
-// learned topics and the pending journal, so no model reply can rewrite the
-// curated instructions or rules.
-const (
-
-	// ConsolidatePromptBytes bounds the request body one pass sends.
-	ConsolidatePromptBytes = 48 << 10
-)
 
 // ModelConsolidator is a Consolidator backed by a model chain. It tries each
 // model in order and returns the first usable topic set, so a provider outage
@@ -57,7 +46,7 @@ func (c *ModelConsolidator) Consolidate(ctx context.Context, req ConsolidateRequ
 	if err != nil {
 		return ConsolidatePlan{}, err
 	}
-	prompt := "Current topics, index and pending observations:\n" + base.Head(string(payload), ConsolidatePromptBytes)
+	prompt := "Current topics, index and pending observations:\n" + string(payload)
 	var last error
 	for _, model := range c.Models {
 		reply, err := c.Completer.CompleteJSON(ctx, model, ConsolidateSystem.Text(), prompt)
