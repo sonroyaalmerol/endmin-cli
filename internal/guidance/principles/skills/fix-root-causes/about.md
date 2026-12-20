@@ -1,1 +1,1 @@
-Apply when debugging. Vary load, timing or failure points to expose hidden bugs. Trace the first wrong decision. For slow or memory-heavy paths, measure before and after.
+Apply when debugging. Vary load, timing or failure points to expose hidden bugs. Trace the first wrong decision. For performance work, baseline the actual workload before editing. Profile the largest costs, then repeat the same measurements and check behavior.

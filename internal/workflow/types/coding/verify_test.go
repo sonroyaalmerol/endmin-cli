@@ -77,6 +77,9 @@ func TestVerificationSendsAChangeWithWorkLeftBackToExecute(t *testing.T) {
 	if saved := savedHandoff(t, e, marker); saved != "" {
 		t.Fatalf("a refused handoff was saved: %q", saved)
 	}
+	if !strings.Contains((*calls)[0].prompt, "before/after samples") {
+		t.Fatal("the verifier did not receive the performance evidence rule")
+	}
 	in := (*calls)[0].in
 	if !strings.Contains(in.Diff, "+y") || !strings.Contains(in.Diff, "+++ b/cache/cache.go") {
 		t.Fatalf("the reviewer should see the edit and the new untracked file, got diff:\n%s", in.Diff)

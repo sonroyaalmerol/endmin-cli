@@ -6,6 +6,8 @@ Find out what the task needs, with evidence. Read the project yourself: {{tool "
 
 On bug, build or behaviour tasks, run {{tool "workflow_check"}} for a baseline and cite the `ev-<n>` it returns. When the memory index names an area the task touches, read that topic with {{tool "memory_read"}}.
 
+For performance work, identify the project’s own benchmarks, representative inputs and build targets. Pass the exact commands and requested metrics to Execute so it can measure the starting point before edits.
+
 On a recovery pass, investigate what the earlier blocker needs (ownership, call order, another mechanism, or a narrower goal that still serves the task) and record which approaches are ruled out.
 
 Save `research.md`: findings, evidence by path and line with the signatures that matter, constraints, unknowns. Keep it short. No design commitment and no project edits.

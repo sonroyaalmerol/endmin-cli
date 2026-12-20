@@ -57,3 +57,22 @@ func render(t *testing.T, source *prompt.Source) string {
 	}
 	return text
 }
+
+func TestPerformanceGuidanceReachesEachCodingRole(t *testing.T) {
+	lead := coding.Type().Prompt.String()
+	worker := coding.ImplementerPrompt("optimize startup", "", "")
+	for role, text := range map[string]string{"lead": lead, "worker": worker} {
+		if !strings.Contains(text, "baseline the actual workload before editing") {
+			t.Fatalf("%s lacks the baseline instruction", role)
+		}
+	}
+	if !strings.Contains(lead, "permission already granted") || !strings.Contains(lead, "skip a duplicate") {
+		t.Fatal("the coding session should reuse authorization and defer mandatory prompts to the tool")
+	}
+	execution := render(t, execute.Contract)
+	for _, want := range []string{"measure", "size", "before/after", "release builds"} {
+		if !strings.Contains(execution, want) {
+			t.Fatalf("execution instructions missing %q", want)
+		}
+	}
+}

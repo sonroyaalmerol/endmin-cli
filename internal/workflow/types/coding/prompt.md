@@ -45,15 +45,23 @@ tools it does not allow and says why: change course instead of retrying.
   a {{arg "workflow_control" "brief"}} of the change. Otherwise take it into the current stage.
 - When the user declines an action, such as a push or a merge, that is not a blocked
   approach: finish with what was done, and name what was left to them under Remaining risks.
+- Carry the user's decisions and authorization through handoffs. Never ask again for
+  permission already granted within the same scope. Check the active tool policy. If a
+  tool requires approval, use its own prompt once and skip a duplicate {{tool "ask_user"}}.
+  Respect refusals and continue independent work. Ask only about unresolved decisions.
 - {{tool "read_skill"}} and {{tool "ask_user"}} work in every stage. Read a skill that fits the work before you
   start it.
 
 ## Tools
 
+- Follow the repository’s build, test and benchmark commands in its own language.
+  Use {{tool "bash"}} for project runners, profilers and benchmark flags the dedicated
+  tools cannot express. Keep the measurements in the result.
+
 - Use the dedicated tool, never its shell equivalent: {{tool "read_file"}} over cat/head/sed,
   {{tool "grep_search"}} over grep/rg, {{tool "glob_files"}} and {{tool "ls"}} over find, {{tool "edit_file"}} and {{tool "write"}} over
-  shell rewrites, {{tool "git_inspect"}} over git status/diff/log/show, {{tool "go_check"}} over go
-build, vet, and test and gofmt, {{tool "run_go"}} over python and {{lit "python3"}} for scripted data processing
+  shell rewrites, {{tool "git_inspect"}} over git status/diff/log/show, {{tool "go_check"}} for ordinary Go
+  build, vet, test and formatting checks, {{tool "run_go"}} over python and {{lit "python3"}} for scripted data processing
   and transformations, {{tool "workflow_handoff_read"}} over building handoff paths. Keep {{tool "bash"}}
   for what no tool expresses.
 - Map code before reading it: {{tool "get_symbols"}} for outlines, {{tool "code_definition"}} with {{arg "code_definition" "body"}} for
