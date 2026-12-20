@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -268,6 +269,29 @@ func TestAProgramOfPathRunsLikeItsBareName(t *testing.T) {
 	}
 	if got := shell.Assess(shell.Sh, filepath.ToSlash(filepath.Join(home, "other", "tool"))+" run", where); got.Level < risk.High {
 		t.Errorf("a program outside PATH and the project is %s, want high", got.Level)
+	}
+}
+
+func TestPowerShellRunsAWorkspaceProgramByDotSlashPath(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "retryctl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"./retryctl --help", "./retryctl | Select-Object -First 1", "$out = ./retryctl", "Get-Date; ./retryctl"} {
+		script, err := shell.Parse(shell.PowerShell, command)
+		if err != nil {
+			t.Fatalf("%q: %v", command, err)
+		}
+		var programs []string
+		for _, call := range script.Calls {
+			programs = append(programs, call.Program)
+		}
+		if !slices.Contains(programs, "./retryctl") {
+			t.Errorf("%q runs %v, want ./retryctl", command, programs)
+		}
+		if missing := shell.RequiredManuals(shell.PowerShell, command, shell.Where{Root: root}); slices.Contains(missing, "retryctl") {
+			t.Errorf("%q needs manuals %v, want none for the workspace program", command, missing)
+		}
 	}
 }
 

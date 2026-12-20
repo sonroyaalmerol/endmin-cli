@@ -1,8 +1,10 @@
 package shell
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -26,7 +28,7 @@ func (s *Script) parsePowerShell(command string, in context) (err error) {
 		}
 	}()
 	r := &psReader{script: s, source: []byte(command), language: powershell.Language()}
-	tree, err := gotreesitter.NewParser(r.language).Parse(r.source)
+	tree, err := gotreesitter.NewParser(r.language).Parse(backslashDotSlash(r.source))
 	if err != nil {
 		return err
 	}
@@ -37,6 +39,15 @@ func (s *Script) parsePowerShell(command string, in context) (err error) {
 	}
 	r.node(root, in)
 	return r.err
+}
+
+var dotSlashAfterSeparator = regexp.MustCompile(`(^|[\s;|&({}=])\./`)
+
+func backslashDotSlash(source []byte) []byte {
+	if !bytes.Contains(source, []byte("./")) {
+		return source
+	}
+	return dotSlashAfterSeparator.ReplaceAll(source, []byte(`${1}.\`))
 }
 
 func (r *psReader) kind(node *gotreesitter.Node) string { return node.Type(r.language) }
