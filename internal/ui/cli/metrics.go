@@ -70,6 +70,13 @@ func pct(rate float64, samples int64) string {
 	return fmt.Sprintf("%.1f%%", 100*rate)
 }
 
+func driftRate(t metrics.Tally) string {
+	if t.ToolCalls == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f", t.DriftPer100Tools())
+}
+
 func writeInsights(w io.Writer, in metrics.Insights) error {
 	if in.Units == 0 {
 		_, err := fmt.Fprintln(w, "No metrics history yet: it fills as runs and sessions work.")
@@ -95,11 +102,11 @@ func writeInsights(w io.Writer, in metrics.Insights) error {
 	put("%d runs and sessions, %s to %s\n", in.Units, in.Since.Local().Format(time.DateOnly), in.Until.Local().Format(time.DateOnly))
 
 	section("MODELS (score: handoffs 3, checks 2, tool errors 2, scope 2, failed calls 1)",
-		"model", "runs", "score", "handoff ok", "checks ok", "tool err", "drift/100", "call fail", "cut off", "tok/s", "cost", "$/handoff")
+		"model", "runs", "score", "handoff ok", "checks ok", "tool err", "drift/100", "call fail", "failed/calls", "retries", "cut off", "tok/s", "cost", "$/handoff")
 	for _, m := range in.Models {
 		row(m.Model, m.Units, fmt.Sprintf("%.0f", m.Score()),
 			pct(m.HandoffAcceptRate(), m.HandoffsAccepted+m.HandoffsRejected), pct(m.CheckPassRate(), m.ChecksPassed+m.ChecksFailed),
-			pct(m.ToolErrorRate(), m.ToolCalls), fmt.Sprintf("%.1f", m.DriftPer100Tools()), pct(m.CallFailRate(), m.Calls),
+			pct(m.ToolErrorRate(), m.ToolCalls), driftRate(m.Tally), pct(m.CallFailRate(), m.Calls), fmt.Sprintf("%d/%d", m.FailedCalls, m.Calls), m.Retries,
 			pct(m.LengthStopRate(), m.Turns), fmt.Sprintf("%.0f", m.TokensPerSecond()),
 			fmt.Sprintf("$%.2f", m.CostUSD), fmt.Sprintf("$%.2f", m.CostPerHandoff()))
 	}
@@ -108,7 +115,7 @@ func writeInsights(w io.Writer, in metrics.Insights) error {
 	stages := slices.DeleteFunc(slices.Clone(in.ModelStages), func(r metrics.ModelStageRow) bool { return r.ScopeDrifts == 0 })
 	slices.SortFunc(stages, func(a, b metrics.ModelStageRow) int { return cmp.Compare(b.DriftPer100Tools(), a.DriftPer100Tools()) })
 	for _, r := range stages {
-		row(r.Model, r.Stage, r.ScopeDrifts, r.ToolCalls, fmt.Sprintf("%.1f", r.DriftPer100Tools()), pct(r.HandoffAcceptRate(), r.HandoffsAccepted+r.HandoffsRejected))
+		row(r.Model, r.Stage, r.ScopeDrifts, r.ToolCalls, driftRate(r.Tally), pct(r.HandoffAcceptRate(), r.HandoffsAccepted+r.HandoffsRejected))
 	}
 
 	section("TOOLS BY MODEL", "tool", "model", "calls", "errors", "err", "denied")
@@ -136,7 +143,7 @@ func writeInsights(w io.Writer, in metrics.Insights) error {
 	section("ENVIRONMENTS", "by", "value", "runs", "score", "handoff ok", "tool err", "drift/100", "cost")
 	for _, e := range in.Environments {
 		row(e.Dimension, e.Value, e.Units, fmt.Sprintf("%.0f", e.Score()), pct(e.HandoffAcceptRate(), e.HandoffsAccepted+e.HandoffsRejected),
-			pct(e.ToolErrorRate(), e.ToolCalls), fmt.Sprintf("%.1f", e.DriftPer100Tools()), fmt.Sprintf("$%.2f", e.CostUSD))
+			pct(e.ToolErrorRate(), e.ToolCalls), driftRate(e.Tally), fmt.Sprintf("$%.2f", e.CostUSD))
 	}
 	return errors.Join(werr, tw.Flush())
 }
