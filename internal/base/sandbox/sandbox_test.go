@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,5 +81,48 @@ func TestSandboxBoundaries(t *testing.T) {
 	}
 	if _, err := sandbox.WithMode(context.Background(), root, "typo"); err == nil {
 		t.Fatal("unknown mode accepted")
+	}
+}
+
+func TestReadOnlyWithoutSandboxLeavesCommandUnchanged(t *testing.T) {
+	argv := []string{"test", "value"}
+	args, err := sandbox.CommandArgs(sandbox.ReadOnly(t.Context()), "", argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(args, argv) {
+		t.Fatalf("read-only without sandbox changed argv to %q, want %q", args, argv)
+	}
+}
+
+func TestReadOnlyDowngradesWorkspaceWrite(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("unsupported OS")
+	}
+	root := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := sandbox.WithMode(t.Context(), root, "workspace-write")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := sandbox.CommandArgs(sandbox.ReadOnly(ctx), root, []string{"test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(args) < 3 || args[1] != "__endmin-sandbox" || args[2] != "read-only" {
+		t.Fatalf("read-only mode not passed to sandbox child: %q", args)
+	}
+	script := []string{"/bin/sh", "-c", "echo value > local"}
+	if runtime.GOOS == "windows" {
+		script = []string{"powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; Set-Content local value"}
+	}
+	result, err := process.RunCommand(sandbox.ReadOnly(ctx), root, script, nil, 30*time.Second, 8192)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Code == 0 {
+		t.Fatalf("read-only sandbox allowed workspace write: %+v", result)
 	}
 }

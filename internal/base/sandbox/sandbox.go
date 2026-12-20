@@ -52,6 +52,14 @@ func WithMode(ctx context.Context, root, mode string) (context.Context, error) {
 	return context.WithValue(ctx, sandboxKey{}, sandbox{root, restriction}), nil
 }
 
+func ReadOnly(ctx context.Context) context.Context {
+	s, ok := ctx.Value(sandboxKey{}).(sandbox)
+	if !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, sandboxKey{}, sandbox{s.root, readOnly})
+}
+
 // CommandArgs re-execs endmin so restrictions only affect the command and
 // its descendants. No shell is involved in transporting arguments.
 func CommandArgs(ctx context.Context, dir string, argv []string) ([]string, error) {
