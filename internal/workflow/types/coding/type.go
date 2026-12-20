@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -266,7 +267,7 @@ const (
 	TokenEconomyRule            = implement.TokenEconomyRule
 	TestUsefulnessRule          = implement.TestUsefulnessRule
 	TestWritingRule             = implement.TestWritingRule
-	RefineInstructions          = ImplementReviewPrompt + " Inspect the complete change with git_inspect (diff against HEAD and status, including new files). Stay within the files this run touched, keep behaviour unchanged, then run the plan's checks. Changes the run did not make, such as uncommitted edits that were there before it started, are the user's: never revert, restore or reformat them. " + TestUsefulnessRule + " Apply that to the tests this run added or changed and delete the clearly useless ones. Hold the tests you keep to this: " + TestWritingRule + " Hold the code to the rules you were given, and remove what breaks them: comments that restate the code, single-use wrappers, needless nesting, names that say nothing, unrelated edits. If nothing needs changing, make no edits and say so."
+	RefineInstructions          = ImplementReviewPrompt + " Inspect the complete change with " + toolloop.GitInspectToolName + " (diff against HEAD and status, including new files). Stay within the files this run touched, keep behaviour unchanged, then run the plan's checks. Changes the run did not make, such as uncommitted edits that were there before it started, are the user's: never revert, restore or reformat them. " + TestUsefulnessRule + " Apply that to the tests this run added or changed and delete the clearly useless ones. Hold the tests you keep to this: " + TestWritingRule + " Hold the code to the rules you were given, and remove what breaks them: comments that restate the code, single-use wrappers, needless nesting, names that say nothing, unrelated edits. If nothing needs changing, make no edits and say so."
 	RefineFocusFmt              = "\n\nFocus:\n%s"
 	RefineSkippedFmt            = "Refinement skipped: the run changed %d lines, too few for cleanup. Follow the pass reviewer’s verdict and finish the checks."
 )
