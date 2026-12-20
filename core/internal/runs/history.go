@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -71,9 +72,8 @@ type Widget struct {
 }
 
 type History struct {
-	mu         sync.Mutex
-	events     []Event
-	bytes      int
+	mu sync.Mutex
+	eventWindow
 	stretch    []byte
 	seq        uint64
 	lastActive time.Time
@@ -196,7 +196,7 @@ func (h *History) recordLocked(event Event) {
 			h.stretch = append(h.stretch, text...)
 			h.bytes += len(text)
 			h.events[n-1].Seq = event.Seq
-			h.trimHistoryLocked()
+			h.trim()
 			return
 		}
 	}
@@ -204,13 +204,7 @@ func (h *History) recordLocked(event Event) {
 	if _, typed := event.Data.(agent.TextChunk); streamed && !typed {
 		event.Data = agent.TextChunk{Content: acp.TextBlock(text)}
 	}
-	h.events = append(h.events, event)
-	h.bytes += eventBytes(event)
-	h.trimHistoryLocked()
-}
-
-func (h *History) trimHistoryLocked() {
-	h.events = trimEvents(h.events, &h.bytes)
+	h.push(event)
 }
 
 func (h *History) closeStretchLocked() {
@@ -242,23 +236,43 @@ func startsActivity(kind string) bool {
 	return false
 }
 
-func trimEvents(events []Event, bytes *int) []Event {
-	drop := 0
-	for len(events)-drop > 1 && (len(events)-drop > historyMaxEvents || *bytes > historyMaxBytes) {
-		*bytes -= eventBytes(events[drop])
-		events[drop] = Event{}
-		drop++
+// eventWindow keeps a contiguous, chronological slice for replay. Eviction
+// advances the slice and clears references. Reuse the prefix in batches so
+// each new event in a long run doesn't move the entire retained history.
+type eventWindow struct {
+	events  []Event
+	storage []Event
+	bytes   int
+}
+
+func (w *eventWindow) push(event Event) {
+	if len(w.events) == cap(w.events) {
+		if n := len(w.events); cap(w.storage) > n {
+			copy(w.storage, w.events)
+			clear(w.storage[n:])
+			w.events = w.storage[:n]
+		} else {
+			// Reserve a pair for the first message and its reply.
+			w.events = slices.Grow(w.events, 2)
+			w.storage = w.events[:cap(w.events)]
+		}
 	}
-	if drop == 0 {
-		return events
+	w.events = append(w.events, event)
+	w.bytes += eventBytes(event)
+	w.trim()
+}
+
+func (w *eventWindow) trim() {
+	before := len(w.events)
+	for len(w.events) > 1 && (len(w.events) > historyMaxEvents || w.bytes > historyMaxBytes) {
+		w.bytes -= eventBytes(w.events[0])
+		w.events[0] = Event{}
+		w.events = w.events[1:]
 	}
-	live := len(events) - drop
-	if drop > live {
-		return append([]Event(nil), events[drop:]...)
+	if before-len(w.events) > len(w.events) {
+		w.events = slices.Clone(w.events)
+		w.storage = w.events[:cap(w.events)]
 	}
-	copy(events, events[drop:])
-	clear(events[live:])
-	return events[:live]
 }
 
 func eventBytes(event Event) int {

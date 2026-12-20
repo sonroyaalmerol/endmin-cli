@@ -97,7 +97,9 @@ func TestHistoryStretchAccountingStaysExact(t *testing.T) {
 }
 
 func TestHistoryReleasesTrimmedEventsFromBackingArray(t *testing.T) {
-	h := History{events: make([]Event, 0, historyMaxEvents+8)}
+	var h History
+	h.storage = make([]Event, historyMaxEvents+8)
+	h.events = h.storage[:0]
 	for i := 1; i <= historyMaxEvents; i++ {
 		h.record(Event{Type: "old", Seq: uint64(i), Data: Widget{Lines: []string{"stale"}}})
 	}
@@ -109,7 +111,10 @@ func TestHistoryReleasesTrimmedEventsFromBackingArray(t *testing.T) {
 	if h.events[0].Seq != 2 || h.events[len(h.events)-1].Seq != historyMaxEvents+1 {
 		t.Fatalf("kept seqs = %d..%d, want 2..%d", h.events[0].Seq, h.events[len(h.events)-1].Seq, historyMaxEvents+1)
 	}
-	for i := len(h.events); i < len(backing); i++ {
+	if backing[0].Type != "" || backing[0].Data != nil {
+		t.Fatalf("evicted slot still holds %+v", backing[0])
+	}
+	for i := len(h.events) + 1; i < len(backing); i++ {
 		if backing[i].Type != "" || backing[i].Data != nil {
 			t.Fatalf("backing slot %d still holds %+v", i, backing[i])
 		}
@@ -117,7 +122,9 @@ func TestHistoryReleasesTrimmedEventsFromBackingArray(t *testing.T) {
 }
 
 func TestHistoryReleasesWholePrefixWhenMostEventsAreDropped(t *testing.T) {
-	h := History{events: make([]Event, 0, 8)}
+	var h History
+	h.storage = make([]Event, 8)
+	h.events = h.storage[:0]
 	for i := 1; i <= 4; i++ {
 		h.record(Event{Type: "old", Seq: uint64(i), Data: Widget{Lines: []string{"stale"}}})
 	}
@@ -136,7 +143,7 @@ func TestHistoryReleasesWholePrefixWhenMostEventsAreDropped(t *testing.T) {
 
 func TestRestoredHistoryKeepsTheSameTailAsLiveHistory(t *testing.T) {
 	dir := t.TempDir()
-	total := historyMaxEvents + 20
+	total := 3 * historyMaxEvents
 	var file bytes.Buffer
 	var live History
 	for i := 1; i <= total; i++ {
@@ -162,6 +169,9 @@ func TestRestoredHistoryKeepsTheSameTailAsLiveHistory(t *testing.T) {
 		t.Fatalf("restored history len = %d, want %d", len(restored.Events), len(live.events))
 	}
 	for i := range live.events {
+		if want := uint64(total - historyMaxEvents + i + 1); live.events[i].Seq != want {
+			t.Fatalf("live event %d seq = %d, want %d", i, live.events[i].Seq, want)
+		}
 		if restored.Events[i].Seq != live.events[i].Seq {
 			t.Fatalf("restored event %d seq = %d, want %d", i, restored.Events[i].Seq, live.events[i].Seq)
 		}
@@ -233,5 +243,18 @@ func BenchmarkHistoryLargeAnswer(b *testing.B) {
 		var h History
 		h.record(chunk)
 		h.record(Event{Type: "note"})
+	}
+}
+
+func BenchmarkHistoryFullWindow(b *testing.B) {
+	var h History
+	for i := 0; i < historyMaxEvents; i++ {
+		h.record(Event{Type: "note", Seq: uint64(i + 1)})
+	}
+	seq := uint64(historyMaxEvents)
+	b.ReportAllocs()
+	for b.Loop() {
+		seq++
+		h.record(Event{Type: "note", Seq: seq})
 	}
 }

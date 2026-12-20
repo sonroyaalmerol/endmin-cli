@@ -248,10 +248,11 @@ func ReadEvents(dir string) (HistoryRead, error) {
 	}()
 	dec := cbor.NewDecoder(bufio.NewReader(file))
 	var out HistoryRead
-	totalBytes := 0
+	var window eventWindow
 	for {
 		var kept storedEvent
 		if err := dec.Decode(&kept); err != nil {
+			out.Events = window.events
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				return out, nil
 			}
@@ -267,9 +268,7 @@ func ReadEvents(dir string) (HistoryRead, error) {
 		if startsActivity(event.Type) {
 			out.LastActive = event.Time
 		}
-		out.Events = append(out.Events, event)
-		totalBytes += eventBytes(event)
-		out.Events = trimEvents(out.Events, &totalBytes)
+		window.push(event)
 	}
 }
 
