@@ -347,3 +347,35 @@ func TestDetectPytestOnlyWithTestConfiguration(t *testing.T) {
 		t.Fatalf("pytest checks = %v, %v", list, err)
 	}
 }
+
+func BenchmarkVerboseTest(b *testing.B) {
+	stream := strings.Repeat(`{"Action":"output","Package":"pkg","Test":"TestVerbose","Output":"diagnostic output from test case\n"}`+"\n", 1000)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		checks.ParseTests(stream)
+	}
+}
+
+func TestIncompleteBaselineStillComparesOtherChecks(t *testing.T) {
+	root := t.TempDir()
+	before := checks.Run(t.Context(), root, []checks.Check{{Name: "go-build", Source: checks.CheckSourceAuto, Argv: []string{"go", "build", "./..."}}}, checks.Options{Baseline: true})
+	if len(before.Results) != 1 || !strings.Contains(before.Results[0].Error, "no go.mod in HEAD") {
+		t.Fatal(before)
+	}
+	before.Results = append(before.Results, checks.Result{Name: "lint", Passed: true})
+	after := checks.Report{Results: []checks.Result{{Name: "go-build", Code: 1}, {Name: "lint", Code: 1}}}
+	delta := checks.Compare(before, after)
+	if len(delta.Unknown) != 1 || delta.Unknown[0].Check != "go-build" || len(delta.New) != 1 || delta.New[0].Check != "lint" {
+		t.Fatal(delta)
+	}
+}
+
+func TestChecksStopOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r := checks.Run(ctx, t.TempDir(), []checks.Check{{Name: "build"}, {Name: "test"}}, checks.Options{})
+	if len(r.Results) != 1 || r.Passed() || !r.Results[0].Incomplete() {
+		t.Fatal(r)
+	}
+}

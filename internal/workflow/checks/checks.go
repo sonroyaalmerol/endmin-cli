@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 )
 
@@ -47,7 +48,11 @@ var (
 )
 
 func ParseTests(stream string) []TestResult {
-	results := make(map[string]*TestResult)
+	type parsed struct {
+		TestResult
+		output []byte
+	}
+	results := make(map[string]*parsed)
 	var order []string
 	decoder := json.NewDecoder(strings.NewReader(stream))
 	for {
@@ -61,13 +66,13 @@ func ParseTests(stream string) []TestResult {
 		key := event.Package + "\x00" + event.Test
 		result, ok := results[key]
 		if !ok {
-			result = &TestResult{Pkg: event.Package, Name: event.Test}
+			result = &parsed{TestResult: TestResult{Pkg: event.Package, Name: event.Test}}
 			results[key] = result
 			order = append(order, key)
 		}
 		switch event.Action {
 		case "output":
-			result.Output += event.Output
+			result.output = append(result.output, event.Output...)
 		case "pass", "fail", "skip":
 			result.Action = event.Action
 			result.Elapsed = event.Elapsed
@@ -75,7 +80,9 @@ func ParseTests(stream string) []TestResult {
 	}
 	out := make([]TestResult, 0, len(order))
 	for _, key := range order {
-		out = append(out, *results[key])
+		result := results[key]
+		result.Output = borrow.Own(result.output)
+		out = append(out, result.TestResult)
 	}
 	return out
 }

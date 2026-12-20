@@ -20,6 +20,7 @@ const (
 type Options struct {
 	MaxCheckMS int
 	Coverage   bool
+	Baseline   bool
 	Env        []string
 	CapBytes   int
 }
@@ -46,6 +47,11 @@ type Result struct {
 type Report struct {
 	Cwd     string   `json:"cwd,omitempty"`
 	Results []Result `json:"results"`
+}
+
+// Incomplete reports cannot establish a baseline for a later check.
+func (r Result) Incomplete() bool {
+	return r.Error != "" || r.TimedOut || r.Code < 0
 }
 
 func (r Report) Passed() bool {
@@ -94,7 +100,22 @@ func (r Report) Counts() (passed, failed int) {
 
 func Run(ctx context.Context, root string, list []Check, opts Options) Report {
 	report := Report{Cwd: root}
+	// Detection ran in the working tree. A new, uncommitted module
+	// cannot be built in a clean HEAD checkout.
+	missingModule := false
+	if opts.Baseline {
+		_, err := os.Stat(filepath.Join(root, "go.mod"))
+		missingModule = os.IsNotExist(err)
+	}
 	for _, check := range list {
+		if ctx.Err() != nil {
+			report.Results = append(report.Results, Result{Name: check.Name, Kind: check.Kind, Code: -1, Error: ctx.Err().Error()})
+			break
+		}
+		if missingModule && check.Source == CheckSourceAuto && len(check.Argv) > 0 && check.Argv[0] == "go" {
+			report.Results = append(report.Results, Result{Name: check.Name, Kind: check.Kind, Source: check.Source, Argv: check.Argv, Code: -1, Error: "no go.mod in HEAD. Go checks require the working tree's module file"})
+			continue
+		}
 		report.Results = append(report.Results, runCheck(ctx, root, check, opts))
 	}
 	return report
@@ -141,6 +162,7 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) Resul
 		clipResult(&result)
 		return result
 	}
+	result.Truncated = raw.Dropped
 	result.Code = raw.Code
 	result.TimedOut = raw.TimedOut
 	if raw.ContextErr != nil && !raw.TimedOut {
@@ -174,7 +196,26 @@ func clipResult(result *Result) {
 		result.Truncated = true
 	}
 	if len(result.Tests) > MaxCheckEntries {
-		result.Tests = result.Tests[:MaxCheckEntries]
+		// A late failure is more useful than the first 200 passing tests.
+		kept := make([]TestResult, 0, MaxCheckEntries)
+		for _, test := range result.Tests {
+			if test.Action == "fail" {
+				kept = append(kept, test)
+				if len(kept) == MaxCheckEntries {
+					break
+				}
+			}
+		}
+		for _, test := range result.Tests {
+			if len(kept) == MaxCheckEntries {
+				break
+			}
+			if test.Action != "fail" {
+				kept = append(kept, test)
+			}
+		}
+		result.Tests = kept
+		result.Truncated = true
 	}
 	if len(result.Diags) > MaxCheckEntries {
 		result.Diags = result.Diags[:MaxCheckEntries]

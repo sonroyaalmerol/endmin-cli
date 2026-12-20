@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -302,6 +303,10 @@ type Delta struct {
 }
 
 func Compare(baseline, current Report) Delta {
+	// Compare valid checks even if another runner could not start.
+	if slices.ContainsFunc(baseline.Results, Result.Incomplete) {
+		baseline.Results = slices.DeleteFunc(slices.Clone(baseline.Results), Result.Incomplete)
+	}
 	before := failures(baseline)
 	executed := executedKeys(baseline)
 	after := failures(current)
