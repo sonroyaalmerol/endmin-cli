@@ -388,6 +388,10 @@ func discoveryRoot(ctx context.Context, runner adapter.Runner, cwd string) strin
 }
 
 func walkSources(ctx context.Context, root string, fn func(rel string) error) error {
+	return walkSourceScope(ctx, root, "", fn)
+}
+
+func walkSourceScope(ctx context.Context, root, scope string, fn func(rel string) error) error {
 	matcher := ignore.New(root)
 	visited := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -412,6 +416,16 @@ func walkSources(ctx context.Context, root string, fn func(rel string) error) er
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		// Visit ancestors so ignores and symlink checks apply at each level,
+		// but never descend into siblings of a requested file or directory.
+		if scope != "" && rel != scope && !strings.HasPrefix(rel, scope+"/") {
+			if !entry.IsDir() {
+				return nil
+			}
+			if !strings.HasPrefix(scope, rel+"/") {
+				return fs.SkipDir
+			}
+		}
 		if entry.IsDir() {
 			if fspath.SkipPathPart(entry.Name()) || matcher.Ignored(rel, true) {
 				return fs.SkipDir
@@ -448,10 +462,18 @@ func readSource(root, rel string) ([]byte, error) {
 	if err != nil {
 		return nil, errors.Join(err, file.Close(), dir.Close())
 	}
-	if !info.Mode().IsRegular() {
+	if !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > sourceReadLimit {
 		return nil, errors.Join(errors.New(ErrScoutReadFile), file.Close(), dir.Close())
 	}
-	data, err := io.ReadAll(io.LimitReader(file, sourceReadLimit+1))
+	// Reserve one extra byte to detect a file that grew after Stat.
+	data := make([]byte, info.Size()+1)
+	n, err := io.ReadFull(file, data)
+	if err == nil {
+		err = errors.New(ErrScoutReadFile)
+	} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		err = nil
+	}
+	data = data[:n]
 	closeErr := file.Close()
 	dirErr := dir.Close()
 	if err != nil {
@@ -462,9 +484,6 @@ func readSource(root, rel string) ([]byte, error) {
 	}
 	if dirErr != nil {
 		return nil, dirErr
-	}
-	if len(data) > sourceReadLimit {
-		return nil, errors.New(ErrScoutReadFile)
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
 		return nil, errors.New(ErrScoutReadFile)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -266,7 +267,7 @@ func TestScoutRejectsHiddenAndIgnoredPaths(t *testing.T) {
 		t.Fatalf("ScoutRead(.git/config) = %v", err)
 	}
 	for _, path := range []string{".git/config", "node_modules/x.js", ".env"} {
-		if _, err := ScoutSearch(ctx, root, "SECRET", filepath.Dir(path)); err == nil || err.Error() != ErrScoutScope {
+		if _, err := ScoutSearch(ctx, root, "SECRET", path); err == nil || err.Error() != ErrScoutScope {
 			t.Fatalf("ScoutSearch(%q) = %v", path, err)
 		}
 	}
@@ -284,5 +285,41 @@ func TestCodeToolSpansConfirmCitations(t *testing.T) {
 	want := "`internal/workflow/workflow.go:345-348`, `internal/workflow/types/coding/verify.go:43-87`, `internal/workflow/types/coding/verify.go (line unverified)`"
 	if got := VerifyCitations(report, evidence); got != want {
 		t.Fatalf("VerifyCitations = %q, want %q", got, want)
+	}
+}
+
+func TestScoutSearchAcceptsCommonRelativeScopes(t *testing.T) {
+	root := t.TempDir()
+	wtWrite(t, root, "pkg/a.go", "package needle")
+	wtWrite(t, root, "pkg2/b.go", "package needle")
+	wtWrite(t, root, "pkg/.hidden.go", "package needle")
+	wtWrite(t, root, "pkg/ignored.go", "package needle")
+	wtWrite(t, root, ".gitignore", "pkg/ignored.go\n")
+	for _, scope := range []string{".", "./", "pkg/", "./pkg/", "./pkg/a.go"} {
+		got, err := ScoutSearch(t.Context(), root, "needle", scope)
+		want := "pkg/a.go:1: package needle"
+		if scope == "." || scope == "./" {
+			want += "\npkg2/b.go:1: package needle"
+		}
+		if err != nil || got != want {
+			t.Fatalf("scope=%q got=%q err=%v", scope, got, err)
+		}
+	}
+	for _, scope := range []string{"/", "./../", "pkg//", "pkg/.hidden.go", ".git/", "./.env", "pkg/../pkg2/"} {
+		if _, err := ScoutSearch(t.Context(), root, "needle", scope); err == nil {
+			t.Errorf("accepted %q", scope)
+		}
+	}
+}
+
+func TestScoutReadHandlesLargeRangesWithoutOverflow(t *testing.T) {
+	root := t.TempDir()
+	wtWrite(t, root, "a.go", strings.Repeat("package a\n", 3000))
+	got, err := ScoutRead(t.Context(), root, "a.go", 2, math.MaxInt)
+	if err != nil || !strings.HasPrefix(got, "a.go:2: package a") || !strings.Contains(got, "Read again from line") {
+		t.Fatalf("got %d bytes, err=%v", len(got), err)
+	}
+	if got, err := ScoutRead(t.Context(), root, "a.go", math.MaxInt, 100); err != nil || got != NoLinesInRange {
+		t.Fatal(got, err)
 	}
 }

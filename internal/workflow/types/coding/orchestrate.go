@@ -767,7 +767,12 @@ func scoutScope(path string) (string, error) {
 		filepath.IsAbs(path) || filepath.VolumeName(path) != "" || filepath.IsAbs(filepath.FromSlash(path)) {
 		return "", errors.New(ErrScoutScope)
 	}
-	for part := range strings.SplitSeq(filepath.ToSlash(path), "/") {
+	path = filepath.ToSlash(path)
+	if path == "." || path == "./" {
+		return "", nil
+	}
+	path = strings.TrimSuffix(strings.TrimPrefix(path, "./"), "/")
+	for part := range strings.SplitSeq(path, "/") {
 		if part == "" || part == "." || part == ".." || fspath.SkipPathPart(part) {
 			return "", errors.New(ErrScoutScope)
 		}
@@ -815,20 +820,19 @@ func ScoutSearch(ctx context.Context, cwd, query, path string) (string, error) {
 		return "", err
 	}
 	var matches []string
-	walkErr := walkSources(ctx, root, func(rel string) error {
-		if scope != "" && rel != scope && !strings.HasPrefix(rel, scope+"/") {
-			return nil
-		}
+	walkErr := walkSourceScope(ctx, root, scope, func(rel string) error {
 		data, readErr := readSource(root, rel)
 		if readErr != nil {
 			return nil
 		}
 		found := 0
-		for i, line := range strings.Split(string(data), "\n") {
-			if !strings.Contains(line, query) {
+		lineNo := 0
+		for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+			lineNo++
+			if !bytes.Contains(line, []byte(query)) {
 				continue
 			}
-			matches = append(matches, sliceRunes(fmt.Sprintf("%s:%d: %s", rel, i+1, line), 0, 525))
+			matches = append(matches, sliceRunes(fmt.Sprintf("%s:%d: %s", rel, lineNo, line), 0, 525))
 			found++
 			if found >= scoutFileMatchLimit || len(matches) >= scoutMatchLimit {
 				break
@@ -870,33 +874,35 @@ func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, 
 	if err != nil {
 		return "", errors.New(ErrScoutReadFile)
 	}
-	lines := strings.Split(string(data), "\n")
-	start := line - 1
-	end := start + limit
-	if start > len(lines) {
-		start = len(lines)
-	}
-	if end > len(lines) {
-		end = len(lines)
-	}
-	excerpt := make([]string, 0, end-start)
-	for i, text := range lines[start:end] {
-		excerpt = append(excerpt, fmt.Sprintf("%s:%d: %s", path, line+i, text))
-	}
-	shown, size := 0, 0
-	for ; shown < len(excerpt); shown++ {
-		size += len(excerpt[shown]) + 1
-		if shown > 0 && size > scoutOutputBytes {
+	var out []byte
+	lineNo, shown := 0, 0
+	for text := range bytes.SplitSeq(data, []byte{'\n'}) {
+		lineNo++
+		if lineNo < line {
+			continue
+		}
+		before := len(out)
+		if shown > 0 {
+			out = append(out, '\n')
+		}
+		out = append(out, path...)
+		out = append(out, ':')
+		out = strconv.AppendInt(out, int64(lineNo), 10)
+		out = append(out, ':', ' ')
+		if shown > 0 && len(out)+len(text)+1 > scoutOutputBytes {
+			out = fmt.Appendf(out[:before], "\n"+ScoutReadMoreFmt, lineNo)
+			break
+		}
+		out = append(out, text...)
+		shown++
+		if shown == limit {
 			break
 		}
 	}
-	content := strings.Join(excerpt[:shown], "\n")
-	if content == "" {
+	if shown == 0 {
 		return NoLinesInRange, nil
 	}
-	if shown < len(excerpt) {
-		content += "\n" + fmt.Sprintf(ScoutReadMoreFmt, line+shown)
-	}
+	content := string(out)
 	return content, nil
 }
 
