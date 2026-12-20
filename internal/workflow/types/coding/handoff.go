@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"io/fs"
 	"math/rand/v2"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
@@ -20,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -534,7 +536,12 @@ var lentSchema = json.RawMessage(`{"type":"object","additionalProperties":false,
 var lentPrompt = prompt.New("coding/lend", "## Changes to the project's code\n\n"+
 	"When the work needs a change in the project's own files, such as its Dockerfile, its manifests or Helm chart in the repository, its configuration or a fix in its code, hand it to {{tool \"coding_task\"}} instead of editing the files yourself. "+
 	"A coding worker makes the change by the rules of the coding workflow and runs the checks you name; /undo takes it back. Give it the whole change and how to check it. "+
-	"A feature or a larger change is work for the coding workflow, not for this tool.")
+	"For a feature or a larger change, call the coding workflow with {{tool \"workflow_start\"}} instead.")
+
+const wholeCodingRefusal = "This reads like a feature or a larger change, which is the coding workflow's whole process: call it with workflow_start, and you carry on with its report and the files it changed. " +
+	"If it is one small change after all, call coding_task again with single set to true."
+
+func wholeCoding(task string) bool { return workflow.ShouldStartWorkflowWith(task, nil) }
 
 func Lending() *adapter.Lending {
 	return &adapter.Lending{Tool: lent, Prompt: lentPrompt.Text(), Purpose: lentPurpose}
@@ -542,7 +549,7 @@ func Lending() *adapter.Lending {
 
 func lent(deps adapter.Deps) adapter.Tool {
 	lentSpec := adapter.ToolSpec{Name: TaskName, Label: "Hand a change of the project to coding", Description: lentDescription, Parameters: lentSchema}
-	return adapter.LazyTool(lentSpec, func() adapter.Tool {
+	return toolkit.WholeWorkflow(adapter.LazyTool(lentSpec, func() adapter.Tool {
 		runner := deps.Runner
 		if runner == nil {
 			runner = execrun.Runner{Env: deps.Env}
@@ -576,5 +583,5 @@ func lent(deps adapter.Deps) adapter.Tool {
 				return impl.pass(ctx, passInput{cwd: cwd, prompt: prompt, brief: args.Task}, adapter.Update(update))
 			},
 		}
-	})
+	}), wholeCoding, wholeCodingRefusal)
 }

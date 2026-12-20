@@ -19,3 +19,19 @@ func TestTheHandoverNamesTheSystemsAndThePlans(t *testing.T) {
 		t.Fatalf("the handover keeps every plan whole:\n%s", text)
 	}
 }
+
+func TestDeployLikeTasksAreFoundForTheOpsWorkflow(t *testing.T) {
+	for task, want := range map[string]bool{
+		"Deploy the api to staging and check it rolls out": true,
+		"helm upgrade the chart in namespace pr-1":         true,
+		"set up a staging environment for the PR":          true,
+		"argocd app sync payments":                         true,
+		"Read the logs of the api pod in staging":          false,
+		"change the row with id 4 in the test database":    false,
+		"find out why the deployment's pods crash-loop":    false,
+	} {
+		if got := wholeOps.MatchString(task); got != want {
+			t.Errorf("%q: %v, want %v", task, got, want)
+		}
+	}
+}
