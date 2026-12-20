@@ -142,3 +142,25 @@ func TestBashRefusesToDetachAProcessAndNamesTheBackgroundTool(t *testing.T) {
 		t.Fatalf("commands run side by side and awaited were refused: %q, %v", out, err)
 	}
 }
+
+// A container the engine keeps after the command ends is refused in bash
+// and in background, naming lease_start.
+func TestDetachedContainersAreRefusedForALease(t *testing.T) {
+	dir := t.TempDir()
+	bash := workspaceTool(t, dir, toolloop.BashToolName)
+	jobs := toolloop.NewBackground()
+	t.Cleanup(func() {
+		if err := jobs.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	background := workspaceTool(t, dir, toolloop.BackgroundToolName, toolloop.WithBackground(jobs))
+	for _, command := range []string{"docker run -d --name pg postgres:16", "docker compose up -d"} {
+		if _, err := call(t, bash, map[string]any{"command": command}); err == nil || !strings.Contains(err.Error(), "lease_start") {
+			t.Errorf("bash %q: %v", command, err)
+		}
+		if _, err := call(t, background, map[string]any{"action": "start", "command": command}); err == nil || !strings.Contains(err.Error(), "lease_start") {
+			t.Errorf("background %q: %v", command, err)
+		}
+	}
+}

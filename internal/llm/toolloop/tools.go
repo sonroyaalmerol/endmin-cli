@@ -511,6 +511,9 @@ func bashTool(w workspace) Tool {
 			if guard.Detaches(parsed.Command) {
 				return "", errors.New(DetachRefusal)
 			}
+			if guard.DetachesContainer(parsed.Command) {
+				return "", errors.New(guard.ContainerRefusal)
+			}
 			cmd := localshell.Resolve(parsed.Command)
 			if err := guard.Allow(ctx, w.root, cmd.Dialect, parsed.Command, w.approve); err != nil {
 				return "", err

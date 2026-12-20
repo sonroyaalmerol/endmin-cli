@@ -36,7 +36,7 @@ const (
 	backgroundDescription = "Run a long-lived process, such as a dev server, file watcher or database, in the background of the workspace root, and look at or stop it. " +
 		"start runs command and returns its job id with what it printed so far; with until it waits, up to timeoutMs, for that text to appear in the output or for the process to exit. " +
 		"output returns what the job printed since the last look and whether it still runs. stop ends the job and every process it started. list shows every job. " +
-		"Jobs end with the session, and a job ends with everything it started once its command exits, so run servers in the foreground mode of their command. " +
+		"Jobs end with the session, and a job ends with everything it started once its command exits, so run servers in the foreground mode of their command, and containers, such as a database for tests, with docker run --rm and no -d. " +
 		"Never background a command in bash with &, nohup, setsid or disown: bash kills what a command leaves running."
 	backgroundSchema = `{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["start","output","stop","list"]},"command":{"type":"string"},"id":{"type":"string"},"until":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`
 
@@ -148,6 +148,9 @@ func (b *Background) start(ctx context.Context, w workspace, args backgroundArgs
 		return "", errors.New("start needs the command to run")
 	}
 	shellCmd := localshell.Resolve(command)
+	if guard.DetachesContainer(command) {
+		return "", errors.New(guard.ContainerRefusal)
+	}
 	if err := guard.Allow(ctx, w.root, shellCmd.Dialect, command, w.approve); err != nil {
 		return "", err
 	}
