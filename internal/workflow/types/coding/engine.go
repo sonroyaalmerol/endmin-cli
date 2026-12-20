@@ -1337,7 +1337,7 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always, Leaves: executing},
 	access.Rule[gate]{In: executing, Tools: []string{ToolImplementPlanName}, Check: checkPlanRun, Elsewhere: ErrImplementPlanStage, Changes: access.Always, Leaves: executing},
 	access.Rule[gate]{In: executing, Tools: []string{"edit", toolloop.WriteToolName, "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},
-	access.Rule[gate]{In: executing, Tools: []string{"bash", toolloop.ProjectCheckToolName}, Changes: access.Always},
+	access.Rule[gate]{In: executing, Tools: []string{"bash", toolloop.BackgroundToolName, toolloop.ProjectCheckToolName}, Changes: access.Always},
 	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: []string{glossarytool.Name}, Check: onlyExecuteChanges(glossarytool.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossarytool.Changes, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.RunScriptToolName}, Check: onlyExecuteChanges(runScriptWrites, "run_script with write=true is only allowed in the Execute stage; run read-only here or move writes to Execute"), Changes: runScriptWrites, Leaves: executing},

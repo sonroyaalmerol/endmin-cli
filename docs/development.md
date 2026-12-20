@@ -151,7 +151,7 @@ Everything builds and runs on Linux, macOS and Windows. The only platform-specif
 
 - **Shell.** `bash` is used when it is on `PATH`; otherwise `pwsh`/`powershell` and finally `cmd.exe`. Set `ENDMIN_SHELL` to pin one, for example `ENDMIN_SHELL="pwsh -NoLogo"`.
 - **IPC.** Unix hosts pass a `bridge.sock` path; Windows uses an ephemeral loopback TCP port. Both authenticate the first line with `ENDMIN_BRIDGE_TOKEN`.
-- **Process trees.** Unix uses process groups and POSIX signals; Windows uses `CREATE_NEW_PROCESS_GROUP` plus a Job Object with `KILL_ON_JOB_CLOSE`.
+- **Process trees.** Unix uses process groups and POSIX signals; Windows uses `CREATE_NEW_PROCESS_GROUP` plus a Job Object with `KILL_ON_JOB_CLOSE`. A tool command never outlives its call: once it exits, its process group is killed, and on Linux so is every process that inherited its run marker, which `setsid` and double forks do not shed. `bash` refuses `&` without `wait`, `nohup`, `setsid` and `disown`; long-lived processes run through the `background` tool instead, whose jobs end when their command exits, when stopped, or with the session that started them.
 
 `./scripts/lint.sh` is a POSIX shell script. On Windows run the same checks directly in PowerShell or `cmd.exe`:
 

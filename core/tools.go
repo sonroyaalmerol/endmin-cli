@@ -343,6 +343,7 @@ var WorkspaceToolNames = []string{
 	toolloop.EditFileToolName,
 	toolloop.WriteToolName,
 	toolloop.BashToolName,
+	toolloop.BackgroundToolName,
 	toolloop.GitInspectToolName,
 	toolloop.ProjectCheckToolName,
 	toolloop.RunScriptToolName,
@@ -393,7 +394,7 @@ type workspaceSet struct {
 	index map[string]toolloop.Tool
 }
 
-func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guardMode string, allow func(string) bool, approve guard.Approval) []workspaceSet {
+func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guardMode string, allow func(string) bool, approve guard.Approval, background *toolloop.Background) []workspaceSet {
 	agentRoot := fspath.ResolveLenient(agentDir)
 	roots := append([]string{cwd}, fspath.NormalizeDirs(addDirs)...)
 	seen := make(map[string]bool, len(roots))
@@ -408,7 +409,7 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, 
 			log.Debug("workflow: skipping a workspace root inside the agent directory", "root", root)
 			continue
 		}
-		tools, err := toolloop.WorkspaceTools(resolved, toolloop.WithShellGuard(guardMode), toolloop.WithOutsideAllow(allow), toolloop.WithShellApproval(approve))
+		tools, err := toolloop.WorkspaceTools(resolved, toolloop.WithShellGuard(guardMode), toolloop.WithOutsideAllow(allow), toolloop.WithShellApproval(approve), toolloop.WithBackground(background))
 		if err != nil {
 			log.Warn("workflow: workspace tools", "root", root, "error", err)
 			continue

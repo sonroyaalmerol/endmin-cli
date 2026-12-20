@@ -300,6 +300,7 @@ type Host struct {
 	dirsMu     sync.Mutex
 	dirsKey    string
 	workspaces []workspaceSet
+	background *toolloop.Background
 	agentRoot  string
 
 	driverCtx    context.Context
@@ -470,6 +471,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		opts:          opts,
 		log:           opts.Logger,
 		driver:        &routing.Driver{},
+		background:    toolloop.NewBackground(),
 		declinedTypes: map[string]bool{},
 		agentRoot:     fspath.ResolveLenient(agentDir),
 		driverDone:    make(chan struct{}),
@@ -967,7 +969,7 @@ func (h *Host) Close(ctx context.Context) error {
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
 	// The agent is gone, so nothing can read what was attached any more.
-	err = errors.Join(err, h.closeRuntimes(ctx), h.attached.Close(), h.harness.Close(), h.hook(ctx, "SessionEnd", "", nil, false))
+	err = errors.Join(err, h.closeRuntimes(ctx), h.background.Close(), h.attached.Close(), h.harness.Close(), h.hook(ctx, "SessionEnd", "", nil, false))
 	if h.mem != nil && h.memOwned {
 		err = errors.Join(err, h.mem.Close())
 	}
@@ -1467,7 +1469,7 @@ func (h *Host) workspaceSets() []workspaceSet {
 	if h.workspaces != nil && key == h.dirsKey {
 		return h.workspaces
 	}
-	h.workspaces = newWorkspaceSets(h.log, h.opts.Cwd, h.opts.AgentDir, dirs, guardMode, h.outsideReadable, guard.Ask(h))
+	h.workspaces = newWorkspaceSets(h.log, h.opts.Cwd, h.opts.AgentDir, dirs, guardMode, h.outsideReadable, guard.Ask(h), h.background)
 	h.dirsKey = key
 	return h.workspaces
 }
