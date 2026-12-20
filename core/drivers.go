@@ -62,10 +62,13 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 			return err
 		}
 		if !skill && len(images) == 0 {
-			h.home.log.Add(transcript.Item{Kind: transcript.Asked, Text: text})
-			return h.launch(ctx, wt, adapter.Brief{Task: text})
+			h.stack.log.Add(transcript.Item{Kind: transcript.Asked, Text: text})
+			return h.launch(ctx, wt, adapter.Call{Workflow: wt.Name, Why: whyUser, Brief: adapter.Brief{Task: text}})
 		}
-		if err := h.backHome(ctx); err != nil {
+		h.stack.mu.Lock()
+		h.stack.frames = h.stack.frames[:1]
+		h.stack.mu.Unlock()
+		if err := h.carryOn(ctx, h.stack.top(), nil, nil, false); err != nil {
 			return err
 		}
 	}
@@ -102,7 +105,7 @@ func (h *Host) newDriver(wt adapter.Type) (adapter.Driver, error) {
 		Watch:     h.changes.Watch,
 		Previews:  h.opts.Previews,
 		GitHub:    h.opts.GitHub,
-		Begin:     h.beginWorkflow,
+		Call:      h.callWorkflow,
 		Finish:    h.workflowFinished,
 		Events: func(kind string, data any) {
 			h.recordWorkflowEvent(data)

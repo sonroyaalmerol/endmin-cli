@@ -230,6 +230,8 @@ type Snapshot struct {
 }
 
 type resumeState struct {
+	// items are the transcript the run was restored with.
+	items       []transcript.Item
 	recovered   bool
 	reattached  bool
 	interrupted bool
@@ -365,9 +367,9 @@ type Host struct {
 	// model was last told the user is away.
 	awayNote string
 	awayTold bool
-	// home is the conversation's own workflow, kept while another is in
-	// front, and the transcript of the conversation.
-	home        homeState
+	// stack is home and the workflows called on top of it, and the
+	// transcript of the conversation.
+	stack       stackState
 	callBudget  time.Duration
 	maxJobWaits int
 	now         func() time.Time
@@ -515,28 +517,29 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if err != nil {
 		return nil, err
 	}
-	host.home.log.Record = host.recordTranscript
-	homeDriver, err := host.newDriver(host.homeType())
+	host.stack.log.Record = host.recordTranscript
+	var restored []transcript.Item
+	if opts.Resume != nil {
+		restored = opts.Resume.transcript
+		host.stack.log.Seed(restored)
+	}
+	// The workflows still open are in the stack again, the last called in
+	// front. A workflow the caller chose is in front from the start, and so
+	// is the run of an older conversation whose start the transcript lacks.
+	host.stack.frames = restoreStack(restored)
+	if wt.Name != TypeHome && len(host.stack.frames) == 1 {
+		_, live := stageOf(entriesOf(opts.Resume))
+		if opts.TypeChosen && opts.Resume == nil || opts.Resume != nil && live {
+			host.stack.frames = append(host.stack.frames, frame{workflow: wt.Name, runID: markerRunID(entriesOf(opts.Resume))})
+		}
+	}
+	front, err := host.typeOf(host.stack.top().workflow)
 	if err != nil {
 		return nil, errors.Join(err, host.bridge.Close(ctx))
 	}
-	host.home.driver = homeDriver
-	front, driver := host.homeType(), homeDriver
-	if opts.Resume != nil {
-		host.home.log.Seed(opts.Resume.transcript)
-	}
-	// A workflow the caller chose is in front from the start; one that was in
-	// front with its work under way is again.
-	chosen := opts.TypeChosen && opts.Resume == nil
-	if wt.Name != TypeHome && (chosen || opts.Resume != nil) {
-		_, live := stageOf(entriesOf(opts.Resume))
-		if chosen || live {
-			if driver, err = host.newDriver(wt); err != nil {
-				return nil, errors.Join(err, host.bridge.Close(ctx), homeDriver.Close())
-			}
-			front = wt
-			host.home.runID = markerRunID(entriesOf(opts.Resume))
-		}
+	driver, err := host.newDriver(front)
+	if err != nil {
+		return nil, errors.Join(err, host.bridge.Close(ctx))
 	}
 	host.useType(front, driver)
 	host.emitWorkflow()
@@ -576,7 +579,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		reattached = true
 	}
 	if opts.Resume != nil {
-		host.resume = &resumeState{reattached: reattached, interrupted: opts.Resume.Interrupted}
+		host.resume = &resumeState{reattached: reattached, interrupted: opts.Resume.Interrupted, items: restored}
 		// Home's new session starts from the transcript.
 		host.resume.recovered = !reattached && host.homeInFront() && len(opts.Resume.transcript) > 0
 	}
@@ -714,9 +717,9 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 		h.changes.RequestChange(name)
 		return nil
 	}
-	if name, _, ok := parseCommand(text); ok && name == CmdStop {
+	if name, args, ok := parseCommand(text); ok && name == CmdStop {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
-		h.requestStop(ctx)
+		h.requestStop(ctx, args)
 		return nil
 	}
 	if wt, task, ok := workflowCommand(text); ok {
@@ -957,9 +960,6 @@ func (h *Host) Close(ctx context.Context) error {
 		err = errors.Join(err, h.bridge.Close(ctx))
 	}
 	if h.driver != nil {
-		if !h.homeInFront() && h.home.driver != nil {
-			err = errors.Join(err, h.home.driver.Close())
-		}
 		err = errors.Join(err, h.driver.Close())
 	}
 	done := make(chan struct{})
@@ -1572,6 +1572,14 @@ func (h *Host) resumeRun(ctx context.Context) error {
 			h.Notify(LevelWarning, "could not reattach the agent session; continuing in a new one")
 		}
 	}
+	// A workflow that lost its session carries on from what was kept, as
+	// after a call, unless it starts its stage again itself; one that waited
+	// for a call that never started is told so.
+	if top := h.stack.top(); !h.resume.reattached && !top.isHome() {
+		if lost := lostCall(h.resume.items, top.runID); lost != nil || !h.driver.RestoresSession() {
+			return h.carryOn(ctx, top, lost, nil, true)
+		}
+	}
 	cont := h.driver.OnResume(ctx, adapter.ResumeEvent{Reattached: h.resume.reattached, Interrupted: h.resume.interrupted})
 	if h.SessionID() == "" {
 		// The driver did not start its stage again after all.
@@ -1943,7 +1951,7 @@ func (h *Host) observe(event agent.Event) {
 	case agent.EventTurnEnd:
 		// The reply ends with its turn's events, which come in order; the
 		// prompt's call can return before the last of them.
-		h.home.log.EndReply()
+		h.stack.log.EndReply()
 		h.recordTurnEnd(event)
 		end, ok := event.Data.(agent.TurnEnd)
 		if ok && end.Usage != nil && !h.inTurn.metered && !h.apiSession() {
@@ -2306,7 +2314,7 @@ func (h *Host) askPrimary(ctx context.Context, request uiRequest) (choice int, r
 	ctx, cancel := context.WithTimeout(ctx, away.Timeout)
 	defer cancel()
 	var text base.TextBuffer
-	if said := h.home.log.Render(); said != "" {
+	if said := h.stack.log.Render(); said != "" {
 		text.Add(said + "\n\n")
 	}
 	if asked := h.lastRequest.Load(); asked != nil {
@@ -2466,7 +2474,7 @@ func (a learningAdapter) Models() spec.Models { return a.h }
 
 func (a learningAdapter) ModelConfig() spec.ModelConfig { return a.h.models() }
 
-func (a learningAdapter) Conversation() string { return a.h.home.log.Render() }
+func (a learningAdapter) Conversation() string { return a.h.stack.log.Render() }
 
 func (a learningAdapter) ToModelText(ctx context.Context, text string) string {
 	return a.h.toModel.ToModel(ctx, modelio.Input{Source: "your message", Text: text})

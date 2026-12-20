@@ -29,7 +29,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/home"
 )
 
 const (
@@ -242,9 +241,6 @@ func (s *stageHandler) Tools() []mcp.Tool {
 		name := policy.WorkspaceCanonical(tool.Name)
 		if name == WaitToolName || s.host.DriverBorrows(name) {
 			return false
-		}
-		if s.stage == workflow.StageExecute {
-			return name == home.StartName
 		}
 		return !slices.Contains(offered, name)
 	})

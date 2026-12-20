@@ -89,12 +89,12 @@ func TestAFailedAgyAttemptDoesNotLeakToolSignaturesToTheApiAttempt(t *testing.T)
 // transcript.
 func TestOnlyHomesSessionHasTheTranscript(t *testing.T) {
 	f := newFixture(t, nil)
-	f.host.home.log.Add(transcript.Item{Kind: transcript.Asked, Text: "what the user said before"})
+	f.host.stack.log.Add(transcript.Item{Kind: transcript.Asked, Text: "what the user said before"})
 	if got := f.host.conversationFor(); got != "" {
 		t.Fatalf("a workflow session got %q", got)
 	}
 	f = newFixture(t, atHome)
-	f.host.home.log.Add(transcript.Item{Kind: transcript.Asked, Text: "what the user said before"})
+	f.host.stack.log.Add(transcript.Item{Kind: transcript.Asked, Text: "what the user said before"})
 	if got := f.host.conversationFor(); !strings.Contains(got, "what the user said before") {
 		t.Fatalf("home's session got %q", got)
 	}
@@ -148,7 +148,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 				}
 			}
 			execute := stage == workflow.StageExecute
-			for tool, want := range map[string]bool{"read_file": true, "grep_search": true, "edit_file": execute, "bash": execute, "project_check": execute, coding.ToolImplementWorkerName: execute, coding.ToolDiscoverWorkerName: stage == workflow.StageResearch || execute, "workflow_start": false, coding.ToolWorkflowHandoff: true, WaitToolName: true, AskUserToolName: true} {
+			for tool, want := range map[string]bool{"read_file": true, "grep_search": true, "edit_file": execute, "bash": execute, "project_check": execute, coding.ToolImplementWorkerName: execute, coding.ToolDiscoverWorkerName: stage == workflow.StageResearch || execute, "workflow_start": true, coding.ToolWorkflowHandoff: true, WaitToolName: true, AskUserToolName: true} {
 				if offered[tool] != want {
 					t.Errorf("%s offered = %v, want %v", tool, offered[tool], want)
 				}

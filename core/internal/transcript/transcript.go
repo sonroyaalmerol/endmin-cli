@@ -46,9 +46,13 @@ type Item struct {
 	RunID    string `json:"runId,omitempty"`
 	From     string `json:"from,omitempty"`
 	// By is the run that called this one; empty is home.
-	By      string    `json:"by,omitempty"`
-	Why     string    `json:"why,omitempty"`
-	Context string    `json:"context,omitempty"`
+	By      string `json:"by,omitempty"`
+	Why     string `json:"why,omitempty"`
+	Context string `json:"context,omitempty"`
+	// Called is the workflow a Paused run called.
+	Called string `json:"called,omitempty"`
+	// Changed are the project's files an Ended run changed.
+	Changed []string  `json:"changed,omitempty"`
 	Outcome string    `json:"outcome,omitempty"`
 	Time    time.Time `json:"time"`
 }

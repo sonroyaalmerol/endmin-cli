@@ -144,10 +144,11 @@ type Deps struct {
 	// Finish ends the workflow and hands the conversation back; a driver
 	// calls it once, when its work is over. Nil hands nothing back.
 	Finish func(Finished)
-	// Begin hands work to the workflow named, which starts from brief once
-	// the turn that asked for it settles. It says what keeps the work from
-	// starting, such as a run named in From that never finished.
-	Begin func(workflow string, brief Brief) error
+	// Call hands work to another workflow, which comes in front once the
+	// turn that asked for it settles; the session pauses until it ended. It
+	// says what keeps the call from being made, such as a workflow that is
+	// in the stack already or a run named in From that never finished.
+	Call func(Call) error
 }
 
 // ModelConfig is the model config as it is now; empty without Models.
@@ -198,6 +199,13 @@ type Driver interface {
 	Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate Update) (ToolResult, error)
 	RunCommand(ctx context.Context, name, args string) error
 	Close() error
+}
+
+// SessionRestorer is a driver whose OnResume carries its work on by itself
+// when the agent session it ran in is lost, from a store of its own; the
+// host carries any other on with Resume.
+type SessionRestorer interface {
+	RestoresSession() bool
 }
 
 // Stopper is a driver that winds its work down itself when the user ends

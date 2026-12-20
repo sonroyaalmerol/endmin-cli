@@ -43,6 +43,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/call"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
@@ -1766,7 +1767,8 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 // task's workflowType.
 var builtinTypes = func() []adapter.Type {
 	workflows := []adapter.Type{coding.Type(), ops.Type()}
-	return routing.Crossed(append([]adapter.Type{home.Type(workflows)}, workflows...), rfc.Lending(), preview.Lending(), github.Lending())
+	calls := func(t adapter.Type) []adapter.Lending { return []adapter.Lending{call.Lending(workflows, t.Name)} }
+	return routing.Crossed(append([]adapter.Type{home.Type(workflows)}, workflows...), calls, rfc.Lending(), preview.Lending(), github.Lending())
 }()
 
 func NormalizeType(name string) string {

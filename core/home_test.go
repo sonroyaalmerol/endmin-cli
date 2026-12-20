@@ -25,13 +25,14 @@ const opsPrompt = "You run the ops workflow."
 // opsDriver is a second workflow type for the tests of home. It records
 // the prompts it is given and handles them itself, so no agent turn runs.
 type opsDriver struct {
-	mu      sync.Mutex
-	inputs  []string
-	started int
-	briefs  []adapter.Brief
-	stopped int
-	calls   []adapter.Call
-	returns []adapter.Return
+	mu       sync.Mutex
+	inputs   []string
+	started  int
+	briefs   []adapter.Brief
+	stopped  int
+	calls    []adapter.Call
+	returns  []adapter.Return
+	startErr error
 }
 
 func (d *opsDriver) OnToolCall(context.Context, adapter.ToolCallEvent) (*adapter.Block, map[string]any) {
@@ -55,6 +56,9 @@ func (d *opsDriver) OnSessionReplaced(context.Context, string) {}
 func (d *opsDriver) Start(_ context.Context, brief adapter.Brief) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.startErr != nil {
+		return d.startErr
+	}
 	d.briefs = append(d.briefs, brief)
 	return nil
 }
@@ -141,7 +145,7 @@ func lastSystemPrompt(f *hostFixture) string {
 
 func (f *hostFixture) kinds() []string {
 	var kinds []string
-	for _, item := range f.host.home.log.Items() {
+	for _, item := range f.host.stack.log.Items() {
 		kinds = append(kinds, string(item.Kind))
 	}
 	return kinds
@@ -224,7 +228,7 @@ func TestStopEndsTheWorkflowInFront(t *testing.T) {
 	driver.mu.Lock()
 	stopped := driver.stopped
 	driver.mu.Unlock()
-	items := f.host.home.log.Items()
+	items := f.host.stack.log.Items()
 	if last := items[len(items)-1]; stopped != 1 || last.Kind != transcript.Ended || last.Outcome != string(adapter.OutcomeStopped) {
 		t.Fatalf("stopped %d times, last item %+v", stopped, last)
 	}
@@ -235,15 +239,15 @@ func TestStopEndsTheWorkflowInFront(t *testing.T) {
 func TestAFinishedRunCarriesIntoTheNextOne(t *testing.T) {
 	driver := withOpsType(t)
 	f := newFixture(t, atHome)
-	f.host.home.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: "coding", RunID: "run-abc", Outcome: "done", Text: "## Findings\nThe retry loop never backs off."})
+	f.host.stack.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: "coding", RunID: "run-abc", Outcome: "done", Text: "## Findings\nThe retry loop never backs off."})
 	f.host.recordInput("ok go ahead and implement all that")
 	if notes := f.host.takeNotes(); !strings.Contains(notes, "run-abc") {
 		t.Fatalf("no note points at the run: %q", notes)
 	}
-	if err := f.host.beginWorkflow("ops", adapter.Brief{Task: "apply the fix", From: "run-nope"}); err == nil || !strings.Contains(err.Error(), "run-abc") {
+	if err := f.host.callWorkflow(adapter.Call{Workflow: "ops", Brief: adapter.Brief{Task: "apply the fix", From: "run-nope"}}); err == nil || !strings.Contains(err.Error(), "run-abc") {
 		t.Fatalf("an unknown run must be refused with the runs that ended: %v", err)
 	}
-	if err := f.host.beginWorkflow("ops", adapter.Brief{Task: "apply the fix", From: "run-abc"}); err != nil {
+	if err := f.host.callWorkflow(adapter.Call{Workflow: "ops", Brief: adapter.Brief{Task: "apply the fix", From: "run-abc"}}); err != nil {
 		t.Fatal(err)
 	}
 	testkit.WaitFor(t, 5*time.Second, func() bool { driver.mu.Lock(); defer driver.mu.Unlock(); return len(driver.briefs) == 1 }, "ops to start")
@@ -253,7 +257,7 @@ func TestAFinishedRunCarriesIntoTheNextOne(t *testing.T) {
 	if prior == nil || prior.Report != "## Findings\nThe retry loop never backs off." || prior.Workflow != "coding" {
 		t.Fatalf("prior = %+v", prior)
 	}
-	if err := f.host.beginWorkflow("ops", adapter.Brief{Task: "another"}); err == nil {
+	if err := f.host.callWorkflow(adapter.Call{Workflow: "ops", Brief: adapter.Brief{Task: "another"}}); err == nil {
 		t.Fatal("a second workflow must wait for the first to end")
 	}
 }

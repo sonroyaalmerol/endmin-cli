@@ -517,6 +517,10 @@ func (e *Engine) setHandoffReady(sessionID string) {
 	e.host.DropSteering()
 }
 
+// RestoresSession says the run's store is what a lost session is carried on
+// from: OnResume starts the stage again, or moves on from its saved outcome.
+func (e *Engine) RestoresSession() bool { return true }
+
 // RestartsOnResume says a run resumed without its agent session starts its
 // stage again in a new one, so the host need not open a session before.
 func (e *Engine) RestartsOnResume() bool {

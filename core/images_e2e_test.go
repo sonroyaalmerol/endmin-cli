@@ -72,8 +72,8 @@ func TestAgySeesAnImageItIsSent(t *testing.T) {
 	if err := h.StartWith("What single color fills the attached image? Answer with one word and use no tools.", Attached{Images: []llm.Image{img}}); err != nil {
 		t.Fatal(err)
 	}
-	testkit.WaitFor(t, 3*time.Minute, func() bool { return strings.Contains(h.home.log.Render(), "You:") && h.queue.IsIdle() }, "agy's answer")
-	said := h.home.log.Render()
+	testkit.WaitFor(t, 3*time.Minute, func() bool { return strings.Contains(h.stack.log.Render(), "You:") && h.queue.IsIdle() }, "agy's answer")
+	said := h.stack.log.Render()
 	t.Log(said)
 	if !strings.Contains(strings.ToLower(said), "red") {
 		t.Fatalf("agy did not see the image:\n%s", said)

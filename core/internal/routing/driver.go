@@ -104,6 +104,15 @@ type stageRestarter interface {
 	RestartsOnResume() bool
 }
 
+func (f *Driver) RestoresSession() bool {
+	driver := f.Current()
+	if guest, ok := driver.(*guestDriver); ok {
+		driver = guest.Driver
+	}
+	restorer, ok := driver.(adapter.SessionRestorer)
+	return ok && restorer.RestoresSession()
+}
+
 func (f *Driver) RestartsOnResume() bool {
 	driver := f.Current()
 	if guest, ok := driver.(*guestDriver); ok {

@@ -20,12 +20,16 @@ import (
 // the others (adapter.Lending), and every handing over carries what the
 // session knows: the project, and what its workflow did (adapter.Handover).
 
-// Crossed gives every type the tools the others lend, and the shared ones
-// that belong to no workflow.
-func Crossed(types []adapter.Type, shared ...adapter.Lending) []adapter.Type {
+// Crossed gives every type the tools the others lend, those own gives it
+// alone, such as a call tool that names every type but itself, and the
+// shared ones that belong to no workflow.
+func Crossed(types []adapter.Type, own func(adapter.Type) []adapter.Lending, shared ...adapter.Lending) []adapter.Type {
 	out := make([]adapter.Type, len(types))
 	for i, t := range types {
 		lent := slices.Clone(shared)
+		if own != nil {
+			lent = append(lent, own(t)...)
+		}
 		for _, other := range types {
 			if other.Name != t.Name && other.Lends != nil {
 				lent = append(lent, *other.Lends)
