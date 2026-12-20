@@ -21,10 +21,10 @@ irm https://raw.githubusercontent.com/sonroyaalmerol/endmin-cli/main/install.ps1
 Or build it yourself with Go:
 
 ```sh
-go build -tags kustomize_disable_go_plugin_support ./cmd/endmin-cli
+go build -trimpath -tags kustomize_disable_go_plugin_support,ts_omit_webclient -ldflags="-s -w" ./cmd/endmin-cli
 ```
 
-The tag leaves out kustomize's loader for Go plugins, which endmin never uses and which makes the binary about a fifth larger.
+This build strips debug symbols and omits two unused components, kustomize’s Go plugin loader and Tailscale’s admin UI. Use `task debug` for a build with debug symbols.
 
 The installers check the release checksums. Set `ENDMIN_VERSION` to pick a version and `ENDMIN_INSTALL_DIR` to pick a folder.
 

@@ -123,7 +123,7 @@ One limit: a random string with nothing around it to say what it is, such as a b
 
 With Task v3 installed, run `task ci` for the same build, vet and test commands as the Linux and Windows jobs. Run `task --list` for individual checks.
 
-Use `task compact` with GoReleaser v2 for a smaller local binary. It clears `dist/`, uses the release settings and writes a snapshot version. Release builds strip debug information and disable inlining in third-party packages to save space. The standard library and endmin keep inlining. Use `task build` for debugging.
+Use `task compact` with GoReleaser v2 for a smaller local binary. It clears `dist/`, uses the release settings and writes a snapshot version. Release builds strip debug information and disable inlining in third-party packages to save space. The standard library and endmin keep inlining. Use `task build` for a stripped local binary with normal inlining and `task debug` for debugging.
 
 On Linux, `task snapshot` uses GoReleaser v2, `sha256sum`, `jq`, `tar` and `unzip` to rebuild `dist/` and verify archives for Linux, macOS and Windows on amd64 and arm64. It clears previous output in that directory and never publishes. Pushing a version tag such as `v1.2.3` runs `task release` in GitHub Actions with write access to releases.
 
