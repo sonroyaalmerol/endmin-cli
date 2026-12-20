@@ -19,6 +19,7 @@ import (
 
 type Script struct {
 	StopReason     acp.StopReason
+	Usage          *acp.PromptUsage
 	MessageChunks  []string
 	ThoughtChunks  []string
 	Permission     *acp.PermissionRequest
@@ -462,7 +463,7 @@ func (f *FakeACP) prompt(ctx context.Context, p acp.PromptParams) (acp.PromptRes
 	case <-cancel:
 		return acp.PromptResult{StopReason: acp.StopCancelled}, nil
 	case <-scriptTimer.C:
-		return acp.PromptResult{StopReason: stop}, nil
+		return acp.PromptResult{StopReason: stop, Usage: script.Usage}, nil
 	case <-f.conn.Done():
 		return acp.PromptResult{}, acp.ErrClosed
 	}

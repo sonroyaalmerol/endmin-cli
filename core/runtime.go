@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
@@ -1050,13 +1051,23 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Lo
 	watching.Go(func() {
 		said := workerSaid{emit: loop.OnEvent}
 		defer said.flush()
+		turn := turnUsage{started: time.Now()}
 		for event := range events.Events() {
 			if loop.OnAlive != nil {
 				loop.OnAlive()
 			}
 			said.observe(event)
-			if event.Type == agent.EventUsage {
-				h.recordWorkerUsage(usageCtx, model, event.Data)
+			if turn.firstOut.IsZero() && agentOutput(event.Type) {
+				turn.firstOut = time.Now()
+			}
+			switch event.Type {
+			case agent.EventTurnStart:
+				turn = turnUsage{started: time.Now()}
+			case agent.EventUsage:
+				turn.metered = h.recordWorkerUsage(usageCtx, model, event.Data) || turn.metered
+			case agent.EventTurnEnd:
+				h.recordWorkerTurn(usageCtx, model, event.Data, turn)
+				turn = turnUsage{started: time.Now()}
 			}
 			if tool, native := workerNativeTool(name, event); native {
 				stop(fmt.Errorf("%w: it called %s", ErrAgentWorker, tool))
@@ -1195,12 +1206,24 @@ func callsServer(server string, call acp.ToolCallUpdate) bool {
 	})
 }
 
-func (h *Host) recordWorkerUsage(ctx context.Context, model string, data any) {
+func (h *Host) recordWorkerUsage(ctx context.Context, model string, data any) bool {
 	usage, ok := data.(acp.UsageUpdate)
 	if !ok || usage.Meta == nil || usage.Meta.PromptTokens+usage.Meta.CompletionTokens == 0 {
-		return
+		return false
 	}
 	h.metrics.RecordCall(ctx, h.usageCallRecord(model, usage))
+	return true
+}
+
+func (h *Host) recordWorkerTurn(ctx context.Context, model string, data any, turn turnUsage) {
+	end, ok := data.(agent.TurnEnd)
+	if !ok || end.Usage == nil || turn.metered {
+		return
+	}
+	provider, id := h.modelRef(model)
+	if record, ok := turnCallRecord(provider, id, *end.Usage, turn); ok {
+		h.metrics.RecordCall(ctx, record)
+	}
 }
 
 func workerNativeTool(server string, event agent.Event) (string, bool) {

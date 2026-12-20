@@ -189,6 +189,41 @@ func TestAnAgentWorkerUsageIsRecordedWithItsStageAndOperation(t *testing.T) {
 	}
 }
 
+func TestAnAgentWorkerTurnUsageIsRecordedWhenNoUpdateCarriedTokens(t *testing.T) {
+	collector := metrics.NewCollector()
+	var f *workerFixture
+	f = newWorkerFixture(t, testkit.Script{
+		Usage: &acp.PromptUsage{InputTokens: 300, CachedReadTokens: 1200, OutputTokens: 50, ThoughtTokens: 20},
+		PromptHook: func(ctx context.Context, p acp.PromptParams) {
+			err := f.agy.Fake().Notify(acp.MethodSessionUpdate, map[string]any{
+				"sessionId": p.SessionID,
+				"update": map[string]any{
+					"sessionUpdate": acp.UpdateUsage,
+					"used":          1500,
+					"size":          200000,
+					"_meta":         map[string]any{"promptTokens": 0, "completionTokens": 0},
+				},
+			})
+			if err != nil {
+				t.Error(err)
+			}
+			f.call(ctx, t, toolloop.SubmitToolName, map[string]any{"markdown": workerReport, "outcome": "done"})
+		},
+	})
+	f.host.metrics = collector
+	if _, err := f.run(t); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for collector.Snapshot().Totals.Calls == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	totals := collector.Snapshot().Totals
+	if totals.Calls != 1 || totals.PromptTokens != 1500 || totals.CacheReadTokens != 1200 || totals.CompletionTokens != 50 || totals.ReasoningTokens != 20 {
+		t.Fatalf("totals after an agent worker turn = %+v, want 1 call with 1500 prompt (1200 cached), 50 completion and 20 reasoning tokens", totals)
+	}
+}
+
 func TestAnAgentWorkerThatIsNotRestrictedIsStopped(t *testing.T) {
 	native := acp.ToolCall{ToolCallID: "1", Title: "run_command", Name: "run_command", Kind: acp.ToolKindExecute}
 	for name, tc := range map[string]struct {

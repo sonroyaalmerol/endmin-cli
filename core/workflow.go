@@ -2028,12 +2028,18 @@ func agentOutput(kind agent.EventType) bool {
 }
 
 func (h *Host) recordTurnUsage(usage acp.PromptUsage, turn turnUsage) {
-	if usage.InputTokens+usage.OutputTokens+usage.CachedReadTokens == 0 {
-		return
-	}
 	ctx := metrics.WithScope(h.metricsCtx(h.driverCtx), metrics.CallScope{Operation: "chat"})
 	provider, id := h.model()
-	h.metrics.RecordCall(ctx, metrics.CallRecord{
+	if record, ok := turnCallRecord(provider, id, usage, turn); ok {
+		h.metrics.RecordCall(ctx, record)
+	}
+}
+
+func turnCallRecord(provider, id string, usage acp.PromptUsage, turn turnUsage) (metrics.CallRecord, bool) {
+	if usage.InputTokens+usage.OutputTokens+usage.CachedReadTokens == 0 {
+		return metrics.CallRecord{}, false
+	}
+	return metrics.CallRecord{
 		Provider:         provider,
 		RequestModel:     id,
 		PromptTokens:     usage.InputTokens + usage.CachedReadTokens,
@@ -2043,7 +2049,7 @@ func (h *Host) recordTurnUsage(usage acp.PromptUsage, turn turnUsage) {
 		CacheWriteTokens: usage.CachedWriteTokens,
 		Duration:         time.Since(turn.started),
 		TTFT:             turn.ttft(),
-	})
+	}, true
 }
 
 func (h *Host) usageCallRecord(model string, usage acp.UsageUpdate) metrics.CallRecord {
