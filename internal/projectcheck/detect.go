@@ -1,0 +1,110 @@
+// Package projectcheck discovers the native build and test commands shared
+// by workspace tools and the coding workflow.
+package projectcheck
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+type Command struct {
+	Name string
+	Kind string
+	Argv []string
+}
+
+func hasPytestConfig(root string) bool {
+	data, err := os.ReadFile(filepath.Join(root, "pyproject.toml"))
+	return err == nil && strings.Contains(string(data), "[tool.pytest")
+}
+
+var (
+	makeTargetRe = regexp.MustCompile(`^([A-Za-z0-9_.-]+)\s*:(?:[^=:]|$)`)
+	taskTargetRe = regexp.MustCompile(`^\s{2}([A-Za-z0-9_.-]+)\s*:(?:\s|$)`)
+)
+
+// Detect returns only built-in commands. Project-supplied argv goes through
+// the separate workflow approval path.
+func Detect(root string) []Command {
+	var list []Command
+	add := func(check Command) {
+		if slices.ContainsFunc(list, func(c Command) bool { return c.Name == check.Name }) {
+			return
+		}
+
+		list = append(list, check)
+	}
+	if exists(filepath.Join(root, "go.mod")) {
+		add(Command{Name: "go-build", Argv: []string{"go", "build", "./..."}, Kind: "build"})
+		add(Command{Name: "go-vet", Argv: []string{"go", "vet", "./..."}, Kind: "lint"})
+		add(Command{Name: "go-test", Argv: []string{"go", "test", "-count=1", "./..."}, Kind: "test"})
+	}
+	for _, check := range packageChecks(root) {
+		add(check)
+	}
+	if exists(filepath.Join(root, "pytest.ini")) || exists(filepath.Join(root, "conftest.py")) || exists(filepath.Join(root, "tests", "conftest.py")) || hasPytestConfig(root) {
+		add(Command{Name: "pytest-test", Argv: []string{"pytest"}, Kind: "test"})
+	}
+	if exists(filepath.Join(root, "Cargo.toml")) {
+		add(Command{Name: "cargo-build", Argv: []string{"cargo", "build"}, Kind: "build"})
+		add(Command{Name: "cargo-test", Argv: []string{"cargo", "test"}, Kind: "test"})
+	}
+	for _, check := range targetChecks(filepath.Join(root, "Makefile"), "make", makeTargetRe) {
+		add(check)
+	}
+	for _, check := range targetChecks(filepath.Join(root, "Taskfile.yml"), "task", taskTargetRe) {
+		add(check)
+	}
+	return list
+}
+
+func packageChecks(root string) []Command {
+	data, err := os.ReadFile(filepath.Join(root, "package.json"))
+	if err != nil {
+		return nil
+	}
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		return nil
+	}
+	kinds := map[string]string{"build": "build", "test": "test", "lint": "lint", "typecheck": "build"}
+	var out []Command
+	for _, script := range []string{"build", "test", "lint", "typecheck"} {
+		if strings.TrimSpace(pkg.Scripts[script]) == "" {
+			continue
+		}
+		out = append(out, Command{Name: "npm-" + script, Argv: []string{"npm", "run", script}, Kind: kinds[script]})
+	}
+	return out
+}
+
+func targetChecks(path, runner string, target *regexp.Regexp) []Command {
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []Command
+	for line := range strings.SplitSeq(string(contents), "\n") {
+		match := target.FindStringSubmatch(line)
+		if len(match) != 2 {
+			continue
+		}
+		kind := match[1]
+		switch kind {
+		case "build", "test", "lint":
+			out = append(out, Command{Name: runner + "-" + match[1], Argv: []string{runner, match[1]}, Kind: kind})
+		}
+	}
+	return out
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}

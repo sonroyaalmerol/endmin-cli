@@ -333,3 +333,17 @@ func TestImpactedNarrowsGoTests(t *testing.T) {
 		t.Fatalf("empty diff narrowed the checks: %v", unchanged[0].Argv)
 	}
 }
+
+func TestDetectPytestOnlyWithTestConfiguration(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "pyproject.toml")
+	write(t, path, "[project]\nname = 'calc'\n")
+	if list, err := checks.Detect(root); err != nil || len(list) != 0 {
+		t.Fatalf("plain Python project checks = %v, %v", list, err)
+	}
+	write(t, path, "[tool.pytest.ini_options]\n")
+	list, err := checks.Detect(root)
+	if err != nil || len(list) != 1 || list[0].Name != "pytest-test" || !slices.Equal(list[0].Argv, []string{"pytest"}) {
+		t.Fatalf("pytest checks = %v, %v", list, err)
+	}
+}

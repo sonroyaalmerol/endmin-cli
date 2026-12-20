@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 )
 
 type TestResult struct {
@@ -207,85 +209,27 @@ type overrideEntry struct {
 	TimeoutMS int      `json:"timeoutMs"`
 }
 
-var (
-	makeTargetRe  = regexp.MustCompile(`^([A-Za-z0-9_.-]+)\s*:(?:[^=:]|$)`)
-	taskTargetRe  = regexp.MustCompile(`^\s{2}([A-Za-z0-9_.-]+)\s*:(?:\s|$)`)
-	overrideKinds = []Kind{CheckBuild, CheckTest, CheckLint, CheckTrace}
-)
+var overrideKinds = []Kind{CheckBuild, CheckTest, CheckLint, CheckTrace}
 
 func Detect(root string) ([]Check, error) {
 	if list, ok, err := loadOverride(root); ok || err != nil {
 		return list, err
 	}
 	var list []Check
-	add := func(check Check) {
-		if len(list) >= MaxChecks || slices.ContainsFunc(list, func(c Check) bool { return c.Name == check.Name }) {
-			return
+	for _, cmd := range projectcheck.Detect(root) {
+		timeout := defaultTimeoutMS
+		switch cmd.Name {
+		case "go-build", "go-vet":
+			timeout = compileTimeoutMS
+		case "go-test":
+			cmd.Argv = slices.Insert(cmd.Argv, 2, "-json")
 		}
-		check.Source = CheckSourceAuto
-		list = append(list, check)
-	}
-	if exists(filepath.Join(root, "go.mod")) {
-		add(Check{Name: "go-build", Argv: []string{"go", "build", "./..."}, Kind: CheckBuild, TimeoutMS: compileTimeoutMS})
-		add(Check{Name: "go-vet", Argv: []string{"go", "vet", "./..."}, Kind: CheckLint, TimeoutMS: compileTimeoutMS})
-		add(Check{Name: "go-test", Argv: []string{"go", "test", "-json", "-count=1", "./..."}, Kind: CheckTest, TimeoutMS: defaultTimeoutMS})
-	}
-	for _, check := range packageChecks(root) {
-		add(check)
-	}
-	if exists(filepath.Join(root, "Cargo.toml")) {
-		add(Check{Name: "cargo-build", Argv: []string{"cargo", "build"}, Kind: CheckBuild, TimeoutMS: defaultTimeoutMS})
-		add(Check{Name: "cargo-test", Argv: []string{"cargo", "test"}, Kind: CheckTest, TimeoutMS: defaultTimeoutMS})
-	}
-	for _, check := range targetChecks(filepath.Join(root, "Makefile"), "make", makeTargetRe) {
-		add(check)
-	}
-	for _, check := range targetChecks(filepath.Join(root, "Taskfile.yml"), "task", taskTargetRe) {
-		add(check)
+		list = append(list, Check{Name: cmd.Name, Kind: Kind(cmd.Kind), Argv: cmd.Argv, Source: CheckSourceAuto, TimeoutMS: timeout})
+		if len(list) == MaxChecks {
+			break
+		}
 	}
 	return list, nil
-}
-
-func packageChecks(root string) []Check {
-	data, err := os.ReadFile(filepath.Join(root, "package.json"))
-	if err != nil {
-		return nil
-	}
-	var pkg struct {
-		Scripts map[string]string `json:"scripts"`
-	}
-	if err := json.Unmarshal(data, &pkg); err != nil {
-		return nil
-	}
-	kinds := map[string]Kind{CheckBuild: CheckBuild, CheckTest: CheckTest, CheckLint: CheckLint, "typecheck": CheckBuild}
-	var out []Check
-	for _, script := range []string{CheckBuild, CheckTest, CheckLint, "typecheck"} {
-		if strings.TrimSpace(pkg.Scripts[script]) == "" {
-			continue
-		}
-		out = append(out, Check{Name: "npm-" + script, Argv: []string{"npm", "run", script}, Kind: kinds[script], TimeoutMS: defaultTimeoutMS})
-	}
-	return out
-}
-
-func targetChecks(path, runner string, target *regexp.Regexp) []Check {
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var out []Check
-	for line := range strings.SplitSeq(string(contents), "\n") {
-		match := target.FindStringSubmatch(line)
-		if len(match) != 2 {
-			continue
-		}
-		kind := Kind(match[1])
-		switch kind {
-		case CheckBuild, CheckTest, CheckLint:
-			out = append(out, Check{Name: runner + "-" + match[1], Argv: []string{runner, match[1]}, Kind: kind, TimeoutMS: defaultTimeoutMS})
-		}
-	}
-	return out
 }
 
 func loadOverride(root string) ([]Check, bool, error) {
@@ -329,11 +273,6 @@ func loadOverride(root string) ([]Check, bool, error) {
 		list = append(list, Check{Name: name, Argv: entry.Argv, Kind: kind, TimeoutMS: timeout, Source: CheckSourceProject})
 	}
 	return list, true, nil
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 // Select picks checks by name. A name no check has may also be a kind
