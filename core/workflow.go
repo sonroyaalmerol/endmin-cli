@@ -603,9 +603,9 @@ func (h *Host) emit(kind agent.EventType, sessionID string, data any) {
 	}
 	h.opts.Events(HostEvent{Type: kind, SessionID: sessionID, Time: h.now(), Data: data})
 	// The queue decides whether the session is busy, and the model its
-	// window and what the footer names.
+	// window and what the footer names, as does the stack.
 	switch kind {
-	case EventQueueUpdate, EventModelUpdate, EventEffortUpdate:
+	case EventQueueUpdate, EventModelUpdate, EventEffortUpdate, EventWorkflowUpdate:
 		h.statusChanged()
 	}
 }

@@ -202,6 +202,7 @@ func output(res remote.Result, err error) string {
 // keepLease holds l until something ends it, with a timer for an after
 // condition.
 func (h *Host) keepLease(l lease.Lease) {
+	defer h.statusChanged()
 	h.leases.mu.Lock()
 	defer h.leases.mu.Unlock()
 	if h.leases.closed {
@@ -219,6 +220,7 @@ func (h *Host) keepLease(l lease.Lease) {
 // take removes the leases match picks from those held, so only one stop
 // runs for each.
 func (h *Host) take(match func(lease.Lease) bool) []lease.Lease {
+	defer h.statusChanged()
 	h.leases.mu.Lock()
 	defer h.leases.mu.Unlock()
 	var taken []lease.Lease
