@@ -857,13 +857,21 @@ func ScoutSearch(ctx context.Context, cwd, query, path string) (string, error) {
 }
 
 func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, error) {
-	if line <= 0 {
-		line = 1
+	return scoutRead(cwd, path, line, limit, scoutInputs{})
+}
+
+// scoutInputs are what a review may read besides source: the files it was
+// handed, and the changed files of its diff whatever their kind.
+type scoutInputs struct {
+	files   map[string]string
+	changed map[string]bool
+}
+
+func scoutRead(cwd, path string, line, limit int, inputs scoutInputs) (string, error) {
+	if text, ok := inputs.files[path]; ok {
+		return scoutLines(path, []byte(text), line, limit), nil
 	}
-	if limit <= 0 {
-		limit = 60
-	}
-	if !SourcePath(path) {
+	if !SourcePath(path) && !inputs.changed[path] {
 		return "", errors.New(ErrScoutReadPath)
 	}
 	root, err := filepath.Abs(cwd)
@@ -873,6 +881,16 @@ func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, 
 	data, err := readSource(root, path)
 	if err != nil {
 		return "", errors.New(ErrScoutReadFile)
+	}
+	return scoutLines(path, data, line, limit), nil
+}
+
+func scoutLines(path string, data []byte, line, limit int) string {
+	if line <= 0 {
+		line = 1
+	}
+	if limit <= 0 {
+		limit = 60
 	}
 	var out []byte
 	lineNo, shown := 0, 0
@@ -900,10 +918,9 @@ func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, 
 		}
 	}
 	if shown == 0 {
-		return NoLinesInRange, nil
+		return NoLinesInRange
 	}
-	content := string(out)
-	return content, nil
+	return string(out)
 }
 
 const (
@@ -941,7 +958,15 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 		maps.Copy(evidence, DiffCitations(params.Diff))
 	}
 	// A scout reads curated repository memory but never writes it.
-	tools := scoutTools(cwd, evidence, cfg.Env)
+	inputs := scoutInputs{}
+	if params.Review {
+		inputs.files = params.reviewFiles
+		inputs.changed = map[string]bool{}
+		for _, file := range diffFiles(params.Diff) {
+			inputs.changed[file] = true
+		}
+	}
+	tools := scoutTools(cwd, evidence, cfg.Env, inputs)
 	if params.Review && len(params.reviewFiles) > 0 {
 		tools = append(tools, toolloop.InputReader(params.reviewFiles, scoutReadTool))
 	}
@@ -984,7 +1009,7 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 	return result, &output, nil
 }
 
-func scoutTools(cwd string, evidence map[string]bool, env []string) []toolloop.Tool {
+func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scoutInputs) []toolloop.Tool {
 	var citing sync.Mutex
 	cite := func(text string) {
 		citing.Lock()
@@ -1039,7 +1064,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string) []toolloop.T
 				if err := json.Unmarshal(args, &parsed); err != nil {
 					return "", err
 				}
-				text, err := ScoutRead(ctx, cwd, parsed.Path, parsed.Line, parsed.Limit)
+				text, err := scoutRead(cwd, parsed.Path, parsed.Line, parsed.Limit, inputs)
 				cite(text)
 				return text, err
 			},

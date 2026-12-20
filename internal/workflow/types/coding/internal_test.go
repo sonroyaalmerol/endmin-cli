@@ -323,3 +323,22 @@ func TestScoutReadHandlesLargeRangesWithoutOverflow(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestAReviewReadsWhatItWasHandedAndTheFilesItsDiffChanged(t *testing.T) {
+	root := t.TempDir()
+	wtWrite(t, root, ".golangci.yml", "version: \"2\"\n")
+	wtWrite(t, root, ".env", "SECRET=1\n")
+	inputs := scoutInputs{
+		files:   map[string]string{"/runs/run-x/review-diff.patch": "diff --git a/.golangci.yml b/.golangci.yml\n"},
+		changed: map[string]bool{".golangci.yml": true},
+	}
+	if got, err := scoutRead(root, "/runs/run-x/review-diff.patch", 1, 1, inputs); err != nil || !strings.Contains(got, "diff --git") {
+		t.Fatalf("handed file = %q, %v", got, err)
+	}
+	if got, err := scoutRead(root, ".golangci.yml", 1, 1, inputs); err != nil || !strings.Contains(got, "version") {
+		t.Fatalf("changed config = %q, %v", got, err)
+	}
+	if _, err := scoutRead(root, ".env", 1, 1, inputs); err == nil || err.Error() != ErrScoutReadPath {
+		t.Fatalf("unchanged hidden file = %v, want refused", err)
+	}
+}
