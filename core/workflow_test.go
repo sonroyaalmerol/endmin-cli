@@ -113,7 +113,8 @@ func TestFullRunStageOrder(t *testing.T) {
 			return
 		}
 		stage, ok := data["stage"].(int)
-		if !ok {
+		// Home takes over once the run is done, which is no stage of it.
+		if live, _ := data["live"].(bool); !ok || !live {
 			return
 		}
 		mu.Lock()
