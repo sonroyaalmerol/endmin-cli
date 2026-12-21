@@ -109,7 +109,7 @@ func TestQueryReadsYAMLFileOnTarget(t *testing.T) {
 	if result.IsError || !strings.HasSuffix(result.Text, "web") {
 		t.Fatalf("result = %+v, want web", result)
 	}
-	if !host.Ran(`head -c 1048576 -- '/etc/k8s/ns.yaml'`) {
+	if !host.Ran(`head -c 1048577 -- '/etc/k8s/ns.yaml'`) {
 		t.Fatalf("commands = %v", host.Commands())
 	}
 }
@@ -171,7 +171,7 @@ func TestQueryReportsCommandFailure(t *testing.T) {
 
 func TestQueryReportsTruncatedFile(t *testing.T) {
 	host := &targets.Host{Respond: func(string) command.Result {
-		return command.Result{Stdout: strings.Repeat("a", 1<<20)}
+		return command.Result{Stdout: strings.Repeat("a", 1<<20+1)}
 	}}
 	result := call(t, toolOver(host), `{"query":".","target":"local","path":"/etc/app/big.json"}`)
 	if !result.IsError || !strings.Contains(result.Text, "cut at 1048576 bytes") {
@@ -239,6 +239,73 @@ func TestQueryRejectsEmptyDocument(t *testing.T) {
 	result := call(t, inputTool(), `{"query":".","input":"# only a comment\n"}`)
 	if !result.IsError || !strings.Contains(result.Text, "no JSON or YAML documents") {
 		t.Fatalf("result = %+v, want a no-documents error", result)
+	}
+}
+
+func TestQueryAutoFormatReportsInvalidJSON(t *testing.T) {
+	result := call(t, inputTool(), `{"query":".","input":"{\"a\":"}`)
+	if !result.IsError || !strings.Contains(result.Text, "invalid JSON") {
+		t.Fatalf("result = %+v, want an invalid JSON error", result)
+	}
+}
+
+func TestQueryPreservesLargeJSONIntegers(t *testing.T) {
+	result := call(t, inputTool(), `{"query":"[.a, .b, .c]","input":"{\"a\":9007199254740993,\"b\":18446744073709551615,\"c\":999999999999999999999999999}"}`)
+	if result.IsError || result.Text != "[9007199254740993,18446744073709551615,999999999999999999999999999]" {
+		t.Fatalf("result = %+v, want exact integer digits", result)
+	}
+}
+
+func TestQueryPreservesLargeYAMLInteger(t *testing.T) {
+	result := call(t, inputTool(), `{"query":".id","input":"id: 18446744073709551615\n"}`)
+	if result.IsError || result.Text != "18446744073709551615" {
+		t.Fatalf("result = %+v, want exact integer digits", result)
+	}
+}
+
+func TestQueryOutputsYAML(t *testing.T) {
+	result := call(t, inputTool(), `{"query":".","input":"{\"name\":\"web\",\"count\":2}","output":"yaml"}`)
+	if result.IsError || result.Text != "count: 2\nname: web" {
+		t.Fatalf("result = %+v, want YAML mapping", result)
+	}
+}
+
+func TestQueryOutputsMultiDocumentYAML(t *testing.T) {
+	result := call(t, inputTool(), `{"query":".[].name","input":"[{\"name\":\"api\"},{\"name\":\"web\"}]","output":"yaml"}`)
+	if result.IsError || result.Text != "api\n---\nweb" {
+		t.Fatalf("result = %+v, want a YAML document separator", result)
+	}
+}
+
+func TestQueryPreservesLargeIntegerInYAMLOutput(t *testing.T) {
+	result := call(t, inputTool(), `{"query":".","input":"id: 18446744073709551615\n","output":"yaml"}`)
+	if result.IsError || result.Text != "id: 18446744073709551615" {
+		t.Fatalf("result = %+v, want an exact unquoted YAML integer", result)
+	}
+}
+
+func TestQueryPrettyPrintsJSON(t *testing.T) {
+	result := call(t, inputTool(), `{"query":".","input":"{\"a\":1}","pretty":true}`)
+	if result.IsError || result.Text != "{\n  \"a\": 1\n}" {
+		t.Fatalf("result = %+v, want two-space indented JSON", result)
+	}
+}
+
+func TestQueryRawPrintsStringsWithoutQuotesInYAMLOutput(t *testing.T) {
+	result := call(t, inputTool(), `{"query":".name","input":"{\"name\":\"true\"}","output":"yaml","raw":true}`)
+	if result.IsError || result.Text != "true" {
+		t.Fatalf("result = %+v, want the raw string", result)
+	}
+}
+
+func TestQueryRejectsUnknownOutput(t *testing.T) {
+	host := &targets.Host{}
+	result := call(t, toolOver(host), `{"query":".","target":"local","path":"/etc/app.json","output":"toml"}`)
+	if !result.IsError || !strings.Contains(result.Text, "output") {
+		t.Fatalf("result = %+v, want an output error", result)
+	}
+	if len(host.Commands()) != 0 {
+		t.Fatalf("a command ran before the output was checked: %v", host.Commands())
 	}
 }
 

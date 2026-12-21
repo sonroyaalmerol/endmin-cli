@@ -2,12 +2,14 @@
 package query
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -39,15 +41,17 @@ func Tool(runner target.Runner) toolkit.Tool {
 			Label:         "Query JSON or YAML",
 			Description: "Run a jq expression over JSON or single or multi-document YAML on the harness side, so the target needs no jq or yq. " +
 				"Give exactly one source: input text, a file path on a target, or a read-only command on a target whose output is queried. " +
-				"Without slurp the query runs once per document; with slurp all documents form one array. Raw prints strings without JSON quotes.",
+				"Without slurp the query runs once per document; with slurp all documents form one array. Raw prints strings without quotes. Output is JSON by default or YAML when output is yaml; pretty indents JSON output.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{` +
 				`"query":{"type":"string","description":"jq expression, such as .items[].metadata.name"},` +
 				`"format":{"type":"string","enum":["auto","json","yaml"],"description":"Input format; default auto"},` +
+				`"output":{"type":"string","enum":["json","yaml"],"description":"Output format; default json"},` +
 				`"input":{"type":"string","description":"JSON or YAML text to query"},` +
 				target.Schema + `,` +
 				`"path":{"type":"string","description":"File on the target to read"},` +
 				`"command":{"type":"string","description":"Read-only command on the target whose output is queried"},` +
-				`"raw":{"type":"boolean","description":"Print strings without JSON quotes"},` +
+				`"raw":{"type":"boolean","description":"Print strings without quotes"},` +
+				`"pretty":{"type":"boolean","description":"Indent JSON output"},` +
 				`"slurp":{"type":"boolean","description":"Read all documents as one array"},` +
 				`"max_lines":{"type":"integer","minimum":` + strconv.Itoa(minMaxLines) + `,"maximum":` + strconv.Itoa(toolkit.MaxLinesCeiling) + `,"description":"Output lines kept, default ` + strconv.Itoa(toolkit.DefaultMaxLines) + `"}}}`),
 		},
@@ -55,11 +59,13 @@ func Tool(runner target.Runner) toolkit.Tool {
 			var args struct {
 				Query    string `json:"query"`
 				Format   string `json:"format"`
+				Output   string `json:"output"`
 				Input    string `json:"input"`
 				Target   string `json:"target"`
 				Path     string `json:"path"`
 				Command  string `json:"command"`
 				Raw      bool   `json:"raw"`
+				Pretty   bool   `json:"pretty"`
 				Slurp    bool   `json:"slurp"`
 				MaxLines int    `json:"max_lines"`
 			}
@@ -88,6 +94,14 @@ func Tool(runner target.Runner) toolkit.Tool {
 			if format != formatAuto && format != formatJSON && format != formatYAML {
 				return toolkit.Fail("format must be auto, json or yaml"), nil
 			}
+			output := args.Output
+			if output == "" {
+				output = formatJSON
+			}
+			if output != formatJSON && output != formatYAML {
+				return toolkit.Fail("output must be json or yaml"), nil
+			}
+			options := outputOptions{format: output, raw: args.Raw, pretty: args.Pretty}
 			parsed, err := gojq.Parse(args.Query)
 			if err != nil {
 				return toolkit.Fail("invalid query: %v", err), nil
@@ -128,14 +142,18 @@ func Tool(runner target.Runner) toolkit.Tool {
 					return toolkit.Fail("%s%v", intro, err), nil
 				}
 				for _, value := range produced {
-					line, err := formatResult(value, args.Raw)
+					line, err := formatResult(value, options)
 					if err != nil {
 						return toolkit.Fail("%s%v", intro, err), nil
 					}
 					out = append(out, line)
 				}
 			}
-			resultText := strings.Join(out, "\n")
+			separator := "\n"
+			if output == formatYAML && !args.Raw {
+				separator = "\n---\n"
+			}
+			resultText := strings.Join(out, separator)
 			if resultText == "" {
 				resultText = "no output"
 			}
@@ -160,24 +178,71 @@ func runQuery(ctx context.Context, parsed *gojq.Query, input any) ([]any, error)
 	return values, nil
 }
 
-func formatResult(value any, raw bool) (string, error) {
-	if raw {
+type outputOptions struct {
+	format string
+	raw    bool
+	pretty bool
+}
+
+func formatResult(value any, options outputOptions) (string, error) {
+	if options.raw {
 		if text, ok := value.(string); ok {
 			return text, nil
 		}
+	}
+	if options.format == formatYAML {
+		encoded, err := yaml.Marshal(yamlValue(value))
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSuffix(string(encoded), "\n"), nil
 	}
 	encoded, err := gojq.Marshal(value)
 	if err != nil {
 		return "", err
 	}
-	return string(encoded), nil
+	if !options.pretty {
+		return string(encoded), nil
+	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, encoded, "", "  "); err != nil {
+		return "", err
+	}
+	return indented.String(), nil
+}
+
+func yamlValue(value any) any {
+	switch v := value.(type) {
+	case *big.Int:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: v.String()}
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = yamlValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = yamlValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func decodeDocuments(text, format string) ([]any, error) {
 	if format == formatAuto && detectFormat(text) == formatJSON {
-		if values, err := decodeJSON(text); err == nil {
+		values, jsonErr := decodeJSON(text)
+		if jsonErr == nil {
 			return values, nil
 		}
+		yamlValues, yamlErr := decodeYAML(text)
+		if yamlErr == nil {
+			return yamlValues, nil
+		}
+		return nil, jsonErr
 	}
 	if format == formatJSON {
 		return decodeJSON(text)
@@ -258,8 +323,14 @@ func normalize(value any) any {
 		}
 		return out
 	case json.Number:
-		if n, err := strconv.ParseInt(string(v), decimalBase, bitSize); err == nil && int64(int(n)) == n {
-			return int(n)
+		if n, err := strconv.ParseInt(string(v), decimalBase, bitSize); err == nil {
+			if int64(int(n)) == n {
+				return int(n)
+			}
+			return big.NewInt(n)
+		}
+		if bi, ok := new(big.Int).SetString(string(v), decimalBase); ok {
+			return bi
 		}
 		if f, err := strconv.ParseFloat(string(v), bitSize); err == nil {
 			return f
@@ -277,12 +348,12 @@ func normalize(value any) any {
 		if int64(int(v)) == v {
 			return int(v)
 		}
-		return float64(v)
+		return big.NewInt(v)
 	case uint:
 		if uint64(v) <= uint64(math.MaxInt) {
 			return int(v)
 		}
-		return float64(v)
+		return new(big.Int).SetUint64(uint64(v))
 	case uint8:
 		return int(v)
 	case uint16:
@@ -293,7 +364,9 @@ func normalize(value any) any {
 		if v <= uint64(math.MaxInt) {
 			return int(v)
 		}
-		return float64(v)
+		return new(big.Int).SetUint64(v)
+	case *big.Int:
+		return v
 	case float32:
 		return float64(v)
 	case float64:
