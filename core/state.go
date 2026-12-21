@@ -302,6 +302,11 @@ func (s *sessionState) pinModel() string {
 
 func (s *sessionState) setPin(id string) {
 	s.mu.Lock()
+	// A new choice supersedes a switch queued for the next turn.
+	if s.pending != "" && s.current != nil {
+		s.model = s.current.Model()
+		s.pending = ""
+	}
 	s.pin = id
 	s.mu.Unlock()
 }

@@ -588,7 +588,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	host.setAccounts(c.accounts)
 	c.mu.Unlock()
 	if c.opts.runStore {
-		if err := run.keep(task.Pin); err != nil {
+		if err := run.keep(); err != nil {
 			c.opts.logger.Warn("core: keep a run", "run", run.id, logErrorKey, err)
 		}
 	}
@@ -1125,6 +1125,7 @@ func (r *Run) SetModel(ctx context.Context, model string) error {
 	if !r.host.PinModel(model) {
 		return fmt.Errorf("%w: model %s", ErrInvalidOption, model)
 	}
+	r.history.MarkMetaDirty()
 	return nil
 }
 
@@ -1136,6 +1137,7 @@ func (r *Run) Unpin(ctx context.Context) error {
 		return err
 	}
 	r.host.UnpinModel()
+	r.history.MarkMetaDirty()
 	return nil
 }
 
@@ -1386,12 +1388,12 @@ func (r *Run) Attach() ([]Event, *pubsub.Subscription[Event]) {
 	return r.history.Attach(r.bus)
 }
 
-func (r *Run) keep(pin string) error {
-	log, err := runs.OpenLog(r.core.opts.agentDir, r.id, pin, r.core.opts.logger)
+func (r *Run) keep() error {
+	log, err := runs.OpenLog(r.core.opts.agentDir, r.id, r.core.opts.logger)
 	if err != nil {
 		return err
 	}
-	log.SetMeta(func() runs.Meta { return r.meta(log) })
+	log.SetMeta(r.meta)
 	r.history.StartLog(log)
 	r.wg.Go(func() { r.flushing(log) })
 	return nil
@@ -1416,11 +1418,12 @@ func (r *Run) flush(log *runs.RunLog, live bool) error {
 	return log.Flush(&r.history, live)
 }
 
-func (r *Run) meta(log *runs.RunLog) runs.Meta {
-	meta := runs.Meta{ID: r.id, Info: r.info, Title: r.Title(), Pin: log.Pin()}
+func (r *Run) meta() runs.Meta {
+	meta := runs.Meta{ID: r.id, Info: r.info, Title: r.Title()}
 	if r.host != nil {
 		state := r.host.State()
 		meta.Model, meta.Effort = state.Model, state.Effort
+		meta.Pin = r.host.sess.pinModel()
 		meta.Checkpoint = r.Checkpoint()
 		meta.Busy = r.Activity().Busy
 		meta.Jobs = r.host.backgroundJobs()

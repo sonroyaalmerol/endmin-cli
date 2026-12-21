@@ -79,7 +79,6 @@ type Meta struct {
 type RunLog struct {
 	dir    string
 	id     string
-	pin    string
 	logger *slog.Logger
 	mu     sync.Mutex
 	file   *os.File
@@ -118,7 +117,7 @@ func RunDir(agentDir, id string) (string, error) {
 	return filepath.Join(runsRoot(agentDir), id), nil
 }
 
-func OpenLog(agentDir, id, pin string, logger *slog.Logger) (*RunLog, error) {
+func OpenLog(agentDir, id string, logger *slog.Logger) (*RunLog, error) {
 	dir, err := RunDir(agentDir, id)
 	if err != nil {
 		return nil, err
@@ -126,10 +125,10 @@ func OpenLog(agentDir, id, pin string, logger *slog.Logger) (*RunLog, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return OpenLogAt(dir, id, pin, logger)
+	return OpenLogAt(dir, id, logger)
 }
 
-func OpenLogAt(dir, id, pin string, logger *slog.Logger) (*RunLog, error) {
+func OpenLogAt(dir, id string, logger *slog.Logger) (*RunLog, error) {
 	file, err := os.OpenFile(filepath.Join(dir, eventsFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
@@ -138,15 +137,11 @@ func OpenLogAt(dir, id, pin string, logger *slog.Logger) (*RunLog, error) {
 	if err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
-	return &RunLog{dir: dir, id: id, pin: pin, logger: logger, file: file, size: info.Size(), live: true, stop: make(chan struct{})}, nil
+	return &RunLog{dir: dir, id: id, logger: logger, file: file, size: info.Size(), live: true, stop: make(chan struct{})}, nil
 }
 
 func (l *RunLog) Dir() string {
 	return l.dir
-}
-
-func (l *RunLog) Pin() string {
-	return l.pin
 }
 
 func (l *RunLog) Stopped() <-chan struct{} {
@@ -215,7 +210,6 @@ func (l *RunLog) saveMeta(live bool) error {
 		m = l.metaFn()
 	}
 	m.ID = l.id
-	m.Pin = l.pin
 	m.Live = live
 	data, err := cbor.Marshal(m)
 	if err != nil {

@@ -580,7 +580,10 @@ func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 	same := ev.Reattached && saved.SessionID == e.host.SessionID()
 	if !same && saved.Outcome == "" {
 		e.host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyResumeRestartFmt, workflow.Stages[m2.Stage].Label, m2.ID))
-		if _, err := e.startStage(ctx, m2, carryState(saved)); err != nil {
+		// There is no live session to inherit from. The saved model may
+		// have been a temporary fallback. NewSession already applies the
+		// current pool and any explicit pin.
+		if _, err := e.openStage(ctx, m2, carryState(saved), nil); err != nil {
 			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCouldNotStartFmt, err))
 		}
 		return false

@@ -16,7 +16,7 @@ func chunkEvent(text string) Event {
 
 func TestAKeptRunReplaysEverythingItPublished(t *testing.T) {
 	dir := t.TempDir()
-	log, err := OpenLogAt(dir, "r", "", nil)
+	log, err := OpenLogAt(dir, "r", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestAKeptRunReplaysEverythingItPublished(t *testing.T) {
 
 func TestARestoredRunReplaysItsWholeLogBeforeItKeepsAgain(t *testing.T) {
 	dir := t.TempDir()
-	log, err := OpenLogAt(dir, "r", "", nil)
+	log, err := OpenLogAt(dir, "r", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestARestoredRunReplaysItsWholeLogBeforeItKeepsAgain(t *testing.T) {
 		t.Fatalf("replayed %d events ending %+v, want %d ending with the restore", len(events), events[len(events)-1], want)
 	}
 
-	again, err := OpenLogAt(dir, "r", "", nil)
+	again, err := OpenLogAt(dir, "r", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

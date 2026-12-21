@@ -15,11 +15,11 @@ func newFlushTestRun(tb testing.TB, dir string) (*Run, *runs.RunLog) {
 	logger := slog.New(slog.DiscardHandler)
 	r := &Run{id: "run", core: &Core{opts: options{logger: logger}}}
 	r.history.MarkMetaDirty()
-	log, err := runs.OpenLogAt(dir, "run", "", logger)
+	log, err := runs.OpenLogAt(dir, "run", logger)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	log.SetMeta(func() runs.Meta { return r.meta(log) })
+	log.SetMeta(r.meta)
 	tb.Cleanup(func() {
 		if err := log.Close(&r.history, true); err != nil {
 			tb.Error(err)
@@ -137,12 +137,12 @@ func TestFailedMetaSaveRetriesOnNextFlush(t *testing.T) {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.DiscardHandler)
-	log, err := runs.OpenLogAt(dir, "run", "", logger)
+	log, err := runs.OpenLogAt(dir, "run", logger)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := &Run{id: "run", core: &Core{opts: options{logger: logger}}}
-	log.SetMeta(func() runs.Meta { return r.meta(log) })
+	log.SetMeta(r.meta)
 	t.Cleanup(func() {
 		if err := log.Close(&r.history, true); err != nil {
 			t.Error(err)
@@ -168,5 +168,31 @@ func TestFailedMetaSaveRetriesOnNextFlush(t *testing.T) {
 	}
 	if meta.Title != "parser" {
 		t.Fatalf("meta title = %q, want parser after retry", meta.Title)
+	}
+}
+
+func TestRunLogTracksPinChangesIndependentlyOfFallback(t *testing.T) {
+	dir := t.TempDir()
+	r, log := newFlushTestRun(t, dir)
+	r.host = newFixture(t, nil).host
+	for _, pin := range []string{"manual", ""} {
+		if pin == "" {
+			if err := r.Unpin(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := r.SetModel(t.Context(), pin); err != nil {
+			t.Fatal(err)
+		}
+		r.host.sess.setModel("temporary-fallback")
+		if err := r.flush(log, true); err != nil {
+			t.Fatal(err)
+		}
+		meta, err := runs.ReadMeta(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if meta.Pin != pin || meta.Model != "temporary-fallback" {
+			t.Fatalf("saved model %q pin %q, want pin %q", meta.Model, meta.Pin, pin)
+		}
 	}
 }

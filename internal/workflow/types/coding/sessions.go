@@ -597,6 +597,10 @@ func toolsEqual(next, active []string) bool {
 }
 
 func (e *Engine) startStage(ctx context.Context, marker specpkg.Marker, carry workflow.State) (bool, error) {
+	return e.openStage(ctx, marker, carry, e.host.Current())
+}
+
+func (e *Engine) openStage(ctx context.Context, marker specpkg.Marker, carry workflow.State, primary *specpkg.Current) (bool, error) {
 	if marker.Stage == workflow.StageExecute {
 		// What the run changes is told from this. A failure leaves no note,
 		// so the implementer's first pass tries again.
@@ -604,7 +608,6 @@ func (e *Engine) startStage(ctx context.Context, marker specpkg.Marker, carry wo
 			e.host.Notify(specpkg.LevelWarning, strings.TrimSpace(fmt.Sprintf(baselineFailedFmt, err)))
 		}
 	}
-	primary := e.host.Current()
 	if primary != nil && primary.ID == "" {
 		// A run resumed without a session has no model yet to inherit: the
 		// stage session picks one as any first session does.

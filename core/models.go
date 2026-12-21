@@ -106,6 +106,9 @@ func (h *Host) PinModel(id string) bool {
 		return false
 	}
 	h.sess.setPin(id)
+	// Remember the pinned pool even when the user goes back to automatic
+	// before the next turn has a chance to follow the settings.
+	h.sess.setPool(h.leadList())
 	return h.SetModel(spec.ModelRef{Provider: spec.DriverProvider, ID: id})
 }
 

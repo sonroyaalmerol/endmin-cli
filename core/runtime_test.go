@@ -1066,3 +1066,26 @@ func TestAPoolChangeKeepsAStageThatRunsTheFirstEntryAtItsEffort(t *testing.T) {
 		}
 	}
 }
+
+func TestUnpinBeforeNextTurnRestoresAutomaticSelection(t *testing.T) {
+	f := newFixture(t, func(opts *Options) {
+		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
+	})
+	if !f.host.PinModel("antigravity/gemini-4-carbon") {
+		t.Fatal("could not pin")
+	}
+	f.host.UnpinModel()
+	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.Activity().Models.Current == "antigravity/gemini-4-neon-high" }, "the original pool before another turn")
+}
+
+func TestUnpinCancelsPendingDriverSwitch(t *testing.T) {
+	mgr := newStaticRuntimeManager(t, poolDefaultKey, "api", "antigravity")
+	h := newPoolHost(t, mgr)
+	if !h.PinModel("zai/glm-5.4") {
+		t.Fatal("could not pin")
+	}
+	h.UnpinModel()
+	if pending := h.sess.takePendingSwitch(); pending != "" {
+		t.Fatalf("unpin left a pending switch to %q", pending)
+	}
+}
