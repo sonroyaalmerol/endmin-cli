@@ -81,6 +81,8 @@ type Options struct {
 	InitTimeout          time.Duration
 	ExpectVersion        string
 	Logger               *slog.Logger
+	// Created is told of each session the agent makes.
+	Created func(session string)
 	// Unused is told, once the agent has exited, of the sessions it created
 	// that were never prompted.
 	Unused func(sessions []string)
@@ -104,6 +106,7 @@ type Runtime struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
 	closed   bool
+	created  func(string)
 	unused   func([]string)
 	blank    map[string]struct{} // sessions made here and not prompted yet
 
@@ -234,6 +237,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		cancel:      cancel,
 		done:        make(chan struct{}),
 		sessions:    make(map[string]*Session),
+		created:     opts.Created,
 		unused:      opts.Unused,
 		blank:       make(map[string]struct{}),
 	}

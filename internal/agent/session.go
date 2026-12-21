@@ -169,6 +169,9 @@ func (r *Runtime) registerSession(ctx context.Context, cwd string, opts SessionO
 		r.blank[session.id] = struct{}{}
 	}
 	r.mu.Unlock()
+	if opts.ResumeID == "" && r.created != nil {
+		r.created(session.id)
+	}
 	if opts.Mode != "" {
 		if err := session.SetMode(ctx, opts.Mode); err != nil {
 			session.release()

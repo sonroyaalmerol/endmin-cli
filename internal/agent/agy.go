@@ -1101,6 +1101,15 @@ func AgyLogDir(agentDir string) string { return filepath.Join(agentDir, agyDataD
 
 var agySessionID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
+// AgyConversationGone says whether agy has no conversation for the session.
+func AgyConversationGone(agentDir, sessionID string) bool {
+	if !agySessionID.MatchString(sessionID) {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(agyGeminiDir(agentDir), agyAppDirName, "conversations", sessionID+".db"))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // AgyConversationUnchanged says whether agy has a conversation for the session
 // and wrote nothing to it after the given time.
 func AgyConversationUnchanged(agentDir, sessionID string, after time.Time) bool {
