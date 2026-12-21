@@ -31,6 +31,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -524,9 +525,23 @@ func bashTool(w workspace) Tool {
 			if deny {
 				return "", errors.New(strings.Join(notices, "\n"))
 			}
-			output, err := w.bash(ctx, cmd.Args, parsed)
+			argv := cmd.Args
+			var status pipeStatus
+			if cmd.Dialect == shell.Sh && len(argv) == 3 && argv[0] == "bash" {
+				if made, err := newPipeStatus(); err == nil {
+					status = made
+					defer status.remove()
+					argv = []string{argv[0], argv[1], status.wrap(argv[2])}
+				}
+			}
+			output, err := w.bash(ctx, argv, parsed)
 			if err != nil {
 				return "", err
+			}
+			if status.path != "" {
+				if note := status.note(); note != "" {
+					output += "\n" + note
+				}
 			}
 			if len(notices) > 0 {
 				return strings.Join(notices, "\n") + "\n" + output, nil
