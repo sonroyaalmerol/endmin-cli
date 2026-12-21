@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -139,6 +140,8 @@ func WhenDue(ctx context.Context, cfg Config, now time.Time) error {
 		return unlock()
 	}
 	freed, err := Tidy(ctx, cfg, now)
+	// It reads far more than a daemon at rest, which would keep that memory.
+	debug.FreeOSMemory()
 	if freed.Removed+freed.Compressed > 0 {
 		cfg.Logger.Info("tidy", "removed", freed.Removed, "compressed", freed.Compressed, "bytes", freed.Bytes)
 	}
