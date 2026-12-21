@@ -13,6 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/diff"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/inspect"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/query"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/target"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/versions"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -62,7 +66,12 @@ func (k Kit) Again() Kit {
 
 // Tools are the read-only ops tools, in the order the model sees them.
 func (k Kit) Tools() []toolkit.Tool {
-	return []toolkit.Tool{k.targets(), k.manual(), k.exec(), k.kubectl(), k.httpCheck(), k.netCheck(), versions.Tool(k.deps.Cache), k.wait()}
+	r := k.runner()
+	return []toolkit.Tool{k.targets(), k.manual(), k.exec(), k.kubectl(), k.httpCheck(), k.netCheck(), query.Tool(r), diff.Tool(r), inspect.Tool(r), versions.Tool(k.deps.Cache), k.wait()}
+}
+
+func (k *kit) runner() target.Runner {
+	return target.Runner{Exec: k.deps.Exec, Resolve: k.target, Check: checkCommand}
 }
 
 // kit holds what the tools share in a session.
@@ -150,4 +159,4 @@ func seconds(value int, fallback time.Duration) time.Duration {
 }
 
 // targetProperty is the JSON schema of the target parameter.
-const targetProperty = `"target":{"type":"string","description":"\"local\" for this machine, or an ssh host: an alias from ~/.ssh/config or user@host. Default local."}`
+const targetProperty = `"target":{"type":"string","description":"` + target.TargetDescription + `. Default local."}`

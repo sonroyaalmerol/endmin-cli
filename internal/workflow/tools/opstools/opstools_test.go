@@ -13,6 +13,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/diff"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/inspect"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/query"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
@@ -160,6 +163,61 @@ func TestTargetsListsConcreteSSHHosts(t *testing.T) {
 	}
 }
 
+func TestKitRegistersStructuredOpsTools(t *testing.T) {
+	_, tools := kitOver(&targets.Host{})
+	for _, name := range []string{query.Name, diff.Name, inspect.Name} {
+		if _, ok := tools[name]; !ok {
+			t.Errorf("tool %s is not registered", name)
+		}
+	}
+}
+
+func TestNewOpsToolsShareTheTargetIntroduction(t *testing.T) {
+	host := &targets.Host{Respond: func(script string) adapter.Result {
+		switch {
+		case strings.Contains(script, "/etc/app-left"):
+			return adapter.Result{Stdout: "left\n"}
+		case strings.Contains(script, "/etc/app-right"):
+			return adapter.Result{Stdout: "right\n"}
+		default:
+			return adapter.Result{Stdout: `{"state":"Running"}`}
+		}
+	}}
+	_, tools := kitOver(host)
+	first := call(t, tools[query.Name], `{"target":"local","path":"/etc/app.json","query":".state"}`)
+	if !strings.Contains(first.Text, "Target local: Ubuntu 24.04 LTS") || !strings.Contains(first.Text, `"Running"`) {
+		t.Fatalf("first result did not introduce the target or query the file:\n%s", first.Text)
+	}
+	second := call(t, tools[inspect.Name], `{"target":"local","kind":"service","name":"nginx"}`)
+	if second.IsError || !strings.Contains(second.Text, `{"state":"Running"}`) {
+		t.Fatalf("the inspect tool did not run:\n%s", second.Text)
+	}
+	if strings.Contains(second.Text, "Target local") {
+		t.Fatalf("the inspect tool introduced the target again:\n%s", second.Text)
+	}
+	diffed := call(t, tools[diff.Name], `{"left":{"target":"local","command":"cat /etc/app-left"},"right":{"target":"local","command":"cat /etc/app-right"}}`)
+	if diffed.IsError || !strings.Contains(diffed.Text, "-left") || !strings.Contains(diffed.Text, "+right") {
+		t.Fatalf("the diff tool did not compare the outputs:\n%s", diffed.Text)
+	}
+	if strings.Contains(diffed.Text, "Target local") {
+		t.Fatalf("the diff tool introduced the target again:\n%s", diffed.Text)
+	}
+}
+
+func TestDiffIntroducesTheTargetWhenItIsTheFirstCall(t *testing.T) {
+	host := &targets.Host{Respond: func(script string) adapter.Result {
+		if strings.Contains(script, "/etc/app-left") {
+			return adapter.Result{Stdout: "left\n"}
+		}
+		return adapter.Result{Stdout: "right\n"}
+	}}
+	_, tools := kitOver(host)
+	result := call(t, tools[diff.Name], `{"left":{"target":"local","command":"cat /etc/app-left"},"right":{"target":"local","command":"cat /etc/app-right"}}`)
+	if result.IsError || !strings.HasPrefix(result.Text, "Target local: Ubuntu 24.04 LTS") || strings.Count(result.Text, "Target local") != 1 || !strings.Contains(result.Text, "-left") || !strings.Contains(result.Text, "+right") {
+		t.Fatalf("first result did not introduce the target once before the diff:\n%s", result.Text)
+	}
+}
+
 // Gemini refuses a whole request for one schema with an empty choice.
 func TestNoOpsToolOffersAnEmptyChoice(t *testing.T) {
 	_, tools := kitOver(&targets.Host{})
@@ -167,5 +225,84 @@ func TestNoOpsToolOffersAnEmptyChoice(t *testing.T) {
 		if testkit.EmptyChoice(t, tool.Spec.Parameters) {
 			t.Errorf("%s has an empty value in an enum", name)
 		}
+	}
+}
+
+func TestKubectlRolloutNeedsResourceAndNameSeparately(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "ok"} }}
+	_, tools := kitOver(host)
+	missingName := call(t, tools[opstools.KubectlName], `{"verb":"rollout-status","resource":"deploy"}`)
+	if !missingName.IsError || !strings.Contains(missingName.Text, "needs name") || len(host.Commands()) != 0 {
+		t.Fatalf("missing name = %+v after %v", missingName, host.Commands())
+	}
+	missingResource := call(t, tools[opstools.KubectlName], `{"verb":"rollout-history","name":"api"}`)
+	if !missingResource.IsError || !strings.Contains(missingResource.Text, "needs resource") || len(host.Commands()) != 0 {
+		t.Fatalf("missing resource = %+v after %v", missingResource, host.Commands())
+	}
+}
+
+func TestHTTPCheckKeepsAStatusLineAfterABodyWithTheMarker(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result {
+		return adapter.Result{Stdout: "before @@endmin-http in body after\n@@endmin-http 200 0.100 10.0.0.5 0 \n"}
+	}}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.HTTPCheckName], `{"url":"https://api.example.com/health","expect_status":200,"body_lines":10}`)
+	if result.IsError || !strings.Contains(result.Text, "HTTP 200 in 0.100s from 10.0.0.5") || !strings.Contains(result.Text, "before @@endmin-http in body after") {
+		t.Fatalf("result:\n%s", result.Text)
+	}
+}
+
+func TestNetCheckRejectsAClosedPortThatMentionsOpenElsewhere(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result {
+		return adapter.Result{Stdout: "dns: 192.0.2.1\ntcp 192.0.2.1:443 closed or filtered\ntls: certificate is open"}
+	}}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.NetCheckName], `{"host":"192.0.2.1","port":443}`)
+	if !result.IsError {
+		t.Fatalf("a closed port was reported open:\n%s", result.Text)
+	}
+}
+
+func TestNetCheckAcceptsTheExactOpenTCPLine(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result {
+		return adapter.Result{Stdout: "dns: 192.0.2.1\ntcp 192.0.2.1:443 open\ntls: certificate verified"}
+	}}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.NetCheckName], `{"host":"192.0.2.1","port":443}`)
+	if result.IsError {
+		t.Fatalf("an open port was reported closed:\n%s", result.Text)
+	}
+}
+
+func TestNetScriptUsesPOSIXFallbacksAndBracketsIPv6(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "dns: no answer\ntcp host:443 open"} }}
+	_, tools := kitOver(host)
+	call(t, tools[opstools.NetCheckName], `{"host":"2001:db8::1","port":443,"tls":true}`)
+	call(t, tools[opstools.NetCheckName], `{"host":"api.example.com","port":443,"tls":true}`)
+	call(t, tools[opstools.NetCheckName], `{"host":"10.0.0.5","port":443,"tls":true}`)
+	for _, fallback := range []string{"limited()", "lookup()", "command -v getent", "command -v host", "command -v nslookup", "command -v timeout"} {
+		if !host.Ran(fallback) {
+			t.Fatalf("scripts lack %q: %v", fallback, host.Commands())
+		}
+	}
+	if !host.Ran("-connect [2001:db8::1]:443 2>/dev/null") || host.Ran("-servername '2001:db8::1'") {
+		t.Fatalf("IPv6 TLS connect was not bracketed or was given a server name: %v", host.Commands())
+	}
+	if !host.Ran("-connect api.example.com:443 -servername 'api.example.com'") {
+		t.Fatalf("hostname TLS connect lacked its server name: %v", host.Commands())
+	}
+	if !host.Ran("-connect 10.0.0.5:443 2>/dev/null") || host.Ran("-servername '10.0.0.5'") {
+		t.Fatalf("IP literal TLS connect was given a server name: %v", host.Commands())
+	}
+}
+
+func TestManualScriptChecksForColBeforePiping(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "NAME\n ss"} }}
+	_, tools := kitOver(host)
+	call(t, tools[opstools.ManualName], `{"command":"ss"}`)
+	call(t, tools[opstools.ManualName], `{"command":"git status"}`)
+	if !host.Ran("strip() { if command -v col >/dev/null 2>&1; then col -bx; else cat; fi; }") ||
+		!host.Ran("man 'ss' 2>/dev/null | strip") || !host.Ran("git help 'status' 2>/dev/null | strip") {
+		t.Fatalf("manual scripts did not guard col: %v", host.Commands())
 	}
 }
