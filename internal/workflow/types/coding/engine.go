@@ -541,7 +541,7 @@ func (e *Engine) RestartsOnResume() bool {
 	if err != nil || !workflow.ValidStage(saved.Stage) {
 		return false
 	}
-	return !saved.Completed && !saved.Cancelled && !saved.Escalated && saved.Outcome == ""
+	return !saved.Completed && !saved.Cancelled && !saved.Escalated && saved.Outcome == "" && !pendingJump(saved)
 }
 
 func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
@@ -585,17 +585,18 @@ func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 	m2 := marker
 	m2.Stage = saved.Stage
 	same := ev.Reattached && saved.SessionID == e.host.SessionID()
-	if !same && saved.Outcome == "" {
+	moving := saved.Outcome != "" || pendingJump(saved)
+	if !same && !moving {
 		e.host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyResumeRestartFmt, workflow.Stages[m2.Stage].Label, m2.ID))
 		// There is no live session to inherit from. The saved model may
 		// have been a temporary fallback. NewSession already applies the
 		// current pool and any explicit pin.
-		if _, err := e.openStage(ctx, m2, carryState(saved), nil); err != nil {
+		if _, err := e.openStage(ctx, m2, resumeState(saved), nil); err != nil {
 			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCouldNotStartFmt, err))
 		}
 		return false
 	}
-	if !same && saved.Outcome != "" {
+	if !same {
 		if err := e.rebindSession(m2.ID); err != nil {
 			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
 			return false
@@ -603,14 +604,14 @@ func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 		if marker.Stage != saved.Stage {
 			e.host.AppendEntry(workflow.MarkerType, m2)
 		}
-		if saved.Paused {
+		if saved.Paused && !pendingJump(saved) {
 			e.host.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(m2.ID, m2.Stage))
 			return false
 		}
 		e.transition(ctx, m2, true)
 		return false
 	}
-	if same && saved.Outcome != "" && !saved.Paused {
+	if moving && (!saved.Paused || pendingJump(saved)) {
 		e.transition(ctx, m2, true)
 		return false
 	}
@@ -628,18 +629,18 @@ func (e *Engine) rebindSession(id string) error {
 	return errors.Join(updateErr, release())
 }
 
-func carryState(saved workflow.State) workflow.State {
-	return workflow.State{
-		Paused:           saved.Paused,
-		Recoveries:       saved.Recoveries,
-		Fast:             saved.Fast,
-		FastYellowTokens: saved.FastYellowTokens,
-		FastRedTokens:    saved.FastRedTokens,
-		FastYellowTurns:  saved.FastYellowTurns,
-		FastRedTurns:     saved.FastRedTurns,
-		FastTuneSamples:  saved.FastTuneSamples,
-		NoFast:           saved.NoFast,
-	}
+// resumeState is what a stage opened again in a new session keeps: all its
+// progress, without what only the session that ended could act on.
+func resumeState(saved workflow.State) workflow.State {
+	saved.Waiting, saved.Outcome, saved.Jump = "", "", nil
+	saved.Escalated, saved.FastTripped, saved.FastSent = false, false, false
+	saved.FastContext = 0
+	return saved
+}
+
+// pendingJump says the run left its stage before the move was made.
+func pendingJump(saved workflow.State) bool {
+	return saved.Jump != nil && workflow.ValidStage(*saved.Jump)
 }
 
 func (e *Engine) refusal(marker spec.Marker, tool, problem string) string {

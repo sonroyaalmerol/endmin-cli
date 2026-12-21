@@ -31,7 +31,10 @@ func (e *Engine) Suspend(_ context.Context, call adapter.Call) (string, error) {
 	if !ok {
 		return "", nil
 	}
-	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Waiting = call.Workflow }); err != nil {
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+		st.Waiting = call.Workflow
+		st.Receipts = e.receipts(marker.ID)
+	}); err != nil {
 		return "", err
 	}
 	e.host.Notify(specpkg.LevelInfo, fmt.Sprintf(notifyWaitingFmt, workflow.Stages[marker.Stage].Label, marker.ID, call.Workflow))
@@ -68,7 +71,7 @@ func (e *Engine) Resume(ctx context.Context, ret adapter.Return) error {
 	if err != nil {
 		return err
 	}
-	cancelled, err := e.startStage(ctx, specpkg.Marker{ID: ret.RunID, Stage: saved.Stage}, carryState(saved))
+	cancelled, err := e.startStage(ctx, specpkg.Marker{ID: ret.RunID, Stage: saved.Stage}, resumeState(saved))
 	if err == nil && cancelled {
 		err = fmt.Errorf(NotifyNotStartedFmt, label, e.store.RunDir(ret.RunID))
 	}

@@ -101,6 +101,8 @@ func (st State) clone() State {
 		st.Jump = &jump
 	}
 	st.FastTouched = slices.Clone(st.FastTouched)
+	st.PassReviewFiles = slices.Clone(st.PassReviewFiles)
+	st.Receipts = slices.Clone(st.Receipts)
 	return st
 }
 
@@ -568,6 +570,8 @@ type State struct {
 	NoImplementer     bool     `json:"noImplementer,omitempty"`
 	// Waiting names the workflow the run called and waits for.
 	Waiting string `json:"waiting,omitempty"`
+	// Receipts are the stage's worker receipts, kept while it waits.
+	Receipts []json.RawMessage `json:"receipts,omitempty"`
 }
 
 func (s Store) ReadState(id string) (State, error) {

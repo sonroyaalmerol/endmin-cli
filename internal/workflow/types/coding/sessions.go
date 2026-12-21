@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -629,27 +630,23 @@ func (e *Engine) openStage(ctx context.Context, marker specpkg.Marker, carry wor
 	if err != nil {
 		return false, err
 	}
+	entries := []specpkg.Entry{{Type: workflow.MarkerType, Data: data}}
+	// Only a replacement session for this stage inherits its evidence.
+	if carry.SessionID != "" && carry.Stage == marker.Stage {
+		for _, raw := range append(carry.Receipts, e.receipts(marker.ID)...) {
+			entries = append(entries, specpkg.Entry{Type: workflow.WorkerReceiptType, Data: raw})
+		}
+	}
+	carry.Receipts = nil
 	spec := specpkg.NewSessionSpec{
-		Entries: []specpkg.Entry{{Type: workflow.MarkerType, Data: data}},
+		Entries: entries,
 		Setup: func(sessionID string) error {
 			attempt, err := e.nextAttempt(marker.ID)
 			if err != nil {
 				return err
 			}
-			return e.store.SaveState(marker.ID, workflow.State{
-				SessionID:        sessionID,
-				Stage:            marker.Stage,
-				Attempt:          attempt,
-				Paused:           carry.Paused,
-				Recoveries:       carry.Recoveries,
-				Fast:             carry.Fast,
-				FastYellowTokens: carry.FastYellowTokens,
-				FastRedTokens:    carry.FastRedTokens,
-				FastYellowTurns:  carry.FastYellowTurns,
-				FastRedTurns:     carry.FastRedTurns,
-				FastTuneSamples:  carry.FastTuneSamples,
-				NoFast:           carry.NoFast,
-			})
+			carry.SessionID, carry.Stage, carry.Attempt = sessionID, marker.Stage, attempt
+			return e.store.SaveState(marker.ID, carry)
 		},
 		Send: &specpkg.SendSpec{Text: BeginCommand, Opts: specpkg.SendOpts{ExpandTemplates: true}},
 	}
@@ -659,6 +656,16 @@ func (e *Engine) openStage(ctx context.Context, marker specpkg.Marker, carry wor
 		e.endTransition()
 	}
 	return cancelled, err
+}
+
+// receipts are the worker receipts of run id in the session.
+func (e *Engine) receipts(id string) []json.RawMessage {
+	return slices.DeleteFunc(e.host.CustomEntries(workflow.WorkerReceiptType), func(raw json.RawMessage) bool {
+		var receipt struct {
+			RunID string `json:"runId"`
+		}
+		return json.Unmarshal(raw, &receipt) != nil || receipt.RunID != id
+	})
 }
 
 func (e *Engine) nextAttempt(id string) (int, error) {
@@ -821,7 +828,13 @@ func (e *Engine) cmdWorkflowBegin(ctx context.Context, args string) error {
 			return nil
 		}
 		host.AppendEntry(workflow.StageStartedType, map[string]any{"id": marker.ID, "stage": marker.Stage})
-		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, append(e.kickoffExtra(current), e.frontendAdvice(marker)...))
+		extra := append(e.kickoffExtra(current), e.frontendAdvice(marker)...)
+		if marker.Stage == workflow.StageExecute {
+			if note := e.executeProgress(marker.ID); note != "" {
+				extra = append(extra, note)
+			}
+		}
+		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, extra)
 		if err != nil {
 			return err
 		}
@@ -1674,3 +1687,37 @@ const (
 	memoryJournalSummaryBytes = 1600
 	memoryJournalPathLimit    = 16
 )
+
+var passArtifact = regexp.MustCompile(`^(implement|review)(-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?\.md$`)
+
+// Prior reports are context, never proof that a pass was approved.
+func (e *Engine) executeProgress(id string) string {
+	dir := e.store.StageOutput(id, workflow.StageExecute)
+	files, err := e.store.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var reports []fs.FileInfo
+	for _, file := range files {
+		if !passArtifact.MatchString(file.Name()) {
+			continue
+		}
+		if info, err := file.Info(); err == nil && info.Mode().IsRegular() {
+			reports = append(reports, info)
+		}
+	}
+	if len(reports) == 0 {
+		return ""
+	}
+	slices.SortFunc(reports, func(a, b fs.FileInfo) int {
+		if order := b.ModTime().Compare(a.ModTime()); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Name(), b.Name())
+	})
+	var paths []string
+	for _, report := range reports[:min(6, len(reports))] {
+		paths = append(paths, filepath.Join(dir, report.Name()))
+	}
+	return "Previous Execute work exists. Use workflow_read on these recent reports and compare the plan and current changes before dispatching workers. Confirm the last approved step from review evidence. Resume unfinished work without repeating approved steps. A report name alone does not establish approval. Recent reports: " + strings.Join(paths, ", ")
+}

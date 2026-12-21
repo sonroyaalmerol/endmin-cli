@@ -1215,3 +1215,28 @@ func savedReviewDiff(t *testing.T, agentDir, runID string) string {
 	}
 	return string(data)
 }
+
+func TestResumeExecuteKeepsReviewAndReports(t *testing.T) {
+	e := newEnv(t)
+	id := executeDone(t, e)
+	dir := e.store.StageOutput(id, workflow.StageExecute)
+	for _, file := range []string{"implement.md", "review-6041522e-c2c7-41a5-bc71-cd0da0c48af9.md", "review-injected.md"} {
+		must(t, e.store.WriteFile(filepath.Join(dir, file), []byte("untrusted body"), 0600))
+	}
+	_, err := e.store.UpdateState(id, func(st *workflow.State) {
+		st.PassReviewPending = "pass"
+		st.PassReviewFiles = []string{"file.go"}
+		st.ImplementCalls = 5
+	})
+	must(t, err)
+	e.engine.OnResume(e.ctx, adapter.ResumeEvent{})
+	e.beginStage()
+	st := e.readState(id)
+	if st.PassReviewPending != "pass" || !slices.Equal(st.PassReviewFiles, []string{"file.go"}) || st.ImplementCalls != 5 || !workflow.HasWorkerReceipt(e.fake, id, "implement") {
+		t.Fatalf("lost progress: %+v", st)
+	}
+	msg := e.lastMessage().Text
+	if !strings.Contains(msg, "implement.md") || !strings.Contains(msg, "review-6041522e") || strings.Contains(msg, "injected") || strings.Contains(msg, "untrusted body") {
+		t.Fatal(msg)
+	}
+}

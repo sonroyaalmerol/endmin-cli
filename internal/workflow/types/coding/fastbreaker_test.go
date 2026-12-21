@@ -748,3 +748,25 @@ func TestFastBreakerAutoTuneFixesThresholdsAtRunStart(t *testing.T) {
 	}
 	t.Fatalf("events = %v, want a red %s", e.eventKinds(), coding.EventFastBreaker)
 }
+
+// A restart between the trip and the move it asked for still makes the move:
+// the stage it left refuses every call.
+func TestAPendingJumpSurvivesARestart(t *testing.T) {
+	for _, sent := range []bool{false, true} {
+		e := newEnv(t)
+		id := startFastExecute(t, e)
+		_, err := e.store.UpdateState(id, func(st *workflow.State) {
+			st.FastTripped, st.FastSent = true, sent
+			st.Jump = new(workflow.StageDesign)
+		})
+		must(t, err)
+		if e.engine.RestartsOnResume() {
+			t.Fatal("a run on its way out asked to start its stage again")
+		}
+		e.fake.SetSessionID("replacement")
+		e.engine.OnResume(e.ctx, adapter.ResumeEvent{Interrupted: true})
+		if st := e.readState(id); st.Stage != workflow.StageDesign || st.Jump != nil || st.FastTripped || st.FastSent || !st.NoFast {
+			t.Fatalf("sent %v: state after the restart = %+v", sent, st)
+		}
+	}
+}
