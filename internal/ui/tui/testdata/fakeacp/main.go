@@ -279,7 +279,7 @@ func (s *server) handle(msg *envelope) {
 					"close": map[string]any{},
 				},
 			},
-			"agentInfo":   map[string]any{"name": "agy", "version": "1.5.22"},
+			"agentInfo":   map[string]any{"name": "agy", "version": "1.5.30"},
 			"authMethods": []any{},
 		})
 	case "session/new":

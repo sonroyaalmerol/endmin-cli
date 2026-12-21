@@ -14,12 +14,26 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 // TestAgyCallsTheHotBridgeToolsAsFunctions has the cheapest agy model read a
 // file through the bridge: read_file must reach it as a function of its own,
 // not through call_mcp_tool, and its arguments must pass the bridge's check.
 func TestAgyCallsTheHotBridgeToolsAsFunctions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stage  int
+		prefix string
+	}{
+		{"home", -1, "mcp_workflow_"},
+		{"execute", workflow.StageExecute, "mcp_workflow_execute_"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkDirectRead(t, tc.stage, tc.prefix) })
+	}
+}
+
+func checkDirectRead(t *testing.T, stage int, prefix string) {
 	dir := testkit.GitRepo(t)
 	if err := os.WriteFile(filepath.Join(dir, "word.txt"), []byte("MARIGOLD\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -28,8 +42,8 @@ func TestAgyCallsTheHotBridgeToolsAsFunctions(t *testing.T) {
 	model := e2eAgyModel()
 	hr, session, err := h.openSession(t.Context(), agent.SessionOptions{
 		Cwd:        dir,
-		McpServers: []acp.McpServer{h.bridge.Server()},
-	}, model, -1)
+		McpServers: []acp.McpServer{h.bridge.StageServer(stage)},
+	}, model, stage)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +63,7 @@ func TestAgyCallsTheHotBridgeToolsAsFunctions(t *testing.T) {
 		case acp.ToolCallUpdate:
 			t.Logf("%s %s %s %s %.300s", event.Type, data.Name, data.Title, data.Status, data.RawOutput)
 			switch data.Name {
-			case "mcp_workflow_" + toolloop.ReadFileToolName:
+			case prefix + toolloop.ReadFileToolName:
 				direct = true
 			case "call_mcp_tool":
 				indirect = true

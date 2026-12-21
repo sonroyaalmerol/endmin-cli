@@ -32,7 +32,7 @@ const (
 	DefaultInitTimeout       = 60 * time.Second
 	closeTimeout             = 5 * time.Second
 
-	VerifiedAgyVersion = "1.5.22"
+	VerifiedAgyVersion = "1.5.30"
 )
 
 var (
@@ -287,6 +287,9 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		Terminal: false,
 	}
 	info, err := proc.Agent.Initialize(initCtx, acp.InitializeParams{ClientCapabilities: capabilities})
+	if err == nil {
+		err = checkLeadVersion(opts, info.AgentInfo.Version)
+	}
 	if err != nil {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer cleanupCancel()
@@ -865,4 +868,15 @@ func (s *Session) resolvePath(path string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%w: %s", ErrPathDenied, path)
+}
+
+// checkLeadVersion refuses an agy that lists the servers a session brings but
+// keeps their tools from the model, as 1.5.22 does. Naming the servers in the
+// profile gets the tools through, but also those of the process's other
+// sessions. Workers have one server of their own, so their profile names it.
+func checkLeadVersion(opts Options, version string) error {
+	if opts.Agent != AgyAgentName || opts.ExpectVersion == "" || base.CompareVersions(version, VerifiedAgyVersion) >= 0 {
+		return nil
+	}
+	return fmt.Errorf("agy %s does not give the model the tools of its session; update it to %s or newer", version, VerifiedAgyVersion)
 }

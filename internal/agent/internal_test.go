@@ -457,3 +457,22 @@ func TestASessionRunsAnEntryThatNamesItsModelAndEffort(t *testing.T) {
 		}
 	}
 }
+
+func TestAnOldAgyCannotLead(t *testing.T) {
+	for _, tc := range []struct {
+		agent, version string
+		refused        bool
+	}{
+		{AgyAgentName, "1.5.22", true},
+		{AgyAgentName, "1.4.99", true},
+		{AgyAgentName, VerifiedAgyVersion, false},
+		{AgyAgentName, "1.6.0", false},
+		{AgyAgentName, "unknown", false},
+		{"endmin-review", "1.5.22", false},
+	} {
+		err := checkLeadVersion(Options{Agent: tc.agent, ExpectVersion: VerifiedAgyVersion}, tc.version)
+		if (err != nil) != tc.refused {
+			t.Errorf("%s %s: %v", tc.agent, tc.version, err)
+		}
+	}
+}
