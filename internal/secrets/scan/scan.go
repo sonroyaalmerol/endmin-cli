@@ -139,7 +139,7 @@ func Scan(source, text string) []Finding {
 	match := func(dst *[]Finding, r *rule, from, to int) {
 		for _, m := range r.pattern.FindAllStringSubmatchIndex(text[from:to], -1) {
 			start, end := trimQuotes(text, from+m[2], from+m[3])
-			if value := text[start:end]; !dummy.MatchString(value) && !plainWords[strings.ToLower(value)] {
+			if value := text[start:end]; !dummy.MatchString(value) && !plainWords[strings.ToLower(value)] && !envName.MatchString(value) {
 				add(dst, start, end, r.kind, r.name)
 			}
 		}

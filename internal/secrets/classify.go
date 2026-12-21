@@ -68,7 +68,7 @@ func (v *Keeper) filter(ctx context.Context, source string, questions []question
 		}
 		rulings, err := classifier.ClassifySecrets(ctx, cases)
 		if err != nil {
-			v.log.Debug("secrets: the classifier did not answer; the user is asked", "error", err)
+			v.log.Warn("secrets: the classifier did not answer; the user is asked", "error", err)
 			rest = append(rest, batch...)
 			continue
 		}
