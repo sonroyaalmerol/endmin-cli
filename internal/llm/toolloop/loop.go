@@ -128,7 +128,14 @@ func (l *Loop) emitResponse(response llm.ChatResponse) {
 	}
 }
 
+// unsettledFmt ends the report of a worker that could no longer act on what
+// the review of its submission asked.
+const unsettledFmt = "\n\nNOT VERIFIED. The worker ran out of its budget before it settled this, so check it before you rely on the work above: %v"
+
 type Loop struct {
+	// spent says only a submission is still possible, so asking for more work
+	// would lose the report.
+	spent        bool
 	Client       *llm.Client
 	Model        spec.ModelRef
 	Stage        spec.StageID
@@ -259,6 +266,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	if err != nil {
 		return spec.StageOutput{}, err
 	}
+	l.spent = false
 	maxTurns := l.MaxTurns
 	if maxTurns <= 0 {
 		maxTurns = DefaultMaxTurns
@@ -358,6 +366,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	}
 	// Out of turns: ask for the submission, feeding each rejection back so a
 	// worker with useful findings is not discarded over one malformed answer.
+	l.spent = true
 	submitOnly := []llm.ToolSpec{index[SubmitToolName].ToolSpec}
 	final := submitNudge()
 	final.Content += " No further work is possible. Report what you completed and what remains unverified. " + submitDescription(schema)
@@ -588,6 +597,10 @@ func (l *Loop) submit(schema spec.Schema, call llm.ToolCall, repairs *int) (spec
 		} else {
 			if l.Review != nil {
 				if err := l.Review(output); err != nil {
+					if l.spent {
+						output.Markdown += fmt.Sprintf(unsettledFmt, err)
+						return output, true, "", nil
+					}
 					return spec.StageOutput{}, false, toolText(err), nil
 				}
 			}

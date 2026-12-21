@@ -706,3 +706,58 @@ func TestImplementerPreservesPartialReportAtTurnLimit(t *testing.T) {
 		t.Fatalf("output=%+v error=%v", out, err)
 	}
 }
+
+// A worker with no turns left cannot run the check its review asks for, so its
+// report is kept and says so.
+func TestAReviewDoesNotLoseTheReportOfAWorkerOutOfTurns(t *testing.T) {
+	_, hts := newScript(t, func(index int, request map[string]any) string {
+		if index == 0 {
+			return toolReply("read", toolloop.ListToolName, `{"path":"."}`)
+		}
+		return submitReply("## Changes\nFinished.\n\n## Checks\nRan tests.", "done")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageImplement, func(l *toolloop.Loop) {
+		l.MaxTurns = 1
+		l.Review = func(spec.StageOutput) error { return errors.New("run project_check first") }
+	})
+	out, err := loop.Run(t.Context())
+	if err != nil || !strings.Contains(out.Markdown, "Finished.") || !strings.Contains(out.Markdown, "NOT VERIFIED") || !strings.Contains(out.Markdown, "run project_check first") {
+		t.Fatalf("output=%+v error=%v", out, err)
+	}
+}
+
+func TestAMissingPathSaysWhatIsThere(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, "web", "auth"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "web", "login.go"), []byte("package web\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := toolloop.WorkspaceTools(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools {
+		args := ""
+		switch tool.Name {
+		case toolloop.ReadFileToolName, toolloop.ListToolName:
+			args = `{"path":"web/session/login.go"}`
+		case toolloop.EditFileToolName:
+			args = `{"path":"web/session/login.go","old":"a","new":"b"}`
+		default:
+			continue
+		}
+		_, _, err := tool.Call(t.Context(), json.RawMessage(args))
+		if err == nil || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "exists is web, with: auth/, login.go") {
+			t.Errorf("%s: %v", tool.Name, err)
+		}
+	}
+	for _, tool := range tools {
+		if tool.Name == toolloop.ReadFileToolName {
+			if _, _, err := tool.Call(t.Context(), json.RawMessage(`{"path":"../elsewhere/x"}`)); err == nil || strings.Contains(err.Error(), "with:") {
+				t.Errorf("a path outside: %v", err)
+			}
+		}
+	}
+}
