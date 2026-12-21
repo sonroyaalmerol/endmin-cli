@@ -73,7 +73,7 @@ func TestTheHarnessKeepsFilesWithoutAPasswordAndPutsThemBack(t *testing.T) {
 
 	// Paths go into sh as forward slashes, which every system reads.
 	command := "sed -i s/80/81/ '" + filepath.ToSlash(conf) + "' && echo x > '" + filepath.ToSlash(filepath.Join(src, "new.txt")) + "'"
-	kept, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, command, "test")
+	kept, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, command, "test", nil)
 	if err != nil || kept.Snapshot == "" || len(kept.Paths) != 1 || len(kept.Absent) != 1 {
 		t.Fatalf("kept %+v, %v", kept, err)
 	}
@@ -95,7 +95,7 @@ func TestTheHarnessKeepsFilesWithoutAPasswordAndPutsThemBack(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(src, "new.txt")); !os.IsNotExist(err) {
 		t.Fatalf("the file the command made is still there: %v", err)
 	}
-	if nothing, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "systemctl restart nginx", "test"); err != nil || nothing.HasRollbackFiles() {
+	if nothing, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "systemctl restart nginx", "test", nil); err != nil || nothing.HasRollbackFiles() {
 		t.Fatalf("a command that changes no file kept %+v, %v", nothing, err)
 	}
 	if text, failed := call(t, keeper, map[string]any{"action": "snapshots"}); failed || !strings.Contains(text, kept.Snapshot[:8]) {
@@ -110,6 +110,34 @@ func TestTheHarnessKeepsFilesWithoutAPasswordAndPutsThemBack(t *testing.T) {
 		if text, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("restic --insecure-no-password cannot read the repository: %v\n%s", err, text)
 		}
+	}
+}
+
+func TestAModeChangeOfAFolderKeepsOnlyItsModeNotWhatItHolds(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "big.db"), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keeper := backups.NewKeeper(backups.Deps{Vault: &vault{values: map[string]string{}}, Approver: &approver{}, Default: filepath.Join(t.TempDir(), "backups")})
+	at := filepath.ToSlash(folder)
+	kept, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "mkdir -p '"+at+"' && chmod go= '"+at+"'", "test", nil)
+	if err != nil || kept.Snapshot != "" || len(kept.Folders) != 1 || !kept.HasRollbackFiles() {
+		t.Fatalf("kept %+v, %v", kept, err)
+	}
+	if err := os.Chmod(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := keeper.Restore(t.Context(), kept); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(folder); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("mode after the restore = %v, %v", info.Mode(), err)
+	}
+	if deep, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "chmod -R go= '"+at+"'", "test", nil); err != nil || deep.Snapshot == "" {
+		t.Fatalf("a recursive change did not keep what the folder holds: %+v, %v", deep, err)
 	}
 }
 
@@ -183,7 +211,7 @@ func TestKeepingFilesNeverLetsTheBackupsGrowWithoutEnd(t *testing.T) {
 		if err := os.WriteFile(conf, []byte(strings.Repeat("x", i+1)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "echo y > '"+filepath.ToSlash(conf)+"'", "test"); err != nil {
+		if _, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "echo y > '"+filepath.ToSlash(conf)+"'", "test", nil); err != nil {
 			t.Fatal(err)
 		}
 	}

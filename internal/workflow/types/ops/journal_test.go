@@ -35,3 +35,14 @@ func TestDeployLikeTasksAreFoundForTheOpsWorkflow(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanHistoryRecoversInterruptedPlansNewestFirst(t *testing.T) {
+	done := &journal{}
+	tool := done.historyTool()
+	done.applied("first plan")
+	done.applied("Cancelled before step 2")
+	result, err := tool.Run(t.Context(), nil, nil)
+	if err != nil || result.Text != "Cancelled before step 2\n\nfirst plan" {
+		t.Fatalf("history = %+v, %v", result, err)
+	}
+}

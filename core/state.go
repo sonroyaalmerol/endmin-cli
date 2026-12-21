@@ -494,6 +494,12 @@ func (h *Host) Activity() Activity {
 		activity.Doing = h.vitals.Doing()
 		if activity.Doing == "" {
 			activity.Doing = job.Tool
+			if text, at := job.Status(); text != "" {
+				activity.Doing += " · " + text
+				if at.After(activity.LastSign) {
+					activity.LastSign = at
+				}
+			}
 		}
 	}
 	return activity

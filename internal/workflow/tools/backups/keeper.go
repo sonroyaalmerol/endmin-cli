@@ -277,6 +277,9 @@ type Kept struct {
 	Paths    []string
 	// Absent are the paths that were not there, which the command may make.
 	Absent []string
+	// Folders are folders whose own mode or owner the command changes; what
+	// they hold is not kept, as the command does not change it.
+	Folders []Folder
 	// Unknown are the parts of the command whose files are only known while
 	// it runs, and so were not kept.
 	Unknown []string
@@ -284,13 +287,29 @@ type Kept struct {
 	Skipped []string
 }
 
+// Folder is a folder's own mode and owner as they were.
+type Folder struct {
+	Path     string
+	Mode     fs.FileMode
+	UID, GID uint32
+}
+
 // HasRollbackFiles says whether a rollback has anything to put back.
-func (k Kept) HasRollbackFiles() bool { return k.Snapshot != "" || len(k.Absent) > 0 }
+func (k Kept) HasRollbackFiles() bool {
+	return k.Snapshot != "" || len(k.Absent) > 0 || len(k.Folders) > 0
+}
 
 func (k Kept) String() string {
 	var parts []string
 	if k.Snapshot != "" {
 		parts = append(parts, "backup "+k.Snapshot[:8]+" keeps "+strings.Join(k.Paths, ", "))
+	}
+	if len(k.Folders) > 0 {
+		folders := make([]string, len(k.Folders))
+		for i, f := range k.Folders {
+			folders[i] = f.Path
+		}
+		parts = append(parts, "mode and owner of "+strings.Join(folders, ", "))
 	}
 	if len(k.Absent) > 0 {
 		parts = append(parts, "new: "+strings.Join(k.Absent, ", "))
@@ -305,8 +324,9 @@ func (k Kept) String() string {
 }
 
 // Keep backs up, on target, the files that command is about to change. An
-// error means files it changes could not be kept.
-func (k *Keeper) Keep(ctx context.Context, target remote.Target, dialect remote.Dialect, command, label string) (Kept, error) {
+// error means files it changes could not be kept. progress, if not nil,
+// hears how far the backup is.
+func (k *Keeper) Keep(ctx context.Context, target remote.Target, dialect remote.Dialect, command, label string, progress func(string)) (Kept, error) {
 	kept := Kept{Target: target}
 	changes, unknown, err := shell.Changes(shell.Dialect(dialect), command, shell.Where{})
 	if err != nil {
@@ -329,7 +349,10 @@ func (k *Keeper) Keep(ctx context.Context, target remote.Target, dialect remote.
 		}
 	}()
 	for _, change := range changes {
-		switch _, err := on.fs.Lstat(change.Path); {
+		switch info, err := on.fs.Lstat(change.Path); {
+		case err == nil && change.Own && info.IsDir():
+			owner := on.fs.Owner(info)
+			kept.Folders = append(kept.Folders, Folder{Path: change.Path, Mode: info.Mode(), UID: owner.UID, GID: owner.GID})
 		case err == nil:
 			kept.Paths = append(kept.Paths, change.Path)
 		case errors.Is(err, fs.ErrNotExist):
@@ -346,7 +369,7 @@ func (k *Keeper) Keep(ctx context.Context, target remote.Target, dialect remote.
 		return kept, err
 	}
 	defer func() { err = errors.Join(err, repo.Close(), at.close()) }()
-	result, err := repo.Backup(ctx, on.fs, backup.Options{Paths: kept.Paths, Tags: []string{"endmin", label}, MaxBytes: maxKept})
+	result, err := repo.Backup(ctx, on.fs, backup.Options{Paths: kept.Paths, Tags: []string{"endmin", label}, MaxBytes: maxKept, Progress: progress})
 	if err != nil {
 		return kept, err
 	}
@@ -381,6 +404,11 @@ func (k *Keeper) Restore(ctx context.Context, kept Kept) (err error) {
 			return err
 		}
 	}
+	for _, folder := range kept.Folders {
+		if err := restoreFolder(on.fs, folder); err != nil {
+			return fmt.Errorf("%s: %w", folder.Path, err)
+		}
+	}
 	for _, absent := range kept.Absent {
 		info, err := on.fs.Lstat(absent)
 		if errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
@@ -394,4 +422,20 @@ func (k *Keeper) Restore(ctx context.Context, kept Kept) (err error) {
 		}
 	}
 	return nil
+}
+
+func restoreFolder(fsys filesystem.FS, folder Folder) error {
+	info, err := fsys.Lstat(folder.Path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("the original folder was replaced")
+	}
+	if owner := fsys.Owner(info); !fsys.Windows() && (owner.UID != folder.UID || owner.GID != folder.GID) {
+		if err := fsys.Lchown(folder.Path, int(folder.UID), int(folder.GID)); err != nil {
+			return err
+		}
+	}
+	return fsys.Chmod(folder.Path, folder.Mode)
 }

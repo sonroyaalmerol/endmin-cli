@@ -19,6 +19,8 @@ type Finding struct {
 	Reason string
 	// path is the file it is about, if it is about one.
 	path Word
+	// own is set when only path's own entry changes, not what it holds.
+	own bool
 }
 
 // Assessment is how much is at stake in a script. Its level is the highest of

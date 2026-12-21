@@ -103,11 +103,12 @@ type System interface {
 
 // Step is one change.
 type Step struct {
-	Target   string `json:"target"`
-	Why      string `json:"why"`
-	Run      string `json:"run"`
-	Check    string `json:"check"`
-	Rollback string `json:"rollback"`
+	Target        string `json:"target"`
+	Why           string `json:"why"`
+	Run           string `json:"run"`
+	Check         string `json:"check"`
+	Rollback      string `json:"rollback"`
+	backupPreview string
 }
 
 // Plan is what the model proposes.
@@ -178,6 +179,7 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.auditErr = nil
+	update("Checking plan and targets")
 	targets, err := a.validate(ctx, plan)
 	if err != nil {
 		return toolkit.Fail("The plan was not shown to the user: %v", err), nil
@@ -193,6 +195,7 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	if len(plan.Steps) == 1 {
 		options[0] = optionApplyOne
 	}
+	update("Waiting for plan approval")
 	asking := risk.With(ctx, Level(plan))
 	choice, ok := a.deps.Approver.Select(asking, describe(plan, targets), options)
 	if ok && choice == risk.Safer {
@@ -209,7 +212,15 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	var done []outcome
 	stoppedAt, stopped := -1, risk.Refused
 	for i, step := range plan.Steps {
+		phase := func(action string) {
+			update(fmt.Sprintf("Step %d of %d · %s · %s · %s", i+1, len(plan.Steps), targets[i], action, base.OneLine(step.Why)))
+		}
+		if ctx.Err() != nil {
+			stoppedAt = i
+			break
+		}
 		if askEach {
+			phase("Waiting for approval")
 			choice, ok := a.deps.Approver.Select(asking, describeStep(plan, i, targets[i]), []string{optionRunStep, optionRunRest, optionStop, risk.Safer})
 			if !ok || choice != optionRunStep && choice != optionRunRest {
 				a.audit(plan, i, "stopped", "", remote.Result{}, nil)
@@ -221,13 +232,12 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 			}
 			askEach = choice == optionRunStep
 		}
-		update(fmt.Sprintf("step %d of %d: %s", i+1, len(plan.Steps), step.Why))
-		kept, verdict := a.keep(ctx, asking, plan, i, targets[i])
-		if verdict != risk.Approved {
+		kept, verdict := a.keep(ctx, asking, plan, i, targets[i], phase)
+		if verdict != risk.Approved || ctx.Err() != nil {
 			stoppedAt, stopped = i, verdict
 			break
 		}
-		o := a.runStep(ctx, plan, i, targets[i])
+		o := a.runStep(ctx, plan, i, targets[i], phase)
 		o.kept = kept
 		done = append(done, o)
 		if !o.ok {
@@ -240,6 +250,8 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	}
 	note := ""
 	switch {
+	case stoppedAt >= 0 && ctx.Err() != nil:
+		note = fmt.Sprintf("Cancelled before step %d. Earlier changes remain in place. Verify them before resuming.", stoppedAt+1)
 	case stoppedAt >= 0:
 		note = fmt.Sprintf("The user stopped the plan before step %d; the steps after it did not run and nothing was rolled back.", stoppedAt+1)
 		if told := stopped.Told(""); told != "" {
@@ -249,7 +261,7 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	case ctx.Err() != nil:
 		note = "Stopped: the session was cancelled; nothing was rolled back."
 	default:
-		note = a.offerRollback(ctx, plan, targets, done)
+		note = a.offerRollback(ctx, plan, targets, done, update)
 	}
 	if a.auditErr != nil {
 		note = strings.TrimSpace(note + "\nThe audit log could not be written: " + a.auditErr.Error())
@@ -297,6 +309,9 @@ func (a *applier) validate(ctx context.Context, plan Plan) ([]remote.Target, err
 			return nil, fmt.Errorf("step %d: %w", i+1, err)
 		}
 		targets[i] = target
+		if a.deps.Keeper != nil {
+			plan.Steps[i].backupPreview = previewBackup(profile.Dialect, step.Run)
+		}
 		if a.deps.Consulted == nil {
 			continue
 		}
@@ -321,15 +336,16 @@ func (a *applier) validate(ctx context.Context, plan Plan) ([]remote.Target, err
 
 // keep backs up what step i is about to change. When that fails, the user
 // decides whether the step runs without it.
-func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target remote.Target) (backups.Kept, risk.Verdict) {
+func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target remote.Target, progress func(string)) (backups.Kept, risk.Verdict) {
 	if a.deps.Keeper == nil || plan.system(i) != nil {
 		return backups.Kept{}, risk.Approved
 	}
 	step := plan.Steps[i]
+	progress("Preparing backup")
 	profile, err := a.deps.Exec.Profile(ctx, target)
 	kept := backups.Kept{Target: target}
 	if err == nil {
-		kept, err = a.deps.Keeper.Keep(ctx, target, profile.Dialect, step.Run, fmt.Sprintf("%s, step %d", plan.Title, i+1))
+		kept, err = a.deps.Keeper.Keep(ctx, target, profile.Dialect, step.Run, fmt.Sprintf("%s, step %d", plan.Title, i+1), func(read string) { progress("Backing up · " + read) })
 	}
 	if err == nil {
 		if kept.HasRollbackFiles() || len(kept.Unknown) > 0 {
@@ -338,6 +354,10 @@ func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target rem
 		return kept, risk.Approved
 	}
 	a.audit(plan, i, "kept", "", remote.Result{}, err)
+	if ctx.Err() != nil {
+		return kept, risk.Refused
+	}
+	progress("Backup failed · waiting for approval")
 	question := fmt.Sprintf("The files that step %d (%s) changes could not be backed up first: %v\nRun it anyway, without a way back?", i+1, step.Why, err)
 	verdict := risk.Ask(asking, a.deps.Approver, risk.Of(asking), question, optionRunStep, optionStop)
 	if verdict != risk.Approved {
@@ -346,13 +366,22 @@ func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target rem
 	return kept, verdict
 }
 
-func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.Target) outcome {
+func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.Target, progress func(string)) outcome {
 	step := plan.Steps[i]
 	o := outcome{step: i, ran: true}
 	if system := plan.system(i); system != nil {
 		a.audit(plan, i, "before", step.Run, remote.Result{Stdout: system.Before(ctx, step.Run)}, nil)
 	}
 	for _, phase := range []struct{ name, command string }{{"run", step.Run}, {"check", step.Check}} {
+		if phase.name == "run" {
+			progress("Running")
+		} else {
+			progress("Checking")
+		}
+		if ctx.Err() != nil {
+			o.phase, o.err = phase.name, ctx.Err()
+			return o
+		}
 		result, err := a.run(ctx, plan, i, target, phase.command, o.output)
 		a.audit(plan, i, phase.name, phase.command, result, err)
 		if phase.name == "run" {
@@ -379,7 +408,7 @@ func (a *applier) run(ctx context.Context, plan Plan, i int, target remote.Targe
 
 // offerRollback asks whether to undo the steps that ran, newest first, and
 // does so; it returns what to tell the model.
-func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote.Target, done []outcome) string {
+func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote.Target, done []outcome, update adapter.Update) string {
 	var undoable []int
 	for i := len(done) - 1; i >= 0; i-- {
 		if strings.TrimSpace(plan.Steps[done[i].step].Rollback) != "" || done[i].kept.HasRollbackFiles() {
@@ -392,7 +421,7 @@ func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote
 	failed := done[len(done)-1]
 	commands := ""
 	for _, i := range undoable {
-		how := base.OneLine(plan.Steps[done[i].step].Rollback)
+		how := displayCommand(plan.Steps[done[i].step].Rollback)
 		if how == "" {
 			how = "put back the files as they were: " + done[i].kept.String()
 		}
@@ -400,24 +429,35 @@ func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote
 	}
 	question := fmt.Sprintf("Step %d (%s) failed its %s: %s\nRoll back the %d step(s) that ran, newest first?%s",
 		failed.step+1, plan.Steps[failed.step].Why, failed.phase, firstLine(failed), len(undoable), commands)
+	update(fmt.Sprintf("Step %d failed · waiting for rollback decision", failed.step+1))
 	choice, ok := a.deps.Approver.Select(risk.With(ctx, risk.High), question, []string{optionRollback, optionLeave})
+	if ctx.Err() != nil {
+		return "Cancelled before rollback. Verify the affected systems before resuming."
+	}
 	if !ok || choice != optionRollback {
 		a.audit(plan, failed.step, "rollback-declined", "", remote.Result{}, nil)
 		return "The user chose not to roll back; the steps that ran are still in place."
 	}
+	incomplete := false
 	for _, i := range undoable {
+		if ctx.Err() != nil {
+			return "Rollback interrupted. Verify each step before resuming."
+		}
+		update(fmt.Sprintf("Rolling back step %d · %s", done[i].step+1, targets[done[i].step]))
 		step := plan.Steps[done[i].step]
 		if strings.TrimSpace(step.Rollback) == "" {
 			err := a.deps.Keeper.Restore(ctx, done[i].kept)
 			a.audit(plan, done[i].step, "rollback", "restore "+done[i].kept.String(), remote.Result{}, err)
 			done[i].rollback = "files put back from the backup"
 			if err != nil {
+				incomplete = true
 				done[i].rollback = "putting the files back failed: " + err.Error()
 			}
 			continue
 		}
 		result, err := a.run(ctx, plan, done[i].step, targets[done[i].step], step.Rollback, done[i].output)
 		a.audit(plan, done[i].step, "rollback", step.Rollback, result, err)
+		incomplete = incomplete || err != nil || !result.OK()
 		switch {
 		case err != nil:
 			done[i].rollback = "rollback failed: " + err.Error()
@@ -427,7 +467,41 @@ func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote
 			done[i].rollback = "rolled back"
 		}
 	}
+	if incomplete {
+		return "Rollback incomplete. Verify the affected systems before retrying."
+	}
 	return "Rolled back at the user's request."
+}
+
+// Keep shell line boundaries visible, including commands after comments.
+func displayCommand(command string) string {
+	return strings.ReplaceAll(strings.TrimSpace(strings.ReplaceAll(command, "\r\n", "\n")), "\n", "\n             ")
+}
+
+// Preview uses the same path analysis as Keep without opening a connection.
+func previewBackup(dialect remote.Dialect, command string) string {
+	changes, unknown, err := shell.Changes(shell.Dialect(dialect), command, shell.Where{})
+	const label = "\n   backup:   "
+	if err != nil {
+		return label + "cannot determine affected paths"
+	}
+	var paths []string
+	for _, change := range changes {
+		path := change.Path
+		if change.Own {
+			path += " (folders: mode and owner only)"
+		} else {
+			path += " (includes folder contents)"
+		}
+		paths = append(paths, path)
+	}
+	if len(unknown) > 0 {
+		paths = append(paths, "some paths cannot be determined in advance")
+	}
+	if len(paths) == 0 {
+		return label + "no file paths identified"
+	}
+	return label + strings.Join(paths, ", ")
 }
 
 // describe is the plan as the user approves it.
@@ -435,11 +509,11 @@ func describe(plan Plan, targets []remote.Target) string {
 	var b base.TextBuffer
 	b.Addf("Apply this plan? %s\n", plan.Title)
 	for i, step := range plan.Steps {
-		b.Addf("\n%d. %s, on %s\n   run:      %s\n   check:    %s\n", i+1, step.Why, targets[i], base.OneLine(step.Run), base.OneLine(step.Check))
+		b.Addf("\n%d. %s, on %s\n   run:      %s\n   check:    %s\n", i+1, step.Why, targets[i], displayCommand(step.Run), displayCommand(step.Check)+step.backupPreview)
 		if strings.TrimSpace(step.Rollback) == "" {
 			b.Add("   rollback: none\n")
 		} else {
-			b.Addf("   rollback: %s\n", base.OneLine(step.Rollback))
+			b.Addf("   rollback: %s\n", displayCommand(step.Rollback))
 		}
 	}
 	return b.String()
@@ -450,10 +524,10 @@ func describeStep(plan Plan, i int, target remote.Target) string {
 	step := plan.Steps[i]
 	rollback := "none"
 	if strings.TrimSpace(step.Rollback) != "" {
-		rollback = base.OneLine(step.Rollback)
+		rollback = displayCommand(step.Rollback)
 	}
 	return fmt.Sprintf("Run step %d of %d of %q? %s, on %s\n\n   run:      %s\n   check:    %s\n   rollback: %s",
-		i+1, len(plan.Steps), plan.Title, step.Why, target, base.OneLine(step.Run), base.OneLine(step.Check), rollback)
+		i+1, len(plan.Steps), plan.Title, step.Why, target, displayCommand(step.Run), displayCommand(step.Check)+step.backupPreview, rollback)
 }
 
 // report is what the model reads: one line per step, and the output of the

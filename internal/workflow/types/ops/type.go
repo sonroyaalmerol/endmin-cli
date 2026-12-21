@@ -14,6 +14,7 @@ package ops
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"os"
 	"path/filepath"
@@ -74,14 +75,22 @@ func Type() adapter.Type {
 func New(deps adapter.Deps) (adapter.Driver, error) {
 	executor := NewExecutor(deps)
 	monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
+	done := &journal{}
 	options := toolkit.Options{Blocked: blocked, Commands: []toolkit.Command{{
 		Spec: worker.LogsCommandSpec,
 		Run:  func(ctx context.Context, _ string) error { return monitor.BrowseLogs(ctx) },
+	}, {
+		Spec: adapter.CommandSpec{Name: "plans", Description: "Review change plans and rollback results in this Ops session"},
+		Run: func(ctx context.Context, _ string) error {
+			if deps.Host != nil {
+				deps.Host.Editor(ctx, "Change plans", done.history())
+			}
+			return nil
+		},
 	}}}
 	if deps.Vault != nil {
 		options.Redact = deps.Vault.Redact
 	}
-	done := &journal{}
 	options.Handover = done.text
 	options.Open = opener(deps)
 	return toolkit.NewDriver(build(executor, deps, monitor, done), options)
@@ -136,6 +145,28 @@ func (j *journal) text() string {
 	return strings.TrimSpace(b.String())
 }
 
+func (j *journal) history() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if len(j.plans) == 0 {
+		return "No change plans have reported results in this Ops session."
+	}
+	reports := slices.Clone(j.plans)
+	slices.Reverse(reports)
+	return strings.Join(reports, "\n\n")
+}
+
+const historyName = "ops_plan_history"
+
+func (j *journal) historyTool() toolkit.Tool {
+	return toolkit.Tool{
+		Spec: adapter.ToolSpec{Name: historyName, Label: "Review change plans", Description: "Read this Ops session's plan results, newest first, including interrupted steps and rollback outcomes. Does not execute commands.", Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`)},
+		Run: func(context.Context, json.RawMessage, adapter.Update) (adapter.ToolResult, error) {
+			return toolkit.Text(j.history()), nil
+		},
+	}
+}
+
 // build puts the primary model's tools together. With a worker model it keeps
 // only what judgement needs: delegation, targets, manuals, waiting, plans and
 // secrets.
@@ -155,7 +186,7 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		}
 		tools = slices.Insert(tools, 0, handOver)
 	}
-	tools = append(tools, changeplan.Tool(p.plans), p.store, p.secrets, p.makes, adapter.FinishTool(Name, finisher(deps, done)))
+	tools = append(tools, changeplan.Tool(p.plans), done.historyTool(), p.store, p.secrets, p.makes, adapter.FinishTool(Name, finisher(deps, done)))
 	return append(tools, memory.Tools(deps.Memory)...)
 }
 
@@ -202,7 +233,13 @@ func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts
 	keeper := backups.NewKeeper(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backups.DefaultRepository(deps.AgentDir), Setting: deps.Setting})
 	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper, Systems: map[string]changeplan.System{cloudflare.Target: account}}
 	if done != nil {
-		plans.Applied, done.targets = done.applied, kit.Targets
+		done.targets = kit.Targets
+		plans.Applied = func(report string) {
+			if deps.Vault != nil {
+				report = deps.Vault.Redact(report)
+			}
+			done.applied(report)
+		}
 	}
 	if deps.AgentDir != "" {
 		plans.AuditDir = filepath.Join(deps.AgentDir, "ops-logs")

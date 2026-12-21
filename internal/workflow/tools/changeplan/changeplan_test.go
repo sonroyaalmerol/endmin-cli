@@ -376,3 +376,58 @@ func TestApprovedWorkspaceExecutableRunsWithoutInstallation(t *testing.T) {
 		t.Fatalf("plan %+v, file %q, error %v", result, data, err)
 	}
 }
+
+func TestCancellationDuringBackupLeavesAReportWithoutAnotherQuestion(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	host := &targets.Host{Respond: failing()}
+	vault := targets.NewVault(nil)
+	exec := targets.Executor(host, vault)
+	ui := &approver{choices: []string{apply}}
+	keeper := backups.NewKeeper(backups.Deps{Exec: exec, Vault: vault, Approver: ui, Default: t.TempDir()})
+	var report string
+	tool := changeplan.Tool(changeplan.Deps{Exec: exec, Approver: ui, Keeper: keeper, Applied: func(text string) { report = text }})
+	plan := threeSteps()
+	plan.Steps[0].Run = "mkdir -p '" + filepath.ToSlash(t.TempDir()) + "'"
+	params, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updates []string
+	_, err = tool.Run(ctx, params, func(text string) {
+		updates = append(updates, text)
+		if strings.Contains(text, "Step 2 of 3 · local · Preparing backup") {
+			cancel()
+		}
+	})
+	if err != nil || !strings.Contains(report, "Cancelled before step 2") || !strings.Contains(report, "Applied 1 of 3") || len(ui.questions) != 1 || host.Ran("systemctl reload") {
+		t.Fatalf("updates %q, questions %q, report %q, error %v", updates, ui.questions, report, err)
+	}
+	for _, phase := range []string{"Running", "Checking"} {
+		if !strings.Contains(strings.Join(updates, "\n"), "Step 1 of 3 · local · "+phase) {
+			t.Fatalf("updates %q", updates)
+		}
+	}
+}
+
+func TestFailedRollbackDoesNotReportSuccess(t *testing.T) {
+	host := &targets.Host{Respond: failing("nginx -t", "cp old.conf")}
+	ui := &approver{choices: []string{apply, rollback}}
+	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
+	if !strings.Contains(result.Text, "Rollback incomplete") || strings.Contains(result.Text, "Rolled back at") {
+		t.Fatal(result.Text)
+	}
+}
+
+func TestApprovalShowsBackupScopeAndPreservesCommandLines(t *testing.T) {
+	host := &targets.Host{Respond: failing()}
+	ui := &approver{choices: []string{reject}}
+	plan := threeSteps()
+	plan.Steps[0].Run = "set -eu\n# restrict access\nchmod 700 /srv/state\nchmod -R 700 /srv/cache"
+	run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui, Keeper: &backups.Keeper{}}, plan)
+	for _, want := range []string{"# restrict access\n", "/srv/state (folders: mode and owner only)", "/srv/cache (includes folder contents)"} {
+		if len(ui.questions) != 1 || !strings.Contains(ui.questions[0], want) {
+			t.Fatalf("missing %q in %q", want, ui.questions)
+		}
+	}
+}

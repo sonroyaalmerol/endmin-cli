@@ -1846,6 +1846,9 @@ func (h *Host) requestUI(ctx context.Context, kind string, build func(id string)
 	timer := time.NewTimer(h.opts.UITimeout)
 	defer timer.Stop()
 	for {
+		if ctx.Err() != nil {
+			return uiAnswer{}, false
+		}
 		if h.answersItself(ctx) {
 			answer, ok := h.answerForUser(ctx, build(""))
 			if ok || h.Away() || ctx.Err() != nil {

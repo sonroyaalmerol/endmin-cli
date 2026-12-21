@@ -23,7 +23,10 @@ func TestChangesNameWhatAScriptWouldAlter(t *testing.T) {
 		"bash -c 'echo 1 | sudo tee /proc/sys/x'":           {{Path: "/proc/sys/x", Elevated: true}},
 		"echo hi > /dev/null; systemctl restart nginx":      nil,
 		"cd /etc && sudo cp new.conf app.conf":              {{Path: filepath.ToSlash(filepath.Join(root, "app.conf")), Elevated: true}, {Path: "/etc/app.conf", Elevated: true}},
-		"touch notes.txt":                                   {{Path: filepath.ToSlash(filepath.Join(root, "notes.txt"))}},
+		"touch notes.txt":                                   {{Path: filepath.ToSlash(filepath.Join(root, "notes.txt")), Own: true}},
+		"mkdir -p /srv/a && chmod 0700 /srv/a":              {{Path: "/srv/a", Own: true}},
+		"chmod -R go= /srv/b":                               {{Path: "/srv/b"}},
+		"mkdir /srv/c && cp x /srv/c":                       {{Path: "/srv/c"}},
 	} {
 		got, unknown, err := shell.Changes(shell.Sh, command, shell.Where{Root: root})
 		if err != nil || len(unknown) > 0 || !slices.Equal(got, want) {

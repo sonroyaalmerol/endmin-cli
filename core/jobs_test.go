@@ -117,12 +117,16 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	handler := newBridgeHandler(f.host)
 	release := make(chan struct{})
 	job := slowJob(f.host, "job-1", release)
-
+	job.Progress("Backing up 300 files")
+	job.Progress("")
+	if got := f.host.Activity().Doing; !strings.Contains(got, "Backing up 300 files") {
+		t.Fatalf("activity = %q", got)
+	}
 	res, err := handler.Await(context.Background(), job)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.IsError || toolbridge.JobID(res.Text) != "job-1" || !strings.Contains(res.Text, "End your turn") {
+	if !strings.Contains(res.Text, "Backing up 300 files") || res.IsError || toolbridge.JobID(res.Text) != "job-1" || !strings.Contains(res.Text, "End your turn") {
 		t.Fatalf("pending result = %+v", res)
 	}
 	select {

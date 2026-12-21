@@ -12,13 +12,14 @@ import (
 // fileChanges are what a call does to files, by the rules for where they are.
 func (c Call) fileChanges(at *folders) []Finding {
 	var out []Finding
-	write := func(words ...Word) {
+	change := func(own bool, words ...Word) {
 		for _, word := range words {
 			if level, reason := writing(at, word); level > risk.Low {
-				out = append(out, Finding{Level: level, Reason: reason, path: word})
+				out = append(out, Finding{Level: level, Reason: reason, path: word, own: own})
 			}
 		}
 	}
+	write := func(words ...Word) { change(false, words...) }
 	remove := func(folder bool, words ...Word) {
 		for _, word := range words {
 			level, reason := removing(at, word, folder)
@@ -57,7 +58,9 @@ func (c Call) fileChanges(at *folders) []Finding {
 		if len(files) > 0 && !remotePath.MatchString(files[len(files)-1].Text) {
 			write(files[len(files)-1])
 		}
-	case "tee", "touch", "truncate", "mkdir", "sponge", "patch", "mktemp", "set-content", "add-content", "out-file", "new-item", "tee-object", "set-item":
+	case "mkdir", "touch":
+		change(true, files...)
+	case "tee", "truncate", "sponge", "patch", "mktemp", "set-content", "add-content", "out-file", "new-item", "tee-object", "set-item":
 		write(files...)
 	case "chmod", "chown", "chgrp", "setfacl", "chattr", "icacls", "takeown", "set-acl":
 		if len(files) > 1 && c.Name != "icacls" && c.Name != "takeown" {
@@ -68,7 +71,8 @@ func (c Call) fileChanges(at *folders) []Finding {
 				out = append(out, Finding{Level: risk.Extreme, Reason: "changes permissions across the system"})
 			}
 		}
-		write(files...)
+		modeOrOwner := c.Name == "chmod" || c.Name == "chown" || c.Name == "chgrp"
+		change(modeOrOwner && !c.has("-R", "--recursive"), files...)
 	case "sed", "perl", "awk", "gawk":
 		if len(files) > 0 && slices.ContainsFunc(c.words(), func(arg string) bool { return strings.HasPrefix(arg, "-i") || strings.HasPrefix(arg, "--in-place") }) {
 			write(files[min(1, len(files)-1):]...)

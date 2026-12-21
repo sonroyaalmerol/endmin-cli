@@ -35,6 +35,7 @@ const (
 	jobFailedFmt        = "%s, job %s, failed in the background:\n\n%s"
 	jobDeliveredFmt     = "%s, job %s, already finished and its result came to you as a message."
 	handoffHeldFmt      = "Not saved: the user wrote while you worked:\n%s\n\nIf it changes what an earlier stage settled, call workflow_control with action jump, that stage and a brief of the change. Otherwise take it into this stage's handoff, and save it again."
+	jobLatestFmt        = "\n\nIts latest progress, %s ago: %s"
 	steeringNoteFmt     = "\n\n[The user sent a message while you were working. Address it before continuing.]\n%s"
 )
 
@@ -60,10 +61,17 @@ type Job struct {
 	deferred atomic.Bool
 	claimed  atomic.Bool
 
+	latest atomic.Pointer[jobNote]
+
 	tickMu sync.Mutex
 	waits  int
 	seen   int64
 	total  int
+}
+
+type jobNote struct {
+	text string
+	at   time.Time
 }
 
 func NewJob(id, tool string, cancel context.CancelFunc) *Job {
@@ -97,12 +105,31 @@ func (j *Job) blocks() string {
 
 func (j *Job) Progress(message string) {
 	j.moves.Add(1)
+	if message != "" {
+		j.latest.Store(&jobNote{text: message, at: time.Now()})
+	}
 	j.sinkMu.Lock()
 	sink := j.sink
 	j.sinkMu.Unlock()
 	if sink != nil {
 		sink(message)
 	}
+}
+
+// Status returns the latest nonempty progress message and when it arrived.
+func (j *Job) Status() (string, time.Time) {
+	if n := j.latest.Load(); n != nil {
+		return n.text, n.at
+	}
+	return "", time.Time{}
+}
+
+func (j *Job) Latest() string {
+	text, at := j.Status()
+	if text == "" {
+		return ""
+	}
+	return fmt.Sprintf(jobLatestFmt, time.Since(at).Round(time.Second), text)
 }
 
 func (j *Job) setSink(sink func(string)) {
@@ -210,7 +237,7 @@ func (b *Handler) Busy(name string) (mcp.Result, bool) {
 	if job == nil {
 		return mcp.Result{}, false
 	}
-	return mcp.Result{IsError: true, Text: fmt.Sprintf(jobBusyFmt, job.Tool, job.ID, WaitToolName, job.ID)}, true
+	return mcp.Result{IsError: true, Text: fmt.Sprintf(jobBusyFmt, job.Tool, job.ID, WaitToolName, job.ID) + job.Latest()}, true
 }
 
 type jobMode int
@@ -310,7 +337,7 @@ func (b *Handler) Await(ctx context.Context, job *Job) (mcp.Result, error) {
 				continue
 			}
 			Defer(b.host, job)
-			return mcp.Result{Text: fmt.Sprintf(jobSteeredFmt, job.Tool, job.ID, strings.Join(texts, "\n\n"))}, nil
+			return mcp.Result{Text: fmt.Sprintf(jobSteeredFmt, job.Tool, job.ID, strings.Join(texts, "\n\n")) + job.Latest()}, nil
 		case <-timer.C:
 			if !job.Deferred() && job.stalled(max, true) {
 				b.host.Jobs().Remove(job.ID)
@@ -318,7 +345,7 @@ func (b *Handler) Await(ctx context.Context, job *Job) (mcp.Result, error) {
 				return mcp.Result{IsError: true, Text: abandon(job, max, budget)}, nil
 			}
 			Defer(b.host, job)
-			return mcp.Result{Text: fmt.Sprintf(JobPendingFmt, job.Tool, job.ID, budget, job.blocks())}, nil
+			return mcp.Result{Text: fmt.Sprintf(JobPendingFmt, job.Tool, job.ID, budget, job.blocks()) + job.Latest()}, nil
 		}
 	}
 }
