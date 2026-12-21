@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
@@ -29,6 +30,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -432,6 +434,14 @@ func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
 func (e *Engine) implementPass(ctx context.Context, p ImplementParams, onUpdate adapter.Update) (adapter.ToolResult, []string, error) {
 	var baseline error
 	if p.RunID != "" {
+		retried, err := e.retryMissedReview(ctx, p.RunID, onUpdate)
+		if err != nil {
+			return adapter.ToolResult{}, nil, err
+		}
+		if verdict, open := e.passVerdict(p.RunID); retried && verdict == passChanges {
+			return adapter.ToolResult{Text: fmt.Sprintf(PassReviewFirstFmt, open), IsError: true}, nil, nil
+		}
+		p.Prompt += e.preparePrograms(ctx)
 		baseline = e.beginRun(ctx, p.RunID)
 	}
 	pass := e.watchPass(ctx, p.RunID)
@@ -460,6 +470,21 @@ func (e *Engine) implementPass(ctx context.Context, p ImplementParams, onUpdate 
 		res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)
 	}
 	return res, changed, err
+}
+
+// preparePrograms gets what the project's checks run before a worker starts,
+// and is what to tell the worker about the rest.
+func (e *Engine) preparePrograms(ctx context.Context) string {
+	var missing []string
+	for _, name := range projectcheck.Programs(e.host.Cwd()) {
+		if err := base.EnsureProgram(ctx, name); err != nil {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(MissingProgramsFmt, strings.Join(missing, ", "))
 }
 
 func passChanged(changed []string) string {

@@ -50,6 +50,17 @@ const (
 
 var errStageAttempt = errors.New("worker stage attempt failed")
 
+// failedAttempt is a worker's failure that another model may not have; nil for
+// any other. It keeps the provider's words, which say when its quota resets.
+func failedAttempt(result adapter.Result) error {
+	text := firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))
+	kind := failover.ClassifyText(text)
+	if kind == failover.None {
+		return nil
+	}
+	return failover.With(kind, fmt.Errorf("%w: %s", errStageAttempt, text))
+}
+
 type WorkerConfig = implement.Config
 
 func modelRef(key string) (spec.ModelRef, error) {
@@ -400,6 +411,14 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		}
 		return built, nil
 	}
+	// A pass is not settled without a verdict, so a reviewer out of time makes
+	// way for the next one.
+	outOfTime := func() error {
+		if params.Verify == nil || !result.Killed || ctx.Err() != nil {
+			return nil
+		}
+		return failover.With(failover.TimedOut, errStageAttempt)
+	}
 	try := func(candidate string) error {
 		reg := w.deps.registry()
 		b, ref, resolveErr := reg.Resolve(candidate)
@@ -466,12 +485,15 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				err = workerErr
 				attemptErr = err
 				feed.Finish(feedSummary(err, result))
+				if late := outOfTime(); late != nil {
+					return late
+				}
 				if err != nil {
 					return err
 				}
 				if result.Code != 0 && !result.Killed {
-					if kind := failover.ClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != failover.None {
-						return failover.With(kind, errStageAttempt)
+					if failed := failedAttempt(result); failed != nil {
+						return failed
 					}
 				}
 				return nil
@@ -484,9 +506,12 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		if err != nil {
 			return err
 		}
+		if late := outOfTime(); late != nil {
+			return late
+		}
 		if result.Code != 0 && !result.Killed && handoff == nil {
-			if kind := failover.ClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != failover.None {
-				return failover.With(kind, errStageAttempt)
+			if failed := failedAttempt(result); failed != nil {
+				return failed
 			}
 		}
 		return nil

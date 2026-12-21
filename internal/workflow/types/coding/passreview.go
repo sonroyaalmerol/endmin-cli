@@ -19,6 +19,7 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 	_, err := e.store.UpdateState(run, func(s *workflow.State) {
 		prior = s.PassReviewPending
 		s.PassReviewPending = PassReviewWaiting
+		s.PassReviewMissed = assignment
 		s.PassReviewFiles = mergeSorted(s.PassReviewFiles, changed)
 		unreviewed = slices.Clone(s.PassReviewFiles)
 	})
@@ -64,13 +65,27 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 	} else {
 		res.Text += "\n\n" + PassReviewApproved + "\n" + report
 	}
-	_, err = e.store.UpdateState(run, func(s *workflow.State) {
+	_, saveErr := e.store.UpdateState(run, func(s *workflow.State) {
 		s.PassReviewPending = pending
+		if verdict != "" {
+			s.PassReviewMissed = ""
+		}
 		if pending == "" {
 			s.PassReviewFiles = slices.DeleteFunc(s.PassReviewFiles, func(file string) bool { return slices.Contains(unreviewed, file) })
 		}
 	})
-	return err
+	return saveErr
+}
+
+// retryMissedReview reviews again what the last review gave no verdict on, as
+// a model told to wait for one may well go on instead.
+func (e *Engine) retryMissedReview(ctx context.Context, run string, update adapter.Update) (retried bool, _ error) {
+	saved, err := e.store.ReadState(run)
+	if err != nil || saved.PassReviewMissed == "" || len(saved.PassReviewFiles) == 0 {
+		return false, nil
+	}
+	res := adapter.ToolResult{Text: PassReviewRetried}
+	return true, e.reviewPass(ctx, run, saved.PassReviewMissed, nil, &res, update)
 }
 
 func unresolvedChanges(prior string) string {

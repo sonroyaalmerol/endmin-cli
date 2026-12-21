@@ -1365,6 +1365,66 @@ func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
 	}
 }
 
+// A model told that a review is pending goes on anyway, so the harness does
+// the review that gave no verdict itself: before the next step, and at the
+// handoff.
+func TestAReviewWithoutAVerdictIsDoneAgainByTheHarness(t *testing.T) {
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4"}
+	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.4"}
+	e := newEnvWithModels(t, cfg)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	step, verdict, asked := "one", "changes", 0 // asked counts requests, of which a pass may take several
+	var seen []string
+	e.set(func() {
+		e.llmScript = func(_ int, request map[string]any) string {
+			if testkit.LLMStage(request) == "implement" {
+				asked++
+				if err := os.WriteFile(filepath.Join(e.project, step+".go"), []byte("package retry\n// "+step+"\n"), 0600); err != nil {
+					t.Error(err)
+				}
+				return testkit.LLMSubmit("## Changes\nAdded "+step+".go.\n\n## Checks\nRan focused tests.", "done")
+			}
+			seen = append(seen, e.reviewSaw(id, request))
+			return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\nfinding-"+step, verdict)
+		}
+	})
+	_, err := e.execute("implement_worker", `{"prompt":"Implement step one"}`)
+	must(t, err)
+	if st := e.readState(id); st.PassReviewMissed != "Implement step one" || len(seen) != 0 {
+		t.Fatalf("no reviewer could run: missed %q, %d reviews", st.PassReviewMissed, len(seen))
+	}
+
+	firstPass := asked
+	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.3-flash"}
+	res, err := e.execute("implement_worker", `{"prompt":"Implement step two"}`)
+	must(t, err)
+	if !res.IsError || !strings.Contains(res.Text, "finding-one") || asked != firstPass {
+		t.Fatalf("step two ran over an open review (%d requests, %d before): %s", asked, firstPass, res.Text)
+	}
+	if len(seen) != 1 || !strings.Contains(seen[0], "Implement step one") || !strings.Contains(seen[0], "+// one") {
+		t.Fatalf("reviews saw %q", seen)
+	}
+
+	verdict = "approve"
+	_, err = e.execute("implement_worker", `{"prompt":"Fix step one"}`)
+	must(t, err)
+	if st := e.readState(id); asked == firstPass || st.PassReviewMissed != "" || st.PassReviewPending != "" {
+		t.Fatalf("after the fix: %d requests, %+v", asked, st)
+	}
+
+	_, err = e.store.UpdateState(id, func(s *workflow.State) {
+		s.PassReviewMissed, s.PassReviewPending, s.PassReviewFiles = "Implement step one", coding.PassReviewWaiting, []string{"one.go"}
+	})
+	must(t, err)
+	_, err = e.execute("workflow_handoff", `{"markdown":"done","outcome":"done"}`)
+	must(t, err)
+	if st := e.readState(id); st.PassReviewPending != "" || len(seen) < 3 {
+		t.Fatalf("the handoff did not settle the review: %d reviews, %+v", len(seen), st)
+	}
+}
+
 func TestPassReviewCannotFallBackToPrimary(t *testing.T) {
 	cfg := testkit.TestPrefs()
 	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.4"}

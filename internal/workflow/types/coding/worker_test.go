@@ -659,6 +659,32 @@ func TestImplementWorkerFailsOverOnQuotaText(t *testing.T) {
 	}
 }
 
+func TestAModelIsBackWhenItsProviderSaysTheQuotaResets(t *testing.T) {
+	e := workerNewEnv(t)
+	prepareImplementRun(e, "run-quota2")
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"}
+	e.impl = coding.NewImplementWorker(e.deps(cfg))
+	implementStatusHandler(e)
+	for _, pass := range []struct {
+		reset   string
+		skipped int
+	}{{"0h0m0.001s", 0}, {"91h57m14s", 1}} {
+		e.set(func() {
+			e.agyFailure = &adapter.Result{Code: 1, Stderr: "Third-party quota reached. Resets in " + pass.reset + "."}
+		})
+		_, err := e.impl.Execute(context.Background(), coding.ImplementParams{Prompt: "Step 1", RunID: "run-quota2"}, nil)
+		workerMust(t, err)
+		e.set(func() { e.agyFailure = nil })
+		time.Sleep(5 * time.Millisecond)
+		done, err := e.impl.Execute(context.Background(), coding.ImplementParams{Prompt: "Step 2", RunID: "run-quota2"}, nil)
+		workerMust(t, err)
+		if notes, _ := done.Details["notes"].([]string); len(notes) != pass.skipped {
+			t.Fatalf("after a quota that resets in %s: %q", pass.reset, notes)
+		}
+	}
+}
+
 func TestImplementWorkerWalkIsExhausted(t *testing.T) {
 	e := workerNewEnv(t)
 	cfg := testkit.TestPrefs()

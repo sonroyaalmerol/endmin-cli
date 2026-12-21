@@ -1231,6 +1231,17 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 		}
 		return adapter.ToolResult{Text: problem, IsError: true}, nil
 	}
+	if marker.Stage == workflow.StageExecute && outcome == workflow.OutcomeDone {
+		retried, err := e.retryMissedReview(ctx, marker.ID, onUpdate)
+		if err != nil {
+			return adapter.ToolResult{}, err
+		}
+		if retried {
+			if saved, err = e.store.ReadState(marker.ID); err != nil {
+				return adapter.ToolResult{}, err
+			}
+		}
+	}
 	if marker.Stage == workflow.StageExecute && outcome == workflow.OutcomeDone && saved.PassReviewPending != "" {
 		return refuse(saved.PassReviewPending)
 	}
@@ -1489,7 +1500,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 			}
 		}
 		if kind != failover.None {
-			return failover.With(kind, errImplementerStop)
+			return failover.With(kind, fmt.Errorf("%w: %s", errImplementerStop, result.Error))
 		}
 		return errImplementerStop
 	}

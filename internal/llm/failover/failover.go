@@ -27,6 +27,7 @@ const (
 	StartFailed
 	Unavailable
 	RequestRejected
+	TimedOut
 )
 
 const (
@@ -40,6 +41,7 @@ const (
 	LabelUnavailableText = "model unavailable"
 
 	LabelRequestRejectedText = "request rejected"
+	LabelTimedOutText        = "timed out"
 )
 
 var (
@@ -230,6 +232,8 @@ func Label(kind Kind) string {
 		return LabelStartFailedText
 	case Unavailable:
 		return LabelUnavailableText
+	case TimedOut:
+		return LabelTimedOutText
 	case RequestRejected:
 		return LabelRequestRejectedText
 	}

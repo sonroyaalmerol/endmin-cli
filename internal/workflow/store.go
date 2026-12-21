@@ -382,6 +382,9 @@ type State struct {
 	FastTouched       []string `json:"fastTouched,omitempty"`
 	NoFast            bool     `json:"noFast,omitempty"`
 	NoImplementer     bool     `json:"noImplementer,omitempty"`
+	// PassReviewMissed is the assignment of the last pass while its review has
+	// given no verdict.
+	PassReviewMissed string `json:"passReviewMissed,omitempty"`
 	// Waiting names the workflow the run called and waits for.
 	Waiting string `json:"waiting,omitempty"`
 	// Receipts are the stage's worker receipts, kept while it waits.
