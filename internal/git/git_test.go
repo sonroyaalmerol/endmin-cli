@@ -322,3 +322,38 @@ func TestTreeFilesUsesCommitAndWorkingDirectory(t *testing.T) {
 		}
 	}
 }
+
+// Work is committed also where Git was never told a name, and a name it does
+// know is kept.
+func TestCommitWithoutAName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	for _, useCLI := range []bool{true, false} {
+		dir := fixture(t)
+		var env []string
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "EMAIL=") {
+				env = append(env, kv)
+			}
+		}
+		env = append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.useConfigOnly", "GIT_CONFIG_VALUE_0=true")
+		g := Open(dir, WithEnv(env))
+		g.cli = useCLI
+		if g.Named(t.Context()) {
+			t.Fatalf("cli=%v: Git has a name in an empty home", useCLI)
+		}
+		if _, err := g.Commit(t.Context(), "fix: take b", "dir/b.txt"); err != nil {
+			t.Fatal(useCLI, err)
+		}
+		cli, _ := both(dir)
+		if out, err := cli.run(t.Context(), "log", "-1", "--format=%an <%ae>"); err != nil || strings.TrimSpace(string(out)) != "endmin <endmin@localhost>" {
+			t.Fatalf("cli=%v: made by %q, %v", useCLI, out, err)
+		}
+	}
+	cli, gogit := both(fixture(t))
+	if !cli.Named(t.Context()) || !gogit.Named(t.Context()) {
+		t.Fatal("a name in the environment was not seen")
+	}
+}

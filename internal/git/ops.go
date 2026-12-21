@@ -304,10 +304,30 @@ func (g *Git) Commit(ctx context.Context, message string, paths ...string) (stri
 	if err := g.Add(ctx, paths...); err != nil {
 		return "", err
 	}
-	if _, err := g.run(ctx, append([]string{"--literal-pathspecs", "commit", "--quiet", "--no-verify", "--message", message, "--"}, paths...)...); err != nil {
+	args := append([]string{"--literal-pathspecs", "commit", "--quiet", "--no-verify", "--message", message, "--"}, paths...)
+	if !g.Named(ctx) {
+		args = append([]string{"-c", "user.name=" + UnnamedAuthor, "-c", "user.email=" + unnamedEmail}, args...)
+	}
+	if _, err := g.run(ctx, args...); err != nil {
 		return "", err
 	}
 	return g.Head(ctx)
+}
+
+// UnnamedAuthor is who commits where Git was never told the user's name.
+const (
+	UnnamedAuthor = "endmin"
+	unnamedEmail  = "endmin@localhost"
+)
+
+// Named says whether Git knows whose commits it makes here.
+func (g *Git) Named(ctx context.Context) bool {
+	if g.cli {
+		_, err := g.run(ctx, "var", "GIT_AUTHOR_IDENT")
+		return err == nil
+	}
+	repo, _, err := g.repo()
+	return err == nil && g.signature(repo).Email != unnamedEmail
 }
 
 // Init makes Dir a Git repository.

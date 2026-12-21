@@ -619,7 +619,7 @@ func (g *Git) goInit() error {
 
 // signature is who commits, from the environment or Git's configuration.
 func (g *Git) signature(repo *gogit.Repository) object.Signature {
-	sig := object.Signature{Name: "endmin", Email: "endmin@localhost", When: time.Now()}
+	sig := object.Signature{Name: UnnamedAuthor, Email: unnamedEmail, When: time.Now()}
 	if cfg, err := repo.ConfigScoped(config.GlobalScope); err == nil {
 		if cfg.User.Name != "" {
 			sig.Name = cfg.User.Name
