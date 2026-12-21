@@ -41,7 +41,7 @@ const EditFiles = 3
 //go:embed prompt.md
 var promptText string
 
-var homePrompt = prompt.New("home/prompt.md", promptText, "Workflows")
+var homePrompt = prompt.New("home/prompt.md", promptText, "Workflows", "Roles")
 
 const (
 	errNotStarted = "home is where a conversation is, not a workflow to start"
@@ -69,7 +69,7 @@ func Type(workflows []adapter.Type) adapter.Type {
 		Lead:        spec.Home,
 		Title:       "Endmin",
 		Description: "The conversation itself: questions, opinions, reviews and small changes, and handing larger work to the workflow it fits.",
-		Prompt:      prompt.Join(homePrompt.With(map[string]any{"Workflows": call.List(workflows)}), codecheck.Rules.Text(), principles.Rules(principles.ForLeads), prosecheck.WriterRules()),
+		Prompt:      prompt.Join(homePrompt.With(map[string]any{"Workflows": call.List(workflows), "Roles": roles()}), codecheck.Rules.Text(), principles.Rules(principles.ForLeads), prosecheck.WriterRules()),
 		Describe: func(spec.ModelConfig) adapter.Description {
 			return toolkit.Describe(tools(adapter.Deps{}))
 		},
@@ -87,6 +87,17 @@ func Type(workflows []adapter.Type) adapter.Type {
 			return &Driver{Driver: kit, cwd: cwdOf(deps)}, nil
 		},
 	}
+}
+
+// roles lists the model roles, so that home describes the harness from what
+// it is rather than from guesses.
+func roles() string {
+	lines := make([]string, 0, len(spec.AllRoles))
+	for _, role := range spec.AllRoles {
+		s := role.Spec()
+		lines = append(lines, fmt.Sprintf("- %s (%s): %s", s.Label, s.Scope, s.Hint))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // resumer opens home's next session, which starts from the transcript, with

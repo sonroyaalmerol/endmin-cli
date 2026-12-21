@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
@@ -19,6 +20,18 @@ func TestThePromptNamesEachWorkflow(t *testing.T) {
 	text := Type(workflows).Prompt.String()
 	for _, want := range []string{"- coding (Coding): Changes to software. Entries: research, when facts are missing; design, when an approach must be chosen.", "- ops (Ops): Operating live systems.", "`workflow_start`"} {
 		if !strings.Contains(text, want) {
+			t.Fatalf("prompt lacks %q", want)
+		}
+	}
+}
+
+// Home describes the harness from what it is: asked about itself, it once
+// called model choice manual and a reviewer missing.
+func TestThePromptDescribesEveryModelRole(t *testing.T) {
+	text := Type(workflows).Prompt.String()
+	for _, role := range spec.AllRoles {
+		s := role.Spec()
+		if want := "- " + s.Label + " (" + string(s.Scope) + "): " + s.Hint; !strings.Contains(text, want) {
 			t.Fatalf("prompt lacks %q", want)
 		}
 	}
