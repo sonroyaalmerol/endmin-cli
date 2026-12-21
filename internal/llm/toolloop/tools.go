@@ -528,7 +528,13 @@ func decodeSubmission(args json.RawMessage) (Submission, error) {
 const (
 	defaultBashTimeout = 2 * time.Minute
 	maxBashTimeout     = 10 * time.Minute
+	// A check of a whole project takes minutes on a small machine.
+	defaultCheckTimeout = 10 * time.Minute
+	maxCheckTimeout     = 15 * time.Minute
 )
+
+// killedByTimeout ends the report of a command that ran out of time.
+const killedByTimeout = "command killed: timeout. It ran past its time limit, so this is no result. Set a higher timeoutMs, or run less at once, such as one package or one test."
 
 type bashArgs struct {
 	Measure   bool   `json:"measure,omitempty"`
@@ -676,7 +682,7 @@ func bashReport(result process.RunResult) string {
 		parts = append(parts, "stderr:\n"+errOut)
 	}
 	if errors.Is(result.ContextErr, context.DeadlineExceeded) {
-		parts = append(parts, "command killed: timeout")
+		parts = append(parts, killedByTimeout)
 	} else if result.ContextErr != nil {
 		parts = append(parts, "command killed: "+result.ContextErr.Error())
 	}
@@ -840,9 +846,9 @@ func projectCheckTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
-			timeout := defaultBashTimeout
+			timeout := defaultCheckTimeout
 			if args.TimeoutMS > 0 {
-				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxBashTimeout)
+				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxCheckTimeout)
 			}
 			command := strings.Join(argv, " ")
 			print := ""
@@ -974,7 +980,7 @@ func checkReport(command string, result process.RunResult) string {
 		}
 	}
 	if errors.Is(result.ContextErr, context.DeadlineExceeded) {
-		lines = append(lines, "command killed: timeout")
+		lines = append(lines, killedByTimeout)
 	}
 	return fmt.Sprintf("%s: fail (exit %d)\n%s", command, result.Code, strings.Join(lines, "\n"))
 }
