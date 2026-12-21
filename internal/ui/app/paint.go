@@ -355,17 +355,25 @@ func (a *App) footNodes() []view.Node {
 		used.Children = append(used.Children, text(view.Warning, "cache cold"))
 	}
 	model := chatlog.ModelName(status.Current)
-	if !chatlog.SameModel(status.Current, status.Lead) {
-		model = "stage " + model
+	if status.Leader != "" && a.run != nil {
+		model = status.Leader + " " + model
 	}
 	if status.Effort != "" {
 		model += " • " + status.Effort
 	}
 	model += a.accountFootSuffix(status.Current)
+	if !chatlog.SameModel(status.Current, status.Lead) {
+		model += " · preferred " + chatlog.ModelName(status.Lead)
+	} else if status.Pinned != "" {
+		model += " · pinned"
+	}
 	if status.Current == "" && a.modelStep() != "" {
 		used.Children = append(used.Children, view.Node{Kind: view.Text, Text: "no AI model yet · /setup", Tone: view.Warning, End: true, Do: "/setup"})
 	} else {
 		used.Children = append(used.Children, view.Node{Kind: view.Text, Text: model, Tone: view.Dim, End: true, Do: "/model"})
+	}
+	if status.Worker != "" {
+		used.Children = append(used.Children, view.Node{Kind: view.Text, Text: "Latest worker " + chatlog.ModelName(status.Worker), Tone: view.Dim, End: true, Do: "/model"})
 	}
 	out := []view.Node{place, used}
 

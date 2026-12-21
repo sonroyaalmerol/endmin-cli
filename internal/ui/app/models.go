@@ -485,7 +485,7 @@ type quotaMsg struct {
 func (a *App) quotaModels() []string {
 	status := a.modelStatus()
 	models := make([]string, 0, 2)
-	for _, model := range []string{cmp.Or(status.Lead, status.Current), status.Worker} {
+	for _, model := range []string{cmp.Or(status.Current, status.Lead), status.Worker} {
 		if model != "" && !slices.Contains(models, model) {
 			models = append(models, model)
 		}

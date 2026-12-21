@@ -164,3 +164,20 @@ func TestAScreenLeavesTheModelAndEffortToTheSettings(t *testing.T) {
 		t.Fatalf("options = effort %q pin %q, want what the frontend asked for", opts.Effort, opts.Pin)
 	}
 }
+
+func TestFootSeparatesTheCurrentOrchestratorFromThePreferredModelAndWorker(t *testing.T) {
+	h := newHands(t, nil)
+	h.write("go")
+	h.run.setActivity(core.Activity{Models: core.ModelStatus{
+		Current: "test/two", Lead: "test/one", Leader: "Coding orchestrator", Worker: "test/worker",
+	}})
+	h.settle(nil)
+	for _, want := range []string{"Coding orchestrator (test) two", "preferred (test) one", "Latest worker (test) worker"} {
+		if !strings.Contains(h.foot(), want) {
+			t.Errorf("missing %q in %q", want, h.foot())
+		}
+	}
+	if got := h.quotaModels(); !slices.Equal(got, []string{"test/two", "test/worker"}) {
+		t.Fatalf("quota requested for %v", got)
+	}
+}
