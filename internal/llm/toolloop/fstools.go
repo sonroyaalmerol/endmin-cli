@@ -85,7 +85,7 @@ func editFileTool(w workspace) Tool {
 			}
 			data, err := os.ReadFile(resolved)
 			if err != nil {
-				return "", err
+				return "", w.nearest(resolved, err)
 			}
 			info, err := os.Stat(resolved)
 			if err != nil {
@@ -926,7 +926,7 @@ func readText(ctx context.Context, w workspace, parsed readFileArgs) (string, er
 	// handed to the kernel once.
 	file, err := os.Open(resolved)
 	if err != nil {
-		return "", err
+		return "", w.nearest(resolved, err)
 	}
 	info, err := file.Stat()
 	if err != nil || info.IsDir() {

@@ -225,6 +225,39 @@ func (w workspace) resolveRead(arg string) (string, error) {
 	return w.resolve(arg, true)
 }
 
+// maxNearest is how many names an error about a missing path lists.
+const maxNearest = 40
+
+// nearest adds to the error of a path that does not exist what the closest
+// directory that does exist holds, so the next guess is no guess.
+func (w workspace) nearest(path string, err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for dir := filepath.Dir(path); fspath.Within(w.root, dir); dir = filepath.Dir(dir) {
+		entries, readErr := os.ReadDir(dir)
+		if errors.Is(readErr, fs.ErrNotExist) {
+			continue
+		}
+		if readErr != nil || len(entries) == 0 {
+			return err
+		}
+		names := make([]string, 0, min(len(entries), maxNearest)+1)
+		for _, entry := range entries[:min(len(entries), maxNearest)] {
+			name := entry.Name()
+			if entry.IsDir() {
+				name += "/"
+			}
+			names = append(names, name)
+		}
+		if more := len(entries) - maxNearest; more > 0 {
+			names = append(names, fmt.Sprintf("and %d more", more))
+		}
+		return fmt.Errorf("%w. The closest directory that exists is %s, with: %s", err, w.relative(dir), strings.Join(names, ", "))
+	}
+	return err
+}
+
 func (w workspace) relative(path string) string {
 	relative, err := filepath.Rel(w.root, path)
 	if runtime.GOOS == "windows" && (err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator))) {
@@ -307,11 +340,12 @@ func listTool(w workspace) Tool {
 				return "", err
 			}
 			if parsed.Size {
-				return fileSize(os.Stat(resolved))
+				size, err := fileSize(os.Stat(resolved))
+				return size, w.nearest(resolved, err)
 			}
 			entries, err := os.ReadDir(resolved)
 			if err != nil {
-				return "", err
+				return "", w.nearest(resolved, err)
 			}
 			names := make([]string, 0, len(entries))
 			for _, entry := range entries {
