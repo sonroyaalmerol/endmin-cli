@@ -4,9 +4,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 )
 
@@ -23,7 +26,7 @@ func (s Store) Tidy(before time.Time) (int, error) {
 		return 0, err
 	}
 	if before.IsZero() {
-		return 0, nil
+		return 0, s.tidyLocks()
 	}
 	changed := map[string]time.Time{}
 	err := s.db.View(func(tx *kv.Tx) error {
@@ -58,5 +61,38 @@ func (s Store) Tidy(before time.Time) (int, error) {
 		}
 		removed++
 	}
-	return removed, nil
+	return removed, s.tidyLocks()
+}
+
+// tidyLocks removes the lock files of runs that are gone.
+func (s Store) tidyLocks() error {
+	dir := filepath.Join(s.AgentDir, locksDirName)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		id, _, ok := strings.Cut(entry.Name(), ".")
+		if !ok || !ValidRunID(id) {
+			continue
+		}
+		if _, err := s.Stat(s.RunDir(id)); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		unlock, err := fileio.TryLock(path)
+		if errors.Is(err, fileio.ErrLocked) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, unlock(), os.Remove(path))
+	}
+	return errors.Join(errs...)
 }
