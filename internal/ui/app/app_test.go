@@ -209,6 +209,7 @@ func TestInterruptingGivesTheQueueBack(t *testing.T) {
 	h.happen(eventQueueUpdate, core.Queue{Steering: []string{"a"}, FollowUp: []string{"b"}})
 	h.sees("↳ Steering: a", "↳ Follow-up: b")
 	h.press("esc", "")
+	h.press("esc", "")
 	if ops := h.run.recordedOps(); !slices.Equal(ops, []string{"clear", "abort"}) {
 		t.Fatalf("ops = %v, want the queue taken before the run is stopped", ops)
 	}
@@ -301,7 +302,8 @@ func TestChoosingAModelPinsItAndAutomaticTakesItBack(t *testing.T) {
 	h := newHands(t, nil)
 	h.write("go")
 	h.do("/model", "")
-	if h.dialog().Cursor != "test/one" || !h.dialog().Filter || !h.dialog().Options[0].Current {
+	auto := slices.IndexFunc(h.dialog().Options, func(o view.Option) bool { return o.ID == autoModelID })
+	if h.dialog().Cursor != "test/one" || !h.dialog().Filter || auto < 0 || !h.dialog().Options[auto].Current {
 		t.Fatalf("dialog = %+v", h.dialog())
 	}
 	h.pick("two")
