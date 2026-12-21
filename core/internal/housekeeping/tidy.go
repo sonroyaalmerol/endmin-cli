@@ -68,8 +68,8 @@ type Config struct {
 }
 
 type Metrics interface {
-	FillMetricHistory() (int, error)
 	PruneMetricHistory(before time.Time) (int, error)
+	SealMetricHistory(now time.Time) error
 }
 
 // Tidier runs the housekeeping beside the sessions of a Core.
@@ -205,7 +205,8 @@ func tidyRuns(agentDir string, now time.Time, keep time.Duration) (removed int, 
 	return store.Tidy(before)
 }
 
-// tidyMetrics drops the metrics history older than storage.keep_metrics.
+// tidyMetrics packs the metrics of past days and drops those older than
+// storage.keep_metrics.
 func tidyMetrics(cfg Config, now time.Time) (int, error) {
 	var metrics Metrics
 	if cfg.Metrics != nil {
@@ -218,13 +219,12 @@ func tidyMetrics(cfg Config, now time.Time) (int, error) {
 	if cfg.Duration != nil {
 		keep = cfg.Duration("storage.keep_metrics")
 	}
-	if _, err := metrics.FillMetricHistory(); err != nil {
-		return 0, err
+	removed := 0
+	var err error
+	if keep > 0 {
+		removed, err = metrics.PruneMetricHistory(now.Add(-keep))
 	}
-	if keep <= 0 {
-		return 0, nil
-	}
-	return metrics.PruneMetricHistory(now.Add(-keep))
+	return removed, errors.Join(err, metrics.SealMetricHistory(now))
 }
 
 // agy saves a conversation of 400 KB for every session, prompted or not. The

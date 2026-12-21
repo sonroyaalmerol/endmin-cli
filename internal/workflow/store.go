@@ -1,8 +1,6 @@
 package workflow
 
 import (
-	"bufio"
-	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -15,14 +13,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -45,15 +40,6 @@ type Store struct {
 	// every tool call reads the run's state.
 	states *stateCache
 }
-
-// metricsBucket keeps each metrics envelope under its own key, run id first,
-// so an append writes one record instead of the whole history again.
-const metricsBucket = "metrics"
-
-// historyBucket keeps the envelopes of every run and session by time alone.
-const historyBucket = "metrics_history"
-
-var metricSeq atomic.Uint32
 
 // maxCachedStates bounds the run states kept decoded.
 const maxCachedStates = 64
@@ -142,6 +128,9 @@ func Open(agentDir string, contracts fs.FS) (Store, error) {
 	if err := store.seed(contracts); err != nil {
 		return Store{}, errors.Join(err, store.Close())
 	}
+	if err := store.moveMetrics(); err != nil {
+		return Store{}, errors.Join(err, store.Close())
+	}
 	return store, nil
 }
 
@@ -210,133 +199,6 @@ func (s Store) AppendFile(path string, data []byte, perm fs.FileMode) error {
 	return s.FS.AppendFile(path, data, perm)
 }
 
-// AppendMetric stores one metrics envelope: under its run, when it has one,
-// for the run's own view, and in the history every project shares, which
-// outlives the run until storage.keep_metrics drops it.
-func (s Store) AppendMetric(runID string, record metrics.Envelope) error {
-	inRun := ValidRunID(runID)
-	if runID != "" && !inRun {
-		return fmt.Errorf("invalid run id %q", runID)
-	}
-	if err := s.ready(); err != nil {
-		return err
-	}
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	seq := metricSeq.Add(1)
-	at := record.Timestamp
-	if at.IsZero() {
-		at = time.Now()
-	}
-	return s.db.Update(func(tx *kv.Tx) error {
-		if inRun {
-			if err := tx.Put(metricsBucket, fmt.Sprintf("%s/%016x%08x", runID, uint64(time.Now().UnixNano()), seq), data); err != nil {
-				return err
-			}
-		}
-		return tx.Put(historyBucket, historyKey(at, seq), data)
-	})
-}
-
-// historyKey sorts the history by time, so a read from a date and a prune
-// before one look only at the keys on their side of it.
-func historyKey(at time.Time, seq uint32) string {
-	return fmt.Sprintf("%016x%08x", uint64(max(at.UnixNano(), 0)), seq)
-}
-
-// ReadMetricHistory returns every envelope of every project recorded at or
-// after since, oldest first; a zero since reads them all.
-func (s Store) ReadMetricHistory(since time.Time) ([]metrics.Envelope, error) {
-	if err := s.ready(); err != nil {
-		return nil, err
-	}
-	from := historyKey(since, 0)
-	var out []metrics.Envelope
-	err := s.db.View(func(tx *kv.Tx) error {
-		keys := tx.RangeKeys(historyBucket, from, historyFilled)
-		if len(keys) > 0 {
-			out = make([]metrics.Envelope, 0, len(keys))
-		}
-		for _, key := range keys {
-			value, ok := tx.Get(historyBucket, key)
-			if !ok {
-				break
-			}
-			var envelope metrics.Envelope
-			if json.Unmarshal(value, &envelope) == nil {
-				out = append(out, envelope)
-			}
-		}
-		return nil
-	})
-	return out, err
-}
-
-// historyFilled marks the history as holding the runs' metrics stored before
-// it existed; it sorts after every time key.
-const historyFilled = "~filled"
-
-// FillMetricHistory copies, once, the metrics runs stored before the history
-// existed into it, so the insights start with them.
-func (s Store) FillMetricHistory() (int, error) {
-	if err := s.ready(); err != nil {
-		return 0, err
-	}
-	copied := 0
-	err := s.db.Update(func(tx *kv.Tx) error {
-		if _, done := tx.Get(historyBucket, historyFilled); done {
-			return nil
-		}
-		var seq uint32
-		err := tx.Scan(metricsBucket, "", func(_ string, value []byte) error {
-			var envelope metrics.Envelope
-			if json.Unmarshal(value, &envelope) != nil {
-				return nil
-			}
-			seq++
-			copied++
-			return tx.Put(historyBucket, historyKey(envelope.Timestamp, seq), value)
-		})
-		if err != nil {
-			return err
-		}
-		return tx.Put(historyBucket, historyFilled, []byte("1"))
-	})
-	return copied, err
-}
-
-// PruneMetricHistory drops the history recorded before before.
-func (s Store) PruneMetricHistory(before time.Time) (int, error) {
-	if err := s.ready(); err != nil {
-		return 0, err
-	}
-	until := historyKey(before, 0)
-	removed := 0
-	err := s.db.Update(func(tx *kv.Tx) error {
-		for _, key := range tx.RangeKeys(historyBucket, "", until) {
-			if err := tx.Delete(historyBucket, key); err != nil {
-				return err
-			}
-			removed++
-		}
-		return nil
-	})
-	return removed, err
-}
-
-func (s Store) removeMetrics(runID string) error {
-	return s.db.Update(func(tx *kv.Tx) error {
-		for _, key := range tx.Keys(metricsBucket, runID+"/") {
-			if err := tx.Delete(metricsBucket, key); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
 // ListRuns returns the ids of stored workflow runs in sorted order.
 func (s Store) ListRuns() ([]string, error) {
 	if err := s.ready(); err != nil {
@@ -363,49 +225,6 @@ func (s Store) ListRuns() ([]string, error) {
 	return out, err
 }
 
-// ReadMetrics returns a run's metrics envelopes in the order they were
-// stored, including those of a metrics.jsonl kept by an older version.
-func (s Store) ReadMetrics(runID string) ([]metrics.Envelope, error) {
-	if !ValidRunID(runID) {
-		return nil, fmt.Errorf("invalid run id %q", runID)
-	}
-	var out []metrics.Envelope
-	data, err := s.ReadFile(filepath.Join(s.RunDir(runID), "metrics.jsonl"))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	default:
-		scanner := bufio.NewScanner(bytes.NewReader(data))
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		for scanner.Scan() {
-			line := bytes.TrimSpace(scanner.Bytes())
-			if len(line) == 0 {
-				continue
-			}
-			var envelope metrics.Envelope
-			if err := json.Unmarshal(line, &envelope); err != nil {
-				return nil, err
-			}
-			out = append(out, envelope)
-		}
-		if err := scanner.Err(); err != nil {
-			return nil, err
-		}
-	}
-	err = s.db.View(func(tx *kv.Tx) error {
-		return tx.Scan(metricsBucket, runID+"/", func(_ string, value []byte) error {
-			var envelope metrics.Envelope
-			if err := json.Unmarshal(value, &envelope); err != nil {
-				return err
-			}
-			out = append(out, envelope)
-			return nil
-		})
-	})
-	return out, err
-}
-
 func (s Store) CreateExclusive(path string, data []byte, perm fs.FileMode) error {
 	if err := s.ready(); err != nil {
 		return err
@@ -422,11 +241,6 @@ func (s Store) Remove(path string) error {
 	}
 	if !s.FS.Contains(path) {
 		return ErrVFSOutside
-	}
-	if filepath.Dir(path) == s.RunsDir() && ValidRunID(filepath.Base(path)) {
-		if err := s.removeMetrics(filepath.Base(path)); err != nil {
-			return err
-		}
 	}
 	return s.FS.Remove(path)
 }

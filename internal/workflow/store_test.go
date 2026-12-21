@@ -921,7 +921,7 @@ func TestMetricHistoryOutlivesRunsAndIsPrunedByAge(t *testing.T) {
 	if since, _ := store.ReadMetricHistory(recent); len(since) != 1 {
 		t.Fatalf("history since the recent record = %d records, want 1", len(since))
 	}
-	removed, err := store.PruneMetricHistory(old.Add(time.Hour))
+	removed, err := store.PruneMetricHistory(old.Add(24 * time.Hour))
 	if err != nil || removed != 1 {
 		t.Fatalf("PruneMetricHistory = (%d, %v), want the 1 older record", removed, err)
 	}

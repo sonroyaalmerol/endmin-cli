@@ -47,9 +47,6 @@ func Metrics(args []string, stdout io.Writer) (err error) {
 	if *since > 0 {
 		from = time.Now().Add(-*since)
 	}
-	if _, err := store.FillMetricHistory(); err != nil {
-		return err
-	}
 	history, err := store.ReadMetricHistory(from)
 	if err != nil {
 		return err

@@ -1,11 +1,13 @@
 package workflow
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 )
 
 func BenchmarkRunInventory(b *testing.B) {
@@ -43,22 +45,28 @@ func BenchmarkRecentMetrics(b *testing.B) {
 	}
 	defer s.Close()
 	now := time.Now()
-	if err := s.db.Update(func(tx *kv.Tx) error {
-		payload := []byte(`{"kind":"call","data":{"promptTokens":10000,"cacheReadTokens":9000,"completionTokens":50}}`)
-		for i := range 20000 {
-			if err := tx.Put(historyBucket, historyKey(now.Add(-time.Duration(i)*time.Second), 0), payload); err != nil {
-				return err
-			}
+	record := metrics.Envelope{Kind: "call", Data: json.RawMessage(`{"promptTokens":10000,"cacheReadTokens":9000,"completionTokens":50}`)}
+	for i := range 20000 {
+		record.Timestamp = now.Add(-time.Duration(i) * time.Second)
+		if err := s.AppendMetric("", record); err != nil {
+			b.Fatal(err)
 		}
-		return nil
-	}); err != nil {
-		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
 		rows, err := s.ReadMetricHistory(now.Add(-99 * time.Second))
 		if err != nil || len(rows) != 100 {
 			b.Fatal(len(rows), err)
+		}
+	}
+}
+
+func BenchmarkMetricKey(b *testing.B) {
+	line := []byte(`{"ts":"2026-12-21T06:08:54.254384465Z","kind":"tool","scope":{"runId":"run-fYtisx","stage":"execute"},"data":{"name":"todo","status":"ok","duration":6076721,"resultBytes":310}}`)
+	b.ReportAllocs()
+	for b.Loop() {
+		if run, at := metricKey(line); run != "run-fYtisx" || at.IsZero() {
+			b.Fatal(run, at)
 		}
 	}
 }
