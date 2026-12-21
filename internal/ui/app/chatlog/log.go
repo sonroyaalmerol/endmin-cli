@@ -24,6 +24,7 @@ const (
 
 	ClassTools    = "tools"
 	ClassThinking = "thinking"
+	ClassPlan     = "plan"
 )
 
 type BlockRow struct {
@@ -58,7 +59,7 @@ type Log struct {
 	labelled       string
 
 	tools   []*toolPart
-	plan    string
+	plan    planPart
 	workers []*workerPart
 	cwd     string
 	home    string
@@ -68,6 +69,12 @@ type Log struct {
 type toolPart struct {
 	id             string
 	call           toolview.ToolCall
+	started, ended time.Time
+}
+
+type planPart struct {
+	id             string
+	entries        []toolview.PlanEntry
 	started, ended time.Time
 }
 
@@ -322,26 +329,73 @@ func eventTime(at time.Time) time.Time {
 	return at
 }
 
-func (l *Log) ApplyPlan(entries []toolview.PlanEntry) {
-	node := view.Node{ID: l.plan, Kind: view.Text}
-	for i, entry := range entries {
-		mark, text := view.Span{Text: "○ ", Tone: view.Dim}, view.Span{Text: entry.Content, Tone: view.Muted}
-		switch entry.Status {
-		case "completed":
-			mark = view.Span{Text: "✓ ", Tone: view.Success}
-		case "in_progress":
-			mark, text.Tone = view.Span{Text: "◐ ", Tone: view.Warning}, view.Plain
-		}
-		if i > 0 {
-			mark.Text = "\n" + mark.Text
-		}
-		node.Spans = append(node.Spans, mark, text)
+// ApplyPlan shows the model's task list as one block that it keeps up to
+// date: the task in hand turns, those done are struck off.
+func (l *Log) ApplyPlan(entries []toolview.PlanEntry, at time.Time) {
+	at = eventTime(at)
+	if l.plan.id == "" || l.plan.started.IsZero() {
+		l.plan.started = at
 	}
-	if l.plan != "" {
-		l.patch(view.Patch{Op: view.Swap, ID: l.plan, Nodes: []view.Node{node}})
+	l.plan.entries = entries
+	l.plan.ended = time.Time{}
+	if planDone(entries) {
+		l.plan.ended = at
+	}
+	node := l.plan.node(true)
+	if l.plan.id != "" {
+		l.patch(view.Patch{Op: view.Swap, ID: l.plan.id, Nodes: []view.Node{node}})
 		return
 	}
-	l.plan = l.speak(node)
+	l.plan.id = l.speak(node)
+}
+
+// stopPlan leaves a plan the turn ended on as it stood, without a spinner.
+func (l *Log) stopPlan() {
+	if l.plan.id != "" && l.plan.ended.IsZero() {
+		l.patch(view.Patch{Op: view.Swap, ID: l.plan.id, Nodes: []view.Node{l.plan.node(false)}})
+	}
+	l.plan = planPart{}
+}
+
+func planDone(entries []toolview.PlanEntry) bool {
+	return len(entries) > 0 && !slices.ContainsFunc(entries, func(e toolview.PlanEntry) bool { return e.Status != planCompleted })
+}
+
+const (
+	planCompleted  = "completed"
+	planInProgress = "in_progress"
+)
+
+func (p planPart) node(live bool) view.Node {
+	done := 0
+	children := make([]view.Node, 0, len(p.entries))
+	for _, entry := range p.entries {
+		child := view.Node{Kind: view.Text, Text: entry.Content, Marker: "○", Tone: view.Muted}
+		switch entry.Status {
+		case planCompleted:
+			done++
+			child.Marker, child.State, child.Tone = "✓", view.Done, view.Dim
+		case planInProgress:
+			child.Marker, child.Tone = "◇", view.Strong
+			if live {
+				child.State = view.Running
+			}
+		}
+		children = append(children, child)
+	}
+	node := view.Node{
+		ID: p.id, Kind: view.Block, Class: ClassPlan, Fold: true, Label: "Tasks",
+		Detail: fmt.Sprintf("%d of %d done", done, len(p.entries)), Children: children,
+	}
+	switch {
+	case !p.ended.IsZero():
+		node.State, node.Took = view.Done, p.ended.Sub(p.started).Milliseconds()
+	case live:
+		node.State, node.Since = view.Running, view.Millis(p.started)
+	default:
+		node.Marker = "◇"
+	}
+	return node
 }
 
 func (l *Log) ApplyWorker(activity WorkerActivity, at time.Time) {
@@ -439,7 +493,10 @@ func rawArgs(text string) json.RawMessage {
 	return json.RawMessage(text)
 }
 
-func (l *Log) FinishTurn() { l.grows, l.plan = "", "" }
+func (l *Log) FinishTurn() {
+	l.grows = ""
+	l.stopPlan()
+}
 
 func (l *Log) EndUnfinished(at time.Time) {
 	for _, part := range l.tools {

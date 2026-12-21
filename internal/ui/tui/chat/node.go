@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -182,7 +183,24 @@ func (i *NodeItem) Rows(node view.Node, w int) []string {
 	case view.Notice:
 		return dialogpkg.SplitRows(NewNoticeItem(c, i.md, string(node.Tone), node.Text, "").body(w))
 	}
+	if node.Marker != "" {
+		return i.markedRows(node, w)
+	}
 	return textRows(c, node, w)
+}
+
+// markedRows is text behind its marker, wrapped under itself.
+func (i *NodeItem) markedRows(node view.Node, w int) []string {
+	text := i.common.toneStyle(node.Tone)
+	if node.State == view.Done {
+		text = text.Strikethrough(true)
+	}
+	body := max(w-markerCols, 1)
+	lines := strings.Split(ansi.Wrap(node.Text, body, ""), "\n")
+	for n, line := range lines {
+		lines[n] = text.Render(line)
+	}
+	return dialogpkg.SplitRows(hang(i.mark(node), strings.Join(lines, "\n")))
 }
 
 func textRows(c *Common, node view.Node, w int) []string {
@@ -308,11 +326,11 @@ func (i *NodeItem) mark(node view.Node) string {
 	case view.Waiting:
 		return st.Warning.Render(stylepkg.WaitingFrame)
 	case view.Done:
-		return st.Success.Render("●")
+		return st.Success.Render(cmp.Or(node.Marker, "●"))
 	case view.Failed:
-		return st.Error.Render("●")
+		return st.Error.Render(cmp.Or(node.Marker, "●"))
 	}
-	return node.Marker
+	return st.Dim.Render(node.Marker)
 }
 
 func seconds(ms int64) string {

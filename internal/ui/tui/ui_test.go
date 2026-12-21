@@ -488,7 +488,8 @@ func TestEverythingFitsEveryTerminal(t *testing.T) {
 					add(view.Node{ID: "1", Kind: view.Message, Text: long}, view.Node{ID: "2", Kind: view.Markdown, Text: "# Title\n\n" + long + "\n\n```go\nfunc main() {}\n```\n"},
 						view.Node{ID: "3", Kind: view.Block, Class: "tools", Label: "edit", Detail: long, State: view.Failed, Fold: true, Folded: true, Peek: 5, Children: []view.Node{{Kind: view.Diff, Label: "Updated a.go", Lang: "a.go", Lines: []view.Line{{Op: " ", Old: 1, New: 1, Text: long}, {Op: "-", Old: 2, Text: "\tx"}, {Op: "~"}, {Op: "+", New: 2000, Text: "\ty"}}}}},
 						view.Node{ID: "4", Kind: view.Table, Label: "Keys", Rows: [][]view.Cell{{{Text: "✓"}, {Text: "name"}, {Text: long}}}}, view.Node{ID: "5", Kind: view.Rule, Label: "Stage: " + long},
-						view.Node{ID: "6", Kind: "of a later release", Text: "words of something new"}),
+						view.Node{ID: "6", Kind: "of a later release", Text: "words of something new"},
+						view.Node{ID: "7", Kind: view.Block, Class: "plan", Label: "Tasks", Detail: "1 of 2 done", State: view.Running, Fold: true, Children: []view.Node{{Kind: view.Text, Marker: "✓", State: view.Done, Text: long}, {Kind: view.Text, Marker: "◇", State: view.Running, Text: long}}}),
 				)
 				if dialog.Kind != "" {
 					tm.show(put(view.Dialog, dialog))
@@ -504,6 +505,24 @@ func TestEverythingFitsEveryTerminal(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestATaskWrapsUnderItsMark(t *testing.T) {
+	tm := newTerm(t, nil)
+	tm.send(tea.WindowSizeMsg{Width: 40, Height: 20})
+	tm.show(add(view.Node{ID: "p", Kind: view.Block, Label: "Tasks", Detail: "0 of 1 done", State: view.Running, Fold: true, Children: []view.Node{
+		{Kind: view.Text, Marker: "○", Text: "rewrite the pool editor so each entry moves on its own"},
+	}}))
+	tm.settle()
+	rows := strings.Split(tm.screen(), "\n")
+	at := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, "○ rewrite") })
+	if at < 0 || at+1 >= len(rows) {
+		t.Fatalf("no task on the screen\n%s", tm.screen())
+	}
+	words := ansi.StringWidth(rows[at][:strings.Index(rows[at], "rewrite")])
+	if next := rows[at+1]; strings.TrimSpace(next) == "" || len(next)-len(strings.TrimLeft(next, " ")) != words {
+		t.Fatalf("the task's second row does not start under its words\n%s", tm.screen())
 	}
 }
 

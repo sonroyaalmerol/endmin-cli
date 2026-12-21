@@ -703,7 +703,7 @@ func (a *App) restoreBlocks(raws []json.RawMessage, path string) {
 				a.tr.ApplyTool(*saved.Tool, time.Time{})
 			}
 		case "plan":
-			a.tr.ApplyPlan(saved.Plan)
+			a.tr.ApplyPlan(saved.Plan, time.Time{})
 		default:
 			if name, ok := strings.CutPrefix(saved.Text, "── Stage: "); ok {
 				a.tr.PushBanner(name)

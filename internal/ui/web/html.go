@@ -235,17 +235,35 @@ func (p *page) node(node view.Node) {
 			p.put("</div>")
 		}
 	default:
-		name, do := "span", ""
-		if node.Do != "" {
-			name, do = "button", node.Do
+		if node.Marker != "" {
+			p.marked(node)
+			return
 		}
-		p.put(tag(name, "id", node.ID, "class", class("text", tone(node.Tone), map[bool]string{true: "label"}[node.Class == view.Label]), "data-do", do))
-		if node.Text == "" && len(node.Spans) == 0 {
-			p.text(node.Label)
-		}
-		p.spans(node)
-		p.put("</" + name + ">")
+		p.plain(node)
 	}
+}
+
+// marked is text behind a marker that says how far it is.
+func (p *page) marked(node view.Node) {
+	p.put(tag("div", "id", node.ID, "class", class("marked", string(node.State), tone(node.Tone))), `<span class="mark" aria-hidden="true">`)
+	p.text(node.Marker)
+	p.put("</span><span>")
+	p.spans(node)
+	p.put("</span></div>")
+}
+
+// plain is the text in a node, a button when it does something.
+func (p *page) plain(node view.Node) {
+	name, do := "span", ""
+	if node.Do != "" {
+		name, do = "button", node.Do
+	}
+	p.put(tag(name, "id", node.ID, "class", class("text", tone(node.Tone), map[bool]string{true: "label"}[node.Class == view.Label]), "data-do", do))
+	if node.Text == "" && len(node.Spans) == 0 {
+		p.text(node.Label)
+	}
+	p.spans(node)
+	p.put("</" + name + ">")
 }
 
 func (p *page) since(node view.Node) {

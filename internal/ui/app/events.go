@@ -44,7 +44,7 @@ func applyDecoded(c *Log, ev core.Event, data any) bool {
 		if !ok {
 			return false
 		}
-		c.ApplyPlan(plan.Entries)
+		c.ApplyPlan(plan.Entries, ev.Time)
 	case eventWorkerActivity:
 		activity, ok := data.(workerActivityData)
 		if !ok {

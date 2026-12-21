@@ -244,7 +244,7 @@ func TestDaemonStopFromTailnetIsRefused(t *testing.T) {
 func TestEveryComponentIsDrawn(t *testing.T) {
 	evil := `"><img src=x onerror=alert(1)>`
 	for _, node := range []view.Node{
-		{Kind: view.Text, Text: evil}, {Kind: view.Text, Spans: []view.Span{{Text: evil, Tone: view.Error}}}, {Kind: view.Markdown, Text: evil},
+		{Kind: view.Text, Text: evil}, {Kind: view.Text, Marker: evil, State: view.Running, Text: evil}, {Kind: view.Text, Spans: []view.Span{{Text: evil, Tone: view.Error}}}, {Kind: view.Markdown, Text: evil},
 		{Kind: view.Code, Text: evil}, {Kind: view.Message, Text: evil}, {Kind: view.Notice, Text: evil}, {Kind: view.Rule, Label: evil, Detail: evil},
 		{Kind: view.Diff, Label: evil, Lines: []view.Line{{Op: "+", New: 1, Text: evil}, {Op: "~"}, {Op: "-", Old: 1, Text: evil}}},
 		{Kind: view.Block, Label: evil, Detail: evil, Text: evil, Fold: true, Folded: true, Peek: 2, State: view.Done, Took: 5, Children: []view.Node{{Kind: view.Code, Text: evil}}},
