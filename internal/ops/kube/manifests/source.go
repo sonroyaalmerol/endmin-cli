@@ -75,9 +75,21 @@ func SameRepo(a, b string) bool {
 	norm := func(url string) string {
 		url = strings.ToLower(strings.TrimSpace(url))
 		url = strings.TrimSuffix(strings.TrimSuffix(url, "/"), ".git")
-		for _, prefix := range []string{"https://", "http://", "ssh://", "git@"} {
-			url = strings.TrimPrefix(url, prefix)
+		for _, scheme := range []string{"https://", "http://", "ssh://"} {
+			rest, ok := strings.CutPrefix(url, scheme)
+			if !ok {
+				continue
+			}
+			authority, path, _ := strings.Cut(rest, "/")
+			if _, after, found := strings.Cut(authority, "@"); found {
+				authority = after
+			}
+			if host, _, found := strings.Cut(authority, ":"); found {
+				authority = host
+			}
+			return authority + "/" + path
 		}
+		url = strings.TrimPrefix(url, "git@")
 		return strings.Replace(url, ":", "/", 1)
 	}
 	return a != "" && norm(a) == norm(b)

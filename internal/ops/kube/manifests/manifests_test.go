@@ -170,6 +170,27 @@ func TestEvaluateDecidesHowToBuildFromTheFiles(t *testing.T) {
 	}
 }
 
+func TestSameRepoMatchesSchemeAndSCPURLsWithUserinfoAndPorts(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"https://host/org/repo", "ssh://git@host:2222/org/repo"},
+		{"https://user@host:443/org/repo.git", "git@host:org/repo"},
+		{"http://host:80/org/repo/", "ssh://host/org/repo"},
+	} {
+		if !SameRepo(pair[0], pair[1]) {
+			t.Errorf("SameRepo(%q, %q) = false, want the same repository", pair[0], pair[1])
+		}
+	}
+}
+
+func TestSameRepoRejectsDifferentOrEmptyURLs(t *testing.T) {
+	if SameRepo("https://host/org/repo", "https://host/org/other") {
+		t.Error("SameRepo matched two different repositories")
+	}
+	if SameRepo("", "https://host/org/repo") {
+		t.Error("SameRepo matched an empty URL")
+	}
+}
+
 func TestArgoApplicationsSayHowTheirPathsAreBuilt(t *testing.T) {
 	const repo = "https://codeberg.org/me/k8s-apps.git"
 	app := func(name, spec string) unstructured.Unstructured {

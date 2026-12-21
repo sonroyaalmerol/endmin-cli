@@ -91,7 +91,7 @@ func (e *Executor) stream(ctx context.Context, name string, args, env []string, 
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, in.Close())
 	}
 	stream.In, stream.Out = in, out
 	if err := cmd.Start(); err != nil {

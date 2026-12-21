@@ -15,6 +15,8 @@ package remote
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -28,6 +30,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 )
 
@@ -40,8 +43,9 @@ const (
 	// MaxTimeout bounds what a caller may ask for.
 	MaxTimeout = 30 * time.Minute
 
-	maxOutputBytes = 4 << 20
-	passwordTries  = 3
+	maxOutputBytes  = 4 << 20
+	passwordTries   = 3
+	secretHashBytes = 4
 )
 
 var (
@@ -122,7 +126,8 @@ type Executor struct {
 type targetState struct {
 	mu          sync.Mutex // held while the target is probed
 	profile     *Profile
-	sshPassword bool        // ssh refused keys and the vault holds a password
+	sshPassword bool // ssh refused keys and the vault holds a password
+	sshMu       sync.Mutex
 	sudoMu      sync.Mutex  // held while the sudo password is settled
 	sudoChecked atomic.Bool // sudo accepted the password in the vault
 }
@@ -268,9 +273,12 @@ func (e *Executor) runScript(ctx context.Context, target Target, dialect Dialect
 // refuses keys and the agent, the password. Nothing ran on the host until ssh
 // has logged in, so trying again is safe.
 func (e *Executor) exchange(ctx context.Context, target Target, remoteCommand, stdin string, timeout time.Duration) (Result, error) {
+	secret := sshSecret(target)
+	priorPassword, hadPrior := e.Vault.Value(secret)
+	triedPassword := hadPrior && e.usesPassword(target) && len(e.Askpass) > 0
 	attempt := func() (Result, error) {
-		name, args, env := e.sshCommand(target, remoteCommand)
-		return e.send(ctx, name, args, env, stdin, timeout)
+		program, args, env := e.sshCommand(target, remoteCommand)
+		return e.send(ctx, program, args, env, stdin, timeout)
 	}
 	result, err := attempt()
 	if err == nil && hostKeyFailed(result) {
@@ -281,6 +289,14 @@ func (e *Executor) exchange(ctx context.Context, target Target, remoteCommand, s
 	}
 	if err != nil || !sshAuthFailed(result) || len(e.Askpass) == 0 {
 		return result, err
+	}
+	state := e.state(target)
+	state.sshMu.Lock()
+	defer state.sshMu.Unlock()
+	if password, held := e.Vault.Value(secret); held && e.usesPassword(target) && (!triedPassword || password != priorPassword) {
+		if result, err = attempt(); err != nil || !sshAuthFailed(result) {
+			return result, err
+		}
 	}
 	purpose := "the ssh password or key passphrase for " + target.Host
 	for try := range passwordTries {
@@ -379,7 +395,7 @@ func (e *Executor) sshCommand(target Target, remoteCommand string) (string, []st
 	}
 	var env []string
 	password, held := e.Vault.Value(sshSecret(target))
-	if held && e.usesPassword(target) {
+	if held && e.usesPassword(target) && len(e.Askpass) > 0 {
 		args = append(args, "-o", "BatchMode=no", "-o", "NumberOfPasswordPrompts=1",
 			// The password must never be the answer to a host key question.
 			"-o", "StrictHostKeyChecking=yes")
@@ -422,7 +438,16 @@ func sshAuthFailed(result Result) bool {
 var sudoWord = regexp.MustCompile(`(^|[\s;&|(])sudo(\s|$)`)
 
 func usesSudo(command string) bool {
-	return sudoWord.MatchString(command)
+	script, err := shell.Parse(shell.Sh, command)
+	if err != nil {
+		return sudoWord.MatchString(command)
+	}
+	for _, call := range script.Calls {
+		if call.Name == "sudo" || call.Elevated {
+			return true
+		}
+	}
+	return false
 }
 
 // sshSecret and sudoSecret name the vault entries for a target's passwords.
@@ -436,7 +461,8 @@ func secretSuffix(target Target) string {
 	if len(suffix) > 40 {
 		suffix = suffix[:40]
 	}
-	return suffix
+	sum := sha256.Sum256([]byte(target.String()))
+	return suffix + "_" + hex.EncodeToString(sum[:secretHashBytes])
 }
 
 // shellQuote quotes value for POSIX sh.

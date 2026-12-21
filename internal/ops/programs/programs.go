@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Machine is what decides how something is installed.
@@ -63,6 +64,8 @@ type manager struct {
 	// system says it changes the system's own packages.
 	system bool
 }
+
+const wingetCommand = "winget"
 
 // managers in the order they are preferred in.
 var managers = []manager{
@@ -193,7 +196,7 @@ func (c Command) Asks() string {
 	case MacDialog:
 		return "It needs administrator rights; macOS asks for your password."
 	}
-	if c.Argv[0] == "winget" {
+	if len(c.Argv) > 0 && c.Argv[0] == wingetCommand {
 		return "Windows may ask whether to allow changes to this device."
 	}
 	return ""
@@ -306,9 +309,15 @@ func binDirs(goos string, env func(string) string) []string {
 	)
 }
 
+const pathEnv = "PATH"
+
+var locateMu sync.Mutex
+
 // Locate says whether name can be run. One that was installed where this
 // process does not look yet is made findable, for it and all it starts.
 func Locate(name string) bool {
+	locateMu.Lock()
+	defer locateMu.Unlock()
 	if _, err := exec.LookPath(name); err == nil {
 		return !stub(name)
 	}
@@ -319,7 +328,12 @@ func Locate(name string) bool {
 		if _, err := exec.LookPath(filepath.Join(dir, name)); err != nil {
 			continue
 		}
-		return os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+dir) == nil
+		if slices.ContainsFunc(filepath.SplitList(os.Getenv(pathEnv)), func(entry string) bool {
+			return filepath.Clean(entry) == filepath.Clean(dir)
+		}) {
+			return true
+		}
+		return os.Setenv(pathEnv, os.Getenv(pathEnv)+string(os.PathListSeparator)+dir) == nil
 	}
 	return false
 }

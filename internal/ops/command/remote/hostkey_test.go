@@ -209,7 +209,7 @@ func TestAWrongPasswordIsAskedForAgain(t *testing.T) {
 	h := linuxHost()
 	h.refuse, h.password = 1, "right-pass"
 	vault := &retypingVault{fakeVault: newVault(nil), answers: []string{"wrong-pass", "right-pass"}}
-	executor := &remote.Executor{Runner: h, Vault: vault, Askpass: []string{"/usr/bin/endmin"}}
+	executor := &remote.Executor{Runner: h, Vault: vault, Askpass: []string{"/usr/bin/endmin", "askpass"}}
 	if _, err := executor.Run(t.Context(), web1(t), "uptime", 0); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestAWrongPasswordIsAskedForAgain(t *testing.T) {
 	h = linuxHost()
 	h.refuse, h.password = 1, "right-pass"
 	vault = &retypingVault{fakeVault: newVault(nil), answers: []string{"bad-1", "bad-2", "bad-3", "right-pass"}}
-	executor = &remote.Executor{Runner: h, Vault: vault, Askpass: []string{"/usr/bin/endmin"}}
+	executor = &remote.Executor{Runner: h, Vault: vault, Askpass: []string{"/usr/bin/endmin", "askpass"}}
 	if _, err := executor.Run(t.Context(), web1(t), "uptime", 0); err == nil || len(vault.purposes) != 3 || len(vault.values) != 0 {
 		t.Fatalf("after three wrong passwords: err %v, asked %d, kept %v", err, len(vault.purposes), vault.values)
 	}

@@ -1,8 +1,12 @@
 package programs
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -45,6 +49,78 @@ func TestInstallFitsTheMachine(t *testing.T) {
 	}
 	if program, ok := Find("git.exe"); !ok || program.Name != "git" {
 		t.Error("git.exe is not git")
+	}
+}
+
+func TestCommandAsksHandlesEmptyArgv(t *testing.T) {
+	if got := (Command{Elevation: Own}).Asks(); got != "" {
+		t.Fatalf("Asks on an empty command = %q, want empty", got)
+	}
+	if got := (Command{Argv: []string{wingetCommand}}).Asks(); got == "" {
+		t.Fatal("Asks on winget = empty, want the Windows prompt")
+	}
+}
+
+func TestLocateAddsEachBinDirToPathOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executable bit is not used on Windows")
+	}
+	writeExecutable := func(dir, name string) string {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	gobin := t.TempDir()
+	goName := writeExecutable(gobin, "endmin-locate-gobin")
+	gopathRoot := t.TempDir()
+	gopathBin := filepath.Join(gopathRoot, "bin")
+	gopathName := writeExecutable(gopathBin, "endmin-locate-gopath")
+	baseDir := t.TempDir()
+	pathEntries := make([]string, 500)
+	for i := range pathEntries {
+		pathEntries[i] = baseDir
+	}
+	base := strings.Join(pathEntries, string(os.PathListSeparator))
+	t.Setenv("GOBIN", gobin)
+	t.Setenv("GOPATH", gopathRoot)
+	t.Setenv(pathEnv, base)
+	wantDirs := []string{gobin, gopathBin}
+	for round := range 20 {
+		results := make([]bool, len(wantDirs))
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i, name := range []string{goName, gopathName} {
+			wg.Add(1)
+			go func(i int, name string) {
+				defer wg.Done()
+				<-start
+				results[i] = Locate(name)
+			}(i, name)
+		}
+		close(start)
+		wg.Wait()
+		for i, ok := range results {
+			if !ok {
+				t.Fatalf("round %d Locate call %d = false, want true", round, i)
+			}
+		}
+		entries := filepath.SplitList(os.Getenv(pathEnv))
+		if len(entries) != len(pathEntries)+len(wantDirs) || !slices.Contains(entries, gobin) || !slices.Contains(entries, gopathBin) {
+			t.Fatalf("round %d PATH has %d entries, gobin %v, gopath bin %v; want both bin directories added exactly once", round, len(entries), slices.Contains(entries, gobin), slices.Contains(entries, gopathBin))
+		}
+		if err := os.Setenv(pathEnv, base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !Locate(goName) || !Locate(gopathName) {
+		t.Fatal("Locate after the bin directories were added = false, want true")
+	}
+	if entries := filepath.SplitList(os.Getenv(pathEnv)); len(entries) != len(pathEntries)+len(wantDirs) {
+		t.Fatalf("PATH after repeated Locate calls has %d entries, want %d", len(entries), len(pathEntries)+len(wantDirs))
 	}
 }
 

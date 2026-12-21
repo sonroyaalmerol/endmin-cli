@@ -56,12 +56,13 @@ type Node struct {
 	status func(context.Context) (*ipnstate.Status, error)
 	pause  func(context.Context, time.Duration) error
 
-	mu       sync.Mutex
-	owner    string
-	dnsName  string
-	loginURL string
-	up       bool
-	ready    chan struct{}
+	mu        sync.Mutex
+	owner     string
+	dnsName   string
+	loginURL  string
+	up        bool
+	ready     chan struct{}
+	readyOnce sync.Once
 }
 
 // Start brings the node up. It returns at once; until the node is on the
@@ -218,7 +219,7 @@ func (n *Node) markUp(status *ipnstate.Status) {
 	if n.owner == "" && len(n.allow) == 0 {
 		n.log.Warn("tailnet: this node is tagged, so it has no owner to let in; name the logins in tailscale.allow")
 	}
-	close(n.ready)
+	n.readyOnce.Do(func() { close(n.ready) })
 	n.log.Info("tailnet: the daemon is on the tailnet", "name", n.dnsName, "owner", n.owner)
 }
 
@@ -289,8 +290,13 @@ func admits(allow []string, owner, login string, tagged bool) bool {
 }
 
 func (n *Node) Close() error {
-	n.cancel()
-	err := n.srv.Close()
+	if n.cancel != nil {
+		n.cancel()
+	}
+	var err error
+	if n.srv != nil {
+		err = n.srv.Close()
+	}
 	n.wg.Wait()
 	return err
 }

@@ -58,12 +58,20 @@ type host struct {
 	facts    string
 	refuse   int // how many ssh logins fail before one succeeds
 	password string
+	barrier  [2]chan struct{}
 	command  command.Result
 }
 
 func (h *host) Run(_ context.Context, name string, args []string, opts command.RunOpts, _ func(string)) (command.Result, error) {
 	stdin, _ := io.ReadAll(opts.Stdin)
 	h.mu.Lock()
+	if h.barrier[0] != nil {
+		arrived, release := h.barrier[0], h.barrier[1]
+		h.mu.Unlock()
+		arrived <- struct{}{}
+		<-release
+		h.mu.Lock()
+	}
 	defer h.mu.Unlock()
 	c := call{name: name, args: args, env: opts.Env, stdin: string(stdin)}
 	h.calls = append(h.calls, c)
@@ -131,6 +139,43 @@ func (v *fakeVault) Value(name string) (string, bool) {
 }
 
 func (v *fakeVault) Forget(name string) { delete(v.values, name) }
+
+type countingVault struct {
+	mu     sync.Mutex
+	answer string
+	values map[string]string
+	asked  []string
+}
+
+func (v *countingVault) Ask(_ context.Context, name, _ string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.asked = append(v.asked, name)
+	v.values[name] = v.answer
+	return nil
+}
+
+func (v *countingVault) Value(name string) (string, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	value, ok := v.values[name]
+	return value, ok
+}
+
+func (v *countingVault) Forget(name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.values, name)
+}
+
+func (v *countingVault) Redact(text string) string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, value := range v.values {
+		text = strings.ReplaceAll(text, value, "{{secret:redacted}}")
+	}
+	return text
+}
 
 func (v *fakeVault) Redact(text string) string {
 	for name, value := range v.values {
@@ -264,14 +309,14 @@ func TestSSHAsksForAPasswordOnlyWhenKeysAreRefused(t *testing.T) {
 	h := linuxHost()
 	h.refuse, h.password = 1, "ssh-pass-123"
 	vault := newVault(nil)
-	vault.typed["ssh_password_deploy_web_1"] = "ssh-pass-123"
+	vault.typed["ssh_password_deploy_web_1_8b185a20"] = "ssh-pass-123"
 	executor := newExecutor(h, vault)
 	for range 2 {
 		if _, err := executor.Run(t.Context(), web1(t), "uptime", 0); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(vault.asked, []string{"ssh_password_deploy_web_1"}) || len(h.commands()) != 2 {
+	if !slices.Equal(vault.asked, []string{"ssh_password_deploy_web_1_8b185a20"}) || len(h.commands()) != 2 {
 		t.Fatalf("asked = %v, commands = %d; want one question and both commands run", vault.asked, len(h.commands()))
 	}
 	first, retry := h.calls[0], h.calls[1]
@@ -307,7 +352,7 @@ func TestSudoFollowsWhatTheProfileFound(t *testing.T) {
 			h := linuxHost()
 			h.facts = strings.Replace(linuxFacts, "sudo=passwordless", "sudo="+tc.sudo, 1)
 			vault := newVault(nil)
-			vault.typed["sudo_password_deploy_web_1"] = "sudo-pass-9"
+			vault.typed["sudo_password_deploy_web_1_8b185a20"] = "sudo-pass-9"
 			executor := newExecutor(h, vault)
 			var err error
 			for range 2 {
@@ -353,7 +398,7 @@ func TestCommandsAtTheSameTimeAskForSudoOnce(t *testing.T) {
 	h := linuxHost()
 	h.facts = strings.Replace(linuxFacts, "sudo=passwordless", "sudo=password", 1)
 	vault := newVault(nil)
-	vault.typed["sudo_password_deploy_web_1"] = "sudo-pass-9"
+	vault.typed["sudo_password_deploy_web_1_8b185a20"] = "sudo-pass-9"
 	executor := newExecutor(h, vault)
 	var wg sync.WaitGroup
 	for range 4 {
@@ -366,5 +411,162 @@ func TestCommandsAtTheSameTimeAskForSudoOnce(t *testing.T) {
 	wg.Wait()
 	if len(vault.asked) != 1 {
 		t.Fatalf("asked %v, want one question", vault.asked)
+	}
+}
+
+func TestSudoIsFoundByReadingTheScript(t *testing.T) {
+	h := linuxHost()
+	h.facts = strings.Replace(linuxFacts, "sudo=passwordless", "sudo=none", 1)
+	executor := newExecutor(h, newVault(nil))
+	for _, command := range []string{
+		"echo sudo",
+		`echo "sudo systemctl restart nginx"`,
+		"grep sudo /etc/hosts",
+		"echo 'no sudo here' | cat",
+	} {
+		if _, err := executor.Run(t.Context(), web1(t), command, 0); err != nil {
+			t.Errorf("Run(%q) = %v, want success without sudo", command, err)
+		}
+	}
+	for _, command := range []string{
+		"sudo ls",
+		"echo start && sudo systemctl restart nginx",
+		"sh -c 'sudo ls'",
+		"env A=1 sudo ls",
+		"command sudo ls",
+		"echo 'unterminated; sudo ls",
+	} {
+		if _, err := executor.Run(t.Context(), web1(t), command, 0); err == nil {
+			t.Errorf("Run(%q) = nil, want a refusal for missing sudo", command)
+		}
+	}
+}
+
+func TestSecretNamesStayDistinctAfterSanitizing(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"deploy@web-1", "deploy@web.1"},
+		{"deploy@" + strings.Repeat("a", 30) + "-1", "deploy@" + strings.Repeat("a", 30) + ".1"},
+	} {
+		h := linuxHost()
+		h.facts = strings.Replace(linuxFacts, "sudo=passwordless", "sudo=password", 1)
+		vault := &countingVault{answer: "sudo-pass-9", values: map[string]string{}}
+		executor := &remote.Executor{Runner: h, Vault: vault, Askpass: []string{"/usr/bin/endmin", "askpass"}}
+		for _, host := range pair {
+			target, err := remote.ParseTarget(host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := executor.Run(t.Context(), target, "sudo ls", 0); err != nil {
+				t.Fatalf("Run on %s: %v", host, err)
+			}
+		}
+		if len(vault.asked) != 2 {
+			t.Fatalf("asked %v, want one question per target", vault.asked)
+		}
+		if vault.asked[0] == vault.asked[1] {
+			t.Fatalf("targets %s and %s share the secret name %q", pair[0], pair[1], vault.asked[0])
+		}
+	}
+}
+
+func TestSSHAccountWithoutAskpassDoesNotUseOne(t *testing.T) {
+	h := linuxHost()
+	h.refuse, h.password = 1, "ssh-pass-123"
+	vault := &countingVault{answer: "ssh-pass-123", values: map[string]string{}}
+	executor := &remote.Executor{Runner: h, Vault: vault, Askpass: []string{"/usr/bin/endmin", "askpass"}}
+	if _, err := executor.Run(t.Context(), web1(t), "uptime", 0); err != nil {
+		t.Fatal(err)
+	}
+	executor.Askpass = nil
+	result, err := executor.Run(t.Context(), web1(t), "uptime", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Code != 255 {
+		t.Fatalf("result = %+v, want ssh's refusal", result)
+	}
+}
+
+func TestCommandsAtTheSameTimeReplaceAStaleSSHPasswordOnce(t *testing.T) {
+	h := linuxHost()
+	vault := &countingVault{answer: "stale-pass", values: map[string]string{}}
+	executor := &remote.Executor{Runner: h, Vault: vault, Askpass: []string{"/usr/bin/endmin", "askpass"}}
+	h.refuse, h.password = 1, "stale-pass"
+	if _, err := executor.Profile(t.Context(), web1(t)); err != nil {
+		t.Fatal(err)
+	}
+	vault.mu.Lock()
+	vault.answer = "new-pass"
+	vault.asked = nil
+	vault.mu.Unlock()
+	h.password = "new-pass"
+	arrived, release := make(chan struct{}), make(chan struct{})
+	h.barrier = [2]chan struct{}{arrived, release}
+	h.refuse = 1
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for range 2 {
+		go func() {
+			defer wg.Done()
+			if _, err := executor.Run(t.Context(), web1(t), "uptime", 0); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	go func() {
+		for range 2 {
+			<-arrived
+		}
+		h.mu.Lock()
+		h.barrier = [2]chan struct{}{}
+		h.mu.Unlock()
+		close(release)
+	}()
+	wg.Wait()
+	vault.mu.Lock()
+	asked := slices.Clone(vault.asked)
+	vault.mu.Unlock()
+	if len(asked) != 1 {
+		t.Fatalf("asked %v, want one question for both commands", asked)
+	}
+}
+
+func TestCommandsAtTheSameTimeAskForTheSSHPasswordOnce(t *testing.T) {
+	h := linuxHost()
+	executor := &remote.Executor{
+		Runner:  h,
+		Vault:   &countingVault{answer: "ssh-pass-123", values: map[string]string{}},
+		Askpass: []string{"/usr/bin/endmin", "askpass"},
+	}
+	if _, err := executor.Profile(t.Context(), web1(t)); err != nil {
+		t.Fatal(err)
+	}
+	h.password = "ssh-pass-123"
+	arrived, release := make(chan struct{}), make(chan struct{})
+	h.barrier = [2]chan struct{}{arrived, release}
+	h.refuse = 1
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for range 2 {
+		go func() {
+			defer wg.Done()
+			if _, err := executor.Run(t.Context(), web1(t), "uptime", 0); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	go func() {
+		for range 2 {
+			<-arrived
+		}
+		h.mu.Lock()
+		h.barrier = [2]chan struct{}{}
+		h.mu.Unlock()
+		close(release)
+	}()
+	wg.Wait()
+	vault := executor.Vault.(*countingVault)
+	if len(vault.asked) != 1 {
+		t.Fatalf("asked %v, want one question for both commands", vault.asked)
 	}
 }

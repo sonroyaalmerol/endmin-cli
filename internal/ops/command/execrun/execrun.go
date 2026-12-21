@@ -24,6 +24,7 @@ import (
 const (
 	execChunkSize   = 64 * 1024
 	stderrTailBytes = 16384
+	maxPendingLine  = 256 << 10
 	forceKillDelay  = 3 * time.Second
 )
 
@@ -67,7 +68,7 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return command.Result{Stderr: err.Error(), Code: 1}, nil
+		return command.Result{Stderr: errors.Join(err, stdout.Close()).Error(), Code: 1}, nil
 	}
 	if err := cmd.Start(); err != nil {
 		again, err := basepkg.GetProgram(ctx, name, err)
@@ -79,15 +80,16 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 	tree := attachTree(cmd.Process)
 
 	state := &streamState{maxBuffer: opts.MaxBuffer}
+	active := newActivity(opts.Idle, cancel)
 	var readers sync.WaitGroup
 	readers.Add(2)
 	go func() {
 		defer readers.Done()
-		pumpLines(idleReader(stdout, opts.Idle, cancel), state, onLine)
+		pumpLines(active.reader(stdout), state, onLine)
 	}()
 	go func() {
 		defer readers.Done()
-		pumpTail(stderr, state)
+		pumpTail(active.reader(stderr), state)
 	}()
 
 	reaped := make(chan struct{})
@@ -117,6 +119,7 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 	}()
 
 	readers.Wait()
+	active.stop()
 	process.WaitExited(cmd.Process.Pid)
 	killMu.Lock()
 	exited = true
@@ -204,26 +207,46 @@ func (s *streamState) stderrText() string {
 	return string(s.stderr)
 }
 
-type activityReader struct {
-	r     io.Reader
+type activity struct {
 	idle  time.Duration
 	timer *time.Timer
 }
 
-func idleReader(r io.Reader, idle time.Duration, expire func()) io.Reader {
+func newActivity(idle time.Duration, expire func()) *activity {
 	if idle <= 0 {
+		return nil
+	}
+	return &activity{idle: idle, timer: time.AfterFunc(idle, expire)}
+}
+
+func (a *activity) reset() {
+	if a != nil {
+		a.timer.Reset(a.idle)
+	}
+}
+
+func (a *activity) stop() {
+	if a != nil {
+		a.timer.Stop()
+	}
+}
+
+func (a *activity) reader(r io.Reader) io.Reader {
+	if a == nil {
 		return r
 	}
-	return &activityReader{r: r, idle: idle, timer: time.AfterFunc(idle, expire)}
+	return &activityReader{r: r, activity: a}
+}
+
+type activityReader struct {
+	r        io.Reader
+	activity *activity
 }
 
 func (a *activityReader) Read(p []byte) (int, error) {
 	n, err := a.r.Read(p)
 	if n > 0 {
-		a.timer.Reset(a.idle)
-	}
-	if err != nil {
-		a.timer.Stop()
+		a.activity.reset()
 	}
 	return n, err
 }
@@ -247,6 +270,10 @@ func pumpLines(rd io.Reader, state *streamState, onLine func(string)) {
 				if len(line) > 0 {
 					onLine(string(line))
 				}
+			}
+			if len(pending) >= maxPendingLine {
+				onLine(string(pending[:maxPendingLine]))
+				pending = pending[maxPendingLine:]
 			}
 		}
 		if err != nil {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/netns"
 	"tailscale.com/tailcfg"
@@ -103,6 +104,25 @@ func TestTheOwnersOtherMachinesComeIn(t *testing.T) {
 func TestOtherLoginsOfTheTailnetStayOut(t *testing.T) {
 	if got := greeting(t, false); got != "" {
 		t.Fatalf("a machine of another login heard %q, want nothing", got)
+	}
+}
+
+func TestMarkUpClosesReadyOnce(t *testing.T) {
+	node := &Node{log: slog.New(slog.DiscardHandler), ready: make(chan struct{})}
+	status := &ipnstate.Status{}
+	node.markUp(status)
+	node.markUp(status)
+	select {
+	case <-node.Ready():
+	default:
+		t.Fatal("Ready is still open after markUp")
+	}
+}
+
+func TestZeroNodeCloseIsHarmless(t *testing.T) {
+	var node Node
+	if err := node.Close(); err != nil {
+		t.Fatalf("Close on a zero Node = %v, want nil", err)
 	}
 }
 
