@@ -44,7 +44,7 @@ func TestReadFileReadsWithHeadOnPOSIX(t *testing.T) {
 	if err != nil || text != "key: value\n" {
 		t.Fatalf("ReadFile = %q, %v", text, err)
 	}
-	if !host.Ran(`head -c 4096 -- '/etc/app/config.yaml'`) {
+	if !host.Ran(`head -c 4097 -- '/etc/app/config.yaml'`) {
 		t.Fatalf("commands = %v", host.Commands())
 	}
 }
@@ -63,7 +63,7 @@ func TestReadFileReadsRawOnPowerShell(t *testing.T) {
 	if err != nil || text != "{\"a\":1}" {
 		t.Fatalf("ReadFile = %q, %v", text, err)
 	}
-	if !host.Ran(`[System.IO.File]::OpenRead($p)`) || !host.Ran(`(Resolve-Path -LiteralPath 'C:\ProgramData\app\config.json').ProviderPath`) {
+	if !host.Ran(`[System.IO.File]::OpenRead($p)`) || !host.Ran(`(Resolve-Path -LiteralPath 'C:\ProgramData\app\config.json' -ErrorAction Stop).ProviderPath`) {
 		t.Fatalf("commands = %v", host.Commands())
 	}
 	if host.Ran(`Get-Content -Raw`) {
@@ -82,14 +82,25 @@ func TestReadFileCapsPowerShellReadAtLimit(t *testing.T) {
 	if _, err := runner.ReadFile(t.Context(), remote.Target{}, remote.Profile{Dialect: remote.PowerShell}, `C:\app\config.json`, 2048); err != nil {
 		t.Fatal(err)
 	}
-	if !host.Ran(`[byte[]]::new(2048)`) {
-		t.Fatalf("commands = %v, want a read buffer of 2048 bytes", host.Commands())
+	if !host.Ran(`[byte[]]::new(2049)`) {
+		t.Fatalf("commands = %v, want a read buffer of 2049 bytes", host.Commands())
+	}
+}
+
+func TestReadFileAcceptsFileAtLimit(t *testing.T) {
+	host := &targets.Host{Respond: func(string) command.Result {
+		return command.Result{Stdout: "abcd"}
+	}}
+	runner := target.Runner{Exec: targets.Executor(host, targets.NewVault(nil))}
+	text, err := runner.ReadFile(t.Context(), remote.Target{}, remote.Profile{Dialect: remote.Sh}, "/etc/app/config.json", 4)
+	if err != nil || text != "abcd" {
+		t.Fatalf("ReadFile = %q, %v, want the full four byte file", text, err)
 	}
 }
 
 func TestReadFileReportsTruncatedFile(t *testing.T) {
 	host := &targets.Host{Respond: func(string) command.Result {
-		return command.Result{Stdout: "abcd"}
+		return command.Result{Stdout: "abcde"}
 	}}
 	runner := target.Runner{Exec: targets.Executor(host, targets.NewVault(nil))}
 	_, err := runner.ReadFile(t.Context(), remote.Target{}, remote.Profile{Dialect: remote.Sh}, "/etc/app/config.json", 4)
@@ -104,7 +115,7 @@ func TestReadFileDefaultsByteLimit(t *testing.T) {
 	if _, err := runner.ReadFile(t.Context(), remote.Target{}, remote.Profile{Dialect: remote.Sh}, "/etc/app/config.json", 0); err != nil {
 		t.Fatal(err)
 	}
-	if !host.Ran(`head -c 1048576 -- '/etc/app/config.json'`) {
+	if !host.Ran(`head -c 1048577 -- '/etc/app/config.json'`) {
 		t.Fatalf("commands = %v", host.Commands())
 	}
 }
@@ -115,7 +126,7 @@ func TestReadFileCapsByteLimit(t *testing.T) {
 	if _, err := runner.ReadFile(t.Context(), remote.Target{}, remote.Profile{Dialect: remote.Sh}, "/etc/app/config.json", 1<<30); err != nil {
 		t.Fatal(err)
 	}
-	if !host.Ran(`head -c 4194304 -- '/etc/app/config.json'`) {
+	if !host.Ran(`head -c 4194305 -- '/etc/app/config.json'`) {
 		t.Fatalf("commands = %v", host.Commands())
 	}
 }

@@ -41,7 +41,7 @@ func (r Runner) ReadFile(ctx context.Context, target remote.Target, profile remo
 		maxBytes = defaultMaxBytes
 	}
 	maxBytes = min(maxBytes, maxReadBytes)
-	command := readFileCommand(profile.Dialect, path, maxBytes)
+	command := readFileCommand(profile.Dialect, path, maxBytes+1)
 	result, err := r.Exec.Run(ctx, target, command, remote.DefaultTimeout)
 	if err != nil {
 		return "", err
@@ -52,7 +52,7 @@ func (r Runner) ReadFile(ctx context.Context, target remote.Target, profile remo
 	if result.Code != 0 {
 		return "", fmt.Errorf("reading %s on %s: %s", path, target, failureDetail(result))
 	}
-	if len(result.Stdout) >= maxBytes {
+	if len(result.Stdout) > maxBytes {
 		return "", fmt.Errorf("reading %s on %s: %w at %d bytes", path, target, ErrTruncated, maxBytes)
 	}
 	return result.Stdout, nil
@@ -116,7 +116,7 @@ func failureDetail(result remote.Result) string {
 
 func readFileCommand(dialect remote.Dialect, path string, maxBytes int) string {
 	if dialect == remote.PowerShell {
-		return fmt.Sprintf(`$p = (Resolve-Path -LiteralPath %s).ProviderPath; $s = [System.IO.File]::OpenRead($p); $b = [byte[]]::new(%d); $n = 0; try { while ($n -lt $b.Length) { $r = $s.Read($b, $n, $b.Length - $n); if ($r -le 0) { break }; $n += $r } } finally { $s.Close() }; [System.Text.Encoding]::UTF8.GetString($b, 0, $n)`, dialect.Quote(path), maxBytes)
+		return fmt.Sprintf(`$p = (Resolve-Path -LiteralPath %s -ErrorAction Stop).ProviderPath; $s = [System.IO.File]::OpenRead($p); $b = [byte[]]::new(%d); $n = 0; try { while ($n -lt $b.Length) { $r = $s.Read($b, $n, $b.Length - $n); if ($r -le 0) { break }; $n += $r } } finally { $s.Close() }; [System.Text.Encoding]::UTF8.GetString($b, 0, $n)`, dialect.Quote(path), maxBytes)
 	}
 	return fmt.Sprintf("head -c %d -- %s", maxBytes, dialect.Quote(path))
 }
