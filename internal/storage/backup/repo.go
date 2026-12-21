@@ -192,7 +192,11 @@ func (r *Repository) addKey(ctx context.Context, password string) error {
 	if _, err := rand.Read(salt); err != nil {
 		return err
 	}
-	derived, err := seal.Derive(password, salt, seal.ScryptN, seal.ScryptR, seal.ScryptP)
+	n := seal.ScryptN
+	if password == "" {
+		n = seal.OpenScryptN
+	}
+	derived, err := seal.Derive(password, salt, n, seal.ScryptR, seal.ScryptP)
 	if err != nil {
 		return err
 	}
@@ -204,7 +208,7 @@ func (r *Repository) addKey(ctx context.Context, password string) error {
 	if err != nil {
 		return err
 	}
-	file := keyFile{Created: time.Now(), Hostname: r.fs.Host(), KDF: "scrypt", N: seal.ScryptN, R: seal.ScryptR, P: seal.ScryptP, Salt: salt, Data: sealed}
+	file := keyFile{Created: time.Now(), Hostname: r.fs.Host(), KDF: "scrypt", N: n, R: seal.ScryptR, P: seal.ScryptP, Salt: salt, Data: sealed}
 	if current, err := user.Current(); err == nil {
 		file.Username = current.Username
 	}

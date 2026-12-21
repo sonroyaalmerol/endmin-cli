@@ -29,6 +29,8 @@ const (
 	ScryptN = 1 << 16
 	ScryptR = 8
 	ScryptP = 1
+	// OpenScryptN is for a key without a password, which has nothing to guess.
+	OpenScryptN = 1 << 10
 )
 
 var errAuth = errors.New("the data does not match its authentication code: a wrong password, or damaged data")
