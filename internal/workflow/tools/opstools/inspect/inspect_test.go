@@ -112,11 +112,14 @@ func TestInspectLinuxServicesFiltersByState(t *testing.T) {
 	}
 }
 
-func TestInspectLinuxServicesFallBackToServiceList(t *testing.T) {
+func TestInspectLinuxServicesFallBackToServiceStatusAll(t *testing.T) {
 	host := okHost(linuxNoSystemd)
 	result := call(t, toolOver(host), `{"target":"local","kind":"services"}`)
-	if result.IsError || !host.Ran("service -l") {
-		t.Fatalf("result = %+v, commands = %v", result, host.Commands())
+	if result.IsError || !host.Ran("service --status-all") {
+		t.Fatalf("result = %+v, commands = %v, want service --status-all", result, host.Commands())
+	}
+	if err := shell.ReadOnly(shell.Sh, "service --status-all"); err != nil {
+		t.Fatalf("shell.ReadOnly rejected service --status-all: %v", err)
 	}
 }
 
@@ -233,9 +236,18 @@ func TestInspectDarwinLogsUsesLogShow(t *testing.T) {
 	if result.IsError {
 		t.Fatalf("result = %+v", result)
 	}
-	want := `log show --style compact --last '10m' --predicate 'process == "nginx" AND messageType == error' | tail -n 20`
+	want := `log show --style compact --last '10m' --predicate 'process == "nginx" AND (messageType == error OR messageType == fault)' | tail -n 20`
 	if !host.Ran(want) {
 		t.Fatalf("commands = %v, want %q", host.Commands(), want)
+	}
+}
+
+func TestInspectDarwinLogsErrorMatchesFaultWithoutName(t *testing.T) {
+	host := okHost(darwinFacts)
+	result := call(t, toolOver(host), `{"target":"local","kind":"logs","level":"error","lines":10}`)
+	want := `log show --style compact --last '1h' --predicate '(messageType == error OR messageType == fault)' | tail -n 10`
+	if result.IsError || !host.Ran(want) {
+		t.Fatalf("result = %+v, commands = %v, want %q", result, host.Commands(), want)
 	}
 }
 
@@ -311,6 +323,70 @@ func TestInspectWindowsLogsAcceptsRFC3339Since(t *testing.T) {
 	result := call(t, windowsTool(host), `{"target":"local","kind":"logs","since":"2026-01-02T15:04:05Z"}`)
 	if result.IsError || !host.Ran("StartTime=(Get-Date '2026-01-02T15:04:05Z')") {
 		t.Fatalf("result = %+v, commands = %v", result, host.Commands())
+	}
+}
+
+func TestInspectWindowsLogsUsesCustomEventLog(t *testing.T) {
+	host := okHost(windowsFacts)
+	result := call(t, windowsTool(host), `{"target":"local","kind":"logs","log":"Application"}`)
+	if result.IsError || !host.Ran("Get-WinEvent -LogName 'Application' -MaxEvents 50") {
+		t.Fatalf("result = %+v, commands = %v, want Application log", result, host.Commands())
+	}
+}
+
+func TestInspectWindowsLogsUsesCustomEventLogWithFilters(t *testing.T) {
+	host := okHost(windowsFacts)
+	result := call(t, windowsTool(host), `{"target":"local","kind":"logs","log":"Microsoft-Windows-PowerShell/Operational","name":"nginx","level":"error","since":"10m","lines":30}`)
+	want := `Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PowerShell/Operational'; ProviderName='nginx'; Level=2; StartTime=(Get-Date).AddSeconds(-600)} -MaxEvents 30`
+	if result.IsError || !host.Ran(want) {
+		t.Fatalf("result = %+v, commands = %v, want %q", result, host.Commands(), want)
+	}
+	if err := shell.ReadOnly(shell.PowerShell, want); err != nil {
+		t.Fatalf("shell.ReadOnly rejected %q: %v", want, err)
+	}
+}
+
+func TestInspectWindowsLogsUsesWindowsPowerShellLogName(t *testing.T) {
+	host := okHost(windowsFacts)
+	result := call(t, windowsTool(host), `{"target":"local","kind":"logs","log":"Windows PowerShell"}`)
+	want := "Get-WinEvent -LogName 'Windows PowerShell' -MaxEvents 50"
+	if result.IsError || !host.Ran(want) {
+		t.Fatalf("result = %+v, commands = %v, want %q", result, host.Commands(), want)
+	}
+	if err := shell.ReadOnly(shell.PowerShell, want); err != nil {
+		t.Fatalf("shell.ReadOnly rejected %q: %v", want, err)
+	}
+}
+
+func TestInspectRejectsUnsafeWindowsEventLogName(t *testing.T) {
+	host := &targets.Host{Facts: windowsFacts}
+	tool := windowsTool(host)
+	for _, log := range []string{"-Bad", "System; whoami", "System' ; dir", "System\nwhoami"} {
+		params, err := json.Marshal(map[string]string{"target": "local", "kind": "logs", "log": log})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := call(t, tool, string(params))
+		if !result.IsError || !strings.Contains(result.Text, "Event Log") {
+			t.Fatalf("log %q result = %+v, want an Event Log name error", log, result)
+		}
+	}
+	if len(host.Commands()) != 0 {
+		t.Fatalf("commands ran for unsafe log names: %v", host.Commands())
+	}
+}
+
+func TestInspectDescriptionDocumentsSinceRejectionOnPlainLogFiles(t *testing.T) {
+	tool := toolOver(okHost(targets.LinuxFacts))
+	if !strings.Contains(tool.Spec.Description, "plain log files") || !strings.Contains(tool.Spec.Description, "since is rejected") {
+		t.Fatalf("description = %q, want the plain log file since restriction", tool.Spec.Description)
+	}
+	params := string(tool.Spec.Parameters)
+	if !strings.Contains(params, "rejected on plain log files without journalctl") {
+		t.Fatalf("parameters = %s, want the since restriction", params)
+	}
+	if !strings.Contains(params, `"log"`) || !strings.Contains(params, "Windows Event Log name") {
+		t.Fatalf("parameters = %s, want the Windows Event Log parameter", params)
 	}
 }
 

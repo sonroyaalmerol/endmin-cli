@@ -52,6 +52,7 @@ const (
 var (
 	bsdSystems   = []string{"freebsd", "openbsd", "netbsd", "dragonfly"}
 	namePattern  = regexp.MustCompile(`^[A-Za-z0-9_.@:$][A-Za-z0-9_.@:$-]*$`)
+	logPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_. /:-]*$`)
 	journalLevel = map[string]string{levelError: "err", levelWarning: "warning", levelInfo: "info"}
 	eventLevels  = map[string]int{levelError: eventError, levelWarning: eventWarning, levelInfo: eventInfo}
 )
@@ -64,6 +65,7 @@ type request struct {
 	Lines  int    `json:"lines"`
 	Since  string `json:"since"`
 	Level  string `json:"level"`
+	Log    string `json:"log"`
 }
 
 type spec struct {
@@ -73,6 +75,7 @@ type spec struct {
 	lines int
 	since sinceFilter
 	level string
+	log   string
 }
 
 type sinceFilter struct {
@@ -93,15 +96,16 @@ func Tool(runner target.Runner) toolkit.Tool {
 			Label:         "Inspect services and logs",
 			Description: "Inspect services or logs on a target: one service, the list of services filtered by state, or recent logs filtered by service, level and start time. " +
 				"Uses each system's own tools: systemctl and journalctl with service or /var/log fallback on Linux, service and /var/log/messages on BSD, " +
-				"launchctl and log show on macOS, and Get-Service and Get-WinEvent on Windows. Every command is read-only.",
+				"launchctl and log show on macOS, and Get-Service and Get-WinEvent on Windows. On plain log files without journalctl, since is rejected. Every command is read-only.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["target","kind"],"properties":{` +
 				target.Schema + `,` +
 				`"kind":{"type":"string","enum":["service","services","logs"],"description":"What to inspect"},` +
 				`"name":{"type":"string","description":"Service, unit or process name; required for kind service"},` +
 				`"state":{"type":"string","enum":["all","failed","running"],"description":"Service state filter, default all; on Windows failed means automatic services that are not running"},` +
 				`"lines":{"type":"integer","minimum":1,"maximum":` + strconv.Itoa(maxLines) + `,"description":"Log lines to fetch, default ` + strconv.Itoa(defaultLines) + `"},` +
-				`"since":{"type":"string","description":"Start time as a duration such as 10m or an RFC3339 time"},` +
-				`"level":{"type":"string","enum":["error","warning","info"],"description":"Log level filter"}}}`),
+				`"since":{"type":"string","description":"Start time as a duration such as 10m or an RFC3339 time; rejected on plain log files without journalctl"},` +
+				`"level":{"type":"string","enum":["error","warning","info"],"description":"Log level filter"},` +
+				`"log":{"type":"string","description":"Windows Event Log name, default ` + logName + `"}}}`),
 		},
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var req request
@@ -207,7 +211,14 @@ func validate(req request) (spec, error) {
 	if err != nil {
 		return spec{}, err
 	}
-	return spec{kind: req.Kind, name: name, state: state, lines: lines, since: since, level: req.Level}, nil
+	log := strings.TrimSpace(req.Log)
+	if log == "" {
+		log = logName
+	}
+	if !logPattern.MatchString(log) {
+		return spec{}, fmt.Errorf("%q is not a valid Windows Event Log name", req.Log)
+	}
+	return spec{kind: req.Kind, name: name, state: state, lines: lines, since: since, level: req.Level, log: log}, nil
 }
 
 func parseSince(text string) (sinceFilter, error) {
@@ -250,7 +261,7 @@ func linuxCommand(profile remote.Profile, quote func(string) string, value spec)
 		return "service " + quote(value.name) + " status", nil
 	case kindServices:
 		if !hasTool(profile, systemd) {
-			return "service -l", nil
+			return "service --status-all", nil
 		}
 		if value.state == stateAll {
 			return "systemctl list-units --type=service --all" + noPager, nil
@@ -349,7 +360,7 @@ func darwinLogCommand(quote func(string) string, value spec) string {
 	}
 	switch value.level {
 	case levelError:
-		predicates = append(predicates, "messageType == error")
+		predicates = append(predicates, "(messageType == error OR messageType == fault)")
 	case levelInfo:
 		b.Add(" --info")
 	}
@@ -400,7 +411,7 @@ func windowsCommand(quote func(string) string, value spec) string {
 
 func windowsLogCommand(quote func(string) string, value spec) string {
 	var filters []string
-	filters = append(filters, "LogName="+quote(logName))
+	filters = append(filters, "LogName="+quote(value.log))
 	if value.name != "" {
 		filters = append(filters, "ProviderName="+quote(value.name))
 	}
@@ -414,7 +425,7 @@ func windowsLogCommand(quote func(string) string, value spec) string {
 		filters = append(filters, fmt.Sprintf("StartTime=(Get-Date).AddSeconds(-%d)", seconds))
 	}
 	if len(filters) == 1 {
-		return fmt.Sprintf("Get-WinEvent -LogName %s -MaxEvents %d", quote(logName), value.lines)
+		return fmt.Sprintf("Get-WinEvent -LogName %s -MaxEvents %d", quote(value.log), value.lines)
 	}
 	return fmt.Sprintf("Get-WinEvent -FilterHashtable @{%s} -MaxEvents %d", strings.Join(filters, "; "), value.lines)
 }
