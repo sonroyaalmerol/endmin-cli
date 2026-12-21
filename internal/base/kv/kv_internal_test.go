@@ -1,9 +1,11 @@
 package kv
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -175,5 +177,92 @@ func TestSnapshotTieBreaksByBucketThenKey(t *testing.T) {
 	}
 	if got, want := index["a"]["a"].off, int64(recordPrefix("a", "a")); got != want {
 		t.Fatalf("first record offset = %d, want %d", got, want)
+	}
+}
+
+func TestDamageAnywhereKeepsWhatWasCommittedBeforeIt(t *testing.T) {
+	db := openTestDB(t)
+	putAll(t, db, map[string]string{"kept": "one"})
+	kept := db.committed
+	putAll(t, db, map[string]string{"kept": "two", "long": strings.Repeat("v", 3*copyBuffer)})
+	whole, err := os.ReadFile(db.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := int64(len(whole)) - 1
+	for _, at := range []int64{kept, kept + lenSize, kept + headerSize, kept + headerSize + 1, kept + headerSize + 4, kept + 40, kept + copyBuffer, last - 10, last} {
+		damaged := append([]byte(nil), whole...)
+		damaged[at] ^= 0xff
+		path := filepath.Join(t.TempDir(), "store.db")
+		if err := os.WriteFile(path, damaged, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := Open(path)
+		if err != nil {
+			t.Fatalf("damage at %d: %v", at, err)
+		}
+		if got := readAll(t, reopened); !maps.Equal(got, map[string]string{"kept": "one"}) {
+			t.Errorf("damage at %d leaves %d keys", at, len(got))
+		}
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func benchDB(b *testing.B) *DB {
+	b.Helper()
+	db, err := Open(filepath.Join(b.TempDir(), "store.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			b.Error(err)
+		}
+	})
+	value := make([]byte, 32<<10)
+	if err := db.Update(func(tx *Tx) error {
+		for i := range 512 {
+			if err := tx.Put("b", fmt.Sprintf("runs/%04d", i), value); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	return db
+}
+
+func BenchmarkOpen(b *testing.B) {
+	path := benchDB(b).path
+	for b.Loop() {
+		db, err := Open(path)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkCompact(b *testing.B) {
+	db := benchDB(b)
+	for b.Loop() {
+		if err := db.Compact(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkGet(b *testing.B) {
+	db := benchDB(b)
+	for b.Loop() {
+		if err := db.View(func(tx *Tx) error { tx.Get("b", "runs/0007"); return nil }); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

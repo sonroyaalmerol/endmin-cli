@@ -3,12 +3,13 @@
 package kv
 
 import (
+	"bufio"
 	"bytes"
-	"container/list"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,9 +20,9 @@ import (
 )
 
 const (
-	cacheEntries   = 256
-	compactSize    = int64(4) << 20
-	cacheSeparator = "\x00"
+	compactSize  = int64(4) << 20
+	keySeparator = "\x00"
+	copyBuffer   = 64 << 10
 )
 
 var (
@@ -38,7 +39,6 @@ type DB struct {
 	size      int64
 	live      int64
 	index     map[string]map[string]entry
-	cache     *lru
 	closed    bool
 }
 
@@ -46,7 +46,7 @@ func Open(path string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	db := &DB{path: path, cache: newLRU(cacheEntries)}
+	db := &DB{path: path}
 	unlock, err := fileio.Lock(path + ".lock")
 	if err != nil {
 		return nil, err
@@ -152,7 +152,6 @@ func (db *DB) Close() (err error) {
 	db.closed = true
 	db.index = nil
 	db.live = 0
-	db.cache.reset()
 	return db.file.Close()
 }
 
@@ -193,16 +192,14 @@ func (db *DB) reload(truncate bool) error {
 	if err != nil {
 		return errors.Join(err, file.Close())
 	}
-	data := make([]byte, info.Size())
-	if len(data) > 0 {
-		if _, err := file.ReadAt(data, 0); err != nil {
-			return errors.Join(err, file.Close())
-		}
-	}
-	db.index = make(map[string]map[string]entry)
-	db.live = 0
-	committed := db.scanRecords(data, 0, 0)
 	size := info.Size()
+	index, live := db.index, db.live
+	db.index, db.live = make(map[string]map[string]entry), 0
+	committed, err := db.scanRecords(file, 0, size)
+	if err != nil {
+		db.index, db.live = index, live
+		return errors.Join(err, file.Close())
+	}
 	if truncate && committed < size {
 		if err := file.Truncate(committed); err != nil {
 			return errors.Join(err, file.Close())
@@ -218,18 +215,15 @@ func (db *DB) reload(truncate bool) error {
 	db.ident = info
 	db.committed = committed
 	db.size = size
-	db.cache.reset()
 	return nil
 }
 
 func (db *DB) replay(size int64, truncate bool) error {
-	data := make([]byte, size-db.committed)
-	if len(data) > 0 {
-		if _, err := db.file.ReadAt(data, db.committed); err != nil {
-			return err
-		}
+	committed, err := db.scanRecords(db.file, db.committed, size)
+	if err != nil {
+		db.ident = nil // some of it is applied, so the next refresh reloads
+		return err
 	}
-	committed := db.scanRecords(data, db.committed, db.committed)
 	if truncate && committed < size {
 		if err := db.file.Truncate(committed); err != nil {
 			return err
@@ -238,15 +232,10 @@ func (db *DB) replay(size int64, truncate bool) error {
 	}
 	db.committed = committed
 	db.size = size
-	db.cache.reset()
 	return nil
 }
 
 func (db *DB) get(bucket, key string) ([]byte, bool, error) {
-	ident := cacheKey(bucket, key)
-	if value, ok := db.cache.get(ident); ok {
-		return bytes.Clone(value), true, nil
-	}
 	keys, ok := db.index[bucket]
 	if !ok {
 		return nil, false, nil
@@ -259,8 +248,7 @@ func (db *DB) get(bucket, key string) ([]byte, bool, error) {
 	if _, err := db.file.ReadAt(value, e.off); err != nil {
 		return nil, false, err
 	}
-	db.cache.put(ident, value)
-	return bytes.Clone(value), true, nil
+	return value, true, nil
 }
 
 func (db *DB) shouldCompact() bool {
@@ -270,81 +258,8 @@ func (db *DB) shouldCompact() bool {
 	return db.live*2 < db.committed
 }
 
-func cacheKey(bucket, key string) string {
-	return bucket + cacheSeparator + key
-}
-
-type cacheItem struct {
-	key   string
-	value []byte
-}
-
-type lru struct {
-	mu       sync.Mutex
-	capacity int
-	order    *list.List
-	items    map[string]*list.Element
-}
-
-func newLRU(capacity int) *lru {
-	return &lru{capacity: capacity, order: list.New(), items: make(map[string]*list.Element, capacity)}
-}
-
-func (c *lru) get(key string) ([]byte, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	el, ok := c.items[key]
-	if !ok {
-		return nil, false
-	}
-	c.order.MoveToFront(el)
-	item, ok := el.Value.(*cacheItem)
-	if !ok {
-		return nil, false
-	}
-	return item.value, true
-}
-
-func (c *lru) put(key string, value []byte) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if el, ok := c.items[key]; ok {
-		if item, ok := el.Value.(*cacheItem); ok {
-			item.value = value
-		}
-		c.order.MoveToFront(el)
-		return
-	}
-	c.items[key] = c.order.PushFront(&cacheItem{key: key, value: value})
-	if len(c.items) <= c.capacity {
-		return
-	}
-	old := c.order.Back()
-	if old == nil {
-		return
-	}
-	if item, ok := old.Value.(*cacheItem); ok {
-		delete(c.items, item.key)
-	}
-	c.order.Remove(old)
-}
-
-func (c *lru) remove(key string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	el, ok := c.items[key]
-	if !ok {
-		return
-	}
-	delete(c.items, key)
-	c.order.Remove(el)
-}
-
-func (c *lru) reset() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.order.Init()
-	c.items = make(map[string]*list.Element, c.capacity)
+func opKey(bucket, key string) string {
+	return bucket + keySeparator + key
 }
 
 func (db *DB) Compact() (err error) {
@@ -459,24 +374,33 @@ func (db *DB) snapshotFrom(file *os.File, readAt func([]byte, int64) (int, error
 		return strings.Compare(a.key, b.key)
 	})
 	index := make(map[string]map[string]entry, len(db.index))
-	buf := make([]byte, 0, max(db.live, 0)+int64(recordPrefix("", "")))
+	out := bufio.NewWriterSize(file, copyBuffer)
+	var prefix, value []byte
 	var offset int64
 	for _, rec := range records {
-		value := make([]byte, rec.entry.length)
+		value = slices.Grow(value[:0], rec.entry.length)[:rec.entry.length]
 		if _, err := readAt(value, rec.entry.off); err != nil {
 			return 0, nil, err
 		}
 		valueOff := offset + int64(recordPrefix(rec.bucket, rec.key))
-		buf = append(buf, encodeRecord(opPut, rec.bucket, rec.key, value)...)
+		prefix = appendPrefix(prefix[:0], opPut, rec.bucket, rec.key, value)
+		if _, err := out.Write(prefix); err != nil {
+			return 0, nil, err
+		}
+		if _, err := out.Write(value); err != nil {
+			return 0, nil, err
+		}
 		offset += int64(recordPrefix(rec.bucket, rec.key) + len(value))
 		if index[rec.bucket] == nil {
 			index[rec.bucket] = make(map[string]entry)
 		}
 		index[rec.bucket][rec.key] = entry{off: valueOff, length: len(value)}
 	}
-	buf = append(buf, encodeRecord(opCommit, "", "", nil)...)
+	if _, err := out.Write(appendPrefix(prefix[:0], opCommit, "", "", nil)); err != nil {
+		return 0, nil, err
+	}
 	offset += int64(recordPrefix("", ""))
-	if _, err := file.WriteAt(buf, 0); err != nil {
+	if err := out.Flush(); err != nil {
 		return 0, nil, err
 	}
 	if err := file.Truncate(offset); err != nil {
@@ -505,7 +429,6 @@ func (db *DB) install(size int64, index map[string]map[string]entry) error {
 	db.size = size
 	db.index = index
 	db.live = liveBytes(index)
-	db.cache.reset()
 	return nil
 }
 
@@ -543,7 +466,6 @@ type record struct {
 	op       byte
 	bucket   string
 	key      string
-	value    []byte
 	valueOff int64
 	valueLen int
 }
@@ -552,84 +474,133 @@ func recordPrefix(bucket, key string) int {
 	return headerSize + 1 + 2 + len(bucket) + 4 + len(key)
 }
 
-func encodeRecord(op byte, bucket, key string, value []byte) []byte {
-	payload := make([]byte, 0, minPayload+len(bucket)+len(key)+len(value))
-	payload = append(payload, op)
-	payload = binary.BigEndian.AppendUint16(payload, uint16(len(bucket)))
-	payload = append(payload, bucket...)
-	payload = binary.BigEndian.AppendUint32(payload, uint32(len(key)))
-	payload = append(payload, key...)
-	payload = append(payload, value...)
-	out := make([]byte, headerSize, headerSize+len(payload))
-	binary.BigEndian.PutUint32(out[:lenSize], uint32(crcSize+len(payload)))
-	binary.BigEndian.PutUint32(out[lenSize:headerSize], crc32.Checksum(payload, crcTable))
-	return append(out, payload...)
+// appendPrefix appends all of a record but its value, which goes right after it.
+func appendPrefix(dst []byte, op byte, bucket, key string, value []byte) []byte {
+	start := len(dst)
+	dst = append(dst, make([]byte, headerSize)...)
+	dst = append(dst, op)
+	dst = binary.BigEndian.AppendUint16(dst, uint16(len(bucket)))
+	dst = append(dst, bucket...)
+	dst = binary.BigEndian.AppendUint32(dst, uint32(len(key)))
+	dst = append(dst, key...)
+	header, payload := dst[start:start+headerSize], dst[start+headerSize:]
+	binary.BigEndian.PutUint32(header, uint32(crcSize+len(payload)+len(value)))
+	binary.BigEndian.PutUint32(header[lenSize:], crc32.Update(crc32.Checksum(payload, crcTable), crcTable, value))
+	return dst
 }
 
-func decodeRecord(data []byte, off int) (record, int, error) {
-	if off < 0 || len(data)-off < headerSize {
-		return record{}, 0, errCorrupt
-	}
-	length := int(binary.BigEndian.Uint32(data[off : off+lenSize]))
-	if length < crcSize+minPayload || length > len(data)-off-lenSize {
-		return record{}, 0, errCorrupt
-	}
-	body := data[off+lenSize : off+lenSize+length]
-	payload := body[crcSize:]
-	if crc32.Checksum(payload, crcTable) != binary.BigEndian.Uint32(body[:crcSize]) {
-		return record{}, 0, errCorrupt
-	}
-	if len(payload) < minPayload {
-		return record{}, 0, errCorrupt
-	}
-	bucketLen := int(binary.BigEndian.Uint16(payload[1:3]))
-	if len(payload) < 3+bucketLen+4 {
-		return record{}, 0, errCorrupt
-	}
-	bucket := string(payload[3 : 3+bucketLen])
-	keyOff := 3 + bucketLen
-	keyLen := int(binary.BigEndian.Uint32(payload[keyOff : keyOff+4]))
-	if len(payload) < keyOff+4+keyLen {
-		return record{}, 0, errCorrupt
-	}
-	key := string(payload[keyOff+4 : keyOff+4+keyLen])
-	value := payload[keyOff+4+keyLen:]
-	switch payload[0] {
-	case opPut, opDelete, opCommit:
-	default:
-		return record{}, 0, errCorrupt
-	}
-	return record{
-		op:       payload[0],
-		bucket:   bucket,
-		key:      key,
-		value:    value,
-		valueOff: int64(off + lenSize + crcSize + keyOff + 4 + keyLen),
-		valueLen: len(value),
-	}, off + lenSize + length, nil
+// scanner reads records one after another, never holding a value.
+type scanner struct {
+	in     *bufio.Reader
+	off    int64
+	end    int64
+	sum    uint32
+	left   int
+	head   []byte
+	bucket string
 }
 
-func (db *DB) scanRecords(data []byte, base, committed int64) int64 {
-	var pending []record
-	off := 0
-	for off < len(data) {
-		rec, next, err := decodeRecord(data, off)
+// take is the next n bytes of the record, valid until the next call.
+func (s *scanner) take(n int) ([]byte, error) {
+	if n > s.left {
+		return nil, errCorrupt
+	}
+	s.head = slices.Grow(s.head[:0], n)[:n]
+	if _, err := io.ReadFull(s.in, s.head); err != nil {
+		return nil, err
+	}
+	s.sum = crc32.Update(s.sum, crcTable, s.head)
+	s.left -= n
+	return s.head, nil
+}
+
+// skip checks the rest of the record without keeping it.
+func (s *scanner) skip() error {
+	for s.left > 0 {
+		part, err := s.in.Peek(min(s.left, s.in.Size()))
 		if err != nil {
+			return err
+		}
+		s.sum = crc32.Update(s.sum, crcTable, part)
+		s.left -= len(part)
+		if _, err := s.in.Discard(len(part)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *scanner) next() (record, error) {
+	if s.end-s.off < headerSize {
+		return record{}, errCorrupt
+	}
+	s.left = headerSize
+	header, err := s.take(headerSize)
+	if err != nil {
+		return record{}, err
+	}
+	length, sum := int64(binary.BigEndian.Uint32(header)), binary.BigEndian.Uint32(header[lenSize:])
+	if length < crcSize+minPayload || length > s.end-s.off-lenSize {
+		return record{}, errCorrupt
+	}
+	s.sum, s.left = 0, int(length-crcSize)
+	var rec record
+	part, err := s.take(1 + 2)
+	if err != nil {
+		return record{}, err
+	}
+	rec.op = part[0]
+	if part, err = s.take(int(binary.BigEndian.Uint16(part[1:]))); err != nil {
+		return record{}, err
+	}
+	if string(part) != s.bucket {
+		s.bucket = string(part)
+	}
+	rec.bucket = s.bucket
+	if part, err = s.take(4); err != nil {
+		return record{}, err
+	}
+	if part, err = s.take(int(binary.BigEndian.Uint32(part))); err != nil {
+		return record{}, err
+	}
+	rec.key = string(part)
+	rec.valueLen = s.left
+	s.off += lenSize + length
+	rec.valueOff = s.off - int64(s.left)
+	if err := s.skip(); err != nil {
+		return record{}, err
+	}
+	if s.sum != sum || rec.op < opPut || rec.op > opCommit {
+		return record{}, errCorrupt
+	}
+	return rec, nil
+}
+
+// scanRecords applies the transactions of file from one offset to another, and
+// is where the last whole one ends.
+func (db *DB) scanRecords(file io.ReaderAt, from, to int64) (int64, error) {
+	s := scanner{in: bufio.NewReaderSize(io.NewSectionReader(file, from, to-from), copyBuffer), off: from, end: to}
+	var pending []record
+	committed := from
+	for s.off < to {
+		rec, err := s.next()
+		if errors.Is(err, errCorrupt) {
 			break
 		}
-		if rec.op == opCommit {
-			for _, item := range pending {
-				db.apply(item)
-			}
-			pending = pending[:0]
-			committed = base + int64(next)
-		} else {
-			rec.valueOff += base
-			pending = append(pending, rec)
+		if err != nil {
+			return 0, err
 		}
-		off = next
+		if rec.op != opCommit {
+			pending = append(pending, rec)
+			continue
+		}
+		for _, item := range pending {
+			db.apply(item)
+		}
+		pending = pending[:0]
+		committed = s.off
 	}
-	return committed
+	return committed, nil
 }
 
 func (db *DB) apply(rec record) {
@@ -692,14 +663,13 @@ type Tx struct {
 type writeResult struct {
 	bucket  string
 	key     string
-	value   []byte
 	deleted bool
 	off     int64
 	length  int
 }
 
 func (tx *Tx) Get(bucket, key string) ([]byte, bool) {
-	if op, ok := tx.ops[cacheKey(bucket, key)]; ok {
+	if op, ok := tx.ops[opKey(bucket, key)]; ok {
 		if op.deleted {
 			return nil, false
 		}
@@ -720,7 +690,7 @@ func (tx *Tx) Put(bucket, key string, value []byte) error {
 	if err := checkKey(bucket, key, len(value)); err != nil {
 		return err
 	}
-	tx.ops[cacheKey(bucket, key)] = &txOp{bucket: bucket, key: key, value: bytes.Clone(value)}
+	tx.ops[opKey(bucket, key)] = &txOp{bucket: bucket, key: key, value: bytes.Clone(value)}
 	return nil
 }
 
@@ -731,7 +701,7 @@ func (tx *Tx) Delete(bucket, key string) error {
 	if err := checkKey(bucket, key, 0); err != nil {
 		return err
 	}
-	tx.ops[cacheKey(bucket, key)] = &txOp{bucket: bucket, key: key, deleted: true}
+	tx.ops[opKey(bucket, key)] = &txOp{bucket: bucket, key: key, deleted: true}
 	return nil
 }
 
@@ -757,6 +727,9 @@ func (tx *Tx) fail(err error) {
 	}
 }
 
+// Has says whether anything is stored in bucket, pending writes aside.
+func (tx *Tx) Has(bucket string) bool { return len(tx.db.index[bucket]) > 0 }
+
 // Keys returns a sorted snapshot including pending writes, without reading values.
 func (tx *Tx) Keys(bucket, prefix string) []string {
 	return tx.matchingKeys(bucket, func(k string) bool { return strings.HasPrefix(k, prefix) })
@@ -775,7 +748,7 @@ func (tx *Tx) matchingKeys(bucket string, matches func(string) bool) []string {
 			continue
 		}
 		if len(tx.ops) > 0 {
-			if op := tx.ops[cacheKey(bucket, key)]; op != nil && op.deleted {
+			if op := tx.ops[opKey(bucket, key)]; op != nil && op.deleted {
 				continue
 			}
 		}
@@ -820,27 +793,30 @@ func (db *DB) commit(tx *Tx) error {
 	slices.SortFunc(ops, compareOp)
 	base := db.committed
 	offset := base
-	var buf []byte
+	size := recordPrefix("", "")
+	for _, op := range ops {
+		size += recordPrefix(op.bucket, op.key) + len(op.value)
+	}
+	buf := make([]byte, 0, size)
 	results := make([]writeResult, 0, len(ops))
 	for _, op := range ops {
 		prefix := int64(recordPrefix(op.bucket, op.key))
 		if op.deleted {
-			buf = append(buf, encodeRecord(opDelete, op.bucket, op.key, nil)...)
+			buf = appendPrefix(buf, opDelete, op.bucket, op.key, nil)
 			results = append(results, writeResult{bucket: op.bucket, key: op.key, deleted: true})
 			offset += prefix
 			continue
 		}
-		buf = append(buf, encodeRecord(opPut, op.bucket, op.key, op.value)...)
+		buf = append(appendPrefix(buf, opPut, op.bucket, op.key, op.value), op.value...)
 		results = append(results, writeResult{
 			bucket: op.bucket,
 			key:    op.key,
-			value:  op.value,
 			off:    offset + prefix,
 			length: len(op.value),
 		})
 		offset += prefix + int64(len(op.value))
 	}
-	buf = append(buf, encodeRecord(opCommit, "", "", nil)...)
+	buf = appendPrefix(buf, opCommit, "", "", nil)
 	offset += int64(recordPrefix("", ""))
 	if _, err := db.file.WriteAt(buf, base); err != nil {
 		return err
@@ -854,7 +830,6 @@ func (db *DB) commit(tx *Tx) error {
 	for _, result := range results {
 		if result.deleted {
 			db.apply(record{op: opDelete, bucket: result.bucket, key: result.key})
-			db.cache.remove(cacheKey(result.bucket, result.key))
 			continue
 		}
 		db.apply(record{
@@ -864,7 +839,6 @@ func (db *DB) commit(tx *Tx) error {
 			valueOff: result.off,
 			valueLen: result.length,
 		})
-		db.cache.put(cacheKey(result.bucket, result.key), result.value)
 	}
 	db.committed = offset
 	db.size = offset
