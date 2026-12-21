@@ -65,12 +65,16 @@ var formats = [...]rule{
 	format("JSON web token", "jwt", "eyJ", `\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})`),
 	format("password hash", "password_hash", "$1$ $2 $5$ $6$ $7$ $y$ $gy$ $argon2 $scrypt$", `(\$(?:1|2[abxy]?|5|6|7|y|gy|argon2id?|scrypt)\$[A-Za-z0-9./+=,$-]{20,})`),
 	format("password in a URL", "url_password", "://", `\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@'"<>]*:([^\s/@'"<>]{3,})@`),
-	worded("authorization header", "authorization", "authorization", `(?i)\bauthorization\\?["']?\s*[:=]\s*\\?["']?(?:bearer|basic|token|digest)\s+([A-Za-z0-9._~+/=-]{8,})`),
+	worded("authorization header", headerName, "authorization", `(?i)\bauthorization\\?["']?\s*[:=]\s*\\?["']?(?:bearer|basic|token|digest)\s+([A-Za-z0-9._~+/=-]{8,})`),
 	worded("bearer token", "bearer_token", "bearer", `(?i)\bbearer\s+([A-Za-z0-9._~+/=-]{20,})`),
 	worded("password on a command line", "password", "--", `(?i)(?:^|\s)--(?:password|passwd|pass|token|secret|api-?key|auth-?token)(?:=|\s+)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s"'-][^\s"']{3,})`),
 	format("password on a command line", "password", "curl", `\bcurl\b[^\n]*\s(?:-u|--user)[ =]?["']?[^\s:"']+:([^\s"']{3,})`),
 	worded("netrc password", "netrc_password", "machine", `(?i)\bmachine\s+\S+\s+login\s+\S+\s+password\s+(\S{4,})`),
 }
+
+// headerName names what an authorization header holds. Tests and manuals put
+// words such as test-token there.
+const headerName = "authorization"
 
 // keyName is a name whose value is usually secret.
 const keyName = `[A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|master[_-]?key|auth[_-]?key|client-key-data|shared[_-]?key|psk|credential|connection[_-]?string)[A-Za-z0-9_.-]*`
@@ -91,7 +95,11 @@ var (
 	// a program reads the secret from.
 	envName    = regexp.MustCompile(`^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$`)
 	identifier = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)+$`)
-	dummy      = regexp.MustCompile(`(?i)example|placeholder|dummy|redacted|change[_-]?me|your[_-]|my[_-]?(?:secret|password|token|key)|^x{3,}|^\*+|^\.{3}|^<|\$\{|\{\{|\$\(|^\$[A-Za-z_]|^%[\w({]|^@|…|^\{[A-Z_]+|^_[A-Za-z_]+$|^[A-Za-z][\w.+-]*:\$[A-Za-z_]\w*$`)
+	dummy      = regexp.MustCompile(`(?i)example|placeholder|dummy|redacted|change[_-]?me|your[_-]|my[_-]?(?:secret|password|token|key)|^x{3,}|^\*+|^\.{3}|^<|^\\u003c|^&lt;|\$\{|\{\{|\$\(|^\$[A-Za-z_]|^%[\w({]|^@|…|^\{[A-Z_]+|^_[A-Za-z_]+$|^[A-Za-z][\w.+-]*:\$[A-Za-z_]\w*$`)
+	// wordPath is a path of words, such as staging/shop/env, and dashed is
+	// lower-case words joined by dashes, such as scoped-token.
+	wordPath = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)*(?:/(?:[a-z]+(?:-[a-z]+)*)?)+$`)
+	dashed   = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+$`)
 	// translation files are full of names such as passwordRequired whose
 	// values are words for people.
 	translation = regexp.MustCompile(`(?i)(?:^|[/\\\s])(?:locales?|i18n|l10n|lang|langs|languages|translations?|messages)[/\\]|\.(?:po|pot|xlf|xliff|arb|strings)\b`)
@@ -139,7 +147,7 @@ func Scan(source, text string) []Finding {
 	match := func(dst *[]Finding, r *rule, from, to int) {
 		for _, m := range r.pattern.FindAllStringSubmatchIndex(text[from:to], -1) {
 			start, end := trimQuotes(text, from+m[2], from+m[3])
-			if value := text[start:end]; !dummy.MatchString(value) && !plainWords[strings.ToLower(value)] && !envName.MatchString(value) {
+			if value := text[start:end]; !dummy.MatchString(value) && !plainWords[strings.ToLower(value)] && !envName.MatchString(value) && !wordPath.MatchString(value) && !(r.name == headerName && dashed.MatchString(value)) {
 				add(dst, start, end, r.kind, r.name)
 			}
 		}
@@ -236,6 +244,8 @@ func plausible(name, value string, isQuoted, code bool) bool {
 	case notSecretName.MatchString(name), plainWords[lower], dummy.MatchString(value), identifier.MatchString(value) && !hasDigit(value), envName.MatchString(value):
 		return false
 	case strings.HasPrefix(value, "/"), strings.HasPrefix(value, "./"), strings.HasPrefix(value, "~/"), strings.Contains(value, "://"):
+		return false
+	case !password && wordPath.MatchString(value):
 		return false
 	case strings.Contains(strings.TrimSpace(value), " ") && (!password || !mixed(value)):
 		return false // prose

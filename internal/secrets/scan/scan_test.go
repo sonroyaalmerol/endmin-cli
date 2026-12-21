@@ -38,6 +38,8 @@ func TestSecretsAreFound(t *testing.T) {
 		{"inside an error", "", "open password=tr0ub4dor: no such file", "tr0ub4dor"},
 		{"typed by a person", "your message", "the root password is opn-sense1, go ahead", "opn-sense1"},
 		{"header", "", "Authorization: Basic YWRtaW46aHVudGVyMg==", "YWRtaW46aHVudGVyMg=="},
+		{"a header in lower case with digits", "", "Authorization: Bearer abc-123-def", "abc-123-def"},
+		{"a password with a slash", "cat values.yaml", "password: moon/light\n", "moon/light"},
 		{"command line", "", "mysql --password=s3cr3t-x -h db", "s3cr3t-x"},
 		{"curl", "", "curl -s -u admin:opn-sense1 https://fw/api", "admin:opn-sense1"},
 		{"shadow", "", "root:$6$rounds=5000$saltsalt$" + strings.Repeat("aB3.", 21) + ":19000::", "$6$rounds=5000$saltsalt$" + strings.Repeat("aB3.", 21)},
@@ -70,6 +72,10 @@ func TestOrdinaryTextIsLeftAlone(t *testing.T) {
 		{"", "aws_secret_access_key: AWS_SECRET_ACCESS_KEY_V2\n"},
 		{"", "rclone config create pbs s3 --secret S3_SECRET_ACCESS_KEY --token=RCLONE_CONFIG_PBS_TOKEN\n"},
 		{"", "TS_SSH_ARGS+=(--auth-key=\"file:$TS_SSH_AUTH_KEY\")\nlines like `--auth-key=\"user:$VAR\"` in tool output"},
+		{"", "source-secret: staging/\nSOURCE_SECRET=staging/shop/\n"},
+		{"", "app login --token <token>\napp login --token \\u003ctoken\\u003e\n"},
+		{"", "app sync --secret staging/ --all\n"},
+		{"read_file auth_test.go", "req.Header.Set(\"X\", \"y\")\n// Authorization: Bearer test-token\n"},
 	} {
 		if got := values(tc.source, tc.text); len(got) > 0 {
 			t.Errorf("%q in %q: found %q", tc.text, tc.source, got)
