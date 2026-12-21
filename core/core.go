@@ -1394,8 +1394,17 @@ func (r *Run) keep() error {
 		return err
 	}
 	log.SetMeta(r.meta)
+	r.mu.Lock()
+	closed := r.closed
 	r.history.StartLog(log)
-	r.wg.Go(func() { r.flushing(log) })
+	if !closed {
+		r.wg.Go(func() { r.flushing(log) })
+	}
+	r.mu.Unlock()
+	if closed {
+		// The process ended while the run began: the next one goes on with it.
+		return errors.Join(ErrClosed, log.Close(&r.history, true))
+	}
 	return nil
 }
 
