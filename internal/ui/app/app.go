@@ -101,6 +101,9 @@ type modelState struct {
 	modelsErr     error
 	activeSession string
 	scopedName    string
+	// armedAt is when the user first asked to interrupt; a second ask soon
+	// after does it.
+	armedAt time.Time
 	// scopedReturn is where closing the saved models goes back to.
 	scopedReturn func() Cmd
 }
@@ -409,6 +412,11 @@ func (a *App) event(ev view.Event) Cmd {
 		if !a.working() {
 			return nil
 		}
+		if !a.interruptArmed() {
+			a.armedAt = a.currentTime()
+			return nil
+		}
+		a.armedAt = time.Time{}
 		return Sequence(a.clearQueueCmd(), a.abort())
 	case doUnqueue:
 		return a.clearQueueCmd()

@@ -129,7 +129,17 @@ func (a *App) notifyChange(doing []view.Node) {
 	}
 }
 
-const interruptLabel = "interrupt"
+const (
+	interruptLabel  = "interrupt"
+	interruptAgain  = "press esc again to interrupt"
+	interruptWindow = 3 * time.Second
+)
+
+// interruptArmed says the user asked to interrupt a moment ago, so asking
+// again does it.
+func (a *App) interruptArmed() bool {
+	return !a.armedAt.IsZero() && a.currentTime().Sub(a.armedAt) <= interruptWindow
+}
 
 func text(tone view.Tone, words string) view.Node {
 	return pages.Text(tone, words)
@@ -174,7 +184,7 @@ func (a *App) hotkeys() []chatlog.BlockRow {
 		{Label: "enter", Value: "send", Accent: true},
 		{Label: "alt+enter", Value: "send after the work that goes on", Accent: true},
 		{Label: "shift+enter", Value: "new line", Accent: true},
-		{Label: "esc", Value: interruptLabel, Accent: true},
+		{Label: "esc esc", Value: interruptLabel, Accent: true},
 	}
 	for _, key := range a.screenKeys() {
 		if key.Do != doInterrupt {
@@ -233,6 +243,9 @@ func (a *App) doingNodes() []view.Node {
 	}
 	if a.run != nil {
 		node.Actions = []view.Action{{Do: doInterrupt, Key: "esc", Label: interruptLabel}}
+		if a.interruptArmed() {
+			node.Detail, node.Actions[0].Label = interruptAgain, "interrupt now"
+		}
 	}
 	return []view.Node{node}
 }

@@ -814,3 +814,27 @@ func TestTheFootShowsTheStackAndTheLeases(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptingTakesEscTwice(t *testing.T) {
+	h := newHands(t, nil)
+	now := time.Now()
+	h.App.now = func() time.Time { return now }
+	h.write("go")
+	h.run.setActivity(core.Activity{Busy: true})
+	h.settle(nil)
+	aborts := func() int { _, _, _, _, n := h.run.recorded(); return n }
+	h.press("esc", "")
+	if aborts() != 0 {
+		t.Fatal("one esc interrupted the run")
+	}
+	h.sees(interruptAgain)
+	now = now.Add(interruptWindow + time.Second)
+	h.press("esc", "")
+	if aborts() != 0 {
+		t.Fatal("an esc long after the first interrupted the run")
+	}
+	h.press("esc", "")
+	if aborts() != 1 {
+		t.Fatalf("aborts = %d after esc twice, want 1", aborts())
+	}
+}
