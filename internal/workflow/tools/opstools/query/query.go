@@ -1,0 +1,306 @@
+// Package query runs jq-like expressions over JSON and YAML on the harness side for ops sessions.
+package query
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/itchyny/gojq"
+	yaml "go.yaml.in/yaml/v3"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/target"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
+)
+
+const Name = "ops_query"
+
+const (
+	formatAuto  = "auto"
+	formatJSON  = "json"
+	formatYAML  = "yaml"
+	decimalBase = 10
+	bitSize     = 64
+	minMaxLines = 10
+)
+
+func Tool(runner target.Runner) toolkit.Tool {
+	return toolkit.Tool{
+		Spec: adapter.ToolSpec{
+			Name:          Name,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         "Query JSON or YAML",
+			Description: "Run a jq expression over JSON or single or multi-document YAML on the harness side, so the target needs no jq or yq. " +
+				"Give exactly one source: input text, a file path on a target, or a read-only command on a target whose output is queried. " +
+				"Without slurp the query runs once per document; with slurp all documents form one array. Raw prints strings without JSON quotes.",
+			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{` +
+				`"query":{"type":"string","description":"jq expression, such as .items[].metadata.name"},` +
+				`"format":{"type":"string","enum":["auto","json","yaml"],"description":"Input format; default auto"},` +
+				`"input":{"type":"string","description":"JSON or YAML text to query"},` +
+				target.Schema + `,` +
+				`"path":{"type":"string","description":"File on the target to read"},` +
+				`"command":{"type":"string","description":"Read-only command on the target whose output is queried"},` +
+				`"raw":{"type":"boolean","description":"Print strings without JSON quotes"},` +
+				`"slurp":{"type":"boolean","description":"Read all documents as one array"},` +
+				`"max_lines":{"type":"integer","minimum":` + strconv.Itoa(minMaxLines) + `,"maximum":` + strconv.Itoa(toolkit.MaxLinesCeiling) + `,"description":"Output lines kept, default ` + strconv.Itoa(toolkit.DefaultMaxLines) + `"}}}`),
+		},
+		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
+			var args struct {
+				Query    string `json:"query"`
+				Format   string `json:"format"`
+				Input    string `json:"input"`
+				Target   string `json:"target"`
+				Path     string `json:"path"`
+				Command  string `json:"command"`
+				Raw      bool   `json:"raw"`
+				Slurp    bool   `json:"slurp"`
+				MaxLines int    `json:"max_lines"`
+			}
+			if err := toolkit.Decode(params, &args); err != nil {
+				return toolkit.Fail("%v", err), nil
+			}
+			if strings.TrimSpace(args.Query) == "" {
+				return toolkit.Fail("query is empty"), nil
+			}
+			hasInput := strings.TrimSpace(args.Input) != ""
+			hasPath := strings.TrimSpace(args.Path) != ""
+			hasCommand := strings.TrimSpace(args.Command) != ""
+			sources := 0
+			for _, set := range []bool{hasInput, hasPath, hasCommand} {
+				if set {
+					sources++
+				}
+			}
+			if sources != 1 {
+				return toolkit.Fail("give exactly one of input, path or command"), nil
+			}
+			format := args.Format
+			if format == "" {
+				format = formatAuto
+			}
+			if format != formatAuto && format != formatJSON && format != formatYAML {
+				return toolkit.Fail("format must be auto, json or yaml"), nil
+			}
+			parsed, err := gojq.Parse(args.Query)
+			if err != nil {
+				return toolkit.Fail("invalid query: %v", err), nil
+			}
+			var intro, text string
+			if hasInput {
+				text = args.Input
+			} else {
+				if strings.TrimSpace(args.Target) == "" {
+					return toolkit.Fail("target is needed with path or command"), nil
+				}
+				text, intro, err = runner.ReadSource(ctx, args.Target, args.Path, args.Command)
+				if err != nil {
+					if ctx.Err() != nil {
+						return adapter.ToolResult{}, ctx.Err()
+					}
+					return toolkit.Fail("%s%v", intro, err), nil
+				}
+			}
+			values, err := decodeDocuments(text, format)
+			if err != nil {
+				return toolkit.Fail("%s%v", intro, err), nil
+			}
+			if len(values) == 0 {
+				return toolkit.Fail("%sno JSON or YAML documents to query", intro), nil
+			}
+			inputs := values
+			if args.Slurp {
+				inputs = []any{values}
+			}
+			var out []string
+			for _, input := range inputs {
+				produced, err := runQuery(ctx, parsed, input)
+				if err != nil {
+					if ctx.Err() != nil {
+						return adapter.ToolResult{}, ctx.Err()
+					}
+					return toolkit.Fail("%s%v", intro, err), nil
+				}
+				for _, value := range produced {
+					line, err := formatResult(value, args.Raw)
+					if err != nil {
+						return toolkit.Fail("%s%v", intro, err), nil
+					}
+					out = append(out, line)
+				}
+			}
+			resultText := strings.Join(out, "\n")
+			if resultText == "" {
+				resultText = "no output"
+			}
+			return adapter.ToolResult{Text: intro + toolkit.Compact(resultText, args.MaxLines)}, nil
+		},
+	}
+}
+
+func runQuery(ctx context.Context, parsed *gojq.Query, input any) ([]any, error) {
+	var values []any
+	iter := parsed.RunWithContext(ctx, input)
+	for {
+		value, ok := iter.Next()
+		if !ok {
+			break
+		}
+		if err, ok := value.(error); ok {
+			return nil, fmt.Errorf("query: %w", err)
+		}
+		values = append(values, value)
+	}
+	return values, nil
+}
+
+func formatResult(value any, raw bool) (string, error) {
+	if raw {
+		if text, ok := value.(string); ok {
+			return text, nil
+		}
+	}
+	encoded, err := gojq.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+func decodeDocuments(text, format string) ([]any, error) {
+	if format == formatAuto && detectFormat(text) == formatJSON {
+		if values, err := decodeJSON(text); err == nil {
+			return values, nil
+		}
+	}
+	if format == formatJSON {
+		return decodeJSON(text)
+	}
+	return decodeYAML(text)
+}
+
+func detectFormat(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		return formatJSON
+	}
+	return formatYAML
+}
+
+func decodeJSON(text string) ([]any, error) {
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	var values []any
+	for {
+		var value any
+		err := decoder.Decode(&value)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON: %w", err)
+		}
+		values = append(values, normalize(value))
+	}
+	return values, nil
+}
+
+func decodeYAML(text string) ([]any, error) {
+	decoder := yaml.NewDecoder(strings.NewReader(text))
+	var values []any
+	for {
+		var value any
+		err := decoder.Decode(&value)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("invalid YAML: %w", err)
+		}
+		if value == nil {
+			continue
+		}
+		values = append(values, normalize(value))
+	}
+	return values, nil
+}
+
+func normalize(value any) any {
+	switch v := value.(type) {
+	case nil, bool, string:
+		return v
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = normalize(item)
+		}
+		return out
+	case map[any]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			name, ok := key.(string)
+			if !ok {
+				name = fmt.Sprint(key)
+			}
+			out[name] = normalize(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = normalize(item)
+		}
+		return out
+	case json.Number:
+		if n, err := strconv.ParseInt(string(v), decimalBase, bitSize); err == nil && int64(int(n)) == n {
+			return int(n)
+		}
+		if f, err := strconv.ParseFloat(string(v), bitSize); err == nil {
+			return f
+		}
+		return string(v)
+	case int:
+		return v
+	case int8:
+		return int(v)
+	case int16:
+		return int(v)
+	case int32:
+		return int(v)
+	case int64:
+		if int64(int(v)) == v {
+			return int(v)
+		}
+		return float64(v)
+	case uint:
+		if uint64(v) <= uint64(math.MaxInt) {
+			return int(v)
+		}
+		return float64(v)
+	case uint8:
+		return int(v)
+	case uint16:
+		return int(v)
+	case uint32:
+		return int(v)
+	case uint64:
+		if v <= uint64(math.MaxInt) {
+			return int(v)
+		}
+		return float64(v)
+	case float32:
+		return float64(v)
+	case float64:
+		return v
+	case time.Time:
+		return v.Format(time.RFC3339)
+	default:
+		return fmt.Sprint(v)
+	}
+}
