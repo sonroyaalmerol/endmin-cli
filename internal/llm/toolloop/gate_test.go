@@ -89,3 +89,18 @@ func TestAToolThatReturnsImagesIsGatedToo(t *testing.T) {
 		t.Fatalf("Call = %q, %d images, %v", text, len(images), err)
 	}
 }
+
+func TestAnEditThatOnlySwapsAPlaceholderSaysTheFileIsRight(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.env"), []byte("KEY=s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gate := modelio.NewGate(hider{})
+	_, err := toolloop.RestoreArgs(gate, root, toolloop.EditFileToolName, json.RawMessage(`{"path":"a.env","old":"KEY={{secret:x}}","new":"KEY=s3cret"}`))
+	if err == nil || !strings.Contains(err.Error(), "right as it is") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := toolloop.RestoreArgs(gate, root, toolloop.EditFileToolName, json.RawMessage(`{"path":"a.env","old":"KEY={{secret:x}}","new":"NAME={{secret:x}}"}`)); err != nil {
+		t.Fatal(err)
+	}
+}

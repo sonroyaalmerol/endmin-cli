@@ -99,8 +99,15 @@ func RestoreArgs(gate *modelio.Gate, root, name string, args json.RawMessage) (j
 		}
 		values[field] = restored
 	}
+	if before, after := values["old"], values["new"]; name != WriteToolName && before != nil && before == after {
+		return nil, errAlreadyThere
+	}
 	return json.Marshal(values)
 }
+
+// errAlreadyThere is for an edit that only swaps a placeholder for the text it
+// stands for, which a model takes for a mistake in the file.
+var errAlreadyThere = errors.New("nothing to change: a {{secret:name}} placeholder is only how you are shown text that the file holds, so old and new are the same text there. The file is right as it is. Go on with the next step")
 
 // CallSource names a tool call for the user: "read_file config/.env".
 func CallSource(name string, args json.RawMessage) string {
