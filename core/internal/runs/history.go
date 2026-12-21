@@ -96,18 +96,28 @@ type keptLog struct {
 
 func (h *History) Attach(bus *pubsub.Bus[Event]) ([]Event, *pubsub.Subscription[Event]) {
 	kept, tail, sub := h.attach(bus)
+	return h.replay(kept, tail), sub
+}
+
+// Replay is everything the run published, as Attach hands it over.
+func (h *History) Replay() []Event {
+	kept, tail, _ := h.attach(nil)
+	return h.replay(kept, tail)
+}
+
+func (h *History) replay(kept keptLog, tail []Event) []Event {
 	if kept.dir == "" {
-		return tail, sub
+		return tail
 	}
 	events, err := replayKept(kept, tail)
 	if err != nil && h.logger() != nil {
 		h.logger().Warn("core: replay a kept run", "dir", kept.dir, "error", err)
 	}
-	return events, sub
+	return events
 }
 
 // attach takes what is kept and what is not yet, with no flush between, and
-// subscribes before any later event is published.
+// subscribes, when there is a bus, before any later event is published.
 func (h *History) attach(bus *pubsub.Bus[Event]) (keptLog, []Event, *pubsub.Subscription[Event]) {
 	for {
 		h.mu.Lock()
@@ -139,7 +149,10 @@ func (h *History) attach(bus *pubsub.Bus[Event]) (keptLog, []Event, *pubsub.Subs
 				tail[len(tail)-1].Data = agent.TextChunk{Content: acp.TextBlock(string(h.stretch))}
 			}
 		}
-		sub := bus.SubscribeStream()
+		var sub *pubsub.Subscription[Event]
+		if bus != nil {
+			sub = bus.SubscribeStream()
+		}
 		h.mu.Unlock()
 		if log != nil {
 			log.mu.Unlock()
