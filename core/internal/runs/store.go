@@ -77,6 +77,8 @@ type RunLog struct {
 	logger *slog.Logger
 	mu     sync.Mutex
 	file   *os.File
+	// size is how much of the file holds flushed events.
+	size   int64
 	meta   []byte
 	metaFn func() Meta
 	live   bool
@@ -84,7 +86,8 @@ type RunLog struct {
 }
 
 type HistoryRead struct {
-	Events     []Event
+	Dir        string
+	Size       int64
 	Seq        uint64
 	LastActive time.Time
 }
@@ -125,7 +128,11 @@ func OpenLogAt(dir, id, pin string, logger *slog.Logger) (*RunLog, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &RunLog{dir: dir, id: id, pin: pin, logger: logger, file: file, live: true, stop: make(chan struct{})}, nil
+	info, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return &RunLog{dir: dir, id: id, pin: pin, logger: logger, file: file, size: info.Size(), live: true, stop: make(chan struct{})}, nil
 }
 
 func (l *RunLog) Dir() string {
@@ -168,7 +175,9 @@ func (l *RunLog) Flush(h *History, live bool) error {
 		buf = append(buf, data...)
 	}
 	if len(buf) > 0 {
-		if _, err := l.file.Write(buf); err != nil {
+		n, err := l.file.Write(buf)
+		l.size += int64(n)
+		if err != nil {
 			return err
 		}
 	}
@@ -237,47 +246,49 @@ func ReadEvents(dir string) (HistoryRead, error) {
 	return ReadEventsWith(dir, nil)
 }
 
-// ReadEventsWith observes events during the original scan, before the
-// replay window can evict early messages in a tool-heavy run.
+// ReadEventsWith reads what a run kept, handing each event to observe.
 func ReadEventsWith(dir string, observe func(Event)) (HistoryRead, error) {
-	file, err := os.Open(filepath.Join(dir, eventsFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return HistoryRead{}, nil
+	out := HistoryRead{Dir: dir}
+	if info, err := os.Stat(filepath.Join(dir, eventsFile)); err == nil {
+		out.Size = info.Size()
 	}
-	if err != nil {
-		return HistoryRead{}, err
-	}
-	defer func() {
-		if closeErr := file.Close(); closeErr != nil {
-			return
-		}
-	}()
-	dec := cbor.NewDecoder(bufio.NewReader(file))
-	var out HistoryRead
-	var window eventWindow
-	for {
-		var kept storedEvent
-		if err := dec.Decode(&kept); err != nil {
-			out.Events = window.events
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				return out, nil
-			}
-			return out, err
-		}
-		event := Event{RunID: kept.RunID, Type: kept.Type, SessionID: kept.SessionID, Time: kept.Time, Seq: kept.Seq}
-		if len(kept.Data) > 0 {
-			event.Data = kept.Data
-		}
-		if event.Seq > out.Seq {
-			out.Seq = event.Seq
-		}
+	err := readEvents(dir, out.Size, func(event Event) {
+		out.Seq = max(out.Seq, event.Seq)
 		if startsActivity(event.Type) {
 			out.LastActive = event.Time
 		}
 		if observe != nil {
 			observe(event)
 		}
-		window.push(event)
+	})
+	return out, err
+}
+
+// readEvents decodes the first size bytes of a run's events. A torn last
+// event, cut by a crash mid-write, ends them.
+func readEvents(dir string, size int64, each func(Event)) (err error) {
+	file, err := os.Open(filepath.Join(dir, eventsFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	dec := cbor.NewDecoder(bufio.NewReader(io.LimitReader(file, size)))
+	for {
+		var kept storedEvent
+		if err := dec.Decode(&kept); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return nil
+			}
+			return err
+		}
+		event := Event{RunID: kept.RunID, Type: kept.Type, SessionID: kept.SessionID, Time: kept.Time, Seq: kept.Seq}
+		if len(kept.Data) > 0 {
+			event.Data = kept.Data
+		}
+		each(event)
 	}
 }
 

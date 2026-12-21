@@ -141,43 +141,6 @@ func TestHistoryReleasesWholePrefixWhenMostEventsAreDropped(t *testing.T) {
 	}
 }
 
-func TestRestoredHistoryKeepsTheSameTailAsLiveHistory(t *testing.T) {
-	dir := t.TempDir()
-	total := 3 * historyMaxEvents
-	var file bytes.Buffer
-	var live History
-	for i := 1; i <= total; i++ {
-		event := Event{RunID: "r", Type: "note", Time: time.Unix(int64(i), 0).UTC(), Seq: uint64(i)}
-		live.record(event)
-		data, err := cbor.Marshal(storedEvent{RunID: event.RunID, Type: event.Type, Time: event.Time, Seq: event.Seq})
-		if err != nil {
-			t.Fatal(err)
-		}
-		file.Write(data)
-	}
-	if err := os.WriteFile(filepath.Join(dir, eventsFile), file.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := ReadEvents(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(live.events) != historyMaxEvents {
-		t.Fatalf("live history len = %d, want %d before comparing tails", len(live.events), historyMaxEvents)
-	}
-	if len(restored.Events) != len(live.events) {
-		t.Fatalf("restored history len = %d, want %d", len(restored.Events), len(live.events))
-	}
-	for i := range live.events {
-		if want := uint64(total - historyMaxEvents + i + 1); live.events[i].Seq != want {
-			t.Fatalf("live event %d seq = %d, want %d", i, live.events[i].Seq, want)
-		}
-		if restored.Events[i].Seq != live.events[i].Seq {
-			t.Fatalf("restored event %d seq = %d, want %d", i, restored.Events[i].Seq, live.events[i].Seq)
-		}
-	}
-}
-
 func TestLiveActivitySurvivesHistoryTrimming(t *testing.T) {
 	worked := time.Date(2026, 12, 17, 20, 12, 0, 0, time.UTC)
 	var live History
@@ -194,7 +157,7 @@ func TestLiveActivitySurvivesHistoryTrimming(t *testing.T) {
 	}
 }
 
-func TestRestoredActivityAndSeqSurviveDiskTrimming(t *testing.T) {
+func TestRestoredActivityAndSeqComeFromTheWholeLog(t *testing.T) {
 	worked := time.Date(2026, 12, 17, 20, 12, 0, 0, time.UTC)
 	dir := t.TempDir()
 	var file bytes.Buffer
@@ -217,9 +180,6 @@ func TestRestoredActivityAndSeqSurviveDiskTrimming(t *testing.T) {
 	read, err := ReadEvents(dir)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(read.Events) != historyMaxEvents {
-		t.Fatalf("restored history len = %d, want %d so old activity was trimmed", len(read.Events), historyMaxEvents)
 	}
 	if read.Seq != uint64(total) {
 		t.Fatalf("restored seq = %d, want %d", read.Seq, total)

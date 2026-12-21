@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -71,6 +72,9 @@ type Widget struct {
 	Lines []string `json:"lines"`
 }
 
+// History holds what a run published for a client that attaches. A kept run
+// replays its log, which is whole; the window only serves a run that is not
+// kept.
 type History struct {
 	mu sync.Mutex
 	eventWindow
@@ -78,19 +82,92 @@ type History struct {
 	seq        uint64
 	lastActive time.Time
 	log        *RunLog
-	pending    []Event
-	unkept     []Event
-	metaDirty  bool
+	// seeded is the log a restored run was read from, until it opens its own.
+	seeded    keptLog
+	pending   []Event
+	unkept    []Event
+	metaDirty bool
+}
+
+type keptLog struct {
+	dir  string
+	size int64
 }
 
 func (h *History) Attach(bus *pubsub.Bus[Event]) ([]Event, *pubsub.Subscription[Event]) {
+	kept, tail, sub := h.attach(bus)
+	if kept.dir == "" {
+		return tail, sub
+	}
+	events, err := replayKept(kept, tail)
+	if err != nil && h.logger() != nil {
+		h.logger().Warn("core: replay a kept run", "dir", kept.dir, "error", err)
+	}
+	return events, sub
+}
+
+// attach takes what is kept and what is not yet, with no flush between, and
+// subscribes before any later event is published.
+func (h *History) attach(bus *pubsub.Bus[Event]) (keptLog, []Event, *pubsub.Subscription[Event]) {
+	for {
+		h.mu.Lock()
+		log := h.log
+		h.mu.Unlock()
+		if log != nil {
+			log.mu.Lock()
+		}
+		h.mu.Lock()
+		if h.log != log {
+			h.mu.Unlock()
+			if log != nil {
+				log.mu.Unlock()
+			}
+			continue
+		}
+		var kept keptLog
+		var tail []Event
+		switch {
+		case log != nil:
+			kept = keptLog{dir: log.dir, size: log.size}
+			tail = slices.Clone(h.pending)
+		case h.seeded.dir != "":
+			kept = h.seeded
+			tail = slices.Clone(h.unkept)
+		default:
+			tail = slices.Clone(h.events)
+			if len(h.stretch) > 0 {
+				tail[len(tail)-1].Data = agent.TextChunk{Content: acp.TextBlock(string(h.stretch))}
+			}
+		}
+		sub := bus.SubscribeStream()
+		h.mu.Unlock()
+		if log != nil {
+			log.mu.Unlock()
+		}
+		return kept, tail, sub
+	}
+}
+
+func (h *History) logger() *slog.Logger {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	events := append([]Event(nil), h.events...)
-	if len(h.stretch) > 0 {
-		events[len(events)-1].Data = agent.TextChunk{Content: acp.TextBlock(string(h.stretch))}
+	if h.log == nil {
+		return nil
 	}
-	return events, bus.SubscribeStream()
+	return h.log.logger
+}
+
+// replayKept reads a kept log up to size and follows it with tail, joining
+// streamed text as live history does.
+func replayKept(kept keptLog, tail []Event) ([]Event, error) {
+	var whole History
+	whole.whole = true
+	err := readEvents(kept.dir, kept.size, whole.recordLocked)
+	for _, event := range tail {
+		whole.recordLocked(event)
+	}
+	whole.closeStretchLocked()
+	return whole.events, err
 }
 
 func (h *History) Publish(event Event, bus *pubsub.Bus[Event], keepUnkept bool) {
@@ -99,7 +176,11 @@ func (h *History) Publish(event Event, bus *pubsub.Bus[Event], keepUnkept bool) 
 	h.seq++
 	event.Seq = h.seq
 	if kept, ok := replayed(event); ok {
-		h.recordLocked(kept)
+		if h.log == nil && h.seeded.dir == "" {
+			h.recordLocked(kept)
+		} else if startsActivity(kept.Type) {
+			h.lastActive = kept.Time
+		}
 		if h.log != nil {
 			h.pending = append(h.pending, kept)
 		} else if keepUnkept {
@@ -124,9 +205,7 @@ func (h *History) Seed(read HistoryRead) {
 	if read.Seq > h.seq {
 		h.seq = read.Seq
 	}
-	for _, event := range read.Events {
-		h.recordLocked(event)
-	}
+	h.seeded = keptLog{dir: read.Dir, size: read.Size}
 	if !read.LastActive.IsZero() {
 		h.lastActive = read.LastActive
 	}
@@ -138,6 +217,9 @@ func (h *History) StartLog(log *RunLog) {
 	h.pending = h.unkept
 	h.unkept = nil
 	h.log = log
+	h.seeded = keptLog{}
+	h.eventWindow = eventWindow{}
+	h.stretch = nil
 	h.metaDirty = true
 }
 
@@ -243,10 +325,8 @@ type eventWindow struct {
 	events  []Event
 	storage []Event
 	bytes   int
-	// settled is how many of the oldest events hold no progress, so a sweep
-	// starts after them.
-	settled int
-	drop    []bool
+	// whole keeps every event, for a replay that is handed over at once.
+	whole bool
 }
 
 func (w *eventWindow) push(event Event) {
@@ -266,105 +346,20 @@ func (w *eventWindow) push(event Event) {
 	w.trim()
 }
 
-func (w *eventWindow) over() bool {
-	return len(w.events) > historyMaxEvents || w.bytes > historyMaxBytes
-}
-
 func (w *eventWindow) trim() {
-	before := len(w.events)
-	if w.over() {
-		w.sweep()
+	if w.whole {
+		return
 	}
-	for len(w.events) > 1 && w.over() {
+	before := len(w.events)
+	for len(w.events) > 1 && (len(w.events) > historyMaxEvents || w.bytes > historyMaxBytes) {
 		w.bytes -= eventBytes(w.events[0])
 		w.events[0] = Event{}
 		w.events = w.events[1:]
-		w.settled = max(w.settled-1, 0)
 	}
 	if before-len(w.events) > len(w.events) {
 		w.events = slices.Clone(w.events)
 		w.storage = w.events[:cap(w.events)]
 	}
-}
-
-// snapshots are events that each tell a whole state, so a later one makes
-// the earlier ones moot.
-var snapshots = [...]string{"session_status", "usage", "cache_state", "queue_update"}
-
-// sweep drops the progress of finished steps, and snapshots a later one
-// replaces, from all but the newest quarter of the window, so that a
-// tool-heavy run evicts them before it evicts what was said.
-func (w *eventWindow) sweep() {
-	end := len(w.events) - len(w.events)/4
-	if end-w.settled <= len(w.events)/8 {
-		return
-	}
-	var later [len(snapshots)]bool
-	for _, event := range w.events[end:] {
-		if i := slices.Index(snapshots[:], event.Type); i >= 0 {
-			later[i] = true
-		}
-	}
-	w.drop = slices.Grow(w.drop[:0], end-w.settled)[:end-w.settled]
-	drop := w.drop
-	for i := end - 1; i >= w.settled; i-- {
-		event := w.events[i]
-		if j := slices.Index(snapshots[:], event.Type); j >= 0 {
-			drop[i-w.settled] = later[j]
-			later[j] = true
-			continue
-		}
-		drop[i-w.settled] = progress(event)
-	}
-	kept := w.events[:w.settled]
-	for i, event := range w.events[w.settled:end] {
-		if drop[i] {
-			w.bytes -= eventBytes(event)
-			continue
-		}
-		kept = append(kept, event)
-	}
-	tail := copy(w.events[len(kept):], w.events[end:])
-	clear(w.events[len(kept)+tail:])
-	w.events = w.events[:len(kept)+tail]
-	w.settled = len(kept)
-}
-
-// progress is an event that only shows a step underway: a worker's tool
-// call, or a tool call not yet finished. Its outcome comes in a later event.
-func progress(event Event) bool {
-	switch event.Type {
-	case "worker_activity":
-		switch data := event.Data.(type) {
-		case worker.Activity:
-			return !data.Done
-		case cbor.Raw:
-			done, _, ok := storedState(data)
-			return ok && !done
-		}
-	case string(agent.EventToolCallUpdate):
-		var status string
-		switch data := event.Data.(type) {
-		case acp.ToolCallUpdate:
-			status = data.Status
-		case cbor.Raw:
-			_, status, _ = storedState(data)
-		}
-		return status == acp.ToolStatusPending || status == acp.ToolStatusInProgress
-	}
-	return false
-}
-
-// storedState reads whether a stored event's step is done, and its status.
-func storedState(data cbor.Raw) (done bool, status string, ok bool) {
-	var state struct {
-		Done   bool   `json:"done"`
-		Status string `json:"status"`
-	}
-	if cbor.Unmarshal(data, &state) != nil {
-		return false, "", false
-	}
-	return state.Done, state.Status, true
 }
 
 func eventBytes(event Event) int {
