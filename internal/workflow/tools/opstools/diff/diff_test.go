@@ -24,10 +24,10 @@ import (
 const testTimeout = 5 * time.Second
 
 func toolOver(host *targets.Host) toolkit.Tool {
-	return diff.Tool(runnerOver(host, false))
+	return diff.Tool(runnerOver(host, nil))
 }
 
-func runnerOver(host *targets.Host, introduce bool) target.Runner {
+func runnerOver(host *targets.Host, intro func(name, summary string) string) target.Runner {
 	exec := targets.Executor(host, targets.NewVault(nil))
 	var mu sync.Mutex
 	introduced := map[string]bool{}
@@ -42,7 +42,7 @@ func runnerOver(host *targets.Host, introduce bool) target.Runner {
 			if err != nil {
 				return remote.Target{}, remote.Profile{}, "", err
 			}
-			if !introduce {
+			if intro == nil {
 				return parsed, profile, "", nil
 			}
 			mu.Lock()
@@ -51,7 +51,7 @@ func runnerOver(host *targets.Host, introduce bool) target.Runner {
 				return parsed, profile, "", nil
 			}
 			introduced[parsed.String()] = true
-			return parsed, profile, "Target " + profile.Summary() + "\n\n", nil
+			return parsed, profile, intro(name, profile.Summary()), nil
 		},
 		Check: func(dialect remote.Dialect, command string) error {
 			return shell.ReadOnly(shell.Dialect(dialect), command)
@@ -92,7 +92,7 @@ func TestDiffFilesAcrossTargetsShowsUnifiedHunks(t *testing.T) {
 	if result.IsError || result.Text != want {
 		t.Fatalf("result = %+v, want:\n%s", result, want)
 	}
-	if !host.Ran("head -c 1048576 -- '/etc/left.conf'") || !host.Ran("head -c 1048576 -- '/etc/right.conf'") {
+	if !host.Ran("head -c 1048577 -- '/etc/left.conf'") || !host.Ran("head -c 1048577 -- '/etc/right.conf'") {
 		t.Fatalf("commands = %v", host.Commands())
 	}
 	if !calledHost(host, "web-1") || !calledHost(host, "web-2") {
@@ -418,7 +418,7 @@ func TestDiffPrecedesResultWithTargetIntroduction(t *testing.T) {
 		}
 		return command.Result{Stdout: "b\n"}
 	}}
-	result := call(t, diff.Tool(runnerOver(host, true)), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"}}`)
+	result := call(t, diff.Tool(runnerOver(host, func(_, summary string) string { return "Target " + summary + "\n\n" })), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"}}`)
 	if result.IsError || !strings.HasPrefix(result.Text, "Target local: ") || strings.Count(result.Text, "Target local") != 1 || !strings.Contains(result.Text, "-a\n+b") {
 		t.Fatalf("result = %+v, want one target introduction before the diff", result)
 	}
@@ -431,7 +431,7 @@ func TestDiffPrecedesErrorWithTargetIntroduction(t *testing.T) {
 		}
 		return command.Result{Stdout: "b\n"}
 	}}
-	result := call(t, diff.Tool(runnerOver(host, true)), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"}}`)
+	result := call(t, diff.Tool(runnerOver(host, func(_, summary string) string { return "Target " + summary + "\n\n" })), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"}}`)
 	if !result.IsError || !strings.HasPrefix(result.Text, "Target local: ") || strings.Count(result.Text, "Target local") != 1 || !strings.Contains(result.Text, "left:") {
 		t.Fatalf("result = %+v, want one target introduction before the error", result)
 	}
@@ -446,5 +446,220 @@ func TestDiffReturnsContextErrorWhenCancelled(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run error = %v, want context.Canceled", err)
+	}
+}
+
+func hostWithSides(left, right string) *targets.Host {
+	return &targets.Host{Respond: func(script string) command.Result {
+		if strings.Contains(script, "/etc/left") {
+			return command.Result{Stdout: left}
+		}
+		return command.Result{Stdout: right}
+	}}
+}
+
+type runOutcome struct {
+	result adapter.ToolResult
+	err    error
+}
+
+func runWithin(t *testing.T, tool toolkit.Tool, params string) runOutcome {
+	t.Helper()
+	done := make(chan runOutcome, 1)
+	go func() {
+		result, err := tool.Run(t.Context(), json.RawMessage(params), nil)
+		done <- runOutcome{result: result, err: err}
+	}()
+	select {
+	case out := <-done:
+		return out
+	case <-time.After(testTimeout):
+		t.Fatal("diff did not finish")
+		return runOutcome{}
+	}
+}
+
+func TestDiffCancelsRightSideWhenLeftFails(t *testing.T) {
+	canceled := make(chan struct{})
+	runner := target.Runner{
+		Resolve: func(ctx context.Context, name string) (remote.Target, remote.Profile, string, error) {
+			if name == "failing" {
+				return remote.Target{}, remote.Profile{}, "", errors.New("left exploded")
+			}
+			<-ctx.Done()
+			close(canceled)
+			return remote.Target{}, remote.Profile{}, "", ctx.Err()
+		},
+	}
+	out := runWithin(t, diff.Tool(runner), `{"left":{"target":"failing","path":"/etc/left"},"right":{"target":"waiting","path":"/etc/right"}}`)
+	if out.err != nil {
+		t.Fatal(out.err)
+	}
+	if !out.result.IsError || !strings.HasPrefix(out.result.Text, "left: left exploded") || strings.Contains(out.result.Text, "context canceled") {
+		t.Fatalf("result = %+v, want the left error without the canceled sibling", out.result)
+	}
+	select {
+	case <-canceled:
+	default:
+		t.Fatal("the right side was not canceled")
+	}
+}
+
+func TestDiffCancelsLeftSideWhenRightFails(t *testing.T) {
+	canceled := make(chan struct{})
+	runner := target.Runner{
+		Resolve: func(ctx context.Context, name string) (remote.Target, remote.Profile, string, error) {
+			if name == "failing" {
+				return remote.Target{}, remote.Profile{}, "", errors.New("right exploded")
+			}
+			<-ctx.Done()
+			close(canceled)
+			return remote.Target{}, remote.Profile{}, "", ctx.Err()
+		},
+	}
+	out := runWithin(t, diff.Tool(runner), `{"left":{"target":"waiting","path":"/etc/left"},"right":{"target":"failing","path":"/etc/right"}}`)
+	if out.err != nil {
+		t.Fatal(out.err)
+	}
+	if !out.result.IsError || !strings.HasPrefix(out.result.Text, "right: right exploded") || strings.Contains(out.result.Text, "context canceled") {
+		t.Fatalf("result = %+v, want the right error without the canceled sibling", out.result)
+	}
+	select {
+	case <-canceled:
+	default:
+		t.Fatal("the left side was not canceled")
+	}
+}
+
+func TestDiffShowsIdenticalTargetIntroOnce(t *testing.T) {
+	const intro = "Target local: linux\n\n"
+	host := hostWithSides("a\n", "b\n")
+	runner := runnerOver(host, func(string, string) string { return intro })
+	result := call(t, diff.Tool(runner), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"}}`)
+	want := intro + "--- local:/etc/left\n+++ local:/etc/right\n@@ -1 +1 @@\n-a\n+b"
+	if result.IsError || result.Text != want {
+		t.Fatalf("result = %+v, want:\n%s", result, want)
+	}
+}
+
+func TestDiffShowsIntroForEachDistinctTarget(t *testing.T) {
+	host := hostWithSides("a\n", "b\n")
+	runner := runnerOver(host, func(name, _ string) string { return "Target " + name + ": linux\n\n" })
+	result := call(t, diff.Tool(runner), `{"left":{"target":"web-1","path":"/etc/left"},"right":{"target":"web-2","path":"/etc/right"}}`)
+	want := "Target web-1: linux\n\nTarget web-2: linux\n\n--- web-1:/etc/left\n+++ web-2:/etc/right\n@@ -1 +1 @@\n-a\n+b"
+	if result.IsError || result.Text != want {
+		t.Fatalf("result = %+v, want:\n%s", result, want)
+	}
+}
+
+func TestDiffJSONFormatIgnoresKeyOrderAndWhitespace(t *testing.T) {
+	host := hostWithSides(`{"b": 2, "a": 1}`, "{\n  \"a\":1,\n  \"b\":2\n}")
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"json"}`)
+	if result.IsError || result.Text != "no differences" {
+		t.Fatalf("result = %+v, want no differences", result)
+	}
+}
+
+func TestDiffJSONFormatShowsCanonicalValueDiff(t *testing.T) {
+	host := hostWithSides(`{"a":1,"b":2}`, `{"b":3,"a":1}`)
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"json"}`)
+	want := "--- local:/etc/left\n+++ local:/etc/right\n@@ -1,4 +1,4 @@\n {\n   \"a\": 1,\n-  \"b\": 2\n+  \"b\": 3\n }"
+	if result.IsError || result.Text != want {
+		t.Fatalf("result = %+v, want:\n%s", result, want)
+	}
+}
+
+func TestDiffJSONFormatPreservesLargeIntegerDigits(t *testing.T) {
+	host := hostWithSides(`{"id": 9007199254740993}`, `{"id": 9007199254740994}`)
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"json"}`)
+	want := "--- local:/etc/left\n+++ local:/etc/right\n@@ -1,3 +1,3 @@\n {\n-  \"id\": 9007199254740993\n+  \"id\": 9007199254740994\n }"
+	if result.IsError || result.Text != want {
+		t.Fatalf("result = %+v, want:\n%s", result, want)
+	}
+}
+
+func TestDiffJSONFormatRejectsInvalidJSONOnLeft(t *testing.T) {
+	host := hostWithSides(`{"a": 1`, `{"a": 1}`)
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"json"}`)
+	if !result.IsError || !strings.HasPrefix(result.Text, "left:") || !strings.Contains(result.Text, "invalid JSON") {
+		t.Fatalf("result = %+v, want an invalid JSON error for the left side", result)
+	}
+}
+
+func TestDiffJSONFormatRejectsInvalidJSONOnRight(t *testing.T) {
+	host := hostWithSides(`{"a": 1}`, `{"a": }`)
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"json"}`)
+	if !result.IsError || !strings.HasPrefix(result.Text, "right:") || !strings.Contains(result.Text, "invalid JSON") {
+		t.Fatalf("result = %+v, want an invalid JSON error for the right side", result)
+	}
+}
+
+func TestDiffYAMLFormatIgnoresKeyOrderAndComments(t *testing.T) {
+	host := hostWithSides("# leading comment\n\nb: 2\na: 1 # note\n\n# trailing comment\n", "a: 1\nb: 2\n")
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"yaml"}`)
+	if result.IsError || result.Text != "no differences" {
+		t.Fatalf("result = %+v, want no differences", result)
+	}
+}
+
+func TestDiffYAMLFormatShowsCanonicalValueDiff(t *testing.T) {
+	host := hostWithSides("name: one\nkind: A\n", "kind: A\nname: two\n")
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"yaml"}`)
+	want := "--- local:/etc/left\n+++ local:/etc/right\n@@ -1,2 +1,2 @@\n kind: A\n-name: one\n+name: two"
+	if result.IsError || result.Text != want {
+		t.Fatalf("result = %+v, want:\n%s", result, want)
+	}
+}
+
+func TestDiffYAMLFormatDiffsMultiDocumentContent(t *testing.T) {
+	host := hostWithSides("kind: A\nname: one\n---\nkind: B\nname: two\n", "kind: A\nname: one\n---\nkind: B\nname: three\n")
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"yaml"}`)
+	want := "--- local:/etc/left\n+++ local:/etc/right\n@@ -2,4 +2,4 @@\n name: one\n ---\n kind: B\n-name: two\n+name: three"
+	if result.IsError || result.Text != want {
+		t.Fatalf("result = %+v, want:\n%s", result, want)
+	}
+}
+
+func TestDiffYAMLFormatIgnoresQuotingStyle(t *testing.T) {
+	host := hostWithSides("a: \"true\"\n", "a: 'true'\n")
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"yaml"}`)
+	if result.IsError || result.Text != "no differences" {
+		t.Fatalf("result = %+v, want no differences", result)
+	}
+}
+
+func TestDiffYAMLFormatDistinguishesQuotedStringFromBoolean(t *testing.T) {
+	host := hostWithSides("a: \"true\"\n", "a: true\n")
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"yaml"}`)
+	want := "--- local:/etc/left\n+++ local:/etc/right\n@@ -1 +1 @@\n-a: \"true\"\n+a: true"
+	if result.IsError || result.Text != want {
+		t.Fatalf("result = %+v, want:\n%s", result, want)
+	}
+}
+
+func TestDiffYAMLFormatRejectsInvalidYAMLOnLeft(t *testing.T) {
+	host := hostWithSides("a: [1, 2\n", "a: 1\n")
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"yaml"}`)
+	if !result.IsError || !strings.HasPrefix(result.Text, "left:") || !strings.Contains(result.Text, "invalid YAML") {
+		t.Fatalf("result = %+v, want an invalid YAML error for the left side", result)
+	}
+}
+
+func TestDiffYAMLFormatRejectsInvalidYAMLOnRight(t *testing.T) {
+	host := hostWithSides("a: 1\n", "a: [1, 2\n")
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"yaml"}`)
+	if !result.IsError || !strings.HasPrefix(result.Text, "right:") || !strings.Contains(result.Text, "invalid YAML") {
+		t.Fatalf("result = %+v, want an invalid YAML error for the right side", result)
+	}
+}
+
+func TestDiffRejectsInvalidFormat(t *testing.T) {
+	host := &targets.Host{}
+	result := call(t, toolOver(host), `{"left":{"target":"local","path":"/etc/left"},"right":{"target":"local","path":"/etc/right"},"format":"toml"}`)
+	if !result.IsError || !strings.Contains(result.Text, "format must be raw, json or yaml") {
+		t.Fatalf("result = %+v, want a format error", result)
+	}
+	if len(host.Commands()) != 0 {
+		t.Fatalf("commands ran for an invalid format: %v", host.Commands())
 	}
 }

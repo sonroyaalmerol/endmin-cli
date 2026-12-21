@@ -4,12 +4,16 @@ package diff
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/sergi/go-diff/diffmatchpatch"
+	yaml "go.yaml.in/yaml/v3"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -22,6 +26,9 @@ const Name = "ops_diff"
 const (
 	leftSide            = "left"
 	rightSide           = "right"
+	formatRaw           = "raw"
+	formatJSON          = "json"
+	formatYAML          = "yaml"
 	defaultContextLines = 3
 	maxContextLines     = 20
 	minMaxLines         = 10
@@ -82,19 +89,22 @@ func Tool(runner target.Runner) toolkit.Tool {
 			Label:         "Diff files or output",
 			Description: "Compare two files or read-only command outputs, on the same target or two targets, and show a local unified diff. " +
 				"Each side needs a target and exactly one of path or command. Both sides are read in parallel, " +
-				"and no remote diff tool is needed on the target. Returns \"no differences\" when the contents match.",
+				"and no remote diff tool is needed on the target. Set format to json or yaml to canonicalize both sides before comparing. " +
+				"Returns \"no differences\" when the contents match.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["left","right"],"properties":{` +
 				`"left":` + sideSchema + `,` +
 				`"right":` + sideSchema + `,` +
+				`"format":{"type":"string","enum":["raw","json","yaml"],"description":"Canonicalize both sides before diffing; default raw"},` +
 				`"context_lines":{"type":"integer","minimum":0,"maximum":` + strconv.Itoa(maxContextLines) + `,"description":"Lines of context around each change, default ` + strconv.Itoa(defaultContextLines) + `"},` +
 				`"max_lines":{"type":"integer","minimum":` + strconv.Itoa(minMaxLines) + `,"maximum":` + strconv.Itoa(toolkit.MaxLinesCeiling) + `,"description":"Diff lines kept, default ` + strconv.Itoa(toolkit.DefaultMaxLines) + `"}}}`),
 		},
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var args struct {
-				Left         side `json:"left"`
-				Right        side `json:"right"`
-				ContextLines *int `json:"context_lines"`
-				MaxLines     int  `json:"max_lines"`
+				Left         side   `json:"left"`
+				Right        side   `json:"right"`
+				Format       string `json:"format"`
+				ContextLines *int   `json:"context_lines"`
+				MaxLines     int    `json:"max_lines"`
 			}
 			if err := toolkit.Decode(params, &args); err != nil {
 				return toolkit.Fail("%v", err), nil
@@ -106,6 +116,13 @@ func Tool(runner target.Runner) toolkit.Tool {
 			if contextLines < 0 || contextLines > maxContextLines {
 				return toolkit.Fail("context_lines must be between 0 and %d", maxContextLines), nil
 			}
+			format := args.Format
+			if format == "" {
+				format = formatRaw
+			}
+			if format != formatRaw && format != formatJSON && format != formatYAML {
+				return toolkit.Fail("format must be raw, json or yaml"), nil
+			}
 			sides := []sided{{leftSide, args.Left}, {rightSide, args.Right}}
 			for _, item := range sides {
 				if err := validateSide(item.name, item.side); err != nil {
@@ -113,16 +130,40 @@ func Tool(runner target.Runner) toolkit.Tool {
 				}
 			}
 			results := readSides(ctx, runner, sides)
-			intro := results[0].intro + results[1].intro
+			intro := results[0].intro
+			if results[1].intro != intro {
+				intro += results[1].intro
+			}
+			var firstErr error
 			for _, result := range results {
-				if result.err != nil {
-					if ctx.Err() != nil {
-						return adapter.ToolResult{}, ctx.Err()
-					}
+				if result.err == nil {
+					continue
+				}
+				if ctx.Err() != nil {
+					return adapter.ToolResult{}, ctx.Err()
+				}
+				if firstErr == nil {
+					firstErr = result.err
+				}
+				if !errors.Is(result.err, context.Canceled) {
 					return toolkit.Fail("%s%v", intro, result.err), nil
 				}
 			}
+			if firstErr != nil {
+				return toolkit.Fail("%s%v", intro, firstErr), nil
+			}
 			leftText, rightText := results[0].text, results[1].text
+			if format != formatRaw {
+				var err error
+				leftText, err = canonicalize(leftSide, leftText, format)
+				if err != nil {
+					return toolkit.Fail("%s%v", intro, err), nil
+				}
+				rightText, err = canonicalize(rightSide, rightText, format)
+				if err != nil {
+					return toolkit.Fail("%s%v", intro, err), nil
+				}
+			}
 			if leftText == rightText {
 				return toolkit.Text(intro + noDifferences), nil
 			}
@@ -145,14 +186,17 @@ func validateSide(name string, s side) error {
 }
 
 func readSides(ctx context.Context, runner target.Runner, sides []sided) [2]sideRead {
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var wg sync.WaitGroup
 	var results [2]sideRead
 	for i, item := range sides {
 		wg.Add(1)
 		go func(i int, item sided) {
 			defer wg.Done()
-			text, intro, err := runner.ReadSource(ctx, item.side.Target, item.side.Path, item.side.Command)
+			text, intro, err := runner.ReadSource(readCtx, item.side.Target, item.side.Path, item.side.Command)
 			if err != nil {
+				cancel()
 				err = fmt.Errorf("%s: %w", item.name, err)
 			}
 			results[i] = sideRead{text: text, intro: intro, err: err}
@@ -160,6 +204,110 @@ func readSides(ctx context.Context, runner target.Runner, sides []sided) [2]side
 	}
 	wg.Wait()
 	return results
+}
+
+func canonicalize(name, text, format string) (string, error) {
+	var (
+		canonical string
+		err       error
+	)
+	if format == formatJSON {
+		canonical, err = canonicalJSON(text)
+	} else {
+		canonical, err = canonicalYAML(text)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	return canonical, nil
+}
+
+func canonicalJSON(text string) (string, error) {
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	var documents []string
+	for {
+		var value any
+		err := decoder.Decode(&value)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("invalid JSON: %w", err)
+		}
+		encoded, err := json.MarshalIndent(value, "", "  ")
+		if err != nil {
+			return "", fmt.Errorf("invalid JSON: %w", err)
+		}
+		documents = append(documents, string(encoded))
+	}
+	if len(documents) == 0 {
+		return "", nil
+	}
+	return strings.Join(documents, "\n") + "\n", nil
+}
+
+func canonicalYAML(text string) (string, error) {
+	decoder := yaml.NewDecoder(strings.NewReader(text))
+	var documents []string
+	for {
+		var document yaml.Node
+		err := decoder.Decode(&document)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("invalid YAML: %w", err)
+		}
+		if len(document.Content) == 0 {
+			continue
+		}
+		canonicalizeNode(&document)
+		encoded, err := yaml.Marshal(&document)
+		if err != nil {
+			return "", fmt.Errorf("invalid YAML: %w", err)
+		}
+		documents = append(documents, strings.TrimSuffix(string(encoded), "\n"))
+	}
+	if len(documents) == 0 {
+		return "", nil
+	}
+	return strings.Join(documents, "\n---\n") + "\n", nil
+}
+
+func canonicalizeNode(node *yaml.Node) {
+	node.HeadComment = ""
+	node.LineComment = ""
+	node.FootComment = ""
+	node.Style = 0
+	switch node.Kind {
+	case yaml.MappingNode:
+		for i := 0; i < len(node.Content); i += 2 {
+			canonicalizeNode(node.Content[i])
+			canonicalizeNode(node.Content[i+1])
+		}
+		sortNodePairs(node.Content)
+	case yaml.SequenceNode, yaml.DocumentNode:
+		for _, child := range node.Content {
+			canonicalizeNode(child)
+		}
+	}
+}
+
+func sortNodePairs(content []*yaml.Node) {
+	type pair struct {
+		key   *yaml.Node
+		value *yaml.Node
+	}
+	pairs := make([]pair, 0, len(content)/2)
+	for i := 0; i < len(content); i += 2 {
+		pairs = append(pairs, pair{key: content[i], value: content[i+1]})
+	}
+	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].key.Value < pairs[j].key.Value })
+	for i, item := range pairs {
+		content[i*2] = item.key
+		content[i*2+1] = item.value
+	}
 }
 
 func labelOf(s side) string {
