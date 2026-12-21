@@ -678,7 +678,8 @@ func TestARunThatGoesOnIsContinued(t *testing.T) {
 	}
 	h.run.state = core.State{RunID: "run-1"}
 	h.do("/resume", "")
-	h.sees("no sessions")
+	h.sees("Resume session (all folders)", "/elsewhere")
+	h.press("esc", "")
 	h.do("/new", "")
 	if h.run.closeCalls != 1 {
 		t.Errorf("the run was closed %d times", h.run.closeCalls)

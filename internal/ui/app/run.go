@@ -772,7 +772,11 @@ func (a *App) openResumeSelector(all bool) {
 		}
 		items = append(items, overlay.DialogItem{ID: info.Path, Label: label})
 	}
-	if len(items) == 0 && !all {
+	if len(items) == 0 {
+		if !all {
+			a.openResumeSelector(true)
+			return
+		}
 		a.notice("info", "no sessions")
 		return
 	}
@@ -869,7 +873,7 @@ func (a *App) liveRuns(cwd string, all bool) []core.State {
 		if state.Status == core.StatusClosed || state.RunID == current {
 			continue
 		}
-		if !all && state.Info.Cwd != cwd {
+		if !all && !sessions.SameFolder(state.Info.Cwd, cwd) {
 			continue
 		}
 		out = append(out, state)

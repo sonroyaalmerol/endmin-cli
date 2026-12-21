@@ -277,3 +277,23 @@ func TestJournalSetNameTruncates(t *testing.T) {
 		t.Fatalf("title length = %d, want 120", len([]rune(log.Header.Title)))
 	}
 }
+
+func TestLatestFollowsMigratedHome(t *testing.T) {
+	store := newStore(t)
+	home := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "old-home")
+	if err := os.Symlink(home, alias); err != nil {
+		t.Skip(err)
+	}
+	j, err := store.Create(alias, nil, "migrated")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := store.Latest(home)
+	if err != nil || latest == nil || latest.Path != j.Path() {
+		t.Fatalf("latest = %+v, %v", latest, err)
+	}
+}

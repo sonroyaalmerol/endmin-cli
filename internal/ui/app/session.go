@@ -13,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/view"
 )
@@ -567,7 +568,7 @@ func (b coreBackend) Stored(cwd string, all bool) []core.StoredRun {
 	}
 	runs = slices.DeleteFunc(runs, func(r core.StoredRun) bool {
 		_, err := b.Run(r.ID)
-		return err == nil || !all && r.Info.Cwd != cwd
+		return err == nil || !all && !sessions.SameFolder(r.Info.Cwd, cwd)
 	})
 	slices.SortFunc(runs, func(x, y core.StoredRun) int { return cmp.Compare(y.Updated.UnixNano(), x.Updated.UnixNano()) })
 	return runs

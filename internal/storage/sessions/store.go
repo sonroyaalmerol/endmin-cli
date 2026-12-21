@@ -79,6 +79,23 @@ type Store struct {
 	Dir string
 }
 
+// SameFolder matches a saved working directory even when a different
+// symlink now leads to it. Keep exact matches for paths currently offline.
+func SameFolder(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if !filepath.IsAbs(a) || !filepath.IsAbs(b) {
+		return false
+	}
+	x, err := os.Stat(a)
+	if err != nil || !x.IsDir() {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
+}
+
 func (s *Store) List(cwd string, all bool) ([]Info, error) {
 	if strings.TrimSpace(s.Dir) == "" {
 		return nil, ErrNoDir
@@ -113,7 +130,7 @@ func (s *Store) List(cwd string, all bool) ([]Info, error) {
 			if err != nil {
 				continue
 			}
-			if !all && info.Cwd != cwd {
+			if !all && !SameFolder(info.Cwd, cwd) {
 				continue
 			}
 			info.Title = readTitle(path, info.Title)
