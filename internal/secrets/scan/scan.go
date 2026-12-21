@@ -97,9 +97,12 @@ var (
 	identifier = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)+$`)
 	dummy      = regexp.MustCompile(`(?i)example|placeholder|dummy|redacted|change[_-]?me|your[_-]|my[_-]?(?:secret|password|token|key)|^x{3,}|^\*+|^\.{3}|^<|^\\u003c|^&lt;|\$\{|\{\{|\$\(|^\$[A-Za-z_]|^%[\w({]|^@|…|^\{[A-Z_]+|^_[A-Za-z_]+$|^[A-Za-z][\w.+-]*:\$[A-Za-z_]\w*$`)
 	// wordPath is a path of words, such as staging/shop/env, and dashed is
-	// lower-case words joined by dashes, such as scoped-token.
+	// short lower-case words joined by dashes, such as scoped-token.
 	wordPath = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)*(?:/(?:[a-z]+(?:-[a-z]+)*)?)+$`)
-	dashed   = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+$`)
+	dashed   = regexp.MustCompile(`^[a-z]{1,12}(?:[-_][a-z]{1,12})+$`)
+	// counted is what people type for a made-up value. A known format of key
+	// is hidden all the same.
+	counted = regexp.MustCompile(`0123456789|1234567890|0987654321|_0{6}`)
 	// translation files are full of names such as passwordRequired whose
 	// values are words for people.
 	translation = regexp.MustCompile(`(?i)(?:^|[/\\\s])(?:locales?|i18n|l10n|lang|langs|languages|translations?|messages)[/\\]|\.(?:po|pot|xlf|xliff|arb|strings)\b`)
@@ -245,7 +248,7 @@ func plausible(name, value string, isQuoted, code bool) bool {
 		return false
 	case strings.HasPrefix(value, "/"), strings.HasPrefix(value, "./"), strings.HasPrefix(value, "~/"), strings.Contains(value, "://"):
 		return false
-	case !password && wordPath.MatchString(value):
+	case !password && (wordPath.MatchString(value) || counted.MatchString(value)):
 		return false
 	case strings.Contains(strings.TrimSpace(value), " ") && (!password || !mixed(value)):
 		return false // prose

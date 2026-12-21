@@ -39,6 +39,7 @@ func TestSecretsAreFound(t *testing.T) {
 		{"typed by a person", "your message", "the root password is opn-sense1, go ahead", "opn-sense1"},
 		{"header", "", "Authorization: Basic YWRtaW46aHVudGVyMg==", "YWRtaW46aHVudGVyMg=="},
 		{"a header in lower case with digits", "", "Authorization: Bearer abc-123-def", "abc-123-def"},
+		{"a header of random letters", "", "Authorization: Bearer kqzvbnmtrwplxhgfdsaq", "kqzvbnmtrwplxhgfdsaq"},
 		{"a password with a slash", "cat values.yaml", "password: moon/light\n", "moon/light"},
 		{"command line", "", "mysql --password=s3cr3t-x -h db", "s3cr3t-x"},
 		{"curl", "", "curl -s -u admin:opn-sense1 https://fw/api", "admin:opn-sense1"},
@@ -75,6 +76,8 @@ func TestOrdinaryTextIsLeftAlone(t *testing.T) {
 		{"", "source-secret: staging/\nSOURCE_SECRET=staging/shop/\n"},
 		{"", "app login --token <token>\napp login --token \\u003ctoken\\u003e\n"},
 		{"", "app sync --secret staging/ --all\n"},
+		{"read_file api_test.go", "map[string]string{\"Authorization\": \"Bearer sgl_env_only\"}\n"},
+		{"read_file main_test.go", "testToken = \"sgl_cli_token_1234567890\"\notherToken = \"sgl_config_token_000000\"\nToken: \"0123456789abcdef01234567\"\n"},
 		{"read_file auth_test.go", "req.Header.Set(\"X\", \"y\")\n// Authorization: Bearer test-token\n"},
 	} {
 		if got := values(tc.source, tc.text); len(got) > 0 {
