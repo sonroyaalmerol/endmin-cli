@@ -29,7 +29,7 @@ const (
 
 	HandoffRejectedHead    = "The handoff was not saved; fix every problem below:"
 	HandoffRejectedTailFmt = "Required ## headings: %s. Allowed outcomes: %s. Save %s and call workflow_handoff again (attempt %d of %d)."
-	HandoffRepairFmt       = "The %s stage has no accepted handoff yet. Write %s with these ## headings, each with real content: %s. Allowed outcomes: %s. Then call workflow_handoff with that markdown; it is validated against the stage's Output contract."
+	HandoffRepairFmt       = "The %s stage has no accepted handoff yet. Call workflow_handoff directly to save %s with these ## headings and real content in each section: %s. Allowed outcomes: %s. Endmin writes the file after validating the contract."
 
 	ErrJumpCurrentStage = "That is the current stage; keep working here instead."
 	ErrJumpNeedsTarget  = "Jump needs a target stage."
@@ -56,7 +56,7 @@ const (
 	EndedWithoutHandoffFmt = "Endmin %s ended without a handoff. Your next message continues it."
 
 	NotifyTurnInterrupted       = "The autonomous workflow stopped because the turn was interrupted. Your next message continues it."
-	NotifyHaltWithoutHandoffFmt = "The workflow halted after a recovery pass without an accepted handoff: %s. Your next message is kept as guidance for every later stage and continues the run."
+	NotifyHaltWithoutHandoffFmt = "No handoff was accepted for %s. The stage is paused. Your next message continues it."
 	NotifyVerdictHaltFmt        = "The workflow halted on the classifier verdict: %s"
 	NotifyNoStageInSession      = "No workflow stage in this session."
 	NotifyNoPrimaryModel        = "No primary model is selected. Choose a model with /model; your next message starts the stage."

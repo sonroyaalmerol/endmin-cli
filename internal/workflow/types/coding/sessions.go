@@ -397,6 +397,10 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 		e.advanceSaved(marker, saved)
 		return
 	}
+	if saved.Escalated || ctx.Err() != nil {
+		e.endTransition()
+		return
+	}
 	switch host.LastAssistantStop() {
 	case StopReasonError:
 		e.endTransition()
@@ -448,6 +452,14 @@ func (e *Engine) beginOnInput(marker specpkg.Marker, ev adapter.InputEvent) (ada
 	if _, err := e.store.AppendNote(marker.ID, workflow.OverridesNote, fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
 		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
 		return adapter.InputResult{}, false
+	}
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+		if st.Outcome == "" {
+			st.Escalated = false
+		}
+	}); err != nil {
+		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
+		return adapter.InputResult{Action: adapter.InputHandled}, true
 	}
 	return adapter.InputResult{Action: adapter.InputHandled, SendAfter: &specpkg.SendSpec{Text: BeginStage, Opts: specpkg.SendOpts{ExpandTemplates: true}}}, true
 }

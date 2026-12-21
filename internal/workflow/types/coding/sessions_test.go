@@ -589,24 +589,25 @@ func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 		t.Fatalf("repairs = %d", count())
 	}
 	e.settle()
-	e.expectMessage("/workflow-next --auto", true)
-	if count() != 3 {
+
+	if count() != 2 {
 		t.Fatalf("no third repair expected: %+v", e.messages()[base:])
 	}
-	if st := e.readState(id); st.Outcome != workflow.OutcomeBlocked {
-		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
+	if st := e.readState(id); st.Outcome != "" || !st.Escalated {
+		t.Fatalf("state = %+v, want a pause", st)
 	}
 
+	e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "continue", Source: coding.SourceInteractive})
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	e.handoff("# Findings", "advance")
 	e.settleAborted()
-	if count() != 3 {
+	if count() != 2 {
 		t.Fatalf("an interrupted settle must not advance: %+v", e.messages()[base:])
 	}
 	e.expectNotify("warning", "The autonomous workflow stopped because the turn was interrupted. Your next message continues it.")
 	e.settle()
 	e.expectMessage("/workflow-next --auto", true)
-	if count() != 4 {
+	if count() != 3 {
 		t.Fatalf("the next turn must apply the saved outcome, not repair: %+v", e.messages()[base:])
 	}
 
@@ -617,10 +618,9 @@ func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	e.settle()
 	e.settle()
 	e.settle()
-	if got := len(e.messages()) - base; got != 3 {
+	if got := len(e.messages()) - base; got != 2 {
 		t.Fatalf("a fresh stage session starts with a fresh repair budget: %d messages", got)
 	}
-	e.expectMessage("/workflow-next --auto", true)
 }
 
 func TestGuardrails_WorkflowBeginInherit(t *testing.T) {
@@ -1562,4 +1562,25 @@ func TestGuardrails_RunHandsBackWhenItEnds(t *testing.T) {
 			t.Fatalf("a run that goes on must not hand back: %+v", e.finished)
 		}
 	})
+}
+
+func TestEscalatedStageRebindsWithoutDispatch(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	for range 3 {
+		e.settle()
+	}
+	before := len(e.messages())
+	e.fake.SetSessionID("replacement")
+	if e.engine.OnResume(e.ctx, adapter.ResumeEvent{Interrupted: true}) {
+		t.Fatal("resumed a paused turn")
+	}
+	e.settle()
+	if st := e.readState(id); st.SessionID != "replacement" || !st.Escalated || len(e.messages()) != before {
+		t.Fatalf("state after replacement = %+v", st)
+	}
+	e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "continue", Source: coding.SourceInteractive})
+	if st := e.readState(id); st.Escalated {
+		t.Fatalf("operator could not continue: %+v", st)
+	}
 }

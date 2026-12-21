@@ -77,7 +77,7 @@ func TestHandoffRejectBudget(t *testing.T) {
 	}
 }
 
-func TestHandoffRepairThenRecovery(t *testing.T) {
+func TestMissingHandoffWaitsForGuidance(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
 	base := len(e.messages())
@@ -86,39 +86,12 @@ func TestHandoffRepairThenRecovery(t *testing.T) {
 	e.settle()
 	e.expectMessage(e.repairMessage(), false)
 	e.settle()
-	e.expectMessage("/workflow-next --auto", true)
-	if got := len(e.messages()) - base; got != 3 {
-		t.Fatalf("repair messages = %d, want 2 repairs and the advance", got)
-	}
-	st := e.readState(id)
-	if st.Outcome != workflow.OutcomeBlocked {
-		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
-	}
-	body := e.readFile(e.store.ArtifactPath(id, 0))
-	if !strings.Contains(body, coding.SyntheticBlockedBody) {
-		t.Fatalf("research.md = %q", body)
-	}
-	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
-	e.expectNotify("info", "Research was blocked. Starting recovery pass 1 in Research.")
-	if st := e.readState(id); st.Stage != workflow.StageResearch || st.Recoveries != 1 {
-		t.Fatalf("state after recovery = %+v", st)
-	}
-	e.beginStage()
-	for range 2 {
-		e.settle()
-		e.expectMessage(e.repairMessage(), false)
-	}
-	quiet := len(e.messages())
 	e.settle()
-	if len(e.messages()) != quiet {
-		t.Fatalf("a failed recovery pass must not start another stage: %+v", e.messages()[quiet:])
+	if len(e.messages()) != base+2 {
+		t.Fatal("unexpected advance after missing handoff")
 	}
-	st = e.readState(id)
-	if !st.Escalated {
-		t.Fatalf("a failed recovery pass must halt the run: %+v", st)
-	}
-	if st.Stage != workflow.StageResearch || st.Recoveries != 1 {
-		t.Fatalf("halted state = %+v", st)
+	if st := e.readState(id); st.Outcome != "" || !st.Escalated || st.Recoveries != 0 || st.Stage != workflow.StageResearch {
+		t.Fatalf("state = %+v", st)
 	}
 	e.expectStatus("Endmin " + id + ": needs operator guidance")
 	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyHaltWithoutHandoffFmt, e.store.ArtifactPath(id, 0)))
@@ -131,10 +104,7 @@ func TestHandoffRepairsAreScopedToTheStageAttempt(t *testing.T) {
 	e.expectMessage(e.repairMessage(), false)
 	e.settle()
 	e.expectMessage(e.repairMessage(), false)
-	e.settle()
-	if st := e.readState(id); st.Outcome != workflow.OutcomeBlocked {
-		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
-	}
+	e.advanceWithReceipt("blocked")
 	e.nextAuto()
 	e.expectNotify("info", "Research was blocked. Starting recovery pass 1 in Research.")
 	e.beginStage()
@@ -213,28 +183,23 @@ func TestDescribeNarrowsHandoffOutcomes(t *testing.T) {
 	}
 }
 
-func TestMissingHandoffEmitsTheSyntheticMarkdown(t *testing.T) {
+func TestMissingHandoffPreservesPreviousOutput(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
+	path := e.store.ArtifactPath(id, workflow.StageResearch)
+	must(t, e.store.WriteFile(path, []byte("prior evidence"), 0o600))
 	for range 3 {
 		e.settle()
 	}
-	accepted := lastOutputAccepted(t, e)
-	if accepted.Stage != string(workflow.Stages[workflow.StageResearch].Name) {
-		t.Fatalf("accepted stage = %q", accepted.Stage)
+	if got := e.readFile(path); got != "prior evidence" {
+		t.Fatalf("overwritten output %q", got)
 	}
-	if accepted.Outcome != string(workflow.OutcomeBlocked) {
-		t.Fatalf("accepted outcome = %q", accepted.Outcome)
-	}
-	path := e.store.ArtifactPath(id, workflow.StageResearch)
-	if accepted.Path != path {
-		t.Fatalf("accepted path = %q, want %q", accepted.Path, path)
-	}
-	if !strings.Contains(accepted.Markdown, coding.SyntheticBlockedBody) {
-		t.Fatalf("accepted markdown = %q, want the synthetic body", accepted.Markdown)
-	}
-	if body := e.readFile(path); accepted.Markdown != strings.TrimSpace(body) {
-		t.Fatalf("accepted markdown = %q, want the saved handoff %q", accepted.Markdown, strings.TrimSpace(body))
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, ev := range e.events {
+		if ev.Kind == coding.EventOutputAccepted {
+			t.Fatal("accepted a nonexistent handoff")
+		}
 	}
 }
 

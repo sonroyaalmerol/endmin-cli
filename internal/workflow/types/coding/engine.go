@@ -571,6 +571,13 @@ func (e *Engine) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
 		case saved.Cancelled:
 			e.host.SetStatus(workflow.StatusKey, workflow.StatusClosed(marker.ID))
 		default:
+			if marker.Stage == saved.Stage && saved.SessionID != e.host.SessionID() && e.host.SessionID() != "" {
+				if err := e.rebindSession(marker.ID); err != nil {
+					e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+					return false
+				}
+				e.activateStage(marker)
+			}
 			e.host.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
 		}
 		return false

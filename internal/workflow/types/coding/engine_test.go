@@ -1092,11 +1092,10 @@ func TestStagePreset(t *testing.T) {
 				e.expectMessage(wantText, false)
 			}
 			e.settle()
-			e.expectMessage("/workflow-next --auto", true)
-			if len(e.messages()) != base+wantNudges+1 {
+			if len(e.messages()) != base+wantNudges {
 				t.Fatal(e.messages()[base:])
 			}
-			if st := e.readState(run); st.Outcome != workflow.OutcomeBlocked {
+			if st := e.readState(run); st.Outcome != "" || !st.Escalated {
 				t.Fatalf("state after the repair budget = %+v", st)
 			}
 			_, err = e.execute("workflow_control", `{"action":"Pause"}`)
@@ -1109,7 +1108,8 @@ func TestStagePreset(t *testing.T) {
 			}
 			_, err = e.execute("workflow_handoff", `{"markdown":"result","outcome":"bogus"}`)
 			expectError(t, err, workflow.ErrOutcomeInvalid)
-			_, err = e.execute("workflow_handoff", `{"markdown":"result","outcome":"Blocked "}`)
+			e.engine.OnInput(e.ctx, adapter.InputEvent{Text: "continue", Source: coding.SourceInteractive})
+			_, err = e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"Blocked "}`, handoffMarkdown(t, workflow.StageDesign, "result")))
 			if provider == "anthropic" {
 				expectError(t, err, workflow.ErrOutcomeInvalid)
 			} else {

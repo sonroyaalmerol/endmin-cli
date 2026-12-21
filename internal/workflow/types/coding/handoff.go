@@ -38,8 +38,6 @@ const (
 	VerdictReasonOutcome     = "outcome route"
 	NotifyCannotJudgeFmt     = "The workflow could not read the task for the classifier: %v"
 	VerdictReasonUnavailable = classifier.ScopeVerdictReasonUnavailable
-
-	SyntheticBlockedBody = "Stage ended without a valid handoff."
 )
 
 var ErrHandoffBudget = errors.New(workflow.ErrHandoffBudget)
@@ -122,14 +120,6 @@ func (e *Engine) endTransition() {
 
 func (e *Engine) run(id string) spec.StageRun {
 	return spec.StageRun{Dir: e.store.RunDir(id), Graph: spec.MainStageGraph(), Files: e.files()}
-}
-
-func (e *Engine) acceptHandoff(ctx context.Context, marker spec.Marker, outcome workflow.Outcome, markdown string) (string, []spec.Violation, error) {
-	violations, err := e.gateHandoff(ctx, marker, outcome, markdown)
-	if err != nil || len(violations) > 0 {
-		return "", violations, err
-	}
-	return e.saveHandoff(ctx, marker, outcome, markdown)
 }
 
 // gateHandoff is what keeps a handoff from being saved that a check without a
@@ -230,17 +220,6 @@ func (e *Engine) repairText(marker spec.Marker) string {
 	return workflow.RepairText(marker.Stage, e.handoffPath(marker))
 }
 
-func syntheticBlocked(schema spec.Schema, body string) string {
-	if len(schema.Headings) == 0 {
-		return body
-	}
-	parts := make([]string, len(schema.Headings))
-	for i, heading := range schema.Headings {
-		parts[i] = "## " + heading + "\n" + body
-	}
-	return strings.Join(parts, "\n\n")
-}
-
 func (e *Engine) handoffRepairs(marker spec.Marker, attempt int) int {
 	count := 0
 	for _, raw := range e.host.CustomEntries(workflow.HandoffRepairType) {
@@ -277,55 +256,23 @@ func (e *Engine) repairMissingHandoff(ctx context.Context, sess spec.Session, ma
 		sess.SendUserMessage(e.repairText(marker), spec.SendOpts{})
 		return
 	}
-	e.finalizeMissingHandoff(ctx, marker, saved)
-}
-
-func (e *Engine) finalizeMissingHandoff(ctx context.Context, marker spec.Marker, saved workflow.State) {
-	// Every exit that does not dispatch the next turn closes the handover gap so
-	// a front end does not keep a loading indicator alive for a dead transition.
-	dispatched := false
-	defer func() {
-		if !dispatched {
-			e.endTransition()
+	// A missing tool call says nothing about the task's outcome. Only the
+	// handoff tool can supply evidence and authorize a transition.
+	defer e.endTransition()
+	changed := false
+	_, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+		if st.SessionID == saved.SessionID && st.Attempt == saved.Attempt && st.Stage == marker.Stage &&
+			st.Outcome == "" && !st.Completed && !st.Cancelled && !st.Escalated {
+			st.Escalated = true
+			changed = true
 		}
-	}()
-	if e.host == nil {
-		return
-	}
-	host := e.host
-	if saved.Recoveries >= workflow.MaxRecoveries || (marker.Stage == workflow.StageResearch && saved.Recoveries > 0) {
-		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Escalated = true }); err != nil {
-			host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
-			return
-		}
-		host.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
-		host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyHaltWithoutHandoffFmt, e.handoffPath(marker)))
-		return
-	}
-	schema, ok := spec.LookupSchema(stageID(marker.Stage))
-	if !ok {
-		host.Notify(spec.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
-		return
-	}
-	markdown := syntheticBlocked(schema, SyntheticBlockedBody)
-	path, violations, err := e.acceptHandoff(ctx, marker, workflow.OutcomeBlocked, markdown)
-	if err != nil || len(violations) > 0 {
-		host.Notify(spec.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
-		return
-	}
-	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = workflow.OutcomeBlocked }); err != nil {
-		host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
-		return
-	}
-	e.emit(EventOutputAccepted, OutputAcceptedData{
-		Stage:    stageName(marker.Stage),
-		Path:     path,
-		Outcome:  string(workflow.OutcomeBlocked),
-		Markdown: strings.TrimSpace(markdown),
 	})
-	e.setHandoffReady(e.host.SessionID())
-	dispatched = true
-	e.host.SendUserMessage(NextAuto, spec.SendOpts{ExpandTemplates: true})
+	if err != nil {
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+	} else if changed {
+		e.host.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyHaltWithoutHandoffFmt, e.handoffPath(marker)))
+	}
 }
 
 func HandoffSchema(stage int) (json.RawMessage, bool) {

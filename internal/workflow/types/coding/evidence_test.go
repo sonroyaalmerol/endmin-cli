@@ -309,18 +309,17 @@ func TestEvidenceGateWarnAcceptsAndReports(t *testing.T) {
 	}
 }
 
-func TestEvidenceGateSkipsSyntheticBlocked(t *testing.T) {
+func TestMissingExecuteHandoffCannotResetProgress(t *testing.T) {
 	e := strictEnv(t)
 	id := executeDone(t, e)
 	for range 3 {
 		e.settle()
 	}
-	if st := e.readState(id); st.Outcome != workflow.OutcomeBlocked {
-		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
+	if st := e.readState(id); !st.Escalated || st.Stage != workflow.StageExecute || st.Outcome != "" || st.Recoveries != 0 {
+		t.Fatalf("state = %+v", st)
 	}
-	body := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
-	if !strings.Contains(body, coding.SyntheticBlockedBody) {
-		t.Fatalf("execute.md = %q", body)
+	if _, err := e.store.ReadFile(e.store.ArtifactPath(id, workflow.StageExecute)); !os.IsNotExist(err) {
+		t.Fatalf("unexpected output: %v", err)
 	}
 }
 
