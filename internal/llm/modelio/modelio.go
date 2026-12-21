@@ -39,10 +39,20 @@ type Middleware interface {
 
 // Restorer is a Middleware that can undo its change in text a model wrote.
 type Restorer interface {
-	// FromModel returns text, which is about to be written to a file that
-	// holds current, with what ToModel replaced put back; an error refuses
-	// the write.
-	FromModel(text, current string) (string, error)
+	// FromModel returns out.Text with what ToModel replaced put back; an
+	// error refuses the use of it.
+	FromModel(out Output) (string, error)
+}
+
+// Output is text a model wrote, on its way to a file or a program here.
+type Output struct {
+	Text string
+	// File is the file it goes to, for the user, and Current what that file
+	// holds now. Both are empty for a program.
+	File, Current string
+	// Fill, when set, says how a value goes in at offset at of Text, such as
+	// quoted for a shell; without it the value goes in as it is.
+	Fill func(at int, value string) (string, error)
 }
 
 // Func adapts a function to Middleware.
@@ -83,9 +93,9 @@ func (g *Gate) Err(ctx context.Context, source string, err error) error {
 }
 
 // FromModel undoes what the middleware did, the last one first.
-func (g *Gate) FromModel(text, current string) (string, error) {
+func (g *Gate) FromModel(out Output) (string, error) {
 	if g == nil {
-		return text, nil
+		return out.Text, nil
 	}
 	for _, stage := range slices.Backward(g.stages) {
 		restorer, ok := stage.(Restorer)
@@ -93,9 +103,9 @@ func (g *Gate) FromModel(text, current string) (string, error) {
 			continue
 		}
 		var err error
-		if text, err = restorer.FromModel(text, current); err != nil {
+		if out.Text, err = restorer.FromModel(out); err != nil {
 			return "", err
 		}
 	}
-	return text, nil
+	return out.Text, nil
 }

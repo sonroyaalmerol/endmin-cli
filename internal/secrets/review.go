@@ -76,7 +76,7 @@ func (v *Keeper) views() (views []secretView, hidden, remembered int) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.loadAllowed()
-	for _, entry := range v.byName {
+	for _, entry := range v.byValue {
 		if entry.own {
 			continue
 		}

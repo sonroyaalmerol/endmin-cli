@@ -1,18 +1,16 @@
 package secrets
 
 import (
-	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/maphash"
 	"log/slog"
-	"net/url"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -61,14 +59,8 @@ var (
 	ErrSecretNewline  = errors.New("secret: values with line breaks are not supported")
 
 	secretNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
-	lineNumber        = regexp.MustCompile(`^\s*\d+[\t:|]\s*`)
-	placeholderRegex  = regexp.MustCompile(`\{\{secret:([A-Za-z][A-Za-z0-9_]{0,63})\}\}`)
+	lineNumber        = regexp.MustCompile(`^ *\d+[\t:|]`)
 )
-
-// Placeholder is how a model and every tool result refer to a secret.
-func Placeholder(name string) string {
-	return "{{secret:" + name + "}}"
-}
 
 // Operator is the person at the session, and the session they are at.
 type Operator interface {
@@ -135,6 +127,11 @@ type Keeper struct {
 	allowedOnce sync.Once
 	allowed     map[string]struct{}
 	allowedKey  []byte
+
+	markOnce sync.Once
+	markKey  []byte
+	// spread is what the user was told of values written to new files.
+	spread map[[2]string]struct{}
 }
 
 // NewKeeper is a keeper for one session. agentDir is where it remembers which
@@ -148,6 +145,7 @@ func NewKeeper(operator Operator, agentDir string, log *slog.Logger) *Keeper {
 		byName:   map[string]*secretEntry{},
 		clean:    map[uint64]struct{}{},
 		seed:     maphash.MakeSeed(),
+		spread:   map[[2]string]struct{}{},
 	}
 }
 
@@ -161,7 +159,7 @@ func (v *Keeper) Protect(name, value string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.byValue[value] == nil {
-		v.add(&secretEntry{name: v.freeName(scan.Identifier(name)), value: value, verdict: isSecret, own: true})
+		v.add(&secretEntry{name: v.nameFor(name, value), value: value, verdict: isSecret, own: true})
 	}
 }
 
@@ -243,11 +241,23 @@ func (v *Keeper) store(name, value string) error {
 	if utf8.RuneCountInString(value) < secretMinRunes {
 		return ErrSecretShort
 	}
+	if formRegex.MatchString(name) {
+		return ErrSecretName // it would read as a form of another secret
+	}
+	v.noteGiven(name)
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if old := v.byName[name]; old != nil && old.value != value {
+		// What is masked as the old value must not come back as the new one.
+		old.name, old.usable = v.nameFor(name, old.value), false
+		v.byName[old.name] = old
+	}
 	if known := v.byValue[value]; known != nil && known.name != name {
-		// Found in output before; the user's own name for it wins.
-		delete(v.byName, known.name)
+		// Found in output before. The user's own name for it wins, and the
+		// placeholders a model has seen still mean it.
+		known.name, known.verdict, known.usable, known.local = name, isSecret, true, false
+		v.add(known)
+		return nil
 	}
 	v.add(&secretEntry{name: name, value: value, verdict: isSecret, usable: true})
 	return nil
@@ -262,7 +272,8 @@ func (v *Keeper) Keep(name, value string) (placeholder string, ok bool) {
 		defer v.mu.Unlock()
 		return Placeholder(known.name), true
 	}
-	name = v.freeName(scan.Identifier(name))
+	name = scan.Identifier(name)
+	name = v.freeName(name[:min(len(name), maxNamed)])
 	v.mu.Unlock()
 	if err := v.store(name, value); err != nil {
 		return "", false
@@ -273,21 +284,26 @@ func (v *Keeper) Keep(name, value string) (placeholder string, ok bool) {
 func (v *Keeper) Value(name string) (string, bool) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	entry := v.byName[name]
+	entry, text := v.lookup(name)
 	if entry == nil || !entry.usable {
 		return "", false
 	}
-	return entry.value, true
+	return text, true
 }
 
 func (v *Keeper) Forget(name string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if entry := v.byName[name]; entry != nil {
-		delete(v.byName, name)
-		delete(v.byValue, entry.value)
+		v.drop(entry)
 		v.changed()
 	}
+}
+
+// drop takes an entry out under every name it has; callers hold mu.
+func (v *Keeper) drop(entry *secretEntry) {
+	maps.DeleteFunc(v.byName, func(_ string, named *secretEntry) bool { return named == entry })
+	delete(v.byValue, entry.value)
 }
 
 // Redact replaces the values already known to be hidden, in the forms tools
@@ -305,7 +321,7 @@ func (v *Keeper) Redact(text string) string {
 	if replacer == nil {
 		replacer = v.buildReplacer()
 	}
-	return replacer.Replace(text)
+	return outside(text, replacer.Replace)
 }
 
 func (v *Keeper) buildReplacer() *strings.Replacer {
@@ -314,58 +330,24 @@ func (v *Keeper) buildReplacer() *strings.Replacer {
 	if v.replacer != nil {
 		return v.replacer
 	}
-	type form struct{ text, placeholder string }
-	var forms []form
+	var pairs [][2]string
 	for value, entry := range v.byValue {
 		if entry.verdict == notSecret || entry.local {
 			continue
 		}
-		placeholder := Placeholder(entry.name)
-		for _, text := range secretForms(value) {
-			forms = append(forms, form{text, placeholder})
+		for _, f := range formsOf(value) {
+			pairs = append(pairs, [2]string{f.text, Placeholder(entry.name + f.suffix)})
 		}
 	}
 	// At one position a Replacer takes the first pair that matches, so the
 	// longest goes first: a secret containing another is not left half visible.
-	slices.SortFunc(forms, func(a, b form) int {
-		return cmp.Or(cmp.Compare(len(b.text), len(a.text)), strings.Compare(a.text, b.text), strings.Compare(a.placeholder, b.placeholder))
-	})
-	pairs := make([]string, 0, 2*len(forms))
-	for _, f := range forms {
-		pairs = append(pairs, f.text, f.placeholder)
+	slices.SortFunc(pairs, byLength)
+	flat := make([]string, 0, 2*len(pairs))
+	for _, pair := range pairs {
+		flat = append(flat, pair[0], pair[1])
 	}
-	v.replacer = strings.NewReplacer(pairs...)
+	v.replacer = strings.NewReplacer(flat...)
 	return v.replacer
-}
-
-// secretForms are the ways tools print a value: as it is, escaped in JSON or a
-// URL, and in base64, the way Kubernetes shows it. A private key is also known
-// by each of its lines, for when only part of the file is read.
-func secretForms(value string) []string {
-	forms := []string{value}
-	add := func(form string) {
-		if len(form) >= secretMinRunes && !slices.Contains(forms, form) {
-			forms = append(forms, form)
-		}
-	}
-	if escaped, err := json.Marshal(value); err == nil {
-		add(strings.Trim(string(escaped), `"`))
-	}
-	if strings.Contains(value, "\n") {
-		for line := range strings.Lines(value) {
-			if line = strings.TrimSpace(lineNumber.ReplaceAllString(line, "")); len(line) >= 40 && !strings.HasPrefix(line, "-----") {
-				add(line)
-			}
-		}
-		return forms
-	}
-	add(url.QueryEscape(value))
-	add(url.PathEscape(value))
-	if len(value) >= 8 {
-		add(base64.StdEncoding.EncodeToString([]byte(value)))
-		add(base64.StdEncoding.EncodeToString([]byte(value + "\n")))
-	}
-	return forms
 }
 
 // ToModel implements modelio.Middleware: it hides secrets, after asking the
@@ -419,7 +401,7 @@ func (v *Keeper) hide(ctx context.Context, source, text string, ask bool) string
 	out := v.Redact(text)
 	// Hiding one finding can uncover another that overlapped it.
 	for range 4 {
-		findings := scan.Scan(source, out)
+		findings := scanOutside(source, out)
 		entries := v.entriesFor(findings)
 		if ask {
 			v.settle(ctx, source, out, findings, entries)
@@ -472,12 +454,13 @@ func (v *Keeper) entriesFor(findings []scan.Finding) []*secretEntry {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	for i, f := range findings {
-		entry := v.byValue[f.Value]
+		value := withoutLineNumbers(f.Value)
+		entry := v.byValue[value]
 		if entry == nil {
 			// The finding is a slice of a whole tool result; keeping it as it
 			// is would keep all of that in memory.
-			value := strings.Clone(f.Value)
-			entry = &secretEntry{name: v.freeName(f.Name), value: value, kind: f.Kind, local: ordinary(value)}
+			value = strings.Clone(value)
+			entry = &secretEntry{name: v.nameFor(f.Name, value), value: value, kind: f.Kind, local: ordinary(value)}
 			if v.wasAllowed(value) {
 				entry.verdict = notSecret
 			}
@@ -644,30 +627,6 @@ func (v *Keeper) replaceFindings(text string, findings []scan.Finding, entries [
 	return strings.Join(append(parts, text[last:]), "")
 }
 
-// FromModel implements modelio.Restorer: it puts values back in text a model
-// wrote for a file that holds current. A value current does not have is
-// refused: a secret must not spread to files it was never in.
-func (v *Keeper) FromModel(text, current string) (string, error) {
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-	var refused error
-	out := placeholderRegex.ReplaceAllStringFunc(text, func(placeholder string) string {
-		entry := v.byName[placeholder[len("{{secret:"):len(placeholder)-len("}}")]]
-		switch {
-		case entry == nil:
-			return placeholder // text about placeholders, not one of ours
-		case strings.Contains(current, entry.value):
-			return entry.value
-		}
-		refused = fmt.Errorf("%s stands for a secret this file does not hold, and the harness does not copy secrets into other files; have the code read it from the environment or its own configuration", placeholder)
-		return placeholder
-	})
-	if refused != nil {
-		return "", refused
-	}
-	return out, nil
-}
-
 // preview shows enough of a value to recognise it and not enough to use it.
 func preview(value string) string {
 	if first, _, many := strings.Cut(value, "\n"); many {
@@ -751,10 +710,9 @@ func (v *Keeper) forgetAllowed(values ...string) error {
 	v.loadAllowed()
 	if len(values) == 0 {
 		clear(v.allowed)
-		for _, entry := range v.byName {
+		for _, entry := range v.byValue {
 			if entry.verdict == notSecret {
-				delete(v.byName, entry.name)
-				delete(v.byValue, entry.value)
+				v.drop(entry)
 			}
 		}
 		v.changed()

@@ -105,7 +105,7 @@ func TestAnAgentWorkerGetsTheLoopsToolsAndNothingElse(t *testing.T) {
 	if err != nil || output.Outcome != spec.OutcomeDone || strings.TrimSpace(output.Markdown) != strings.TrimSpace(workerReport) {
 		t.Fatalf("output = %+v, %v", output, err)
 	}
-	if strings.Contains(read, "tr0ub4dor") || !strings.Contains(read, "{{secret:db_password}}") {
+	if strings.Contains(read, "tr0ub4dor") || !strings.Contains(read, "DB_PASSWORD="+held(t, read, "db_password")) {
 		t.Fatalf("the worker read %q", read)
 	}
 	if prompts != 2 {

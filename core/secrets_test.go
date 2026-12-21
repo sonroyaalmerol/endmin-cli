@@ -121,7 +121,7 @@ func TestVaultProtectsEveryAccountAndTheLegacySecret(t *testing.T) {
 			t.Fatalf("Redact = %q, want %q hidden", got, secret)
 		}
 	}
-	if !strings.Contains(got, secrets.Placeholder("ollama_cloud_api_key")) || !strings.Contains(got, secrets.Placeholder("zai_api_key")) {
+	if !strings.Contains(got, "{{secret:ollama_cloud_api_key_x") || !strings.Contains(got, "{{secret:zai_api_key_x") {
 		t.Fatalf("Redact = %q, want the provider placeholders", got)
 	}
 }

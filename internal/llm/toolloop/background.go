@@ -156,11 +156,15 @@ func (b *Background) start(ctx context.Context, w workspace, args backgroundArgs
 	if notices, deny := guard.Check(w.guard, command); deny {
 		return "", errors.New(strings.Join(notices, "\n"))
 	}
-	argv, err := sandbox.CommandArgs(ctx, w.root, shellCmd.Args)
+	filled, env, err := w.fillCommand(ctx, shellCmd.Dialect, command)
 	if err != nil {
 		return "", err
 	}
-	job, err := b.add(command, w.root, argv, w.env)
+	argv, err := sandbox.CommandArgs(ctx, w.root, localshell.Resolve(filled).Args)
+	if err != nil {
+		return "", err
+	}
+	job, err := b.add(command, w.root, argv, env)
 	if err != nil {
 		return "", err
 	}

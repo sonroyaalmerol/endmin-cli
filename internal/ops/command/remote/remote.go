@@ -48,7 +48,7 @@ var (
 	ErrTarget        = errors.New("remote: a target is \"local\" or an ssh host such as web-1 or deploy@10.0.0.5")
 	ErrSingleQuoted  = errors.New("remote: a {{secret:NAME}} placeholder inside single quotes would not expand; put it outside quotes or in double quotes")
 	targetPattern    = regexp.MustCompile(`^([A-Za-z0-9._-]+@)?[A-Za-z0-9._:-]+$`)
-	placeholderRegex = regexp.MustCompile(`\{\{secret:([A-Za-z][A-Za-z0-9_]{0,63})\}\}`)
+	placeholderRegex = regexp.MustCompile(`\{\{secret:([A-Za-z][A-Za-z0-9_]{0,79})\}\}`)
 )
 
 // MissingSecretError says a command names a secret the session does not

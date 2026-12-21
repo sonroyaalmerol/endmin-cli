@@ -1,12 +1,12 @@
 package toolloop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
@@ -14,8 +14,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 )
 
-// ErrPlaceholderInShell says a command held a placeholder no one fills in.
-var ErrPlaceholderInShell = errors.New("a {{secret:NAME}} placeholder stands for a value you cannot see, and bash does not fill it in; have the command read the value from its file or environment variable instead")
+// ErrPlaceholderInCode says a script held a placeholder.
+var ErrPlaceholderInCode = errors.New("the code holds a {{secret:NAME}} placeholder, and hidden values are not put into code. Pass the placeholder in args and read it from os.Args[1:]")
 
 // Gated wraps a workspace tool so that its result and errors pass gate on
 // their way to the model, and what it writes to a file is restored first. root
@@ -27,7 +27,7 @@ func Gated(gate *modelio.Gate, root string, tool Tool) Tool {
 	run := tool.Run
 	tool.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
 		source := CallSource(tool.Name, args)
-		args, err := RestoreArgs(gate, root, tool.Name, args)
+		ctx, args, err := RestoreArgs(ctx, gate, root, tool.Name, args)
 		if err != nil {
 			return "", err
 		}
@@ -39,7 +39,7 @@ func Gated(gate *modelio.Gate, root string, tool Tool) Tool {
 	if runImages := tool.RunImages; runImages != nil {
 		tool.RunImages = func(ctx context.Context, args json.RawMessage) (string, []llm.Image, error) {
 			source := CallSource(tool.Name, args)
-			args, err := RestoreArgs(gate, root, tool.Name, args)
+			ctx, args, err := RestoreArgs(ctx, gate, root, tool.Name, args)
 			if err != nil {
 				return "", nil, err
 			}
@@ -50,59 +50,81 @@ func Gated(gate *modelio.Gate, root string, tool Tool) Tool {
 	return tool
 }
 
-// RestoreArgs undoes, in the arguments of a tool that writes a file, what the
-// gate changed in the text the model worked from.
-func RestoreArgs(gate *modelio.Gate, root, name string, args json.RawMessage) (json.RawMessage, error) {
-	if gate == nil {
-		return args, nil
-	}
-	// The placeholder has no character JSON escapes, so its absence shows in
-	// the raw arguments.
-	if !strings.Contains(borrow.View(args), "{{secret:") {
-		return args, nil
-	}
-	if name == BashToolName || name == BackgroundToolName {
-		if _, err := gate.FromModel(borrow.View(args), ""); err != nil {
-			return nil, ErrPlaceholderInShell
-		}
-		return args, nil
+// RestoreArgs undoes, in the arguments of a tool that works on this machine,
+// what the gate changed in the text the model worked from. A command gets its
+// values from the returned context when it runs. What any other tool sends on,
+// such as to a web page, keeps its placeholders.
+func RestoreArgs(ctx context.Context, gate *modelio.Gate, root, name string, args json.RawMessage) (context.Context, json.RawMessage, error) {
+	if gate == nil || !mayHoldPlaceholder(borrow.View(args)) {
+		return ctx, args, nil
 	}
 	var fields []string
+	writes := false
 	switch name {
+	case BashToolName, BackgroundToolName:
+		return withGate(ctx, gate), args, nil
 	case WriteToolName:
-		fields = []string{"content"}
+		fields, writes = []string{"path", "content"}, true
 	case EditToolName, EditFileToolName, BreakCheckToolName:
-		fields = []string{"old", "new"}
+		fields, writes = []string{"path", "old", "new"}, true
+	case RunScriptToolName:
+		fields = []string{"code", "args", "stdin"}
+	case GrepSearchToolName:
+		fields = []string{"path", "pattern"}
+	case ReadToolName, ReadFileToolName, ListToolName, GlobFilesToolName:
+		fields = []string{"path"}
 	default:
-		return args, nil
+		return ctx, args, nil
 	}
 	var values map[string]any
-	if err := json.Unmarshal(args, &values); err != nil {
-		return args, nil // the tool reports malformed arguments itself
+	decoder := json.NewDecoder(bytes.NewReader(args))
+	decoder.UseNumber()
+	if err := decoder.Decode(&values); err != nil {
+		return ctx, args, nil // the tool reports malformed arguments itself
 	}
-	path, _ := values["path"].(string)
-	if path != "" && !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
-	}
-	current := ""
-	if data, err := os.ReadFile(path); err == nil {
-		current = borrow.View(data)
+	before, after := values["old"], values["new"]
+	file, current := "", ""
+	restore := func(field, text string) (string, error) {
+		out := modelio.Output{Text: text, File: file, Current: current}
+		if literal, _ := values["literal"].(bool); field == "pattern" && !literal {
+			out.Fill = quotePattern
+		}
+		text, err := gate.FromModel(out)
+		if err == nil && field == "code" && text != out.Text {
+			return "", ErrPlaceholderInCode
+		}
+		return text, err
 	}
 	for _, field := range fields {
-		text, ok := values[field].(string)
-		if !ok {
-			continue
+		var err error
+		switch value := values[field].(type) {
+		case string:
+			values[field], err = restore(field, value)
+		case []any:
+			for i, item := range value {
+				if text, ok := item.(string); ok && err == nil {
+					value[i], err = restore(field, text)
+				}
+			}
 		}
-		restored, err := gate.FromModel(text, current)
 		if err != nil {
-			return nil, err
+			return ctx, nil, err
 		}
-		values[field] = restored
+		if path, _ := values["path"].(string); field == "path" && writes && path != "" {
+			file = path
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(root, path)
+			}
+			if data, err := os.ReadFile(path); err == nil {
+				current = borrow.View(data)
+			}
+		}
 	}
-	if before, after := values["old"], values["new"]; name != WriteToolName && before != nil && before == after {
-		return nil, errAlreadyThere
+	if writes && before != nil && before != after && values["old"] == values["new"] {
+		return ctx, nil, errAlreadyThere
 	}
-	return json.Marshal(values)
+	restored, err := json.Marshal(values)
+	return ctx, restored, err
 }
 
 // errAlreadyThere is for an edit that only swaps a placeholder for the text it

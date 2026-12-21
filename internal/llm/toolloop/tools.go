@@ -545,7 +545,7 @@ type bashArgs struct {
 func bashTool(w workspace) Tool {
 	return Tool{
 		Name:        BashToolName,
-		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The command runs to its end, and everything it leaves running is killed then: start servers, watchers and other long-lived processes with " + BackgroundToolName + " instead. Output past " + fmt.Sprint(MaxToolTextBytes>>10) + " KiB is shown in part, and the whole is saved for you to read. The workflow store mount is not visible to " + BashToolName + ". Use it only for what no dedicated tool expresses: inspect git with " + GitInspectToolName + ", run supported build, lint and test targets with " + ProjectCheckToolName + ", use " + RunScriptToolName + " for inline Go statements instead of python -c or heredocs, and read, search and edit files with " + ReadFileToolName + ", " + GlobFilesToolName + ", " + GrepSearchToolName + " and " + EditFileToolName + ". The shell guard warns about or refuses shell work a tool covers.",
+		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The command runs to its end, and everything it leaves running is killed then: start servers, watchers and other long-lived processes with " + BackgroundToolName + " instead. Output past " + fmt.Sprint(MaxToolTextBytes>>10) + " KiB is shown in part, and the whole is saved for you to read. The workflow store mount is not visible to " + BashToolName + ". Use it only for what no dedicated tool expresses: inspect git with " + GitInspectToolName + ", run supported build, lint and test targets with " + ProjectCheckToolName + ", use " + RunScriptToolName + " for inline Go statements instead of python -c or heredocs, and read, search and edit files with " + ReadFileToolName + ", " + GlobFilesToolName + ", " + GrepSearchToolName + " and " + EditFileToolName + ". The shell guard warns about or refuses shell work a tool covers." + hiddenNote,
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"measure":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed bashArgs
@@ -566,7 +566,13 @@ func bashTool(w workspace) Tool {
 			if deny {
 				return "", errors.New(strings.Join(notices, "\n"))
 			}
-			argv := cmd.Args
+			command, env, err := w.fillCommand(ctx, cmd.Dialect, parsed.Command)
+			if err != nil {
+				return "", err
+			}
+			w := w
+			w.env = env
+			argv := localshell.Resolve(command).Args
 			var status *pipeStatus
 			if cmd.Dialect == shell.Sh && len(argv) == 3 && strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe") == "bash" {
 				made := newPipeStatus()

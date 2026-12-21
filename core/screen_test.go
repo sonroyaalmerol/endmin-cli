@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -130,13 +131,23 @@ func (f *hostFixture) file(t *testing.T, name, content string) string {
 	return path
 }
 
+// held is the placeholder in text whose name starts so.
+func held(t *testing.T, text, name string) string {
+	t.Helper()
+	found := regexp.MustCompile(`\{\{secret:` + name + `_x[0-9a-f]{6}\}\}`).FindString(text)
+	if found == "" {
+		t.Fatalf("no placeholder of %s in:\n%s", name, text)
+	}
+	return found
+}
+
 const envFile = "PORT=8080\nDB_PASSWORD=tr0ub4dor-3x\n"
 
 func TestAToolResultIsHiddenUntilTheUserDecides(t *testing.T) {
 	f, o := screened(t, nil, hideOne)
 	f.file(t, ".env", envFile)
 	got := f.callTool(t, "read_file", map[string]any{"path": ".env"})
-	if strings.Contains(got, "tr0ub4dor") || !strings.Contains(got, "DB_PASSWORD={{secret:db_password}}") || !strings.Contains(got, "PORT=8080") {
+	if strings.Contains(got, "tr0ub4dor") || !strings.Contains(got, "DB_PASSWORD="+held(t, got, "db_password")) || !strings.Contains(got, "PORT=8080") {
 		t.Fatalf("the model got:\n%s", got)
 	}
 	asked := o.asked()
@@ -260,19 +271,23 @@ func TestErrorsAndPromptsAreScreenedToo(t *testing.T) {
 	}
 }
 
-func TestWritingKeepsTheValueInItsFileAndOutOfOthers(t *testing.T) {
+func TestWhatTheModelWritesHasTheRealValues(t *testing.T) {
 	f, _ := screened(t, nil, hideOne)
 	f.host.setEntries(stageEntries(3)) // Execute, where files may change
 	path := f.file(t, ".env", envFile)
-	f.callTool(t, "read_file", map[string]any{"path": ".env"})
+	secret := held(t, f.callTool(t, "read_file", map[string]any{"path": ".env"}), "db_password")
 
-	f.callTool(t, "edit_file", map[string]any{"path": ".env", "old": "PORT=8080\nDB_PASSWORD={{secret:db_password}}", "new": "PORT=9090\nDB_PASSWORD={{secret:db_password}}"})
+	f.callTool(t, "edit_file", map[string]any{"path": ".env", "old": "PORT=8080\nDB_PASSWORD=" + secret, "new": "PORT=9090\nDB_PASSWORD=" + secret})
 	if data, err := os.ReadFile(path); err != nil || string(data) != "PORT=9090\nDB_PASSWORD=tr0ub4dor-3x\n" {
 		t.Fatalf(".env is now %q, %v", data, err)
 	}
-	got := f.callTool(t, "write", map[string]any{"path": "main.go", "content": `const pw = "{{secret:db_password}}"`})
-	if _, err := os.Stat(filepath.Join(f.host.opts.Cwd, "main.go")); err == nil || !strings.Contains(got, "does not copy secrets into other files") {
-		t.Fatalf("a secret was written to another file, or its placeholder was: %s", got)
+	f.callTool(t, "write", map[string]any{"path": "copy.env", "content": "DB_PASSWORD=" + secret + "\n"})
+	if data, err := os.ReadFile(filepath.Join(f.host.opts.Cwd, "copy.env")); err != nil || string(data) != "DB_PASSWORD=tr0ub4dor-3x\n" {
+		t.Fatalf("copy.env is %q, %v", data, err)
+	}
+	got := f.callTool(t, "bash", map[string]any{"command": "sort -u .env copy.env | awk -v 'want=DB_PASSWORD=" + secret + "' '$0 == want {print \"same\"}'; echo \"now " + secret + "\""})
+	if !strings.Contains(got, "same") || !strings.Contains(got, "now "+secret) || strings.Contains(got, "tr0ub4dor") {
+		t.Fatalf("bash gave:\n%s", got)
 	}
 }
 
@@ -287,19 +302,20 @@ func TestProviderKeysAreHiddenWithoutAsking(t *testing.T) {
 
 func TestAFoundSecretIsNotUsableInCommandsUntilAllowed(t *testing.T) {
 	f, o := screened(t, nil, hideOne)
-	f.host.vault.ToModel(t.Context(), modelio.Input{Source: "x", Text: envFile})
-	if _, ok := f.host.vault.Value("db_password"); ok {
+	masked := f.host.vault.ToModel(t.Context(), modelio.Input{Source: "x", Text: envFile})
+	name := strings.TrimSuffix(strings.TrimPrefix(held(t, masked, "db_password"), "{{secret:"), "}}")
+	if _, ok := f.host.vault.Value(name); ok {
 		t.Fatal("a value found in output can be used in commands")
 	}
 	o.reply(keepHidden)
-	if err := f.host.vault.Ask(t.Context(), "db_password", "log in"); err == nil {
+	if err := f.host.vault.Ask(t.Context(), name, "log in"); err == nil {
 		t.Fatal("declined, yet usable")
 	}
 	o.reply(useSecret)
-	if err := f.host.vault.Ask(t.Context(), "db_password", "log in"); err != nil {
+	if err := f.host.vault.Ask(t.Context(), name, "log in"); err != nil {
 		t.Fatal(err)
 	}
-	if value, ok := f.host.vault.Value("db_password"); !ok || value != "tr0ub4dor-3x" {
+	if value, ok := f.host.vault.Value(name); !ok || value != "tr0ub4dor-3x" {
 		t.Fatalf("Value = %q, %v", value, ok)
 	}
 }

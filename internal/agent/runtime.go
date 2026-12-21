@@ -694,7 +694,7 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 		if readErr != nil {
 			current = nil
 		}
-		if req.Content, err = gate.FromModel(req.Content, borrow.Own(current)); err != nil {
+		if req.Content, err = gate.FromModel(modelio.Output{Text: req.Content, File: path, Current: borrow.Own(current)}); err != nil {
 			return err
 		}
 	}

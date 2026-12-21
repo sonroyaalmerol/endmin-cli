@@ -642,7 +642,7 @@ func (a bridgeHost) CallWorkspace(ctx context.Context, name string, args json.Ra
 		}
 	}
 	// Placeholders in what it writes become values again here.
-	params, err = toolloop.RestoreArgs(host.toModel, set.root, name, params)
+	ctx, params, err = toolloop.RestoreArgs(ctx, host.toModel, set.root, name, params)
 	if err != nil {
 		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}

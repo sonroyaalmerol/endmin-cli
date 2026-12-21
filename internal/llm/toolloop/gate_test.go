@@ -23,11 +23,26 @@ func (hider) ToModel(_ context.Context, in modelio.Input) string {
 	return strings.ReplaceAll(in.Text, "s3cret", "{{secret:x}}")
 }
 
-func (hider) FromModel(text, current string) (string, error) {
-	if strings.Contains(text, "{{secret:x}}") && !strings.Contains(current, "s3cret") {
-		return "", errors.New("not there")
+func (hider) FromModel(out modelio.Output) (string, error) {
+	var text strings.Builder
+	rest, at := out.Text, 0
+	for {
+		before, after, found := strings.Cut(rest, "{{secret:x}}")
+		text.WriteString(before)
+		if !found {
+			return text.String(), nil
+		}
+		value := "s3cret"
+		if out.Fill != nil {
+			var err error
+			if value, err = out.Fill(at+len(before), value); err != nil {
+				return "", err
+			}
+		}
+		text.WriteString(value)
+		at += len(before) + len("{{secret:x}}")
+		rest = after
 	}
-	return strings.ReplaceAll(text, "{{secret:x}}", "s3cret"), nil
 }
 
 func TestAWorkerNeverReceivesASecret(t *testing.T) {
@@ -48,7 +63,7 @@ func TestAWorkerNeverReceivesASecret(t *testing.T) {
 		case 1:
 			return testkit.LLMToolCall("c2", "leak", `{}`)
 		case 2:
-			return testkit.LLMToolCall("c3", "bash", `{"command":"echo {{secret:x}}"}`)
+			return testkit.LLMToolCall("c3", "bash", `{"command":"test {{secret:x}} = s3cre\"\"t && echo filled in; echo is {{secret:x}}"}`)
 		}
 		return testkit.LLMSubmit(executeMarkdown(), "done")
 	})
@@ -66,7 +81,7 @@ func TestAWorkerNeverReceivesASecret(t *testing.T) {
 	if strings.Contains(all, "s3cret") {
 		t.Fatalf("a request holds the secret:\n%s", all)
 	}
-	for _, want := range []string{"The key is {{secret:x}}.", "KEY={{secret:x}}", "login {{secret:x}} failed", "bash does not fill it in"} {
+	for _, want := range []string{"The key is {{secret:x}}.", "KEY={{secret:x}}", "login {{secret:x}} failed", `filled in\nis {{secret:x}}`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no request holds %q", want)
 		}
@@ -96,11 +111,29 @@ func TestAnEditThatOnlySwapsAPlaceholderSaysTheFileIsRight(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate := modelio.NewGate(hider{})
-	_, err := toolloop.RestoreArgs(gate, root, toolloop.EditFileToolName, json.RawMessage(`{"path":"a.env","old":"KEY={{secret:x}}","new":"KEY=s3cret"}`))
+	_, _, err := toolloop.RestoreArgs(t.Context(), gate, root, toolloop.EditFileToolName, json.RawMessage(`{"path":"a.env","old":"KEY={{secret:x}}","new":"KEY=s3cret"}`))
 	if err == nil || !strings.Contains(err.Error(), "right as it is") {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := toolloop.RestoreArgs(gate, root, toolloop.EditFileToolName, json.RawMessage(`{"path":"a.env","old":"KEY={{secret:x}}","new":"NAME={{secret:x}}"}`)); err != nil {
+	if _, _, err := toolloop.RestoreArgs(t.Context(), gate, root, toolloop.EditFileToolName, json.RawMessage(`{"path":"a.env","old":"KEY={{secret:x}}","new":"NAME={{secret:x}}"}`)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestScriptsAndSearchesGetTheValueToo(t *testing.T) {
+	root := t.TempDir()
+	gate := modelio.NewGate(modelio.Func(func(_ context.Context, in modelio.Input) string { return in.Text }), hider{})
+	for _, tc := range []struct{ tool, args, want string }{
+		{toolloop.RunScriptToolName, `{"code":"x","args":["a","{{secret:x}}"],"stdin":"{{secret:x}}"}`, `{"args":["a","s3cret"],"code":"x","stdin":"s3cret"}`},
+		{toolloop.GrepSearchToolName, `{"pattern":"K.*{{secret:x}}"}`, `{"pattern":"K.*s3cret"}`},
+		{toolloop.WebFetchToolName, `{"url":"http://x/{{secret:x}}"}`, `{"url":"http://x/{{secret:x}}"}`},
+	} {
+		_, got, err := toolloop.RestoreArgs(t.Context(), gate, root, tc.tool, json.RawMessage(tc.args))
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: %s, %v, want %s", tc.tool, got, err, tc.want)
+		}
+	}
+	if _, _, err := toolloop.RestoreArgs(t.Context(), gate, root, toolloop.RunScriptToolName, json.RawMessage(`{"code":"p := \"{{secret:x}}\""}`)); !errors.Is(err, toolloop.ErrPlaceholderInCode) {
+		t.Errorf("a value in code: %v", err)
 	}
 }
