@@ -478,8 +478,10 @@ func (g gitops) chartCache() string {
 	if err != nil {
 		return filepath.Join(os.TempDir(), "endmin-charts")
 	}
-	return filepath.Join(root, ".charts")
+	return chartDir(root)
 }
+
+func chartDir(root string) string { return filepath.Join(root, ".charts") }
 
 // evaluateOne builds and checks one way of building, and dry-runs it when
 // there is a cluster. It reports whether anything was wrong.
