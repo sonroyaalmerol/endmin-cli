@@ -1,13 +1,17 @@
 package runs
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 )
 
 func chunkEvent(text string) Event {
@@ -105,6 +109,57 @@ func TestARestoredRunReplaysItsWholeLogBeforeItKeepsAgain(t *testing.T) {
 	sub.Unsubscribe()
 	if want := 2*historyMaxEvents + 2; len(events) != want || events[want-2].Type != "restored" || events[want-1].Type != "later" {
 		t.Fatalf("replayed %d events, want %d ending with the restore and what came after", len(events), want)
+	}
+	if err := again.Close(&h, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnIdleRunIsCompressedAndStillReadsAndGoesOn(t *testing.T) {
+	agentDir := t.TempDir()
+	now := time.Now()
+	log, err := OpenLog(agentDir, "idle", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.SetMeta(func() Meta { return Meta{ID: "idle", Updated: now} })
+	var h History
+	bus := pubsub.New[Event](0)
+	h.StartLog(log)
+	h.Publish(Event{Type: "note", Data: "kept"}, bus, true)
+	if err := log.Close(&h, false); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(log.Dir(), eventsFile)
+	tidy := func(at time.Time, running bool) {
+		t.Helper()
+		if removed, err := TidyKeptRuns(agentDir, at, 0, func(string) bool { return running }); err != nil || removed != 0 {
+			t.Fatalf("tidy removed %d, %v", removed, err)
+		}
+	}
+	tidy(now.Add(time.Hour), false)
+	tidy(now.Add(48*time.Hour), true)
+	if _, err := os.Stat(plain); err != nil {
+		t.Fatalf("compressed too early: %v", err)
+	}
+	tidy(now.Add(48*time.Hour), false)
+	if _, err := os.Stat(plain + storage.Suffix); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(plain); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the plain events are still there: %v", err)
+	}
+	seen := 0
+	if _, err := ReadEventsWith(log.Dir(), func(Event) { seen++ }); err != nil || seen != 1 {
+		t.Fatalf("read %d events, %v", seen, err)
+	}
+	tidy(now.Add(48*time.Hour), false)
+	again, err := OpenLog(agentDir, "idle", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.size == 0 {
+		t.Fatal("the run goes on without its events")
 	}
 	if err := again.Close(&h, false); err != nil {
 		t.Fatal(err)

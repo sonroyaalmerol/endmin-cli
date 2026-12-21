@@ -166,18 +166,28 @@ func unpackedSize(file *os.File) (int64, error) {
 }
 
 // Unpack undoes Compress and returns the path of the plain file.
-func Unpack(path string) (string, error) {
-	plain := strings.TrimSuffix(path, Suffix)
-	info, err := os.Stat(path)
+func Unpack(path string) (plain string, err error) {
+	plain = strings.TrimSuffix(path, Suffix)
+	in, err := Open(path)
 	if err != nil {
 		return "", err
 	}
-	data, err := ReadFile(path)
+	closeIn := sync.OnceValue(in.Close)
+	defer base.JoinErr(&err, closeIn)
+	info, err := in.file.Stat()
 	if err != nil {
 		return "", err
 	}
-	if err := fileio.WriteAtomic(plain, data, info.Mode().Perm()); err != nil {
+	out, err := os.CreateTemp(filepath.Dir(plain), "."+filepath.Base(plain)+".*.tmp")
+	if err != nil {
 		return "", err
+	}
+	_, copyErr := io.Copy(out, in)
+	if err := errors.Join(copyErr, out.Sync(), out.Close(), closeIn(), os.Chmod(out.Name(), info.Mode().Perm())); err != nil {
+		return "", errors.Join(err, os.Remove(out.Name()))
+	}
+	if err := fileio.Replace(out.Name(), plain); err != nil {
+		return "", errors.Join(err, os.Remove(out.Name()))
 	}
 	return plain, os.Remove(path)
 }

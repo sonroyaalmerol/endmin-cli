@@ -1565,7 +1565,7 @@ type restoring struct {
 }
 
 func (c *Core) tidyKeptRuns(now time.Time, keep time.Duration) (int, error) {
-	if !c.opts.runStore || keep <= 0 {
+	if !c.opts.runStore {
 		return 0, nil
 	}
 	return runs.TidyKeptRuns(c.opts.agentDir, now, keep, func(id string) bool {

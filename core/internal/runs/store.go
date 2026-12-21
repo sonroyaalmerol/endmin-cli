@@ -17,6 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 )
 
 const (
@@ -128,7 +129,23 @@ func OpenLog(agentDir, id string, logger *slog.Logger) (*RunLog, error) {
 	return OpenLogAt(dir, id, logger)
 }
 
+// unpackEvents makes the events of a run that was idle for long readable.
+func unpackEvents(dir string) error {
+	plain := filepath.Join(dir, eventsFile)
+	if _, err := os.Stat(plain); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	_, err := storage.Unpack(plain + storage.Suffix)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func OpenLogAt(dir, id string, logger *slog.Logger) (*RunLog, error) {
+	if err := unpackEvents(dir); err != nil {
+		return nil, err
+	}
 	file, err := os.OpenFile(filepath.Join(dir, eventsFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
@@ -249,6 +266,9 @@ func ReadEvents(dir string) (HistoryRead, error) {
 // ReadEventsWith reads what a run kept, handing each event to observe.
 func ReadEventsWith(dir string, observe func(Event)) (HistoryRead, error) {
 	out := HistoryRead{Dir: dir}
+	if err := unpackEvents(dir); err != nil {
+		return out, err
+	}
 	if info, err := os.Stat(filepath.Join(dir, eventsFile)); err == nil {
 		out.Size = info.Size()
 	}
@@ -316,6 +336,18 @@ func StoredRuns(agentDir string) ([]StoredRun, error) {
 	return out, nil
 }
 
+func packEvents(agentDir, id string) error {
+	dir, err := RunDir(agentDir, id)
+	if err != nil {
+		return err
+	}
+	_, err = storage.Compress(filepath.Join(dir, eventsFile), nil)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, storage.ErrChanged) {
+		return nil
+	}
+	return err
+}
+
 func ForgetRun(agentDir, id string) error {
 	dir, err := RunDir(agentDir, id)
 	if err != nil {
@@ -324,10 +356,12 @@ func ForgetRun(agentDir, id string) error {
 	return os.RemoveAll(dir)
 }
 
+// packAfter is how long a run is idle before its events are compressed.
+const packAfter = 24 * time.Hour
+
+// TidyKeptRuns removes the runs idle for longer than keep, unless it is zero,
+// and compresses the events of the others.
 func TidyKeptRuns(agentDir string, now time.Time, keep time.Duration, running func(id string) bool) (int, error) {
-	if keep <= 0 {
-		return 0, nil
-	}
 	stored, err := StoredRuns(agentDir)
 	if err != nil {
 		return 0, err
@@ -335,10 +369,12 @@ func TidyKeptRuns(agentDir string, now time.Time, keep time.Duration, running fu
 	removed := 0
 	var errs error
 	for _, kept := range stored {
-		if kept.Live || now.Sub(kept.Updated) < keep {
+		idle := now.Sub(kept.Updated)
+		if kept.Live || idle < packAfter && (keep <= 0 || idle < keep) || running != nil && running(kept.ID) {
 			continue
 		}
-		if running != nil && running(kept.ID) {
+		if keep <= 0 || idle < keep {
+			errs = errors.Join(errs, packEvents(agentDir, kept.ID))
 			continue
 		}
 		if err := ForgetRun(agentDir, kept.ID); err != nil {
