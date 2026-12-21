@@ -229,7 +229,7 @@ func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts
 		sshConfig = filepath.Join(home, ".ssh", "config")
 	}
 	account := cloudflare.New(deps)
-	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Systems: map[string]string{cloudflare.Target: cloudflare.Introduction.Text().String()}, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
+	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Systems: map[string]string{cloudflare.Target: cloudflare.Introduction.Text().String()}, Cache: filepath.Join(CheckoutRoot(deps.AgentDir), ".charts")})
 	keeper := backups.NewKeeper(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backups.DefaultRepository(deps.AgentDir), Setting: deps.Setting})
 	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper, Systems: map[string]changeplan.System{cloudflare.Target: account}}
 	if done != nil {
@@ -249,7 +249,7 @@ func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts
 	}
 	return parts{
 		kit: kit, plans: plans, store: backups.Tool(keeper), secrets: toolkit.SecretRequest(deps.Vault), makes: toolkit.SecretGenerate(deps.Vault),
-		repos: append(gitops.Tools(gitops.Deps{Root: checkoutRoot(deps.AgentDir), Approver: approver(deps)}), account.Tool()),
+		repos: append(gitops.Tools(gitops.Deps{Root: CheckoutRoot(deps.AgentDir), Approver: approver(deps)}), account.Tool()),
 	}
 }
 
@@ -271,9 +271,9 @@ func setting(deps adapter.Deps, key string) func() string {
 	}
 }
 
-// checkoutRoot is where GitOps checkouts are kept: under the agent
+// CheckoutRoot is where GitOps checkouts are kept: under the agent
 // directory, so a later session fetches instead of cloning again.
-func checkoutRoot(agentDir string) string {
+func CheckoutRoot(agentDir string) string {
 	if agentDir == "" {
 		return filepath.Join(os.TempDir(), "endmin-ops-checkouts")
 	}

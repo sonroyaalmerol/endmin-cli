@@ -110,3 +110,103 @@ func TestTidyRemovesRFCNoOneReadsForAMonth(t *testing.T) {
 		t.Errorf("an RFC read an hour ago went: %v", err)
 	}
 }
+
+func TestTidyRemovesOldSessionsAndUnfinishedFiles(t *testing.T) {
+	dir, runner := t.TempDir(), &agyRecorder{}
+	c, err := New(WithAgentDir(dir), WithHome(t.TempDir()), WithRunner(runner), WithLogger(slog.New(slog.DiscardHandler)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	old := now.Add(-31 * 24 * time.Hour)
+	put := func(at time.Time, path ...string) string {
+		file := filepath.Join(append([]string{dir}, path...)...)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	const (
+		idle  = "00000000-0000-4000-8000-000000000001"
+		used  = "00000000-0000-4000-8000-000000000002"
+		users = "00000000-0000-4000-8000-000000000003"
+	)
+	conversations := []string{"agy", "gemini", "antigravity-cli", "conversations"}
+	put(old, append(conversations, idle+".db")...)
+	put(now, append(conversations, used+".db")...)
+	put(old, append(conversations, users+".db")...)
+	for _, id := range []string{idle, used} {
+		housekeeping.NoteSession(dir, c.opts.logger, id)
+	}
+	stale := []string{put(old, ".settings.json.123.tmp"), put(old, "runs", "a", ".meta.cbor.9.tmp"), put(old, "tmp", "spill", ".keep-77")}
+	kept := []string{put(now, ".settings.json.124.tmp"), put(old, "notes.tmp"), put(old, "backups", ".x.1.tmp")}
+	if _, err := housekeeping.Tidy(t.Context(), c.housekeeping(), now); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.calls) != 1 || runner.calls[0][len(runner.calls[0])-1] != idle {
+		t.Fatalf("calls = %q, want only %s deleted", runner.calls, idle)
+	}
+	if data, err := os.ReadFile(housekeeping.SessionsPath(dir)); err != nil || strings.Contains(string(data), idle) || !strings.Contains(string(data), used) {
+		t.Fatalf("notes = %q, %v", data, err)
+	}
+	for _, path := range stale {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s stayed: %v", path, err)
+		}
+	}
+	for _, path := range kept {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("%s went: %v", path, err)
+		}
+	}
+}
+
+func TestTidyTakesTheOldestHistoryWhenItIsTooLarge(t *testing.T) {
+	dir := t.TempDir()
+	c, err := New(WithAgentDir(dir), WithHome(t.TempDir()), WithRunner(&agyRecorder{}), WithLogger(slog.New(slog.DiscardHandler)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	put := func(name string, days int) string {
+		path := filepath.Join(dir, "sessions", "project", name+".jsonl")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(path, 700<<10); err != nil {
+			t.Fatal(err)
+		}
+		at := now.AddDate(0, 0, -days)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	oldest, newest := put("a", 5), put("b", 0)
+	cfg := c.housekeeping()
+	cfg.Duration = func(string) time.Duration { return 30 * 24 * time.Hour }
+	limit := "0"
+	cfg.Setting = func(key string) string {
+		if key == "storage.max_mb" {
+			return limit
+		}
+		return ""
+	}
+	there := func(path string) bool { _, err := os.Stat(path); return err == nil }
+	if _, err := housekeeping.Tidy(t.Context(), cfg, now); err != nil || !there(oldest) {
+		t.Fatalf("a session went without a limit: %v", err)
+	}
+	limit = "1"
+	if _, err := housekeeping.Tidy(t.Context(), cfg, now); err != nil || there(oldest) || !there(newest) {
+		t.Fatalf("oldest there = %v, newest there = %v, %v", there(oldest), there(newest), err)
+	}
+}

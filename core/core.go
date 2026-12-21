@@ -43,6 +43,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/call"
@@ -632,7 +633,7 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, default
 }
 
 func (c *Core) housekeeping() housekeeping.Config {
-	cfg := housekeeping.Config{AgentDir: c.opts.agentDir, Logger: c.opts.logger, Env: c.env, Runner: c.runner, KeptRuns: c.tidyKeptRuns, Metrics: func() housekeeping.Metrics {
+	cfg := housekeeping.Config{AgentDir: c.opts.agentDir, Logger: c.opts.logger, Env: c.env, Runner: c.runner, KeptRuns: c.tidyKeptRuns, Runs: c.rotatableRuns, Temp: c.opts.tidyTemp, Metrics: func() housekeeping.Metrics {
 		if !c.metricsOpened {
 			return nil
 		}
@@ -1583,6 +1584,16 @@ func (c *Core) tidyKeptRuns(now time.Time, keep time.Duration) (int, error) {
 	})
 }
 
+func (c *Core) rotatableRuns() ([]storage.Kept, error) {
+	if !c.opts.runStore {
+		return nil, nil
+	}
+	return runs.Rotatable(c.opts.agentDir, func(id string) bool {
+		_, err := c.Run(id)
+		return err == nil
+	})
+}
+
 type Extension interface {
 	Name() string
 	OnEvent(Event)
@@ -1593,6 +1604,7 @@ type PolicyExtension interface {
 }
 
 type options struct {
+	tidyTemp           func(time.Time) error
 	toModel            []modelio.Middleware
 	agyPath            string
 	agentDir           string
@@ -1747,6 +1759,11 @@ func WithProvider(name string, p spec.Provider) Option {
 
 func WithStarter(starter acp.Starter) Option {
 	return func(o *options) { o.starter = starter }
+}
+
+// WithTidyTemp is called every day to clear the process's temporary directory.
+func WithTidyTemp(tidy func(now time.Time) error) Option {
+	return func(o *options) { o.tidyTemp = tidy }
 }
 
 func WithRunner(runner adapter.Runner) Option {

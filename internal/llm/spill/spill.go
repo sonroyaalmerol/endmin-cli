@@ -105,8 +105,8 @@ func runeCeil(text string, i int) int {
 // used.
 type Dir string
 
-// keepFor is how long a saved text stays.
-const keepFor = 7 * 24 * time.Hour
+// KeepFor is how long a saved text stays after it was last cut.
+const KeepFor = 7 * 24 * time.Hour
 
 var pruned atomic.Bool
 
@@ -121,7 +121,8 @@ func (d Dir) Keep(text string) (string, error) {
 	sum := sha256.Sum256([]byte(text))
 	path := filepath.Join(root, hex.EncodeToString(sum[:8])+".txt")
 	if _, err := os.Stat(path); err == nil {
-		return path, nil
+		now := time.Now()
+		return path, os.Chtimes(path, now, now)
 	}
 	tmp, err := os.CreateTemp(root, ".keep-*")
 	if err != nil {
@@ -149,7 +150,7 @@ func (d Dir) prune() {
 	}
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || time.Since(info.ModTime()) <= keepFor {
+		if err != nil || time.Since(info.ModTime()) <= KeepFor {
 			continue
 		}
 		if err := os.Remove(filepath.Join(string(d), entry.Name())); err != nil {

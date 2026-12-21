@@ -22,6 +22,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -30,8 +31,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
 	rfctool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -42,6 +45,9 @@ const (
 	compressLogs     = 24 * time.Hour
 	compressSessions = 7 * 24 * time.Hour
 	defaultKeepLogs  = 30 * 24 * time.Hour
+	// These match the storage.keep_history and storage.max_mb defaults.
+	defaultKeepHistory = 90 * 24 * time.Hour
+	defaultMaxMB       = 2048
 	// defaultKeepMetrics matches the storage.keep_metrics default.
 	defaultKeepMetrics = 90 * 24 * time.Hour
 	tidyStamp          = "tidied"
@@ -65,6 +71,10 @@ type Config struct {
 	Metrics func() Metrics
 	// KeptRuns removes the kept runs older than keep.
 	KeptRuns func(now time.Time, keep time.Duration) (int, error)
+	// Runs are the kept runs that may go when room is needed.
+	Runs func() ([]storage.Kept, error)
+	// Temp clears the temporary directory of this process, or is nil.
+	Temp func(now time.Time) error
 }
 
 type Metrics interface {
@@ -100,6 +110,11 @@ func (t *Tidier) Start(ctx context.Context, cfg Config) {
 				case <-ctx.Done():
 					return
 				case <-timer.C:
+				}
+				if cfg.Temp != nil {
+					if err := cfg.Temp(time.Now()); err != nil {
+						cfg.Logger.Warn("tidy the temporary directory", "error", err)
+					}
 				}
 				if err := WhenDue(ctx, cfg, time.Now()); err != nil && ctx.Err() == nil {
 					cfg.Logger.Warn("tidy", "error", err)
@@ -139,7 +154,7 @@ const keepRFC = 30 * 24 * time.Hour
 // Tidy compresses and removes what the agent directory no longer needs.
 func Tidy(ctx context.Context, cfg Config, now time.Time) (storage.Freed, error) {
 	dir := cfg.AgentDir
-	keepLogs, keepHistory := defaultKeepLogs, time.Duration(0)
+	keepLogs, keepHistory := defaultKeepLogs, defaultKeepHistory
 	if cfg.Duration != nil {
 		keepLogs, keepHistory = cfg.Duration("storage.keep_logs"), cfg.Duration("storage.keep_history")
 	}
@@ -153,6 +168,8 @@ func Tidy(ctx context.Context, cfg Config, now time.Time) (storage.Freed, error)
 		logs(dir, "endmin-cli-*.log"),
 		// Pictures are compressed already.
 		storage.Rule{Dir: coding.ScreenshotDir(dir), Pattern: "*.png", Keep: keepLogs},
+		storage.Rule{Dir: filepath.Join(dir, "ops-logs"), Pattern: "*.jsonl", Keep: keepHistory},
+		storage.Rule{Dir: filepath.Join(dir, "tmp", "spill"), Pattern: "*.txt", Keep: spill.KeepFor},
 		storage.Rule{Dir: rfc.TextDir(rfctool.Dir(dir)), Pattern: "rfc*.txt", Keep: keepRFC},
 	)
 	sessions := &sessions.Store{Dir: filepath.Join(dir, "sessions")}
@@ -171,8 +188,16 @@ func Tidy(ctx context.Context, cfg Config, now time.Time) (storage.Freed, error)
 	snapshotsErr := snapshots.Tidy(ctx, dir, cfg.Env(), now, keepLogs, keepHistory)
 	unused, unusedErr := removeUnusedSessions(ctx, cfg)
 	freed.Removed += unused
+	old, oldErr := removeOldSessions(ctx, cfg, now, keepLogs)
+	freed.Removed += old
+	staged, stagedErr := removeStaging(dir, now.Add(-stagingGrace))
+	freed.Removed += staged
 	backupsErr := tidyBackups(ctx, cfg, now)
-	return freed, errors.Join(err, sessionsErr, runsErr, snapshotsErr, unusedErr, backupsErr)
+	checkouts, checkoutsErr := gitops.TidyCheckouts(ctx, ops.CheckoutRoot(dir), cfg.Env(), now, keepHistory)
+	freed.Removed += checkouts
+	shed, shedErr := rotate(ctx, cfg, now, sessions, keepLogs)
+	freed.Add(shed)
+	return freed, errors.Join(checkoutsErr, shedErr, err, sessionsErr, runsErr, snapshotsErr, unusedErr, oldErr, stagedErr, backupsErr)
 }
 
 // tidyBackups keeps the backups of ops within their limits, also when no
@@ -238,17 +263,21 @@ func UnusedPath(agentDir string) string {
 // NoteUnused notes agy sessions that were never prompted, for the next tidying
 // to delete.
 func NoteUnused(agentDir string, logger *slog.Logger, ids []string) {
+	noteSessions(UnusedPath(agentDir), logger, ids...)
+}
+
+func noteSessions(path string, logger *slog.Logger, ids ...string) {
 	var lines base.TextBuffer
 	for _, id := range ids {
 		lines.Addf("%d %s\n", time.Now().Unix(), id)
 	}
-	file, err := os.OpenFile(UnusedPath(agentDir), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err == nil {
 		_, err = file.WriteString(lines.String())
 		err = errors.Join(err, file.Close())
 	}
 	if err != nil {
-		logger.Debug("tidy: note unused agy sessions", "error", err)
+		logger.Debug("tidy: note agy sessions", "error", err)
 	}
 }
 
@@ -269,6 +298,14 @@ func removeUnusedSessions(ctx context.Context, cfg Config) (int, error) {
 			ids = append(ids, id)
 		}
 	}
+	if err := cleanConversations(ctx, cfg, ids); err != nil {
+		return 0, err
+	}
+	// Notes made meanwhile come after what was read.
+	return len(ids), dropHead(path, len(data))
+}
+
+func cleanConversations(ctx context.Context, cfg Config, ids []string) error {
 	var runner adapter.Runner
 	if cfg.Runner != nil {
 		runner = cfg.Runner()
@@ -283,11 +320,10 @@ func removeUnusedSessions(ctx context.Context, cfg Config) (int, error) {
 			err = fmt.Errorf("agy conversations clean: exit %d: %s", result.Code, strings.TrimSpace(result.Stderr))
 		}
 		if err != nil {
-			return 0, err
+			return err
 		}
 	}
-	// Notes made meanwhile come after what was read.
-	return len(ids), dropHead(path, len(data))
+	return nil
 }
 
 func dropHead(path string, read int) error {

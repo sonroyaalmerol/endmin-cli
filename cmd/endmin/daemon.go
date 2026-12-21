@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -71,7 +72,7 @@ func runDaemon(args []string) error {
 
 // serveDaemon serves until a signal or a frontend stops it, starting again
 // in place when the web config page asks for a restart.
-func serveDaemon(args []string) error {
+func serveDaemon(args []string) (err error) {
 	// Service managers often omit the directory where go install puts
 	// task and other build tools. Keep the existing PATH in front.
 	if home, err := os.UserHomeDir(); err == nil {
@@ -82,8 +83,14 @@ func serveDaemon(args []string) error {
 			}
 		}
 	}
+	temp, tempErr := scratch.TakeTemp()
+	if tempErr != nil {
+		// The system's temporary directory serves as well, without the cleaning.
+		slog.Warn("daemon: take a temporary directory", "error", tempErr)
+	}
+	defer base.JoinErr(&err, temp.Close)
 	for {
-		err := serveOnce(args)
+		err := serveOnce(args, temp)
 		if !errors.Is(err, errRestart) {
 			return err
 		}
@@ -132,7 +139,7 @@ type daemonConfig struct {
 	noWeb      bool
 }
 
-func serveOnce(args []string) (err error) {
+func serveOnce(args []string, temp *scratch.Dir) (err error) {
 	flags, cfg := daemonFlags()
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -253,6 +260,7 @@ func serveOnce(args []string) (err error) {
 		core.WithAgyPath(agyPath),
 		core.WithRunStore(),
 		core.WithPricing(modelsdev.Live{}),
+		core.WithTidyTemp(temp.Tidy),
 	}
 	modelsdev.Use(filepath.Join(agentDir, "models-dev.json"))
 	model := spec.NormalizeModelKey(cfg.model)
