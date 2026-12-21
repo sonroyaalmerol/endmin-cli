@@ -70,6 +70,7 @@ type backgroundJob struct {
 	cmd     *exec.Cmd
 	tree    *process.ProcTree
 	marker  string
+	temp    *process.Temp
 	watch   *process.Watch
 	done    chan struct{}
 
@@ -203,6 +204,10 @@ func launch(id, command, dir string, argv, env []string) (*backgroundJob, error)
 	if err != nil {
 		return nil, err
 	}
+	env, temp, err := process.NewTemp(env)
+	if err != nil {
+		return nil, errors.Join(err, log.Close(), os.Remove(log.Name()))
+	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = log, log
@@ -211,13 +216,13 @@ func launch(id, command, dir string, argv, env []string) (*backgroundJob, error)
 	cmd.Env = append(cmd.Env, "PYTHONUNBUFFERED=1")
 	process.PrepareCmd(cmd)
 	if err := cmd.Start(); err != nil {
-		return nil, errors.Join(err, log.Close(), os.Remove(log.Name()))
+		return nil, errors.Join(err, log.Close(), os.Remove(log.Name()), temp.Close(true))
 	}
 	tree, err := process.AttachProcTree(cmd.Process)
 	if err != nil {
-		return nil, errors.Join(err, cmd.Process.Kill(), base.IgnoreClosed(cmd.Wait()), log.Close(), os.Remove(log.Name()))
+		return nil, errors.Join(err, cmd.Process.Kill(), base.IgnoreClosed(cmd.Wait()), log.Close(), os.Remove(log.Name()), temp.Close(true))
 	}
-	return &backgroundJob{id: id, command: command, started: time.Now(), log: log, cmd: cmd, tree: tree, marker: marker, watch: process.WatchMemory(cmd.Process.Pid, tree.Kill), done: make(chan struct{})}, nil
+	return &backgroundJob{id: id, command: command, started: time.Now(), log: log, cmd: cmd, tree: tree, marker: marker, temp: temp, watch: process.WatchMemory(cmd.Process.Pid, tree.Kill), done: make(chan struct{})}, nil
 }
 
 func (j *backgroundJob) reap() {
@@ -233,7 +238,7 @@ func (j *backgroundJob) reap() {
 	if note := j.watch.Note(); note != "" {
 		err = errors.New(note)
 	}
-	j.failure = errors.Join(err, leftErr)
+	j.failure = errors.Join(err, leftErr, j.temp.Close(j.code < 0))
 	j.mu.Unlock()
 	close(j.done)
 }

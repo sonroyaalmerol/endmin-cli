@@ -4,13 +4,16 @@ package scratch
 
 import (
 	"errors"
+	"io/fs"
 	"os"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 const ownerLocksSupported = false
 
 func closeAndRemove(path string, lock *os.File) error {
-	removeErr := removeAll(path)
+	removeErr := fileio.RemoveAll(path)
 	var closeErr error
 	if lock != nil {
 		closeErr = lock.Close()
@@ -21,3 +24,5 @@ func closeAndRemove(path string, lock *os.File) error {
 func scratchLockFile(*os.File) (bool, error) {
 	return true, nil
 }
+
+func private(fs.FileInfo) bool { return true }

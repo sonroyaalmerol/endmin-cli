@@ -67,6 +67,10 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 		cmd.Stdin = bytes.NewReader(input)
 	}
 	cmd.Dir = dir
+	env, temp, err := NewTemp(env)
+	if err != nil {
+		return RunResult{}, err
+	}
 	var marker string
 	cmd.Env, marker = Mark(env)
 	cmd.Stdout = stdout
@@ -88,6 +92,9 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	}
 	cmd.WaitDelay = KillGrace
 	if err := cmd.Start(); err != nil {
+		if tempErr := temp.Close(true); tempErr != nil {
+			return RunResult{}, errors.Join(err, tempErr)
+		}
 		again, err := base.GetProgram(ctx, argv[0], err)
 		if again {
 			return RunCommandInput(base.WithProgramGetter(ctx, nil), dir, argv, env, timeout, capBytes, input)
@@ -102,7 +109,9 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	leftErr := KillLeftovers(cmd.Process.Pid, marker)
 	runErr := cmd.Wait()
 	watch.Close()
-	treeErr := errors.Join(base.IgnoreClosed(attachErr), leftErr, tree.Close())
+	// A signal, also one of its own, ends a command before it can clean up.
+	stopped := runCtx.Err() != nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() < 0
+	treeErr := errors.Join(base.IgnoreClosed(attachErr), leftErr, tree.Close(), temp.Close(stopped))
 	result := RunResult{
 		Stdout:     stdout.String(),
 		Stderr:     stderr.String(),

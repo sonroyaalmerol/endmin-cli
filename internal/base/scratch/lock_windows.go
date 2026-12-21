@@ -4,9 +4,12 @@ package scratch
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 const ownerLocksSupported = true
@@ -16,7 +19,7 @@ func closeAndRemove(path string, lock *os.File) error {
 	if lock != nil {
 		closeErr = lock.Close()
 	}
-	return errors.Join(closeErr, removeAll(path))
+	return errors.Join(closeErr, fileio.RemoveAll(path))
 }
 
 // lockFile takes a non-blocking exclusive byte-range lock on the first byte of
@@ -39,3 +42,5 @@ func scratchLockFile(f *os.File) (bool, error) {
 		return false, err
 	}
 }
+
+func private(fs.FileInfo) bool { return true }

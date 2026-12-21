@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 )
 
@@ -47,11 +48,11 @@ func New(parent string) (*Dir, error) {
 	}
 	path := filepath.Join(parent, fmt.Sprintf("%d-%s", pid, strings.TrimPrefix(filepath.Base(staging), prefix)))
 	if err := os.Rename(staging, path); err != nil {
-		return nil, errors.Join(err, removeAll(staging))
+		return nil, errors.Join(err, fileio.RemoveAll(staging))
 	}
 	lock, err := createOwnerLock(path)
 	if err != nil {
-		return nil, errors.Join(err, removeAll(path))
+		return nil, errors.Join(err, fileio.RemoveAll(path))
 	}
 	return &Dir{path: path, lock: lock}, nil
 }
@@ -148,7 +149,7 @@ func sweepStale(entry fs.DirEntry, path string) error {
 	if err != nil || time.Since(info.ModTime()) < lockGrace {
 		return nil
 	}
-	return os.RemoveAll(path)
+	return fileio.RemoveAll(path)
 }
 
 func ownerPID(name string) (int, bool) {
@@ -199,6 +200,9 @@ func (d *Dir) Map(path string) (string, bool) {
 }
 
 func (d *Dir) Close() error {
+	if d == nil {
+		return nil
+	}
 	d.once.Do(func() {
 		d.err = closeAndRemove(d.path, d.lock)
 	})
@@ -217,8 +221,8 @@ func relativeTo(root, path string) (string, bool) {
 }
 
 func tmpRoots() []string {
-	tempDir := filepath.Clean(os.TempDir())
-	roots := []string{tempDir, scratchResolve(tempDir)}
+	tempDir, system := filepath.Clean(os.TempDir()), systemTemp()
+	roots := []string{tempDir, scratchResolve(tempDir), system, scratchResolve(system)}
 	seen := make(map[string]bool, len(roots)*2)
 	out := make([]string, 0, len(roots)*2)
 	for _, root := range roots {
@@ -239,36 +243,4 @@ func scratchResolve(path string) string {
 		return ""
 	}
 	return resolved
-}
-
-func removeAll(path string) error {
-	first := os.RemoveAll(path)
-	if first == nil {
-		return nil
-	}
-	chmodErr := chmodDirs(path)
-	retry := os.RemoveAll(path)
-	if retry == nil {
-		return nil
-	}
-	return errors.Join(first, chmodErr, retry)
-}
-
-func chmodDirs(root string) error {
-	var errs []error
-	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			if chmodErr := os.Chmod(path, 0o700); chmodErr != nil {
-				errs = append(errs, err)
-			}
-			return nil
-		}
-		if entry.IsDir() {
-			if chmodErr := os.Chmod(path, 0o700); chmodErr != nil {
-				errs = append(errs, chmodErr)
-			}
-		}
-		return nil
-	})
-	return errors.Join(append([]error{walkErr}, errs...)...)
 }
