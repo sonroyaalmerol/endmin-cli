@@ -639,9 +639,7 @@ func (a bridgeHost) CallWorkspace(ctx context.Context, name string, args json.Ra
 		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
 	note := ""
-	if name == toolloop.ProjectCheckToolName {
-		ctx = basepkg.WithProgramGetter(ctx, host.getProgram)
-	}
+	ctx = basepkg.WithProgramGetter(ctx, host.getProgram)
 	done := host.changes.WatchModel(ctx, name, params, &note)
 	text, images, err := tool.Call(ctx, params)
 	done()

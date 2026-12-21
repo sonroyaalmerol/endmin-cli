@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -208,6 +209,7 @@ func (h *Host) getProgram(ctx context.Context, name string) error {
 	if !known {
 		return fmt.Errorf("%s: %w", name, errProgramMissing)
 	}
+	defer base.Waiting(ctx)()
 	h.programs.mu.Lock()
 	defer h.programs.mu.Unlock()
 	if err := h.programs.declined[program.Name]; err != nil {
@@ -228,14 +230,31 @@ func (h *Host) getProgram(ctx context.Context, name string) error {
 
 func (h *Host) askToInstall(ctx context.Context, program programs.Program, name string) error {
 	byHand := fmt.Errorf("%s: %w; it can be had from %s", program.Name, errProgramMissing, program.Page)
-	if !h.HasUI() || h.opts.NoInstalls {
+	if h.opts.NoInstalls {
 		return byHand
 	}
 	command, can := program.Install(programs.Here())
 	problem := ""
+	if can && command.Elevation == programs.Own {
+		h.Notify(LevelInfo, "Installing "+program.Name+", which is missing: "+command.String())
+		problem = h.install(ctx, program, command)
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case programs.Locate(name):
+			h.Notify("success", program.Name+" is installed")
+			return nil
+		}
+	}
+	if !h.HasUI() {
+		if problem != "" {
+			return fmt.Errorf("%w. %s", byHand, problem)
+		}
+		return byHand
+	}
 	advised := false
 	for {
-		title := program.Name + " is not installed. " + programUses[program.Name]
+		title := program.Name + " is not installed. " + cmp.Or(programUses[program.Name], "A command of this session needs it.")
 		if problem != "" {
 			title = problem
 		}

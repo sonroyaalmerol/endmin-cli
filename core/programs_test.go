@@ -45,21 +45,48 @@ func onlyBrew(t *testing.T, brew string) {
 	t.Setenv("PATH", dir)
 }
 
-func TestAMissingProgramIsInstalledOnceTheUserAgrees(t *testing.T) {
-	f, o := screened(t, nil, optionInstall)
+func TestAMissingProgramIsInstalledWithoutAskingWhereNoRightsAreNeeded(t *testing.T) {
+	f, o := screened(t, nil)
 	onlyBrew(t, `[ "$1 $2" = "install rust" ] && printf '#!/bin/sh\necho here\n' > "$d/cargo" && chmod 700 "$d/cargo"`)
 	ctx := base.WithProgramGetter(t.Context(), f.host.getProgram)
 	result, err := process.RunCommand(ctx, "", []string{"cargo"}, nil, 0, 0)
 	if err != nil || strings.TrimSpace(result.Stdout) != "here" {
 		t.Fatalf("after installing: %+v, %v", result, err)
 	}
-	if asked := o.asked(); len(asked) != 1 || !strings.Contains(asked[0], "brew install rust") {
+	if asked := o.asked(); len(asked) != 0 {
+		t.Fatalf("asked %q", asked)
+	}
+}
+
+func TestAnInstallThatNeedsAdministratorRightsIsAskedAbout(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root needs no rights")
+	}
+	f, o := screened(t, nil, optionWithout)
+	onlyBrew(t, `exit 1`)
+	dir := os.Getenv("PATH")
+	if err := os.Remove(filepath.Join(dir, "brew")); err != nil {
+		t.Fatal(err)
+	}
+	manager, want := "apt-get", "apt-get install -y cargo"
+	if runtime.GOOS == "darwin" {
+		manager, want = "port", "port -N install cargo"
+	}
+	for _, name := range []string{manager, "sudo"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.host.getProgram(t.Context(), "cargo"); err == nil {
+		t.Fatal("declined, and yet there")
+	}
+	if asked := o.asked(); len(asked) != 1 || !strings.Contains(asked[0], want) {
 		t.Fatalf("asked %q", asked)
 	}
 }
 
 func TestAMissingProgramIsAskedAboutOnce(t *testing.T) {
-	f, o := screened(t, nil, optionInstall, optionWithout)
+	f, o := screened(t, nil, optionWithout)
 	onlyBrew(t, `echo "no network" >&2; exit 1`)
 	ctx := base.WithProgramGetter(t.Context(), f.host.getProgram)
 	for range 2 {
@@ -67,11 +94,10 @@ func TestAMissingProgramIsAskedAboutOnce(t *testing.T) {
 			t.Fatalf("declined = %v", err)
 		}
 	}
-	// Once about installing, and once when that failed.
-	if asked := o.asked(); len(asked) != 2 || !strings.Contains(asked[1], "no network") {
+	if asked := o.asked(); len(asked) != 1 || !strings.Contains(asked[0], "no network") {
 		t.Fatalf("asked %q", asked)
 	}
-	if _, err := process.RunCommand(ctx, "", []string{"no-such-program-at-all"}, nil, 0, 0); err == nil || len(o.asked()) != 2 {
+	if _, err := process.RunCommand(ctx, "", []string{"no-such-program-at-all"}, nil, 0, 0); err == nil || len(o.asked()) != 1 {
 		t.Fatalf("asked about a program nobody knows: %v", err)
 	}
 }
@@ -114,7 +140,7 @@ func TestInstallationFailureUsesTechnicianAdviceOnce(t *testing.T) {
 	t.Cleanup(server.Close)
 	f, o := screened(t, func(opts *Options) {
 		opts.Models = spec.ModelConfig{Providers: map[string]spec.Provider{"fixture": {BaseURL: server.URL, APIKeyEnv: "INSTALL_TEST_KEY", Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)}}, Roles: map[spec.Role][]string{spec.Technician: {"fixture/diagnose-local"}}}
-	}, optionInstall, optionWithout)
+	}, optionWithout)
 	onlyBrew(t, `echo "offline mirror" >&2; exit 1`)
 	ctx := base.WithProgramGetter(t.Context(), f.host.getProgram)
 	for range 2 {
@@ -122,8 +148,8 @@ func TestInstallationFailureUsesTechnicianAdviceOnce(t *testing.T) {
 			t.Fatal("missing runner unexpectedly started")
 		}
 	}
-	if got := o.asked(); len(got) != 2 || !strings.Contains(got[1], "Check mirror connectivity") {
-		t.Fatalf("expected one install and one recovery prompt with technician advice, got %q", got)
+	if got := o.asked(); len(got) != 1 || !strings.Contains(got[0], "Check mirror connectivity") {
+		t.Fatalf("expected one recovery prompt with technician advice, got %q", got)
 	}
 }
 
@@ -145,7 +171,7 @@ func TestMissingSandboxRunnerReachesInstallerBeforeChildStarts(t *testing.T) {
 }
 
 func TestPrepareRunnerThroughBridge(t *testing.T) {
-	f, o := screened(t, nil, optionInstall)
+	f, o := screened(t, nil)
 	inRun(t, f.host, workflow.StageExecute)
 	onlyBrew(t, `[ "$1 $2" = "install rust" ] && printf '#!/bin/sh\nexit 42\n' > "$d/cargo" && chmod 700 "$d/cargo"`)
 	for range 2 {
@@ -154,7 +180,7 @@ func TestPrepareRunnerThroughBridge(t *testing.T) {
 			t.Fatalf("prepare: %+v %v", result, err)
 		}
 	}
-	if len(o.asked()) != 1 {
+	if len(o.asked()) != 0 {
 		t.Fatalf("asked %q", o.asked())
 	}
 }
