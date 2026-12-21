@@ -82,6 +82,7 @@ type Store struct {
 // an unchanged document again. The config it hands out is shared: read only.
 type modelCache struct {
 	mu  sync.Mutex
+	at  kv.Version
 	doc []byte
 	cfg spec.ModelConfig
 	ok  bool
@@ -441,27 +442,30 @@ func (s *Store) ModelConfig() (spec.ModelConfig, error) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	var doc []byte
+	var read kv.Version
 	same := false
 	err := s.db.View(func(tx *kv.Tx) error {
-		raw, _ := tx.Get(nsDocs, modelDocKey)
-		if cache.ok && bytes.Equal(raw, cache.doc) {
+		read = tx.Version()
+		if cache.ok && read == cache.at {
 			same = true
 			return nil
 		}
-		doc = append([]byte(nil), raw...)
+		doc, _ = tx.Get(nsDocs, modelDocKey)
+		same = cache.ok && bytes.Equal(doc, cache.doc)
 		return nil
 	})
 	if err != nil {
 		return spec.ModelConfig{}, fmt.Errorf("settings: read the model config: %w", err)
 	}
 	if same {
+		cache.at = read
 		return cache.cfg, nil
 	}
 	cfg, err := spec.ParseModelConfig(doc, nil)
 	if err != nil {
 		return spec.ModelConfig{}, fmt.Errorf("settings: model config: %w", err)
 	}
-	cache.doc, cache.cfg, cache.ok = doc, cfg, true
+	cache.at, cache.doc, cache.cfg, cache.ok = read, doc, cfg, true
 	return cfg, nil
 }
 

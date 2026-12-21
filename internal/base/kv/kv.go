@@ -668,6 +668,15 @@ type writeResult struct {
 	length  int
 }
 
+// Version names a state of the database: two that are equal hold the same.
+type Version struct {
+	file      os.FileInfo // another one after each reload and compaction
+	committed int64
+}
+
+// Version is the state the transaction started from.
+func (tx *Tx) Version() Version { return Version{file: tx.db.ident, committed: tx.db.committed} }
+
 func (tx *Tx) Get(bucket, key string) ([]byte, bool) {
 	if op, ok := tx.ops[opKey(bucket, key)]; ok {
 		if op.deleted {

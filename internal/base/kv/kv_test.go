@@ -537,3 +537,33 @@ func TestKeySnapshotsIncludePendingChanges(t *testing.T) {
 		return nil
 	})
 }
+
+func TestTheVersionChangesWithWhatIsStored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	db, other := open(t, path), open(t, path)
+	version := func() (at kv.Version) {
+		t.Helper()
+		if err := db.View(func(tx *kv.Tx) error { at = tx.Version(); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	put(t, db, "b", "k", "one")
+	last := version()
+	if version() != last {
+		t.Error("the version changed though nothing was stored")
+	}
+	for name, change := range map[string]func(){
+		"a change here":        func() { put(t, db, "b", "k", "two") },
+		"a change of another":  func() { put(t, other, "b", "k", "six") },
+		"a compaction":         func() { put(t, db, "b", "k", "ten"); _ = db.Compact() },
+		"another's compaction": func() { put(t, other, "b", "k", "one"); _ = other.Compact() },
+	} {
+		change()
+		if now := version(); now == last {
+			t.Errorf("%s left the version as it was", name)
+		} else {
+			last = now
+		}
+	}
+}

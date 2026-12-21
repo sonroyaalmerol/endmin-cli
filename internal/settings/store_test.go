@@ -1175,3 +1175,20 @@ func TestTechniciansKeepTheImplementersPool(t *testing.T) {
 		t.Fatalf("technician = %v", got)
 	}
 }
+
+func BenchmarkModelConfigUnchanged(b *testing.B) {
+	store, err := settings.Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if err := store.SetModelConfig([]byte(`{"providers":{"p":{"api":"openai-completions","baseUrl":"http://localhost","models":["` + strings.Repeat("m", 20000) + `"]}}}`)); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := store.ModelConfig(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
