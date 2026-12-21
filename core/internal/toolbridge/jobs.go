@@ -279,6 +279,48 @@ func (b *Handler) startJob(ctx context.Context, name string, params json.RawMess
 	return job, nil
 }
 
+// within runs a call that may outlast what the agent waits for, such as a
+// test suite: one still running after the budget goes on as a job. Until then
+// it is no job, so it holds up no other call and a user's message waits for it.
+func (b *Handler) within(ctx context.Context, name string, args json.RawMessage, call func(context.Context) (mcp.Result, error)) (mcp.Result, error) {
+	host := b.host
+	if b.Parallel(name) {
+		return call(ctx)
+	}
+	jobCtx, cancel, stop := host.JobContext(ctx)
+	job := NewJob(host.NewID(), name, cancel)
+	started := host.Spawn(func() {
+		defer close(job.Done)
+		defer host.VitalSign()
+		defer cancel()
+		defer stop()
+		result, err := call(jobCtx)
+		source := toolloop.CallSource(name, args)
+		result.Text = host.Gate().ToModel(jobCtx, modelio.Input{Source: source, Text: result.Text})
+		job.Out = JobOutcome{Text: result.Text, IsError: result.IsError, Err: host.Gate().Err(jobCtx, source, err), Images: result.Images}
+	})
+	if !started {
+		stop()
+		cancel()
+		return mcp.Result{}, context.Canceled
+	}
+	budget := host.CallBudget()
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	select {
+	case <-job.Done:
+		return b.deliver(ctx, job.Out)
+	case <-ctx.Done():
+		cancel()
+		<-job.Done
+		return mcp.Result{}, ctx.Err()
+	case <-timer.C:
+	}
+	host.Jobs().Add(job)
+	Defer(host, job)
+	return mcp.Result{Text: fmt.Sprintf(JobPendingFmt, name, job.ID, budget, job.blocks())}, nil
+}
+
 func (b *Handler) Detach(job *Job) mcp.Result {
 	job.setSink(nil)
 	return mcp.Result{Text: fmt.Sprintf(jobDetachedFmt, job.Tool, job.ID, WaitToolName, job.ID, job.blocks())}

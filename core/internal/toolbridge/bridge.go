@@ -412,10 +412,14 @@ func (b *Handler) call(ctx context.Context, name string, args json.RawMessage, p
 		return b.wait(ctx, args, progress)
 	}
 	if b.host.WorkspaceCallable(name) {
-		return b.host.CallWorkspace(ctx, name, args, b.decide)
+		return b.within(ctx, name, args, func(ctx context.Context) (mcp.Result, error) {
+			return b.host.CallWorkspace(ctx, name, args, b.decide)
+		})
 	}
 	if b.host.PassthroughCallable(name) {
-		return b.host.CallPassthrough(ctx, name, args, b.decide)
+		return b.within(ctx, name, args, func(ctx context.Context) (mcp.Result, error) {
+			return b.host.CallPassthrough(ctx, name, args, b.decide)
+		})
 	}
 	if !slices.Contains(b.host.DriverTools(), name) {
 		return mcp.Result{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)

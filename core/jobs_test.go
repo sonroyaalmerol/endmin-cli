@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -472,5 +473,52 @@ func TestAJobWhoseResultWaitsUndeliveredIsStillOwed(t *testing.T) {
 	}
 	if got := f.host.backgroundJobs(); len(got) != 0 {
 		t.Fatalf("delivered job: backgroundJobs = %q", got)
+	}
+}
+
+// A test suite outlasts what an agent waits for a tool, so it goes on as a job
+// and its result comes back, past the gate that hides secrets.
+func TestALongWorkspaceCallGoesOnInTheBackground(t *testing.T) {
+	f := newFixture(t, nil)
+	stopDriver(t, f.host)
+	f.host.driverCtx = t.Context()
+	f.host.setEntries(stageEntries(workflow.StageExecute))
+	f.host.SetActive([]string{toolloop.BashToolName})
+	f.host.vault.Protect("service", "k3y-9fA2bC7d")
+	f.host.callBudget = 200 * time.Millisecond
+	f.host.maxJobWaits = 1 << 20
+	handler := newBridgeHandler(f.host)
+
+	quick, err := handler.Call(t.Context(), toolloop.BashToolName, json.RawMessage(`{"command":"echo quick"}`), nil)
+	if err != nil || quick.IsError || !strings.Contains(quick.Text, "quick") && toolbridge.JobID(quick.Text) == "" {
+		t.Fatalf("quick = %+v, %v", quick, err)
+	}
+	if toolbridge.JobID(quick.Text) != "" {
+		queued(t, f.host, "quick")
+	}
+	slow, err := handler.Call(t.Context(), toolloop.BashToolName, json.RawMessage(`{"command":"sleep 2; echo finished k3y-9fA2bC7d"}`), nil)
+	if err != nil || slow.IsError || toolbridge.JobID(slow.Text) == "" {
+		t.Fatalf("slow = %+v, %v, want a notice that it runs on", slow, err)
+	}
+	if item := queued(t, f.host, "finished"); strings.Contains(item.Text, "k3y-9fA2bC7d") {
+		t.Fatalf("the result came with the secret in it: %q", item.Text)
+	}
+}
+
+func TestACancelledWorkspaceCallStopsItsCommand(t *testing.T) {
+	f := newFixture(t, nil)
+	stopDriver(t, f.host)
+	f.host.driverCtx = t.Context()
+	f.host.setEntries(stageEntries(workflow.StageExecute))
+	f.host.SetActive([]string{toolloop.BashToolName})
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	_, err := newBridgeHandler(f.host).Call(ctx, toolloop.BashToolName, json.RawMessage(`{"command":"sleep 30"}`), nil)
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > 15*time.Second {
+		t.Fatalf("err = %v after %s", err, time.Since(began))
+	}
+	if f.host.awaitingJobs() {
+		t.Fatal("a cancelled command is still owed")
 	}
 }
