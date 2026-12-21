@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -27,18 +28,19 @@ const (
 	// person reads it at once; a single file that is larger goes alone.
 	commitLines = workflow.CommitLines
 
-	commitHeading     = "Commits"
-	commitFormat      = "one line per commit under ## Commits, in the order to commit them: `- <message> | <file>, <file>`, with the message written like the repository's recent commits. An entry may be a directory (`internal/ui/`) or a glob (`internal/*/doc.go`) for every changed file under it; a file named outright goes in its own commit, and otherwise the narrowest entry takes it"
-	commitMissingFmt  = "Not saved: a done Execute splits its changes into commits a person can read one at a time. Write %s. Files changed: %s"
-	commitBadLineFmt  = "Not saved: %q under ## Commits is not `- <message> | <file>, <file>`."
-	commitAttribution = "Not saved: a commit message names no model, tool or co-author; it says only what changed: %q"
-	commitStyleFmt    = "Not saved: the repository's commits start with a type and a colon, such as %q; write %q the same way."
-	commitUnknownFmt  = "Not saved: under ## Commits, %s names no file this run changed. Files changed: %s"
-	commitTwiceFmt    = "Not saved: %s is in more than one commit; each file goes in exactly one."
-	commitLeftFmt     = "Not saved: every file the run changed goes in one commit; these are in none: %s"
-	commitLargeFmt    = "The commit %q changes %d lines, more than a person reads at once (%d). It was accepted as it is; next time split such a change into commits that each make one change."
-	committedFmt      = "Committed the run's changes: %s"
-	commitFailedFmt   = "The run's changes were not all committed: %v"
+	commitHeading        = "Commits"
+	commitFormat         = "one line per commit under ## Commits, in the order to commit them: `- <message> | <file>, <file>`, with the message written like the repository's recent commits. An entry may be a directory (`internal/ui/`) or a glob (`internal/*/doc.go`) for every changed file under it; a file named outright goes in its own commit, and otherwise the narrowest entry takes it"
+	commitMissingFmt     = "Not saved: a done Execute splits its changes into commits a person can read one at a time. Write %s. Files changed: %s"
+	commitBadLineFmt     = "Not saved: %q under ## Commits is not `- <message> | <file>, <file>`."
+	commitAttribution    = "Not saved: a commit message names no model, tool or co-author; it says only what changed: %q"
+	commitStyleFmt       = "Not saved: the repository's commits start with a type and a colon, such as %q; write %q the same way."
+	commitUnknownFmt     = "Not saved: under ## Commits, %s names no file this run changed. Files changed: %s"
+	commitTwiceFmt       = "Not saved: %s is in more than one commit; each file goes in exactly one."
+	commitLeftFmt        = "Not saved: every file the run changed goes in one commit; these are in none: %s"
+	commitLargeFmt       = "The commit %q changes %d lines, more than a person reads at once (%d). It was accepted as it is; next time split such a change into commits that each make one change."
+	builtNotCommittedFmt = "The run left compiled programs in the project, which are not committed: %s"
+	committedFmt         = "Committed the run's changes: %s"
+	commitFailedFmt      = "The run's changes were not all committed: %v"
 )
 
 var (
@@ -295,7 +297,36 @@ func (e *Engine) runFiles(ctx context.Context, run string) ([]string, error) {
 		}
 		files = append(files, file)
 	}
-	return files, nil
+	built := e.builtPrograms(ctx, files)
+	return slices.DeleteFunc(files, func(file string) bool { return slices.Contains(built, file) }), nil
+}
+
+// builtPrograms are the files that are compiled programs Git does not track:
+// what a build left, which belongs in no commit.
+func (e *Engine) builtPrograms(ctx context.Context, files []string) []string {
+	var built []string
+	for _, file := range files {
+		if fileio.IsProgram(filepath.Join(e.host.Cwd(), filepath.FromSlash(file))) {
+			built = append(built, file)
+		}
+	}
+	if len(built) == 0 {
+		return nil
+	}
+	untracked, err := git.Open(e.host.Cwd(), git.WithEnv(e.cfg.Env)).Untracked(ctx, built...)
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(built, func(file string) bool { return !slices.Contains(untracked, file) })
+}
+
+// builtLeft tells of the programs a pass built within the project.
+func (e *Engine) builtLeft(ctx context.Context, changed []string) string {
+	built := e.builtPrograms(ctx, changed)
+	if len(built) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(BuiltLeftFmt, strings.Join(built, ", "))
 }
 
 // ownFiles are the run's files that one of its passes changed, when it noted
@@ -335,6 +366,13 @@ func (e *Engine) commitRun(ctx context.Context, marker specpkg.Marker) {
 			return
 		}
 		made = append(made, hash[:min(len(hash), 7)]+" "+c.message)
+	}
+	if changed, err := e.changedFiles(ctx); err == nil {
+		touched := e.touched(marker.ID)
+		built := slices.DeleteFunc(e.builtPrograms(ctx, changed), func(file string) bool { return !touched[file] })
+		if len(built) > 0 {
+			e.host.Notify(specpkg.LevelInfo, fmt.Sprintf(builtNotCommittedFmt, strings.Join(built, ", ")))
+		}
 	}
 	if len(made) > 0 {
 		e.host.Notify(specpkg.LevelInfo, fmt.Sprintf(committedFmt, strings.Join(made, "; ")))

@@ -409,7 +409,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		changed := pass.done(ctx)
 		if err == nil && !res.IsError {
 			err = e.reviewPass(ctx, p.RunID, RefineInstructions+"\n"+p.Focus, changed, &res, onUpdate)
-			res.Text += passChanged(changed)
+			res.Text += passChanged(changed) + e.builtLeft(ctx, changed)
 		}
 		e.recordImplementResult(p.RunID, res, err)
 		return res, err
@@ -464,7 +464,7 @@ func (e *Engine) implementPass(ctx context.Context, p ImplementParams, onUpdate 
 	}
 	if err == nil && !res.IsError {
 		err = e.reviewPass(ctx, p.RunID, p.Prompt, changed, &res, onUpdate)
-		res.Text += passChanged(changed)
+		res.Text += passChanged(changed) + e.builtLeft(ctx, changed)
 	}
 	if calls, ok := e.recordImplementResult(p.RunID, res, err); ok && err == nil {
 		res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)

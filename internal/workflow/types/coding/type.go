@@ -261,6 +261,7 @@ const (
 	LentDoneFmt                 = "Done by %s (%d edits); activity log: %s\n\n%s\n\nWorking tree:\n%s%s\n\nThe change is in the project and not committed; /undo takes it back."
 	ImplementArtifactFmt        = "Model: %s\n\n%s\n\nWorking tree:\n%s\n"
 	ImplementationDoneFmt       = "Implementation by %s (%d edits). Report: %s; activity log: %s\n\nThe report holds what the implementer did and checked and the working tree after it: read it when the review below is not enough.\n\nFollow the reviewer worker’s verdict and run the plan's checks.%s"
+	BuiltLeftFmt                = "\n\nThis pass left compiled programs in the project, which are not committed: %s. Delete them unless the user asked for them, and build outside of the project."
 	PassChangedFmt              = "\n\nChanged this pass:\n%s"
 	ImplementNextHint           = " Once every plan step is in and verified, call refine_worker once to simplify the complete change."
 	RefineNextHint              = " This was the refinement pass: address any reviewer findings before finishing Execute."

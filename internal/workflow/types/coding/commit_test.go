@@ -205,6 +205,33 @@ func TestFilesOthersChangeBetweenPassesAreNotTheRuns(t *testing.T) {
 	}
 }
 
+func TestAProgramAPassBuiltIsToldOfAndNotCommitted(t *testing.T) {
+	e, marker, write := inRepository(t)
+	ctx := t.Context()
+	run, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: e.host.Cwd(), Task: "add a cache"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.beginRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	pass := e.watchPass(ctx, run)
+	write("cache/cache.go", "package cache\n")
+	write("sgl", "\x7fELF\x02\x01\x01")
+	changed := pass.done(ctx)
+	if left := e.builtLeft(ctx, changed); !strings.Contains(left, ": sgl.") || strings.Contains(left, "cache.go") {
+		t.Fatalf("told %q of %v", left, changed)
+	}
+	marker.ID = run
+	if problem, _ := e.commitProblem(ctx, marker, workflow.OutcomeDone, "## Commits\n- feat(cache): add a cache | cache/\n"); problem != "" {
+		t.Fatalf("the handoff has to place the program: %s", problem)
+	}
+	gitIn(t, e.host.Cwd(), "add", "sgl")
+	if left := e.builtLeft(ctx, changed); left != "" {
+		t.Fatalf("told of a program the user tracks: %q", left)
+	}
+}
+
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
