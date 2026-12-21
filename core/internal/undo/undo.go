@@ -313,7 +313,7 @@ func (c *ChangeLog) askChange(ctx context.Context, workspace *snapshots.Workspac
 		about = append(about, "Left alone, as they changed since:\n"+Listed(indented(made.Kept)))
 	}
 	if len(made.Uncovered) > 0 {
-		about = append(about, "Changed as well, but too large to be recorded, so they stay:\n"+Listed(indented(made.Uncovered)))
+		about = append(about, "Changed as well, but not recorded as they are large or compiled, so they stay:\n"+Listed(indented(made.Uncovered)))
 	}
 	for _, note := range made.Notes {
 		about = append(about, "Note: "+note+".")

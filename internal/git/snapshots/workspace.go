@@ -323,7 +323,7 @@ func (p windowPart) putBack(ctx context.Context, keep func(path string) bool) (p
 type Plan struct {
 	Edit Edit
 	// Changes are the files it puts back, Kept those it leaves alone because
-	// they changed since, and Uncovered those too large to be recorded.
+	// they changed since, and Uncovered those not recorded.
 	Changes   []Change
 	Kept      []string
 	Uncovered []string

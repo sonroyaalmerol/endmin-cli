@@ -682,6 +682,74 @@ func TestTidyForgetsOldEditsAndGoneProjects(t *testing.T) {
 	}
 }
 
+func (f *fixture) looseObjects() int {
+	f.t.Helper()
+	loose, err := filepath.Glob(filepath.Join(snapshots.Dir(f.agent), "*", "files.git", "objects", "??", "*"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return len(loose)
+}
+
+func TestTidyPacksWhatNoEditNeedsAndGoneProjects(t *testing.T) {
+	f := newFixture(t)
+	for i := range 20 {
+		f.turn("1", func() { f.write("a.txt", strings.Repeat("line\n", 500+i)) })
+	}
+	if f.looseObjects() == 0 {
+		t.Fatal("nothing to pack")
+	}
+	keep := 30 * 24 * time.Hour
+	if err := snapshots.Tidy(t.Context(), f.agent, nil, time.Now(), keep, 0); err != nil {
+		t.Fatal(err)
+	}
+	if left := f.looseObjects(); left != 0 {
+		t.Fatalf("%d objects are still files of their own", left)
+	}
+	f.undo()
+	if got := f.files()["a.txt"]; got != "one\n" {
+		t.Fatalf("a.txt = %.20q after packing and an undo", got)
+	}
+	f.turn("2", func() { f.write("a.txt", "last\n") })
+	if err := os.Rename(f.root, f.root+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshots.Tidy(t.Context(), f.agent, nil, time.Now(), keep, 0); err != nil {
+		t.Fatal(err)
+	}
+	if left := f.looseObjects(); left != 0 {
+		t.Fatalf("%d objects of a project that moved are still files of their own", left)
+	}
+	if err := os.Rename(f.root+"-moved", f.root); err != nil {
+		t.Fatal(err)
+	}
+	f.undo()
+	if got := f.files()["a.txt"]; got != "one\n" {
+		t.Fatalf("a.txt = %.20q after the project came back and an undo", got)
+	}
+}
+
+func TestBuiltProgramsAreNotRecorded(t *testing.T) {
+	f := newFixture(t)
+	f.turn("1", func() {
+		f.write("a.txt", "model\n")
+		f.write("app", "\x7fELF"+strings.Repeat("x", 2<<20))
+	})
+	objects, err := filepath.Glob(filepath.Join(snapshots.Dir(f.agent), "*", "files.git", "objects", "??", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, object := range objects {
+		if out := git(t, filepath.Dir(filepath.Dir(filepath.Dir(object))), "cat-file", "-s", filepath.Base(filepath.Dir(object))+filepath.Base(object)); len(out) > 6 {
+			t.Fatalf("an object of %s bytes was recorded", out)
+		}
+	}
+	f.undo()
+	if got := f.files(); got["a.txt"] != "one\n" || got["app"] == "" {
+		t.Fatalf("after the undo: a.txt = %q, app there = %v", got["a.txt"], got["app"] != "")
+	}
+}
+
 func BenchmarkWatchCommand(b *testing.B) {
 	f := newFixture(b)
 	for b.Loop() {

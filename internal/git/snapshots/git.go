@@ -18,7 +18,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 )
 
-const gitTimeout = 2 * time.Minute
+const (
+	gitTimeout = 2 * time.Minute
+	// packTimeout is for compressing the objects of a whole project.
+	packTimeout = 30 * time.Minute
+)
 
 // ErrNoRepository says the project is not in a Git repository.
 var ErrNoRepository = errors.New("snapshots: the project is not in a Git repository")
@@ -46,10 +50,12 @@ type command struct {
 	dir   string
 	env   []string
 	stdin []byte
+	// timeout is gitTimeout unless it is longer.
+	timeout time.Duration
 }
 
 func (c command) git(ctx context.Context, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	ctx, cancel := context.WithTimeout(ctx, max(c.timeout, gitTimeout))
 	defer cancel()
 	if !git.UsesCLI() {
 		return plumb.Run(ctx, c.dir, c.stdin, c.env, args)

@@ -35,7 +35,7 @@ type Edit struct {
 	At      time.Time `json:"at"`
 	// Since is when the user last changed something before it, if they did.
 	Since time.Time `json:"since,omitzero"`
-	// Uncovered are files that changed too but are too large to record.
+	// Uncovered are files that changed too but are not recorded, being large or compiled.
 	Uncovered []string  `json:"uncovered,omitempty"`
 	Head      *headMove `json:"head,omitempty"`
 

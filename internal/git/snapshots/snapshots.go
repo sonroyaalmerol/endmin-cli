@@ -37,6 +37,9 @@ const (
 	// the snapshots. A file a tool names is recorded up to maxNamed.
 	maxScanned = 50 << 20
 	maxNamed   = 1 << 30
+	// A compiled program above maxProgram is left out as well: every build
+	// writes another, and the next one brings it back.
+	maxProgram = 1 << 20
 	// maxIgnored and maxIgnoredFiles bound the ignored files that are
 	// recorded as well, such as .env; ignored directories never are.
 	maxIgnored      = 1 << 20
@@ -160,12 +163,16 @@ func (r *Repo) Root() string { return r.project.root }
 func (r *Repo) lock() (func() error, error) { return fileio.Lock(r.dir + ".lock") }
 
 func (r *Repo) git(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	return r.gitWithin(ctx, gitTimeout, stdin, args...)
+}
+
+func (r *Repo) gitWithin(ctx context.Context, timeout time.Duration, stdin []byte, args ...string) ([]byte, error) {
 	env := append(r.project.env[:len(r.project.env):len(r.project.env)], "GIT_DIR="+r.dir, "GIT_WORK_TREE="+r.project.root,
 		"GIT_AUTHOR_NAME=endmin", "GIT_AUTHOR_EMAIL=endmin@localhost", "GIT_COMMITTER_NAME=endmin", "GIT_COMMITTER_EMAIL=endmin@localhost")
 	if r.index != "" {
 		env = append(env, "GIT_INDEX_FILE="+r.index)
 	}
-	return command{dir: r.project.root, env: env, stdin: stdin}.git(ctx, args...)
+	return command{dir: r.project.root, env: env, stdin: stdin, timeout: timeout}.git(ctx, args...)
 }
 
 // user runs git in the user's own repository.
@@ -176,7 +183,7 @@ func (r *Repo) user(ctx context.Context, env []string, args ...string) ([]byte, 
 // state is the files at one moment.
 type state struct {
 	tree string
-	// skipped are the files that are too large to record, with what tells
+	// skipped are the programs and large files that are not recorded, with what tells
 	// whether they changed.
 	skipped map[string]string
 	// nested are the directories within that are repositories of their own.
@@ -295,7 +302,7 @@ func (r *Repo) update(ctx context.Context, list []byte, limit int64, now *state)
 			continue
 		case !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0:
 			continue
-		case info.Size() > limit:
+		case info.Size() > limit, now != nil && limit == maxScanned && info.Size() > maxProgram && fileio.IsProgram(r.path(borrow.View(name))):
 			if now != nil {
 				now.skipped[string(name)] = fmt.Sprint(info.Size(), info.ModTime().UnixNano())
 			}
