@@ -126,7 +126,7 @@ func (a *App) settingsLinks() []overlay.DialogItem {
 	return []overlay.DialogItem{
 		{ID: linkModel, Label: "Model", Value: model, Doc: "The model of what you talk to now: home, or the workflow in front. Ctrl+S there saves it to that pool.", Search: "model home orchestrator /model"},
 		{ID: linkAccounts, Label: "Accounts", Value: count(accounts, "account"), Doc: "The accounts of each provider. Switch one for this session, make one the default, rename, sign in again or forget it. /account", Search: "accounts account /account"},
-		{ID: linkPools, Label: "Models", Value: count(pools, "role") + " set", Doc: "Which models home, each workflow's orchestrator and each worker run on, in the order they are tried.", Search: "scoped models pools roles home orchestrator /models"},
+		{ID: linkPools, Label: "Models", Value: count(pools, "role") + " set", Doc: "Which models home, each workflow's orchestrator and each worker run on, in the order they are tried.", Search: "scoped models pools roles home orchestrator /model"},
 		{ID: linkLogin, Label: "Sign in", Value: count(signedIn, "provider"), Doc: "Sign in to a model provider, or store its API key.", Search: "login provider api key /login"},
 		{ID: linkLogout, Label: "Sign out", Doc: "Forget a provider's stored key or sign-in.", Search: "logout provider /logout"},
 	}
@@ -172,7 +172,7 @@ func (a *App) pickSetting(key, query string) Cmd {
 	case linkAccounts:
 		a.openAccountProviders(func() Cmd { return a.openSettingsList(query, key) })
 	case linkPools:
-		cmd = a.scopedModelsCommand("")
+		cmd = a.scopedModelsCommand("", func() Cmd { return a.openSettingsList(query, key) })
 	case linkLogin:
 		cmd = a.loginCommand("")
 	case linkLogout:

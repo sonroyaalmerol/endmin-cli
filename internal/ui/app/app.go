@@ -101,6 +101,8 @@ type modelState struct {
 	modelsErr     error
 	activeSession string
 	scopedName    string
+	// scopedReturn is where closing the saved models goes back to.
+	scopedReturn func() Cmd
 }
 
 type sessionState struct {
@@ -426,11 +428,12 @@ func (a *App) event(ev view.Event) Cmd {
 func (a *App) local(name, arg string) Cmd {
 	switch name {
 	case "/model":
+		if strings.TrimSpace(arg) == scopedResetAll {
+			return a.scopedModelsCommand(arg, nil)
+		}
 		a.openModelSelector()
 	case "/thinking", "/effort":
 		a.openEffortSelector()
-	case "/models", "/scoped-models":
-		return a.scopedModelsCommand(arg)
 	case "/new":
 		return a.newSession()
 	case "/resume":

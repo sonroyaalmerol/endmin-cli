@@ -33,8 +33,7 @@ endmin picks the coding or ops workflow itself. Runs live in a background daemon
 
 | Command | What it does |
 |---|---|
-| `/model`, `/effort` | The model you talk to, and how hard it thinks |
-| `/models` | The models of home, each workflow's orchestrator and every worker, grouped by where they work, with fallbacks |
+| `/model`, `/effort` | The model you talk to, and how hard it thinks; from `/model`, the saved models of home, each workflow's orchestrator and every worker, with fallbacks |
 | `/changes`, `/undo`, `/redo` | What changed for your last message, and taking it back, with or without Git |
 | `/afk` | The model answers questions for you, up to a risk limit |
 | `/memory`, `/secrets`, `/instructions` | What is remembered, what is hidden from models, standing instructions |

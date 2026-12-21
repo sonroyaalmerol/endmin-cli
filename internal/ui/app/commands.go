@@ -33,10 +33,9 @@ type commandDef struct {
 }
 
 var localCommands = []commandDef{
-	{name: "/model", desc: "switch the model of this conversation"},
+	{name: "/model", desc: "switch the model, or set the saved models of home, workflows and workers"},
 	{name: "/thinking", desc: "choose the thinking effort"},
 	{name: "/effort", desc: "choose the thinking effort"},
-	{name: "/models", desc: "set the saved models of home, each workflow and its workers"},
 	{name: "/new", desc: "start a new session"},
 	{name: "/resume", desc: "resume a previous session"},
 	{name: "/session", desc: "show session info"},
@@ -504,7 +503,7 @@ func (a *App) logoutProvider(name string) Cmd {
 
 const (
 	scopedTitle    = "Models"
-	scopedSubtitle = "Saved for every conversation. Each part tries its models from the top and moves on when one fails; an empty one uses the models of the part it names. /model switches only this conversation."
+	scopedSubtitle = "Saved for every conversation. Each part tries its models from the top and moves on when one fails; an empty one uses the models of the part it names."
 	scopedResetAll = "reset"
 
 	scopedCustom    = "\x00custom"
@@ -592,7 +591,7 @@ func scopedHintFor(r spec.Role) string {
 	about := r.Spec()
 	hint := about.Hint
 	if about.Leads {
-		hint += " /model and Ctrl+P change it for one conversation."
+		hint += " /model and Ctrl+P switch it for one conversation."
 	}
 	if about.Inherits == "" {
 		return hint
@@ -616,7 +615,10 @@ func (a *App) scopedListItems() []overlay.DialogItem {
 	return scopedItems(a.scopedSlots(), a.modelStatus().Current, a.efforts)
 }
 
-func (a *App) scopedModelsCommand(arg string) Cmd {
+// scopedModelsCommand opens the saved models of every part; closing them
+// runs back.
+func (a *App) scopedModelsCommand(arg string, back func() Cmd) Cmd {
+	a.scopedReturn = back
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -648,6 +650,7 @@ func (a *App) openScopedList(slots []settings.ConfigSlot, cursor string) {
 		}
 		return a.openScopedMenu(r, "")
 	})
+	a.pick.onClose = a.scopedReturn
 	sel := a.selectorByID(dialogScoped)
 	if sel == nil {
 		return

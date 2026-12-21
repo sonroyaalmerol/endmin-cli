@@ -222,6 +222,9 @@ func (a *App) selectedDialog(closed *overlay.Selector, value string) Cmd {
 		return a.respondUI(request, value, true)
 	case id == dialogModel:
 		a.removeDialog(id)
+		if value == savedModelsID {
+			return a.scopedModelsCommand("", func() Cmd { a.openModelSelector(); return nil })
+		}
 		if value == autoModelID {
 			return a.applyAutoModel()
 		}
@@ -334,6 +337,9 @@ func (a *App) saveSelectorDefault() Cmd {
 		return nil
 	}
 	kind := sel.ID()
+	if item.ID == savedModelsID {
+		return nil
+	}
 	a.removeDialog(kind)
 	if kind == dialogModel {
 		return a.saveDefaultModel(item.ID)

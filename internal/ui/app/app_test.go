@@ -124,6 +124,13 @@ func (h *hands) press(key, on string) {
 	h.t.Fatalf("nothing is on %s", key)
 }
 
+// openSavedModels goes to the saved models from /model.
+func (h *hands) openSavedModels() {
+	h.t.Helper()
+	h.do("/model", "")
+	h.pick("Edit saved models")
+}
+
 func (h *hands) screen() string {
 	raw, err := json.Marshal(h.scr.Slots)
 	if err != nil {
@@ -480,7 +487,7 @@ func TestPoolsOfModelsAreEdited(t *testing.T) {
 	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
 		cfg.seedChain("home", "test/one")
 	})
-	h.do("/models", "")
+	h.openSavedModels()
 	h.pick("Home")
 	h.pick("+ Add a model")
 	h.pick("two")
@@ -497,7 +504,7 @@ func TestAPoolEntryRunsAtTheEffortChosenForIt(t *testing.T) {
 	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
 		cfg.seedChain("reviewer", "test/one")
 	})
-	h.do("/models", "")
+	h.openSavedModels()
 	h.pick("Reviewer")
 	h.pick("+ Add a model")
 	h.pick("two")
@@ -527,7 +534,7 @@ func TestAPoolIsReorderedAndTrimmedByKeys(t *testing.T) {
 	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
 		cfg.seedChain("home", "test/one", "test/two")
 	})
-	h.do("/models", "")
+	h.openSavedModels()
 	h.pick("Home")
 	h.press("alt+up", "entry:1")
 	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain home=test/two,test/one") {
@@ -544,11 +551,15 @@ func TestAPoolIsReorderedAndTrimmedByKeys(t *testing.T) {
 	if d := h.dialog(); d.Label != "Models" {
 		t.Fatalf("esc led to %+v, want the list of every part", d)
 	}
+	h.press("esc", "")
+	if d := h.dialog(); d.Label != modelSelectorTitle {
+		t.Fatalf("esc led to %+v, want /model again", d)
+	}
 }
 
 func TestEachScopeOfModelsIsHeadedOnce(t *testing.T) {
 	h := newHands(t, nil)
-	h.do("/models", "")
+	h.openSavedModels()
 	seen := map[string]bool{}
 	for _, o := range h.dialog().Options {
 		if o.Group == "" {
@@ -722,7 +733,7 @@ func TestNamesAndCommands(t *testing.T) {
 		t.Errorf("title = %q", h.scr.Title)
 	}
 	h.write("/hotkeys")
-	h.sees("ctrl+l", "/models")
+	h.sees("ctrl+l", "/model")
 	h.write("/copy")
 	h.sees("there is no answer to copy")
 	h.write("/mouse")

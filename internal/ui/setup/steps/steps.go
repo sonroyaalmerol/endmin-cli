@@ -416,7 +416,7 @@ func (d Deps) lead() string {
 func (d Deps) primary() setup.Task {
 	return setup.Task{
 		ID: Lead, Title: "Choose your models", Required: true,
-		Why:   "The model you talk to, and the one that leads the coding and ops workflows. Workers and each workflow can get their own later, with /models.",
+		Why:   "The model you talk to, and the one that leads the coding and ops workflows. Workers and each workflow can get their own later, with /model.",
 		Check: func(context.Context) (bool, string) { lead := d.lead(); return lead != "", lead },
 		Run: func(ctx context.Context, talk *setup.Talk) error {
 			if len(d.ready()) == 0 {

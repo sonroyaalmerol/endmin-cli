@@ -471,7 +471,7 @@ func (a *App) modelAccountAction() Cmd {
 	}
 	item, ok := sel.Selected()
 	model := item.ID
-	if !ok || model == autoModelID {
+	if !ok || model == autoModelID || model == savedModelsID {
 		model = a.modelStatus().Current
 	}
 	provider, _, paired := pages.SplitModelID(model)

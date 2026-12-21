@@ -24,6 +24,7 @@ const (
 	modelsTimeout      = 15 * time.Second
 	modelSelectorTitle = "Model for this conversation"
 	autoModelID        = "auto"
+	savedModelsID      = "\x00saved"
 )
 
 type modelRow struct {
@@ -234,7 +235,7 @@ func (a *App) leaderName() string {
 
 func (a *App) modelSelectorSubtitle() string {
 	leader := a.leaderName()
-	return "Switches the " + leader + " model of this conversation only. Ctrl+S saves it as the first " + leader + " model for every conversation; /models sets them all."
+	return "Switches the " + leader + " model of this conversation only. Ctrl+S saves it as the first " + leader + " model for every conversation."
 }
 
 // modelSelectorItems are the models the conversation can switch to, by
@@ -253,21 +254,29 @@ func (a *App) modelSelectorItems() []overlay.DialogItem {
 	status := a.modelStatus()
 	pinned, _ := listedEffort(a.efforts, status.Pinned)
 	accountLabels := map[string]string{}
-	items := make([]overlay.DialogItem, 0, len(rows)+1)
-	if len(rows) > 0 {
-		leader := a.leaderName()
-		auto := overlay.DialogItem{
-			ID:      autoModelID,
-			Label:   "Saved " + leader + " models",
-			Doc:     "Use the " + leader + " models saved in /models, each tried in turn.",
-			Current: status.Pinned == "",
-			Search:  "auto saved default " + leader,
-		}
-		if len(pool) > 0 {
-			auto.Value = shortPool(pool, a.efforts)
-		}
-		items = append(items, auto)
+	items := make([]overlay.DialogItem, 0, len(rows)+2)
+	if len(rows) == 0 {
+		return items
 	}
+	items = append(items, overlay.DialogItem{
+		ID:     savedModelsID,
+		Label:  "Edit saved models…",
+		Value:  "home, workflows and workers",
+		Doc:    "Choose the models each part uses in every conversation, in the order they are tried.",
+		Search: "saved models pools roles home orchestrator workers edit",
+	})
+	leader := a.leaderName()
+	auto := overlay.DialogItem{
+		ID:      autoModelID,
+		Label:   "Follow the saved " + leader + " models",
+		Doc:     "Use the saved " + leader + " models, each tried in turn.",
+		Current: status.Pinned == "",
+		Search:  "auto saved default " + leader,
+	}
+	if len(pool) > 0 {
+		auto.Value = shortPool(pool, a.efforts)
+	}
+	items = append(items, auto)
 	provider := ""
 	for _, row := range rows {
 		// The main thread needs a model that writes.
@@ -342,7 +351,7 @@ func withEffort(label, effort string) string {
 }
 
 func modelSelectorGuidance() string {
-	return "no models — /login a provider or edit /models"
+	return "no models — /login a provider"
 }
 
 func (a *App) modelSelectorEmpty() string {
