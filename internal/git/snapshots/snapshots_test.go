@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	gitrepo "github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -692,6 +693,9 @@ func (f *fixture) looseObjects() int {
 }
 
 func TestTidyPacksWhatNoEditNeedsAndGoneProjects(t *testing.T) {
+	if !gitrepo.UsesCLI() {
+		t.Skip("only the git program packs")
+	}
 	f := newFixture(t)
 	for i := range 20 {
 		f.turn("1", func() { f.write("a.txt", strings.Repeat("line\n", 500+i)) })
