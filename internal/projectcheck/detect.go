@@ -5,11 +5,12 @@ package projectcheck
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/programs"
 )
 
 type Command struct {
@@ -42,8 +43,8 @@ func Detect(root string) []Command {
 	if exists(filepath.Join(root, "go.mod")) {
 		add(Command{Name: "go-build", Argv: []string{"go", "build", "./..."}, Kind: "build"})
 		add(Command{Name: "go-vet", Argv: []string{"go", "vet", "./..."}, Kind: "lint"})
-		if Golangci(root) && golangciFound() {
-			add(Command{Name: "go-lint", Argv: []string{"golangci-lint", "run", "./..."}, Kind: "lint"})
+		if Golangci(root) && programs.Locate(GolangciLint) {
+			add(Command{Name: "go-lint", Argv: []string{GolangciLint, "run", "./..."}, Kind: "lint"})
 		}
 		add(Command{Name: "go-test", Argv: []string{"go", "test", "-count=1", "./..."}, Kind: "test"})
 	}
@@ -64,6 +65,20 @@ func Detect(root string) []Command {
 		add(check)
 	}
 	return list
+}
+
+// Programs are what the project's checks run, installed or not.
+func Programs(root string) []string {
+	var names []string
+	for _, cmd := range Detect(root) {
+		if !slices.Contains(names, cmd.Argv[0]) {
+			names = append(names, cmd.Argv[0])
+		}
+	}
+	if exists(filepath.Join(root, "go.mod")) && Golangci(root) && !slices.Contains(names, GolangciLint) {
+		names = append(names, GolangciLint)
+	}
+	return names
 }
 
 func packageChecks(root string) []Command {
@@ -108,17 +123,15 @@ func targetChecks(path, runner string, target *regexp.Regexp) []Command {
 	return out
 }
 
+// GolangciLint is the linter Golangci looks for.
+const GolangciLint = "golangci-lint"
+
 var golangciConfigs = []string{".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json"}
 
 // Golangci says the project lints Go with golangci-lint: go vet alone would
 // pass what its linters reject.
 func Golangci(root string) bool {
 	return slices.ContainsFunc(golangciConfigs, func(name string) bool { return exists(filepath.Join(root, name)) })
-}
-
-func golangciFound() bool {
-	_, err := exec.LookPath("golangci-lint")
-	return err == nil
 }
 
 func exists(path string) bool {

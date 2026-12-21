@@ -107,13 +107,10 @@ func (args Request) goArgv(root string) ([]string, error) {
 		packages = []string{"./..."}
 	}
 	if args.Kind == "lint" && Golangci(root) {
-		if !golangciFound() {
-			return nil, errors.New("the project lints with golangci-lint, which is not installed: install it, or ask for kind vet to run go vet alone")
-		}
 		if args.Race {
 			return nil, errors.New("race applies to build and test; golangci-lint has no race detector")
 		}
-		return append([]string{"golangci-lint", "run"}, packages...), nil
+		return append([]string{GolangciLint, "run"}, packages...), nil
 	}
 	if args.Kind == "lint" {
 		args.Kind = "vet"

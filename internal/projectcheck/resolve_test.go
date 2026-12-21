@@ -68,6 +68,9 @@ func TestWorkspaceChecksDoNotRunUnapprovedOverrides(t *testing.T) {
 func TestLintUsesGolangciWhenTheProjectConfiguresIt(t *testing.T) {
 	root := t.TempDir()
 	bin := t.TempDir()
+	for _, name := range []string{"HOME", "USERPROFILE", "GOBIN", "GOPATH"} {
+		t.Setenv(name, "")
+	}
 	t.Setenv("PATH", bin)
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module calc\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -78,11 +81,16 @@ func TestLintUsesGolangciWhenTheProjectConfiguresIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".golangci.yml"), []byte("version: \"2\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Request{Kind: "lint"}).Argv(root); err == nil || !strings.Contains(err.Error(), "not installed") {
-		t.Fatalf("configured but missing: %v, want it said rather than go vet run instead", err)
+	// The command is named even when missing, so running it reaches the
+	// installer rather than go vet running instead.
+	if got, err := (Request{Kind: "lint"}).Argv(root); err != nil || !slices.Equal(got, []string{"golangci-lint", "run", "./..."}) {
+		t.Fatalf("configured but missing: %q, %v", got, err)
 	}
 	if slices.ContainsFunc(Detect(root), func(c Command) bool { return c.Name == "go-lint" }) {
 		t.Fatal("go-lint detected without golangci-lint installed")
+	}
+	if got := Programs(root); !slices.Equal(got, []string{"go", "golangci-lint"}) {
+		t.Fatalf("programs = %q", got)
 	}
 	name := "golangci-lint"
 	if runtime.GOOS == "windows" {
