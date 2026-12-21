@@ -3,9 +3,10 @@ package anthropic
 import (
 	"encoding/json"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // ClaudeCodeVersionEnv names the environment variable that overrides the
@@ -27,7 +28,7 @@ func LearnVersionFloor(floor string) {
 	}
 	versionFloorMu.Lock()
 	defer versionFloorMu.Unlock()
-	if versionFloor == "" || compareVersions(floor, versionFloor) > 0 {
+	if versionFloor == "" || base.CompareVersions(floor, versionFloor) > 0 {
 		versionFloor = floor
 	}
 }
@@ -44,25 +45,6 @@ func learnedVersionFloor() string {
 	versionFloorMu.Lock()
 	defer versionFloorMu.Unlock()
 	return versionFloor
-}
-
-// compareVersions orders two X.Y.Z versions numerically.
-func compareVersions(a, b string) int {
-	aparts, bparts := strings.Split(a, "."), strings.Split(b, ".")
-	for index := range min(len(aparts), len(bparts)) {
-		aPart, aErr := strconv.Atoi(aparts[index])
-		bPart, bErr := strconv.Atoi(bparts[index])
-		if aErr != nil || bErr != nil {
-			return 0
-		}
-		if aPart != bPart {
-			if aPart > bPart {
-				return 1
-			}
-			return -1
-		}
-	}
-	return 0
 }
 
 // VersionRejection reports whether an Anthropic error body says the Claude

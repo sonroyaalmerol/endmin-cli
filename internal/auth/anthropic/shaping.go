@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // DefaultClaudeCodeVersion is the Claude Code release the billing header
@@ -52,7 +54,7 @@ func ClaudeCodeVersion() string {
 			return version
 		}
 	}
-	if floor := learnedVersionFloor(); compareVersions(floor, DefaultClaudeCodeVersion) > 0 {
+	if floor := learnedVersionFloor(); base.CompareVersions(floor, DefaultClaudeCodeVersion) > 0 {
 		return floor
 	}
 	return DefaultClaudeCodeVersion
