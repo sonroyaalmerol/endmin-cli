@@ -1462,3 +1462,20 @@ func TestAResumedSessionGetsTheModelByTheAgentsName(t *testing.T) {
 		t.Fatalf("session %v on %q, %v", session.ID(), session.Model(), err)
 	}
 }
+
+func TestAResumedRunIsToldOfTheBackgroundJobsTheRestartCutOff(t *testing.T) {
+	log := &eventLog{}
+	f := resumeFixture(t, log, knownResumeHost, func(opts *Options) {
+		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(workflow.StageExecute), Interrupted: true, Jobs: []string{"implement_worker"}}
+	})
+	store := resumeStore(t, f)
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: workflow.StageExecute, Attempt: 1})
+	if err := f.host.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "a prompt after the restore")
+	prompts := testkit.PromptTexts(f.fake.Prompts())
+	if !strings.Contains(prompts[0], "implement_worker") || !strings.Contains(prompts[0], "will never come") {
+		t.Fatalf("prompts = %q, want the model told the worker was cut off", prompts)
+	}
+}

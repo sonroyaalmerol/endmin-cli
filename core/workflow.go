@@ -221,6 +221,7 @@ type HostResume struct {
 	SessionID   string
 	Entries     []spec.Entry
 	Interrupted bool
+	Jobs        []string
 }
 
 type Snapshot struct {
@@ -239,6 +240,8 @@ type resumeState struct {
 	recovered   bool
 	reattached  bool
 	interrupted bool
+	// jobs ran in the background when the daemon stopped, and will not end.
+	jobs []string
 }
 
 type HostState struct {
@@ -588,7 +591,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		reattached = true
 	}
 	if opts.Resume != nil {
-		host.resume = &resumeState{reattached: reattached, interrupted: opts.Resume.Interrupted, items: restored}
+		host.resume = &resumeState{reattached: reattached, interrupted: opts.Resume.Interrupted, items: restored, jobs: opts.Resume.Jobs}
 		// Home's new session starts from the transcript.
 		host.resume.recovered = !reattached && host.homeInFront() && len(opts.Resume.transcript) > 0
 	}
@@ -1420,6 +1423,21 @@ func (h *Host) awaitingJobs() bool {
 	return h.jobs.Pending() != nil
 }
 
+// backgroundJobs are the tools that run in the background now.
+func (h *Host) backgroundJobs() []string {
+	var tools []string
+	for _, job := range h.jobs.All() {
+		select {
+		case <-job.Done:
+		default:
+			tools = append(tools, job.Tool)
+		}
+	}
+	return tools
+}
+
+var lostJobs = prompt.New("core/lostJobs", "The daemon restarted while these tools ran in the background, so their results will never come: {{.Jobs}}. Check what they finished in the workspace, then start again what is still needed.", "Jobs")
+
 func (h *Host) cancelActive() error {
 	session, prompting := h.queue.ActiveState()
 	if !prompting || session == nil {
@@ -1611,7 +1629,9 @@ func (h *Host) resumeRun(ctx context.Context) error {
 			return err
 		}
 	}
-	if cont {
+	if len(h.resume.jobs) > 0 {
+		h.SendUserMessage(lostJobs.With(map[string]any{"Jobs": strings.Join(h.resume.jobs, ", ")}).String(), spec.SendOpts{})
+	} else if cont {
 		if _, ok := endminworkflow.StageMarker(h); ok {
 			h.SendUserMessage(continuationPrompt, spec.SendOpts{})
 		} else {
@@ -1653,6 +1673,7 @@ func fromResume(resume *Resume) *HostResume {
 		SessionID:   resume.SessionID,
 		Entries:     toEntries(resume.Entries),
 		Interrupted: resume.Interrupted,
+		Jobs:        resume.Jobs,
 	}
 }
 

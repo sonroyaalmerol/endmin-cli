@@ -1423,6 +1423,7 @@ func (r *Run) meta(log *runs.RunLog) runs.Meta {
 		meta.Model, meta.Effort = state.Model, state.Effort
 		meta.Checkpoint = r.Checkpoint()
 		meta.Busy = r.Activity().Busy
+		meta.Jobs = r.host.backgroundJobs()
 	}
 	return meta
 }
@@ -1507,7 +1508,8 @@ func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
 		Resume: &Resume{
 			SessionID:    cp.SessionID,
 			Entries:      cp.Entries,
-			Interrupted:  meta.Busy,
+			Interrupted:  meta.Busy || len(meta.Jobs) > 0,
+			Jobs:         meta.Jobs,
 			WorkflowType: cp.WorkflowType,
 		},
 	}

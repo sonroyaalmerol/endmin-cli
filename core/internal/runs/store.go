@@ -44,6 +44,8 @@ type Resume struct {
 	Entries      []Entry `json:"entries"`
 	Interrupted  bool    `json:"interrupted"`
 	WorkflowType string  `json:"workflowType,omitempty"`
+	// Jobs are the tools that ran in the background when the daemon stopped.
+	Jobs []string `json:"jobs,omitempty"`
 }
 
 type Checkpoint struct {
@@ -66,6 +68,7 @@ type Meta struct {
 	Pin        string     `json:"pin,omitempty"`
 	Checkpoint Checkpoint `json:"checkpoint"`
 	Busy       bool       `json:"busy,omitempty"`
+	Jobs       []string   `json:"jobs,omitempty"`
 	Live       bool       `json:"live,omitempty"`
 	Updated    time.Time  `json:"updated"`
 }
