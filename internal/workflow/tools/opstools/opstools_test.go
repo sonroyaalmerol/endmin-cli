@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
@@ -156,5 +157,15 @@ func TestTargetsListsConcreteSSHHosts(t *testing.T) {
 	}
 	if names := toolkit.Names(kit.Tools()); !slices.Contains(names, opstools.ManualName) {
 		t.Fatalf("tools = %v", names)
+	}
+}
+
+// Gemini refuses a whole request for one schema with an empty choice.
+func TestNoOpsToolOffersAnEmptyChoice(t *testing.T) {
+	_, tools := kitOver(&targets.Host{})
+	for name, tool := range tools {
+		if testkit.EmptyChoice(t, tool.Spec.Parameters) {
+			t.Errorf("%s has an empty value in an enum", name)
+		}
 	}
 }

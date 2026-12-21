@@ -46,7 +46,7 @@ func (k *kit) kubectl() toolkit.Tool {
 				`"namespace":{"type":"string"},"all_namespaces":{"type":"boolean"},` +
 				`"resource":{"type":"string","description":"Such as pods, deploy, nodes, or pod for logs and top"},` +
 				`"name":{"type":"string"},"selector":{"type":"string","description":"Label selector such as app=api"},` +
-				`"output":{"type":"string","enum":["","wide","name","json"],"description":"For get"},` +
+				`"output":{"type":"string","enum":["wide","name","json"],"description":"For get; default a table"},` +
 				`"container":{"type":"string"},"tail":{"type":"integer","minimum":1,"maximum":5000,"description":"Log lines, default 200"},` +
 				`"since":{"type":"string","description":"Log age such as 30m"},"previous":{"type":"boolean","description":"Logs of the previous container"},` +
 				`"max_lines":{"type":"integer","minimum":10,"maximum":1000}}}`),
