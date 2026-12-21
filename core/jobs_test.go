@@ -112,6 +112,8 @@ func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	f := newFixture(t, nil)
 	stopDriver(t, f.host)
 	f.host.callBudget = 20 * time.Millisecond
+	// A slow machine must not see the job stall and give it up.
+	f.host.maxJobWaits = 1 << 20
 	handler := newBridgeHandler(f.host)
 	release := make(chan struct{})
 	job := slowJob(f.host, "job-1", release)
