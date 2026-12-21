@@ -271,9 +271,16 @@ func pumpLines(rd io.Reader, state *streamState, onLine func(string)) {
 					onLine(string(line))
 				}
 			}
+			if len(pending) == 0 {
+				pending = nil
+			}
 			if len(pending) >= maxPendingLine {
 				onLine(string(pending[:maxPendingLine]))
-				pending = pending[maxPendingLine:]
+				if len(pending) == maxPendingLine {
+					pending = nil
+				} else {
+					pending = append([]byte(nil), pending[maxPendingLine:]...)
+				}
 			}
 		}
 		if err != nil {

@@ -104,7 +104,7 @@ elif command -v bash >/dev/null 2>&1; then limited 5 bash -c 'exec 3<>"/dev/tcp/
 else s="not tested: neither nc nor bash is installed"; fi
 echo "tcp ` + host + `:` + p + ` $s"`
 	if tls {
-		addr := net.JoinHostPort(host, fmt.Sprint(port))
+		addr := remote.Quote(net.JoinHostPort(host, fmt.Sprint(port)))
 		serverName := ""
 		if net.ParseIP(host) == nil {
 			serverName = " -servername " + h

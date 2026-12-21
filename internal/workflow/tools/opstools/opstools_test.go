@@ -285,13 +285,13 @@ func TestNetScriptUsesPOSIXFallbacksAndBracketsIPv6(t *testing.T) {
 			t.Fatalf("scripts lack %q: %v", fallback, host.Commands())
 		}
 	}
-	if !host.Ran("-connect [2001:db8::1]:443 2>/dev/null") || host.Ran("-servername '2001:db8::1'") {
+	if !host.Ran("-connect '[2001:db8::1]:443' 2>/dev/null") || host.Ran("-servername '2001:db8::1'") {
 		t.Fatalf("IPv6 TLS connect was not bracketed or was given a server name: %v", host.Commands())
 	}
-	if !host.Ran("-connect api.example.com:443 -servername 'api.example.com'") {
+	if !host.Ran("-connect 'api.example.com:443' -servername 'api.example.com'") {
 		t.Fatalf("hostname TLS connect lacked its server name: %v", host.Commands())
 	}
-	if !host.Ran("-connect 10.0.0.5:443 2>/dev/null") || host.Ran("-servername '10.0.0.5'") {
+	if !host.Ran("-connect '10.0.0.5:443' 2>/dev/null") || host.Ran("-servername '10.0.0.5'") {
 		t.Fatalf("IP literal TLS connect was given a server name: %v", host.Commands())
 	}
 }

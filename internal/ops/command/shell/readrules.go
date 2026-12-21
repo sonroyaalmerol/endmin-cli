@@ -371,7 +371,8 @@ func sedRule(args []string) error {
 var (
 	awkValueFlags   = []string{"-F", "--field-separator", "-v", "--assign"}
 	awkRefusedFlags = []string{"-f", fileFlag, "-i", "--include", "-l", "--load", "-E", execFlag, "-o", "--pretty-print", "-d", "--dump-variables", "-p", "--profile"}
-	awkRefusedWords = []string{"system", "getline", "close(", "@include", "@load"}
+	awkRefusedWords = []string{"getline", "close(", "@include", "@load"}
+	awkSystemCall   = regexp.MustCompile(`\bsystem\b`)
 )
 
 // awk programs may not run commands or write files.
@@ -402,6 +403,9 @@ func awkRule(args []string) error {
 		if strings.Contains(program, bad) {
 			return fmt.Errorf("awk programs may not use %q", bad)
 		}
+	}
+	if awkSystemCall.MatchString(program) {
+		return fmt.Errorf("awk programs may not use %q", "system")
 	}
 	if awkRedirects(program) {
 		return errors.New("awk print redirection or pipes are not allowed")

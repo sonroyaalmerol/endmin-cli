@@ -476,6 +476,33 @@ func TestAwkValuesAndOperatorsPass(t *testing.T) {
 	}
 }
 
+func TestAwkAllowsWordsContainingSystem(t *testing.T) {
+	for _, command := range []string{
+		"awk '/systemd/ {print $1}' app.log",
+		"awk '$1 == \"filesystem\" {print $2}' app.log",
+		"awk '/ecosystem/ {print}' app.log",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+}
+
+func TestAwkRefusesSystemCall(t *testing.T) {
+	for _, command := range []string{
+		"awk 'BEGIN { system(\"id\") }'",
+		"awk 'BEGIN { system (\"id\") }'",
+		"awk '{system(\"whoami\")}'",
+		"awk 'BEGIN { system\n(\"id\") }'",
+		"awk 'BEGIN{system\\\n(\"id\")}'",
+		"awk 'BEGIN{system/*x*/(\"id\")}'",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
 func TestCloudAndGitReadOnlySubcommandsPass(t *testing.T) {
 	for _, command := range []string{
 		"aws s3 ls s3://bucket",
