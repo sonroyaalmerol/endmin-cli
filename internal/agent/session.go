@@ -119,6 +119,9 @@ func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session
 	}
 	var result acp.NewSessionResult
 	if opts.ResumeID != "" {
+		if r.resumed != nil {
+			r.resumed(opts.ResumeID)
+		}
 		resumed, err := r.proc.Agent.ResumeSession(ctx, acp.ResumeSessionParams{
 			SessionID:             opts.ResumeID,
 			Cwd:                   cwd,

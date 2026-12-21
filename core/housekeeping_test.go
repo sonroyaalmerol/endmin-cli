@@ -44,6 +44,7 @@ func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 		resumed = "00000000-0000-4000-8000-000000000002"
 		writing = "00000000-0000-4000-8000-000000000003"
 		missing = "00000000-0000-4000-8000-000000000004"
+		opened  = "00000000-0000-4000-8000-000000000005"
 	)
 	put := func(name, text string, at time.Time) {
 		path := filepath.Join(conversations, name)
@@ -57,9 +58,11 @@ func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 	now := time.Now()
 	put(unused+".db", "x", now)
 	put(resumed+".db", "x", now.Add(time.Hour))
+	put(opened+".db", "x", now)
 	put(writing+".db", "x", now)
 	put(writing+".db-wal", "x", now)
-	housekeeping.NoteUnused(dir, c.opts.logger, []string{unused, resumed, writing, missing, "--older-than=0s"})
+	housekeeping.NoteUnused(dir, c.opts.logger, []string{unused, opened, resumed, writing, missing, "--older-than=0s"})
+	housekeeping.NoteResumed(dir, c.opts.logger, opened)
 	if err := housekeeping.WhenDue(t.Context(), c.housekeeping(), now); err != nil {
 		t.Fatal(err)
 	}

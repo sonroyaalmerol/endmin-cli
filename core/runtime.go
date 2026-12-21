@@ -445,14 +445,16 @@ func (c *Core) newRuntimeFromSpec(ctx context.Context, spec agent.RuntimeSpec, c
 	if c.opts.withoutScratch {
 		scratchDir = ""
 	}
-	var created func(string)
+	var created, resumed func(string)
 	var unused func([]string)
 	if spec.GeminiDir != "" {
 		created = func(id string) { housekeeping.NoteSession(c.opts.agentDir, c.opts.logger, id) }
+		resumed = func(id string) { housekeeping.NoteResumed(c.opts.agentDir, c.opts.logger, id) }
 		unused = func(ids []string) { housekeeping.NoteUnused(c.opts.agentDir, c.opts.logger, ids) }
 	}
 	return agent.New(ctx, agent.Options{
 		Created:              created,
+		Resumed:              resumed,
 		Unused:               unused,
 		Path:                 spec.Path,
 		Args:                 spec.Args,

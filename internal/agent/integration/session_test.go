@@ -317,9 +317,14 @@ func TestUnknownSession(t *testing.T) {
 }
 
 func TestResumeUnknownSessionFails(t *testing.T) {
-	rt, _ := newRuntime(t, nil)
+	var told []string
+	rt, _ := newRuntime(t, func(opts *agent.Options) { opts.Resumed = func(id string) { told = append(told, id) } })
 	if _, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), ResumeID: "session-missing"}); err == nil {
 		t.Fatal("resuming an unknown session must fail")
+	}
+	// Told before the agent answers, so nothing deletes the session meanwhile.
+	if !slices.Equal(told, []string{"session-missing"}) {
+		t.Fatalf("resumed = %v", told)
 	}
 }
 

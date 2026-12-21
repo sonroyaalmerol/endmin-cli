@@ -83,6 +83,8 @@ type Options struct {
 	Logger               *slog.Logger
 	// Created is told of each session the agent makes.
 	Created func(session string)
+	// Resumed is told of each session before the agent opens it again.
+	Resumed func(session string)
 	// Unused is told, once the agent has exited, of the sessions it created
 	// that were never prompted.
 	Unused func(sessions []string)
@@ -107,6 +109,7 @@ type Runtime struct {
 	sessions map[string]*Session
 	closed   bool
 	created  func(string)
+	resumed  func(string)
 	unused   func([]string)
 	blank    map[string]struct{} // sessions made here and not prompted yet
 
@@ -238,6 +241,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		done:        make(chan struct{}),
 		sessions:    make(map[string]*Session),
 		created:     opts.Created,
+		resumed:     opts.Resumed,
 		unused:      opts.Unused,
 		blank:       make(map[string]struct{}),
 	}

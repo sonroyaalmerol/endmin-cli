@@ -269,6 +269,15 @@ func NoteUnused(agentDir string, logger *slog.Logger, ids []string) {
 	noteSessions(UnusedPath(agentDir), logger, ids...)
 }
 
+// resumedMark goes before a session that is no longer unused. Adding a line
+// loses none that another process adds.
+const resumedMark = "+"
+
+// NoteResumed keeps a session noted as unused, which a run opens again.
+func NoteResumed(agentDir string, logger *slog.Logger, id string) {
+	noteSessions(UnusedPath(agentDir), logger, resumedMark+id)
+}
+
 func noteSessions(path string, logger *slog.Logger, ids ...string) {
 	var lines base.TextBuffer
 	for _, id := range ids {
@@ -296,6 +305,10 @@ func removeUnusedSessions(ctx context.Context, cfg Config) (int, error) {
 	var ids []string
 	for line := range strings.Lines(borrow.View(data)) {
 		at, id, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if id, resumed := strings.CutPrefix(id, resumedMark); resumed {
+			ids = slices.DeleteFunc(ids, func(noted string) bool { return noted == id })
+			continue
+		}
 		seconds, err := strconv.ParseInt(at, 10, 64)
 		if err == nil && agent.AgyConversationUnchanged(cfg.AgentDir, id, time.Unix(seconds, 0).Add(unusedGrace)) {
 			ids = append(ids, id)
