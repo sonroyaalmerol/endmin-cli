@@ -226,7 +226,7 @@ func Detect(root string) ([]Check, error) {
 	for _, cmd := range projectcheck.Detect(root) {
 		timeout := defaultTimeoutMS
 		switch cmd.Name {
-		case "go-build", "go-vet":
+		case "go-build", "go-vet", "go-lint":
 			timeout = compileTimeoutMS
 		case "go-test":
 			cmd.Argv = slices.Insert(cmd.Argv, 2, "-json")

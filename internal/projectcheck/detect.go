@@ -5,6 +5,7 @@ package projectcheck
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -41,6 +42,9 @@ func Detect(root string) []Command {
 	if exists(filepath.Join(root, "go.mod")) {
 		add(Command{Name: "go-build", Argv: []string{"go", "build", "./..."}, Kind: "build"})
 		add(Command{Name: "go-vet", Argv: []string{"go", "vet", "./..."}, Kind: "lint"})
+		if Golangci(root) && golangciFound() {
+			add(Command{Name: "go-lint", Argv: []string{"golangci-lint", "run", "./..."}, Kind: "lint"})
+		}
 		add(Command{Name: "go-test", Argv: []string{"go", "test", "-count=1", "./..."}, Kind: "test"})
 	}
 	for _, check := range packageChecks(root) {
@@ -102,6 +106,19 @@ func targetChecks(path, runner string, target *regexp.Regexp) []Command {
 		}
 	}
 	return out
+}
+
+var golangciConfigs = []string{".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json"}
+
+// Golangci says the project lints Go with golangci-lint: go vet alone would
+// pass what its linters reject.
+func Golangci(root string) bool {
+	return slices.ContainsFunc(golangciConfigs, func(name string) bool { return exists(filepath.Join(root, name)) })
+}
+
+func golangciFound() bool {
+	_, err := exec.LookPath("golangci-lint")
+	return err == nil
 }
 
 func exists(path string) bool {

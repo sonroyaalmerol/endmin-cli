@@ -61,3 +61,39 @@ func TestWorkspaceChecksDoNotRunUnapprovedOverrides(t *testing.T) {
 		t.Fatal("a project-defined command was offered outside the workflow approval path")
 	}
 }
+
+// A Go project with a golangci config lints with golangci-lint: go vet alone
+// passes what its linters reject.
+func TestLintUsesGolangciWhenTheProjectConfiguresIt(t *testing.T) {
+	root := t.TempDir()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module calc\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := (Request{Kind: "lint"}).Argv(root); err != nil || !slices.Equal(got, []string{"go", "vet", "./..."}) {
+		t.Fatalf("no golangci config: %q, %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".golangci.yml"), []byte("version: \"2\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Request{Kind: "lint"}).Argv(root); err == nil || !strings.Contains(err.Error(), "not installed") {
+		t.Fatalf("configured but missing: %v, want it said rather than go vet run instead", err)
+	}
+	if slices.ContainsFunc(Detect(root), func(c Command) bool { return c.Name == "go-lint" }) {
+		t.Fatal("go-lint detected without golangci-lint installed")
+	}
+	if err := os.WriteFile(filepath.Join(bin, "golangci-lint"), []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := (Request{Kind: "lint", Packages: []string{"./internal/..."}}).Argv(root)
+	if err != nil || !slices.Equal(got, []string{"golangci-lint", "run", "./internal/..."}) {
+		t.Fatalf("configured: %q, %v", got, err)
+	}
+	if got, err := (Request{Kind: "vet"}).Argv(root); err != nil || got[1] != "vet" {
+		t.Fatalf("vet still runs go vet: %q, %v", got, err)
+	}
+	if !slices.ContainsFunc(Detect(root), func(c Command) bool { return c.Name == "go-lint" && c.Kind == "lint" }) {
+		t.Fatalf("workflow checks miss golangci-lint: %+v", Detect(root))
+	}
+}

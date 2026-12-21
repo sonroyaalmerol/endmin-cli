@@ -11,7 +11,8 @@ import (
 func List(root string) string {
 	var lines []string
 	for _, cmd := range Detect(root) {
-		lines = append(lines, fmt.Sprintf("%s (runner=%s kind=%s): %s", cmd.Name, cmd.Argv[0], strings.TrimPrefix(cmd.Name, cmd.Argv[0]+"-"), strings.Join(cmd.Argv, " ")))
+		runner, kind, _ := strings.Cut(cmd.Name, "-")
+		lines = append(lines, fmt.Sprintf("%s (runner=%s kind=%s): %s", cmd.Name, runner, kind, strings.Join(cmd.Argv, " ")))
 	}
 	if len(lines) == 0 {
 		return "No native targets detected. Specify a supported runner or use the project's own command."
@@ -45,7 +46,7 @@ func (args Request) Argv(root string) ([]string, error) {
 		runner = "go"
 	}
 	if runner == "go" {
-		return args.goArgv()
+		return args.goArgv(root)
 	}
 	if runner != "" && (args.Race || len(args.Packages) > 0) {
 		return nil, errors.New("packages and race require the Go runner")
@@ -79,7 +80,7 @@ func (args Request) Argv(root string) ([]string, error) {
 		return nil, fmt.Errorf("no matching %s check for runner %q. %s", kind, runner, List(root))
 	}
 	if selected[0] == "go" {
-		return args.goArgv()
+		return args.goArgv(root)
 	}
 	if args.Race || len(args.Packages) > 0 {
 		return nil, errors.New("packages and race require the Go runner")
@@ -100,13 +101,22 @@ func (args Request) Argv(root string) ([]string, error) {
 	}
 }
 
-func (args Request) goArgv() ([]string, error) {
-	if args.Kind == "lint" {
-		args.Kind = "vet"
-	}
+func (args Request) goArgv(root string) ([]string, error) {
 	packages := args.Packages
 	if len(packages) == 0 {
 		packages = []string{"./..."}
+	}
+	if args.Kind == "lint" && Golangci(root) {
+		if !golangciFound() {
+			return nil, errors.New("the project lints with golangci-lint, which is not installed: install it, or ask for kind vet to run go vet alone")
+		}
+		if args.Race {
+			return nil, errors.New("race applies to build and test; golangci-lint has no race detector")
+		}
+		return append([]string{"golangci-lint", "run"}, packages...), nil
+	}
+	if args.Kind == "lint" {
+		args.Kind = "vet"
 	}
 	for _, pkg := range packages {
 		if strings.HasPrefix(strings.TrimSpace(pkg), "-") {

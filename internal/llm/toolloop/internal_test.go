@@ -841,6 +841,8 @@ func TestShellGuardRedirectsOnlyExpressibleDevCommands(t *testing.T) {
 		"go vet ./...":                      "project_check",
 		"go test -race ./...":               "project_check",
 		"gofmt -l .":                        "project_check",
+		"golangci-lint run ./internal/...":  "project_check",
+		"golangci-lint run --fix":           "",
 		"gofmt -w a.go":                     "",
 		"git diff --name-only":              "",
 		"git diff | head":                   "",

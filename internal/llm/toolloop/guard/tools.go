@@ -346,6 +346,8 @@ func devToolFor(call shell.Call) (string, bool) {
 		case "build", "vet", "test":
 			return ProjectCheck, onlyFlags(args[1:], "-run", "-count=1", "-v", "-race")
 		}
+	case "golangci-lint":
+		return ProjectCheck, len(args) > 0 && args[0] == "run" && onlyFlags(args[1:])
 	case "gofmt":
 		// Listing and diffing are what project_check fmt does; -w rewrites files.
 		return ProjectCheck, onlyFlags(args, "-l", "-d") && slices.ContainsFunc(args, func(arg string) bool { return arg == "-l" || arg == "-d" })
