@@ -40,6 +40,7 @@ const (
 	commitLargeFmt       = "The commit %q changes %d lines, more than a person reads at once (%d). It was accepted as it is; next time split such a change into commits that each make one change."
 	builtNotCommittedFmt = "The run left compiled programs in the project, which are not committed: %s"
 	committedFmt         = "Committed the run's changes: %s"
+	unnamedFmt           = "Git does not know your name on this machine, so these commits carry the name %s. To have the next ones carry yours, run these two with your own name and address:\n\n  git config --global user.name \"Your Name\"\n  git config --global user.email you@example.com"
 	commitFailedFmt      = "The run's changes were not all committed: %v"
 )
 
@@ -376,5 +377,8 @@ func (e *Engine) commitRun(ctx context.Context, marker specpkg.Marker) {
 	}
 	if len(made) > 0 {
 		e.host.Notify(specpkg.LevelInfo, fmt.Sprintf(committedFmt, strings.Join(made, "; ")))
+		if !g.Named(ctx) {
+			e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(unnamedFmt, git.UnnamedAuthor))
+		}
 	}
 }
