@@ -38,6 +38,11 @@ func active() Store {
 	return Dir(filepath.Join(os.TempDir(), fmt.Sprintf("endmin-spill-%d", os.Getuid())))
 }
 
+// Keep saves the whole of text for a model to read, and returns its path.
+func Keep(text string) (string, error) {
+	return active().Keep(text)
+}
+
 // Readable says whether path is a saved whole text, which read tools may open
 // wherever it lies.
 func Readable(path string) bool {

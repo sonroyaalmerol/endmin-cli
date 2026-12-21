@@ -211,6 +211,9 @@ type Options struct {
 	Metrics *metrics.Collector
 	// Pricing prices model calls when the host creates its own collector.
 	Pricing spec.ModelInfoer
+	// Replay is everything the run published, for a session that carries a
+	// lost one on.
+	Replay func() []runs.Event
 }
 
 type HostResume struct {
@@ -364,6 +367,8 @@ type Host struct {
 	// notes are for the model to read before its next prompt.
 	notesMu sync.Mutex
 	notes   string
+
+	handover handover
 	// awayNote says the user left or came back; awayTold is whether the
 	// model was last told the user is away.
 	awayNote string
@@ -568,6 +573,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		if !errors.Is(err, agent.ErrResumeUnsupported) {
 			host.log.Warn("workflow: resume the agent session", "error", err)
 		}
+		host.lost(sessionSpec.ResumeID)
 		sessionSpec.ResumeID = ""
 		stage, live := stageOf(sessionSpec.Entries)
 		host.sess.store(slices.Clone(sessionSpec.Entries), stage, live)
@@ -1346,6 +1352,7 @@ func (h *Host) switchSession(ctx context.Context, next, reason string) (*agent.S
 	h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s; moving to the %s driver)", stageTitle(stage, live), from, next, reason, hr.label()))
 	h.sess.setForceFirst(next)
 	previous := current.ID()
+	h.lost(previous)
 	if _, err := h.NewSession(ctx, spec.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
 		return nil, err
 	}
@@ -1374,6 +1381,7 @@ func (h *Host) switchPrompt(original string) string {
 func (h *Host) replaceFailedSession(ctx context.Context) (*agent.Session, error) {
 	previous := h.SessionID()
 	h.emitError(previous, "previous session ended after cancel timeout; continuing in a new session")
+	h.lost(previous)
 	if _, err := h.NewSession(ctx, spec.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
 		return nil, fmt.Errorf("session ended after cancel timeout; start a new run: %w", err)
 	}
@@ -1583,7 +1591,7 @@ func (h *Host) resumeRun(ctx context.Context) error {
 	// Without a session the driver starts its stage again and says so.
 	if !h.resume.reattached && before != "" {
 		if h.resume.recovered {
-			h.Notify(LevelInfo, "Restored the conversation in a new agent session. Tool results and images were not restored.")
+			h.Notify(LevelInfo, "Restored the conversation in a new agent session, with the record of the one before.")
 		} else {
 			h.Notify(LevelWarning, "could not reattach the agent session; continuing in a new one")
 		}

@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,5 +83,44 @@ func TestARunGoesOnInTheNextProcess(t *testing.T) {
 	}
 	if _, err := second.Restore(context.Background(), closed.ID()); err != nil {
 		t.Fatalf("a run closed on purpose stays kept and restores on request: %v", err)
+	}
+}
+
+func TestARestoredRunThatCannotReattachCarriesTheLostSessionOn(t *testing.T) {
+	dir := t.TempDir()
+	repo := testkit.GitRepo(t)
+	starter := testkit.NewACPHost()
+	starter.DisableResume()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"Reading the ", "parser now."}})
+	first := newStoringCore(t, dir, starter)
+	run, err := first.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, run, 10*time.Second, "turn_end", eventType("turn_end"))
+	if err := first.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	second := newStoringCore(t, dir, starter)
+	t.Cleanup(func() { _ = second.Close(context.Background()) })
+	before := starter.Fake()
+	restored, err := second.RestoreLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restored) != 1 {
+		t.Fatalf("restored %d runs, want 1", len(restored))
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return starter.Fake() != before && len(starter.Fake().NewSessions()) > 0 }, "the new session")
+	carried := false
+	for _, session := range starter.Fake().NewSessions() {
+		meta := session.Meta
+		if meta != nil && meta.Antigravity != nil && meta.Antigravity.SystemPrompt != nil && strings.Contains(meta.Antigravity.SystemPrompt.Append, "Reading the parser now.") {
+			carried = true
+		}
+	}
+	if !carried {
+		t.Fatal("no new session was given what the lost one said")
 	}
 }

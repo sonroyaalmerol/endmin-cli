@@ -523,6 +523,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		ToModel:       c.opts.toModel,
 		Metrics:       c.metrics,
 		Pricing:       c.opts.pricing,
+		Replay:        run.history.Replay,
 	}
 	if restore != nil {
 		hostOpts.Resume.transcript = restore.transcript

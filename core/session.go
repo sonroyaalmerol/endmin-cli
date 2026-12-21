@@ -107,11 +107,12 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 	}
 	h.resetMemory()
 	h.noteAway()
+	carried, offer := h.handoverFor()
 	options := agent.SessionOptions{
 		Cwd:          h.opts.Cwd,
 		AddDirs:      h.sessionDirs(),
 		McpServers:   []acp.McpServer{h.bridge.StageServer(toolStage)},
-		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.guide.Lead(h.leadRole()), prompt.Content(h.conversationFor())), nil),
+		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.guide.Lead(h.leadRole()), prompt.Content(h.conversationFor()), carried), nil),
 		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
 	}
@@ -161,6 +162,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 		}
 	}
 	previous := h.sess.swap(session, hr)
+	h.handedOver(offer)
 	if !h.refreshModel() {
 		if model := h.announcedModel(session, chosen); model != "" {
 			h.emit(EventModelUpdate, session.ID(), map[string]any{"model": model})
