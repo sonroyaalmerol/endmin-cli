@@ -87,7 +87,11 @@ func FillBlock(text string, bg lipgloss.Style, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-const AnimTickDelay = 33 * time.Millisecond
+const (
+	AnimTickDelay = 33 * time.Millisecond
+	// SpinTickDelay is enough while nothing but a spinner moves.
+	SpinTickDelay = scanDelay
+)
 
 type AnimTickMsg struct{}
 

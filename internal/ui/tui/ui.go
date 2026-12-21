@@ -267,11 +267,18 @@ func (m Model) View() tea.View {
 }
 
 func (a *ui) ensureAnim() tea.Cmd {
-	if a.animArmed || a.doing().State != view.Running && !a.tr.Backlog() {
+	if a.animArmed {
 		return nil
 	}
+	delay := stylepkg.AnimTickDelay
+	if !a.tr.Backlog() {
+		if a.doing().State != view.Running {
+			return nil
+		}
+		delay = stylepkg.SpinTickDelay
+	}
 	a.animArmed = true
-	return tea.Tick(stylepkg.AnimTickDelay, func(time.Time) tea.Msg { return stylepkg.AnimTickMsg{} })
+	return tea.Tick(delay, func(time.Time) tea.Msg { return stylepkg.AnimTickMsg{} })
 }
 
 // apply takes in what changed on the daemon's screen.
