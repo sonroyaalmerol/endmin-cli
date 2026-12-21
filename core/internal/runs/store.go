@@ -359,6 +359,35 @@ func ForgetRun(agentDir, id string) error {
 // packAfter is how long a run is idle before its events are compressed.
 const packAfter = 24 * time.Hour
 
+// Rotatable are the kept runs that are not running.
+func Rotatable(agentDir string, running func(id string) bool) ([]storage.Kept, error) {
+	stored, err := StoredRuns(agentDir)
+	if err != nil {
+		return nil, err
+	}
+	var out []storage.Kept
+	for _, kept := range stored {
+		if kept.Live || running != nil && running(kept.ID) {
+			continue
+		}
+		dir, err := RunDir(agentDir, kept.ID)
+		if err != nil {
+			return nil, err
+		}
+		size, err := storage.DirSize(dir)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, storage.Kept{At: kept.Updated, Bytes: size, Remove: func() error {
+			if running != nil && running(kept.ID) {
+				return storage.ErrInUse
+			}
+			return ForgetRun(agentDir, kept.ID)
+		}})
+	}
+	return out, nil
+}
+
 // TidyKeptRuns removes the runs idle for longer than keep, unless it is zero,
 // and compresses the events of the others.
 func TidyKeptRuns(agentDir string, now time.Time, keep time.Duration, running func(id string) bool) (int, error) {
@@ -370,10 +399,12 @@ func TidyKeptRuns(agentDir string, now time.Time, keep time.Duration, running fu
 	var errs error
 	for _, kept := range stored {
 		idle := now.Sub(kept.Updated)
-		if kept.Live || idle < packAfter && (keep <= 0 || idle < keep) || running != nil && running(kept.ID) {
+		old := keep > 0 && idle >= keep
+		// One marked live that is not running could not be restored.
+		if kept.Live && !old || idle < packAfter && !old || running != nil && running(kept.ID) {
 			continue
 		}
-		if keep <= 0 || idle < keep {
+		if !old {
 			errs = errors.Join(errs, packEvents(agentDir, kept.ID))
 			continue
 		}

@@ -64,6 +64,33 @@ func (s *Store) Tidy(ctx context.Context, now time.Time, compress, keep time.Dur
 	return freed, errors.Join(errs...)
 }
 
+// Rotatable are the saved sessions, for storage.Shed.
+func (s *Store) Rotatable() ([]storage.Kept, error) {
+	paths, err := s.journals()
+	if err != nil {
+		return nil, err
+	}
+	var out []storage.Kept
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		plain := strings.TrimSuffix(path, storage.Suffix)
+		out = append(out, storage.Kept{At: info.ModTime(), Bytes: info.Size(), Remove: func() error {
+			unlock, err := lockJournal(plain)
+			if errors.Is(err, ErrInUse) {
+				return storage.ErrInUse
+			}
+			if err != nil {
+				return err
+			}
+			return errors.Join(removeIfThere(path), unlock(), removeIfThere(plain+lockSuffix))
+		}})
+	}
+	return out, nil
+}
+
 // journals are the paths of all saved sessions, compressed or not.
 func (s *Store) journals() ([]string, error) {
 	groups, err := os.ReadDir(s.Dir)
