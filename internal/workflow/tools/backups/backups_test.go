@@ -121,6 +121,10 @@ func TestAModeChangeOfAFolderKeepsOnlyItsModeNotWhatItHolds(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(folder, "big.db"), []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.Stat(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
 	keeper := backups.NewKeeper(backups.Deps{Vault: &vault{values: map[string]string{}}, Approver: &approver{}, Default: filepath.Join(t.TempDir(), "backups")})
 	at := filepath.ToSlash(folder)
 	kept, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "mkdir -p '"+at+"' && chmod go= '"+at+"'", "test", nil)
@@ -133,7 +137,7 @@ func TestAModeChangeOfAFolderKeepsOnlyItsModeNotWhatItHolds(t *testing.T) {
 	if err := keeper.Restore(t.Context(), kept); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(folder); err != nil || info.Mode().Perm() != 0o755 {
+	if info, err := os.Stat(folder); err != nil || info.Mode().Perm() != before.Mode().Perm() {
 		t.Fatalf("mode after the restore = %v, %v", info.Mode(), err)
 	}
 	if deep, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "chmod -R go= '"+at+"'", "test", nil); err != nil || deep.Snapshot == "" {

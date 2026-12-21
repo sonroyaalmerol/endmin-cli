@@ -527,7 +527,7 @@ func bashTool(w workspace) Tool {
 			}
 			argv := cmd.Args
 			var status *pipeStatus
-			if cmd.Dialect == shell.Sh && len(argv) == 3 && argv[0] == "bash" {
+			if cmd.Dialect == shell.Sh && len(argv) == 3 && strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe") == "bash" {
 				made := newPipeStatus()
 				status = &made
 				argv = []string{argv[0], argv[1], status.wrap(argv[2])}

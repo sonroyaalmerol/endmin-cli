@@ -3,6 +3,7 @@ package projectcheck
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -83,7 +84,11 @@ func TestLintUsesGolangciWhenTheProjectConfiguresIt(t *testing.T) {
 	if slices.ContainsFunc(Detect(root), func(c Command) bool { return c.Name == "go-lint" }) {
 		t.Fatal("go-lint detected without golangci-lint installed")
 	}
-	if err := os.WriteFile(filepath.Join(bin, "golangci-lint"), []byte("#!/bin/sh\n"), 0700); err != nil {
+	name := "golangci-lint"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	got, err := (Request{Kind: "lint", Packages: []string{"./internal/..."}}).Argv(root)
