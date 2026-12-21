@@ -90,6 +90,9 @@ type Program struct {
 	// packages names its package by manager; "" is every other manager's, and
 	// "-" says one has none that brings a program of this name.
 	packages map[string]string
+	// module is the Go package that builds it, for where no package manager
+	// has it or may be used without an administrator.
+	module string
 }
 
 var all = []Program{
@@ -97,8 +100,17 @@ var all = []Program{
 	{Name: "ssh", Page: "https://www.openssh.com/portable.html", packages: map[string]string{"": "openssh", "apt-get": "openssh-client", "dnf": "openssh-clients", "yum": "openssh-clients", "zypper": "openssh-clients", "apk": "openssh-client", "winget": "Microsoft.OpenSSH.Preview", "pkg": "openssh-portable"}},
 	{Name: "bash", Page: "https://www.gnu.org/software/bash/", packages: map[string]string{"": "bash", "winget": "Git.Git", "scoop": "git", "choco": "git"}},
 	{Name: "go", Page: "https://go.dev/dl/", packages: map[string]string{"": "go", "apt-get": "golang-go", "dnf": "golang", "yum": "golang", "winget": "GoLang.Go", "choco": "golang"}},
+	{Name: "golangci-lint", Page: "https://golangci-lint.run/docs/welcome/install/", module: "github.com/golangci/golangci-lint/v2/cmd/golangci-lint", packages: map[string]string{"pacman": "golangci-lint", "apk": "golangci-lint", "brew": "golangci-lint", "port": "golangci-lint", "nix": "golangci-lint", "winget": "GolangCI.golangci-lint", "scoop": "golangci-lint", "choco": "golangci-lint"}},
 	{Name: "pytest", Page: "https://docs.pytest.org/", packages: map[string]string{"apt-get": "python3-pytest", "dnf": "python3-pytest", "pacman": "python-pytest", "apk": "py3-pytest", "nix": "python3Packages.pytest"}},
-	{Name: "task", Page: "https://taskfile.dev/", packages: map[string]string{"brew": "go-task", "nix": "go-task", "winget": "Task.Task", "scoop": "task"}},
+	{Name: "task", Page: "https://taskfile.dev/", module: "github.com/go-task/task/v3/cmd/task", packages: map[string]string{"brew": "go-task", "nix": "go-task", "winget": "Task.Task", "scoop": "task"}},
+	{Name: "staticcheck", Page: "https://staticcheck.dev/docs/getting-started/", module: "honnef.co/go/tools/cmd/staticcheck", packages: map[string]string{"brew": "staticcheck"}},
+	{Name: "govulncheck", Page: "https://go.dev/doc/security/vuln/", module: "golang.org/x/vuln/cmd/govulncheck", packages: map[string]string{"brew": "govulncheck"}},
+	{Name: "goimports", Page: "https://pkg.go.dev/golang.org/x/tools/cmd/goimports", module: "golang.org/x/tools/cmd/goimports"},
+	{Name: "gofumpt", Page: "https://github.com/mvdan/gofumpt", module: "mvdan.cc/gofumpt", packages: map[string]string{"brew": "gofumpt"}},
+	{Name: "gosec", Page: "https://github.com/securego/gosec", module: "github.com/securego/gosec/v2/cmd/gosec", packages: map[string]string{"brew": "gosec"}},
+	{Name: "goreleaser", Page: "https://goreleaser.com/install/", module: "github.com/goreleaser/goreleaser/v2", packages: map[string]string{"brew": "goreleaser", "scoop": "goreleaser"}},
+	{Name: "jq", Page: "https://jqlang.org/download/", packages: map[string]string{"": "jq", "winget": "jqlang.jq"}},
+	{Name: "rg", Page: "https://github.com/BurntSushi/ripgrep", packages: map[string]string{"": "ripgrep", "winget": "BurntSushi.ripgrep.MSVC"}},
 	{Name: "node", Page: "https://nodejs.org/en/download", packages: nodePackages},
 	{Name: "npm", Page: "https://nodejs.org/en/download", packages: npmPackages},
 	{Name: "cargo", Page: "https://rustup.rs", packages: map[string]string{"": "cargo", "pacman": "rust", "brew": "rust", "port": "cargo", "winget": "Rustlang.Rustup", "scoop": "rustup", "choco": "rustup.install", "pkg": "rust"}},
@@ -233,6 +245,14 @@ func (m Machine) elevation() (Elevation, bool) {
 // Install is the command that installs the program on m; ok is false when it
 // takes a human.
 func (p Program) Install(m Machine) (Command, bool) {
+	command, ok := p.managed(m)
+	if p.module != "" && m.Has("go") && (!ok || command.Elevation != Own) {
+		return Command{Argv: []string{"go", "install", p.module + "@latest"}}, true
+	}
+	return command, ok
+}
+
+func (p Program) managed(m Machine) (Command, bool) {
 	for _, manager := range managers {
 		if !slices.Contains(manager.os, m.OS) || !m.Has(manager.name) || manager.system && m.Immutable {
 			continue
@@ -269,18 +289,21 @@ func binDirs(goos string, env func(string) string) []string {
 	home := env("HOME")
 	if goos == "windows" {
 		home = env("USERPROFILE")
+	}
+	golang := []string{env("GOBIN"), filepath.Join(env("GOPATH"), "bin"), filepath.Join(home, "go", "bin")}
+	if goos == "windows" {
 		files, local := env("ProgramFiles"), env("LOCALAPPDATA")
-		return []string{
+		return append(golang,
 			filepath.Join(files, "Git", "cmd"), filepath.Join(local, "Programs", "Git", "cmd"), filepath.Join(files, "Git", "bin"),
 			filepath.Join(files, "OpenSSH"), filepath.Join(env("SystemRoot"), "System32", "OpenSSH"),
 			filepath.Join(files, "nodejs"), filepath.Join(files, "Go", "bin"), filepath.Join(home, ".cargo", "bin"),
 			filepath.Join(local, "Microsoft", "WinGet", "Links"), filepath.Join(home, "scoop", "shims"), filepath.Join(env("ProgramData"), "chocolatey", "bin"),
-		}
+		)
 	}
-	return []string{
+	return append(golang,
 		"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/home/linuxbrew/.linuxbrew/bin",
 		filepath.Join(home, ".nix-profile", "bin"), filepath.Join(home, ".cargo", "bin"), filepath.Join(home, ".local", "bin"),
-	}
+	)
 }
 
 // Locate says whether name can be run. One that was installed where this
