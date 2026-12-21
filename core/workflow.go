@@ -1870,6 +1870,7 @@ func (h *Host) Editor(ctx context.Context, title, content string) {
 }
 
 func (h *Host) requestUI(ctx context.Context, kind string, build func(id string) uiRequest) (uiAnswer, bool) {
+	defer base.Waiting(ctx)()
 	timer := time.NewTimer(h.opts.UITimeout)
 	defer timer.Stop()
 	for {

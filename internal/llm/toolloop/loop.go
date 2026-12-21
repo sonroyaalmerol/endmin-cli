@@ -251,7 +251,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	}
 	if l.Deadline > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, l.Deadline)
+		ctx, cancel = base.WithPatience(ctx, l.Deadline)
 		defer cancel()
 	}
 	schema, index, specs, err := l.prepare()
@@ -287,24 +287,22 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	wrapUpAt := maxTurns - max(minWrapUpTurns, maxTurns/10)
 	// A worker out of time has its findings asked for before the deadline
 	// cuts it off, so its work is not lost.
-	var timeNoticeAt, submitAt time.Time
+	timeNoticed := false
 	exhausted := ErrMaxTurns
-	if l.Deadline > 0 {
-		started := time.Now()
-		timeNoticeAt = started.Add(l.Deadline * 3 / 4)
-		submitAt = started.Add(l.Deadline * 9 / 10)
-	}
 	for turn := 0; turn < maxTurns; turn++ {
 		if turn == wrapUpAt && turn > 0 {
 			messages = append(messages, wrapUpNotice(maxTurns-turn))
 		}
-		if !submitAt.IsZero() && time.Now().After(submitAt) {
-			exhausted = ErrNoSubmission
-			break
-		}
-		if !timeNoticeAt.IsZero() && time.Now().After(timeNoticeAt) {
-			messages = append(messages, timeUpNotice())
-			timeNoticeAt = time.Time{}
+		if l.Deadline > 0 {
+			left, _ := base.TimeLeft(ctx)
+			if left < l.Deadline/10 {
+				exhausted = ErrNoSubmission
+				break
+			}
+			if !timeNoticed && left < l.Deadline/4 {
+				messages = append(messages, timeUpNotice())
+				timeNoticed = true
+			}
 		}
 		messages = l.compact(ctx, messages, budget)
 		response, err := l.call(ctx, messages, specs, nil, cacheKey())

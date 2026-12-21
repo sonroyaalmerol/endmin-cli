@@ -992,7 +992,7 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Lo
 	}
 	if loop.Deadline > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, loop.Deadline)
+		ctx, cancel = base.WithPatience(ctx, loop.Deadline)
 		defer cancel()
 	}
 	ctx, stop := context.WithCancelCause(ctx)

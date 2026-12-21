@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -362,7 +363,7 @@ func (b *acpBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 	if timeout <= 0 {
 		timeout = acpWorkerTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := base.WithPatience(ctx, timeout)
 	defer cancel()
 	dirs := fspath.NormalizeDirs(req.AddDirs)
 	cwd, err := fspath.Cwd(req.Cwd)

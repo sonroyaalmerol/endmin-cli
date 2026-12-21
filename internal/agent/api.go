@@ -10,6 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/inprocess"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
@@ -421,7 +422,7 @@ func (b *apiBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 	}
 	if req.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, req.Timeout)
+		ctx, cancel = base.WithPatience(ctx, req.Timeout)
 		defer cancel()
 	}
 	keys := b.keys(b.cfg, b.agentDir, nil)

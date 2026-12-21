@@ -699,7 +699,7 @@ func (b *antigravityBackend) ExecuteWorker(ctx context.Context, req WorkerReques
 	}
 	if req.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, req.Timeout)
+		ctx, cancel = basepkg.WithPatience(ctx, req.Timeout)
 		defer cancel()
 	}
 	prompt = req.Gate.ToModel(ctx, modelio.Input{Source: "the task for a worker", Text: prompt})

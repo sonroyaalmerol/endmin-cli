@@ -529,6 +529,10 @@ func (v *Keeper) settle(ctx context.Context, source, text string, findings []sca
 	if len(mine) > 0 && !v.operator.Go(func(ctx context.Context) { v.askAbout(ctx, source, v.filter(ctx, source, mine)) }) {
 		return
 	}
+	if len(waits) == 0 {
+		return
+	}
+	defer base.Waiting(ctx)()
 	for _, wait := range waits {
 		select {
 		case <-wait:

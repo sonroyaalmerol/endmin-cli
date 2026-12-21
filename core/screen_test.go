@@ -18,6 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
@@ -179,6 +180,32 @@ func TestSeveralStringsAreOneQuestion(t *testing.T) {
 	}
 	if asked := o.asked(); len(asked) != 3 || !strings.Contains(asked[0], "Are these 2 strings secrets?") {
 		t.Fatalf("questions = %q", asked)
+	}
+}
+
+func TestAWorkersTimeStandsStillWhileTheUserIsAsked(t *testing.T) {
+	f, o := screened(t, nil, allowOne)
+	o.hold = true
+	const limit = 200 * time.Millisecond
+	ctx, cancel := base.WithPatience(t.Context(), limit)
+	defer cancel()
+	got := make(chan string, 1)
+	go func() { got <- f.host.vault.ToModel(ctx, modelio.Input{Source: "a diff", Text: envFile}) }()
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(o.asked()) == 1 }, "the question")
+	time.Sleep(2 * limit)
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("the worker ran out of time over a question: %v", err)
+	}
+	if err := f.host.RespondUI("ui-1", allowOne, true); err != nil {
+		t.Fatal(err)
+	}
+	if text := <-got; text != envFile {
+		t.Fatalf("the model got %q", text)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the time never went on")
 	}
 }
 
