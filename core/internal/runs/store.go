@@ -69,8 +69,11 @@ type Meta struct {
 	Checkpoint Checkpoint `json:"checkpoint"`
 	Busy       bool       `json:"busy,omitempty"`
 	Jobs       []string   `json:"jobs,omitempty"`
-	Live       bool       `json:"live,omitempty"`
-	Updated    time.Time  `json:"updated"`
+	// Away is the risk limit of /afk while the user is away, so a restart
+	// keeps answering for them.
+	Away    string    `json:"away,omitempty"`
+	Live    bool      `json:"live,omitempty"`
+	Updated time.Time `json:"updated"`
 }
 
 type RunLog struct {

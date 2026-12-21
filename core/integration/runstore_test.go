@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -123,4 +124,57 @@ func TestARestoredRunThatCannotReattachCarriesTheLostSessionOn(t *testing.T) {
 	if !carried {
 		t.Fatal("no new session was given what the lost one said")
 	}
+}
+
+// A user who went away stays away across a daemon restart, at the limit they
+// chose, or the restored run would wait on them for every question.
+func TestARestoredRunKeepsTheUserAway(t *testing.T) {
+	dir := t.TempDir()
+	repo := testkit.GitRepo(t)
+	starter := testkit.NewACPHost()
+	first := newStoringCore(t, dir, starter)
+	run, err := first.StartRun(context.Background(), core.Task{WorkflowType: core.TypeCoding, Text: "Ship the parser rewrite", Cwd: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, run, 10*time.Second, "turn_end", eventType("turn_end"))
+	if err := run.FollowUp(context.Background(), "/afk medium"); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, run, 10*time.Second, "the away status", awayStatus("medium"))
+	if err := first.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	second := newStoringCore(t, dir, starter)
+	t.Cleanup(func() { _ = second.Close(context.Background()) })
+	restored, err := second.RestoreLive(context.Background())
+	if err != nil || len(restored) != 1 {
+		t.Fatalf("restored = %v, %v", restored, err)
+	}
+	history, sub := restored[0].Attach()
+	sub.Unsubscribe()
+	for _, event := range history[len(history)-countAfterRestore(history):] {
+		if awayStatus("medium")(event) {
+			return
+		}
+	}
+	waitEvent(t, restored[0], 10*time.Second, "the away status after the restore", awayStatus("medium"))
+}
+
+func awayStatus(limit string) func(core.Event) bool {
+	return func(event core.Event) bool {
+		return event.Type == "ui_status" && strings.Contains(fmt.Sprint(event.Data), "away (up to "+limit+" risk)")
+	}
+}
+
+// countAfterRestore is how many events the restored run added, from its
+// first session_start on.
+func countAfterRestore(history []core.Event) int {
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Type == "workflow_update" {
+			return len(history) - i
+		}
+	}
+	return 0
 }

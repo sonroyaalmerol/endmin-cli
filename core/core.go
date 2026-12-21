@@ -593,6 +593,9 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		}
 	}
 	c.notices.Publish(RunNotice{Type: RunStarted, RunID: run.id})
+	if task.Away != "" {
+		host.requestAway(task.Away)
+	}
 	if task.Resume != nil {
 		if err := host.Resume(); err != nil {
 			return nil, cleanup(err)
@@ -603,9 +606,6 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 			}
 		}
 		return run, nil
-	}
-	if task.Away != "" {
-		host.requestAway(task.Away)
 	}
 	if err := host.StartWith(task.Text, Attached{Images: task.Images, Files: task.Files}); err != nil {
 		return nil, cleanup(err)
@@ -1424,6 +1424,9 @@ func (r *Run) meta(log *runs.RunLog) runs.Meta {
 		meta.Checkpoint = r.Checkpoint()
 		meta.Busy = r.Activity().Busy
 		meta.Jobs = r.host.backgroundJobs()
+		if r.host.Away() {
+			meta.Away = r.host.away.Limit().String()
+		}
 	}
 	return meta
 }
@@ -1508,6 +1511,7 @@ func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
 		Effort:       meta.Effort,
 		WorkflowType: cp.WorkflowType,
 		Interactive:  true,
+		Away:         meta.Away,
 		Resume: &Resume{
 			SessionID:    cp.SessionID,
 			Entries:      cp.Entries,
