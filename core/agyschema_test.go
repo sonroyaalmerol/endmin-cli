@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
@@ -85,5 +87,44 @@ func TestAgyStepOutputOfTheSessionIsReadable(t *testing.T) {
 	result, err = callBridgeTool(t, host, toolloop.ReadFileToolName, map[string]any{"path": other})
 	if err != nil || !result.IsError {
 		t.Fatalf("read_file on another session's step output = %q, %v; want it refused", result.Text, err)
+	}
+}
+
+// A result that was cut names the file with the whole of it, so that file
+// must open although it lies in the agent directory.
+func TestATextSavedWholeIsReadable(t *testing.T) {
+	f := newFixture(t, nil)
+	host := f.host
+	before := spill.Dir(filepath.Join(host.opts.AgentDir, "tmp", "spill"))
+	spill.Use(before)
+	t.Cleanup(func() { spill.Use(spill.Dir(t.TempDir())) })
+	path, err := spill.Keep("line one\nthe verdict\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.setEntries(stageEntries(workflow.StageExecute))
+	host.SetActive([]string{toolloop.ReadToolName, toolloop.EditToolName, toolloop.GrepSearchToolName})
+	for tool, args := range map[string]map[string]any{
+		toolloop.ReadFileToolName:   {"path": path},
+		toolloop.GrepSearchToolName: {"path": path, "pattern": "verdict"},
+	} {
+		result, err := callBridgeTool(t, host, tool, args)
+		if err != nil || result.IsError || !strings.Contains(result.Text, "the verdict") {
+			t.Errorf("%s = %q (error %v), %v", tool, result.Text, result.IsError, err)
+		}
+	}
+	result, err := callBridgeTool(t, host, toolloop.EditFileToolName, map[string]any{"path": path, "old": "one", "new": "two"})
+	if err != nil || !result.IsError {
+		t.Fatalf("an edit of it = %+v, %v, want it refused", result, err)
+	}
+}
+
+// Gemini refuses a whole request for one schema with an empty choice.
+func TestNoToolOffersAnEmptyChoice(t *testing.T) {
+	f := newFixture(t, nil)
+	for _, tool := range newBridgeHandler(f.host).Tools() {
+		if testkit.EmptyChoice(t, tool.InputSchema) {
+			t.Errorf("%s has an empty value in an enum", tool.Name)
+		}
 	}
 }

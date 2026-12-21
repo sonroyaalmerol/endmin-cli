@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
@@ -517,6 +518,10 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	if agyFiles, ok := h.agyRead(name, resolved); ok {
 		return agyFiles, nil
 	}
+	// A text the harness saved whole, which it told the model to read.
+	if spill.Readable(absolute) && slices.Contains(spillReaders, workspaceCanonical(name)) {
+		return set, nil
+	}
 	if h.agentRoot != "" && fspath.Within(h.agentRoot, resolved) {
 		return workspaceSet{}, fmt.Errorf("%w: %s; use workflow_read", ErrAgentDirPath, path)
 	}
@@ -534,6 +539,9 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	next := workflow.NextStep(name, stage, allowed)
 	return workspaceSet{}, workflow.Guidance(toolloop.ErrPathEscape, label, reason, allowed, next)
 }
+
+// spillReaders are the tools that open a text saved whole.
+var spillReaders = []string{toolloop.ReadToolName, toolloop.ReadFileToolName, toolloop.GrepSearchToolName}
 
 var outsideReadTools = []string{toolloop.ReadToolName, toolloop.ReadFileToolName, toolloop.ListToolName}
 
