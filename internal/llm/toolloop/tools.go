@@ -526,22 +526,15 @@ func bashTool(w workspace) Tool {
 				return "", errors.New(strings.Join(notices, "\n"))
 			}
 			argv := cmd.Args
-			var status pipeStatus
+			var status *pipeStatus
 			if cmd.Dialect == shell.Sh && len(argv) == 3 && argv[0] == "bash" {
-				if made, err := newPipeStatus(); err == nil {
-					status = made
-					defer status.remove()
-					argv = []string{argv[0], argv[1], status.wrap(argv[2])}
-				}
+				made := newPipeStatus()
+				status = &made
+				argv = []string{argv[0], argv[1], status.wrap(argv[2])}
 			}
-			output, err := w.bash(ctx, argv, parsed)
+			output, err := w.bash(ctx, argv, parsed, status)
 			if err != nil {
 				return "", err
-			}
-			if status.path != "" {
-				if note := status.note(); note != "" {
-					output += "\n" + note
-				}
 			}
 			if len(notices) > 0 {
 				return strings.Join(notices, "\n") + "\n" + output, nil
@@ -610,7 +603,7 @@ func runScriptTool(w workspace) Tool {
 	}
 }
 
-func (w workspace) bash(ctx context.Context, argv []string, args bashArgs) (string, error) {
+func (w workspace) bash(ctx context.Context, argv []string, args bashArgs, status *pipeStatus) (string, error) {
 	timeout := defaultBashTimeout
 	if args.TimeoutMS > 0 {
 		timeout = time.Duration(args.TimeoutMS) * time.Millisecond
@@ -624,10 +617,18 @@ func (w workspace) bash(ctx context.Context, argv []string, args bashArgs) (stri
 	if err != nil {
 		return "", err
 	}
-	if args.Measure {
-		return "wall time (including startup): " + time.Since(start).String() + "\n" + bashReport(result), nil
+	note := ""
+	if status != nil {
+		result.Stderr, note = status.take(result.Stderr)
 	}
-	return bashReport(result), nil
+	report := bashReport(result)
+	if note != "" {
+		report += "\n" + note
+	}
+	if args.Measure {
+		return "wall time (including startup): " + time.Since(start).String() + "\n" + report, nil
+	}
+	return report, nil
 }
 
 func bashReport(result process.RunResult) string {

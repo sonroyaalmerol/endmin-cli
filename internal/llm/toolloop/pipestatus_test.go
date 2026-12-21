@@ -21,13 +21,14 @@ func TestBashSaysWhenAnEarlierPipelineStageFailed(t *testing.T) {
 		{"true | false", "exit code: 1", false},
 		{"echo done # a trailing comment", "exit code: 0", false},
 		{"false | cat\nexit 3", "exit code: 3", false},
+		{"echo warned >&2; false | true", "stderr:\nwarned\nexit code: 0", true},
 	} {
 		args, _ := json.Marshal(map[string]string{"command": tc.command})
 		out, err := tool.Run(t.Context(), args)
 		if err != nil {
 			out = err.Error()
 		}
-		if !strings.Contains(out, tc.exit) || strings.Contains(out, "pipeline exit codes") != tc.noted {
+		if !strings.Contains(out, tc.exit) || strings.Contains(out, "pipeline exit codes") != tc.noted || strings.Contains(out, "endmin-pipestatus") {
 			t.Errorf("%q: %q, want %q and a pipeline note %v", tc.command, out, tc.exit, tc.noted)
 		}
 	}

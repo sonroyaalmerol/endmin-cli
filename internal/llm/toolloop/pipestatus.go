@@ -1,9 +1,8 @@
 package toolloop
 
 import (
+	"crypto/rand"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,46 +12,41 @@ import (
 // early: no failure of its own.
 const sigpipe = 141
 
-// pipeStatus has bash record the exit codes of the command's last pipeline,
+// pipeStatus has bash report the exit codes of the command's last pipeline,
 // whose own exit code is only that of its last stage: in `lint | tail` a
-// failing lint reads as success.
+// failing lint reads as success. The codes come on stderr after marker.
 type pipeStatus struct {
-	path string
+	marker string
 }
 
-func newPipeStatus() (pipeStatus, error) {
-	f, err := os.CreateTemp("", "endmin-pipestatus-*")
-	if err != nil {
-		return pipeStatus{}, err
-	}
-	return pipeStatus{path: f.Name()}, f.Close()
+func newPipeStatus() pipeStatus {
+	return pipeStatus{marker: "endmin-pipestatus-" + rand.Text() + ":"}
 }
 
-// wrap appends to script what saves the statuses and keeps its exit code. A
-// script that exits early leaves no record.
+// wrap appends to script what reports the statuses and keeps its exit code. A
+// script that exits early reports none.
 func (p pipeStatus) wrap(script string) string {
-	return script + "\n__endmin_ps=(\"${PIPESTATUS[@]}\"); printf '%s' \"${__endmin_ps[*]}\" > '" + strings.ReplaceAll(p.path, "'", `'\''`) + "'; exit \"${__endmin_ps[-1]}\""
+	return script + "\n__endmin_ps=(\"${PIPESTATUS[@]}\"); printf '\\n%s%s\\n' '" + p.marker + "' \"${__endmin_ps[*]}\" >&2; exit \"${__endmin_ps[-1]}\""
 }
 
-// note says which earlier stage failed, if one did.
-func (p pipeStatus) note() string {
-	data, err := os.ReadFile(p.path)
-	if err != nil {
-		return ""
+// take removes the report from stderr and says which earlier stage failed,
+// if one did.
+func (p pipeStatus) take(stderr string) (string, string) {
+	at := strings.LastIndex(stderr, p.marker)
+	if at < 0 {
+		return stderr, ""
 	}
-	codes := strings.Fields(string(data))
+	line, after, _ := strings.Cut(stderr[at+len(p.marker):], "\n")
+	rest := strings.TrimSuffix(stderr[:at], "\n") + after
+	codes := strings.Fields(line)
 	if len(codes) < 2 {
-		return ""
+		return rest, ""
 	}
 	failed := slices.ContainsFunc(codes[:len(codes)-1], func(code string) bool {
 		return code != "0" && code != strconv.Itoa(sigpipe)
 	})
 	if !failed {
-		return ""
+		return rest, ""
 	}
-	return fmt.Sprintf("pipeline exit codes: %s (an earlier stage failed; the exit code is the last stage's)", strings.Join(codes, " "))
-}
-
-func (p pipeStatus) remove() {
-	_ = os.Remove(filepath.Clean(p.path))
+	return rest, fmt.Sprintf("pipeline exit codes: %s (an earlier stage failed; the exit code is the last stage's)", strings.Join(codes, " "))
 }
