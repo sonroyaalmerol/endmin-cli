@@ -16,6 +16,7 @@ func TestFitRepairsWhatModelsGetWrong(t *testing.T) {
 		{"name and path for symbols and files", `{"properties":{"files":{"type":"array","items":{"type":"string"}},"symbols":{"type":"array","items":{"type":"string"}},"diff":{"type":"boolean"}}}`, `{"name":"handleQuery","path":"internal/carddav/report.go"}`, `{"files":["internal/carddav/report.go"],"symbols":["handleQuery"]}`},
 		{"camel case", `{"properties":{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"}}}`, `{"path":"a.go","startLine":"10","endLine":20}`, `{"end_line":20,"path":"a.go","start_line":10}`},
 		{"options as objects", `{"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}`, `{"question":"Which?","options":[{"label":"A","description":"first"},{"label":"B"}]}`, `{"options":["A: first","B"],"question":"Which?"}`},
+		{"numbers out of range", `{"properties":{"context":{"type":"integer","minimum":0,"maximum":5},"offset":{"type":"integer","minimum":1},"ratio":{"type":"number","maximum":1}}}`, `{"context":15,"offset":"0","ratio":1.5}`, `{"context":5,"offset":1,"ratio":1}`},
 		{"bool in quotes", `{"properties":{"diff":{"type":"boolean"}}}`, `{"diff":"true"}`, `{"diff":true}`},
 	}
 	for _, c := range cases {

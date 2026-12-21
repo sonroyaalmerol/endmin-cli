@@ -30,8 +30,10 @@ var labels = []string{"label", "value", "name", "title", "text", "option"}
 
 // property is what a tool's schema says of one argument.
 type property struct {
-	Type  any `json:"type"`
-	Items *struct {
+	Type    any      `json:"type"`
+	Minimum *float64 `json:"minimum"`
+	Maximum *float64 `json:"maximum"`
+	Items   *struct {
 		Type any `json:"type"`
 	} `json:"items"`
 }
@@ -70,7 +72,7 @@ func parsed(toolSchema json.RawMessage) *schema {
 
 // Fit returns args made to fit a tool's JSON schema: arguments under another
 // common name take the schema's name, and values take its types where the
-// meaning is plain. Arguments that already fit come back as they were.
+// meaning is plain and the nearest number its range allows. Arguments that already fit come back as they were.
 func Fit(args, toolSchema json.RawMessage) json.RawMessage {
 	s := parsed(toolSchema)
 	if s == nil {
@@ -214,17 +216,25 @@ func fit(value json.RawMessage, prop property) (json.RawMessage, bool) {
 		switch x := v.(type) {
 		case string:
 			if n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64); err == nil {
+				if in := prop.within(float64(n)); in != float64(n) {
+					return marshal(int64(in))
+				}
 				return marshal(n)
 			}
 		case float64:
-			if x != float64(int64(x)) {
-				return marshal(int64(x))
+			if in := prop.within(x); in != x || x != float64(int64(x)) {
+				return marshal(int64(in))
 			}
 		}
 	case "number":
-		if x, ok := v.(string); ok {
+		switch x := v.(type) {
+		case string:
 			if n, err := strconv.ParseFloat(strings.TrimSpace(x), 64); err == nil {
-				return marshal(n)
+				return marshal(prop.within(n))
+			}
+		case float64:
+			if in := prop.within(x); in != x {
+				return marshal(in)
 			}
 		}
 	case "boolean":
@@ -246,6 +256,16 @@ func fit(value json.RawMessage, prop property) (json.RawMessage, bool) {
 		}
 	}
 	return nil, false
+}
+
+func (p property) within(n float64) float64 {
+	if p.Minimum != nil {
+		n = max(n, *p.Minimum)
+	}
+	if p.Maximum != nil {
+		n = min(n, *p.Maximum)
+	}
+	return n
 }
 
 func labelOf(item map[string]any) string {
