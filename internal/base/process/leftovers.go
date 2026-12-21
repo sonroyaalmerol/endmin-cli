@@ -12,5 +12,6 @@ func Mark(env []string) ([]string, string) {
 	if env == nil {
 		env = os.Environ()
 	}
+	env = buildJobs(env)
 	return append(env[:len(env):len(env)], markerEnv+"="+marker), marker
 }

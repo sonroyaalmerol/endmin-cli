@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,8 +98,10 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	treeMu.Lock()
 	tree = attached
 	treeMu.Unlock()
+	watch := WatchMemory(cmd.Process.Pid, cmd.Cancel)
 	leftErr := KillLeftovers(cmd.Process.Pid, marker)
 	runErr := cmd.Wait()
+	watch.Close()
 	treeErr := errors.Join(base.IgnoreClosed(attachErr), leftErr, tree.Close())
 	result := RunResult{
 		Stdout:     stdout.String(),
@@ -106,6 +109,9 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 		Dropped:    stdout.Dropped || stderr.Dropped,
 		TimedOut:   errors.Is(runCtx.Err(), context.DeadlineExceeded),
 		ContextErr: runCtx.Err(),
+	}
+	if note := watch.Note(); note != "" {
+		result.Stderr = strings.TrimLeft(result.Stderr+"\n"+note, "\n")
 	}
 	if runErr != nil {
 		if exitError, ok := errors.AsType[*exec.ExitError](runErr); ok {

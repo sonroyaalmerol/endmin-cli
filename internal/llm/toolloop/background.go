@@ -70,6 +70,7 @@ type backgroundJob struct {
 	cmd     *exec.Cmd
 	tree    *process.ProcTree
 	marker  string
+	watch   *process.Watch
 	done    chan struct{}
 
 	mu      sync.Mutex
@@ -216,17 +217,21 @@ func launch(id, command, dir string, argv, env []string) (*backgroundJob, error)
 	if err != nil {
 		return nil, errors.Join(err, cmd.Process.Kill(), base.IgnoreClosed(cmd.Wait()), log.Close(), os.Remove(log.Name()))
 	}
-	return &backgroundJob{id: id, command: command, started: time.Now(), log: log, cmd: cmd, tree: tree, marker: marker, done: make(chan struct{})}, nil
+	return &backgroundJob{id: id, command: command, started: time.Now(), log: log, cmd: cmd, tree: tree, marker: marker, watch: process.WatchMemory(cmd.Process.Pid, tree.Kill), done: make(chan struct{})}, nil
 }
 
 func (j *backgroundJob) reap() {
 	leftErr := process.KillLeftovers(j.cmd.Process.Pid, j.marker)
 	j.mu.Lock()
 	err := j.cmd.Wait()
+	j.watch.Close()
 	j.reaped = true
 	j.code = j.cmd.ProcessState.ExitCode()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit != nil {
 		err = nil
+	}
+	if note := j.watch.Note(); note != "" {
+		err = errors.New(note)
 	}
 	j.failure = errors.Join(err, leftErr)
 	j.mu.Unlock()
