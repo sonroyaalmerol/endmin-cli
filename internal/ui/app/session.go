@@ -516,6 +516,7 @@ type Runner interface {
 	SetEffort(ctx context.Context, effort string) error
 	State() core.State
 	Activity() core.Activity
+	Busy() bool
 	Checkpoint() core.Checkpoint
 	Close(ctx context.Context) error
 }

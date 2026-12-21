@@ -510,6 +510,9 @@ func (h *Host) Activity() Activity {
 	return activity
 }
 
+// Busy is Activity().Busy without the rest, for who asks on every event.
+func (h *Host) Busy() bool { return h.queue.Busy() || h.jobs.Pending() != nil }
+
 func (h *Host) WorkerAlive() { h.vitals.Sign() }
 
 func (r *Run) Activity() Activity {
@@ -524,6 +527,13 @@ func (r *Run) Activity() Activity {
 		activity.Busy = false
 	}
 	return activity
+}
+
+func (r *Run) Busy() bool {
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	return !closed && r.host.Busy()
 }
 
 const EventSessionStatus agent.EventType = "session_status"

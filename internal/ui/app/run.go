@@ -27,7 +27,15 @@ import (
 )
 
 func (a *App) working() bool {
-	return a.startPend || a.activity().Busy
+	switch {
+	case a.startPend:
+		return true
+	case a.run == nil:
+		return false
+	case a.painted != nil:
+		return a.painted.Busy
+	}
+	return a.run.Busy()
 }
 
 // activity asks the run what it is doing. The answer is not kept: whatever the

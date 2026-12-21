@@ -323,6 +323,8 @@ func (r *fakeRun) SetEffort(ctx context.Context, effort string) error {
 	return nil
 }
 
+func (r *fakeRun) Busy() bool { return r.Activity().Busy }
+
 func (r *fakeRun) Activity() core.Activity {
 	r.mu.Lock()
 	defer r.mu.Unlock()

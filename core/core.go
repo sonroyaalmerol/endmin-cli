@@ -1435,7 +1435,7 @@ func (r *Run) meta() runs.Meta {
 		meta.Model, meta.Effort = state.Model, state.Effort
 		meta.Pin = r.host.sess.pinModel()
 		meta.Checkpoint = r.Checkpoint()
-		meta.Busy = r.Activity().Busy
+		meta.Busy = r.Busy()
 		meta.Jobs = r.host.backgroundJobs()
 		if r.host.Away() {
 			meta.Away = r.host.away.Limit().String()
