@@ -411,7 +411,7 @@ func (a *applier) run(ctx context.Context, plan Plan, i int, target remote.Targe
 func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote.Target, done []outcome, update adapter.Update) string {
 	var undoable []int
 	for i := len(done) - 1; i >= 0; i-- {
-		if strings.TrimSpace(plan.Steps[done[i].step].Rollback) != "" || done[i].kept.HasRollbackFiles() {
+		if strings.TrimSpace(plan.Steps[done[i].step].Rollback) != "" || a.deps.Keeper != nil && done[i].kept.HasRollbackFiles() {
 			undoable = append(undoable, i)
 		}
 	}

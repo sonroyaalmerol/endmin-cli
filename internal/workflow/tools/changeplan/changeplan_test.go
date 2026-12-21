@@ -193,6 +193,16 @@ func TestRisksCatchTheOperationsAWorkerMustHandUp(t *testing.T) {
 	}
 }
 
+func TestRisksAndLevelIncludeCheckCommands(t *testing.T) {
+	plan := changeplan.Plan{Steps: []changeplan.Step{{Run: "echo ok", Check: "rm -rf /srv/data"}}}
+	if risks := changeplan.Risks(plan); len(risks) == 0 {
+		t.Fatal("a destructive check command was not reported as a risk")
+	}
+	if level := changeplan.Level(plan); level != risk.Extreme {
+		t.Fatalf("level = %v, want extreme because the check is destructive", level)
+	}
+}
+
 func TestTheAuditLogKeepsPlaceholdersNotSecrets(t *testing.T) {
 	dir := t.TempDir()
 	host := &targets.Host{Respond: func(script string) adapter.Result { return adapter.Result{Stdout: "token was hunter2-xyz"} }}

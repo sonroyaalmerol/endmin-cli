@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -125,6 +126,15 @@ func TestATechnicianChangesARepositoryOnlyThroughAnApprovedPush(t *testing.T) {
 	}
 	if out := call(t, tools, "gitops_read", map[string]any{"path": "../escape"}); !out.IsError {
 		t.Fatalf("reading outside the checkouts = %+v", out)
+	}
+}
+
+func TestDeletionDetectionChecksIndexAndWorkingTree(t *testing.T) {
+	if !hasDeletion([]git.Entry{{X: 'D', Y: ' '}}) || !hasDeletion([]git.Entry{{X: ' ', Y: 'D'}}) {
+		t.Fatal("a staged or working tree deletion was not detected")
+	}
+	if hasDeletion([]git.Entry{{X: 'M', Y: 'M'}}) {
+		t.Fatal("an ordinary modification was reported as a deletion")
 	}
 }
 

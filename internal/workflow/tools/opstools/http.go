@@ -114,10 +114,11 @@ func nullDevice(dialect remote.Dialect) string {
 // asked for; ok is false when the request failed or the status was not the
 // expected one.
 func describeHTTP(result remote.Result, url string, expect, bodyLines int) (string, bool) {
-	body, stats, found := strings.Cut(result.Stdout, httpMarker)
-	if !found {
+	marker := strings.LastIndex(result.Stdout, httpMarker)
+	if marker < 0 {
 		return fmt.Sprintf("%s: request failed (curl exit %d): %s", url, result.Code, strings.TrimSpace(result.Stderr)), false
 	}
+	body, stats := result.Stdout[:marker], result.Stdout[marker+len(httpMarker):]
 	fields := strings.Fields(stats)
 	for len(fields) < 5 {
 		fields = append(fields, "")

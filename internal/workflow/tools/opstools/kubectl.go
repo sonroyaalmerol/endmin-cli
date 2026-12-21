@@ -160,7 +160,10 @@ func kubectlArgv(a kubectlArgs) ([]string, error) {
 			argv = append(argv, "--field-selector", "involvedObject.name="+a.Name)
 		}
 	case "rollout-status", "rollout-history":
-		if err := need("resource and name", a.Resource+a.Name); err != nil {
+		if err := need("resource", a.Resource); err != nil {
+			return nil, err
+		}
+		if err := need("name", a.Name); err != nil {
 			return nil, err
 		}
 		argv = append(argv, "rollout", strings.TrimPrefix(a.Verb, "rollout-"), a.Resource+"/"+a.Name)

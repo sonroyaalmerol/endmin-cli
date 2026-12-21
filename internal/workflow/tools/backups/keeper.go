@@ -118,8 +118,9 @@ func TidyLocal(ctx context.Context, name string, policy backup.Policy, now time.
 // the repository protects nothing. One that a person made with a password is
 // opened with the password they type.
 type Keeper struct {
-	deps Deps
-	mu   sync.Mutex
+	deps      Deps
+	mu        sync.Mutex
+	openFiles func(context.Context, remote.Target, bool) (place, error)
 }
 
 func NewKeeper(deps Deps) *Keeper { return &Keeper{deps: deps} }
@@ -326,8 +327,8 @@ func (k Kept) String() string {
 // Keep backs up, on target, the files that command is about to change. An
 // error means files it changes could not be kept. progress, if not nil,
 // hears how far the backup is.
-func (k *Keeper) Keep(ctx context.Context, target remote.Target, dialect remote.Dialect, command, label string, progress func(string)) (Kept, error) {
-	kept := Kept{Target: target}
+func (k *Keeper) Keep(ctx context.Context, target remote.Target, dialect remote.Dialect, command, label string, progress func(string)) (kept Kept, err error) {
+	kept = Kept{Target: target}
 	changes, unknown, err := shell.Changes(shell.Dialect(dialect), command, shell.Where{})
 	if err != nil {
 		return kept, fmt.Errorf("the command cannot be read, so what it changes is not known: %w", err)
@@ -339,13 +340,21 @@ func (k *Keeper) Keep(ctx context.Context, target remote.Target, dialect remote.
 	for _, change := range changes {
 		kept.Elevated = kept.Elevated || change.Elevated
 	}
-	on, err := k.files(ctx, target, kept.Elevated)
+	files := k.files
+	if k.openFiles != nil {
+		files = k.openFiles
+	}
+	on, err := files(ctx, target, kept.Elevated)
 	if err != nil {
 		return kept, err
 	}
 	defer func() {
-		if closeErr := on.close(); closeErr != nil && err == nil {
-			kept.Skipped = append(kept.Skipped, closeErr.Error())
+		if closeErr := on.close(); closeErr != nil {
+			if err == nil {
+				kept.Skipped = append(kept.Skipped, closeErr.Error())
+			} else {
+				err = errors.Join(err, closeErr)
+			}
 		}
 	}()
 	for _, change := range changes {
@@ -369,6 +378,8 @@ func (k *Keeper) Keep(ctx context.Context, target remote.Target, dialect remote.
 		return kept, err
 	}
 	defer func() { err = errors.Join(err, repo.Close(), at.close()) }()
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	result, err := repo.Backup(ctx, on.fs, backup.Options{Paths: kept.Paths, Tags: []string{"endmin", label}, MaxBytes: maxKept, Progress: progress})
 	if err != nil {
 		return kept, err

@@ -14,7 +14,7 @@ import (
 func Level(plan Plan) risk.Level {
 	level := risk.High
 	for i, step := range plan.Steps {
-		for _, command := range []string{step.Run, step.Rollback} {
+		for _, command := range []string{step.Run, step.Check, step.Rollback} {
 			level = max(level, plan.assess(i, command).Level)
 		}
 	}
@@ -49,7 +49,7 @@ func assess(command string) shell.Assessment {
 func Risks(plan Plan) []string {
 	var risks []string
 	for i, step := range plan.Steps {
-		for _, command := range []string{step.Run, step.Rollback} {
+		for _, command := range []string{step.Run, step.Check, step.Rollback} {
 			for _, found := range plan.assess(i, command).Findings {
 				line := fmt.Sprintf("step %d %s", i+1, found.Reason)
 				if found.Level == risk.Extreme && !slices.Contains(risks, line) {

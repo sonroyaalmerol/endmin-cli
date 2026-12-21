@@ -585,6 +585,10 @@ func head(lines []string) string {
 	return strings.Join(lines[:shownLines], "\n") + fmt.Sprintf("\n… %d more lines", len(lines)-shownLines)
 }
 
+func hasDeletion(entries []git.Entry) bool {
+	return slices.ContainsFunc(entries, func(e git.Entry) bool { return e.X == 'D' || e.Y == 'D' })
+}
+
 func (g gitops) publish() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
@@ -670,7 +674,7 @@ func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.
 		return fail("git status", err)
 	}
 	level := risk.High
-	if slices.ContainsFunc(entries, func(e git.Entry) bool { return e.X == 'D' }) {
+	if hasDeletion(entries) {
 		// What a controller no longer finds in Git, it may delete.
 		level = risk.Extreme
 	}

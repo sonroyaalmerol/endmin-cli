@@ -106,12 +106,13 @@ $o`, program, notInstalled, strings.Join(words[1:], ""), program, program, rest,
 command -v ` + program + ` >/dev/null 2>&1 || exit ` + fmt.Sprint(notInstalled) + `
 show() { out=$("$@" 2>&1); code=$?; case "$out" in "") return 1;; esac
   if [ $code = 0 ] || printf '%s' "$out" | grep -qiE 'usage|options|synopsis|commands'; then printf '%s\n' "$out"; exit 0; fi; return 1; }
+strip() { if command -v col >/dev/null 2>&1; then col -bx; else cat; fi; }
 `
 	if len(words) == 1 {
-		script += `if command -v man >/dev/null 2>&1; then out=$(man ` + program + ` 2>/dev/null | col -bx 2>/dev/null); [ -n "$out" ] && { printf '%s\n' "$out"; exit 0; }; fi
+		script += `if command -v man >/dev/null 2>&1; then out=$(man ` + program + ` 2>/dev/null | strip); [ -n "$out" ] && { printf '%s\n' "$out"; exit 0; }; fi
 `
 	} else if words[0] == "git" {
-		script += `out=$(git help ` + remote.Quote(words[1]) + ` 2>/dev/null | col -bx 2>/dev/null); [ -n "$out" ] && { printf '%s\n' "$out"; exit 0; }
+		script += `out=$(git help ` + remote.Quote(words[1]) + ` 2>/dev/null | strip); [ -n "$out" ] && { printf '%s\n' "$out"; exit 0; }
 `
 	}
 	script += `show ` + quoted + ` --help
