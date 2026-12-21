@@ -330,7 +330,10 @@ type Host struct {
 	perms  *permSeen
 
 	ledger *failover.Ledger
-	resume *resumeState
+	// bridgeReached is the last session whose agent called one of endmin's
+	// tools; see missedBridge.
+	bridgeReached atomic.Value
+	resume        *resumeState
 
 	// mem is the persistent user and repo memory opened under the agent
 	// directory. It is closed with the host and never touches the repository.
@@ -1209,29 +1212,42 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	reason := mapStop(stop, promptErr, message, terminate, violation)
 	for range list {
 		failure := promptErrorText(promptErr, message)
-		if !turnFailoverReady(ctx, session, promptErr, reason, failure) {
+		current := session.Model()
+		kind, why := failover.Unavailable, bridgeUnreached
+		unreached := !turnFailoverReady(ctx, session, promptErr, reason, failure)
+		if !unreached {
+			kind = failover.ClassifyText(failure)
+			why = failover.Label(kind)
+		} else if ctx.Err() != nil || aborted || promptErr != nil || stop != acp.StopEndTurn || !live || !h.missedBridge(session) {
 			break
 		}
-		kind := failover.ClassifyText(failure)
-		current := session.Model()
-		h.ledger.Mark(current, kind, failover.ResetIn(failure))
+		if !unreached {
+			h.ledger.Mark(current, kind, failover.ResetIn(failure))
+		}
 		active := h.activeRuntime()
 		var next string
 		var ok bool
-		if advertisesFallbacks(session) {
+		if unreached || advertisesFallbacks(session) {
 			next, ok = h.nextModelWhere(list, current, func(model string) bool { return !h.serves(active, model) })
 		} else {
 			next, ok = h.nextModel(list, current)
 		}
 		if !ok {
+			if unreached {
+				h.Notify(LevelWarning, fmt.Sprintf(bridgeUnreachedFmt, stageTitle(stage, live), current))
+			}
 			break
+		}
+		if unreached {
+			// Only now: a model with nothing to replace it must stay usable.
+			h.ledger.Mark(current, kind, 0)
 		}
 		prompt := original
 		if h.queue.ToolCount() > 0 {
 			prompt = continuationPrompt
 		}
 		if !h.serves(active, next) {
-			session, err = h.switchSession(ctx, next, failover.Label(kind))
+			session, err = h.switchSession(ctx, next, why)
 			if err != nil {
 				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
 				break
@@ -1243,7 +1259,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 				prompt = strings.Join(parts, "\n\n")
 			}
 		} else {
-			h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, failover.Label(kind)))
+			h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, why))
 			if err := h.setTurnModel(ctx, session, next); err != nil {
 				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
 				break
@@ -1322,6 +1338,17 @@ func promptErrorText(promptErr error, message string) string {
 		return promptErr.Error()
 	}
 	return message
+}
+
+// missedBridge says session's agent never called one of endmin's tools. No
+// stage can end without one, so its driver did not give them to the model.
+// An agent with tools of its own may work a turn before it needs ours.
+func (h *Host) missedBridge(session *agent.Session) bool {
+	if h.apiSession() || h.nativeTools() && h.queue.ToolCount() > 0 {
+		return false
+	}
+	reached, _ := h.bridgeReached.Load().(string)
+	return reached != session.ID()
 }
 
 func turnFailoverReady(ctx context.Context, session *agent.Session, promptErr error, reason, failure string) bool {
@@ -2590,6 +2617,7 @@ func (h *Host) recordEvent(kind, subject, detail string) {
 }
 
 func (h *Host) recordTool(name string, args []byte, failed bool, started time.Time, resultBytes int) {
+	h.bridgeReached.Store(h.SessionID())
 	h.insights.RecordTool(name, args, failed, started, resultBytes)
 }
 

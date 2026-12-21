@@ -161,6 +161,10 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 			h.sess.setModel(wire)
 		}
 	}
+	if options.ResumeID != "" {
+		// It had its tools before; see missedBridge.
+		h.bridgeReached.Store(session.ID())
+	}
 	previous := h.sess.swap(session, hr)
 	h.handedOver(offer)
 	if !h.refreshModel() {

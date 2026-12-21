@@ -20,6 +20,8 @@ const (
 
 	ModelConfigFallbacks = "model_fallbacks"
 
+	bridgeUnreached    = "it never reached Endmin's tools"
+	bridgeUnreachedFmt = "%s: %s never reached Endmin's tools, and the model settings have no model on another provider to go on with."
 	continuationPrompt = "The previous model failed mid-turn. Inspect the workspace for partial changes, then continue the stage."
 )
 

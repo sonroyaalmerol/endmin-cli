@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
@@ -160,4 +161,27 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A driver that hides endmin's tools from its model answers in prose and
+// reports no error. The stage must go on with a model that has them.
+func TestAStageLeavesADriverThatNeverReachesTheBridge(t *testing.T) {
+	mgr := newStaticRuntimeManager(t, poolDefaultKey, "api", "antigravity")
+	mgr.hosts["antigravity"].SetScript(testkit.Script{MessageChunks: []string{"workflow_handoff is not exposed in this session."}})
+	host := newPoolHost(t, mgr)
+	host.opts.Models = spec.ModelConfig{Roles: map[spec.Role][]string{
+		spec.Home: {"antigravity/gemini-4-neon", "antigravity/gemini-4-neon-low", "zai/glm-5"},
+	}}
+	if _, err := host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
+		t.Fatal(err)
+	}
+	host.SendUserMessage("research it", spec.SendOpts{})
+	testkit.WaitFor(t, 10*time.Second, func() bool {
+		api := mgr.hosts["api"].Fake()
+		return api != nil && len(api.Prompts()) > 0 && host.IsIdle()
+	}, "the stage to go on with the api model")
+	if got := len(mgr.hosts["antigravity"].Fake().Prompts()); got != 1 {
+		t.Fatalf("the driver without tools got %d prompts, want 1", got)
+	}
+	expectModel(t, host, "zai/glm-5", "research")
 }
