@@ -215,7 +215,7 @@ func TestPromptStreamsEventsAndTracksText(t *testing.T) {
 	var kinds []agent.EventType
 	eventsTimer := time.NewTimer(2 * time.Second)
 	defer eventsTimer.Stop()
-	for len(kinds) < 7 {
+	for len(kinds) < 8 {
 		select {
 		case event := <-sub.Events():
 			kinds = append(kinds, event.Type)
@@ -225,6 +225,7 @@ func TestPromptStreamsEventsAndTracksText(t *testing.T) {
 	}
 	want := []agent.EventType{
 		agent.EventTurnStart,
+		agent.EventPromptSent,
 		agent.EventMessageChunk,
 		agent.EventMessageChunk,
 		agent.EventThoughtChunk,

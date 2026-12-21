@@ -294,6 +294,21 @@ func (s *Session) LastAssistantText() string {
 	return s.assistant.String()
 }
 
+func sentOf(blocks []acp.ContentBlock) PromptSent {
+	var sent PromptSent
+	var texts []string
+	for _, block := range blocks {
+		switch block.Type {
+		case "text":
+			texts = append(texts, block.Text)
+		case "image":
+			sent.Images++
+		}
+	}
+	sent.Text = strings.Join(texts, "\n\n")
+	return sent
+}
+
 func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.StopReason, error) {
 	blocks = s.rt.gateBlocks(ctx, "your message", blocks)
 	s.mu.Lock()
@@ -321,6 +336,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.St
 		SessionID: s.id,
 		Data:      TurnStart{Cwd: s.cwd, Mode: mode, Model: model},
 	})
+	s.rt.emit(Event{Type: EventPromptSent, SessionID: s.id, Data: sentOf(blocks)})
 	results := make(chan promptResult, 1)
 	s.rt.wg.Go(func() {
 		var out promptResult

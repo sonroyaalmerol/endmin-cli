@@ -777,7 +777,9 @@ type Subscription = pubsub.Subscription[Event]
 type EventType string
 
 const (
-	EventTurnStart          EventType = "turn_start"
+	EventTurnStart EventType = "turn_start"
+	// EventPromptSent is what a session was sent, as the model read it.
+	EventPromptSent         EventType = "prompt_sent"
 	EventTurnEnd            EventType = "turn_end"
 	EventMessageChunk       EventType = "message_chunk"
 	EventThoughtChunk       EventType = "thought_chunk"
@@ -804,6 +806,12 @@ type TurnStart struct {
 	Cwd   string `json:"cwd,omitempty"`
 	Mode  string `json:"mode,omitempty"`
 	Model string `json:"model,omitempty"`
+}
+
+// PromptSent is the text of a prompt and how many images went with it.
+type PromptSent struct {
+	Text   string `json:"text"`
+	Images int    `json:"images,omitempty"`
 }
 
 type TurnEnd struct {
