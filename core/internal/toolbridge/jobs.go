@@ -346,20 +346,22 @@ func Defer(host JobSink, job *Job) {
 		for {
 			select {
 			case <-job.Done:
-				host.Jobs().Remove(job.ID)
+				// Queued before it leaves the table, so a restart in between
+				// still finds the job owed.
 				if job.claim() {
-					host.FinishJob(job.ID, finished(job))
+					host.FinishJob(job.ID, job.Tool, finished(job))
 				}
+				host.Jobs().Remove(job.ID)
 				return
 			case <-ticker.C:
 				if !job.stalled(max, false) {
 					continue
 				}
-				host.Jobs().Remove(job.ID)
 				text := abandon(job, max, budget)
 				if job.claim() {
-					host.FinishJob(job.ID, mcp.Result{IsError: true, Text: fmt.Sprintf(jobFailedFmt, job.Tool, job.ID, text)})
+					host.FinishJob(job.ID, job.Tool, mcp.Result{IsError: true, Text: fmt.Sprintf(jobFailedFmt, job.Tool, job.ID, text)})
 				}
+				host.Jobs().Remove(job.ID)
 				return
 			}
 		}

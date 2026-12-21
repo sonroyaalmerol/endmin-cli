@@ -1405,13 +1405,13 @@ func (h *Host) endPrompt() {
 	h.queue.EndPrompt()
 }
 
-func (h *Host) finishJob(job string, result mcp.Result) {
+func (h *Host) finishJob(job, tool string, result mcp.Result) {
 	session := h.SessionID()
 	if shown := h.jobShown.Load(); shown != nil {
 		(*shown)(job, session, result.IsError, result.Text)
 	}
 	result = h.fit(result)
-	h.enqueue(conversation.Item{Text: result.Text, Images: result.Images, Governance: true, Job: job})
+	h.enqueue(conversation.Item{Text: result.Text, Images: result.Images, Governance: true, Job: job, JobTool: tool})
 }
 
 func (h *Host) takeFinishedJob(job string) (mcp.Result, bool) {
@@ -1423,14 +1423,24 @@ func (h *Host) awaitingJobs() bool {
 	return h.jobs.Pending() != nil
 }
 
-// backgroundJobs are the tools that run in the background now.
+// backgroundJobs are the tools whose results the agent is still owed: those
+// that run in the background now, and those that finished but whose result
+// waits in the queue. A restart loses both.
 func (h *Host) backgroundJobs() []string {
-	var tools []string
+	var ids, tools []string
 	for _, job := range h.jobs.All() {
 		select {
 		case <-job.Done:
+			if !job.Deferred() {
+				continue
+			}
 		default:
-			tools = append(tools, job.Tool)
+		}
+		ids, tools = append(ids, job.ID), append(tools, job.Tool)
+	}
+	for _, item := range h.queue.JobResults() {
+		if !slices.Contains(ids, item.Job) {
+			ids, tools = append(ids, item.Job), append(tools, item.JobTool)
 		}
 	}
 	return tools

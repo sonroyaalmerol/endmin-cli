@@ -441,3 +441,32 @@ func TestAHandedOffTurnEndsByItself(t *testing.T) {
 		t.Fatal("the next turn is refused too")
 	}
 }
+
+// A job killed by a shutdown finishes before the run is kept for the last
+// time; its result then waits in the queue, which the restart loses, so the
+// job is still owed and the restored run must be told.
+func TestAJobWhoseResultWaitsUndeliveredIsStillOwed(t *testing.T) {
+	f := newFixture(t, nil)
+	stopDriver(t, f.host)
+	f.host.callBudget = time.Millisecond
+	handler := newBridgeHandler(f.host)
+	release := make(chan struct{})
+	job := slowJob(f.host, "job-owed", release)
+	if _, err := handler.Await(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.host.backgroundJobs(); len(got) != 1 || got[0] != "implement_worker" {
+		t.Fatalf("running job: backgroundJobs = %q", got)
+	}
+	close(release)
+	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.host.queue.JobResults()) == 1 }, "the result queued")
+	if got := f.host.backgroundJobs(); len(got) != 1 || got[0] != "implement_worker" {
+		t.Fatalf("finished job with its result undelivered: backgroundJobs = %q", got)
+	}
+	if _, ok := f.host.takeFinishedJob("job-owed"); !ok {
+		t.Fatal("the result was not queued")
+	}
+	if got := f.host.backgroundJobs(); len(got) != 0 {
+		t.Fatalf("delivered job: backgroundJobs = %q", got)
+	}
+}

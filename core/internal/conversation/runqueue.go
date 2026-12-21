@@ -293,6 +293,19 @@ func (q *RunQueue) TakeJob(job string) (Item, bool) {
 	return item, true
 }
 
+// JobResults are the queued results of background jobs.
+func (q *RunQueue) JobResults() []Item {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var items []Item
+	for _, item := range q.items {
+		if item.Job != "" {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
 func (q *RunQueue) DropHarnessSteer() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -537,8 +550,10 @@ type Item struct {
 	Shown string
 	// Images go with text.
 	Images []llm.Image
-	// Job is the background job whose result the item carries.
-	Job string
+	// Job is the background job whose result the item carries, and JobTool
+	// the tool that ran it.
+	Job     string
+	JobTool string
 }
 
 // QueueOf is what the user queued among items, as the composer shows it.

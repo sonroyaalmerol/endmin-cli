@@ -1433,6 +1433,9 @@ func (r *Run) unkeep(live bool) error {
 	if log == nil {
 		return nil
 	}
+	// The last save writes where the run stands even when no event came since
+	// the one before: a job may have finished in between.
+	r.history.MarkMetaDirty()
 	return log.Close(&r.history, live)
 }
 
