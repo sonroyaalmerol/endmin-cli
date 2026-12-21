@@ -2275,6 +2275,16 @@ func (h *Host) awayRisk() risk.Level {
 	return risk.High
 }
 
+// restoreAway puts a session back in the mode it was in. The user knows it, so
+// only the status says it.
+func (h *Host) restoreAway(args string) {
+	if next, err := away.Parse(args, away.Command{Limit: h.awayRisk()}); err == nil && next.On {
+		h.away.Set(true, next.Limit)
+		h.SetStatus(CmdAway, fmt.Sprintf(away.StatusFmt, next.Limit))
+		h.noteAwayChange(true)
+	}
+}
+
 func (h *Host) setAway(on bool, limit risk.Level) {
 	t := h.away.Set(on, limit)
 	if on {

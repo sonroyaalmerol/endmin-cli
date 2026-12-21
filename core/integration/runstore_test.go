@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,12 +155,21 @@ func TestARestoredRunKeepsTheUserAway(t *testing.T) {
 	}
 	history, sub := restored[0].Attach()
 	sub.Unsubscribe()
-	for _, event := range history[len(history)-countAfterRestore(history):] {
-		if awayStatus("medium")(event) {
-			return
+	added := history[len(history)-countAfterRestore(history):]
+	if !slices.ContainsFunc(added, awayStatus("medium")) {
+		waitEvent(t, restored[0], 10*time.Second, "the away status after the restore", awayStatus("medium"))
+		added, sub = restored[0].Attach()
+		sub.Unsubscribe()
+	}
+	told := 0
+	for _, event := range added {
+		if strings.Contains(fmt.Sprint(event.Data), "The model answers for you until") {
+			told++
 		}
 	}
-	waitEvent(t, restored[0], 10*time.Second, "the away status after the restore", awayStatus("medium"))
+	if told > 1 {
+		t.Fatalf("the user was told of the mode %d times, want only when they chose it", told)
+	}
 }
 
 func awayStatus(limit string) func(core.Event) bool {

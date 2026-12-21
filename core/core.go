@@ -594,7 +594,11 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		}
 	}
 	c.notices.Publish(RunNotice{Type: RunStarted, RunID: run.id})
-	if task.Away != "" {
+	switch {
+	case task.Away == "":
+	case task.Resume != nil:
+		host.restoreAway(task.Away)
+	default:
 		host.requestAway(task.Away)
 	}
 	if task.Resume != nil {
