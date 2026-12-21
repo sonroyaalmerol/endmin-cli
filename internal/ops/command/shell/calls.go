@@ -305,13 +305,18 @@ func below(place Word) Word {
 	return place
 }
 
+const (
+	userFlag  = "--user"
+	chdirFlag = "--chdir"
+)
+
 // wrappers are programs that run the command given to them. Each returns that
 // command, or false when there is none, or when it does more than that.
 var wrappers = map[string]func(*Call) ([]Word, bool){
-	"sudo":   elevate("-u", "--user", "-g", "--group", "-p", "--prompt", "-C", "-T", "-h", "--host", "-D", "--chdir", "-r", "-t"),
+	"sudo":   elevate("-u", userFlag, "-g", "--group", "-p", "--prompt", "-C", "-T", "-h", "--host", "-D", chdirFlag, "-r", "-t", "-c", "--login-class", "--close-from", "--command-timeout", "--role", "--type"),
 	"doas":   elevate("-u", "-C"),
-	"run0":   elevate("-u", "--user", "-g", "--group", "-D", "--chdir"),
-	"pkexec": elevate("--user"),
+	"run0":   elevate("-u", userFlag, "-g", "--group", "-D", chdirFlag),
+	"pkexec": elevate(userFlag),
 	"env":    environment, "command": lookup, "builtin": inner(), "exec": inner("-a"), "nohup": inner(), "time": inner("-f", "-o", "--format", "--output"),
 	"nice": inner("-n", "--adjustment"), "ionice": inner("-n", "-c", "--class", "--classdata"), "chrt": afterFirst(),
 	"setsid": inner(), "stdbuf": inner("-i", "-o", "-e", "--input", "--output", "--error"), "unbuffer": inner(), "chronic": inner(),

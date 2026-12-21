@@ -14,6 +14,22 @@ type rule func(args []string) error
 // propose is what a model can do instead, where it has a tool for changes.
 const propose = "; propose it as a step of change_plan instead"
 
+const (
+	outputFlag     = "--output"
+	followFlag     = "--follow"
+	fileFlag       = "--file"
+	execFlag       = "--exec"
+	listFlag       = "--list"
+	showVerb       = "show"
+	listVerb       = "list"
+	printVerb      = "print"
+	describeVerb   = "describe"
+	configVerb     = "config"
+	kubeconfigFlag = "--kubeconfig"
+	configFileFlag = "--config"
+	logsSubcommand = "logs"
+)
+
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // steers matches variables that make programs run or load other code.
@@ -62,6 +78,24 @@ func (c Call) readOnly() error {
 		if r.Write && r.Text != "/dev/null" && r.Text != "$null" {
 			return fmt.Errorf("writing output to %q is not allowed; only /dev/null may be a redirection target", r.Text)
 		}
+		if !r.Write && IsCredentialPath(r.Text) {
+			return credentialReading(r.Text)
+		}
+	}
+	if !slices.Contains(metadataOnly, c.Name) {
+		flags := configValueFlags[c.Name]
+		for i := 0; i < len(c.Args); i++ {
+			arg := c.Args[i].Text
+			if name, _, assigned := strings.Cut(arg, "="); slices.Contains(flags, name) {
+				if !assigned {
+					i++
+				}
+				continue
+			}
+			if IsCredentialPath(arg) {
+				return credentialReading(arg)
+			}
+		}
 	}
 	switch {
 	case c.Name == "":
@@ -78,6 +112,21 @@ func (c Call) readOnly() error {
 
 var systemPaths = []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/local/bin/", "/usr/local/sbin/", "/opt/homebrew/bin/", "/snap/bin/"}
 
+var metadataOnly = []string{"ls", "stat", "test", "[", "realpath", "readlink", "basename", "dirname", "getfacl", "lsattr"}
+
+var configValueFlags = map[string][]string{
+	"kubectl": {kubeconfigFlag},
+	"helm":    {kubeconfigFlag},
+	"flux":    {kubeconfigFlag},
+	"argocd":  {configFileFlag},
+	"docker":  {configFileFlag},
+	"podman":  {configFileFlag},
+}
+
+func credentialReading(path string) error {
+	return fmt.Errorf("reading %q is not allowed; it holds keys or passwords", path)
+}
+
 // goBins are where go install puts the programs it builds, as scripts name
 // them.
 var goBins = []string{"$(go env GOPATH)/bin/", "$(go env GOBIN)/", "$HOME/go/bin/", "~/go/bin/"}
@@ -90,8 +139,12 @@ func readsProgram(c Call) error {
 	if !ok {
 		return fmt.Errorf("%s is not a command known to be read-only%s", c.Name, propose)
 	}
-	if i := slices.IndexFunc(c.Args, func(w Word) bool { return w.flag }); i >= 0 {
-		return fmt.Errorf("%s: %s could become any option while the command runs; write it out, or put it in double quotes after some text", c.Name, c.Args[i].Text)
+	args := c.Args
+	if i := slices.IndexFunc(args, func(w Word) bool { return w.Text == "--" && !w.Open }); i >= 0 {
+		args = args[:i]
+	}
+	if i := slices.IndexFunc(args, func(w Word) bool { return w.flag }); i >= 0 {
+		return fmt.Errorf("%s: %s could become any option while the command runs; write it out, or put it in double quotes after some text", c.Name, args[i].Text)
 	}
 	if err := check(c.words()); err != nil {
 		return fmt.Errorf("%s: %w", c.Name, err)
@@ -258,47 +311,232 @@ func all(checks ...rule) rule {
 	}
 }
 
-var sedPrint = regexp.MustCompile(`^((\d+|\$)(,(\d+|\$))?|/[^/]*/)p$`)
+var sedPrint = regexp.MustCompile(`^((\d+|\$|/[^/]*/)(,(\d+|\$|/[^/]*/))?)p$`)
 
 // sed may only print line ranges or matching lines: its w and e commands
 // write files and run programs, and -i edits in place. The first argument
 // that is not a flag, or the value of -e, is the script; the rest are files.
 func sedRule(args []string) error {
-	script := ""
+	scripts := []string{}
 	for i := 0; i < len(args); i++ {
-		switch arg := args[i]; {
-		case arg == "-n" || arg == "-E" || arg == "-r" || arg == "--quiet" || arg == "--silent":
-		case arg == "-e" || arg == "--expression":
-			if i+1 >= len(args) || script != "" {
-				return errors.New("give sed exactly one print script")
+		arg := args[i]
+		if arg == "-e" || arg == "--expression" {
+			if i+1 >= len(args) {
+				return errors.New("give sed a print script after -e")
 			}
 			i++
-			script = args[i]
-		case strings.HasPrefix(arg, "-"):
+			scripts = append(scripts, args[i])
+			continue
+		}
+		if expr, ok := strings.CutPrefix(arg, "--expression="); ok {
+			scripts = append(scripts, expr)
+			continue
+		}
+		if strings.HasPrefix(arg, "-e") && len(arg) > 2 {
+			scripts = append(scripts, arg[2:])
+			continue
+		}
+		if arg == "-n" || arg == "-E" || arg == "-r" || arg == "--quiet" || arg == "--silent" {
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
 			return fmt.Errorf("%s is not allowed; sed may only print, as in sed -n '10,40p'", arg)
-		case script == "":
-			script = arg
+		}
+		if len(scripts) == 0 {
+			scripts = append(scripts, arg)
 		}
 	}
-	if !sedPrint.MatchString(script) {
-		return fmt.Errorf("the script %q may only print a range or matches, as in sed -n '10,40p' or sed -n '/error/p'", script)
+	if len(scripts) == 0 {
+		return errors.New("give sed a print script, as in sed -n '10,40p' or sed -n '/error/p'")
+	}
+	count := 0
+	for _, script := range scripts {
+		for _, part := range strings.Split(script, ";") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			count++
+			if !sedPrint.MatchString(part) {
+				return fmt.Errorf("the script %q may only print a range or matches, as in sed -n '10,40p' or sed -n '/error/p'", script)
+			}
+		}
+	}
+	if count == 0 {
+		return errors.New("give sed a print script, as in sed -n '10,40p' or sed -n '/error/p'")
 	}
 	return nil
 }
 
+var (
+	awkValueFlags   = []string{"-F", "--field-separator", "-v", "--assign"}
+	awkRefusedFlags = []string{"-f", fileFlag, "-i", "--include", "-l", "--load", "-E", execFlag, "-o", "--pretty-print", "-d", "--dump-variables", "-p", "--profile"}
+	awkRefusedWords = []string{"system", "getline", "close(", "@include", "@load"}
+)
+
 // awk programs may not run commands or write files.
 func awkRule(args []string) error {
-	for _, arg := range args {
-		if slices.ContainsFunc([]string{"-f", "--file", "-i", "--include", "-l", "--load", "-E", "--exec", "-o", "--pretty-print", "-d", "--dump-variables", "-p", "--profile"}, func(flag string) bool { return strings.HasPrefix(arg, flag) && !strings.HasPrefix(arg, "--f") }) || strings.HasPrefix(arg, "--file") {
-			return fmt.Errorf("%s reads or writes more than the program; give awk only its text", arg)
-		}
-		for _, bad := range []string{"system", "getline", "@", ">", "|", "close("} {
-			if strings.Contains(arg, bad) {
-				return fmt.Errorf("awk programs may not use %q", bad)
+	program := ""
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			if i+1 < len(args) {
+				program = args[i+1]
 			}
+			break
+		}
+		if len(arg) > 1 && arg[0] == '-' {
+			if err := awkFlag(arg, args, &i); err != nil {
+				return err
+			}
+			continue
+		}
+		if program == "" {
+			program = arg
 		}
 	}
+	if program == "" {
+		return nil
+	}
+	for _, bad := range awkRefusedWords {
+		if strings.Contains(program, bad) {
+			return fmt.Errorf("awk programs may not use %q", bad)
+		}
+	}
+	if awkRedirects(program) {
+		return errors.New("awk print redirection or pipes are not allowed")
+	}
 	return nil
+}
+
+func awkFlag(arg string, args []string, i *int) error {
+	name, _, assigned := strings.Cut(arg, "=")
+	if slices.Contains(awkValueFlags, name) {
+		if !assigned {
+			*i++
+		}
+		return nil
+	}
+	if len(name) > 2 && name[0] == '-' && name[1] != '-' {
+		if name[1] == 'F' || name[1] == 'v' {
+			return nil
+		}
+		if strings.ContainsRune("filEodp", rune(name[1])) {
+			return fmt.Errorf("%s reads or writes more than the program; give awk only its text", arg)
+		}
+	}
+	if slices.Contains(awkRefusedFlags, name) || strings.HasPrefix(name, "--") && slices.ContainsFunc(awkRefusedFlags, func(flag string) bool { return strings.HasPrefix(flag, "--") && strings.HasPrefix(flag, name) }) {
+		return fmt.Errorf("%s reads or writes more than the program; give awk only its text", arg)
+	}
+	if strings.HasPrefix(name, "-") {
+		return fmt.Errorf("%s is not an awk option known to be read-only; give awk only its text", arg)
+	}
+	return nil
+}
+
+func awkRedirects(program string) bool {
+	printing := false
+	paren, bracket := 0, 0
+	var quote byte
+	regex := false
+	prev := byte(0)
+	prevWord := ""
+	word := ""
+	for i := 0; i < len(program); i++ {
+		c := program[i]
+		if quote != 0 {
+			if c == '\\' && quote == '"' && i+1 < len(program) {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if regex {
+			if c == '\\' && i+1 < len(program) {
+				i++
+			} else if c == '/' {
+				regex = false
+			}
+			continue
+		}
+		if c == '\\' && i+1 < len(program) {
+			if program[i+1] == '\n' {
+				i++
+				continue
+			}
+			if program[i+1] == '\r' && i+2 < len(program) && program[i+2] == '\n' {
+				i += 2
+				continue
+			}
+		}
+		if isAwkIdent(c) {
+			word += string(c)
+			prev = c
+			continue
+		}
+		if word != "" {
+			if word == "print" || word == "printf" {
+				printing = true
+			}
+			prevWord = word
+			word = ""
+		}
+		if c == '"' {
+			quote = c
+			prev = c
+			continue
+		}
+		if c == '/' && (awkRegexStart(prev) || awkRegexWord(prevWord)) && strings.ContainsRune(program[i+1:], '/') {
+			regex = true
+			prev = c
+			prevWord = ""
+			continue
+		}
+		switch c {
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case ';', '{', '}', '\n':
+			if paren == 0 && bracket == 0 {
+				printing = false
+			}
+		case '>', '|':
+			if printing && paren == 0 && bracket == 0 {
+				return true
+			}
+		}
+		if c != ' ' && c != '\t' && c != '\r' {
+			prev = c
+			prevWord = ""
+		}
+	}
+	return false
+}
+
+func isAwkIdent(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+}
+
+func awkRegexStart(prev byte) bool {
+	return prev == 0 || strings.ContainsRune("(,;{}[~!=&|?:\n", rune(prev))
+}
+
+func awkRegexWord(word string) bool {
+	switch word {
+	case "print", "printf", "return", "in", "case", "do", "else":
+		return true
+	}
+	return false
 }
 
 func uniqRule(args []string) error {
@@ -341,8 +579,9 @@ func curlOptions(args []string) []curlOption {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if strings.HasPrefix(arg, "--") {
-			option := curlOption{name: arg}
-			if slices.Contains([]string{"--request", "--output"}, arg) {
+			name, value, assigned := strings.Cut(arg, "=")
+			option := curlOption{name: name, value: value}
+			if !assigned && slices.Contains([]string{"--request", outputFlag}, name) {
 				option.value = next(&i)
 			}
 			out = append(out, option)
@@ -397,7 +636,11 @@ var secretOutputs = []string{"json", "yaml", "jsonpath", "go-template", "templat
 // describe shows the keys without values and stays allowed.
 func kubectlSecrets(args []string) error {
 	reading := false
-	for _, arg := range args {
+	resources := args
+	if at := firstPositional(args, kubectlValueFlags...); at >= 0 {
+		resources = positionals(args[at+1:], kubectlValueFlags...)
+	}
+	for _, arg := range resources {
 		for _, part := range strings.Split(strings.ToLower(arg), ",") {
 			kind, _, _ := strings.Cut(part, "/")
 			if kind == "secret" || kind == "secrets" {
@@ -477,12 +720,19 @@ func sysctlRule(args []string) error {
 // get for aws, list and describe for gcloud, list and show for az.
 func cloudRule(verbs ...string) rule {
 	return func(args []string) error {
-		for _, arg := range positionals(args, "--region", "--profile", "--project", "--output", "-o", "--query", "--format", "--subscription", "-g", "--resource-group") {
+		pos := positionals(args, "--region", "--profile", "--project", outputFlag, "-o", "--query", "--format", "--subscription", "-g", "--resource-group")
+		for _, arg := range pos {
 			for _, verb := range verbs {
 				if arg == verb || strings.HasPrefix(arg, verb+"-") {
 					return nil
 				}
 			}
+		}
+		if len(pos) >= 2 && pos[0] == "s3" && pos[1] == "ls" {
+			return nil
+		}
+		if len(pos) >= 2 && pos[0] == "logging" && pos[1] == "read" {
+			return nil
 		}
 		if len(args) > 0 && (args[0] == "--version" || args[0] == "version") {
 			return nil
@@ -491,11 +741,64 @@ func cloudRule(verbs ...string) rule {
 	}
 }
 
-var kubectlValueFlags = []string{"-n", "--namespace", "--context", "--cluster", "--user", "--kubeconfig", "-l", "--selector", "-o", "--output", "-c", "--container", "--field-selector", "--sort-by", "--tail", "--since", "--since-time", "-f", "--filename", "--request-timeout", "--chunk-size", "--template", "-L", "--label-columns", "--server", "-s"}
+var (
+	gitConfigReadFlags       = []string{listFlag, "-l", "--get", "--get-all", "--get-regexp", "--get-urlmatch"}
+	gitConfigOutputFlags     = []string{"--show-origin", "--show-scope"}
+	gitConfigRefused         = []string{"--unset", "--unset-all", "--add", "--replace-all", "--edit", "-e", "--rename-section", "--remove-section", "--comment", "--fixed-value"}
+	gitConfigValues          = []string{fileFlag, "-f", "--blob", "--type", "--default"}
+	gitConfigScopes          = []string{"--global", "--system", "--local", "--worktree"}
+	gitConfigPositionalVerbs = []string{"edit", "set", "unset", "rename-section", "remove-section"}
+)
+
+func gitConfigRule(args []string) error {
+	if err := refuseExact(gitConfigRefused...)(args); err != nil {
+		return err
+	}
+	read := false
+	pos := []string{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		name, _, assigned := strings.Cut(arg, "=")
+		if slices.Contains(gitConfigReadFlags, name) {
+			read = true
+			continue
+		}
+		if slices.Contains(gitConfigOutputFlags, name) || slices.Contains(gitConfigScopes, name) {
+			continue
+		}
+		if slices.Contains(gitConfigValues, name) {
+			if !assigned {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			return fmt.Errorf("%s is not allowed; git config may only read", arg)
+		}
+		pos = append(pos, arg)
+	}
+	for _, verb := range gitConfigPositionalVerbs {
+		if slices.Contains(pos, verb) {
+			return fmt.Errorf("git config %s would change the config; only read-only queries are allowed", verb)
+		}
+	}
+	if read {
+		return nil
+	}
+	if len(pos) == 1 {
+		return nil
+	}
+	if len(pos) == 0 {
+		return fmt.Errorf("git config needs a key or %s to read", listFlag)
+	}
+	return fmt.Errorf("git config %s would set a value; only read-only queries are allowed", pos[0])
+}
+
+var kubectlValueFlags = []string{"-n", "--namespace", "--context", "--cluster", "--user", kubeconfigFlag, "-l", "--selector", "-o", outputFlag, "-c", "--container", "--field-selector", "--sort-by", "--tail", "--since", "--since-time", "-f", "--filename", "--request-timeout", "--chunk-size", "--template", "-L", "--label-columns", "--server", "-s"}
 
 var (
-	helmValueFlags   = []string{"-n", "--namespace", "--kube-context", "--kubeconfig", "-o", "--output", "--revision"}
-	argocdValueFlags = []string{"--server", "--argocd-context", "--config", "--kube-context", "-N", "--app-namespace", "-o", "--output"}
+	helmValueFlags   = []string{"-n", "--namespace", "--kube-context", kubeconfigFlag, "-o", outputFlag, "--revision"}
+	argocdValueFlags = []string{"--server", "--argocd-context", configFileFlag, "--kube-context", "-N", "--app-namespace", "-o", outputFlag}
 )
 
 // releaseSecrets refuses the parts of helm get that print the Secrets a
@@ -505,7 +808,11 @@ func releaseSecrets([]string) error {
 }
 
 func kubectlRule(args []string) error {
-	if err := refuse("-f", "--follow", "-w", "--watch", "--watch-only", "-i", "--stdin", "-t", "--tty")(args); err != nil {
+	follow := []string{"-w", "--watch", "--watch-only", "-i", "--stdin", "-t", "--tty"}
+	if at := firstPositional(args, kubectlValueFlags...); at >= 0 && args[at] == logsSubcommand {
+		follow = append(follow, "-f", followFlag)
+	}
+	if err := refuse(follow...)(args); err != nil {
 		return err
 	}
 	if err := kubectlSecrets(args); err != nil {
@@ -536,8 +843,29 @@ var dockerRule = subcommands(
 )
 
 func dockerFollow(args []string) error {
-	if err := refuse("-f", "--follow")(args); err != nil {
-		return err
+	compose := slices.Index(args, "compose")
+	sub := -1
+	if compose >= 0 {
+		sub = firstPositional(args[compose+1:], "-f", fileFlag, "-p", "--project-name", "--project-directory", "--env-file")
+		if sub >= 0 {
+			sub += compose + 1
+		}
+	}
+	composeValue := false
+	for i, arg := range args {
+		value := composeValue
+		composeValue = false
+		if !value {
+			value = arg == "-f" || arg == fileFlag
+			composeValue = value
+		}
+		file := value || strings.HasPrefix(arg, "-f=") || strings.HasPrefix(arg, "--file=") || len(arg) > 2 && strings.HasPrefix(arg, "-f")
+		if file && compose >= 0 && i > compose && i <= sub {
+			continue
+		}
+		if err := refuse("-f", followFlag)([]string{arg}); err != nil {
+			return err
+		}
 	}
 	for i, arg := range args {
 		if arg == "stats" && !slices.Contains(args[i:], "--no-stream") {
@@ -567,6 +895,8 @@ var rules = map[string]rule{
 	"systemctl":  systemdStatus, "timedatectl": subcommands([]string{"status", "show", "list-timezones", "timesync-status", "show-timesync"}, nil, nil),
 	"hostnamectl": subcommands([]string{"status", "show"}, nil, nil), "localectl": subcommands([]string{"status", "list-locales", "list-keymaps"}, nil, nil),
 	"loginctl":   subcommands([]string{"list-sessions", "list-users", "list-seats", "show-session", "show-user", "session-status", "user-status"}, nil, nil),
+	"log":        subcommands([]string{showVerb}, nil, nil),
+	"launchctl":  subcommands([]string{listVerb, printVerb}, nil, nil),
 	"networkctl": subcommands([]string{"list", "status", "lldp", "label"}, nil, nil), "resolvectl": subcommands([]string{"status", "query", "statistics", "dns", "domain"}, nil, nil),
 	"sysctl": sysctlRule, "smartctl": refuse("-s", "--smart", "-o", "--offlineauto", "-S", "--saveauto", "-t", "--test", "-X", "--abort", "--set"),
 	"mdadm": require("--detail", "-D", "--examine", "-E", "--query", "-Q"), "zpool": subcommands([]string{"status", "list", "iostat", "get", "history"}, nil, nil),
@@ -601,9 +931,12 @@ var rules = map[string]rule{
 	"git": all(refuseExact("-c", "--config-env", "--exec-path", "--output", "--ext-diff", "--upload-pack", "--exec", "--edit-description", "--paginate", "-O", "--open-files-in-pager"), subcommands([]string{"grep", "rev-list", "cat-file", "name-rev", "merge-base", "for-each-ref", "ls-tree", "status", "log", "diff", "show", "describe", "rev-parse", "ls-files", "ls-remote", "blame", "shortlog"}, []string{"-C", "-c"}, map[string]rule{
 		// With a name these would create a branch, a tag or a remote.
 		"branch": flagsOnly, "tag": flagsOnly,
-		"remote": subcommands([]string{"show", "get-url"}, nil, nil),
+		"remote":   subcommands([]string{showVerb, "get-url"}, nil, nil),
+		"stash":    subcommands([]string{listVerb, showVerb}, nil, nil),
+		"worktree": subcommands([]string{listVerb}, nil, nil),
+		configVerb: gitConfigRule,
 	})),
-	"aws": all(cloudSecrets, cloudRule("describe", "list", "get")), "gcloud": all(cloudSecrets, cloudRule("list", "describe")), "az": all(cloudSecrets, cloudRule("list", "show")),
+	"aws": all(cloudSecrets, cloudRule(describeVerb, listVerb, "get")), "gcloud": all(cloudSecrets, cloudRule(listVerb, describeVerb)), "az": all(cloudSecrets, cloudRule(listVerb, showVerb)),
 }
 
 func onlyFlags(allowed ...string) rule {

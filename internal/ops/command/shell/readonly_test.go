@@ -49,6 +49,9 @@ func TestReadOnlyCommandsPass(t *testing.T) {
 		"ifconfig vtnet0 && pfctl -s rules && pfctl -sn",
 		"configctl unbound status; service sshd onestatus; pkg info | head",
 		"sysrc sshd_enable",
+		"launchctl list",
+		"launchctl print gui/501/com.example.app",
+		"log show --style compact --last '10m' | tail -n 50",
 		// What substitutions, subshells and groups run is read like the rest.
 		"ls $(whoami)",
 		"ls `whoami`",
@@ -113,6 +116,10 @@ func TestCommandsThatChangeOrEscapeAreRefused(t *testing.T) {
 		"pfctl -F all",
 		"pfctl -s rules -f /etc/pf.conf",
 		"configctl filter reload",
+		"launchctl bootstrap gui/501 /Library/LaunchAgents/x.plist",
+		"launchctl bootout gui/501/com.example.app",
+		"log erase",
+		"log stream --predicate 'process == \"nginx\"'",
 		"service sshd restart",
 		"pkg upgrade",
 		"sysrc sshd_enable=NO",
@@ -214,6 +221,356 @@ func TestPowerShellThatChangesOrEscapesIsRefused(t *testing.T) {
 		if err := shell.ReadOnly(shell.PowerShell, command); err == nil {
 			t.Errorf("PowerShell %q = nil, want it refused", command)
 		}
+	}
+}
+
+func TestCredentialPathDetection(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/home/u/.ssh/id_rsa":              true,
+		"/home/u/.ssh/id_ed25519.pub":      false,
+		"~/.aws/credentials":               true,
+		`C:\Users\u\.kube\config`:          true,
+		"/etc/shadow":                      true,
+		"/etc/ssh/sshd_config":             false,
+		"/etc/nginx/nginx.conf":            false,
+		"~/.docker/config.json":            true,
+		"~/.git-credentials":               true,
+		"~/.ssh/somekey":                   true,
+		"~/.gnupg/private-keys-v1.d/X.key": true,
+		"~/.gnupg/secring.gpg":             true,
+		"/home/u/.gnupg/trustdb.gpg":       true,
+		"~/.config/gcloud/credentials":     false,
+	} {
+		if got := shell.IsCredentialPath(path); got != want {
+			t.Errorf("IsCredentialPath(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestCredentialPathsAreRefusedUnlessMetadataOnly(t *testing.T) {
+	for _, command := range []string{
+		"cat ~/.ssh/id_ed25519",
+		"cat /root/.aws/credentials",
+		"grep token ~/.kube/config",
+		"cat < ~/.netrc",
+		"sudo cat ~/.pgpass",
+		"cat ~/.docker/config.json",
+		"cat ~/.gnupg/private-keys-v1.d/X.key",
+		"cat ~/.gnupg/secring.gpg",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+	for _, command := range []string{
+		"ls -l ~/.ssh/id_ed25519",
+		"stat ~/.aws/credentials",
+		"test -f ~/.kube/config",
+		"realpath ~/.ssh/id_ed25519",
+		"readlink -f ~/.ssh/id_ed25519",
+		"basename ~/.ssh/id_ed25519",
+		"dirname ~/.ssh/id_ed25519",
+		"getfacl ~/.ssh/id_ed25519",
+		"lsattr ~/.ssh/id_ed25519",
+		"cat ~/.ssh/id_ed25519.pub",
+		"kubectl --kubeconfig ~/.kube/config get pods",
+		"kubectl get pods --kubeconfig=/root/.kube/config",
+		"helm --kubeconfig ~/.kube/config list",
+		"helm --kubeconfig=/root/.kube/config list",
+		"argocd --config ~/.kube/config app list",
+		"docker --config ~/.docker/config.json ps",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+}
+
+func TestCurlLongOptionsWithEqualsAreChecked(t *testing.T) {
+	for _, command := range []string{
+		"curl --request=POST https://example.com/api",
+		"curl --data=x https://example.com",
+		"curl --data-binary=@file https://example.com",
+		"curl --json={} https://example.com",
+		"curl --output=/tmp/page.html https://example.com",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+	for _, command := range []string{
+		"curl --request=GET https://example.com",
+		"curl --request=HEAD https://example.com",
+		"curl --output=/dev/null https://example.com",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+}
+
+func TestDockerFollowAllowsComposeFiles(t *testing.T) {
+	for _, command := range []string{
+		"docker compose -f compose.yaml ps",
+		"docker compose --file compose.yaml logs api",
+		"docker compose -f compose.yaml --file other.yaml config",
+		"docker compose --file=compose.yaml ps",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"docker logs -f web",
+		"docker compose logs -f",
+		"docker compose -f compose.yaml logs -f api",
+		"docker compose --follow",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestKubectlFollowFlagsAreRefusedOnlyForLogs(t *testing.T) {
+	for _, command := range []string{
+		"kubectl get -f deployment.yaml",
+		"kubectl get --filename=deployment.yaml -n web",
+		"kubectl describe -f service.yaml",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"kubectl logs -f deploy/api",
+		"kubectl logs --follow deploy/api",
+		"kubectl logs --follow=true deploy/api",
+		"kubectl get pods -w",
+		"kubectl get pods -i",
+		"kubectl get pods -t",
+		"kubectl get pods --watch-only",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestKubectlSecretDetectionIgnoresFlagValues(t *testing.T) {
+	for _, command := range []string{
+		"kubectl get pods -n secret -o json",
+		"kubectl get -n secret pods -o yaml",
+		"kubectl get pods -l secret=yes -o json",
+		"kubectl get secrets -n web",
+		"kubectl describe secret db-creds -n web",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"kubectl get secret -n web -o yaml",
+		"kubectl get secrets -o json",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestOpenArgumentsAfterDoubleDashAreNotOptions(t *testing.T) {
+	for _, command := range []string{
+		`git log -- "$REF"`,
+		`git log -- $REF`,
+		`git log "prefix$REF"`,
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		`git log "-$REF"`,
+		`git log -"$REF"`,
+		`git log "$REF"`,
+		`git log $REF`,
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestSedPrintScriptsPass(t *testing.T) {
+	for _, command := range []string{
+		"sed -n -e '10,20p' -e '40p' /etc/hosts",
+		"sed -n --expression '/error/p' --expression '$p' app.log",
+		"sed -n '1p;$p' app.log",
+		"sed -n '/start/,/end/p' app.log",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"sed -i 's/a/b/' file",
+		"sed -n '1p;w out' app.log",
+		"sed -n -e 's/a/b/' app.log",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestAwkValuesAndOperatorsPass(t *testing.T) {
+	for _, command := range []string{
+		"awk -F: '{print $1}' /etc/passwd",
+		"awk -v n=3 'NR>1 {print $0}' app.log",
+		"awk --field-separator=, '{print $2}' app.log",
+		"awk --assign n=3 'NR>1' app.log",
+		"awk '/error|warn/ {print}' app.log",
+		"awk '{print $1 ~ /a|b/}' f",
+		"awk '{ if ($1 > 10) print $2 }' app.log",
+		"awk '{print /a|b/}' f",
+		"awk '1\n/x/' f",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"awk -f prog.awk app.log",
+		"awk --file prog.awk app.log",
+		"awk -i inplace '{print}' app.log",
+		"awk --include lib.awk '{print}' app.log",
+		"awk -l lib '{print}' app.log",
+		"awk --load lib '{print}' app.log",
+		"awk -E prog.awk app.log",
+		"awk --exec prog.awk app.log",
+		"awk -o out.awk '{print}' app.log",
+		"awk --pretty-print '{print}' app.log",
+		"awk -d '{print}' app.log",
+		"awk --dump-variables '{print}' app.log",
+		"awk -p '{print}' app.log",
+		"awk --profile '{print}' app.log",
+		"awk 'BEGIN{system(\"reboot\")}'",
+		"awk '{getline; print}' app.log",
+		"awk '{close(\"x\"); print}' app.log",
+		"awk '@include \"lib\"'",
+		"awk '@load \"lib\"'",
+		"awk '{print $1 > \"/tmp/out\"}' app.log",
+		"awk '{print $1 >> \"/tmp/out\"}' app.log",
+		"awk '{print $1 | \"sh\"}' app.log",
+		"awk '{print $0 ~ /\"/ > \"out\"}' f",
+		"awk '{printf \"%s\", $1 |& \"sh\"}' app.log",
+		"awk '{print 8 /2 > \"out\"; x = 1/1}' app.log",
+		"awk $'{print 8 \r/2 > \"out\"; x = 1/1}' f",
+		"awk '{print 8 \\\n/2 > \"out\"; x = 1/1}' f",
+		"awk '1\n/\"/{print > \"out\"}' f",
+		"awk '{print /\"/ > \"out\"}' f",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestCloudAndGitReadOnlySubcommandsPass(t *testing.T) {
+	for _, command := range []string{
+		"aws s3 ls s3://bucket",
+		"az network vnet list",
+		"gcloud compute networks subnets list",
+		"gcloud logging read 'severity>=ERROR' --limit 10",
+		"git stash list",
+		"git stash show -p",
+		"git worktree list",
+		"git config --list",
+		"git config -l --show-origin",
+		"git config --get user.name",
+		"git config --get-all core.editor",
+		"git config --get-regexp '^user\\.'",
+		"git config --get-urlmatch http https://example.com",
+		"git config --show-scope --list",
+		"git config --show-origin user.name",
+		"git config --global user.name",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"aws s3 rb s3://bucket --force",
+		"aws s3 cp a s3://bucket",
+		"gcloud logging write mylog hello",
+		"git stash push -m x",
+		"git stash drop",
+		"git worktree add ../other",
+		"git config user.name x",
+		"git config --global user.name x",
+		"git config --unset user.name",
+		"git config --unset-all core.editor",
+		"git config --add multi.value x",
+		"git config --replace-all user.name x",
+		"git config --edit",
+		"git config -e",
+		"git config --rename-section a.b c.d",
+		"git config --remove-section a.b",
+		"git config --fixed-value --get user.name x",
+		"git config edit",
+		"git config set user.name x",
+		"git config unset user.name",
+		"git config --show-origin user.name x",
+		"git config --show-scope user.name x",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestSudoOptionsWithValuesPass(t *testing.T) {
+	for _, command := range []string{
+		"sudo -c class ls /tmp",
+		"sudo --login-class class ls /tmp",
+		"sudo --close-from 3 true",
+		"sudo --command-timeout 10 ls /tmp",
+		"sudo --role admin ls /tmp",
+		"sudo --type user ls /tmp",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"sudo --role admin rm -rf /tmp/x",
+		"sudo -c class tee f",
+		"sudo --login-class class sh -c 'rm x'",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestPowerShellSecretCmdletsAndQuotes(t *testing.T) {
+	for _, command := range []string{
+		"Get-SecretInfo -Vault MyVault",
+		"Get-Clipboard",
+	} {
+		if err := shell.ReadOnly(shell.PowerShell, command); err == nil {
+			t.Errorf("PowerShell %q = nil, want it refused", command)
+		}
+	}
+	script, err := shell.Parse(shell.PowerShell, `Get-Content 'C:\temp\a'''`)
+	if err != nil {
+		t.Fatalf("Parse(%q) = %v, want nil", `Get-Content 'C:\temp\a'''`, err)
+	}
+	if len(script.Calls) != 1 || len(script.Calls[0].Args) != 1 {
+		t.Fatalf("Parse(%q) = %+v, want one call with one argument", `Get-Content 'C:\temp\a'''`, script.Calls)
+	}
+	if got := script.Calls[0].Args[0].Text; got != `C:\temp\a'` {
+		t.Errorf("argument = %q, want %q", got, `C:\temp\a'`)
 	}
 }
 

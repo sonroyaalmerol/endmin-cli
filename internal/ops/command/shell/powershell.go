@@ -210,7 +210,7 @@ func (r *psReader) word(node *gotreesitter.Node) Word {
 	out := Word{Text: r.text(node)}
 	switch r.kind(node) {
 	case "verbatim_string_characters":
-		out.Text = strings.ReplaceAll(strings.Trim(out.Text, "'"), "''", "'")
+		out.Text = strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(out.Text, "'"), "'"), "''", "'")
 		return out
 	case "expandable_string_literal":
 		out.Text = strings.TrimSuffix(strings.TrimPrefix(out.Text, `"`), `"`)
@@ -280,7 +280,7 @@ func (r *psReader) opens(node *gotreesitter.Node) bool {
 var psReadVerbs = []string{"get", "test", "select", "where", "sort", "measure", "group", "compare", "convertto", "convertfrom", "resolve", "find", "search"}
 
 // psRefusedCmdlets read but wait for a person or reveal secrets.
-var psRefusedCmdlets = []string{"get-credential", "read-host", "get-secret", "convertfrom-securestring"}
+var psRefusedCmdlets = []string{"get-credential", "read-host", "get-secret", "get-secretinfo", "get-clipboard", "convertfrom-securestring"}
 
 // psAliases maps the common read-only aliases to their cmdlets.
 var psAliases = map[string]string{

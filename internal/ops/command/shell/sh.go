@@ -388,7 +388,7 @@ func (r *shReader) param(param *syntax.ParamExp, quotes bool, out *Word) {
 
 func (r *shReader) open(node syntax.Node, quotes bool, out *Word) {
 	out.Open = true
-	out.flag = out.flag || !quotes || out.Text == ""
+	out.flag = out.flag || !quotes || out.Text == "" || strings.HasPrefix(out.Text, "-")
 	out.Text += r.text(node)
 }
 

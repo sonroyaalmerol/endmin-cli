@@ -155,10 +155,14 @@ func (c Call) readsOnly() bool {
 }
 
 // credentials are files that hold keys and passwords.
-var credentials = regexp.MustCompile(`(^|/)(\.ssh/(id_\w+|[\w.-]*key)|\.aws/credentials|\.netrc|\.pgpass|\.docker/config\.json|\.kube/config|\.gnupg/|shadow|gshadow|\.git-credentials|\.npmrc|\.pypirc)$`)
+var credentials = regexp.MustCompile(`(^|/)(\.ssh/(id_\w+|[\w.-]*key)|\.aws/credentials|\.netrc|\.pgpass|\.docker/config\.json|\.kube/config|\.gnupg/.*|shadow|gshadow|\.git-credentials|\.npmrc|\.pypirc)$`)
+
+func IsCredentialPath(path string) bool {
+	return credentials.MatchString(strings.ReplaceAll(path, `\`, "/")) && !strings.HasSuffix(path, ".pub")
+}
 
 func reading(word Word) (risk.Level, string) {
-	if credentials.MatchString(strings.ReplaceAll(word.Text, `\`, "/")) && !strings.HasSuffix(word.Text, ".pub") {
+	if IsCredentialPath(word.Text) {
 		return risk.High, "touches a file that holds keys or passwords"
 	}
 	return risk.Low, ""
