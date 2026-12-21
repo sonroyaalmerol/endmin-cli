@@ -11,6 +11,7 @@ import (
 	"hash/maphash"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -625,6 +626,7 @@ func (w workspace) bash(ctx context.Context, argv []string, args bashArgs, statu
 	if note != "" {
 		report += "\n" + note
 	}
+	report += missingPrograms(ctx, result)
 	if args.Measure {
 		return "wall time (including startup): " + time.Since(start).String() + "\n" + report, nil
 	}
@@ -818,6 +820,9 @@ func projectCheckTool(w workspace) Tool {
 			}
 			result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxCaptureBytes)
 			if err != nil {
+				if argv[0] == projectcheck.GolangciLint && errors.Is(err, exec.ErrNotFound) {
+					err = fmt.Errorf("%w; kind vet runs go vet, which finds less", err)
+				}
 				return "", err
 			}
 			if args.Kind == "test" && noTests(argv[0], result) {
