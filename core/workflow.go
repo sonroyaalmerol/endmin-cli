@@ -370,6 +370,9 @@ type Host struct {
 	// notes are for the model to read before its next prompt.
 	notesMu sync.Mutex
 	notes   string
+	// told is what the model is told during a turn: it comes with the next
+	// tool result, or else with the next prompt, and never starts a turn.
+	told string
 
 	handover handover
 	// awayNote says the user left or came back; awayTold is whether the
@@ -873,7 +876,15 @@ func (h *Host) SetFollowUpMode(mode string) error {
 }
 
 func (h *Host) takeSteering(sessionID string) []string {
-	return h.delivered(h.queue.TakeSteer(sessionID))
+	texts := h.delivered(h.queue.TakeSteer(sessionID))
+	h.notesMu.Lock()
+	told := strings.TrimSpace(h.told)
+	h.told = ""
+	h.notesMu.Unlock()
+	if told != "" {
+		texts = append(texts, told)
+	}
+	return texts
 }
 
 // takeTyped takes everything the user typed for the turn in hand.
@@ -2268,11 +2279,13 @@ func (h *Host) noteAwayChange(on bool) {
 }
 
 func (h *Host) tellModel(text string) {
+	h.notesMu.Lock()
+	defer h.notesMu.Unlock()
 	if h.queue.IsIdle() {
-		h.addNote(text + "\n\n")
+		h.notes += text + "\n\n"
 		return
 	}
-	h.SendUserMessage(text, spec.SendOpts{DeliverAs: DeliverAsSteer})
+	h.told += text + "\n\n"
 }
 
 func (h *Host) awayLimit() risk.Level {
@@ -2478,11 +2491,11 @@ func (h *Host) addNote(text string) {
 func (h *Host) takeNotes() string {
 	h.notesMu.Lock()
 	defer h.notesMu.Unlock()
-	notes := h.awayNote + h.notes
+	notes := h.awayNote + h.told + h.notes
 	if h.awayNote != "" {
 		h.awayTold = !h.awayTold
 	}
-	h.notes, h.awayNote = "", ""
+	h.notes, h.told, h.awayNote = "", "", ""
 	return notes
 }
 

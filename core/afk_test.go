@@ -136,13 +136,17 @@ func TestAwayDoesNotAnswerTheSameQuestionForEver(t *testing.T) {
 	}
 }
 
+// The model hears that the user left within the turn it is in, with its next
+// tool result, and the news never starts a turn of its own.
 func TestAwayTakesOverInTheMiddleOfATurn(t *testing.T) {
 	f := newAwayFixture(t, "high")
 	answers := make(chan string, 1)
+	told := make(chan []string, 1)
 	f.fake.SetScript(testkit.Script{PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
 		if strings.Contains(testkit.PromptText(prompt), "work") {
 			answer, _ := f.host.Select(ctx, "Apply the plan?", []string{"Apply it", "Reject it"})
 			answers <- answer
+			told <- f.host.takeSteering(f.host.SessionID())
 		}
 	}})
 	if err := f.host.Input(t.Context(), "work", DeliverAsFollowUp); err != nil {
@@ -161,14 +165,13 @@ func TestAwayTakesOverInTheMiddleOfATurn(t *testing.T) {
 		t.Fatal("the question on screen was not taken over")
 	}
 	f.desk.last(t, &f.desk.dropped, "ui-")
-	testkit.WaitFor(t, 10*time.Second, func() bool {
-		for _, prompt := range f.prompts() {
-			if strings.Contains(prompt, "The user went away") {
-				return true
-			}
-		}
-		return false
-	}, "the model to be told at once")
+	if texts := <-told; !strings.Contains(strings.Join(texts, "\n"), "The user went away") {
+		t.Fatalf("the next tool result carried %q, want the model told the user went away", texts)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return !f.host.queue.Busy() }, "the turn to end")
+	if prompts := f.prompts(); len(prompts) != 1 {
+		t.Fatalf("prompts = %q, want no turn started only to tell the model", prompts)
+	}
 }
 
 func TestAwayATurnThatEndsWithAQuestionGoesOn(t *testing.T) {
@@ -318,5 +321,31 @@ func TestAnAnswerTheModelGaveWhileTheUserWasAwayIsNotLearnedAsTheirs(t *testing.
 	}
 	if heard := f.host.listener.Take(); len(heard) != 0 {
 		t.Fatalf("heard %q, want nothing of the model's choice", heard)
+	}
+}
+
+// A turn that ends before any tool result leaves the news for the next prompt
+// rather than starting one of its own.
+func TestAwayNewsAfterTheLastToolResultWaitsForTheNextPrompt(t *testing.T) {
+	f := newAwayFixture(t, "high")
+	f.fake.SetScript(testkit.Script{PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
+		if strings.Contains(testkit.PromptText(prompt), "work") {
+			f.host.requestAway("on")
+		}
+	}})
+	if err := f.host.Input(t.Context(), "work", DeliverAsFollowUp); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.prompts()) == 1 && !f.host.queue.Busy() }, "the turn to end")
+	time.Sleep(50 * time.Millisecond)
+	if prompts := f.prompts(); len(prompts) != 1 {
+		t.Fatalf("prompts = %q, want no turn started only to tell the model", prompts)
+	}
+	if err := f.host.Input(t.Context(), "go on", DeliverAsFollowUp); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.prompts()) == 2 }, "the next prompt")
+	if prompt := f.prompts()[1]; !strings.Contains(prompt, "The user went away") || strings.Count(prompt, "The user went away") != 1 {
+		t.Fatalf("next prompt = %q, want the news once", prompt)
 	}
 }
