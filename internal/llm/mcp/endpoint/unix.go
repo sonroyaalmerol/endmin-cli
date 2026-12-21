@@ -13,11 +13,19 @@ import (
 // of it by path, such as pkill -f /tmp/endmin-cli, spares the bridges.
 const bridgeDirPattern = "endmin-tools-"
 
+// longestParent leaves room for the names below it: macOS takes socket paths
+// of up to 103 bytes.
+const longestParent = 65
+
 // listen creates a Unix domain socket inside a private temporary
 // directory. Filesystem permissions (0o700 dir) are the only access control
 // needed, so the token is generated but the path check is authoritative.
 func listen(token string) (*Endpoint, error) {
-	dir, err := os.MkdirTemp("", bridgeDirPattern)
+	parent := os.TempDir()
+	if len(parent) > longestParent {
+		parent = "/tmp"
+	}
+	dir, err := os.MkdirTemp(parent, bridgeDirPattern)
 	if err != nil {
 		return nil, err
 	}
