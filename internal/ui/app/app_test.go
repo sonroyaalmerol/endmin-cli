@@ -482,7 +482,7 @@ func TestPoolsOfModelsAreEdited(t *testing.T) {
 	})
 	h.do("/models", "")
 	h.pick("Home")
-	h.pick("add model")
+	h.pick("+ Add a model")
 	h.pick("two")
 	h.pick("session effort")
 	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain home=test/one,test/two") {
@@ -499,7 +499,7 @@ func TestAPoolEntryRunsAtTheEffortChosenForIt(t *testing.T) {
 	})
 	h.do("/models", "")
 	h.pick("Reviewer")
-	h.pick("add model")
+	h.pick("+ Add a model")
 	h.pick("two")
 	if d := h.dialog(); d.Label != "Effort for two" || d.Options[0].Label != "model default" || !d.Options[0].Current {
 		t.Fatalf("dialog = %+v, want the effort asked with the model's default first", d)
@@ -508,8 +508,8 @@ func TestAPoolEntryRunsAtTheEffortChosenForIt(t *testing.T) {
 	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain reviewer=test/one,test/two:xhigh") {
 		t.Fatalf("calls = %v", calls)
 	}
-	h.pick("set effort")
-	h.pick("two · xhigh")
+	h.pick("2. two")
+	h.pick("Change effort")
 	if d := h.dialog(); !slices.ContainsFunc(d.Options, func(o view.Option) bool { return o.ID == "xhigh" && o.Current }) {
 		t.Fatalf("dialog = %+v, want xhigh marked as the level now", d)
 	}
@@ -517,9 +517,50 @@ func TestAPoolEntryRunsAtTheEffortChosenForIt(t *testing.T) {
 	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain reviewer=test/one,test/two:low") {
 		t.Fatalf("calls = %v", calls)
 	}
-	h.pick("done")
-	if !strings.Contains(h.screen(), "test/one → test/two · low") {
+	h.do(h.dialog().Actions[len(h.dialog().Actions)-1].Do, "")
+	if !strings.Contains(h.screen(), "one → two · low") {
 		t.Errorf("the pool does not show its efforts: %s", h.screen())
+	}
+}
+
+func TestAPoolIsReorderedAndTrimmedByKeys(t *testing.T) {
+	h := newHands(t, func(_ *Options, _ *fakeBackend, cfg *fakeConfig) {
+		cfg.seedChain("home", "test/one", "test/two")
+	})
+	h.do("/models", "")
+	h.pick("Home")
+	h.press("alt+up", "entry:1")
+	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain home=test/two,test/one") {
+		t.Fatalf("calls = %v", calls)
+	}
+	if d := h.dialog(); d.Label != "Home models" || d.Cursor != "entry:0" {
+		t.Fatalf("dialog = %+v, want the pool again with the cursor on the moved model", d)
+	}
+	h.press("ctrl+x", "entry:1")
+	if calls := h.cfg.callsMade(); !slices.Contains(calls, "setchain home=test/two") {
+		t.Fatalf("calls = %v", calls)
+	}
+	h.press("esc", "")
+	if d := h.dialog(); d.Label != "Models" {
+		t.Fatalf("esc led to %+v, want the list of every part", d)
+	}
+}
+
+func TestEachScopeOfModelsIsHeadedOnce(t *testing.T) {
+	h := newHands(t, nil)
+	h.do("/models", "")
+	seen := map[string]bool{}
+	for _, o := range h.dialog().Options {
+		if o.Group == "" {
+			continue
+		}
+		if seen[o.Group] {
+			t.Fatalf("%q heads more than one row: %+v", o.Group, h.dialog().Options)
+		}
+		seen[o.Group] = true
+	}
+	if len(seen) < 2 {
+		t.Fatalf("groups = %v, want one per scope", seen)
 	}
 }
 

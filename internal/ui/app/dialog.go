@@ -396,6 +396,7 @@ func promoteModel(list []string, id string) []string {
 func (a *App) openModelSelector() {
 	sel := overlay.NewSelector(dialogModel, modelSelectorTitle, a.modelSelectorItems(), true)
 	a.overlay.Push(sel)
+	sel.SetSubtitle(a.modelSelectorSubtitle())
 	sel.SetEmpty(a.modelSelectorEmpty())
 	status := a.modelStatus()
 	if id := cmp.Or(status.Pinned, status.Current); id != "" {
@@ -694,7 +695,7 @@ func (a *App) dialogActions(s *overlay.Selector) []view.Action {
 	}
 	switch {
 	case s.ID() == dialogModel:
-		add(overlay.DoKey+overlay.DoSave, "ctrl+s", "save as default")
+		add(overlay.DoKey+overlay.DoSave, "ctrl+s", "save for every conversation")
 		add(overlay.DoKey+overlay.DoAccount, "ctrl+a", overlay.DoAccount)
 	case s.ID() == dialogEffort:
 		add(overlay.DoKey+overlay.DoSave, "ctrl+s", "save as default")
@@ -705,8 +706,11 @@ func (a *App) dialogActions(s *overlay.Selector) []view.Action {
 	}
 	if closes {
 		label := "cancel"
-		if s.ID() == dialogSetup {
+		switch {
+		case s.ID() == dialogSetup:
 			label = "later"
+		case a.pick.onClose != nil:
+			label = "back"
 		}
 		add(overlay.DoClose, "esc", label)
 	}

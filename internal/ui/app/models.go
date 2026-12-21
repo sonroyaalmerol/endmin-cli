@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,11 +22,8 @@ import (
 
 const (
 	modelsTimeout      = 15 * time.Second
-	modelSelectorHint  = "Enter to select · Ctrl+S to set as default · Esc to cancel"
-	modelSelectorTitle = "Model"
+	modelSelectorTitle = "Model for this conversation"
 	autoModelID        = "auto"
-	autoModelLabel     = "auto (the pool in front)"
-	autoModelDoc       = "follow the configured pool of what is in front: home's, or the workflow's orchestrator"
 )
 
 type modelRow struct {
@@ -229,22 +227,48 @@ func (a *App) homeModel() string {
 	return ""
 }
 
+// leaderName is what leads the conversation in front, as the user reads it.
+func (a *App) leaderName() string {
+	return cmp.Or(a.modelStatus().Leader, roleName(a.leadRole()))
+}
+
+func (a *App) modelSelectorSubtitle() string {
+	leader := a.leaderName()
+	return "Switches the " + leader + " model of this conversation only. Ctrl+S saves it as the first " + leader + " model for every conversation; /models sets them all."
+}
+
+// modelSelectorItems are the models the conversation can switch to, by
+// provider, after the choice to follow the saved ones.
 func (a *App) modelSelectorItems() []overlay.DialogItem {
-	rows := a.modelRows()
-	saved, savedEffort := listedEffort(a.efforts, strings.TrimSpace(a.homeModel()))
+	rows := slices.Clone(a.modelRows())
+	slices.SortStableFunc(rows, func(x, y modelRow) int { return strings.Compare(x.Provider, y.Provider) })
+	pool := a.leadChain(a.leadRole())
+	saved := make(map[string]string, len(pool))
+	for i, key := range pool {
+		base, effort := listedEffort(a.efforts, key)
+		if _, ok := saved[base]; !ok {
+			saved[base] = withEffort("saved "+ordinal(i+1), effort)
+		}
+	}
 	status := a.modelStatus()
 	pinned, _ := listedEffort(a.efforts, status.Pinned)
 	accountLabels := map[string]string{}
 	items := make([]overlay.DialogItem, 0, len(rows)+1)
 	if len(rows) > 0 {
-		items = append(items, overlay.DialogItem{
+		leader := a.leaderName()
+		auto := overlay.DialogItem{
 			ID:      autoModelID,
-			Label:   autoModelLabel,
-			Doc:     autoModelDoc,
+			Label:   "Saved " + leader + " models",
+			Doc:     "Use the " + leader + " models saved in /models, each tried in turn.",
 			Current: status.Pinned == "",
-			Search:  autoModelLabel + " " + autoModelDoc,
-		})
+			Search:  "auto saved default " + leader,
+		}
+		if len(pool) > 0 {
+			auto.Value = shortPool(pool, a.efforts)
+		}
+		items = append(items, auto)
 	}
+	provider := ""
 	for _, row := range rows {
 		// The main thread needs a model that writes.
 		if !writes(row.ID) {
@@ -256,19 +280,17 @@ func (a *App) modelSelectorItems() []overlay.DialogItem {
 			Tag:     modelTag(row),
 			Doc:     modelDoc(row),
 			Current: row.ID == pinned,
+			Value:   saved[row.ID],
 			Search:  row.ID + " " + row.Name + " " + row.Description,
 		}
-		if saved != "" && row.ID == saved {
-			item.Value = withEffort("default", savedEffort)
+		if row.Provider != provider {
+			provider = row.Provider
+			item.Group = provider
 		}
-		provider := row.Provider
-		if provider == "" {
-			provider, _, _ = pages.SplitModelID(row.ID)
-		}
-		label, cached := accountLabels[provider]
+		label, cached := accountLabels[row.Provider]
 		if !cached {
-			label = a.modelAccountLabel(provider)
-			accountLabels[provider] = label
+			label = a.modelAccountLabel(row.Provider)
+			accountLabels[row.Provider] = label
 		}
 		if label != "" {
 			if item.Value != "" {
@@ -279,6 +301,18 @@ func (a *App) modelSelectorItems() []overlay.DialogItem {
 		items = append(items, item)
 	}
 	return items
+}
+
+func ordinal(n int) string {
+	switch n {
+	case 1:
+		return "1st"
+	case 2:
+		return "2nd"
+	case 3:
+		return "3rd"
+	}
+	return strconv.Itoa(n) + "th"
 }
 
 func (a *App) modelAccountLabel(provider string) string {
@@ -391,7 +425,8 @@ func (a *App) refreshOpenModelLists() {
 		return
 	}
 	if sel := a.selectorByID(dialogScopedSlot); sel != nil {
-		sel.SetItemsKeep(a.scopedMenuItems(r))
+		slot, _ := slotByRole(a.scopedSlots(), r)
+		sel.SetItemsKeep(scopedPoolItems(r, slot.List, a.efforts))
 		return
 	}
 	if sel := a.selectorByID(dialogScopedAdd); sel != nil {

@@ -33,10 +33,10 @@ type commandDef struct {
 }
 
 var localCommands = []commandDef{
-	{name: "/model", desc: "choose the model"},
+	{name: "/model", desc: "switch the model of this conversation"},
 	{name: "/thinking", desc: "choose the thinking effort"},
 	{name: "/effort", desc: "choose the thinking effort"},
-	{name: "/models", desc: "choose the models of home, each workflow and the workers"},
+	{name: "/models", desc: "set the saved models of home, each workflow and its workers"},
 	{name: "/new", desc: "start a new session"},
 	{name: "/resume", desc: "resume a previous session"},
 	{name: "/session", desc: "show session info"},
@@ -504,20 +504,22 @@ func (a *App) logoutProvider(name string) Cmd {
 
 const (
 	scopedTitle    = "Models"
-	scopedSubtitle = "Home holds the conversation, each workflow's orchestrator leads its runs, and the workers do their tasks. An empty pool falls back to the one named."
-	scopedHint     = "enter pick a pool · esc close"
+	scopedSubtitle = "Saved for every conversation. Each part tries its models from the top and moves on when one fails; an empty one uses the models of the part it names. /model switches only this conversation."
 	scopedResetAll = "reset"
 
 	scopedCustom    = "\x00custom"
-	scopedAdd       = "add"
+	scopedAdd       = "\x00add"
+	scopedCopy      = "\x00copy"
+	scopedReset     = "\x00clear"
+	scopedEntry     = "entry:"
 	scopedEffort    = "effort"
 	scopedRemove    = "remove"
 	scopedUp        = "up"
 	scopedDown      = "down"
-	scopedReset     = "reset"
-	scopedCopy      = "copy"
-	scopedDone      = "done"
 	scopedKeyFormat = "provider/id"
+
+	scopedOrderGroup  = "Tried in this order"
+	scopedChangeGroup = "Change"
 
 	dialogScoped     = "scoped"
 	dialogScopedSlot = "scoped-slot"
@@ -542,19 +544,38 @@ func poolText(list []string, efforts map[string][]string) string {
 	return strings.Join(labels, " → ")
 }
 
-func scopedEffective(r spec.Role, slots []settings.ConfigSlot, session string, efforts map[string][]string) string {
+// shortPool is a pool as a row has room for: each model without its
+// provider, with the effort it names.
+func shortPool(list []string, efforts map[string][]string) string {
+	bases := make([]string, len(list))
+	seen := make(map[string]int, len(list))
+	for i, key := range list {
+		bases[i], _ = listedEffort(efforts, key)
+		seen[modelLabel(modelRow{ID: bases[i]})]++
+	}
+	labels := make([]string, 0, len(list))
+	for i, key := range list {
+		_, effort := listedEffort(efforts, key)
+		label := modelLabel(modelRow{ID: bases[i]})
+		if seen[label] > 1 {
+			label = bases[i]
+		}
+		labels = append(labels, withEffort(label, effort))
+	}
+	return strings.Join(labels, " → ")
+}
+
+// scopedSummary says in a few words which models r uses, and in full.
+func scopedSummary(r spec.Role, slots []settings.ConfigSlot, session string, efforts map[string][]string) (string, string) {
 	if slot, ok := slotByRole(slots, r); ok && len(slot.List) > 0 {
-		return poolText(slot.List, efforts)
+		return shortPool(slot.List, efforts), poolText(slot.List, efforts)
 	}
 	for parent := r.Spec().Inherits; parent != ""; parent = parent.Spec().Inherits {
 		if slot, found := slotByRole(slots, parent); found && len(slot.List) > 0 {
-			return "as " + roleName(parent) + ": " + poolText(slot.List, efforts)
+			return "same as " + roleName(parent), poolText(slot.List, efforts)
 		}
 	}
-	if session == "" {
-		session = "none"
-	}
-	return "unset: the session's model (" + session + ")"
+	return "same as this conversation", cmp.Or(session, "none")
 }
 
 // roleName is a role as the Models screen names it, with its scope where
@@ -625,14 +646,13 @@ func (a *App) openScopedList(slots []settings.ConfigSlot, cursor string) {
 		if !ok {
 			return nil
 		}
-		return a.openScopedMenu(r)
+		return a.openScopedMenu(r, "")
 	})
 	sel := a.selectorByID(dialogScoped)
 	if sel == nil {
 		return
 	}
 	sel.SetSubtitle(scopedSubtitle)
-	sel.SetHint(scopedHint)
 	if cursor != "" {
 		sel.SetCursorID(cursor)
 	}
@@ -664,18 +684,21 @@ func (a *App) returnToScopedList(cursor string) Cmd {
 func scopedItems(slots []settings.ConfigSlot, session string, efforts map[string][]string) []overlay.DialogItem {
 	items := make([]overlay.DialogItem, 0, len(spec.AllRoles))
 	for _, scope := range spec.Scopes {
+		group := string(scope)
 		for _, r := range spec.AllRoles {
 			if r.Spec().Scope != scope {
 				continue
 			}
+			short, full := scopedSummary(r, slots, session, efforts)
 			items = append(items, overlay.DialogItem{
 				ID:     r.String(),
 				Label:  r.Spec().Label,
-				Value:  scopedEffective(r, slots, session, efforts),
-				Doc:    scopedHintFor(r),
+				Value:  short,
+				Doc:    scopedHintFor(r) + "\nUses " + full + ".",
 				Search: r.String() + " " + r.Spec().Label + " " + string(scope),
-				Group:  string(scope),
+				Group:  group,
 			})
+			group = ""
 		}
 	}
 	return items
@@ -688,20 +711,61 @@ func (a *App) scopedSlotRole() (spec.Role, bool) {
 	return spec.ParseRole(a.scopedName)
 }
 
-func (a *App) scopedMenuItems(r spec.Role) []overlay.DialogItem {
-	return []overlay.DialogItem{
-		{ID: scopedAdd, Label: "add model", Doc: "append a model to " + r.String()},
-		{ID: scopedEffort, Label: "set effort", Doc: "choose how hard a model of " + r.String() + " thinks"},
-		{ID: scopedRemove, Label: "remove model"},
-		{ID: scopedUp, Label: "move up"},
-		{ID: scopedDown, Label: "move down"},
-		{ID: scopedCopy, Label: "copy another pool", Doc: "make " + roleName(r) + " use the same models as another pool, to change from there"},
-		{ID: scopedReset, Label: "clear", Doc: emptyDoc(r)},
-		{ID: scopedDone, Label: "done"},
+// scopedPoolItems are r's models in the order they are tried, then what
+// else can be done with the pool.
+func scopedPoolItems(r spec.Role, list []string, efforts map[string][]string) []overlay.DialogItem {
+	items := make([]overlay.DialogItem, 0, len(list)+3)
+	unset := "model default"
+	if r.Spec().Leads {
+		unset = "session effort"
 	}
+	for i, key := range list {
+		base, effort := listedEffort(efforts, key)
+		provider, _, _ := pages.SplitModelID(base)
+		doc := "Used first."
+		if i > 0 {
+			doc = "Used when the one above fails."
+		}
+		item := overlay.DialogItem{
+			ID: scopedEntry + strconv.Itoa(i), Label: fmt.Sprintf("%d. %s", i+1, modelLabel(modelRow{ID: base})),
+			Value: cmp.Or(effort, unset), Tag: "[" + provider + "]", Search: key,
+			Doc: doc + " Enter to change its effort or place, or to remove it.",
+		}
+		if i == 0 {
+			item.Group = scopedOrderGroup
+		}
+		items = append(items, item)
+	}
+	items = append(items,
+		overlay.DialogItem{ID: scopedAdd, Label: "+ Add a model", Doc: "Add a model at the end, tried after the others.", Group: scopedChangeGroup},
+		overlay.DialogItem{ID: scopedCopy, Label: "Copy another part's models", Doc: "Use the same models as another part, to change from there."},
+	)
+	if len(list) > 0 {
+		items = append(items, overlay.DialogItem{ID: scopedReset, Label: "Clear", Doc: emptyDoc(r) + "."})
+	}
+	return items
 }
 
-func (a *App) openScopedMenu(r spec.Role) Cmd {
+func scopedPoolSubtitle(r spec.Role, slots []settings.ConfigSlot, session string, efforts map[string][]string) string {
+	hint := r.Spec().Hint
+	if slot, ok := slotByRole(slots, r); ok && len(slot.List) > 0 {
+		return hint
+	}
+	short, full := scopedSummary(r, slots, session, efforts)
+	return hint + "\nNo models of its own: " + short + " (" + full + ")."
+}
+
+func scopedEntryIndex(id string, list []string) (int, bool) {
+	rest, ok := strings.CutPrefix(id, scopedEntry)
+	if !ok {
+		return 0, false
+	}
+	index, err := strconv.Atoi(rest)
+	return index, err == nil && index >= 0 && index < len(list)
+}
+
+// openScopedMenu shows r's pool with the cursor on cursor.
+func (a *App) openScopedMenu(r spec.Role, cursor string) Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -711,18 +775,107 @@ func (a *App) openScopedMenu(r spec.Role) Cmd {
 		a.notice(levelError, scopedModelsPrefix+err.Error())
 		return nil
 	}
-	a.scopedName = r.String()
-	items := a.scopedMenuItems(r)
-	a.chooseKeepID(dialogScopedSlot, r.Spec().Label, items, false, func(item overlay.DialogItem) Cmd {
+	slot, _ := slotByRole(slots, r)
+	session := a.modelStatus().Current
+	a.chooseKeepID(dialogScopedSlot, roleName(r)+" models", scopedPoolItems(r, slot.List, a.efforts), false, func(item overlay.DialogItem) Cmd {
+		if index, ok := scopedEntryIndex(item.ID, slot.List); ok {
+			return a.chooseScopedEntryAction(r, slot.List, index)
+		}
 		return a.scopedAction(r, item.ID)
 	})
+	a.scopedName = r.String()
+	a.pick.keys = a.scopedPoolKeys(r)
+	a.pick.onClose = func() Cmd { return a.returnToScopedList(r.String()) }
 	sel := a.selectorByID(dialogScopedSlot)
 	if sel == nil {
 		return nil
 	}
-	sel.SetSubtitle(scopedEffective(r, slots, a.modelStatus().Current, a.efforts))
-	sel.SetHint(scopedHintFor(r))
+	sel.SetSubtitle(scopedPoolSubtitle(r, slots, session, a.efforts))
+	sel.SetCursorID(cursor)
 	return nil
+}
+
+func (a *App) scopedPoolKeys(r spec.Role) []pickKey {
+	entry := func(action string) func() Cmd {
+		return func() Cmd { return a.scopedEntryKey(r, action) }
+	}
+	return []pickKey{
+		{key: "ctrl+a", label: "add", do: func() Cmd { return a.scopedAction(r, scopedAdd) }},
+		{key: "ctrl+e", label: "effort", do: entry(scopedEffort)},
+		{key: "ctrl+x", label: "remove", do: entry(scopedRemove)},
+		{key: "alt+up", label: "raise", do: entry(scopedUp)},
+		{key: "alt+down", label: "lower", do: entry(scopedDown)},
+	}
+}
+
+// scopedEntryKey does action to the model under the cursor of r's pool.
+func (a *App) scopedEntryKey(r spec.Role, action string) Cmd {
+	sel := a.topSelector()
+	if sel == nil {
+		return nil
+	}
+	item, ok := sel.Selected()
+	if !ok {
+		return nil
+	}
+	slot, _ := slotByRole(a.scopedSlots(), r)
+	index, ok := scopedEntryIndex(item.ID, slot.List)
+	if !ok {
+		return nil
+	}
+	return a.changeScopedEntry(r, slot.List, index, action)
+}
+
+// chooseScopedEntryAction asks what to do with the model at index of r's
+// pool.
+func (a *App) chooseScopedEntryAction(r spec.Role, list []string, index int) Cmd {
+	base, effort := listedEffort(a.efforts, list[index])
+	items := []overlay.DialogItem{{ID: scopedEffort, Label: "Change effort", Value: effort}}
+	if index > 0 {
+		items = append(items, overlay.DialogItem{ID: scopedUp, Label: "Move up", Doc: "Try it before " + modelLabel(modelRow{ID: list[index-1]}) + "."})
+	}
+	if index < len(list)-1 {
+		items = append(items, overlay.DialogItem{ID: scopedDown, Label: "Move down", Doc: "Try it after " + modelLabel(modelRow{ID: list[index+1]}) + "."})
+	}
+	items = append(items, overlay.DialogItem{ID: scopedRemove, Label: "Remove"})
+	a.choose(base, items, false, func(item overlay.DialogItem) Cmd {
+		return a.changeScopedEntry(r, list, index, item.ID)
+	})
+	a.scopedBack(r, scopedEntry+strconv.Itoa(index))
+	return nil
+}
+
+// scopedBack has closing the open list go back to r's pool.
+func (a *App) scopedBack(r spec.Role, cursor string) {
+	a.scopedName = r.String()
+	a.pick.onClose = func() Cmd { return a.openScopedMenu(r, cursor) }
+}
+
+func (a *App) changeScopedEntry(r spec.Role, list []string, index int, action string) Cmd {
+	list = slices.Clone(list)
+	at := index
+	switch action {
+	case scopedEffort:
+		return a.setScopedEffort(r, list, index)
+	case scopedRemove:
+		list = slices.Delete(list, index, index+1)
+		at = min(index, len(list)-1)
+	case scopedUp:
+		if index == 0 {
+			return nil
+		}
+		list[index-1], list[index] = list[index], list[index-1]
+		at--
+	case scopedDown:
+		if index == len(list)-1 {
+			return nil
+		}
+		list[index+1], list[index] = list[index], list[index+1]
+		at++
+	default:
+		return nil
+	}
+	return a.setChainList(r, list, at)
 }
 
 func (a *App) scopedAction(r spec.Role, action string) Cmd {
@@ -737,12 +890,8 @@ func (a *App) scopedAction(r spec.Role, action string) Cmd {
 	}
 	slot, _ := slotByRole(slots, r)
 	switch action {
-	case scopedDone:
-		return a.returnToScopedList(r.String())
 	case scopedAdd:
 		return a.chooseScopedAdd(r, slot)
-	case scopedRemove, scopedUp, scopedDown, scopedEffort:
-		return a.chooseScopedEntry(r, slot, action)
 	case scopedCopy:
 		return a.chooseScopedCopy(r, slots)
 	case scopedReset:
@@ -750,33 +899,39 @@ func (a *App) scopedAction(r spec.Role, action string) Cmd {
 			a.notice(levelError, scopedModelsPrefix+err.Error())
 			return nil
 		}
-		return a.scopedSaved("cleared "+roleName(r), r)
+		return a.scopedSaved("cleared the "+roleName(r)+" models", r, scopedAdd)
 	}
 	return nil
 }
 
 func emptyDoc(r spec.Role) string {
 	if parent := r.Spec().Inherits; parent != "" {
-		return "empty the pool, so it uses the " + roleName(parent) + " pool"
+		return "Use the " + roleName(parent) + " models instead"
 	}
-	return "empty the pool, so it uses the session's model"
+	return "Use the model of the conversation instead"
 }
 
 // chooseScopedCopy gives r the models of a pool the user picks.
 func (a *App) chooseScopedCopy(r spec.Role, slots []settings.ConfigSlot) Cmd {
 	var items []overlay.DialogItem
+	var scope spec.Scope
 	for _, other := range spec.AllRoles {
 		slot, ok := slotByRole(slots, other)
 		if other == r || !ok || len(slot.List) == 0 {
 			continue
 		}
-		items = append(items, overlay.DialogItem{ID: other.String(), Label: roleName(other), Value: poolText(slot.List, a.efforts), Group: string(other.Spec().Scope)})
+		item := overlay.DialogItem{ID: other.String(), Label: roleName(other), Value: shortPool(slot.List, a.efforts), Doc: poolText(slot.List, a.efforts)}
+		if other.Spec().Scope != scope {
+			scope = other.Spec().Scope
+			item.Group = string(scope)
+		}
+		items = append(items, item)
 	}
 	if len(items) == 0 {
-		a.notice(levelInfo, "no other pool has models yet")
+		a.notice(levelInfo, "no other part has models of its own yet")
 		return nil
 	}
-	a.choose("Copy which pool to "+roleName(r)+"?", items, false, func(item overlay.DialogItem) Cmd {
+	a.choose("Copy whose models to "+roleName(r)+"?", items, false, func(item overlay.DialogItem) Cmd {
 		from, ok := spec.ParseRole(item.ID)
 		if !ok {
 			return nil
@@ -796,8 +951,9 @@ func (a *App) chooseScopedCopy(r spec.Role, slots []settings.ConfigSlot) Cmd {
 			a.notice(levelError, scopedModelsPrefix+err.Error())
 			return nil
 		}
-		return a.scopedSaved(roleName(r)+" now uses the "+roleName(from)+" models", r)
+		return a.scopedSaved(roleName(r)+" now uses the "+roleName(from)+" models", r, scopedEntry+"0")
 	})
+	a.scopedBack(r, scopedCopy)
 	return nil
 }
 
@@ -830,7 +986,7 @@ func scopedAddItems(rows []modelRow, r spec.Role, pool []string, efforts map[str
 		}
 		switch levels, ok := held[row.ID]; {
 		case ok:
-			item.Current, item.Value = true, withEffort("in pool", strings.Join(slices.DeleteFunc(levels, func(l string) bool { return l == "" }), ", "))
+			item.Current, item.Value = true, withEffort("added", strings.Join(slices.DeleteFunc(levels, func(l string) bool { return l == "" }), ", "))
 		case r == spec.Classifier && !writes(row.ID):
 			item.Value = "recommended"
 		}
@@ -841,7 +997,7 @@ func scopedAddItems(rows []modelRow, r spec.Role, pool []string, efforts map[str
 			return pages.BoolOrder(!writes(b.ID), !writes(a.ID))
 		})
 	}
-	items = append(items, overlay.DialogItem{ID: scopedCustom, Label: "custom…", Doc: "type a provider/id"})
+	items = append(items, overlay.DialogItem{ID: scopedCustom, Label: "Another model…", Doc: "Type its provider/id, for a model not listed."})
 	return items
 }
 
@@ -863,30 +1019,31 @@ func scopedKeyError(r spec.Role, key string) string {
 }
 
 func (a *App) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) Cmd {
-	a.scopedName = r.String()
 	items := scopedAddItems(a.scopedCandidates(r), r, slot.List, a.efforts)
-	a.chooseKeepID(dialogScopedAdd, "Add to "+r.Spec().Label, items, true, func(item overlay.DialogItem) Cmd {
+	added := func(list []string) Cmd { return a.setChainList(r, list, len(list)-1) }
+	a.chooseKeepID(dialogScopedAdd, "Add to "+roleName(r), items, true, func(item overlay.DialogItem) Cmd {
 		if item.ID == scopedCustom {
 			a.ask("model "+scopedKeyFormat, false, "", func(value string) Cmd {
 				value = strings.TrimSpace(value)
 				if !validScopedKey(value) || !scopedAllows(r, value) {
 					return func() Msg {
 						return configResultMsg{level: levelError, text: scopedKeyError(r, value), next: func() Cmd {
-							return a.openScopedMenu(r)
+							return a.openScopedMenu(r, scopedAdd)
 						}}
 					}
 				}
-				return a.setChainList(r, appendModel(slot.List, value))
+				return added(appendModel(slot.List, value))
 			})
 			return nil
 		}
 		if !writes(item.ID) {
-			return a.setChainList(r, appendModel(slot.List, item.ID))
+			return added(appendModel(slot.List, item.ID))
 		}
 		return a.chooseScopedEffort(r, item.ID, "", func(key string) Cmd {
-			return a.setChainList(r, appendModel(slot.List, key))
+			return added(appendModel(slot.List, key))
 		})
 	})
+	a.scopedBack(r, scopedAdd)
 	return nil
 }
 
@@ -928,55 +1085,7 @@ func (a *App) chooseScopedEffort(r spec.Role, base, current string, onPick func(
 	if sel := a.selectorByID(dialogChoose); sel != nil {
 		sel.SetCursorID(cmp.Or(current, scopedEffortDefault))
 	}
-	return nil
-}
-
-func (a *App) chooseScopedEntry(r spec.Role, slot settings.ConfigSlot, action string) Cmd {
-	if len(slot.List) == 0 {
-		a.notice("info", r.Spec().Label+" has no models")
-		return nil
-	}
-	if action == scopedEffort && len(slot.List) == 1 {
-		return a.setScopedEffort(r, slot.List, 0)
-	}
-	title := "Move up"
-	switch action {
-	case scopedRemove:
-		title = "Remove model"
-	case scopedDown:
-		title = "Move down"
-	case scopedEffort:
-		title = "Set effort"
-	}
-	items := make([]overlay.DialogItem, 0, len(slot.List))
-	for i, id := range slot.List {
-		items = append(items, overlay.DialogItem{ID: strconv.Itoa(i), Label: withEffort(listedEffort(a.efforts, id)), Search: id})
-	}
-	a.scopedName = r.String()
-	a.choose(title, items, false, func(item overlay.DialogItem) Cmd {
-		index, err := strconv.Atoi(item.ID)
-		if err != nil || index < 0 || index >= len(slot.List) {
-			return nil
-		}
-		list := append([]string(nil), slot.List...)
-		switch action {
-		case scopedEffort:
-			return a.setScopedEffort(r, list, index)
-		case scopedRemove:
-			list = append(list[:index], list[index+1:]...)
-		case scopedUp:
-			if index == 0 {
-				return nil
-			}
-			list[index-1], list[index] = list[index], list[index-1]
-		case scopedDown:
-			if index == len(list)-1 {
-				return nil
-			}
-			list[index+1], list[index] = list[index], list[index+1]
-		}
-		return a.setChainList(r, list)
-	})
+	a.scopedBack(r, scopedAdd)
 	return nil
 }
 
@@ -985,16 +1094,20 @@ func (a *App) chooseScopedEntry(r spec.Role, slot settings.ConfigSlot, action st
 // model at that level.
 func (a *App) setScopedEffort(r spec.Role, list []string, index int) Cmd {
 	base, effort := listedEffort(a.efforts, list[index])
-	return a.chooseScopedEffort(r, base, effort, func(key string) Cmd {
+	cmd := a.chooseScopedEffort(r, base, effort, func(key string) Cmd {
 		if at := slices.Index(list, key); at >= 0 && at != index {
-			return a.setChainList(r, slices.Delete(list, index, index+1))
+			return a.setChainList(r, slices.Delete(list, index, index+1), min(at, len(list)-2))
 		}
 		list[index] = key
-		return a.setChainList(r, list)
+		return a.setChainList(r, list, index)
 	})
+	a.scopedBack(r, scopedEntry+strconv.Itoa(index))
+	return cmd
 }
 
-func (a *App) setChainList(r spec.Role, list []string) Cmd {
+// setChainList saves r's pool and shows it again with the cursor on the
+// entry at at.
+func (a *App) setChainList(r spec.Role, list []string, at int) Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -1003,13 +1116,17 @@ func (a *App) setChainList(r spec.Role, list []string) Cmd {
 		a.notice(levelError, scopedModelsPrefix+err.Error())
 		return nil
 	}
-	return a.scopedSaved("saved "+r.String(), r)
+	cursor := scopedEntry + strconv.Itoa(at)
+	if len(list) == 0 {
+		cursor = scopedAdd
+	}
+	return a.scopedSaved("saved the "+roleName(r)+" models", r, cursor)
 }
 
-func (a *App) scopedSaved(text string, r spec.Role) Cmd {
+func (a *App) scopedSaved(text string, r spec.Role, cursor string) Cmd {
 	return func() Msg {
 		return configResultMsg{level: levelSuccess, text: text, next: func() Cmd {
-			return a.openScopedMenu(r)
+			return a.openScopedMenu(r, cursor)
 		}}
 	}
 }
