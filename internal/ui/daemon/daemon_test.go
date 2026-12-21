@@ -279,7 +279,16 @@ func TestALinkThatDropsPicksUpWhereItLeftOff(t *testing.T) {
 		// What is done without a link is not lost, nor done twice.
 		p.screen.Do(view.Event{Do: "/name", Value: fmt.Sprint("name ", i)})
 	}
-	p.until("all of the answer", 20*time.Second, p.has(view.Markdown, want.String()))
+	// A name taken meanwhile splits the answer, so its parts are joined.
+	p.until("all of the answer", 20*time.Second, func() bool {
+		var got strings.Builder
+		for _, node := range p.Slots[view.Log] {
+			if node.Kind == view.Markdown {
+				got.WriteString(node.Text)
+			}
+		}
+		return got.String() == want.String()
+	})
 	p.until("the names", 10*time.Second, p.has(view.Notice, "name 4"))
 	for i := range 5 {
 		if n := p.count(view.Notice, fmt.Sprint("named the session: name ", i)); n != 1 {
