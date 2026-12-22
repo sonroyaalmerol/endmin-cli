@@ -291,7 +291,7 @@ func (g *Git) ShowStat(ctx context.Context, ref string, paths ...string) (string
 	if err != nil {
 		return "", nil, err
 	}
-	out, err := g.run(ctx, append([]string{literalPathspecs, showCmd, "--numstat", "-z", "--format=", "--no-renames", ref, "--"}, paths...)...)
+	out, err := g.run(ctx, append([]string{literalPathspecs, showCmd, "--numstat", "-z", "--format=", "--no-renames", ref + "^{commit}", "--"}, paths...)...)
 	if err != nil {
 		return "", nil, err
 	}

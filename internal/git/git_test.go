@@ -153,11 +153,54 @@ func TestGoGitAnswersAsGitDoes(t *testing.T) {
 	if _, err := gogit.ResolveCommit(ctx, "HEAD:a.txt"); err == nil {
 		t.Error("go-git ResolveCommit accepted a path")
 	}
+	blob, err := cli.run(ctx, "rev-parse", "HEAD:a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobHash := strings.TrimSpace(string(blob))
+	if _, err := cli.ResolveCommit(ctx, blobHash); err == nil {
+		t.Error("ResolveCommit accepted a blob")
+	}
+	if _, err := gogit.ResolveCommit(ctx, blobHash); err == nil {
+		t.Error("go-git ResolveCommit accepted a blob")
+	}
 
 	head1, st1, errA := cli.ShowStat(ctx, "HEAD")
 	head2, st2, errB := gogit.ShowStat(ctx, "HEAD")
 	same(t, "show stat header", head1, head2, errA, errB)
 	same(t, "show stat files", st1, st2, errA, errB)
+}
+
+func TestShowStatReadsAnAnnotatedTag(t *testing.T) {
+	for _, useCLI := range []bool{true, false} {
+		dir := fixture(t)
+		cmd := exec.Command("git", "tag", "-a", "v2", "-m", "release\twith tab", "HEAD")
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), identity...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git tag: %v %s", err, out)
+		}
+		cli, gogit := both(dir)
+		g := gogit
+		if useCLI {
+			g = cli
+		}
+		header, stats, err := g.ShowStat(context.Background(), "v2")
+		if err != nil {
+			t.Fatal(useCLI, err)
+		}
+		if !strings.Contains(header, "feat: first") {
+			t.Fatalf("cli=%v ShowStat header = %q, want the commit message", useCLI, header)
+		}
+		want := []FileStat{
+			{Path: ".gitignore", Added: 1},
+			{Path: "a.txt", Added: 3},
+			{Path: "dir/b.txt", Added: 1},
+			{Path: "gone.txt", Added: 1},
+		}
+		if !reflect.DeepEqual(stats, want) {
+			t.Fatalf("cli=%v ShowStat stats = %+v, want %+v", useCLI, stats, want)
+		}
+	}
 }
 
 // Commit commits the files it names and nothing else that is staged, in

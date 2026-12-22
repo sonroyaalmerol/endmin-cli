@@ -1454,6 +1454,94 @@ func TestFilteredGitInspectShowKeepsDeepPath(t *testing.T) {
 	}
 }
 
+func TestFilteredGitInspectShowOnAnnotatedTagKeepsAllowedFiles(t *testing.T) {
+	testkit.RequireGit(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q")
+	for name, text := range map[string]string{"keep.go": "package keep\n", "secret.json": "{}\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testkit.Git(t, dir, "add", "-A")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "tag", "-a", "v1", "-m", "release\twith tab")
+	allow := func(path string) bool { return path == "keep.go" }
+	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "show", Ref: "v1"}, allow)
+	if err != nil || !strings.Contains(out, "keep.go") || strings.Contains(out, "secret.json") {
+		t.Fatalf("filtered show of an annotated tag = %q, %v; want keep.go kept and secret.json dropped", out, err)
+	}
+}
+
+func TestFilteredGitInspectDiffStagedBeforeFirstCommit(t *testing.T) {
+	testkit.RequireGit(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, dir, "add", "-A")
+	allow := func(path string) bool { return path == "main.go" }
+	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Staged: true}, allow)
+	if err != nil || !strings.Contains(out, "+package main") {
+		t.Fatalf("staged diff before first commit = %q, %v; want main.go kept", out, err)
+	}
+}
+
+func TestFilteredGitInspectDiffIgnoresRepositoryDiffPrefixConfig(t *testing.T) {
+	testkit.RequireGit(t)
+	for _, key := range []string{"diff.noprefix", "diff.mnemonicPrefix"} {
+		t.Run(key, func(t *testing.T) {
+			dir := t.TempDir()
+			testkit.Git(t, dir, "init", "-q")
+			for _, name := range []string{"keep.go", "secret.json"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			testkit.Git(t, dir, "add", "-A")
+			testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+			for _, name := range []string{"keep.go", "secret.json"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("two\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			testkit.Git(t, dir, "config", key, "true")
+			allow := func(path string) bool { return path == "keep.go" }
+			out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow)
+			if err != nil || !strings.Contains(out, "+two") || strings.Contains(out, "secret.json") {
+				t.Fatalf("%s=true filtered diff = %q, %v; want keep.go kept and secret.json dropped", key, out, err)
+			}
+		})
+	}
+}
+
+func TestFilteredGitInspectDiffChecksBothEndsOfARange(t *testing.T) {
+	testkit.RequireGit(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q")
+	file := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(file, []byte("package one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, dir, "add", "-A")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+	if err := os.WriteFile(file, []byte("package two\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, dir, "add", "-A")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "second")
+	allow := func(path string) bool { return path == "main.go" }
+	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Ref: "HEAD~1..HEAD"}, allow)
+	if err != nil || !strings.Contains(out, "+package two") {
+		t.Fatalf("filtered diff HEAD~1..HEAD = %q, %v; want main.go kept", out, err)
+	}
+	blob := strings.TrimSpace(testkit.Git(t, dir, "rev-parse", "HEAD:main.go"))
+	if _, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Ref: "HEAD.." + blob}, allow); !errors.Is(err, ErrGitInspectPath) {
+		t.Fatalf("filtered diff HEAD..blob = %v, want %v", err, ErrGitInspectPath)
+	}
+}
+
 func TestScriptInputsCompareCommittedTextWithWorkspace(t *testing.T) {
 	testkit.RequireGit(t)
 	dir := t.TempDir()

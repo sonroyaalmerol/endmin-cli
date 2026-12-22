@@ -902,8 +902,10 @@ func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs, allow func
 		return git.StatusText(branch, entries), err
 	case "diff":
 		if allow != nil {
-			if err := checkGitCommitRefs(ctx, g, ref); err != nil {
-				return "", err
+			if ref != "" {
+				if err := checkGitCommitRefs(ctx, g, ref); err != nil {
+					return "", err
+				}
 			}
 			if err := checkGitPathAllow(ctx, g, ref, args.Paths, allow); err != nil {
 				return "", err
