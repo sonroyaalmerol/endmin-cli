@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -1362,6 +1363,363 @@ func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
 	}
 	if len(seen) != 3 || !strings.Contains(seen[0], "Implement the cache step") || !strings.Contains(seen[0], "+package retry") || !strings.Contains(seen[0], "Ran focused tests") || !strings.Contains(seen[1], "missing key handling") {
 		t.Fatalf("reviews saw: %v", seen)
+	}
+}
+
+func pendingReviewEnv(t *testing.T) (*env, string) {
+	t.Helper()
+	return pendingReviewEnvWithSetting(t, nil)
+}
+
+func pendingReviewEnvWithSetting(t *testing.T, setting func(string) string) (*env, string) {
+	t.Helper()
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4"}
+	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.3-flash"}
+	e := newEnvWithModels(t, cfg)
+	if setting != nil {
+		e.engine = coding.New(e.fake, e.runner, llm.DefaultDoer(), coding.Config{
+			AgentDir:  e.agentDir,
+			AgentLoop: agentLoop(e.runner),
+			Models:    e.withLLM(cfg).Now,
+			Memory:    e.memory,
+			Events:    e.captureEvent,
+			Setting:   setting,
+			Finish: func(f adapter.Finished) {
+				e.mu.Lock()
+				e.finished = append(e.finished, f)
+				e.mu.Unlock()
+			},
+		})
+	}
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	if err := os.WriteFile(filepath.Join(e.project, "cache.go"), []byte("package retry\nvar cache = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.receipt(id, "implement", e.store.ArtifactPath(id, workflow.StageExecute))
+	_, err := e.store.WriteNote(id, "touched.txt", "cache.go\n")
+	must(t, err)
+	_, err = e.store.UpdateState(id, func(s *workflow.State) {
+		s.ImplementCalls = 1
+		s.PassReviewPending = fmt.Sprintf(coding.PassReviewChangesFmt, coding.ToolImplementWorkerName) + "\n## Findings\ncache.go:2 old-finding"
+	})
+	must(t, err)
+	return e, id
+}
+
+func executeDoneHandoff(deviations string) string {
+	return "## Changes\nAdded cache.go.\n\n## Checks\nRan focused tests.\n\n## Deviations\n" + deviations + "\n\n## Remaining risks\nNone.\n\n## Commits\n- feat: add cache | cache.go"
+}
+
+func TestOpenReviewFindingsStillBlockDoneWhilePassesRemain(t *testing.T) {
+	e, id := pendingReviewEnv(t)
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("None.")))
+	must(t, err)
+	if !res.IsError || !strings.Contains(res.Text, "old-finding") || len(e.llmRequests) != 0 {
+		t.Fatalf("done handoff = %+v after %d reviews, want refusal with the open finding and no review", res, len(e.llmRequests))
+	}
+	if st := e.readState(id); st.PassReviewPending == "" {
+		t.Fatalf("pending review was cleared: %+v", st)
+	}
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); !os.IsNotExist(err) {
+		t.Fatalf("refused handoff was saved: %v", err)
+	}
+}
+
+func TestAnsweredDeviationsApproveClearsTheOpenReview(t *testing.T) {
+	e, id := pendingReviewEnv(t)
+	e.set(func() {
+		e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nnone"
+		e.llmOutcome = "approve"
+	})
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
+	must(t, err)
+	if res.IsError || len(e.llmRequests) != 1 {
+		t.Fatalf("done handoff = %+v after %d reviews, want acceptance after one review of the answers", res, len(e.llmRequests))
+	}
+	if !strings.Contains(fmt.Sprint(e.llmRequests), "old-finding") {
+		t.Fatalf("reviewer requests = %v, want the open finding", e.llmRequests)
+	}
+	if st := e.readState(id); st.PassReviewPending != "" {
+		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
+	}
+	if saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute)); !strings.Contains(saved, "the finding is settled") {
+		t.Fatalf("saved handoff = %q", saved)
+	}
+}
+
+func TestANewChangesVerdictReplacesTheOpenReviewReport(t *testing.T) {
+	e, id := pendingReviewEnv(t)
+	e.set(func() {
+		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\ncache.go:2 new-finding"
+		e.llmOutcome = "changes"
+	})
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
+	must(t, err)
+	if !res.IsError || !strings.Contains(res.Text, "new-finding") || strings.Contains(res.Text, "old-finding") {
+		t.Fatalf("done handoff = %+v, want refusal with only the new finding", res)
+	}
+	st := e.readState(id)
+	if !strings.Contains(st.PassReviewPending, "new-finding") || strings.Contains(st.PassReviewPending, "old-finding") || st.VerifyReturns != 1 {
+		t.Fatalf("state = pending %q returns %d, want the new finding replacing the old with one return", st.PassReviewPending, st.VerifyReturns)
+	}
+}
+
+func TestAnExhaustedImplementerRefusesDoneWithoutDeviations(t *testing.T) {
+	e, id := pendingReviewEnv(t)
+	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.ImplementFailures = workflow.MaxImplementFailures })
+	must(t, err)
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("None.")))
+	must(t, err)
+	if !res.IsError || !strings.Contains(res.Text, "Deviations") || !strings.Contains(res.Text, "blocked") || strings.Contains(res.Text, coding.ToolImplementWorkerName) || !strings.Contains(res.Text, "old-finding") {
+		t.Fatalf("done handoff = %+v, want a refusal naming Deviations and blocked, without implement_worker", res)
+	}
+	if len(e.llmRequests) != 0 {
+		t.Fatalf("reviewer ran %d times, want none", len(e.llmRequests))
+	}
+}
+
+func TestAnExhaustedImplementerRecordsOpenFindingsWithDeviations(t *testing.T) {
+	e, id := pendingReviewEnv(t)
+	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.ImplementCalls = workflow.MaxImplementCalls })
+	must(t, err)
+	e.set(func() {
+		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\ncache.go:2 open-finding"
+		e.llmOutcome = "changes"
+	})
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("done handoff = %+v, want acceptance with the open findings recorded", res)
+	}
+	if !strings.Contains(fmt.Sprint(e.llmRequests), "old-finding") {
+		t.Fatalf("reviewer requests = %v, want the open pass finding", e.llmRequests)
+	}
+	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
+	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "open-finding") {
+		t.Fatalf("saved handoff = %q, want the open findings under Verification", saved)
+	}
+	if st := e.readState(id); st.PassReviewPending != "" {
+		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
+	}
+	if !slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool {
+		return n.Level == "warning" && strings.Contains(n.Message, "found work left")
+	}) {
+		t.Fatalf("notifies = %+v, want a warning that the review found work left", e.fake.Notifies)
+	}
+}
+
+func TestAnExhaustedImplementerKeepsOpenFindingsWhenVerificationCannotRun(t *testing.T) {
+	e, id := pendingReviewEnv(t)
+	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.ImplementCalls = workflow.MaxImplementCalls })
+	must(t, err)
+	e.set(func() { e.llmStatus = 418 })
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("done handoff = %+v, want acceptance with the open findings recorded", res)
+	}
+	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
+	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "old-finding") || !strings.Contains(saved, "Not verified:") {
+		t.Fatalf("saved handoff = %q, want the prior findings and skipped verification under Verification", saved)
+	}
+	if st := e.readState(id); st.PassReviewPending != "" {
+		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
+	}
+	if !slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool {
+		return n.Level == "warning" && strings.Contains(n.Message, "found work left")
+	}) {
+		t.Fatalf("notifies = %+v, want a warning that the review found work left", e.fake.Notifies)
+	}
+}
+
+func TestAnExhaustedImplementerRefusesCombinedPendingWithoutImplementWorker(t *testing.T) {
+	e, id := pendingReviewEnv(t)
+	_, err := e.store.UpdateState(id, func(s *workflow.State) {
+		s.ImplementCalls = workflow.MaxImplementCalls
+		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer gave no verdict\n" +
+			fmt.Sprintf(coding.PassReviewChangesFmt, coding.ToolImplementWorkerName) + "\n## Findings\ncache.go:2 old-finding"
+	})
+	must(t, err)
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("None.")))
+	must(t, err)
+	if !res.IsError || !strings.Contains(res.Text, "old-finding") || strings.Contains(res.Text, coding.ToolImplementWorkerName) || strings.Contains(res.Text, coding.PassReviewWaiting) {
+		t.Fatalf("done handoff = %+v, want a refusal with the prior finding, without the waiting notice or implement_worker", res)
+	}
+	if len(e.llmRequests) != 0 {
+		t.Fatalf("reviewer ran %d times, want none", len(e.llmRequests))
+	}
+}
+
+func TestAnsweredDeviationsWithIncompletePendingKeepBothFindingsAndIncomplete(t *testing.T) {
+	e, id := pendingReviewEnvWithSetting(t, func(key string) string {
+		if key == coding.VerifySetting {
+			return "false"
+		}
+		return ""
+	})
+	_, err := e.store.UpdateState(id, func(s *workflow.State) {
+		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer gave no verdict\n" +
+			fmt.Sprintf(coding.PassReviewChangesFmt, coding.ToolImplementWorkerName) + "\n## Findings\ncache.go:2 old-finding"
+	})
+	must(t, err)
+	before := len(e.fake.Notifies)
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
+	must(t, err)
+	if res.IsError || len(e.llmRequests) != 0 {
+		t.Fatalf("done handoff = %+v after %d reviews, want acceptance without a review", res, len(e.llmRequests))
+	}
+	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
+	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "old-finding") || !strings.Contains(saved, "reviewer gave no verdict") {
+		t.Fatalf("saved handoff = %q, want the open findings and incomplete review under Verification", saved)
+	}
+	if strings.Contains(saved, "Reviewer requested changes") {
+		t.Fatalf("saved handoff = %q, want the incomplete reason without the changes header", saved)
+	}
+	if st := e.readState(id); st.PassReviewPending != "" {
+		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
+	}
+	incompleteWarn, openWarn := 0, 0
+	for _, n := range e.fake.Notifies[before:] {
+		if n.Level != "warning" {
+			continue
+		}
+		if strings.Contains(n.Message, "did not complete") {
+			incompleteWarn++
+		}
+		if strings.Contains(n.Message, "found work left") {
+			openWarn++
+		}
+	}
+	if incompleteWarn != 1 || openWarn != 1 {
+		t.Fatalf("notifies = %+v, want one warning for the incomplete review and one for the open findings", e.fake.Notifies[before:])
+	}
+}
+
+func TestAnExhaustedImplementerRecordsAnIncompletePassReview(t *testing.T) {
+	e, id := pendingReviewEnv(t)
+	_, err := e.store.UpdateState(id, func(s *workflow.State) {
+		s.ImplementCalls = workflow.MaxImplementCalls
+		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer unavailable"
+	})
+	must(t, err)
+	e.set(func() { e.llmStatus = 418 })
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("done handoff = %+v, want acceptance with the incomplete review recorded", res)
+	}
+	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
+	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "did not complete") || !strings.Contains(saved, "reviewer unavailable") || strings.Contains(saved, "found work left") {
+		t.Fatalf("saved handoff = %q, want the incomplete pass review recorded without false findings", saved)
+	}
+	if st := e.readState(id); st.PassReviewPending != "" {
+		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
+	}
+	if slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool { return strings.Contains(n.Message, "found work left") }) {
+		t.Fatalf("notifies = %+v, want no false review finding warning", e.fake.Notifies)
+	}
+	if !slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool {
+		return n.Level == "warning" && strings.Contains(n.Message, "did not complete")
+	}) {
+		t.Fatalf("notifies = %+v, want a warning that the pass review did not complete", e.fake.Notifies)
+	}
+}
+
+func TestAnIncompletePassReviewIsRecordedWithVerificationOff(t *testing.T) {
+	e, id := pendingReviewEnvWithSetting(t, func(key string) string {
+		if key == coding.VerifySetting {
+			return "false"
+		}
+		return ""
+	})
+	_, err := e.store.UpdateState(id, func(s *workflow.State) {
+		s.ImplementCalls = workflow.MaxImplementCalls
+		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer unavailable"
+	})
+	must(t, err)
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("None.")))
+	must(t, err)
+	if res.IsError || len(e.llmRequests) != 0 {
+		t.Fatalf("done handoff = %+v after %d reviews, want acceptance without a review", res, len(e.llmRequests))
+	}
+	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
+	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "did not complete") || !strings.Contains(saved, "reviewer unavailable") || strings.Contains(saved, "found work left") {
+		t.Fatalf("saved handoff = %q, want the incomplete pass review recorded without false findings", saved)
+	}
+	if st := e.readState(id); st.PassReviewPending != "" {
+		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
+	}
+	if !slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool {
+		return n.Level == "warning" && strings.Contains(n.Message, "did not complete")
+	}) {
+		t.Fatalf("notifies = %+v, want a warning that the pass review did not complete", e.fake.Notifies)
+	}
+}
+
+func TestAnsweredDeviationsWithVerificationOffKeepFindingsInTheHandoff(t *testing.T) {
+	e, id := pendingReviewEnvWithSetting(t, func(key string) string {
+		if key == coding.VerifySetting {
+			return "false"
+		}
+		return ""
+	})
+	before := len(e.fake.Notifies)
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("done handoff = %+v, want acceptance with the open findings recorded", res)
+	}
+	if len(e.llmRequests) != 0 {
+		t.Fatalf("reviewer ran %d times, want none with verification off", len(e.llmRequests))
+	}
+	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
+	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "old-finding") {
+		t.Fatalf("saved handoff = %q, want the prior findings under Verification", saved)
+	}
+	if st := e.readState(id); st.PassReviewPending != "" {
+		t.Fatalf("pending review = %q, want cleared", st.PassReviewPending)
+	}
+	warnings := 0
+	for _, n := range e.fake.Notifies[before:] {
+		if n.Level != "warning" {
+			continue
+		}
+		warnings++
+		if !strings.Contains(n.Message, "found work left") {
+			t.Fatalf("notifies = %+v, want the warning about the open findings", e.fake.Notifies[before:])
+		}
+	}
+	if warnings != 1 {
+		t.Fatalf("notifies = %+v, want exactly one warning", e.fake.Notifies[before:])
+	}
+}
+
+func TestAnsweredPendingFindingsAtTheVerifyCapAreAcceptedWithTheReportRecorded(t *testing.T) {
+	e, id := pendingReviewEnv(t)
+	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.VerifyReturns = coding.MaxVerifyReturns })
+	must(t, err)
+	e.set(func() {
+		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\ncache.go:2 open-finding"
+		e.llmOutcome = "changes"
+	})
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
+	must(t, err)
+	if res.IsError || len(e.llmRequests) != 1 {
+		t.Fatalf("done handoff = %+v after %d reviews, want acceptance after one review", res, len(e.llmRequests))
+	}
+	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
+	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "open-finding") {
+		t.Fatalf("saved handoff = %q, want the review report under Verification", saved)
+	}
+	if st := e.readState(id); st.PassReviewPending != "" || st.VerifyReturns != coding.MaxVerifyReturns {
+		t.Fatalf("state = pending %q returns %d, want cleared pending at the %d cap", st.PassReviewPending, st.VerifyReturns, coding.MaxVerifyReturns)
+	}
+	if !slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool {
+		return n.Level == "warning" && strings.Contains(n.Message, "still found work left")
+	}) {
+		t.Fatalf("notifies = %+v, want a warning that the review still found work left", e.fake.Notifies)
 	}
 }
 

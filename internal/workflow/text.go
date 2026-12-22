@@ -41,7 +41,7 @@ const (
 	ErrScoutFailCapFmt       = "%d worker dispatches failed this stage. Stop dispatching; hand off with what you have (outcome blocked naming what Research must still establish if evidence is insufficient)."
 	ImplementBudgetFmt       = "\n\nImplementation passes used: %d of %d."
 	ErrRefineCapFmt          = "refine_worker limit reached (%d passes). The change has been refined; verify the tree and end Execute."
-	ErrImplementCapFmt       = "implement_worker limit reached (%d passes / %d consecutive failures). Stop dispatching; verify the tree and end Execute (blocked with evidence if not converged)."
+	ErrImplementCapFmt       = "implement_worker limit reached (%d passes / %d consecutive failures). Stop dispatching; verify the tree and end Execute, answering any open review findings under ## Deviations for done, or using blocked with evidence if not converged."
 	ErrImplementWorkerStage  = "The implementation worker runs only in Execute."
 	ErrExecuteDirectWrite    = "In Execute you orchestrate: send code changes to implement_worker with precise instructions, then verify. You may write only the run's notes such as execution.md."
 	ErrPreExecuteToolBlocked = "That tool is not available before Execute"

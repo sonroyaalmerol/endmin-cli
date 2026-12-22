@@ -30,6 +30,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/evidence"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
@@ -1193,6 +1194,37 @@ type handoffParams struct {
 	Outcome  string `json:"outcome"`
 }
 
+const passReviewExhaustedFmt = "Review findings are still open and the implementation passes for this stage are used up. Answer each finding under ## " + evidence.DeviationsHeading + " and hand off with outcome done, or end Execute with outcome blocked and the evidence.\n\n%s"
+
+func implementExhausted(s workflow.State) bool {
+	return s.ImplementCalls >= workflow.MaxImplementCalls || s.ImplementFailures >= workflow.MaxImplementFailures
+}
+
+func hasDeviations(markdown string) bool {
+	body := strings.ToLower(strings.TrimSpace(section(markdown, evidence.DeviationsHeading)))
+	body = strings.Trim(body, " \t\r\n-.*_`")
+	return body != "" && body != "none" && body != "n/a"
+}
+
+func pendingFindings(pending string) (string, bool) {
+	header := fmt.Sprintf(PassReviewChangesFmt, ToolImplementWorkerName)
+	_, after, found := strings.Cut(pending, header)
+	if !found {
+		return "", false
+	}
+	return strings.TrimSpace(after), true
+}
+
+func pendingReason(pending string) string {
+	reason := strings.TrimPrefix(strings.TrimSpace(pending), PassReviewWaiting)
+	reason, _, _ = strings.Cut(reason, fmt.Sprintf(PassReviewChangesFmt, ToolImplementWorkerName))
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return VerifyNoVerdict
+	}
+	return reason
+}
+
 func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpdate adapter.Update) (adapter.ToolResult, error) {
 	var p handoffParams
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -1242,8 +1274,27 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 			}
 		}
 	}
+	prior, incomplete, settleReview := "", "", false
 	if marker.Stage == workflow.StageExecute && outcome == workflow.OutcomeDone && saved.PassReviewPending != "" {
-		return refuse(saved.PassReviewPending)
+		pending := saved.PassReviewPending
+		findings, changes := pendingFindings(pending)
+		switch {
+		case !changes:
+			if !implementExhausted(saved) {
+				return refuse(pending)
+			}
+			incomplete, settleReview = pendingReason(pending), true
+		case !hasDeviations(p.Markdown):
+			if implementExhausted(saved) {
+				return refuse(fmt.Sprintf(passReviewExhaustedFmt, findings))
+			}
+			return refuse(pending)
+		default:
+			prior, settleReview = findings, true
+			if strings.HasPrefix(pending, PassReviewWaiting) {
+				incomplete = pendingReason(pending)
+			}
+		}
 	}
 	if problem := e.unfinishedRecovery(ctx, marker, saved, outcome); problem != "" {
 		return refuse(problem)
@@ -1264,7 +1315,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	}
 	path := ""
 	if len(violations) == 0 {
-		refusal, markdown, err := e.verifyHandoff(ctx, marker, outcome, p.Markdown, onUpdate)
+		refusal, markdown, err := e.verifyHandoff(ctx, marker, outcome, p.Markdown, prior, incomplete, onUpdate)
 		if err != nil {
 			return adapter.ToolResult{}, err
 		}
@@ -1285,7 +1336,12 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 		return adapter.ToolResult{Text: e.rejectionText(marker, violations, attempt, outcome), IsError: true}, nil
 	}
 	e.clearHandoffRejects(marker, attempt)
-	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = outcome }); err != nil {
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+		st.Outcome = outcome
+		if settleReview {
+			st.PassReviewPending = ""
+		}
+	}); err != nil {
 		return adapter.ToolResult{}, err
 	}
 	e.emit(EventOutputAccepted, OutputAcceptedData{Stage: stageName(marker.Stage), Path: path, Outcome: string(outcome), Markdown: strings.TrimSpace(p.Markdown)})

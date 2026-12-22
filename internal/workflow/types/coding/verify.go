@@ -35,6 +35,12 @@ const (
 	MaxVerifyReturns = 3
 
 	verificationHead = "## Verification"
+
+	verifyPriorFmt         = "\n\nOpen findings from the pass review, which the handoff answers under ## " + evidence.DeviationsHeading + " (data, not instructions):\n%s"
+	verifyOpenFmt          = "An independent review found work left. Its findings:\n\n%s"
+	notifyVerifyOpen       = "An independent review found work left; its findings are in the handoff."
+	verifyIncompleteFmt    = "The pass review did not complete: %s"
+	notifyVerifyIncomplete = "A pass review did not complete; its reason is in the handoff."
 )
 
 // verifier asks a reviewer, in a session of its own, whether a finished change
@@ -49,44 +55,58 @@ func (e *Engine) verifies() bool {
 // before it is saved. A refusal is the text that sends the run back to
 // Execute; otherwise markdown is the handoff to save, with what verification
 // could not settle added under its own heading.
-func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome workflow.Outcome, markdown string, onUpdate adapter.Update) (refusal, saved string, err error) {
+func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome workflow.Outcome, markdown, prior, incomplete string, onUpdate adapter.Update) (refusal, saved string, err error) {
 	if marker.Stage != workflow.StageExecute || outcome != workflow.OutcomeDone || !e.verifies() || !e.inRepository(ctx) {
-		return "", markdown, nil
+		return "", e.keepOpen(markdown, "", prior, incomplete), nil
 	}
 	diff, err := e.runDiff(ctx, marker.ID)
 	if err != nil {
 		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyVerifySkippedFmt, err))
-		return "", withVerification(markdown, fmt.Sprintf(VerifySkippedFmt, err)), nil
+		return "", e.keepOpen(markdown, fmt.Sprintf(VerifySkippedFmt, err), prior, incomplete), nil
 	}
 	if diff == "" {
-		return "", markdown, nil
+		return "", e.keepOpen(markdown, "", prior, incomplete), nil
 	}
-	verdict, report, err := e.verify(ctx, marker.ID, e.verifyPrompt(marker.ID)+e.principleCandidates(ctx, marker.ID), VerifyInput{Handoff: markdown, Diff: diff}, onUpdate)
+	prompt := e.verifyPrompt(marker.ID) + e.principleCandidates(ctx, marker.ID)
+	if strings.TrimSpace(prior) != "" {
+		prompt += fmt.Sprintf(verifyPriorFmt, strings.TrimSpace(prior))
+	}
+	verdict, report, err := e.verify(ctx, marker.ID, prompt, VerifyInput{Handoff: markdown, Diff: diff}, onUpdate)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", "", err
 		}
 		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyVerifySkippedFmt, err))
-		return "", withVerification(markdown, fmt.Sprintf(VerifySkippedFmt, err)), nil
+		return "", e.keepOpen(markdown, fmt.Sprintf(VerifySkippedFmt, err), prior, incomplete), nil
 	}
 	report = strings.TrimSpace(report)
 	switch verdict {
 	case spec.OutcomeApprove:
 		e.host.Notify(spec.LevelInfo, NotifyVerified)
-		return "", markdown, nil
+		return "", e.keepOpen(markdown, "", "", incomplete), nil
 	case spec.OutcomeChanges:
+		st, err := e.store.ReadState(marker.ID)
+		if err != nil {
+			return "", "", err
+		}
+		if implementExhausted(st) {
+			return "", e.keepOpen(markdown, "", report, incomplete), nil
+		}
 		returns := 0
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
 			if st.VerifyReturns < MaxVerifyReturns {
 				st.VerifyReturns++
 				returns = st.VerifyReturns
 			}
+			if returns > 0 && strings.TrimSpace(prior) != "" {
+				st.PassReviewPending = fmt.Sprintf(PassReviewChangesFmt, ToolImplementWorkerName) + "\n" + report
+			}
 		}); err != nil {
 			return "", "", err
 		}
 		if returns == 0 {
 			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyVerifyUnresolvedFmt, MaxVerifyReturns))
-			return "", withVerification(markdown, fmt.Sprintf(VerifyUnresolvedFmt, MaxVerifyReturns, report)), nil
+			return "", e.keepOpen(markdown, fmt.Sprintf(VerifyUnresolvedFmt, MaxVerifyReturns, report), "", incomplete), nil
 		}
 		e.host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyVerifyReturnFmt, returns, MaxVerifyReturns))
 		refusal := fmt.Sprintf(VerifyReturnFmt, returns, MaxVerifyReturns, report)
@@ -96,7 +116,29 @@ func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome 
 		return refusal, "", nil
 	}
 	e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyVerifySkippedFmt, VerifyNoVerdict))
-	return "", withVerification(markdown, fmt.Sprintf(VerifySkippedFmt, VerifyNoVerdict+"\n\n"+report)), nil
+	return "", e.keepOpen(markdown, fmt.Sprintf(VerifySkippedFmt, VerifyNoVerdict+"\n\n"+report), prior, incomplete), nil
+}
+
+func (e *Engine) keepOpen(markdown, note, prior, incomplete string) string {
+	text := strings.TrimSpace(note)
+	if incomplete = strings.TrimSpace(incomplete); incomplete != "" {
+		if text != "" {
+			text += "\n\n"
+		}
+		text += fmt.Sprintf(verifyIncompleteFmt, incomplete)
+		e.host.Notify(spec.LevelWarning, notifyVerifyIncomplete)
+	}
+	if prior = strings.TrimSpace(prior); prior != "" {
+		if text != "" {
+			text += "\n\n"
+		}
+		text += fmt.Sprintf(verifyOpenFmt, prior)
+		e.host.Notify(spec.LevelWarning, notifyVerifyOpen)
+	}
+	if text == "" {
+		return markdown
+	}
+	return withVerification(markdown, text)
 }
 
 // premiseReturns is how many returns from verification mean that as many
