@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 	"sync"
 	"time"
@@ -165,8 +164,8 @@ func untilText(want manifests.Wanted) string {
 }
 
 func waitForURL(ctx context.Context, url string, args waitArgs, limit time.Duration, status *status) (adapter.ToolResult, error) {
-	if !httpURL(url) {
-		return toolkit.Fail(urlSchemeError), nil
+	if err := probe.ValidateURL(url); err != nil {
+		return toolkit.Fail("%v", err), nil
 	}
 	every := seconds(args.EverySeconds, pollEvery)
 	return waitOn(ctx, url, limit, every, status, func(attemptCtx context.Context) (string, bool, error) {
@@ -175,22 +174,13 @@ func waitForURL(ctx context.Context, url string, args waitArgs, limit time.Durat
 }
 
 func waitForTCP(ctx context.Context, addr string, args waitArgs, limit time.Duration, status *status) (adapter.ToolResult, error) {
-	if !tcpAddress(addr) {
-		return toolkit.Fail("%q is not a host:port pair", addr), nil
+	if err := probe.ValidateTCP(addr); err != nil {
+		return toolkit.Fail("%v", err), nil
 	}
 	every := seconds(args.EverySeconds, pollEvery)
 	return waitOn(ctx, "tcp "+addr, limit, every, status, func(attemptCtx context.Context) (string, bool, error) {
 		return probe.TCP(attemptCtx, addr, attemptTimeout)
 	})
-}
-
-func tcpAddress(addr string) bool {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil || host == "" {
-		return false
-	}
-	number, err := net.LookupPort("tcp", port)
-	return err == nil && number != 0
 }
 
 func waitOn(ctx context.Context, what string, limit, every time.Duration, status *status, check func(context.Context) (string, bool, error)) (adapter.ToolResult, error) {

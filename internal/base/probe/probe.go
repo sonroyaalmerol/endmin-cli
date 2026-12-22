@@ -9,6 +9,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -17,9 +19,39 @@ const (
 	defaultStatusLimit = http.StatusBadRequest
 	maxBody            = 1 << 20
 	readChunk          = 32 << 10
+	urlSchemeHTTP      = "http://"
+	urlSchemeHTTPS     = "https://"
 )
 
-var ErrTimeout = errors.New("probe timed out")
+var (
+	ErrTimeout = errors.New("probe timed out")
+	ErrURL     = errors.New("url must start with http:// or https://")
+	ErrURLHost = errors.New("url must have a host")
+	ErrTCPAddr = errors.New("is not a host:port pair")
+)
+
+func ValidateURL(raw string) error {
+	if !strings.HasPrefix(raw, urlSchemeHTTP) && !strings.HasPrefix(raw, urlSchemeHTTPS) {
+		return ErrURL
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return ErrURLHost
+	}
+	return nil
+}
+
+func ValidateTCP(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return fmt.Errorf("%q %w", addr, ErrTCPAddr)
+	}
+	number, err := net.LookupPort("tcp", port)
+	if err != nil || number == 0 {
+		return fmt.Errorf("%q %w", addr, ErrTCPAddr)
+	}
+	return nil
+}
 
 var client = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error {

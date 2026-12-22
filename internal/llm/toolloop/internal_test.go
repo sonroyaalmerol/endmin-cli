@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1461,21 +1463,76 @@ func TestWaitCommandAttemptCountsAttemptTimeoutAsFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pollCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
+		want := "did not finish within " + defaultWaitAttempt.String()
 		detail, ok, stop, err := waitCommandAttempt(pollCtx, time.Second, func(ctx context.Context) (process.RunResult, error) {
 			<-ctx.Done()
 			return process.RunResult{Started: true, ContextErr: ctx.Err()}, nil
 		})
-		if err != nil || ok || stop || !strings.Contains(detail, "did not finish within 1s") {
-			t.Fatalf("waitCommandAttempt = %q, %v, %v, %v; want a failed attempt after 1s", detail, ok, stop, err)
+		if err != nil || ok || stop || !strings.Contains(detail, want) {
+			t.Fatalf("waitCommandAttempt = %q, %v, %v, %v; want a failed attempt after %s", detail, ok, stop, err, defaultWaitAttempt)
 		}
 		detail, ok, stop, err = waitCommandAttempt(pollCtx, time.Second, func(ctx context.Context) (process.RunResult, error) {
 			<-ctx.Done()
 			return process.RunResult{Started: true, ContextErr: ctx.Err(), Stdout: "waiting for server\n"}, nil
 		})
-		if err != nil || ok || stop || !strings.Contains(detail, "did not finish within 1s") || !strings.Contains(detail, "waiting for server") {
+		if err != nil || ok || stop || !strings.Contains(detail, want) || !strings.Contains(detail, "waiting for server") {
 			t.Fatalf("waitCommandAttempt = %q, %v, %v, %v; want the timeout message with the partial output", detail, ok, stop, err)
 		}
 	})
+}
+
+func TestWaitCommandAttemptOutlastsThePollInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pollCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		detail, ok, stop, err := waitCommandAttempt(pollCtx, time.Second, func(ctx context.Context) (process.RunResult, error) {
+			time.Sleep(2 * time.Second)
+			if ctx.Err() != nil {
+				return process.RunResult{Started: true, ContextErr: ctx.Err()}, nil
+			}
+			return process.RunResult{Started: true, Stdout: "ready\n"}, nil
+		})
+		if err != nil || !ok || stop || detail != "ready" {
+			t.Fatalf("waitCommandAttempt = %q, %v, %v, %v; want a pass after a 2s check with a 1s poll interval", detail, ok, stop, err)
+		}
+	})
+}
+
+func TestWaitHTTPAttemptOutlastsThePollInterval(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	go func() {
+		select {
+		case <-started:
+			close(release)
+		case <-t.Context().Done():
+		}
+	}()
+	out, err := waitHTTP(t.Context(), waitArgs{URL: server.URL}, time.Nanosecond, 100*time.Millisecond)
+	if err != nil || !strings.Contains(out, "It is so") {
+		t.Fatalf("waitHTTP = %q, %v; want a pass when the answer takes longer than the poll interval", out, err)
+	}
+}
+
+func TestWaitAttemptNeverFollowsThePollInterval(t *testing.T) {
+	if got := waitAttempt(time.Second); got != defaultWaitAttempt {
+		t.Fatalf("waitAttempt(1s) = %s, want %s", got, defaultWaitAttempt)
+	}
+	if got := waitAttempt(time.Minute); got != time.Minute {
+		t.Fatalf("waitAttempt(1m) = %s, want 1m", got)
+	}
 }
 
 func TestWaitCommandAttemptKeepsPollTimeoutError(t *testing.T) {

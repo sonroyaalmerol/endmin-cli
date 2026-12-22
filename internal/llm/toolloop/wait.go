@@ -23,6 +23,7 @@ const (
 	maxWaitTimeout     = 15 * time.Minute
 	defaultWaitEvery   = 5 * time.Second
 	maxWaitEvery       = 300 * time.Second
+	defaultWaitAttempt = 10 * time.Second
 	commandNotFound    = 127
 
 	waitDescription = "Wait for readiness without sleep loops: url (HTTP 200 to 399 unless status is set, contains checks the body), tcp (host:port), command (a read-only command that exits 0), or seconds (a plain pause). Give one mode only. When time runs out, look into what holds it up before waiting again."
@@ -57,7 +58,6 @@ func waitTool(w workspace) Tool {
 		Name:        WaitUntilToolName,
 		Description: waitDescription,
 		Parameters:  json.RawMessage(waitSchema),
-		Parallel:    true,
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -132,19 +132,31 @@ func waitPause(ctx context.Context, seconds int) (string, error) {
 	}
 }
 
+func waitAttempt(every time.Duration) time.Duration {
+	return max(defaultWaitAttempt, every)
+}
+
 func waitHTTP(ctx context.Context, args waitArgs, every, limit time.Duration) (string, error) {
+	if err := probe.ValidateURL(args.URL); err != nil {
+		return "", err
+	}
 	started := time.Now()
+	attempt := waitAttempt(every)
 	result, err := probe.Poll(ctx, probe.PollConfig{Interval: every, Timeout: limit}, func(attemptCtx context.Context) (string, bool, bool, error) {
-		detail, ok, checkErr := probe.HTTP(attemptCtx, probe.HTTPCheck{URL: args.URL, Status: args.Status, Contains: args.Contains, Timeout: every})
+		detail, ok, checkErr := probe.HTTP(attemptCtx, probe.HTTPCheck{URL: args.URL, Status: args.Status, Contains: args.Contains, Timeout: attempt})
 		return detail, ok, false, checkErr
 	})
 	return waitReport(args.URL, started, result, err)
 }
 
 func waitTCP(ctx context.Context, addr string, every, limit time.Duration) (string, error) {
+	if err := probe.ValidateTCP(addr); err != nil {
+		return "", err
+	}
 	started := time.Now()
+	attempt := waitAttempt(every)
 	result, err := probe.Poll(ctx, probe.PollConfig{Interval: every, Timeout: limit}, func(attemptCtx context.Context) (string, bool, bool, error) {
-		detail, ok, checkErr := probe.TCP(attemptCtx, addr, every)
+		detail, ok, checkErr := probe.TCP(attemptCtx, addr, attempt)
 		return detail, ok, false, checkErr
 	})
 	return waitReport(addr, started, result, err)
@@ -184,12 +196,13 @@ func (w workspace) waitCommand(ctx context.Context, command string, every, limit
 }
 
 func waitCommandAttempt(pollCtx context.Context, every time.Duration, check func(context.Context) (process.RunResult, error)) (string, bool, bool, error) {
-	attemptCtx, cancel := context.WithTimeout(pollCtx, every)
+	attempt := waitAttempt(every)
+	attemptCtx, cancel := context.WithTimeout(pollCtx, attempt)
 	defer cancel()
 	ran, runErr := check(attemptCtx)
 	detail, ok, stop, err := waitCommandOutcome(attemptCtx, ran, runErr)
 	if err != nil && pollCtx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-		message := fmt.Sprintf("the check did not finish within %s", every)
+		message := fmt.Sprintf("the check did not finish within %s", attempt)
 		if detail != "" && detail != err.Error() {
 			message += ": " + detail
 		}

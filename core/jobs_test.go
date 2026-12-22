@@ -548,6 +548,25 @@ func TestALongWorkspaceCallGoesOnInTheBackground(t *testing.T) {
 	}
 }
 
+func TestALongWaitGoesOnInTheBackground(t *testing.T) {
+	f := newFixture(t, nil)
+	stopDriver(t, f.host)
+	f.host.driverCtx = t.Context()
+	f.host.setEntries(stageEntries(workflow.StageExecute))
+	f.host.SetActive([]string{toolloop.WaitUntilToolName})
+	f.host.callBudget = 200 * time.Millisecond
+	f.host.maxJobWaits = 1 << 20
+	handler := newBridgeHandler(f.host)
+
+	result, err := handler.Call(t.Context(), toolloop.WaitUntilToolName, json.RawMessage(`{"seconds":1}`), nil)
+	if err != nil || result.IsError || toolbridge.JobID(result.Text) == "" {
+		t.Fatalf("wait_until = %+v, %v; want a notice that it runs on as a job", result, err)
+	}
+	if item := queued(t, f.host, "Waited 1s."); !item.Governance {
+		t.Fatalf("result message = %+v, want a harness message", item)
+	}
+}
+
 func TestACancelledWorkspaceCallStopsItsCommand(t *testing.T) {
 	f := newFixture(t, nil)
 	stopDriver(t, f.host)

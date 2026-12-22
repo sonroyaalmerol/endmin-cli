@@ -13,7 +13,9 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
@@ -205,4 +207,32 @@ func TestWaitUntilRefusesCommandThatWaits(t *testing.T) {
 	if _, err := tool.Run(t.Context(), json.RawMessage(`{"command":"sleep 5","timeout_seconds":1,"every_seconds":1}`)); !errors.Is(err, toolloop.ErrWaitCommand) {
 		t.Fatalf("err = %v, want ErrWaitCommand", err)
 	}
+}
+
+func TestWaitUntilRefusesURLWithoutSchemeWithoutPolling(t *testing.T) {
+	tool := waitToolAt(t, t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		_, err := tool.Run(context.Background(), json.RawMessage(`{"url":"localhost:8080/health","timeout_seconds":300}`))
+		if !errors.Is(err, probe.ErrURL) {
+			t.Fatalf("err = %v, want ErrURL", err)
+		}
+		if elapsed := time.Since(started); elapsed != 0 {
+			t.Fatalf("wait_until polled for %s; want the malformed URL refused at once", elapsed)
+		}
+	})
+}
+
+func TestWaitUntilRefusesTCPWithoutPortWithoutPolling(t *testing.T) {
+	tool := waitToolAt(t, t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		_, err := tool.Run(context.Background(), json.RawMessage(`{"tcp":"localhost","timeout_seconds":300}`))
+		if !errors.Is(err, probe.ErrTCPAddr) {
+			t.Fatalf("err = %v, want ErrTCPAddr", err)
+		}
+		if elapsed := time.Since(started); elapsed != 0 {
+			t.Fatalf("wait_until polled for %s; want the malformed TCP address refused at once", elapsed)
+		}
+	})
 }

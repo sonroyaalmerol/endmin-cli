@@ -271,6 +271,38 @@ func TestTCPStopsWhenContextIsCanceled(t *testing.T) {
 	}
 }
 
+func TestValidateURLRejectsTargetsWithoutAnHTTPHost(t *testing.T) {
+	for _, raw := range []string{"localhost:8080/health", "://bad", "ftp://example.test", "http://", "https:///path"} {
+		if err := probe.ValidateURL(raw); err == nil {
+			t.Errorf("ValidateURL(%q) = nil, want an error", raw)
+		}
+	}
+}
+
+func TestValidateURLAcceptsHTTPAndHTTPS(t *testing.T) {
+	for _, raw := range []string{"http://127.0.0.1:8080/health", "https://example.test/ready"} {
+		if err := probe.ValidateURL(raw); err != nil {
+			t.Errorf("ValidateURL(%q) = %v, want nil", raw, err)
+		}
+	}
+}
+
+func TestValidateTCPRejectsAddressesWithoutAHostPort(t *testing.T) {
+	for _, addr := range []string{"localhost", "localhost:", ":80", "localhost:notaport", "localhost:0"} {
+		if err := probe.ValidateTCP(addr); !errors.Is(err, probe.ErrTCPAddr) {
+			t.Errorf("ValidateTCP(%q) = %v, want ErrTCPAddr", addr, err)
+		}
+	}
+}
+
+func TestValidateTCPAcceptsHostAndPort(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:80", "localhost:http"} {
+		if err := probe.ValidateTCP(addr); err != nil {
+			t.Errorf("ValidateTCP(%q) = %v, want nil", addr, err)
+		}
+	}
+}
+
 func TestPollReturnsWhenCheckPasses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		attempts := 0
