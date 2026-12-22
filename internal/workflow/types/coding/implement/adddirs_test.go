@@ -25,9 +25,10 @@ type addDirScript struct {
 	mu      sync.Mutex
 	calls   int
 	results []string
+	prompts []string
 }
 
-func runAddDirsImplementer(t *testing.T, root string, addDirs []string, reply func(index int) string) (implement.ImplementResult, string) {
+func runAddDirsImplementer(t *testing.T, root string, addDirs []string, reply func(index int) string) (implement.ImplementResult, string, string) {
 	t.Helper()
 	script := &addDirScript{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -48,8 +49,13 @@ func runAddDirsImplementer(t *testing.T, root string, addDirs []string, reply fu
 		}
 		script.mu.Lock()
 		for _, message := range request.Messages {
-			if message.Role == "tool" {
+			switch message.Role {
+			case "tool":
 				script.results = append(script.results, message.Content)
+			case "system", "user":
+				if script.calls == 0 {
+					script.prompts = append(script.prompts, message.Content)
+				}
 			}
 		}
 		index := script.calls
@@ -71,7 +77,7 @@ func runAddDirsImplementer(t *testing.T, root string, addDirs []string, reply fu
 	}
 	script.mu.Lock()
 	defer script.mu.Unlock()
-	return result, strings.Join(script.results, "\n")
+	return result, strings.Join(script.results, "\n"), strings.Join(script.prompts, "\n")
 }
 
 func TestImplementerReadsAndEditsFilesInAddDirs(t *testing.T) {
@@ -85,7 +91,7 @@ func TestImplementerReadsAndEditsFilesInAddDirs(t *testing.T) {
 	if err := os.WriteFile(note, []byte("one\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, results := runAddDirsImplementer(t, root, []string{extra}, func(index int) string {
+	result, results, _ := runAddDirsImplementer(t, root, []string{extra}, func(index int) string {
 		if index == 0 {
 			return testkit.LLMToolCall("call_read", toolloop.ReadFileToolName, fmt.Sprintf(`{"path":%q}`, read))
 		}
@@ -112,7 +118,7 @@ func TestImplementerRefusesPathsOutsideRootsAndAddDirs(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, results := runAddDirsImplementer(t, root, []string{extra}, func(index int) string {
+	_, results, _ := runAddDirsImplementer(t, root, []string{extra}, func(index int) string {
 		if index == 0 {
 			return testkit.LLMToolCall("call_edit", toolloop.EditFileToolName, fmt.Sprintf(`{"path":%q,"old":"secret","new":"changed"}`, outside))
 		}
@@ -123,5 +129,35 @@ func TestImplementerRefusesPathsOutsideRootsAndAddDirs(t *testing.T) {
 	}
 	if data, err := os.ReadFile(outside); err != nil || string(data) != "secret\n" {
 		t.Fatalf("outside file = %q, err %v", data, err)
+	}
+}
+
+func TestImplementerPromptNamesAdditionalDirectories(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	result, _, prompts := runAddDirsImplementer(t, root, []string{" " + extra + " ", extra}, func(int) string {
+		return testkit.LLMSubmit("## Changes\nnone\n\n## Checks\nnone\n", "done")
+	})
+	if !result.OK {
+		t.Fatalf("result = %+v, want a completed pass", result)
+	}
+	if got := strings.Count(prompts, extra); got != 1 {
+		t.Fatalf("additional directory %s appears %d times in prompt, want once; prompt = %q", extra, got, prompts)
+	}
+	if !strings.Contains(prompts, "Inspect and edit only files inside the workspace and any additional allowed directories:") {
+		t.Fatalf("prompt = %q, want it to allow files in additional allowed directories", prompts)
+	}
+}
+
+func TestImplementerPromptOmitsAdditionalDirectoriesWhenNoneConfigured(t *testing.T) {
+	root := t.TempDir()
+	result, _, prompts := runAddDirsImplementer(t, root, nil, func(int) string {
+		return testkit.LLMSubmit("## Changes\nnone\n\n## Checks\nnone\n", "done")
+	})
+	if !result.OK {
+		t.Fatalf("result = %+v, want a completed pass", result)
+	}
+	if strings.Contains(prompts, "Additional allowed directories") {
+		t.Fatalf("prompt = %q, want no additional directories section when none are configured", prompts)
 	}
 }
