@@ -52,7 +52,7 @@ type Source struct {
 // Uses says whether the source builds file, a path in the repository: a
 // file in its directory, or one of its values files.
 func (s Source) Uses(file string) bool {
-	file = path.Clean(file)
+	file = path.Clean(strings.ReplaceAll(file, `\`, "/"))
 	if s.Dir != "" && (file == s.Dir || strings.HasPrefix(file, s.Dir+"/") || s.Dir == ".") {
 		return true
 	}

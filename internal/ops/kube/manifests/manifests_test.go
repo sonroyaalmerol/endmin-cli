@@ -210,6 +210,15 @@ func TestArgoApplicationsSayHowTheirPathsAreBuilt(t *testing.T) {
 	if len(multi) != 1 || multi[0].Chart == nil || multi[0].Chart.Version != "8.0.0" || multi[0].Release != "graf" || !multi[0].Uses("grafana/values.yaml") || multi[0].Build != BuildHelm {
 		t.Fatalf("multi source = %+v", multi)
 	}
+	if !multi[0].Uses(`grafana\values.yaml`) {
+		t.Fatal("a backslash-separated values file was not used")
+	}
+	if !single[0].Uses(`comet\deployment.yaml`) {
+		t.Fatal("a backslash-separated path in the built directory was not used")
+	}
+	if single[0].Uses(`other\deployment.yaml`) {
+		t.Fatal("a backslash-separated path outside the built directory was used")
+	}
 	if other := argoSources(app("x", "  source: {repoURL: 'https://example.com/other.git', path: x}\n"), repo); len(other) != 0 {
 		t.Fatalf("an application of another repository = %+v", other)
 	}
