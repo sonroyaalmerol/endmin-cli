@@ -100,7 +100,7 @@ func shellGuardTool(call shell.Call) (string, bool) {
 	}
 	argv0 := windowsAliasCommand(strings.ToLower(call.Name))
 	args := callArgs(call)
-	if strings.HasPrefix(argv0, "python") && pythonName.MatchString(argv0) && inlinePython(args, call.Given) {
+	if strings.HasPrefix(argv0, "python") && pythonName.MatchString(argv0) && inlinePython(args, call.Given) && !referencesOutsideWorkspace(call) {
 		return RunScript, true
 	}
 	switch argv0 {
@@ -156,7 +156,7 @@ func shellGuardTool(call shell.Call) (string, bool) {
 		if argv0 == "node" {
 			inline = inline || hasShellShortFlag(flags, 'p') || hasShellFlag(flags, "--eval") || hasShellFlag(flags, "--print")
 		}
-		if inline || (len(args) > len(flags) && args[len(flags)] == "-" && call.Given) {
+		if (inline || (len(args) > len(flags) && args[len(flags)] == "-" && call.Given)) && !referencesOutsideWorkspace(call) {
 			return RunScript, true
 		}
 	case "get-content":
@@ -204,6 +204,32 @@ func hasShellFlag(args []string, name string) bool {
 }
 
 var pythonName = regexp.MustCompile(`^python([23](\.[0-9]+)?)?(\.exe)?$`)
+
+var outsideWorkspacePath = regexp.MustCompile("(?:^|[\\s'\"`])(?:/(?:home|tmp|var|etc|proc|sys|opt|usr|root|run|mnt|srv|Users)(?:/|[\\s'\"]|$)|[A-Za-z]:[\\\\/])")
+
+var homePath = regexp.MustCompile("(?:^|[\\s'\"`])~/")
+
+func referencesOutsideWorkspace(call shell.Call) bool {
+	texts := make([]string, 0, len(call.Args)+len(call.Redirects)+1)
+	for _, arg := range call.Args {
+		texts = append(texts, arg.Text)
+	}
+	if call.Given {
+		texts = append(texts, call.Input)
+	}
+	for _, r := range call.Redirects {
+		texts = append(texts, r.Text)
+	}
+	for _, text := range texts {
+		if homePath.MatchString(text) || strings.Contains(text, "$HOME") || strings.Contains(text, "${HOME}") || strings.Contains(text, "expanduser") || strings.Contains(text, "Path.home()") {
+			return true
+		}
+		if strings.Contains(text, "../") || outsideWorkspacePath.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
 
 // Stop at the script or module. Its arguments and stdin belong to the project.
 func inlinePython(args []string, given bool) bool {

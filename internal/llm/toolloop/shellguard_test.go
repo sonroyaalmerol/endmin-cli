@@ -320,12 +320,57 @@ func TestShellGuardSkipsHeredocBodies(t *testing.T) {
 }
 
 func TestShellGuardRunScriptNoticeNamesWorkspaceLimit(t *testing.T) {
-	notices := guardNotices(t, "python3 - <<'PY'\nprint(open('/home/me/.endmin-cli/metrics.jsonl').read())\nPY")
+	notices := guardNotices(t, "python3 - <<'PY'\nprint(open('metrics.jsonl').read())\nPY")
 	if len(notices) != 1 || !strings.Contains(notices[0], "use run_script instead") {
 		t.Fatalf("notices = %v, want a run_script notice", notices)
 	}
 	if !strings.Contains(notices[0], "read only paths inside the workspace") {
 		t.Fatalf("notice = %q, want the workspace read limit", notices[0])
+	}
+}
+
+func TestShellGuardSkipsRunScriptForOutsideWorkspacePaths(t *testing.T) {
+	for _, command := range []string{
+		`python3 -c 'print(open("~/.endmin-cli/metrics/2026-12-22.jsonl").read())'`,
+		`python3 -c 'import os; print(os.path.expanduser("~"))'`,
+		`python3 -c 'from pathlib import Path; print(Path.home())'`,
+		`python3 -c 'import os; print(open("$HOME/.endmin-cli/x").read())'`,
+		`python3 -c 'import os; print(open("${HOME}/.endmin-cli/x").read())'`,
+		`python3 -c 'print(open("/tmp/out.json").read())'`,
+		`python3 -c 'print(open("../outside.txt").read())'`,
+		`python3 -c 'print(1)' > /tmp/out.json`,
+		`python3 -c 'print(open("C:\\Users\\me\\out.txt").read())'`,
+		"python3 - <<'EOF'\nprint(open('/tmp/out.json').read())\nEOF",
+		`node -e 'console.log(require("fs").readFileSync("/tmp/out.json"))'`,
+		"node - <<'EOF'\nconsole.log(require('fs').readFileSync('/tmp/out.json'))\nEOF",
+		`ruby -e 'puts File.read(File.expand_path("~/.endmin-cli/x"))'`,
+		`perl -e 'open my $f, "<", "/tmp/out.json"; print <$f>'`,
+	} {
+		for _, mode := range []string{guard.Warn, guard.Strict} {
+			notices, deny := guard.Check(mode, command)
+			if len(notices) != 0 || deny {
+				t.Errorf("%s %q = %v, %v, want no notices and no deny", mode, command, notices, deny)
+			}
+		}
+	}
+}
+
+func TestShellGuardKeepsRunScriptNoticeForWorkspaceInlineScripts(t *testing.T) {
+	for _, command := range []string{
+		`python3 -c 'print(open("data/metrics/2026-12-22.jsonl").read())'`,
+		`python3 -c 'print("https://example.com/home/x")'`,
+		`node -e 'fetch("http://example.com/tmp/out")'`,
+		`python3 -c 'print(1)' 2>/dev/null`,
+		`perl -ne 'print if $_ =~/foo/' data.txt`,
+	} {
+		notices, deny := guard.Check(guard.Warn, command)
+		if len(notices) != 1 || !strings.Contains(notices[0], "use run_script instead") || deny {
+			t.Errorf("warn %q = %v, %v, want one run_script notice and no deny", command, notices, deny)
+		}
+		notices, deny = guard.Check(guard.Strict, command)
+		if len(notices) != 1 || !strings.Contains(notices[0], "use run_script instead") || !deny {
+			t.Errorf("strict %q = %v, %v, want one run_script notice and deny", command, notices, deny)
+		}
 	}
 }
 
