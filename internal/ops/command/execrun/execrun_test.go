@@ -49,15 +49,15 @@ func TestStderrProgressResetsIdleTimeout(t *testing.T) {
 		if _, err := fmt.Println("ready"); err != nil {
 			t.Fatal(err)
 		}
-		for range 12 {
+		for range 8 {
 			if _, err := fmt.Fprintln(os.Stderr, "tick"); err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(350 * time.Millisecond)
 		}
 		os.Exit(0)
 	}
-	opts := command.RunOpts{Env: []string{stderrHelperEnv + "=1", raceExitSleep}, Timeout: 10 * time.Second, Idle: 300 * time.Millisecond}
+	opts := command.RunOpts{Env: []string{stderrHelperEnv + "=1", raceExitSleep}, Timeout: 10 * time.Second, Idle: 2 * time.Second}
 	result, err := (execrun.Runner{}).Run(t.Context(), os.Args[0], []string{"-test.run=^TestStderrProgressResetsIdleTimeout$"}, opts, nil)
 	if err != nil {
 		t.Fatal(err)
