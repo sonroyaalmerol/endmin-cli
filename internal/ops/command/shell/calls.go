@@ -373,6 +373,9 @@ func elevate(withValue ...string) func(*Call) ([]Word, bool) {
 			return nil, false
 		}
 		for at < len(call.Args) && assignment.MatchString(call.Args[at].Text) {
+			if name, _, _ := strings.Cut(call.Args[at].Text, "="); call.Steers == "" && steers.MatchString(name) {
+				call.Steers = name
+			}
 			at++
 		}
 		for _, arg := range call.Args[:at] {

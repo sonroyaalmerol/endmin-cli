@@ -28,12 +28,21 @@ const (
 	kubeconfigFlag = "--kubeconfig"
 	configFileFlag = "--config"
 	logsSubcommand = "logs"
+	versionFlag    = "--version"
+	outputFormat   = "--output-format"
+	decodeFlag     = "--decode"
+	verboseFlag    = "--verbose"
+	helpFlag       = "--help"
+	versionVerb    = "version"
+	inspectVerb    = "inspect"
+	getVerb        = "get"
+	getFlag        = "--get"
 )
 
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // steers matches variables that make programs run or load other code.
-var steers = regexp.MustCompile(`^(PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PROMPT_COMMAND|LD_\w+|DYLD_\w+|\w*PAGER|\w*EDITOR|VISUAL|BROWSER|GIT_\w+|PYTHON\w+|PERL5\w+|PERLLIB|RUBYOPT|RUBYLIB|NODE_OPTIONS|JAVA_TOOL_OPTIONS|LESSOPEN|LESSCLOSE|KUBECONFIG|DOCKER_HOST|PSMODULEPATH|CURL_HOME|OPENSSL_CONF|GCONV_PATH)$`)
+var steers = regexp.MustCompile(`^(PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PROMPT_COMMAND|LD_\w+|DYLD_\w+|\w*PAGER|\w*EDITOR|VISUAL|BROWSER|GIT_\w+|PYTHON\w+|PERL5\w+|PERLLIB|RUBYOPT|RUBYLIB|NODE_OPTIONS|JAVA_TOOL_OPTIONS|LESSOPEN|LESSCLOSE|KUBECONFIG|DOCKER_HOST|PSMODULEPATH|CURL_HOME|OPENSSL_CONF|GCONV_PATH|TAR_OPTIONS|TAPE)$`)
 
 // ReadOnly returns nil when a script only reads, or an error saying what is
 // not allowed and how to proceed. It is strict: refusing a harmless command
@@ -73,6 +82,9 @@ func (s *Script) readOnly() error {
 func (c Call) readOnly() error {
 	if c.Background {
 		return errors.New("running a command in the background with & is not allowed")
+	}
+	if c.Steers != "" {
+		return fmt.Errorf("setting %s can make programs run other code", c.Steers)
 	}
 	for _, r := range c.Redirects {
 		if r.Write && r.Text != "/dev/null" && r.Text != "$null" {
@@ -317,6 +329,9 @@ var sedPrint = regexp.MustCompile(`^((\d+|\$|/[^/]*/)(,(\d+|\$|/[^/]*/))?)p$`)
 // write files and run programs, and -i edits in place. The first argument
 // that is not a flag, or the value of -e, is the script; the rest are files.
 func sedRule(args []string) error {
+	if len(args) == 1 && args[0] == versionFlag {
+		return nil
+	}
 	scripts := []string{}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -551,9 +566,59 @@ func uniqRule(args []string) error {
 }
 
 func dateRule(args []string) error {
-	for _, arg := range args {
-		if arg == "-s" || strings.HasPrefix(arg, "--set") || !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			if i+1 < len(args) {
+				return fmt.Errorf("%q would set the clock", args[i+1])
+			}
+			return nil
+		}
+		if strings.HasPrefix(arg, "+") {
+			continue
+		}
+		if strings.HasPrefix(arg, "--") {
+			name, _, assigned := strings.Cut(arg, "=")
+			switch name {
+			case "--date", "--reference", fileFlag, "--rfc-3339":
+				if !assigned {
+					i++
+				}
+			case "--iso-8601", "--utc", "--universal", "--rfc-email", "--rfc-2822", "--debug", verboseFlag, helpFlag, versionFlag:
+			default:
+				if strings.HasPrefix(arg, "--set") {
+					return fmt.Errorf("%q would set the clock", arg)
+				}
+				return fmt.Errorf("%s is not an option known to be read-only; date may only show the date", arg)
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			if err := dateShort(arg, &i); err != nil {
+				return err
+			}
+			continue
+		}
+		return fmt.Errorf("%q would set the clock", arg)
+	}
+	return nil
+}
+
+func dateShort(arg string, i *int) error {
+	for j := 1; j < len(arg); j++ {
+		switch arg[j] {
+		case 'd', 'r', 'f', 'v':
+			if j == len(arg)-1 {
+				*i++
+			}
+			return nil
+		case 'I':
+			return nil
+		case 's':
 			return fmt.Errorf("%q would set the clock", arg)
+		case 'u', 'R', 'j', 'n':
+		default:
+			return fmt.Errorf("-%c is not an option known to be read-only; date may only show the date", arg[j])
 		}
 	}
 	return nil
@@ -890,6 +955,9 @@ var rules = map[string]rule{
 
 	"tree": refuse("-o", "--output"), "find": refuse("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"),
 
+	"command": commandRule, "zstd": zstdRule("zstd", zstdNeedsBoth), "zstdcat": zstdRule("zstdcat", zstdNeedsNothing), "unzstd": zstdRule("unzstd", zstdNeedsStdout),
+	"tar": tarRule, "dpkg": dpkgRule, "proxmox-backup-manager": proxmoxManagerRule, "proxmox-backup-debug": proxmoxDebugRule,
+
 	// The system.
 	"hostname": all(flagsOnly, refuse("-F", "--file", "-b", "--boot")), "date": dateRule,
 
@@ -1012,4 +1080,395 @@ func serviceRule(args []string) error {
 		return nil
 	}
 	return errors.New("only NAME status is read-only")
+}
+
+func commandRule(args []string) error {
+	if len(args) > 0 && (args[0] == "-v" || args[0] == "-V") {
+		return nil
+	}
+	return errors.New("command is only read-only with -v or -V, which only look up programs")
+}
+
+type zstdMode int
+
+const (
+	zstdNeedsBoth zstdMode = iota
+	zstdNeedsStdout
+	zstdNeedsNothing
+)
+
+type zstdOp int
+
+const (
+	zstdNone zstdOp = iota
+	zstdDecompress
+	zstdList
+	zstdTest
+)
+
+func zstdRule(name string, mode zstdMode) rule {
+	return func(args []string) error {
+		op := zstdNone
+		if mode != zstdNeedsBoth {
+			op = zstdDecompress
+		}
+		stdout := mode == zstdNeedsNothing
+		version := false
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if arg == "--" {
+				break
+			}
+			if arg == "-" || !strings.HasPrefix(arg, "-") {
+				continue
+			}
+			if strings.HasPrefix(arg, "--") {
+				flag, _, assigned := strings.Cut(arg, "=")
+				switch flag {
+				case "--decompress":
+					op = zstdDecompress
+				case "--stdout":
+					stdout = true
+				case listFlag:
+					op = zstdList
+				case "--test":
+					op = zstdTest
+				case versionFlag:
+					version = true
+				case "--force", "--quiet", verboseFlag:
+				default:
+					return fmt.Errorf("%s is not allowed; %s may only decompress to stdout, list, test or show its version", arg, name)
+				}
+				if assigned {
+					return fmt.Errorf("%s takes no value", arg)
+				}
+				continue
+			}
+			for _, flag := range arg[1:] {
+				switch flag {
+				case 'd':
+					op = zstdDecompress
+				case 'c':
+					stdout = true
+				case 'l':
+					op = zstdList
+				case 't':
+					op = zstdTest
+				case 'V':
+					version = true
+				case 'f', 'q', 'v':
+				default:
+					return fmt.Errorf("-%c is not allowed; %s may only decompress to stdout, list, test or show its version", flag, name)
+				}
+			}
+		}
+		if version || op == zstdList || op == zstdTest || op == zstdDecompress && stdout {
+			return nil
+		}
+		return fmt.Errorf("%s may only decompress to stdout with -d -c, list with -l, test with -t or show its version", name)
+	}
+}
+
+var tarShortFlags = "txOzvfjJ"
+
+type tarMode uint8
+
+const (
+	tarList tarMode = 1 << iota
+	tarExtract
+	tarStdout
+	tarVersion
+)
+
+type tarStyle uint8
+
+const (
+	tarGNU tarStyle = iota
+	tarOld
+)
+
+func tarRule(args []string) error {
+	mode := tarMode(0)
+	archive := func(value string) error {
+		if value != "-" && strings.HasPrefix(value, "-") {
+			return fmt.Errorf("archive %q starts with '-'; give a local archive path or '-'", value)
+		}
+		if strings.Contains(value, ":") {
+			return fmt.Errorf("archive %q names a remote host; only local archives are allowed", value)
+		}
+		if strings.ContainsAny(value, "$`") {
+			return fmt.Errorf("archive %q contains an expansion; give the archive path literally", value)
+		}
+		return nil
+	}
+	short := func(style tarStyle, cluster string, i *int) error {
+		for j := 0; j < len(cluster); j++ {
+			flag := cluster[j]
+			if !strings.ContainsRune(tarShortFlags, rune(flag)) {
+				return fmt.Errorf("-%c is not allowed; tar may only list, extract to stdout or show its version", flag)
+			}
+			switch flag {
+			case 't':
+				mode |= tarList
+			case 'x':
+				mode |= tarExtract
+			case 'O':
+				mode |= tarStdout
+			case 'f':
+				if style == tarGNU && j+1 < len(cluster) {
+					return archive(cluster[j+1:])
+				}
+				*i++
+				if *i >= len(args) {
+					return errors.New("give tar an archive after -f")
+				}
+				if err := archive(args[*i]); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case i == 0 && arg != "" && !strings.HasPrefix(arg, "-") && !strings.ContainsAny(arg, "/."):
+			if err := short(tarOld, arg, &i); err != nil {
+				return err
+			}
+		case arg == "--":
+			i = len(args)
+		case strings.HasPrefix(arg, "--"):
+			name, value, assigned := strings.Cut(arg, "=")
+			switch name {
+			case fileFlag:
+				if !assigned {
+					i++
+					if i >= len(args) {
+						return errors.New("give tar an archive after --file")
+					}
+					value = args[i]
+				}
+				if err := archive(value); err != nil {
+					return err
+				}
+			case listFlag, "--extract", getFlag, "--to-stdout", versionFlag, "--gzip", "--gunzip", "--ungzip", "--bzip2", "--xz", "--zstd", "--lzma", "--lzip", "--lzop", verboseFlag:
+				if assigned {
+					return fmt.Errorf("%s takes no value", arg)
+				}
+				switch name {
+				case listFlag:
+					mode |= tarList
+				case "--extract", getFlag:
+					mode |= tarExtract
+				case "--to-stdout":
+					mode |= tarStdout
+				case versionFlag:
+					mode |= tarVersion
+				}
+			default:
+				return fmt.Errorf("%s is not allowed; tar may only list, extract to stdout or show its version", arg)
+			}
+		case strings.HasPrefix(arg, "-") && len(arg) > 1:
+			if err := short(tarGNU, arg[1:], &i); err != nil {
+				return err
+			}
+		}
+	}
+	switch {
+	case mode&tarVersion != 0:
+		return nil
+	case mode&tarExtract != 0 && mode&tarStdout == 0:
+		return errors.New("extracting writes files; add -O or --to-stdout to print them")
+	case mode&(tarExtract|tarList) != 0:
+		return nil
+	}
+	return errors.New("tar may only list with -t, extract to stdout with -x -O or show its version")
+}
+
+var dpkgReadFlags = []string{"-l", listFlag, "-L", "--listfiles", "-s", "--status", "-S", "--search", "-p", "--print-avail", "-I", "--info", "-c", "--contents", "--get-selections", versionFlag, helpFlag, "--no-pager"}
+
+func dpkgRule(args []string) error {
+	read := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			continue
+		}
+		if !slices.Contains(dpkgReadFlags, arg) {
+			return fmt.Errorf("%s is not a read-only dpkg query; use -l, -L, -s or -S", arg)
+		}
+		read = true
+	}
+	if !read {
+		return errors.New("dpkg may only run a query such as -l, -L, -s or -S")
+	}
+	return nil
+}
+
+var proxmoxOutputFormats = []string{"text", "json", "json-pretty"}
+
+func proxmoxManagerRule(args []string) error {
+	switch {
+	case len(args) == 1 && args[0] == versionVerb:
+		return nil
+	case len(args) >= 2 && args[0] == "task" && args[1] == listVerb:
+		return proxmoxTaskListRule(args[2:])
+	}
+	return errors.New("proxmox-backup-manager is only read-only as version or task list")
+}
+
+func proxmoxTaskListRule(args []string) error {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		name, _, assigned := strings.Cut(arg, "=")
+		switch {
+		case arg == "--all":
+		case name == "--limit":
+			if !assigned {
+				i++
+				if i >= len(args) {
+					return errors.New("give --limit a value")
+				}
+			}
+		default:
+			return fmt.Errorf("%s is not allowed; task list is read-only with --all and --limit", arg)
+		}
+	}
+	return nil
+}
+
+func proxmoxDebugRule(args []string) error {
+	if len(args) == 0 {
+		return errors.New("proxmox-backup-debug is only read-only for inspect, api get, help and version")
+	}
+	switch args[0] {
+	case versionFlag, "-V", helpFlag, "-h", "help":
+		return nil
+	case inspectVerb:
+		return proxmoxDebugInspectRule(args[1:])
+	case "api":
+		return proxmoxDebugAPIRule(args[1:])
+	}
+	return errors.New("proxmox-backup-debug is only read-only for inspect, api get, help and version")
+}
+
+func proxmoxDebugInspectRule(args []string) error {
+	if len(args) == 0 {
+		return errors.New("inspect needs file, chunk or device")
+	}
+	switch args[0] {
+	case "file":
+		return proxmoxDebugInspectFileRule(args[1:])
+	case "chunk", "device":
+		return proxmoxDebugInspectObjectRule(args[1:])
+	}
+	return errors.New("inspect is only read-only for file, chunk and device")
+}
+
+func proxmoxDebugInspectFileRule(args []string) error {
+	files := 0
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			files += len(args) - i - 1
+			break
+		}
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
+			files++
+			continue
+		}
+		name, value, assigned := strings.Cut(arg, "=")
+		switch name {
+		case decodeFlag:
+			if !assigned {
+				i++
+				if i >= len(args) {
+					return errors.New("give --decode a path or - for stdout")
+				}
+				value = args[i]
+			}
+			if value != "-" {
+				return errors.New("--decode writes a file; only --decode - to stdout is allowed")
+			}
+		case "--keyfile", outputFormat:
+			if !assigned {
+				i++
+				if i >= len(args) {
+					return fmt.Errorf("give %s a value", name)
+				}
+				value = args[i]
+			}
+			if strings.HasPrefix(value, "-") {
+				return fmt.Errorf("%s needs a value that is not an option", name)
+			}
+			if name == outputFormat && !slices.Contains(proxmoxOutputFormats, value) {
+				return fmt.Errorf("%s is not an output format; use text, json or json-pretty", value)
+			}
+		default:
+			return fmt.Errorf("%s is not allowed with inspect file", arg)
+		}
+	}
+	if files != 1 {
+		return errors.New("give inspect file one file")
+	}
+	return nil
+}
+
+func proxmoxDebugInspectObjectRule(args []string) error {
+	objects := 0
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			objects += len(args) - i - 1
+			break
+		}
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			return fmt.Errorf("%s is not allowed; inspect chunk and device only read their object", arg)
+		}
+		objects++
+	}
+	if objects != 1 {
+		return errors.New("give inspect one chunk or device")
+	}
+	return nil
+}
+
+func proxmoxDebugAPIRule(args []string) error {
+	if len(args) == 0 || args[0] != getVerb {
+		return errors.New("only proxmox-backup-debug api get is read-only")
+	}
+	paths := 0
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			paths += len(args) - i - 1
+			break
+		}
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
+			paths++
+			continue
+		}
+		name, value, assigned := strings.Cut(arg, "=")
+		if name != outputFormat {
+			return fmt.Errorf("%s is not allowed with api get", arg)
+		}
+		if !assigned {
+			i++
+			if i >= len(args) {
+				return errors.New("give --output-format a value")
+			}
+			value = args[i]
+		}
+		if !slices.Contains(proxmoxOutputFormats, value) {
+			return fmt.Errorf("%s is not an output format; use text, json or json-pretty", value)
+		}
+	}
+	if paths != 1 {
+		return errors.New("give api get one API path")
+	}
+	return nil
 }

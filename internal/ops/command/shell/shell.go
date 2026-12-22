@@ -36,9 +36,10 @@ const (
 )
 
 const (
-	maxScript = 64 << 10
-	maxDepth  = 8
-	maxCalls  = 2000
+	maxScript     = 64 << 10
+	maxDepth      = 8
+	maxCalls      = 2000
+	maxIterations = 256
 )
 
 // Errors of Parse.
@@ -83,6 +84,7 @@ type Call struct {
 	Redirects []Redirect
 	// Elevated is set below sudo and the like.
 	Elevated bool
+	Steers   string
 	// Piped is set when another command feeds this one, and Feeds are those
 	// commands.
 	Piped bool
@@ -113,7 +115,8 @@ type Script struct {
 	// assigned are the variables it sets.
 	assigned []string
 	// notes are parts that are no call of a program and matter nonetheless.
-	notes []note
+	notes      []note
+	iterations int
 }
 
 type noteKind int

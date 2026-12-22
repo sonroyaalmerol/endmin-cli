@@ -200,6 +200,7 @@ func TestEveryChangeOfALiveSystemIsHigh(t *testing.T) {
 		"argocd app delete web":                   risk.Extreme,
 		"iptables -F":                             risk.Extreme,
 		"sudo sed -i s/a/b/ /etc/ssh/sshd_config": risk.Extreme,
+		"sudo PATH=/usr/bin rm -rf /srv/www/old":  risk.Extreme,
 	} {
 		if got := shell.Assess(shell.Sh, command, shell.Where{}); got.Level != want {
 			t.Errorf("%q is %s, want %s: %v", command, got.Level, want, got.Findings)
@@ -296,6 +297,45 @@ func TestPowerShellRunsAWorkspaceProgramByDotSlashPath(t *testing.T) {
 		if missing := shell.RequiredManuals(shell.PowerShell, command, shell.Where{Root: root}); slices.Contains(missing, "retryctl") {
 			t.Errorf("%q needs manuals %v, want none for the workspace program", command, missing)
 		}
+	}
+}
+
+func TestAssessFindsTheInnerCommandOfALoopWhoseItemsAreRefused(t *testing.T) {
+	command := "for f in $(ls); do rm -rf /$f; done"
+	if got := shell.Assess(shell.Sh, command, shell.Where{Root: t.TempDir()}); got.Level != risk.Extreme {
+		t.Errorf("%q is %s, want extreme: %v", command, got.Level, got.Findings)
+	}
+}
+
+func TestAssessFindsTheProgramOfAReassignedLoopVariable(t *testing.T) {
+	command := "for t in date; do t=rm; $t -rf /; done"
+	if got := shell.Assess(shell.Sh, command, shell.Where{Root: t.TempDir()}); got.Level != risk.High {
+		t.Errorf("%q is %s, want high: %v", command, got.Level, got.Findings)
+	}
+}
+
+func TestAssessFindsTheInnerCommandOfALoopBelowTheCap(t *testing.T) {
+	items := strings.TrimSuffix(strings.Repeat("dist ", 256), " ")
+	command := "for p in " + items + "; do rm -rf $p; done"
+	if got := shell.Assess(shell.Sh, command, shell.Where{Root: t.TempDir()}); got.Level != risk.Medium {
+		t.Errorf("%q is %s, want medium: %v", command, got.Level, got.Findings)
+	}
+}
+
+func TestAssessFindsTheInnerCommandOfALoopPastTheCap(t *testing.T) {
+	items := strings.TrimSuffix(strings.Repeat("dist ", 257), " ")
+	command := "for p in " + items + "; do rm -rf $p; done"
+	if got := shell.Assess(shell.Sh, command, shell.Where{Root: t.TempDir()}); got.Level != risk.Extreme {
+		t.Errorf("%q is %s, want extreme: %v", command, got.Level, got.Findings)
+	}
+}
+
+func TestAssessReadsAManyCommandLoopBodyOnceWhenCallsExceedTheCap(t *testing.T) {
+	items := strings.TrimSuffix(strings.Repeat("a ", 250), " ")
+	body := "echo a; echo b; echo c; echo d; echo e; echo f; echo g; echo h; rm -rf dist"
+	command := "for p in " + items + "; do " + body + "; done"
+	if got := shell.Assess(shell.Sh, command, shell.Where{Root: t.TempDir()}); got.Level != risk.Medium {
+		t.Errorf("%q is %s, want medium: %v", command, got.Level, got.Findings)
 	}
 }
 

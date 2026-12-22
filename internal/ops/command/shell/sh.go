@@ -27,9 +27,10 @@ type shReader struct {
 	source string
 	in     context
 	// values are variables set once, to plain text, before anything else.
-	values map[string]string
-	set    map[string]int
-	err    error
+	values   map[string]string
+	set      map[string]int
+	declares bool
+	err      error
 }
 
 func (s *Script) parseSh(command string, in context) error {
@@ -37,7 +38,7 @@ func (s *Script) parseSh(command string, in context) error {
 	if err != nil {
 		return fmt.Errorf("the shell could not read this: %w", err)
 	}
-	r := &shReader{script: s, source: command, in: in, values: map[string]string{}, set: map[string]int{}}
+	r := &shReader{script: s, source: command, in: in, values: map[string]string{}, set: map[string]int{}, declares: declaresCode(file)}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.Assign:
@@ -169,8 +170,12 @@ func (r *shReader) stmt(stmt *syntax.Stmt, in context) {
 		case *syntax.WhileClause:
 			r.script.note(noteLoop, call.Text)
 		case *syntax.ForClause:
-			if _, counted := c.Loop.(*syntax.WordIter); !counted {
+			iter, counted := c.Loop.(*syntax.WordIter)
+			if !counted {
 				r.script.note(noteLoop, call.Text)
+			} else if items, ok := loopValues(iter); ok && !c.Select && !c.Foreach && !c.Braces && !c.Short {
+				r.iterate(c.Do, iter.Name.Value, items, in)
+				return
 			}
 		case *syntax.FuncDecl:
 			r.script.note(noteFunction, call.Text)
@@ -220,6 +225,242 @@ func (r *shReader) nested(node syntax.Node, in context) {
 		}
 		return true
 	})
+}
+
+func loopValues(iter *syntax.WordIter) ([]string, bool) {
+	if iter.Name == nil || len(iter.Names) > 0 || !loopName(iter.Name.Value) || len(iter.Items) == 0 {
+		return nil, false
+	}
+	items := make([]string, 0, len(iter.Items))
+	for _, item := range iter.Items {
+		text, ok := loopText(item.Parts)
+		if !ok || text == "" || strings.HasPrefix(text, "-") || strings.ContainsAny(text, "\\$*?[]{}~ \t\r\n") {
+			return nil, false
+		}
+		items = append(items, text)
+	}
+	return items, true
+}
+
+func loopName(name string) bool {
+	if len(name) == 0 || name[0] < 'a' || name[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		c := name[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func loopText(parts []syntax.WordPart) (string, bool) {
+	var text string
+	for _, part := range parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			text += p.Value
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return "", false
+			}
+			text += p.Value
+		case *syntax.DblQuoted:
+			inner, ok := loopText(p.Parts)
+			if !ok {
+				return "", false
+			}
+			text += inner
+		default:
+			return "", false
+		}
+	}
+	return text, true
+}
+
+func (r *shReader) iterate(body []*syntax.Stmt, name string, items []string, in context) {
+	if r.declares || !loopBodyAllowed(body) || r.script.iterations+len(items) > maxIterations {
+		delete(r.values, name)
+		r.statements(body, in)
+		return
+	}
+	calls, notes, assigned, iterations, err := len(r.script.Calls), len(r.script.notes), len(r.script.assigned), r.script.iterations, r.err
+	r.script.iterations += len(items)
+	for _, item := range items {
+		r.values[name] = item
+		r.statements(body, in)
+		if r.err != nil {
+			break
+		}
+	}
+	if r.err == errMany {
+		r.script.Calls = r.script.Calls[:calls]
+		r.script.notes = r.script.notes[:notes]
+		r.script.assigned = r.script.assigned[:assigned]
+		r.script.iterations = iterations
+		r.err = err
+		delete(r.values, name)
+		r.statements(body, in)
+	}
+	delete(r.values, name)
+}
+
+func (r *shReader) statements(body []*syntax.Stmt, in context) {
+	for _, stmt := range body {
+		r.stmt(stmt, in)
+	}
+}
+
+func loopBodyAllowed(body []*syntax.Stmt) bool {
+	for _, stmt := range body {
+		if !loopStmtAllowed(stmt) {
+			return false
+		}
+	}
+	return true
+}
+
+func loopStmtAllowed(stmt *syntax.Stmt) bool {
+	if stmt == nil || stmt.Background || stmt.Coprocess || stmt.Disown || stmt.Negated {
+		return false
+	}
+	for _, redirect := range stmt.Redirs {
+		if !loopRedirectAllowed(redirect) {
+			return false
+		}
+	}
+	switch cmd := stmt.Cmd.(type) {
+	case nil:
+		return true
+	case *syntax.CallExpr:
+		return loopCallAllowed(cmd)
+	case *syntax.BinaryCmd:
+		switch cmd.Op {
+		case syntax.AndStmt, syntax.OrStmt, syntax.Pipe, syntax.PipeAll:
+			return loopStmtAllowed(cmd.X) && loopStmtAllowed(cmd.Y)
+		}
+	}
+	return false
+}
+
+func loopRedirectAllowed(redirect *syntax.Redirect) bool {
+	if redirect.N != nil && (redirect.N.Value == "" || strings.Trim(redirect.N.Value, "0123456789") != "") {
+		return false
+	}
+	if redirect.Word != nil && !loopWordAllowed(redirect.Word) {
+		return false
+	}
+	if redirect.Hdoc != nil && !loopWordAllowed(redirect.Hdoc) {
+		return false
+	}
+	return true
+}
+
+func loopCallAllowed(call *syntax.CallExpr) bool {
+	if len(call.Assigns) > 0 || len(call.Args) == 0 {
+		return false
+	}
+	name, ok := loopCommandName(call.Args[0])
+	if !ok || slices.Contains(bashBuiltins, name) {
+		return false
+	}
+	for _, arg := range call.Args[1:] {
+		if !loopWordAllowed(arg) {
+			return false
+		}
+	}
+	return true
+}
+
+func loopCommandName(word *syntax.Word) (string, bool) {
+	if len(word.Parts) != 1 {
+		return "", false
+	}
+	p, ok := word.Parts[0].(*syntax.Lit)
+	if !ok || p.Value == "" || strings.ContainsAny(p.Value, "\\${}*?[]~") {
+		return "", false
+	}
+	return p.Value, true
+}
+
+var bashBuiltins = []string{"alias", "bg", "bind", "break", "builtin", "caller", "cd", "command", "compgen", "complete", "compopt", "continue", "declare", "dirs", "disown", "enable", "eval", "exec", "exit", "export", "fc", "fg", "getopts", "hash", "help", "history", "jobs", "kill", "let", "local", "logout", "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray", "readonly", "return", "set", "shift", "shopt", "source", "suspend", "test", "times", "trap", "type", "typeset", "ulimit", "umask", "unalias", "unset", "wait", ":", ".", "["}
+
+func loopWordText(parts []syntax.WordPart, quotes bool) (string, bool) {
+	var text string
+	for _, part := range parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			text += unescape(p.Value, quotes)
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return "", false
+			}
+			text += p.Value
+		case *syntax.DblQuoted:
+			inner, ok := loopWordText(p.Parts, true)
+			if !ok {
+				return "", false
+			}
+			text += inner
+		default:
+			return "", false
+		}
+	}
+	return text, true
+}
+
+func loopWordAllowed(word *syntax.Word) bool {
+	return loopPartsAllowed(word.Parts)
+}
+
+func loopPartsAllowed(parts []syntax.WordPart) bool {
+	for _, part := range parts {
+		switch p := part.(type) {
+		case *syntax.Lit, *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			if !loopPartsAllowed(p.Parts) {
+				return false
+			}
+		case *syntax.ParamExp:
+			if !plainParam(p) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func plainParam(p *syntax.ParamExp) bool {
+	return p != nil && p.Param != nil && p.Flags == nil &&
+		!p.Excl && !p.Length && !p.Width && !p.IsSet &&
+		p.Split == syntax.OptUnset && p.GlobSubst == syntax.OptUnset && p.RcExpand == syntax.OptUnset &&
+		p.NestedParam == nil && p.Index == nil && len(p.Subscripts) == 0 &&
+		len(p.Modifiers) == 0 && p.Slice == nil &&
+		p.Repl == nil && p.Names == 0 && p.Exp == nil
+}
+
+func declaresCode(file *syntax.File) bool {
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		switch n := node.(type) {
+		case *syntax.FuncDecl:
+			found = true
+		case *syntax.CallExpr:
+			if len(n.Args) > 0 {
+				if text, ok := loopWordText(n.Args[0].Parts, false); ok && text == "alias" {
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 func substituted(node syntax.Node) []*syntax.Stmt {

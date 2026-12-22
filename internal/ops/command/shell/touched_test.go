@@ -18,6 +18,7 @@ func TestChangesNameWhatAScriptWouldAlter(t *testing.T) {
 		"cat /etc/nginx/nginx.conf":                         nil,
 		"echo x > /etc/motd":                                {{Path: "/etc/motd"}},
 		"sudo sed -i 's/a/b/' /etc/ssh/sshd_config":         {{Path: "/etc/ssh/sshd_config", Elevated: true}},
+		"sudo PATH=/usr/bin sed -i s/a/b/ /etc/app.conf":    {{Path: "/etc/app.conf", Elevated: true}},
 		"sudo rm -rf /var/www/old && sudo mv /tmp/n /srv/x": {{Path: "/var/www/old", Elevated: true}, {Path: "/tmp/n", Elevated: true}, {Path: "/srv/x", Elevated: true}},
 		"find /var/log/app -name '*.gz' -delete":            {{Path: "/var/log/app"}},
 		"bash -c 'echo 1 | sudo tee /proc/sys/x'":           {{Path: "/proc/sys/x", Elevated: true}},

@@ -38,6 +38,7 @@ func TestReadOnlyCommandsPass(t *testing.T) {
 		"openssl x509 -in cert.pem -noout -enddate",
 		"timeout 5 ping -c 3 10.0.0.1",
 		"LC_ALL=C df -h",
+		"sudo LC_ALL=C tar -tf a.tar",
 		"find /var/log -name '*.gz' -mtime +30",
 		"helm list -n web",
 		"helm get values api -n web --revision 3",
@@ -144,6 +145,15 @@ func TestCommandsThatChangeOrEscapeAreRefused(t *testing.T) {
 		"$CMD --version",
 		"X=rm; $X a",
 		"PATH=. ls",
+		"TAR_OPTIONS='--checkpoint=1 --checkpoint-action=exec=sh' tar -tf a.tar",
+		"export TAR_OPTIONS='--checkpoint-action=exec=sh'",
+		"env TAR_OPTIONS='--checkpoint-action=exec=sh' tar -tf a.tar",
+		"TAPE=host:archive.tar tar -t",
+		"export TAPE=host:archive.tar",
+		"env TAPE=host:archive.tar tar -t",
+		"sudo TAR_OPTIONS='--checkpoint=1 --checkpoint-action=exec=sh' tar -tf a.tar",
+		"sudo TAPE=host:archive.tar tar -t",
+		"sudo PATH=/usr/bin tar -tf a.tar",
 		"ls -la > out.txt",
 		"curl -sSXPOST https://x",
 		"git -c core.pager=x log",
@@ -151,6 +161,69 @@ func TestCommandsThatChangeOrEscapeAreRefused(t *testing.T) {
 		"xargs rm",
 		"cat list | xargs rm",
 		"ls \u202e",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestForLoopOverLiteralItemsIsReadOnly(t *testing.T) {
+	for _, command := range []string{
+		"for f in a.tar b.tar; do tar -tf $f; done",
+		"for f in a.tar b.tar; do tar -tf \"$f\"; done",
+		"for ns in default web; do kubectl get pods -n $ns; done",
+		"for f in /etc/hosts; do tail -n 5 $f; done",
+		"for f in a.tar; do tar -tf $f; done; for f in b.tar; do tar -tf $f; done",
+		"for f in a.tar; do tar -tf $f 2>/dev/null; done",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+}
+
+func TestForLoopWithUnknownOrUnsafeItemsIsRefused(t *testing.T) {
+	for _, command := range []string{
+		"for f in $(ls); do tar -tf $f; done",
+		"for f in $LIST; do tar -tf $f; done",
+		"for f in; do tar -tf $f; done",
+		"for f in *.tar; do tar -tf $f; done",
+		"for f in {a,b}; do tar -tf $f; done",
+		"for f in \"a b\"; do tar -tf $f; done",
+		"for f in --version; do tar -tf $f; done",
+		"for f in a.tar -f; do tar -tf $f; done",
+		"for f in a.tar host:x; do tar -tf $f; done",
+		"for k in text json; do kubectl get secret db -o $k; done",
+		"for f in a.tar; do tar -tf $f; done; tar -tf $f",
+		"for t in echo; do t=rm; $t -rf /x; done",
+		"for t in echo; do printf -v t rm; $t -rf /x; done",
+		"for t in echo; do printf -v 't' rm; $t -rf /x; done",
+		"for t in echo; do printf -vt rm; $t -rf /x; done",
+		"for t in echo; do \"printf\" -v t rm; $t -rf /x; done",
+		"for t in echo; do printf -v \"$v\" rm; $t -rf /x; done",
+		"for t in echo; do export \"t=rm\"; $t -rf /x; done",
+		"for t in +%s; do ((t=123100002030)); date $t; done",
+		"for t in +%s; do let t=123100002030; date $t; done",
+		"for t in +%s; do let \"t=123100002030\"; date $t; done",
+		"for t in +%s; do echo $((t=123100002030)); date $t; done",
+		"for t in echo; do ((t++)); $t -rf /x; done",
+		"for t in echo; do ((--t)); $t -rf /x; done",
+		"for t in date; do for t in $(cat x); do $t; done; done",
+		"x=printf; for t in echo; do $x -v t rm; $t -rf /x; done",
+		"for t in echo; do {printf,-v,t,rm}; $t -rf /x; done",
+		`for t in echo; do printf -v \t rm; $t -rf /x; done`,
+		`for t in echo; do printf -v $'\x74' rm; $t -rf /x; done`,
+		`for t in echo; do print\f -v t rm; $t -rf /x; done`,
+		`for t in echo; do p\rintf -v t rm; $t -rf /x; done`,
+		"for _ in echo; do true rm; $_ -rf /x; done",
+		"x='t=123100002030'; for t in +%s; do ((x)); date $t; done",
+		"for tool in date uptime; do $tool; done",
+		"for f in a.tar b.tar; do printf '%s\\n' \"$f\"; tar -tf \"$f\"; done",
+		"for t in printf; do $t -v t rm; $t -rf /x; done",
+		"for t in echo; do printf {-v,t,rm}; $t -rf /x; done",
+		"for t in +%s; do printf '1%n' t; date ${t}0101000; done",
+		"for t in +%s; do echo {t}>/dev/null; date ${t}101000; done",
 	} {
 		if err := shell.ReadOnly(shell.Sh, command); err == nil {
 			t.Errorf("%q = nil, want it refused", command)
@@ -407,6 +480,7 @@ func TestSedPrintScriptsPass(t *testing.T) {
 		"sed -n --expression '/error/p' --expression '$p' app.log",
 		"sed -n '1p;$p' app.log",
 		"sed -n '/start/,/end/p' app.log",
+		"sed --version",
 	} {
 		if err := shell.ReadOnly(shell.Sh, command); err != nil {
 			t.Errorf("%q = %v, want read-only", command, err)
@@ -416,6 +490,7 @@ func TestSedPrintScriptsPass(t *testing.T) {
 		"sed -i 's/a/b/' file",
 		"sed -n '1p;w out' app.log",
 		"sed -n -e 's/a/b/' app.log",
+		"sed --version 's/a/b/w out' file",
 	} {
 		if err := shell.ReadOnly(shell.Sh, command); err == nil {
 			t.Errorf("%q = nil, want it refused", command)
@@ -434,6 +509,9 @@ func TestAwkValuesAndOperatorsPass(t *testing.T) {
 		"awk '{ if ($1 > 10) print $2 }' app.log",
 		"awk '{print /a|b/}' f",
 		"awk '1\n/x/' f",
+		"awk 'NR>=29 && NR<=174' app.log",
+		"awk 'NR>=29 && NR<=174 {print $1}' app.log",
+		"awk 'NR >= 29 && NR <= 174 {print}' app.log",
 	} {
 		if err := shell.ReadOnly(shell.Sh, command); err != nil {
 			t.Errorf("%q = %v, want read-only", command, err)
@@ -614,6 +692,302 @@ func TestProgramsListsWhatACommandRuns(t *testing.T) {
 	} {
 		if got := shell.Programs(tc.dialect, tc.command); !slices.Equal(got, tc.want) {
 			t.Errorf("Programs(%q) = %v, want %v", tc.command, got, tc.want)
+		}
+	}
+}
+
+func TestCommandReadsOnlyProgramLocations(t *testing.T) {
+	for _, command := range []string{
+		"command -v zstd python3",
+		"command -V ls",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"command",
+		"command rm -rf /tmp/x",
+		"command -p rm -rf /tmp/x",
+		"command --version",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestZstdReadsOnlyDecompressedStdoutListsTestsOrVersion(t *testing.T) {
+	for _, command := range []string{
+		"zstd -dc archive.zst",
+		"zstd -d -c archive.zst",
+		"zstd -dcf archive.zst",
+		"zstd --decompress --stdout archive.zst",
+		"tail -c +13 archive.zst | zstd -dc",
+		"zstd -l archive.zst",
+		"zstd --list archive.zst",
+		"zstd -t archive.zst",
+		"zstd --test archive.zst",
+		"zstd --version",
+		"zstdcat archive.zst",
+		"zstdcat -f archive.zst",
+		"unzstd -c archive.zst",
+		"unzstd --stdout archive.zst",
+		"unzstd -t archive.zst",
+		"unzstd --version",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"zstd archive.zst",
+		"zstd -c archive.zst",
+		"zstd -d archive.zst",
+		"zstd -df archive.zst",
+		"zstd -d -o out archive.zst",
+		"zstd --output-dir=out archive.zst",
+		"zstd --rm archive.zst",
+		"zstd -dc --output out archive.zst",
+		"zstd -19 archive.zst",
+		"zstd --decompress=archive.zst",
+		"zstdcat -o out archive.zst",
+		"unzstd archive.zst",
+		"unzstd -d archive.zst",
+		"unzstd -o out archive.zst",
+		"zstd -t -d archive.zst",
+		"zstd -td archive.zst",
+		"unzstd -l -d archive.zst",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestTarOnlyListsExtractsToStdoutOrShowsVersion(t *testing.T) {
+	for _, command := range []string{
+		"tar -tz",
+		"tar tz",
+		"tar -tzf archive.tar",
+		"tar tzf archive.tar",
+		"tar -xzO member",
+		"tar xzO member",
+		"tar xfO archive.tar",
+		"tar -xOf archive.tar member",
+		"tar -tf -",
+		"tar --list --file archive.tar",
+		"tar --list --file=archive.tar",
+		"tar --extract --to-stdout --file=archive.tar member",
+		"tar --version",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"tar -xf archive.tar",
+		"tar xzf archive.tar",
+		"tar -xzf archive.tar",
+		"tar -cf archive.tar file",
+		"tar -czf archive.tar file",
+		"tar -x -f archive.tar member",
+		"tar --extract --file=archive.tar member",
+		"tar --to-stdout --file=archive.tar member",
+		"tar -f archive.tar",
+		"tar -xO --to-command=sh -f archive.tar",
+		"tar -xO --to-command sh -f archive.tar",
+		"tar -xO --to-c=sh -f archive.tar",
+		"tar -xO --use-compress-program=sh -f archive.tar",
+		"tar -xO --use-compress-prog=sh -f archive.tar",
+		"tar -xO -I sh -f archive.tar",
+		"tar -xO -F sh -f archive.tar",
+		"tar -xO --checkpoint-action=exec=sh -f archive.tar",
+		"tar -xO --checkpoint-a=exec=sh -f archive.tar",
+		"tar --checkpoint-action=exec=sh -tf archive.tar",
+		"tar -xO --info-script=sh -f archive.tar",
+		"tar -xO --index-file=/tmp/out -f archive.tar",
+		"tar -xO --new-volume-script=sh -f archive.tar",
+		"tar -xO --rsh-command=sh -f archive.tar",
+		"tar -xO --remove-files -f archive.tar",
+		"tar -xO --unknown -f archive.tar",
+		"tar tfI archive.tar sh",
+		"tar tfF archive.tar sh",
+		"tar -tf host:archive.tar",
+		"tar tf host:archive.tar",
+		"tar --list --file=host:archive.tar",
+		"tar --list --file host:archive.tar",
+		"tar -tfhost:archive.tar",
+		`for x in :a.tar; do tar -tf "host$x"; done`,
+		"X=$(echo --index-file=/tmp/out); tar -tf -- $X",
+		"X=$(echo --index-file=/tmp/out); tar tf -- $X",
+		"X=$(echo --index-file=/tmp/out); tar -t --file -- $X",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestDpkgOnlyRunsQueries(t *testing.T) {
+	for _, command := range []string{
+		"dpkg -l",
+		"dpkg -l nginx",
+		"dpkg --list",
+		"dpkg -L nginx",
+		"dpkg -s nginx",
+		"dpkg -S /bin/ls",
+		"dpkg -p nginx",
+		"dpkg -I pkg.deb",
+		"dpkg -c pkg.deb",
+		"dpkg --get-selections",
+		"dpkg --version",
+		"dpkg --no-pager -l",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"dpkg",
+		"dpkg nginx",
+		"dpkg -i pkg.deb",
+		"dpkg -r nginx",
+		"dpkg -P nginx",
+		"dpkg --purge nginx",
+		"dpkg --unpack pkg.deb",
+		"dpkg --configure -a",
+		"dpkg --set-selections",
+		"dpkg --remove nginx",
+		"dpkg --install pkg.deb",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestDateAcceptsInputValuesAndRefusesClockChanges(t *testing.T) {
+	for _, command := range []string{
+		"date",
+		"date -u",
+		"date -uR",
+		"date -u +%Y-%m-%d",
+		"date -u -d @1797361592",
+		"date -ud @0",
+		"date -d '1 hour ago' +%s",
+		"date --date=@1797361592",
+		"date --date @1797361592 +%s",
+		"date -r /etc/hosts +%s",
+		"date -r 1797361592",
+		"date --reference=/etc/hosts +%s",
+		"date -v+1d +%s",
+		"date -Iseconds",
+		"date --iso-8601=seconds",
+		"date --version",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"date 010100002030",
+		"date -s @0",
+		"date -s@0",
+		"date -us @0",
+		"date --set @0",
+		"date --set=@0",
+		"date --se @0",
+		"date -u 010100002030",
+		"date -- 010100002030",
+		"date --bogus",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestProxmoxBackupManagerReadsVersionAndTaskList(t *testing.T) {
+	for _, command := range []string{
+		"proxmox-backup-manager version",
+		"proxmox-backup-manager task list",
+		"proxmox-backup-manager task list --all",
+		"proxmox-backup-manager task list --all --limit 500",
+		"proxmox-backup-manager task list --limit 30",
+		"proxmox-backup-manager task list --limit=30",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"proxmox-backup-manager",
+		"proxmox-backup-manager versions",
+		"proxmox-backup-manager version --all",
+		"proxmox-backup-manager task stop x",
+		"proxmox-backup-manager task status x",
+		"proxmox-backup-manager datastore destroy phoenix",
+		"proxmox-backup-manager datastore show phoenix",
+		"proxmox-backup-manager task list --limit",
+		"proxmox-backup-manager task list --unknown",
+		"proxmox-backup-manager task list extra",
+		"proxmox-backup-manager task list --all=1",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
+		}
+	}
+}
+
+func TestProxmoxBackupDebugReadsInspectAndAPIGet(t *testing.T) {
+	for _, command := range []string{
+		"proxmox-backup-debug --version",
+		"proxmox-backup-debug -V",
+		"proxmox-backup-debug --help",
+		"proxmox-backup-debug help",
+		"proxmox-backup-debug inspect file /phoenix/ns/x/index.json.blob",
+		"proxmox-backup-debug inspect file /phoenix/ns/x/index.json.blob --output-format json",
+		"proxmox-backup-debug inspect file /phoenix/ns/x/index.json.blob --output-format json-pretty",
+		"proxmox-backup-debug inspect file --output-format=json /phoenix/ns/x/index.json.blob",
+		"proxmox-backup-debug inspect file --keyfile /etc/pbs/keyfile /phoenix/ns/x/index.json.blob",
+		"proxmox-backup-debug inspect file --decode - /phoenix/ns/x/index.json.blob",
+		"proxmox-backup-debug inspect file --decode=- /phoenix/ns/x/index.json.blob",
+		"proxmox-backup-debug inspect chunk /phoenix/ns/x/chunk",
+		"proxmox-backup-debug inspect device /dev/sda",
+		"proxmox-backup-debug api get /nodes/localhost/status",
+		"proxmox-backup-debug api get --output-format json /nodes/localhost/status",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
+		}
+	}
+	for _, command := range []string{
+		"proxmox-backup-debug",
+		"proxmox-backup-debug run /x",
+		"proxmox-backup-debug inspect",
+		"proxmox-backup-debug inspect list /path",
+		"proxmox-backup-debug inspect file",
+		"proxmox-backup-debug inspect file /phoenix/ns/a /phoenix/ns/b",
+		"proxmox-backup-debug inspect file --decode /tmp/out /phoenix/ns/x/index.json.blob",
+		"proxmox-backup-debug inspect file --decode=/tmp/out /phoenix/ns/x/index.json.blob",
+		"proxmox-backup-debug inspect file --decode",
+		"proxmox-backup-debug inspect file --output-format xml /phoenix/ns/x/index.json.blob",
+		"proxmox-backup-debug inspect file --unknown /phoenix/ns/x/index.json.blob",
+		"proxmox-backup-debug inspect file --keyfile --decode /path",
+		"proxmox-backup-debug inspect chunk --decode /tmp/out /path",
+		"proxmox-backup-debug inspect chunk /a /b",
+		"proxmox-backup-debug inspect device --output-format json /dev/sda",
+		"proxmox-backup-debug api create /nodes/x",
+		"proxmox-backup-debug api delete /nodes/x",
+		"proxmox-backup-debug api post /x",
+		"proxmox-backup-debug api get /x /y",
+		"proxmox-backup-debug api get --data x /x",
+		"proxmox-backup-debug api get /x --output-format xml",
+		"proxmox-backup-debug api get",
+	} {
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
 		}
 	}
 }
