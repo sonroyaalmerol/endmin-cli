@@ -143,6 +143,21 @@ func TestGoGitAnswersAsGitDoes(t *testing.T) {
 	if err != nil || !strings.Contains(show, "feat: first") || !strings.Contains(show, "a.txt") {
 		t.Errorf("show = %q, %v", show, err)
 	}
+
+	rc1, errA := cli.ResolveCommit(ctx, "HEAD")
+	rc2, errB := gogit.ResolveCommit(ctx, "HEAD")
+	same(t, "resolve commit", rc1, rc2, errA, errB)
+	if _, err := cli.ResolveCommit(ctx, "HEAD:a.txt"); err == nil {
+		t.Error("ResolveCommit accepted a path")
+	}
+	if _, err := gogit.ResolveCommit(ctx, "HEAD:a.txt"); err == nil {
+		t.Error("go-git ResolveCommit accepted a path")
+	}
+
+	head1, st1, errA := cli.ShowStat(ctx, "HEAD")
+	head2, st2, errB := gogit.ShowStat(ctx, "HEAD")
+	same(t, "show stat header", head1, head2, errA, errB)
+	same(t, "show stat files", st1, st2, errA, errB)
 }
 
 // Commit commits the files it names and nothing else that is staged, in

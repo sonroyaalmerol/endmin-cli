@@ -950,11 +950,18 @@ func scoutGitAllow(cwd string, inputs scoutInputs) func(string) bool {
 	if err != nil {
 		root = cwd
 	}
+	ignored := ignore.New(root)
+	var mu sync.Mutex
 	return func(path string) bool {
 		if !SourcePath(path) && !inputs.changed[path] {
 			return false
 		}
-		return inputs.changed[path] || !ignore.New(root).Ignored(path, false)
+		if inputs.changed[path] {
+			return true
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return !ignored.Ignored(path, false)
 	}
 }
 

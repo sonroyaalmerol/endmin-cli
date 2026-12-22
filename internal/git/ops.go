@@ -11,6 +11,15 @@ import (
 	"strings"
 )
 
+const (
+	literalPathspecs = "--literal-pathspecs"
+	revParse         = "rev-parse"
+	quietFlag        = "--quiet"
+	cachedFlag       = "--cached"
+	showCmd          = "show"
+	noColorFlag      = "--no-color"
+)
+
 // Entry is one file of git status: X is its state in the index, Y in the
 // working tree, as git status --porcelain writes them; From is where a
 // renamed file came from.
@@ -59,7 +68,7 @@ func (g *Git) Toplevel(ctx context.Context) (string, error) {
 	if !g.cli {
 		return g.goToplevel()
 	}
-	out, err := g.text(ctx, "rev-parse", "--show-toplevel")
+	out, err := g.text(ctx, revParse, "--show-toplevel")
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNoRepository, err)
 	}
@@ -72,11 +81,11 @@ func (g *Git) CommonDir(ctx context.Context) (string, error) {
 	if !g.cli {
 		return g.goCommonDir()
 	}
-	if out, err := g.text(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil && filepath.IsAbs(firstLine(out)) {
+	if out, err := g.text(ctx, revParse, "--path-format=absolute", "--git-common-dir"); err == nil && filepath.IsAbs(firstLine(out)) {
 		return filepath.Clean(firstLine(out)), nil
 	}
 	// git before 2.31 knows no --path-format and answers from Dir.
-	out, err := g.text(ctx, "rev-parse", "--git-common-dir")
+	out, err := g.text(ctx, revParse, "--git-common-dir")
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNoRepository, err)
 	}
@@ -113,7 +122,17 @@ func (g *Git) Head(ctx context.Context) (string, error) {
 	if !g.cli {
 		return g.goHead()
 	}
-	return g.text(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	return g.text(ctx, revParse, "--verify", "HEAD^{commit}")
+}
+
+func (g *Git) ResolveCommit(ctx context.Context, rev string) (string, error) {
+	if rev == "" || strings.HasPrefix(rev, "-") || strings.Contains(rev, ":") {
+		return "", fmt.Errorf("git: %q is not a commit", rev)
+	}
+	if !g.cli {
+		return g.goResolveCommit(rev)
+	}
+	return g.text(ctx, revParse, "--verify", quietFlag, rev+"^{commit}")
 }
 
 // Branch is the name of the branch HEAD is on, or HEAD when it is on none.
@@ -121,7 +140,7 @@ func (g *Git) Branch(ctx context.Context) (string, error) {
 	if !g.cli {
 		return g.goBranch()
 	}
-	return g.text(ctx, "rev-parse", "--abbrev-ref", "HEAD")
+	return g.text(ctx, revParse, "--abbrev-ref", "HEAD")
 }
 
 // Status is every file that differs from HEAD or is not tracked, within
@@ -156,7 +175,7 @@ func (g *Git) Untracked(ctx context.Context, paths ...string) ([]string, error) 
 	if !g.cli {
 		return g.goUntracked(paths)
 	}
-	out, err := g.run(ctx, append([]string{"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--"}, paths...)...)
+	out, err := g.run(ctx, append([]string{literalPathspecs, "ls-files", "--others", "--exclude-standard", "-z", "--"}, paths...)...)
 	return split(out), err
 }
 
@@ -165,7 +184,7 @@ func (g *Git) Files(ctx context.Context) ([]string, error) {
 	if !g.cli {
 		return g.goFiles()
 	}
-	out, err := g.run(ctx, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+	out, err := g.run(ctx, "ls-files", cachedFlag, "--others", "--exclude-standard", "-z")
 	return split(out), err
 }
 
@@ -174,7 +193,7 @@ func (g *Git) Diff(ctx context.Context, opts DiffOptions) (string, error) {
 	if !g.cli {
 		return g.goDiff(opts)
 	}
-	out, err := g.run(ctx, diffArgs(opts, "--no-color")...)
+	out, err := g.run(ctx, diffArgs(opts, noColorFlag)...)
 	return string(out), err
 }
 
@@ -187,6 +206,10 @@ func (g *Git) DiffStat(ctx context.Context, opts DiffOptions) ([]FileStat, error
 	if err != nil {
 		return nil, err
 	}
+	return parseNumstat(out), nil
+}
+
+func parseNumstat(out []byte) []FileStat {
 	var stats []FileStat
 	for _, record := range split(out) {
 		fields := strings.SplitN(record, "\t", 3)
@@ -197,13 +220,13 @@ func (g *Git) DiffStat(ctx context.Context, opts DiffOptions) ([]FileStat, error
 		deleted, delErr := strconv.Atoi(fields[1])
 		stats = append(stats, FileStat{Path: fields[2], Added: added, Deleted: deleted, Binary: addErr != nil || delErr != nil})
 	}
-	return stats, nil
+	return stats
 }
 
 func diffArgs(opts DiffOptions, extra ...string) []string {
-	args := append([]string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames"}, extra...)
+	args := append([]string{literalPathspecs, "diff", "--no-ext-diff", "--no-textconv", "--no-renames"}, extra...)
 	if opts.Cached {
-		args = append(args, "--cached")
+		args = append(args, cachedFlag)
 	}
 	if opts.Relative {
 		args = append(args, "--relative")
@@ -249,12 +272,34 @@ func (g *Git) Show(ctx context.Context, ref string, stat bool, paths ...string) 
 	if !g.cli {
 		return g.goShow(ref, stat, paths)
 	}
-	args := []string{"--literal-pathspecs", "show", "--no-ext-diff", "--no-textconv", "--no-color"}
+	args := []string{literalPathspecs, showCmd, "--no-ext-diff", "--no-textconv", noColorFlag}
 	if stat {
 		args = append(args, "--stat")
 	}
 	out, err := g.run(ctx, append(append(args, ref, "--"), paths...)...)
 	return string(out), err
+}
+
+func (g *Git) ShowStat(ctx context.Context, ref string, paths ...string) (string, []FileStat, error) {
+	if ref == "" {
+		ref = "HEAD"
+	}
+	if !g.cli {
+		return g.goShowStat(ref, paths)
+	}
+	header, err := g.run(ctx, append([]string{literalPathspecs, showCmd, "--no-patch", noColorFlag, ref, "--"}, paths...)...)
+	if err != nil {
+		return "", nil, err
+	}
+	out, err := g.run(ctx, append([]string{literalPathspecs, showCmd, "--numstat", "-z", "--format=", "--no-renames", ref, "--"}, paths...)...)
+	if err != nil {
+		return "", nil, err
+	}
+	text := strings.TrimRight(string(header), "\n")
+	if text != "" {
+		text += "\n\n"
+	}
+	return text, parseNumstat(out), nil
 }
 
 // FileAt is a file, by its path from Dir, as the commit rev has it.
@@ -265,7 +310,7 @@ func (g *Git) FileAt(ctx context.Context, rev, name string) ([]byte, error) {
 	if !g.cli {
 		return g.goFileAt(rev, name)
 	}
-	return g.run(ctx, "show", rev+":./"+filepath.ToSlash(name))
+	return g.run(ctx, showCmd, rev+":./"+filepath.ToSlash(name))
 }
 
 // Add stages paths as they are in the working tree, gone ones included.
@@ -284,14 +329,14 @@ func (g *Git) Add(ctx context.Context, paths ...string) error {
 		}
 	}
 	if len(gone) > 0 {
-		if _, err := g.run(ctx, append([]string{"--literal-pathspecs", "rm", "--cached", "--quiet", "--ignore-unmatch", "--"}, gone...)...); err != nil {
+		if _, err := g.run(ctx, append([]string{literalPathspecs, "rm", cachedFlag, quietFlag, "--ignore-unmatch", "--"}, gone...)...); err != nil {
 			return err
 		}
 	}
 	if len(present) == 0 {
 		return nil
 	}
-	_, err := g.run(ctx, append([]string{"--literal-pathspecs", "add", "--all", "--"}, present...)...)
+	_, err := g.run(ctx, append([]string{literalPathspecs, "add", "--all", "--"}, present...)...)
 	return err
 }
 
@@ -304,7 +349,7 @@ func (g *Git) Commit(ctx context.Context, message string, paths ...string) (stri
 	if err := g.Add(ctx, paths...); err != nil {
 		return "", err
 	}
-	args := append([]string{"--literal-pathspecs", "commit", "--quiet", "--no-verify", "--message", message, "--"}, paths...)
+	args := append([]string{literalPathspecs, "commit", quietFlag, "--no-verify", "--message", message, "--"}, paths...)
 	if !g.Named(ctx) {
 		args = append([]string{"-c", "user.name=" + UnnamedAuthor, "-c", "user.email=" + unnamedEmail}, args...)
 	}
@@ -335,7 +380,7 @@ func (g *Git) Init(ctx context.Context) error {
 	if !g.cli {
 		return g.goInit()
 	}
-	_, err := g.run(ctx, "init", "--quiet")
+	_, err := g.run(ctx, "init", quietFlag)
 	return err
 }
 

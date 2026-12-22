@@ -57,6 +57,9 @@ const (
 	defaultGitRef      = "HEAD"
 	maxGitLogLimit     = 200
 	maxCheckFailLines  = 200
+	gitOldSide         = "a/"
+	gitNewSide         = "b/"
+	gitSideSep         = " b/"
 
 	maxGrepFileBytes = 1 << 20
 	maxListingLines  = 2000
@@ -64,8 +67,10 @@ const (
 )
 
 var (
-	ErrMountReadOnly  = errors.New("toolloop: the workflow store is read-only for this tool; use workflow_read / workflow_ls / workflow_grep")
-	ErrGitInspectPath = errors.New("toolloop: that path is outside the paths git_inspect can read")
+	ErrMountReadOnly    = errors.New("toolloop: the workflow store is read-only for this tool; use workflow_read / workflow_ls / workflow_grep")
+	ErrGitInspectPath   = errors.New("toolloop: that path is outside the paths git_inspect can read")
+	errGitInspectRef    = errors.New("ref must name a commit, not an option")
+	errGitInspectAction = errors.New("unknown action")
 )
 
 type Mount struct {
@@ -791,7 +796,7 @@ func GitInspectTool(root string, env []string, allow func(string) bool) Tool {
 			if err := DecodeArgs(raw, &args); err != nil {
 				return "", err
 			}
-			out, err := gitInspectAllowed(ctx, git.Open(root, git.WithEnv(env)), args, allow)
+			out, err := gitInspect(ctx, git.Open(root, git.WithEnv(env)), args, allow)
 			if err != nil {
 				return "", err
 			}
@@ -807,17 +812,18 @@ func GitInspectTool(root string, env []string, allow func(string) bool) Tool {
 	}
 }
 
-func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs) (string, error) {
-	return gitInspectAllowed(ctx, g, args, nil)
-}
-
-func gitInspectAllowed(ctx context.Context, g *git.Git, args gitInspectArgs, allow func(string) bool) (string, error) {
+func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs, allow func(string) bool) (string, error) {
 	ref := strings.TrimSpace(args.Ref)
 	if strings.HasPrefix(ref, "-") {
-		return "", errors.New("ref must name a commit, not an option")
+		return "", errGitInspectRef
 	}
 	switch args.Action {
 	case "file", "tree":
+		if allow != nil {
+			if err := checkGitCommitRefs(ctx, g, ref); err != nil {
+				return "", err
+			}
+		}
 		if strings.Contains(ref, ":") {
 			return "", errors.New("use ref for the commit and paths for file names")
 		}
@@ -896,6 +902,9 @@ func gitInspectAllowed(ctx context.Context, g *git.Git, args gitInspectArgs, all
 		return git.StatusText(branch, entries), err
 	case "diff":
 		if allow != nil {
+			if err := checkGitCommitRefs(ctx, g, ref); err != nil {
+				return "", err
+			}
 			if err := checkGitPathAllow(ctx, g, ref, args.Paths, allow); err != nil {
 				return "", err
 			}
@@ -936,22 +945,60 @@ func gitInspectAllowed(ctx context.Context, g *git.Git, args gitInspectArgs, all
 		return b.String(), err
 	case "show":
 		if allow != nil {
+			if err := checkGitCommitRefs(ctx, g, ref); err != nil {
+				return "", err
+			}
 			if err := checkGitPathAllow(ctx, g, ref, args.Paths, allow); err != nil {
 				return "", err
 			}
 		}
 		stat := args.Stat || len(args.Paths) == 0
+		if allow != nil && stat {
+			header, stats, err := g.ShowStat(ctx, cmp.Or(ref, defaultGitRef), args.Paths...)
+			if err != nil {
+				return "", err
+			}
+			filtered := stats[:0]
+			for _, stat := range stats {
+				if allow(stat.Path) {
+					filtered = append(filtered, stat)
+				}
+			}
+			return header + git.StatText(filtered), nil
+		}
 		out, err := g.Show(ctx, cmp.Or(ref, defaultGitRef), stat, args.Paths...)
 		if allow != nil {
-			if stat {
-				out = filterGitStat(out, allow)
-			} else {
-				out = filterGitPatch(out, allow)
-			}
+			out = filterGitPatch(out, allow)
 		}
 		return out, err
 	}
-	return "", fmt.Errorf("unknown action %q: use status, diff, log, show, file or tree", args.Action)
+	return "", fmt.Errorf("%w %q: use status, diff, log, show, file or tree", errGitInspectAction, args.Action)
+}
+
+func checkGitCommitRefs(ctx context.Context, g *git.Git, ref string) error {
+	ref = cmp.Or(ref, defaultGitRef)
+	if strings.Contains(ref, ":") {
+		return fmt.Errorf("%w: ref %q must name a commit", ErrGitInspectPath, ref)
+	}
+	parts := []string{ref}
+	if left, right, ok := cutGitRange(ref); ok {
+		parts = []string{cmp.Or(left, defaultGitRef), cmp.Or(right, defaultGitRef)}
+	}
+	for _, part := range parts {
+		if _, err := g.ResolveCommit(ctx, part); err != nil {
+			return fmt.Errorf("%w: ref %q: %w", ErrGitInspectPath, part, err)
+		}
+	}
+	return nil
+}
+
+func cutGitRange(ref string) (string, string, bool) {
+	for _, sep := range []string{"...", ".."} {
+		if left, right, ok := strings.Cut(ref, sep); ok {
+			return left, right, true
+		}
+	}
+	return "", "", false
 }
 
 func checkGitPathAllow(ctx context.Context, g *git.Git, ref string, paths []string, allow func(string) bool) error {
@@ -988,29 +1035,57 @@ func gitPathIsDir(ctx context.Context, g *git.Git, ref, path string) bool {
 func filterGitPatch(out string, allow func(string) bool) string {
 	var b base.TextBuffer
 	var section base.TextBuffer
-	inSection, hasPath, reject := false, false, false
+	inSection, inHunk, hasPath, reject := false, false, false, false
 	flush := func() {
 		if inSection && hasPath && !reject {
 			b.Add(section.String())
 		}
 		section = base.TextBuffer{}
-		inSection, hasPath, reject = false, false, false
+		inSection, inHunk, hasPath, reject = false, false, false, false
 	}
-	addPath := func(raw, prefix string) {
-		raw = strings.TrimRight(raw, "\r\n")
-		if raw == "/dev/null" {
+	checkPath := func(path string) {
+		if path == "/dev/null" {
 			return
 		}
 		hasPath = true
-		if !allow(strings.TrimPrefix(raw, prefix)) {
+		if !allow(path) {
 			reject = true
 		}
 	}
+	addPath := func(raw, prefix string) {
+		raw = strings.TrimRight(raw, "\r\n")
+		raw = strings.TrimSuffix(raw, "\t")
+		path, ok := unquoteGitPath(raw)
+		if !ok {
+			hasPath, reject = true, true
+			return
+		}
+		checkPath(strings.TrimPrefix(path, prefix))
+	}
+	start := func(line string) {
+		flush()
+		inSection = true
+		section.Add(line)
+	}
 	for line := range strings.Lines(out) {
-		if strings.HasPrefix(line, "diff --git ") {
-			flush()
-			inSection = true
-			section.Add(line)
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			start(line)
+			left, right, ok := splitDiffGitPaths(strings.TrimRight(line[len("diff --git "):], "\r\n"))
+			if !ok || !strings.HasPrefix(left, gitOldSide) || !strings.HasPrefix(right, gitNewSide) {
+				reject = true
+				continue
+			}
+			checkPath(strings.TrimPrefix(left, gitOldSide))
+			checkPath(strings.TrimPrefix(right, gitNewSide))
+			continue
+		case strings.HasPrefix(line, "diff --cc "):
+			start(line)
+			addPath(strings.TrimRight(line[len("diff --cc "):], "\r\n"), "")
+			continue
+		case strings.HasPrefix(line, "diff --combined "):
+			start(line)
+			addPath(strings.TrimRight(line[len("diff --combined "):], "\r\n"), "")
 			continue
 		}
 		if !inSection {
@@ -1018,11 +1093,16 @@ func filterGitPatch(out string, allow func(string) bool) string {
 			continue
 		}
 		section.Add(line)
+		if inHunk {
+			continue
+		}
 		switch {
+		case strings.HasPrefix(line, "@@ "), strings.HasPrefix(line, "@@@ "):
+			inHunk = true
 		case strings.HasPrefix(line, "--- "):
-			addPath(line[len("--- "):], "a/")
+			addPath(line[len("--- "):], gitOldSide)
 		case strings.HasPrefix(line, "+++ "):
-			addPath(line[len("+++ "):], "b/")
+			addPath(line[len("+++ "):], gitNewSide)
 		case strings.HasPrefix(line, "rename from "):
 			addPath(line[len("rename from "):], "")
 		case strings.HasPrefix(line, "rename to "):
@@ -1033,32 +1113,81 @@ func filterGitPatch(out string, allow func(string) bool) string {
 	return b.String()
 }
 
-func filterGitStat(out string, allow func(string) bool) string {
-	var b base.TextBuffer
-	for line := range strings.Lines(out) {
-		trimmed := strings.TrimRight(line, "\r\n")
-		if strings.HasPrefix(trimmed, " ") && !strings.HasPrefix(trimmed, "    ") {
-			if path, _, ok := strings.Cut(trimmed, " | "); ok {
-				if allow(strings.TrimSpace(path)) {
-					b.Add(line)
-				}
-				continue
-			}
-			if isGitStatSummary(trimmed) {
-				continue
-			}
-		}
-		b.Add(line)
+func unquoteGitPath(raw string) (string, bool) {
+	if !strings.HasPrefix(raw, `"`) {
+		return raw, true
 	}
-	return b.String()
+	value, tail, ok := cutGitQuoted(raw)
+	if !ok || tail != "" {
+		return "", false
+	}
+	return value, true
 }
 
-func isGitStatSummary(line string) bool {
-	var count int
-	if _, err := fmt.Sscanf(strings.TrimSpace(line), "%d file", &count); err != nil {
-		return false
+func cutGitQuoted(raw string) (string, string, bool) {
+	for i := 1; i < len(raw); i++ {
+		switch raw[i] {
+		case '\\':
+			i++
+		case '"':
+			value, err := strconv.Unquote(raw[:i+1])
+			if err != nil {
+				return "", "", false
+			}
+			return value, raw[i+1:], true
+		}
 	}
-	return strings.Contains(line, "changed")
+	return "", "", false
+}
+
+func splitDiffGitPaths(rest string) (string, string, bool) {
+	if strings.HasPrefix(rest, `"`) {
+		left, tail, ok := cutGitQuoted(rest)
+		if !ok || !strings.HasPrefix(tail, " ") {
+			return "", "", false
+		}
+		right := strings.TrimPrefix(tail, " ")
+		if strings.HasPrefix(right, `"`) {
+			value, remainder, ok := cutGitQuoted(right)
+			if !ok || remainder != "" {
+				return "", "", false
+			}
+			right = value
+		}
+		if right == "" {
+			return "", "", false
+		}
+		return left, right, true
+	}
+	first, matches := -1, 0
+	for offset := 0; offset < len(rest); {
+		i := strings.Index(rest[offset:], gitSideSep)
+		if i < 0 {
+			break
+		}
+		i += offset
+		left, right := rest[:i], rest[i+1:]
+		if strings.HasPrefix(left, gitOldSide) && strings.HasPrefix(right, gitNewSide) {
+			if first < 0 {
+				first = i
+			}
+			matches++
+			if left[2:] == right[2:] {
+				return left, right, true
+			}
+		}
+		offset = i + 1
+	}
+	if matches == 1 {
+		return rest[:first], rest[first+1:], true
+	}
+	if i := strings.Index(rest, ` "`); i > 0 && strings.HasPrefix(rest[i+1:], `"`+gitNewSide) {
+		right, tail, ok := cutGitQuoted(rest[i+1:])
+		if ok && tail == "" {
+			return rest[:i], right, true
+		}
+	}
+	return "", "", false
 }
 
 func projectCheckTool(w workspace) Tool {

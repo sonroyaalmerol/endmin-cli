@@ -136,6 +136,21 @@ func (g *Git) goHead() (string, error) {
 	return head.Hash().String(), nil
 }
 
+func (g *Git) goResolveCommit(rev string) (string, error) {
+	repo, _, err := g.repo()
+	if err != nil {
+		return "", err
+	}
+	hash, err := repo.ResolveRevision(plumbing.Revision(rev))
+	if err != nil {
+		return "", err
+	}
+	if _, err := repo.CommitObject(*hash); err != nil {
+		return "", err
+	}
+	return hash.String(), nil
+}
+
 func (g *Git) goBranch() (string, error) {
 	repo, _, err := g.repo()
 	if err != nil {
@@ -527,41 +542,12 @@ func (g *Git) goShow(ref string, stat bool, paths []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	hash, err := repo.ResolveRevision(plumbing.Revision(ref))
-	if err != nil {
-		return "", err
-	}
-	commit, err := repo.CommitObject(*hash)
-	if err != nil {
-		return "", err
-	}
-	tree, err := commit.Tree()
-	if err != nil {
-		return "", err
-	}
-	var parentTree *object.Tree
-	if parent, err := commit.Parent(0); err == nil {
-		if parentTree, err = parent.Tree(); err != nil {
-			return "", err
-		}
-	}
-	from, err := treeSide(repo, parentTree)
-	if err != nil {
-		return "", err
-	}
-	to, err := treeSide(repo, tree)
-	if err != nil {
-		return "", err
-	}
-	patches, err := diffSides(from, to, g.rooted(root, paths))
+	commit, patches, err := g.showPatches(repo, root, ref, paths)
 	if err != nil {
 		return "", err
 	}
 	var b base.TextBuffer
-	b.Addf("commit %s\nAuthor: %s <%s>\nDate:   %s\n\n", commit.Hash, commit.Author.Name, commit.Author.Email, commit.Author.When.Format("Mon Jan 2 15:04:05 2006 -0700"))
-	for line := range strings.SplitSeq(strings.TrimRight(commit.Message, "\n"), "\n") {
-		b.Add("    ", line, "\n")
-	}
+	b.Add(showHeader(commit))
 	b.Add("\n")
 	if stat {
 		b.Add(StatText(stats(patches)))
@@ -570,6 +556,58 @@ func (g *Git) goShow(ref string, stat bool, paths []string) (string, error) {
 	text, err := encode(patches)
 	b.Add(text)
 	return b.String(), err
+}
+
+func (g *Git) goShowStat(ref string, paths []string) (string, []FileStat, error) {
+	repo, root, err := g.repo()
+	if err != nil {
+		return "", nil, err
+	}
+	commit, patches, err := g.showPatches(repo, root, ref, paths)
+	if err != nil {
+		return "", nil, err
+	}
+	return showHeader(commit) + "\n", stats(patches), nil
+}
+
+func (g *Git) showPatches(repo *gogit.Repository, root, ref string, paths []string) (*object.Commit, []filePatch, error) {
+	hash, err := repo.ResolveRevision(plumbing.Revision(ref))
+	if err != nil {
+		return nil, nil, err
+	}
+	commit, err := repo.CommitObject(*hash)
+	if err != nil {
+		return nil, nil, err
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return nil, nil, err
+	}
+	var parentTree *object.Tree
+	if parent, err := commit.Parent(0); err == nil {
+		if parentTree, err = parent.Tree(); err != nil {
+			return nil, nil, err
+		}
+	}
+	from, err := treeSide(repo, parentTree)
+	if err != nil {
+		return nil, nil, err
+	}
+	to, err := treeSide(repo, tree)
+	if err != nil {
+		return nil, nil, err
+	}
+	patches, err := diffSides(from, to, g.rooted(root, paths))
+	return commit, patches, err
+}
+
+func showHeader(commit *object.Commit) string {
+	var b base.TextBuffer
+	b.Addf("commit %s\nAuthor: %s <%s>\nDate:   %s\n\n", commit.Hash, commit.Author.Name, commit.Author.Email, commit.Author.When.Format("Mon Jan 2 15:04:05 2006 -0700"))
+	for line := range strings.SplitSeq(strings.TrimRight(commit.Message, "\n"), "\n") {
+		b.Add("    ", line, "\n")
+	}
+	return b.String()
 }
 
 func (g *Git) goFileAt(rev, name string) ([]byte, error) {

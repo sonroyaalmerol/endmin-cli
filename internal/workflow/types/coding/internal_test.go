@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -526,6 +527,55 @@ func TestScoutGitInspectRefusesPrivateFiles(t *testing.T) {
 	}
 	if _, err := tool.Run(t.Context(), json.RawMessage(`{"action":"status","paths":["secrets.json"]}`)); !errors.Is(err, toolloop.ErrGitInspectPath) {
 		t.Fatalf("status secrets.json = %v, want %v", err, toolloop.ErrGitInspectPath)
+	}
+}
+
+func TestScoutGitInspectRefusesNonCommitRefs(t *testing.T) {
+	testkit.RequireGit(t)
+	root := t.TempDir()
+	testkit.Git(t, root, "init", "-q")
+	wtWrite(t, root, ".gitignore", "ignored/\n")
+	wtWrite(t, root, "ignored/main.go", "package ignored\n")
+	wtWrite(t, root, "secrets.json", "{\"token\":\"s3cret\"}\n")
+	testkit.Git(t, root, "add", "-A")
+	testkit.Git(t, root, "add", "-f", "ignored/main.go")
+	testkit.Git(t, root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+	wtWrite(t, root, "ignored/main.go", "package changed\n")
+	wtWrite(t, root, "secrets.json", "{\"token\":\"rotated\"}\n")
+	blob := strings.TrimSpace(testkit.Git(t, root, "rev-parse", "HEAD:secrets.json"))
+	tool := scoutTool(t, scoutTools(root, map[string]bool{}, nil, scoutInputs{}), toolloop.GitInspectToolName)
+	for _, raw := range []string{
+		`{"action":"show","ref":"HEAD:secrets.json"}`,
+		`{"action":"show","ref":"` + blob + `"}`,
+		`{"action":"diff","ref":"HEAD:ignored"}`,
+		`{"action":"tree","ref":"` + blob + `"}`,
+	} {
+		if _, err := tool.Run(t.Context(), json.RawMessage(raw)); !errors.Is(err, toolloop.ErrGitInspectPath) {
+			t.Fatalf("%s = %v, want %v", raw, err, toolloop.ErrGitInspectPath)
+		}
+	}
+}
+
+func TestScoutGitAllowIsSafeForConcurrentCalls(t *testing.T) {
+	root := t.TempDir()
+	wtWrite(t, root, ".gitignore", "ignored.go\n")
+	wtWrite(t, root, "main.go", "package main\n")
+	allow := scoutGitAllow(root, scoutInputs{})
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				_ = allow("main.go")
+				_ = allow("ignored.go")
+				_ = allow("pkg/nested.go")
+			}
+		}()
+	}
+	wg.Wait()
+	if !allow("main.go") || allow("ignored.go") {
+		t.Fatalf("allow(main.go, ignored.go) = true, false; want main.go allowed and ignored.go refused")
 	}
 }
 

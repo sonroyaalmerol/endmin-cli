@@ -996,11 +996,11 @@ func TestSearchToolsReturnWalkErrors(t *testing.T) {
 
 func TestGitInspectRejectsOptionInjection(t *testing.T) {
 	g := git.Open(t.TempDir())
-	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "diff", Ref: "--output=/tmp/x"}); err == nil || !strings.Contains(err.Error(), "option") {
-		t.Fatalf("a ref that is an option was accepted: %v", err)
+	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "diff", Ref: "--output=/tmp/x"}, nil); !errors.Is(err, errGitInspectRef) {
+		t.Fatalf("a ref that is an option = %v, want %v", err, errGitInspectRef)
 	}
-	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "push"}); err == nil || !strings.Contains(err.Error(), "unknown action") {
-		t.Fatalf("an unknown action was accepted: %v", err)
+	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "push"}, nil); !errors.Is(err, errGitInspectAction) {
+		t.Fatalf("an unknown action = %v, want %v", err, errGitInspectAction)
 	}
 	if _, err := (projectcheck.Request{Runner: "go", Kind: "test", Packages: []string{"-exec=sh"}}).Argv(t.TempDir()); err == nil {
 		t.Fatal("a package that is a flag was accepted")
@@ -1348,6 +1348,109 @@ func TestGitInspectReadsCommittedTextAndTree(t *testing.T) {
 		if _, err := tool.Run(t.Context(), json.RawMessage(raw)); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
+	}
+}
+
+func TestFilterGitPatchDropsCombinedDiffOfPrivateFile(t *testing.T) {
+	out := strings.Join([]string{
+		"diff --cc secrets.json",
+		"index 1111111,2222222..0000000",
+		"--- a/secrets.json",
+		"+++ b/secrets.json",
+		"@@@ -1,1 -1,1 +1,3 @@@",
+		"++<<<<<<< HEAD",
+		" +token=one",
+		"++>>>>>>> side",
+		"diff --combined kept.go",
+		"index 3333333,4444444..0000000",
+		"--- a/kept.go",
+		"+++ b/kept.go",
+		"@@@ -1,1 -1,1 +1,3 @@@",
+		"++<<<<<<< HEAD",
+		" +package kept",
+		"++>>>>>>> side",
+		"",
+	}, "\n")
+	got := filterGitPatch(out, func(path string) bool { return path == "kept.go" })
+	if !strings.Contains(got, "kept.go") || strings.Contains(got, "secrets.json") || strings.Contains(got, "token=one") {
+		t.Fatalf("filtered combined diff = %q; want kept.go kept and secrets.json dropped", got)
+	}
+}
+
+func TestFilterGitPatchKeepsAllowedFileWhenHunkDeletesCommentLine(t *testing.T) {
+	out := strings.Join([]string{
+		"diff --git a/query.sql b/query.sql",
+		"index 1111111..2222222 100644",
+		"--- a/query.sql",
+		"+++ b/query.sql",
+		"@@ -1,2 +1 @@",
+		"--- comment",
+		" select 1;",
+		"",
+	}, "\n")
+	got := filterGitPatch(out, func(path string) bool { return path == "query.sql" })
+	if !strings.Contains(got, "select 1;") {
+		t.Fatalf("filtered diff = %q; want query.sql kept when a hunk deletes a -- comment line", got)
+	}
+}
+
+func TestFilterGitPatchKeepsAllowedPathsWithSpacesAndQuotes(t *testing.T) {
+	testkit.RequireGit(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q")
+	paths := []string{"my file.go", `weird "quote".go`}
+	for _, name := range paths {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testkit.Git(t, dir, "add", "-A")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+	for _, name := range paths {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("two\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allow := func(path string) bool { return slices.Contains(paths, path) }
+	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow)
+	if err != nil || strings.Count(out, "+two\n") != len(paths) {
+		t.Fatalf("filtered diff = %q, %v; want both quoted paths kept", out, err)
+	}
+}
+
+func TestFilterGitPatchFiltersHeaderlessSections(t *testing.T) {
+	out := strings.Join([]string{
+		"diff --git a/keep.bin b/keep.bin",
+		"index 1111111..2222222 100644",
+		"Binary files a/keep.bin and b/keep.bin differ",
+		"diff --git a/secret.bin b/secret.bin",
+		"index 3333333..4444444 100644",
+		"Binary files a/secret.bin and b/secret.bin differ",
+		"",
+	}, "\n")
+	got := filterGitPatch(out, func(path string) bool { return path == "keep.bin" })
+	if !strings.Contains(got, "keep.bin") || strings.Contains(got, "secret.bin") {
+		t.Fatalf("filtered headerless diff = %q; want keep.bin kept and secret.bin dropped", got)
+	}
+}
+
+func TestFilteredGitInspectShowKeepsDeepPath(t *testing.T) {
+	testkit.RequireGit(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q")
+	deep := "internal/very/deeply/nested/package/that/will/definitely/exceed/the/stat/summary/width/limit/file.go"
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, deep)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, deep), []byte("package deep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, dir, "add", "-A")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "deep")
+	allow := func(path string) bool { return path == deep }
+	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "show"}, allow)
+	if err != nil || !strings.Contains(out, deep) || strings.Contains(out, "...") {
+		t.Fatalf("filtered show = %q, %v; want the full deep path shown", out, err)
 	}
 }
 
