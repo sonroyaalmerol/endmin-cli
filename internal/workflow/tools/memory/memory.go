@@ -333,7 +333,7 @@ func WorkerRead(store *memory.Store) toolloop.Tool {
 
 const (
 	ReadSchema  = `{"type":"object","additionalProperties":false,"properties":{"scope":{"type":"string","enum":["user","repo"]},"target":{"type":"string","enum":["index","topic","instructions","rules"]},"topic":{"type":"string","maxLength":64}}}`
-	WriteSchema = `{"type":"object","additionalProperties":false,"required":["target"],"properties":{"scope":{"type":"string","enum":["user","repo"]},"target":{"type":"string","enum":["rule","topic"]},"op":{"type":"string","enum":["set","delete"]},"payload":{"type":["string","object"]}}}`
+	WriteSchema = `{"type":"object","additionalProperties":false,"required":["target"],"properties":{"scope":{"type":"string","enum":["user","repo"]},"target":{"type":"string","enum":["rule","topic"]},"op":{"type":"string","enum":["set","delete"]},"payload":{"type":["string","object"],"description":"object keys for rule: name, category, content, globs; for topic: slug, title, content"}}}`
 )
 
 // Tools are both tools on a store, for a workflow to offer.

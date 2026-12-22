@@ -26,6 +26,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -1059,8 +1060,11 @@ func TestResearchOutsideRecursiveToolsRefused(t *testing.T) {
 		if !result.IsError || !strings.Contains(result.Text, toolloop.ErrPathEscape.Error()) {
 			t.Fatalf("%s outside = %+v, want a path escape", tc.tool, result)
 		}
-		if !strings.Contains(result.Text, "Next: ") {
-			t.Fatalf("%s outside refusal %q lacks guidance", tc.tool, result.Text)
+		if !strings.Contains(result.Text, "the allowed root is "+fspath.ResolveLenient(f.host.Cwd())) {
+			t.Fatalf("%s outside refusal %q does not name the allowed root", tc.tool, result.Text)
+		}
+		if strings.Contains(result.Text, "Next: ") || strings.Contains(result.Text, " use: ") {
+			t.Fatalf("%s outside refusal %q still carries stage advice", tc.tool, result.Text)
 		}
 	}
 	read, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": notes, "offset": 1, "limit": 5})

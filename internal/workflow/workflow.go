@@ -466,15 +466,6 @@ const ToolDiscoverWorker = "discover_worker"
 
 var mutatingTools = []string{"bash", "background", "write", "edit", "edit_file", "write_file", "apply_patch"}
 
-type guidanceError struct {
-	sentinel error
-	text     string
-}
-
-func (e *guidanceError) Error() string { return e.text }
-
-func (e *guidanceError) Unwrap() error { return e.sentinel }
-
 func StageName(stage int) string {
 	if !ValidStage(stage) {
 		return "this stage"
@@ -482,10 +473,21 @@ func StageName(stage int) string {
 	return Stages[stage].Label
 }
 
+var toolAliases = map[string]string{
+	"read": "read_file",
+	"edit": "edit_file",
+	"find": "glob_files",
+	"grep": "grep_search",
+}
+
 func SortedTools(allowed []string) []string {
 	out := slices.Clone(allowed)
 	slices.Sort(out)
-	return slices.Compact(out)
+	out = slices.Compact(out)
+	return slices.DeleteFunc(out, func(name string) bool {
+		canonical, aliased := toolAliases[name]
+		return aliased && slices.Contains(out, canonical)
+	})
 }
 
 func render(reason, stage string, allowed []string, next string) string {
@@ -498,13 +500,6 @@ func render(reason, stage string, allowed []string, next string) string {
 		text += " Next: " + next + "."
 	}
 	return text
-}
-
-func Guidance(sentinel error, stage, reason string, allowed []string, next string) error {
-	if sentinel == nil {
-		sentinel = errors.New("refused")
-	}
-	return &guidanceError{sentinel: sentinel, text: render(reason, stage, allowed, next)}
 }
 
 // AskUserTool is the tool that asks the user a question.
@@ -550,14 +545,14 @@ func IsRefusal(reason string) bool {
 const toolWorkflowStart = "workflow_start"
 
 func NextStep(tool string, stage int, allowed []string) string {
-	if slices.Contains(mutatingTools, tool) {
-		return NextExecuteWrites
-	}
 	switch {
 	case stage < StageResearch && slices.Contains(allowed, toolWorkflowStart):
 		return NextNoRun
 	case stage < StageResearch:
 		return NextUseAllowed
+	}
+	if slices.Contains(mutatingTools, tool) {
+		return NextExecuteWrites
 	}
 	switch stage {
 	case StageResearch:

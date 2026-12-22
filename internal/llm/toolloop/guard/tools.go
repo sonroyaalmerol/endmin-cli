@@ -66,7 +66,7 @@ func shellGuardNotices(script *shell.Script) []string {
 func shellGuardNotice(call shell.Call, tool string) string {
 	notice := "[shell-guard] `" + clipShellSegment(call.Text) + "`: use " + tool + " instead"
 	if tool == RunScript {
-		notice += ". Use short Go statements like b, err := os.ReadFile(\"a.go\"); fmt.Println(len(b), err). For Git, pass " + GitInspect + " inputs via os.Args[1:]."
+		notice += ". Use short Go statements like b, err := os.ReadFile(\"a.go\"); fmt.Println(len(b), err). Read-only scripts read only paths inside the workspace. For Git, pass " + GitInspect + " inputs via os.Args[1:]."
 	}
 	return notice
 }

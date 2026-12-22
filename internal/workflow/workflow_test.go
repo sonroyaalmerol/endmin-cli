@@ -985,6 +985,25 @@ func TestNextStepOutsideARunNamesNoRunTool(t *testing.T) {
 	if got := NextStep("workflow_ls", -1, []string{"bash"}); got != NextUseAllowed {
 		t.Fatalf("NextStep = %q, want %q", got, NextUseAllowed)
 	}
+	if got := NextStep("write", -1, []string{"bash", "workflow_start"}); got != NextNoRun {
+		t.Fatalf("NextStep(write) = %q, want %q", got, NextNoRun)
+	}
+	if got := NextStep("write", -1, []string{"bash"}); got != NextUseAllowed {
+		t.Fatalf("NextStep(write) = %q, want %q", got, NextUseAllowed)
+	}
+}
+
+func TestSortedToolsListsOneNamePerAlias(t *testing.T) {
+	got := SortedTools([]string{"read", "read_file", "edit", "edit_file", "find", "glob_files", "grep", "grep_search", "bash"})
+	want := []string{"bash", "edit_file", "glob_files", "grep_search", "read_file"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("SortedTools = %v, want %v", got, want)
+	}
+	solo := SortedTools([]string{"read", "bash"})
+	wantSolo := []string{"bash", "read"}
+	if !slices.Equal(solo, wantSolo) {
+		t.Fatalf("SortedTools(native only) = %v, want %v", solo, wantSolo)
+	}
 }
 
 // Run states are kept decoded while the store's file is unchanged; a save,

@@ -154,24 +154,20 @@ func (m *Memory) Reminder(session *agent.Session, toolName string, args json.Raw
 	if session != nil {
 		compaction = session.CompactionGen()
 	}
-	m.mu.Lock()
-	stale := version != m.track.version
-	compacted := compaction > m.track.compacted
-	unseen := m.unseenRules(rules, paths)
-	m.mu.Unlock()
-	switch {
-	case compacted || stale:
-		if block := m.block(paths, memory.ModeMain).String(); block != "" {
-			m.markSeen(unseen)
-			m.mu.Lock()
-			m.track.compacted = compaction
-			m.track.seen = nil
-			m.mu.Unlock()
-			return ReminderOpen + "\n" + reminderNote + "\n" + block + ReminderClose
+	refresh, unseen := m.claimReminder(version, compaction, rules, paths)
+	if refresh {
+		block, renderVersion := store.RenderFor(paths, memory.ModeMain)
+		if block.Empty() {
+			return ""
 		}
-		return ""
-	case len(unseen) > 0:
-		m.markSeen(unseen)
+		m.mu.Lock()
+		if renderVersion > m.track.version {
+			m.track.version = renderVersion
+		}
+		m.mu.Unlock()
+		return ReminderOpen + "\n" + reminderNote + "\n" + block.String() + ReminderClose
+	}
+	if len(unseen) > 0 {
 		lines := make([]string, 0, len(unseen))
 		for _, rule := range unseen {
 			lines = append(lines, rule.line())
@@ -179,6 +175,20 @@ func (m *Memory) Reminder(session *agent.Session, toolName string, args json.Raw
 		return ReminderOpen + "\n" + fmt.Sprintf(rulesFmt, strings.Join(lines, "\n")) + "\n" + ReminderClose
 	}
 	return ""
+}
+
+func (m *Memory) claimReminder(version, compaction uint64, rules []ScopedRule, paths []string) (bool, []ScopedRule) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	refresh := version > m.track.version || compaction > m.track.compacted
+	if refresh {
+		m.track.version = max(m.track.version, version)
+		m.track.compacted = max(m.track.compacted, compaction)
+		m.track.seen = nil
+	}
+	unseen := m.unseenRules(rules, paths)
+	m.markSeenLocked(unseen)
+	return refresh, unseen
 }
 
 func (m *Memory) unseenRules(rules []ScopedRule, paths []string) []ScopedRule {
@@ -209,18 +219,16 @@ func (m *Memory) unseenRules(rules []ScopedRule, paths []string) []ScopedRule {
 	return out
 }
 
-func (m *Memory) markSeen(rules []ScopedRule) {
+func (m *Memory) markSeenLocked(rules []ScopedRule) {
 	if len(rules) == 0 {
 		return
 	}
-	m.mu.Lock()
 	if m.track.seen == nil {
 		m.track.seen = make(map[string]bool, len(rules))
 	}
 	for _, rule := range rules {
 		m.track.seen[rule.key()] = true
 	}
-	m.mu.Unlock()
 }
 
 func memoryPaths(toolName string, args json.RawMessage) []string {

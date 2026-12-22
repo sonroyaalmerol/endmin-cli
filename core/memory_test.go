@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,6 +138,66 @@ func TestBridgeMemoryReminderFiresOnce(t *testing.T) {
 	}
 	if second := call(); strings.Contains(second, learning.ReminderOpen) {
 		t.Fatalf("second read repeated the reminder: %q", second)
+	}
+}
+
+func concurrentReminders(f *hostFixture, args json.RawMessage, callers int) int {
+	start := make(chan struct{})
+	results := make(chan string, callers)
+	for range callers {
+		go func() {
+			<-start
+			results <- f.host.memoryReminder(nil, "read_file", args)
+		}()
+	}
+	close(start)
+	reminders := 0
+	for range callers {
+		if strings.Contains(<-results, learning.ReminderOpen) {
+			reminders++
+		}
+	}
+	return reminders
+}
+
+func TestConcurrentMemoryRefreshReminderFiresOnce(t *testing.T) {
+	f := memoryFixture(t)
+	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.host.memoryStore().SetInstructions(memory.ScopeRepo, "Run gofmt and go vet before handing off."); err != nil {
+		t.Fatal(err)
+	}
+	if got := concurrentReminders(f, json.RawMessage(`{"path":"main_test.go"}`), 16); got != 1 {
+		t.Fatalf("concurrent reminders after a store change = %d, want exactly 1", got)
+	}
+}
+
+func TestConcurrentMemoryRuleReminderFiresOnce(t *testing.T) {
+	f := memoryFixture(t)
+	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := concurrentReminders(f, json.RawMessage(`{"path":"main_test.go"}`), 16); got != 1 {
+		t.Fatalf("concurrent rule reminders = %d, want exactly 1", got)
+	}
+}
+
+func TestMemoryReminderAfterRefreshSkipsCoveredRule(t *testing.T) {
+	f := memoryFixture(t)
+	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.host.memoryStore().SetInstructions(memory.ScopeRepo, "Run gofmt and go vet before handing off."); err != nil {
+		t.Fatal(err)
+	}
+	args := json.RawMessage(`{"path":"main_test.go"}`)
+	first := f.host.memoryReminder(nil, "read_file", args)
+	if !strings.Contains(first, learning.ReminderOpen) || !strings.Contains(first, "tests") {
+		t.Fatalf("first reminder = %q, want the refreshed block with the matched rule", first)
+	}
+	if second := f.host.memoryReminder(nil, "read_file", args); strings.Contains(second, learning.ReminderOpen) {
+		t.Fatalf("follow-up reminder = %q, want none after the refresh covered the rule", second)
 	}
 }
 

@@ -214,7 +214,7 @@ func TestShellGuardWarnPrependsNotices(t *testing.T) {
 
 func TestLoopDoesNotAskTheGateForDeniedBash(t *testing.T) {
 	workspace := t.TempDir()
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("call_0", toolloop.BashToolName, `{"command":"cat > marker <<'EOF'\nhidden\nEOF"}`)
 		}
@@ -234,7 +234,7 @@ func TestLoopDoesNotAskTheGateForDeniedBash(t *testing.T) {
 	if gated != 0 {
 		t.Fatalf("gate calls = %d, want 0", gated)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], "[shell-guard]") {
 		t.Fatalf("tool results = %v", results)
 	}
@@ -316,6 +316,16 @@ func TestShellGuardSkipsHeredocBodies(t *testing.T) {
 	notices = guardNotices(t, "cat > f <<EOF\nls -R\nEOF\nsed -i s/a/b/ f")
 	if len(notices) != 2 {
 		t.Fatalf("notices = %v", notices)
+	}
+}
+
+func TestShellGuardRunScriptNoticeNamesWorkspaceLimit(t *testing.T) {
+	notices := guardNotices(t, "python3 - <<'PY'\nprint(open('/home/me/.endmin-cli/metrics.jsonl').read())\nPY")
+	if len(notices) != 1 || !strings.Contains(notices[0], "use run_script instead") {
+		t.Fatalf("notices = %v, want a run_script notice", notices)
+	}
+	if !strings.Contains(notices[0], "read only paths inside the workspace") {
+		t.Fatalf("notice = %q, want the workspace read limit", notices[0])
 	}
 }
 

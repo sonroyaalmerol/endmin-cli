@@ -533,11 +533,7 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	if h.outsideAllowed(name, resolved) {
 		return set, nil
 	}
-	stage, label := h.stageInfo()
-	allowed := h.ActiveTools()
-	reason := fmt.Sprintf("%s: %s", toolloop.ErrPathEscape.Error(), path)
-	next := workflow.NextStep(name, stage, allowed)
-	return workspaceSet{}, workflow.Guidance(toolloop.ErrPathEscape, label, reason, allowed, next)
+	return workspaceSet{}, fmt.Errorf("%w: %s; the allowed root is %s", toolloop.ErrPathEscape, path, set.root)
 }
 
 // spillReaders are the tools that open a text saved whole.
