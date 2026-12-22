@@ -14,12 +14,18 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -402,6 +408,203 @@ func TestTypedToolsRejectTraversal(t *testing.T) {
 	}
 	if string(data) != "secret\n" {
 		t.Fatalf("outside file changed: %q", data)
+	}
+}
+
+func TestWorkspaceAddDirsAllowReadAndWriteInsideTheirRoots(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	note := filepath.Join(extra, "note.txt")
+	if err := os.WriteFile(note, []byte("before\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithAddDirs([]string{extra})(&w)
+	if out := mustRun(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q}`, note)); !strings.Contains(out, "before") {
+		t.Fatalf("read = %q, want the add-dir file", out)
+	}
+	mustRun(t, w, EditFileToolName, fmt.Sprintf(`{"path":%q,"old":"before","new":"after"}`, note))
+	if data, err := os.ReadFile(note); err != nil || string(data) != "after\n" {
+		t.Fatalf("edited add-dir file = %q, err %v", data, err)
+	}
+	added := filepath.Join(extra, "added.txt")
+	mustRun(t, w, WriteToolName, fmt.Sprintf(`{"path":%q,"content":"new\n"}`, added))
+	if data, err := os.ReadFile(added); err != nil || string(data) != "new\n" {
+		t.Fatalf("written add-dir file = %q, err %v", data, err)
+	}
+}
+
+func TestWorkspaceAddDirsRefusePathsOutsideEveryRoot(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithAddDirs([]string{extra})(&w)
+	for _, tool := range []struct {
+		name string
+		args string
+	}{
+		{ReadFileToolName, fmt.Sprintf(`{"path":%q}`, outside)},
+		{EditFileToolName, fmt.Sprintf(`{"path":%q,"old":"secret","new":"changed"}`, outside)},
+		{WriteToolName, fmt.Sprintf(`{"path":%q,"content":"gone"}`, outside)},
+	} {
+		if _, err := runTool(t, w, tool.name, tool.args); !errors.Is(err, ErrPathEscape) {
+			t.Errorf("%s %s error = %v, want ErrPathEscape", tool.name, tool.args, err)
+		}
+	}
+}
+
+func TestWorkspaceAddDirsKeepTheAgentDirClosed(t *testing.T) {
+	root := t.TempDir()
+	agentDir := t.TempDir()
+	path := filepath.Join(agentDir, "private.txt")
+	if err := os.WriteFile(path, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithAddDirs([]string{agentDir})(&w)
+	w.agentDir = fspath.ResolveLenient(agentDir)
+	if _, err := runTool(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q}`, path)); !errors.Is(err, ErrPathEscape) {
+		t.Fatalf("read error = %v, want ErrPathEscape", err)
+	}
+}
+
+func TestWorkspaceAddDirsHideTheAgentDirInWalks(t *testing.T) {
+	parent := t.TempDir()
+	agentDir := filepath.Join(parent, "agent")
+	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "private.txt"), []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "public.txt"), []byte("visible\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	w, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithAddDirs([]string{parent})(&w)
+	w.agentDir = fspath.ResolveLenient(agentDir)
+	globOut := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*","path":%q,"includeIgnored":true}`, parent))
+	if strings.Contains(globOut, "private.txt") || !strings.Contains(globOut, "public.txt") {
+		t.Fatalf("glob = %q, want public.txt without private.txt", globOut)
+	}
+	grepOut := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"secret|visible","path":%q,"includeIgnored":true}`, parent))
+	if strings.Contains(grepOut, "private.txt") || strings.Contains(grepOut, "secret") || !strings.Contains(grepOut, "public.txt") {
+		t.Fatalf("grep = %q, want public.txt without private.txt", grepOut)
+	}
+}
+
+func TestWorkspaceAddDirsUseTheirOwnIgnoreRules(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "workspace")
+	extra := filepath.Join(parent, "extra")
+	build := filepath.Join(parent, "build")
+	for _, dir := range []string{root, extra, build} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".*\nbuild/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extra, "a.go"), []byte("needle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(build, "b.go"), []byte("needle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithAddDirs([]string{extra, build})(&w)
+	globExtra := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*.go","path":%q}`, extra))
+	if !strings.Contains(globExtra, "a.go") {
+		t.Fatalf("glob extra = %q, want a.go", globExtra)
+	}
+	grepExtra := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"needle","path":%q}`, extra))
+	if !strings.Contains(grepExtra, "a.go:1:needle") {
+		t.Fatalf("grep extra = %q, want a.go:1:needle", grepExtra)
+	}
+	globBuild := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*.go","path":%q}`, build))
+	if !strings.Contains(globBuild, "b.go") {
+		t.Fatalf("glob build = %q, want b.go", globBuild)
+	}
+	grepBuild := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"needle","path":%q}`, build))
+	if !strings.Contains(grepBuild, "b.go:1:needle") {
+		t.Fatalf("grep build = %q, want b.go:1:needle", grepBuild)
+	}
+}
+
+func TestWorkspaceAddDirsRespectTheirOwnIgnoreRules(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(extra, ".git", "info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extra, ".git", "info", "exclude"), []byte("excluded.go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extra, "excluded.go"), []byte("needle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extra, "included.go"), []byte("needle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithAddDirs([]string{extra})(&w)
+	globOut := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*.go","path":%q}`, extra))
+	if strings.Contains(globOut, "excluded.go") || !strings.Contains(globOut, "included.go") {
+		t.Fatalf("glob = %q, want included.go without excluded.go", globOut)
+	}
+	grepOut := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"needle","path":%q}`, extra))
+	if strings.Contains(grepOut, "excluded.go") || !strings.Contains(grepOut, "included.go:1:needle") {
+		t.Fatalf("grep = %q, want included.go:1:needle without excluded.go", grepOut)
+	}
+}
+
+func TestWorkspaceAddDirsAllowedRootsNameEveryRoot(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithAddDirs([]string{extra})(&w)
+	if _, err := runTool(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q}`, outside)); !errors.Is(err, ErrPathEscape) {
+		t.Fatalf("read error = %v, want ErrPathEscape", err)
+	}
+	roots := w.allowedRoots()
+	if !strings.Contains(roots, "allowed roots are") {
+		t.Fatalf("roots = %q, want the plural allowed roots wording", roots)
+	}
+	for _, want := range []string{w.root, fspath.ResolveLenient(extra)} {
+		if !strings.Contains(roots, want) {
+			t.Fatalf("roots = %q, want it to name %s", roots, want)
+		}
 	}
 }
 
@@ -1229,4 +1432,100 @@ func TestScriptSpecOnlyOffersAvailableInputs(t *testing.T) {
 			t.Error("offered inputs when no input tools available")
 		}
 	}
+}
+
+func TestWaitCommandOutcomeReportsContextErrorBeforeStopping(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, ok, stop, err := waitCommandOutcome(ctx, process.RunResult{}, ctx.Err())
+	if ok || stop || !errors.Is(err, context.Canceled) {
+		t.Fatalf("waitCommandOutcome = %v, %v, %v; want context.Canceled without stop", ok, stop, err)
+	}
+}
+
+func TestWaitCommandOutcomeStopsOnProgramStartError(t *testing.T) {
+	_, ok, stop, err := waitCommandOutcome(context.Background(), process.RunResult{}, errors.New("exec: not found"))
+	if ok || !stop || err != nil {
+		t.Fatalf("waitCommandOutcome = %v, %v, %v; want stop with no error", ok, stop, err)
+	}
+}
+
+func TestWaitCommandOutcomePassesWhenCleanupFailsAfterRun(t *testing.T) {
+	detail, ok, stop, err := waitCommandOutcome(context.Background(), process.RunResult{Started: true, Stdout: "ready\n"}, errors.New("cleanup failed"))
+	if !ok || stop || err != nil || detail != "ready" {
+		t.Fatalf("waitCommandOutcome = %q, %v, %v, %v; want the finished run reported as passing", detail, ok, stop, err)
+	}
+}
+
+func TestWaitCommandAttemptCountsAttemptTimeoutAsFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pollCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		detail, ok, stop, err := waitCommandAttempt(pollCtx, time.Second, func(ctx context.Context) (process.RunResult, error) {
+			<-ctx.Done()
+			return process.RunResult{Started: true, ContextErr: ctx.Err()}, nil
+		})
+		if err != nil || ok || stop || !strings.Contains(detail, "did not finish within 1s") {
+			t.Fatalf("waitCommandAttempt = %q, %v, %v, %v; want a failed attempt after 1s", detail, ok, stop, err)
+		}
+		detail, ok, stop, err = waitCommandAttempt(pollCtx, time.Second, func(ctx context.Context) (process.RunResult, error) {
+			<-ctx.Done()
+			return process.RunResult{Started: true, ContextErr: ctx.Err(), Stdout: "waiting for server\n"}, nil
+		})
+		if err != nil || ok || stop || !strings.Contains(detail, "did not finish within 1s") || !strings.Contains(detail, "waiting for server") {
+			t.Fatalf("waitCommandAttempt = %q, %v, %v, %v; want the timeout message with the partial output", detail, ok, stop, err)
+		}
+	})
+}
+
+func TestWaitCommandAttemptKeepsPollTimeoutError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pollCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		_, ok, stop, err := waitCommandAttempt(pollCtx, time.Second, func(ctx context.Context) (process.RunResult, error) {
+			<-ctx.Done()
+			return process.RunResult{Started: true, ContextErr: ctx.Err()}, nil
+		})
+		if ok || stop || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("waitCommandAttempt = %v, %v, %v; want the poll deadline kept", ok, stop, err)
+		}
+	})
+}
+
+func TestWaitCommandArgsRejectsNonShDialect(t *testing.T) {
+	if _, err := waitCommandArgs(localshell.Command{Dialect: shell.PowerShell, Args: []string{"powershell", "-Command", "x"}}); !errors.Is(err, ErrWaitShell) {
+		t.Fatalf("err = %v, want ErrWaitShell", err)
+	}
+}
+
+func TestWaitCommandRetriesAfterNonzeroExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		attempts := 0
+		started := time.Now()
+		result, err := probe.Poll(t.Context(), probe.PollConfig{Interval: time.Second, Timeout: 3 * time.Second}, func(attemptCtx context.Context) (string, bool, bool, error) {
+			attempts++
+			code := 1
+			if attempts > 1 {
+				code = 0
+			}
+			return waitCommandOutcome(attemptCtx, process.RunResult{Code: code}, nil)
+		})
+		out, reportErr := waitReport("test -f ready", started, result, err)
+		if reportErr != nil || !strings.Contains(out, "2 attempts") {
+			t.Fatalf("waitReport = %q, %v; want a pass on the second attempt", out, reportErr)
+		}
+	})
+}
+
+func TestWaitReportTimesOutAfterCommandFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		result, err := probe.Poll(t.Context(), probe.PollConfig{Interval: time.Second, Timeout: time.Second}, func(attemptCtx context.Context) (string, bool, bool, error) {
+			return waitCommandOutcome(attemptCtx, process.RunResult{Code: 1}, nil)
+		})
+		_, reportErr := waitReport("false", started, result, err)
+		if !errors.Is(reportErr, ErrWaitTimeout) {
+			t.Fatalf("waitReport error = %v, want ErrWaitTimeout", reportErr)
+		}
+	})
 }

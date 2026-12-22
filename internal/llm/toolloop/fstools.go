@@ -1153,9 +1153,10 @@ type walkStats struct {
 
 func walkFiles(ctx context.Context, w workspace, root string, includeIgnored bool, visit func(abs, rel string, info fs.FileInfo) error) (walkStats, error) {
 	var stats walkStats
+	base := w.rootFor(root)
 	var matcher *ignore.Matcher
 	if !includeIgnored {
-		matcher = ignore.New(w.root)
+		matcher = ignore.New(base)
 	}
 	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -1172,7 +1173,18 @@ func walkFiles(ctx context.Context, w workspace, root string, includeIgnored boo
 			stats.truncated = true
 			return fs.SkipAll
 		}
+		if current != root && w.hidden(current) {
+			stats.escaped++
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		rel := w.relative(current)
+		matcherRel := rel
+		if matcher != nil && base != w.root {
+			matcherRel = relativePath(base, current)
+		}
 		if entry.IsDir() {
 			if current == root {
 				return nil
@@ -1181,7 +1193,7 @@ func walkFiles(ctx context.Context, w workspace, root string, includeIgnored boo
 				stats.ignored++
 				return fs.SkipDir
 			}
-			if matcher != nil && matcher.Ignored(rel, true) {
+			if matcher != nil && matcher.Ignored(matcherRel, true) {
 				stats.ignored++
 				return fs.SkipDir
 			}
@@ -1192,7 +1204,7 @@ func walkFiles(ctx context.Context, w workspace, root string, includeIgnored boo
 			if err != nil {
 				return nil
 			}
-			if !fspath.Within(w.root, resolved) {
+			if !w.within(resolved) {
 				stats.escaped++
 				return nil
 			}
@@ -1204,7 +1216,7 @@ func walkFiles(ctx context.Context, w workspace, root string, includeIgnored boo
 				stats.ignored++
 				return nil
 			}
-			if matcher != nil && matcher.Ignored(rel, false) {
+			if matcher != nil && matcher.Ignored(matcherRel, false) {
 				stats.ignored++
 				return nil
 			}
@@ -1213,7 +1225,7 @@ func walkFiles(ctx context.Context, w workspace, root string, includeIgnored boo
 		if !entry.Type().IsRegular() {
 			return nil
 		}
-		if matcher != nil && matcher.Ignored(rel, false) {
+		if matcher != nil && matcher.Ignored(matcherRel, false) {
 			stats.ignored++
 			return nil
 		}

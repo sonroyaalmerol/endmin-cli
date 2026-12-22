@@ -145,6 +145,7 @@ type Loop struct {
 	SystemPrompt prompt.Text
 	Prompt       string
 	Workspace    string
+	AddDirs      []string
 	AgentDir     string
 	Mount        *Mount
 	Tools        []Tool
@@ -207,6 +208,7 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []llm.ToolSpec, error) {
 		return spec.Schema{}, nil, nil, err
 	}
 	workspace = workspace.withMount(l.Mount)
+	WithAddDirs(l.AddDirs)(&workspace)
 	workspace.builtins = l.Builtins
 	if l.AgentDir != "" {
 		workspace.agentDir = fspath.ResolveLenient(l.AgentDir)

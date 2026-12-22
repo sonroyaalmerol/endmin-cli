@@ -79,6 +79,7 @@ func WithMount(prefix string, fsys fs.FS) *Mount {
 type workspace struct {
 	builtins []string
 	root     string
+	addDirs  []string
 	agentDir string
 	mount    *Mount
 	guard    string
@@ -103,6 +104,17 @@ func WithAgentDir(dir string) WorkspaceOption {
 	return func(w *workspace) { w.agentDir = dir }
 }
 
+func WithAddDirs(dirs []string) WorkspaceOption {
+	return func(w *workspace) {
+		normalized := fspath.NormalizeDirs(dirs)
+		resolved := make([]string, 0, len(normalized))
+		for _, dir := range normalized {
+			resolved = append(resolved, fspath.ResolveLenient(dir))
+		}
+		w.addDirs = resolved
+	}
+}
+
 func WithBackground(background *Background) WorkspaceOption {
 	return func(w *workspace) {
 		w.background = background
@@ -123,6 +135,48 @@ func WithOutsideAllow(allow func(string) bool) WorkspaceOption {
 
 func (w workspace) outsideAllowed(resolved string) bool {
 	return w.allow != nil && w.allow(resolved)
+}
+
+func (w workspace) hidden(path string) bool {
+	if w.agentDir == "" || fspath.Within(w.root, path) {
+		return false
+	}
+	return fspath.Within(w.agentDir, path)
+}
+
+func (w workspace) within(path string) bool {
+	if fspath.Within(w.root, path) {
+		return true
+	}
+	if w.hidden(path) {
+		return false
+	}
+	for _, dir := range w.addDirs {
+		if fspath.Within(dir, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w workspace) rootFor(path string) string {
+	if fspath.Within(w.root, path) {
+		return w.root
+	}
+	for _, dir := range w.addDirs {
+		if fspath.Within(dir, path) {
+			return dir
+		}
+	}
+	return w.root
+}
+
+func (w workspace) allowedRoots() string {
+	roots := append([]string{w.root}, w.addDirs...)
+	if len(roots) == 1 {
+		return fmt.Sprintf("the allowed root is %s", roots[0])
+	}
+	return "the allowed roots are " + strings.Join(roots, ", ")
 }
 
 func (w workspace) withMount(mount *Mount) workspace {
@@ -201,8 +255,8 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !fspath.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
-			return "", fmt.Errorf("%w: %s; the allowed root is %s", ErrPathEscape, arg, w.root)
+		if !w.within(resolved) && !w.outsideAllowed(resolved) {
+			return "", fmt.Errorf("%w: %s; %s", ErrPathEscape, arg, w.allowedRoots())
 		}
 		return resolved, nil
 	}
@@ -210,8 +264,8 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 	if err != nil {
 		resolved = target
 	}
-	if !fspath.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
-		return "", fmt.Errorf("%w: %s; the allowed root is %s", ErrPathEscape, arg, w.root)
+	if !w.within(resolved) && !w.outsideAllowed(resolved) {
+		return "", fmt.Errorf("%w: %s; %s", ErrPathEscape, arg, w.allowedRoots())
 	}
 	return resolved, nil
 }
@@ -234,7 +288,7 @@ func (w workspace) nearest(path string, err error) error {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	for dir := filepath.Dir(path); fspath.Within(w.root, dir); dir = filepath.Dir(dir) {
+	for dir := filepath.Dir(path); w.within(dir); dir = filepath.Dir(dir) {
 		entries, readErr := os.ReadDir(dir)
 		if errors.Is(readErr, fs.ErrNotExist) {
 			continue
@@ -259,9 +313,13 @@ func (w workspace) nearest(path string, err error) error {
 }
 
 func (w workspace) relative(path string) string {
-	relative, err := filepath.Rel(w.root, path)
+	return relativePath(w.root, path)
+}
+
+func relativePath(root, path string) string {
+	relative, err := filepath.Rel(root, path)
 	if runtime.GOOS == "windows" && (err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator))) {
-		if retried, retryErr := filepath.Rel(fspath.ResolveLenient(w.root), fspath.ResolveLenient(path)); retryErr == nil {
+		if retried, retryErr := filepath.Rel(fspath.ResolveLenient(root), fspath.ResolveLenient(path)); retryErr == nil {
 			relative, err = retried, nil
 		}
 	}
@@ -288,6 +346,7 @@ func builtinTools(w workspace) []Tool {
 		projectCheckTool(writeTools),
 		breakCheckTool(writeTools),
 		runScriptTool(writeTools),
+		waitTool(localTools),
 	}
 	if w.background != nil {
 		tools = append(tools, backgroundTool(writeTools))

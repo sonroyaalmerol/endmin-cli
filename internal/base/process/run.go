@@ -27,6 +27,7 @@ type RunResult struct {
 	Code       int    `json:"code"`
 	Dropped    bool   `json:"dropped,omitempty"`
 	TimedOut   bool   `json:"timedOut,omitempty"`
+	Started    bool   `json:"-"`
 	ContextErr error  `json:"-"`
 }
 
@@ -117,6 +118,7 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 		Stderr:     stderr.String(),
 		Dropped:    stdout.Dropped || stderr.Dropped,
 		TimedOut:   errors.Is(runCtx.Err(), context.DeadlineExceeded),
+		Started:    true,
 		ContextErr: runCtx.Err(),
 	}
 	if note := watch.Note(); note != "" {

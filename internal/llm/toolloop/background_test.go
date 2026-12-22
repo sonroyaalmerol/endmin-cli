@@ -180,9 +180,9 @@ func TestWorkspaceCommandsStayOutOfAgentSettingsAndUseHarnessWorkers(t *testing.
 			t.Error(err)
 		}
 	})
-	for _, name := range []string{toolloop.BashToolName, toolloop.BackgroundToolName} {
+	for _, name := range []string{toolloop.BashToolName, toolloop.BackgroundToolName, toolloop.WaitUntilToolName} {
 		tool := workspaceTool(t, root, name, toolloop.WithBackground(jobs), toolloop.WithAgentDir(agent))
-		for cmd, reason := range map[string]string{
+		reasons := map[string]string{
 			"env /dummy/agy --help":                   "harness runs agy",
 			"sh -c 'agy --version'":                   "harness runs agy",
 			"strings " + db:                           "settings database",
@@ -190,7 +190,12 @@ func TestWorkspaceCommandsStayOutOfAgentSettingsAndUseHarnessWorkers(t *testing.
 			"cd " + agent + " && strings settings.db": "settings database",
 			"strings ./link":                          "settings database",
 			"cat \"$ENDMIN_DIR/settings.db\"":         "settings database",
-		} {
+		}
+		if name == toolloop.WaitUntilToolName {
+			reasons["env /dummy/agy --help"] = toolloop.ErrWaitReadOnly.Error()
+			reasons["sh -c 'agy --version'"] = toolloop.ErrWaitReadOnly.Error()
+		}
+		for cmd, reason := range reasons {
 			args := map[string]any{"command": cmd}
 			if name == toolloop.BackgroundToolName {
 				args["action"] = "start"
