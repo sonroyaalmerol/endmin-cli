@@ -162,7 +162,8 @@ type session struct {
 	// lastPromptTokens is the prompt size of the previous completion. It drives
 	// the history watermark: below 80% of the context window the prompt prefix
 	// stays byte-identical so the provider cache keeps hitting.
-	lastPromptTokens int64
+	lastPromptTokens    int64
+	lastEstimatedTokens int64
 	// compactionGen grows on every history compaction. The client reads it
 	// through the ACP compaction update to re-inject persistent memory.
 	compactionGen int
@@ -821,11 +822,27 @@ func (s *session) promptTokens() int64 {
 // a zero would otherwise disable compaction for the whole session.
 func (s *session) recordPromptTokens(tokens int64) {
 	s.mu.Lock()
+	estimated := estimatePromptTokens(s.history)
 	if tokens <= 0 {
-		tokens = estimatePromptTokens(s.history)
+		tokens = estimated
 	}
 	s.lastPromptTokens = tokens
+	s.lastEstimatedTokens = estimated + toolSchemaBytes(s.toolList)/bytesPerToken
 	s.mu.Unlock()
+}
+
+func (s *session) calibratePromptTokens(estimated int64) int64 {
+	if s.lastEstimatedTokens <= 0 || s.lastPromptTokens <= s.lastEstimatedTokens {
+		return estimated
+	}
+	return estimated * s.lastPromptTokens / s.lastEstimatedTokens
+}
+
+func (s *session) calibratePromptBudget(tokens int64) int64 {
+	if s.lastEstimatedTokens <= 0 || s.lastPromptTokens <= s.lastEstimatedTokens {
+		return tokens
+	}
+	return max(tokens*s.lastEstimatedTokens/s.lastPromptTokens, 1)
 }
 
 // compactHistory shrinks the conversation once its prompt passes the 80%
@@ -837,8 +854,8 @@ func (s *session) recordPromptTokens(tokens int64) {
 // dropped together so a tool message is never orphaned.
 func (s *session) compactHistory(ctx context.Context, size int64, trigger string) []llm.Message {
 	s.mu.Lock()
-	framing := toolSchemaBytes(s.toolList) / 4
-	target := max(size/2-framing, 1)
+	framing := toolSchemaBytes(s.toolList) / bytesPerToken
+	target := max(s.calibratePromptBudget(size/2)-framing, 1)
 	messagesBefore := len(s.history)
 	tokensBefore := estimatePromptTokens(s.history)
 	compacted := compactToolOutput(s.history, recentTurnStart(s.history))
@@ -855,7 +872,8 @@ func (s *session) compactHistory(ctx context.Context, size int64, trigger string
 	generation := s.compactionGen
 	s.history = compacted
 	tokensAfter := estimatePromptTokens(s.history)
-	s.lastPromptTokens = tokensAfter + framing
+	s.lastPromptTokens = s.calibratePromptTokens(tokensAfter + framing)
+	s.lastEstimatedTokens = tokensAfter + framing
 	messagesAfter := len(s.history)
 	out := slices.Clone(s.history)
 	s.mu.Unlock()

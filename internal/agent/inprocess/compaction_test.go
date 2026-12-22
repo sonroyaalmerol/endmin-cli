@@ -3,6 +3,7 @@ package inprocess
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"reflect"
@@ -315,5 +316,144 @@ func TestClipOversizedBatch(t *testing.T) {
 	out := clipOversizedTurns(history, 2000)
 	if estimatePromptTokens(out) > 2000 || len(history[0].Content) != 4000 {
 		t.Fatal("failed to compact several oversized results independently")
+	}
+}
+
+func denseTurnHistory(blob string) []llm.Message {
+	history := []llm.Message{
+		{Role: "system", Content: "sys"},
+		{Role: "user", Content: "task"},
+	}
+	for range 3 {
+		history = append(history,
+			llm.Message{Role: "assistant", Content: blob},
+			llm.Message{Role: "user", Content: blob},
+		)
+	}
+	return append(history, llm.Message{Role: "assistant", Content: "done"})
+}
+
+func denseToolHistory(content string) []llm.Message {
+	calls := make([]llm.ToolCall, 4)
+	history := []llm.Message{
+		{Role: "system", Content: "sys"},
+		{Role: "user", Content: "task"},
+	}
+	for i := range calls {
+		calls[i] = llm.ToolCall{ID: fmt.Sprintf("call_%d", i), Name: "read", Arguments: `{"path":"a.go"}`}
+	}
+	history = append(history, llm.Message{Role: "assistant", ToolCalls: calls})
+	for _, call := range calls {
+		history = append(history, llm.Message{Role: "tool", ToolCallID: call.ID, Content: content})
+	}
+	return append(history,
+		llm.Message{Role: "assistant", Content: "a1"},
+		llm.Message{Role: "user", Content: "u1"},
+		llm.Message{Role: "assistant", Content: "a2"},
+		llm.Message{Role: "user", Content: "u2"},
+		llm.Message{Role: "assistant", Content: "a3"},
+		llm.Message{Role: "user", Content: "u3"},
+		llm.Message{Role: "assistant", Content: "a4"},
+	)
+}
+
+func TestCompactHistoryCalibratesAgainstObservedPromptTokens(t *testing.T) {
+	const size = int64(128000)
+	const observed = int64(103445)
+	tools := compactionTools()
+	history := denseTurnHistory(strings.Repeat("x", 38600))
+	s := &session{history: history, toolList: tools}
+	raw := estimatePromptTokens(history) + toolSchemaBytes(tools)/bytesPerToken
+	if raw >= size/2 || observed <= size*80/100 {
+		t.Fatalf("precondition: raw estimate %d and observed %d do not describe a dense prompt over the watermark", raw, observed)
+	}
+	s.recordPromptTokens(observed)
+	out := s.compactHistory(context.Background(), size, "watermark")
+	if len(out) >= len(history) {
+		t.Fatalf("compactHistory left %d messages, want the calibrated target to drop old turns from %d", len(out), len(history))
+	}
+	if got := s.promptTokens(); got > size/2 {
+		t.Fatalf("promptTokens after compaction = %d, want at most %d", got, size/2)
+	}
+	if got := s.promptTokens(); got*100 >= size*80 {
+		t.Fatalf("promptTokens after compaction = %d, want below the 80%% watermark", got)
+	}
+	after := estimatePromptTokens(s.history) + toolSchemaBytes(tools)/bytesPerToken
+	if got, want := s.promptTokens(), after*observed/raw; got != want {
+		t.Fatalf("promptTokens after compaction = %d, want the calibrated estimate %d", got, want)
+	}
+}
+
+func TestCompactHistoryLeavesUncalibratedHistoryWithinBudget(t *testing.T) {
+	const size = int64(128000)
+	tools := compactionTools()
+	history := denseTurnHistory(strings.Repeat("x", 38600))
+	s := &session{history: history, toolList: tools}
+	raw := estimatePromptTokens(history) + toolSchemaBytes(tools)/bytesPerToken
+	if raw >= size/2-toolSchemaBytes(tools)/bytesPerToken {
+		t.Fatalf("precondition: raw estimate %d exceeds the uncalibrated target", raw)
+	}
+	out := s.compactHistory(context.Background(), size, "watermark")
+	if len(out) != len(history) {
+		t.Fatalf("compactHistory left %d messages, want the uncalibrated history unchanged at %d", len(out), len(history))
+	}
+	if got := s.promptTokens(); got != raw {
+		t.Fatalf("promptTokens = %d, want the raw estimate %d", got, raw)
+	}
+}
+
+func TestCompactHistoryIgnoresObservationBelowEstimate(t *testing.T) {
+	const size = int64(128000)
+	tools := compactionTools()
+	history := denseTurnHistory(strings.Repeat("x", 38600))
+	s := &session{history: history, toolList: tools}
+	raw := estimatePromptTokens(history) + toolSchemaBytes(tools)/bytesPerToken
+	s.recordPromptTokens(raw / 2)
+	out := s.compactHistory(context.Background(), size, "watermark")
+	if len(out) != len(history) {
+		t.Fatalf("compactHistory left %d messages, want an observation below the estimate to keep the history at %d", len(out), len(history))
+	}
+	if got := s.promptTokens(); got != raw {
+		t.Fatalf("promptTokens = %d, want the unclamped raw estimate %d", got, raw)
+	}
+}
+
+func TestMaskColdLockedCalibratesAgainstObservedPromptTokens(t *testing.T) {
+	const size = int64(128000)
+	history := denseToolHistory(strings.Repeat("x", 40000))
+	s := &session{history: history}
+	raw := estimatePromptTokens(history) + toolSchemaBytes(s.toolList)/bytesPerToken
+	observed := raw * 2
+	if raw >= coldTarget(size) || observed <= coldTarget(size) {
+		t.Fatalf("precondition: raw estimate %d and observed %d do not straddle the cold target %d", raw, observed, coldTarget(size))
+	}
+	s.recordPromptTokens(observed)
+	result := s.maskColdLocked(size)
+	if result.saved <= 0 {
+		t.Fatal("maskColdLocked did not mask the dense history")
+	}
+	if got := s.promptTokens(); got > coldTarget(size) {
+		t.Fatalf("promptTokens after masking = %d, want at most %d", got, coldTarget(size))
+	}
+	after := estimatePromptTokens(s.history) + toolSchemaBytes(s.toolList)/bytesPerToken
+	if got, want := s.promptTokens(), after*observed/raw; got != want {
+		t.Fatalf("promptTokens after masking = %d, want the calibrated estimate %d", got, want)
+	}
+}
+
+func TestMaskColdLockedLeavesUncalibratedHistoryUnderBudget(t *testing.T) {
+	const size = int64(128000)
+	history := denseToolHistory(strings.Repeat("x", 40000))
+	s := &session{history: history}
+	raw := estimatePromptTokens(history) + toolSchemaBytes(s.toolList)/bytesPerToken
+	if raw >= coldTarget(size) {
+		t.Fatalf("precondition: raw estimate %d is not under the cold target %d", raw, coldTarget(size))
+	}
+	result := s.maskColdLocked(size)
+	if result.saved != 0 {
+		t.Fatalf("maskColdLocked saved %d tokens, want an uncalibrated history under target left alone", result.saved)
+	}
+	if len(s.history) != len(history) || s.history[3].Content != history[3].Content {
+		t.Fatal("maskColdLocked rewrote an uncalibrated history under target")
 	}
 }

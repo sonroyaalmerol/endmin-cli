@@ -231,14 +231,14 @@ func (s *session) maskColdLocked(size int64) coldCompaction {
 	target := coldTarget(size)
 	before := estimatePromptTokens(s.history)
 	noop := coldCompaction{before: before, after: before, messages: len(s.history), gen: s.compactionGen}
-	if before+framing <= target {
+	if s.calibratePromptTokens(before+framing) <= target {
 		return noop
 	}
 	recent := recentTurnStart(s.history)
 	history := slices.Clone(s.history)
 	masked := false
 	// The byte total is kept incrementally so the walk stays linear.
-	budget := (target - framing) * bytesPerToken
+	budget := (s.calibratePromptBudget(target) - framing) * bytesPerToken
 	total := estimatePromptBytes(history)
 	for i := 0; i < recent && total > budget; i++ {
 		message := history[i]
@@ -257,7 +257,8 @@ func (s *session) maskColdLocked(size int64) coldCompaction {
 	s.history = history
 	s.compactionGen++
 	after := estimatePromptTokens(s.history)
-	s.lastPromptTokens = after + framing
+	s.lastPromptTokens = s.calibratePromptTokens(after + framing)
+	s.lastEstimatedTokens = after + framing
 	return coldCompaction{
 		before:   before,
 		after:    after,
