@@ -24,6 +24,7 @@ func TestEveryPromptNamesOnlyToolsItsReaderHas(t *testing.T) {
 	for _, tool := range scoutTools(t.TempDir(), map[string]bool{}, nil, scoutInputs{}) {
 		scout = append(scout, tool.Name)
 	}
+	scout = append(scout, scoutBuiltins...)
 	readers := map[*prompt.Source][]string{
 		ImplementerSystemPrompt:     implementer,
 		implement.ScriptGuidance:    implementer,

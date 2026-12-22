@@ -20,8 +20,8 @@ func TestWorkerCodeDefinitionBodyReturnsTheSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	var found bool
-	for _, tool := range implementerCodeTools(dir, nil) {
-		if tool.Name != CodeDefinitionTool {
+	for _, tool := range implementerTools(dir, nil, nil) {
+		if tool.Name != ToolCodeDefinition {
 			continue
 		}
 		found = true

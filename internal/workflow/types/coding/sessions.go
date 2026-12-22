@@ -29,6 +29,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
+	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/evidence"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
@@ -1511,6 +1512,10 @@ type passInput struct {
 
 func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapter.Update) (adapter.ToolResult, error) {
 	host, store, runner := w.deps.Host, w.deps.Store, w.deps.Runner
+	var addDirs []string
+	if host != nil {
+		addDirs = host.AddDirs()
+	}
 	params := struct {
 		RunID    string
 		deadline time.Duration
@@ -1535,7 +1540,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 	try := func(candidate string) error {
 		feed = w.deps.Monitor.Start(specpkg.Implementer, candidate, onUpdate, notes...)
 		model = candidate
-		result, lastRunErr = implement.RunImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Deadline: params.deadline, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory, Tools: implementerTools(cwd, w.deps.Memory, w.deps.Config.Env), Rules: pass, Review: rules.Review})
+		result, lastRunErr = implement.RunImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Deadline: params.deadline, Cwd: cwd, AddDirs: addDirs, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory, Tools: implementerTools(cwd, w.deps.Memory, w.deps.Config.Env), Rules: pass, Review: rules.Review})
 		feed.Finish(implementFeedSummary(result, lastRunErr))
 		if lastRunErr != nil {
 			failures = append(failures, implementerFailure{model: candidate, err: lastRunErr.Error()})
@@ -1719,7 +1724,7 @@ func (w *DiscoverWorker) memoryBlock(paths []string) string {
 }
 
 func implementerTools(cwd string, store *memory.Store, env []string) []toolloop.Tool {
-	tools := implementerCodeTools(cwd, env)
+	tools := codegraphtools.LoopTools(cwd, env)
 	if store != nil {
 		tools = append(tools, memorytool.WorkerRead(store))
 	}

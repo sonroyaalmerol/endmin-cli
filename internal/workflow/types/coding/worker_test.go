@@ -508,6 +508,91 @@ func TestImplementWorkerMaxTurnsAdvice(t *testing.T) {
 	}
 }
 
+func TestImplementWorkerEditsFilesInAddDirs(t *testing.T) {
+	e := workerNewEnv(t)
+	prepareImplementRun(e, "run-adddirs1")
+	extra := t.TempDir()
+	note := filepath.Join(extra, "note.txt")
+	write(t, note, "one\n")
+	e.fake.SetAddDirs([]string{extra})
+	e.useModels(spec.ModelConfig{Roles: map[spec.Role][]string{spec.Implementer: {"zai/glm-5.4"}}})
+	e.llmScript = func(index int, _ map[string]any) string {
+		if index == 0 {
+			return testkit.LLMToolCall("call_edit", toolloop.EditFileToolName, fmt.Sprintf(`{"path":%q,"old":"one","new":"two"}`, note))
+		}
+		return testkit.LLMSubmit("## Changes\nEdited note.txt.\n\n## Checks\nnone\n", "done")
+	}
+	done, err := e.impl.Execute(t.Context(), coding.ImplementParams{Prompt: "Only step 1", RunID: "run-adddirs1"}, nil)
+	workerMust(t, err)
+	if done.IsError || !strings.Contains(done.Text, "(1 edits)") {
+		t.Fatalf("done = %+v, want one edit", done)
+	}
+	if data, err := os.ReadFile(note); err != nil || string(data) != "two\n" {
+		t.Fatalf("add-dir file = %q, err %v", data, err)
+	}
+}
+
+func TestScoutIsOfferedReadOnlyGitInspect(t *testing.T) {
+	e := workerNewEnv(t)
+	repo := workerInitRepo(t)
+	write(t, filepath.Join(repo, "retry.go"), "package retry\n")
+	commitAll(t, repo)
+	_, _, err := coding.RunScout(context.Background(), e.runner, coding.WorkerConfig{}, coding.ScoutParams{
+		Client: e.client(),
+		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Task:   "task",
+		Cwd:    repo,
+		Feed:   quietFeed("zai/glm-5.3-flash"),
+	})
+	workerMust(t, err)
+	_, tools := e.lastRequest(t)
+	if !slices.Contains(tools, toolloop.GitInspectToolName) {
+		t.Fatalf("scout tools = %v, want %s", tools, toolloop.GitInspectToolName)
+	}
+	for _, unwanted := range []string{toolloop.BashToolName, toolloop.WriteToolName, toolloop.EditFileToolName} {
+		if slices.Contains(tools, unwanted) {
+			t.Fatalf("scout tools = %v, must not include %s", tools, unwanted)
+		}
+	}
+}
+
+func TestReviewerIsOfferedReadOnlyGitInspect(t *testing.T) {
+	e := workerNewEnv(t)
+	repo := workerInitRepo(t)
+	write(t, filepath.Join(repo, "retry.go"), "package retry\n")
+	commitAll(t, repo)
+	_, _, err := coding.RunScout(context.Background(), e.runner, coding.WorkerConfig{}, coding.ScoutParams{
+		Client: e.client(),
+		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Task:   reviewTask,
+		Cwd:    repo,
+		Diff:   workerReviewDiff,
+		Review: true,
+		Feed:   quietFeed("zai/glm-5.3-flash"),
+	})
+	workerMust(t, err)
+	_, tools := e.lastRequest(t)
+	if !slices.Contains(tools, toolloop.GitInspectToolName) {
+		t.Fatalf("reviewer tools = %v, want %s", tools, toolloop.GitInspectToolName)
+	}
+	for _, unwanted := range []string{toolloop.BashToolName, toolloop.WriteToolName, toolloop.EditFileToolName} {
+		if slices.Contains(tools, unwanted) {
+			t.Fatalf("reviewer tools = %v, must not include %s", tools, unwanted)
+		}
+	}
+}
+
+func TestImplementerIsOfferedWaitUntil(t *testing.T) {
+	e := workerNewEnv(t)
+	repo := workerInitRepo(t)
+	_, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: quietFeed("zai/glm-5.4")})
+	workerMust(t, err)
+	_, tools := e.lastRequest(t)
+	if !slices.Contains(tools, toolloop.WaitUntilToolName) {
+		t.Fatalf("implementer tools = %v, want %s", tools, toolloop.WaitUntilToolName)
+	}
+}
+
 func TestWorkersNeverExecPi(t *testing.T) {
 	e := workerNewEnv(t)
 	repo := workerInitRepo(t)

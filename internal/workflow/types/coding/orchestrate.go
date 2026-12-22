@@ -29,6 +29,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
+	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
@@ -990,6 +991,8 @@ const (
 	scoutReadTool   = "scout_read"
 )
 
+var scoutBuiltins = []string{toolloop.GitInspectToolName}
+
 type ScoutParams struct {
 	Client      *llm.Client
 	Model       spec.ModelRef
@@ -1038,7 +1041,7 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 		Workspace:    cwd,
 		Mount:        params.Mount,
 		Tools:        tools,
-		Builtins:     []string{},
+		Builtins:     scoutBuiltins,
 		Env:          cfg.Env,
 		MaxTurns:     params.MaxTurn,
 		Deadline:     scoutTimeout,
@@ -1131,7 +1134,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 		},
 	}
 	// A line the code tools show is as confirmed as one scout_read shows.
-	for _, tool := range workerCodeTools(cwd, env) {
+	for _, tool := range codegraphtools.LoopTools(cwd, env) {
 		run := tool.Run
 		tool.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
 			text, err := run(ctx, args)

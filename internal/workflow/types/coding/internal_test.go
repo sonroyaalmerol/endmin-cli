@@ -24,6 +24,19 @@ var Inventory = (Deps).inventory
 
 var WalkImplementer = (*ImplementWorker).walk
 
+func TestImplementerGetsEveryCodeGraphTool(t *testing.T) {
+	tools := implementerTools(t.TempDir(), nil, nil)
+	names := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		names = append(names, tool.Name)
+	}
+	for _, want := range []string{ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact} {
+		if !slices.Contains(names, want) {
+			t.Fatalf("implementer tools = %v lack %q; every code graph tool must be offered", names, want)
+		}
+	}
+}
+
 func TestFeedSummaryClipsLongDetail(t *testing.T) {
 	long := fmt.Sprintf("%0400d", 0)
 	got := feedSummary(errors.New(long), adapter.Result{})

@@ -38,6 +38,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
+	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	glossarytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossary"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
@@ -343,18 +344,8 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return memorytool.Read(e.cfg.Memory, params)
 	case ToolMemoryWrite:
 		return memorytool.Write(ctx, e.cfg.Memory, params)
-	case ToolGetSymbols:
-		return e.getSymbols(ctx, params)
-	case ToolCodeSymbols:
-		return e.codeSymbols(ctx, params)
-	case ToolCodeDefinition:
-		return e.codeDefinition(ctx, params)
-	case ToolCodeCallers:
-		return e.codeCallers(ctx, params)
-	case ToolCodeCallees:
-		return e.codeCallees(ctx, params)
-	case ToolCodeImpact:
-		return e.codeImpact(ctx, params)
+	case ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact:
+		return e.codeTool(ctx, tool, params)
 	case ToolDiscoverWorkerName:
 		var p DiscoverParams
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -689,7 +680,7 @@ func (e *Engine) preExecuteBlock(marker spec.Marker, tool string) *workflow.Bloc
 }
 
 var (
-	NativeTools       = []string{"read", "edit", toolloop.WriteToolName, toolloop.BashToolName, toolloop.ListToolName, "grep", "find", toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.GitInspectToolName, toolloop.ProjectCheckToolName, toolloop.RunScriptToolName}
+	NativeTools       = []string{"read", "edit", toolloop.WriteToolName, toolloop.EditFileToolName, toolloop.BashToolName, toolloop.BackgroundToolName, toolloop.ListToolName, "grep", "find", toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.GitInspectToolName, toolloop.ProjectCheckToolName, toolloop.RunScriptToolName, toolloop.WaitUntilToolName}
 	ResearchWebTools  = []string{"web_enable", "web_search", "fetch_content", "get_search_content", "source_check", "ollama_web_search", "ollama_web_fetch"}
 	ResearchListTools = []string{"grep", "find", toolloop.ListToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName}
 )
@@ -791,11 +782,6 @@ const (
 	schemaWorkflowRead        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
 	schemaWorkflowLs          = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1}}}`
 	schemaWorkflowGrep        = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
-	schemaCodeSymbols         = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
-	schemaGetSymbols          = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
-	schemaCodeSymbol          = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"body":{"type":"boolean"}}}`
-	schemaCodeGraph           = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
-	schemaCodeImpact          = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
 	schemaWorkflowCheck       = `{"type":"object","additionalProperties":false,"properties":{"checks":{"type":"array","items":{"type":"string","minLength":1,"maxLength":80},"maxItems":16},"scope":{"type":"string","enum":["impacted","all"]},"coverage":{"type":"boolean"}}}`
 	schemaWorkflowEvidence    = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","minLength":1,"maxLength":80}}}`
 )
@@ -841,7 +827,7 @@ func browserApprover(host spec.Host) browser.Approver {
 }
 
 func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
-	return []adapter.ToolSpec{
+	specs := []adapter.ToolSpec{
 		{
 			Name:        browser.Name,
 			Label:       "Use a web browser",
@@ -968,55 +954,12 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Description: memorytool.WriteDesc,
 			Parameters:  json.RawMessage(memorytool.WriteSchema),
 		},
-		{
-			Name:          ToolGetSymbols,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolGetSymbolsLabel,
-			Description:   ToolGetSymbolsDesc,
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaGetSymbols),
-		},
-		{
-			Name:          ToolCodeSymbols,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolCodeSymbolsLabel,
-			Description:   ToolCodeSymbolsDesc,
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaCodeSymbols),
-		},
-		{
-			Name:          ToolCodeDefinition,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolCodeDefinitionLabel,
-			Description:   ToolCodeDefinitionDesc,
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaCodeSymbol),
-		},
-		{
-			Name:          ToolCodeCallers,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolCodeCallersLabel,
-			Description:   ToolCodeCallersDesc,
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaCodeGraph),
-		},
-		{
-			Name:          ToolCodeCallees,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolCodeCalleesLabel,
-			Description:   ToolCodeCalleesDesc,
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaCodeGraph),
-		},
-		{
-			Name:          ToolCodeImpact,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolCodeImpactLabel,
-			Description:   ToolCodeImpactDesc,
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaCodeImpact),
-		},
 	}
+	for _, spec := range codegraphtools.Specs() {
+		spec.DefaultActive = inactive()
+		specs = append(specs, spec)
+	}
+	return specs
 }
 
 func commandSpecs() []adapter.CommandSpec {
@@ -1376,10 +1319,10 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: research | executing, Tools: []string{ToolDiscoverWorkerName}, Check: checkScout, Elsewhere: workflow.ErrWorkerResearchOnly},
 	access.Rule[gate]{In: access.Every, Tools: ResearchListTools, Check: checkList},
 	access.Rule[gate]{In: research | executing, Tools: ResearchWebTools},
-	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.GitInspectToolName}},
+	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.GitInspectToolName, toolloop.WaitUntilToolName}},
 	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always, Leaves: executing},
 	access.Rule[gate]{In: executing, Tools: []string{ToolImplementPlanName}, Check: checkPlanRun, Elsewhere: ErrImplementPlanStage, Changes: access.Always, Leaves: executing},
-	access.Rule[gate]{In: executing, Tools: []string{"edit", toolloop.WriteToolName, "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},
+	access.Rule[gate]{In: executing, Tools: []string{"edit", toolloop.WriteToolName, toolloop.EditFileToolName, "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},
 	access.Rule[gate]{In: executing, Tools: []string{"bash", toolloop.BackgroundToolName, toolloop.ProjectCheckToolName}, Changes: access.Always},
 	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: []string{glossarytool.Name}, Check: onlyExecuteChanges(glossarytool.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossarytool.Changes, Leaves: executing},

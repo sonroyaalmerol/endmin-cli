@@ -4,578 +4,82 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
-	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
-	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/git"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
+	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 )
 
 const (
-	ToolGetSymbols     = "get_symbols"
-	ToolCodeSymbols    = "code_symbols"
-	ToolCodeDefinition = "code_definition"
-	ToolCodeCallers    = "code_callers"
-	ToolCodeCallees    = "code_callees"
-	ToolCodeImpact     = "code_impact"
+	ToolGetSymbols     = codegraphtools.GetSymbolsTool
+	ToolCodeSymbols    = codegraphtools.CodeSymbolsTool
+	ToolCodeDefinition = codegraphtools.CodeDefinitionTool
+	ToolCodeCallers    = codegraphtools.CodeCallersTool
+	ToolCodeCallees    = codegraphtools.CodeCalleesTool
+	ToolCodeImpact     = codegraphtools.CodeImpactTool
 
-	ToolGetSymbolsLabel     = "Outline file symbols"
-	ToolGetSymbolsDesc      = GetSymbolsDesc
-	ToolCodeSymbolsLabel    = "Search code graph symbols"
-	ToolCodeSymbolsDesc     = "Search the static code graph for declarations whose name or id starts with, or contains, the query. Returns file, line span, kind and symbol id."
-	ToolCodeDefinitionLabel = "Locate a code definition"
-	ToolCodeDefinitionDesc  = "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, a package-qualified name or a full declaration id. With body true it also returns the declaration's source lines: read one function this way instead of its whole file."
-	ToolCodeCallersLabel    = "Find code callers"
-	ToolCodeCallersDesc     = "List the transitive callers of a symbol from the static code graph, up to depth 5. Every edge is labelled exact or heuristic."
-	ToolCodeCalleesLabel    = "Find code callees"
-	ToolCodeCalleesDesc     = "List the transitive callees of a symbol from the static code graph, up to depth 5. Every edge is labelled exact or heuristic."
-	ToolCodeImpactLabel     = "Estimate change impact"
-	ToolCodeImpactDesc      = "Estimate the declarations, packages and tests affected by files, symbols or the pending diff (git diff HEAD). Uses reverse call edges and labels the graph precision."
+	ToolGetSymbolsLabel     = codegraphtools.GetSymbolsLabel
+	ToolGetSymbolsDesc      = codegraphtools.GetSymbolsDesc
+	ToolCodeSymbolsLabel    = codegraphtools.CodeSymbolsLabel
+	ToolCodeSymbolsDesc     = codegraphtools.CodeSymbolsDesc
+	ToolCodeDefinitionLabel = codegraphtools.CodeDefinitionLabel
+	ToolCodeDefinitionDesc  = codegraphtools.CodeDefinitionDesc
+	ToolCodeCallersLabel    = codegraphtools.CodeCallersLabel
+	ToolCodeCallersDesc     = codegraphtools.CodeCallersDesc
+	ToolCodeCalleesLabel    = codegraphtools.CodeCalleesLabel
+	ToolCodeCalleesDesc     = codegraphtools.CodeCalleesDesc
+	ToolCodeImpactLabel     = codegraphtools.CodeImpactLabel
+	ToolCodeImpactDesc      = codegraphtools.CodeImpactDesc
 
-	ErrCodeNoStage  = "The code graph tools need an active workflow run for their working directory."
-	ErrCodeQuery    = "A code graph search needs a nonempty query."
-	ErrCodeSymbol   = "A code graph lookup needs a nonempty symbol."
-	ErrCodeImpact   = "code_impact needs files, symbols or diff=true."
-	ErrCodeDiff     = "Could not read the pending diff from the run working directory."
-	ErrCodeMissing  = "No declaration matches that symbol."
-	codeMaxDepth    = codegraph.MaxGraphDepth
-	codeDefaultHits = 20
-	codeDiffTimeout = 10 * time.Second
-	codeDiffBuffer  = 2 << 20
+	ErrCodeNoStage = codegraphtools.ErrCodeNoStage
+	ErrCodeQuery   = codegraphtools.ErrCodeQuery
+	ErrCodeSymbol  = codegraphtools.ErrCodeSymbol
+	ErrCodeImpact  = codegraphtools.ErrCodeImpact
+	ErrCodeDiff    = codegraphtools.ErrCodeDiff
+	ErrCodeMissing = codegraphtools.ErrCodeMissing
 )
 
-var codeTools = []string{ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact}
-
-type codeSymbolsParams struct {
-	Query string `json:"query"`
-	Limit int    `json:"limit,omitempty"`
-}
-
-type codeSymbolParams struct {
-	Symbol string `json:"symbol"`
-	// Body asks code_definition for the declaration's source lines too.
-	Body bool `json:"body,omitempty"`
-}
-
-type codeGraphParams struct {
-	Symbol string `json:"symbol"`
-	Depth  int    `json:"depth,omitempty"`
-}
-
-type codeImpactParams struct {
-	Files   []string `json:"files,omitempty"`
-	Symbols []string `json:"symbols,omitempty"`
-	// Symbol is the singular the other code tools take; models carry it over.
-	Symbol string `json:"symbol,omitempty"`
-	Diff   bool   `json:"diff,omitempty"`
-}
+var codeTools = codegraphtools.Names()
 
 func (e *Engine) codeGraphOptions() codegraph.Options {
 	return codegraph.Options{Precise: e.cfg.ModelConfig().EvidenceConfig().Precise, Env: e.cfg.Env}
 }
 
-func (e *Engine) codeGraph(ctx context.Context) (*codegraph.Graph, error) {
+func (e *Engine) codeCwd() (string, error) {
 	marker, ok := e.liveMarker()
 	if !ok {
-		return nil, errors.New(ErrCodeNoStage)
+		return "", errors.New(codegraphtools.ErrCodeNoStage)
 	}
 	cwd, err := e.runCwd(marker.ID)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if strings.TrimSpace(cwd) == "" {
-		return nil, errors.New(ErrCodeNoStage)
+		return "", errors.New(codegraphtools.ErrCodeNoStage)
 	}
-	return codegraph.Build(ctx, cwd, e.codeGraphOptions())
+	return cwd, nil
 }
 
-func (e *Engine) getSymbols(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
-	marker, ok := e.liveMarker()
-	if !ok {
-		return adapter.ToolResult{}, errors.New(ErrCodeNoStage)
-	}
-	cwd, err := e.runCwd(marker.ID)
+func (e *Engine) codeTool(ctx context.Context, tool string, raw json.RawMessage) (adapter.ToolResult, error) {
+	cwd, err := e.codeCwd()
 	if err != nil {
 		return adapter.ToolResult{}, err
 	}
-	if strings.TrimSpace(cwd) == "" {
-		return adapter.ToolResult{}, errors.New(ErrCodeNoStage)
-	}
-	text, err := GetSymbols(ctx, cwd, e.codeGraphOptions(), raw)
+	text, err := codegraphtools.Run(ctx, tool, cwd, e.codeGraphOptions(), raw)
 	if err != nil {
 		return adapter.ToolResult{}, err
 	}
 	return adapter.ToolResult{Text: text}, nil
 }
 
-func (e *Engine) codeSymbols(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
-	var params codeSymbolsParams
-	if err := json.Unmarshal(raw, &params); err != nil {
-		return adapter.ToolResult{}, err
-	}
-	query := strings.TrimSpace(params.Query)
-	if query == "" {
-		return adapter.ToolResult{}, errors.New(ErrCodeQuery)
-	}
-	limit := params.Limit
-	if limit <= 0 {
-		limit = codeDefaultHits
-	}
-	graph, err := e.codeGraph(ctx)
-	if err != nil {
-		return adapter.ToolResult{}, err
-	}
-	decls := graph.Symbols(query, limit)
-	text := codegraph.FormatDecls(decls)
-	if len(decls) == 0 {
-		return adapter.ToolResult{Text: ErrCodeMissing + "\n\n" + codegraph.FormatSummary(graph)}, nil
-	}
-	return adapter.ToolResult{Text: text + "\n\n" + codegraph.FormatSummary(graph)}, nil
-}
-
-func (e *Engine) codeDefinition(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
-	var params codeSymbolParams
-	if err := json.Unmarshal(raw, &params); err != nil {
-		return adapter.ToolResult{}, err
-	}
-	symbol := strings.TrimSpace(params.Symbol)
-	if symbol == "" {
-		return adapter.ToolResult{}, errors.New(ErrCodeSymbol)
-	}
-	graph, err := e.codeGraph(ctx)
-	if err != nil {
-		return adapter.ToolResult{}, err
-	}
-	decl, err := graph.Definition(symbol)
-	if err != nil {
-		if errors.Is(err, codegraph.ErrNoCodeMatch) || errors.Is(err, codegraph.ErrAmbiguous) {
-			return adapter.ToolResult{Text: err.Error() + edit.From(ctx).Hint(symbol) + "\n\n" + codegraph.FormatSummary(graph)}, nil
-		}
-		return adapter.ToolResult{}, err
-	}
-	text := codegraph.FormatDecl(decl)
-	if params.Body {
-		source, err := codegraph.DeclSource(graph.Root, decl)
-		if err != nil {
-			return adapter.ToolResult{}, err
-		}
-		text += "\n" + strings.TrimSuffix(source, "\n")
-	}
-	return adapter.ToolResult{Text: text + "\n\n" + codegraph.FormatSummary(graph)}, nil
-}
-
-func (e *Engine) codeCallers(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
-	return e.codeWalk(ctx, raw, true)
-}
-
-func (e *Engine) codeCallees(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
-	return e.codeWalk(ctx, raw, false)
-}
-
-func (e *Engine) codeWalk(ctx context.Context, raw json.RawMessage, callers bool) (adapter.ToolResult, error) {
-	var params codeGraphParams
-	if err := json.Unmarshal(raw, &params); err != nil {
-		return adapter.ToolResult{}, err
-	}
-	symbol := strings.TrimSpace(params.Symbol)
-	if symbol == "" {
-		return adapter.ToolResult{}, errors.New(ErrCodeSymbol)
-	}
-	depth := params.Depth
-	if depth <= 0 {
-		depth = 1
-	}
-	if depth > codeMaxDepth {
-		depth = codeMaxDepth
-	}
-	graph, err := e.codeGraph(ctx)
-	if err != nil {
-		return adapter.ToolResult{}, err
-	}
-	var decls []codegraph.Decl
-	if callers {
-		decls, err = graph.Callers(symbol, depth)
-	} else {
-		decls, err = graph.Callees(symbol, depth)
-	}
-	if err != nil {
-		if errors.Is(err, codegraph.ErrNoCodeMatch) {
-			return adapter.ToolResult{Text: err.Error() + edit.From(ctx).Hint(symbol) + "\n\n" + codegraph.FormatSummary(graph)}, nil
-		}
-		return adapter.ToolResult{}, err
-	}
-	label := "callers"
-	if !callers {
-		label = "callees"
-	}
-	if len(decls) == 0 {
-		return adapter.ToolResult{Text: "No " + label + " at depth " + strconv.Itoa(depth) + ".\n\n" + codegraph.FormatSummary(graph)}, nil
-	}
-	return adapter.ToolResult{Text: codegraph.FormatDecls(decls) + "\n\n" + codegraph.FormatSummary(graph)}, nil
-}
-
-func (e *Engine) codeImpact(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
-	var params codeImpactParams
-	if err := json.Unmarshal(raw, &params); err != nil {
-		return adapter.ToolResult{}, err
-	}
-	if symbol := strings.TrimSpace(params.Symbol); symbol != "" && !slices.Contains(params.Symbols, symbol) {
-		params.Symbols = append(params.Symbols, symbol)
-	}
-	graph, err := e.codeGraph(ctx)
-	if err != nil {
-		return adapter.ToolResult{}, err
-	}
-	var result codegraph.ImpactResult
-	switch {
-	case params.Diff:
-		if graph.Root == "" {
-			return adapter.ToolResult{}, errors.New(ErrCodeNoStage)
-		}
-		diff, err := e.pendingDiff(ctx, graph.Root)
-		if err != nil {
-			return adapter.ToolResult{}, err
-		}
-		result = graph.DiffImpact(diff)
-	case len(params.Files) > 0 || len(params.Symbols) > 0:
-		result = graph.Impact(params.Files, params.Symbols)
-	default:
-		return adapter.ToolResult{}, errors.New(ErrCodeImpact)
-	}
-	return adapter.ToolResult{Text: codegraph.FormatImpact(result) + "\n\n" + codegraph.FormatSummary(graph)}, nil
-}
-
 func (e *Engine) pendingDiff(ctx context.Context, cwd string) (string, error) {
-	diff, err := git.Open(cwd).Diff(ctx, git.DiffOptions{From: "HEAD"})
-	if err != nil || len(diff) > codeDiffBuffer {
-		return "", errors.New(ErrCodeDiff)
-	}
-	return diff, nil
-}
-
-const (
-	GetSymbolsTool     = "get_symbols"
-	CodeSymbolsTool    = "code_symbols"
-	CodeDefinitionTool = "code_definition"
-	CodeCallersTool    = "code_callers"
-	CodeCalleesTool    = "code_callees"
-	CodeImpactTool     = "code_impact"
-
-	getSymbolsDefaultLimit = 200
-	getSymbolsMaxLimit     = 500
-)
-
-type getSymbolsArgs struct {
-	Path  string   `json:"path"`
-	Query string   `json:"query"`
-	Kinds []string `json:"kinds"`
-	Limit int      `json:"limit"`
-}
-
-func workerCodeTools(cwd string, env []string) []toolloop.Tool {
-	return []toolloop.Tool{
-		getSymbolsTool(cwd, env),
-		{
-			Name:        CodeSymbolsTool,
-			Parallel:    true,
-			Description: CodeSymbolsDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}}}`),
-			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				var parsed struct {
-					Query string `json:"query"`
-					Limit int    `json:"limit"`
-				}
-				if err := json.Unmarshal(args, &parsed); err != nil {
-					return "", err
-				}
-				if strings.TrimSpace(parsed.Query) == "" {
-					return "", errors.New(ErrCodeSymbolsQuery)
-				}
-				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
-				if err != nil {
-					return "", err
-				}
-				return codegraph.FormatDecls(graph.Symbols(parsed.Query, parsed.Limit)), nil
-			},
-		},
-		{
-			Name:        CodeDefinitionTool,
-			Parallel:    true,
-			Description: CodeDefinitionDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"body":{"type":"boolean"}}}`),
-			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				var parsed struct {
-					Symbol string `json:"symbol"`
-					Body   bool   `json:"body"`
-				}
-				if err := json.Unmarshal(args, &parsed); err != nil {
-					return "", err
-				}
-				if strings.TrimSpace(parsed.Symbol) == "" {
-					return "", errors.New(ErrCodeSymbolsQuery)
-				}
-				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
-				if err != nil {
-					return "", err
-				}
-				decl, err := graph.Definition(parsed.Symbol)
-				if err != nil {
-					return "", err
-				}
-				if !parsed.Body {
-					return codegraph.FormatDecl(decl), nil
-				}
-				source, err := codegraph.DeclSource(graph.Root, decl)
-				if err != nil {
-					return "", err
-				}
-				return codegraph.FormatDecl(decl) + "\n" + source, nil
-			},
-		},
-		{
-			Name:        CodeCallersTool,
-			Parallel:    true,
-			Description: CodeCallersDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":5}}}`),
-			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				return codeWalk(ctx, cwd, env, args, true)
-			},
-		},
-		{
-			Name:        CodeCalleesTool,
-			Parallel:    true,
-			Description: CodeCalleesDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":5}}}`),
-			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				return codeWalk(ctx, cwd, env, args, false)
-			},
-		},
-		{
-			Name:        CodeImpactTool,
-			Parallel:    true,
-			Description: CodeImpactDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string"}},"symbols":{"type":"array","items":{"type":"string"}}}}`),
-			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				var parsed struct {
-					Files   []string `json:"files"`
-					Symbols []string `json:"symbols"`
-				}
-				if err := json.Unmarshal(args, &parsed); err != nil {
-					return "", err
-				}
-				if len(parsed.Files) == 0 && len(parsed.Symbols) == 0 {
-					return "", errors.New(ErrCodeImpactTarget)
-				}
-				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
-				if err != nil {
-					return "", err
-				}
-				return codegraph.FormatImpact(graph.Impact(parsed.Files, parsed.Symbols)), nil
-			},
-		},
-	}
-}
-
-func getSymbolsTool(cwd string, env []string) toolloop.Tool {
-	return toolloop.Tool{
-		Name:        GetSymbolsTool,
-		Parallel:    true,
-		Description: GetSymbolsDesc,
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`),
-		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			return GetSymbols(ctx, cwd, codegraph.Options{Env: env}, args)
-		},
-	}
+	return codegraphtools.PendingDiff(ctx, cwd)
 }
 
 func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args json.RawMessage) (string, error) {
-	var parsed getSymbolsArgs
-	if err := toolloop.DecodeArgs(args, &parsed); err != nil {
-		return "", err
-	}
-	for _, kind := range parsed.Kinds {
-		switch kind {
-		case codegraph.DeclFunc, codegraph.DeclMethod, codegraph.DeclType:
-		default:
-			return "", fmt.Errorf("%s: %s", ErrGetSymbolsKinds, kind)
-		}
-	}
-	path := strings.TrimSpace(parsed.Path)
-	if path == "" {
-		return "", errors.New(ErrGetSymbolsPath)
-	}
-	root, err := fspath.ResolveExisting(cwd)
-	if err != nil {
-		return "", err
-	}
-	target := path
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(root, target)
-	}
-	target = filepath.Clean(target)
-	if !fspath.Within(root, target) {
-		return "", errors.New(ErrGetSymbolsEscape)
-	}
-	unresolved, err := filepath.Rel(root, target)
-	if err != nil {
-		return "", err
-	}
-	if hiddenOutlinePath(filepath.ToSlash(unresolved)) {
-		return "", errors.New(ErrGetSymbolsHidden)
-	}
-	resolved, err := fspath.ResolveExisting(target)
-	if err != nil {
-		return "", err
-	}
-	if !fspath.Within(root, resolved) {
-		return "", errors.New(ErrGetSymbolsEscape)
-	}
-	rel, err := filepath.Rel(root, resolved)
-	if err != nil {
-		return "", err
-	}
-	rel = filepath.ToSlash(rel)
-	if hiddenOutlinePath(rel) {
-		return "", errors.New(ErrGetSymbolsHidden)
-	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", err
-	}
-	graph, err := codegraph.Build(ctx, root, opts)
-	if err != nil {
-		return "", err
-	}
-	limit := parsed.Limit
-	if limit <= 0 {
-		limit = getSymbolsDefaultLimit
-	}
-	limit = min(limit, getSymbolsMaxLimit)
-	var groups []codegraph.OutlineGroup
-	if info.IsDir() {
-		files := graph.OutlineFiles(rel)
-		groups = make([]codegraph.OutlineGroup, 0, len(files))
-		for _, file := range files {
-			decls := graph.FileDecls(file)
-			if len(decls) == 0 {
-				continue
-			}
-			groups = append(groups, codegraph.OutlineGroup{File: file, Decls: decls})
-		}
-	} else {
-		decls := graph.FileDecls(rel)
-		if len(decls) == 0 {
-			return "", fmt.Errorf("%s: %s", ErrGetSymbolsFile, rel)
-		}
-		groups = []codegraph.OutlineGroup{{File: rel, Decls: decls}}
-	}
-	kept, shown, total := filterOutline(groups, parsed.Query, parsed.Kinds, limit)
-	return codegraph.FormatOutline(kept, shown, total), nil
-}
-
-func hiddenOutlinePath(rel string) bool {
-	if rel == "" || rel == "." {
-		return false
-	}
-	for segment := range strings.SplitSeq(rel, "/") {
-		if strings.HasPrefix(segment, ".") {
-			return true
-		}
-	}
-	return false
-}
-
-func filterOutline(groups []codegraph.OutlineGroup, query string, kinds []string, limit int) ([]codegraph.OutlineGroup, int, int) {
-	needle := strings.ToLower(strings.TrimSpace(query))
-	wanted := make(map[string]bool, len(kinds))
-	for _, kind := range kinds {
-		wanted[kind] = true
-	}
-	kept := make([]codegraph.OutlineGroup, 0, len(groups))
-	shown := 0
-	total := 0
-	for _, group := range groups {
-		decls := make([]codegraph.Decl, 0, len(group.Decls))
-		for _, decl := range group.Decls {
-			if len(wanted) > 0 && !wanted[decl.Kind] {
-				continue
-			}
-			if needle != "" && !strings.Contains(strings.ToLower(decl.Name), needle) {
-				continue
-			}
-			total++
-			if shown >= limit {
-				continue
-			}
-			decls = append(decls, decl)
-			shown++
-		}
-		if len(decls) > 0 {
-			kept = append(kept, codegraph.OutlineGroup{File: group.File, Decls: decls})
-		}
-	}
-	return kept, shown, total
-}
-
-func implementerCodeTools(cwd string, env []string) []toolloop.Tool {
-	wanted := map[string]bool{GetSymbolsTool: true, CodeSymbolsTool: true, CodeDefinitionTool: true}
-	tools := make([]toolloop.Tool, 0, len(wanted))
-	for _, tool := range workerCodeTools(cwd, env) {
-		if wanted[tool.Name] {
-			tools = append(tools, tool)
-		}
-	}
-	return tools
-}
-
-func codeWalk(ctx context.Context, cwd string, env []string, args json.RawMessage, callers bool) (string, error) {
-	var parsed struct {
-		Symbol string `json:"symbol"`
-		Depth  int    `json:"depth"`
-	}
-	if err := json.Unmarshal(args, &parsed); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(parsed.Symbol) == "" {
-		return "", errors.New(ErrCodeSymbolsQuery)
-	}
-	depth := parsed.Depth
-	if depth <= 0 {
-		depth = 1
-	}
-	if depth > codegraph.MaxGraphDepth {
-		depth = codegraph.MaxGraphDepth
-	}
-	graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
-	if err != nil {
-		return "", err
-	}
-	var decls []codegraph.Decl
-	if callers {
-		decls, err = graph.Callers(parsed.Symbol, depth)
-	} else {
-		decls, err = graph.Callees(parsed.Symbol, depth)
-	}
-	if err != nil {
-		return "", err
-	}
-	label := "callers"
-	if !callers {
-		label = "callees"
-	}
-	if len(decls) == 0 {
-		return "No " + label + " at depth " + strconv.Itoa(depth) + ".", nil
-	}
-	return codegraph.FormatDecls(decls), nil
+	return codegraphtools.GetSymbols(ctx, cwd, opts, args)
 }
 
 func (e *Engine) runCwd(id string) (string, error) {

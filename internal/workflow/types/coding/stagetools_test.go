@@ -1,6 +1,8 @@
 package coding_test
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +34,82 @@ func TestRunScriptIsOfferedInEveryStage(t *testing.T) {
 		if !slices.Contains(coding.StageTools(stage), toolloop.RunScriptToolName) {
 			t.Errorf("stage %d offers %v, want %s", stage, coding.StageTools(stage), toolloop.RunScriptToolName)
 		}
+	}
+}
+
+func TestWaitUntilIsOfferedInEveryStage(t *testing.T) {
+	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
+		if !slices.Contains(coding.StageTools(stage), toolloop.WaitUntilToolName) {
+			t.Errorf("stage %d offers %v, want %s", stage, coding.StageTools(stage), toolloop.WaitUntilToolName)
+		}
+	}
+}
+
+func editFileCall(t *testing.T, path string) adapter.ToolCallEvent {
+	t.Helper()
+	data, err := json.Marshal(struct {
+		Path string `json:"path"`
+		Old  string `json:"old"`
+		New  string `json:"new"`
+	}{Path: path, Old: "x", New: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := adapter.ToolCallEvent{ToolName: toolloop.EditFileToolName}
+	if err := base.Unmarshal(data, &event.Input); err != nil {
+		t.Fatal(err)
+	}
+	return event
+}
+
+func TestEditFileIsOfferedOnlyInExecute(t *testing.T) {
+	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan} {
+		if slices.Contains(coding.StageTools(stage), toolloop.EditFileToolName) {
+			t.Fatalf("stage %d offers %v, must not offer %s before Execute", stage, coding.StageTools(stage), toolloop.EditFileToolName)
+		}
+	}
+	if !slices.Contains(coding.StageTools(workflow.StageExecute), toolloop.EditFileToolName) {
+		t.Fatalf("Execute offers %v, want %s", coding.StageTools(workflow.StageExecute), toolloop.EditFileToolName)
+	}
+}
+
+func expectEditFileBlocked(t *testing.T, e *env, path string) {
+	t.Helper()
+	blk, mutated := e.engine.OnToolCall(e.ctx, editFileCall(t, path))
+	if blk == nil || !blk.Block || !strings.Contains(blk.Reason, workflow.ErrPreExecuteToolBlocked) || mutated != nil {
+		t.Fatalf("edit_file %q before Execute = %+v %v, want refusal containing %q", path, blk, mutated, workflow.ErrPreExecuteToolBlocked)
+	}
+}
+
+func TestEditFileIsBlockedBeforeExecute(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	path := filepath.Join(e.store.RunDir(id), "task.md")
+	expectEditFileBlocked(t, e, path)
+	e.advanceTo(workflow.StageDesign)
+	expectEditFileBlocked(t, e, path)
+	e.advanceTo(workflow.StagePlan)
+	expectEditFileBlocked(t, e, path)
+}
+
+func TestEditFileIsAllowedInExecute(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	path := filepath.Join(e.store.RunDir(id), "task.md")
+	blk, mutated := e.engine.OnToolCall(e.ctx, editFileCall(t, path))
+	if blk != nil || mutated != nil {
+		t.Fatalf("edit_file %q in Execute = %+v %v, want allowed", path, blk, mutated)
+	}
+}
+
+func TestEditFileIsRefusedForRepositoryPathsInExecute(t *testing.T) {
+	e := newEnv(t)
+	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	blk, mutated := e.engine.OnToolCall(e.ctx, editFileCall(t, filepath.Join(e.project, "retry.go")))
+	if blk == nil || !blk.Block || !strings.HasPrefix(blk.Reason, workflow.ErrExecuteDirectWrite) || mutated != nil {
+		t.Fatalf("edit_file on a repository path in Execute = %+v %v, want refusal %q", blk, mutated, workflow.ErrExecuteDirectWrite)
 	}
 }
 

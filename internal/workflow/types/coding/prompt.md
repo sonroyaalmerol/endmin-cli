@@ -55,11 +55,13 @@ tools it does not allow and says why: change course instead of retrying.
   executing project code, use {{arg "project_check" "kind" "prepare"}} with its runner. The host handles missing runners
   and consults a technician if installation needs diagnosis. Respect a declined install.
 
-- Use the dedicated tool, never its shell equivalent: {{tool "read_file"}} over cat/head/sed,
-  {{tool "grep_search"}} over grep/rg, {{tool "glob_files"}} and {{tool "ls"}} over find, {{tool "edit_file"}} and {{tool "write"}} over
-  shell rewrites, {{tool "git_inspect"}} over git status/diff/log/show, {{tool "project_check"}} for detected
-  build, lint and test targets, {{tool "workflow_handoff_read"}} over building handoff paths.
-  Keep {{tool "bash"}} for project scripts and what no tool expresses.
+- Use the dedicated tool, never its shell equivalent. Read with {{tool "read_file"}} over
+  cat, head or sed, and search with {{tool "grep_search"}} over grep or rg. Find with {{tool "glob_files"}}
+  and {{tool "ls"}} over find. Edit with {{tool "edit_file"}} and {{tool "write"}} over shell rewrites,
+  and inspect Git with {{tool "git_inspect"}} over git status, diff, log or show. Run detected build, lint
+  and test targets with {{tool "project_check"}}, and read handoffs with {{tool "workflow_handoff_read"}}.
+  Wait with {{tool "wait_until"}} over bash sleep or watch loops. Keep {{tool "bash"}} for project scripts
+  and what no tool expresses.
 - {{codingScriptGuidance}}
 - Map code before reading it: {{tool "get_symbols"}} for outlines, {{tool "code_definition"}} with {{arg "code_definition" "body"}} for
   one function, {{tool "code_callers"}} and {{tool "code_impact"}} for what a change reaches.
