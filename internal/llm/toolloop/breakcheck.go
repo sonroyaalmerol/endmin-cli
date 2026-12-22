@@ -192,7 +192,7 @@ func noTests(runner string, result process.RunResult) bool {
 		return false
 	}
 	if runner == "go" {
-		return noTestRan(result.Stdout) || strings.Contains(result.Stdout, "[no test files]") && !strings.Contains(result.Stdout, "ok\t") && !strings.Contains(result.Stdout, "ok ")
+		return NoTestRan(result.Stdout) || strings.Contains(result.Stdout, "[no test files]") && !strings.Contains(result.Stdout, "ok\t") && !strings.Contains(result.Stdout, "ok ")
 	}
 	zero := false
 	for line := range strings.Lines(result.Stdout + "\n" + result.Stderr) {

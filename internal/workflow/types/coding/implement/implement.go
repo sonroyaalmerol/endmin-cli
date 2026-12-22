@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 const (
@@ -108,7 +110,7 @@ type ImplementInput struct {
 	Memory   *memory.Store
 	Tools    []toolloop.Tool
 	Rules    *codecheck.Tracker
-	Review   func(context.Context, *codecheck.Tracker) func() error
+	Review   func(context.Context, *codecheck.Tracker) func(string) error
 }
 
 func RunImplementer(ctx context.Context, runner adapter.Runner, cfg Config, client *llm.Client, in ImplementInput) (ImplementResult, error) {
@@ -257,17 +259,17 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 			}
 		},
 	}
-	var keepsRules func() error
+	var keepsRules func(string) error
 	if in.Review != nil {
 		keepsRules = in.Review(ctx, in.Rules)
 	}
-	loop.Review = func(spec.StageOutput) error {
+	loop.Review = func(out spec.StageOutput) error {
 		if err := checked.problem(); err != nil {
 			return err
 		}
 		var ruleErr error
 		if keepsRules != nil {
-			ruleErr = keepsRules()
+			ruleErr = keepsRules(out.Markdown)
 		}
 		if ruleErr != nil || cfg.Browser == nil {
 			return ruleErr
@@ -289,6 +291,13 @@ type projectChecked struct {
 	off     bool
 	pending bool
 	asked   bool
+	edits   int
+	bash    map[string]bashCheck
+}
+
+type bashCheck struct {
+	command string
+	edits   int
 }
 
 func (g *projectChecked) observe(event toolloop.LoopEvent) {
@@ -298,12 +307,26 @@ func (g *projectChecked) observe(event toolloop.LoopEvent) {
 	case event.Kind == toolloop.LoopToolStart && (event.Name == toolloop.WriteToolName || event.Name == toolloop.EditToolName || event.Name == toolloop.EditFileToolName):
 		var input struct{ Path string }
 		if json.Unmarshal([]byte(event.Text), &input) == nil && filepath.Ext(input.Path) != ".md" && codegraph.IsSourceFile(filepath.Base(input.Path)) {
-			g.pending = true
+			g.markEdited()
 		}
 	case event.Kind == toolloop.LoopToolStart && event.Name == toolloop.RunScriptToolName:
 		var input struct{ Write bool }
 		if json.Unmarshal([]byte(event.Text), &input) == nil && input.Write {
-			g.pending = true
+			g.markEdited()
+		}
+	case event.Kind == toolloop.LoopToolStart && event.Name == toolloop.BashToolName:
+		var input struct{ Command string }
+		if json.Unmarshal([]byte(event.Text), &input) == nil {
+			if g.bash == nil {
+				g.bash = map[string]bashCheck{}
+			}
+			g.bash[event.ID] = bashCheck{command: input.Command, edits: g.edits}
+		}
+	case event.Kind == toolloop.LoopToolResult && event.Name == toolloop.BashToolName:
+		entry, ok := g.bash[event.ID]
+		delete(g.bash, event.ID)
+		if ok && !event.Failed && entry.edits == g.edits && bashSucceeded(event.Text) && isNativeCheckCommand(entry.command) {
+			g.pending = false
 		}
 	case event.Kind == toolloop.LoopToolResult && event.Name == toolloop.ProjectCheckToolName && !event.Failed:
 		first, _, _ := strings.Cut(event.Text, "\n")
@@ -311,6 +334,195 @@ func (g *projectChecked) observe(event toolloop.LoopEvent) {
 			g.pending = false
 		}
 	}
+}
+
+func (g *projectChecked) markEdited() {
+	g.pending = true
+	g.edits++
+}
+
+const (
+	bashExitCodePrefix = "exit code: "
+	pipelineExitPrefix = "pipeline exit codes:"
+	pytestProgram      = "pytest"
+)
+
+func bashSucceeded(text string) bool {
+	if strings.Contains(text, pipelineExitPrefix) || toolloop.NoTestRan(text) {
+		return false
+	}
+	last := ""
+	for line := range strings.SplitSeq(text, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			last = trimmed
+		}
+	}
+	return last == bashExitCodePrefix+"0"
+}
+
+var (
+	nativeCheckPrograms    = []string{pytestProgram, "vitest", "jest", "tsc", "eslint", "mypy"}
+	nativeCheckSubcommands = map[string][]string{
+		"go":            {"test", "build", "vet"},
+		"golangci-lint": {"run"},
+		"cargo":         {"test", "build", "check", "clippy"},
+		"make":          {"test", "build", "lint", "check"},
+		"task":          {"test", "build", "lint", "check"},
+		"dotnet":        {"test", "build"},
+		"mvn":           {"test", "build", "check", "verify"},
+		"gradle":        {"test", "build", "check", "verify"},
+		"./gradlew":     {"test", "build", "check", "verify"},
+		"mix":           {"test", "compile"},
+		"zig":           {"build", "test"},
+	}
+	nativeCheckScriptRunners = []string{"npm", "pnpm", "yarn", "bun"}
+	nativeCheckScriptNames   = []string{"build", "test", "lint", "typecheck", "check"}
+	nativeCheckInfoFlags     = []string{"-h", "--help", "-help", "-V", "--version", "-version", "--collect-only", "--co", "--list", "--listTests", "--showConfig", "--print-config", "--dry-run", "--just-print", "--fixtures", "--markers", "--setup-plan", "-list"}
+)
+
+func informationalArgs(args []string) bool {
+	for _, arg := range args {
+		if slices.Contains(nativeCheckInfoFlags, arg) || strings.HasPrefix(arg, "-list=") || strings.HasPrefix(arg, "--list=") {
+			return true
+		}
+	}
+	return false
+}
+
+func isNativeCheckCommand(command string) bool {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil || len(file.Stmts) != 1 {
+		return false
+	}
+	simple, native := nativeCheckStmt(file.Stmts[0])
+	return simple && native
+}
+
+func nativeCheckStmt(stmt *syntax.Stmt) (bool, bool) {
+	if stmt.Background || stmt.Coprocess || stmt.Negated {
+		return false, false
+	}
+	for _, redirect := range stmt.Redirs {
+		if !harmlessRedirect(redirect) {
+			return false, false
+		}
+	}
+	switch cmd := stmt.Cmd.(type) {
+	case *syntax.CallExpr:
+		return nativeCheckCall(cmd)
+	case *syntax.BinaryCmd:
+		if cmd.Op != syntax.AndStmt {
+			return false, false
+		}
+		x, xCheck := nativeCheckStmt(cmd.X)
+		y, yCheck := nativeCheckStmt(cmd.Y)
+		if !x || !y {
+			return false, false
+		}
+		return true, xCheck || yCheck
+	default:
+		return false, false
+	}
+}
+
+func harmlessRedirect(redirect *syntax.Redirect) bool {
+	target, ok := literalWord(redirect.Word)
+	if !ok {
+		return false
+	}
+	switch redirect.Op {
+	case syntax.DplOut:
+		return target == "-" || strings.Trim(target, "0123456789") == ""
+	case syntax.RdrOut, syntax.AppOut:
+		return target == "/dev/null"
+	default:
+		return false
+	}
+}
+
+func literalWord(word *syntax.Word) (string, bool) {
+	if word == nil || len(word.Parts) == 0 {
+		return "", false
+	}
+	lit := word.Lit()
+	return lit, lit != ""
+}
+
+func staticParts(parts []syntax.WordPart) (string, bool) {
+	var text string
+	for _, part := range parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			text += p.Value
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return "", false
+			}
+			text += p.Value
+		case *syntax.DblQuoted:
+			inner, ok := staticParts(p.Parts)
+			if !ok {
+				return "", false
+			}
+			text += inner
+		default:
+			return "", false
+		}
+	}
+	return text, true
+}
+
+func nativeCheckCall(call *syntax.CallExpr) (bool, bool) {
+	if len(call.Args) == 0 {
+		return false, false
+	}
+	name, ok := literalWord(call.Args[0])
+	if !ok || name == "exit" || name == "exec" {
+		return false, false
+	}
+	args := make([]string, 0, len(call.Args)-1)
+	for _, arg := range call.Args[1:] {
+		value, _ := staticParts(arg.Parts)
+		args = append(args, value)
+	}
+	if informationalArgs(args) {
+		return true, false
+	}
+	if slices.Contains(nativeCheckPrograms, name) {
+		return true, true
+	}
+	switch name {
+	case "python", "python3":
+		return true, len(args) >= 2 && args[0] == "-m" && args[1] == pytestProgram
+	case "ruff":
+		return true, ruffCheck(args)
+	case "uv":
+		if len(args) < 2 || args[0] != "run" {
+			return true, false
+		}
+		if args[1] == "ruff" {
+			return true, ruffCheck(args[2:])
+		}
+		return true, slices.Contains([]string{pytestProgram, "mypy"}, args[1])
+	}
+	if slices.Contains(nativeCheckScriptRunners, name) {
+		return true, isScriptCheck(args)
+	}
+	return true, len(args) > 0 && slices.Contains(nativeCheckSubcommands[name], args[0])
+}
+
+func ruffCheck(args []string) bool {
+	return len(args) > 0 && args[0] == "check"
+}
+
+func isScriptCheck(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if args[0] == "test" {
+		return true
+	}
+	return args[0] == "run" && len(args) >= 2 && slices.Contains(nativeCheckScriptNames, args[1])
 }
 
 func (g *projectChecked) problem() error {

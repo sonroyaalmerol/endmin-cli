@@ -946,9 +946,7 @@ func goSourcePrint(root string) string {
 	return strconv.FormatUint(sum, 16)
 }
 
-// noTestRan reports whether go test ran no test in any package: each ok line
-// carries [no tests to run], which a -run pattern that matches nothing gives.
-func noTestRan(stdout string) bool {
+func NoTestRan(stdout string) bool {
 	matched := false
 	for _, line := range strings.Split(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -968,7 +966,7 @@ func noTestRan(stdout string) bool {
 // lines are dropped.
 func checkReport(command string, result process.RunResult) string {
 	if result.Code == 0 && result.ContextErr == nil {
-		if noTestRan(result.Stdout) {
+		if NoTestRan(result.Stdout) {
 			return command + ": pass, but no test matched: check the run pattern"
 		}
 		return command + ": pass"

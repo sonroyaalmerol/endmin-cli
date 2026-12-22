@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
@@ -57,17 +59,31 @@ func Open(format string, found []codecheck.Finding) string {
 	return fmt.Sprintf(format, codecheck.List(found))
 }
 
-func Review(ctx context.Context, pass *codecheck.Tracker) func() error {
+func Review(ctx context.Context, pass *codecheck.Tracker) func(string) error {
 	sent := false
-	return func() error {
+	return func(report string) error {
 		if sent {
 			return nil
 		}
-		text := Open(sentBackFmt, pass.Findings(ctx))
-		if text == "" {
+		left := unexplained(pass.Findings(ctx), report)
+		if len(left) == 0 {
 			return nil
 		}
 		sent = true
-		return errors.New(text)
+		return errors.New(Open(sentBackFmt, left))
 	}
+}
+
+func unexplained(found []codecheck.Finding, report string) []codecheck.Finding {
+	lines := strings.Split(strings.ToLower(report), "\n")
+	var left []codecheck.Finding
+	for _, f := range found {
+		path, rule := strings.ToLower(f.Path), strings.ToLower(f.Rule)
+		if !slices.ContainsFunc(lines, func(line string) bool {
+			return strings.Contains(line, path) && strings.Contains(line, rule)
+		}) {
+			left = append(left, f)
+		}
+	}
+	return left
 }
