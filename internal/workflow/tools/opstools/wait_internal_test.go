@@ -1,10 +1,10 @@
 package opstools
 
 import (
-	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
@@ -17,22 +17,32 @@ func TestWaitAttemptNeverFollowsThePollInterval(t *testing.T) {
 	}
 }
 
-func TestWaitOnLetsAnAttemptOutlastThePollInterval(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		status := newStatus(t.Context(), nil)
-		defer status.stop()
-		out, err := waitOn(t.Context(), "http://example.test", 5*time.Second, time.Second, status, func(ctx context.Context) (string, bool, error) {
-			timer := time.NewTimer(1500 * time.Millisecond)
-			defer timer.Stop()
-			select {
-			case <-ctx.Done():
-				return "", false, ctx.Err()
-			case <-timer.C:
-				return "HTTP 200", true, nil
-			}
-		})
-		if err != nil || out.IsError || !strings.Contains(out.Text, "HTTP 200") {
-			t.Fatalf("waitOn = %+v, %v; want a success when the attempt takes longer than the interval", out, err)
+func TestWaitForURLGivesEachAttemptLongerThanThePollInterval(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
 		}
-	})
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	go func() {
+		select {
+		case <-started:
+			close(release)
+		case <-t.Context().Done():
+		}
+	}()
+	status := newStatus(t.Context(), nil)
+	defer status.stop()
+	out, err := waitForURLWithInterval(t.Context(), server.URL, waitArgs{}, time.Nanosecond, 5*time.Second, status)
+	if err != nil || out.IsError || !strings.Contains(out.Text, "HTTP 200") {
+		t.Fatalf("waitForURLWithInterval = %+v, %v; want a pass when the HTTP answer takes longer than the poll interval", out, err)
+	}
 }

@@ -8,10 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -146,6 +148,47 @@ func TestImplementerPromptNamesAdditionalDirectories(t *testing.T) {
 	}
 	if !strings.Contains(prompts, "Inspect and edit only files inside the workspace and any additional allowed directories:") {
 		t.Fatalf("prompt = %q, want it to allow files in additional allowed directories", prompts)
+	}
+}
+
+func TestACPImplementerPassesAddDirsToWorker(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	host := testkit.NewACPHost()
+	host.SetScript(testkit.Script{MessageChunks: []string{"## Changes\nnone\n\n## Checks\nnone\n"}})
+	providers := map[string]spec.Provider{"acp": {Kind: spec.ProviderKindACP, Models: []string{"default"}}}
+	cfg := implement.Config{
+		Models: func() spec.ModelConfig { return spec.ModelConfig{Providers: providers} },
+		Registry: agent.NewBackendRegistry(agent.BackendDeps{
+			Config:  spec.ModelConfig{Providers: providers},
+			Starter: host.Starter(),
+		}),
+	}
+	feed := worker.NewMonitor(nil, "").Start(spec.Implementer, "acp/default", nil)
+	result, err := implement.RunImplementer(t.Context(), nil, cfg, nil, implement.ImplementInput{Key: "acp/default", Prompt: "Change the files.", Cwd: root, AddDirs: []string{extra}, Feed: feed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK {
+		t.Fatalf("result = %+v, want a completed pass", result)
+	}
+	fake := host.Fake()
+	if fake == nil {
+		t.Fatal("no ACP agent was started")
+	}
+	sessions := fake.NewSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("ACP sessions = %+v, want one", sessions)
+	}
+	if !slices.Contains(sessions[0].AdditionalDirectories, extra) {
+		t.Fatalf("ACP additional directories = %v, want %s", sessions[0].AdditionalDirectories, extra)
+	}
+	prompts := fake.Prompts()
+	if len(prompts) != 1 {
+		t.Fatalf("ACP prompts = %+v, want one", prompts)
+	}
+	if text := testkit.PromptText(prompts[0]); !strings.Contains(text, extra) {
+		t.Fatalf("ACP prompt = %q, want it to name the additional directory %s", text, extra)
 	}
 }
 

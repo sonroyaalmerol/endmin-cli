@@ -147,6 +147,7 @@ func runACPImplementer(ctx context.Context, b agent.Backend, ref spec.ModelRef, 
 		Prompt:   implementerPromptWithAddDirs(in.Prompt, in.AddDirs) + worker.AgentGuidance(in.Feed, in.Prompt),
 		RunID:    in.RunID,
 		Cwd:      in.Cwd,
+		AddDirs:  in.AddDirs,
 		ReadOnly: false,
 		Gate:     gate,
 	})

@@ -125,6 +125,13 @@ func (g *Git) Head(ctx context.Context) (string, error) {
 	return g.text(ctx, revParse, "--verify", "HEAD^{commit}")
 }
 
+func commitRevision(ref string) string {
+	if strings.Contains(ref, "..") {
+		return ref
+	}
+	return ref + "^{commit}"
+}
+
 func (g *Git) ResolveCommit(ctx context.Context, rev string) (string, error) {
 	if rev == "" || strings.HasPrefix(rev, "-") || strings.Contains(rev, ":") {
 		return "", fmt.Errorf("git: %q is not a commit", rev)
@@ -132,7 +139,7 @@ func (g *Git) ResolveCommit(ctx context.Context, rev string) (string, error) {
 	if !g.cli {
 		return g.goResolveCommit(rev)
 	}
-	return g.text(ctx, revParse, "--verify", quietFlag, rev+"^{commit}")
+	return g.text(ctx, revParse, "--verify", quietFlag, commitRevision(rev))
 }
 
 // Branch is the name of the branch HEAD is on, or HEAD when it is on none.
@@ -291,7 +298,7 @@ func (g *Git) ShowStat(ctx context.Context, ref string, paths ...string) (string
 	if err != nil {
 		return "", nil, err
 	}
-	out, err := g.run(ctx, append([]string{literalPathspecs, showCmd, "--numstat", "-z", "--format=", "--no-renames", ref + "^{commit}", "--"}, paths...)...)
+	out, err := g.run(ctx, append([]string{literalPathspecs, showCmd, "--numstat", "-z", "--format=", "--no-renames", commitRevision(ref), "--"}, paths...)...)
 	if err != nil {
 		return "", nil, err
 	}

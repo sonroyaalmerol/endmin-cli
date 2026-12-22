@@ -171,6 +171,24 @@ func TestGoGitAnswersAsGitDoes(t *testing.T) {
 	same(t, "show stat files", st1, st2, errA, errB)
 }
 
+func TestShowStatPassesARangeRefWithoutACommitSuffix(t *testing.T) {
+	var calls [][]string
+	g := Open(t.TempDir(), WithExec(func(_ context.Context, _ string, _ []string, _ []byte, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		if slices.Contains(args, "--numstat") {
+			return []byte("1\t0\tmain.go\x00"), nil
+		}
+		return []byte("commit abc\nAuthor: t <t@t>\n\n    first\n"), nil
+	}))
+	_, stats, err := g.ShowStat(t.Context(), "HEAD~1..HEAD")
+	if err != nil || len(stats) != 1 || stats[0].Path != "main.go" {
+		t.Fatalf("ShowStat = %+v, %v; want one stat for main.go", stats, err)
+	}
+	if len(calls) != 2 || !slices.Contains(calls[1], "HEAD~1..HEAD") || slices.Contains(calls[1], "HEAD~1..HEAD^{commit}") {
+		t.Fatalf("ShowStat numstat args = %v; want the range ref passed without a ^{commit} suffix", calls)
+	}
+}
+
 func TestShowStatReadsAnAnnotatedTag(t *testing.T) {
 	for _, useCLI := range []bool{true, false} {
 		dir := fixture(t)

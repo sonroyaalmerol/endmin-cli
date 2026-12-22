@@ -1490,8 +1490,13 @@ func TestFilteredGitInspectDiffStagedBeforeFirstCommit(t *testing.T) {
 
 func TestFilteredGitInspectDiffIgnoresRepositoryDiffPrefixConfig(t *testing.T) {
 	testkit.RequireGit(t)
-	for _, key := range []string{"diff.noprefix", "diff.mnemonicPrefix"} {
-		t.Run(key, func(t *testing.T) {
+	for _, cfg := range []struct{ key, value string }{
+		{"diff.noprefix", "true"},
+		{"diff.mnemonicPrefix", "true"},
+		{"diff.srcPrefix", "x/"},
+		{"diff.dstPrefix", "y/"},
+	} {
+		t.Run(cfg.key, func(t *testing.T) {
 			dir := t.TempDir()
 			testkit.Git(t, dir, "init", "-q")
 			for _, name := range []string{"keep.go", "secret.json"} {
@@ -1506,11 +1511,11 @@ func TestFilteredGitInspectDiffIgnoresRepositoryDiffPrefixConfig(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			testkit.Git(t, dir, "config", key, "true")
+			testkit.Git(t, dir, "config", cfg.key, cfg.value)
 			allow := func(path string) bool { return path == "keep.go" }
 			out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow)
 			if err != nil || !strings.Contains(out, "+two") || strings.Contains(out, "secret.json") {
-				t.Fatalf("%s=true filtered diff = %q, %v; want keep.go kept and secret.json dropped", key, out, err)
+				t.Fatalf("%s=%s filtered diff = %q, %v; want keep.go kept and secret.json dropped", cfg.key, cfg.value, out, err)
 			}
 		})
 	}

@@ -171,7 +171,10 @@ func waitForURL(ctx context.Context, url string, args waitArgs, limit time.Durat
 	if err := probe.ValidateURL(url); err != nil {
 		return toolkit.Fail("%v", err), nil
 	}
-	every := seconds(args.EverySeconds, pollEvery)
+	return waitForURLWithInterval(ctx, url, args, seconds(args.EverySeconds, pollEvery), limit, status)
+}
+
+func waitForURLWithInterval(ctx context.Context, url string, args waitArgs, every, limit time.Duration, status *status) (adapter.ToolResult, error) {
 	return waitOn(ctx, url, limit, every, status, func(attemptCtx context.Context) (string, bool, error) {
 		return probe.HTTP(attemptCtx, probe.HTTPCheck{URL: url, Status: args.Status, Contains: args.Contains, Timeout: waitAttempt(every)})
 	})

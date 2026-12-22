@@ -921,11 +921,15 @@ type scoutInputs struct {
 	changed map[string]bool
 }
 
+func (in scoutInputs) allows(path string) bool {
+	return SourcePath(path) || in.changed[path]
+}
+
 func scoutRead(cwd, path string, line, limit int, inputs scoutInputs) (string, error) {
 	if text, ok := inputs.files[path]; ok {
 		return scoutLines(path, []byte(text), line, limit), nil
 	}
-	if !SourcePath(path) && !inputs.changed[path] {
+	if !inputs.allows(path) {
 		return "", ErrScoutReadPath
 	}
 	root, err := filepath.Abs(cwd)
@@ -953,7 +957,7 @@ func scoutGitAllow(cwd string, inputs scoutInputs) func(string) bool {
 	ignored := ignore.New(root)
 	var mu sync.Mutex
 	return func(path string) bool {
-		if !SourcePath(path) && !inputs.changed[path] {
+		if !inputs.allows(path) {
 			return false
 		}
 		if inputs.changed[path] {
