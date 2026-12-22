@@ -15,6 +15,42 @@ import (
 // KubectlName is the Kubernetes read tool.
 const KubectlName = "kubectl_read"
 
+const (
+	kubectlSelectorFlag = "--selector"
+	kubectlPodResource  = "pod"
+	kubectlPodsResource = "pods"
+	kubectlNodeResource = "node"
+)
+
+var kubectlKinds = map[string]bool{
+	kubectlPodsResource: true, kubectlPodResource: true, "po": true,
+	"deployments": true, "deployment": true, "deploy": true,
+	"statefulsets": true, "statefulset": true, "sts": true,
+	"daemonsets": true, "daemonset": true, "ds": true,
+	"replicasets": true, "replicaset": true, "rs": true,
+	"jobs": true, "job": true, "cronjobs": true, "cronjob": true, "cj": true,
+	"services": true, "service": true, "svc": true,
+	"replicationcontrollers": true, "replicationcontroller": true, "rc": true,
+	"nodes": true, "node": true, "no": true,
+	"namespaces": true, "namespace": true, "ns": true,
+	"configmaps": true, "configmap": true, "cm": true,
+	"secrets": true, "secret": true,
+	"ingresses": true, "ingress": true, "ing": true,
+	"persistentvolumeclaims": true, "persistentvolumeclaim": true, "pvc": true,
+	"persistentvolumes": true, "persistentvolume": true, "pv": true,
+	"serviceaccounts": true, "serviceaccount": true, "sa": true,
+	"endpoints": true, "endpoint": true, "ep": true,
+	"events": true, "event": true, "ev": true,
+}
+
+func kubectlPodKind(kind string) bool {
+	return kind == kubectlPodResource || kind == kubectlPodsResource || kind == "po"
+}
+
+func kubectlNodeKind(kind string) bool {
+	return kind == kubectlNodeResource || kind == "nodes" || kind == "no"
+}
+
 type kubectlArgs struct {
 	Target        string `json:"target"`
 	Context       string `json:"context"`
@@ -44,8 +80,8 @@ func (k *kit) kubectl() toolkit.Tool {
 				`"verb":{"type":"string","enum":["get","describe","logs","top","events","rollout-status","rollout-history","api-resources","version","contexts"]},` +
 				`"context":{"type":"string","description":"kubeconfig context; default the current one"},` +
 				`"namespace":{"type":"string"},"all_namespaces":{"type":"boolean"},` +
-				`"resource":{"type":"string","description":"Such as pods, deploy, nodes, or pod for logs and top"},` +
-				`"name":{"type":"string"},"selector":{"type":"string","description":"Label selector such as app=api"},` +
+				`"resource":{"type":"string","description":"Such as pods, deploy or nodes; for logs, a pod name or kind/name; for top, a pod/name or node/name"},` +
+				`"name":{"type":"string","description":"Object name, such as a pod, node or deployment"},"selector":{"type":"string","description":"Label selector such as app=api, for get, describe, logs and top"},` +
 				`"output":{"type":"string","enum":["wide","name","json"],"description":"For get; default a table"},` +
 				`"container":{"type":"string"},"tail":{"type":"integer","minimum":1,"maximum":5000,"description":"Log lines, default 200"},` +
 				`"since":{"type":"string","description":"Log age such as 30m"},"previous":{"type":"boolean","description":"Logs of the previous container"},` +
@@ -115,24 +151,34 @@ func kubectlArgv(a kubectlArgs) ([]string, error) {
 		}
 		scoped()
 		if a.Selector != "" {
-			argv = append(argv, "--selector", a.Selector)
+			argv = append(argv, kubectlSelectorFlag, a.Selector)
 		}
 		if a.Verb == "get" && a.Output != "" {
 			argv = append(argv, "--output", a.Output)
 		}
 	case "logs":
-		if err := need("name", a.Name); err != nil {
-			return nil, err
-		}
-		subject := a.Name
-		if a.Resource != "" && a.Resource != "pod" && a.Resource != "pods" {
-			subject = a.Resource + "/" + a.Name
+		subject := ""
+		switch {
+		case a.Name != "":
+			subject = a.Name
+			if a.Resource != "" && a.Resource != kubectlPodResource && a.Resource != kubectlPodsResource {
+				subject = a.Resource + "/" + a.Name
+			}
+		case a.Selector == "":
+			if a.Resource == "" || kubectlKinds[a.Resource] {
+				return nil, fmt.Errorf("logs needs name or selector")
+			}
+			subject = a.Resource
 		}
 		tail := a.Tail
 		if tail == 0 {
 			tail = 200
 		}
-		argv = append(argv, "logs", subject, "--tail", strconv.Itoa(tail))
+		argv = append(argv, "logs")
+		if subject != "" {
+			argv = append(argv, subject)
+		}
+		argv = append(argv, "--tail", strconv.Itoa(tail))
 		scoped()
 		if a.Container != "" {
 			argv = append(argv, "--container", a.Container)
@@ -140,19 +186,46 @@ func kubectlArgv(a kubectlArgs) ([]string, error) {
 		if a.Since != "" {
 			argv = append(argv, "--since", a.Since)
 		}
+		if subject == "" && a.Selector != "" {
+			argv = append(argv, kubectlSelectorFlag, a.Selector)
+		}
 		if a.Previous {
 			argv = append(argv, "--previous")
 		}
 	case "top":
 		resource := a.Resource
 		if resource == "" {
-			resource = "pods"
+			resource = kubectlPodsResource
+		}
+		subject := ""
+		if kind, name, ok := strings.Cut(resource, "/"); ok {
+			if !kubectlPodKind(kind) && !kubectlNodeKind(kind) {
+				return nil, fmt.Errorf("top supports only pods and nodes, not %s", resource)
+			}
+			if a.Name == "" && a.Selector == "" && name != "" {
+				if kubectlNodeKind(kind) {
+					resource, subject = kubectlNodeResource, name
+				} else {
+					resource, subject = kubectlPodResource, name
+				}
+			}
+		} else if kubectlKinds[resource] {
+			if !kubectlPodKind(resource) && !kubectlNodeKind(resource) {
+				return nil, fmt.Errorf("top supports only pods and nodes, not %s; pass name or selector for a pod or node", resource)
+			}
+		} else if a.Name == "" && a.Selector == "" {
+			resource, subject = kubectlPodResource, resource
 		}
 		argv = append(argv, "top", resource)
-		if a.Name != "" {
+		if subject != "" {
+			argv = append(argv, subject)
+		} else if a.Name != "" {
 			argv = append(argv, a.Name)
 		}
 		scoped()
+		if a.Name == "" && a.Selector != "" {
+			argv = append(argv, kubectlSelectorFlag, a.Selector)
+		}
 	case "events":
 		argv = append(argv, "get", "events", "--sort-by", ".lastTimestamp")
 		scoped()

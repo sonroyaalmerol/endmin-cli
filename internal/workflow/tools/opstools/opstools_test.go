@@ -241,6 +241,150 @@ func TestKubectlRolloutNeedsResourceAndNameSeparately(t *testing.T) {
 	}
 }
 
+func TestKubectlLogsAcceptsASelectorWithoutAName(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "line"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"logs","resource":"pod","selector":"app=api","namespace":"web"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'logs' '--tail' '200' '--namespace' 'web' '--selector' 'app=api'`) {
+		t.Fatalf("a selector was not passed: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlLogsUsesAResourcePodNameAsTheSubject(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "line"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"logs","resource":"nimbus-mariadb-0"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'logs' 'nimbus-mariadb-0' '--tail' '200'`) {
+		t.Fatalf("a pod name in resource was not the subject: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlLogsNeedsNameOrSelectorForAKindAlone(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "line"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"logs","resource":"deploy"}`)
+	if !result.IsError || !strings.Contains(result.Text, "name") || !strings.Contains(result.Text, "selector") || len(host.Commands()) != 0 {
+		t.Fatalf("a kind alone = %+v after %v, want an error naming name and selector", result, host.Commands())
+	}
+}
+
+func TestKubectlLogsUsesTheNameWhenBothNameAndSelectorAreSet(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "line"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"logs","resource":"pod","name":"api-0","selector":"app=api"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'logs' 'api-0' '--tail' '200'`) || host.Ran(`'--selector' 'app=api'`) {
+		t.Fatalf("logs with name and selector did not use only the name: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlTopPassesASelector(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "api-0 1m 10Mi"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"top","resource":"pods","selector":"app=api"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'top' 'pods' '--selector' 'app=api'`) {
+		t.Fatalf("top did not pass the selector: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlTopUsesTheNameWhenBothNameAndSelectorAreSet(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "api-0 1m 10Mi"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"top","resource":"pods","name":"api-0","selector":"app=api"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'top' 'pods' 'api-0'`) || host.Ran(`'--selector' 'app=api'`) {
+		t.Fatalf("top with name and selector did not use only the name: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlTopUsesAResourcePodNameAsAPodSubject(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "api-0 1m 10Mi"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"top","resource":"api-0"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'top' 'pod' 'api-0'`) {
+		t.Fatalf("a pod name in resource was not a pod subject: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlTopUsesAKindSlashNameAsAPodSubject(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "api-0 1m 10Mi"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"top","resource":"pod/api-0"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'top' 'pod' 'api-0'`) {
+		t.Fatalf("a pod kind/name was not a pod subject: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlTopKeepsAKindWithoutASubject(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "node-1 100m 10%"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"top","resource":"nodes"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'top' 'nodes'`) {
+		t.Fatalf("bare top nodes was not kept: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlTopKeepsAKindWithANodeName(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "node-1 100m 10%"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"top","resource":"nodes","name":"node-1"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'top' 'nodes' 'node-1'`) {
+		t.Fatalf("top nodes did not keep its node name: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlTopUsesANodeKindSlashNameAsANodeSubject(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "node-1 100m 10%"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"top","resource":"node/node-1"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'top' 'node' 'node-1'`) {
+		t.Fatalf("a node kind/name was not a node subject: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlTopKeepsABarePodKind(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "api-0 1m 10Mi"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"top","resource":"pods"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'top' 'pods'`) {
+		t.Fatalf("bare top pods was not kept: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlTopRefusesAKindSlashNameThatIsNotAPodOrNode(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "ok"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"top","resource":"deploy/api"}`)
+	if !result.IsError || !strings.Contains(result.Text, "pods and nodes") || len(host.Commands()) != 0 {
+		t.Fatalf("top deploy/api = %+v after %v, want a refusal naming pods and nodes", result, host.Commands())
+	}
+}
+
+func TestKubectlTopRefusesAKindAloneThatIsNotAPodOrNode(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "ok"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"top","resource":"deploy"}`)
+	if !result.IsError || !strings.Contains(result.Text, "pods and nodes") || !strings.Contains(result.Text, "name") || !strings.Contains(result.Text, "selector") || len(host.Commands()) != 0 {
+		t.Fatalf("top deploy = %+v after %v, want a refusal naming pods and nodes and name and selector", result, host.Commands())
+	}
+}
+
+func TestKubectlLogsUsesAKindSlashNameAsTheSubject(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "line"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"logs","resource":"deploy/api"}`)
+	if result.IsError || !host.Ran(`'kubectl' 'logs' 'deploy/api' '--tail' '200'`) {
+		t.Fatalf("a kind/name in resource was not the subject: %+v after %v", result, host.Commands())
+	}
+}
+
+func TestKubectlLogsNeedsNameOrSelectorForAReplicationControllerKind(t *testing.T) {
+	host := &targets.Host{Respond: func(string) adapter.Result { return adapter.Result{Stdout: "line"} }}
+	_, tools := kitOver(host)
+	result := call(t, tools[opstools.KubectlName], `{"verb":"logs","resource":"rc"}`)
+	if !result.IsError || !strings.Contains(result.Text, "name") || !strings.Contains(result.Text, "selector") || len(host.Commands()) != 0 {
+		t.Fatalf("the rc kind alone = %+v after %v, want an error naming name and selector", result, host.Commands())
+	}
+}
+
 func TestHTTPCheckKeepsAStatusLineAfterABodyWithTheMarker(t *testing.T) {
 	host := &targets.Host{Respond: func(string) adapter.Result {
 		return adapter.Result{Stdout: "before @@endmin-http in body after\n@@endmin-http 200 0.100 10.0.0.5 0 \n"}
