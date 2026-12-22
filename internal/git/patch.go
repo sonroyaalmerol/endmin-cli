@@ -161,6 +161,9 @@ func lines(s string) int {
 }
 
 func stats(patches []filePatch) []FileStat {
+	if len(patches) == 0 {
+		return nil
+	}
 	out := make([]FileStat, 0, len(patches))
 	for _, fp := range patches {
 		name := ""

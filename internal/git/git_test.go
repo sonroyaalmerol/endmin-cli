@@ -171,6 +171,92 @@ func TestGoGitAnswersAsGitDoes(t *testing.T) {
 	same(t, "show stat files", st1, st2, errA, errB)
 }
 
+func diverged(t *testing.T) string {
+	t.Helper()
+	dir := fixture(t)
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), identity...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := func(message string) {
+		t.Helper()
+		run("add", "-A")
+		run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message)
+	}
+	commit("feat: second")
+	run("checkout", "-q", "-b", "side", "HEAD~1")
+	write("side.txt", "side\n")
+	commit("feat: side")
+	run("checkout", "-q", "main")
+	write("a.txt", "one\n2\nthree\nfour\nfive\n")
+	commit("feat: third")
+	return dir
+}
+
+func TestDiffTwoDotRangesMatchGit(t *testing.T) {
+	dir := diverged(t)
+	cli, gogit := both(dir)
+	ctx := context.Background()
+	for _, ref := range []string{"HEAD~2..HEAD", "HEAD~1..", "..side", "..HEAD"} {
+		d1, errA := cli.DiffStat(ctx, DiffOptions{From: ref})
+		d2, errB := gogit.DiffStat(ctx, DiffOptions{From: ref})
+		same(t, "diff stat "+ref, d1, d2, errA, errB)
+		text, err := gogit.Diff(ctx, DiffOptions{From: ref})
+		if err != nil {
+			t.Fatal(ref, err)
+		}
+		if len(d2) > 0 && !strings.Contains(text, "diff --git a/") {
+			t.Errorf("go-git diff %s: %q", ref, text)
+		}
+	}
+	want := []FileStat{{Path: "a.txt", Added: 1}}
+	got, err := gogit.DiffStat(ctx, DiffOptions{From: "HEAD~1.."})
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("diff stat HEAD~1.. = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestDiffThreeDotRangeUsesMergeBase(t *testing.T) {
+	dir := diverged(t)
+	cli, gogit := both(dir)
+	ctx := context.Background()
+	for _, ref := range []string{"main...side", "side...main"} {
+		d1, errA := cli.DiffStat(ctx, DiffOptions{From: ref})
+		d2, errB := gogit.DiffStat(ctx, DiffOptions{From: ref})
+		same(t, "diff stat "+ref, d1, d2, errA, errB)
+		text, err := gogit.Diff(ctx, DiffOptions{From: ref})
+		if err != nil {
+			t.Fatal(ref, err)
+		}
+		if len(d2) > 0 && !strings.Contains(text, "diff --git a/") {
+			t.Errorf("go-git diff %s: %q", ref, text)
+		}
+	}
+	want := []FileStat{{Path: "side.txt", Added: 1}}
+	got, err := gogit.DiffStat(ctx, DiffOptions{From: "main...side"})
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("diff stat main...side = %+v, %v; want %+v", got, err, want)
+	}
+	text, err := gogit.Diff(ctx, DiffOptions{From: "main...side"})
+	if err != nil || !strings.Contains(text, "+side") || strings.Contains(text, "a.txt") {
+		t.Errorf("go-git diff main...side = %q, %v; want only side.txt added", text, err)
+	}
+	got, err = gogit.DiffStat(ctx, DiffOptions{From: "side...main"})
+	if err != nil || !slices.ContainsFunc(got, func(stat FileStat) bool { return stat.Path == "a.txt" }) {
+		t.Errorf("diff stat side...main = %+v, %v; want a.txt from main", got, err)
+	}
+}
+
 func TestShowStatPassesARangeRefWithoutACommitSuffix(t *testing.T) {
 	var calls [][]string
 	g := Open(t.TempDir(), WithExec(func(_ context.Context, _ string, _ []string, _ []byte, args ...string) ([]byte, error) {

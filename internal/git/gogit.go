@@ -1,6 +1,7 @@
 package git
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
+
+const headRef = "HEAD"
 
 // repo opens the repository that holds Dir, and its root.
 func (g *Git) repo() (*gogit.Repository, string, error) {
@@ -163,7 +166,7 @@ func (g *Git) goBranch() (string, error) {
 	if head.Type() == plumbing.SymbolicReference {
 		return head.Target().Short(), nil
 	}
-	return "HEAD", nil
+	return headRef, nil
 }
 
 func (g *Git) goStatus(paths []string) ([]Entry, error) {
@@ -352,16 +355,67 @@ func headTree(repo *gogit.Repository) (*object.Tree, error) {
 	return commit.Tree()
 }
 
-func revisionTree(repo *gogit.Repository, ref string) (*object.Tree, error) {
+func revisionCommit(repo *gogit.Repository, ref string) (*object.Commit, error) {
 	hash, err := repo.ResolveRevision(plumbing.Revision(ref))
 	if err != nil {
 		return nil, err
 	}
-	commit, err := repo.CommitObject(*hash)
+	return repo.CommitObject(*hash)
+}
+
+func revisionTree(repo *gogit.Repository, ref string) (*object.Tree, error) {
+	commit, err := revisionCommit(repo, ref)
 	if err != nil {
 		return nil, err
 	}
 	return commit.Tree()
+}
+
+func rangeSides(repo *gogit.Repository, ref string) (side, side, error) {
+	fromRef, toRef, threeDots := strings.Cut(ref, "...")
+	if !threeDots {
+		fromRef, toRef, _ = strings.Cut(ref, "..")
+	}
+	fromRef = cmp.Or(fromRef, headRef)
+	toRef = cmp.Or(toRef, headRef)
+	if strings.Contains(fromRef, "..") || strings.Contains(toRef, "..") {
+		return side{}, side{}, fmt.Errorf("invalid diff range %q", ref)
+	}
+	fromCommit, err := revisionCommit(repo, fromRef)
+	if err != nil {
+		return side{}, side{}, err
+	}
+	toCommit, err := revisionCommit(repo, toRef)
+	if err != nil {
+		return side{}, side{}, err
+	}
+	var fromTree *object.Tree
+	if threeDots {
+		bases, err := fromCommit.MergeBase(toCommit)
+		if err != nil {
+			return side{}, side{}, err
+		}
+		if len(bases) > 0 {
+			if fromTree, err = bases[0].Tree(); err != nil {
+				return side{}, side{}, err
+			}
+		}
+	} else if fromTree, err = fromCommit.Tree(); err != nil {
+		return side{}, side{}, err
+	}
+	toTree, err := toCommit.Tree()
+	if err != nil {
+		return side{}, side{}, err
+	}
+	from, err := treeSide(repo, fromTree)
+	if err != nil {
+		return side{}, side{}, err
+	}
+	to, err := treeSide(repo, toTree)
+	if err != nil {
+		return side{}, side{}, err
+	}
+	return from, to, nil
 }
 
 // sides are the two ends of the diff opts describe.
@@ -371,6 +425,13 @@ func (g *Git) sides(opts DiffOptions) (*gogit.Repository, side, side, []string, 
 		return nil, side{}, side{}, nil, err
 	}
 	paths := g.rooted(root, opts.Paths)
+	if !opts.Cached && strings.Contains(opts.From, "..") {
+		from, to, err := rangeSides(repo, opts.From)
+		if err != nil {
+			return nil, side{}, side{}, nil, err
+		}
+		return repo, from, to, paths, nil
+	}
 	if opts.Cached {
 		tree, err := headTree(repo)
 		if opts.From != "" && err == nil {
