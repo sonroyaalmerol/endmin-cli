@@ -210,7 +210,7 @@ func (f *folders) near(full string) place {
 
 // far judges a path by its name alone.
 func far(name string) place {
-	if rest, ok := strings.CutPrefix(name, "/tmp/"); ok && rest[0] != '*' {
+	if rest, ok := strings.CutPrefix(name, "/tmp/"); ok && rest != "" && rest[0] != '*' {
 		return temporary
 	}
 	name = drive.ReplaceAllString(name, "")
@@ -243,7 +243,15 @@ func (f *folders) workspaceProgram(c Call) bool {
 		return false
 	}
 	info, err := os.Stat(resolved)
-	return err == nil && info.Mode().IsRegular() && (info.Mode().Perm()&0111 != 0 || c.Dialect == PowerShell)
+	return err == nil && info.Mode().IsRegular() && (info.Mode().Perm()&0111 != 0 || c.Dialect == PowerShell || (runtime.GOOS == "windows" && isWindowsExecutable(resolved)))
+}
+
+func isWindowsExecutable(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".exe", ".cmd", ".bat", ".ps1":
+		return true
+	}
+	return false
 }
 
 // ReferencesSettings checks literal arguments and redirects from each possible working directory.

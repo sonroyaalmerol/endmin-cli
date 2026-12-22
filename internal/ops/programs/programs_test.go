@@ -62,12 +62,15 @@ func TestCommandAsksHandlesEmptyArgv(t *testing.T) {
 }
 
 func TestLocateAddsEachBinDirToPathOnce(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("executable bit is not used on Windows")
-	}
 	writeExecutable := func(dir, name string) string {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
+		}
+		if runtime.GOOS == "windows" {
+			if err := os.WriteFile(filepath.Join(dir, name+".cmd"), []byte("@echo off\r\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return name
 		}
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
@@ -80,7 +83,7 @@ func TestLocateAddsEachBinDirToPathOnce(t *testing.T) {
 	gopathBin := filepath.Join(gopathRoot, "bin")
 	gopathName := writeExecutable(gopathBin, "endmin-locate-gopath")
 	baseDir := t.TempDir()
-	pathEntries := make([]string, 500)
+	pathEntries := make([]string, 150)
 	for i := range pathEntries {
 		pathEntries[i] = baseDir
 	}

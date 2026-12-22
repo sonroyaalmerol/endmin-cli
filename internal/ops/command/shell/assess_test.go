@@ -15,11 +15,16 @@ import (
 func TestAScriptIsAsRiskyAsItsRiskiestPart(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	root := filepath.Join(home, "work", "project")
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("/etc", filepath.Join(root, "link")); err != nil {
+	outside := filepath.Join(home, "outside")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
 	for _, group := range []struct {
@@ -297,6 +302,20 @@ func TestPowerShellRunsAWorkspaceProgramByDotSlashPath(t *testing.T) {
 		if missing := shell.RequiredManuals(shell.PowerShell, command, shell.Where{Root: root}); slices.Contains(missing, "retryctl") {
 			t.Errorf("%q needs manuals %v, want none for the workspace program", command, missing)
 		}
+	}
+}
+
+func TestPowerShellProgramNameNormalizesABackslashPath(t *testing.T) {
+	script, err := shell.Parse(shell.PowerShell, `C:\Tools\git.exe status`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(script.Calls) != 1 {
+		t.Fatalf("parsed %d calls, want 1", len(script.Calls))
+	}
+	call := script.Calls[0]
+	if call.Name != "git" || call.Path != "C:/Tools/" {
+		t.Errorf("C:\\Tools\\git.exe parsed as name %q path %q, want git and C:/Tools/", call.Name, call.Path)
 	}
 }
 
