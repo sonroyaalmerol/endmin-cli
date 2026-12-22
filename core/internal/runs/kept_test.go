@@ -165,3 +165,17 @@ func TestAnIdleRunIsCompressedAndStillReadsAndGoesOn(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClosingARunLogTwiceIsSafe(t *testing.T) {
+	log, err := OpenLog(t.TempDir(), "idle", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h History
+	if err := log.Close(&h, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Close(&h, false); err != nil {
+		t.Fatalf("second Close = %v, want nil", err)
+	}
+}

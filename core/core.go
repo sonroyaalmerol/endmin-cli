@@ -126,6 +126,7 @@ type Core struct {
 	runs     map[string]*Run
 	order    []string
 	closed   bool
+	starting sync.WaitGroup
 	accounts map[string]string
 	notices  *pubsub.Bus[RunNotice]
 	// stopFollow ends the runs following settings changes.
@@ -273,6 +274,9 @@ type Run struct {
 	history      runs.History
 
 	wg sync.WaitGroup
+
+	keepMu    sync.Mutex
+	logClosed bool
 
 	mu     sync.Mutex
 	closed bool
@@ -586,12 +590,18 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	}
 	c.runs[run.id] = run
 	c.order = append(c.order, run.id)
+	if c.opts.runStore {
+		c.starting.Add(1)
+	}
 	host.setAccounts(c.accounts)
 	c.mu.Unlock()
 	if c.opts.runStore {
-		if err := run.keep(); err != nil {
-			c.opts.logger.Warn("core: keep a run", "run", run.id, logErrorKey, err)
-		}
+		func() {
+			defer c.starting.Done()
+			if err := run.keep(); err != nil {
+				c.opts.logger.Warn("core: keep a run", "run", run.id, logErrorKey, err)
+			}
+		}()
 	}
 	c.notices.Publish(RunNotice{Type: RunStarted, RunID: run.id})
 	switch {
@@ -983,6 +993,7 @@ func (c *Core) Close(ctx context.Context) error {
 	for _, run := range runs {
 		err = errors.Join(err, run.Close(ctx))
 	}
+	c.starting.Wait()
 	c.notices.Close()
 	c.tidier.Wait()
 	if c.metricsOpened {
@@ -1394,6 +1405,8 @@ func (r *Run) Attach() ([]Event, *pubsub.Subscription[Event]) {
 }
 
 func (r *Run) keep() error {
+	r.keepMu.Lock()
+	defer r.keepMu.Unlock()
 	log, err := runs.OpenLog(r.core.opts.agentDir, r.id, r.core.opts.logger)
 	if err != nil {
 		return err
@@ -1408,6 +1421,7 @@ func (r *Run) keep() error {
 	r.mu.Unlock()
 	if closed {
 		// The process ended while the run began: the next one goes on with it.
+		r.logClosed = true
 		return errors.Join(ErrClosed, log.Close(&r.history, true))
 	}
 	return nil
@@ -1449,10 +1463,13 @@ func (r *Run) meta() runs.Meta {
 }
 
 func (r *Run) unkeep(live bool) error {
+	r.keepMu.Lock()
+	defer r.keepMu.Unlock()
 	log := r.history.CurrentLog()
-	if log == nil {
+	if r.logClosed || log == nil {
 		return nil
 	}
+	r.logClosed = true
 	// The last save writes where the run stands even when no event came since
 	// the one before: a job may have finished in between.
 	r.history.MarkMetaDirty()

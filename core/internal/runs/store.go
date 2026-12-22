@@ -84,11 +84,12 @@ type RunLog struct {
 	mu     sync.Mutex
 	file   *os.File
 	// size is how much of the file holds flushed events.
-	size   int64
-	meta   []byte
-	metaFn func() Meta
-	live   bool
-	stop   chan struct{}
+	size     int64
+	meta     []byte
+	metaFn   func() Meta
+	live     bool
+	stop     chan struct{}
+	stopOnce sync.Once
 }
 
 type HistoryRead struct {
@@ -209,7 +210,7 @@ func (l *RunLog) Flush(h *History, live bool) error {
 }
 
 func (l *RunLog) Close(h *History, live bool) error {
-	close(l.stop)
+	l.stopOnce.Do(func() { close(l.stop) })
 	err := l.Flush(h, live)
 	l.mu.Lock()
 	defer l.mu.Unlock()
