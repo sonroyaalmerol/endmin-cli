@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
@@ -50,7 +51,7 @@ const (
 
 // Native are the agent's own tools a home session has: it reads, edits a
 // little, and runs commands.
-var Native = []string{"read", "edit", toolloop.WriteToolName, "bash", "ls", "grep", "find", toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.EditFileToolName, toolloop.GitInspectToolName, toolloop.ProjectCheckToolName, toolloop.RunScriptToolName, toolloop.BackgroundToolName}
+var Native = []string{"read", "edit", toolloop.WriteToolName, "bash", "ls", "grep", "find", toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.EditFileToolName, toolloop.GitInspectToolName, toolloop.ProjectCheckToolName, toolloop.RunScriptToolName, toolloop.BackgroundToolName, toolloop.WaitUntilToolName}
 
 // Passthrough are the host's tools every home session has.
 var Passthrough = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool, toolloop.WebSearchToolName, toolloop.WebFetchToolName}
@@ -62,7 +63,7 @@ func init() {
 // Type is home as the host sees it, offering to start each of workflows.
 func Type(workflows []adapter.Type) adapter.Type {
 	tools := func(deps adapter.Deps) []toolkit.Tool {
-		return memory.Tools(deps.Memory)
+		return append(memory.Tools(deps.Memory), codegraphtools.Tools(cwdOf(deps), deps.Env)...)
 	}
 	return adapter.Type{
 		Name:        Name,

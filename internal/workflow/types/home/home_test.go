@@ -3,11 +3,14 @@ package home
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
@@ -65,5 +68,36 @@ func TestOneRequestChangesAFewFilesAtMost(t *testing.T) {
 	d.OnInput(context.Background(), adapter.InputEvent{Text: "next request"})
 	if block := edit("write", "d.go"); block != nil {
 		t.Fatalf("a new request starts its count again: %+v", block)
+	}
+}
+
+func TestHomeOffersWaitUntil(t *testing.T) {
+	typ := Type(workflows)
+	known, active := typ.ToolSets(typ.Describe(spec.ModelConfig{}))
+	for _, offered := range [][]string{known, active} {
+		if !slices.Contains(offered, toolloop.WaitUntilToolName) {
+			t.Fatalf("home offers %v, want %s", offered, toolloop.WaitUntilToolName)
+		}
+	}
+}
+
+func TestHomeOffersEveryCodeGraphTool(t *testing.T) {
+	typ := Type(workflows)
+	desc := typ.Describe(spec.ModelConfig{})
+	known, active := typ.ToolSets(desc)
+	for _, want := range []string{
+		codegraphtools.GetSymbolsTool,
+		codegraphtools.CodeSymbolsTool,
+		codegraphtools.CodeDefinitionTool,
+		codegraphtools.CodeCallersTool,
+		codegraphtools.CodeCalleesTool,
+		codegraphtools.CodeImpactTool,
+	} {
+		if !slices.Contains(typ.Tools, want) {
+			t.Fatalf("home Tools = %v, lack %q", typ.Tools, want)
+		}
+		if !slices.Contains(known, want) || !slices.Contains(active, want) {
+			t.Fatalf("home known=%v active=%v, want %q offered", known, active, want)
+		}
 	}
 }
