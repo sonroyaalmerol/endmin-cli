@@ -135,16 +135,14 @@ const (
 	FinishedText = "finished"
 
 	NoMatchingPaths  = "No matching source paths."
-	ErrScoutScope    = "Use a working-tree-relative source scope."
 	NoMatchingLines  = "No matching source lines."
 	ScoutMoreMatches = "[More lines match. Narrow the query or the path to see them.]"
 	ScoutReadMoreFmt = "[The rest is not shown yet. Read again from line %d.]"
-	ErrScoutReadPath = "Only working-tree-relative source paths are allowed."
-	ErrScoutReadFile = "That file is not readable source."
 	NoLinesInRange   = "No lines in that range."
 
 	ScoutFilesDesc      = "List working tree source paths filtered by a literal path fragment. Private and ignored files are out of scope."
 	ScoutSearchDesc     = "Find a literal symbol or phrase in working tree source. Returns actual path:line matches. Narrow the search with a relative file or directory path."
+	ReviewerSearchDesc  = ScoutSearchDesc + " A supplied review file can be searched by its exact path."
 	ScoutReadDesc       = "Read a focused range of a working tree source file, with real line numbers. No access to files outside the allowed source paths."
 	GetSymbolsDesc      = "List the declarations a workspace file or directory defines, grouped by file with line spans, kinds and names. Prefer this over a text search when you need an outline. Filter with kinds (func, method, type) or a case-insensitive name query."
 	CodeSymbolsDesc     = "Search the static code graph for declarations whose name or id matches the query. Returns file, line span, kind and symbol id."

@@ -463,13 +463,13 @@ func readSource(root, rel string) ([]byte, error) {
 		return nil, errors.Join(err, file.Close(), dir.Close())
 	}
 	if !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > sourceReadLimit {
-		return nil, errors.Join(errors.New(ErrScoutReadFile), file.Close(), dir.Close())
+		return nil, errors.Join(ErrScoutReadFile, file.Close(), dir.Close())
 	}
 	// Reserve one extra byte to detect a file that grew after Stat.
 	data := make([]byte, info.Size()+1)
 	n, err := io.ReadFull(file, data)
 	if err == nil {
-		err = errors.New(ErrScoutReadFile)
+		err = ErrScoutReadFile
 	} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		err = nil
 	}
@@ -486,7 +486,7 @@ func readSource(root, rel string) ([]byte, error) {
 		return nil, dirErr
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return nil, errors.New(ErrScoutReadFile)
+		return nil, ErrScoutReadFile
 	}
 	return data, nil
 }

@@ -126,7 +126,7 @@ func TestScoutToolsWithGit(t *testing.T) {
 	if _, err = coding.ScoutRead(ctx, repo, ".git/config", 1, 1); err == nil || err.Error() != "Only working-tree-relative source paths are allowed." {
 		t.Fatalf("scout_read guard = %v", err)
 	}
-	if _, err = coding.ScoutRead(ctx, repo, "missing.go", 1, 1); err == nil || err.Error() != "That file is not readable source." {
+	if _, err = coding.ScoutRead(ctx, repo, "missing.go", 1, 1); !errors.Is(err, coding.ErrScoutReadMissing) {
 		t.Fatalf("scout_read missing = %v", err)
 	}
 	if _, err = coding.ScoutRead(ctx, repo, "blob.go", 1, 1); err == nil || err.Error() != "That file is not readable source." {

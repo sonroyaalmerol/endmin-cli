@@ -869,12 +869,10 @@ func (parsed *readFileArgs) normalizeRange() {
 	parsed.Limit = min(parsed.Limit, maxReadFileLimit)
 }
 
-// InputReader offers read_file for the exact, immutable inputs of one worker.
-// It cannot fall through to the host filesystem or another run's mount.
-func InputReader(files map[string]string, sourceTool string) Tool {
+func InputReader(files map[string]string, sourceTool string, sourceRead func(path string, line, limit int) (string, error)) Tool {
 	files = maps.Clone(files)
 	t := readFileTool(workspace{})
-	t.Description = "Read one of the supplied review files by its exact path. Use offset and limit for a range of lines. Use " + sourceTool + " for working tree source."
+	t.Description = "Read a supplied review file by its exact path, or working tree source using the same rules as " + sourceTool + ". Use offset and limit for a range of lines."
 	t.RunImages = nil
 	t.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
 		if err := ctx.Err(); err != nil {
@@ -884,12 +882,14 @@ func InputReader(files map[string]string, sourceTool string) Tool {
 		if err := DecodeArgs(args, &parsed); err != nil {
 			return "", err
 		}
-		data, ok := files[parsed.Path]
-		if !ok {
-			return "", errors.New("use the exact handoff or diff path from the review request, or " + sourceTool + " for source")
-		}
 		parsed.normalizeRange()
-		return readFileContent(strings.NewReader(data), int64(len(data)), parsed)
+		if data, ok := files[parsed.Path]; ok {
+			return readFileContent(strings.NewReader(data), int64(len(data)), parsed)
+		}
+		if sourceRead != nil {
+			return sourceRead(parsed.Path, parsed.Offset, parsed.Limit)
+		}
+		return "", errors.New("use the exact handoff or diff path from the review request, or " + sourceTool + " for source")
 	}
 	return t
 }

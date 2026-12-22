@@ -19,6 +19,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/ignore"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -777,9 +778,16 @@ const (
 	scoutPathLimit      = 80
 	scoutFileMatchLimit = 8
 	scoutMatchLimit     = 40
+	scoutMatchRunes     = 525
 )
 
-var errScoutLimit = errors.New("scout result limit reached")
+var (
+	errScoutLimit       = errors.New("scout result limit reached")
+	ErrScoutScope       = errors.New("Use a working-tree-relative source scope.")
+	ErrScoutReadPath    = errors.New("Only working-tree-relative source paths are allowed.")
+	ErrScoutReadFile    = errors.New("That file is not readable source.")
+	ErrScoutReadMissing = errors.New("That file does not exist.")
+)
 
 // scoutScope validates a scout search scope. The scope is always a project
 // relative slash path, so anything absolute is rejected, whatever form it takes
@@ -790,7 +798,7 @@ func scoutScope(path string) (string, error) {
 	}
 	if strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\`) ||
 		filepath.IsAbs(path) || filepath.VolumeName(path) != "" || filepath.IsAbs(filepath.FromSlash(path)) {
-		return "", errors.New(ErrScoutScope)
+		return "", ErrScoutScope
 	}
 	path = filepath.ToSlash(path)
 	if path == "." || path == "./" {
@@ -799,12 +807,12 @@ func scoutScope(path string) (string, error) {
 	path = strings.TrimSuffix(strings.TrimPrefix(path, "./"), "/")
 	for part := range strings.SplitSeq(path, "/") {
 		if part == "" || part == "." || part == ".." || fspath.SkipPathPart(part) {
-			return "", errors.New(ErrScoutScope)
+			return "", ErrScoutScope
 		}
 	}
 	clean := filepath.ToSlash(filepath.Clean(path))
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "", errors.New(ErrScoutScope)
+		return "", ErrScoutScope
 	}
 	return clean, nil
 }
@@ -836,6 +844,17 @@ func ScoutFiles(ctx context.Context, cwd, query string) (string, error) {
 }
 
 func ScoutSearch(ctx context.Context, cwd, query, path string) (string, error) {
+	return scoutSearch(ctx, cwd, query, path, scoutInputs{})
+}
+
+func scoutSearch(ctx context.Context, cwd, query, path string, inputs scoutInputs) (string, error) {
+	if text, ok := inputs.files[path]; ok {
+		matches, more := appendScoutMatches(nil, path, []byte(text), query, scoutMatchLimit)
+		if more {
+			matches = append(matches, ScoutMoreMatches)
+		}
+		return scoutMatchText(matches), nil
+	}
 	scope, err := scoutScope(path)
 	if err != nil {
 		return "", err
@@ -850,19 +869,7 @@ func ScoutSearch(ctx context.Context, cwd, query, path string) (string, error) {
 		if readErr != nil {
 			return nil
 		}
-		found := 0
-		lineNo := 0
-		for line := range bytes.SplitSeq(data, []byte{'\n'}) {
-			lineNo++
-			if !bytes.Contains(line, []byte(query)) {
-				continue
-			}
-			matches = append(matches, sliceRunes(fmt.Sprintf("%s:%d: %s", rel, lineNo, line), 0, 525))
-			found++
-			if found >= scoutFileMatchLimit || len(matches) >= scoutMatchLimit {
-				break
-			}
-		}
+		matches, _ = appendScoutMatches(matches, rel, data, query, scoutFileMatchLimit)
 		if len(matches) >= scoutMatchLimit {
 			return errScoutLimit
 		}
@@ -871,14 +878,35 @@ func ScoutSearch(ctx context.Context, cwd, query, path string) (string, error) {
 	if walkErr != nil && !errors.Is(walkErr, errScoutLimit) {
 		return "", walkErr
 	}
+	if errors.Is(walkErr, errScoutLimit) {
+		matches = append(matches, ScoutMoreMatches)
+	}
+	return scoutMatchText(matches), nil
+}
+
+func scoutMatchText(matches []string) string {
 	content := strings.Join(matches, "\n")
 	if content == "" {
-		return NoMatchingLines, nil
+		return NoMatchingLines
 	}
-	if len(matches) >= scoutMatchLimit {
-		content += "\n" + ScoutMoreMatches
+	return content
+}
+
+func appendScoutMatches(matches []string, rel string, data []byte, query string, fileLimit int) ([]string, bool) {
+	found := 0
+	lineNo := 0
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		lineNo++
+		if !bytes.Contains(line, []byte(query)) {
+			continue
+		}
+		if found >= fileLimit || len(matches) >= scoutMatchLimit {
+			return matches, true
+		}
+		matches = append(matches, sliceRunes(fmt.Sprintf("%s:%d: %s", rel, lineNo, line), 0, scoutMatchRunes))
+		found++
 	}
-	return content, nil
+	return matches, false
 }
 
 func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, error) {
@@ -897,15 +925,21 @@ func scoutRead(cwd, path string, line, limit int, inputs scoutInputs) (string, e
 		return scoutLines(path, []byte(text), line, limit), nil
 	}
 	if !SourcePath(path) && !inputs.changed[path] {
-		return "", errors.New(ErrScoutReadPath)
+		return "", ErrScoutReadPath
 	}
 	root, err := filepath.Abs(cwd)
 	if err != nil {
 		return "", err
 	}
+	if !inputs.changed[path] && ignore.New(root).Ignored(path, false) {
+		return "", ErrScoutReadPath
+	}
 	data, err := readSource(root, path)
 	if err != nil {
-		return "", errors.New(ErrScoutReadFile)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", ErrScoutReadMissing
+		}
+		return "", ErrScoutReadFile
 	}
 	return scoutLines(path, data, line, limit), nil
 }
@@ -992,9 +1026,6 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 		}
 	}
 	tools := scoutTools(cwd, evidence, cfg.Env, inputs)
-	if params.Review && len(params.reviewFiles) > 0 {
-		tools = append(tools, toolloop.InputReader(params.reviewFiles, scoutReadTool))
-	}
 	if cfg.Memory != nil {
 		tools = append(tools, memorytool.WorkerRead(cfg.Memory))
 	}
@@ -1041,6 +1072,10 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 		defer citing.Unlock()
 		collectEvidence(text, evidence)
 	}
+	searchDesc := ScoutSearchDesc
+	if len(inputs.files) > 0 {
+		searchDesc = ReviewerSearchDesc
+	}
 	tools := []toolloop.Tool{
 		{
 			Name:        scoutFilesTool,
@@ -1060,7 +1095,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 		{
 			Name:        scoutSearchTool,
 			Parallel:    true,
-			Description: ScoutSearchDesc,
+			Description: searchDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"path":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
@@ -1070,7 +1105,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 				if err := json.Unmarshal(args, &parsed); err != nil {
 					return "", err
 				}
-				text, err := ScoutSearch(ctx, cwd, parsed.Query, parsed.Path)
+				text, err := scoutSearch(ctx, cwd, parsed.Query, parsed.Path, inputs)
 				cite(text)
 				return text, err
 			},
@@ -1106,6 +1141,13 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 			return text, err
 		}
 		tools = append(tools, tool)
+	}
+	if len(inputs.files) > 0 {
+		tools = append(tools, toolloop.InputReader(inputs.files, scoutReadTool, func(path string, line, limit int) (string, error) {
+			text, err := scoutRead(cwd, path, line, limit, inputs)
+			cite(text)
+			return text, err
+		}))
 	}
 	return tools
 }

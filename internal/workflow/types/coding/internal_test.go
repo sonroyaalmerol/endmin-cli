@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -263,11 +265,11 @@ func TestScoutRejectsHiddenAndIgnoredPaths(t *testing.T) {
 	wtWrite(t, root, ".env", "SECRET=1\n")
 	wtWrite(t, root, "visible.go", "package visible\n")
 	ctx := context.Background()
-	if _, err := ScoutRead(ctx, root, ".git/config", 1, 1); err == nil || err.Error() != ErrScoutReadPath {
+	if _, err := ScoutRead(ctx, root, ".git/config", 1, 1); !errors.Is(err, ErrScoutReadPath) {
 		t.Fatalf("ScoutRead(.git/config) = %v", err)
 	}
 	for _, path := range []string{".git/config", "node_modules/x.js", ".env"} {
-		if _, err := ScoutSearch(ctx, root, "SECRET", path); err == nil || err.Error() != ErrScoutScope {
+		if _, err := ScoutSearch(ctx, root, "SECRET", path); !errors.Is(err, ErrScoutScope) {
 			t.Fatalf("ScoutSearch(%q) = %v", path, err)
 		}
 	}
@@ -324,6 +326,137 @@ func TestScoutReadHandlesLargeRangesWithoutOverflow(t *testing.T) {
 	}
 }
 
+func scoutTool(t *testing.T, tools []toolloop.Tool, name string) toolloop.Tool {
+	t.Helper()
+	for _, tool := range tools {
+		if tool.Name == name {
+			return tool
+		}
+	}
+	t.Fatalf("%s is not offered", name)
+	return toolloop.Tool{}
+}
+
+func TestReviewerReadFileFallsBackToScoutReadRules(t *testing.T) {
+	root := t.TempDir()
+	wtWrite(t, root, "stable.go", "package stable\n")
+	wtWrite(t, root, ".golangci.yml", "version: \"2\"\n")
+	inputs := scoutInputs{
+		files:   map[string]string{"/runs/run-x/review-diff.patch": "diff --git a/.golangci.yml b/.golangci.yml\n"},
+		changed: map[string]bool{".golangci.yml": true},
+	}
+	evidence := map[string]bool{}
+	reader := scoutTool(t, scoutTools(root, evidence, nil, inputs), toolloop.ReadFileToolName)
+	source, err := reader.Run(t.Context(), json.RawMessage(`{"path":"stable.go","offset":1,"limit":1}`))
+	if err != nil || source != "stable.go:1: package stable" || !evidence["stable.go:1"] {
+		t.Fatalf("read_file(stable.go) = %q, %v; evidence = %v", source, err, evidence)
+	}
+	config, err := reader.Run(t.Context(), json.RawMessage(`{"path":".golangci.yml","offset":1,"limit":1}`))
+	if err != nil || config != ".golangci.yml:1: version: \"2\"" || !evidence[".golangci.yml:1"] {
+		t.Fatalf("read_file(.golangci.yml) = %q, %v; evidence = %v", config, err, evidence)
+	}
+}
+
+func TestReviewerReadFileRefusesPrivateIgnoredAndOutsidePaths(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	wtWrite(t, root, ".env", "SECRET=1\n")
+	wtWrite(t, root, "ignored.go", "package ignored\n")
+	wtWrite(t, root, ".gitignore", "ignored.go\n")
+	wtWrite(t, root, "internal/ui/storage/credentials_test.go", "package storage\n")
+	wtWrite(t, outside, "outside.go", "package outside\n")
+	inputs := scoutInputs{files: map[string]string{"/runs/run-x/review-diff.patch": "diff\n"}}
+	reader := scoutTool(t, scoutTools(root, map[string]bool{}, nil, inputs), toolloop.ReadFileToolName)
+	for _, path := range []string{".env", "ignored.go", "internal/ui/storage/credentials_test.go", filepath.Join(outside, "outside.go"), "../outside.go"} {
+		if _, err := reader.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"path":%q}`, path))); !errors.Is(err, ErrScoutReadPath) {
+			t.Fatalf("read_file(%q) = %v, want %v", path, err, ErrScoutReadPath)
+		}
+	}
+}
+
+func TestReviewerScoutSearchFindsSuppliedFileByExactPath(t *testing.T) {
+	patch := "/runs/run-x/review-diff.patch"
+	inputs := scoutInputs{files: map[string]string{patch: "diff --git a/a.go b/a.go\n+needle\n"}}
+	evidence := map[string]bool{}
+	search := scoutTool(t, scoutTools(t.TempDir(), evidence, nil, inputs), scoutSearchTool)
+	out, err := search.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"query":"needle","path":%q}`, patch)))
+	if err != nil || out != patch+":2: +needle" || !evidence[patch+":2"] {
+		t.Fatalf("scout_search(%q) = %q, %v; evidence = %v", patch, out, err, evidence)
+	}
+}
+
+func TestReviewerScoutSearchDescriptionNamesSuppliedFilePaths(t *testing.T) {
+	inputs := scoutInputs{files: map[string]string{"/runs/run-x/review-diff.patch": "diff\n"}}
+	search := scoutTool(t, scoutTools(t.TempDir(), map[string]bool{}, nil, inputs), scoutSearchTool)
+	if !strings.Contains(search.Description, "exact path") {
+		t.Fatalf("reviewer scout_search description = %q; want it to say a supplied review file can be searched by its exact path", search.Description)
+	}
+}
+
+func TestScoutSearchDescriptionStaysRelative(t *testing.T) {
+	search := scoutTool(t, scoutTools(t.TempDir(), map[string]bool{}, nil, scoutInputs{}), scoutSearchTool)
+	if strings.Contains(search.Description, "exact path") {
+		t.Fatalf("scout scout_search description = %q; want relative source paths only", search.Description)
+	}
+}
+
+func suppliedSearch(t *testing.T, matchCount int) (string, []string) {
+	t.Helper()
+	patch := "/runs/run-x/review-diff.patch"
+	inputs := scoutInputs{files: map[string]string{patch: strings.Repeat("+needle\n", matchCount)}}
+	search := scoutTool(t, scoutTools(t.TempDir(), map[string]bool{}, nil, inputs), scoutSearchTool)
+	out, err := search.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"query":"needle","path":%q}`, patch)))
+	if err != nil {
+		t.Fatalf("scout_search of a supplied file = %v", err)
+	}
+	lines := make([]string, min(matchCount, scoutMatchLimit))
+	for i := range lines {
+		lines[i] = fmt.Sprintf("%s:%d: +needle", patch, i+1)
+	}
+	return out, lines
+}
+
+func TestReviewerScoutSearchReturnsMatchesBeyondPerFileLimit(t *testing.T) {
+	out, lines := suppliedSearch(t, scoutFileMatchLimit+1)
+	if want := strings.Join(lines, "\n"); out != want {
+		t.Fatalf("scout_search of a supplied file with %d matches = %q; want %q with every match", scoutFileMatchLimit+1, out, want)
+	}
+}
+
+func TestReviewerScoutSearchOmitsMoreNoticeAtMatchLimit(t *testing.T) {
+	out, lines := suppliedSearch(t, scoutMatchLimit)
+	if want := strings.Join(lines, "\n"); out != want {
+		t.Fatalf("scout_search of a supplied file with %d matches = %q; want %q with no %q notice", scoutMatchLimit, out, want, ScoutMoreMatches)
+	}
+}
+
+func TestReviewerScoutSearchAddsMoreNoticeBeyondMatchLimit(t *testing.T) {
+	out, lines := suppliedSearch(t, scoutMatchLimit+1)
+	lines = append(lines, ScoutMoreMatches)
+	if want := strings.Join(lines, "\n"); out != want {
+		t.Fatalf("scout_search of a supplied file with %d matches = %q; want %q", scoutMatchLimit+1, out, want)
+	}
+}
+
+func TestReviewerScoutSearchRefusesUnsuppliedAbsolutePath(t *testing.T) {
+	inputs := scoutInputs{files: map[string]string{"/runs/run-x/review-diff.patch": "diff\n"}}
+	search := scoutTool(t, scoutTools(t.TempDir(), map[string]bool{}, nil, inputs), scoutSearchTool)
+	if _, err := search.Run(t.Context(), json.RawMessage(`{"query":"diff","path":"/runs/run-x/other.patch"}`)); !errors.Is(err, ErrScoutScope) {
+		t.Fatalf("scout_search of an unsupplied path = %v, want %v", err, ErrScoutScope)
+	}
+}
+
+func TestScoutReadReportsMissingFile(t *testing.T) {
+	root := t.TempDir()
+	wtWrite(t, root, "blob.go", "package x\x00\n")
+	if _, err := ScoutRead(t.Context(), root, "missing.go", 1, 1); !errors.Is(err, ErrScoutReadMissing) {
+		t.Fatalf("missing file = %v, want %v", err, ErrScoutReadMissing)
+	}
+	if _, err := ScoutRead(t.Context(), root, "blob.go", 1, 1); !errors.Is(err, ErrScoutReadFile) {
+		t.Fatalf("binary file = %v, want %v", err, ErrScoutReadFile)
+	}
+}
+
 func TestAReviewReadsWhatItWasHandedAndTheFilesItsDiffChanged(t *testing.T) {
 	root := t.TempDir()
 	wtWrite(t, root, ".golangci.yml", "version: \"2\"\n")
@@ -338,7 +471,7 @@ func TestAReviewReadsWhatItWasHandedAndTheFilesItsDiffChanged(t *testing.T) {
 	if got, err := scoutRead(root, ".golangci.yml", 1, 1, inputs); err != nil || !strings.Contains(got, "version") {
 		t.Fatalf("changed config = %q, %v", got, err)
 	}
-	if _, err := scoutRead(root, ".env", 1, 1, inputs); err == nil || err.Error() != ErrScoutReadPath {
+	if _, err := scoutRead(root, ".env", 1, 1, inputs); !errors.Is(err, ErrScoutReadPath) {
 		t.Fatalf("unchanged hidden file = %v, want refused", err)
 	}
 }
