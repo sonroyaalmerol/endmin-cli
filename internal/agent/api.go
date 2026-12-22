@@ -314,7 +314,7 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 		Default:        b.defaultModel(models),
 		Logger:         env.Logger,
 		ContextWindow:  func(model string) int { return ContextWindow(cfg, model) },
-		CacheRetention: cfg.CacheRetentionFor,
+		CacheRetention: cfg.ExplicitCacheRetentionFor,
 		CacheTTL:       cfg.CacheTTLFor,
 		AssumeCache:    cfg.AssumesPromptCache,
 		CacheLearner:   CacheLearnerFor(b.agentDir),

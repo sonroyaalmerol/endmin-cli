@@ -65,16 +65,14 @@ func CacheLearnerFor(agentDir string) *CacheLearner {
 	return learner.(*CacheLearner)
 }
 
-// TTL is the cache lifetime to expect for model: the longest gap that hit
-// with no miss at or below it, but never under floor, the configured TTL.
-func (l *CacheLearner) TTL(model string, floor time.Duration) time.Duration {
+func (l *CacheLearner) TTL(model, retention string, floor time.Duration) time.Duration {
 	if l == nil {
 		return floor
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.loadLocked()
-	gaps := l.models[model]
+	gaps := l.models[cacheLearnKey(model, retention)]
 	shortestMiss := time.Duration(-1)
 	for _, gap := range gaps {
 		if span := time.Duration(gap.GapMillis) * time.Millisecond; !gap.Hit && (shortestMiss < 0 || span < shortestMiss) {
@@ -91,11 +89,7 @@ func (l *CacheLearner) TTL(model string, floor time.Duration) time.Duration {
 	return min(ttl, max(floor, maxLearnedCacheTTL))
 }
 
-// Observe records that a request sent gap after the previous one to model hit
-// the cache or not. A gap under floor is not recorded: the provider is
-// expected to keep the entry that long, so it shows nothing new. The error is
-// a failed save: the observation still counts for this process.
-func (l *CacheLearner) Observe(model string, floor, gap time.Duration, hit bool) error {
+func (l *CacheLearner) Observe(model, retention string, floor, gap time.Duration, hit bool) error {
 	if l == nil || model == "" || gap < floor {
 		return nil
 	}
@@ -104,11 +98,12 @@ func (l *CacheLearner) Observe(model string, floor, gap time.Duration, hit bool)
 	if l.models == nil {
 		l.models = map[string][]CacheGap{}
 	}
-	gaps := append(l.models[model], CacheGap{GapMillis: gap.Milliseconds(), Hit: hit})
+	key := cacheLearnKey(model, retention)
+	gaps := append(l.models[key], CacheGap{GapMillis: gap.Milliseconds(), Hit: hit})
 	if len(gaps) > cacheGapWindow {
 		gaps = slices.Clone(gaps[len(gaps)-cacheGapWindow:])
 	}
-	l.models[model] = gaps
+	l.models[key] = gaps
 	data, err := json.Marshal(cacheLearnState{Models: l.models})
 	path := l.path
 	l.mu.Unlock()
@@ -122,6 +117,10 @@ func (l *CacheLearner) Observe(model string, floor, gap time.Duration, hit bool)
 		return fmt.Errorf("agent: save learned cache gaps: %w", err)
 	}
 	return nil
+}
+
+func cacheLearnKey(model, retention string) string {
+	return model + "\x00" + retention
 }
 
 // cacheLearnState is the file format of the learned gaps.

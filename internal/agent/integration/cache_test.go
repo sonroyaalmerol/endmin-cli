@@ -14,6 +14,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -47,9 +49,10 @@ func (c *fakeClock) advance(d time.Duration) {
 }
 
 type cacheSetup struct {
-	usage     string
-	window    int
-	retention string
+	usage            string
+	window           int
+	retention        string
+	sessionRetention string
 	// ttl, when set, is the idle cache lifetime the provider is configured for.
 	ttl     time.Duration
 	assume  bool
@@ -100,7 +103,7 @@ func coldCacheSession(t *testing.T, setup cacheSetup) (*fakeCompleter, *agent.Se
 		opts.CacheTTL = func(string) time.Duration { return setup.ttl }
 	}
 	rt := apiagentNewRuntime(t, opts, handler)
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}, CacheRetention: setup.sessionRetention})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,6 +203,112 @@ func TestLongRetentionKeepsTheCacheWarmForAnHour(t *testing.T) {
 	promptNext(t, session)
 	if got := countMasked(maskedResults(comp)); got == 0 {
 		t.Fatal("a long-retention cache past its hour was treated as warm")
+	}
+}
+
+func TestSessionLongRetentionKeepsTheCacheWarmForAnHour(t *testing.T) {
+	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, sessionRetention: "long"})
+	if got := comp.Requests()[0].CacheRetention; got != "long" {
+		t.Fatalf("request retention = %q, want the session's long retention", got)
+	}
+	clock.advance(30 * time.Minute)
+	promptNext(t, session)
+	if got := countMasked(maskedResults(comp)); got != 0 {
+		t.Fatalf("a session long-retention cache 30 minutes idle was treated as cold: %d masked", got)
+	}
+	clock.advance(61 * time.Minute)
+	promptNext(t, session)
+	if got := countMasked(maskedResults(comp)); got == 0 {
+		t.Fatal("a session long-retention cache past its hour was treated as warm")
+	}
+}
+
+func TestProviderShortRetentionOverridesTheSessionLongHint(t *testing.T) {
+	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, retention: "short", sessionRetention: "long"})
+	if got := comp.Requests()[0].CacheRetention; got != "short" {
+		t.Fatalf("request retention = %q, want the provider's short retention", got)
+	}
+	clock.advance(6 * time.Minute)
+	promptNext(t, session)
+	if got := countMasked(maskedResults(comp)); got == 0 {
+		t.Fatal("a provider short retention 6 minutes idle was treated as warm")
+	}
+}
+
+func TestProviderNoneRetentionOverridesTheSessionLongHint(t *testing.T) {
+	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, retention: "none", sessionRetention: "long"})
+	if got := comp.Requests()[0].CacheRetention; got != "none" {
+		t.Fatalf("request retention = %q, want the provider's none", got)
+	}
+	clock.advance(6 * time.Minute)
+	promptNext(t, session)
+	if got := countMasked(maskedResults(comp)); got == 0 {
+		t.Fatal("a provider without a retention 6 minutes idle was treated as warm")
+	}
+}
+
+func TestSessionWithoutRetentionHintStaysOnShort(t *testing.T) {
+	comp, _, _, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow})
+	if got := comp.Requests()[0].CacheRetention; got != "short" {
+		t.Fatalf("request retention = %q, want the short default", got)
+	}
+}
+
+func TestPreparedAPIRuntimeSendsTheSessionLongRetention(t *testing.T) {
+	const model = "anthropic/claude-sonnet-4-5"
+	cfg := spec.ModelConfig{Providers: map[string]spec.Provider{
+		"anthropic": {BaseURL: "https://api.anthropic.com", API: spec.DialectAnthropicMessages, Models: []string{"claude-sonnet-4-5"}},
+	}}
+	httpDoer := &doer{reply: `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`}
+	registry := agent.NewBackendRegistry(agent.BackendDeps{Config: cfg, Secrets: secretSource{"provider/anthropic": "key"}, Doer: httpDoer})
+	backend, _, err := registry.Resolve(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeSpec, err := backend.PrepareRuntime(t.Context(), agent.RuntimeEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := agent.New(t.Context(), agent.Options{Starter: runtimeSpec.Starter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := rt.Close(ctx); err != nil {
+			t.Errorf("close runtime: %v", err)
+		}
+	})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), SystemPrompt: prompt.Content("be brief"), CacheRetention: spec.CacheRetentionLong})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(httpDoer.Bodies())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bodies []struct {
+		System []struct {
+			CacheControl struct {
+				TTL string `json:"ttl"`
+			} `json:"cache_control"`
+		} `json:"system"`
+	}
+	if err := json.Unmarshal(raw, &bodies); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 1 {
+		t.Fatalf("requests = %d, want 1", len(bodies))
+	}
+	if len(bodies[0].System) == 0 {
+		t.Fatal("system blocks = none, want the system prompt block with a cache marker")
+	}
+	if got := bodies[0].System[len(bodies[0].System)-1].CacheControl.TTL; got != "1h" {
+		t.Fatalf("cache_control ttl = %q, want 1h from the long session hint", got)
 	}
 }
 

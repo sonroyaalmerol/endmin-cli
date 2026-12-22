@@ -59,6 +59,15 @@ func expectModel(t *testing.T, host *Host, want, what string) {
 	}
 }
 
+func lastSessionMeta(t *testing.T, f *hostFixture) *acp.SessionMeta {
+	t.Helper()
+	sessions := f.fake.NewSessions()
+	if len(sessions) == 0 {
+		t.Fatal("the session started none")
+	}
+	return sessions[len(sessions)-1].Meta
+}
+
 func TestNewSessionWalksPastARejectedStart(t *testing.T) {
 	log := &eventLog{}
 	f := newFixture(t, func(opts *Options) {
@@ -74,6 +83,47 @@ func TestNewSessionWalksPastARejectedStart(t *testing.T) {
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-neon-low", "research")
 	log.find(t, "Research: skipped antigravity/gemini-4-ghost — session start failed")
+}
+
+func TestNewSessionGivesExecuteALongPromptCacheRetention(t *testing.T) {
+	f := newFixture(t, nil)
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageExecute)); err != nil {
+		t.Fatal(err)
+	}
+	meta := lastSessionMeta(t, f)
+	if meta == nil || meta.CacheRetention != spec.CacheRetentionLong {
+		t.Fatalf("execute session cacheRetention = %+v, want %q", meta, spec.CacheRetentionLong)
+	}
+}
+
+func TestNewSessionKeepsShortPromptCacheRetentionOutsideExecute(t *testing.T) {
+	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan} {
+		t.Run(workflow.StageName(stage), func(t *testing.T) {
+			f := newFixture(t, nil)
+			f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+			if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
+				t.Fatal(err)
+			}
+			if meta := lastSessionMeta(t, f); meta != nil && meta.CacheRetention != "" {
+				t.Fatalf("%s session cacheRetention = %q, want empty", workflow.StageName(stage), meta.CacheRetention)
+			}
+		})
+	}
+}
+
+func TestHomeSessionKeepsShortPromptCacheRetention(t *testing.T) {
+	f := newFixture(t, atHome)
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageExecute)); err != nil {
+		t.Fatal(err)
+	}
+	if !f.host.homeInFront() {
+		t.Fatal("home is not in front, so the test would not cover the home guard")
+	}
+	if meta := lastSessionMeta(t, f); meta != nil && meta.CacheRetention != "" {
+		t.Fatalf("home session cacheRetention = %q, want empty", meta.CacheRetention)
+	}
 }
 
 func TestNewSessionExhaustsThePrimaryList(t *testing.T) {

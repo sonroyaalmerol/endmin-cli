@@ -52,26 +52,27 @@ type promptCache struct {
 	timer *time.Timer
 }
 
-// retention resolves the prompt-cache retention a model's provider is
-// configured for, defaulting to the short one.
-func (o APIOptions) retention(model string) string {
-	if o.CacheRetention != nil {
-		if value := o.CacheRetention(model); value != "" {
+func (s *session) retention(opts APIOptions, model string) string {
+	if opts.CacheRetention != nil {
+		if value := opts.CacheRetention(model); value != "" {
 			return value
 		}
+	}
+	if s.cacheRetention != "" {
+		return s.cacheRetention
 	}
 	return spec.CacheRetentionShort
 }
 
 // cacheFloor is how long a model's cache is known to stay warm: the lifetime
 // its provider is configured for, or else the one its retention implies.
-func (o APIOptions) cacheFloor(model string) time.Duration {
-	if o.CacheTTL != nil {
-		if ttl := o.CacheTTL(model); ttl > 0 {
+func (s *session) cacheFloor(opts APIOptions, model string) time.Duration {
+	if opts.CacheTTL != nil {
+		if ttl := opts.CacheTTL(model); ttl > 0 {
 			return ttl
 		}
 	}
-	return llm.CacheTTL(o.retention(model))
+	return llm.CacheTTL(s.retention(opts, model))
 }
 
 // assumeCache reports whether a model's provider caches without reporting it.
@@ -103,7 +104,7 @@ func coldTarget(size int64) int64 {
 // cache lives: a read proves the entry outlived the gap, and a miss on an
 // unchanged prefix proves it did not. A provider that caches without reporting
 // it shows neither, so it is not learned from.
-func (s *session) recordCacheUse(ctx context.Context, sentAt time.Time, model string, floor time.Duration, assumed bool, usage llm.Usage, size int64, now time.Time, learner *CacheLearner) time.Time {
+func (s *session) recordCacheUse(ctx context.Context, sentAt time.Time, model, retention string, floor time.Duration, assumed bool, usage llm.Usage, size int64, now time.Time, learner *CacheLearner) time.Time {
 	idleCtx := context.WithoutCancel(ctx)
 	s.mu.Lock()
 	wasActive := s.cache.active
@@ -112,7 +113,7 @@ func (s *session) recordCacheUse(ctx context.Context, sentAt time.Time, model st
 	if s.cache.active && !assumed && s.cache.model == model && !s.cache.usedAt.IsZero() && (hit || s.cache.generation == s.compactionGen) {
 		// A failed save keeps the observation for this process; the next one
 		// retries the write.
-		if err := learner.Observe(model, floor, sentAt.Sub(s.cache.usedAt), hit); err != nil && s.logger != nil {
+		if err := learner.Observe(model, retention, floor, sentAt.Sub(s.cache.usedAt), hit); err != nil && s.logger != nil {
 			s.logger.Debug("apiagent: learned cache TTL not saved", "error", err)
 		}
 	}
@@ -124,7 +125,7 @@ func (s *session) recordCacheUse(ctx context.Context, sentAt time.Time, model st
 	s.cache.generation = s.compactionGen
 	s.cache.ttl = floor
 	if !assumed {
-		s.cache.ttl = learner.TTL(model, floor)
+		s.cache.ttl = learner.TTL(model, retention, floor)
 	}
 	if !s.cache.active {
 		s.mu.Unlock()

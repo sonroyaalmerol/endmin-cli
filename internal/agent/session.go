@@ -51,14 +51,15 @@ func (s State) String() string {
 }
 
 type SessionOptions struct {
-	Cwd          string
-	ResumeID     string
-	AddDirs      []string
-	McpServers   []acp.McpServer
-	SystemPrompt prompt.Text
-	Mode         string
-	Model        string
-	Effort       string
+	Cwd            string
+	ResumeID       string
+	AddDirs        []string
+	McpServers     []acp.McpServer
+	SystemPrompt   prompt.Text
+	Mode           string
+	Model          string
+	Effort         string
+	CacheRetention string
 }
 
 type Session struct {
@@ -116,6 +117,12 @@ func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session
 	}
 	if system := r.modelGate().ToModel(ctx, modelio.Input{Source: "the system prompt", Text: opts.SystemPrompt.String(), Urgent: true}); system != "" {
 		params.Meta = &acp.SessionMeta{Antigravity: &acp.AntigravityMeta{SystemPrompt: &acp.SystemPromptMeta{Append: system}}}
+	}
+	if opts.CacheRetention != "" {
+		if params.Meta == nil {
+			params.Meta = &acp.SessionMeta{}
+		}
+		params.Meta.CacheRetention = opts.CacheRetention
 	}
 	var result acp.NewSessionResult
 	if opts.ResumeID != "" {

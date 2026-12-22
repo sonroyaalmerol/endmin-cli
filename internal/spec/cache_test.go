@@ -25,6 +25,24 @@ func TestCacheRetentionForResolvesTheProvider(t *testing.T) {
 	}
 }
 
+func TestExplicitCacheRetentionForIsEmptyWhenUnset(t *testing.T) {
+	cfg := spec.ModelConfig{Providers: map[string]spec.Provider{"openai": {}}}
+	for _, model := range []string{"openai/gpt-5", "zai/glm-5", "unknown/model", "gemini-3-pro"} {
+		if got := cfg.ExplicitCacheRetentionFor(model); got != "" {
+			t.Errorf("ExplicitCacheRetentionFor(%q) = %q, want empty", model, got)
+		}
+	}
+}
+
+func TestExplicitCacheRetentionForReturnsTheConfiguredValue(t *testing.T) {
+	for _, value := range []string{spec.CacheRetentionShort, spec.CacheRetentionLong, spec.CacheRetentionNone} {
+		cfg := spec.ModelConfig{Providers: map[string]spec.Provider{"openai": {CacheRetention: value}}}
+		if got := cfg.ExplicitCacheRetentionFor("openai/gpt-5"); got != value {
+			t.Errorf("ExplicitCacheRetentionFor(openai/gpt-5) = %q, want %q", got, value)
+		}
+	}
+}
+
 func TestPromptCacheIsAssumedOnlyWhenConfigured(t *testing.T) {
 	var cfg spec.ModelConfig
 	// Ollama Cloud reports cached tokens, so it is observed, not assumed.

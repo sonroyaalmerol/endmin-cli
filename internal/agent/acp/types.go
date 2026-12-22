@@ -149,7 +149,8 @@ type AntigravityMeta struct {
 }
 
 type SessionMeta struct {
-	Antigravity *AntigravityMeta `json:"antigravity,omitempty"`
+	Antigravity    *AntigravityMeta `json:"antigravity,omitempty"`
+	CacheRetention string           `json:"cacheRetention,omitempty"`
 }
 
 type NewSessionParams struct {

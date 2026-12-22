@@ -88,10 +88,8 @@ type APIOptions struct {
 	ContextWindow func(model string) int
 	// Now is the clock the prompt-cache TTL is measured with. Nil means
 	// time.Now; tests inject one to step past the TTL.
-	Now       func() time.Time
-	AfterFunc func(time.Duration, func()) *time.Timer
-	// CacheRetention reports the prompt-cache retention configured for a
-	// model's provider. Nil means the short retention for every model.
+	Now            func() time.Time
+	AfterFunc      func(time.Duration, func()) *time.Timer
 	CacheRetention func(model string) string
 	// CacheTTL reports the idle prompt-cache lifetime configured for a
 	// model's provider (spec.Provider.CacheTTL). Zero, or nil, leaves it to
@@ -135,18 +133,19 @@ type agent struct {
 }
 
 type session struct {
-	afterFunc    func(time.Duration, func()) *time.Timer
-	id           string
-	runID        string
-	metrics      metrics.Recorder
-	cwd          string
-	addDirs      []string
-	systemPrompt string
-	conn         *acp.Conn
-	servers      []*serverConnection
-	tools        map[string]toolBinding
-	toolList     []llm.ToolSpec
-	logger       *slog.Logger
+	afterFunc      func(time.Duration, func()) *time.Timer
+	id             string
+	runID          string
+	metrics        metrics.Recorder
+	cwd            string
+	addDirs        []string
+	systemPrompt   string
+	cacheRetention string
+	conn           *acp.Conn
+	servers        []*serverConnection
+	tools          map[string]toolBinding
+	toolList       []llm.ToolSpec
+	logger         *slog.Logger
 
 	mu        sync.Mutex
 	history   []llm.Message
@@ -382,8 +381,11 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 		logger:    a.log,
 		ledger:    failover.NewLedger(nil),
 	}
-	if p.Meta != nil && p.Meta.Antigravity != nil && p.Meta.Antigravity.SystemPrompt != nil {
-		s.systemPrompt = p.Meta.Antigravity.SystemPrompt.Append
+	if meta := p.Meta; meta != nil {
+		if meta.Antigravity != nil && meta.Antigravity.SystemPrompt != nil {
+			s.systemPrompt = meta.Antigravity.SystemPrompt.Append
+		}
+		s.cacheRetention = meta.CacheRetention
 	}
 	if s.systemPrompt != "" {
 		s.history = append(s.history, llm.Message{Role: "system", Content: s.systemPrompt})
@@ -1122,7 +1124,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			return s.stopReason(err)
 		}
 		cacheUsage, _ := llm.ParseUsage(response.Usage)
-		expiresAt := s.recordCacheUse(ctx, sentAt, used, opts.cacheFloor(used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now(), opts.CacheLearner)
+		expiresAt := s.recordCacheUse(ctx, sentAt, used, s.retention(opts, used), s.cacheFloor(opts, used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now(), opts.CacheLearner)
 		if usage, ok := parseUsage(response.Usage, messages, tools); ok {
 			s.recordPromptTokens(usage.Meta.PromptTokens)
 			usage.Size = size
@@ -1209,7 +1211,7 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 			// the tool list and the earlier turns are the prefix the
 			// provider can cache.
 			CacheKey:       s.cacheKey(provider),
-			CacheRetention: opts.retention(model),
+			CacheRetention: s.retention(opts, model),
 		}
 		var response llm.ChatResponse
 		err := failover.WalkAccounts(ctx, failover.AccountWalkOptions{

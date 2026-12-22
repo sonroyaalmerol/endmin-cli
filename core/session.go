@@ -25,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 type stageData struct {
@@ -115,6 +116,9 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.guide.Lead(h.leadRole()), prompt.Content(h.conversationFor()), carried), nil),
 		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
+	}
+	if live && !h.homeInFront() && stage == workflow.StageExecute {
+		options.CacheRetention = spec.CacheRetentionLong
 	}
 	offsets := make(map[*hostRuntime]int64, len(h.runtimeOrder))
 	for _, hr := range h.allRuntimes() {

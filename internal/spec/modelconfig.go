@@ -535,15 +535,23 @@ func (c ModelConfig) ContextWindowFor(model string) int {
 	return c.ContextWindows[NormalizeModelKey(model)]
 }
 
+func (c ModelConfig) ExplicitCacheRetentionFor(model string) string {
+	name, _, ok := strings.Cut(NormalizeModelKey(model), "/")
+	if !ok {
+		return ""
+	}
+	provider, found := c.Provider(name)
+	if !found {
+		return ""
+	}
+	return provider.CacheRetention
+}
+
 // CacheRetentionFor reports the prompt-cache retention configured on a model's
 // provider, defaulting to CacheRetentionShort.
 func (c ModelConfig) CacheRetentionFor(model string) string {
-	name, _, ok := strings.Cut(NormalizeModelKey(model), "/")
-	if !ok {
-		return CacheRetentionShort
-	}
-	if provider, found := c.Provider(name); found && provider.CacheRetention != "" {
-		return provider.CacheRetention
+	if retention := c.ExplicitCacheRetentionFor(model); retention != "" {
+		return retention
 	}
 	return CacheRetentionShort
 }
