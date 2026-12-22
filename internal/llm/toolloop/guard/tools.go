@@ -82,7 +82,7 @@ func clipShellSegment(text string) string {
 // writesFile says whether a call sends its output to a file.
 func writesFile(call shell.Call) bool {
 	return slices.ContainsFunc(call.Redirects, func(r shell.Redirect) bool {
-		return r.Write && r.Text != "/dev/null"
+		return r.Write && r.Text != "/dev/null" && !strings.EqualFold(r.Text, "nul") && !strings.EqualFold(r.Text, "$null")
 	})
 }
 
@@ -209,6 +209,13 @@ var outsideWorkspacePath = regexp.MustCompile("(?:^|[\\s'\"`])(?:/(?:home|tmp|va
 
 var homePath = regexp.MustCompile("(?:^|[\\s'\"`])~/")
 
+var parentBackslash = regexp.MustCompile("(?:^|[\\s'\"`/\\\\])\\.\\.\\\\")
+
+var outsideWorkspaceEnv = []string{
+	"%userprofile%", "%localappdata%", "%appdata%",
+	"$env:userprofile", "$env:localappdata", "$env:appdata",
+}
+
 func referencesOutsideWorkspace(call shell.Call) bool {
 	texts := make([]string, 0, len(call.Args)+len(call.Redirects)+1)
 	for _, arg := range call.Args {
@@ -224,7 +231,11 @@ func referencesOutsideWorkspace(call shell.Call) bool {
 		if homePath.MatchString(text) || strings.Contains(text, "$HOME") || strings.Contains(text, "${HOME}") || strings.Contains(text, "expanduser") || strings.Contains(text, "Path.home()") {
 			return true
 		}
-		if strings.Contains(text, "../") || outsideWorkspacePath.MatchString(text) {
+		if strings.Contains(text, "../") || parentBackslash.MatchString(text) || outsideWorkspacePath.MatchString(text) {
+			return true
+		}
+		lower := strings.ToLower(text)
+		if slices.ContainsFunc(outsideWorkspaceEnv, func(marker string) bool { return strings.Contains(lower, marker) }) {
 			return true
 		}
 	}
