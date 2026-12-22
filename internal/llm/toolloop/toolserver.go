@@ -71,19 +71,19 @@ func (s *ToolServer) Call(ctx context.Context, name string, args json.RawMessage
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
-	output, done, text, images, err := s.loop.runCall(ctx, s.index, s.schema, llm.ToolCall{Name: name, Arguments: string(args)}, &repairs)
+	out := s.loop.runCall(ctx, s.index, s.schema, llm.ToolCall{Name: name, Arguments: string(args)}, &repairs)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.repairs = max(s.repairs, repairs)
 	switch {
-	case err != nil:
-		s.finish(nil, err)
-		return mcp.Result{IsError: true, Text: toolText(err)}, nil
-	case done:
-		s.finish(&output, nil)
+	case out.err != nil:
+		s.finish(nil, out.err)
+		return mcp.Result{IsError: true, Text: toolText(out.err)}, nil
+	case out.accepted:
+		s.finish(&out.output, nil)
 		return mcp.Result{Text: "Report accepted. End your turn."}, nil
 	}
-	return mcp.Result{Text: text, Images: images}, nil
+	return mcp.Result{Text: out.text, Images: out.images}, nil
 }
 
 // finish records how the work ended; callers hold mu.

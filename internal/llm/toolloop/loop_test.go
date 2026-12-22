@@ -21,6 +21,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -332,6 +333,263 @@ func TestLoopTruncatesToolOutput(t *testing.T) {
 	}
 	if !strings.Contains(results[0], "bytes cut here. The whole text, ") {
 		t.Fatalf("the result does not say where its whole output is: %q", results[0][:200])
+	}
+}
+
+func TestLoopCapsAggregateToolOutputInOneTurn(t *testing.T) {
+	small := "small sibling"
+	large := strings.Repeat("x", toolloop.MaxToolTextBytes)
+	tool := func(name, text string) toolloop.Tool {
+		return toolloop.Tool{
+			ToolSpec: llm.ToolSpec{Name: name, Parameters: json.RawMessage(`{"type":"object"}`)},
+			Parallel: true,
+			Run: func(context.Context, json.RawMessage) (string, error) {
+				return text, nil
+			},
+		}
+	}
+	largeCalls := toolloop.MaxTurnToolBytes/toolloop.MaxToolTextBytes + 2
+	calls := make([][2]string, 0, largeCalls+1)
+	for range largeCalls {
+		calls = append(calls, [2]string{"large", `{}`})
+	}
+	calls = append(calls, [2]string{"small", `{}`})
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return toolsReply(calls...)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool("large", large), tool("small", small)}
+		l.Builtins = []string{}
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	results := srv.request(1).toolResults()
+	if len(results) != len(calls) {
+		t.Fatalf("tool results = %d, want %d", len(results), len(calls))
+	}
+	total := 0
+	for _, result := range results {
+		total += len(result)
+	}
+	if total > toolloop.MaxTurnToolBytes {
+		t.Fatalf("turn tool output is %d bytes, want at most %d", total, toolloop.MaxTurnToolBytes)
+	}
+	if results[len(results)-1] != small {
+		t.Fatalf("small sibling result = %q, want %q untouched", results[len(results)-1], small)
+	}
+}
+
+func TestLoopEmitsToolResultBeforeReviewOfTheSameTurn(t *testing.T) {
+	var events []toolloop.LoopEvent
+	args, err := json.Marshal(map[string]string{"markdown": discoverMarkdown(), "outcome": "advance"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "note", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return "noted", nil
+		},
+	}
+	_, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return toolsReply([2]string{"note", `{}`}, [2]string{toolloop.SubmitToolName, string(args)})
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	rec := &testkit.MetricsRecorder{}
+	seen := false
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+		l.Metrics = rec
+		l.OnEvent = func(event toolloop.LoopEvent) {
+			events = append(events, event)
+		}
+		l.Review = func(spec.StageOutput) error {
+			seen = slices.ContainsFunc(events, func(event toolloop.LoopEvent) bool {
+				return event.Kind == toolloop.LoopToolResult && event.Name == "note"
+			})
+			return nil
+		}
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !seen {
+		t.Fatalf("events before Review = %+v, want the note result already emitted", events)
+	}
+	if !slices.ContainsFunc(rec.ToolRecords(), func(record metrics.ToolRecord) bool { return record.Name == "note" }) {
+		t.Fatalf("tool records = %+v, want the note call recorded", rec.ToolRecords())
+	}
+}
+
+func TestLoopEmitsEachToolResultBeforeTheNextCallStarts(t *testing.T) {
+	var events []toolloop.LoopEvent
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "note", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return "noted", nil
+		},
+	}
+	_, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return toolsReply([2]string{"note", `{}`}, [2]string{"note", `{}`})
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+		l.OnEvent = func(event toolloop.LoopEvent) {
+			events = append(events, event)
+		}
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, event := range events {
+		kinds = append(kinds, event.Kind+" "+event.Name)
+	}
+	want := []string{"tool note", "result note", "tool note", "result note"}
+	if !slices.Equal(kinds, want) {
+		t.Fatalf("events = %v, want %v", kinds, want)
+	}
+}
+
+func TestLoopClippedTurnResultsKeepTheOriginalSpillFile(t *testing.T) {
+	spill.Use(spill.Dir(t.TempDir()))
+	large := strings.Repeat("x", 40<<10)
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "large", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Parallel: true,
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return large, nil
+		},
+	}
+	calls := [][2]string{{"large", `{}`}, {"large", `{}`}, {"large", `{}`}}
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return toolsReply(calls...)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	results := srv.request(1).toolResults()
+	if len(results) != len(calls) {
+		t.Fatalf("tool results = %d, want %d", len(results), len(calls))
+	}
+	total := 0
+	marker := fmt.Sprintf("The whole text, %d bytes, is saved at `", len(large))
+	for i, result := range results {
+		total += len(result)
+		_, rest, ok := strings.Cut(result, marker)
+		if !ok {
+			t.Fatalf("result %d does not name its %d byte original: %q", i, len(large), result[:200])
+		}
+		path, _, ok := strings.Cut(rest, "`")
+		if !ok {
+			t.Fatalf("result %d does not name the spill file: %q", i, result[:200])
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != large {
+			t.Fatalf("spill file %s holds %d bytes, want the %d byte original", path, len(data), len(large))
+		}
+	}
+	if total > toolloop.MaxTurnToolBytes {
+		t.Fatalf("turn tool output is %d bytes, want at most %d", total, toolloop.MaxTurnToolBytes)
+	}
+}
+
+func TestLoopKeepsTurnResultsAtTheAggregateCap(t *testing.T) {
+	text := strings.Repeat("x", toolloop.MaxToolTextBytes)
+	if 2*len(text) != toolloop.MaxTurnToolBytes {
+		t.Fatalf("setup: two results are %d bytes, want the %d byte cap", 2*len(text), toolloop.MaxTurnToolBytes)
+	}
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "large", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Parallel: true,
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return text, nil
+		},
+	}
+	calls := [][2]string{{"large", `{}`}, {"large", `{}`}}
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return toolsReply(calls...)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	results := srv.request(1).toolResults()
+	if len(results) != len(calls) {
+		t.Fatalf("tool results = %d, want %d", len(results), len(calls))
+	}
+	for i, result := range results {
+		if result != text {
+			t.Fatalf("result %d is %d bytes, want the %d bytes unchanged", i, len(result), len(text))
+		}
+	}
+}
+
+func TestLoopCapsAggregateToolOutputKeepsLargeResultsUseful(t *testing.T) {
+	large := strings.Repeat("x", toolloop.MaxToolTextBytes-1)
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "large", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Parallel: true,
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return large, nil
+		},
+	}
+	calls := [][2]string{{"large", `{}`}, {"large", `{}`}, {"large", `{}`}}
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return toolsReply(calls...)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	results := srv.request(1).toolResults()
+	if len(results) != len(calls) {
+		t.Fatalf("tool results = %d, want %d", len(results), len(calls))
+	}
+	total := 0
+	for _, result := range results {
+		total += len(result)
+	}
+	if total > toolloop.MaxTurnToolBytes {
+		t.Fatalf("turn tool output is %d bytes, want at most %d", total, toolloop.MaxTurnToolBytes)
+	}
+	for i, result := range results {
+		if len(result) < toolloop.MaxToolTextBytes/4 {
+			t.Fatalf("large result %d is %d bytes, want at least %d", i, len(result), toolloop.MaxToolTextBytes/4)
+		}
 	}
 }
 

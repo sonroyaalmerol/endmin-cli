@@ -40,6 +40,7 @@ const (
 	// rest is saved for the model to read. 32 KiB keeps a full file read
 	// useful while leaving room for the rest of the turn.
 	MaxToolTextBytes = 32 << 10
+	MaxTurnToolBytes = 64 << 10
 
 	// defaultPromptByteBudget bounds the whole message history of one loop run.
 	// 512 KiB is roughly 128k tokens, the window most current models publish.
@@ -354,6 +355,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		from := len(messages)
 		messages = slices.Grow(messages, len(calls))[:from+len(calls)]
 		results := messages[from:]
+		rawTexts := make([]string, len(calls))
 		var (
 			output spec.StageOutput
 			done   bool
@@ -362,12 +364,13 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		RunCalls(len(calls), func(i int) bool { return index[calls[i].Name].Parallel }, func(i int) bool {
 			result := llm.Message{Role: "tool", ToolCallID: calls[i].ID}
 			// Only a submission, which runs alone, ends the run.
-			report, accepted, text, images, err := l.runCall(ctx, index, schema, calls[i], &repairs)
-			if accepted || err != nil {
-				output, done, failed = report, accepted, err
+			out := l.runCall(ctx, index, schema, calls[i], &repairs)
+			if out.accepted || out.err != nil {
+				output, done, failed = out.output, out.accepted, out.err
 				return false
 			}
-			result.Content, result.Images = text, images
+			rawTexts[i] = out.raw
+			result.Content, result.Images = out.text, out.images
 			results[i] = result
 			return true
 		})
@@ -377,6 +380,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		if done {
 			return output, nil
 		}
+		clipTurnToolResults(results, rawTexts)
 	}
 	// Out of turns: ask for the submission, feeding each rejection back so a
 	// worker with useful findings is not discarded over one malformed answer.
@@ -403,17 +407,17 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		for _, call := range forced.ToolCalls {
 			text := toolText(fmt.Errorf("%w: only %s is permitted here", ErrToolNotPermitted, SubmitToolName))
 			if call.Name == SubmitToolName {
-				output, done, reply, _, err := l.runCall(ctx, index, schema, call, &repairs)
-				if err != nil {
-					return spec.StageOutput{}, err
+				out := l.runCall(ctx, index, schema, call, &repairs)
+				switch {
+				case out.err != nil:
+					return spec.StageOutput{}, out.err
+				case !out.accepted:
+					text = out.text
+				case l.Stage == spec.StageImplement && out.output.Outcome == spec.OutcomeBlocked:
+					return out.output, exhausted
+				default:
+					return out.output, nil
 				}
-				if done {
-					if l.Stage == spec.StageImplement && output.Outcome == spec.OutcomeBlocked {
-						return output, exhausted
-					}
-					return output, nil
-				}
-				text = reply
 			}
 			messages = append(messages, llm.Message{Role: "tool", ToolCallID: call.ID, Content: text})
 		}
@@ -524,7 +528,16 @@ func runCacheKey() string {
 	return key
 }
 
-func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.Schema, call llm.ToolCall, repairs *int) (spec.StageOutput, bool, string, []llm.Image, error) {
+type callOutcome struct {
+	output   spec.StageOutput
+	accepted bool
+	text     string
+	raw      string
+	images   []llm.Image
+	err      error
+}
+
+func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.Schema, call llm.ToolCall, repairs *int) callOutcome {
 	ctx = edit.With(ctx, l.ledger)
 	started := time.Now()
 	record := func(status, text string) {
@@ -540,16 +553,16 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 			status = "error"
 		}
 		record(status, text)
-		return output, done, text, nil, err
+		return callOutcome{output: output, accepted: done, text: text, raw: text, err: err}
 	}
 	tool, ok := index[call.Name]
 	if !ok {
 		text := toolText(fmt.Errorf("%w: %s", ErrUnknownTool, call.Name))
 		record("error", text)
-		return spec.StageOutput{}, false, text, nil, nil
+		return callOutcome{text: text, raw: text}
 	}
 	l.emit(LoopEvent{Kind: LoopToolStart, ID: call.ID, Name: call.Name, Text: call.Arguments})
-	text, images, err := l.execTool(ctx, tool, call)
+	raw, images, err := l.execTool(ctx, tool, call)
 	status := "ok"
 	if err != nil {
 		status = "error"
@@ -557,12 +570,45 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 		if errors.As(err, &denied) {
 			status = "denied"
 		}
-		text = toolText(err)
+		raw = toolText(err)
 	}
-	text = spill.Clip(text, MaxToolTextBytes)
+	text := spill.Clip(raw, MaxToolTextBytes)
 	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil})
 	record(status, text)
-	return spec.StageOutput{}, false, text, images, nil
+	return callOutcome{text: text, raw: raw, images: images}
+}
+
+func clipTurnToolResults(messages []llm.Message, rawTexts []string) {
+	total := 0
+	for _, message := range messages {
+		total += len(message.Content)
+	}
+	if total <= MaxTurnToolBytes {
+		return
+	}
+	allowances := make([]int, len(messages))
+	for i := range messages {
+		allowances[i] = len(messages[i].Content)
+	}
+	level := largestTurnAllowance(allowances, MaxTurnToolBytes)
+	for i := range messages {
+		messages[i].Content = spill.Clip(rawTexts[i], min(allowances[i], level))
+	}
+}
+
+func largestTurnAllowance(allowances []int, budget int) int {
+	sorted := slices.Clone(allowances)
+	slices.Sort(sorted)
+	remaining := budget
+	for i, allowance := range sorted {
+		share := remaining / (len(sorted) - i)
+		if allowance <= share {
+			remaining -= allowance
+			continue
+		}
+		return share
+	}
+	return sorted[len(sorted)-1]
 }
 
 // toolDeniedError marks a tool call refused by the shell guard or the gate, so
