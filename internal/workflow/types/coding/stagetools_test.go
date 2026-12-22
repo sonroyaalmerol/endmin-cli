@@ -103,6 +103,18 @@ func TestEditFileIsAllowedInExecute(t *testing.T) {
 	}
 }
 
+func TestEditFileIsRefusedForRunDirAndSiblingPrefixInExecute(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	for _, path := range []string{e.store.RunDir(id), e.store.RunDir(id) + "-other" + string(filepath.Separator) + "task.md"} {
+		blk, mutated := e.engine.OnToolCall(e.ctx, editFileCall(t, path))
+		if blk == nil || !blk.Block || !strings.HasPrefix(blk.Reason, workflow.ErrExecuteDirectWrite) || mutated != nil {
+			t.Errorf("edit_file %q in Execute = %+v %v, want refusal %q", path, blk, mutated, workflow.ErrExecuteDirectWrite)
+		}
+	}
+}
+
 func TestEditFileIsRefusedForRepositoryPathsInExecute(t *testing.T) {
 	e := newEnv(t)
 	e.startResearch(startPrompt)

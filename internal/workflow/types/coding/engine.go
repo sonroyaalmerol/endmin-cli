@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
@@ -1438,8 +1439,12 @@ func checkWrite(_ context.Context, g gate, call access.Call) (string, map[string
 	if ok {
 		target = workflow.ResolveInput(g.e.host.Cwd(), strings.TrimPrefix(text, "@"))
 	}
-	if strings.HasPrefix(target, g.e.store.RunDir(g.marker.ID)+"/") {
-		return "", nil
+	if target != "" {
+		runDir := fspath.ResolveLenient(g.e.store.RunDir(g.marker.ID))
+		resolved := fspath.ResolveLenient(target)
+		if fspath.Within(runDir, resolved) && !fspath.Same(runDir, resolved) {
+			return "", nil
+		}
 	}
 	return workflow.ErrExecuteDirectWrite, nil
 }
