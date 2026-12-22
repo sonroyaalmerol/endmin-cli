@@ -446,6 +446,17 @@ func TestAgyModelsRunsTheCommandOnce(t *testing.T) {
 	}
 }
 
+type signalingContext struct {
+	context.Context
+	done   chan struct{}
+	signal sync.Once
+}
+
+func (c *signalingContext) Done() <-chan struct{} {
+	c.signal.Do(func() { close(c.done) })
+	return c.Context.Done()
+}
+
 func TestAgyCatalogCachesModelsAndErrors(t *testing.T) {
 	var nilCatalog *AgyCatalog
 	if _, err := nilCatalog.Models(context.Background()); err == nil || err.Error() != "the Antigravity inventory is not available here" {
@@ -507,6 +518,162 @@ func TestAgyCatalogCachesModelsAndErrors(t *testing.T) {
 	now = now.Add(2 * time.Second)
 	if models, err := catalog.Models(context.Background()); err != nil || len(models) != 1 || models[0].ID != "gemini-9-ogre-low" || called != 4 {
 		t.Fatalf("after the error TTL the catalog retries: (%+v, %d calls, %v)", models, called, err)
+	}
+}
+
+func TestAgyCatalogSharesOneFetchAmongConcurrentCallers(t *testing.T) {
+	entered := make(chan struct{})
+	duplicate := make(chan struct{})
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var duplicateOnce sync.Once
+	calls := 0
+	runner := CommandFunc(func(ctx context.Context, name string, args []string) (CommandOutput, error) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n > 1 {
+			duplicateOnce.Do(func() { close(duplicate) })
+			return CommandOutput{Stdout: agyListing}, nil
+		}
+		close(entered)
+		<-release
+		return CommandOutput{Stdout: agyListing}, nil
+	})
+	catalog := NewAgyCatalog(runner)
+	results := make(chan error, 5)
+	go func() {
+		models, err := catalog.Models(context.Background())
+		if err == nil && len(models) != 2 {
+			err = fmt.Errorf("models = %d, want 2", len(models))
+		}
+		results <- err
+	}()
+	<-entered
+	waiters := make([]*signalingContext, 4)
+	for i := range waiters {
+		waiters[i] = &signalingContext{Context: context.Background(), done: make(chan struct{})}
+		go func(ctx context.Context) {
+			models, err := catalog.Models(ctx)
+			if err == nil && len(models) != 2 {
+				err = fmt.Errorf("models = %d, want 2", len(models))
+			}
+			results <- err
+		}(waiters[i])
+	}
+	for _, ctx := range waiters {
+		select {
+		case <-ctx.done:
+		case <-duplicate:
+			t.Fatal("a concurrent Models call ran `agy models` instead of waiting for the fetch in flight")
+		}
+	}
+	close(release)
+	for range len(waiters) + 1 {
+		if err := <-results; err != nil {
+			t.Fatalf("Models = %v", err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("`agy models` calls = %d, want 1", calls)
+	}
+}
+
+func TestAgyCatalogCancellationDoesNotAbortOrPoisonTheFetch(t *testing.T) {
+	entered := make(chan struct{})
+	duplicate := make(chan struct{})
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var duplicateOnce sync.Once
+	calls := 0
+	runner := CommandFunc(func(ctx context.Context, name string, args []string) (CommandOutput, error) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n > 1 {
+			duplicateOnce.Do(func() { close(duplicate) })
+			return CommandOutput{Stdout: agyListing}, nil
+		}
+		close(entered)
+		<-release
+		if err := ctx.Err(); err != nil {
+			return CommandOutput{}, err
+		}
+		return CommandOutput{Stdout: agyListing}, nil
+	})
+	catalog := NewAgyCatalog(runner)
+	starter, cancelStarter := context.WithCancel(context.Background())
+	started := make(chan error, 1)
+	go func() {
+		_, err := catalog.Models(starter)
+		started <- err
+	}()
+	<-entered
+	liveCtx := &signalingContext{Context: context.Background(), done: make(chan struct{})}
+	live := make(chan error, 1)
+	go func() {
+		models, err := catalog.Models(liveCtx)
+		if err == nil && len(models) != 2 {
+			err = fmt.Errorf("models = %d, want 2", len(models))
+		}
+		live <- err
+	}()
+	select {
+	case <-liveCtx.done:
+	case <-duplicate:
+		t.Fatal("a second caller ran `agy models` instead of waiting for the fetch in flight")
+	}
+	cancelStarter()
+	if err := <-started; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a canceled starter got %v, want context.Canceled", err)
+	}
+	close(release)
+	if err := <-live; err != nil {
+		t.Fatalf("the shared fetch failed after its starter canceled: %v", err)
+	}
+	models, err := catalog.Models(context.Background())
+	if err != nil || len(models) != 2 {
+		t.Fatalf("Models after the shared fetch = (%d models, %v), want the cached listing", len(models), err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("`agy models` calls = %d, want 1", calls)
+	}
+}
+
+func TestAgyCatalogDoesNotCacheACanceledFetch(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	fail := true
+	runner := CommandFunc(func(ctx context.Context, name string, args []string) (CommandOutput, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if fail {
+			return CommandOutput{}, context.Canceled
+		}
+		return CommandOutput{Stdout: agyListing}, nil
+	})
+	catalog := NewAgyCatalog(runner)
+	if _, err := catalog.Models(context.Background()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Models = %v, want context.Canceled", err)
+	}
+	mu.Lock()
+	fail = false
+	mu.Unlock()
+	models, err := catalog.Models(context.Background())
+	if err != nil || len(models) != 2 {
+		t.Fatalf("Models after a canceled fetch = (%d models, %v), want the listing retried", len(models), err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("`agy models` calls = %d, want 2", calls)
 	}
 }
 

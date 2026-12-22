@@ -442,7 +442,7 @@ func (r *BackendRegistry) Models(ctx context.Context) ([]spec.Model, error) {
 			models, err := b.Models(ctx)
 			if err != nil {
 				errs[i] = err
-				if r.logger != nil {
+				if r.logger != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
 					r.logger.Warn("backend: listing models failed", "provider", b.Name(), "kind", b.Kind().String(), "error", err)
 				}
 				return

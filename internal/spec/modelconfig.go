@@ -1066,11 +1066,19 @@ type AgyCatalog struct {
 	runner CommandRunner
 	now    func() time.Time
 
-	mu      sync.Mutex
-	models  []Model
-	fetched time.Time
-	err     error
-	loaded  bool
+	mu       sync.Mutex
+	models   []Model
+	fetched  time.Time
+	err      error
+	loaded   bool
+	inflight *agyFetch
+	wg       sync.WaitGroup
+}
+
+type agyFetch struct {
+	done   chan struct{}
+	models []Model
+	err    error
 }
 
 func NewAgyCatalog(runner CommandRunner) *AgyCatalog {
@@ -1091,19 +1099,36 @@ func (c *AgyCatalog) Models(ctx context.Context) ([]Model, error) {
 		return nil, err
 	}
 	c.mu.Lock()
-	now := c.now
-	if c.loaded && now().Sub(c.fetched) < c.ttl(c.err) {
+	if c.loaded && c.now().Sub(c.fetched) < c.ttl(c.err) {
 		models, err := slices.Clone(c.models), c.err
 		c.mu.Unlock()
 		return models, err
 	}
+	fetch := c.inflight
+	if fetch == nil {
+		fetch = &agyFetch{done: make(chan struct{})}
+		c.inflight = fetch
+		c.wg.Go(func() { c.load(context.WithoutCancel(ctx), fetch) })
+	}
 	c.mu.Unlock()
+	select {
+	case <-fetch.done:
+		return slices.Clone(fetch.models), fetch.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
+func (c *AgyCatalog) load(ctx context.Context, fetch *agyFetch) {
 	models, err := AgyModels(ctx, c.runner)
+	fetch.models, fetch.err = models, err
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.models, c.err, c.fetched, c.loaded = models, err, c.now(), true
-	return slices.Clone(c.models), c.err
+	if !errors.Is(err, context.Canceled) {
+		c.models, c.err, c.fetched, c.loaded = models, err, c.now(), true
+	}
+	c.inflight = nil
+	c.mu.Unlock()
+	close(fetch.done)
 }
 
 func (c *AgyCatalog) ttl(err error) time.Duration {

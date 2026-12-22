@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -498,6 +500,52 @@ func TestRegistryModelsParallelAndRunnable(t *testing.T) {
 		if ok || !strings.Contains(why, "not installed") {
 			t.Errorf("Runnable(%q) with a missing binary = %v, %q, want not installed", key, ok, why)
 		}
+	}
+}
+
+func failingModelsRegistry(logger *slog.Logger, err error) *agent.BackendRegistry {
+	return agent.NewBackendRegistry(agent.BackendDeps{
+		Policy:   agent.BackendPolicy{AllowedProviders: map[string]bool{"antigravity": true}},
+		Logger:   logger,
+		LookPath: lookupFound,
+		AgyCatalog: func(context.Context) ([]specpkg.Model, error) {
+			return nil, err
+		},
+	})
+}
+
+func TestRegistryModelsSuppressesWarningForCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var logs bytes.Buffer
+	registry := failingModelsRegistry(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})), errors.New("agy offline"))
+	if _, err := registry.Models(ctx); err == nil {
+		t.Fatal("Models succeeded, want the backend error")
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("logs = %q, want no warning for a canceled context", logs.String())
+	}
+}
+
+func TestRegistryModelsSuppressesWarningForCanceledBackendError(t *testing.T) {
+	var logs bytes.Buffer
+	registry := failingModelsRegistry(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})), context.Canceled)
+	if _, err := registry.Models(context.Background()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Models = %v, want context.Canceled", err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("logs = %q, want no warning for a canceled backend", logs.String())
+	}
+}
+
+func TestRegistryModelsLogsWarningForLiveFailure(t *testing.T) {
+	var logs bytes.Buffer
+	registry := failingModelsRegistry(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})), errors.New("agy offline"))
+	if _, err := registry.Models(context.Background()); err == nil {
+		t.Fatal("Models succeeded, want the backend error")
+	}
+	if !strings.Contains(logs.String(), "backend: listing models failed") {
+		t.Fatalf("logs = %q, want the listing failure warning", logs.String())
 	}
 }
 
