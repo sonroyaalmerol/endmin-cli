@@ -34,7 +34,17 @@ jobs:
       - uses: go-task/setup-task@v2
         with:
           version: '3.48.0'
-      - run: task ci
+      - run: |
+          set -o pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          status=0
+          task ci 2>&1 | tee "$log" || status=$?
+          if [ "$status" -ne 0 ]; then
+            printf '=== Failure summary ===\n'
+            grep -E '^([[:space:]]*--- FAIL:|FAIL[[:space:]]|panic:|fatal error:)' "$log" || true
+          fi | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          exit "$status"
 
   sandbox:
     strategy:
