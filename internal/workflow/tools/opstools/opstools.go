@@ -159,4 +159,4 @@ func seconds(value int, fallback time.Duration) time.Duration {
 }
 
 // targetProperty is the JSON schema of the target parameter.
-const targetProperty = `"target":{"type":"string","description":"` + target.TargetDescription + `. Default local."}`
+const targetProperty = target.DefaultSchema

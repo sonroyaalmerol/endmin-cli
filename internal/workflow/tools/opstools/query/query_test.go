@@ -203,17 +203,29 @@ func TestQueryRejectsMultipleSources(t *testing.T) {
 	}
 }
 
-func TestQueryRejectsPathWithoutTarget(t *testing.T) {
-	result := call(t, inputTool(), `{"query":".","path":"/etc/x"}`)
-	if !result.IsError || !strings.Contains(result.Text, "target") {
-		t.Fatalf("result = %+v, want a target requirement", result)
+func TestQueryPathWithoutTargetDefaultsToLocal(t *testing.T) {
+	host := &targets.Host{Respond: func(string) command.Result {
+		return command.Result{Stdout: `{"name":"web"}`}
+	}}
+	result := call(t, toolOver(host), `{"query":".name","path":"/etc/app.json","raw":true}`)
+	if result.IsError || !strings.HasSuffix(result.Text, "web") {
+		t.Fatalf("result = %+v, want web from the local target", result)
+	}
+	if !host.Ran(`head -c 1048577 -- '/etc/app.json'`) {
+		t.Fatalf("commands = %v", host.Commands())
 	}
 }
 
-func TestQueryRejectsCommandWithoutTarget(t *testing.T) {
-	result := call(t, inputTool(), `{"query":".","command":"cat /etc/x"}`)
-	if !result.IsError || !strings.Contains(result.Text, "target") {
-		t.Fatalf("result = %+v, want a target requirement", result)
+func TestQueryCommandWithoutTargetDefaultsToLocal(t *testing.T) {
+	host := &targets.Host{Respond: func(string) command.Result {
+		return command.Result{Stdout: `{"name":"web"}`}
+	}}
+	result := call(t, toolOver(host), `{"query":".name","command":"cat /etc/app.json","raw":true}`)
+	if result.IsError || !strings.HasSuffix(result.Text, "web") {
+		t.Fatalf("result = %+v, want web from the local target", result)
+	}
+	if !host.Ran("cat /etc/app.json") {
+		t.Fatalf("commands = %v", host.Commands())
 	}
 }
 

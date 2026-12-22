@@ -22,6 +22,7 @@ var ErrTruncated = errors.New("file was cut")
 const (
 	TargetDescription = `\"local\" for this machine, or an ssh host: an alias from ~/.ssh/config or user@host`
 	Schema            = `"target":{"type":"string","description":"` + TargetDescription + `"}`
+	DefaultSchema     = `"target":{"type":"string","description":"` + TargetDescription + `. Default local."}`
 )
 
 type Runner struct {

@@ -47,7 +47,7 @@ func Tool(runner target.Runner) toolkit.Tool {
 				`"format":{"type":"string","enum":["auto","json","yaml"],"description":"Input format; default auto"},` +
 				`"output":{"type":"string","enum":["json","yaml"],"description":"Output format; default json"},` +
 				`"input":{"type":"string","description":"JSON or YAML text to query"},` +
-				target.Schema + `,` +
+				target.DefaultSchema + `,` +
 				`"path":{"type":"string","description":"File on the target to read"},` +
 				`"command":{"type":"string","description":"Read-only command on the target whose output is queried"},` +
 				`"raw":{"type":"boolean","description":"Print strings without quotes"},` +
@@ -110,10 +110,11 @@ func Tool(runner target.Runner) toolkit.Tool {
 			if hasInput {
 				text = args.Input
 			} else {
-				if strings.TrimSpace(args.Target) == "" {
-					return toolkit.Fail("target is needed with path or command"), nil
+				name := args.Target
+				if strings.TrimSpace(name) == "" {
+					name = "local"
 				}
-				text, intro, err = runner.ReadSource(ctx, args.Target, args.Path, args.Command)
+				text, intro, err = runner.ReadSource(ctx, name, args.Path, args.Command)
 				if err != nil {
 					if ctx.Err() != nil {
 						return adapter.ToolResult{}, ctx.Err()
