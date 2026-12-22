@@ -323,11 +323,6 @@ func all(checks ...rule) rule {
 	}
 }
 
-var sedPrint = regexp.MustCompile(`^((\d+|\$|/[^/]*/)(,(\d+|\$|/[^/]*/))?)p$`)
-
-// sed may only print line ranges or matching lines: its w and e commands
-// write files and run programs, and -i edits in place. The first argument
-// that is not a flag, or the value of -e, is the script; the rest are files.
 func sedRule(args []string) error {
 	if len(args) == 1 && args[0] == versionFlag {
 		return nil
@@ -364,21 +359,257 @@ func sedRule(args []string) error {
 	if len(scripts) == 0 {
 		return errors.New("give sed a print script, as in sed -n '10,40p' or sed -n '/error/p'")
 	}
-	count := 0
 	for _, script := range scripts {
-		for _, part := range strings.Split(script, ";") {
-			part = strings.TrimSpace(part)
-			if part == "" {
-				continue
-			}
-			count++
-			if !sedPrint.MatchString(part) {
-				return fmt.Errorf("the script %q may only print a range or matches, as in sed -n '10,40p' or sed -n '/error/p'", script)
-			}
+		if err := sedScript(script); err != nil {
+			return fmt.Errorf("the script %q %w", script, err)
 		}
 	}
-	if count == 0 {
-		return errors.New("give sed a print script, as in sed -n '10,40p' or sed -n '/error/p'")
+	return nil
+}
+
+var errSedControlEscape = errors.New(`uses the \c escape`)
+
+type sedParser struct {
+	src string
+	at  int
+}
+
+func (p *sedParser) done() bool { return p.at >= len(p.src) }
+
+func (p *sedParser) peek() byte {
+	if p.done() {
+		return 0
+	}
+	return p.src[p.at]
+}
+
+func (p *sedParser) spaces() {
+	for !p.done() && (p.src[p.at] == ' ' || p.src[p.at] == '\t') {
+		p.at++
+	}
+}
+
+func sedScript(script string) error {
+	if strings.ContainsAny(script, "\r\n") {
+		return errors.New("may not span lines")
+	}
+	p := sedParser{src: script}
+	commands := 0
+	for {
+		p.spaces()
+		if p.done() {
+			break
+		}
+		if p.peek() == ';' {
+			p.at++
+			continue
+		}
+		if err := p.command(); err != nil {
+			return err
+		}
+		commands++
+		p.spaces()
+		if p.done() {
+			break
+		}
+		if p.peek() != ';' {
+			return errors.New("must separate commands with ;")
+		}
+		p.at++
+	}
+	if commands == 0 {
+		return errors.New("has no commands, as in sed -n '10,40p' or sed -n '/error/p'")
+	}
+	return nil
+}
+
+func (p *sedParser) command() error {
+	if err := p.address(); err != nil {
+		return err
+	}
+	p.spaces()
+	switch p.peek() {
+	case 'p':
+		p.at++
+		return nil
+	case 's':
+		p.at++
+		return p.substitute()
+	case 0:
+		return errors.New("ends with an address and no command")
+	}
+	return fmt.Errorf("uses the %q command; only p and s may print", string(p.peek()))
+}
+
+func (p *sedParser) address() error {
+	first, err := p.addressPart()
+	if err != nil || !first {
+		return err
+	}
+	p.spaces()
+	if p.peek() != ',' {
+		return nil
+	}
+	p.at++
+	p.spaces()
+	second, err := p.addressPart()
+	if err != nil {
+		return err
+	}
+	if !second {
+		return errors.New("has a comma without a second address")
+	}
+	return nil
+}
+
+func (p *sedParser) addressPart() (bool, error) {
+	switch c := p.peek(); {
+	case c == '$':
+		p.at++
+		return true, nil
+	case c >= '0' && c <= '9':
+		for !p.done() && p.src[p.at] >= '0' && p.src[p.at] <= '9' {
+			p.at++
+		}
+		return true, nil
+	case c == '/':
+		return true, p.regex('/')
+	}
+	return false, nil
+}
+
+func (p *sedParser) regex(delim byte) error {
+	p.at++
+	found, err := p.scan(delim, true)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("opens a %s regex that never closes", string(delim))
+	}
+	return nil
+}
+
+func (p *sedParser) scan(delim byte, brackets bool) (bool, error) {
+	for !p.done() {
+		switch c := p.src[p.at]; {
+		case c == '\\':
+			if p.at+1 >= len(p.src) {
+				return false, errors.New("ends with a lone backslash")
+			}
+			if brackets && p.src[p.at+1] == 'c' {
+				return false, errSedControlEscape
+			}
+			p.at += 2
+		case c == delim:
+			p.at++
+			return true, nil
+		case brackets && c == '[':
+			if err := p.bracket(delim); err != nil {
+				return false, err
+			}
+		default:
+			p.at++
+		}
+	}
+	return false, nil
+}
+
+func (p *sedParser) bracket(delim byte) error {
+	p.at++
+	if p.peek() == '^' {
+		p.at++
+	}
+	first := true
+	for !p.done() {
+		c := p.src[p.at]
+		if c == delim {
+			return fmt.Errorf("uses the %s delimiter inside a [ bracket", string(delim))
+		}
+		switch {
+		case c == ']' && !first:
+			p.at++
+			return nil
+		case c == '\\':
+			if p.at+1 >= len(p.src) {
+				return errors.New("ends with a lone backslash")
+			}
+			if p.src[p.at+1] == 'c' {
+				return errSedControlEscape
+			}
+			p.at += 2
+		case c == '[' && p.at+1 < len(p.src) && strings.IndexByte(":.=", p.src[p.at+1]) >= 0:
+			marker := p.src[p.at+1]
+			rest := p.src[p.at+2:]
+			end := string(marker) + "]"
+			next := strings.Index(rest, end)
+			if next < 0 {
+				return errors.New("opens a [ bracket that never closes")
+			}
+			if strings.IndexByte(rest[:next], marker) >= 0 {
+				return errors.New("has an ambiguous [ bracket")
+			}
+			if marker == delim || strings.IndexByte(rest[:next], delim) >= 0 {
+				return fmt.Errorf("uses the %s delimiter inside a [ bracket", string(delim))
+			}
+			if strings.Contains(rest[:next], `\c`) {
+				return errSedControlEscape
+			}
+			p.at += 2 + next + 2
+		default:
+			p.at++
+		}
+		first = false
+	}
+	return errors.New("opens a [ bracket that never closes")
+}
+
+func (p *sedParser) substitute() error {
+	if p.done() {
+		return errors.New("uses s without a delimiter")
+	}
+	delim := p.src[p.at]
+	if delim < 0x21 || delim > 0x7e || delim == '\\' {
+		return fmt.Errorf("uses %q as the s delimiter, which is not allowed", string(delim))
+	}
+	if err := p.regex(delim); err != nil {
+		return err
+	}
+	found, err := p.scan(delim, false)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errors.New("ends s before its replacement closes")
+	}
+	return p.substitutionFlags()
+}
+
+func (p *sedParser) substitutionFlags() error {
+	counted := false
+	for !p.done() {
+		c := p.src[p.at]
+		if c == ' ' || c == '\t' || c == ';' {
+			return nil
+		}
+		if c >= '0' && c <= '9' {
+			if counted {
+				return errors.New("gives s more than one count")
+			}
+			start := p.at
+			for !p.done() && p.src[p.at] >= '0' && p.src[p.at] <= '9' {
+				p.at++
+			}
+			if strings.Trim(p.src[start:p.at], "0") == "" {
+				return errors.New("gives s a count of zero")
+			}
+			counted = true
+			continue
+		}
+		if strings.IndexByte("gpIi", c) < 0 {
+			return fmt.Errorf("uses the s option %q; only g, p, I, i and a count may print", string(c))
+		}
+		p.at++
 	}
 	return nil
 }
