@@ -22,6 +22,16 @@ const HTTPCheckName = "http_check"
 // httpMarker starts the line curl writes after the response.
 const httpMarker = "@@endmin-http"
 
+const (
+	urlSchemeHTTP  = "http://"
+	urlSchemeHTTPS = "https://"
+	urlSchemeError = "url must start with " + urlSchemeHTTP + " or " + urlSchemeHTTPS
+)
+
+func httpURL(url string) bool {
+	return strings.HasPrefix(url, urlSchemeHTTP) || strings.HasPrefix(url, urlSchemeHTTPS)
+}
+
 var headerName = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
 func (k *kit) httpCheck() toolkit.Tool {
@@ -55,8 +65,8 @@ func (k *kit) httpCheck() toolkit.Tool {
 			if err := toolkit.Decode(params, &args); err != nil {
 				return toolkit.Fail("%v", err), nil
 			}
-			if !strings.HasPrefix(args.URL, "http://") && !strings.HasPrefix(args.URL, "https://") {
-				return toolkit.Fail("url must start with http:// or https://"), nil
+			if !httpURL(args.URL) {
+				return toolkit.Fail(urlSchemeError), nil
 			}
 			target, profile, intro, err := k.target(ctx, args.Target)
 			if err != nil {

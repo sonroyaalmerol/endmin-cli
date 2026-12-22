@@ -115,7 +115,7 @@ func (k *kit) target(ctx context.Context, name string) (remote.Target, remote.Pr
 // checkCommand accepts a command the model wrote when it only reads and does
 // not wait.
 func checkCommand(dialect remote.Dialect, command string) error {
-	if err := refuseSleep(command); err != nil {
+	if err := refuseSleep(dialect, command); err != nil {
 		return err
 	}
 	return checkReadOnly(dialect, command)
