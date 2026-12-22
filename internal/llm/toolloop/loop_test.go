@@ -1,6 +1,7 @@
 package toolloop_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,49 +28,114 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
-type script struct {
+type recorder[T any] struct {
 	mu       sync.Mutex
-	requests []map[string]any
-	handler  func(index int, request map[string]any) string
+	requests []T
 }
 
-func newScript(t *testing.T, handler func(index int, request map[string]any) string) (*script, *httptest.Server) {
+func newScript[T any](t *testing.T, reply func(index int, request T) string) (*recorder[T], *httptest.Server) {
 	t.Helper()
-	s := &script{handler: handler}
+	rec := &recorder[T]{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Errorf("read body: %v", err)
 			return
 		}
-		var request map[string]any
+		var request T
 		if err := json.Unmarshal(body, &request); err != nil {
 			t.Errorf("decode body: %v", err)
+			return
 		}
-		s.mu.Lock()
-		index := len(s.requests)
-		s.requests = append(s.requests, request)
-		s.mu.Unlock()
-		reply := s.handler(index, request)
+		rec.mu.Lock()
+		index := len(rec.requests)
+		rec.requests = append(rec.requests, request)
+		rec.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if _, err := io.WriteString(w, reply); err != nil {
+		if _, err := io.WriteString(w, reply(index, request)); err != nil {
 			t.Errorf("write reply: %v", err)
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return s, srv
+	return rec, srv
 }
 
-func (s *script) count() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.requests)
+func (r *recorder[T]) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.requests)
 }
 
-func (s *script) request(index int) map[string]any {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.requests[index]
+func (r *recorder[T]) request(index int) T {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.requests[index]
+}
+
+type wireFunction struct {
+	Name string `json:"name"`
+}
+
+type wireTool struct {
+	Type     string          `json:"type"`
+	Function json.RawMessage `json:"function"`
+}
+
+type wireToolChoice struct {
+	Type     string       `json:"type"`
+	Function wireFunction `json:"function"`
+}
+
+type wireCall struct {
+	ID string `json:"id"`
+}
+
+type wireMessage struct {
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCallID string     `json:"tool_call_id"`
+	ToolCalls  []wireCall `json:"tool_calls"`
+}
+
+type wireRequest struct {
+	Tools      []wireTool      `json:"tools"`
+	ToolChoice json.RawMessage `json:"tool_choice"`
+	Messages   []wireMessage   `json:"messages"`
+}
+
+func (r wireRequest) autoChoice() bool {
+	return string(r.ToolChoice) == `"auto"`
+}
+
+func (r wireRequest) forcedTool() string {
+	var choice wireToolChoice
+	if err := json.Unmarshal(r.ToolChoice, &choice); err != nil || choice.Type != "function" {
+		return ""
+	}
+	return choice.Function.Name
+}
+
+func (r wireRequest) toolNames(t *testing.T) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	for _, tool := range r.Tools {
+		var function wireFunction
+		if err := json.Unmarshal(tool.Function, &function); err != nil {
+			t.Fatalf("decode tool %s: %v", tool.Type, err)
+		}
+		out[function.Name] = true
+	}
+	return out
+}
+
+func (r wireRequest) toolResults() []string {
+	var out []string
+	for _, message := range r.Messages {
+		if message.Role == "tool" {
+			out = append(out, message.Content)
+		}
+	}
+	return out
 }
 
 func toolReply(id, name, arguments string) string {
@@ -120,26 +187,6 @@ func testLoop(t *testing.T, url, workspace string, stage spec.StageID, mutate fu
 	return loop
 }
 
-func toolMessages(t *testing.T, request map[string]any) []string {
-	t.Helper()
-	raw, ok := request["messages"].([]any)
-	if !ok {
-		t.Fatalf("messages = %v", request["messages"])
-	}
-	var out []string
-	for _, item := range raw {
-		message, ok := item.(map[string]any)
-		if !ok {
-			t.Fatalf("message = %v", item)
-		}
-		if message["role"] == "tool" {
-			content, _ := message["content"].(string)
-			out = append(out, content)
-		}
-	}
-	return out
-}
-
 func TestLoopRejectsPathsOutsideTheWorkspace(t *testing.T) {
 	workspace := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "secret.txt")
@@ -153,7 +200,7 @@ func TestLoopRejectsPathsOutsideTheWorkspace(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		switch index {
 		case 0:
 			return toolReply("escape", toolloop.ReadFileToolName, `{"path":"../secret.txt"}`)
@@ -166,7 +213,7 @@ func TestLoopRejectsPathsOutsideTheWorkspace(t *testing.T) {
 	if _, err := testLoop(t, hts.URL, workspace, spec.StageDiscover, nil).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(2))
+	results := srv.request(2).toolResults()
 	if len(results) != 2 {
 		t.Fatalf("tool results = %v", results)
 	}
@@ -184,7 +231,7 @@ func TestLoopReturnsGateDenialsToTheModel(t *testing.T) {
 		gated = append(gated, call.Name)
 		return errors.New("writes are refused outside execute")
 	}
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("write", toolloop.WriteToolName, `{"path":"notes.txt","content":"x"}`)
 		}
@@ -204,7 +251,7 @@ func TestLoopReturnsGateDenialsToTheModel(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(workspace, "notes.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the gate did not stop the write: %v", err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], "writes are refused") {
 		t.Fatalf("tool results = %v", results)
 	}
@@ -213,7 +260,7 @@ func TestLoopReturnsGateDenialsToTheModel(t *testing.T) {
 func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
 	workspace := t.TempDir()
 	pid := 0
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("sleep", toolloop.BashToolName, `{"command":"sleep 30 & echo $!; wait","timeoutMs":300}`)
 		}
@@ -222,7 +269,7 @@ func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
 	if _, err := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) { l.Gate = toolloop.AllowAll }).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	result := toolMessages(t, srv.request(1))
+	result := srv.request(1).toolResults()
 	if len(result) != 1 || !strings.Contains(result[0], "command killed: timeout") {
 		t.Fatalf("bash result = %v", result)
 	}
@@ -267,7 +314,7 @@ func processStopped(t *testing.T, pid int) bool {
 
 func TestLoopTruncatesToolOutput(t *testing.T) {
 	workspace := t.TempDir()
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("big", toolloop.BashToolName, `{"command":"head -c 200000 /dev/zero | tr '\\0' x"}`)
 		}
@@ -276,7 +323,7 @@ func TestLoopTruncatesToolOutput(t *testing.T) {
 	if _, err := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) { l.Gate = toolloop.AllowAll }).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 {
 		t.Fatalf("tool results = %d", len(results))
 	}
@@ -410,7 +457,7 @@ func TestLoopCompactsHistoryUnderThePromptBudget(t *testing.T) {
 }
 
 func TestLoopRejectsUnknownStages(t *testing.T) {
-	_, hts := newScript(t, func(int, map[string]any) string {
+	_, hts := newScript(t, func(int, wireRequest) string {
 		return submitReply(discoverMarkdown(), "advance")
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageID("nonsense"), nil)
@@ -420,7 +467,7 @@ func TestLoopRejectsUnknownStages(t *testing.T) {
 }
 
 func TestLoopMissingWorkspace(t *testing.T) {
-	_, hts := newScript(t, func(int, map[string]any) string {
+	_, hts := newScript(t, func(int, wireRequest) string {
 		return submitReply(discoverMarkdown(), "advance")
 	})
 	loop := testLoop(t, hts.URL, filepath.Join(t.TempDir(), "missing"), spec.StageDiscover, nil)
@@ -431,7 +478,7 @@ func TestLoopMissingWorkspace(t *testing.T) {
 
 func TestLoopFailsClosedWithoutAGate(t *testing.T) {
 	workspace := t.TempDir()
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("write", toolloop.WriteToolName, `{"path":"notes.txt","content":"x"}`)
 		}
@@ -443,7 +490,7 @@ func TestLoopFailsClosedWithoutAGate(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(workspace, "notes.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a gated tool ran without a gate: %v", err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], toolloop.ErrToolNotPermitted.Error()) {
 		t.Fatalf("tool results = %v", results)
 	}
@@ -451,7 +498,7 @@ func TestLoopFailsClosedWithoutAGate(t *testing.T) {
 
 func TestLoopBuiltinsAllowlist(t *testing.T) {
 	workspace := t.TempDir()
-	srv, hts := newScript(t, func(int, map[string]any) string {
+	srv, hts := newScript(t, func(int, wireRequest) string {
 		return submitReply(discoverMarkdown(), "advance")
 	})
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
@@ -460,7 +507,7 @@ func TestLoopBuiltinsAllowlist(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	names := toolNames(t, srv.request(0))
+	names := srv.request(0).toolNames(t)
 	for _, want := range []string{toolloop.ReadFileToolName, toolloop.GrepSearchToolName, toolloop.SubmitToolName} {
 		if !names[want] {
 			t.Fatalf("tool %q is missing from %v", want, names)
@@ -474,7 +521,7 @@ func TestLoopBuiltinsAllowlist(t *testing.T) {
 }
 
 func TestLoopRejectsUnknownBuiltins(t *testing.T) {
-	_, hts := newScript(t, func(int, map[string]any) string {
+	_, hts := newScript(t, func(int, wireRequest) string {
 		return submitReply(discoverMarkdown(), "advance")
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
@@ -485,17 +532,10 @@ func TestLoopRejectsUnknownBuiltins(t *testing.T) {
 	}
 }
 
-func toolNames(t *testing.T, request map[string]any) map[string]bool {
-	t.Helper()
-	out := map[string]bool{}
-	items, _ := request["tools"].([]any)
-	for _, item := range items {
-		tool, _ := item.(map[string]any)
-		function, _ := tool["function"].(map[string]any)
-		name, _ := function["name"].(string)
-		out[name] = true
-	}
-	return out
+func sameTools(first, second wireRequest) bool {
+	return slices.EqualFunc(first.Tools, second.Tools, func(a, b wireTool) bool {
+		return a.Type == b.Type && bytes.Equal(a.Function, b.Function)
+	})
 }
 
 func TestLoopRecordsCompactionSavingsUnderThePromptBudget(t *testing.T) {
@@ -504,7 +544,7 @@ func TestLoopRecordsCompactionSavingsUnderThePromptBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	const turns = 6
-	_, hts := newScript(t, func(index int, _ map[string]any) string {
+	_, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index < turns {
 			return toolReply(fmt.Sprintf("read-%d", index), toolloop.ReadFileToolName, `{"path":"big.txt"}`)
 		}
@@ -540,7 +580,7 @@ func TestLoopRecordsToolCallStatuses(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, hts := newScript(t, func(index int, _ map[string]any) string {
+	_, hts := newScript(t, func(index int, _ wireRequest) string {
 		switch index {
 		case 0:
 			return toolReply("read", toolloop.ReadFileToolName, `{"path":"a.txt"}`)
@@ -587,7 +627,7 @@ func TestLoopRecordsToolCallStatuses(t *testing.T) {
 
 func TestLoopToolMetricsKeepCallerScopeAndDoNotRecordAPICalls(t *testing.T) {
 	workspace := t.TempDir()
-	srv, hts := newScript(t, func(int, map[string]any) string {
+	srv, hts := newScript(t, func(int, wireRequest) string {
 		return submitReply(discoverMarkdown(), "advance")
 	})
 	rec := &testkit.MetricsRecorder{}
@@ -666,15 +706,18 @@ func TestAWorkerOutOfTimeSubmitsWhatItHasBeforeTheDeadline(t *testing.T) {
 	}
 }
 
-func TestFinalSubmissionOnlyOffersSubmitAndValidatesJSON(t *testing.T) {
-	srv, hts := newScript(t, func(index int, request map[string]any) string {
-		if index == 0 {
+func TestFinalSubmissionRefusesOtherToolsAndValidatesJSON(t *testing.T) {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		switch index {
+		case 0:
 			return toolReply("read", toolloop.ListToolName, `{"path":"."}`)
-		}
-		if index == 1 {
+		case 1:
+			return toolReply("read-again", toolloop.ListToolName, `{"path":"."}`)
+		case 2:
 			return textReply(`{"markdown":"missing headings","outcome":"done"}`)
+		default:
+			return textReply(`{"markdown":"## Changes\nFinished.\n\n## Checks\nRan tests.","outcome":"done"}`)
 		}
-		return textReply(`{"markdown":"## Changes\nFinished.\n\n## Checks\nRan tests.","outcome":"done"}`)
 	})
 	reviews := 0
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageImplement, func(l *toolloop.Loop) {
@@ -682,19 +725,26 @@ func TestFinalSubmissionOnlyOffersSubmitAndValidatesJSON(t *testing.T) {
 		l.Review = func(spec.StageOutput) error { reviews++; return nil }
 	})
 	out, err := loop.Run(t.Context())
-	if err != nil || out.Outcome != spec.OutcomeDone || reviews != 1 || srv.count() != 3 {
+	if err != nil || out.Outcome != spec.OutcomeDone || reviews != 1 || srv.count() != 4 {
 		t.Fatalf("output=%+v reviews=%d requests=%d error=%v", out, reviews, srv.count(), err)
 	}
-	for _, i := range []int{1, 2} {
-		names := toolNames(t, srv.request(i))
-		if len(names) != 1 || !names[toolloop.SubmitToolName] {
-			t.Fatalf("wrap-up tools = %v", names)
+	for _, i := range []int{1, 2, 3} {
+		if !sameTools(srv.request(0), srv.request(i)) {
+			t.Fatalf("wrap-up tools on request %d = %v, want the same list as the loop %v", i, srv.request(i).Tools, srv.request(0).Tools)
 		}
+		names := srv.request(i).toolNames(t)
+		if !names[toolloop.ListToolName] || !names[toolloop.SubmitToolName] {
+			t.Fatalf("wrap-up tools = %v, want every loop tool offered", names)
+		}
+	}
+	results := srv.request(2).toolResults()
+	if len(results) == 0 || !strings.Contains(results[len(results)-1], toolloop.ErrToolNotPermitted.Error()) {
+		t.Fatalf("wrap-up tool results = %v, want the other tool refused", results)
 	}
 }
 
 func TestImplementerPreservesPartialReportAtTurnLimit(t *testing.T) {
-	_, hts := newScript(t, func(index int, request map[string]any) string {
+	_, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("read", toolloop.ListToolName, `{"path":"."}`)
 		}
@@ -710,7 +760,7 @@ func TestImplementerPreservesPartialReportAtTurnLimit(t *testing.T) {
 // A worker with no turns left cannot run the check its review asks for, so its
 // report is kept and says so.
 func TestAReviewDoesNotLoseTheReportOfAWorkerOutOfTurns(t *testing.T) {
-	_, hts := newScript(t, func(index int, request map[string]any) string {
+	_, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("read", toolloop.ListToolName, `{"path":"."}`)
 		}

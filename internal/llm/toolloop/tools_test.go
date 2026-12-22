@@ -46,13 +46,13 @@ type runScriptToolInput struct {
 	TimeoutMS int      `json:"timeoutMs,omitempty"`
 }
 
-func callInlineScript(t *testing.T, workspace string, input runScriptToolInput, mutate func(*toolloop.Loop)) (*script, *toolloop.Loop) {
+func callInlineScript(t *testing.T, workspace string, input runScriptToolInput, mutate func(*toolloop.Loop)) (*recorder[wireRequest], *toolloop.Loop) {
 	t.Helper()
 	encoded, err := json.Marshal(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("call_go", toolloop.RunScriptToolName, string(encoded))
 		}
@@ -67,7 +67,7 @@ func TestLoopRunScriptReadOnlySkipsTheGate(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], "hello from go") || !strings.Contains(results[0], "exit code: 0") {
 		t.Fatalf("tool results = %v, want read-only stdout and exit code 0 without a gate", results)
 	}
@@ -86,7 +86,7 @@ func TestLoopRunScriptReadOnlyRefusesFileWrites(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if !failed || len(results) != 1 || !strings.Contains(results[0], "exit code: 1") {
 		t.Fatalf("tool results = %v, want a failed read-only script", results)
 	}
@@ -101,7 +101,7 @@ func TestLoopRunScriptWriteRequiresTheGate(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], toolloop.ErrToolNotPermitted.Error()) {
 		t.Fatalf("tool results = %v, want the gate to refuse a write with %q", results, toolloop.ErrToolNotPermitted)
 	}
@@ -128,7 +128,7 @@ if err := os.WriteFile("out.txt", bytes.ReplaceAll(b, []byte("old"), []byte("hel
 	if gated != 1 {
 		t.Fatalf("gate calls = %d, want 1", gated)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], "exit code: 0") {
 		t.Fatalf("tool results = %v, want a successful write", results)
 	}
@@ -144,7 +144,7 @@ func TestLoopRunScriptTimeoutReportsTheKill(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], "command killed: timeout") {
 		t.Fatalf("tool results = %v, want command killed: timeout", results)
 	}
@@ -164,7 +164,7 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 		{toolloop.ListToolName, `{"path":"pkg"}`},
 		{toolloop.BashToolName, `{"command":"printf out; printf err >&2; exit 3"}`},
 	}
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index < len(steps) {
 			return toolReply(indexString(index), steps[index].tool, steps[index].args)
 		}
@@ -174,7 +174,7 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(len(steps)))
+	results := srv.request(len(steps)).toolResults()
 	if len(results) != len(steps) {
 		t.Fatalf("tool results = %d, want %d", len(results), len(steps))
 	}
@@ -211,7 +211,7 @@ func TestLoopRejectsAnAmbiguousEdit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("x\nx\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("edit", toolloop.EditFileToolName, `{"path":"a.txt","old":"x","new":"y"}`)
 		}
@@ -221,7 +221,7 @@ func TestLoopRejectsAnAmbiguousEdit(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], "occurs 2 times") {
 		t.Fatalf("tool results = %v", results)
 	}
@@ -238,8 +238,8 @@ func indexString(index int) string {
 	return "call_" + string(rune('a'+index))
 }
 
-func TestLoopForcesASubmitAfterPlainText(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+func TestLoopNudgesWithTheSameToolsAfterPlainText(t *testing.T) {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return textReply("I am done thinking.")
 		}
@@ -256,21 +256,115 @@ func TestLoopForcesASubmitAfterPlainText(t *testing.T) {
 	if srv.count() != 2 {
 		t.Fatalf("requests = %d, want 2", srv.count())
 	}
-	choice, ok := srv.request(1)["tool_choice"].(map[string]any)
-	if !ok || choice["type"] != "function" {
-		t.Fatalf("tool_choice = %v", srv.request(1)["tool_choice"])
+	if !srv.request(0).autoChoice() || !srv.request(1).autoChoice() {
+		t.Fatalf("tool_choice = %s and %s, want both auto so the cached prefix stays the same", srv.request(0).ToolChoice, srv.request(1).ToolChoice)
 	}
-	function, _ := choice["function"].(map[string]any)
-	if function["name"] != toolloop.SubmitToolName {
-		t.Fatalf("forced tool = %v, want %s", function["name"], toolloop.SubmitToolName)
+	if !sameTools(srv.request(0), srv.request(1)) {
+		t.Fatalf("tools on the nudge = %v, want the same list as the first call %v", srv.request(1).Tools, srv.request(0).Tools)
 	}
-	if srv.request(0)["tool_choice"] != "auto" {
-		t.Fatalf("the first call must let the model choose: %v", srv.request(0)["tool_choice"])
+	if len(srv.request(1).toolNames(t)) < 2 {
+		t.Fatalf("tools on the nudge = %v, want every loop tool offered", srv.request(1).toolNames(t))
+	}
+}
+
+func TestLoopNormalizesAToolCallIDReturnedByANudge(t *testing.T) {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		switch index {
+		case 0, 2:
+			return toolReply("call_a", toolloop.ListToolName, `{"path":"."}`)
+		case 1:
+			return textReply("I am done thinking.")
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if srv.count() != 4 {
+		t.Fatalf("requests = %d, want 4: a tool call, a prose answer, a nudged tool call and a submission", srv.count())
+	}
+	var callIDs, resultIDs []string
+	for _, message := range srv.request(3).Messages {
+		for _, call := range message.ToolCalls {
+			callIDs = append(callIDs, call.ID)
+		}
+		if message.Role == "tool" {
+			resultIDs = append(resultIDs, message.ToolCallID)
+		}
+	}
+	if len(callIDs) != 2 || len(resultIDs) != 2 {
+		t.Fatalf("call ids = %v, result ids = %v, want two of each: the list tool must have run on both calls", callIDs, resultIDs)
+	}
+	if callIDs[1] == "call_a" {
+		t.Fatalf("nudged call id = %q, want a fresh id because call_a was already used", callIDs[1])
+	}
+	if resultIDs[1] != callIDs[1] {
+		t.Fatalf("tool result id = %q, want it to match the assistant call id %q", resultIDs[1], callIDs[1])
+	}
+}
+
+func TestLoopForcesASubmitAfterASecondProseAnswer(t *testing.T) {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index < 2 {
+			return textReply("I am still thinking.")
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
+	output, err := loop.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v", output)
+	}
+	if srv.count() != 3 {
+		t.Fatalf("requests = %d, want 3", srv.count())
+	}
+	if !srv.request(1).autoChoice() {
+		t.Fatalf("the first nudge must let the model choose: %s", srv.request(1).ToolChoice)
+	}
+	if got := srv.request(2).forcedTool(); got != toolloop.SubmitToolName {
+		t.Fatalf("forced tool after the second prose answer = %q, want %s", got, toolloop.SubmitToolName)
+	}
+	for i := 1; i < srv.count(); i++ {
+		if !sameTools(srv.request(0), srv.request(i)) {
+			t.Fatalf("tools on request %d = %v, want the same list as the first call %v", i, srv.request(i).Tools, srv.request(0).Tools)
+		}
+	}
+}
+
+func TestLoopOffersTheSameToolsOnEveryRequest(t *testing.T) {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		switch index {
+		case 0:
+			return toolReply("read", toolloop.ListToolName, `{"path":"."}`)
+		case 1, 2:
+			return textReply("I am done thinking.")
+		case 3:
+			return submitReply("no headings at all", "advance")
+		default:
+			return submitReply(discoverMarkdown(), "advance")
+		}
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) { l.MaxTurns = 2 })
+	output, err := loop.Run(context.Background())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v", output, err)
+	}
+	if srv.count() != 5 {
+		t.Fatalf("requests = %d, want 5", srv.count())
+	}
+	for i := 1; i < srv.count(); i++ {
+		if !sameTools(srv.request(0), srv.request(i)) {
+			t.Fatalf("tools on request %d = %v, want the same list as the first call %v", i, srv.request(i).Tools, srv.request(0).Tools)
+		}
 	}
 }
 
 func TestLoopRepairsAnInvalidSubmission(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return submitReply("## Findings\nonly findings\n", "advance")
 		}
@@ -280,7 +374,7 @@ func TestLoopRepairsAnInvalidSubmission(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 {
 		t.Fatalf("tool results = %v", results)
 	}
@@ -292,7 +386,7 @@ func TestLoopRepairsAnInvalidSubmission(t *testing.T) {
 }
 
 func TestLoopRejectsADisallowedOutcome(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return submitReply("## Approach\nA\n\n## Decisions\nNone open.\n\n## Alternatives\nB\n\n## Risks\nC\n\n## Acceptance criteria\nD\n", "done")
 		}
@@ -306,14 +400,14 @@ func TestLoopRejectsADisallowedOutcome(t *testing.T) {
 	if output.Outcome != spec.OutcomeAdvance {
 		t.Fatalf("output = %+v", output)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], "outcome \"done\" not allowed") {
 		t.Fatalf("tool results = %v", results)
 	}
 }
 
 func TestLoopStopsAfterTheRepairBudget(t *testing.T) {
-	srv, hts := newScript(t, func(int, map[string]any) string {
+	srv, hts := newScript(t, func(int, wireRequest) string {
 		return submitReply("## Findings\nonly findings\n", "advance")
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
@@ -327,7 +421,7 @@ func TestLoopStopsAfterTheRepairBudget(t *testing.T) {
 }
 
 func TestLoopRejectsAMalformedSubmission(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("bad", toolloop.SubmitToolName, `{"markdown":42}`)
 		}
@@ -337,14 +431,14 @@ func TestLoopRejectsAMalformedSubmission(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], "arguments are not valid") {
 		t.Fatalf("tool results = %v", results)
 	}
 }
 
 func TestLoopReturnsUnknownToolCallsToTheModel(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("unknown", "teleport", `{}`)
 		}
@@ -354,7 +448,7 @@ func TestLoopReturnsUnknownToolCallsToTheModel(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(1))
+	results := srv.request(1).toolResults()
 	if len(results) != 1 || !strings.Contains(results[0], toolloop.ErrUnknownTool.Error()) {
 		t.Fatalf("tool results = %v", results)
 	}
@@ -388,7 +482,7 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 		{toolloop.EditFileToolName, fmt.Sprintf(`{"path":%q,"old":"alpha","new":"gamma"}`, taskPath)},
 		{toolloop.WriteToolName, fmt.Sprintf(`{"path":%q,"content":"gone"}`, taskPath)},
 	}
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index < len(steps) {
 			return toolReply(indexString(index), steps[index].tool, steps[index].args)
 		}
@@ -401,7 +495,7 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	results := toolMessages(t, srv.request(len(steps)))
+	results := srv.request(len(steps)).toolResults()
 	if len(results) != len(steps) {
 		t.Fatalf("tool results = %d, want %d", len(results), len(steps))
 	}
@@ -571,7 +665,7 @@ func TestFetchCancelled(t *testing.T) {
 }
 
 func TestLoopReportsEachToolCallAndItsFailure(t *testing.T) {
-	_, hts := newScript(t, func(index int, _ map[string]any) string {
+	_, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("call_a", toolloop.ReadFileToolName, `{"path":"missing.txt"}`)
 		}

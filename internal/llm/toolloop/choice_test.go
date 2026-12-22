@@ -32,7 +32,7 @@ func TestLoopAsksAgainWithoutAForcedToolWhenTheModelRefusesIt(t *testing.T) {
 			return
 		}
 		reply := submitReply(discoverMarkdown(), "advance")
-		if index == 0 {
+		if index < 2 {
 			reply = textReply("I am done thinking.")
 		}
 		_, _ = io.WriteString(w, reply)
@@ -47,7 +47,7 @@ func TestLoopAsksAgainWithoutAForcedToolWhenTheModelRefusesIt(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(choices) != 3 || choices[2] != "auto" {
-		t.Fatalf("tool_choice per request = %v, want auto, forced, then auto", choices)
+	if len(choices) != 4 || choices[0] != "auto" || choices[1] != "auto" || choices[3] != "auto" {
+		t.Fatalf("tool_choice per request = %v, want auto, auto, forced, then auto", choices)
 	}
 }

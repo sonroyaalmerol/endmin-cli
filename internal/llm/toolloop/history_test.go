@@ -2,7 +2,9 @@ package toolloop
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,5 +54,89 @@ func TestClipLargeBatchAndOldImages(t *testing.T) {
 	}
 	if size := messageBytes(clipOversizedMessages(batch, 8000)); size > 8000 || len(batch[0].Content) != 4000 {
 		t.Fatalf("clipped batch = %d bytes", size)
+	}
+}
+
+func historyTurns(oldTurns, recentTurns, oldBytes, recentBytes int) []llm.Message {
+	messages := []llm.Message{{Role: "system", Content: "You are a worker."}, {Role: "user", Content: "Do the stage."}}
+	total := oldTurns + recentTurns
+	for i := range total {
+		size := oldBytes
+		if i >= oldTurns {
+			size = recentBytes
+		}
+		id := fmt.Sprintf("call_%d", i)
+		messages = append(messages,
+			llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: id, Name: ReadFileToolName, Arguments: `{"path":"a.txt"}`}}},
+			llm.Message{Role: "tool", ToolCallID: id, Content: strings.Repeat("x", size)},
+		)
+	}
+	return messages
+}
+
+func TestCompactHistoryDropsOldTurnsAboveTheTarget(t *testing.T) {
+	const budget = 64 << 10
+	messages := historyTurns(4, 4, 8<<10, 14<<10)
+	if messageBytes(messages) <= budget {
+		t.Fatalf("setup: history = %d bytes, want over the %d byte budget", messageBytes(messages), budget)
+	}
+	compacted := compactHistory(messages, budget)
+	if len(compacted) >= len(messages) {
+		t.Fatalf("messages after compaction = %d, want fewer than %d once old output clipping stays above the %d byte target", len(compacted), len(messages), compactTarget(budget))
+	}
+	if size := messageBytes(compacted); size > compactTarget(budget) {
+		t.Fatalf("compacted history = %d bytes, want at most the %d byte target", size, compactTarget(budget))
+	}
+}
+
+func TestCompactHistoryStopsAfterClippingOldOutputUnderTheTarget(t *testing.T) {
+	const budget = 64 << 10
+	messages := historyTurns(8, 4, 8<<10, 1<<10)
+	compacted := compactHistory(messages, budget)
+	if len(compacted) != len(messages) {
+		t.Fatalf("messages after compaction = %d, want all %d kept once clipping old output reaches the %d byte target", len(compacted), len(messages), compactTarget(budget))
+	}
+	if compacted[3].Content != compactedToolText {
+		t.Fatalf("old tool output = %q, want the %q placeholder", compacted[3].Content, compactedToolText)
+	}
+	if size := messageBytes(compacted); size > compactTarget(budget) {
+		t.Fatalf("compacted history = %d bytes, want at most the %d byte target", size, compactTarget(budget))
+	}
+}
+
+func TestCompactHistoryLeavesHeadroomForFollowingTurns(t *testing.T) {
+	const budget = 64 << 10
+	target := compactTarget(budget)
+	messages := historyTurns(6, 4, 8<<10, 14<<10)
+	compacted := compactHistory(messages, budget)
+	if size := messageBytes(compacted); size > target {
+		t.Fatalf("compacted history = %d bytes, want at most the %d byte target", size, target)
+	}
+	next := slices.Clone(compacted)
+	for i := range 2 {
+		id := fmt.Sprintf("after_%d", i)
+		next = append(next,
+			llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: id, Name: ReadFileToolName, Arguments: `{"path":"a.txt"}`}}},
+			llm.Message{Role: "tool", ToolCallID: id, Content: strings.Repeat("y", (budget-target)/3)},
+		)
+	}
+	if messageBytes(next) > budget {
+		t.Fatalf("setup: history after two turns = %d bytes, want at most the %d byte budget", messageBytes(next), budget)
+	}
+	again := compactHistory(next, budget)
+	if len(again) != len(next) || messageBytes(again) != messageBytes(next) {
+		t.Fatalf("second compaction changed %d messages into %d, want the %d messages and %d bytes untouched while under the %d byte budget", len(next), len(again), len(next), messageBytes(next), budget)
+	}
+}
+
+var compactHistorySink []llm.Message
+
+func BenchmarkCompactHistory(b *testing.B) {
+	messages := historyTurns(16, 4, 8<<10, 14<<10)
+	budget := 64 << 10
+	b.ReportAllocs()
+	b.SetBytes(int64(messageBytes(messages)))
+	for b.Loop() {
+		compactHistorySink = compactHistory(messages, budget)
 	}
 }

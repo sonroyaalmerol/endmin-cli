@@ -48,7 +48,9 @@ const (
 	// history is compacted.
 	compactRecentTurns = 4
 	// compactedToolText replaces tool output outside the recent window.
-	compactedToolText = "[earlier tool output compacted]"
+	compactedToolText    = "[earlier tool output compacted]"
+	compactTargetPercent = 80
+	percentWhole         = 100
 	// clipIterations bounds the final oversized-message clip so a pathological
 	// history cannot spin.
 	clipIterations = 64
@@ -322,19 +324,31 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		messages = append(messages, assistantMessage(response))
 		if len(response.ToolCalls) == 0 {
 			messages = append(messages, submitNudge())
-			forced, err := l.call(ctx, messages, []llm.ToolSpec{index[SubmitToolName].ToolSpec}, forcedSubmitChoice(), cacheKey())
+			nudged, err := l.call(ctx, messages, specs, nil, cacheKey())
 			if err != nil {
 				return spec.StageOutput{}, err
 			}
-			if len(forced.ToolCalls) == 0 {
-				messages = append(messages, assistantMessage(forced))
-				exhausted = ErrNoSubmission
-				break
+			ids.normalize(nudged.ToolCalls)
+			messages = append(messages, assistantMessage(nudged))
+			if len(nudged.ToolCalls) > 0 {
+				l.emitResponse(nudged)
+				response = nudged
+			} else {
+				messages = append(messages, submitNudge())
+				forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
+				if err != nil {
+					return spec.StageOutput{}, err
+				}
+				if len(forced.ToolCalls) == 0 {
+					messages = append(messages, assistantMessage(forced))
+					exhausted = ErrNoSubmission
+					break
+				}
+				ids.normalize(forced.ToolCalls)
+				l.emitResponse(forced)
+				response = forced
+				messages = append(messages, assistantMessage(response))
 			}
-			ids.normalize(forced.ToolCalls)
-			l.emitResponse(forced)
-			response = forced
-			messages = append(messages, assistantMessage(response))
 		}
 		calls := response.ToolCalls
 		from := len(messages)
@@ -367,7 +381,6 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	// Out of turns: ask for the submission, feeding each rejection back so a
 	// worker with useful findings is not discarded over one malformed answer.
 	l.spent = true
-	submitOnly := []llm.ToolSpec{index[SubmitToolName].ToolSpec}
 	final := submitNudge()
 	final.Content += " No further work is possible. Report what you completed and what remains unverified. " + submitDescription(schema)
 	if slices.Contains(schema.Outcomes, spec.OutcomeBlocked) {
@@ -376,7 +389,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	for attempt := 0; attempt < maxForcedSubmits; attempt++ {
 		messages = l.compact(ctx, messages, budget)
 		messages = append(messages, final)
-		forced, err := l.call(ctx, messages, submitOnly, forcedSubmitChoice(), cacheKey())
+		forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
 		if err != nil {
 			return spec.StageOutput{}, err
 		}
@@ -699,13 +712,18 @@ func compactHistory(messages []llm.Message, budget int) []llm.Message {
 	if budget <= 0 || len(messages) == 0 || messageBytes(messages) <= budget {
 		return messages
 	}
+	target := compactTarget(budget)
 	out, _ := clipOldToolOutput(messages, compactRecentTurns)
-	if messageBytes(out) > budget {
-		if trimmed, dropped := dropOldTurns(out, budget); dropped {
+	if messageBytes(out) > target {
+		if trimmed, dropped := dropOldTurns(out, target); dropped {
 			out = trimmed
 		}
 	}
-	return clipOversizedMessages(out, budget)
+	return clipOversizedMessages(out, target)
+}
+
+func compactTarget(budget int) int {
+	return budget * compactTargetPercent / percentWhole
 }
 
 // clipOldToolOutput replaces the content of every tool message that predates the

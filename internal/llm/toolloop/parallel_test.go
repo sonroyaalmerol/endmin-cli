@@ -110,7 +110,7 @@ func TestLoopRunsReadsOfOneTurnTogether(t *testing.T) {
 			return "changed", nil
 		},
 	}
-	s, srv := newScript(t, func(index int, _ map[string]any) string {
+	s, srv := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolsReply([2]string{"look", `{"n":1}`}, [2]string{"look", `{"n":2}`}, [2]string{"look", `{"n":3}`}, [2]string{"change", `{}`})
 		}
@@ -130,7 +130,7 @@ func TestLoopRunsReadsOfOneTurnTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{`saw {"n":1}`, `saw {"n":2}`, `saw {"n":3}`, "changed"}
-	if got := toolMessages(t, s.request(1)); !slices.Equal(got, want) {
+	if got := s.request(1).toolResults(); !slices.Equal(got, want) {
 		t.Fatalf("results = %q, want %q", got, want)
 	}
 }

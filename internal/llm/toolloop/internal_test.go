@@ -1088,7 +1088,7 @@ func TestACutToolResultCanBeReadWhole(t *testing.T) {
 func TestInputReaderIsBoundToOneReview(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "review-diff.patch")
 	files := map[string]string{path: "first\nsecond\nthird\n"}
-	reader := InputReader(files, "scout_read")
+	reader := InputReader(files, "scout_read", nil)
 	files[path] = "different review"
 	read := func(name string) (string, error) {
 		return reader.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"path":%q,"offset":2,"limit":1}`, name)))
@@ -1103,6 +1103,20 @@ func TestInputReaderIsBoundToOneReview(t *testing.T) {
 	}
 	if _, err := read(other); err == nil || reader.RunImages != nil {
 		t.Fatal("reader can access other files")
+	}
+}
+
+func TestInputReaderDelegatesUnknownPathsToSourceRead(t *testing.T) {
+	files := map[string]string{"/runs/run-x/review-diff.patch": "diff\n"}
+	var gotPath string
+	var gotLine, gotLimit int
+	reader := InputReader(files, "scout_read", func(path string, line, limit int) (string, error) {
+		gotPath, gotLine, gotLimit = path, line, limit
+		return path + ":4: package x", nil
+	})
+	out, err := reader.Run(t.Context(), json.RawMessage(`{"path":"retry.go","offset":4,"limit":2}`))
+	if err != nil || out != "retry.go:4: package x" || gotPath != "retry.go" || gotLine != 4 || gotLimit != 2 {
+		t.Fatalf("read_file = %q, %v; sourceRead(%q, %d, %d)", out, err, gotPath, gotLine, gotLimit)
 	}
 }
 
