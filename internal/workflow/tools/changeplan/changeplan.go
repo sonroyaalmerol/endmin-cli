@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,6 +47,17 @@ const (
 	optionStop       = "Stop here"
 	optionRollback   = "Roll back"
 	optionLeave      = "Leave things as they are"
+
+	phaseApproved        = "approved"
+	phaseRun             = "run"
+	phaseCheck           = "check"
+	phaseRollback        = "rollback"
+	phaseStopped         = "stopped"
+	phaseKept            = "kept"
+	phaseBefore          = "before"
+	phaseRollbackDecline = "rollback-declined"
+
+	auditOutputLines = 10
 )
 
 // Approval is how often the user is asked while a plan applies.
@@ -206,7 +218,7 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 		a.audit(plan, -1, "rejected", "", remote.Result{}, nil)
 		return toolkit.Text("The user did not approve the plan; nothing was changed. Ask what they want different."), nil
 	}
-	a.audit(plan, -1, "approved", "", remote.Result{}, nil)
+	a.audit(plan, -1, phaseApproved, "", remote.Result{}, nil)
 	askEach := choice == optionStepByStep
 
 	var done []outcome
@@ -223,7 +235,7 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 			phase("Waiting for approval")
 			choice, ok := a.deps.Approver.Select(asking, describeStep(plan, i, targets[i]), []string{optionRunStep, optionRunRest, optionStop, risk.Safer})
 			if !ok || choice != optionRunStep && choice != optionRunRest {
-				a.audit(plan, i, "stopped", "", remote.Result{}, nil)
+				a.audit(plan, i, phaseStopped, "", remote.Result{}, nil)
 				stoppedAt = i
 				if ok && choice == risk.Safer {
 					stopped = risk.SaferWanted
@@ -349,11 +361,11 @@ func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target rem
 	}
 	if err == nil {
 		if kept.HasRollbackFiles() || len(kept.Unknown) > 0 {
-			a.audit(plan, i, "kept", kept.String(), remote.Result{}, nil)
+			a.audit(plan, i, phaseKept, kept.String(), remote.Result{}, nil)
 		}
 		return kept, risk.Approved
 	}
-	a.audit(plan, i, "kept", "", remote.Result{}, err)
+	a.audit(plan, i, phaseKept, "", remote.Result{}, err)
 	if ctx.Err() != nil {
 		return kept, risk.Refused
 	}
@@ -361,7 +373,7 @@ func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target rem
 	question := fmt.Sprintf("The files that step %d (%s) changes could not be backed up first: %v\nRun it anyway, without a way back?", i+1, step.Why, err)
 	verdict := risk.Ask(asking, a.deps.Approver, risk.Of(asking), question, optionRunStep, optionStop)
 	if verdict != risk.Approved {
-		a.audit(plan, i, "stopped", "", remote.Result{}, nil)
+		a.audit(plan, i, phaseStopped, "", remote.Result{}, nil)
 	}
 	return kept, verdict
 }
@@ -370,10 +382,10 @@ func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.T
 	step := plan.Steps[i]
 	o := outcome{step: i, ran: true}
 	if system := plan.system(i); system != nil {
-		a.audit(plan, i, "before", step.Run, remote.Result{Stdout: system.Before(ctx, step.Run)}, nil)
+		a.audit(plan, i, phaseBefore, step.Run, remote.Result{Stdout: system.Before(ctx, step.Run)}, nil)
 	}
-	for _, phase := range []struct{ name, command string }{{"run", step.Run}, {"check", step.Check}} {
-		if phase.name == "run" {
+	for _, phase := range []struct{ name, command string }{{phaseRun, step.Run}, {phaseCheck, step.Check}} {
+		if phase.name == phaseRun {
 			progress("Running")
 		} else {
 			progress("Checking")
@@ -384,7 +396,7 @@ func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.T
 		}
 		result, err := a.run(ctx, plan, i, target, phase.command, o.output)
 		a.audit(plan, i, phase.name, phase.command, result, err)
-		if phase.name == "run" {
+		if phase.name == phaseRun {
 			o.output = result.Stdout
 		}
 		o.phase, o.result, o.err = phase.name, result, err
@@ -435,7 +447,7 @@ func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote
 		return "Cancelled before rollback. Verify the affected systems before resuming."
 	}
 	if !ok || choice != optionRollback {
-		a.audit(plan, failed.step, "rollback-declined", "", remote.Result{}, nil)
+		a.audit(plan, failed.step, phaseRollbackDecline, "", remote.Result{}, nil)
 		return "The user chose not to roll back; the steps that ran are still in place."
 	}
 	incomplete := false
@@ -447,7 +459,7 @@ func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote
 		step := plan.Steps[done[i].step]
 		if strings.TrimSpace(step.Rollback) == "" {
 			err := a.deps.Keeper.Restore(ctx, done[i].kept)
-			a.audit(plan, done[i].step, "rollback", "restore "+done[i].kept.String(), remote.Result{}, err)
+			a.audit(plan, done[i].step, phaseRollback, "restore "+done[i].kept.String(), remote.Result{}, err)
 			done[i].rollback = "files put back from the backup"
 			if err != nil {
 				incomplete = true
@@ -456,7 +468,7 @@ func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote
 			continue
 		}
 		result, err := a.run(ctx, plan, done[i].step, targets[done[i].step], step.Rollback, done[i].output)
-		a.audit(plan, done[i].step, "rollback", step.Rollback, result, err)
+		a.audit(plan, done[i].step, phaseRollback, step.Rollback, result, err)
 		incomplete = incomplete || err != nil || !result.OK()
 		switch {
 		case err != nil:
@@ -626,6 +638,144 @@ func appendRecord(dir string, record auditRecord) error {
 	}
 	_, writeErr := file.Write(append(line, '\n'))
 	return errors.Join(writeErr, file.Close())
+}
+
+func AuditHistory(dir string, maxPlans int) string {
+	if dir == "" || maxPlans <= 0 {
+		return ""
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var files []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".jsonl") {
+			files = append(files, entry.Name())
+		}
+	}
+	slices.Sort(files)
+	slices.Reverse(files)
+	var plans []auditPlan
+	pending := map[string][]auditRecord{}
+	for _, name := range files {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		lines := strings.Split(string(raw), "\n")
+		for i := len(lines) - 1; i >= 0; i-- {
+			var record auditRecord
+			if strings.TrimSpace(lines[i]) == "" || json.Unmarshal([]byte(lines[i]), &record) != nil {
+				continue
+			}
+			if record.Phase != phaseApproved {
+				pending[record.Plan] = append(pending[record.Plan], record)
+				continue
+			}
+			records := pending[record.Plan]
+			delete(pending, record.Plan)
+			slices.Reverse(records)
+			plans = append(plans, auditPlan{title: record.Plan, approved: record.Time, records: records})
+			if len(plans) == maxPlans {
+				break
+			}
+		}
+		if len(plans) == maxPlans {
+			break
+		}
+	}
+	reports := make([]string, len(plans))
+	for i, plan := range plans {
+		reports[i] = plan.report()
+	}
+	return strings.Join(reports, "\n\n")
+}
+
+type auditPlan struct {
+	title    string
+	approved time.Time
+	records  []auditRecord
+}
+
+func (p auditPlan) report() string {
+	var b base.TextBuffer
+	b.Addf("Change plan %q approved at %s (from the audit log, shared across Ops sessions).\n", p.title, p.approved.Format(time.RFC3339))
+	byStep := map[int][]auditRecord{}
+	for _, record := range p.records {
+		if record.Step > 0 {
+			byStep[record.Step] = append(byStep[record.Step], record)
+		}
+	}
+	steps := slices.Sorted(maps.Keys(byStep))
+	if len(steps) == 0 {
+		b.Add("No steps were recorded.\n")
+	}
+	var failed []auditRecord
+	for _, step := range steps {
+		target := remote.Local
+		started, ran, checked, stopped, runFailed := false, false, false, false, false
+		var statuses []string
+		for _, record := range byStep[step] {
+			if record.Target != "" {
+				target = record.Target
+			}
+			switch record.Phase {
+			case phaseBefore:
+				started = true
+			case phaseRun, phaseCheck, phaseRollback:
+				ran = ran || record.Phase == phaseRun
+				checked = checked || record.Phase == phaseCheck
+				ok := record.Error == "" && (record.Code == nil || *record.Code == 0)
+				status := record.Phase + " ok"
+				if record.Error != "" {
+					status = record.Phase + " error: " + record.Error
+				} else if !ok {
+					status = fmt.Sprintf("%s exit %d", record.Phase, *record.Code)
+				}
+				statuses = append(statuses, status)
+				if !ok && record.Phase != phaseRollback {
+					failed = append(failed, record)
+					runFailed = runFailed || record.Phase == phaseRun
+				}
+			case phaseKept:
+				if record.Error != "" {
+					statuses = append(statuses, "backup error: "+record.Error)
+				} else if record.Command != "" {
+					statuses = append(statuses, record.Command)
+				}
+			case phaseStopped:
+				stopped = true
+				statuses = append(statuses, phaseStopped)
+			case phaseRollbackDecline:
+				statuses = append(statuses, "rollback declined")
+			}
+		}
+		if !stopped {
+			switch {
+			case !ran && (started || len(statuses) > 0):
+				statuses = append(statuses, "run not recorded")
+			case !ran:
+				statuses = append(statuses, "not run")
+			case !checked && !runFailed:
+				statuses = append(statuses, "check not recorded")
+			}
+		}
+		b.Addf("%d. %s: %s\n", step, target, strings.Join(statuses, ", "))
+	}
+	for _, record := range failed {
+		if record.Error != "" {
+			b.Addf("\nThe %s command could not run: %s\n", record.Phase, record.Error)
+			continue
+		}
+		output := toolkit.Compact(strings.TrimSpace(record.Output), auditOutputLines)
+		if output == "" {
+			b.Addf("\nThe %s command exited %d.\n", record.Phase, *record.Code)
+			continue
+		}
+		b.Addf("\nThe %s command exited %d:\n%s\n", record.Phase, *record.Code, output)
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // firstLine summarises an outcome; unlike base.FirstLine it does not cut

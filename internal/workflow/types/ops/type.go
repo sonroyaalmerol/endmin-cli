@@ -75,7 +75,7 @@ func Type() adapter.Type {
 func New(deps adapter.Deps) (adapter.Driver, error) {
 	executor := NewExecutor(deps)
 	monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
-	done := &journal{}
+	done := &journal{auditDir: auditDir(deps.AgentDir)}
 	options := toolkit.Options{Blocked: blocked, Commands: []toolkit.Command{{
 		Spec: worker.LogsCommandSpec,
 		Run:  func(ctx context.Context, _ string) error { return monitor.BrowseLogs(ctx) },
@@ -118,9 +118,10 @@ func NewExecutor(deps adapter.Deps) *remote.Executor {
 
 // journal keeps what a session did to systems, for the next workflow.
 type journal struct {
-	mu      sync.Mutex
-	plans   []string
-	targets func() []string
+	mu       sync.Mutex
+	auditDir string
+	plans    []string
+	targets  func() []string
 }
 
 func (j *journal) applied(report string) {
@@ -149,6 +150,9 @@ func (j *journal) history() string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if len(j.plans) == 0 {
+		if audit := changeplan.AuditHistory(j.auditDir, historyPlans); audit != "" {
+			return audit
+		}
 		return "No change plans have reported results in this Ops session."
 	}
 	reports := slices.Clone(j.plans)
@@ -156,11 +160,21 @@ func (j *journal) history() string {
 	return strings.Join(reports, "\n\n")
 }
 
-const historyName = "ops_plan_history"
+const (
+	historyName  = "ops_plan_history"
+	historyPlans = 10
+)
+
+func auditDir(agentDir string) string {
+	if agentDir == "" {
+		return ""
+	}
+	return filepath.Join(agentDir, "ops-logs")
+}
 
 func (j *journal) historyTool() toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{Name: historyName, Label: "Review change plans", Description: "Read this Ops session's plan results, newest first, including interrupted steps and rollback outcomes. Does not execute commands.", Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`)},
+		Spec: adapter.ToolSpec{Name: historyName, Label: "Review change plans", Description: "Read plan results, newest first, including interrupted steps and rollback outcomes. After a restart it reads the shared audit log, which may include other Ops sessions. Does not execute commands.", Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`)},
 		Run: func(context.Context, json.RawMessage, adapter.Update) (adapter.ToolResult, error) {
 			return toolkit.Text(j.history()), nil
 		},
@@ -241,9 +255,7 @@ func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts
 			done.applied(report)
 		}
 	}
-	if deps.AgentDir != "" {
-		plans.AuditDir = filepath.Join(deps.AgentDir, "ops-logs")
-	}
+	plans.AuditDir = auditDir(deps.AgentDir)
 	if deps.Host != nil {
 		plans.Approver = deps.Host
 	}

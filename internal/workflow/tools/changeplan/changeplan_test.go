@@ -3,6 +3,7 @@ package changeplan_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -216,6 +217,107 @@ func TestTheAuditLogKeepsPlaceholdersNotSecrets(t *testing.T) {
 	}
 	if strings.Contains(string(log), "hunter2") || !strings.Contains(string(log), "{{secret:api}}") || strings.Count(string(log), "\n") != 3 {
 		t.Fatalf("audit log:\n%s", log)
+	}
+}
+
+func TestAuditHistoryRecoversAnInterruptedPlanNewestFirst(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	host := &targets.Host{Respond: failing("kubectl rollout status")}
+	plan := changeplan.Plan{Title: "restart api", Steps: []changeplan.Step{{Why: "restart", Run: "systemctl restart api", Check: "kubectl rollout status deploy/api"}}}
+	run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: &approver{choices: []string{"Apply it"}}, AuditDir: dir, Now: func() time.Time { return now }}, plan)
+	interrupted := `{"time":"2026-12-23T09:00:00Z","plan":"upgrade kernel","phase":"approved"}` + "\n" +
+		`{"time":"2026-12-23T09:00:01Z","plan":"upgrade kernel","step":1,"phase":"run","target":"local","command":"apt-get install -y linux-image","code":0}` + "\n" +
+		`{"time":"2026-12-23T09:05:00Z","plan":"rejected idea","phase":"rejected"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-23.jsonl"), []byte(interrupted), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	history := changeplan.AuditHistory(dir, 10)
+	newest := strings.Index(history, `"upgrade kernel"`)
+	older := strings.Index(history, `"restart api"`)
+	if newest < 0 || older < 0 || newest > older {
+		t.Fatalf("history = %q", history)
+	}
+	if !strings.Contains(history, "1. local: run ok, check not recorded") {
+		t.Fatalf("interrupted step missing from history:\n%s", history)
+	}
+	if !strings.Contains(history, "check exit 1") || !strings.Contains(history, "failed: kubectl rollout status") {
+		t.Fatalf("failed check missing from history:\n%s", history)
+	}
+	if strings.Contains(history, "rejected idea") {
+		t.Fatalf("a rejected plan appeared in history:\n%s", history)
+	}
+}
+
+func TestAuditHistoryKeepsOnlyTheMostRecentPlans(t *testing.T) {
+	dir := t.TempDir()
+	for i, title := range []string{"first", "second", "third"} {
+		line := fmt.Sprintf(`{"time":"2026-12-2%dT1%d:00:00Z","plan":%q,"phase":"approved"}`+"\n", i+1, i, title)
+		path := filepath.Join(dir, fmt.Sprintf("2026-12-2%d.jsonl", i+1))
+		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history := changeplan.AuditHistory(dir, 2)
+	if strings.Contains(history, `"first"`) || !strings.Contains(history, `"second"`) || !strings.Contains(history, `"third"`) {
+		t.Fatalf("history with max 2 = %q", history)
+	}
+	if strings.Index(history, `"third"`) > strings.Index(history, `"second"`) {
+		t.Fatalf("history is not newest first: %q", history)
+	}
+	all := changeplan.AuditHistory(dir, 10)
+	if !strings.Contains(all, `"first"`) || !strings.Contains(all, `"second"`) || !strings.Contains(all, `"third"`) {
+		t.Fatalf("history with max 10 = %q", all)
+	}
+}
+
+func TestAuditHistoryAttachesInterleavedRecordsToTheirPlan(t *testing.T) {
+	dir := t.TempDir()
+	log := `{"time":"2026-12-22T10:00:00Z","plan":"plan a","phase":"approved"}` + "\n" +
+		`{"time":"2026-12-22T10:00:01Z","plan":"plan b","phase":"approved"}` + "\n" +
+		`{"time":"2026-12-22T10:00:02Z","plan":"plan a","step":1,"phase":"run","target":"local","command":"systemctl restart a","code":0}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	history := changeplan.AuditHistory(dir, 10)
+	sections := strings.Split(history, "\n\n")
+	if len(sections) != 2 || !strings.Contains(sections[0], `"plan b"`) || !strings.Contains(sections[1], `"plan a"`) {
+		t.Fatalf("history is not newest first per plan:\n%s", history)
+	}
+	if !strings.Contains(sections[1], "1. local: run ok, check not recorded") {
+		t.Fatalf("plan a lost its run record:\n%s", sections[1])
+	}
+	if !strings.Contains(sections[0], "No steps were recorded.") {
+		t.Fatalf("plan b took plan a's step:\n%s", sections[0])
+	}
+}
+
+func TestAuditHistoryKeepsAPlanThatCrossesMidnightTogether(t *testing.T) {
+	dir := t.TempDir()
+	older := `{"time":"2026-12-21T23:59:00Z","plan":"overnight upgrade","phase":"approved"}` + "\n"
+	newer := `{"time":"2026-12-22T00:01:00Z","plan":"overnight upgrade","step":1,"phase":"run","target":"local","command":"apt-get install -y linux-image","code":0}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-21.jsonl"), []byte(older), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(newer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	history := changeplan.AuditHistory(dir, 10)
+	if !strings.Contains(history, "1. local: run ok, check not recorded") {
+		t.Fatalf("the run after midnight was lost:\n%s", history)
+	}
+}
+
+func TestAuditHistoryReportsAStepWithOnlyABeforeRecordAsRunNotRecorded(t *testing.T) {
+	dir := t.TempDir()
+	log := `{"time":"2026-12-22T10:00:00Z","plan":"change dns","phase":"approved"}` + "\n" +
+		`{"time":"2026-12-22T10:00:01Z","plan":"change dns","step":1,"phase":"before","target":"local","command":"set dns"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	history := changeplan.AuditHistory(dir, 10)
+	if !strings.Contains(history, "1. local: run not recorded") || strings.Contains(history, "1. local: not run") {
+		t.Fatalf("a before-only step was reported as not run:\n%s", history)
 	}
 }
 

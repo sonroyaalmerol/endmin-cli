@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -66,6 +68,41 @@ func TestOpsSessionsRefuseTheAgentsOwnShellAndEdits(t *testing.T) {
 	}
 	if block, _ := driver.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: "ops_exec"}); block != nil {
 		t.Error("ops_exec is blocked")
+	}
+}
+
+func TestPlanHistoryReadsTheAuditLogAfterARestart(t *testing.T) {
+	agentDir := t.TempDir()
+	logs := filepath.Join(agentDir, "ops-logs")
+	if err := os.MkdirAll(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entries := `{"time":"2026-12-22T10:00:00Z","plan":"restart endmin","phase":"approved"}` + "\n" +
+		`{"time":"2026-12-22T10:00:01Z","plan":"restart endmin","step":1,"phase":"run","target":"local","command":"systemctl restart endmin","code":0}` + "\n"
+	if err := os.WriteFile(filepath.Join(logs, "2026-12-22.jsonl"), []byte(entries), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	driver, err := ops.New(adapter.Deps{AgentDir: agentDir, Runner: &targets.Host{}, Vault: targets.NewVault(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := driver.Execute(t.Context(), "ops_plan_history", "", nil, nil)
+	if err != nil || result.IsError || !strings.Contains(result.Text, `"restart endmin"`) {
+		t.Fatalf("history = %+v, %v", result, err)
+	}
+	if !strings.Contains(result.Text, "1. local: run ok, check not recorded") {
+		t.Fatalf("history lost the recorded step: %+v", result.Text)
+	}
+}
+
+func TestPlanHistorySaysSoWhenTheAuditLogIsEmpty(t *testing.T) {
+	driver, err := ops.New(adapter.Deps{AgentDir: t.TempDir(), Runner: &targets.Host{}, Vault: targets.NewVault(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := driver.Execute(t.Context(), "ops_plan_history", "", nil, nil)
+	if err != nil || result.IsError || result.Text != "No change plans have reported results in this Ops session." {
+		t.Fatalf("history = %+v, %v", result, err)
 	}
 }
 
