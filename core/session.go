@@ -43,6 +43,10 @@ func (h *Host) Cwd() string {
 	return h.opts.Cwd
 }
 
+func (h *Host) AddDirs() []string {
+	return h.workDirs()
+}
+
 func (h *Host) IsIdle() bool {
 	return h.queue.IsIdle()
 }

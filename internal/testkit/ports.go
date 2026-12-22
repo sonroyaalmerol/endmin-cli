@@ -43,6 +43,7 @@ type FakePorts struct {
 	agentDir     string
 	sessionID    string
 	cwd          string
+	addDirs      []string
 	idle         bool
 	hasUI        bool
 	model        *specpkg.Current
@@ -106,6 +107,12 @@ func (f *FakePorts) SetCwd(cwd string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cwd = cwd
+}
+
+func (f *FakePorts) SetAddDirs(dirs []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.addDirs = slices.Clone(dirs)
 }
 
 func (f *FakePorts) SetIdle(idle bool) {
@@ -207,6 +214,12 @@ func (f *FakePorts) Cwd() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.cwd
+}
+
+func (f *FakePorts) AddDirs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.addDirs)
 }
 
 func (f *FakePorts) IsIdle() bool {

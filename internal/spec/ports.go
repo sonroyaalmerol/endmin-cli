@@ -193,6 +193,7 @@ type UI interface {
 type Session interface {
 	SessionID() string
 	Cwd() string
+	AddDirs() []string
 	IsIdle() bool
 	WaitForIdle(ctx context.Context) error
 	CustomEntries(customType string) []json.RawMessage
