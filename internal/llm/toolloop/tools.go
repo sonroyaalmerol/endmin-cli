@@ -54,6 +54,7 @@ const (
 	RunScriptToolName    = guard.RunScript
 
 	defaultGitLogLimit = 20
+	defaultGitRef      = "HEAD"
 	maxGitLogLimit     = 200
 	maxCheckFailLines  = 200
 
@@ -62,7 +63,10 @@ const (
 	searchSkipDir    = ".git"
 )
 
-var ErrMountReadOnly = errors.New("toolloop: the workflow store is read-only for this tool; use workflow_read / workflow_ls / workflow_grep")
+var (
+	ErrMountReadOnly  = errors.New("toolloop: the workflow store is read-only for this tool; use workflow_read / workflow_ls / workflow_grep")
+	ErrGitInspectPath = errors.New("toolloop: that path is outside the paths git_inspect can read")
+)
 
 type Mount struct {
 	Prefix string
@@ -771,6 +775,10 @@ type gitInspectArgs struct {
 // through bash: status, diff, log and show, through git, which never runs a
 // shell or a program the repository configures.
 func gitInspectTool(w workspace) Tool {
+	return GitInspectTool(w.root, w.env, nil)
+}
+
+func GitInspectTool(root string, env []string, allow func(string) bool) Tool {
 	return Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        GitInspectToolName,
@@ -783,7 +791,7 @@ func gitInspectTool(w workspace) Tool {
 			if err := DecodeArgs(raw, &args); err != nil {
 				return "", err
 			}
-			out, err := gitInspect(ctx, git.Open(w.root, git.WithEnv(w.env)), args)
+			out, err := gitInspectAllowed(ctx, git.Open(root, git.WithEnv(env)), args, allow)
 			if err != nil {
 				return "", err
 			}
@@ -800,6 +808,10 @@ func gitInspectTool(w workspace) Tool {
 }
 
 func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs) (string, error) {
+	return gitInspectAllowed(ctx, g, args, nil)
+}
+
+func gitInspectAllowed(ctx context.Context, g *git.Git, args gitInspectArgs, allow func(string) bool) (string, error) {
 	ref := strings.TrimSpace(args.Ref)
 	if strings.HasPrefix(ref, "-") {
 		return "", errors.New("ref must name a commit, not an option")
@@ -818,7 +830,10 @@ func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs) (string, e
 			if len(args.Paths) != 1 {
 				return "", errors.New("file needs exactly one path")
 			}
-			data, err := g.FileAt(ctx, cmp.Or(ref, "HEAD"), args.Paths[0])
+			if allow != nil && !allow(args.Paths[0]) {
+				return "", fmt.Errorf("%w: %s", ErrGitInspectPath, args.Paths[0])
+			}
+			data, err := g.FileAt(ctx, cmp.Or(ref, defaultGitRef), args.Paths[0])
 			if err != nil {
 				return "", err
 			}
@@ -827,7 +842,12 @@ func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs) (string, e
 			}
 			return string(data), nil
 		}
-		names, err := g.TreeFiles(ctx, cmp.Or(ref, "HEAD"))
+		if allow != nil {
+			if err := checkGitPathAllow(ctx, g, ref, args.Paths, allow); err != nil {
+				return "", err
+			}
+		}
+		names, err := g.TreeFiles(ctx, cmp.Or(ref, defaultGitRef))
 		if err != nil {
 			return "", err
 		}
@@ -843,21 +863,62 @@ func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs) (string, e
 			}
 			names = filtered
 		}
+		if allow != nil {
+			filtered := names[:0]
+			for _, name := range names {
+				if allow(name) {
+					filtered = append(filtered, name)
+				}
+			}
+			names = filtered
+		}
 		return strings.Join(names, "\n"), nil
 	case "status":
+		if allow != nil {
+			if err := checkGitPathAllow(ctx, g, "", args.Paths, allow); err != nil {
+				return "", err
+			}
+		}
 		branch, err := g.Branch(ctx)
 		if err != nil {
 			branch = "HEAD (no commits yet)"
 		}
 		entries, err := g.Status(ctx, args.Paths...)
+		if allow != nil {
+			filtered := entries[:0]
+			for _, entry := range entries {
+				if allow(entry.Path) && (entry.From == "" || allow(entry.From)) {
+					filtered = append(filtered, entry)
+				}
+			}
+			entries = filtered
+		}
 		return git.StatusText(branch, entries), err
 	case "diff":
+		if allow != nil {
+			if err := checkGitPathAllow(ctx, g, ref, args.Paths, allow); err != nil {
+				return "", err
+			}
+		}
 		opts := git.DiffOptions{From: ref, Cached: args.Staged, Paths: args.Paths}
 		if args.Stat {
 			stats, err := g.DiffStat(ctx, opts)
+			if allow != nil {
+				filtered := stats[:0]
+				for _, stat := range stats {
+					if allow(stat.Path) {
+						filtered = append(filtered, stat)
+					}
+				}
+				stats = filtered
+			}
 			return git.StatText(stats), err
 		}
-		return g.Diff(ctx, opts)
+		out, err := g.Diff(ctx, opts)
+		if allow != nil {
+			out = filterGitPatch(out, allow)
+		}
+		return out, err
 	case "log":
 		limit := args.Limit
 		if limit <= 0 {
@@ -874,9 +935,130 @@ func gitInspect(ctx context.Context, g *git.Git, args gitInspectArgs) (string, e
 		}
 		return b.String(), err
 	case "show":
-		return g.Show(ctx, cmp.Or(ref, "HEAD"), args.Stat || len(args.Paths) == 0, args.Paths...)
+		if allow != nil {
+			if err := checkGitPathAllow(ctx, g, ref, args.Paths, allow); err != nil {
+				return "", err
+			}
+		}
+		stat := args.Stat || len(args.Paths) == 0
+		out, err := g.Show(ctx, cmp.Or(ref, defaultGitRef), stat, args.Paths...)
+		if allow != nil {
+			if stat {
+				out = filterGitStat(out, allow)
+			} else {
+				out = filterGitPatch(out, allow)
+			}
+		}
+		return out, err
 	}
 	return "", fmt.Errorf("unknown action %q: use status, diff, log, show, file or tree", args.Action)
+}
+
+func checkGitPathAllow(ctx context.Context, g *git.Git, ref string, paths []string, allow func(string) bool) error {
+	for _, path := range paths {
+		if allow(path) || gitPathIsDir(ctx, g, ref, path) {
+			continue
+		}
+		return fmt.Errorf("%w: %s", ErrGitInspectPath, path)
+	}
+	return nil
+}
+
+func gitPathIsDir(ctx context.Context, g *git.Git, ref, path string) bool {
+	if path == "." || filepath.IsLocal(path) {
+		if info, err := os.Stat(filepath.Join(g.Dir, filepath.FromSlash(path))); err == nil {
+			return info.IsDir()
+		}
+	}
+	names, err := g.TreeFiles(ctx, cmp.Or(ref, defaultGitRef))
+	if err != nil {
+		return false
+	}
+	for _, name := range names {
+		if name == path {
+			return false
+		}
+		if strings.HasPrefix(name, path+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func filterGitPatch(out string, allow func(string) bool) string {
+	var b base.TextBuffer
+	var section base.TextBuffer
+	inSection, hasPath, reject := false, false, false
+	flush := func() {
+		if inSection && hasPath && !reject {
+			b.Add(section.String())
+		}
+		section = base.TextBuffer{}
+		inSection, hasPath, reject = false, false, false
+	}
+	addPath := func(raw, prefix string) {
+		raw = strings.TrimRight(raw, "\r\n")
+		if raw == "/dev/null" {
+			return
+		}
+		hasPath = true
+		if !allow(strings.TrimPrefix(raw, prefix)) {
+			reject = true
+		}
+	}
+	for line := range strings.Lines(out) {
+		if strings.HasPrefix(line, "diff --git ") {
+			flush()
+			inSection = true
+			section.Add(line)
+			continue
+		}
+		if !inSection {
+			b.Add(line)
+			continue
+		}
+		section.Add(line)
+		switch {
+		case strings.HasPrefix(line, "--- "):
+			addPath(line[len("--- "):], "a/")
+		case strings.HasPrefix(line, "+++ "):
+			addPath(line[len("+++ "):], "b/")
+		case strings.HasPrefix(line, "rename from "):
+			addPath(line[len("rename from "):], "")
+		case strings.HasPrefix(line, "rename to "):
+			addPath(line[len("rename to "):], "")
+		}
+	}
+	flush()
+	return b.String()
+}
+
+func filterGitStat(out string, allow func(string) bool) string {
+	var b base.TextBuffer
+	for line := range strings.Lines(out) {
+		trimmed := strings.TrimRight(line, "\r\n")
+		if strings.HasPrefix(trimmed, " ") && !strings.HasPrefix(trimmed, "    ") {
+			if path, _, ok := strings.Cut(trimmed, " | "); ok {
+				if allow(strings.TrimSpace(path)) {
+					b.Add(line)
+				}
+				continue
+			}
+			if isGitStatSummary(trimmed) {
+				continue
+			}
+		}
+		b.Add(line)
+	}
+	return b.String()
+}
+
+func isGitStatSummary(line string) bool {
+	var count int
+	if _, err := fmt.Sscanf(strings.TrimSpace(line), "%d file", &count); err != nil {
+		return false
+	}
+	return strings.Contains(line, "changed")
 }
 
 func projectCheckTool(w workspace) Tool {

@@ -945,6 +945,19 @@ func scoutRead(cwd, path string, line, limit int, inputs scoutInputs) (string, e
 	return scoutLines(path, data, line, limit), nil
 }
 
+func scoutGitAllow(cwd string, inputs scoutInputs) func(string) bool {
+	root, err := filepath.Abs(cwd)
+	if err != nil {
+		root = cwd
+	}
+	return func(path string) bool {
+		if !SourcePath(path) && !inputs.changed[path] {
+			return false
+		}
+		return inputs.changed[path] || !ignore.New(root).Ignored(path, false)
+	}
+}
+
 func scoutLines(path string, data []byte, line, limit int) string {
 	if line <= 0 {
 		line = 1
@@ -991,7 +1004,7 @@ const (
 	scoutReadTool   = "scout_read"
 )
 
-var scoutBuiltins = []string{toolloop.GitInspectToolName}
+var scoutBuiltins = []string{}
 
 type ScoutParams struct {
 	Client      *llm.Client
@@ -1133,6 +1146,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 			},
 		},
 	}
+	tools = append(tools, toolloop.GitInspectTool(cwd, env, scoutGitAllow(cwd, inputs)))
 	// A line the code tools show is as confirmed as one scout_read shows.
 	for _, tool := range codegraphtools.LoopTools(cwd, env) {
 		run := tool.Run

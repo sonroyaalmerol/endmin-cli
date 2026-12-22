@@ -15,6 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
@@ -467,6 +468,109 @@ func TestScoutReadReportsMissingFile(t *testing.T) {
 	}
 	if _, err := ScoutRead(t.Context(), root, "blob.go", 1, 1); !errors.Is(err, ErrScoutReadFile) {
 		t.Fatalf("binary file = %v, want %v", err, ErrScoutReadFile)
+	}
+}
+
+func TestScoutGitInspectRefusesPrivateFiles(t *testing.T) {
+	testkit.RequireGit(t)
+	root := t.TempDir()
+	testkit.Git(t, root, "init", "-q")
+	wtWrite(t, root, ".gitignore", "ignored.go\n")
+	wtWrite(t, root, "ignored.go", "package main\n")
+	wtWrite(t, root, "main.go", "package main\n")
+	wtWrite(t, root, "secrets.json", "{\"token\":\"s3cret\"}\n")
+	testkit.Git(t, root, "add", "-A")
+	testkit.Git(t, root, "add", "-f", "ignored.go")
+	testkit.Git(t, root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+	wtWrite(t, root, "main.go", "package main\n\nfunc main() {}\n")
+	wtWrite(t, root, "secrets.json", "{\"token\":\"rotated\"}\n")
+	tool := scoutTool(t, scoutTools(root, map[string]bool{}, nil, scoutInputs{}), toolloop.GitInspectToolName)
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"action":"file","paths":["secrets.json"]}`)); !errors.Is(err, toolloop.ErrGitInspectPath) {
+		t.Fatalf("file secrets.json = %v, want %v", err, toolloop.ErrGitInspectPath)
+	}
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"action":"file","paths":["ignored.go"]}`)); !errors.Is(err, toolloop.ErrGitInspectPath) {
+		t.Fatalf("file ignored.go = %v, want %v", err, toolloop.ErrGitInspectPath)
+	}
+	file, err := tool.Run(t.Context(), json.RawMessage(`{"action":"file","paths":["main.go"]}`))
+	if err != nil || !strings.Contains(file, "package main") {
+		t.Fatalf("file main.go = %q, %v", file, err)
+	}
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"action":"diff","paths":["secrets.json"]}`)); !errors.Is(err, toolloop.ErrGitInspectPath) {
+		t.Fatalf("diff secrets.json = %v, want %v", err, toolloop.ErrGitInspectPath)
+	}
+	diff, err := tool.Run(t.Context(), json.RawMessage(`{"action":"diff"}`))
+	if err != nil || !strings.Contains(diff, "func main") || strings.Contains(diff, "secrets.json") {
+		t.Fatalf("diff = %q, %v; want main.go only", diff, err)
+	}
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"action":"show","paths":["secrets.json"]}`)); !errors.Is(err, toolloop.ErrGitInspectPath) {
+		t.Fatalf("show secrets.json = %v, want %v", err, toolloop.ErrGitInspectPath)
+	}
+	show, err := tool.Run(t.Context(), json.RawMessage(`{"action":"show"}`))
+	if err != nil || !strings.Contains(show, "main.go") || strings.Contains(show, "secrets.json") || strings.Contains(show, "ignored.go") {
+		t.Fatalf("show = %q, %v; want main.go only", show, err)
+	}
+	showPatch, err := tool.Run(t.Context(), json.RawMessage(`{"action":"show","paths":["."]}`))
+	if err != nil || !strings.Contains(showPatch, "package main") || strings.Contains(showPatch, "secrets.json") || strings.Contains(showPatch, "ignored.go") {
+		t.Fatalf("show patch = %q, %v; want main.go only", showPatch, err)
+	}
+	tree, err := tool.Run(t.Context(), json.RawMessage(`{"action":"tree"}`))
+	if err != nil || !slices.Contains(strings.Split(tree, "\n"), "main.go") || strings.Contains(tree, "secrets.json") || strings.Contains(tree, "ignored.go") {
+		t.Fatalf("tree = %q, %v; want main.go only", tree, err)
+	}
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"action":"tree","paths":["secrets.json"]}`)); !errors.Is(err, toolloop.ErrGitInspectPath) {
+		t.Fatalf("tree secrets.json = %v, want %v", err, toolloop.ErrGitInspectPath)
+	}
+	status, err := tool.Run(t.Context(), json.RawMessage(`{"action":"status"}`))
+	if err != nil || !strings.Contains(status, "M main.go") || strings.Contains(status, "secrets.json") {
+		t.Fatalf("status = %q, %v; want main.go only", status, err)
+	}
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"action":"status","paths":["secrets.json"]}`)); !errors.Is(err, toolloop.ErrGitInspectPath) {
+		t.Fatalf("status secrets.json = %v, want %v", err, toolloop.ErrGitInspectPath)
+	}
+}
+
+func TestReviewerGitInspectAllowsChangedFiles(t *testing.T) {
+	testkit.RequireGit(t)
+	root := t.TempDir()
+	testkit.Git(t, root, "init", "-q")
+	wtWrite(t, root, "main.go", "package main\n")
+	wtWrite(t, root, "config.json", "{\"mode\":\"one\"}\n")
+	wtWrite(t, root, "other_secret.json", "{\"token\":\"hidden\"}\n")
+	testkit.Git(t, root, "add", "-A")
+	testkit.Git(t, root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+	wtWrite(t, root, "config.json", "{\"mode\":\"two\"}\n")
+	wtWrite(t, root, "other_secret.json", "{\"token\":\"hidden two\"}\n")
+	inputs := scoutInputs{changed: map[string]bool{"config.json": true}}
+	tool := scoutTool(t, scoutTools(root, map[string]bool{}, nil, inputs), toolloop.GitInspectToolName)
+	file, err := tool.Run(t.Context(), json.RawMessage(`{"action":"file","paths":["config.json"]}`))
+	if err != nil || !strings.Contains(file, "one") {
+		t.Fatalf("file config.json = %q, %v; want changed-file access", file, err)
+	}
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"action":"file","paths":["other_secret.json"]}`)); !errors.Is(err, toolloop.ErrGitInspectPath) {
+		t.Fatalf("file other_secret.json = %v, want %v", err, toolloop.ErrGitInspectPath)
+	}
+	diff, err := tool.Run(t.Context(), json.RawMessage(`{"action":"diff","paths":["config.json"]}`))
+	if err != nil || !strings.Contains(diff, "two") {
+		t.Fatalf("diff config.json = %q, %v; want changed-file access", diff, err)
+	}
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"action":"diff","paths":["other_secret.json"]}`)); !errors.Is(err, toolloop.ErrGitInspectPath) {
+		t.Fatalf("diff other_secret.json = %v, want %v", err, toolloop.ErrGitInspectPath)
+	}
+	diffAll, err := tool.Run(t.Context(), json.RawMessage(`{"action":"diff"}`))
+	if err != nil || !strings.Contains(diffAll, "config.json") || strings.Contains(diffAll, "other_secret.json") {
+		t.Fatalf("diff = %q, %v; want config.json only", diffAll, err)
+	}
+	show, err := tool.Run(t.Context(), json.RawMessage(`{"action":"show"}`))
+	if err != nil || !strings.Contains(show, "config.json") || strings.Contains(show, "other_secret.json") {
+		t.Fatalf("show = %q, %v; want config.json only", show, err)
+	}
+	tree, err := tool.Run(t.Context(), json.RawMessage(`{"action":"tree"}`))
+	if err != nil || !strings.Contains(tree, "config.json") || strings.Contains(tree, "other_secret.json") {
+		t.Fatalf("tree = %q, %v; want config.json only", tree, err)
+	}
+	status, err := tool.Run(t.Context(), json.RawMessage(`{"action":"status"}`))
+	if err != nil || !strings.Contains(status, "M config.json") || strings.Contains(status, "other_secret.json") {
+		t.Fatalf("status = %q, %v; want config.json only", status, err)
 	}
 }
 
