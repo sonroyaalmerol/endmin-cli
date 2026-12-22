@@ -267,7 +267,10 @@ func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})
-	if _, err := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) { l.Gate = toolloop.AllowAll }).Run(context.Background()); err != nil {
+	if _, err := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Gate = toolloop.AllowAll
+		l.ShellGuard = guard.Off
+	}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	result := srv.request(1).toolResults()

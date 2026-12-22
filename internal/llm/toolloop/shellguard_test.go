@@ -421,7 +421,7 @@ func TestShellGuardSplitsOnSingleAmpersand(t *testing.T) {
 		t.Fatalf("notices = %v, want two", notices)
 	}
 	for command, want := range map[string]string{
-		"sleep 1 & cat f":           "read_file",
+		"echo hi & cat f":           "read_file",
 		"make all && cat f":         "read_file",
 		"cmd 2>&1 | grep x":         "",
 		"cmd &> /dev/null":          "",

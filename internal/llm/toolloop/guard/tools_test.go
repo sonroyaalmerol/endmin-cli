@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
@@ -17,6 +18,23 @@ func TestRedirectsToNullSinksAreNotFileWrites(t *testing.T) {
 		call := shell.Call{Redirects: []shell.Redirect{{Word: shell.Word{Text: target}, Write: true}}}
 		if !writesFile(call) {
 			t.Errorf("redirect to %q was not counted as a file write", target)
+		}
+	}
+}
+
+func TestCheckSuggestsWaitUntilForCommandPositionWaits(t *testing.T) {
+	for command, want := range map[string]bool{
+		"sleep 5 && ls":       true,
+		"/bin/sleep 30":       true,
+		"sudo sleep 5":        true,
+		"watch -n 5 ls":       true,
+		"ps aux | grep sleep": false,
+		"echo 'watch ls'":     false,
+	} {
+		notices, block := Check(Strict, command)
+		suggested := block && len(notices) > 0 && strings.Contains(notices[0], WaitUntil)
+		if suggested != want {
+			t.Errorf("Check(Strict, %q) = %q, block %v; suggested %s = %v, want %v", command, notices, block, WaitUntil, suggested, want)
 		}
 	}
 }

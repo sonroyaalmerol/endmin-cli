@@ -20,6 +20,7 @@ const (
 	ReadFile     = "read_file"
 	RunScript    = "run_script"
 	Background   = "background"
+	WaitUntil    = "wait_until"
 
 	Off    = "off"
 	Warn   = "warn"
@@ -97,6 +98,9 @@ func callArgs(call shell.Call) []string {
 func shellGuardTool(call shell.Call) (string, bool) {
 	if call.Name == "" || call.Open {
 		return "", false
+	}
+	if shell.IsWaitCall(call) {
+		return WaitUntil, true
 	}
 	argv0 := windowsAliasCommand(strings.ToLower(call.Name))
 	args := callArgs(call)

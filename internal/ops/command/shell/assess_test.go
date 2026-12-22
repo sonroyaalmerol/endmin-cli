@@ -358,6 +358,55 @@ func TestAssessReadsAManyCommandLoopBodyOnceWhenCallsExceedTheCap(t *testing.T) 
 	}
 }
 
+func TestUsesWaitFindsOnlyCommandPositionWaits(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		dialect shell.Dialect
+		want    bool
+	}{
+		{"sleep 5", shell.Sh, true},
+		{"uptime; /bin/sleep 60", shell.Sh, true},
+		{"SLEEP 2", shell.Sh, true},
+		{"sudo sleep 5", shell.Sh, true},
+		{"command sleep 5", shell.Sh, true},
+		{"time sleep 5", shell.Sh, true},
+		{"for i in 1 2; do sleep 5; done", shell.Sh, true},
+		{"watch -n 5 kubectl get pods", shell.Sh, true},
+		{"sudo watch ls", shell.Sh, true},
+		{"Start-Sleep -Seconds 5", shell.PowerShell, true},
+		{"Get-Date; start-sleep 5", shell.PowerShell, true},
+		{"sleep 5", shell.PowerShell, true},
+		{"grep -E '(sleep [0-9]|watch )' /etc/fstab", shell.Sh, false},
+		{"ps aux | grep sleep", shell.Sh, false},
+		{"echo 'Start-Sleep 5'", shell.Sh, false},
+		{"Select-String -Pattern 'Start-Sleep' f", shell.PowerShell, false},
+		{"go test ./...", shell.Sh, false},
+		{"$program 5", shell.Sh, false},
+	} {
+		if got := shell.UsesWait(tc.dialect, tc.command); got != tc.want {
+			t.Errorf("UsesWait(%s, %q) = %v, want %v", tc.dialect, tc.command, got, tc.want)
+		}
+	}
+}
+
+func TestWatchDelegatesRiskToTheCommandItRuns(t *testing.T) {
+	where := shell.Where{Root: t.TempDir()}
+	for _, command := range []string{"watch df -h", "sudo watch ls"} {
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("ReadOnly(%q) = %v, want nil", command, err)
+		}
+		if got := shell.Assess(shell.Sh, command, where); got.Level != risk.Low {
+			t.Errorf("Assess(%q) = %s, want low: %v", command, got.Level, got.Findings)
+		}
+	}
+	if err := shell.ReadOnly(shell.Sh, "watch rm f"); err == nil {
+		t.Error("ReadOnly(watch rm f) = nil, want a refusal because it changes files")
+	}
+	if got := shell.Assess(shell.Sh, "watch rm f", where); got.Level <= risk.Low {
+		t.Errorf("Assess(watch rm f) = %s, want above low", got.Level)
+	}
+}
+
 func TestACommandUnderNohupOrSetsidIsDetached(t *testing.T) {
 	for command, want := range map[string]bool{
 		"nohup npm run dev > log 2>&1 &": true,

@@ -37,6 +37,22 @@ func RequiredManuals(dialect Dialect, command string, where Where) []string {
 	return programs
 }
 
+const watchProgram = "watch"
+
+var waitPrograms = []string{"sleep", "start-sleep", watchProgram}
+
+func IsWaitCall(call Call) bool {
+	return slices.Contains(waitPrograms, strings.ToLower(call.Name))
+}
+
+func UsesWait(dialect Dialect, command string) bool {
+	script, err := Parse(dialect, command)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(script.Calls, IsWaitCall)
+}
+
 // trivial are shell builtins and helpers whose use needs no manual.
 var trivial = []string{"echo", "printf", "true", "false", "test", "[", "cd", "exit", "export", "declare", "readonly", "typeset", "set", "unset", "read", "sleep", ":", ".", "source", "local", "return", "write-output", "write-host", "wait", "shift", "break", "continue", "trap"}
 
@@ -72,6 +88,11 @@ func (s *Script) run(call Call, words []Word, in context) error {
 			return s.add(call)
 		}
 		call.Detached = call.Detached || call.Name == "nohup" || call.Name == "setsid"
+		if call.Name == watchProgram {
+			if err := s.add(call); err != nil {
+				return err
+			}
+		}
 		return s.run(call, inner, in)
 	}
 	if err := s.add(call); err != nil {
@@ -321,7 +342,7 @@ var wrappers = map[string]func(*Call) ([]Word, bool){
 	"nice": inner("-n", "--adjustment"), "ionice": inner("-n", "-c", "--class", "--classdata"), "chrt": afterFirst(),
 	"setsid": inner(), "stdbuf": inner("-i", "-o", "-e", "--input", "--output", "--error"), "unbuffer": inner(), "chronic": inner(),
 	"timeout": afterFirst("-s", "--signal", "-k", "--kill-after"), "flock": afterFirst("-w", "--timeout", "-E"), "busybox": inner(), "toybox": inner(),
-	"watch": inner("-n", "--interval"), "caffeinate": inner("-t", "-w"), "systemd-inhibit": inner(), "xvfb-run": inner("-n", "-s", "-e", "-f"), "dbus-run-session": inner(),
+	watchProgram: inner("-n", "--interval"), "caffeinate": inner("-t", "-w"), "systemd-inhibit": inner(), "xvfb-run": inner("-n", "-s", "-e", "-f"), "dbus-run-session": inner(),
 	"xargs": listed("-n", "-I", "-P", "-L", "-s", "-d", "-a", "-E", "--max-args", "--max-procs", "--replace", "--max-lines", "--delimiter", "--arg-file"),
 }
 

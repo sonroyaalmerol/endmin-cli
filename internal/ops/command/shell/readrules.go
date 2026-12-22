@@ -172,7 +172,7 @@ var free = func() map[string]bool {
 		realpath readlink basename dirname du df echo printf true false which test [ lsattr getfacl uptime uname id whoami groups ps pgrep pidof free vmstat
 		iostat mpstat sar nproc lscpu lsmem lspci lsusb lsblk blkid findmnt last lastlog who w lsof numastat pvs vgs lvs pvdisplay vgdisplay lvdisplay
 		sockstat kldstat freebsd-version opnsense-version netstat traceroute tracepath dig nslookup host getent whois cd pushd popd seq expr cksum b2sum arch
-		getconf locale tty sum lsns lslocks pstree zcat zgrep bzcat xzcat wait export readonly local exit return break continue : pwd type sha224sum sha384sum`) {
+		getconf locale tty sum lsns lslocks pstree zcat zgrep bzcat xzcat wait watch export readonly local exit return break continue : pwd type sha224sum sha384sum`) {
 		out[name] = true
 	}
 	return out
