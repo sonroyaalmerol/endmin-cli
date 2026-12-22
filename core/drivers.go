@@ -142,11 +142,14 @@ func (h *Host) useType(wt adapter.Type, driver adapter.Driver) adapter.Driver {
 	description := wt.Describe(h.models())
 	known, active := sets(description)
 	h.tools.setSets(known, active)
-	var parallel []string
+	var parallel, readOnly []string
 	for _, tool := range description.Tools {
 		if tool.ExecutionMode == adapter.ExecutionParallel {
 			parallel = append(parallel, tool.Name)
 		}
+		if tool.OnlyReads() {
+			readOnly = append(readOnly, tool.Name)
+		}
 	}
-	return h.driver.Swap(wt, system, driver, parallel)
+	return h.driver.Swap(wt, system, driver, parallel, readOnly)
 }

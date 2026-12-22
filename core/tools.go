@@ -348,6 +348,7 @@ var WorkspaceToolNames = []string{
 	toolloop.GitInspectToolName,
 	toolloop.ProjectCheckToolName,
 	toolloop.RunScriptToolName,
+	toolloop.WaitUntilToolName,
 }
 
 // eagerToolNames are the bridge tools agy loads as
@@ -523,7 +524,10 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 		return set, nil
 	}
 	if h.agentRoot != "" && fspath.Within(h.agentRoot, resolved) {
-		return workspaceSet{}, fmt.Errorf("%w: %s; use workflow_read", ErrAgentDirPath, path)
+		if fspath.Within(filepath.Join(h.agentRoot, "workflows"), resolved) {
+			return workspaceSet{}, fmt.Errorf("%w: %s; use workflow_read", ErrAgentDirPath, path)
+		}
+		return workspaceSet{}, fmt.Errorf("%w: %s; this directory is outside the workspace and cannot be read with workspace tools", ErrAgentDirPath, path)
 	}
 	for _, candidate := range h.workspaceSets() {
 		if fspath.Within(candidate.root, resolved) {
@@ -843,6 +847,17 @@ func (a bridgeHost) ToolParallel(name string) bool {
 		return tool.Parallel
 	}
 	return a.h.driver.RunsParallel(name)
+}
+
+func (a bridgeHost) ToolReadOnly(name string) bool {
+	if workspaceCallable(name) {
+		set, ok := a.h.cwdWorkspace()
+		return ok && set.index[name].Parallel
+	}
+	if tool, ok := a.h.passthrough[name]; ok {
+		return tool.Parallel
+	}
+	return a.h.driver.ReadsOnly(name)
 }
 
 func (a bridgeHost) EagerTools() []string { return eagerToolNames }

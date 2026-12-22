@@ -22,6 +22,7 @@ type Driver struct {
 	driver adapter.Driver
 	// parallel are the bridge tools of the type whose calls may overlap.
 	parallel []string
+	readOnly []string
 }
 
 // Current is the driver of the type running now.
@@ -58,6 +59,12 @@ func (f *Driver) RunsParallel(name string) bool {
 	return slices.Contains(f.parallel, name)
 }
 
+func (f *Driver) ReadsOnly(name string) bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return slices.Contains(f.readOnly, name)
+}
+
 // SystemPrompt is the routing prompt new agent sessions start with.
 func (f *Driver) SystemPrompt() prompt.Text {
 	f.mu.RLock()
@@ -66,11 +73,11 @@ func (f *Driver) SystemPrompt() prompt.Text {
 }
 
 // Swap makes driver the running type and returns the one it replaced.
-func (f *Driver) Swap(typ adapter.Type, system prompt.Text, driver adapter.Driver, parallel []string) adapter.Driver {
+func (f *Driver) Swap(typ adapter.Type, system prompt.Text, driver adapter.Driver, parallel, readOnly []string) adapter.Driver {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	old := f.driver
-	f.typ, f.prompt, f.driver, f.parallel = typ, system, driver, parallel
+	f.typ, f.prompt, f.driver, f.parallel, f.readOnly = typ, system, driver, parallel, readOnly
 	return old
 }
 

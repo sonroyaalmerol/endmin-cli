@@ -64,6 +64,7 @@ type StageTools interface {
 	ToolActive(name string) bool
 	InactiveTool(name string) string
 	ToolParallel(name string) bool
+	ToolReadOnly(name string) bool
 	EagerTools() []string
 	BridgeToolNames() []string
 	CallWorkspace(ctx context.Context, name string, args json.RawMessage, decide DecideFunc) (mcp.Result, error)
@@ -237,6 +238,8 @@ func (b *Bridge) ForStage(stage int) mcp.Handler {
 
 func (s *stageHandler) Parallel(name string) bool { return mcp.RunsParallel(s.Handler, name) }
 
+func (s *stageHandler) ReadOnly(name string) bool { return mcp.ReadsOnly(s.Handler, name) }
+
 func (s *stageHandler) Tools() []mcp.Tool {
 	offered := coding.StageTools(s.stage)
 	tools := s.Handler.Tools()
@@ -275,6 +278,13 @@ func (b *Handler) Parallel(name string) bool {
 	return b.host.ToolParallel(name)
 }
 
+func (b *Handler) ReadOnly(name string) bool {
+	if name == WaitToolName {
+		return true
+	}
+	return b.host.ToolReadOnly(name)
+}
+
 func (b *Handler) decide(ctx context.Context, name string, input map[string]any) (*workflow.Block, map[string]any) {
 	b.deciding.Lock()
 	defer b.deciding.Unlock()
@@ -292,6 +302,8 @@ func NewGated(handler mcp.Handler, gate *modelio.Gate, patience func() time.Dura
 }
 
 func (g *gatedTools) Parallel(name string) bool { return mcp.RunsParallel(g.Handler, name) }
+
+func (g *gatedTools) ReadOnly(name string) bool { return mcp.ReadsOnly(g.Handler, name) }
 
 func (g *gatedTools) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (mcp.Result, error) {
 	source := toolloop.CallSource(name, args)

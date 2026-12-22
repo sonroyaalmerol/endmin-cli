@@ -152,6 +152,10 @@ func (w *WaitingTools) Parallel(name string) bool {
 	return name == w.wait || mcp.RunsParallel(w.Handler, name)
 }
 
+func (w *WaitingTools) ReadOnly(name string) bool {
+	return name == w.wait || mcp.ReadsOnly(w.Handler, name)
+}
+
 func (w *WaitingTools) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (mcp.Result, error) {
 	if name == w.wait {
 		var input struct {

@@ -830,6 +830,26 @@ type parallelHandler struct {
 
 func (parallelHandler) Parallel(name string) bool { return strings.HasPrefix(name, "read") }
 
+type overlappingWriterHandler struct {
+	*fakeHandler
+}
+
+func (overlappingWriterHandler) Parallel(string) bool { return true }
+
+func (overlappingWriterHandler) ReadOnly(name string) bool { return name == "read" }
+
+func TestServerReportsReadOnlySeparatelyFromOverlap(t *testing.T) {
+	handler := overlappingWriterHandler{&fakeHandler{tools: []mcp.Tool{{Name: "read"}, {Name: "ops_task"}}}}
+	conn := newConn(t, handler)
+	tools, err := conn.ListTools(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tools[0].Annotations.ReadOnly || tools[1].Annotations.ReadOnly {
+		t.Fatalf("annotations = %+v; want read read-only and ops_task not read-only", tools)
+	}
+}
+
 func TestServerOverlapsReadsOnly(t *testing.T) {
 	reads := newMeeting(2)
 	var running atomic.Int32

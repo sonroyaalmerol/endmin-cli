@@ -386,9 +386,13 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 		t.Fatalf("read escaping the workspace = %q (error %v)", text, isErr)
 	}
 	host.setEntries(nil)
-	storePath := filepath.Join(host.opts.AgentDir, "workflow-store.db")
-	if text, isErr := call(toolloop.ReadFileToolName, map[string]any{"path": storePath}); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "workflow_read") {
-		t.Fatalf("read inside the agent dir = %q (error %v)", text, isErr)
+	pathArgs := map[string]any{"path": filepath.Join(host.opts.AgentDir, "workflows", "workflow-store.db")}
+	if text, isErr := call(toolloop.ReadFileToolName, pathArgs); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "workflow_read") {
+		t.Fatalf("read inside the workflow dir = %q (error %v)", text, isErr)
+	}
+	pathArgs["path"] = filepath.Join(host.opts.AgentDir, "runs", "run.json")
+	if text, isErr := call(toolloop.ReadFileToolName, pathArgs); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || strings.Contains(text, "workflow_read") {
+		t.Fatalf("read inside the agent dir outside workflows = %q (error %v)", text, isErr)
 	}
 	if text, isErr := call(toolloop.WriteToolName, map[string]any{"path": "written.txt", "content": "hi"}); isErr {
 		t.Fatalf("write outside a live stage = %q (error %v)", text, isErr)
@@ -396,6 +400,17 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(cwd, "written.txt"))
 	if err != nil || string(data) != "hi" {
 		t.Fatalf("written file = %q, %v", data, err)
+	}
+}
+
+func TestBridgeServesWaitUntil(t *testing.T) {
+	f := newFixture(t, nil)
+	var names []string
+	for _, tool := range newBridgeHandler(f.host).Tools() {
+		names = append(names, tool.Name)
+	}
+	if !slices.Contains(names, toolloop.WaitUntilToolName) {
+		t.Fatalf("bridge tools = %v, want %s", names, toolloop.WaitUntilToolName)
 	}
 }
 

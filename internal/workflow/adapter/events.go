@@ -88,7 +88,15 @@ type ToolSpec struct {
 	PromptGuidelines []string        `json:"promptGuidelines,omitempty"`
 	Parameters       json.RawMessage `json:"parameters"`
 	ExecutionMode    string          `json:"executionMode,omitempty"`
+	ReadOnly         *bool           `json:"readOnly,omitempty"`
 	DefaultActive    *bool           `json:"defaultActive,omitempty"`
+}
+
+func (t ToolSpec) OnlyReads() bool {
+	if t.ReadOnly != nil {
+		return *t.ReadOnly
+	}
+	return t.ExecutionMode == ExecutionParallel
 }
 
 type CommandSpec struct {

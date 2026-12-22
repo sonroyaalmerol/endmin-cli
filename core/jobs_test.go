@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -11,12 +12,14 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
 
 func slowJob(h *Host, id string, release <-chan struct{}) *toolbridge.Job {
@@ -399,6 +402,46 @@ func TestBackgroundJobAnswersAtOnceAndLeavesReadsFree(t *testing.T) {
 	}
 	if done.IsError || !strings.HasPrefix(done.Text, "implemented") {
 		t.Fatalf("wait result = %+v, want the job's result", done)
+	}
+}
+
+func TestOpsTaskRunsInTheBackgroundWithoutBlockingReads(t *testing.T) {
+	t.Setenv("TEST_API_KEY", "fixture")
+	started := make(chan struct{})
+	f := newFixture(t, func(opts *Options) {
+		opts.Models = spec.ModelConfig{
+			Providers: map[string]spec.Provider{"test": {BaseURL: "http://example.test/v1", Tools: spec.BoolPtr(true)}},
+			Roles:     map[spec.Role][]string{spec.Technician: {"test/worker"}},
+		}
+		opts.Doer = quotaDoer(func(req *http.Request) (*http.Response, error) {
+			close(started)
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		})
+	})
+	f.host.callBudget = 10 * time.Millisecond
+	f.host.maxJobWaits = 1 << 20
+	handler := newBridgeHandler(f.host)
+	if mcp.ReadsOnly(handler, ops.TaskName) {
+		t.Fatal("ops_task is annotated read-only although it applies change plans")
+	}
+	result, err := handler.Call(context.Background(), ops.TaskName, json.RawMessage(`{"task":"look at cloudflare","targets":["cloudflare"]}`), nil)
+	if err != nil || result.IsError || toolbridge.JobID(result.Text) == "" {
+		t.Fatalf("ops_task = %+v, %v; want a job still running", result, err)
+	}
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		select {
+		case <-started:
+			return true
+		default:
+			return false
+		}
+	}, "the ops task reached its model")
+	if _, busy := handler.Busy(toolloop.ReadFileToolName); busy {
+		t.Fatal("a read had to wait for a running ops task")
+	}
+	if _, busy := handler.Busy(toolloop.BashToolName); !busy {
+		t.Fatal("bash ran beside a running ops task")
 	}
 }
 

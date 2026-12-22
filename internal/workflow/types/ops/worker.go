@@ -23,9 +23,13 @@ import (
 const WorkerName = "ops_worker"
 
 const (
-	workerMaxTurns = 60
-	workerDeadline = 45 * time.Minute
+	workerMaxTurns    = 60
+	workerDeadline    = 45 * time.Minute
+	defaultGateWait   = 15 * time.Second
+	gateWaitingNotice = "waiting for another ops technician to finish"
 )
+
+var gateWaitEvery = defaultGateWait
 
 //go:embed worker.md
 var workerText string
@@ -84,10 +88,13 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 	if deps.Registry != nil {
 		base.Runnable = deps.Registry.Runnable
 	}
+	gate := make(chan struct{}, 1)
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:  WorkerName,
-			Label: "Hand a task to an ops technician",
+			Name:          WorkerName,
+			ExecutionMode: adapter.ExecutionParallel,
+			ReadOnly:      spec.BoolPtr(false),
+			Label:         "Hand a task to an ops technician",
 			Description: "Hand an ops task to a worker model, which is much cheaper than you: it investigates with the read-only tools, " +
 				"reads manuals, and proposes and applies change plans the user approves. It cannot propose extremely risky plans; " +
 				"those come back to you with its evidence. Give it the whole task in one message; it reports Findings, Changes and Next. " +
@@ -108,6 +115,19 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 			if strings.TrimSpace(args.Task) == "" {
 				return toolkit.Fail("give the worker a task"), nil
 			}
+			select {
+			case gate <- struct{}{}:
+			default:
+				if err := waitForGate(ctx, gate, update); err != nil {
+					return adapter.ToolResult{}, err
+				}
+			}
+			defer func() {
+				select {
+				case <-gate:
+				default:
+				}
+			}()
 			own := kit.Again()
 			if update != nil {
 				update("checking what the targets are")
@@ -145,5 +165,22 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 			}
 			return worker.Report(model, output), nil
 		},
+	}
+}
+
+func waitForGate(ctx context.Context, gate chan<- struct{}, update adapter.Update) error {
+	tick := time.NewTicker(gateWaitEvery)
+	defer tick.Stop()
+	for {
+		if update != nil {
+			update(gateWaitingNotice)
+		}
+		select {
+		case gate <- struct{}{}:
+			return nil
+		case <-tick.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }

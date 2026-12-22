@@ -56,6 +56,19 @@ func TestTheOrchestratorDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 	}
 }
 
+func TestOpsTaskRunsInParallel(t *testing.T) {
+	task := ops.Task(adapter.Deps{})
+	if task.Spec.Name != ops.TaskName {
+		t.Fatalf("tool = %q, want %s", task.Spec.Name, ops.TaskName)
+	}
+	if task.Spec.ExecutionMode != adapter.ExecutionParallel {
+		t.Fatalf("%s runs %q, want %q: it hands work to a worker", task.Spec.Name, task.Spec.ExecutionMode, adapter.ExecutionParallel)
+	}
+	if task.Spec.OnlyReads() {
+		t.Fatalf("%s is marked read-only although it applies change plans", task.Spec.Name)
+	}
+}
+
 func TestOpsSessionsRefuseTheAgentsOwnShellAndEdits(t *testing.T) {
 	driver, err := ops.New(adapter.Deps{Runner: &targets.Host{}, Vault: targets.NewVault(nil)})
 	if err != nil {

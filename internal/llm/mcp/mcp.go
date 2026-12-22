@@ -96,16 +96,24 @@ type Handler interface {
 	Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (Result, error)
 }
 
-// ParallelTools is a Handler that knows which of its tools only read, so that
-// calls to them may overlap. Any other call runs alone and in order.
 type ParallelTools interface {
 	Parallel(name string) bool
 }
 
-// RunsParallel says whether calls to tool name of h may overlap.
+type ReadOnlyTools interface {
+	ReadOnly(name string) bool
+}
+
 func RunsParallel(h Handler, name string) bool {
 	tools, ok := h.(ParallelTools)
 	return ok && tools.Parallel(name)
+}
+
+func ReadsOnly(h Handler, name string) bool {
+	if tools, ok := h.(ReadOnlyTools); ok {
+		return tools.ReadOnly(name)
+	}
+	return RunsParallel(h, name)
 }
 
 type message struct {
@@ -383,7 +391,7 @@ func (s *server) toolsList() (toolsListResult, *Error) {
 		if len(bytes.TrimSpace(tool.InputSchema)) == 0 {
 			tool.InputSchema = json.RawMessage(`{"type":"object"}`)
 		}
-		tool.Annotations.ReadOnly = RunsParallel(s.handler, tool.Name)
+		tool.Annotations.ReadOnly = ReadsOnly(s.handler, tool.Name)
 		tools = append(tools, tool)
 	}
 	return toolsListResult{Tools: tools}, nil
