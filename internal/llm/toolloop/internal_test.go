@@ -1398,7 +1398,10 @@ func TestFilterGitPatchKeepsAllowedPathsWithSpacesAndQuotes(t *testing.T) {
 	testkit.RequireGit(t)
 	dir := t.TempDir()
 	testkit.Git(t, dir, "init", "-q")
-	paths := []string{"my file.go", `weird "quote".go`}
+	paths := []string{"my file.go"}
+	if runtime.GOOS != "windows" {
+		paths = append(paths, `weird "quote".go`)
+	}
 	for _, name := range paths {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -1415,6 +1418,30 @@ func TestFilterGitPatchKeepsAllowedPathsWithSpacesAndQuotes(t *testing.T) {
 	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow)
 	if err != nil || strings.Count(out, "+two\n") != len(paths) {
 		t.Fatalf("filtered diff = %q, %v; want both quoted paths kept", out, err)
+	}
+}
+
+func TestFilterGitPatchKeepsAllowedQuotedPath(t *testing.T) {
+	out := strings.Join([]string{
+		`diff --git "a/weird \"quote\".go" "b/weird \"quote\".go"`,
+		"index 1111111..2222222 100644",
+		`--- "a/weird \"quote\".go"`,
+		`+++ "b/weird \"quote\".go"`,
+		"@@ -1 +1 @@",
+		"-one",
+		"+two",
+		"diff --git a/secret.json b/secret.json",
+		"index 3333333..4444444 100644",
+		"--- a/secret.json",
+		"+++ b/secret.json",
+		"@@ -1 +1 @@",
+		"-old",
+		"+secret",
+		"",
+	}, "\n")
+	got := filterGitPatch(out, func(path string) bool { return path == `weird "quote".go` })
+	if !strings.Contains(got, `+two`) || !strings.Contains(got, `weird \"quote\".go`) || strings.Contains(got, "secret.json") {
+		t.Fatalf("filtered quoted diff = %q; want the quoted path kept and secret.json dropped", got)
 	}
 }
 

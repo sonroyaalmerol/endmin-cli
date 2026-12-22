@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -425,6 +426,29 @@ func TestACommandUnderNohupOrSetsidIsDetached(t *testing.T) {
 		}
 		if detached != want {
 			t.Errorf("%q detached = %v, want %v: %+v", command, detached, want, script.Calls)
+		}
+	}
+}
+
+func TestReferencesSettingsMatchesAgentDatabaseAndItsSidecars(t *testing.T) {
+	root, agent := t.TempDir(), t.TempDir()
+	db := filepath.Join(agent, "settings.db")
+	for command, want := range map[string]bool{
+		`strings "$ENDMIN_DIR/settings.db"`:                       true,
+		`strings "$ENDMIN_DIR\settings.db"`:                       true,
+		"strings '" + db + "'":                                    true,
+		"cat < '" + db + "-wal'":                                  true,
+		"cat < '" + db + "-shm'":                                  true,
+		"cat < '" + db + "-*'":                                    true,
+		"cat < '" + filepath.Join(agent, "SETTINGS.DB-WAL") + "'": runtime.GOOS == "windows",
+		"strings '" + filepath.Join(agent, "other.db") + "'":      false,
+	} {
+		script, err := shell.Parse(shell.Sh, command)
+		if err != nil {
+			t.Fatal(command, err)
+		}
+		if got := script.ReferencesSettings(shell.Where{Root: root}, agent); got != want {
+			t.Errorf("ReferencesSettings(%q) = %v, want %v", command, got, want)
 		}
 	}
 }

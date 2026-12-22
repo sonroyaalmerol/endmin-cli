@@ -157,7 +157,11 @@ func TestWaitUntilRefusesAgentSettingsDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := waitToolAt(t, root, toolloop.WithAgentDir(agent))
-	_, err := tool.Run(t.Context(), json.RawMessage(`{"command":"strings `+db+`"}`))
+	args, err := json.Marshal(map[string]string{"command": "strings '" + db + "'"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tool.Run(t.Context(), args)
 	if err == nil {
 		t.Fatal("wait_until read the agent settings database")
 	}

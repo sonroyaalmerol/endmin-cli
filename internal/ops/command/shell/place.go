@@ -267,6 +267,8 @@ func (s *Script) ReferencesSettings(where Where, agentDir string) bool {
 		}
 		if rest, ok := strings.CutPrefix(arg, "$ENDMIN_DIR/"); ok {
 			arg = filepath.Join(agentDir, rest)
+		} else if rest, ok := strings.CutPrefix(arg, `$ENDMIN_DIR\`); ok {
+			arg = filepath.Join(agentDir, rest)
 		}
 		for _, from := range at.at {
 			name, ok := at.resolve(from, arg)
@@ -274,7 +276,8 @@ func (s *Script) ReferencesSettings(where Where, agentDir string) bool {
 				continue
 			}
 			resolved := fspath.ResolveLenient(name)
-			if fspath.Same(resolved, file) || strings.HasPrefix(resolved, file+"-") {
+			base, _, hasDash := strings.Cut(filepath.Base(resolved), "-")
+			if fspath.Same(resolved, file) || (hasDash && fspath.Same(filepath.Join(filepath.Dir(resolved), base), file)) {
 				return true
 			}
 		}
