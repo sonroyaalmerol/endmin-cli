@@ -1,0 +1,466 @@
+// Package codegraph offers the code graph tools: symbol outlines, symbol search, definitions, callers, callees and change impact.
+package codegraph
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	graph "github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
+)
+
+const (
+	GetSymbolsTool     = "get_symbols"
+	CodeSymbolsTool    = "code_symbols"
+	CodeDefinitionTool = "code_definition"
+	CodeCallersTool    = "code_callers"
+	CodeCalleesTool    = "code_callees"
+	CodeImpactTool     = "code_impact"
+
+	GetSymbolsLabel     = "Outline file symbols"
+	CodeSymbolsLabel    = "Search code graph symbols"
+	CodeDefinitionLabel = "Locate a code definition"
+	CodeCallersLabel    = "Find code callers"
+	CodeCalleesLabel    = "Find code callees"
+	CodeImpactLabel     = "Estimate change impact"
+
+	GetSymbolsDesc     = "List the declarations a workspace file or directory defines, grouped by file with line spans, kinds and names. Prefer this over a text search when you need an outline. Filter with kinds (func, method, type) or a case-insensitive name query."
+	CodeSymbolsDesc    = "Search the static code graph for declarations whose name or id starts with, or contains, the query. Returns file, line span, kind and symbol id."
+	CodeDefinitionDesc = "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, a package-qualified name or a full declaration id. With body true it also returns the declaration's source lines: read one function this way instead of its whole file."
+	CodeCallersDesc    = "List the transitive callers of a symbol from the static code graph, up to depth 5. Every edge is labelled exact or heuristic."
+	CodeCalleesDesc    = "List the transitive callees of a symbol from the static code graph, up to depth 5. Every edge is labelled exact or heuristic."
+	CodeImpactDesc     = "Estimate the declarations, packages and tests affected by files, symbols or the pending diff (git diff HEAD). Uses reverse call edges and labels the graph precision."
+
+	GetSymbolsSchema     = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
+	CodeSymbolsSchema    = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
+	CodeDefinitionSchema = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"body":{"type":"boolean"}}}`
+	CodeGraphSchema      = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
+	CodeImpactSchema     = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
+
+	ErrCodeNoStage      = "The code graph tools need an active workflow run for their working directory."
+	ErrCodeQuery        = "A code graph search needs a nonempty query."
+	ErrCodeSymbol       = "A code graph lookup needs a nonempty symbol."
+	ErrCodeImpact       = "code_impact needs files, symbols or diff=true."
+	ErrCodeDiff         = "Could not read the pending diff from the run working directory."
+	ErrCodeMissing      = "No declaration matches that symbol."
+	ErrCodeSymbolsQuery = "A code graph lookup needs a nonempty query or symbol."
+	ErrCodeImpactTarget = "code_impact needs files or symbols."
+	ErrGetSymbolsPath   = "get_symbols needs a nonempty file or directory path."
+	ErrGetSymbolsEscape = "get_symbols only reads paths inside the workspace."
+	ErrGetSymbolsFile   = "not an indexed source file"
+	ErrGetSymbolsKinds  = "get_symbols kinds must be func, method or type"
+	ErrGetSymbolsHidden = "Hidden paths such as .git are out of scope."
+
+	defaultHits            = 20
+	maxDiffBytes           = 2 << 20
+	getSymbolsDefaultLimit = 200
+	getSymbolsMaxLimit     = 500
+)
+
+type definition struct {
+	name        string
+	label       string
+	description string
+	schema      string
+	run         func(context.Context, string, graph.Options, json.RawMessage) (string, error)
+}
+
+var definitions = []definition{
+	{name: GetSymbolsTool, label: GetSymbolsLabel, description: GetSymbolsDesc, schema: GetSymbolsSchema, run: GetSymbols},
+	{name: CodeSymbolsTool, label: CodeSymbolsLabel, description: CodeSymbolsDesc, schema: CodeSymbolsSchema, run: CodeSymbols},
+	{name: CodeDefinitionTool, label: CodeDefinitionLabel, description: CodeDefinitionDesc, schema: CodeDefinitionSchema, run: CodeDefinition},
+	{name: CodeCallersTool, label: CodeCallersLabel, description: CodeCallersDesc, schema: CodeGraphSchema, run: CodeCallers},
+	{name: CodeCalleesTool, label: CodeCalleesLabel, description: CodeCalleesDesc, schema: CodeGraphSchema, run: CodeCallees},
+	{name: CodeImpactTool, label: CodeImpactLabel, description: CodeImpactDesc, schema: CodeImpactSchema, run: CodeImpact},
+}
+
+func (d definition) spec() adapter.ToolSpec {
+	return adapter.ToolSpec{
+		Name:          d.name,
+		ExecutionMode: adapter.ExecutionParallel,
+		Label:         d.label,
+		Description:   d.description,
+		Parameters:    json.RawMessage(d.schema),
+	}
+}
+
+func Specs() []adapter.ToolSpec {
+	specs := make([]adapter.ToolSpec, 0, len(definitions))
+	for _, def := range definitions {
+		specs = append(specs, def.spec())
+	}
+	return specs
+}
+
+func Names() []string {
+	names := make([]string, 0, len(definitions))
+	for _, def := range definitions {
+		names = append(names, def.name)
+	}
+	return names
+}
+
+func Tools(cwd func() string, env []string) []toolkit.Tool {
+	tools := make([]toolkit.Tool, 0, len(definitions))
+	for _, def := range definitions {
+		tools = append(tools, toolkit.Tool{
+			Spec: def.spec(),
+			Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
+				dir := strings.TrimSpace(cwd())
+				if dir == "" {
+					return toolkit.Fail("%s", ErrCodeNoStage), nil
+				}
+				text, err := def.run(ctx, dir, graph.Options{Env: env}, params)
+				if err != nil {
+					return toolkit.Fail("%v", err), nil
+				}
+				return toolkit.Text(text), nil
+			},
+		})
+	}
+	return tools
+}
+
+func LoopTools(cwd string, env []string) []toolloop.Tool {
+	tools := make([]toolloop.Tool, 0, len(definitions))
+	for _, def := range definitions {
+		tools = append(tools, toolloop.Tool{
+			Name:        def.name,
+			Parallel:    true,
+			Description: def.description,
+			Parameters:  json.RawMessage(def.schema),
+			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+				return def.run(ctx, cwd, graph.Options{Env: env}, args)
+			},
+		})
+	}
+	return tools
+}
+
+func Run(ctx context.Context, name, cwd string, opts graph.Options, raw json.RawMessage) (string, error) {
+	for _, def := range definitions {
+		if def.name == name {
+			return def.run(ctx, cwd, opts, raw)
+		}
+	}
+	return "", fmt.Errorf("codegraph: unknown tool %q", name)
+}
+
+type codeSymbolsParams struct {
+	Query string `json:"query"`
+	Limit int    `json:"limit,omitempty"`
+}
+
+type codeSymbolParams struct {
+	Symbol string `json:"symbol"`
+	Body   bool   `json:"body,omitempty"`
+}
+
+type codeGraphParams struct {
+	Symbol string `json:"symbol"`
+	Depth  int    `json:"depth,omitempty"`
+}
+
+type codeImpactParams struct {
+	Files   []string `json:"files,omitempty"`
+	Symbols []string `json:"symbols,omitempty"`
+	Symbol  string   `json:"symbol,omitempty"`
+	Diff    bool     `json:"diff,omitempty"`
+}
+
+type getSymbolsArgs struct {
+	Path  string   `json:"path"`
+	Query string   `json:"query"`
+	Kinds []string `json:"kinds"`
+	Limit int      `json:"limit"`
+}
+
+func withSummary(text string, g *graph.Graph) string {
+	return text + "\n\n" + graph.FormatSummary(g)
+}
+
+func CodeSymbols(ctx context.Context, cwd string, opts graph.Options, raw json.RawMessage) (string, error) {
+	var params codeSymbolsParams
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return "", err
+	}
+	query := strings.TrimSpace(params.Query)
+	if query == "" {
+		return "", errors.New(ErrCodeQuery)
+	}
+	limit := params.Limit
+	if limit <= 0 {
+		limit = defaultHits
+	}
+	g, err := graph.Build(ctx, cwd, opts)
+	if err != nil {
+		return "", err
+	}
+	decls := g.Symbols(query, limit)
+	if len(decls) == 0 {
+		return withSummary(ErrCodeMissing, g), nil
+	}
+	return withSummary(graph.FormatDecls(decls), g), nil
+}
+
+func CodeDefinition(ctx context.Context, cwd string, opts graph.Options, raw json.RawMessage) (string, error) {
+	var params codeSymbolParams
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return "", err
+	}
+	symbol := strings.TrimSpace(params.Symbol)
+	if symbol == "" {
+		return "", errors.New(ErrCodeSymbol)
+	}
+	g, err := graph.Build(ctx, cwd, opts)
+	if err != nil {
+		return "", err
+	}
+	decl, err := g.Definition(symbol)
+	if err != nil {
+		if errors.Is(err, graph.ErrNoCodeMatch) || errors.Is(err, graph.ErrAmbiguous) {
+			return withSummary(err.Error()+edit.From(ctx).Hint(symbol), g), nil
+		}
+		return "", err
+	}
+	text := graph.FormatDecl(decl)
+	if params.Body {
+		source, err := graph.DeclSource(g.Root, decl)
+		if err != nil {
+			return "", err
+		}
+		text += "\n" + strings.TrimSuffix(source, "\n")
+	}
+	return withSummary(text, g), nil
+}
+
+type walk struct {
+	label string
+	decls func(*graph.Graph, string, int) ([]graph.Decl, error)
+}
+
+var (
+	callersWalk = walk{label: "callers", decls: (*graph.Graph).Callers}
+	calleesWalk = walk{label: "callees", decls: (*graph.Graph).Callees}
+)
+
+func CodeCallers(ctx context.Context, cwd string, opts graph.Options, raw json.RawMessage) (string, error) {
+	return codeWalk(ctx, cwd, opts, raw, callersWalk)
+}
+
+func CodeCallees(ctx context.Context, cwd string, opts graph.Options, raw json.RawMessage) (string, error) {
+	return codeWalk(ctx, cwd, opts, raw, calleesWalk)
+}
+
+func codeWalk(ctx context.Context, cwd string, opts graph.Options, raw json.RawMessage, direction walk) (string, error) {
+	var params codeGraphParams
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return "", err
+	}
+	symbol := strings.TrimSpace(params.Symbol)
+	if symbol == "" {
+		return "", errors.New(ErrCodeSymbol)
+	}
+	depth := params.Depth
+	if depth <= 0 {
+		depth = 1
+	}
+	if depth > graph.MaxGraphDepth {
+		depth = graph.MaxGraphDepth
+	}
+	g, err := graph.Build(ctx, cwd, opts)
+	if err != nil {
+		return "", err
+	}
+	decls, err := direction.decls(g, symbol, depth)
+	if err != nil {
+		if errors.Is(err, graph.ErrNoCodeMatch) {
+			return withSummary(err.Error()+edit.From(ctx).Hint(symbol), g), nil
+		}
+		return "", err
+	}
+	if len(decls) == 0 {
+		return withSummary("No "+direction.label+" at depth "+strconv.Itoa(depth)+".", g), nil
+	}
+	return withSummary(graph.FormatDecls(decls), g), nil
+}
+
+func CodeImpact(ctx context.Context, cwd string, opts graph.Options, raw json.RawMessage) (string, error) {
+	var params codeImpactParams
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return "", err
+	}
+	if symbol := strings.TrimSpace(params.Symbol); symbol != "" && !slices.Contains(params.Symbols, symbol) {
+		params.Symbols = append(params.Symbols, symbol)
+	}
+	g, err := graph.Build(ctx, cwd, opts)
+	if err != nil {
+		return "", err
+	}
+	var result graph.ImpactResult
+	switch {
+	case params.Diff:
+		if g.Root == "" {
+			return "", errors.New(ErrCodeNoStage)
+		}
+		diff, err := PendingDiff(ctx, g.Root)
+		if err != nil {
+			return "", err
+		}
+		result = g.DiffImpact(diff)
+	case len(params.Files) > 0 || len(params.Symbols) > 0:
+		result = g.Impact(params.Files, params.Symbols)
+	default:
+		return "", errors.New(ErrCodeImpact)
+	}
+	return withSummary(graph.FormatImpact(result), g), nil
+}
+
+func PendingDiff(ctx context.Context, cwd string) (string, error) {
+	diff, err := git.Open(cwd).Diff(ctx, git.DiffOptions{From: "HEAD"})
+	if err != nil || len(diff) > maxDiffBytes {
+		return "", errors.New(ErrCodeDiff)
+	}
+	return diff, nil
+}
+
+func GetSymbols(ctx context.Context, cwd string, opts graph.Options, args json.RawMessage) (string, error) {
+	var parsed getSymbolsArgs
+	if err := toolloop.DecodeArgs(args, &parsed); err != nil {
+		return "", err
+	}
+	for _, kind := range parsed.Kinds {
+		switch kind {
+		case graph.DeclFunc, graph.DeclMethod, graph.DeclType:
+		default:
+			return "", fmt.Errorf("%s: %s", ErrGetSymbolsKinds, kind)
+		}
+	}
+	path := strings.TrimSpace(parsed.Path)
+	if path == "" {
+		return "", errors.New(ErrGetSymbolsPath)
+	}
+	root, err := fspath.ResolveExisting(cwd)
+	if err != nil {
+		return "", err
+	}
+	target := path
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, target)
+	}
+	target = filepath.Clean(target)
+	if !fspath.Within(root, target) {
+		return "", errors.New(ErrGetSymbolsEscape)
+	}
+	unresolved, err := filepath.Rel(root, target)
+	if err != nil {
+		return "", err
+	}
+	if hiddenOutlinePath(filepath.ToSlash(unresolved)) {
+		return "", errors.New(ErrGetSymbolsHidden)
+	}
+	resolved, err := fspath.ResolveExisting(target)
+	if err != nil {
+		return "", err
+	}
+	if !fspath.Within(root, resolved) {
+		return "", errors.New(ErrGetSymbolsEscape)
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil {
+		return "", err
+	}
+	rel = filepath.ToSlash(rel)
+	if hiddenOutlinePath(rel) {
+		return "", errors.New(ErrGetSymbolsHidden)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	g, err := graph.Build(ctx, root, opts)
+	if err != nil {
+		return "", err
+	}
+	limit := parsed.Limit
+	if limit <= 0 {
+		limit = getSymbolsDefaultLimit
+	}
+	limit = min(limit, getSymbolsMaxLimit)
+	var groups []graph.OutlineGroup
+	if info.IsDir() {
+		files := g.OutlineFiles(rel)
+		groups = make([]graph.OutlineGroup, 0, len(files))
+		for _, file := range files {
+			decls := g.FileDecls(file)
+			if len(decls) == 0 {
+				continue
+			}
+			groups = append(groups, graph.OutlineGroup{File: file, Decls: decls})
+		}
+	} else {
+		decls := g.FileDecls(rel)
+		if len(decls) == 0 {
+			return "", fmt.Errorf("%s: %s", ErrGetSymbolsFile, rel)
+		}
+		groups = []graph.OutlineGroup{{File: rel, Decls: decls}}
+	}
+	kept, shown, total := filterOutline(groups, parsed.Query, parsed.Kinds, limit)
+	return graph.FormatOutline(kept, shown, total), nil
+}
+
+func hiddenOutlinePath(rel string) bool {
+	if rel == "" || rel == "." {
+		return false
+	}
+	for segment := range strings.SplitSeq(rel, "/") {
+		if strings.HasPrefix(segment, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func filterOutline(groups []graph.OutlineGroup, query string, kinds []string, limit int) ([]graph.OutlineGroup, int, int) {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	wanted := make(map[string]bool, len(kinds))
+	for _, kind := range kinds {
+		wanted[kind] = true
+	}
+	kept := make([]graph.OutlineGroup, 0, len(groups))
+	shown := 0
+	total := 0
+	for _, group := range groups {
+		decls := make([]graph.Decl, 0, len(group.Decls))
+		for _, decl := range group.Decls {
+			if len(wanted) > 0 && !wanted[decl.Kind] {
+				continue
+			}
+			if needle != "" && !strings.Contains(strings.ToLower(decl.Name), needle) {
+				continue
+			}
+			total++
+			if shown >= limit {
+				continue
+			}
+			decls = append(decls, decl)
+			shown++
+		}
+		if len(decls) > 0 {
+			kept = append(kept, graph.OutlineGroup{File: group.File, Decls: decls})
+		}
+	}
+	return kept, shown, total
+}
