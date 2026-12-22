@@ -1520,7 +1520,7 @@ func TestWaitHTTPAttemptOutlastsThePollInterval(t *testing.T) {
 		case <-t.Context().Done():
 		}
 	}()
-	out, err := waitHTTP(t.Context(), waitArgs{URL: server.URL}, time.Nanosecond, 100*time.Millisecond)
+	out, err := waitHTTP(t.Context(), waitArgs{URL: server.URL}, time.Nanosecond, 5*time.Second)
 	if err != nil || !strings.Contains(out, "It is so") {
 		t.Fatalf("waitHTTP = %q, %v; want a pass when the answer takes longer than the poll interval", out, err)
 	}

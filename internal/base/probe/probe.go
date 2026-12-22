@@ -35,7 +35,10 @@ func ValidateURL(raw string) error {
 		return ErrURL
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" {
+	if err != nil {
+		return err
+	}
+	if parsed.Hostname() == "" {
 		return ErrURLHost
 	}
 	return nil

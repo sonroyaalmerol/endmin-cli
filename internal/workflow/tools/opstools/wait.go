@@ -163,13 +163,17 @@ func untilText(want manifests.Wanted) string {
 	return "ready"
 }
 
+func waitAttempt(every time.Duration) time.Duration {
+	return max(attemptTimeout, every)
+}
+
 func waitForURL(ctx context.Context, url string, args waitArgs, limit time.Duration, status *status) (adapter.ToolResult, error) {
 	if err := probe.ValidateURL(url); err != nil {
 		return toolkit.Fail("%v", err), nil
 	}
 	every := seconds(args.EverySeconds, pollEvery)
 	return waitOn(ctx, url, limit, every, status, func(attemptCtx context.Context) (string, bool, error) {
-		return probe.HTTP(attemptCtx, probe.HTTPCheck{URL: url, Status: args.Status, Contains: args.Contains, Timeout: attemptTimeout})
+		return probe.HTTP(attemptCtx, probe.HTTPCheck{URL: url, Status: args.Status, Contains: args.Contains, Timeout: waitAttempt(every)})
 	})
 }
 
@@ -179,7 +183,7 @@ func waitForTCP(ctx context.Context, addr string, args waitArgs, limit time.Dura
 	}
 	every := seconds(args.EverySeconds, pollEvery)
 	return waitOn(ctx, "tcp "+addr, limit, every, status, func(attemptCtx context.Context) (string, bool, error) {
-		return probe.TCP(attemptCtx, addr, attemptTimeout)
+		return probe.TCP(attemptCtx, addr, waitAttempt(every))
 	})
 }
 

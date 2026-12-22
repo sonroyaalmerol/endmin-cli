@@ -279,6 +279,19 @@ func TestValidateURLRejectsTargetsWithoutAnHTTPHost(t *testing.T) {
 	}
 }
 
+func TestValidateURLRejectsAHostWithoutAName(t *testing.T) {
+	if err := probe.ValidateURL("http://:80"); !errors.Is(err, probe.ErrURLHost) {
+		t.Fatalf("ValidateURL = %v, want ErrURLHost", err)
+	}
+}
+
+func TestValidateURLReportsAMalformedURL(t *testing.T) {
+	err := probe.ValidateURL("http://localhost:notaport")
+	if err == nil || errors.Is(err, probe.ErrURLHost) {
+		t.Fatalf("ValidateURL = %v, want the URL parse error", err)
+	}
+}
+
 func TestValidateURLAcceptsHTTPAndHTTPS(t *testing.T) {
 	for _, raw := range []string{"http://127.0.0.1:8080/health", "https://example.test/ready"} {
 		if err := probe.ValidateURL(raw); err != nil {

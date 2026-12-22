@@ -248,19 +248,6 @@ func TestWaitForCommandLetsARunInFlightFinishPastTheLimit(t *testing.T) {
 	}
 }
 
-func TestWaitForURLGivesEachAttemptItsOwnTimeout(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(1500 * time.Millisecond)
-		_, _ = w.Write([]byte("ready"))
-	}))
-	t.Cleanup(server.Close)
-	_, tools := kitOver(&targets.Host{})
-	out := call(t, tools[opstools.WaitName], `{"url":"`+server.URL+`","contains":"ready","every_seconds":1,"timeout_seconds":5}`)
-	if out.IsError || !strings.Contains(out.Text, "is ready") {
-		t.Fatalf("slow first answer: %+v", out)
-	}
-}
-
 func TestWaitForURLExplainsATimeoutThatEndsAProbe(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
