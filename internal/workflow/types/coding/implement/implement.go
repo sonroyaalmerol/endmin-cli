@@ -25,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -57,6 +58,7 @@ var (
 	implementerQuotaRe         = regexp.MustCompile(`(?i)\b(?:402|429|quota|rate[- ]limit|insufficient balance|resource[_ -]exhausted)\b`)
 	implementerOverloadRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded\b|\boverload\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b`)
 	implementerOverloadBackoff = []time.Duration{overloadRetryFirst, overloadRetryNext}
+	errImplementerCommit       = errors.New("implementer must not run git commit; leave changes uncommitted so endmin can review and commit them")
 )
 
 type Config struct {
@@ -242,7 +244,7 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 		Mount:         in.Mount,
 		Tools:         tools,
 		Builtins:      ImplementerBuiltins,
-		Gate:          toolloop.AllowAll,
+		Gate:          implementerGate,
 		Watch:         cfg.Watch,
 		Env:           cfg.Env,
 		ShellGuard:    cfg.ModelConfig().ShellGuardConfig().Mode,
@@ -539,6 +541,64 @@ func (g *projectChecked) problem() error {
 	return errors.New(uncheckedText)
 }
 
+func implementerGate(_ context.Context, call llm.ToolCall) error {
+	if call.Name != toolloop.BashToolName && call.Name != toolloop.BackgroundToolName {
+		return nil
+	}
+	var input struct {
+		Action  string `json:"action"`
+		Command string `json:"command"`
+	}
+	if json.Unmarshal([]byte(call.Arguments), &input) != nil {
+		return nil
+	}
+	if call.Name == toolloop.BackgroundToolName && input.Action != toolloop.BackgroundStart {
+		return nil
+	}
+	script, err := shell.Parse(shell.Sh, input.Command)
+	if err != nil {
+		return nil
+	}
+	for _, c := range script.Calls {
+		if !strings.EqualFold(filepath.Base(c.Name), "git") {
+			continue
+		}
+		if gitCommitsCurrentRepo(c.Args) {
+			return errImplementerCommit
+		}
+	}
+	return nil
+}
+
+func gitCommitsCurrentRepo(args []shell.Word) bool {
+	redirected := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i].Text
+		switch {
+		case arg == "-C":
+			i++
+			if i < len(args) && args[i].Text != "" && args[i].Text != "." {
+				redirected = true
+			}
+		case slices.Contains([]string{"-c", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path"}, arg):
+			i++
+		case arg == "--git-dir" || strings.HasPrefix(arg, "--git-dir="):
+			redirected = true
+			if arg == "--git-dir" {
+				i++
+			}
+		case strings.HasPrefix(arg, "-C") && len(arg) > 2:
+			if arg[2:] != "." {
+				redirected = true
+			}
+		case strings.HasPrefix(arg, "-"):
+		default:
+			return arg == "commit" && !redirected
+		}
+	}
+	return false
+}
+
 func shellApproval(ask guard.Asker) guard.Approval {
 	if ask == nil {
 		return nil
@@ -556,7 +616,7 @@ func TailRunes(text string, n int) string {
 
 const (
 	implementerPromptRole            = "You are the implementation worker for an autonomous coding workflow. A separate reviewer worker assesses each pass."
-	implementerPromptRules           = "Implement only the scope assigned in the Orchestrator instructions for this pass: edit files, then run the checks that scope names and fix failures you caused. The attached plan is context only: leave unassigned plan steps untouched. Follow the repository's conventions. Do not commit, push, or switch branches unless the task says so. Do not touch unrelated files or revert changes you did not make. Bash already runs in the workspace root, so never prefix a command with cd. Use the project’s native test and benchmark commands. Use bash for benchmarks and profiling, preserving the samples and units. Use " + toolloop.ProjectCheckToolName + " for supported checks. List targets with kind list and select the relevant runner in mixed workspaces. Let the host handle missing runners. Do not read a file again after " + toolloop.EditFileToolName + ": the diff it returns is the change. " + TestUsefulnessRule + " " + TestWritingRule
+	implementerPromptRules           = "Implement only the scope assigned in the Orchestrator instructions for this pass: edit files, then run the checks that scope names and fix failures you caused. The attached plan is context only: leave unassigned plan steps untouched. Follow the repository's conventions. Never commit, push, or switch branches; endmin commits finished runs. Do not touch unrelated files or revert changes you did not make. Bash already runs in the workspace root, so never prefix a command with cd. Use the project’s native test and benchmark commands. Use bash for benchmarks and profiling, preserving the samples and units. Use " + toolloop.ProjectCheckToolName + " for supported checks. List targets with kind list and select the relevant runner in mixed workspaces. Let the host handle missing runners. Do not read a file again after " + toolloop.EditFileToolName + ": the diff it returns is the change. " + TestUsefulnessRule + " " + TestWritingRule
 	implementerPromptTaskFmt         = "Task:\n%s"
 	implementerPromptPlanFmt         = "Plan (context only; implement only the step or fix assigned in Orchestrator instructions below):\n%s"
 	implementerPromptInstructionsFmt = "Orchestrator instructions (these take precedence for this pass):\n%s"

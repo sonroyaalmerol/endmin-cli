@@ -192,6 +192,19 @@ func TestACPImplementerPassesAddDirsToWorker(t *testing.T) {
 	}
 }
 
+func TestImplementerRunRefusesGitCommitThroughBash(t *testing.T) {
+	root := t.TempDir()
+	_, results, _ := runAddDirsImplementer(t, root, nil, func(index int) string {
+		if index == 0 {
+			return testkit.LLMToolCall("call_bash", toolloop.BashToolName, `{"command":"git commit -m \"msg\""}`)
+		}
+		return testkit.LLMSubmit("## Changes\nnone\n\n## Checks\nnone\n", "done")
+	})
+	if !strings.Contains(results, "implementer must not run git commit") {
+		t.Fatalf("tool results = %q, want the git commit refusal so the run cannot commit", results)
+	}
+}
+
 func TestImplementerPromptOmitsAdditionalDirectoriesWhenNoneConfigured(t *testing.T) {
 	root := t.TempDir()
 	result, _, prompts := runAddDirsImplementer(t, root, nil, func(int) string {

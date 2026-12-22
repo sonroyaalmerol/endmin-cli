@@ -1,9 +1,12 @@
 package implement
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 )
 
@@ -96,6 +99,69 @@ func TestABashCheckStartedBeforeAnEditCannotClearTheGate(t *testing.T) {
 	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, ID: "b1", Name: toolloop.BashToolName, Text: "ok\nexit code: 0"})
 	if g.problem() == nil {
 		t.Fatal("a bash check started before an edit cleared the gate")
+	}
+}
+
+func bashCommandCall(t *testing.T, command string) llm.ToolCall {
+	t.Helper()
+	args, err := json.Marshal(struct {
+		Command string `json:"command"`
+	}{command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return llm.ToolCall{Name: toolloop.BashToolName, Arguments: string(args)}
+}
+
+func TestImplementerGateRefusesGitCommitInTheCurrentRepository(t *testing.T) {
+	for _, command := range []string{`git commit -m "msg"`, `git add -A && git commit -m "msg"`, `git -c user.name=t commit -m "msg"`, `git -C . commit -m "msg"`, `git -C "" commit -m "msg"`} {
+		if err := implementerGate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+			t.Errorf("%q = %v, want errImplementerCommit so endmin can review and commit the changes", command, err)
+		}
+	}
+}
+
+func TestImplementerGateRefusesGitCommitInBackground(t *testing.T) {
+	args, err := json.Marshal(struct {
+		Action  string `json:"action"`
+		Command string `json:"command"`
+	}{toolloop.BackgroundStart, `git commit -m "msg"`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := llm.ToolCall{Name: toolloop.BackgroundToolName, Arguments: string(args)}
+	if err := implementerGate(t.Context(), call); err != errImplementerCommit {
+		t.Errorf("background git commit = %v, want errImplementerCommit so background cannot bypass the gate", err)
+	}
+}
+
+func TestImplementerGateAllowsGitCommitInAnotherRepository(t *testing.T) {
+	for _, command := range []string{`git -C /tmp/other commit -m "msg"`, `git --git-dir /tmp/other/.git commit -m "msg"`} {
+		if err := implementerGate(t.Context(), bashCommandCall(t, command)); err != nil {
+			t.Errorf("%q = %v, want nil because it does not commit in the workspace repository", command, err)
+		}
+	}
+}
+
+func TestImplementerGateAllowsOtherBashCommandsAndTools(t *testing.T) {
+	for _, command := range []string{"git status", "go test ./..."} {
+		if err := implementerGate(t.Context(), bashCommandCall(t, command)); err != nil {
+			t.Errorf("bash %q = %v, want nil", command, err)
+		}
+	}
+	call := llm.ToolCall{Name: toolloop.EditFileToolName, Arguments: `{"path":"a.go","old":"x","new":"y"}`}
+	if err := implementerGate(t.Context(), call); err != nil {
+		t.Errorf("edit_file = %v, want nil for a non-bash tool", err)
+	}
+}
+
+func TestImplementerPromptForbidsCommits(t *testing.T) {
+	prompt := ImplementerPrompt("task", "plan", "instructions")
+	if strings.Contains(prompt, "unless the task says so") {
+		t.Fatal("ImplementerPrompt allows commits when the task says so, want commits always refused")
+	}
+	if !strings.Contains(prompt, "Never commit, push, or switch branches; endmin commits finished runs.") {
+		t.Fatal("ImplementerPrompt does not say that endmin commits finished runs, want the commit refusal")
 	}
 }
 
