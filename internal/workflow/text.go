@@ -41,7 +41,7 @@ const (
 	ErrScoutStalled          = "A scout report or failure repeated in this Research pass. Stop dispatching; write the Research handoff from the evidence you have, naming any gap instead of dispatching another scout."
 	ImplementBudgetFmt       = "\n\nImplementation passes used: %d."
 	ErrRefineCapFmt          = "refine_worker stopped: %s. The change has been refined; verify the tree and end Execute."
-	ErrImplementCapFmt       = "implement_worker stopped: %s. Stop dispatching; verify the tree and end Execute, answering any open review findings under ## Deviations for done, or using blocked with evidence if not converged."
+	ErrImplementCapFmt       = "Stopped: %s. Stop dispatching; verify the tree and end Execute, answering any open review findings under ## Deviations for done, or using blocked with evidence if not converged."
 	ErrImplementWorkerStage  = "The implementation worker runs only in Execute."
 	ErrExecuteDirectWrite    = "In Execute you orchestrate: send code changes to implement_worker with precise instructions, then verify. You may write only the run's notes such as execution.md."
 	ErrPreExecuteToolBlocked = "That tool is not available before Execute"

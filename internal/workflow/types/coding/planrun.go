@@ -25,6 +25,11 @@ const (
 	passWaiting
 )
 
+func (e *Engine) implementStalled(runID string) bool {
+	saved, err := e.store.ReadState(runID)
+	return err == nil && implementExhausted(saved)
+}
+
 func (e *Engine) passVerdict(runID string) (passVerdict, string) {
 	saved, err := e.store.ReadState(runID)
 	switch {
@@ -57,6 +62,9 @@ func (e *Engine) implementPlan(ctx context.Context, p PlanParams, onUpdate adapt
 			return adapter.ToolResult{}, err
 		}
 		if stop != "" {
+			if e.implementStalled(p.RunID) {
+				return adapter.ToolResult{Text: planSummary(done) + fmt.Sprintf(PlanStalledFmt, n, len(steps), stop)}, nil
+			}
 			text := planSummary(done) + fmt.Sprintf(PlanStoppedFmt, n, len(steps), stop)
 			if n < len(steps) {
 				text += fmt.Sprintf(PlanGoOnFmt, n+1)

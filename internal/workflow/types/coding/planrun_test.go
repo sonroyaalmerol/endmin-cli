@@ -96,6 +96,31 @@ func TestImplementPlanStopsAtAStepItCannotSettle(t *testing.T) {
 	if !strings.Contains(again.Text, "Stopped at step 3 of 3") || strings.Contains(again.Text, "Step 3 of 3 approved") {
 		t.Fatalf("resumed result = %s, want the stalled stage to refuse step 3", again.Text)
 	}
+	if strings.Contains(again.Text, "implement_worker") || strings.Contains(again.Text, "implement_plan") {
+		t.Fatalf("resumed result = %s, want no tool instructions once the implementer stalled", again.Text)
+	}
+}
+
+func TestImplementPassesOutsideAGitRepositoryNeverStall(t *testing.T) {
+	findings := []string{"alpha missing", "beta missing"}
+	pass := 0
+	e, id, _ := planEnv(t, threeSteps, func(string) (string, string) {
+		finding := findings[pass]
+		pass++
+		return "changes", finding
+	})
+	must(t, os.RemoveAll(filepath.Join(e.project, ".git")))
+	for range 2 {
+		allowedToolCall(t, e, "implement_worker", nil, id)
+		res, err := e.execute("implement_worker", `{"prompt":"Implement step 1 of 3"}`)
+		must(t, err)
+		if res.IsError {
+			t.Fatalf("implement pass = %+v, want a completed pass", res)
+		}
+	}
+	if state := e.readState(id); state.ImplementCalls != 2 || state.Stalled != "" {
+		t.Fatalf("calls=%d stalled=%q, want two passes and no stall outside a Git repository", state.ImplementCalls, state.Stalled)
+	}
 }
 
 func TestImplementPlanFromSkipsEarlierSteps(t *testing.T) {

@@ -318,20 +318,21 @@ func (e *Engine) recordImplementResult(ctx context.Context, id, prompt string, c
 	failed := callErr != nil || res.IsError
 	verdict, findings := e.passVerdict(id)
 	tree := e.treeKey(ctx, id, changed)
+	tracked := e.inRepository(ctx)
 	st, err := e.store.UpdateState(id, func(s *workflow.State) {
 		s.NoImplementer = callErr == nil && res.Details[DetailNoModel] == true
 		if kind == passRefine {
 			if failed {
-				if !addTrail(s, trailRefineOpen, progress.Key(trailRefineOpen, tree)) && s.RefineStalled == "" {
+				if !addTrail(s, trailRefineOpen, progress.Key(trailRefineOpen, tree)) && tracked && s.RefineStalled == "" {
 					s.RefineStalled = stalledTree
 				}
 				return
 			}
 			fresh := addTrail(s, "refine", progress.Key(tree))
-			if len(changed) == 0 && s.RefineStalled == "" {
+			if len(changed) == 0 && tracked && s.RefineStalled == "" {
 				s.RefineStalled = stalledTree
 			}
-			if !fresh && s.RefineStalled == "" {
+			if !fresh && tracked && s.RefineStalled == "" {
 				s.RefineStalled = stalledRefine
 			}
 			return
@@ -342,7 +343,7 @@ func (e *Engine) recordImplementResult(ctx context.Context, id, prompt string, c
 			}
 			return
 		}
-		if !addTrail(s, trailOpen, progress.Key(trailOpen, tree)) && s.Stalled == "" {
+		if !addTrail(s, trailOpen, progress.Key(trailOpen, tree)) && tracked && s.Stalled == "" {
 			s.Stalled = stalledTree
 		}
 		if !failed && verdict == passChanges {
