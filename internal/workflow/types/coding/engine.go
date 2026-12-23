@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
@@ -81,7 +83,8 @@ type Config struct {
 	Registry *agent.BackendRegistry
 	// Metrics receives the token, tool and failover events of every worker;
 	// nil discards them.
-	Metrics metrics.Recorder
+	Metrics        metrics.Recorder
+	TracerProvider trace.TracerProvider
 	// Finish hands a run that is over back to home; see adapter.Deps.
 	Finish func(adapter.Finished)
 }
@@ -180,7 +183,7 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		Runner:   runner,
 		Doer:     doer,
 		Store:    workflow.New(agentDir, Contracts()),
-		Config:   WorkerConfig{Ask: asker(host), Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Watch: cfg.Watch, Browser: web, Look: look, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory, Metrics: cfg.Metrics},
+		Config:   WorkerConfig{Ask: asker(host), Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Watch: cfg.Watch, Browser: web, Look: look, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory, Metrics: cfg.Metrics, TracerProvider: cfg.TracerProvider},
 		Agy:      NewAgyCatalog(runner),
 		Loop:     NewReviewLoop(),
 		Monitor:  worker.NewMonitor(host, agentDir).Guided(cfg.Guide, Name),

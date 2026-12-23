@@ -14,6 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
@@ -281,6 +285,127 @@ func TestRunImplementerLoopsInProcess(t *testing.T) {
 	runner.Reset()
 	if _, err := coding.RunImplementer(context.Background(), runner, coding.WorkerConfig{}, e.client(), input); !errors.Is(err, worker.ErrNoAgentLoop) || len(runner.Calls()) != 0 {
 		t.Fatalf("err = %v after %d commands, want ErrNoAgentLoop and none", err, len(runner.Calls()))
+	}
+}
+
+func stageSpanExporter(t *testing.T) (*sdktrace.TracerProvider, *tracetest.InMemoryExporter) {
+	t.Helper()
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	return tp, exporter
+}
+
+func findStageSpan(t *testing.T, exporter *tracetest.InMemoryExporter, name string) tracetest.SpanStub {
+	t.Helper()
+	spans := exporter.GetSpans()
+	for _, span := range spans {
+		if span.Name == name {
+			return span
+		}
+	}
+	names := make([]string, 0, len(spans))
+	for _, span := range spans {
+		names = append(names, span.Name)
+	}
+	t.Fatalf("no span named %q exported; got %v", name, names)
+	return tracetest.SpanStub{}
+}
+
+func stageSpanAttribute(t *testing.T, span tracetest.SpanStub, key string) string {
+	t.Helper()
+	for _, attr := range span.Attributes {
+		if string(attr.Key) == key {
+			return attr.Value.AsString()
+		}
+	}
+	t.Fatalf("span %q has no attribute %q", span.Name, key)
+	return ""
+}
+
+func TestImplementerEmitsStageSpan(t *testing.T) {
+	e := workerNewEnv(t)
+	tp, exporter := stageSpanExporter(t)
+	if _, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{TracerProvider: tp}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: e.repo, Feed: quietFeed("zai/glm-5.4")}); err != nil {
+		t.Fatal(err)
+	}
+	span := findStageSpan(t, exporter, "endmin.stage "+string(spec.StageImplement))
+	if got := stageSpanAttribute(t, span, "endmin.role"); got != spec.Implementer.String() {
+		t.Fatalf("implementer span endmin.role = %q, want %q", got, spec.Implementer.String())
+	}
+}
+
+func TestImplementerFailureEmitsErrorSpan(t *testing.T) {
+	e := workerNewEnv(t)
+	tp, exporter := stageSpanExporter(t)
+	e.set(func() { e.llmStatus = http.StatusUnauthorized })
+	if _, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{TracerProvider: tp}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: e.repo, Feed: quietFeed("zai/glm-5.4")}); err == nil {
+		t.Fatal("RunImplementer err = nil, want loop failure")
+	}
+	span := findStageSpan(t, exporter, "endmin.stage "+string(spec.StageImplement))
+	if span.Status.Code != codes.Error {
+		t.Fatalf("failed implementer span status = %v, want %v", span.Status.Code, codes.Error)
+	}
+}
+
+func TestScoutEmitsStageSpan(t *testing.T) {
+	e := workerNewEnv(t)
+	tp, exporter := stageSpanExporter(t)
+	if _, _, err := coding.RunScout(context.Background(), e.runner, coding.WorkerConfig{TracerProvider: tp}, coding.ScoutParams{
+		Client: e.client(),
+		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Task:   "task",
+		Cwd:    e.repo,
+		Feed:   quietFeed("zai/glm-5.3-flash"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	span := findStageSpan(t, exporter, "endmin.stage "+string(spec.StageDiscover))
+	if got := stageSpanAttribute(t, span, "endmin.role"); got != spec.Scout.String() {
+		t.Fatalf("scout span endmin.role = %q, want %q", got, spec.Scout.String())
+	}
+}
+
+func TestScoutFailureEmitsErrorSpan(t *testing.T) {
+	e := workerNewEnv(t)
+	tp, exporter := stageSpanExporter(t)
+	e.set(func() { e.llmStatus = http.StatusUnauthorized })
+	result, _, err := coding.RunScout(context.Background(), e.runner, coding.WorkerConfig{TracerProvider: tp}, coding.ScoutParams{
+		Client: e.client(),
+		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Task:   "task",
+		Cwd:    e.repo,
+		Feed:   quietFeed("zai/glm-5.3-flash"),
+	})
+	if err != nil {
+		t.Fatalf("RunScout err = %v, want nil", err)
+	}
+	if result.Code == 0 {
+		t.Fatalf("RunScout result = %+v, want non-zero code", result)
+	}
+	span := findStageSpan(t, exporter, "endmin.stage "+string(spec.StageDiscover))
+	if span.Status.Code != codes.Error {
+		t.Fatalf("failed scout span status = %v, want %v", span.Status.Code, codes.Error)
+	}
+}
+
+func TestReviewerEmitsStageSpan(t *testing.T) {
+	e := workerNewEnv(t)
+	tp, exporter := stageSpanExporter(t)
+	if _, _, err := coding.RunScout(context.Background(), e.runner, coding.WorkerConfig{TracerProvider: tp}, coding.ScoutParams{
+		Client: e.client(),
+		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Task:   reviewTask,
+		Cwd:    e.repo,
+		Diff:   workerReviewDiff,
+		Review: true,
+		Feed:   quietFeed("zai/glm-5.3-flash"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	span := findStageSpan(t, exporter, "endmin.stage "+string(spec.StageReview))
+	if got := stageSpanAttribute(t, span, "endmin.role"); got != spec.Reviewer.String() {
+		t.Fatalf("reviewer span endmin.role = %q, want %q", got, spec.Reviewer.String())
 	}
 }
 

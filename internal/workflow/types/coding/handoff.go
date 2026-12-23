@@ -527,7 +527,7 @@ func lent(deps adapter.Deps) adapter.Tool {
 			Config: WorkerConfig{
 				Models: deps.Models, Secrets: deps.Secrets, ToModel: deps.ToModel, AgentLoop: deps.AgentLoop,
 				Watch: deps.Watch, Env: deps.Env, Registry: deps.Registry, Memory: deps.Memory, Ask: asker(deps.Host),
-				Metrics: deps.Metrics,
+				Metrics: deps.Metrics, TracerProvider: deps.TracerProvider,
 			},
 		})
 		return adapter.Tool{

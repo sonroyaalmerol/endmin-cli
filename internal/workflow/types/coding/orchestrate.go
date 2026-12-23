@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -1030,12 +1031,22 @@ type ScoutParams struct {
 	reviewFiles map[string]string
 }
 
-func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, params ScoutParams) (adapter.Result, *spec.StageOutput, error) {
+func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, params ScoutParams) (res adapter.Result, out *spec.StageOutput, err error) {
 	cwd := discoveryRoot(ctx, runner, params.Cwd)
 	stage, systemPrompt := spec.StageDiscover, ScoutSystemPrompt
+	role := spec.Scout
 	if params.Review {
 		stage, systemPrompt = spec.StageReview, ReviewerSystemPrompt
+		role = spec.Reviewer
 	}
+	ctx, span := otelmetrics.StartStageSpan(ctx, cfg.TracerProvider, "", string(stage), role.String())
+	var spanErr error
+	defer func() {
+		if spanErr == nil {
+			spanErr = err
+		}
+		otelmetrics.EndSpan(span, spanErr)
+	}()
 	if _, ok := spec.LookupSchema(stage); !ok {
 		return adapter.Result{}, nil, fmt.Errorf("%w: %s", toolloop.ErrUnknownStage, stage)
 	}
@@ -1076,6 +1087,7 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 	}
 	output, err := worker.RunLoop(ctx, cfg.AgentLoop, params.Feed, loop)
 	if err != nil {
+		spanErr = err
 		result := adapter.Result{Code: 1, Stderr: err.Error()}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			result.Killed = true

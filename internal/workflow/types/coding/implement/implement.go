@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
@@ -21,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
@@ -62,18 +65,19 @@ var (
 )
 
 type Config struct {
-	Models    func() spec.ModelConfig
-	Secrets   llm.SecretSource
-	ToModel   *modelio.Gate
-	AgentLoop adapter.AgentLoop
-	Watch     func(ctx context.Context, tool string, args json.RawMessage) (done func())
-	Browser   *browser.Browser
-	Env       []string
-	Registry  *agent.BackendRegistry
-	Ask       guard.Asker
-	Look      *frontend.Look
-	Memory    *memory.Store
-	Metrics   metrics.Recorder
+	Models         func() spec.ModelConfig
+	Secrets        llm.SecretSource
+	ToModel        *modelio.Gate
+	AgentLoop      adapter.AgentLoop
+	Watch          func(ctx context.Context, tool string, args json.RawMessage) (done func())
+	Browser        *browser.Browser
+	Env            []string
+	Registry       *agent.BackendRegistry
+	Ask            guard.Asker
+	Look           *frontend.Look
+	Memory         *memory.Store
+	Metrics        metrics.Recorder
+	TracerProvider trace.TracerProvider
 }
 
 func (c Config) ModelConfig() spec.ModelConfig {
@@ -218,7 +222,7 @@ func waitImplementerRetry(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref spec.ModelRef, in ImplementInput) (ImplementResult, error) {
+func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref spec.ModelRef, in ImplementInput) (result ImplementResult, err error) {
 	if client == nil {
 		return ImplementResult{}, toolloop.ErrNoClient
 	}
@@ -282,6 +286,8 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 		}
 		return own.Check()
 	}
+	ctx, span := otelmetrics.StartStageSpan(ctx, cfg.TracerProvider, "", string(loop.Stage), spec.Implementer.String())
+	defer func() { otelmetrics.EndSpan(span, err) }()
 	output, err := worker.RunLoop(ctx, cfg.AgentLoop, in.Feed, loop)
 	if err != nil {
 		return ImplementResult{Edits: edits, Text: strings.TrimSpace(output.Markdown), Error: err.Error()}, err
