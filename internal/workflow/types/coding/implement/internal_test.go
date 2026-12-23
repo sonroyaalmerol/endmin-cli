@@ -3,6 +3,8 @@ package implement
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -113,9 +115,56 @@ func bashCommandCall(t *testing.T, command string) llm.ToolCall {
 	return llm.ToolCall{Name: toolloop.BashToolName, Arguments: string(args)}
 }
 
+func repoDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestImplementerGateRefusesGitCommitInTheCurrentRepository(t *testing.T) {
-	for _, command := range []string{`git commit -m "msg"`, `git add -A && git commit -m "msg"`, `git -c user.name=t commit -m "msg"`, `git -C . commit -m "msg"`, `git -C "" commit -m "msg"`} {
-		if err := implementerGate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+	workspace := repoDir(t)
+	other := repoDir(t)
+	gate := implementerGate(workspace, nil)
+	commands := []string{
+		`git commit -m "msg"`,
+		`git add -A && git commit -m "msg"`,
+		`git -c user.name=t commit -m "msg"`,
+		`git -C . commit -m "msg"`,
+		`git -C "" commit -m "msg"`,
+		`git -C ` + workspace + ` commit -m "msg"`,
+		`git --git-dir=.git commit -m "msg"`,
+		`git --work-tree=` + other + ` commit -m "msg"`,
+		`git commit-tree HEAD^{tree} -m "msg"`,
+		`git -c alias.co=commit co`,
+		`git -c 'alias.co=!status' co`,
+		`sh -c 'git commit -m "msg"'`,
+		`bash -c 'git commit -m "msg"'`,
+		`env git commit -m "msg"`,
+		`env -S 'git commit -m "msg"'`,
+		`env -S 'FOO=bar git commit -m "msg"'`,
+		`env -S git commit -m "msg"`,
+		`env GIT_AUTHOR_NAME=x timeout 5 git commit -m "msg"`,
+		`env GIT_AUTHOR_NAME=x sh -c 'git commit -m m'`,
+		`env -S 'git "commit" -m m'`,
+		`env -S 'sh -c "git commit"'`,
+		`env -u git GIT_PAGER=cat git commit -m "msg"`,
+		`GIT_DIR=` + other + `/.git git -C ` + other + ` commit -m "msg"`,
+		`export GIT_DIR=` + other + `/.git; git -C ` + other + ` commit -m "msg"`,
+		`env GIT_DIR=` + other + `/.git git -C ` + other + ` commit -m "msg"`,
+		`GIT_WORK_TREE=` + other + ` git -C ` + other + ` commit -m "msg"`,
+		`git --git-dir=$PWD/.git commit -m "msg"`,
+		`git --git-dir ~/ws/.git commit -m "msg"`,
+		`git -C "$DIR" commit -m "msg"`,
+		`git --git-dir="$DIR" commit -m "msg"`,
+		`git -C ` + t.TempDir() + ` commit -m "msg"`,
+		`git --git-dir ` + other + `/missing commit -m "msg"`,
+		`git commit -m "msg`,
+	}
+	for _, command := range commands {
+		if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
 			t.Errorf("%q = %v, want errImplementerCommit so endmin can review and commit the changes", command, err)
 		}
 	}
@@ -130,27 +179,133 @@ func TestImplementerGateRefusesGitCommitInBackground(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := llm.ToolCall{Name: toolloop.BackgroundToolName, Arguments: string(args)}
-	if err := implementerGate(t.Context(), call); err != errImplementerCommit {
+	gate := implementerGate(repoDir(t), nil)
+	if err := gate(t.Context(), call); err != errImplementerCommit {
 		t.Errorf("background git commit = %v, want errImplementerCommit so background cannot bypass the gate", err)
 	}
 }
 
+func TestImplementerGateRefusesGitCommitWhenTargetRepoSharesWorkspaceOrAddDir(t *testing.T) {
+	workspace := repoDir(t)
+	sub := filepath.Join(workspace, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	addDir := repoDir(t)
+	gate := implementerGate(sub, []string{addDir})
+	commands := []string{
+		`git -C .. commit -m "msg"`,
+		`git --git-dir=.git -C .. commit -m "msg"`,
+		`git -C ` + workspace + ` commit -m "msg"`,
+		`git -C ` + addDir + ` commit -m "msg"`,
+		`git --git-dir ` + addDir + `/.git commit -m "msg"`,
+	}
+	for _, command := range commands {
+		if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+			t.Errorf("%q = %v, want errImplementerCommit because the target is the workspace or an additional directory repository", command, err)
+		}
+	}
+}
+
+func TestImplementerGateRefusesGitCommitThroughALinkedWorktreeGitDir(t *testing.T) {
+	main := repoDir(t)
+	admin := filepath.Join(main, ".git", "worktrees", "wt")
+	if err := os.MkdirAll(admin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(admin, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worktree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+admin+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := implementerGate(worktree, nil)
+	commands := []string{
+		`git --git-dir ` + admin + ` commit -m "msg"`,
+		`git -C ` + main + ` commit -m "msg"`,
+	}
+	for _, command := range commands {
+		if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+			t.Errorf("%q = %v, want errImplementerCommit because the linked worktree and main repository share one repository", command, err)
+		}
+	}
+}
+
+func TestImplementerGateRefusesEnvWrappedCommit(t *testing.T) {
+	workspace := repoDir(t)
+	other := repoDir(t)
+	gate := implementerGate(workspace, nil)
+	commands := []string{
+		`env GIT_PAGER=cat sh -c 'git -c user.name=t commit -m m'`,
+		`env GIT_PAGER=cat sh -c "git commit -m $MSG"`,
+		`env GIT_PAGER=cat sh -c 'git commit -m m' git`,
+		`env -S '-i git commit -m m'`,
+		`env -S 'timeout 5' git commit -m m`,
+		`env -vS 'git commit -m m'`,
+		`/usr/bin/env git commit -m m`,
+		`env FOO=bar git -C ` + other + ` commit -m "msg"`,
+		`env -S git -C ` + other + ` commit -m "msg"`,
+	}
+	for _, command := range commands {
+		if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+			t.Errorf("%q = %v, want errImplementerCommit because env can reshape the command into a commit", command, err)
+		}
+	}
+}
+
+func TestImplementerGateRefusesGitCommitThroughASymlinkedTarget(t *testing.T) {
+	workspace := repoDir(t)
+	sub := filepath.Join(workspace, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := repoDir(t)
+	link := filepath.Join(other, "link")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Fatal(err)
+	}
+	gate := implementerGate(workspace, nil)
+	commands := []string{
+		`git -C ` + link + ` commit -m "msg"`,
+		`git -C ` + link + `/.. commit -m "msg"`,
+		`git -C ` + link + ` -C .. commit -m "msg"`,
+		`git --git-dir ` + link + `/../.git commit -m "msg"`,
+	}
+	for _, command := range commands {
+		if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+			t.Errorf("%q = %v, want errImplementerCommit because the real path is inside the workspace repository", command, err)
+		}
+	}
+}
+
 func TestImplementerGateAllowsGitCommitInAnotherRepository(t *testing.T) {
-	for _, command := range []string{`git -C /tmp/other commit -m "msg"`, `git --git-dir /tmp/other/.git commit -m "msg"`} {
-		if err := implementerGate(t.Context(), bashCommandCall(t, command)); err != nil {
+	workspace := repoDir(t)
+	other := repoDir(t)
+	gate := implementerGate(workspace, nil)
+	commands := []string{
+		`git -C ` + other + ` commit -m "msg"`,
+		`git --git-dir ` + other + `/.git commit -m "msg"`,
+		`git --git-dir=.git -C ` + other + ` commit -m "msg"`,
+		`sh -c 'git -C ` + other + ` commit -m "msg"'`,
+	}
+	for _, command := range commands {
+		if err := gate(t.Context(), bashCommandCall(t, command)); err != nil {
 			t.Errorf("%q = %v, want nil because it does not commit in the workspace repository", command, err)
 		}
 	}
 }
 
 func TestImplementerGateAllowsOtherBashCommandsAndTools(t *testing.T) {
-	for _, command := range []string{"git status", "go test ./..."} {
-		if err := implementerGate(t.Context(), bashCommandCall(t, command)); err != nil {
+	workspace := repoDir(t)
+	gate := implementerGate(workspace, nil)
+	for _, command := range []string{"git status", "go test ./...", `git -C "$DIR" status`, `git status "unterminated`, `git add .env`} {
+		if err := gate(t.Context(), bashCommandCall(t, command)); err != nil {
 			t.Errorf("bash %q = %v, want nil", command, err)
 		}
 	}
 	call := llm.ToolCall{Name: toolloop.EditFileToolName, Arguments: `{"path":"a.go","old":"x","new":"y"}`}
-	if err := implementerGate(t.Context(), call); err != nil {
+	if err := gate(t.Context(), call); err != nil {
 		t.Errorf("edit_file = %v, want nil for a non-bash tool", err)
 	}
 }

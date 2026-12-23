@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -248,12 +249,11 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 		Mount:         in.Mount,
 		Tools:         tools,
 		Builtins:      ImplementerBuiltins,
-		Gate:          implementerGate,
+		Gate:          implementerGate(in.Cwd, in.AddDirs),
 		Watch:         cfg.Watch,
 		Env:           cfg.Env,
 		ShellGuard:    cfg.ModelConfig().ShellGuardConfig().Mode,
 		ShellApproval: shellApproval(cfg.Ask),
-		MaxTurns:      toolloop.DefaultMaxTurns,
 		Deadline:      cmp.Or(in.Deadline, implementerTimeout),
 		OnEvent: func(event toolloop.LoopEvent) {
 			checked.observe(event)
@@ -547,62 +547,256 @@ func (g *projectChecked) problem() error {
 	return errors.New(uncheckedText)
 }
 
-func implementerGate(_ context.Context, call llm.ToolCall) error {
-	if call.Name != toolloop.BashToolName && call.Name != toolloop.BackgroundToolName {
-		return nil
-	}
-	var input struct {
-		Action  string `json:"action"`
-		Command string `json:"command"`
-	}
-	if json.Unmarshal([]byte(call.Arguments), &input) != nil {
-		return nil
-	}
-	if call.Name == toolloop.BackgroundToolName && input.Action != toolloop.BackgroundStart {
-		return nil
-	}
-	script, err := shell.Parse(shell.Sh, input.Command)
-	if err != nil {
-		return nil
-	}
-	for _, c := range script.Calls {
-		if !strings.EqualFold(filepath.Base(c.Name), "git") {
-			continue
+func implementerGate(cwd string, addDirs []string) toolloop.Gate {
+	base := canonicalDir(cwd)
+	blocked := map[string]bool{}
+	for _, dir := range append([]string{base}, addDirs...) {
+		if identity := repoIdentity(resolvePath(base, dir)); identity != "" {
+			blocked[identity] = true
 		}
-		if gitCommitsCurrentRepo(c.Args) {
+	}
+	return func(_ context.Context, call llm.ToolCall) error {
+		if call.Name != toolloop.BashToolName && call.Name != toolloop.BackgroundToolName {
+			return nil
+		}
+		var input struct {
+			Action  string `json:"action"`
+			Command string `json:"command"`
+		}
+		if json.Unmarshal([]byte(call.Arguments), &input) != nil {
+			return nil
+		}
+		if call.Name == toolloop.BackgroundToolName && input.Action != toolloop.BackgroundStart {
+			return nil
+		}
+		script, err := shell.Parse(shell.Sh, input.Command)
+		if err != nil {
+			if strings.Contains(input.Command, "git") && strings.Contains(input.Command, gitCommitCommand) {
+				return errImplementerCommit
+			}
+			return nil
+		}
+		check := commitChecker{base: base, blocked: blocked, proven: !setsGitDir(input.Command)}
+		if check.scriptCalls(script.Calls) {
 			return errImplementerCommit
 		}
+		if envCommand.MatchString(input.Command) && containsGitCommit(input.Command) {
+			return errImplementerCommit
+		}
+		return nil
 	}
-	return nil
 }
 
-func gitCommitsCurrentRepo(args []shell.Word) bool {
-	redirected := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i].Text
+var envCommand = regexp.MustCompile(`(?i)(^|[\s;&|(\x60'"/])env($|[\s'"])`)
+
+const (
+	gitCommitCommand     = "commit"
+	gitCommitTreeCommand = "commit-tree"
+)
+
+type commitChecker struct {
+	base    string
+	blocked map[string]bool
+	proven  bool
+}
+
+func setsGitDir(command string) bool {
+	return strings.Contains(command, "GIT_DIR=") || strings.Contains(command, "GIT_WORK_TREE=")
+}
+
+func (g commitChecker) scriptCalls(calls []shell.Call) bool {
+	for _, c := range calls {
 		switch {
-		case arg == "-C":
-			i++
-			if i < len(args) && args[i].Text != "" && args[i].Text != "." {
-				redirected = true
+		case strings.EqualFold(filepath.Base(c.Name), "git"):
+			if g.gitArgs(c.Args) {
+				return true
 			}
-		case slices.Contains([]string{"-c", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path"}, arg):
-			i++
-		case arg == "--git-dir" || strings.HasPrefix(arg, "--git-dir="):
-			redirected = true
-			if arg == "--git-dir" {
-				i++
-			}
-		case strings.HasPrefix(arg, "-C") && len(arg) > 2:
-			if arg[2:] != "." {
-				redirected = true
-			}
-		case strings.HasPrefix(arg, "-"):
-		default:
-			return arg == "commit" && !redirected
 		}
 	}
 	return false
+}
+
+func containsGitCommit(text string) bool {
+	lowered := strings.ToLower(text)
+	return strings.Contains(lowered, "git") && strings.Contains(lowered, "commit")
+}
+
+func (g commitChecker) gitArgs(args []shell.Word) bool {
+	target := g.base
+	gitDir := ""
+	unproven := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		text := arg.Text
+		switch {
+		case text == "-C":
+			i++
+			if i >= len(args) || args[i].Open || unprovenPath(args[i].Text) {
+				unproven = true
+				continue
+			}
+			target = resolvePath(target, args[i].Text)
+		case strings.HasPrefix(text, "-C") && len(text) > 2:
+			if arg.Open || unprovenPath(text[2:]) {
+				unproven = true
+				continue
+			}
+			target = resolvePath(target, text[2:])
+		case text == "-c" || text == "--config-env":
+			i++
+			if i < len(args) && commitAlias(args[i].Text) {
+				return true
+			}
+		case strings.HasPrefix(text, "-c") && len(text) > 2:
+			if commitAlias(text[2:]) {
+				return true
+			}
+		case text == "--git-dir":
+			i++
+			if i >= len(args) || args[i].Open || unprovenPath(args[i].Text) {
+				unproven = true
+				continue
+			}
+			gitDir = args[i].Text
+		case strings.HasPrefix(text, "--git-dir="):
+			value := strings.TrimPrefix(text, "--git-dir=")
+			if arg.Open || unprovenPath(value) {
+				unproven = true
+				continue
+			}
+			gitDir = value
+		case slices.Contains([]string{"--work-tree", "--namespace", "--super-prefix", "--exec-path"}, text):
+			i++
+		case strings.HasPrefix(text, "-"):
+		default:
+			if arg.Open {
+				return true
+			}
+			if text != gitCommitCommand && text != gitCommitTreeCommand {
+				return false
+			}
+			if !g.proven || unproven {
+				return true
+			}
+			identity := repoIdentity(target)
+			if gitDir != "" {
+				identity = gitDirIdentity(resolvePath(target, gitDir))
+			}
+			return identity == "" || g.blocked[identity]
+		}
+	}
+	return false
+}
+
+func unprovenPath(text string) bool {
+	return strings.Contains(text, "$") || strings.HasPrefix(text, "~")
+}
+
+func commitAlias(value string) bool {
+	name, body, ok := strings.Cut(value, "=")
+	if !ok || !strings.HasPrefix(strings.ToLower(name), "alias.") {
+		return false
+	}
+	return strings.HasPrefix(body, "!") || strings.Contains(strings.ToLower(body), "commit")
+}
+
+func resolvePath(base, path string) string {
+	current := canonicalDir(base)
+	if filepath.IsAbs(path) {
+		volume := filepath.VolumeName(path)
+		current = volume + string(filepath.Separator)
+		path = strings.TrimPrefix(path, volume)
+	}
+	sep := string(filepath.Separator)
+	for _, part := range strings.Split(strings.ReplaceAll(path, "/", sep), sep) {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			current = filepath.Dir(current)
+		default:
+			current = filepath.Join(current, part)
+			if resolved, err := filepath.EvalSymlinks(current); err == nil {
+				current = resolved
+			}
+		}
+	}
+	return current
+}
+
+func canonicalDir(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return dir
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	return abs
+}
+
+func repoIdentity(dir string) string {
+	abs := canonicalDir(dir)
+	if abs == "" {
+		return ""
+	}
+	for {
+		candidate := filepath.Join(abs, ".git")
+		if _, err := os.Stat(candidate); err == nil {
+			return gitCommonDir(candidate)
+		}
+		parent := filepath.Dir(abs)
+		if parent == abs {
+			return ""
+		}
+		abs = parent
+	}
+}
+
+func gitDirIdentity(path string) string {
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	return gitCommonDir(path)
+}
+
+func gitCommonDir(gitDir string) string {
+	if target, ok := readGitDirFile(gitDir); ok {
+		gitDir = target
+	}
+	if raw, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
+		if common := strings.TrimSpace(string(raw)); common != "" {
+			if !filepath.IsAbs(common) {
+				common = filepath.Join(gitDir, common)
+			}
+			gitDir = common
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(gitDir); err == nil {
+		return resolved
+	}
+	return filepath.Clean(gitDir)
+}
+
+func readGitDirFile(path string) (string, bool) {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
+	target, ok := strings.CutPrefix(line, "gitdir:")
+	if !ok {
+		return "", false
+	}
+	target = strings.TrimSpace(target)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	return filepath.Clean(target), true
 }
 
 func shellApproval(ask guard.Asker) guard.Approval {
