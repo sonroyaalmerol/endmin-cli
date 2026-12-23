@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -201,6 +202,55 @@ func TestOtelCoreRunEmitsRunModelAndToolSpans(t *testing.T) {
 	}
 	if got := otelSpanAttribute(t, toolSpans[0], "gen_ai.tool.name").AsString(); got != readTool {
 		t.Fatalf("tool span gen_ai.tool.name = %q, want %q", got, readTool)
+	}
+}
+
+func TestOtelCoreCloseFlushesSpansToOTLPEndpoint(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	var bodies [][]byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		bodies = append(bodies, body)
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("OTEL_SDK_DISABLED", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "")
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+	binDir := testkit.WriteAgyStub(t)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	workspace := testkit.GitRepo(t)
+	fakeHost := testkit.NewACPHost()
+	fakeHost.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	c, _ := newScratchCore(t, WithStarter(fakeHost.Starter()), WithModel("antigravity/next"))
+	run, err := c.StartRun(context.Background(), Task{Text: "hello", Cwd: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.Close(ctx); err != nil {
+		t.Fatalf("Close() error = %v, want nil", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 1 || paths[0] != "/v1/traces" {
+		t.Fatalf("OTLP server received paths %v, want one export to /v1/traces from Close flushing the batch", paths)
+	}
+	if !bytes.Contains(bodies[0], []byte("invoke_agent "+TypeHome)) || !bytes.Contains(bodies[0], []byte(run.ID())) {
+		t.Fatalf("OTLP export body does not contain the run span %q for run %q", "invoke_agent "+TypeHome, run.ID())
 	}
 }
 

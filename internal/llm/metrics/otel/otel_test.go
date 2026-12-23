@@ -3,6 +3,7 @@ package otel
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -144,6 +145,28 @@ func TestRunAndStageSpansCarryOperationAndScopeAttributes(t *testing.T) {
 	}
 	if !reflect.DeepEqual(stageAttrs, wantStage) {
 		t.Fatalf("stage span attributes = %v, want %v", stageAttrs, wantStage)
+	}
+}
+
+func TestEndSpanMarksErrorAndEndsSpan(t *testing.T) {
+	tp, exporter := newTestTracerProvider(t)
+	_, span := StartRunSpan(context.Background(), tp, "run-1", "coding")
+	EndSpan(span, errors.New("boom"))
+
+	ended := findSpan(t, exporter, "invoke_agent coding")
+	if ended.Status.Code != codes.Error || ended.Status.Description != "boom" {
+		t.Fatalf("closed span status = %+v, want codes.Error with description %q", ended.Status, "boom")
+	}
+}
+
+func TestEndSpanEndsSpanWithoutErrorStatus(t *testing.T) {
+	tp, exporter := newTestTracerProvider(t)
+	_, span := StartRunSpan(context.Background(), tp, "run-1", "coding")
+	EndSpan(span, nil)
+
+	ended := findSpan(t, exporter, "invoke_agent coding")
+	if ended.Status.Code != codes.Unset {
+		t.Fatalf("closed span status = %+v, want codes.Unset", ended.Status)
 	}
 }
 
