@@ -74,6 +74,8 @@ func run(args []string) error {
 			return gitCredential(args[1:], os.Stdin, os.Stdout)
 		case "workflow":
 			return cli.Workflow(args[1:])
+		case "history":
+			return cli.History(args[1:])
 		case "config":
 			return cli.Config(context.Background(), args[1:], os.Stdin, os.Stdout)
 		case "memory":
@@ -105,6 +107,7 @@ func usage() error {
        endmin workflow export [--all] [--agent-dir <path>] <run-id> <dir>
        endmin workflow ls [--agent-dir <path>] <vpath>
        endmin workflow cat [--agent-dir <path>] <vpath>
+       endmin history sessions|events|runs|read [--agent-dir <path>]
        endmin config ls|get|set|unset|secret|models|import [--agent-dir <path>]
        endmin memory show|set-instructions|set-rule|consolidate|clear [--agent-dir <path>]
        endmin skills ls|add|rm|update [--agent-dir <path>] [GitHub URL]
