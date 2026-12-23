@@ -2,6 +2,7 @@ package spec
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -434,12 +435,12 @@ func TestLoadFileRejectsInvalidManifests(t *testing.T) {
 		{
 			name:     "when function call",
 			manifest: baseDoc + "do:\n  - decide:\n      switch:\n        - when: outcome == lower(\"done\")\n          then: end\n",
-			want:     "disallowed characters",
+			want:     "undeclared key",
 		},
 		{
 			name:     "when unsupported operator",
 			manifest: baseDoc + "do:\n  - decide:\n      switch:\n        - when: outcome matches \"done\"\n          then: end\n",
-			want:     "must use",
+			want:     "Syntax error",
 		},
 		{
 			name:     "reserved name home",
@@ -624,9 +625,9 @@ func TestEvalWhen(t *testing.T) {
 		{name: "declared variable", expr: `analysis == "ok"`, vars: map[string]string{"analysis": "ok"}, want: true},
 		{name: "missing variable", expr: `analysis == "ok"`, vars: map[string]string{}, wantErr: "unknown key"},
 		{name: "shell rejected", expr: `outcome == "done"; ls`, outcome: "done", wantErr: "disallowed"},
-		{name: "function rejected", expr: `outcome == lower("done")`, outcome: "done", wantErr: "disallowed"},
-		{name: "operator rejected", expr: `outcome matches "done"`, outcome: "done", wantErr: "must use"},
-		{name: "unterminated quote", expr: `outcome == "done`, outcome: "done", wantErr: "unterminated"},
+		{name: "function rejected", expr: `outcome == lower("done")`, outcome: "done", wantErr: "unknown key"},
+		{name: "operator rejected", expr: `outcome matches "done"`, outcome: "done", wantErr: "Syntax error"},
+		{name: "unterminated quote", expr: `outcome == "done`, outcome: "done", wantErr: "Syntax error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -660,8 +661,8 @@ func TestValidateWhen(t *testing.T) {
 		{name: "undeclared key", expr: `other == "done"`, wantErr: "undeclared key"},
 		{name: "empty expression", expr: "  ", wantErr: "empty"},
 		{name: "empty list", expr: `outcome in []`},
-		{name: "unterminated list", expr: `outcome in ["done"`, wantErr: "unterminated"},
-		{name: "missing comma", expr: `outcome in ["done" "advance"]`, wantErr: "commas"},
+		{name: "unterminated list", expr: `outcome in ["done"`, wantErr: "Syntax error"},
+		{name: "missing comma", expr: `outcome in ["done" "advance"]`, wantErr: "Syntax error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -674,6 +675,365 @@ func TestValidateWhen(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("ValidateWhen(%q) error = %v; want substring %q", tt.expr, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateAcceptsCELWhenExpression(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: cel-flow
+do:
+  - prepare:
+      call: endmin:stage
+      with:
+        export:
+          as: status
+  - decide:
+      switch:
+        - when: outcome == "done" && status.startsWith("ok") && size(status) > 2
+          then: end
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected CEL when manifest: %v", err)
+	}
+	if err := Validate(m, dir); err != nil {
+		t.Fatalf("Validate rejected CEL when expression: %v", err)
+	}
+}
+
+func TestValidateRejectsNonBooleanCELWhenExpression(t *testing.T) {
+	data := "document:\n  dsl: 1.0.0\n  name: cel-flow\ndo:\n  - decide:\n      switch:\n        - when: size(outcome)\n          then: end\n"
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest: %v", err)
+	}
+	err = Validate(m, dir)
+	if err == nil {
+		t.Fatal("Validate accepted non-boolean when expression; want error")
+	}
+}
+
+func TestValidateAcceptsInputKeyInWhenExpression(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: input-flow
+input:
+  env: prod
+do:
+  - decide:
+      switch:
+        - when: env == "prod"
+          then: end
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected input when manifest: %v", err)
+	}
+	if err := Validate(m, dir); err != nil {
+		t.Fatalf("Validate rejected input key in when expression: %v", err)
+	}
+}
+
+func TestValidateRejectsWhenReferencingKeyDeclaredByLaterStep(t *testing.T) {
+	data := "document:\n  dsl: 1.0.0\n  name: order-flow\ndo:\n  - decide:\n      switch:\n        - when: status == \"ok\"\n          then: end\n  - prepare:\n      call: endmin:stage\n      with:\n        export:\n          as: status\n"
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest: %v", err)
+	}
+	err = Validate(m, dir)
+	if err == nil {
+		t.Fatal("Validate accepted when expression referring to a later step's export; want error")
+	}
+}
+
+func TestParseApprovalGate(t *testing.T) {
+	tests := []struct {
+		name     string
+		approval string
+		enabled  bool
+		expr     string
+	}{
+		{name: "true", approval: "true", enabled: true},
+		{name: "false", approval: "false", enabled: false},
+		{name: "expression", approval: `'outcome == "done"'`, enabled: true, expr: `outcome == "done"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := "document:\n  dsl: 1.0.0\n  name: approval-flow\ndo:\n  - ship:\n      call: endmin:stage\n      with:\n        approval: " + tt.approval + "\n"
+			m, err := Parse([]byte(data), t.TempDir())
+			if err != nil {
+				t.Fatalf("Parse rejected approval %s: %v", tt.approval, err)
+			}
+			gate := m.Do[0].Call.With.Approval
+			if gate.Enabled != tt.enabled || gate.Expr != tt.expr {
+				t.Fatalf("approval gate = %+v; want Enabled=%v Expr=%q", gate, tt.enabled, tt.expr)
+			}
+		})
+	}
+}
+
+func TestParseRejectsEmptyApprovalExpression(t *testing.T) {
+	data := "document:\n  dsl: 1.0.0\n  name: approval-flow\ndo:\n  - ship:\n      call: endmin:stage\n      with:\n        approval: \"  \"\n"
+	_, err := Parse([]byte(data), t.TempDir())
+	if err == nil {
+		t.Fatal("Parse accepted empty approval expression; want error")
+	}
+}
+
+func TestParseRejectsMappingApproval(t *testing.T) {
+	data := "document:\n  dsl: 1.0.0\n  name: approval-flow\ndo:\n  - ship:\n      call: endmin:stage\n      with:\n        approval:\n          when: outcome == \"done\"\n"
+	_, err := Parse([]byte(data), t.TempDir())
+	if err == nil {
+		t.Fatal("Parse accepted invalid approval gate; want error")
+	}
+}
+
+func TestParseRejectsNumericApproval(t *testing.T) {
+	data := "document:\n  dsl: 1.0.0\n  name: approval-flow\ndo:\n  - ship:\n      call: endmin:stage\n      with:\n        approval: 1\n"
+	_, err := Parse([]byte(data), t.TempDir())
+	if err == nil {
+		t.Fatal("Parse accepted numeric approval gate; want error")
+	}
+}
+
+func TestValidateRejectsApprovalExpressionWithUndeclaredKey(t *testing.T) {
+	data := "document:\n  dsl: 1.0.0\n  name: approval-flow\ndo:\n  - ship:\n      call: endmin:stage\n      with:\n        approval: 'missing == \"ok\"'\n"
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest: %v", err)
+	}
+	err = Validate(m, dir)
+	if err == nil {
+		t.Fatal("Validate accepted approval expression with an undeclared key; want error")
+	}
+}
+
+func TestValidateAcceptsApprovalExpressionWithExportedKey(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: approval-flow
+do:
+  - prepare:
+      call: endmin:stage
+      with:
+        export:
+          as: status
+  - ship:
+      call: endmin:stage
+      with:
+        approval: 'status == "ok"'
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest: %v", err)
+	}
+	if err := Validate(m, dir); err != nil {
+		t.Fatalf("Validate rejected approval expression with exported key: %v", err)
+	}
+}
+
+func TestValidateAcceptsToolRule(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: rule-flow
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools: [write]
+        tool_rules:
+          - tool: write
+            when: outcome == "done"
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected tool rule manifest: %v", err)
+	}
+	if err := Validate(m, dir); err != nil {
+		t.Fatalf("Validate rejected tool rule: %v", err)
+	}
+}
+
+func TestValidateRejectsToolRuleForUnlistedTool(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: rule-flow
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools: [read_file]
+        tool_rules:
+          - tool: write
+            when: outcome == "done"
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest: %v", err)
+	}
+	err = Validate(m, dir)
+	if err == nil {
+		t.Fatal("Validate accepted tool rule for an unlisted tool; want error")
+	}
+}
+
+func TestValidateRejectsToolRuleWithUndeclaredKey(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: rule-flow
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools: [write]
+        tool_rules:
+          - tool: write
+            when: missing == "ok"
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest: %v", err)
+	}
+	err = Validate(m, dir)
+	if err == nil {
+		t.Fatal("Validate accepted tool rule with an undeclared key; want error")
+	}
+}
+
+func TestValidateRejectsToolRuleWithNonBooleanExpression(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: rule-flow
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools: [write]
+        tool_rules:
+          - tool: write
+            when: size(outcome)
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest: %v", err)
+	}
+	err = Validate(m, dir)
+	if err == nil {
+		t.Fatal("Validate accepted non-boolean tool rule expression; want error")
+	}
+}
+
+func TestValidateAcceptsExternalMCPToolsWithPolicy(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: mcp-flow
+mcp:
+  allow_tools:
+    - mcp:github:list_issues
+  allow_read_only:
+    - mcp:github:list_issues
+  bypass_approval:
+    - mcp:github:list_issues
+do:
+  - work:
+      call: endmin:stage
+      with:
+        read_only: true
+        tools:
+          - mcp:github:list_issues
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest with external MCP tools: %v", err)
+	}
+	if err := Validate(m, dir); err != nil {
+		t.Fatalf("Validate rejected external MCP tools with policy: %v", err)
+	}
+	if !slices.Equal(m.MCP.AllowTools, []string{"mcp:github:list_issues"}) {
+		t.Fatalf("mcp.allow_tools = %v; want mcp:github:list_issues", m.MCP.AllowTools)
+	}
+	if !slices.Equal(m.MCP.AllowReadOnly, []string{"mcp:github:list_issues"}) {
+		t.Fatalf("mcp.allow_read_only = %v; want mcp:github:list_issues", m.MCP.AllowReadOnly)
+	}
+	if !slices.Equal(m.MCP.BypassApproval, []string{"mcp:github:list_issues"}) {
+		t.Fatalf("mcp.bypass_approval = %v; want mcp:github:list_issues", m.MCP.BypassApproval)
+	}
+}
+
+func TestValidateRejectsExternalMCPToolOutsideAllowList(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: mcp-flow
+mcp:
+  allow_tools:
+    - mcp:github:list_issues
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - mcp:github:create_issue
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected mcp allow_tools manifest: %v", err)
+	}
+	err = Validate(m, dir)
+	if !errors.Is(err, errMCPToolNotAllowed) {
+		t.Fatalf("Validate error = %v; want errMCPToolNotAllowed for tool outside mcp.allow_tools", err)
+	}
+}
+
+func TestValidateRejectsExternalMCPToolInReadOnlyStepWithoutOptIn(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: mcp-flow
+do:
+  - work:
+      call: endmin:stage
+      with:
+        read_only: true
+        tools:
+          - mcp:github:list_issues
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected read_only mcp manifest: %v", err)
+	}
+	err = Validate(m, dir)
+	if !errors.Is(err, errMCPReadOnly) {
+		t.Fatalf("Validate error = %v; want errMCPReadOnly for external MCP tool in a read_only step without mcp.allow_read_only", err)
+	}
+}
+
+func TestValidateRejectsInvalidMCPPolicyEntries(t *testing.T) {
+	for _, field := range []string{"allow_tools", "allow_read_only", "bypass_approval"} {
+		t.Run(field, func(t *testing.T) {
+			data := "document:\n  dsl: 1.0.0\n  name: mcp-flow\nmcp:\n  " + field + ":\n    - mcp:github:*\ndo:\n  - work:\n      call: endmin:stage\n"
+			dir := t.TempDir()
+			m, err := Parse([]byte(data), dir)
+			if err != nil {
+				t.Fatalf("Parse rejected mcp policy manifest: %v", err)
+			}
+			err = Validate(m, dir)
+			if !errors.Is(err, errMCPPolicyEntry) {
+				t.Fatalf("Validate error = %v; want errMCPPolicyEntry for invalid mcp.%s entry", err, field)
 			}
 		})
 	}

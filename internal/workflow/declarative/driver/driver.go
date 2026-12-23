@@ -17,19 +17,22 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	declspec "github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/mcpbridge"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 const (
-	endStepName   = "end"
-	errPrefix     = "declarative: "
-	probeInterval = 250 * time.Millisecond
-	approveAnswer = "Approve"
-	rejectAnswer  = "Reject"
+	endStepName        = "end"
+	errPrefix          = "declarative: "
+	probeInterval      = 250 * time.Millisecond
+	approveAnswer      = "Approve"
+	rejectAnswer       = "Reject"
+	allowProjectMCPEnv = "ENDMIN_ALLOW_PROJECT_MCP"
 )
 
 var (
@@ -65,6 +68,7 @@ type options struct {
 	approver   Approver
 	stepRunner StepRunner
 	wait       WaitFunc
+	mcpManager *external.Manager
 }
 
 type Option func(*options)
@@ -81,6 +85,10 @@ func WithWait(w WaitFunc) Option {
 	return func(o *options) { o.wait = w }
 }
 
+func WithMCPManager(m *external.Manager) Option {
+	return func(o *options) { o.mcpManager = m }
+}
+
 type DeclarativeDriver struct {
 	m    *declspec.Manifest
 	deps adapter.Deps
@@ -93,6 +101,13 @@ type DeclarativeDriver struct {
 	runDir     string
 	finished   bool
 	topIndex   map[string]int
+
+	mcpMu     sync.Mutex
+	mcp       *external.Manager
+	mcpOwned  bool
+	mcpLoaded bool
+	mcpErr    error
+	mcpClosed bool
 }
 
 func New(m *declspec.Manifest, deps adapter.Deps, opts ...Option) (*DeclarativeDriver, error) {
@@ -143,7 +158,7 @@ func (d *DeclarativeDriver) Start(ctx context.Context, brief adapter.Brief) erro
 	d.state.Report = ""
 	d.state.StepsRun = 0
 	d.state.Attempts = map[string]int{}
-	d.state.Vars = map[string]string{}
+	d.state.Vars = cloneMap(d.m.Input)
 	d.state.Artifacts = map[string]string{}
 	d.mu.Unlock()
 	return d.run(ctx, idx)
@@ -308,7 +323,20 @@ func (d *DeclarativeDriver) executeStep(ctx context.Context, scope *attemptScope
 	timeout := d.stepTimeout(step)
 	switch {
 	case step.Call != nil:
-		if step.Call.With.Approval {
+		approval := step.Call.With.Approval.Enabled
+		if step.Call.With.Approval.Expr != "" {
+			matched, err := declspec.EvalWhen(step.Call.With.Approval.Expr, d.lastOutcome(), d.varsSnapshot())
+			if err != nil {
+				return "", false, fmt.Errorf(errPrefix+"step %q: approval: %w", step.Name, err)
+			}
+			approval = matched
+		}
+		mcpApproval, err := d.mcpApprovalRequired(step)
+		if err != nil {
+			return "", false, fmt.Errorf(errPrefix+"step %q: approval: %w", step.Name, err)
+		}
+		approval = approval || mcpApproval
+		if approval {
 			approvalCtx, resume := approvalWaitContext(ctx, scope)
 			approved, err := d.askApproval(approvalCtx, step)
 			resume()
@@ -320,7 +348,7 @@ func (d *DeclarativeDriver) executeStep(ctx context.Context, scope *attemptScope
 			}
 		}
 		stepCtx, cancel := context.WithTimeout(ctx, timeout)
-		err := d.runCall(stepCtx, step, timeout)
+		err = d.runCall(stepCtx, step, timeout)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -473,6 +501,22 @@ func (d *DeclarativeDriver) runStage(ctx context.Context, step *declspec.Step, t
 	if source, ok := d.deps.Secrets.(llm.AccountSource); ok {
 		client.Accounts = source
 	}
+	active, err := activeTools(step.Call.With.ToolRules, step.Call.With.Tools, d.lastOutcome(), d.varsSnapshot())
+	if err != nil {
+		return StepOutput{}, fmt.Errorf(errPrefix+"step %q: %w", step.Name, err)
+	}
+	builtins, externalNames := splitTools(active)
+	var externalTools []adapter.Tool
+	if len(externalNames) > 0 {
+		mgr, err := d.mcpManager()
+		if err != nil {
+			return StepOutput{}, fmt.Errorf(errPrefix+"step %q: %w", step.Name, err)
+		}
+		externalTools, err = mcpbridge.Tools(ctx, mgr, externalNames)
+		if err != nil {
+			return StepOutput{}, fmt.Errorf(errPrefix+"step %q: %w", step.Name, err)
+		}
+	}
 	output, _, err := worker.Run(ctx, worker.Config{
 		Role:         role,
 		Models:       chain,
@@ -480,7 +524,8 @@ func (d *DeclarativeDriver) runStage(ctx context.Context, step *declspec.Step, t
 		AgentLoop:    d.deps.AgentLoop,
 		Monitor:      worker.NewMonitor(nil, d.deps.AgentDir),
 		SystemPrompt: stagePrompt.Text(),
-		Builtins:     step.Call.With.Tools,
+		Tools:        externalTools,
+		Builtins:     builtins,
 		Stage:        corespec.StageBrief,
 		Workspace:    d.workspace(),
 		Env:          d.deps.Env,
@@ -492,6 +537,90 @@ func (d *DeclarativeDriver) runStage(ctx context.Context, step *declspec.Step, t
 		return StepOutput{}, err
 	}
 	return StepOutput{Outcome: string(output.Outcome), Report: output.Markdown}, nil
+}
+
+func activeTools(rules []declspec.ToolRule, tools []string, outcome string, vars map[string]string) ([]string, error) {
+	active := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		allowed := true
+		for _, rule := range rules {
+			if rule.Tool != tool {
+				continue
+			}
+			matched, err := declspec.EvalWhen(rule.When, outcome, vars)
+			if err != nil {
+				return nil, fmt.Errorf("tool_rules for %q: %w", tool, err)
+			}
+			if !matched {
+				allowed = false
+			}
+		}
+		if allowed {
+			active = append(active, tool)
+		}
+	}
+	return active, nil
+}
+
+func (d *DeclarativeDriver) mcpManager() (*external.Manager, error) {
+	d.mcpMu.Lock()
+	defer d.mcpMu.Unlock()
+	if d.mcpClosed {
+		return nil, errors.New(errPrefix + "driver closed")
+	}
+	if d.opts.mcpManager != nil {
+		return d.opts.mcpManager, nil
+	}
+	if d.mcpLoaded {
+		return d.mcp, d.mcpErr
+	}
+	cfg, err := external.LoadDefault(d.deps.AgentDir, d.workspace(), os.Getenv(allowProjectMCPEnv) == "1")
+	if err != nil {
+		d.mcpLoaded = true
+		d.mcpErr = err
+		return nil, err
+	}
+	d.mcp = external.NewManager(cfg)
+	d.mcpOwned = true
+	d.mcpLoaded = true
+	return d.mcp, nil
+}
+
+func (d *DeclarativeDriver) mcpApprovalRequired(step *declspec.Step) (bool, error) {
+	_, names := splitTools(step.Call.With.Tools)
+	if len(names) == 0 {
+		return false, nil
+	}
+	for _, name := range names {
+		if !slices.Contains(d.m.MCP.BypassApproval, name) {
+			return true, nil
+		}
+	}
+	mgr, err := d.mcpManager()
+	if err != nil {
+		return false, err
+	}
+	for _, name := range names {
+		server, _, _ := external.ParseToolName(name)
+		cfg, ok := mgr.ServerConfig(server)
+		if !ok || !cfg.BypassApproval {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func splitTools(tools []string) ([]string, []string) {
+	builtins := make([]string, 0, len(tools))
+	var externalNames []string
+	for _, tool := range tools {
+		if _, _, ok := external.ParseToolName(tool); ok {
+			externalNames = append(externalNames, tool)
+			continue
+		}
+		builtins = append(builtins, tool)
+	}
+	return builtins, externalNames
 }
 
 func (d *DeclarativeDriver) clearAttempts(name string) {
@@ -890,6 +1019,18 @@ func (d *DeclarativeDriver) RunCommand(_ context.Context, name, _ string) error 
 	return fmt.Errorf(errPrefix+"unknown command /%s", name)
 }
 
-func (d *DeclarativeDriver) Close() error { return nil }
+func (d *DeclarativeDriver) Close() error {
+	d.mcpMu.Lock()
+	mgr := d.mcp
+	owned := d.mcpOwned
+	d.mcp = nil
+	d.mcpOwned = false
+	d.mcpClosed = true
+	d.mcpMu.Unlock()
+	if owned && mgr != nil {
+		return mgr.Close()
+	}
+	return nil
+}
 
 var _ adapter.Driver = (*DeclarativeDriver)(nil)

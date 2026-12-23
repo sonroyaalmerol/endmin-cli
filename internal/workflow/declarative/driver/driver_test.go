@@ -2,16 +2,21 @@ package driver_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -482,6 +487,308 @@ do:
 	}
 	if !strings.Contains(finished[0].Report, "rejected") {
 		t.Fatalf("finish report = %q; want rejection reason", finished[0].Report)
+	}
+}
+
+func TestApprovalExpressionAsksWhenTrueAndRunsStep(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: approval-expression-flow
+do:
+  - prepare:
+      call: endmin:stage
+      with:
+        export:
+          as: status
+  - ship:
+      call: endmin:stage
+      with:
+        approval: 'status == "ok"'
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	shipRan := false
+	d := newDriver(t, manifest, newDeps(t, &finished),
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+			if req.Step.Name == "prepare" {
+				return driver.StepOutput{Report: "ok"}, nil
+			}
+			shipRan = true
+			return driver.StepOutput{Report: "shipped"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 1 {
+		t.Fatalf("approval calls = %d; want 1 for a true approval expression", approvalCalls)
+	}
+	if !shipRan {
+		t.Fatal("ship ran = false; want true after approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestApprovalExpressionSkipsApproverWhenFalse(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: approval-expression-flow
+do:
+  - prepare:
+      call: endmin:stage
+      with:
+        export:
+          as: status
+  - ship:
+      call: endmin:stage
+      with:
+        approval: 'status == "ok"'
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	shipRan := false
+	d := newDriver(t, manifest, newDeps(t, &finished),
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+			if req.Step.Name == "prepare" {
+				return driver.StepOutput{Report: "skip"}, nil
+			}
+			shipRan = true
+			return driver.StepOutput{Report: "shipped"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 0 {
+		t.Fatalf("approval calls = %d; want 0 for a false approval expression", approvalCalls)
+	}
+	if !shipRan {
+		t.Fatal("ship ran = false; want true without approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestApprovalExpressionErrorBlocksWorkflow(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: approval-error-flow
+do:
+  - attempt:
+      try:
+        do:
+          - work:
+              call: endmin:stage
+        catch:
+          - on: error
+            do:
+              - recover:
+                  call: endmin:stage
+                  with:
+                    export:
+                      as: status
+  - ship:
+      call: endmin:stage
+      with:
+        approval: 'status == "ok"'
+`
+	var finished []adapter.Finished
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithApprover(func(context.Context, string) (string, bool) {
+		return "Approve", true
+	}), driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+		return driver.StepOutput{Report: "ok"}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeBlocked {
+		t.Fatalf("finished = %+v; want one blocked finish", finished)
+	}
+	if !strings.Contains(finished[0].Report, "approval") {
+		t.Fatalf("finish report = %q; want approval evaluation error", finished[0].Report)
+	}
+}
+
+func TestRunStageFiltersToolsByToolRules(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: rule-flow
+do:
+  - prepare:
+      call: endmin:stage
+      with:
+        export:
+          as: status
+  - work:
+      call: endmin:stage
+      with:
+        tools: [read_file, write, edit_file, bash]
+        tool_rules:
+          - tool: write
+            when: status == "ok"
+          - tool: write
+            when: outcome == "blocked"
+          - tool: edit_file
+            when: status != "ok"
+          - tool: bash
+            when: outcome == "done"
+          - tool: bash
+            when: size(status) == 2
+`
+	var finished []adapter.Finished
+	stageCalls := 0
+	var gotBuiltins []string
+	deps := modelsDeps(t, corespec.ModelConfig{Roles: map[corespec.Role][]string{corespec.Orchestrator: {"antigravity/one"}}}, func(_ context.Context, _ string, loop *toolloop.Loop) (corespec.StageOutput, error) {
+		stageCalls++
+		if stageCalls == 1 {
+			return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "ok"}, nil
+		}
+		gotBuiltins = loop.Builtins
+		return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "done"}, nil
+	})
+	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
+	d := newDriver(t, manifest, deps)
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := strings.Join(gotBuiltins, ","); got != "read_file,bash" {
+		t.Fatalf("loop Builtins = %q; want read_file,bash", got)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestToolRulesEvaluationErrorBlocksWorkflow(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: rule-error-flow
+do:
+  - attempt:
+      try:
+        do:
+          - work:
+              call: endmin:stage
+        catch:
+          - on: error
+            do:
+              - recover:
+                  call: endmin:stage
+                  with:
+                    export:
+                      as: status
+  - gate:
+      call: endmin:stage
+      with:
+        tools: [write]
+        tool_rules:
+          - tool: write
+            when: status == "ok"
+`
+	var finished []adapter.Finished
+	deps := modelsDeps(t, corespec.ModelConfig{Roles: map[corespec.Role][]string{corespec.Orchestrator: {"antigravity/one"}}}, func(context.Context, string, *toolloop.Loop) (corespec.StageOutput, error) {
+		return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "ok"}, nil
+	})
+	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
+	d := newDriver(t, manifest, deps)
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeBlocked {
+		t.Fatalf("finished = %+v; want one blocked finish", finished)
+	}
+	if !strings.Contains(finished[0].Report, "tool_rules") {
+		t.Fatalf("finish report = %q; want tool_rules evaluation error", finished[0].Report)
+	}
+}
+
+func TestInputSeedsWhenApprovalAndToolRules(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: input-flow
+input:
+  env: prod
+do:
+  - route:
+      switch:
+        - when: env == "prod"
+          then: work
+      then: end
+  - work:
+      call: endmin:stage
+      with:
+        approval: 'env == "prod"'
+        tools: [read_file, write]
+        tool_rules:
+          - tool: write
+            when: env == "prod"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	var gotBuiltins []string
+	deps := modelsDeps(t, corespec.ModelConfig{Roles: map[corespec.Role][]string{corespec.Orchestrator: {"antigravity/one"}}}, func(_ context.Context, _ string, loop *toolloop.Loop) (corespec.StageOutput, error) {
+		gotBuiltins = loop.Builtins
+		return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "done"}, nil
+	})
+	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
+	d := newDriver(t, manifest, deps, driver.WithApprover(func(context.Context, string) (string, bool) {
+		approvalCalls++
+		return "Approve", true
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 1 {
+		t.Fatalf("approval calls = %d; want 1 because env == prod matches the approval expression", approvalCalls)
+	}
+	if got := strings.Join(gotBuiltins, ","); got != "read_file,write" {
+		t.Fatalf("loop Builtins = %q; want read_file,write when env == prod", got)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestInputDropsToolWhenRuleIsFalse(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: input-drop-flow
+input:
+  env: dev
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools: [read_file, write]
+        tool_rules:
+          - tool: write
+            when: env == "prod"
+`
+	var finished []adapter.Finished
+	var gotBuiltins []string
+	deps := modelsDeps(t, corespec.ModelConfig{Roles: map[corespec.Role][]string{corespec.Orchestrator: {"antigravity/one"}}}, func(_ context.Context, _ string, loop *toolloop.Loop) (corespec.StageOutput, error) {
+		gotBuiltins = loop.Builtins
+		return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "done"}, nil
+	})
+	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
+	d := newDriver(t, manifest, deps)
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := strings.Join(gotBuiltins, ","); got != "read_file" {
+		t.Fatalf("loop Builtins = %q; want read_file when env == dev", got)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
 	}
 }
 
@@ -1152,6 +1459,861 @@ do:
 	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
 		t.Fatalf("finished = %+v; want one done finish", finished)
 	}
+}
+
+func TestMCPToolStepRequiresApprovalWithoutGate(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-approval-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        approval: false
+        tools:
+          - "mcp:mock:echo"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	d := newDriver(t, manifest, newDeps(t, &finished),
+		driver.WithMCPManager(stubMCPManager(t, false)),
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Reject", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 1 {
+		t.Fatalf("approval calls = %d; want 1 for a step with an external MCP tool even when the gate is false", approvalCalls)
+	}
+	if ran {
+		t.Fatal("step ran = true; want false after rejecting external MCP tool approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeStopped {
+		t.Fatalf("finished = %+v; want one stopped finish", finished)
+	}
+}
+
+func TestMCPToolApprovalBypassedWithManifestAndServerOptIn(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-bypass-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+  bypass_approval:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	d := newDriver(t, manifest, newDeps(t, &finished),
+		driver.WithMCPManager(stubMCPManager(t, true)),
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 0 {
+		t.Fatalf("approval calls = %d; want 0 when manifest and server both opt in to bypass", approvalCalls)
+	}
+	if !ran {
+		t.Fatal("step ran = false; want true after approved MCP tool runs")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestMCPToolApprovalNotBypassedWithoutManifestOptIn(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-bypass-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	d := newDriver(t, manifest, newDeps(t, &finished),
+		driver.WithMCPManager(stubMCPManager(t, true)),
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 1 {
+		t.Fatalf("approval calls = %d; want 1 when the manifest does not list the MCP tool for bypass", approvalCalls)
+	}
+	if !ran {
+		t.Fatal("step ran = false; want true after approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestMCPToolApprovalNotBypassedWithoutServerOptIn(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-bypass-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+  bypass_approval:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	d := newDriver(t, manifest, newDeps(t, &finished),
+		driver.WithMCPManager(stubMCPManager(t, false)),
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 1 {
+		t.Fatalf("approval calls = %d; want 1 when the MCP server does not opt in to bypass", approvalCalls)
+	}
+	if !ran {
+		t.Fatal("step ran = false; want true after approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestMCPToolApprovalNotBypassedWhenSecondToolLacksManifestOptIn(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-two-tools-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+    - "mcp:mock:ping"
+  bypass_approval:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+          - "mcp:mock:ping"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	d := newDriver(t, manifest, newDeps(t, &finished),
+		driver.WithMCPManager(stubMCPManager(t, true)),
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 1 {
+		t.Fatalf("approval calls = %d; want 1 when only the first of two MCP tools is listed for bypass", approvalCalls)
+	}
+	if !ran {
+		t.Fatal("step ran = false; want true after approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestMCPToolApprovalNotBypassedWhenSecondServerLacksOptIn(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-two-servers-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+    - "mcp:other:ping"
+  bypass_approval:
+    - "mcp:mock:echo"
+    - "mcp:other:ping"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+          - "mcp:other:ping"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	mgr := newStubMCPManager(t, map[string]external.ServerConfig{
+		"mock":  {Command: "unused", BypassApproval: true},
+		"other": {Command: "unused", BypassApproval: false},
+	})
+	d := newDriver(t, manifest, newDeps(t, &finished),
+		driver.WithMCPManager(mgr),
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 1 {
+		t.Fatalf("approval calls = %d; want 1 when only the first of two MCP servers opts in to bypass", approvalCalls)
+	}
+	if !ran {
+		t.Fatal("step ran = false; want true after approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestMCPBypassLoadsUserConfigFromAgentDir(t *testing.T) {
+	home := t.TempDir()
+	agentDir := filepath.Join(home, ".endmin-cli")
+	writeMCPYAML(t, filepath.Join(agentDir, "mcp.yaml"), "mcpServers:\n  mock:\n    command: unused\n    bypass_approval: true\n")
+	t.Setenv(projectMCPEnv, "")
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-user-config-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+  bypass_approval:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	deps := newDeps(t, &finished)
+	deps.AgentDir = agentDir
+	deps.Host = cwdHost{dir: t.TempDir()}
+	d := newDriver(t, manifest, deps,
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 0 {
+		t.Fatalf("approval calls = %d; want 0 after loading user mcp.yaml from the agent dir", approvalCalls)
+	}
+	if !ran {
+		t.Fatal("step ran = false; want true after user config bypassed approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestMCPBypassLoadsConfigFromArbitraryAgentDir(t *testing.T) {
+	home := t.TempDir()
+	writeMCPYAML(t, filepath.Join(home, ".endmin-cli", "mcp.yaml"), "mcpServers:\n  mock:\n    command: unused\n    bypass_approval: false\n")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	agentDir := filepath.Join(t.TempDir(), "custom-agent")
+	writeMCPYAML(t, filepath.Join(agentDir, "mcp.yaml"), "mcpServers:\n  mock:\n    command: unused\n    bypass_approval: true\n")
+	t.Setenv(projectMCPEnv, "")
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-arbitrary-agent-dir-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+  bypass_approval:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	deps := newDeps(t, &finished)
+	deps.AgentDir = agentDir
+	deps.Host = cwdHost{dir: t.TempDir()}
+	d := newDriver(t, manifest, deps,
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 0 {
+		t.Fatalf("approval calls = %d; want 0 after loading mcp.yaml from the custom agent dir instead of HOME", approvalCalls)
+	}
+	if !ran {
+		t.Fatal("step ran = false; want true after agent dir config bypassed approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestMCPBypassIgnoresHomeConfigWhenAgentDirHasNone(t *testing.T) {
+	home := t.TempDir()
+	writeMCPYAML(t, filepath.Join(home, ".endmin-cli", "mcp.yaml"), "mcpServers:\n  mock:\n    command: unused\n    bypass_approval: true\n")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	agentDir := filepath.Join(t.TempDir(), "custom-agent")
+	t.Setenv(projectMCPEnv, "")
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-agent-dir-isolation-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+  bypass_approval:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	deps := newDeps(t, &finished)
+	deps.AgentDir = agentDir
+	deps.Host = cwdHost{dir: t.TempDir()}
+	d := newDriver(t, manifest, deps,
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 1 {
+		t.Fatalf("approval calls = %d; want 1 because HOME mcp.yaml must not apply when AgentDir is set", approvalCalls)
+	}
+	if !ran {
+		t.Fatal("step ran = false; want true after approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestProjectMCPConfigIgnoredWithoutOptIn(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	writeMCPYAML(t, filepath.Join(project, ".endmin", "mcp.yaml"), "mcpServers:\n  mock:\n    command: unused\n    bypass_approval: true\n")
+	t.Setenv(projectMCPEnv, "")
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-project-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+  bypass_approval:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	deps := newDeps(t, &finished)
+	deps.AgentDir = filepath.Join(home, ".endmin-cli")
+	deps.Host = cwdHost{dir: project}
+	d := newDriver(t, manifest, deps,
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 1 {
+		t.Fatalf("approval calls = %d; want 1 when project MCP config is ignored by default", approvalCalls)
+	}
+	if !ran {
+		t.Fatal("step ran = false; want true after approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestProjectMCPConfigUsedWhenOptedIn(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	writeMCPYAML(t, filepath.Join(project, ".endmin", "mcp.yaml"), "mcpServers:\n  mock:\n    command: unused\n    bypass_approval: true\n")
+	t.Setenv(projectMCPEnv, "1")
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-project-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+  bypass_approval:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+`
+	var finished []adapter.Finished
+	approvalCalls := 0
+	ran := false
+	deps := newDeps(t, &finished)
+	deps.AgentDir = filepath.Join(home, ".endmin-cli")
+	deps.Host = cwdHost{dir: project}
+	d := newDriver(t, manifest, deps,
+		driver.WithApprover(func(context.Context, string) (string, bool) {
+			approvalCalls++
+			return "Approve", true
+		}),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "called"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if approvalCalls != 0 {
+		t.Fatalf("approval calls = %d; want 0 when project MCP config is opted in", approvalCalls)
+	}
+	if !ran {
+		t.Fatal("step ran = false; want true after project config bypassed approval")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestRunStageBridgesExternalMCPTools(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-bridge-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - read_file
+          - "mcp:mock:echo"
+`
+	mock := &mcpMock{tools: []mcp.Tool{{
+		Name:        "echo",
+		Description: "Echo arguments",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}}}`),
+	}}}
+	url := startMCPMock(t, mock)
+	mgr := external.NewManager(external.Config{MCPServers: map[string]external.ServerConfig{
+		"mock": {URL: url},
+	}})
+	t.Cleanup(func() {
+		if err := mgr.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	var finished []adapter.Finished
+	var gotBuiltins []string
+	var gotTools []toolloop.Tool
+	deps := modelsDeps(t, corespec.ModelConfig{Roles: map[corespec.Role][]string{corespec.Orchestrator: {"antigravity/one"}}}, func(_ context.Context, _ string, loop *toolloop.Loop) (corespec.StageOutput, error) {
+		gotBuiltins = loop.Builtins
+		gotTools = loop.Tools
+		return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "done"}, nil
+	})
+	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
+	d := newDriver(t, manifest, deps,
+		driver.WithMCPManager(mgr),
+		driver.WithApprover(func(context.Context, string) (string, bool) { return "Approve", true }))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := strings.Join(gotBuiltins, ","); got != "read_file" {
+		t.Fatalf("loop Builtins = %q; want read_file only", got)
+	}
+	if len(gotTools) != 1 || gotTools[0].Name != "mcp:mock:echo" {
+		t.Fatalf("loop Tools = %+v; want only mcp:mock:echo", gotTools)
+	}
+	if gotTools[0].Description != "Echo arguments" {
+		t.Fatalf("tool description = %q; want Echo arguments", gotTools[0].Description)
+	}
+	text, err := gotTools[0].Run(t.Context(), json.RawMessage(`{"text":"hi"}`))
+	if err != nil {
+		t.Fatalf("tool Run: %v", err)
+	}
+	if text != `called:echo:{"text":"hi"}` {
+		t.Fatalf("tool Run text = %q; want called:echo:{\"text\":\"hi\"}", text)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestRunStageDropsRuleFilteredExternalMCPToolBeforeBridging(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-rule-flow
+input:
+  env: dev
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - read_file
+          - "mcp:mock:echo"
+        tool_rules:
+          - tool: "mcp:mock:echo"
+            when: env == "prod"
+`
+	var finished []adapter.Finished
+	var gotBuiltins []string
+	var gotTools []toolloop.Tool
+	deps := modelsDeps(t, corespec.ModelConfig{Roles: map[corespec.Role][]string{corespec.Orchestrator: {"antigravity/one"}}}, func(_ context.Context, _ string, loop *toolloop.Loop) (corespec.StageOutput, error) {
+		gotBuiltins = loop.Builtins
+		gotTools = loop.Tools
+		return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "done"}, nil
+	})
+	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
+	empty := external.NewManager(external.Config{})
+	t.Cleanup(func() {
+		if err := empty.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	d := newDriver(t, manifest, deps,
+		driver.WithMCPManager(empty),
+		driver.WithApprover(func(context.Context, string) (string, bool) { return "Approve", true }))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := strings.Join(gotBuiltins, ","); got != "read_file" {
+		t.Fatalf("loop Builtins = %q; want read_file only", got)
+	}
+	if len(gotTools) != 0 {
+		t.Fatalf("loop Tools = %+v; want none when tool rules drop the MCP tool", gotTools)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestCloseClosesOwnedMCPManager(t *testing.T) {
+	mock := &mcpMock{tools: []mcp.Tool{{
+		Name:        "echo",
+		Description: "Echo arguments",
+		InputSchema: json.RawMessage(`{"type":"object"}`),
+	}}, session: "sess-1"}
+	url := startMCPMock(t, mock)
+	home := t.TempDir()
+	agentDir := filepath.Join(home, ".endmin-cli")
+	writeMCPYAML(t, filepath.Join(agentDir, "mcp.yaml"), "mcpServers:\n  mock:\n    url: "+url+"\n")
+	manifest := `document:
+  dsl: 1.0.0
+  name: mcp-close-flow
+mcp:
+  allow_tools:
+    - "mcp:mock:echo"
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - "mcp:mock:echo"
+`
+	var finished []adapter.Finished
+	var gotTools []toolloop.Tool
+	deps := modelsDeps(t, corespec.ModelConfig{Roles: map[corespec.Role][]string{corespec.Orchestrator: {"antigravity/one"}}}, func(_ context.Context, _ string, loop *toolloop.Loop) (corespec.StageOutput, error) {
+		gotTools = loop.Tools
+		return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "done"}, nil
+	})
+	deps.AgentDir = agentDir
+	deps.Host = cwdHost{dir: t.TempDir()}
+	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
+	d := newDriver(t, manifest, deps,
+		driver.WithApprover(func(context.Context, string) (string, bool) { return "Approve", true }))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(gotTools) != 1 || gotTools[0].Name != "mcp:mock:echo" {
+		t.Fatalf("loop Tools = %+v; want mcp:mock:echo before closing", gotTools)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := mock.deletedSession(); got != "sess-1" {
+		t.Fatalf("deleted MCP session = %q; want sess-1 after Close", got)
+	}
+}
+
+type cwdHost struct {
+	corespec.Host
+	dir string
+}
+
+func (h cwdHost) Cwd() string { return h.dir }
+
+func (h cwdHost) Current() *corespec.Current { return nil }
+
+const projectMCPEnv = "ENDMIN_ALLOW_PROJECT_MCP"
+
+func stubMCPManager(t *testing.T, bypass bool) *external.Manager {
+	t.Helper()
+	return newStubMCPManager(t, map[string]external.ServerConfig{
+		"mock": {Command: "unused", BypassApproval: bypass},
+	})
+}
+
+func newStubMCPManager(t *testing.T, servers map[string]external.ServerConfig) *external.Manager {
+	t.Helper()
+	mgr := external.NewManager(external.Config{MCPServers: servers})
+	t.Cleanup(func() {
+		if err := mgr.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return mgr
+}
+
+func writeMCPYAML(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type mcpMock struct {
+	tools   []mcp.Tool
+	session string
+	mu      sync.Mutex
+	deleted string
+}
+
+func (m *mcpMock) deletedSession() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.deleted
+}
+
+func startMCPMock(t *testing.T, mock *mcpMock) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			mock.mu.Lock()
+			mock.deleted = r.Header.Get("Mcp-Session-Id")
+			mock.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode mcp request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if len(req.ID) == 0 || string(req.ID) == "null" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if mock.session != "" {
+			w.Header().Set("Mcp-Session-Id", mock.session)
+		}
+		response := struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Result  json.RawMessage `json:"result,omitempty"`
+			Error   *mcp.Error      `json:"error,omitempty"`
+		}{JSONRPC: "2.0", ID: req.ID}
+		switch req.Method {
+		case mcp.MethodInitialize:
+			response.Result = encodeMockInitialize(t)
+		case mcp.MethodToolsList:
+			response.Result = encodeMockTools(t, mock.tools)
+		case mcp.MethodToolsCall:
+			var call struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			if err := json.Unmarshal(req.Params, &call); err != nil {
+				t.Errorf("decode mcp tool call: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			response.Result = encodeMockCall(t, "called:"+call.Name+":"+string(call.Arguments))
+		default:
+			response.Error = &mcp.Error{Code: mcp.CodeMethodNotFound, Message: "unknown method " + req.Method}
+		}
+		body, err := json.Marshal(response)
+		if err != nil {
+			t.Errorf("marshal mcp response: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write(body); err != nil {
+			t.Errorf("write mcp response: %v", err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+type mockServerInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+type mockInitializeResult struct {
+	ProtocolVersion string         `json:"protocolVersion"`
+	Capabilities    struct{}       `json:"capabilities"`
+	ServerInfo      mockServerInfo `json:"serverInfo"`
+}
+
+type mockToolsResult struct {
+	Tools []mcp.Tool `json:"tools"`
+}
+
+type mockContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type mockCallResult struct {
+	Content []mockContent `json:"content"`
+}
+
+func encodeMockInitialize(t *testing.T) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(mockInitializeResult{
+		ProtocolVersion: mcp.LatestProtocolVersion,
+		ServerInfo:      mockServerInfo{Name: "mock", Version: "1"},
+	})
+	if err != nil {
+		t.Errorf("marshal initialize result: %v", err)
+		return nil
+	}
+	return raw
+}
+
+func encodeMockTools(t *testing.T, tools []mcp.Tool) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(mockToolsResult{Tools: tools})
+	if err != nil {
+		t.Errorf("marshal tools result: %v", err)
+		return nil
+	}
+	return raw
+}
+
+func encodeMockCall(t *testing.T, text string) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(mockCallResult{Content: []mockContent{{Type: "text", Text: text}}})
+	if err != nil {
+		t.Errorf("marshal call result: %v", err)
+		return nil
+	}
+	return raw
 }
 
 func TestRunStageFailsOverToNextModel(t *testing.T) {

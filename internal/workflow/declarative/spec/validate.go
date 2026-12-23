@@ -11,15 +11,21 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/expr"
 )
 
 const endStep = "end"
 
 const outcomeKey = "outcome"
 
-const whenShellChars = ";|&$`><(){}\\\n\r*?~#"
+var (
+	errMCPToolNotAllowed = errors.New("not listed in mcp.allow_tools")
+	errMCPReadOnly       = errors.New("read_only requires mcp.allow_read_only")
+	errMCPPolicyEntry    = errors.New("invalid mcp policy entry")
+)
 
 var allowedTools = map[string]bool{
 	toolloop.ListToolName:         true,
@@ -74,6 +80,25 @@ func Validate(m *Manifest, baseDir string) error {
 		return err
 	}
 	return validateWhens(m)
+}
+
+func ValidateCanonicalNames(m *Manifest) error {
+	if m == nil {
+		return errors.New("workflow manifest is nil")
+	}
+	if !canonicalName(m.Document.Name) {
+		return fmt.Errorf("workflow name %q must be lowercase with no surrounding spaces", m.Document.Name)
+	}
+	return walkSteps(m.Do, func(step *Step) error {
+		if !canonicalName(step.Name) {
+			return fmt.Errorf("step name %q must be lowercase with no surrounding spaces", step.Name)
+		}
+		return nil
+	})
+}
+
+func canonicalName(name string) bool {
+	return name == strings.ToLower(strings.TrimSpace(name))
 }
 
 func validateStructure(m *Manifest) error {
@@ -241,6 +266,17 @@ func validateWait(step *Step) error {
 }
 
 func validateTools(m *Manifest) error {
+	if err := validateMCPPolicy(m.MCP); err != nil {
+		return err
+	}
+	allowTools := make(map[string]bool, len(m.MCP.AllowTools))
+	for _, tool := range m.MCP.AllowTools {
+		allowTools[tool] = true
+	}
+	allowReadOnly := make(map[string]bool, len(m.MCP.AllowReadOnly))
+	for _, tool := range m.MCP.AllowReadOnly {
+		allowReadOnly[tool] = true
+	}
 	return walkSteps(m.Do, func(step *Step) error {
 		if step.Call == nil {
 			return nil
@@ -252,6 +288,15 @@ func validateTools(m *Manifest) error {
 			if strings.ContainsAny(tool, "*?[]") {
 				return fmt.Errorf("step %q: tool %q may not use wildcards", step.Name, tool)
 			}
+			if _, _, ok := external.ParseToolName(tool); ok {
+				if len(allowTools) > 0 && !allowTools[tool] {
+					return fmt.Errorf("step %q: external MCP tool %q is %w", step.Name, tool, errMCPToolNotAllowed)
+				}
+				if step.Call.With.ReadOnly && !allowReadOnly[tool] {
+					return fmt.Errorf("step %q: external MCP tool %q: %w", step.Name, tool, errMCPReadOnly)
+				}
+				continue
+			}
 			if !allowedTools[tool] {
 				return fmt.Errorf("step %q: unknown tool %q", step.Name, tool)
 			}
@@ -261,6 +306,25 @@ func validateTools(m *Manifest) error {
 		}
 		return nil
 	})
+}
+
+func validateMCPPolicy(policy MCPPolicy) error {
+	fields := []struct {
+		name    string
+		entries []string
+	}{
+		{name: "allow_tools", entries: policy.AllowTools},
+		{name: "allow_read_only", entries: policy.AllowReadOnly},
+		{name: "bypass_approval", entries: policy.BypassApproval},
+	}
+	for _, field := range fields {
+		for _, entry := range field.entries {
+			if _, _, ok := external.ParseToolName(entry); !ok {
+				return fmt.Errorf("%w: mcp.%s entry %q must be a valid mcp:<server>:<tool> name", errMCPPolicyEntry, field.name, entry)
+			}
+		}
+	}
+	return nil
 }
 
 func validatePrompts(m *Manifest, baseDir string) error {
@@ -333,21 +397,9 @@ func validateLimits(m *Manifest) error {
 }
 
 func validateWhens(m *Manifest) error {
-	declared := map[string]bool{}
-	err := walkSteps(m.Do, func(step *Step) error {
-		if step.Call == nil {
-			return nil
-		}
-		if name := step.Call.With.Export.As; strings.TrimSpace(name) != "" {
-			declared[name] = true
-		}
-		if name := step.Call.With.OutputArtifact; strings.TrimSpace(name) != "" {
-			declared[name] = true
-		}
-		return nil
-	})
-	if err != nil {
-		return err
+	declared := make(map[string]bool, len(m.Input))
+	for name := range m.Input {
+		declared[name] = true
 	}
 	return walkSteps(m.Do, func(step *Step) error {
 		for _, branch := range step.Switch {
@@ -355,186 +407,48 @@ func validateWhens(m *Manifest) error {
 				return fmt.Errorf("step %q: %w", step.Name, err)
 			}
 		}
+		if step.Call == nil {
+			return nil
+		}
+		with := step.Call.With
+		if with.Approval.Expr != "" {
+			if err := ValidateWhen(with.Approval.Expr, declared); err != nil {
+				return fmt.Errorf("step %q: approval: %w", step.Name, err)
+			}
+		}
+		if err := validateToolRules(step, declared); err != nil {
+			return err
+		}
+		for _, name := range []string{with.OutputArtifact, with.Export.As} {
+			if name = strings.TrimSpace(name); name != "" {
+				declared[name] = true
+			}
+		}
 		return nil
 	})
 }
 
-type whenExpr struct {
-	key   string
-	op    string
-	value string
-	list  []string
-}
-
-func EvalWhen(expr string, outcome string, vars map[string]string) (bool, error) {
-	parsed, err := parseWhen(expr)
-	if err != nil {
-		return false, err
-	}
-	value := outcome
-	if parsed.key != outcomeKey {
-		var ok bool
-		value, ok = vars[parsed.key]
-		if !ok {
-			return false, fmt.Errorf("when expression refers to unknown key %q", parsed.key)
+func validateToolRules(step *Step, declared map[string]bool) error {
+	for _, rule := range step.Call.With.ToolRules {
+		if !slices.Contains(step.Call.With.Tools, rule.Tool) {
+			return fmt.Errorf("step %q: tool_rules references tool %q not listed in tools", step.Name, rule.Tool)
 		}
-	}
-	switch parsed.op {
-	case "==":
-		return value == parsed.value, nil
-	case "!=":
-		return value != parsed.value, nil
-	case "in":
-		return slices.Contains(parsed.list, value), nil
-	default:
-		return false, fmt.Errorf("unsupported operator %q", parsed.op)
-	}
-}
-
-func ValidateWhen(expr string, declared map[string]bool) error {
-	parsed, err := parseWhen(expr)
-	if err != nil {
-		return err
-	}
-	if parsed.key == outcomeKey {
-		return nil
-	}
-	if !declared[parsed.key] {
-		return fmt.Errorf("when expression refers to undeclared key %q", parsed.key)
+		if err := ValidateWhen(rule.When, declared); err != nil {
+			return fmt.Errorf("step %q: tool_rules for %q: %w", step.Name, rule.Tool, err)
+		}
 	}
 	return nil
 }
 
-func parseWhen(expr string) (whenExpr, error) {
-	trimmed := strings.TrimSpace(expr)
-	if trimmed == "" {
-		return whenExpr{}, errors.New("when expression is empty")
+func EvalWhen(src string, outcome string, vars map[string]string) (bool, error) {
+	all := make(map[string]string, len(vars)+1)
+	for name, value := range vars {
+		all[name] = value
 	}
-	if strings.ContainsAny(trimmed, whenShellChars) {
-		return whenExpr{}, fmt.Errorf("when expression %q contains disallowed characters", expr)
-	}
-	key, rest, err := parseWhenKey(trimmed)
-	if err != nil {
-		return whenExpr{}, fmt.Errorf("when expression %q: %w", expr, err)
-	}
-	rest = strings.TrimSpace(rest)
-	var op string
-	switch {
-	case strings.HasPrefix(rest, "=="):
-		op = "=="
-		rest = rest[2:]
-	case strings.HasPrefix(rest, "!="):
-		op = "!="
-		rest = rest[2:]
-	case hasWhenWordPrefix(rest, "in"):
-		op = "in"
-		rest = rest[2:]
-	default:
-		return whenExpr{}, fmt.Errorf("when expression %q must use ==, != or in", expr)
-	}
-	rest = strings.TrimSpace(rest)
-	if op == "in" {
-		list, tail, err := parseWhenList(rest)
-		if err != nil {
-			return whenExpr{}, fmt.Errorf("when expression %q: %w", expr, err)
-		}
-		if strings.TrimSpace(tail) != "" {
-			return whenExpr{}, fmt.Errorf("when expression %q has unexpected trailing text", expr)
-		}
-		return whenExpr{key: key, op: op, list: list}, nil
-	}
-	value, tail, err := parseWhenValue(rest)
-	if err != nil {
-		return whenExpr{}, fmt.Errorf("when expression %q: %w", expr, err)
-	}
-	if strings.TrimSpace(tail) != "" {
-		return whenExpr{}, fmt.Errorf("when expression %q has unexpected trailing text", expr)
-	}
-	return whenExpr{key: key, op: op, value: value}, nil
+	all[outcomeKey] = outcome
+	return expr.Eval(src, all)
 }
 
-func parseWhenKey(s string) (string, string, error) {
-	i := 0
-	for i < len(s) && isWhenKeyByte(s[i]) {
-		i++
-	}
-	if i == 0 || !isWhenKeyStart(s[0]) {
-		return "", "", errors.New("missing key before operator")
-	}
-	return s[:i], s[i:], nil
-}
-
-func isWhenKeyStart(b byte) bool {
-	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
-}
-
-func isWhenKeyByte(b byte) bool {
-	return isWhenKeyStart(b) || b >= '0' && b <= '9' || b == '.' || b == '-'
-}
-
-func hasWhenWordPrefix(s, word string) bool {
-	if !strings.HasPrefix(s, word) {
-		return false
-	}
-	if len(s) == len(word) {
-		return true
-	}
-	return !isWhenKeyByte(s[len(word)])
-}
-
-func parseWhenList(s string) ([]string, string, error) {
-	s = strings.TrimSpace(s)
-	if s == "" || s[0] != '[' {
-		return nil, "", errors.New("in requires a list [a, b]")
-	}
-	s = s[1:]
-	var values []string
-	for {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			return nil, "", errors.New("unterminated list")
-		}
-		if s[0] == ']' {
-			return values, s[1:], nil
-		}
-		value, tail, err := parseWhenValue(s)
-		if err != nil {
-			return nil, "", err
-		}
-		values = append(values, value)
-		s = strings.TrimSpace(tail)
-		if s == "" {
-			return nil, "", errors.New("unterminated list")
-		}
-		switch s[0] {
-		case ',':
-			s = s[1:]
-		case ']':
-			return values, s[1:], nil
-		default:
-			return nil, "", errors.New("list values must be separated by commas")
-		}
-	}
-}
-
-func parseWhenValue(s string) (string, string, error) {
-	if s == "" {
-		return "", "", errors.New("missing value")
-	}
-	quote := s[0]
-	if quote == '"' || quote == '\'' {
-		end := strings.IndexByte(s[1:], quote)
-		if end < 0 {
-			return "", "", errors.New("unterminated quoted string")
-		}
-		return s[1 : 1+end], s[2+end:], nil
-	}
-	i := 0
-	for i < len(s) && !strings.ContainsRune(" \t,[]\"'", rune(s[i])) {
-		i++
-	}
-	if i == 0 {
-		return "", "", errors.New("missing value")
-	}
-	return s[:i], s[i:], nil
+func ValidateWhen(src string, declared map[string]bool) error {
+	return expr.Validate(src, declared)
 }

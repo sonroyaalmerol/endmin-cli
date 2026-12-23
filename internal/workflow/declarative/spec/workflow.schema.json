@@ -8,6 +8,7 @@
   "properties": {
     "document": { "$ref": "#/$defs/document" },
     "input": { "type": "object" },
+    "mcp": { "$ref": "#/$defs/mcpPolicy" },
     "timeout": { "$ref": "#/$defs/duration" },
     "limits": { "$ref": "#/$defs/limits" },
     "do": {
@@ -41,6 +42,22 @@
         "max_steps": { "type": "integer", "minimum": 1, "maximum": 200 },
         "max_retries": { "type": "integer", "minimum": 1, "maximum": 10 },
         "timeout": { "$ref": "#/$defs/duration" }
+      }
+    },
+    "mcpPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow_tools": { "$ref": "#/$defs/mcpToolList" },
+        "allow_read_only": { "$ref": "#/$defs/mcpToolList" },
+        "bypass_approval": { "$ref": "#/$defs/mcpToolList" }
+      }
+    },
+    "mcpToolList": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^mcp:[^\\s*?:]+:[^\\s*?:]+$"
       }
     },
     "step": {
@@ -100,8 +117,20 @@
             ]
           }
         },
+        "tool_rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["tool", "when"],
+            "properties": {
+              "tool": { "type": "string", "minLength": 1 },
+              "when": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "read_only": { "type": "boolean" },
-        "approval": { "type": "boolean" },
+        "approval": { "type": ["boolean", "string"], "minLength": 1 },
         "output_artifact": { "type": "string", "minLength": 1 },
         "export": { "$ref": "#/$defs/exportSpec" }
       }

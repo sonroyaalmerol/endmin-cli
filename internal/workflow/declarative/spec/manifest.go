@@ -46,9 +46,16 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 type Manifest struct {
 	Document Document          `yaml:"document"`
 	Input    map[string]string `yaml:"input,omitempty"`
+	MCP      MCPPolicy         `yaml:"mcp,omitempty"`
 	Timeout  *Duration         `yaml:"timeout,omitempty"`
 	Limits   Limits            `yaml:"limits,omitempty"`
 	Do       []Step            `yaml:"do"`
+}
+
+type MCPPolicy struct {
+	AllowTools     []string `yaml:"allow_tools,omitempty"`
+	AllowReadOnly  []string `yaml:"allow_read_only,omitempty"`
+	BypassApproval []string `yaml:"bypass_approval,omitempty"`
 }
 
 type Document struct {
@@ -144,13 +151,48 @@ type CallStep struct {
 }
 
 type CallWith struct {
-	Role           string     `yaml:"role,omitempty"`
-	Prompt         string     `yaml:"prompt,omitempty"`
-	Tools          []string   `yaml:"tools,omitempty"`
-	ReadOnly       bool       `yaml:"read_only,omitempty"`
-	Approval       bool       `yaml:"approval,omitempty"`
-	OutputArtifact string     `yaml:"output_artifact,omitempty"`
-	Export         ExportSpec `yaml:"export,omitempty"`
+	Role           string       `yaml:"role,omitempty"`
+	Prompt         string       `yaml:"prompt,omitempty"`
+	Tools          []string     `yaml:"tools,omitempty"`
+	ToolRules      []ToolRule   `yaml:"tool_rules,omitempty"`
+	ReadOnly       bool         `yaml:"read_only,omitempty"`
+	Approval       ApprovalGate `yaml:"approval,omitempty"`
+	OutputArtifact string       `yaml:"output_artifact,omitempty"`
+	Export         ExportSpec   `yaml:"export,omitempty"`
+}
+
+type ApprovalGate struct {
+	Enabled bool
+	Expr    string
+}
+
+func (a *ApprovalGate) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.ScalarNode {
+		return errors.New("approval must be a boolean or expression")
+	}
+	switch value.Tag {
+	case "!!bool":
+		var enabled bool
+		if err := value.Decode(&enabled); err != nil {
+			return err
+		}
+		*a = ApprovalGate{Enabled: enabled}
+		return nil
+	case "!!str":
+		trimmed := strings.TrimSpace(value.Value)
+		if trimmed == "" {
+			return errors.New("approval expression must not be empty")
+		}
+		*a = ApprovalGate{Enabled: true, Expr: trimmed}
+		return nil
+	default:
+		return fmt.Errorf("approval must be a boolean or expression, got %q", value.Value)
+	}
+}
+
+type ToolRule struct {
+	Tool string `yaml:"tool"`
+	When string `yaml:"when"`
 }
 
 type ExportSpec struct {

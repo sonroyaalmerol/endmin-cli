@@ -71,7 +71,7 @@ func DiscoverWithOptions(opts []driver.Option, dirs ...string) ([]adapter.Type, 
 				errs = append(errs, fmt.Errorf("%s: %w", path, err))
 				continue
 			}
-			if err := validateNames(m); err != nil {
+			if err := declspec.ValidateCanonicalNames(m); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", path, err))
 				continue
 			}
@@ -83,23 +83,6 @@ func DiscoverWithOptions(opts []driver.Option, dirs ...string) ([]adapter.Type, 
 		}
 	}
 	return types, errs
-}
-
-func validateNames(m *declspec.Manifest) error {
-	if !canonicalName(m.Document.Name) {
-		return fmt.Errorf("workflow name %q must be lowercase with no surrounding spaces", m.Document.Name)
-	}
-	for i := range m.Do {
-		name := m.Do[i].Name
-		if !canonicalName(name) {
-			return fmt.Errorf("step name %q must be lowercase with no surrounding spaces", name)
-		}
-	}
-	return nil
-}
-
-func canonicalName(name string) bool {
-	return name == strings.ToLower(strings.TrimSpace(name))
 }
 
 func manifestFiles(dir string) ([]string, error) {
