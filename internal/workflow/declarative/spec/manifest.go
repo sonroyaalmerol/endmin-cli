@@ -46,7 +46,7 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 type Manifest struct {
 	Document Document          `yaml:"document"`
 	Input    map[string]string `yaml:"input,omitempty"`
-	Timeout  Duration          `yaml:"timeout,omitempty"`
+	Timeout  *Duration         `yaml:"timeout,omitempty"`
 	Limits   Limits            `yaml:"limits,omitempty"`
 	Do       []Step            `yaml:"do"`
 }
@@ -75,6 +75,10 @@ type Step struct {
 	Timeout    Duration
 	Then       string `yaml:"then,omitempty"`
 	timeoutSet bool
+	hasCall    bool
+	hasSwitch  bool
+	hasTry     bool
+	hasWait    bool
 }
 
 func (s *Step) UnmarshalYAML(value *yaml.Node) error {
@@ -106,7 +110,17 @@ func (s *Step) UnmarshalYAML(value *yaml.Node) error {
 	if fields.With != nil && fields.Call == nil {
 		return fmt.Errorf("step %q: with requires call", name)
 	}
+	present := map[string]bool{}
+	if body := value.Content[1]; body.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(body.Content); i += 2 {
+			present[body.Content[i].Value] = true
+		}
+	}
 	s.Name = name
+	s.hasCall = present["call"]
+	s.hasSwitch = present["switch"]
+	s.hasTry = present["try"]
+	s.hasWait = present["wait"]
 	if fields.Call != nil {
 		s.Call = &CallStep{Call: *fields.Call, With: CallWith{}}
 		if fields.With != nil {

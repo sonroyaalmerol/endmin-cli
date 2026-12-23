@@ -100,6 +100,9 @@ func TestParseAcceptsJSON(t *testing.T) {
 	if m.Do[0].Call.With.Prompt != "Summarize the change." {
 		t.Fatalf("inline prompt = %q; want unchanged", m.Do[0].Call.With.Prompt)
 	}
+	if got := m.Do[0].Call.With.Role; got != corespec.Orchestrator.String() {
+		t.Fatalf("default role = %q; want %q", got, corespec.Orchestrator.String())
+	}
 	if m.Limits.MaxSteps != 5 || m.Limits.MaxRetries != 3 {
 		t.Fatalf("limits = {%d, %d}; want {5, 3}", m.Limits.MaxSteps, m.Limits.MaxRetries)
 	}
@@ -113,9 +116,10 @@ func TestParseAcceptsJSON(t *testing.T) {
 
 func TestParseRejectsUnknownAndDuplicateFields(t *testing.T) {
 	tests := []struct {
-		name string
-		data string
-		want string
+		name     string
+		data     string
+		want     string
+		validate bool
 	}{
 		{
 			name: "unknown top level field",
@@ -158,19 +162,18 @@ func TestParseRejectsUnknownAndDuplicateFields(t *testing.T) {
 			want: "invalid duration",
 		},
 		{
-			name: "empty step mapping",
-			data: "document:\n  dsl: 1.0.0\n  name: flow\ndo:\n  - work:\n      call: endmin:stage\n  - broken:\n      call: endmin:stage\n      wait:\n        seconds: 1\n",
-			want: "exactly one",
+			name:     "empty step mapping",
+			data:     "document:\n  dsl: 1.0.0\n  name: flow\ndo:\n  - broken: {}\n",
+			want:     "exactly one",
+			validate: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			m, err := Parse([]byte(tt.data), dir)
-			if tt.name == "empty step mapping" {
-				if err == nil {
-					err = Validate(m, dir)
-				}
+			if err == nil && tt.validate {
+				err = Validate(m, dir)
 			}
 			if err == nil {
 				t.Fatalf("Parse/Validate accepted %s; want error containing %q", tt.name, tt.want)
@@ -241,6 +244,41 @@ func TestLoadFileRejectsInvalidManifests(t *testing.T) {
 			name:     "step with two primitives",
 			manifest: baseDoc + "do:\n  - work:\n      call: endmin:stage\n      wait:\n        seconds: 1\n",
 			want:     "exactly one",
+		},
+		{
+			name:     "call with empty switch",
+			manifest: baseDoc + "do:\n  - work:\n      call: endmin:stage\n      switch: []\n",
+			want:     "exactly one",
+		},
+		{
+			name:     "call with null try",
+			manifest: baseDoc + "do:\n  - work:\n      call: endmin:stage\n      try: null\n",
+			want:     "exactly one",
+		},
+		{
+			name:     "call with null wait",
+			manifest: baseDoc + "do:\n  - work:\n      call: endmin:stage\n      wait: null\n",
+			want:     "exactly one",
+		},
+		{
+			name:     "call null",
+			manifest: baseDoc + "do:\n  - work:\n      call: null\n",
+			want:     "call must be",
+		},
+		{
+			name:     "switch with no branches",
+			manifest: baseDoc + "do:\n  - decide:\n      switch: []\n",
+			want:     "switch needs",
+		},
+		{
+			name:     "try null",
+			manifest: baseDoc + "do:\n  - attempt:\n      try: null\n",
+			want:     "try needs",
+		},
+		{
+			name:     "wait null",
+			manifest: baseDoc + "do:\n  - pause:\n      wait: null\n",
+			want:     "wait needs",
 		},
 		{
 			name:     "unknown call target",
@@ -354,6 +392,11 @@ func TestLoadFileRejectsInvalidManifests(t *testing.T) {
 			want:     "timeout",
 		},
 		{
+			name:     "workflow timeout zero",
+			manifest: "document:\n  dsl: 1.0.0\n  name: release-check\ntimeout: 0s\ndo:\n  - work:\n      call: endmin:stage\n",
+			want:     "timeout",
+		},
+		{
 			name:     "wait negative seconds",
 			manifest: baseDoc + "do:\n  - pause:\n      wait:\n        seconds: -1\n",
 			want:     "wait seconds",
@@ -362,6 +405,16 @@ func TestLoadFileRejectsInvalidManifests(t *testing.T) {
 			name:     "wait negative duration",
 			manifest: baseDoc + "do:\n  - pause:\n      wait:\n        duration: -5s\n",
 			want:     "wait duration",
+		},
+		{
+			name:     "wait seconds over maximum",
+			manifest: baseDoc + "do:\n  - pause:\n      wait:\n        seconds: 86401\n",
+			want:     "wait seconds exceed",
+		},
+		{
+			name:     "wait seconds overflow",
+			manifest: baseDoc + "do:\n  - pause:\n      wait:\n        seconds: 9223372037\n",
+			want:     "wait seconds exceed",
 		},
 		{
 			name:     "wait without target",
@@ -412,6 +465,21 @@ func TestLoadFileRejectsInvalidManifests(t *testing.T) {
 			name:     "output artifact escapes",
 			manifest: baseDoc + "do:\n  - work:\n      call: endmin:stage\n      with:\n        output_artifact: ../escape.md\n",
 			want:     "output_artifact",
+		},
+		{
+			name:     "output artifact shadows outcome",
+			manifest: baseDoc + "do:\n  - work:\n      call: endmin:stage\n      with:\n        output_artifact: outcome\n",
+			want:     "may not be",
+		},
+		{
+			name:     "export as shadows outcome",
+			manifest: baseDoc + "do:\n  - work:\n      call: endmin:stage\n      with:\n        export:\n          as: outcome\n",
+			want:     "may not be",
+		},
+		{
+			name:     "step named end",
+			manifest: baseDoc + "do:\n  - end:\n      call: endmin:stage\n",
+			want:     "reserved",
 		},
 	}
 	for _, tt := range tests {
@@ -470,9 +538,36 @@ func TestLoadFileRejectsPromptSymlinkEscape(t *testing.T) {
 	}
 }
 
+func TestLoadFileAcceptsRelativeManifestPath(t *testing.T) {
+	root := t.TempDir()
+	flows := filepath.Join(root, "flows")
+	if err := os.MkdirAll(flows, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(flows, "prompt.md"), []byte("check it"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "document:\n  dsl: 1.0.0\n  name: relative-flow\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        prompt: ./prompt.md\n"
+	if err := os.WriteFile(filepath.Join(flows, "relative.workflow.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	m, err := LoadFile(filepath.Join("flows", "relative.workflow.yaml"))
+	if err != nil {
+		t.Fatalf("LoadFile rejected manifest at a relative path: %v", err)
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(flows, "prompt.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Do[0].Call.With.Prompt; got != want {
+		t.Fatalf("resolved prompt = %q; want %q", got, want)
+	}
+}
+
 func TestLoadFileAcceptsLimitBoundaries(t *testing.T) {
 	dir := t.TempDir()
-	data := "document:\n  dsl: 1.0.0\n  name: boundary-flow\nlimits:\n  max_steps: 200\n  max_retries: 10\n  timeout: 24h\ndo:\n  - work:\n      call: endmin:stage\n      timeout: 24h\n"
+	data := "document:\n  dsl: 1.0.0\n  name: boundary-flow\nlimits:\n  max_steps: 200\n  max_retries: 10\n  timeout: 24h\ndo:\n  - work:\n      call: endmin:stage\n      timeout: 24h\n  - pause:\n      wait:\n        seconds: 86400\n"
 	path := filepath.Join(dir, "boundary.workflow.yaml")
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)

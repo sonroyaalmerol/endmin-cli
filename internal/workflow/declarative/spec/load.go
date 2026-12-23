@@ -12,6 +12,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func LoadFile(path string) (*Manifest, error) {
@@ -30,9 +31,21 @@ func LoadFile(path string) (*Manifest, error) {
 	return m, nil
 }
 
-func Parse(data []byte, baseDir string) (*Manifest, error) {
+func absBaseDir(baseDir string) (string, error) {
 	if strings.TrimSpace(baseDir) == "" {
 		baseDir = "."
+	}
+	abs, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", fmt.Errorf("workflow directory %q: %w", baseDir, err)
+	}
+	return abs, nil
+}
+
+func Parse(data []byte, baseDir string) (*Manifest, error) {
+	baseDir, err := absBaseDir(baseDir)
+	if err != nil {
+		return nil, err
 	}
 	m := &Manifest{
 		Limits: Limits{
@@ -71,6 +84,9 @@ func applyStepDefaults(steps []Step, timeout Duration) error {
 	return walkSteps(steps, func(step *Step) error {
 		if !step.timeoutSet && step.Timeout == 0 {
 			step.Timeout = timeout
+		}
+		if step.Call != nil && strings.TrimSpace(step.Call.With.Role) == "" {
+			step.Call.With.Role = corespec.Orchestrator.String()
 		}
 		return nil
 	})
@@ -157,6 +173,9 @@ func checkStepNames(steps []Step) (map[string]bool, error) {
 	err := walkSteps(steps, func(step *Step) error {
 		if strings.TrimSpace(step.Name) == "" {
 			return errors.New("step name must not be empty")
+		}
+		if step.Name == endStep {
+			return fmt.Errorf("step name %q is reserved", endStep)
 		}
 		if names[step.Name] {
 			return fmt.Errorf("duplicate step name %q", step.Name)

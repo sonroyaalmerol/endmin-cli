@@ -17,6 +17,8 @@ import (
 
 const endStep = "end"
 
+const outcomeKey = "outcome"
+
 const whenShellChars = ";|&$`><(){}\\\n\r*?~#"
 
 var allowedTools = map[string]bool{
@@ -98,18 +100,15 @@ func validateStructure(m *Manifest) error {
 }
 
 func validateStep(step *Step, names map[string]bool) error {
+	hasCall := step.hasCall || step.Call != nil
+	hasSwitch := step.hasSwitch || len(step.Switch) > 0
+	hasTry := step.hasTry || step.Try != nil
+	hasWait := step.hasWait || step.Wait != nil
 	primitives := 0
-	if step.Call != nil {
-		primitives++
-	}
-	if len(step.Switch) > 0 {
-		primitives++
-	}
-	if step.Try != nil {
-		primitives++
-	}
-	if step.Wait != nil {
-		primitives++
+	for _, present := range []bool{hasCall, hasSwitch, hasTry, hasWait} {
+		if present {
+			primitives++
+		}
 	}
 	if primitives != 1 {
 		return fmt.Errorf("step %q must have exactly one of call, switch, try or wait", step.Name)
@@ -118,11 +117,17 @@ func validateStep(step *Step, names map[string]bool) error {
 		return err
 	}
 	switch {
-	case step.Call != nil:
+	case hasCall:
+		if step.Call == nil {
+			return fmt.Errorf("step %q: call must be %q", step.Name, CallStage)
+		}
 		if err := validateCall(step); err != nil {
 			return err
 		}
-	case len(step.Switch) > 0:
+	case hasSwitch:
+		if len(step.Switch) == 0 {
+			return fmt.Errorf("step %q: switch needs at least one branch", step.Name)
+		}
 		for _, branch := range step.Switch {
 			if strings.TrimSpace(branch.When) == "" {
 				return fmt.Errorf("step %q: switch branch needs a when expression", step.Name)
@@ -134,8 +139,8 @@ func validateStep(step *Step, names map[string]bool) error {
 				return err
 			}
 		}
-	case step.Try != nil:
-		if len(step.Try.Do) == 0 {
+	case hasTry:
+		if step.Try == nil || len(step.Try.Do) == 0 {
 			return fmt.Errorf("step %q: try needs at least one step in do", step.Name)
 		}
 		for i, catch := range step.Try.Catch {
@@ -143,7 +148,10 @@ func validateStep(step *Step, names map[string]bool) error {
 				return fmt.Errorf("step %q: catch %d needs at least one step in do", step.Name, i)
 			}
 		}
-	case step.Wait != nil:
+	case hasWait:
+		if step.Wait == nil {
+			return fmt.Errorf("step %q: wait needs seconds, duration, url or tcp", step.Name)
+		}
 		if err := validateWait(step); err != nil {
 			return err
 		}
@@ -176,8 +184,14 @@ func validateCall(step *Step) error {
 	if err := validateArtifactName(step.Name, call.With.OutputArtifact); err != nil {
 		return err
 	}
+	if call.With.OutputArtifact == outcomeKey {
+		return fmt.Errorf("step %q: output_artifact may not be %q", step.Name, outcomeKey)
+	}
 	if strings.TrimSpace(call.With.Export.As) == "" && call.With.Export.As != "" {
 		return fmt.Errorf("step %q: export.as must not be blank", step.Name)
+	}
+	if call.With.Export.As == outcomeKey {
+		return fmt.Errorf("step %q: export.as may not be %q", step.Name, outcomeKey)
 	}
 	return nil
 }
@@ -198,7 +212,7 @@ func validateWait(step *Step) error {
 	if w.Seconds < 0 {
 		return fmt.Errorf("step %q: wait seconds must be positive", step.Name)
 	}
-	if w.Seconds > 0 && time.Duration(w.Seconds)*time.Second > MaxTimeout {
+	if int64(w.Seconds) > int64(MaxTimeout/time.Second) {
 		return fmt.Errorf("step %q: wait seconds exceed %s", step.Name, MaxTimeout)
 	}
 	if w.Duration < 0 || (w.Duration > 0 && w.Duration > Duration(MaxTimeout)) {
@@ -234,8 +248,9 @@ func validateTools(m *Manifest) error {
 }
 
 func validatePrompts(m *Manifest, baseDir string) error {
-	if strings.TrimSpace(baseDir) == "" {
-		baseDir = "."
+	baseDir, err := absBaseDir(baseDir)
+	if err != nil {
+		return err
 	}
 	var root string
 	resolveRoot := func() (string, error) {
@@ -280,7 +295,7 @@ func validatePrompts(m *Manifest, baseDir string) error {
 }
 
 func validateLimits(m *Manifest) error {
-	if m.Timeout < 0 || m.Timeout > Duration(MaxTimeout) {
+	if m.Timeout != nil && (*m.Timeout <= 0 || *m.Timeout > Duration(MaxTimeout)) {
 		return fmt.Errorf("timeout must be positive and at most %s", MaxTimeout)
 	}
 	if m.Limits.MaxSteps <= 0 || m.Limits.MaxSteps > MaxStepsLimit {
@@ -341,7 +356,7 @@ func EvalWhen(expr string, outcome string, vars map[string]string) (bool, error)
 		return false, err
 	}
 	value := outcome
-	if parsed.key != "outcome" {
+	if parsed.key != outcomeKey {
 		var ok bool
 		value, ok = vars[parsed.key]
 		if !ok {
@@ -365,7 +380,7 @@ func ValidateWhen(expr string, declared map[string]bool) error {
 	if err != nil {
 		return err
 	}
-	if parsed.key == "outcome" {
+	if parsed.key == outcomeKey {
 		return nil
 	}
 	if !declared[parsed.key] {
