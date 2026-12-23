@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -427,6 +429,84 @@ do:
 	}
 }
 
+func TestWaitStepAllowsPollingLoopWithFreshOutput(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: wait-poll-flow
+do:
+  - check:
+      call: endmin:stage
+      with:
+        export:
+          as: status
+      then: pause
+  - pause:
+      wait:
+        duration: 1s
+      then: decide
+  - decide:
+      switch:
+        - when: status == "stop"
+          then: end
+        - when: status != "stop"
+          then: check
+`
+	var finished []adapter.Finished
+	reports := []string{"alpha", "beta", "stop"}
+	checkCalls, waitCalls := 0, 0
+	d := newDriver(t, manifest, newDeps(t, &finished),
+		driver.WithWait(func(context.Context, time.Duration) error {
+			waitCalls++
+			return nil
+		}),
+		driver.WithStepRunner(func(_ context.Context, _ driver.StepRequest) (driver.StepOutput, error) {
+			report := reports[checkCalls]
+			checkCalls++
+			return driver.StepOutput{Report: report}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if checkCalls != 3 || waitCalls != 3 {
+		t.Fatalf("step calls = check %d, wait %d; want 3 each while each output is new", checkCalls, waitCalls)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestWaitStepWithoutProgressStopsWhenItRepeats(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: wait-loop-flow
+do:
+  - pause:
+      wait:
+        duration: 1s
+      then: pause
+`
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var finished []adapter.Finished
+	waitCalls := 0
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithWait(func(context.Context, time.Duration) error {
+		waitCalls++
+		return nil
+	}))
+	if err := d.Start(ctx, adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if waitCalls != 2 {
+		t.Fatalf("wait calls = %d; want 2 before an unchanged wait loop stops", waitCalls)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeBlocked {
+		t.Fatalf("finished = %+v; want one blocked finish", finished)
+	}
+	if !strings.Contains(finished[0].Report, "repeated") {
+		t.Fatalf("finish report = %q; want a repeated step message", finished[0].Report)
+	}
+}
+
 func TestApprovalGateRunsStepWhenApproved(t *testing.T) {
 	manifest := `document:
   dsl: 1.0.0
@@ -492,6 +572,107 @@ do:
 	}
 	if !strings.Contains(finished[0].Report, "rejected") {
 		t.Fatalf("finish report = %q; want rejection reason", finished[0].Report)
+	}
+}
+
+func TestApprovalWithoutApproverStopsWithReason(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: approval-flow
+do:
+  - ship:
+      call: endmin:stage
+      with:
+        approval: true
+`
+	var finished []adapter.Finished
+	ran := false
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+		ran = true
+		return driver.StepOutput{Report: "shipped"}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if ran {
+		t.Fatal("step ran = true; want false without an approver")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeStopped {
+		t.Fatalf("finished = %+v; want one stopped finish", finished)
+	}
+	if !strings.Contains(finished[0].Report, "ship") || !strings.Contains(finished[0].Report, "needs approval and no approver is available") {
+		t.Fatalf("finish report = %q; want the step name and that no approver is available", finished[0].Report)
+	}
+}
+
+func TestApprovalWithoutUIHostStopsWithUnavailableReason(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: approval-flow
+do:
+  - ship:
+      call: endmin:stage
+      with:
+        approval: true
+`
+	var finished []adapter.Finished
+	ran := false
+	host := &approvalHost{}
+	deps := newDeps(t, &finished)
+	deps.Host = host
+	d := newDriver(t, manifest, deps, driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+		ran = true
+		return driver.StepOutput{Report: "shipped"}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if host.asked {
+		t.Fatal("host Select called = true; want false without a UI")
+	}
+	if ran {
+		t.Fatal("step ran = true; want false without an approver")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeStopped {
+		t.Fatalf("finished = %+v; want one stopped finish", finished)
+	}
+	if !strings.Contains(finished[0].Report, "ship") || !strings.Contains(finished[0].Report, "needs approval and no approver is available") {
+		t.Fatalf("finish report = %q; want the step name and that no approver is available", finished[0].Report)
+	}
+}
+
+func TestApprovalDismissedByApproverStopsWithoutUnavailableReason(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: approval-flow
+do:
+  - ship:
+      call: endmin:stage
+      with:
+        approval: true
+`
+	var finished []adapter.Finished
+	ran := false
+	d := newDriver(t, manifest, newDeps(t, &finished),
+		driver.WithApprover(func(context.Context, string) (string, bool) { return "", false }),
+		driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+			ran = true
+			return driver.StepOutput{Report: "shipped"}, nil
+		}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if ran {
+		t.Fatal("step ran = true; want false when the approval is not given")
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeStopped {
+		t.Fatalf("finished = %+v; want one stopped finish", finished)
+	}
+	if strings.Contains(finished[0].Report, "no approver is available") {
+		t.Fatalf("finish report = %q; want no claim that the approver is unavailable", finished[0].Report)
+	}
+	if !strings.Contains(finished[0].Report, "ship") {
+		t.Fatalf("finish report = %q; want the step name", finished[0].Report)
 	}
 }
 
@@ -846,6 +1027,92 @@ do:
 	}
 }
 
+func TestLargeVariablesAndArtifactsAreClippedInTheStepPrompt(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: clipped-prompt-flow
+do:
+  - produce:
+      call: endmin:stage
+      with:
+        output_artifact: report.md
+        export:
+          as: summary
+  - consume:
+      call: endmin:stage
+`
+	var finished []adapter.Finished
+	deps := newDeps(t, &finished)
+	spill.Use(spill.Dir(filepath.Join(deps.AgentDir, "tmp", "spill")))
+	large := strings.Repeat("x", 4*toolloop.MaxToolTextBytes)
+	var consumeReq driver.StepRequest
+	d := newDriver(t, manifest, deps, driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		if req.Step.Name == "produce" {
+			return driver.StepOutput{Report: large}, nil
+		}
+		consumeReq = req
+		return driver.StepOutput{Report: "consumed"}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if strings.Contains(consumeReq.Prompt, large) {
+		t.Fatal("consume prompt carried an unclipped large body")
+	}
+	if got := strings.Count(consumeReq.Prompt, "is saved at `"); got != 3 {
+		t.Fatalf("consume prompt has %d clip notes, want one for each exported variable and one for the artifact: %q", got, consumeReq.Prompt)
+	}
+	if consumeReq.Vars["summary"] != large {
+		t.Fatalf("exported variable changed: %d bytes, want the whole %d-byte report", len(consumeReq.Vars["summary"]), len(large))
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestVariablesAndArtifactsAtTheLimitAreKeptInTheStepPrompt(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: limit-prompt-flow
+do:
+  - produce:
+      call: endmin:stage
+      with:
+        output_artifact: report.md
+        export:
+          as: summary
+  - consume:
+      call: endmin:stage
+`
+	var finished []adapter.Finished
+	deps := newDeps(t, &finished)
+	spill.Use(spill.Dir(filepath.Join(deps.AgentDir, "tmp", "spill")))
+	atLimit := strings.Repeat("x", toolloop.MaxToolTextBytes)
+	var consumeReq driver.StepRequest
+	d := newDriver(t, manifest, deps, driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		if req.Step.Name == "produce" {
+			return driver.StepOutput{Report: atLimit}, nil
+		}
+		consumeReq = req
+		return driver.StepOutput{Report: "consumed"}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if strings.Contains(consumeReq.Prompt, "is saved at `") {
+		t.Fatal("consume prompt clipped a value at the limit")
+	}
+	if got := strings.Count(consumeReq.Prompt, atLimit); got != 3 {
+		t.Fatalf("consume prompt carries the %d-byte value %d times, want twice as variables and once as the artifact", toolloop.MaxToolTextBytes, got)
+	}
+	if consumeReq.Vars["summary"] != atLimit {
+		t.Fatalf("exported variable changed: %d bytes, want the whole %d-byte report", len(consumeReq.Vars["summary"]), len(atLimit))
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
 func TestMaxStepsBoundsRepeatedThenTarget(t *testing.T) {
 	manifest := `document:
   dsl: 1.0.0
@@ -874,6 +1141,365 @@ do:
 	}
 	if !strings.Contains(finished[0].Report, "max_steps") {
 		t.Fatalf("finish report = %q; want max_steps message", finished[0].Report)
+	}
+}
+
+func TestWithoutMaxStepsRepeatedStepStopsOnNormalizedOutput(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: repeat-flow
+do:
+  - spin:
+      call: endmin:stage
+      then: spin
+`
+	var finished []adapter.Finished
+	calls := 0
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+		calls++
+		return driver.StepOutput{Report: "progress at line " + strconv.Itoa(calls)}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("spin calls = %d; want 2 before the repeated normalized output stops the run", calls)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeBlocked {
+		t.Fatalf("finished = %+v; want one blocked finish", finished)
+	}
+	if !strings.Contains(finished[0].Report, "repeated") {
+		t.Fatalf("finish report = %q; want a repeated step message", finished[0].Report)
+	}
+}
+
+func TestWithoutMaxStepsStepContinuesWhileOutputIsNew(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: fresh-output-flow
+do:
+  - spin:
+      call: endmin:stage
+      with:
+        export:
+          as: status
+      then: decide
+  - decide:
+      switch:
+        - when: status == "stop"
+          then: end
+        - when: status != "stop"
+          then: spin
+`
+	var finished []adapter.Finished
+	reports := []string{"alpha", "beta", "stop"}
+	calls := 0
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+		call := calls
+		calls++
+		return driver.StepOutput{Report: reports[call]}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("spin calls = %d; want 3 because each output was new", calls)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestSwitchWithoutMaxStepsStopsWhenItRepeats(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: switch-loop-flow
+input:
+  route: spin
+do:
+  - spin:
+      switch:
+        - when: route == "spin"
+          then: spin
+`
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var finished []adapter.Finished
+	d := newDriver(t, manifest, newDeps(t, &finished))
+	if err := d.Start(ctx, adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeBlocked {
+		t.Fatalf("finished = %+v; want one blocked finish", finished)
+	}
+	if !strings.Contains(finished[0].Report, "repeated") {
+		t.Fatalf("finish report = %q; want a repeated step message", finished[0].Report)
+	}
+}
+
+func TestTryLoopStopsWhenCatchSwitchRepeats(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: try-switch-loop-flow
+do:
+  - attempt:
+      try:
+        do:
+          - work:
+              call: endmin:stage
+        catch:
+          - on: error
+            do:
+              - route:
+                  switch:
+                    - when: outcome == "done"
+                      then: end
+      then: attempt
+`
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var finished []adapter.Finished
+	workCalls := 0
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(_ context.Context, _ driver.StepRequest) (driver.StepOutput, error) {
+		workCalls++
+		return driver.StepOutput{}, errors.New("work failed")
+	}))
+	if err := d.Start(ctx, adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if workCalls != 3 {
+		t.Fatalf("work calls = %d; want 3 before the repeated catch switch stops the loop", workCalls)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeBlocked {
+		t.Fatalf("finished = %+v; want one blocked finish", finished)
+	}
+	if !strings.Contains(finished[0].Report, "repeated") {
+		t.Fatalf("finish report = %q; want a repeated step message", finished[0].Report)
+	}
+}
+
+func TestTryWithoutMaxRetriesStopsOnRepeatedNormalizedError(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: try-repeat-flow
+do:
+  - attempt:
+      try:
+        do:
+          - work:
+              call: endmin:stage
+        catch:
+          - on: error
+            do:
+              - recover:
+                  call: endmin:stage
+`
+	var finished []adapter.Finished
+	workCalls := 0
+	recoverCalls := 0
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		if req.Step.Name == "work" {
+			workCalls++
+			return driver.StepOutput{}, errors.New("failed at line " + strconv.Itoa(workCalls))
+		}
+		recoverCalls++
+		return driver.StepOutput{Report: "recovered"}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if workCalls != 2 {
+		t.Fatalf("work calls = %d; want 2 before the repeated normalized error reaches catch", workCalls)
+	}
+	if recoverCalls != 1 {
+		t.Fatalf("recover calls = %d; want 1", recoverCalls)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestTryWithoutMaxRetriesRetriesFreshErrors(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: try-fresh-flow
+do:
+  - attempt:
+      try:
+        do:
+          - work:
+              call: endmin:stage
+        catch:
+          - on: error
+            do:
+              - recover:
+                  call: endmin:stage
+`
+	var finished []adapter.Finished
+	workCalls := 0
+	recoverCalls := 0
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		if req.Step.Name == "work" {
+			workCalls++
+			if workCalls == 1 {
+				return driver.StepOutput{}, errors.New("failed alpha")
+			}
+			if workCalls == 2 {
+				return driver.StepOutput{}, errors.New("failed beta")
+			}
+			return driver.StepOutput{Report: "ok"}, nil
+		}
+		recoverCalls++
+		return driver.StepOutput{Report: "recovered"}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if workCalls != 3 {
+		t.Fatalf("work calls = %d; want 3 while each error is new", workCalls)
+	}
+	if recoverCalls != 0 {
+		t.Fatalf("recover calls = %d; want 0 after a successful retry", recoverCalls)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestTryRetriesTwoStepBodyWithMaxRetries(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: try-two-step-retry-flow
+limits:
+  max_retries: 2
+do:
+  - attempt:
+      try:
+        do:
+          - first:
+              call: endmin:stage
+          - second:
+              call: endmin:stage
+`
+	var finished []adapter.Finished
+	firstCalls, secondCalls := 0, 0
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		if req.Step.Name == "first" {
+			firstCalls++
+			return driver.StepOutput{Report: "ok"}, nil
+		}
+		secondCalls++
+		return driver.StepOutput{}, errors.New("second failed")
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if firstCalls != 3 || secondCalls != 3 {
+		t.Fatalf("step calls = first %d, second %d; want 3 each for max_retries=2", firstCalls, secondCalls)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeBlocked {
+		t.Fatalf("finished = %+v; want one blocked finish after the retries ran out", finished)
+	}
+}
+
+func TestTryRetriesTwoStepBodyOnFreshFailureAndRunsCatch(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: try-two-step-fresh-flow
+do:
+  - attempt:
+      try:
+        do:
+          - first:
+              call: endmin:stage
+          - second:
+              call: endmin:stage
+        catch:
+          - on: error
+            do:
+              - recover:
+                  call: endmin:stage
+`
+	var finished []adapter.Finished
+	firstCalls, secondCalls, recoverCalls := 0, 0, 0
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		switch req.Step.Name {
+		case "first":
+			firstCalls++
+			return driver.StepOutput{Report: "ok"}, nil
+		case "second":
+			secondCalls++
+			return driver.StepOutput{}, errors.New("second failed")
+		default:
+			recoverCalls++
+			return driver.StepOutput{Report: "recovered"}, nil
+		}
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if firstCalls != 2 || secondCalls != 2 || recoverCalls != 1 {
+		t.Fatalf("step calls = first %d, second %d, recover %d; want 2, 2, 1 while only fresh failures retry before catch", firstCalls, secondCalls, recoverCalls)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestTryRestoresTrailBeforeCatchWhenReentered(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: try-catch-reentry-flow
+do:
+  - attempt:
+      try:
+        do:
+          - first:
+              call: endmin:stage
+          - second:
+              call: endmin:stage
+        catch:
+          - on: error
+            do:
+              - recover:
+                  call: endmin:stage
+                  with:
+                    export:
+                      as: status
+      then: decide
+  - decide:
+      switch:
+        - when: status == "ok"
+          then: end
+        - when: status != "ok"
+          then: attempt
+`
+	var finished []adapter.Finished
+	firstCalls, secondCalls, recoverCalls := 0, 0, 0
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		switch req.Step.Name {
+		case "first":
+			firstCalls++
+			return driver.StepOutput{Report: "first"}, nil
+		case "second":
+			secondCalls++
+			return driver.StepOutput{}, errors.New("second failed")
+		default:
+			recoverCalls++
+			if recoverCalls == 1 {
+				return driver.StepOutput{Report: "again"}, nil
+			}
+			return driver.StepOutput{Report: "ok"}, nil
+		}
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if firstCalls != 3 || secondCalls != 3 || recoverCalls != 2 {
+		t.Fatalf("step calls = first %d, second %d, recover %d; want 3, 3, 2 for two re-entries of the try", firstCalls, secondCalls, recoverCalls)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
 	}
 }
 
@@ -1279,6 +1905,207 @@ do:
 	}
 	if len(resumedFinished) != 1 || resumedFinished[0].Outcome != adapter.OutcomeBlocked {
 		t.Fatalf("finished = %+v; want one blocked finish at max_steps", resumedFinished)
+	}
+}
+
+func TestResumeKeepsTrailSoARepeatedStepStops(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: trail-resume-flow
+do:
+  - first:
+      call: endmin:stage
+  - spin:
+      call: endmin:stage
+      then: spin
+`
+	var finished []adapter.Finished
+	var firstDriver *driver.DeclarativeDriver
+	var checkpoint string
+	spinCalls := 0
+	firstDriver = newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(ctx context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		if req.Step.Name == "first" {
+			return driver.StepOutput{Report: "first"}, nil
+		}
+		spinCalls++
+		if spinCalls == 2 {
+			var err error
+			checkpoint, err = firstDriver.Suspend(ctx, adapter.Call{Workflow: "other"})
+			if err != nil {
+				return driver.StepOutput{}, err
+			}
+		}
+		return driver.StepOutput{Report: "spin"}, nil
+	}))
+	if err := firstDriver.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	cp, err := driver.UnmarshalCheckpoint(checkpoint)
+	if err != nil {
+		t.Fatalf("UnmarshalCheckpoint: %v", err)
+	}
+	if len(cp.Trail) == 0 {
+		t.Fatal("checkpoint trail is empty; want the earlier spin recorded before suspend")
+	}
+	var resumedFinished []adapter.Finished
+	resumedCalls := 0
+	resumed := newDriver(t, manifest, newDeps(t, &resumedFinished), driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+		resumedCalls++
+		return driver.StepOutput{Report: "spin"}, nil
+	}))
+	if err := resumed.Resume(context.Background(), adapter.Return{
+		Workflow:   "trail-resume-flow",
+		Brief:      adapter.Brief{Task: "run it"},
+		Checkpoint: checkpoint,
+	}); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if resumedCalls != 1 {
+		t.Fatalf("resumed calls = %d; want 1 before the recorded spin repeats", resumedCalls)
+	}
+	if len(resumedFinished) != 1 || resumedFinished[0].Outcome != adapter.OutcomeBlocked {
+		t.Fatalf("finished = %+v; want one blocked finish", resumedFinished)
+	}
+	if !strings.Contains(resumedFinished[0].Report, "repeated") {
+		t.Fatalf("finish report = %q; want a repeated step message", resumedFinished[0].Report)
+	}
+}
+
+func TestResumeInsideTryKeepsEarlierDoStepsFresh(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: try-resume-do-flow
+do:
+  - attempt:
+      try:
+        do:
+          - first:
+              call: endmin:stage
+          - second:
+              call: endmin:stage
+        catch:
+          - on: error
+            do:
+              - recover:
+                  call: endmin:stage
+`
+	var finished []adapter.Finished
+	var firstDriver *driver.DeclarativeDriver
+	var checkpoint string
+	firstDriver = newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(ctx context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		if req.Step.Name == "first" {
+			return driver.StepOutput{Report: "one"}, nil
+		}
+		var err error
+		checkpoint, err = firstDriver.Suspend(ctx, adapter.Call{Workflow: "other"})
+		if err != nil {
+			return driver.StepOutput{}, err
+		}
+		return driver.StepOutput{Report: "two"}, nil
+	}))
+	if err := firstDriver.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	cp, err := driver.UnmarshalCheckpoint(checkpoint)
+	if err != nil {
+		t.Fatalf("UnmarshalCheckpoint: %v", err)
+	}
+	if len(cp.Trail) != 0 {
+		t.Fatalf("checkpoint trail = %v; want no try steps recorded before the try restarts", cp.Trail)
+	}
+	var resumedFinished []adapter.Finished
+	var order []string
+	resumed := newDriver(t, manifest, newDeps(t, &resumedFinished), driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		order = append(order, req.Step.Name)
+		if req.Step.Name == "first" {
+			return driver.StepOutput{Report: "one"}, nil
+		}
+		return driver.StepOutput{Report: "two"}, nil
+	}))
+	if err := resumed.Resume(context.Background(), adapter.Return{
+		Workflow:   "try-resume-do-flow",
+		Brief:      adapter.Brief{Task: "run it"},
+		Checkpoint: checkpoint,
+	}); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if got := strings.Join(order, ","); got != "first,second" {
+		t.Fatalf("resumed steps = %q; want first,second", got)
+	}
+	if len(resumedFinished) != 1 || resumedFinished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", resumedFinished)
+	}
+}
+
+func TestResumeInsideTryKeepsEarlierCatchStepsFresh(t *testing.T) {
+	manifest := `document:
+  dsl: 1.0.0
+  name: try-resume-catch-flow
+do:
+  - attempt:
+      try:
+        do:
+          - work:
+              call: endmin:stage
+        catch:
+          - on: error
+            do:
+              - log:
+                  call: endmin:stage
+              - recover:
+                  call: endmin:stage
+`
+	var finished []adapter.Finished
+	var firstDriver *driver.DeclarativeDriver
+	var checkpoint string
+	firstDriver = newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(ctx context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		switch req.Step.Name {
+		case "work":
+			return driver.StepOutput{}, errors.New("work failed")
+		case "log":
+			return driver.StepOutput{Report: "logged"}, nil
+		}
+		var err error
+		checkpoint, err = firstDriver.Suspend(ctx, adapter.Call{Workflow: "other"})
+		if err != nil {
+			return driver.StepOutput{}, err
+		}
+		return driver.StepOutput{Report: "recovered"}, nil
+	}))
+	if err := firstDriver.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	cp, err := driver.UnmarshalCheckpoint(checkpoint)
+	if err != nil {
+		t.Fatalf("UnmarshalCheckpoint: %v", err)
+	}
+	if len(cp.Trail) != 0 {
+		t.Fatalf("checkpoint trail = %v; want no catch steps recorded before the try restarts", cp.Trail)
+	}
+	var resumedFinished []adapter.Finished
+	var order []string
+	resumed := newDriver(t, manifest, newDeps(t, &resumedFinished), driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		order = append(order, req.Step.Name)
+		switch req.Step.Name {
+		case "work":
+			return driver.StepOutput{}, errors.New("work failed")
+		case "log":
+			return driver.StepOutput{Report: "logged"}, nil
+		}
+		return driver.StepOutput{Report: "recovered"}, nil
+	}))
+	if err := resumed.Resume(context.Background(), adapter.Return{
+		Workflow:   "try-resume-catch-flow",
+		Brief:      adapter.Brief{Task: "run it"},
+		Checkpoint: checkpoint,
+	}); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if got := strings.Join(order, ","); got != "work,log,recover" {
+		t.Fatalf("resumed steps = %q; want work,log,recover", got)
+	}
+	if len(resumedFinished) != 1 || resumedFinished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", resumedFinished)
 	}
 }
 
@@ -2261,6 +3088,22 @@ type cwdHost struct {
 func (h cwdHost) Cwd() string { return h.dir }
 
 func (h cwdHost) Current() *corespec.Current { return nil }
+
+type approvalHost struct {
+	corespec.Host
+	asked bool
+}
+
+func (h *approvalHost) HasUI() bool { return false }
+
+func (h *approvalHost) Cwd() string { return "" }
+
+func (h *approvalHost) Current() *corespec.Current { return nil }
+
+func (h *approvalHost) Select(_ context.Context, _ string, _ []string) (string, bool) {
+	h.asked = true
+	return "Approve", true
+}
 
 const projectMCPEnv = "ENDMIN_ALLOW_PROJECT_MCP"
 

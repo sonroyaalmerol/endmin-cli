@@ -16,9 +16,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -40,6 +42,7 @@ const (
 var (
 	errWorkflowStopped = errors.New("declarative workflow stopped")
 	errStepLimit       = errors.New("declarative workflow step limit exceeded")
+	errStepRepeat      = errors.New("declarative workflow step repeated without progress")
 )
 
 var stagePrompt = prompt.New("declarative/stage", "Carry out the step instructions and report what you did.")
@@ -107,6 +110,7 @@ type DeclarativeDriver struct {
 	runDir     string
 	finished   bool
 	topIndex   map[string]int
+	tryTrails  []progress.Trail
 
 	mcpMu     sync.Mutex
 	mcp       *external.Manager
@@ -133,7 +137,7 @@ func New(m *declspec.Manifest, deps adapter.Deps, opts ...Option) (*DeclarativeD
 		m:        m,
 		deps:     deps,
 		opts:     o,
-		state:    Checkpoint{Attempts: map[string]int{}, Vars: map[string]string{}, Artifacts: map[string]string{}},
+		state:    Checkpoint{Attempts: map[string]int{}, Vars: map[string]string{}, Artifacts: map[string]string{}, Errors: map[string]progress.Trail{}},
 		topIndex: map[string]int{},
 	}
 	for i := range m.Do {
@@ -166,6 +170,8 @@ func (d *DeclarativeDriver) Start(ctx context.Context, brief adapter.Brief) erro
 	d.state.Attempts = map[string]int{}
 	d.state.Vars = cloneMap(d.m.Input)
 	d.state.Artifacts = map[string]string{}
+	d.state.Trail = nil
+	d.state.Errors = map[string]progress.Trail{}
 	d.mu.Unlock()
 	return d.run(ctx, idx)
 }
@@ -179,6 +185,15 @@ func (d *DeclarativeDriver) Suspend(ctx context.Context, call adapter.Call) (str
 	cp.Attempts = cloneMap(d.state.Attempts)
 	cp.Vars = cloneMap(d.state.Vars)
 	cp.Artifacts = cloneMap(d.state.Artifacts)
+	if len(d.tryTrails) > 0 {
+		cp.Trail = slices.Clone(d.tryTrails[0])
+	} else {
+		cp.Trail = slices.Clone(d.state.Trail)
+	}
+	cp.Errors = make(map[string]progress.Trail, len(d.state.Errors))
+	for name, trail := range d.state.Errors {
+		cp.Errors[name] = slices.Clone(trail)
+	}
 	d.mu.Unlock()
 	return MarshalCheckpoint(cp)
 }
@@ -354,7 +369,7 @@ func (d *DeclarativeDriver) executeStep(ctx context.Context, scope *attemptScope
 			}
 		}
 		stepCtx, cancel := context.WithTimeout(ctx, timeout)
-		err = d.runCall(stepCtx, step, timeout)
+		report, err := d.runCall(stepCtx, step, timeout)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -363,9 +378,15 @@ func (d *DeclarativeDriver) executeStep(ctx context.Context, scope *attemptScope
 			d.setOutcome(string(corespec.OutcomeBlocked))
 			return "", false, err
 		}
+		if err := d.recordStep(step.Name, report); err != nil {
+			return "", false, err
+		}
 		target, end := resolveThen(step.Then)
 		return target, end, nil
 	case len(step.Switch) > 0:
+		if err := d.recordSwitch(step.Name); err != nil {
+			return "", false, err
+		}
 		return d.evaluateSwitch(step)
 	case step.Try != nil:
 		end, err := d.runTry(ctx, scope, step, timeout)
@@ -392,6 +413,9 @@ func (d *DeclarativeDriver) executeStep(ctx context.Context, scope *attemptScope
 			return "", false, err
 		}
 		d.setOutcome(string(corespec.OutcomeDone))
+		if err := d.recordWait(step.Name); err != nil {
+			return "", false, err
+		}
 		target, end := resolveThen(step.Then)
 		return target, end, nil
 	default:
@@ -427,10 +451,10 @@ func (d *DeclarativeDriver) evaluateSwitch(step *declspec.Step) (string, bool, e
 	return target, end, nil
 }
 
-func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, timeout time.Duration) (err error) {
+func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, timeout time.Duration) (report string, err error) {
 	text, err := d.buildPrompt(step)
 	if err != nil {
-		return err
+		return "", err
 	}
 	role, ok := corespec.ParseRole(step.Call.With.Role)
 	if !ok {
@@ -455,14 +479,14 @@ func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, ti
 		out, err = d.runStage(ctx, step, role, text, timeout)
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	outcome := normalizeOutcome(out.Outcome)
-	report := out.Report
+	report = out.Report
 	if name := strings.TrimSpace(step.Call.With.OutputArtifact); name != "" {
 		path, err := d.writeArtifact(name, report)
 		if err != nil {
-			return err
+			return "", err
 		}
 		d.setArtifact(name, path)
 		d.setVar(name, exportValue(report, outcome))
@@ -472,9 +496,9 @@ func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, ti
 	}
 	d.setLast(outcome, report)
 	if outcome == string(corespec.OutcomeBlocked) {
-		return fmt.Errorf(errPrefix+"step %q reported blocked", step.Name)
+		return report, fmt.Errorf(errPrefix+"step %q reported blocked", step.Name)
 	}
-	return nil
+	return report, nil
 }
 
 func normalizeOutcome(outcome string) string {
@@ -653,14 +677,78 @@ func (d *DeclarativeDriver) clearAttempts(name string) {
 	d.mu.Unlock()
 }
 
+func (d *DeclarativeDriver) recordStep(name, output string) error {
+	if d.maxSteps() > 0 {
+		return nil
+	}
+	key := progress.Key(name, progress.Normalize(output), d.lastOutcome())
+	return d.addTrail(key, name, "with the same output and outcome")
+}
+
+func (d *DeclarativeDriver) recordSwitch(name string) error {
+	if d.maxSteps() > 0 {
+		return nil
+	}
+	d.mu.Lock()
+	parts := append([]string{name, d.state.Outcome}, varParts(d.state.Vars)...)
+	d.mu.Unlock()
+	return d.addTrail(progress.Key(parts...), name, "with the same outcome and variables")
+}
+
+func (d *DeclarativeDriver) recordWait(name string) error {
+	if d.maxSteps() > 0 {
+		return nil
+	}
+	d.mu.Lock()
+	parts := append([]string{name, d.state.Outcome, progress.Normalize(d.state.Report)}, varParts(d.state.Vars)...)
+	d.mu.Unlock()
+	return d.addTrail(progress.Key(parts...), name, "without progress")
+}
+
+func varParts(vars map[string]string) []string {
+	parts := make([]string, 0, len(vars)*2)
+	for _, key := range slices.Sorted(maps.Keys(vars)) {
+		parts = append(parts, key, progress.Normalize(vars[key]))
+	}
+	return parts
+}
+
+func (d *DeclarativeDriver) addTrail(key, name, detail string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.state.Trail.Add(key) {
+		return fmt.Errorf("%w: step %q repeated %s", errStepRepeat, name, detail)
+	}
+	return nil
+}
+
+func (d *DeclarativeDriver) recordTryError(name string, err error) bool {
+	key := progress.Normalize(err.Error())
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	trail := d.state.Errors[name]
+	fresh := trail.Add(key)
+	d.state.Errors[name] = trail
+	return fresh
+}
+
 func (d *DeclarativeDriver) runTry(ctx context.Context, scope *attemptScope, step *declspec.Step, timeout time.Duration) (bool, error) {
+	d.mu.Lock()
+	saved := slices.Clone(d.state.Trail)
+	d.tryTrails = append(d.tryTrails, saved)
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.tryTrails = d.tryTrails[:len(d.tryTrails)-1]
+		d.mu.Unlock()
+	}()
 	defer d.clearAttempts(step.Name)
 	base := ctx
 	if scope != nil {
 		base = scope.base
 	}
-	maxRetries := d.maxRetries()
 	for {
+		d.restoreTrail(saved)
 		attempt := newPausableAttempt(ctx, timeout)
 		inner := &attemptScope{base: base, attempt: attempt, outer: scope}
 		end, err := d.runSteps(attempt, inner, step.Try.Do)
@@ -668,11 +756,10 @@ func (d *DeclarativeDriver) runTry(ctx context.Context, scope *attemptScope, ste
 		if err == nil {
 			return end, nil
 		}
-		if errors.Is(err, errWorkflowStopped) || errors.Is(err, errStepLimit) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
+		if errors.Is(err, errWorkflowStopped) || errors.Is(err, errStepLimit) || errors.Is(err, errStepRepeat) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return false, err
 		}
-		attempts := d.incrementAttempt(step.Name)
-		if attempts <= maxRetries {
+		if d.tryRetryAllowed(step.Name, err) {
 			continue
 		}
 		d.setOutcome(string(corespec.OutcomeBlocked))
@@ -680,8 +767,15 @@ func (d *DeclarativeDriver) runTry(ctx context.Context, scope *attemptScope, ste
 		if catch == nil {
 			return false, err
 		}
+		d.restoreTrail(saved)
 		return d.runSteps(ctx, scope, catch.Do)
 	}
+}
+
+func (d *DeclarativeDriver) restoreTrail(trail progress.Trail) {
+	d.mu.Lock()
+	d.state.Trail = slices.Clone(trail)
+	d.mu.Unlock()
 }
 
 func matchCatch(catches []declspec.CatchSpec, outcome string) *declspec.CatchSpec {
@@ -692,6 +786,14 @@ func matchCatch(catches []declspec.CatchSpec, outcome string) *declspec.CatchSpe
 		}
 	}
 	return nil
+}
+
+func (d *DeclarativeDriver) tryRetryAllowed(name string, failure error) bool {
+	n := d.incrementAttempt(name)
+	if limit := d.m.Limits.MaxRetries; limit > 0 {
+		return n <= limit
+	}
+	return d.recordTryError(name, failure)
 }
 
 func (d *DeclarativeDriver) runWait(ctx context.Context, step *declspec.Step) error {
@@ -758,14 +860,19 @@ func (d *DeclarativeDriver) askApproval(ctx context.Context, step *declspec.Step
 	switch {
 	case d.opts.approver != nil:
 		answer, ok = d.opts.approver(ctx, title)
-	case d.deps.Host != nil:
+	case d.deps.Host != nil && d.deps.Host.HasUI():
 		answer, ok = d.deps.Host.Select(ctx, title, []string{approveAnswer, rejectAnswer})
+	default:
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		return false, fmt.Errorf("%w: step %q needs approval and no approver is available", errWorkflowStopped, step.Name)
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	if !ok {
-		return false, nil
+		return false, fmt.Errorf("%w: step %q approval did not complete", errWorkflowStopped, step.Name)
 	}
 	return strings.EqualFold(strings.TrimSpace(answer), approveAnswer), nil
 }
@@ -805,7 +912,7 @@ func (d *DeclarativeDriver) buildPrompt(step *declspec.Step) (string, error) {
 		var b base.TextBuffer
 		b.Add("Workflow variables:")
 		for _, name := range slices.Sorted(maps.Keys(vars)) {
-			b.Add("\n- ", name, ": ", vars[name])
+			b.Add("\n- ", name, ": ", spill.Clip(vars[name], toolloop.MaxToolTextBytes))
 		}
 		parts = append(parts, b.String())
 	}
@@ -816,7 +923,7 @@ func (d *DeclarativeDriver) buildPrompt(step *declspec.Step) (string, error) {
 			path := artifacts[name]
 			b.Add("\n- ", name, ": ", path)
 			if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-				b.Add("\n", string(data))
+				b.Add("\n", spill.Clip(string(data), toolloop.MaxToolTextBytes))
 			}
 		}
 		parts = append(parts, b.String())
@@ -926,24 +1033,14 @@ func (d *DeclarativeDriver) stepTimeout(step *declspec.Step) time.Duration {
 }
 
 func (d *DeclarativeDriver) maxSteps() int {
-	if d.m.Limits.MaxSteps > 0 {
-		return d.m.Limits.MaxSteps
-	}
-	return declspec.DefaultMaxSteps
-}
-
-func (d *DeclarativeDriver) maxRetries() int {
-	if d.m.Limits.MaxRetries > 0 {
-		return d.m.Limits.MaxRetries
-	}
-	return declspec.DefaultMaxRetries
+	return d.m.Limits.MaxSteps
 }
 
 func (d *DeclarativeDriver) countStep() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.state.StepsRun++
-	if limit := d.maxSteps(); d.state.StepsRun > limit {
+	if limit := d.maxSteps(); limit > 0 && d.state.StepsRun > limit {
 		return fmt.Errorf("%w: max_steps %d", errStepLimit, limit)
 	}
 	return nil

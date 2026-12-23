@@ -6,17 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 )
 
 type Checkpoint struct {
-	StepIndex int               `json:"stepIndex"`
-	StepName  string            `json:"stepName,omitempty"`
-	StepsRun  int               `json:"stepsRun,omitempty"`
-	Attempts  map[string]int    `json:"attempts,omitempty"`
-	Vars      map[string]string `json:"vars,omitempty"`
-	Artifacts map[string]string `json:"artifacts,omitempty"`
-	Outcome   string            `json:"outcome,omitempty"`
-	Report    string            `json:"report,omitempty"`
+	StepIndex int                       `json:"stepIndex"`
+	StepName  string                    `json:"stepName,omitempty"`
+	StepsRun  int                       `json:"stepsRun,omitempty"`
+	Attempts  map[string]int            `json:"attempts,omitempty"`
+	Vars      map[string]string         `json:"vars,omitempty"`
+	Artifacts map[string]string         `json:"artifacts,omitempty"`
+	Outcome   string                    `json:"outcome,omitempty"`
+	Report    string                    `json:"report,omitempty"`
+	Trail     progress.Trail            `json:"trail,omitempty"`
+	Errors    map[string]progress.Trail `json:"errors,omitempty"`
 }
 
 func MarshalCheckpoint(c Checkpoint) (string, error) {
@@ -46,6 +50,9 @@ func UnmarshalCheckpoint(data string) (Checkpoint, error) {
 	}
 	if c.Artifacts == nil {
 		c.Artifacts = map[string]string{}
+	}
+	if c.Errors == nil {
+		c.Errors = map[string]progress.Trail{}
 	}
 	return c, nil
 }

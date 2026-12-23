@@ -67,8 +67,8 @@ do:
 	if got := m.Do[0].Call.With.Prompt; got != resolved {
 		t.Fatalf("prompt path = %q; want resolved path %q", got, resolved)
 	}
-	if m.Limits.MaxSteps != DefaultMaxSteps || m.Limits.MaxRetries != DefaultMaxRetries {
-		t.Fatalf("default limits = {%d, %d}; want {%d, %d}", m.Limits.MaxSteps, m.Limits.MaxRetries, DefaultMaxSteps, DefaultMaxRetries)
+	if m.Limits.MaxSteps != 0 || m.Limits.MaxRetries != 0 {
+		t.Fatalf("default limits = {%d, %d}; want no step or retry limit", m.Limits.MaxSteps, m.Limits.MaxRetries)
 	}
 	if m.Limits.Timeout != Duration(DefaultStepTimeout) {
 		t.Fatalf("default limits timeout = %s; want %s", time.Duration(m.Limits.Timeout), DefaultStepTimeout)
@@ -345,23 +345,13 @@ func TestLoadFileRejectsInvalidManifests(t *testing.T) {
 			want:     "prompt",
 		},
 		{
-			name:     "max_steps zero",
-			manifest: baseDoc + "limits:\n  max_steps: 0\ndo:\n  - work:\n      call: endmin:stage\n",
+			name:     "max_steps negative",
+			manifest: baseDoc + "limits:\n  max_steps: -1\ndo:\n  - work:\n      call: endmin:stage\n",
 			want:     "max_steps",
 		},
 		{
-			name:     "max_steps too high",
-			manifest: baseDoc + "limits:\n  max_steps: 201\ndo:\n  - work:\n      call: endmin:stage\n",
-			want:     "max_steps",
-		},
-		{
-			name:     "max_retries zero",
-			manifest: baseDoc + "limits:\n  max_retries: 0\ndo:\n  - work:\n      call: endmin:stage\n",
-			want:     "max_retries",
-		},
-		{
-			name:     "max_retries too high",
-			manifest: baseDoc + "limits:\n  max_retries: 11\ndo:\n  - work:\n      call: endmin:stage\n",
+			name:     "max_retries negative",
+			manifest: baseDoc + "limits:\n  max_retries: -1\ndo:\n  - work:\n      call: endmin:stage\n",
 			want:     "max_retries",
 		},
 		{
@@ -575,17 +565,29 @@ func TestLoadFileAcceptsRelativeManifestPath(t *testing.T) {
 
 func TestLoadFileAcceptsLimitBoundaries(t *testing.T) {
 	dir := t.TempDir()
-	data := "document:\n  dsl: 1.0.0\n  name: boundary-flow\nlimits:\n  max_steps: 200\n  max_retries: 10\n  timeout: 24h\ndo:\n  - work:\n      call: endmin:stage\n      timeout: 24h\n  - pause:\n      wait:\n        seconds: 86400\n"
+	data := "document:\n  dsl: 1.0.0\n  name: boundary-flow\nlimits:\n  max_steps: 500\n  max_retries: 50\n  timeout: 24h\ndo:\n  - work:\n      call: endmin:stage\n      timeout: 24h\n  - pause:\n      wait:\n        seconds: 86400\n"
 	path := filepath.Join(dir, "boundary.workflow.yaml")
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	m, err := LoadFile(path)
 	if err != nil {
-		t.Fatalf("LoadFile rejected boundary limits: %v", err)
+		t.Fatalf("LoadFile rejected explicit limits above the old ceilings: %v", err)
 	}
-	if m.Limits.MaxSteps != MaxStepsLimit || m.Limits.MaxRetries != MaxRetriesLimit || time.Duration(m.Limits.Timeout) != MaxTimeout {
-		t.Fatalf("boundary limits = {%d, %d, %s}; want {%d, %d, %s}", m.Limits.MaxSteps, m.Limits.MaxRetries, time.Duration(m.Limits.Timeout), MaxStepsLimit, MaxRetriesLimit, MaxTimeout)
+	if m.Limits.MaxSteps != 500 || m.Limits.MaxRetries != 50 || time.Duration(m.Limits.Timeout) != MaxTimeout {
+		t.Fatalf("explicit limits = {%d, %d, %s}; want {500, 50, %s}", m.Limits.MaxSteps, m.Limits.MaxRetries, time.Duration(m.Limits.Timeout), MaxTimeout)
+	}
+	zero := "document:\n  dsl: 1.0.0\n  name: zero-flow\nlimits:\n  max_steps: 0\n  max_retries: 0\ndo:\n  - work:\n      call: endmin:stage\n"
+	zeroPath := filepath.Join(dir, "zero.workflow.yaml")
+	if err := os.WriteFile(zeroPath, []byte(zero), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err = LoadFile(zeroPath)
+	if err != nil {
+		t.Fatalf("LoadFile rejected zero limits: %v", err)
+	}
+	if m.Limits.MaxSteps != 0 || m.Limits.MaxRetries != 0 {
+		t.Fatalf("zero limits = {%d, %d}; want {0, 0}", m.Limits.MaxSteps, m.Limits.MaxRetries)
 	}
 }
 
@@ -840,6 +842,73 @@ do:
 	}
 	if err := Validate(m, dir); err != nil {
 		t.Fatalf("Validate rejected approval expression with exported key: %v", err)
+	}
+}
+
+func TestStepsNeedingApprovalListsManifestDecidedSteps(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: approval-steps
+mcp:
+  allow_tools:
+    - mcp:mock:echo
+    - mcp:github:list_issues
+  bypass_approval:
+    - mcp:mock:echo
+do:
+  - review:
+      call: endmin:stage
+      with:
+        approval: true
+  - conditional:
+      call: endmin:stage
+      with:
+        approval: 'outcome == "done"'
+  - write-step:
+      call: endmin:stage
+      with:
+        tools: [write]
+  - mcp-default:
+      call: endmin:stage
+      with:
+        tools: [mcp:github:list_issues]
+  - mcp-bypassed:
+      call: endmin:stage
+      with:
+        tools: [mcp:mock:echo]
+  - attempt:
+      try:
+        do:
+          - inner:
+              call: endmin:stage
+              with:
+                tools: [bash]
+        catch:
+          - on: error
+            do:
+              - handler:
+                  call: endmin:stage
+                  with:
+                    approval: true
+  - pause:
+      wait:
+        seconds: 1
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest: %v", err)
+	}
+	if err := Validate(m, dir); err != nil {
+		t.Fatalf("Validate rejected manifest: %v", err)
+	}
+	want := []string{"review", "write-step", "mcp-default", "inner", "handler"}
+	got, err := StepsNeedingApproval(m)
+	if err != nil {
+		t.Fatalf("StepsNeedingApproval: %v", err)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("StepsNeedingApproval = %v; want %v", got, want)
 	}
 }
 
@@ -1163,10 +1232,12 @@ func TestSchemaMatchesConstants(t *testing.T) {
 			Limits struct {
 				Properties struct {
 					MaxSteps struct {
-						Maximum int `json:"maximum"`
+						Minimum int  `json:"minimum"`
+						Maximum *int `json:"maximum"`
 					} `json:"max_steps"`
 					MaxRetries struct {
-						Maximum int `json:"maximum"`
+						Minimum int  `json:"minimum"`
+						Maximum *int `json:"maximum"`
 					} `json:"max_retries"`
 				} `json:"properties"`
 			} `json:"limits"`
@@ -1193,11 +1264,11 @@ func TestSchemaMatchesConstants(t *testing.T) {
 			t.Fatalf("schema definition %s must set additionalProperties false", name)
 		}
 	}
-	if schema.Defs.Limits.Properties.MaxSteps.Maximum != MaxStepsLimit {
-		t.Fatalf("schema max_steps maximum = %d; want %d", schema.Defs.Limits.Properties.MaxSteps.Maximum, MaxStepsLimit)
+	if schema.Defs.Limits.Properties.MaxSteps.Minimum != 0 || schema.Defs.Limits.Properties.MaxSteps.Maximum != nil {
+		t.Fatalf("schema max_steps = {%d, %v}; want minimum 0 and no maximum", schema.Defs.Limits.Properties.MaxSteps.Minimum, schema.Defs.Limits.Properties.MaxSteps.Maximum)
 	}
-	if schema.Defs.Limits.Properties.MaxRetries.Maximum != MaxRetriesLimit {
-		t.Fatalf("schema max_retries maximum = %d; want %d", schema.Defs.Limits.Properties.MaxRetries.Maximum, MaxRetriesLimit)
+	if schema.Defs.Limits.Properties.MaxRetries.Minimum != 0 || schema.Defs.Limits.Properties.MaxRetries.Maximum != nil {
+		t.Fatalf("schema max_retries = {%d, %v}; want minimum 0 and no maximum", schema.Defs.Limits.Properties.MaxRetries.Minimum, schema.Defs.Limits.Properties.MaxRetries.Maximum)
 	}
 	enum := slices.Clone(schema.Defs.CallWith.Properties.Tools.Items.Enum)
 	slices.Sort(enum)

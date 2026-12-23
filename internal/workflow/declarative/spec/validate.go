@@ -59,6 +59,39 @@ func Mutates(name string) bool {
 	return mutatingTools[name]
 }
 
+func StepsNeedingApproval(m *Manifest) ([]string, error) {
+	var names []string
+	if m == nil {
+		return names, nil
+	}
+	err := walkSteps(m.Do, func(step *Step) error {
+		if stepNeedsApproval(m, step) {
+			names = append(names, step.Name)
+		}
+		return nil
+	})
+	return names, err
+}
+
+func stepNeedsApproval(m *Manifest, step *Step) bool {
+	if step.Call == nil {
+		return false
+	}
+	with := step.Call.With
+	if with.Approval.Enabled && with.Approval.Expr == "" {
+		return true
+	}
+	for _, tool := range with.Tools {
+		if Mutates(tool) {
+			return true
+		}
+		if _, _, ok := external.ParseToolName(tool); ok && !slices.Contains(m.MCP.BypassApproval, tool) {
+			return true
+		}
+	}
+	return false
+}
+
 var builtinNames = map[string]bool{
 	"home":   true,
 	"coding": true,
@@ -429,11 +462,11 @@ func validateLimits(m *Manifest) error {
 	if m.Timeout != nil && (*m.Timeout <= 0 || *m.Timeout > Duration(MaxTimeout)) {
 		return fmt.Errorf("timeout must be positive and at most %s", MaxTimeout)
 	}
-	if m.Limits.MaxSteps <= 0 || m.Limits.MaxSteps > MaxStepsLimit {
-		return fmt.Errorf("limits.max_steps must be between 1 and %d, got %d", MaxStepsLimit, m.Limits.MaxSteps)
+	if m.Limits.MaxSteps < 0 {
+		return fmt.Errorf("limits.max_steps must not be negative, got %d", m.Limits.MaxSteps)
 	}
-	if m.Limits.MaxRetries <= 0 || m.Limits.MaxRetries > MaxRetriesLimit {
-		return fmt.Errorf("limits.max_retries must be between 1 and %d, got %d", MaxRetriesLimit, m.Limits.MaxRetries)
+	if m.Limits.MaxRetries < 0 {
+		return fmt.Errorf("limits.max_retries must not be negative, got %d", m.Limits.MaxRetries)
 	}
 	if m.Limits.Timeout <= 0 || m.Limits.Timeout > Duration(MaxTimeout) {
 		return fmt.Errorf("limits.timeout must be positive and at most %s, got %s", MaxTimeout, time.Duration(m.Limits.Timeout))

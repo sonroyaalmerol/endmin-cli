@@ -446,7 +446,20 @@ func TestWorkflowValidateAcceptsConfiguredMCPTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("validate rejected configured MCP tools: %v", err)
 	}
-	if want := "valid: " + path + "\n"; out != want {
+	if want := "valid: " + path + " (steps needing approval: list, search)\n"; out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+}
+
+func TestWorkflowValidateListsStepsNeedingApproval(t *testing.T) {
+	path := writeManifest(t, t.TempDir(), "approval.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: approval-flow\ndo:\n  - review:\n      call: endmin:stage\n  - ship:\n      call: endmin:stage\n      with:\n        approval: true\n  - check:\n      call: endmin:stage\n      with:\n        tools: [read_file]\n")
+	out, err := captureWorkflowStdout(t, func() error {
+		return Workflow([]string{"validate", path})
+	})
+	if err != nil {
+		t.Fatalf("validate rejected approval manifest: %v", err)
+	}
+	if want := "valid: " + path + " (steps needing approval: ship)\n"; out != want {
 		t.Fatalf("stdout = %q, want %q", out, want)
 	}
 }
@@ -476,7 +489,7 @@ func TestWorkflowValidateUsesProjectMCPConfigWhenAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("validate rejected project MCP tool with ENDMIN_ALLOW_PROJECT_MCP=1: %v", err)
 	}
-	if want := "valid: " + path + "\n"; out != want {
+	if want := "valid: " + path + " (steps needing approval: work)\n"; out != want {
 		t.Fatalf("stdout = %q, want %q", out, want)
 	}
 }

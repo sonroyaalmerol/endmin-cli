@@ -49,9 +49,7 @@ func Parse(data []byte, baseDir string) (*Manifest, error) {
 	}
 	m := &Manifest{
 		Limits: Limits{
-			MaxSteps:   DefaultMaxSteps,
-			MaxRetries: DefaultMaxRetries,
-			Timeout:    Duration(DefaultStepTimeout),
+			Timeout: Duration(DefaultStepTimeout),
 		},
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))

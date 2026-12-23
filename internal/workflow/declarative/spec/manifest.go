@@ -17,13 +17,8 @@ const (
 	DSLVersion = "1.0.0"
 	CallStage  = "endmin:stage"
 
-	DefaultMaxSteps    = 20
-	DefaultMaxRetries  = 2
 	DefaultStepTimeout = 5 * time.Minute
-
-	MaxStepsLimit   = 200
-	MaxRetriesLimit = 10
-	MaxTimeout      = 24 * time.Hour
+	MaxTimeout         = 24 * time.Hour
 )
 
 //go:embed workflow.schema.json

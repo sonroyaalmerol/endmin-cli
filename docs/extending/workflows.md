@@ -9,7 +9,7 @@ A declarative workflow is a workflow type defined by a YAML or JSON manifest. Ea
 | Project | `.endmin/workflows/*.workflow.yaml`, `.workflow.yml`, `.workflow.json` | none |
 | User | `~/.endmin-cli/workflows/*.workflow.yaml`, `.workflow.yml`, `.workflow.json` | none |
 
-User manifests always load from `~/.endmin-cli/workflows`. `ENDMIN_DIR` and `--agent-dir` do not change that path. Project manifests load from the session's directory. The daemon caches the discovered catalog per directory until it restarts, so a manifest edit needs a daemon restart. A manifest that fails to load is skipped and the error goes to the daemon log.
+User manifests always load from `~/.endmin-cli/workflows`. `ENDMIN_DIR` and `--agent-dir` do not change that path. Project manifests load from the session's directory, not the daemon's working directory. A daemon started inside one project does not show that project's manifests to sessions elsewhere. The daemon caches the discovered catalog per directory until it restarts, so a manifest edit needs a daemon restart. A manifest that fails to load is skipped and the error goes to the daemon log.
 
 The names `home`, `coding` and `ops` are reserved. When two files define one workflow name, the first source wins: project files before user files, declarative manifests before external drivers, and built-in workflows always.
 
@@ -19,7 +19,7 @@ The names `home`, `coding` and `ops` are reserved. When two files define one wor
 endmin workflow validate [--agent-dir <path>] <file>...
 ```
 
-Validation loads the manifest, checks its structure, tools, prompts, limits and expressions, and checks every `mcp:<server>:<tool>` name against the MCP config. It reads config files and connects to no server. `--agent-dir` sets the directory for `mcp.*`. Without `ENDMIN_ALLOW_PROJECT_MCP=1`, project `.endmin/mcp.*` files are ignored. Set it to validate tools from project config. The command prints `valid: <file>` for each manifest that passes and exits nonzero with every error otherwise.
+Validation loads the manifest, checks its structure, tools, prompts, limits and expressions, and checks every `mcp:<server>:<tool>` name against the MCP config. It reads config files and connects to no server. `--agent-dir` sets the directory for `mcp.*`. Without `ENDMIN_ALLOW_PROJECT_MCP=1`, project `.endmin/mcp.*` files are ignored. Set it to validate tools from project config. The command prints `valid: <file>` for each manifest that passes and exits nonzero with every error otherwise. For each manifest that passes, it also lists the steps that need approval based on the manifest alone. These are steps with `approval: true`, a mutating tool, or an external MCP tool that the manifest does not list in `mcp.bypass_approval`. Approval expressions and server-side bypass settings depend on runtime values and are not listed.
 
 The JSON Schema for manifests is `internal/workflow/declarative/spec/workflow.schema.json`. A complete example is [the sample review manifest](examples/review.workflow.yaml).
 
@@ -31,7 +31,7 @@ The JSON Schema for manifests is `internal/workflow/declarative/spec/workflow.sc
 | `input` | map of strings | Initial workflow variables, available to expressions and shown to step workers with the other variables. |
 | `mcp` | object | External MCP policy: `allow_tools`, `allow_read_only` and `bypass_approval` lists of `mcp:<server>:<tool>` names. See [MCP servers](mcp.md). |
 | `timeout` | duration | Overall run timeout, positive and at most 24h. |
-| `limits` | object | `max_steps` defaults to 20 and accepts 1 to 200. `max_retries` defaults to 2 and accepts 1 to 10. `timeout` is the default step timeout, defaults to 5m and accepts up to 24h. |
+| `limits` | object | `max_steps` and `max_retries` default to 0 and accept any non-negative value. `max_steps` 0 stops when a step repeats with the same output and outcome. `max_retries` 0 retries a `try` while the failure is new. `timeout` is the default step timeout, defaults to 5m and accepts up to 24h. |
 | `do` | list of steps | Required, at least one step. |
 
 Durations are Go duration strings such as `30s`, `5m` or `1h30m`.
@@ -79,7 +79,7 @@ Built-in tool names are `ls`, `read_file`, `glob_files`, `grep_search`, `git_ins
 
 ### try
 
-`try` holds `do` steps and optional `catch` entries. When a step in `do` fails, the `do` list is retried from its first step up to `limits.max_retries` times. If it still fails, the step outcome becomes `blocked` and the first matching `catch` runs. A `catch` entry matches when its `on` value is empty, `error`, `failure` or `blocked`. Without a matching `catch`, the run ends blocked. A rejected approval and a step limit error are not retried or caught.
+`try` holds `do` steps and optional `catch` entries. When a step in `do` fails, the `do` list is retried from its first step up to `limits.max_retries` times. When `max_retries` is 0, it is retried while each failure is new. If it still fails, the step outcome becomes `blocked` and the first matching `catch` runs. A `catch` entry matches when its `on` value is empty, `error`, `failure` or `blocked`. Without a matching `catch`, the run ends blocked. A rejected approval, a step limit error and a repeated step are not retried or caught.
 
 ### wait
 
@@ -99,7 +99,7 @@ A step requires approval before running when any of these holds:
 - The step lists a mutating built-in tool. These tools have no bypass.
 - The step lists an external MCP tool not covered by both the manifest's `mcp.bypass_approval` list and the server's `bypass_approval: true` setting.
 
-The approval prompt names the step, the workflow and any mutating tools. Rejection stops the run with outcome `stopped` and the step does not run. If no approver answers, such as a non-interactive run, the step is rejected.
+The approval prompt names the step, the workflow and any mutating tools. Rejection stops the run with outcome `stopped` and the step does not run. If the prompt is dismissed without an answer, the run stops with outcome `stopped` and the step does not run. If no approver is available, such as a non-interactive run, the run stops with outcome `stopped`. The error says the step needs approval and no approver is available.
 
 A step worker runs its own tool loop in the project directory. Shell commands assessed as high risk are refused inside a step because a step has no shell approver, and the configured shell guard still applies. A step worker's file changes are recorded for `/undo` like other worker changes. When the run ends, the driver closes any MCP servers it opened.
 

@@ -321,7 +321,16 @@ func runWorkflowValidate(args []string) error {
 			errs = append(errs, fmt.Errorf("%s: %w", path, err))
 			continue
 		}
-		if _, err := fmt.Fprintf(os.Stdout, "valid: %s\n", path); err != nil {
+		steps, err := declspec.StepsNeedingApproval(m)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			continue
+		}
+		line := "valid: " + path
+		if len(steps) > 0 {
+			line += " (steps needing approval: " + strings.Join(steps, ", ") + ")"
+		}
+		if _, err := fmt.Fprintln(os.Stdout, line); err != nil {
 			errs = append(errs, err)
 		}
 	}
