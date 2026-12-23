@@ -126,23 +126,23 @@ func (h *Host) stackFrames() []StackFrame {
 	defer h.stack.mu.Unlock()
 	out := make([]StackFrame, len(h.stack.frames))
 	for i, f := range h.stack.frames {
-		out[i] = StackFrame{Workflow: f.workflow, Title: titleOf(f.workflow), RunID: f.runID}
+		out[i] = StackFrame{Workflow: f.workflow, Title: h.titleOf(f.workflow), RunID: f.runID}
 	}
 	return out
 }
 
 func (h *Host) homeType() adapter.Type {
-	if t, err := LookupType(TypeHome); err == nil {
+	if t, err := h.LookupType(TypeHome); err == nil {
 		return t
 	}
-	return home.Type(Workflows())
+	return home.Type(h.Workflows())
 }
 
 func (h *Host) typeOf(name string) (adapter.Type, error) {
 	if name == TypeHome {
 		return h.homeType(), nil
 	}
-	return LookupType(name)
+	return h.LookupType(name)
 }
 
 // homeInFront says whether home has the conversation now.
@@ -216,7 +216,7 @@ func (h *Host) callWorkflow(call adapter.Call) error {
 }
 
 func (h *Host) checkCall(name string) (adapter.Type, error) {
-	wt, err := LookupType(name)
+	wt, err := h.LookupType(name)
 	if err != nil {
 		return adapter.Type{}, err
 	}
@@ -275,7 +275,7 @@ func (h *Host) push(ctx context.Context, wt adapter.Type, call adapter.Call) err
 		return h.callFailed(ctx, caller, call, err)
 	}
 	if !caller.isHome() {
-		h.Notify(LevelInfo, fmt.Sprintf(notifyCalledFmt, titleOf(caller.workflow), wt.Title, call.Why))
+		h.Notify(LevelInfo, fmt.Sprintf(notifyCalledFmt, h.titleOf(caller.workflow), wt.Title, call.Why))
 	}
 	h.sess.moveSeat(caller.workflow, wt.Name)
 	// In the stack before it is in front, so the frontends see both at once.
@@ -354,7 +354,7 @@ func (h *Host) launch(ctx context.Context, wt adapter.Type, call adapter.Call) e
 
 // callFailed tells caller, in front again, that its call could not start.
 func (h *Host) callFailed(ctx context.Context, caller frame, call adapter.Call, err error) error {
-	title := titleOf(call.Workflow)
+	title := h.titleOf(call.Workflow)
 	h.Notify(LevelWarning, fmt.Sprintf(notifyStartFailed, title, err))
 	failed := adapter.Finished{Workflow: call.Workflow, Outcome: adapter.OutcomeBlocked, Report: err.Error()}
 	h.stack.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: call.Workflow, By: caller.runID, Outcome: string(failed.Outcome), Text: failed.Report})
@@ -397,9 +397,9 @@ func (h *Host) pop(ctx context.Context, depth int, f adapter.Finished) error {
 	h.sess.moveSeat(done.workflow, caller.workflow)
 	h.sess.forgetSeat(done.workflow)
 	if caller.isHome() {
-		h.Notify(LevelInfo, fmt.Sprintf(notifyEndedHome, titleOf(done.workflow), f.Outcome))
+		h.Notify(LevelInfo, fmt.Sprintf(notifyEndedHome, h.titleOf(done.workflow), f.Outcome))
 	} else {
-		h.Notify(LevelInfo, fmt.Sprintf(notifyEnded, titleOf(done.workflow), f.Outcome, titleOf(caller.workflow)))
+		h.Notify(LevelInfo, fmt.Sprintf(notifyEnded, h.titleOf(done.workflow), f.Outcome, h.titleOf(caller.workflow)))
 	}
 	return h.carryOn(ctx, caller, done.call, &f, false)
 }
@@ -536,13 +536,13 @@ func (h *Host) requestStop(ctx context.Context, args string) {
 
 // workflowCommand is /coding, /ops and the like: the user starting a
 // workflow themselves, with the task after the command.
-func workflowCommand(text string) (adapter.Type, string, bool) {
+func (h *Host) workflowCommand(text string) (adapter.Type, string, bool) {
 	trimmed := strings.TrimSpace(text)
 	if !strings.HasPrefix(trimmed, "/") {
 		return adapter.Type{}, "", false
 	}
 	name, args, _ := strings.Cut(strings.TrimPrefix(trimmed, "/"), " ")
-	for _, t := range Workflows() {
+	for _, t := range h.Workflows() {
 		if t.Name == name {
 			return t, strings.TrimSpace(args), true
 		}

@@ -1,9 +1,11 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/driver"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/registry"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/call"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/home"
 )
 
@@ -176,4 +179,155 @@ do:
 	if last.Kind != transcript.Ended || last.Workflow != "release-check" || last.Outcome != string(adapter.OutcomeDone) || last.Text != resumed {
 		t.Fatalf("last transcript item = %+v; want release-check ended done with %q", last, resumed)
 	}
+}
+
+const allowProjectDriversEnv = "ENDMIN_ALLOW_PROJECT_DRIVERS"
+
+func TestProjectManifestsLoadForTheSessionDirectory(t *testing.T) {
+	const (
+		declaredName  = "release-check"
+		declaredTitle = "Release check"
+		driverName    = "deploy"
+		driverTitle   = "Deploy"
+	)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(allowProjectDriversEnv, "1")
+	project := t.TempDir()
+	workflowDir := filepath.Join(project, ".endmin", "workflows")
+	driverDir := filepath.Join(project, ".endmin", "drivers")
+	if err := os.MkdirAll(workflowDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(driverDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "document:\n  dsl: 1.0.0\n  name: release-check\n  title: Release check\ndo:\n  - verify:\n      call: endmin:stage\n"
+	if err := os.WriteFile(filepath.Join(workflowDir, "release-check.workflow.yaml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	driver := "name: deploy\ntitle: Deploy\ncommand: echo\n"
+	if err := os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	c, _ := newScratchCore(t)
+	run, err := c.StartRun(t.Context(), Task{Text: "check the release", Cwd: project})
+	if err != nil {
+		t.Fatalf("StartRun error = %v; want a run whose session cwd is %s", err, project)
+	}
+	declared, err := run.host.LookupType(declaredName)
+	if err != nil {
+		t.Fatalf("LookupType(%s) error = %v; want the project's declarative workflow", declaredName, err)
+	}
+	if declared.Title != declaredTitle {
+		t.Fatalf("LookupType(%s).Title = %q; want %q", declaredName, declared.Title, declaredTitle)
+	}
+	external, err := run.host.LookupType(driverName)
+	if err != nil {
+		t.Fatalf("LookupType(%s) error = %v; want the project's driver", driverName, err)
+	}
+	if external.Title != driverTitle {
+		t.Fatalf("LookupType(%s).Title = %q; want %q", driverName, external.Title, driverTitle)
+	}
+	enum := workflowStartEnum(t, run.host)
+	for _, name := range []string{declaredName, driverName} {
+		if !slices.Contains(enum, name) {
+			t.Fatalf("workflow_start enum = %v; want it to list %q", enum, name)
+		}
+	}
+}
+
+func TestProjectDriverIsIgnoredWithoutOptIn(t *testing.T) {
+	const (
+		declaredName  = "release-check"
+		declaredTitle = "Release check"
+		driverName    = "deploy"
+	)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(allowProjectDriversEnv, "")
+	project := t.TempDir()
+	workflowDir := filepath.Join(project, ".endmin", "workflows")
+	driverDir := filepath.Join(project, ".endmin", "drivers")
+	if err := os.MkdirAll(workflowDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(driverDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "document:\n  dsl: 1.0.0\n  name: release-check\n  title: Release check\ndo:\n  - verify:\n      call: endmin:stage\n"
+	if err := os.WriteFile(filepath.Join(workflowDir, "release-check.workflow.yaml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	driver := "name: deploy\ntitle: Deploy\ncommand: echo\n"
+	if err := os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	c, _ := newScratchCore(t)
+	run, err := c.StartRun(t.Context(), Task{Text: "check the release", Cwd: project})
+	if err != nil {
+		t.Fatalf("StartRun error = %v; want a run whose session cwd is %s", err, project)
+	}
+	declared, err := run.host.LookupType(declaredName)
+	if err != nil {
+		t.Fatalf("LookupType(%s) error = %v; want the project's declarative workflow", declaredName, err)
+	}
+	if declared.Title != declaredTitle {
+		t.Fatalf("LookupType(%s).Title = %q; want %q", declaredName, declared.Title, declaredTitle)
+	}
+	if _, err := run.host.LookupType(driverName); !errors.Is(err, ErrUnknownType) {
+		t.Fatalf("LookupType(%s) error = %v; want %v when %s is unset", driverName, err, ErrUnknownType, allowProjectDriversEnv)
+	}
+	enum := workflowStartEnum(t, run.host)
+	if !slices.Contains(enum, declaredName) || slices.Contains(enum, driverName) {
+		t.Fatalf("workflow_start enum = %v; want %q listed and %q absent when %s is unset", enum, declaredName, driverName, allowProjectDriversEnv)
+	}
+}
+
+func TestInvalidManifestIsLoggedOnStartRun(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	broken := filepath.Join(home, ".endmin-cli", "workflows", "broken.workflow.yaml")
+	if err := os.MkdirAll(filepath.Dir(broken), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(broken, []byte("document: [unclosed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	var logged bytes.Buffer
+	c, _ := newScratchCore(t, WithLogger(slog.New(slog.NewTextHandler(&logged, nil))))
+	if _, err := c.StartRun(t.Context(), Task{Text: "check the release", Cwd: t.TempDir()}); err != nil {
+		t.Fatalf("StartRun error = %v; want a run that logs the broken manifest", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := c.Close(ctx); err != nil {
+		t.Fatalf("Close error = %v; want nil", err)
+	}
+	if !strings.Contains(logged.String(), broken) {
+		t.Fatalf("logs = %q; want the broken manifest path %q logged", logged.String(), broken)
+	}
+}
+
+func workflowStartEnum(t *testing.T, h *Host) []string {
+	t.Helper()
+	for _, tool := range h.describe().Tools {
+		if tool.Name != call.Name {
+			continue
+		}
+		var schema struct {
+			Properties struct {
+				Workflow struct {
+					Enum []string `json:"enum"`
+				} `json:"workflow"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
+			t.Fatalf("workflow_start schema: %v", err)
+		}
+		return schema.Properties.Workflow.Enum
+	}
+	t.Fatalf("home's tools lack %s", call.Name)
+	return nil
 }

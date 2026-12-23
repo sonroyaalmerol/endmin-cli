@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -663,6 +665,60 @@ func TestThePlaceAndTheWorkflowFollowTheRun(t *testing.T) {
 	h.run.setActivity(core.Activity{Busy: true, WaitingForUser: true})
 	h.settle(nil)
 	h.sees("Your turn: answer the question above")
+}
+
+func TestAMixedCaseWorkflowCommandWithATaskStartsHome(t *testing.T) {
+	h := newHands(t, nil)
+	h.write("/Coding fix x")
+	starts := h.backend.starts()
+	if len(starts) != 1 || starts[0].WorkflowType != "" || starts[0].Text != "/Coding fix x" {
+		t.Fatalf("starts = %+v; want one home task with text %q because /Coding is not a workflow", starts, "/Coding fix x")
+	}
+}
+
+func TestAMixedCaseWorkflowCommandWithoutATaskStartsHome(t *testing.T) {
+	h := newHands(t, nil)
+	h.write("/Coding")
+	starts := h.backend.starts()
+	if len(starts) != 1 || starts[0].WorkflowType != "" || starts[0].Text != "/Coding" {
+		t.Fatalf("starts = %+v; want one home task with text %q because /Coding is not a workflow", starts, "/Coding")
+	}
+}
+
+func TestAProjectWorkflowStartsFromTheFirstMessage(t *testing.T) {
+	const (
+		name  = "release-check"
+		title = "Release check"
+		task  = "check the release"
+	)
+	t.Setenv("HOME", t.TempDir())
+	project := t.TempDir()
+	manifest := "document:\n  dsl: 1.0.0\n  name: release-check\n  title: Release check\ndo:\n  - verify:\n      call: endmin:stage\n"
+	if err := os.MkdirAll(filepath.Join(project, ".endmin", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".endmin", "workflows", name+".workflow.yaml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newHands(t, func(o *Options, _ *fakeBackend, _ *fakeConfig) {
+		o.Cwd = project
+	})
+	if !slices.ContainsFunc(h.commands(), func(c command) bool { return c.name == "/"+name && strings.Contains(c.desc, title) }) {
+		t.Fatalf("commands = %+v; want /%s with the title %q", h.commands(), name, title)
+	}
+	h.write("/" + name + " " + task)
+	starts := h.backend.starts()
+	if len(starts) != 1 || starts[0].WorkflowType != name || starts[0].Text != task {
+		t.Fatalf("starts = %+v; want one task in %s with text %q", starts, name, task)
+	}
+	h.happen(eventTurnEnd, nil)
+	h.run.setActivity(core.Activity{})
+	h.settle(nil)
+	if foot := h.foot(); !strings.Contains(foot, title) {
+		t.Fatalf("foot = %q; want the workflow title %q", foot, title)
+	}
+	h.do("/session", "")
+	h.sees("workflow: " + title)
 }
 
 func TestARunThatGoesOnIsContinued(t *testing.T) {

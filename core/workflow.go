@@ -422,7 +422,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if ctx == nil {
 		return nil, ErrNilContext
 	}
-	wt, err := LookupType(opts.WorkflowType)
+	wt, err := LookupTypeIn(opts.Cwd, opts.WorkflowType)
 	if err != nil {
 		return nil, err
 	}
@@ -752,7 +752,7 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 		h.requestStop(ctx, args)
 		return nil
 	}
-	if wt, task, ok := workflowCommand(text); ok {
+	if wt, task, ok := h.workflowCommand(text); ok {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
 		h.requestWorkflow(wt, task)
 		return nil
@@ -1157,7 +1157,7 @@ func (h *Host) run(ctx context.Context, item conversation.Item) error {
 // runCommand runs one of the current workflow type's slash commands.
 func (h *Host) runCommand(ctx context.Context, name, args string) error {
 	if !h.typeHasCommand(name) {
-		return fmt.Errorf(foreignCommandFmt, name, titleOf(h.driver.TypeName()), CmdStop)
+		return fmt.Errorf(foreignCommandFmt, name, h.titleOf(h.driver.TypeName()), CmdStop)
 	}
 	before := h.SessionID()
 	if name == worker.LogsCommand {
@@ -1977,10 +1977,11 @@ func (p policyHost) OnToolCall(ctx context.Context, event adapter.ToolCallEvent)
 
 func (p policyHost) Cwd() string { return p.h.Cwd() }
 
-func (p policyHost) Tools() policy.Tools { return bridgeToolCatalog() }
+func (p policyHost) Tools() policy.Tools { return p.h.bridgeToolCatalog() }
 
-func bridgeToolCatalog() policy.Tools {
-	return policy.Tools{Bridge: BridgeToolNames(), Types: typeToolNames()}
+func (h *Host) bridgeToolCatalog() policy.Tools {
+	types := h.Types()
+	return policy.Tools{Bridge: bridgeToolNames(types), Types: typeToolNames(types)}
 }
 
 func (h *Host) stagePolicy(profile *agent.AgyProfile) *policy.StagePolicy {
@@ -2098,7 +2099,7 @@ func (h *Host) observe(event agent.Event) {
 	if call.Kind == acp.ToolKindThink {
 		return
 	}
-	if _, bridge := policy.BridgeCall(call, bridgeToolCatalog()); bridge {
+	if _, bridge := policy.BridgeCall(call, h.bridgeToolCatalog()); bridge {
 		return
 	}
 	profile := h.profileFor(event.SessionID)
@@ -2623,7 +2624,7 @@ func (a insightsHost) APISession() bool { return a.h.apiSession() }
 
 func (a insightsHost) Recorder() telemetry.Recorder { return a.h.recorder() }
 
-func (a insightsHost) BridgeTools() policy.Tools { return bridgeToolCatalog() }
+func (a insightsHost) BridgeTools() policy.Tools { return a.h.bridgeToolCatalog() }
 
 func (h *Host) liveScope() metrics.CallScope { return h.insights.LiveScope() }
 
@@ -2813,7 +2814,7 @@ func (a guideAdapter) RecordSkillInvoked(name string) {
 	a.h.recordEvent(metrics.EventSkillInvoked, name, "")
 }
 
-func (a guideAdapter) Types() []adapter.Type { return Types() }
+func (a guideAdapter) Types() []adapter.Type { return a.h.Types() }
 
 func (a guideAdapter) SkillKeeper() *skillsource.Keeper { return a.h.opts.SkillSources }
 

@@ -307,9 +307,9 @@ func (a *App) footNodes() []view.Node {
 			}
 		}
 		if len(below) > 0 {
-			place.Children = append(place.Children, view.Node{Kind: view.Text, Spans: []view.Span{{Text: workflowMark + strings.Join(below, stackSeparator) + stackSeparator, Tone: view.Muted}, {Text: workflowTitleOf(workflow), Tone: tone}}})
+			place.Children = append(place.Children, view.Node{Kind: view.Text, Spans: []view.Span{{Text: workflowMark + strings.Join(below, stackSeparator) + stackSeparator, Tone: view.Muted}, {Text: a.workflowTitleOf(workflow), Tone: tone}}})
 		} else {
-			place.Children = append(place.Children, text(tone, workflowMark+workflowTitleOf(workflow)))
+			place.Children = append(place.Children, text(tone, workflowMark+a.workflowTitleOf(workflow)))
 		}
 	}
 	where := chatlog.ShortenHome(a.opts.Cwd, a.opts.Home)
@@ -474,7 +474,7 @@ func (a *App) commands() []command {
 	key := a.opts.AgentDir + "\x00" + a.opts.Cwd
 	now := a.currentTime()
 	if key != a.skillsKey || now.Sub(a.skillsAt) >= skillRefresh {
-		a.commandCache = withSkills(commandList(), a.skillsRead(a.opts.AgentDir, a.opts.Cwd))
+		a.commandCache = withSkills(commandList(a.opts.Cwd), a.skillsRead(a.opts.AgentDir, a.opts.Cwd))
 		// Previous patches can still reference the old options.
 		a.commandOptions = make([]view.Option, len(a.commandCache))
 		for i, cmd := range a.commandCache {

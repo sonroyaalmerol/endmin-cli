@@ -539,7 +539,7 @@ func (a *App) newSession() Cmd {
 }
 
 func (a *App) sessionInfo() string {
-	lines := []string{"workflow: " + workflowTitleOf(a.workflowName())}
+	lines := []string{"workflow: " + a.workflowTitleOf(a.workflowName())}
 	add := func(name, value string) {
 		if value != "" {
 			lines = append(lines, name+": "+value)

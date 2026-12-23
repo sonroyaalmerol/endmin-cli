@@ -140,7 +140,7 @@ func (a *App) submit(text string, followUp bool, with core.Attached) Cmd {
 	if name, ok := workflowCommand(text); ok && name == skillsSlash {
 		a.invalidateSkills()
 	}
-	if t, ok := startsWorkflow(text); ok && a.run == nil && !a.startPend {
+	if t, ok := a.startsWorkflow(text); ok && a.run == nil && !a.startPend {
 		task := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "/"+t.Name))
 		if task == "" {
 			a.notice("warning", fmt.Sprintf("/%s needs the task, such as /%s fix the flaky retry test.", t.Name, t.Name))

@@ -27,7 +27,7 @@ type WorkflowInfo struct {
 
 func (h *Host) emitWorkflow() {
 	name := h.driver.TypeName()
-	h.emit(EventWorkflowUpdate, h.SessionID(), WorkflowInfo{Name: name, Title: titleOf(name), Stack: h.stackFrames()})
+	h.emit(EventWorkflowUpdate, h.SessionID(), WorkflowInfo{Name: name, Title: h.titleOf(name), Stack: h.stackFrames()})
 }
 
 func (h *Host) typeHasCommand(name string) bool {
@@ -60,7 +60,7 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 	// A workflow starts from text alone: a message with images is home's,
 	// which sees them and starts the workflow itself.
 	if !h.homeInFront() {
-		wt, err := LookupType(h.driver.TypeName())
+		wt, err := h.LookupType(h.driver.TypeName())
 		if err != nil {
 			return err
 		}
@@ -80,8 +80,8 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 	return h.turnWith(ctx, text, images)
 }
 
-func titleOf(name string) string {
-	if t, err := LookupType(name); err == nil && t.Title != "" {
+func (h *Host) titleOf(name string) string {
+	if t, err := h.LookupType(name); err == nil && t.Title != "" {
 		return t.Title
 	}
 	return name

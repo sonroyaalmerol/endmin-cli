@@ -63,7 +63,7 @@ var localCommands = []commandDef{
 // command is what can be typed after a slash.
 type command struct{ name, desc string }
 
-func commandList() []command {
+func commandList(cwd string) []command {
 	commands := make([]command, 0, len(localCommands))
 	for _, local := range localCommands {
 		commands = append(commands, command(local))
@@ -96,7 +96,7 @@ func commandList() []command {
 		}
 		commands = append(commands, item)
 	}
-	for _, t := range core.Workflows() {
+	for _, t := range core.WorkflowsIn(cwd) {
 		commands = append(commands, command{name: "/" + t.Name, desc: fmt.Sprintf(startWorkflowFmt, t.Title, strings.ToLower(strings.TrimSuffix(t.Description, ".")))})
 	}
 	return commands
@@ -1523,15 +1523,14 @@ func (a *App) daemonStopConfirm(msg daemonStopConfirmMsg) Cmd {
 
 // startsWorkflow is /coding, /ops and the like: a workflow started with the
 // task that follows.
-func startsWorkflow(text string) (adapter.Type, bool) {
+func (a *App) startsWorkflow(text string) (adapter.Type, bool) {
 	name, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(text), "/"), " ")
 	if !strings.HasPrefix(strings.TrimSpace(text), "/") {
 		return adapter.Type{}, false
 	}
-	for _, t := range core.Workflows() {
-		if t.Name == name {
-			return t, true
-		}
+	t, err := core.LookupTypeIn(a.opts.Cwd, name)
+	if err != nil || t.Name != name || t.Name == core.TypeHome {
+		return adapter.Type{}, false
 	}
-	return adapter.Type{}, false
+	return t, true
 }

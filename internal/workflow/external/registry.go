@@ -45,9 +45,12 @@ func DiscoverDefault() ([]adapter.Type, []error) {
 	if projectErr != nil {
 		errs = append(errs, fmt.Errorf("project directory: %w", projectErr))
 	}
-	allowProject := os.Getenv(allowProjectEnv) == "1"
-	types, discoverErrs := Discover(allowProject, DefaultDirs(homeDir, projectDir)...)
+	types, discoverErrs := Discover(AllowProject(), DefaultDirs(homeDir, projectDir)...)
 	return types, append(errs, discoverErrs...)
+}
+
+func AllowProject() bool {
+	return os.Getenv(allowProjectEnv) == "1"
 }
 
 func Discover(allowProject bool, dirs ...string) ([]adapter.Type, []error) {

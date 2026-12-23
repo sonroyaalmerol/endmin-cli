@@ -214,7 +214,7 @@ func (h *Host) wouldFollow() bool {
 // leadRole is the role whose pool leads the session in front: home's, or
 // the orchestrator of the workflow in front.
 func (h *Host) leadRole() spec.Role {
-	if t, err := LookupType(h.driver.TypeName()); err == nil && t.Lead != "" {
+	if t, err := h.LookupType(h.driver.TypeName()); err == nil && t.Lead != "" {
 		return t.Lead
 	}
 	return spec.Orchestrator
@@ -525,5 +525,5 @@ func (h *Host) leadLabel() string {
 	if role == spec.Home {
 		return role.Spec().Label
 	}
-	return titleOf(h.driver.TypeName()) + " " + strings.ToLower(role.Spec().Label)
+	return h.titleOf(h.driver.TypeName()) + " " + strings.ToLower(role.Spec().Label)
 }

@@ -155,7 +155,7 @@ func TestBridgeDiscoveryFollowsIncomingStageAcrossProviders(t *testing.T) {
 				}
 			}
 			for _, call := range []acp.ToolCallUpdate{{Name: "mcp_" + server.Name + "_read_file"}, {Name: "call_mcp_tool", RawInput: json.RawMessage(fmt.Sprintf(`{"ServerName":%q,"ToolName":"read_file"}`, server.Name))}} {
-				if name, ok := policy.BridgeCall(call, bridgeToolCatalog()); !ok || name != "read_file" {
+				if name, ok := policy.BridgeCall(call, h.bridgeToolCatalog()); !ok || name != "read_file" {
 					t.Errorf("bridge call %s resolved to %q", call.Name, name)
 				}
 			}

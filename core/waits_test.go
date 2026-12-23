@@ -29,7 +29,8 @@ func TestWaitingForAWorkerIsPartOfTheCallThatStartedIt(t *testing.T) {
 	for _, id := range []string{"job-a", "job-b"} {
 		table.Add(toolbridge.NewJob(id, "", nil))
 	}
-	f := toolbridge.NewWaitFold(table.WasIssued, isWait)
+	host := &Host{}
+	f := toolbridge.NewWaitFold(table.WasIssued, host.isWait)
 	for n, step := range []struct {
 		event  agent.Event
 		id     string // of the call shown; empty for nothing shown
@@ -75,7 +76,8 @@ func TestWaitingForAWorkerIsPartOfTheCallThatStartedIt(t *testing.T) {
 func TestAJobThatFinishesAfterItsTurnEndsTheCallThatStartedIt(t *testing.T) {
 	var table toolbridge.JobTable
 	table.Add(toolbridge.NewJob("job-a", "", nil))
-	f := toolbridge.NewWaitFold(table.WasIssued, isWait)
+	host := &Host{}
+	f := toolbridge.NewWaitFold(table.WasIssued, host.isWait)
 	f.Fold(toolEvent("a", "implement_worker", acp.ToolStatusInProgress, `{}`, ""))
 	f.Fold(toolEvent("a", "", acp.ToolStatusCompleted, ``, pendingText("job-a")))
 	event, ok := f.Finish("job-a", "s1", false, "implemented")

@@ -19,6 +19,7 @@ import (
 
 	leasetools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/leases"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/catalog"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/quota"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
@@ -453,7 +454,11 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		return nil, err
 	}
 	defaults := resolveRunDefaults(task, c.opts, c.settingValues())
-	if _, err := LookupType(defaults.workflowType); err != nil {
+	types, catalogErrs := typesFor(cwd)
+	for _, err := range catalogErrs {
+		c.opts.logger.Warn("core: workflow catalog", logErrorKey, err)
+	}
+	if _, err := lookupType(types, defaults.workflowType); err != nil {
 		return nil, err
 	}
 	addDirs := defaults.addDirs
@@ -572,7 +577,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	hostOpts.Runnable = reg.Runnable(runCtx)
 	if c.opts.starter == nil && strings.TrimSpace(task.Model) == "" {
 		lead := spec.Home
-		if wt, err := LookupType(defaults.workflowType); err == nil && task.WorkflowType != "" && wt.Lead != "" {
+		if wt, err := lookupType(types, defaults.workflowType); err == nil && task.WorkflowType != "" && wt.Lead != "" {
 			lead = wt.Lead
 		}
 		if err := preflightLead(runCtx, c.mergeExtraProviders(cfg), lead, task.Pin, hostOpts.Runnable); err != nil {
@@ -585,7 +590,7 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 	}
 	run.host = host
 	rm.setScope(host.liveScope)
-	run.waits = toolbridge.NewWaitFold(host.jobs.WasIssued, isWait)
+	run.waits = toolbridge.NewWaitFold(host.jobs.WasIssued, host.isWait)
 	shown := func(job, sessionID string, failed bool, text string) {
 		if event, ok := run.waits.Finish(job, sessionID, failed, text); ok {
 			run.publishEvent(event.Type, event.SessionID, time.Now(), event.Data)
@@ -1900,14 +1905,31 @@ func NormalizeType(name string) string {
 	return name
 }
 
-func LookupType(name string) (adapter.Type, error) {
+func typesFor(cwd string) ([]adapter.Type, []error) {
+	if cwd == "" {
+		return builtinTypes, nil
+	}
+	res := catalog.Types(cwd, func(declared, drivers []adapter.Type) []adapter.Type {
+		return buildTypes(extraTypes(declared, drivers)...)
+	})
+	if !res.Project {
+		return builtinTypes, res.Errors
+	}
+	return res.Types, res.Errors
+}
+
+func lookupType(types []adapter.Type, name string) (adapter.Type, error) {
 	normalized := NormalizeType(name)
-	for _, t := range builtinTypes {
+	for _, t := range types {
 		if t.Name == normalized {
 			return t, nil
 		}
 	}
 	return adapter.Type{}, fmt.Errorf("%w: %q", ErrUnknownType, name)
+}
+
+func LookupType(name string) (adapter.Type, error) {
+	return lookupType(builtinTypes, name)
 }
 
 func Types() []adapter.Type {
@@ -1916,7 +1938,34 @@ func Types() []adapter.Type {
 
 // Workflows are the types home hands work to: every type but home.
 func Workflows() []adapter.Type {
-	return slices.DeleteFunc(Types(), func(t adapter.Type) bool { return t.Name == TypeHome })
+	return workflowsOf(Types())
+}
+
+func LookupTypeIn(cwd, name string) (adapter.Type, error) {
+	types, _ := typesFor(cwd)
+	return lookupType(types, name)
+}
+
+func WorkflowsIn(cwd string) []adapter.Type {
+	types, _ := typesFor(cwd)
+	return workflowsOf(slices.Clone(types))
+}
+
+func workflowsOf(types []adapter.Type) []adapter.Type {
+	return slices.DeleteFunc(types, func(t adapter.Type) bool { return t.Name == TypeHome })
+}
+
+func (h *Host) LookupType(name string) (adapter.Type, error) {
+	return LookupTypeIn(h.opts.Cwd, name)
+}
+
+func (h *Host) Types() []adapter.Type {
+	types, _ := typesFor(h.opts.Cwd)
+	return slices.Clone(types)
+}
+
+func (h *Host) Workflows() []adapter.Type {
+	return workflowsOf(h.Types())
 }
 
 const (

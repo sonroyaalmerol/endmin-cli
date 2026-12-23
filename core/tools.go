@@ -363,9 +363,9 @@ func workspaceCallable(name string) bool {
 
 // typeToolNames are the bridge tools of every workflow type, so a tool name is
 // recognised whichever type a session runs.
-func typeToolNames() []string {
+func typeToolNames(types []adapter.Type) []string {
 	var names []string
-	for _, t := range Types() {
+	for _, t := range types {
 		names = append(names, t.Tools...)
 	}
 	slices.Sort(names)
@@ -375,7 +375,11 @@ func typeToolNames() []string {
 // BridgeToolNames are all the tools the bridge can serve: every workflow
 // type's own tools plus the host's.
 func BridgeToolNames() []string {
-	names := append(typeToolNames(), WorkspaceToolNames...)
+	return bridgeToolNames(Types())
+}
+
+func bridgeToolNames(types []adapter.Type) []string {
+	names := append(typeToolNames(types), WorkspaceToolNames...)
 	names = append(names, PassthroughToolNames...)
 	names = append(names, WaitToolName)
 	slices.Sort(names)
@@ -734,11 +738,11 @@ func (h *Host) pastEnd() (string, bool) {
 	return endedTurnText, true
 }
 
-func isWait(call acp.ToolCallUpdate) bool {
+func (h *Host) isWait(call acp.ToolCallUpdate) bool {
 	if call.Name == WaitToolName || call.Title == WaitToolName {
 		return true
 	}
-	tool, bridged := policy.BridgeCall(call, bridgeToolCatalog())
+	tool, bridged := policy.BridgeCall(call, h.bridgeToolCatalog())
 	return bridged && tool == WaitToolName
 }
 
@@ -862,7 +866,7 @@ func (a bridgeHost) ToolReadOnly(name string) bool {
 
 func (a bridgeHost) EagerTools() []string { return eagerToolNames }
 
-func (a bridgeHost) BridgeToolNames() []string { return BridgeToolNames() }
+func (a bridgeHost) BridgeToolNames() []string { return bridgeToolNames(a.h.Types()) }
 
 func (a bridgeHost) RecordPolicyBlock(name, reason string) {
 	a.h.recordEvent(metrics.EventPolicyBlock, name, reason)

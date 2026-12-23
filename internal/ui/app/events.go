@@ -942,8 +942,8 @@ func (a *App) stage() string {
 	return a.activity().Stage
 }
 
-func workflowTitleOf(name string) string {
-	if t, err := core.LookupType(name); err == nil {
+func (a *App) workflowTitleOf(name string) string {
+	if t, err := core.LookupTypeIn(a.opts.Cwd, name); err == nil {
 		return t.Title
 	}
 	return name
