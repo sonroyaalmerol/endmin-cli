@@ -245,8 +245,8 @@ func (c *Collector) RecordCall(ctx context.Context, r CallRecord) {
 	var breakdown spec.CostBreakdown
 	var wastedCost float64
 	if priced {
-		r.Cost = model.EstimateCostBreakdown(r.PromptTokens, r.CompletionTokens, r.CacheReadTokens, r.CacheWriteTokens, r.CacheWrite5mTokens, r.CacheWrite1hTokens)
-		breakdown = r.Cost
+		breakdown = estimateCallCost(model, r)
+		r.Cost = breakdown
 		if r.Error != "" || r.WastedTokens > 0 {
 			// Wasted tokens were sent before the failure, so they are charged at
 			// the input rate rather than the output rate.
@@ -274,6 +274,21 @@ func (c *Collector) RecordCall(ctx context.Context, r CallRecord) {
 	}, func(s Sink) {
 		emitCall(s, r, attrs, breakdown, wastedCost, fillRatio, tpot)
 	})
+}
+
+func estimateCallCost(model spec.ModelInfo, r CallRecord) spec.CostBreakdown {
+	return model.EstimateCostBreakdown(r.PromptTokens, r.CompletionTokens, r.CacheReadTokens, r.CacheWriteTokens, r.CacheWrite5mTokens, r.CacheWrite1hTokens)
+}
+
+func (c *Collector) EstimateCallCost(r CallRecord) (spec.CostBreakdown, bool) {
+	if c == nil {
+		return spec.CostBreakdown{}, false
+	}
+	model, priced := c.modelInfo(r.Provider, r.RequestModel)
+	if !priced {
+		return spec.CostBreakdown{}, false
+	}
+	return estimateCallCost(model, r), true
 }
 
 func (c *Collector) modelInfo(provider, model string) (spec.ModelInfo, bool) {
