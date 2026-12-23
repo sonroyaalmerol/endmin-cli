@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endmin.dev/schemas/declarative-workflow-v1.json",
+  "title": "Endmin declarative workflow v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["document", "do"],
+  "properties": {
+    "document": { "$ref": "#/$defs/document" },
+    "input": { "type": "object" },
+    "timeout": { "$ref": "#/$defs/duration" },
+    "limits": { "$ref": "#/$defs/limits" },
+    "do": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/step" }
+    }
+  },
+  "$defs": {
+    "duration": {
+      "type": "string",
+      "pattern": "^[+-]?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dsl", "name"],
+      "properties": {
+        "dsl": { "const": "1.0.0" },
+        "namespace": { "type": "string" },
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string" },
+        "title": { "type": "string" },
+        "summary": { "type": "string" }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_steps": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "max_retries": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "timeout": { "$ref": "#/$defs/duration" }
+      }
+    },
+    "step": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$" },
+      "additionalProperties": { "$ref": "#/$defs/stepBody" }
+    },
+    "stepBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "call": { "const": "endmin:stage" },
+        "with": { "$ref": "#/$defs/callWith" },
+        "switch": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/switchBranch" }
+        },
+        "try": { "$ref": "#/$defs/tryStep" },
+        "wait": { "$ref": "#/$defs/waitStep" },
+        "timeout": { "$ref": "#/$defs/duration" },
+        "then": { "type": "string", "minLength": 1 }
+      },
+      "oneOf": [
+        { "required": ["call"] },
+        { "required": ["switch"] },
+        { "required": ["try"] },
+        { "required": ["wait"] }
+      ]
+    },
+    "callWith": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": { "type": "string" },
+        "prompt": { "type": "string" },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "ls",
+              "read_file",
+              "glob_files",
+              "grep_search",
+              "git_inspect",
+              "wait_until",
+              "write",
+              "edit_file",
+              "bash",
+              "project_check",
+              "break_check",
+              "run_script",
+              "background"
+            ]
+          }
+        },
+        "read_only": { "type": "boolean" },
+        "approval": { "type": "boolean" },
+        "output_artifact": { "type": "string", "minLength": 1 },
+        "export": { "$ref": "#/$defs/exportSpec" }
+      }
+    },
+    "exportSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "as": { "type": "string", "minLength": 1 }
+      }
+    },
+    "switchBranch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["when", "then"],
+      "properties": {
+        "when": { "type": "string", "minLength": 1 },
+        "then": { "type": "string", "minLength": 1 }
+      }
+    },
+    "tryStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["do"],
+      "properties": {
+        "do": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/step" }
+        },
+        "catch": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/catchSpec" }
+        }
+      }
+    },
+    "catchSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "on": { "type": "string" },
+        "do": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/step" }
+        }
+      },
+      "required": ["do"]
+    },
+    "waitStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "seconds": { "type": "integer", "minimum": 1 },
+        "duration": { "$ref": "#/$defs/duration" },
+        "url": { "type": "string", "minLength": 1 },
+        "tcp": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

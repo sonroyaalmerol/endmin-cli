@@ -1,0 +1,166 @@
+// Package spec defines declarative workflow manifests, their JSON Schema,
+// strict loader and validation rules.
+package spec
+
+import (
+	"bytes"
+	_ "embed"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const (
+	DSLVersion = "1.0.0"
+	CallStage  = "endmin:stage"
+
+	DefaultMaxSteps    = 20
+	DefaultMaxRetries  = 2
+	DefaultStepTimeout = 5 * time.Minute
+
+	MaxStepsLimit   = 200
+	MaxRetriesLimit = 10
+	MaxTimeout      = 24 * time.Hour
+)
+
+//go:embed workflow.schema.json
+var SchemaJSON []byte
+
+type Duration time.Duration
+
+func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.ScalarNode {
+		return errors.New("duration must be a string")
+	}
+	parsed, err := time.ParseDuration(strings.TrimSpace(value.Value))
+	if err != nil {
+		return fmt.Errorf("invalid duration %q: %w", value.Value, err)
+	}
+	*d = Duration(parsed)
+	return nil
+}
+
+type Manifest struct {
+	Document Document          `yaml:"document"`
+	Input    map[string]string `yaml:"input,omitempty"`
+	Timeout  Duration          `yaml:"timeout,omitempty"`
+	Limits   Limits            `yaml:"limits,omitempty"`
+	Do       []Step            `yaml:"do"`
+}
+
+type Document struct {
+	DSL       string `yaml:"dsl"`
+	Namespace string `yaml:"namespace,omitempty"`
+	Name      string `yaml:"name"`
+	Version   string `yaml:"version,omitempty"`
+	Title     string `yaml:"title,omitempty"`
+	Summary   string `yaml:"summary,omitempty"`
+}
+
+type Limits struct {
+	MaxSteps   int      `yaml:"max_steps,omitempty"`
+	MaxRetries int      `yaml:"max_retries,omitempty"`
+	Timeout    Duration `yaml:"timeout,omitempty"`
+}
+
+type Step struct {
+	Name       string
+	Call       *CallStep      `yaml:"call,omitempty"`
+	Switch     []SwitchBranch `yaml:"switch,omitempty"`
+	Try        *TryStep       `yaml:"try,omitempty"`
+	Wait       *WaitStep      `yaml:"wait,omitempty"`
+	Timeout    Duration
+	Then       string `yaml:"then,omitempty"`
+	timeoutSet bool
+}
+
+func (s *Step) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.MappingNode || len(value.Content) != 2 {
+		return errors.New("step must be a mapping with exactly one step name")
+	}
+	name := strings.TrimSpace(value.Content[0].Value)
+	if name == "" {
+		return errors.New("step name must not be empty")
+	}
+	var fields struct {
+		Call    *string        `yaml:"call"`
+		With    *CallWith      `yaml:"with"`
+		Switch  []SwitchBranch `yaml:"switch"`
+		Try     *TryStep       `yaml:"try"`
+		Wait    *WaitStep      `yaml:"wait"`
+		Timeout *Duration      `yaml:"timeout"`
+		Then    string         `yaml:"then"`
+	}
+	data, err := yaml.Marshal(value.Content[1])
+	if err != nil {
+		return fmt.Errorf("step %q: %w", name, err)
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&fields); err != nil {
+		return fmt.Errorf("step %q: %w", name, err)
+	}
+	if fields.With != nil && fields.Call == nil {
+		return fmt.Errorf("step %q: with requires call", name)
+	}
+	s.Name = name
+	if fields.Call != nil {
+		s.Call = &CallStep{Call: *fields.Call, With: CallWith{}}
+		if fields.With != nil {
+			s.Call.With = *fields.With
+		}
+	}
+	s.Switch = fields.Switch
+	s.Try = fields.Try
+	s.Wait = fields.Wait
+	s.Then = fields.Then
+	if fields.Timeout != nil {
+		s.Timeout = *fields.Timeout
+		s.timeoutSet = true
+	}
+	return nil
+}
+
+type CallStep struct {
+	Call string   `yaml:"call"`
+	With CallWith `yaml:"with,omitempty"`
+}
+
+type CallWith struct {
+	Role           string     `yaml:"role,omitempty"`
+	Prompt         string     `yaml:"prompt,omitempty"`
+	Tools          []string   `yaml:"tools,omitempty"`
+	ReadOnly       bool       `yaml:"read_only,omitempty"`
+	Approval       bool       `yaml:"approval,omitempty"`
+	OutputArtifact string     `yaml:"output_artifact,omitempty"`
+	Export         ExportSpec `yaml:"export,omitempty"`
+}
+
+type ExportSpec struct {
+	As string `yaml:"as,omitempty"`
+}
+
+type SwitchBranch struct {
+	When string `yaml:"when"`
+	Then string `yaml:"then"`
+}
+
+type TryStep struct {
+	Do    []Step
+	Catch []CatchSpec `yaml:"catch,omitempty"`
+}
+
+type CatchSpec struct {
+	On string `yaml:"on,omitempty"`
+	Do []Step
+}
+
+type WaitStep struct {
+	Seconds  int      `yaml:"seconds,omitempty"`
+	Duration Duration `yaml:"duration,omitempty"`
+	URL      string   `yaml:"url,omitempty"`
+	TCP      string   `yaml:"tcp,omitempty"`
+}
