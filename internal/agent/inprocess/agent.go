@@ -20,6 +20,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
@@ -31,7 +32,6 @@ import (
 const (
 	agentName            = "endmin-api"
 	agentVersion         = "1"
-	defaultMaxTurns      = 100
 	modelConfigID        = "model"
 	modelConfigFallbacks = "model_fallbacks"
 	effortConfigID       = "thought_level"
@@ -263,9 +263,6 @@ func APIStarter(opts APIOptions) acp.Starter {
 func newAgent(opts APIOptions) *agent {
 	if opts.AfterFunc == nil {
 		opts.AfterFunc = time.AfterFunc
-	}
-	if opts.MaxTurns <= 0 {
-		opts.MaxTurns = defaultMaxTurns
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
@@ -810,6 +807,12 @@ func (s *session) setEffort(effort string) {
 	s.mu.Unlock()
 }
 
+func (s *session) compactionGeneration() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.compactionGen
+}
+
 // promptTokens reports the prompt size of the last completion.
 func (s *session) promptTokens() int64 {
 	s.mu.Lock()
@@ -1111,7 +1114,9 @@ func estimatePromptTokens(history []llm.Message) int64 {
 
 func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, error) {
 	ctx = metrics.WithScope(ctx, metrics.CallScope{RunID: s.runID, SessionID: s.id, Operation: "chat"})
-	for turn := 0; turn < opts.MaxTurns; turn++ {
+	stalls := progress.NewStall()
+	staleTurns := 0
+	for turn := 0; opts.MaxTurns <= 0 || turn < opts.MaxTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return s.stopReason(err)
 		}
@@ -1123,6 +1128,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 		s.mu.Unlock()
 		size := contextSize(opts.ContextWindow, model)
 		sentAt := opts.now()
+		gen := s.compactionGeneration()
 		// A cold cache rewrites the whole prompt anyway, so stale tool output
 		// is dropped before that rewrite rather than after the next one.
 		if s.cacheCold(sentAt, model) {
@@ -1140,6 +1146,10 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 		}
 		if err := ctx.Err(); err != nil {
 			return s.stopReason(err)
+		}
+		if s.compactionGeneration() != gen {
+			stalls.Clear()
+			staleTurns = 0
 		}
 		cacheUsage, _ := llm.ParseUsage(response.Usage)
 		expiresAt := s.recordCacheUse(ctx, sentAt, used, s.retention(opts, used), s.cacheFloor(opts, used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now(), opts.CacheLearner)
@@ -1169,7 +1179,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 		if response.FinishReason == "length" {
 			calls, cut = calls[:len(calls)-1], calls[len(calls)-1:]
 		}
-		s.callTools(ctx, calls)
+		results := s.callTools(ctx, calls)
 		if err := ctx.Err(); err != nil {
 			return s.stopReason(err)
 		}
@@ -1177,11 +1187,35 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			s.refuseCut(ctx, call)
 		}
 		if msgs := s.pullSteering(ctx); len(msgs) > 0 {
+			stalls.Clear()
+			staleTurns = 0
 			for _, msg := range msgs {
 				s.appendUser(msg, nil)
 				if err := s.emit(messageChunk{SessionUpdate: acp.UpdateUserMessageChunk, Content: acp.TextBlock(msg)}); err != nil {
 					s.logger.Debug(sessionUpdateLogMessage, errorAttribute, err)
 				}
+			}
+		}
+		if len(cut) > 0 || len(calls) > 0 && !toolloop.IsWaitOnly(calls) {
+			fresh := false
+			for i, call := range calls {
+				if stalls.Add(call.Name, call.Arguments, results[i].Content) {
+					fresh = true
+				}
+			}
+			for _, call := range cut {
+				if stalls.Add(call.Name, call.Arguments, cutCallText) {
+					fresh = true
+				}
+			}
+			if fresh {
+				staleTurns = 0
+			} else {
+				staleTurns++
+				if staleTurns > 1 {
+					return acp.StopMaxTurnRequests, nil
+				}
+				s.appendUser(toolloop.StallNotice, nil)
 			}
 		}
 	}
@@ -1403,7 +1437,7 @@ func (s *session) stopReason(err error) (acp.StopReason, error) {
 
 // callTools runs the calls of one turn, those that only read together, and
 // records an answer to each: a call that a cancellation cut off is cancelled.
-func (s *session) callTools(ctx context.Context, calls []llm.ToolCall) {
+func (s *session) callTools(ctx context.Context, calls []llm.ToolCall) []llm.Message {
 	results := make([]llm.Message, len(calls))
 	for i := range calls {
 		results[i] = llm.Message{Role: "tool", ToolCallID: calls[i].ID, Content: "cancelled"}
@@ -1426,6 +1460,7 @@ func (s *session) callTools(ctx context.Context, calls []llm.ToolCall) {
 	s.mu.Lock()
 	s.history = append(s.history, results...)
 	s.mu.Unlock()
+	return results
 }
 
 // callTool runs one call; answered is false when a cancellation cut it off.

@@ -24,9 +24,7 @@ const (
 // decides them.
 func init() {
 	prompt.Tools(AskUserTool, TodoTool, ReadMoreTool)
-	prompt.Value("MaxRecoveries", MaxRecoveries)
 	prompt.Value("CommitLines", CommitLines)
-	prompt.Value("MaxScoutCalls", MaxScoutCalls)
 	prompt.Value("DesignQuestions", designQuestions)
 	prompt.Value("AskOptionsMin", askOptionsMin)
 	prompt.Value("AskOptionsMax", askOptionsMax)

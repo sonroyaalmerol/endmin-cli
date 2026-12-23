@@ -20,6 +20,7 @@ import (
 	leasetools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/leases"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/catalog"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/history"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/quota"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
@@ -50,8 +51,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/registry"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/call"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/preview"
@@ -424,6 +423,12 @@ func DefaultAgentDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".endmin-cli"), nil
+}
+
+type HistoryQuery = history.Query
+
+func RenderHistory(agentDir string, q HistoryQuery) (string, error) {
+	return history.Render(agentDir, q)
 }
 
 func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
@@ -1867,18 +1872,20 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 func buildTypes(extra ...adapter.Type) []adapter.Type {
 	workflows := append([]adapter.Type{coding.Type(), ops.Type()}, extra...)
 	calls := func(t adapter.Type) []adapter.Lending { return []adapter.Lending{call.Lending(workflows, t.Name)} }
-	return routing.Crossed(append([]adapter.Type{home.Type(workflows)}, workflows...), calls, slices.Concat([]adapter.Lending{rfc.Lending(), preview.Lending(), github.Lending()}, leasetools.Lendings())...)
+	return routing.Crossed(append([]adapter.Type{home.Type(workflows)}, workflows...), calls, slices.Concat([]adapter.Lending{rfc.Lending(), history.Lending(), preview.Lending(), github.Lending()}, leasetools.Lendings())...)
 }
 
 // builtinTypes lists every workflow type the host can run. A new workflow
 // type is a package under internal/workflow that returns an adapter.Type;
 // adding it here makes it selectable with the default.workflow setting or a
 // task's workflowType.
-var builtinTypes = func() []adapter.Type {
-	discovered, _ := registry.DiscoverDefault()
-	drivers, _ := external.DiscoverDefault()
-	return buildTypes(extraTypes(discovered, drivers)...)
-}()
+var builtinTypes = discoverBuiltins()
+
+func discoverBuiltins() []adapter.Type {
+	return catalog.Types("", func(declared, drivers []adapter.Type) []adapter.Type {
+		return buildTypes(extraTypes(declared, drivers)...)
+	}).Types
+}
 
 func extraTypes(discovered, drivers []adapter.Type) []adapter.Type {
 	seen := map[string]bool{

@@ -107,7 +107,7 @@ type Host interface {
 	APISession() bool
 	RecordTool(name string, args []byte, failed bool, started time.Time, resultBytes int)
 	MemoryReminder(tool string, args json.RawMessage) string
-	Fit(result mcp.Result) mcp.Result
+	Fit(ctx context.Context, source string, result mcp.Result) mcp.Result
 }
 
 type Bridge struct {
@@ -402,7 +402,7 @@ func (b *Handler) Call(ctx context.Context, name string, args json.RawMessage, p
 	if memory := b.host.MemoryReminder(name, args); memory != "" {
 		result.Text += "\n\n" + memory
 	}
-	return b.host.Fit(b.withSteering(result)), nil
+	return b.host.Fit(ctx, toolloop.CallSource(name, args), b.withSteering(result)), nil
 }
 
 func (b *Handler) call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (mcp.Result, error) {

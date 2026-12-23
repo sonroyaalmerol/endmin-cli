@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -25,11 +27,11 @@ type ToolServer struct {
 	// calling is held for reading by calls that may overlap.
 	calling sync.RWMutex
 
-	mu      sync.Mutex
-	repairs int
-	output  *spec.StageOutput
-	failure error
-	done    chan struct{}
+	mu         sync.Mutex
+	rejections progress.Trail
+	output     *spec.StageOutput
+	failure    error
+	done       chan struct{}
 }
 
 // Serve prepares the loop's tools without running it.
@@ -63,7 +65,8 @@ func (s *ToolServer) Call(ctx context.Context, name string, args json.RawMessage
 	}
 	s.mu.Lock()
 	finished := s.output != nil || s.failure != nil
-	repairs := s.repairs
+	rejections := slices.Clone(s.rejections)
+	base := len(rejections)
 	s.mu.Unlock()
 	if finished {
 		return mcp.Result{Text: "Your report was already accepted. End your turn."}, nil
@@ -71,10 +74,12 @@ func (s *ToolServer) Call(ctx context.Context, name string, args json.RawMessage
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
-	out := s.loop.runCall(ctx, s.index, s.schema, llm.ToolCall{Name: name, Arguments: string(args)}, &repairs)
+	out := s.loop.runCall(ctx, s.index, s.schema, llm.ToolCall{Name: name, Arguments: string(args)}, &rejections)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.repairs = max(s.repairs, repairs)
+	for _, key := range rejections[base:] {
+		s.rejections.Add(key)
+	}
 	switch {
 	case out.err != nil:
 		s.finish(nil, out.err)

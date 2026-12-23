@@ -71,7 +71,7 @@ func savedHandoff(t *testing.T, e *Engine, marker spec.Marker) string {
 func TestVerificationSendsAChangeWithWorkLeftBackToExecute(t *testing.T) {
 	e, marker, calls := verifying(t, spec.OutcomeChanges)
 	res := handOff(t, e, doneHandoff)
-	if !res.IsError || !strings.Contains(res.Text, "return 1 of 3") || !strings.Contains(res.Text, "Get ignores the key") {
+	if !res.IsError || !strings.Contains(res.Text, "found work left") || !strings.Contains(res.Text, "Get ignores the key") {
 		t.Fatalf("a change with work left should come back with the findings, got %+v", res)
 	}
 	if saved := savedHandoff(t, e, marker); saved != "" {
@@ -89,19 +89,51 @@ func TestVerificationSendsAChangeWithWorkLeftBackToExecute(t *testing.T) {
 	}
 }
 
-func TestVerificationRecordsWhatIsStillOpenAfterTheLastReturn(t *testing.T) {
-	e, marker, _ := verifying(t, spec.OutcomeChanges, spec.OutcomeChanges, spec.OutcomeChanges, spec.OutcomeChanges)
-	for round := 1; round <= MaxVerifyReturns; round++ {
-		if res := handOff(t, e, doneHandoff); !res.IsError {
-			t.Fatalf("return %d should refuse the handoff, got %+v", round, res)
-		}
+func TestVerificationRecordsWhatIsStillOpenAfterRepeatedFindings(t *testing.T) {
+	e, marker, _ := verifying(t, spec.OutcomeChanges, spec.OutcomeChanges)
+	if res := handOff(t, e, doneHandoff); !res.IsError {
+		t.Fatalf("the first return should refuse the handoff, got %+v", res)
 	}
 	if res := handOff(t, e, doneHandoff); res.IsError {
-		t.Fatalf("after %d returns the handoff should be saved, got %q", MaxVerifyReturns, res.Text)
+		t.Fatalf("repeated findings on the same tree should be saved, got %q", res.Text)
 	}
 	saved := savedHandoff(t, e, marker)
 	if !strings.Contains(saved, "## Verification\n") || !strings.Contains(saved, "### Findings\n") || strings.Contains(saved, "\n## Findings") {
 		t.Fatalf("the open findings should be recorded in the handoff, got:\n%s", saved)
+	}
+}
+
+func TestVerificationRecordsARepeatedReportOverANewTree(t *testing.T) {
+	e, marker, _ := verifying(t, spec.OutcomeChanges, spec.OutcomeChanges)
+	if res := handOff(t, e, doneHandoff); !res.IsError {
+		t.Fatalf("the first return should refuse the handoff, got %+v", res)
+	}
+	writeFile(t, e.host.Cwd(), "README", "x\nz\n")
+	if res := handOff(t, e, doneHandoff); res.IsError {
+		t.Fatalf("repeated findings on a new tree should be saved, got %q", res.Text)
+	}
+	if saved := savedHandoff(t, e, marker); !strings.Contains(saved, "same findings or tree repeated") {
+		t.Fatalf("the handoff should record the repeated findings, got:\n%s", saved)
+	}
+}
+
+func TestVerificationRecordsANewReportOnTheSameTree(t *testing.T) {
+	e, marker, _ := verifying(t)
+	reports := []string{"## Findings\ncache/cache.go:3: first finding.", "## Findings\ncache/cache.go:3: second finding."}
+	next := 0
+	e.verify = func(context.Context, string, string, VerifyInput, adapter.Update) (spec.Outcome, string, error) {
+		report := reports[next]
+		next++
+		return spec.OutcomeChanges, report, nil
+	}
+	if res := handOff(t, e, doneHandoff); !res.IsError {
+		t.Fatalf("the first return should refuse the handoff, got %+v", res)
+	}
+	if res := handOff(t, e, doneHandoff); res.IsError {
+		t.Fatalf("new findings on the same tree should be saved, got %q", res.Text)
+	}
+	if saved := savedHandoff(t, e, marker); !strings.Contains(saved, "same findings or tree repeated") {
+		t.Fatalf("the handoff should record the repeated tree, got:\n%s", saved)
 	}
 }
 
@@ -166,9 +198,17 @@ func TestTheReviewerJudgesWhereThePrinciplesMayBeBroken(t *testing.T) {
 
 func TestTheSecondReturnAsksToTestThePremise(t *testing.T) {
 	e, _, _ := verifying(t, spec.OutcomeChanges, spec.OutcomeChanges)
+	reports := []string{"## Findings\ncache/cache.go:3: first finding.", "## Findings\ncache/cache.go:3: second finding."}
+	next := 0
+	e.verify = func(context.Context, string, string, VerifyInput, adapter.Update) (spec.Outcome, string, error) {
+		report := reports[next]
+		next++
+		return spec.OutcomeChanges, report, nil
+	}
 	if res := handOff(t, e, doneHandoff); strings.Contains(res.Text, "Attack the Premise") {
 		t.Fatalf("the first return already questions the premise: %s", res.Text)
 	}
+	writeFile(t, e.host.Cwd(), "README", "x\nz\n")
 	if res := handOff(t, e, doneHandoff); !strings.Contains(res.Text, "# Attack the Premise") {
 		t.Fatalf("the second return should ask to test the premise: %s", res.Text)
 	}

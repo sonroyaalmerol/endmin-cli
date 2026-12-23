@@ -37,20 +37,6 @@ func DefaultDirs(homeDir, projectDir string) []string {
 	return dirs
 }
 
-func DiscoverDefault() ([]adapter.Type, []error) {
-	homeDir, homeErr := os.UserHomeDir()
-	projectDir, projectErr := os.Getwd()
-	var errs []error
-	if homeErr != nil {
-		errs = append(errs, fmt.Errorf("user home directory: %w", homeErr))
-	}
-	if projectErr != nil {
-		errs = append(errs, fmt.Errorf("project directory: %w", projectErr))
-	}
-	types, discoverErrs := Discover(DefaultDirs(homeDir, projectDir)...)
-	return types, append(errs, discoverErrs...)
-}
-
 func Discover(dirs ...string) ([]adapter.Type, []error) {
 	return DiscoverWithOptions(nil, dirs...)
 }

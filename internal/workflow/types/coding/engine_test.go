@@ -69,27 +69,30 @@ func guidanceAllowed(t *testing.T, reason string) []string {
 	return strings.Split(reason[start+len(head):end], ", ")
 }
 
-func expectGuided(t *testing.T, blk *workflow.Block, next string, active []string) {
+func expectRefusal(t *testing.T, blk *workflow.Block, want string) {
 	t.Helper()
-	if blk == nil || !blk.Block {
-		t.Fatal("want a block")
+	if blk == nil || !blk.Block || blk.Reason != want {
+		t.Fatalf("block = %+v, want %q", blk, want)
 	}
-	reason := blk.Reason
-	if !strings.Contains(reason, ". In ") {
-		t.Fatalf("reason %q does not name the stage", reason)
+}
+
+func (e *env) pathCall(tool, path string) *workflow.Block {
+	e.t.Helper()
+	data, err := json.Marshal(struct {
+		Path string `json:"path"`
+	}{path})
+	if err != nil {
+		e.t.Fatal(err)
 	}
-	allowed := guidanceAllowed(t, reason)
-	if len(allowed) == 0 || allowed[0] == "" {
-		t.Fatalf("reason %q lists no allowed tools", reason)
+	event := adapter.ToolCallEvent{ToolName: tool}
+	if err := json.Unmarshal(data, &event.Input); err != nil {
+		e.t.Fatal(err)
 	}
-	for _, name := range allowed {
-		if !contains(active, name) {
-			t.Fatalf("reason %q lists the inactive tool %q; active are %v", reason, name, active)
-		}
+	block, mutated := e.engine.OnToolCall(e.ctx, event)
+	if mutated != nil {
+		e.t.Fatalf("%s %q rewrote its input", tool, path)
 	}
-	if !strings.Contains(reason, "Next: "+next) {
-		t.Fatalf("reason %q does not point to %q", reason, next)
-	}
+	return block
 }
 
 func expectGuidance(t *testing.T, blk *workflow.Block, prefix, next string, active []string) {
@@ -137,17 +140,17 @@ func TestGuidanceRefusalsNameActiveTools(t *testing.T) {
 	if blk := call("read", map[string]any{"path": "retry.go"}); blk != nil {
 		t.Fatalf("Research reading the project = %+v, want it allowed", blk)
 	}
-	expectGuidance(t, call("read", map[string]any{"path": filepath.Join(e.project, ".git", "config")}), workflow.ErrReadResearchBlocked, workflow.NextUseAllowed, e.activeTools())
+	expectRefusal(t, e.pathCall("read", filepath.Join(e.project, ".git", "config")), workflow.ErrReadResearchBlocked)
 	expectGuidance(t, call("bash", map[string]any{"command": "ls"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 	expectGuidance(t, call("write", map[string]any{"path": "new.go", "content": "x"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 
 	e.advanceTo(workflow.StageDesign)
-	expectGuidance(t, call("read", map[string]any{"path": ".git/config"}), workflow.ErrReadStageBlocked, workflow.NextResearchHandoff, e.activeTools())
-	expectGuided(t, call("ls", map[string]any{"path": ".git"}), workflow.NextResearchHandoff, e.activeTools())
+	expectRefusal(t, e.pathCall("read", ".git/config"), workflow.ErrReadStageBlocked)
+	expectRefusal(t, e.pathCall("ls", ".git"), workflow.ErrReadStageBlocked)
 	expectGuidance(t, call("bash", map[string]any{"command": "ls"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 
 	e.advanceTo(workflow.StagePlan)
-	expectGuided(t, call("glob_files", map[string]any{"path": e.store.Workspace()}), workflow.NextResearchHandoff, e.activeTools())
+	expectRefusal(t, e.pathCall("glob_files", e.store.Workspace()), workflow.ErrReadStageBlocked)
 }
 
 func TestGuidanceMissingWorkspaceFile(t *testing.T) {
@@ -1085,7 +1088,7 @@ func TestStagePreset(t *testing.T) {
 				t.Fatal(e.lastMessage())
 			}
 			base := len(e.messages())
-			wantNudges := 2
+			wantNudges := 1
 			wantText := e.repairMessage()
 			for range wantNudges {
 				e.settle()
@@ -1147,7 +1150,7 @@ func TestAReviewTheHarnessAsksForVerifiesTheHandoffAndDiffItIsGiven(t *testing.T
 	})
 	diff := "diff --git a/cache.go b/cache.go\nnew file mode 100644\n--- /dev/null\n+++ b/cache.go\n@@ -0,0 +1,1 @@\n+package cache\n"
 	params := coding.DiscoverParams{Prompt: "Verify it", Stage: "review", RunID: runID, Verify: &coding.VerifyInput{Handoff: "UNSAVED HANDOFF", Diff: diff}}
-	for round := 0; round <= coding.ReviewChangeLimit; round++ {
+	for round := range 3 {
 		res, err := e.discover.Execute(context.Background(), params, nil)
 		workerMust(t, err)
 		if res.IsError || res.Details["outcome"] != spec.OutcomeChanges || strings.Contains(res.Text, coding.ReviewLoopStopText) {

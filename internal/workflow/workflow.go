@@ -29,14 +29,7 @@ const (
 	WorkerReceiptType = "workflow-worker-receipt"
 	HandoffRepairType = "workflow-handoff-repair"
 
-	HandoffBytes         = 16384
-	MaxRecoveries        = 2
-	MaxNudges            = 2
-	MaxScoutCalls        = 8
-	MaxScoutFailures     = 3
-	MaxImplementCalls    = 20
-	MaxImplementFailures = 3
-	MaxRefineCalls       = 2
+	HandoffBytes = 16384
 
 	StageResearch = 0
 	StageDesign   = 1
@@ -171,9 +164,9 @@ func ValidRunID(id string) bool {
 	return runIDPattern.MatchString(id)
 }
 
-func PlanTransition(stage int, outcome Outcome, recoveries int, override bool) Transition {
+func PlanTransition(stage int, outcome Outcome, progressed, override bool) Transition {
 	if outcome == OutcomeBlocked {
-		if recoveries < MaxRecoveries || override {
+		if progressed || override {
 			return Transition{Kind: TransitionRecover}
 		}
 		return Transition{Kind: TransitionEscalate}
@@ -533,14 +526,6 @@ func RefusalText(reason, stage string, allowed []string, next string) string {
 	return render(reason, stage, allowed, next)
 }
 
-var refusalReasons = []string{ErrReadResearchBlocked, ErrReadRunBookkeeping, ErrReadStageBlocked, ErrListResearchBlocked, ErrPreExecuteToolBlocked}
-
-func IsRefusal(reason string) bool {
-	return slices.ContainsFunc(refusalReasons, func(sentinel string) bool {
-		return strings.HasPrefix(reason, sentinel)
-	})
-}
-
 // toolWorkflowStart opens a run.
 const toolWorkflowStart = "workflow_start"
 
@@ -561,11 +546,4 @@ func NextStep(tool string, stage int, allowed []string) string {
 		return NextResearchHandoff
 	}
 	return NextResearchHandoff
-}
-
-func NextRunFiles(runID string) string {
-	if runID == "" {
-		return NextResearchHandoff
-	}
-	return fmt.Sprintf(NextRunFilesFmt, runID)
 }

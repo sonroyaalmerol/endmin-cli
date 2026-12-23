@@ -752,38 +752,18 @@ func TestAdvanceRoutesTheOutcomeRoute(t *testing.T) {
 	}
 }
 
-func TestAdvanceCapsRevisionsAndFallsBackToTheOutcome(t *testing.T) {
+func TestAdvanceReviseStaysInStageUntilAccepted(t *testing.T) {
 	run := newRun(t, MainStageGraph())
 	acceptStage(t, run, StageResearch, OutcomeAdvance)
-	for i := 1; i <= ReviseCap; i++ {
+	for range 5 {
 		next, err := run.Advance(StageResearch, VerdictRevise)
 		if err != nil || next != StageResearch {
-			t.Fatalf("revision %d = %q, %v, want %q", i, next, err, StageResearch)
-		}
-		if got := run.ReviseCount(StageResearch); got != i {
-			t.Fatalf("revision %d count = %d", i, got)
-		}
-	}
-	next, err := run.Advance(StageResearch, VerdictRevise)
-	if err != nil || next != StageDesign {
-		t.Fatalf("over-cap revision = %q, %v, want %q", next, err, StageDesign)
-	}
-	if got := run.ReviseCount(StageResearch); got != 0 {
-		t.Fatalf("revision count after leaving the stage = %d, want 0", got)
-	}
-}
-
-func TestAdvanceCappedRevisionUsesTheDoneOutcome(t *testing.T) {
-	run := newRun(t, MainStageGraph())
-	acceptStage(t, run, StageResearch, OutcomeDone)
-	for range ReviseCap {
-		if next, err := run.Advance(StageResearch, VerdictRevise); err != nil || next != StageResearch {
 			t.Fatalf("revision = %q, %v, want %q", next, err, StageResearch)
 		}
 	}
-	next, err := run.Advance(StageResearch, VerdictRevise)
-	if err != nil || next != stageEnd {
-		t.Fatalf("over-cap revision = %q, %v, want the end", next, err)
+	next, err := run.Advance(StageResearch, VerdictAccept)
+	if err != nil || next != StageDesign {
+		t.Fatalf("accept = %q, %v, want %q", next, err, StageDesign)
 	}
 }
 
@@ -847,27 +827,6 @@ func mustSchema(t *testing.T, stage StageID) Schema {
 		t.Fatalf("Lookup(%q) missing", stage)
 	}
 	return schema
-}
-
-func TestRunHandlesConcurrentRevisions(t *testing.T) {
-	run := newRun(t, MainStageGraph())
-	acceptStage(t, run, StageResearch, OutcomeAdvance)
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Go(func() {
-			next, err := run.Advance(StageResearch, VerdictRevise)
-			if err != nil {
-				t.Errorf("Advance error = %v", err)
-			}
-			if next != StageResearch && next != StageDesign {
-				t.Errorf("Advance next = %q, want %q or %q", next, StageResearch, StageDesign)
-			}
-			if count := run.ReviseCount(StageResearch); count > ReviseCap {
-				t.Errorf("revision count = %d, want at most %d", count, ReviseCap)
-			}
-		})
-	}
-	wg.Wait()
 }
 
 func TestValidateOutcomeHeadings(t *testing.T) {

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -626,4 +628,98 @@ func TestBridgeLoadsOnlyTheHotToolsEagerly(t *testing.T) {
 		t.Fatalf("eager tool schemas take %d bytes, past the budget", eagerBytes)
 	}
 	t.Logf("eager tool schemas: %d bytes", eagerBytes)
+}
+
+func TestFitClipsALargeResultWithoutAnAgyAgent(t *testing.T) {
+	f := newFixture(t, nil)
+	spill.Use(spill.Dir(t.TempDir()))
+	text := strings.Repeat("x", 4*toolloop.MaxToolTextBytes)
+	got := f.host.fit(t.Context(), "bench", mcp.Result{Text: text})
+	if len(got.Text) > toolloop.MaxToolTextBytes {
+		t.Fatalf("fit kept %d bytes for a non-agy session, want at most %d", len(got.Text), toolloop.MaxToolTextBytes)
+	}
+	_, rest, ok := strings.Cut(got.Text, "is saved at `")
+	if !ok {
+		t.Fatalf("clipped result lacks the save path: %q", got.Text)
+	}
+	path, _, _ := strings.Cut(rest, "`")
+	saved, err := os.ReadFile(path)
+	if err != nil || string(saved) != text {
+		t.Fatalf("saved text = %d bytes, %v; want the whole %d-byte result", len(saved), err, len(text))
+	}
+}
+
+func TestFitKeepsAResultAtTheLimitWithoutAnAgyAgent(t *testing.T) {
+	f := newFixture(t, nil)
+	dir := t.TempDir()
+	spill.Use(spill.Dir(dir))
+	text := strings.Repeat("x", toolloop.MaxToolTextBytes)
+	got := f.host.fit(t.Context(), "bench", mcp.Result{Text: text})
+	if got.Text != text {
+		t.Fatalf("fit changed a result of %d bytes at the %d-byte limit: got %d bytes", len(text), toolloop.MaxToolTextBytes, len(got.Text))
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("fit saved %d spill files for a result at the limit, want none", len(entries))
+	}
+}
+
+func TestFitHidesAnOversizedUngatedResultBeforeSavingIt(t *testing.T) {
+	f, _ := screened(t, nil, hideOne)
+	spill.Use(spill.Dir(t.TempDir()))
+	secret := strings.Repeat("Ab3-", 497)
+	lines := make([]string, 30)
+	for i := range lines {
+		lines[i] = strings.Repeat("a", 2000)
+	}
+	lines[17] = "DB_PASSWORD=" + secret
+	f.file(t, "big.txt", strings.Join(lines, "\n")+"\n")
+	result, err := f.host.toolHandler().Call(t.Context(), toolloop.ReadFileToolName, json.RawMessage(`{"path":"big.txt"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := result.Text
+	if strings.Contains(got, "Ab3-") {
+		t.Fatal("the clipped reply kept a piece of the secret beyond the cut")
+	}
+	if !strings.Contains(got, "{{secret:db_password") {
+		t.Fatalf("the clipped reply holds no placeholder for the secret it cut: %q", got)
+	}
+	_, rest, ok := strings.Cut(got, "is saved at `")
+	if !ok {
+		t.Fatalf("clipped result lacks the save path: %q", got)
+	}
+	path, _, _ := strings.Cut(rest, "`")
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "Ab3-") {
+		t.Fatal("the saved whole text holds the secret in clear")
+	}
+	if !strings.Contains(string(saved), "{{secret:db_password") {
+		t.Fatalf("the saved whole text holds no placeholder for the secret: %d bytes", len(saved))
+	}
+}
+
+func TestFitPagesALargeResultForAnAgyAgent(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "acp.log")
+	if err := os.WriteFile(logFile, []byte("started\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, func(opts *Options) {
+		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
+	})
+	f.host.fallbackWait = time.Millisecond
+	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("x", 4*toolloop.MaxToolTextBytes)
+	got := f.host.fit(t.Context(), "bench", mcp.Result{Text: text})
+	if !strings.Contains(got.Text, "Part 1 of") || !strings.Contains(got.Text, workflow.ReadMoreTool) {
+		t.Fatalf("agy result of %d bytes was not paged into a read_more part", len(got.Text))
+	}
 }

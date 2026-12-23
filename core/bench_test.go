@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -40,5 +42,25 @@ func BenchmarkBridgeReadFile(b *testing.B) {
 		if err != nil || result.IsError {
 			b.Fatalf("%v %s", err, result.Text)
 		}
+	}
+}
+
+func BenchmarkHostFit(b *testing.B) {
+	f := newFixture(b, nil)
+	spill.Use(spill.Dir(b.TempDir()))
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{name: "small", text: strings.Repeat("x", workflow.ReadMorePartBytes)},
+		{name: "large", text: strings.Repeat("x", 4*toolloop.MaxToolTextBytes)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			result := mcp.Result{Text: tc.text}
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				_ = f.host.fit(b.Context(), "bench", result)
+			}
+		})
 	}
 }

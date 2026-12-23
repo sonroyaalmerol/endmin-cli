@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -33,9 +34,10 @@ type Store struct {
 	AgentDir string
 	FS       *VFS
 
-	db      *kv.DB
-	dbPath  string
-	openErr error
+	db       *kv.DB
+	dbPath   string
+	openErr  error
+	readOnly bool
 	// states keeps decoded run states while the database file is unchanged:
 	// every tool call reads the run's state.
 	states *stateCache
@@ -89,6 +91,13 @@ func (st State) clone() State {
 	st.FastTouched = slices.Clone(st.FastTouched)
 	st.PassReviewFiles = slices.Clone(st.PassReviewFiles)
 	st.Receipts = slices.Clone(st.Receipts)
+	if st.Trails != nil {
+		trails := make(map[string]progress.Trail, len(st.Trails))
+		for name, trail := range st.Trails {
+			trails[name] = slices.Clone(trail)
+		}
+		st.Trails = trails
+	}
 	return st
 }
 
@@ -120,7 +129,7 @@ func Open(agentDir string, contracts fs.FS) (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
-	fsys, err := NewVFS(db, filepath.Join(abs, "workflows", "workflow"), contracts, nil)
+	fsys, err := NewVFS(db, workspacePath(abs), contracts, nil)
 	if err != nil {
 		return Store{}, errors.Join(err, releaseDB(dbPath))
 	}
@@ -134,7 +143,30 @@ func Open(agentDir string, contracts fs.FS) (Store, error) {
 	return store, nil
 }
 
+func OpenReadOnly(agentDir string) (Store, error) {
+	abs, err := filepath.Abs(agentDir)
+	if err != nil {
+		return Store{}, err
+	}
+	dbPath := filepath.Join(abs, storeDBName)
+	db, err := kv.OpenReadOnly(dbPath)
+	if err != nil {
+		return Store{}, err
+	}
+	fsys, err := NewVFS(db, workspacePath(abs), nil, nil)
+	if err != nil {
+		return Store{}, errors.Join(err, db.Close())
+	}
+	return Store{AgentDir: abs, FS: fsys, db: db, dbPath: dbPath, readOnly: true}, nil
+}
+
 func (s Store) Close() error {
+	if s.readOnly {
+		if s.db == nil {
+			return s.openErr
+		}
+		return s.db.Close()
+	}
 	if s.dbPath == "" {
 		return s.openErr
 	}
@@ -145,8 +177,12 @@ func (s Store) DB() *kv.DB {
 	return s.db
 }
 
+func workspacePath(agentDir string) string {
+	return filepath.Join(agentDir, "workflows", "workflow")
+}
+
 func (s Store) Workspace() string {
-	return filepath.Join(s.AgentDir, "workflows", "workflow")
+	return workspacePath(s.AgentDir)
 }
 
 func (s Store) RunsDir() string {
@@ -343,45 +379,44 @@ func (s Store) createRunDir() (string, string, error) {
 }
 
 type State struct {
-	SessionID         string   `json:"sessionId"`
-	Stage             int      `json:"stage"`
-	Attempt           int      `json:"attempt,omitempty"`
-	Revises           int      `json:"revises,omitempty"`
-	ScoutCalls        int      `json:"scoutCalls,omitempty"`
-	ScoutFailures     int      `json:"scoutFailures,omitempty"`
-	ImplementCalls    int      `json:"implementCalls,omitempty"`
-	ImplementFailures int      `json:"implementFailures,omitempty"`
-	RefineCalls       int      `json:"refineCalls,omitempty"`
-	PassReviewPending string   `json:"passReviewPending,omitempty"`
-	PassReviewFiles   []string `json:"passReviewFiles,omitempty"`
-	VerifyReturns     int      `json:"verifyReturns,omitempty"`
-	Completed         bool     `json:"completed,omitempty"`
-	Paused            bool     `json:"paused,omitempty"`
-	Recoveries        int      `json:"recoveries,omitempty"`
-	Escalated         bool     `json:"escalated,omitempty"`
-	Outcome           Outcome  `json:"outcome,omitempty"`
-	Jump              *int     `json:"jump,omitempty"`
-	Cancelled         bool     `json:"cancelled,omitempty"`
-	Fast              bool     `json:"fast,omitempty"`
-	FastTokens        int64    `json:"fastTokens,omitempty"`
-	FastContext       int64    `json:"fastContext,omitempty"`
-	PeakContext       int64    `json:"peakContext,omitempty"`
-	FastWindow        int64    `json:"fastWindow,omitempty"`
-	FastTurns         int      `json:"fastTurns,omitempty"`
-	FastYellowTokens  int64    `json:"fastYellowTokens,omitempty"`
-	FastRedTokens     int64    `json:"fastRedTokens,omitempty"`
-	FastYellowTurns   int      `json:"fastYellowTurns,omitempty"`
-	FastRedTurns      int      `json:"fastRedTurns,omitempty"`
-	FastTuneSamples   int      `json:"fastTuneSamples,omitempty"`
-	FastYellow        bool     `json:"fastYellow,omitempty"`
-	FastWarned        bool     `json:"fastWarned,omitempty"`
-	FastRedWarned     bool     `json:"fastRedWarned,omitempty"`
-	FastReason        string   `json:"fastReason,omitempty"`
-	FastTripped       bool     `json:"fastTripped,omitempty"`
-	FastSent          bool     `json:"fastSent,omitempty"`
-	FastTouched       []string `json:"fastTouched,omitempty"`
-	NoFast            bool     `json:"noFast,omitempty"`
-	NoImplementer     bool     `json:"noImplementer,omitempty"`
+	SessionID         string                    `json:"sessionId"`
+	Stage             int                       `json:"stage"`
+	Attempt           int                       `json:"attempt,omitempty"`
+	Revises           int                       `json:"revises,omitempty"`
+	ImplementCalls    int                       `json:"implementCalls,omitempty"`
+	RefineCalls       int                       `json:"refineCalls,omitempty"`
+	Trails            map[string]progress.Trail `json:"trails,omitempty"`
+	Stalled           string                    `json:"stalled,omitempty"`
+	RefineStalled     string                    `json:"refineStalled,omitempty"`
+	PassReviewPending string                    `json:"passReviewPending,omitempty"`
+	PassReviewFiles   []string                  `json:"passReviewFiles,omitempty"`
+	Completed         bool                      `json:"completed,omitempty"`
+	Paused            bool                      `json:"paused,omitempty"`
+	Recoveries        int                       `json:"recoveries,omitempty"`
+	Escalated         bool                      `json:"escalated,omitempty"`
+	Outcome           Outcome                   `json:"outcome,omitempty"`
+	Jump              *int                      `json:"jump,omitempty"`
+	Cancelled         bool                      `json:"cancelled,omitempty"`
+	Fast              bool                      `json:"fast,omitempty"`
+	FastTokens        int64                     `json:"fastTokens,omitempty"`
+	FastContext       int64                     `json:"fastContext,omitempty"`
+	PeakContext       int64                     `json:"peakContext,omitempty"`
+	FastWindow        int64                     `json:"fastWindow,omitempty"`
+	FastTurns         int                       `json:"fastTurns,omitempty"`
+	FastYellowTokens  int64                     `json:"fastYellowTokens,omitempty"`
+	FastRedTokens     int64                     `json:"fastRedTokens,omitempty"`
+	FastYellowTurns   int                       `json:"fastYellowTurns,omitempty"`
+	FastRedTurns      int                       `json:"fastRedTurns,omitempty"`
+	FastTuneSamples   int                       `json:"fastTuneSamples,omitempty"`
+	FastYellow        bool                      `json:"fastYellow,omitempty"`
+	FastWarned        bool                      `json:"fastWarned,omitempty"`
+	FastRedWarned     bool                      `json:"fastRedWarned,omitempty"`
+	FastReason        string                    `json:"fastReason,omitempty"`
+	FastTripped       bool                      `json:"fastTripped,omitempty"`
+	FastSent          bool                      `json:"fastSent,omitempty"`
+	FastTouched       []string                  `json:"fastTouched,omitempty"`
+	NoFast            bool                      `json:"noFast,omitempty"`
+	NoImplementer     bool                      `json:"noImplementer,omitempty"`
 	// PassReviewMissed is the assignment of the last pass while its review has
 	// given no verdict.
 	PassReviewMissed string `json:"passReviewMissed,omitempty"`

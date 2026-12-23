@@ -22,10 +22,6 @@ func (q *RunQueue) Wake() <-chan struct{} { return q.wake }
 
 func (q *RunQueue) Steered() <-chan struct{} { return q.steered }
 
-// MaxGuardNotices is how many blocked calls the tool guard answers before it
-// stops re-prompting.
-const MaxGuardNotices = 3
-
 type RunQueue struct {
 	mu sync.Mutex
 
@@ -41,14 +37,14 @@ type RunQueue struct {
 	terminate bool
 	violation bool
 	// afterEnd counts the calls made after the turn was told to end.
-	afterEnd   int
-	active     *agent.Session
-	lastStop   string
-	sent       []string
-	governance []string
-	notice     string
-	guardHits  int
-	tools      int
+	afterEnd     int
+	active       *agent.Session
+	lastStop     string
+	sent         []string
+	governance   []string
+	notice       string
+	guardNotices map[string]bool
+	tools        int
 	// steerMode and followMode are what the run chose for itself; empty
 	// follows liveModes, the settings as they are now.
 	steerMode  DeliveryMode
@@ -497,10 +493,13 @@ func (q *RunQueue) RecordSent(text string) {
 func (q *RunQueue) GuardBlocked(notice string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.guardHits++
-	if q.guardHits > MaxGuardNotices {
+	if q.guardNotices[notice] {
 		return true
 	}
+	if q.guardNotices == nil {
+		q.guardNotices = map[string]bool{}
+	}
+	q.guardNotices[notice] = true
 	q.notice = notice
 	return false
 }
@@ -508,7 +507,7 @@ func (q *RunQueue) GuardBlocked(notice string) bool {
 func (q *RunQueue) ReviewGuard(violation bool) {
 	q.mu.Lock()
 	if !violation {
-		q.guardHits = 0
+		q.guardNotices = nil
 		q.notice = ""
 	}
 	q.mu.Unlock()

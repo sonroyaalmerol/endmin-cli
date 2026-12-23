@@ -165,6 +165,68 @@ func TestLedgerCooldownsExpire(t *testing.T) {
 	}
 }
 
+func TestAQuotaBenchesTheModelAcrossEfforts(t *testing.T) {
+	now := time.Unix(0, 0)
+	ledger := failover.NewLedger(func() time.Time { return now })
+	ledger.Mark("p/m:medium", failover.Quota, time.Hour)
+	for _, model := range []string{"p/m:medium", "p/m", "p/m:low"} {
+		if ok, reason := ledger.Usable(model); ok || reason != failover.LabelQuotaText {
+			t.Fatalf("%s = %v %q, want unusable with %q", model, ok, reason, failover.LabelQuotaText)
+		}
+	}
+	if ok, reason := ledger.Usable("p/other"); !ok {
+		t.Fatalf("p/other = %v %q, want usable", ok, reason)
+	}
+	now = now.Add(time.Hour)
+	if ok, reason := ledger.Usable("p/m:low"); !ok {
+		t.Fatalf("p/m:low = %v %q, want usable once the quota resets", ok, reason)
+	}
+}
+
+func TestTwoEffortsOfOneModelShareTheAllowanceState(t *testing.T) {
+	now := time.Unix(0, 0)
+	ledger := failover.NewLedger(func() time.Time { return now })
+	ledger.Mark("p/m:medium", failover.Quota, 89*time.Hour)
+	ledger.Mark("p/m:low", failover.RateLimit, time.Minute)
+	now = now.Add(time.Minute + time.Second)
+	for _, model := range []string{"p/m:medium", "p/m:low"} {
+		if ok, reason := ledger.Usable(model); !ok {
+			t.Fatalf("%s = %v %q after the later one-minute limit expired, want usable", model, ok, reason)
+		}
+	}
+	ledger.Mark("p/m:medium", failover.Quota, 2*time.Hour)
+	now = now.Add(time.Hour)
+	for _, model := range []string{"p/m:medium", "p/m:low"} {
+		if ok, reason := ledger.Usable(model); ok || reason != failover.LabelQuotaText {
+			t.Fatalf("%s = %v %q an hour into the quota, want unusable with %q", model, ok, reason, failover.LabelQuotaText)
+		}
+	}
+}
+
+func TestAnAgyQuotaBenchesTheModelAcrossEfforts(t *testing.T) {
+	now := time.Unix(0, 0)
+	ledger := failover.NewLedger(func() time.Time { return now })
+	ledger.Mark("antigravity/gemini-4-neon-high", failover.RateLimit, time.Hour)
+	if ok, reason := ledger.Usable("antigravity/gemini-4-neon-low"); ok || reason != failover.LabelRateLimitText {
+		t.Fatalf("antigravity/gemini-4-neon-low = %v %q, want unusable with %q", ok, reason, failover.LabelRateLimitText)
+	}
+	if ok, reason := ledger.Usable("antigravity/gemini-4-carbon-low"); !ok {
+		t.Fatalf("antigravity/gemini-4-carbon-low = %v %q, want usable", ok, reason)
+	}
+}
+
+func TestANonQuotaFailureBenchesOnlyTheExactModel(t *testing.T) {
+	now := time.Unix(0, 0)
+	ledger := failover.NewLedger(func() time.Time { return now })
+	ledger.Mark("p/m:medium", failover.Provider, 0)
+	if ok, reason := ledger.Usable("p/m:medium"); ok || reason != failover.LabelProviderText {
+		t.Fatalf("p/m:medium = %v %q, want unusable with %q", ok, reason, failover.LabelProviderText)
+	}
+	if ok, reason := ledger.Usable("p/m:low"); !ok {
+		t.Fatalf("p/m:low = %v %q, want usable after a provider failure on p/m:medium", ok, reason)
+	}
+}
+
 func TestWalkSkipsLedgerDeadModels(t *testing.T) {
 	now := time.Unix(1000, 0)
 	ledger := failover.NewLedger(func() time.Time { return now })
@@ -777,12 +839,6 @@ func TestAnAgyUsageLimitIsAQuotaFailureThatSaysWhenItResets(t *testing.T) {
 	if !failover.QuotaFailure(notice) {
 		t.Fatal("not a quota failure")
 	}
-	if got, want := failover.ResetIn(notice), 4*time.Hour+20*time.Minute+21*time.Second; got != want {
-		t.Fatalf("reset in = %v, want %v", got, want)
-	}
-	if got := failover.ResetIn("quota exceeded"); got != 0 {
-		t.Fatalf("reset in = %v, want 0", got)
-	}
 }
 
 func TestTheWalkBenchesAModelUntilItsLimitResets(t *testing.T) {
@@ -856,5 +912,25 @@ func TestARunawayReplyMovesOnToTheNextModel(t *testing.T) {
 	}
 	if got := failover.ClassifyText("failed: " + llm.ErrResponseTooLarge.Error()); got != failover.Provider {
 		t.Fatalf("classify text = %v, want provider", got)
+	}
+}
+
+func BenchmarkLedgerUsable(b *testing.B) {
+	ledger := failover.NewLedger(func() time.Time { return time.Unix(0, 0) })
+	ledger.Mark("p/m:medium", failover.Quota, time.Hour)
+	for _, tc := range []struct {
+		name  string
+		model string
+	}{
+		{"marked", "p/m:medium"},
+		{"allowance", "p/m"},
+		{"unmarked", "p/other"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				ledger.Usable(tc.model)
+			}
+		})
 	}
 }

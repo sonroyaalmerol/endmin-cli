@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -27,9 +28,6 @@ import (
 )
 
 const (
-	handoffRejectCap = 5
-	HandoffRepairCap = 2
-
 	EventOutputRejected = "output_rejected"
 	EventOutputAccepted = "output_accepted"
 	EventVerdict        = "verdict"
@@ -86,11 +84,11 @@ func stageName(stage int) string {
 // transitionLabel names the stage a saved handoff moves toward, so a front end
 // can say what it is waiting for while the handover runs. It falls back to the
 // current stage when the transition does not open a new one.
-func transitionLabel(stage int, saved workflow.State) string {
+func transitionLabel(stage int, saved workflow.State, progressed bool) string {
 	if !workflow.ValidStage(stage) {
 		return ""
 	}
-	switch step := runTransition(stage, saved, false); step.Kind {
+	switch step := runTransition(stage, saved, progressed, false); step.Kind {
 	case workflow.TransitionAdvance:
 		if workflow.ValidStage(step.Stage) {
 			return workflow.Stages[step.Stage].Label
@@ -171,29 +169,18 @@ func (e *Engine) handoffPath(marker spec.Marker) string {
 	return e.store.ArtifactPath(marker.ID, marker.Stage)
 }
 
-func (e *Engine) bumpHandoffReject(marker spec.Marker, attempt int) int {
-	key := rejectKey(marker, attempt)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.handoffRejects == nil {
-		e.handoffRejects = map[string]int{}
+func (e *Engine) refusedBefore(ctx context.Context, marker spec.Marker, problem string) bool {
+	tree := e.treeKey(ctx, marker.ID, nil)
+	repeat := false
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+		repeat = !addTrail(st, trailHandoff, progress.Key(progress.Normalize(problem), tree))
+	}); err != nil {
+		return false
 	}
-	e.handoffRejects[key]++
-	return e.handoffRejects[key]
+	return repeat
 }
 
-func (e *Engine) clearHandoffRejects(marker spec.Marker, attempt int) {
-	key := rejectKey(marker, attempt)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	delete(e.handoffRejects, key)
-}
-
-func rejectKey(marker spec.Marker, attempt int) string {
-	return fmt.Sprintf("%s:%d:%d", marker.ID, marker.Stage, attempt)
-}
-
-func (e *Engine) rejectionText(marker spec.Marker, violations []spec.Violation, attempt int, outcome workflow.Outcome) string {
+func (e *Engine) rejectionText(marker spec.Marker, violations []spec.Violation, outcome workflow.Outcome) string {
 	schema, _ := spec.LookupSchema(stageID(marker.Stage))
 	headings := slices.Clone(schema.Headings)
 	for _, heading := range schema.OutcomeHeadings[spec.Outcome(outcome)] {
@@ -210,8 +197,6 @@ func (e *Engine) rejectionText(marker spec.Marker, violations []spec.Violation, 
 		strings.Join(headings, ", "),
 		strings.Join(schema.OutcomeEnum(), ", "),
 		e.handoffPath(marker),
-		attempt,
-		handoffRejectCap,
 	))
 	return strings.Join(lines, "\n")
 }
@@ -220,14 +205,10 @@ func (e *Engine) repairText(marker spec.Marker) string {
 	return workflow.RepairText(marker.Stage, e.handoffPath(marker))
 }
 
-func (e *Engine) handoffRepairs(marker spec.Marker, attempt int) int {
+func (e *Engine) repairCount(marker spec.Marker, attempt int) int {
 	count := 0
 	for _, raw := range e.host.CustomEntries(workflow.HandoffRepairType) {
-		var entry struct {
-			ID      *string `json:"id"`
-			Stage   *int    `json:"stage"`
-			Attempt *int    `json:"attempt"`
-		}
+		var entry repairRecord
 		if err := json.Unmarshal(raw, &entry); err != nil {
 			continue
 		}
@@ -243,19 +224,33 @@ func (e *Engine) handoffRepairs(marker spec.Marker, attempt int) int {
 }
 
 func (e *Engine) recordRepair(marker spec.Marker, attempt int) {
-	e.host.AppendEntry(workflow.HandoffRepairType, map[string]any{"id": marker.ID, "stage": marker.Stage, "attempt": attempt})
+	e.mu.Lock()
+	e.repairFresh = false
+	e.mu.Unlock()
+	e.host.AppendEntry(workflow.HandoffRepairType, repairRecord{ID: &marker.ID, Stage: &marker.Stage, Attempt: &attempt})
 }
 
-func (e *Engine) handoffRepairCap(marker spec.Marker) int {
-	return min(HandoffRepairCap, e.stagePreset(marker).Nudges())
+func (e *Engine) repairProgressed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.repairFresh
 }
 
 func (e *Engine) repairMissingHandoff(ctx context.Context, sess spec.Session, marker spec.Marker, saved workflow.State) {
-	if repairs := e.handoffRepairs(marker, saved.Attempt); repairs < e.handoffRepairCap(marker) {
+	repairs := e.repairCount(marker, saved.Attempt)
+	if limit := e.stagePreset(marker).MaxNudges; limit != nil && repairs >= *limit {
+		e.haltMissingHandoff(marker, saved)
+		return
+	}
+	if repairs == 0 || e.repairProgressed() {
 		e.recordRepair(marker, saved.Attempt)
 		sess.SendUserMessage(e.repairText(marker), spec.SendOpts{})
 		return
 	}
+	e.haltMissingHandoff(marker, saved)
+}
+
+func (e *Engine) haltMissingHandoff(marker spec.Marker, saved workflow.State) {
 	// A missing tool call says nothing about the task's outcome. Only the
 	// handoff tool can supply evidence and authorize a transition.
 	defer e.endTransition()

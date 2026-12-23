@@ -159,7 +159,7 @@ func TestTurnFailoverRepromptsOnTheNextModel(t *testing.T) {
 		opts.Events = log.sink
 		opts.ModelConfig = primaryModelConfig([]string{
 			"antigravity/gemini-4-neon-high",
-			"antigravity/gemini-4-neon-low",
+			"antigravity/gemini-4-carbon-low",
 		})
 	})
 	f.fake.SetScript(testkit.Script{
@@ -178,13 +178,13 @@ func TestTurnFailoverRepromptsOnTheNextModel(t *testing.T) {
 	if prompts[1] != "continue the research" {
 		t.Fatalf("retry prompt = %q, want the original text", prompts[1])
 	}
-	if got := f.host.State().Model; got != "antigravity/gemini-4-neon-low" {
+	if got := f.host.State().Model; got != "antigravity/gemini-4-carbon-low" {
 		t.Fatalf("model = %q, want the fallback", got)
 	}
 	if got := f.host.LastAssistantStop(); got != "stop" {
 		t.Fatalf("last stop = %q, want the retry to succeed", got)
 	}
-	log.find(t, "Research: switching antigravity/gemini-4-neon-high → antigravity/gemini-4-neon-low (quota exhausted)")
+	log.find(t, "Research: switching antigravity/gemini-4-neon-high → antigravity/gemini-4-carbon-low (quota exhausted)")
 }
 
 func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
@@ -193,7 +193,7 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 		opts.Events = log.sink
 		opts.ModelConfig = primaryModelConfig([]string{
 			"antigravity/gemini-4-neon-high",
-			"antigravity/gemini-4-neon-low",
+			"antigravity/gemini-4-carbon-low",
 		})
 	})
 	f.fake.SetScript(testkit.Script{
@@ -207,7 +207,7 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the retry")
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		for _, notice := range log.notices() {
-			if strings.Contains(notice, "switching antigravity/gemini-4-neon-high → antigravity/gemini-4-neon-low") {
+			if strings.Contains(notice, "switching antigravity/gemini-4-neon-high → antigravity/gemini-4-carbon-low") {
 				return true
 			}
 		}
@@ -219,6 +219,42 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 	}
 	if got := f.host.LastAssistantStop(); got != coding.StopReasonError {
 		t.Fatalf("last stop = %q, want the final error", got)
+	}
+}
+
+func TestTurnFailoverBenchesAnExhaustedQuotaForAnHour(t *testing.T) {
+	var elapsed atomic.Int64
+	var once sync.Once
+	f := newFixture(t, func(opts *Options) {
+		opts.ModelConfig = primaryModelConfig([]string{
+			"antigravity/gemini-4-neon-high",
+			"antigravity/gemini-4-carbon-low",
+		})
+	})
+	f.host.ledger = failover.NewLedger(func() time.Time { return time.Unix(0, 0).Add(time.Duration(elapsed.Load())) })
+	f.fake.SetScript(testkit.Script{
+		Delay:         5 * time.Millisecond,
+		MessageChunks: []string{"\n⚠ Individual quota reached\n"},
+		PromptHook: func(context.Context, acp.PromptParams) {
+			once.Do(func() { f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond}) })
+		},
+	})
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageResearch)); err != nil {
+		t.Fatal(err)
+	}
+	f.host.SendUserMessage("continue the research", spec.SendOpts{})
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the failed prompt and the retry")
+	primary := "antigravity/gemini-4-neon-high"
+	if ok, reason := f.host.ledger.Usable(primary); ok {
+		t.Fatalf("%s = usable right after its quota ran out: %q", primary, reason)
+	}
+	elapsed.Add(int64(2 * time.Minute))
+	if ok, reason := f.host.ledger.Usable(primary); ok {
+		t.Fatalf("%s = usable two minutes after an exhausted quota with no reset time, want the one-hour probe: %q", primary, reason)
+	}
+	elapsed.Store(int64(time.Hour + time.Second))
+	if ok, reason := f.host.ledger.Usable(primary); !ok {
+		t.Fatalf("%s = unusable after an hour, want usable: %q", primary, reason)
 	}
 }
 

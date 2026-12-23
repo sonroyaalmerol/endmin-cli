@@ -459,7 +459,6 @@ func checkProvider(name string, provider Provider) error {
 
 const (
 	DefaultPreset      = "claude"
-	defaultMaxNudges   = 2
 	maxPresetNudges    = 5
 	presetLineBytes    = 1000
 	presetKickoffBytes = 4096
@@ -479,7 +478,7 @@ type Preset struct {
 
 func BuiltinPresets() []Preset {
 	family := func(name string, match []string, lines ...string) Preset {
-		return Preset{Name: name, Match: match, KickoffExtra: lines, Nudge: strictNudge, MaxNudges: new(3), LenientArgs: true}
+		return Preset{Name: name, Match: match, KickoffExtra: lines, Nudge: strictNudge, LenientArgs: true}
 	}
 	return []Preset{
 		{Name: DefaultPreset, Match: []string{"anthropic/*", "*claude*"}},
@@ -554,7 +553,7 @@ func (p Preset) Nudges() int {
 	if p.MaxNudges != nil {
 		return *p.MaxNudges
 	}
-	return defaultMaxNudges
+	return 0
 }
 func (p Preset) NudgeText(stage string) string {
 	return strings.ReplaceAll(cmp.Or(p.Nudge, defaultNudgeFmt), "{stage}", stage)

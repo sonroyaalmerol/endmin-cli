@@ -1916,6 +1916,9 @@ func TestCompleteRecordsWastedTokensAndErrorOnFailure(t *testing.T) {
 	if call.Error == "" {
 		t.Fatalf("call record = %+v, want the error text", call)
 	}
+	if call.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("call record StatusCode = %d, want %d from the HTTP response", call.StatusCode, http.StatusInternalServerError)
+	}
 	// The request body is a little over 400 bytes, so the estimate is positive.
 	if call.WastedTokens <= 0 {
 		t.Fatalf("WastedTokens = %d, want the request body estimated at four bytes per token", call.WastedTokens)
@@ -2084,6 +2087,74 @@ func TestDeepSeekGetsReasoningBack(t *testing.T) {
 				t.Errorf("request %d message %d reasoning_content = %v (sent %v), want %v (sent %v)", i, j, got, sent, value, wanted)
 			}
 		}
+	}
+}
+
+func TestResetInReadsTheNoticeDelay(t *testing.T) {
+	notice := "⚠ 5-hour third-party usage limit reached. Resets in 4h20m21s."
+	if got, want := llm.ResetIn(notice), 4*time.Hour+20*time.Minute+21*time.Second; got != want {
+		t.Fatalf("ResetIn(%q) = %v, want %v", notice, got, want)
+	}
+	if got := llm.ResetIn("quota exceeded"); got != 0 {
+		t.Fatalf("ResetIn(\"quota exceeded\") = %v, want 0", got)
+	}
+}
+
+func TestALongRateLimitResetDoesNotRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header http.Header
+		body   string
+	}{
+		{"retry-after", http.Header{"Retry-After": {"3600"}}, `{"error":{"message":"too many requests"}}`},
+		{"reset notice", nil, `{"error":{"message":"too many requests. Resets in 89h11m39s"}}`},
+	} {
+		for _, stream := range []bool{false, true} {
+			srv, hts := newServer(t)
+			srv.statuses = []int{429}
+			srv.replies = []string{tc.body}
+			srv.headers = []http.Header{tc.header}
+			client, delays := testClient(t, hts.URL, nil)
+			req := llm.ChatRequest{Provider: "test", Model: "m"}
+			var err error
+			if stream {
+				_, err = client.Stream(t.Context(), req, nil)
+			} else {
+				_, err = client.Complete(t.Context(), req)
+			}
+			var failure *llm.HTTPError
+			if !errors.As(err, &failure) || srv.count() != 1 || len(*delays) != 0 {
+				t.Fatalf("%s stream=%v err=%v calls=%d delays=%v", tc.name, stream, err, srv.count(), *delays)
+			}
+		}
+	}
+}
+
+func TestAQuotaNoticeDoesNotRetry(t *testing.T) {
+	for _, notice := range []string{"Individual quota reached", "third-party quota reached"} {
+		srv, hts := newServer(t)
+		srv.statuses = []int{429}
+		srv.replies = []string{fmt.Sprintf(`{"error":{"message":%q}}`, notice)}
+		client, delays := testClient(t, hts.URL, nil)
+		if _, err := client.Complete(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}); err == nil {
+			t.Fatalf("%s: Complete succeeded, want the quota failure", notice)
+		}
+		if srv.count() != 1 || len(*delays) != 0 {
+			t.Fatalf("%s: calls = %d delays = %v, want one request and no retry", notice, srv.count(), *delays)
+		}
+	}
+}
+
+func TestAShortResetStillRetries(t *testing.T) {
+	srv, hts := newServer(t)
+	srv.statuses = []int{429, http.StatusOK}
+	srv.replies = []string{`{"error":{"message":"too many requests. Resets in 30s"}}`, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`}
+	client, delays := testClient(t, hts.URL, nil)
+	if _, err := client.Complete(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	if srv.count() != 2 || len(*delays) != 1 {
+		t.Fatalf("calls = %d delays = %v, want one retry after a short reset", srv.count(), *delays)
 	}
 }
 

@@ -44,7 +44,7 @@ tools:
 |---|---|
 | `name` | Required workflow name. Lowercase, no surrounding spaces, not a built-in name. |
 | `title`, `description` | Display name and the sentence home lists the workflow with. |
-| `command`, `args`, `env` | Required command line. Endmin starts it directly without a shell, with the daemon environment plus `env` and the session's project directory as working directory. |
+| `command`, `args`, `env` | Required command line. Endmin starts it directly without a shell, with the daemon environment, API keys included, plus `env`, and the session's project directory as working directory. `env` only adds variables. It does not remove inherited ones. |
 | `entries` | Start points: `name` and `description`. Names must be non-empty and unique. The first entry is the default. |
 | `timeout` | Per-request JSON-RPC timeout. Defaults to `30s`, must be positive and at most `5m`. |
 | `tools` | Tools the driver exposes: `name`, `label`, `description`, `promptSnippet`, `promptGuidelines`, `parameters` as a JSON Schema object, `executionMode` (`parallel` or `sequential`), `readOnly` and `defaultActive` booleans. Names must be non-empty and unique. `parameters` must be valid JSON. |

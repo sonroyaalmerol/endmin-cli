@@ -129,6 +129,35 @@ func TestQueueReleaseClearsStaleClaimAndAbort(t *testing.T) {
 	}
 }
 
+func TestGuardBlockedStopsRepeatedNoticeUntilReset(t *testing.T) {
+	q := newQueue()
+	if q.GuardBlocked("blocked: edit") {
+		t.Fatal("first notice was treated as repeated")
+	}
+	if got := q.TakeNotice(); got != "blocked: edit" {
+		t.Fatalf("first notice = %q, want blocked: edit", got)
+	}
+	if q.GuardBlocked("blocked: bash") {
+		t.Fatal("a different notice was treated as repeated")
+	}
+	if got := q.TakeNotice(); got != "blocked: bash" {
+		t.Fatalf("second notice = %q, want blocked: bash", got)
+	}
+	if !q.GuardBlocked("blocked: edit") {
+		t.Fatal("a repeated notice did not stop re-prompting")
+	}
+	if got := q.TakeNotice(); got != "" {
+		t.Fatalf("repeated notice was still delivered as %q", got)
+	}
+	q.ReviewGuard(false)
+	if q.GuardBlocked("blocked: edit") {
+		t.Fatal("notice after reset was treated as repeated")
+	}
+	if got := q.TakeNotice(); got != "blocked: edit" {
+		t.Fatalf("notice after reset = %q, want blocked: edit", got)
+	}
+}
+
 func TestQueueDropHarnessSteerKeepsTypedAndCommands(t *testing.T) {
 	q := newQueue()
 	q.Push(Item{Text: "scope drift", Steer: true})

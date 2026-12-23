@@ -150,14 +150,15 @@ type Engine struct {
 	evidence *evidence.Recorder
 	fast     *fastbreaker.Breaker
 
-	mu             sync.Mutex
-	scopeMu        sync.Mutex
-	queued         *queuedTask
-	handoffReady   string
-	handoffRejects map[string]int
-	plansChecked   map[string]bool // by run, see frontendGate
-	baseTools      []string
-	scopeTurns     map[string]*scopeTurnState
+	mu           sync.Mutex
+	scopeMu      sync.Mutex
+	queued       *queuedTask
+	handoffReady string
+	seenCalls    map[string]struct{}
+	repairFresh  bool
+	plansChecked map[string]bool // by run, see frontendGate
+	baseTools    []string
+	scopeTurns   map[string]*scopeTurnState
 	// scopeChecks is the check that runs beside the work, if one does, and
 	// stopScope ends it.
 	scopeChecks sync.WaitGroup
@@ -185,24 +186,25 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		Store:    workflow.New(agentDir, Contracts()),
 		Config:   WorkerConfig{Ask: asker(host), Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Watch: cfg.Watch, Browser: web, Look: look, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory, Metrics: cfg.Metrics, TracerProvider: cfg.TracerProvider},
 		Agy:      NewAgyCatalog(runner),
-		Loop:     NewReviewLoop(),
 		Monitor:  worker.NewMonitor(host, agentDir).Guided(cfg.Guide, Name),
 		Registry: cfg.Registry,
 		Memory:   cfg.Memory,
 	}
 	e := &Engine{
-		host:           host,
-		browser:        web,
-		studio:         design.New(design.Deps{Root: projectRoot(host), Renderer: web, Watch: cfg.Watch, Teach: true}),
-		look:           look,
-		runner:         runner,
-		cfg:            cfg,
-		agentDir:       agentDir,
-		store:          deps.Store,
-		discover:       NewDiscoverWorker(deps),
-		impl:           NewImplementWorker(deps),
-		ledger:         failover.NewLedger(nil),
-		handoffRejects: map[string]int{},
+		host:     host,
+		browser:  web,
+		studio:   design.New(design.Deps{Root: projectRoot(host), Renderer: web, Watch: cfg.Watch, Teach: true}),
+		look:     look,
+		runner:   runner,
+		cfg:      cfg,
+		agentDir: agentDir,
+		store:    deps.Store,
+		discover: NewDiscoverWorker(deps),
+		impl:     NewImplementWorker(deps),
+		ledger:   failover.NewLedger(nil),
+	}
+	e.discover.treeKey = func(ctx context.Context, runID, diff string) string {
+		return e.treeKey(ctx, runID, []string{diff})
 	}
 	e.verify = e.reviewHandoff
 	e.evidence = evidence.New(evidence.Config{
@@ -359,9 +361,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			p.Evidence = e.reviewEvidenceFor(ctx, p.RunID)
 		}
 		res, err := e.discover.Execute(ctx, p, onUpdate)
-		if err != nil || res.IsError {
-			e.recordScoutFailure(p.RunID)
-		}
+		e.recordScoutResult(p.RunID, res, err)
 		return res, err
 	case ToolImplementWorkerName:
 		var p ImplementParams
@@ -402,11 +402,12 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		pass := e.watchPass(ctx, p.RunID)
 		res, err := e.impl.Refine(ctx, p, onUpdate)
 		changed := pass.done(ctx)
+		assignment := RefineInstructions + "\n" + p.Focus
 		if err == nil && !res.IsError {
-			err = e.reviewPass(ctx, p.RunID, RefineInstructions+"\n"+p.Focus, changed, &res, onUpdate)
+			err = e.reviewPass(ctx, p.RunID, assignment, changed, &res, onUpdate)
 			res.Text += passChanged(changed) + e.builtLeft(ctx, changed)
 		}
-		e.recordImplementResult(p.RunID, res, err)
+		e.recordImplementResult(ctx, p.RunID, assignment, changed, res, err, passRefine)
 		return res, err
 	}
 	return adapter.ToolResult{}, fmt.Errorf(ErrUnknownToolFmt, tool)
@@ -461,8 +462,8 @@ func (e *Engine) implementPass(ctx context.Context, p ImplementParams, onUpdate 
 		err = e.reviewPass(ctx, p.RunID, p.Prompt, changed, &res, onUpdate)
 		res.Text += passChanged(changed) + e.builtLeft(ctx, changed)
 	}
-	if calls, ok := e.recordImplementResult(p.RunID, res, err); ok && err == nil {
-		res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)
+	if calls, ok := e.recordImplementResult(ctx, p.RunID, p.Prompt, changed, res, err, passImplement); ok && err == nil {
+		res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls)
 	}
 	return res, changed, err
 }
@@ -663,24 +664,10 @@ func pendingJump(saved workflow.State) bool {
 	return saved.Jump != nil && workflow.ValidStage(*saved.Jump)
 }
 
-func (e *Engine) refusal(marker spec.Marker, tool, problem string) string {
-	if !workflow.IsRefusal(problem) {
-		return problem
-	}
-	allowed := workflow.SortedTools(e.host.Active())
-	return workflow.RefusalText(problem, workflow.StageName(marker.Stage), allowed, workflow.NextStep(tool, marker.Stage, allowed))
-}
-
-func (e *Engine) runRefusal(marker spec.Marker, problem string) string {
-	if !workflow.IsRefusal(problem) {
-		return problem
-	}
-	allowed := workflow.SortedTools(e.host.Active())
-	return workflow.RefusalText(problem, workflow.StageName(marker.Stage), allowed, workflow.NextRunFiles(marker.ID))
-}
-
 func (e *Engine) preExecuteBlock(marker spec.Marker, tool string) *workflow.Block {
-	return &workflow.Block{Block: true, Reason: e.refusal(marker, tool, workflow.ErrPreExecuteToolBlocked)}
+	allowed := workflow.SortedTools(e.host.Active())
+	reason := workflow.RefusalText(workflow.ErrPreExecuteToolBlocked, workflow.StageName(marker.Stage), allowed, workflow.NextStep(tool, marker.Stage, allowed))
+	return &workflow.Block{Block: true, Reason: reason}
 }
 
 var (
@@ -885,7 +872,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 		{
 			Name:          ToolImplementPlanName,
 			Label:         ToolImplementPlanLabel,
-			Description:   fmt.Sprintf(ToolImplementPlanDescriptionFmt, maxStepResumes),
+			Description:   ToolImplementPlanDescription,
 			PromptSnippet: ToolImplementPlanSnippet,
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaImplementPlan, ParamPlanFromDesc, ParamPlanNotesDesc, ParamImplementRunIDDesc),
@@ -1349,8 +1336,6 @@ func (e *Engine) decide(ctx context.Context, marker spec.Marker, ev adapter.Tool
 		return nil, d.Input
 	case d.Refused == "" || d.Refused == workflow.ErrPreExecuteToolBlocked:
 		return e.preExecuteBlock(marker, ev.ToolName), nil
-	case workflow.IsRefusal(d.Refused):
-		return &workflow.Block{Block: true, Reason: e.refusal(marker, ev.ToolName, d.Refused)}, nil
 	}
 	return &workflow.Block{Block: true, Reason: d.Refused}, nil
 }
@@ -1409,7 +1394,8 @@ func checkScout(_ context.Context, g gate, call access.Call) (string, map[string
 		return block.Reason, nil
 	}
 	if call.Stage == workflow.StageResearch {
-		return g.e.reserveScoutCall(g.marker.ID), input
+		prompt, _ := input["prompt"].(string)
+		return g.e.reserveScoutCall(g.marker.ID, prompt), input
 	}
 	return "", input
 }

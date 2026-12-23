@@ -19,7 +19,9 @@ const (
 	FastOutcomeBlocked  = "blocked"
 	FastOutcomeTripped  = "tripped"
 
-	fastTuneSamples = 10
+	fastTuneSamples      = 10
+	fastTunePercentile   = 90
+	fastTuneHeadroomTens = 11
 )
 
 type FastHistoryEntry struct {
@@ -85,7 +87,7 @@ func TuneFastBreaker(base, overrides spec.FastBreaker, history []FastHistoryEntr
 	if !base.AutoTune {
 		return base, 0
 	}
-	if base.YellowTokens <= 0 || base.RedTokens <= 0 || base.YellowTurns <= 0 || base.RedTurns <= 0 {
+	if base.YellowTokens <= 0 || base.RedTokens <= 0 {
 		return base, 0
 	}
 	completed := 0
@@ -108,23 +110,22 @@ func TuneFastBreaker(base, overrides spec.FastBreaker, history []FastHistoryEntr
 	}
 	tuned := base
 	if overrides.YellowTokens == 0 && len(peaks) >= fastTuneSamples {
-		tuned.YellowTokens = int(fastClampInt64(fastRoundTenths(fastPercentile(peaks, 90)*11), int64(base.YellowTokens)/2, int64(base.YellowTokens)*2))
+		tuned.YellowTokens = int(fastClampInt64(fastRoundTenths(fastPercentile(peaks, fastTunePercentile)*fastTuneHeadroomTens), int64(base.YellowTokens)/2, int64(base.YellowTokens)*2))
 	}
 	if overrides.RedTokens == 0 {
 		floor := int64(base.RedTokens) / 2
 		tuned.RedTokens = int(fastClampInt64(max(int64(tuned.YellowTokens)*2, floor), floor, int64(base.RedTokens)*2))
 	}
 	tuned.RedTokens = max(tuned.RedTokens, tuned.YellowTokens)
-	if overrides.YellowTurns == 0 && len(turns) >= fastTuneSamples {
-		tuned.YellowTurns = fastClampInt(fastCeilTenths(fastPercentile(turns, 90)*11), base.YellowTurns/2, base.YellowTurns*2)
-	}
-	if overrides.RedTurns == 0 {
-		floor := base.RedTurns / 2
-		tuned.RedTurns = fastClampInt(max(2*tuned.YellowTurns, floor), floor, base.RedTurns*2)
-	}
-	tuned.RedTurns = max(tuned.RedTurns, tuned.YellowTurns+1)
-	if overrides.SpendBudget == 0 {
-		tuned.SpendBudget = int64(tuned.YellowTokens) * int64(tuned.RedTurns)
+	if base.YellowTurns > 0 && base.RedTurns > 0 {
+		if overrides.YellowTurns == 0 && len(turns) >= fastTuneSamples {
+			tuned.YellowTurns = fastClampInt(fastCeilTenths(fastPercentile(turns, fastTunePercentile)*fastTuneHeadroomTens), base.YellowTurns/2, base.YellowTurns*2)
+		}
+		if overrides.RedTurns == 0 {
+			floor := base.RedTurns / 2
+			tuned.RedTurns = fastClampInt(max(2*tuned.YellowTurns, floor), floor, base.RedTurns*2)
+		}
+		tuned.RedTurns = max(tuned.RedTurns, tuned.YellowTurns+1)
 	}
 	return tuned, completed
 }

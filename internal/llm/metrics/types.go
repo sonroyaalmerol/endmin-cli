@@ -79,6 +79,7 @@ type CallRecord struct {
 	FinishReason       string             `json:"finishReason,omitempty"`
 	ServiceTier        string             `json:"serviceTier,omitempty"`
 	Error              string             `json:"error,omitempty"`
+	StatusCode         int                `json:"statusCode,omitempty"`
 	PromptTokens       int64              `json:"promptTokens,omitempty"`
 	CompletionTokens   int64              `json:"completionTokens,omitempty"`
 	ReasoningTokens    int64              `json:"reasoningTokens,omitempty"`

@@ -12,6 +12,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type Kind int
@@ -51,7 +52,6 @@ var (
 	noKeyTextRe         = regexp.MustCompile(`(?i)\bno (?:api[ _-]?)?(?:key|token|credential)\b|\bmissing (?:api[ _-]?)?(?:key|token|credential)\b|\bcredential(?:s)? (?:missing|unavailable|not configured)\b|\bkey (?:is )?not configured\b|\bnot authenticated\b`)
 	authTextRe          = regexp.MustCompile(`(?i)\b(?:401|403)\b|\bunauthori[sz]ed\b|\bforbidden\b|\bauthentication\b|\binvalid (?:api[ _-]?)?key\b|\bincorrect (?:api[ _-]?)?key\b`)
 	quotaTextRe         = regexp.MustCompile(`(?i)\b(?:402|quota|insufficient balance|resource[_ -]exhausted|no resource package|payment required|credit balance|usage limit)\b`)
-	resetsInRe          = regexp.MustCompile(`(?i)\bresets? in ((?:\d+h)?(?:\d+m)?(?:\d+(?:\.\d+)?s)?)\b`)
 	rateLimitTextRe     = regexp.MustCompile(`(?i)\b429\b|\brate[- ]limit(?:ed|ing)?\b|\btoo many requests\b|\bthrottl`)
 	rejectTextRe        = regexp.MustCompile(`(?i)\bmodel not found\b|\bmodel (?:is )?unavailable\b|\bmodel .* not (?:found|supported|available)\b|\bnot available on\b[^\n]*\bplan\b`)
 	requestRejectTextRe = regexp.MustCompile(`(?i)\bcontext length\b|\bmaximum context length\b|\bcontext_length_exceeded\b|\bmax[ _-]tokens\b|\binvalid[_ ]params\b|\bdoes not support\b|\bunsupported\b`)
@@ -167,7 +167,7 @@ func With(kind Kind, err error) error {
 // Cooldown returns the provider's reset delay, or zero to use the ledger default.
 func Cooldown(err error, kind Kind) time.Duration {
 	text := err.Error()
-	reset := ResetIn(text)
+	reset := llm.ResetIn(text)
 	exhausted := llm.UsageExhaustedText(text)
 	var failure *llm.HTTPError
 	if errors.As(err, &failure) {
@@ -238,20 +238,6 @@ func Label(kind Kind) string {
 		return LabelRequestRejectedText
 	}
 	return ""
-}
-
-// ResetIn is how long a failure says to wait, such as agy's "Resets in
-// 4h20m21s"; zero when it does not say.
-func ResetIn(text string) time.Duration {
-	match := resetsInRe.FindStringSubmatch(text)
-	if match == nil || match[1] == "" {
-		return 0
-	}
-	wait, err := time.ParseDuration(match[1])
-	if err != nil || wait < 0 {
-		return 0
-	}
-	return wait
 }
 
 func QuotaFailure(text string) bool {
@@ -419,9 +405,10 @@ const (
 )
 
 type Ledger struct {
-	mu      sync.Mutex
-	now     func() time.Time
-	entries map[string]entry
+	mu         sync.Mutex
+	now        func() time.Time
+	entries    map[string]entry
+	allowances map[string]entry
 }
 
 type entry struct {
@@ -434,7 +421,15 @@ func NewLedger(now func() time.Time) *Ledger {
 	if now == nil {
 		now = time.Now
 	}
-	return &Ledger{now: now, entries: make(map[string]entry)}
+	return &Ledger{now: now, entries: make(map[string]entry), allowances: make(map[string]entry)}
+}
+
+func allowanceKey(model string) string {
+	base, _ := spec.SplitEffort(model)
+	if spec.IsAntigravity(base) {
+		base, _ = spec.SplitAgyEffort(base)
+	}
+	return base
 }
 
 func (l *Ledger) Mark(model string, kind Kind, retryAfter time.Duration) {
@@ -445,6 +440,9 @@ func (l *Ledger) Mark(model string, kind Kind, retryAfter time.Duration) {
 	defer l.mu.Unlock()
 	if l.entries == nil {
 		l.entries = make(map[string]entry)
+	}
+	if l.allowances == nil {
+		l.allowances = make(map[string]entry)
 	}
 	e := entry{reason: Label(kind)}
 	switch kind {
@@ -463,6 +461,10 @@ func (l *Ledger) Mark(model string, kind Kind, retryAfter time.Duration) {
 	if prior, ok := l.entries[model]; ok && prior.dead {
 		return
 	}
+	if kind == RateLimit || kind == Quota {
+		l.allowances[allowanceKey(model)] = e
+		return
+	}
 	l.entries[model] = e
 }
 
@@ -472,10 +474,13 @@ func (l *Ledger) Usable(model string) (bool, string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	e, ok := l.entries[model]
-	if !ok {
-		return true, ""
+	if ok, reason := l.entryUsable(l.entries[model]); !ok {
+		return false, reason
 	}
+	return l.entryUsable(l.allowances[allowanceKey(model)])
+}
+
+func (l *Ledger) entryUsable(e entry) (bool, string) {
 	if e.dead {
 		return false, e.reason
 	}

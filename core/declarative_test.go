@@ -284,6 +284,56 @@ func TestProjectDriverIsIgnoredWithoutOptIn(t *testing.T) {
 	}
 }
 
+func TestDaemonCwdProjectManifestsStayOutOfOtherSessions(t *testing.T) {
+	const (
+		declaredName = "release-check"
+		driverName   = "deploy"
+	)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(allowProjectDriversEnv, "1")
+	project := t.TempDir()
+	workflowDir := filepath.Join(project, ".endmin", "workflows")
+	driverDir := filepath.Join(project, ".endmin", "drivers")
+	if err := os.MkdirAll(workflowDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(driverDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "document:\n  dsl: 1.0.0\n  name: release-check\n  title: Release check\ndo:\n  - verify:\n      call: endmin:stage\n"
+	if err := os.WriteFile(filepath.Join(workflowDir, "release-check.workflow.yaml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	driver := "name: deploy\ntitle: Deploy\ncommand: echo\n"
+	if err := os.WriteFile(filepath.Join(driverDir, "deploy.driver.yaml"), []byte(driver), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	t.Chdir(project)
+	saved := builtinTypes
+	builtinTypes = discoverBuiltins()
+	t.Cleanup(func() { builtinTypes = saved })
+	c, _ := newScratchCore(t)
+	elsewhere, err := c.StartRun(t.Context(), Task{Text: "check the release", Cwd: other})
+	if err != nil {
+		t.Fatalf("StartRun error = %v; want a session in %s", err, other)
+	}
+	for _, name := range []string{declaredName, driverName} {
+		if _, err := elsewhere.host.LookupType(name); !errors.Is(err, ErrUnknownType) {
+			t.Fatalf("LookupType(%s) error = %v; want %v in a session outside the daemon's project directory", name, err, ErrUnknownType)
+		}
+	}
+	inside, err := c.StartRun(t.Context(), Task{Text: "check the release", Cwd: project})
+	if err != nil {
+		t.Fatalf("StartRun error = %v; want a session in %s", err, project)
+	}
+	for _, name := range []string{declaredName, driverName} {
+		if _, err := inside.host.LookupType(name); err != nil {
+			t.Fatalf("LookupType(%s) error = %v; want the project's %s", name, err, name)
+		}
+	}
+}
+
 func TestInvalidManifestIsLoggedOnStartRun(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

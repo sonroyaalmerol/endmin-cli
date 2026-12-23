@@ -230,6 +230,9 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Execute")
 	e.expectActive("read", "bash", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
+	must(t, os.WriteFile(filepath.Join(e.project, "progress.go"), []byte("package progress\n"), 0o600))
+	_, err = e.store.WriteNote(id, "touched.txt", "progress.go\n")
+	must(t, err)
 
 	e.handoff("# Blocked again", "blocked")
 	e.nextAuto()
@@ -257,7 +260,7 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 		t.Fatalf("escalation must not start a recovery pass: %v", err)
 	}
 	e.expectStatus("Endmin " + id + ": needs operator guidance")
-	e.expectNotify("warning", fmt.Sprintf("The workflow is still blocked after 2 recovery passes: %s. Your next message is kept as guidance for every later stage and starts another recovery pass.", e.store.ArtifactPath(id, 3)))
+	e.expectNotify("warning", fmt.Sprintf(coding.NotifyEscalatedFmt, e.store.ArtifactPath(id, 3)))
 
 	e.say("Use approach D")
 	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (Execute) Use approach D\n" {
@@ -565,7 +568,7 @@ func equalJSON(a, b map[string]any) bool {
 	return string(left) == string(right)
 }
 
-func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
+func TestGuardrails_MissingHandoffRepairsOnceWithoutNewCall(t *testing.T) {
 	e := newEnv(t)
 	e.fake.SetCurrentModel(&spec.Current{Provider: "fake", ID: "echo"})
 	id := e.startResearch(startPrompt)
@@ -585,14 +588,12 @@ func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	e.settle()
 	e.expectMessage(e.repairMessage(), false)
 	e.settle()
-	e.expectMessage(e.repairMessage(), false)
-	if count() != 2 {
-		t.Fatalf("repairs = %d", count())
+	if count() != 1 {
+		t.Fatalf("repairs = %d, want one without a new tool call", count())
 	}
 	e.settle()
-
-	if count() != 2 {
-		t.Fatalf("no third repair expected: %+v", e.messages()[base:])
+	if count() != 1 {
+		t.Fatalf("no second repair expected: %+v", e.messages()[base:])
 	}
 	if st := e.readState(id); st.Outcome != "" || !st.Escalated {
 		t.Fatalf("state = %+v, want a pause", st)
@@ -602,13 +603,13 @@ func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	e.handoff("# Findings", "advance")
 	e.settleAborted()
-	if count() != 2 {
+	if count() != 1 {
 		t.Fatalf("an interrupted settle must not advance: %+v", e.messages()[base:])
 	}
 	e.expectNotify("warning", "The autonomous workflow stopped because the turn was interrupted. Your next message continues it.")
 	e.settle()
 	e.expectMessage("/workflow-next --auto", true)
-	if count() != 3 {
+	if count() != 2 {
 		t.Fatalf("the next turn must apply the saved outcome, not repair: %+v", e.messages()[base:])
 	}
 
@@ -619,8 +620,8 @@ func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	e.settle()
 	e.settle()
 	e.settle()
-	if got := len(e.messages()) - base; got != 2 {
-		t.Fatalf("a fresh stage session starts with a fresh repair budget: %d messages", got)
+	if got := len(e.messages()) - base; got != 1 {
+		t.Fatalf("a fresh stage session starts with a fresh repair: %d messages", got)
 	}
 }
 
@@ -775,31 +776,39 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	}
 }
 
-func TestGuardrails_ScoutCallCap(t *testing.T) {
+func TestGuardrails_ScoutRepeatedPromptIsRefused(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
-	call := func() (*workflow.Block, map[string]any) {
+	call := func(prompt string) (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": prompt}})
 	}
-	for i := range workflow.MaxScoutCalls {
-		blk, mutated := call()
+	for i := range 20 {
+		prompt := fmt.Sprintf("Map area %c", 'a'+i)
+		blk, mutated := call(prompt)
 		if blk != nil || mutated == nil || mutated["stage"] != "discover" || mutated["runId"] != id {
 			t.Fatalf("scout call %d = %+v %v", i+1, blk, mutated)
 		}
 	}
-	want := fmt.Sprintf(workflow.ErrScoutCapFmt, workflow.MaxScoutCalls)
-	blk, mutated := call()
-	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
-		t.Fatalf("ninth scout call = %+v %v, want block %q", blk, mutated, want)
+	blk, mutated := call("Map area d")
+	if blk == nil || !blk.Block || blk.Reason != workflow.ErrScoutRepeat || mutated != nil {
+		t.Fatalf("repeated scout prompt = %+v %v, want block %q", blk, mutated, workflow.ErrScoutRepeat)
+	}
+	blk, mutated = call("Map area 3")
+	if blk != nil {
+		t.Fatalf("numeric scout prompt = %+v %v, want allowance", blk, mutated)
+	}
+	blk, mutated = call("Map area 21")
+	if blk == nil || !blk.Block || blk.Reason != workflow.ErrScoutRepeat || mutated != nil {
+		t.Fatalf("prompt differing only in digits = %+v %v, want block %q", blk, mutated, workflow.ErrScoutRepeat)
 	}
 }
 
-func TestGuardrails_ScoutCallCapAllowsExecute(t *testing.T) {
+func TestGuardrails_ScoutAllowsExecute(t *testing.T) {
 	e := newEnv(t)
 	e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
-	for i := range workflow.MaxScoutCalls + 2 {
+	for i := range 10 {
 		blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Where is BindTask?"}})
 		if blk != nil || mutated == nil || mutated["prompt"] != "Where is BindTask?" {
 			t.Fatalf("execute scout call %d = %+v %v", i+1, blk, mutated)
@@ -810,20 +819,18 @@ func TestGuardrails_ScoutCallCapAllowsExecute(t *testing.T) {
 	}
 }
 
-func TestGuardrails_ScoutCallCapSeparateRuns(t *testing.T) {
+func TestGuardrails_ScoutSeparateRuns(t *testing.T) {
 	e := newEnv(t)
 	first := e.startResearch(startPrompt)
-	call := func(runID string) (*workflow.Block, map[string]any) {
+	call := func(prompt string) (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map it"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": prompt}})
 	}
-	for i := range workflow.MaxScoutCalls {
-		if blk, _ := call(first); blk != nil {
-			t.Fatalf("run %s scout call %d = %+v", first, i+1, blk)
-		}
+	if blk, _ := call("Map it"); blk != nil {
+		t.Fatalf("run %s first scout call = %+v", first, blk)
 	}
-	if blk, _ := call(first); blk == nil || !blk.Block {
-		t.Fatalf("run %s must hit the cap: %+v", first, blk)
+	if blk, _ := call("Map it"); blk == nil || !blk.Block {
+		t.Fatalf("run %s must refuse the repeated prompt: %+v", first, blk)
 	}
 
 	_, err := e.execute("workflow_control", `{"action":"stop"}`)
@@ -843,136 +850,119 @@ func TestGuardrails_ScoutCallCapSeparateRuns(t *testing.T) {
 		t.Fatalf("runs = %v, want a second run beside %s", ids, first)
 	}
 	e.beginStage()
-	for i := range workflow.MaxScoutCalls {
-		blk, mutated := call(second)
-		if blk != nil || mutated == nil || mutated["runId"] != second {
-			t.Fatalf("run %s scout call %d = %+v %v", second, i+1, blk, mutated)
-		}
+	if blk, mutated := call("Map it"); blk != nil || mutated == nil || mutated["runId"] != second {
+		t.Fatalf("run %s scout call = %+v %v", second, blk, mutated)
 	}
 }
 
-func TestGuardrails_ScoutCallCapPersistsAcrossRuntimeReset(t *testing.T) {
+func TestGuardrails_ScoutPromptPersistsAcrossRuntimeReset(t *testing.T) {
 	e := newEnv(t)
-	id := e.startResearch(startPrompt)
+	e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
 		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
-	}
-	for i := range workflow.MaxScoutCalls {
-		if blk, _ := call(); blk != nil {
-			t.Fatalf("scout call %d = %+v", i+1, blk)
-		}
-	}
-	if got := e.readState(id).ScoutCalls; got != workflow.MaxScoutCalls {
-		t.Fatalf("persisted scout calls = %d, want %d", got, workflow.MaxScoutCalls)
-	}
-	e.engine.OnSessionStart(e.ctx)
-	want := fmt.Sprintf(workflow.ErrScoutCapFmt, workflow.MaxScoutCalls)
-	blk, mutated := call()
-	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
-		t.Fatalf("scout call after runtime reset = %+v %v, want block %q", blk, mutated, want)
-	}
-}
-
-func TestGuardrails_ScoutCallCapRefundsFailedDispatch(t *testing.T) {
-	e := newEnv(t)
-	id := e.startResearch(startPrompt)
-	call := func() (*workflow.Block, map[string]any) {
-		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
-	}
-	dispatch := func() (adapter.ToolResult, error) {
-		t.Helper()
-		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
 	}
 	if blk, _ := call(); blk != nil {
-		t.Fatalf("first scout call = %+v", blk)
+		t.Fatalf("scout call = %+v", blk)
 	}
-	e.set(func() { e.llmStatus = 500 })
-	res, err := dispatch()
-	if err == nil && !res.IsError {
-		t.Fatalf("failed dispatch = %+v %v, want an error", res, err)
-	}
-	if got := e.readState(id).ScoutCalls; got != 0 {
-		t.Fatalf("refunded scout calls = %d, want 0", got)
-	}
-	e.set(func() { e.llmStatus = 0 })
-	for i := range workflow.MaxScoutCalls {
-		if blk, _ := call(); blk != nil {
-			t.Fatalf("scout call %d after a refund = %+v", i+1, blk)
-		}
-	}
-	want := fmt.Sprintf(workflow.ErrScoutCapFmt, workflow.MaxScoutCalls)
+	e.engine.OnSessionStart(e.ctx)
 	blk, mutated := call()
-	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
-		t.Fatalf("scout call past the cap = %+v %v, want block %q", blk, mutated, want)
+	if blk == nil || !blk.Block || blk.Reason != workflow.ErrScoutRepeat || mutated != nil {
+		t.Fatalf("scout call after runtime reset = %+v %v, want block %q", blk, mutated, workflow.ErrScoutRepeat)
 	}
 }
 
-func TestGuardrails_ScoutFailureCap(t *testing.T) {
+func TestGuardrails_ScoutRepeatedFailureStopsDispatch(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
-	call := func() (*workflow.Block, map[string]any) {
+	call := func(prompt string) (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": prompt}})
 	}
-	dispatch := func() (adapter.ToolResult, error) {
+	dispatch := func(prompt string) (adapter.ToolResult, error) {
 		t.Helper()
-		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
+		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":%q,"stage":"discover","runId":%q,"model":"missing-model"}`, prompt, id)), nil)
 	}
-	e.set(func() { e.llmStatus = 500 })
-	for i := range workflow.MaxScoutFailures {
-		if blk, _ := call(); blk != nil {
-			t.Fatalf("scout call %d before the failure cap = %+v", i+1, blk)
-		}
-		res, err := dispatch()
-		if err == nil && !res.IsError {
-			t.Fatalf("failed dispatch %d = %+v %v, want an error", i+1, res, err)
-		}
+	if blk, _ := call("Map the scheduler"); blk != nil {
+		t.Fatalf("first scout call = %+v", blk)
 	}
-	if got := e.readState(id).ScoutFailures; got != workflow.MaxScoutFailures {
-		t.Fatalf("persisted scout failures = %d, want %d", got, workflow.MaxScoutFailures)
+	if res, err := dispatch("Map the scheduler"); err == nil && !res.IsError {
+		t.Fatalf("first failed dispatch = %+v %v, want an error", res, err)
 	}
-	if got := e.readState(id).ScoutCalls; got != 0 {
-		t.Fatalf("persisted scout calls = %d, want 0", got)
+	if blk, _ := call("Map the router"); blk != nil {
+		t.Fatalf("second scout call = %+v", blk)
 	}
-	want := fmt.Sprintf(workflow.ErrScoutFailCapFmt, workflow.MaxScoutFailures)
-	blk, mutated := call()
-	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
-		t.Fatalf("scout call past the failure cap = %+v %v, want block %q", blk, mutated, want)
+	res, err := dispatch("Map the router")
+	if err == nil && !res.IsError {
+		t.Fatalf("second failed dispatch = %+v %v, want an error", res, err)
 	}
-	e.set(func() { e.llmStatus = 0 })
-	res := e.handoff("# Blocked on scout failures", "blocked")
+	blk, mutated := call("Map the cache")
+	if blk == nil || !blk.Block || blk.Reason != workflow.ErrScoutStalled || mutated != nil {
+		t.Fatalf("scout call after a repeated failure = %+v %v, want block %q", blk, mutated, workflow.ErrScoutStalled)
+	}
+	res = e.handoff("# Blocked on scout failures", "blocked")
 	if res.IsError || !res.Terminate {
-		t.Fatalf("blocked handoff after the failure cap = %+v", res)
+		t.Fatalf("blocked handoff after repeated scout failures = %+v", res)
 	}
 	if st := e.readState(id); st.Outcome != workflow.OutcomeBlocked {
 		t.Fatalf("state after the blocked handoff = %+v", st)
 	}
 }
 
-func TestGuardrails_ScoutFailureCapResetsOnNewResearchPass(t *testing.T) {
+func TestGuardrails_ScoutRepeatedReportStopsDispatch(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
-	call := func() (*workflow.Block, map[string]any) {
+	call := func(prompt string) (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": prompt}})
 	}
-	dispatch := func() (adapter.ToolResult, error) {
+	dispatch := func(prompt string) (adapter.ToolResult, error) {
 		t.Helper()
-		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
+		return e.engine.Execute(e.ctx, "discover_worker", "call-report", json.RawMessage(fmt.Sprintf(`{"prompt":%q,"stage":"discover","runId":%q}`, prompt, id)), nil)
 	}
-	e.set(func() { e.llmStatus = 500 })
-	for i := range workflow.MaxScoutFailures {
-		if blk, _ := call(); blk != nil {
-			t.Fatalf("scout call %d = %+v", i+1, blk)
-		}
-		if res, err := dispatch(); err == nil && !res.IsError {
-			t.Fatalf("failed dispatch %d = %+v %v", i+1, res, err)
-		}
+	if blk, _ := call("Map the scheduler"); blk != nil {
+		t.Fatalf("first scout call = %+v", blk)
 	}
-	if blk, _ := call(); blk == nil || !blk.Block {
-		t.Fatalf("scout call past the failure cap = %+v", blk)
+	if res, err := dispatch("Map the scheduler"); err != nil || res.IsError {
+		t.Fatalf("first scout dispatch = %+v %v, want a report", res, err)
+	}
+	if blk, _ := call("Map the router"); blk != nil {
+		t.Fatalf("second scout call = %+v", blk)
+	}
+	if res, err := dispatch("Map the router"); err != nil || res.IsError {
+		t.Fatalf("second scout dispatch = %+v %v, want a report", res, err)
+	}
+	blk, mutated := call("Map the cache")
+	if blk == nil || !blk.Block || blk.Reason != workflow.ErrScoutStalled || mutated != nil {
+		t.Fatalf("scout call after a repeated report = %+v %v, want block %q", blk, mutated, workflow.ErrScoutStalled)
+	}
+}
+
+func TestGuardrails_ScoutStopResetsOnNewResearchPass(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	call := func(prompt string) (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": prompt}})
+	}
+	dispatch := func(prompt string) (adapter.ToolResult, error) {
+		t.Helper()
+		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":%q,"stage":"discover","runId":%q,"model":"missing-model"}`, prompt, id)), nil)
+	}
+	if blk, _ := call("Map one"); blk != nil {
+		t.Fatalf("first scout call = %+v", blk)
+	}
+	if res, err := dispatch("Map one"); err == nil && !res.IsError {
+		t.Fatalf("first failed dispatch = %+v %v", res, err)
+	}
+	if blk, _ := call("Map two"); blk != nil {
+		t.Fatalf("second scout call = %+v", blk)
+	}
+	if res, err := dispatch("Map two"); err == nil && !res.IsError {
+		t.Fatalf("second failed dispatch = %+v %v", res, err)
+	}
+	if blk, _ := call("Map three"); blk == nil || !blk.Block {
+		t.Fatalf("scout call after a repeated failure = %+v", blk)
 	}
 	_, err := e.execute("workflow_control", `{"action":"jump","stage":"design","brief":"Use approach B"}`)
 	must(t, err)
@@ -988,106 +978,256 @@ func TestGuardrails_ScoutFailureCapResetsOnNewResearchPass(t *testing.T) {
 	if marker := e.marker(); marker.Stage != workflow.StageResearch {
 		t.Fatalf("marker = %+v, want Research", marker)
 	}
-	st := e.readState(id)
-	if st.ScoutFailures != 0 || st.ScoutCalls != 0 {
-		t.Fatalf("scout counters on the new Research pass = %d/%d, want 0/0", st.ScoutCalls, st.ScoutFailures)
-	}
-	e.set(func() { e.llmStatus = 0 })
-	if blk, mutated := call(); blk != nil || mutated == nil {
+	if blk, mutated := call("Map one"); blk != nil || mutated == nil {
 		t.Fatalf("new pass scout call = %+v %v", blk, mutated)
 	}
 }
 
-func TestGuardrails_ScoutCallCapResetsOnNewResearchPass(t *testing.T) {
-	e := newEnv(t)
+func passTestEnv(t *testing.T, script func(e *env, pass int, stage string) string) (*env, string) {
+	t.Helper()
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4"}
+	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.3-flash"}
+	e := newEnvWithModels(t, cfg)
 	id := e.startResearch(startPrompt)
-	call := func() (*workflow.Block, map[string]any) {
-		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
-	}
-	for i := range workflow.MaxScoutCalls {
-		if blk, _ := call(); blk != nil {
-			t.Fatalf("scout call %d = %+v", i+1, blk)
+	e.advanceTo(workflow.StageExecute)
+	pass := 0
+	e.set(func() {
+		e.llmScript = func(_ int, request map[string]any) string {
+			stage := testkit.LLMStage(request)
+			if stage == "implement" {
+				pass++
+			}
+			return script(e, pass, stage)
 		}
-	}
-	if blk, _ := call(); blk == nil || !blk.Block {
-		t.Fatalf("scout call past the cap = %+v", blk)
-	}
-	_, err := e.execute("workflow_control", `{"action":"jump","stage":"design","brief":"Use approach B"}`)
-	must(t, err)
-	e.nextAuto()
-	e.beginStage()
-	if marker := e.marker(); marker.Stage != workflow.StageDesign {
-		t.Fatalf("marker = %+v, want Design", marker)
-	}
-	_, err = e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Redo with focus"}`)
-	must(t, err)
-	e.nextAuto()
-	e.beginStage()
-	if marker := e.marker(); marker.Stage != workflow.StageResearch {
-		t.Fatalf("marker = %+v, want Research", marker)
-	}
-	if got := e.readState(id).ScoutCalls; got != 0 {
-		t.Fatalf("scout calls on the new Research pass = %d, want 0", got)
-	}
-	for i := range workflow.MaxScoutCalls {
-		if blk, _ := call(); blk != nil {
-			t.Fatalf("new pass scout call %d = %+v", i+1, blk)
-		}
+	})
+	return e, id
+}
+
+func reviewSubmit(verdict, findings string) string {
+	return testkit.LLMSubmit("## Verdict\n"+verdict+"\n\n## Findings\n"+findings, verdict)
+}
+
+func longText(lines int) string {
+	return strings.Repeat("cache line\n", lines)
+}
+
+func allowedToolCall(t *testing.T, e *env, tool string, input map[string]any, id string) {
+	t.Helper()
+	blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool, Input: input})
+	if blk != nil || mutated == nil || mutated["runId"] != id {
+		t.Fatalf("%s call = %+v %v, want allowed for run %s", tool, blk, mutated, id)
 	}
 }
 
-func TestGuardrails_RefineCallCap(t *testing.T) {
-	e := newEnv(t)
-	id := e.startResearch(startPrompt)
-	call := func() (*workflow.Block, map[string]any) {
-		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "refine_worker", Input: map[string]any{}})
-	}
-	if blk, _ := call(); blk == nil || blk.Reason != workflow.ErrImplementWorkerStage {
-		t.Fatalf("refine call outside Execute = %+v, want stage block", blk)
-	}
-	e.advanceTo(workflow.StageExecute)
-	for i := range workflow.MaxRefineCalls {
-		blk, mutated := call()
-		if blk != nil || mutated == nil || mutated["runId"] != id {
-			t.Fatalf("refine call %d = %+v %v", i+1, blk, mutated)
+func TestGuardrails_RefineStallsWhenItChangesNothing(t *testing.T) {
+	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
+		if stage == "review" {
+			return reviewSubmit("approve", "none")
 		}
-	}
-	want := fmt.Sprintf(workflow.ErrRefineCapFmt, workflow.MaxRefineCalls)
-	if blk, mutated := call(); blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
-		t.Fatalf("refine call past the cap = %+v %v, want block %q", blk, mutated, want)
-	}
-	if got := e.readState(id); got.RefineCalls != workflow.MaxRefineCalls || got.ImplementCalls != 0 {
-		t.Fatalf("refine calls = %d, implement calls = %d; want %d and 0", got.RefineCalls, got.ImplementCalls, workflow.MaxRefineCalls)
-	}
-}
-
-func TestGuardrails_ImplementCallCap(t *testing.T) {
-	e := newEnv(t)
-	id := e.startResearch(startPrompt)
-	e.advanceTo(workflow.StageExecute)
-	call := func() (*workflow.Block, map[string]any) {
-		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
-	}
-	for i := range workflow.MaxImplementCalls {
-		blk, mutated := call()
-		if blk != nil || mutated == nil || mutated["runId"] != id {
-			t.Fatalf("implement call %d = %+v %v", i+1, blk, mutated)
+		if pass == 1 {
+			if err := os.WriteFile(filepath.Join(e.project, "cache.txt"), []byte(longText(80)), 0o600); err != nil {
+				t.Error(err)
+			}
 		}
+		return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
+	})
+	allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
+	res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("implement pass = %+v", res)
 	}
-	if got := e.readState(id).ImplementCalls; got != workflow.MaxImplementCalls {
-		t.Fatalf("persisted implement calls = %d, want %d", got, workflow.MaxImplementCalls)
+	allowedToolCall(t, e, "refine_worker", map[string]any{}, id)
+	res, err = e.execute("refine_worker", `{}`)
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("refine pass = %+v", res)
 	}
-	want := fmt.Sprintf(workflow.ErrImplementCapFmt, workflow.MaxImplementCalls, workflow.MaxImplementFailures)
-	blk, mutated := call()
+	st := e.readState(id)
+	if st.RefineCalls != 1 || st.Stalled != "" {
+		t.Fatalf("refine passes=%d stalled=%q, want the refine pass to leave the run unstalled", st.RefineCalls, st.Stalled)
+	}
+	want := fmt.Sprintf(workflow.ErrRefineCapFmt, "the tree did not change")
+	blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "refine_worker", Input: map[string]any{}})
 	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
-		t.Fatalf("implement call past the cap = %+v %v, want block %q", blk, mutated, want)
+		t.Fatalf("refine call after the stall = %+v %v, want block %q", blk, mutated, want)
+	}
+	allowedToolCall(t, e, "implement_worker", nil, id)
+}
+
+func TestGuardrails_FailedRefinePassDoesNotStall(t *testing.T) {
+	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
+		if stage == "review" {
+			return reviewSubmit("approve", "none")
+		}
+		if err := os.WriteFile(filepath.Join(e.project, "cache.txt"), []byte(longText(80)), 0o600); err != nil {
+			t.Error(err)
+		}
+		return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
+	})
+	allowedToolCall(t, e, "implement_worker", nil, id)
+	res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("implement pass = %+v", res)
+	}
+	e.set(func() { e.llmStatus = 418; e.agyFailure = &adapter.Result{Code: 1, Stderr: "refused"} })
+	allowedToolCall(t, e, "refine_worker", nil, id)
+	res, err = e.execute("refine_worker", `{}`)
+	if err == nil && !res.IsError {
+		t.Fatalf("failed refine pass = %+v %v, want an error", res, err)
+	}
+	st := e.readState(id)
+	if st.RefineCalls != 1 || st.Stalled != "" {
+		t.Fatalf("refine passes=%d stalled=%q, want a failed refine pass to leave the run unstalled", st.RefineCalls, st.Stalled)
 	}
 }
 
-func TestGuardrails_ImplementFailureCap(t *testing.T) {
+func TestGuardrails_TwoFailedRefinePassesOnOneTreeStall(t *testing.T) {
+	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
+		if stage == "review" {
+			return reviewSubmit("approve", "none")
+		}
+		if err := os.WriteFile(filepath.Join(e.project, "cache.txt"), []byte(longText(80)), 0o600); err != nil {
+			t.Error(err)
+		}
+		return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
+	})
+	allowedToolCall(t, e, "implement_worker", nil, id)
+	res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("implement pass = %+v", res)
+	}
+	e.set(func() { e.llmStatus = 418; e.agyFailure = &adapter.Result{Code: 1, Stderr: "refused"} })
+	for i := range 2 {
+		allowedToolCall(t, e, "refine_worker", nil, id)
+		res, err = e.execute("refine_worker", `{}`)
+		if err == nil && !res.IsError {
+			t.Fatalf("failed refine pass %d = %+v %v, want an error", i+1, res, err)
+		}
+	}
+	st := e.readState(id)
+	if st.RefineCalls != 2 || st.Stalled != "" {
+		t.Fatalf("refine passes=%d stalled=%q, want two failed refine passes to leave the run unstalled", st.RefineCalls, st.Stalled)
+	}
+	want := fmt.Sprintf(workflow.ErrRefineCapFmt, "the tree did not change")
+	blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "refine_worker"})
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("refine call after failed passes on one tree = %+v %v, want block %q", blk, mutated, want)
+	}
+	if blk, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker"}); blk != nil {
+		t.Fatalf("implement call after failed refine passes = %+v, want allowed", blk)
+	}
+}
+
+func TestGuardrails_RefineStallsWhenItsTreeRepeats(t *testing.T) {
+	bodies := []string{longText(80), longText(81), longText(80)}
+	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
+		if stage == "review" {
+			return reviewSubmit("approve", "none")
+		}
+		body := longText(79)
+		if pass > 1 {
+			body = bodies[pass-2]
+		}
+		if err := os.WriteFile(filepath.Join(e.project, "cache.txt"), []byte(body), 0o600); err != nil {
+			t.Error(err)
+		}
+		return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
+	})
+	allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
+	res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("implement pass = %+v", res)
+	}
+	for i := range 3 {
+		allowedToolCall(t, e, "refine_worker", map[string]any{}, id)
+		res, err = e.execute("refine_worker", `{}`)
+		must(t, err)
+		if res.IsError {
+			t.Fatalf("refine pass %d = %+v", i+1, res)
+		}
+	}
+	st := e.readState(id)
+	if st.RefineCalls != 3 || st.Stalled != "" {
+		t.Fatalf("refine passes=%d stalled=%q, want the repeated refine tree to leave the run unstalled", st.RefineCalls, st.Stalled)
+	}
+	want := fmt.Sprintf(workflow.ErrRefineCapFmt, "the refine tree repeated")
+	blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "refine_worker", Input: map[string]any{}})
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("refine call after the repeated tree = %+v %v, want block %q", blk, mutated, want)
+	}
+	allowedToolCall(t, e, "implement_worker", nil, id)
+}
+
+func TestGuardrails_VerificationReturnsChangesAfterANoOpRefine(t *testing.T) {
+	reviews := 0
+	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
+		if stage == "review" {
+			reviews++
+			if reviews <= 2 {
+				return reviewSubmit("approve", "none")
+			}
+			return reviewSubmit("changes", "cache.go:1 needs a key")
+		}
+		if pass == 1 {
+			if err := os.WriteFile(filepath.Join(e.project, "cache.go"), []byte(longText(80)), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
+	})
+	allowedToolCall(t, e, "implement_worker", nil, id)
+	res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("implement pass = %+v", res)
+	}
+	allowedToolCall(t, e, "refine_worker", nil, id)
+	res, err = e.execute("refine_worker", `{}`)
+	must(t, err)
+	if res.IsError {
+		t.Fatalf("refine pass = %+v", res)
+	}
+	res, err = e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: added the cache.")))
+	must(t, err)
+	if !res.IsError || !strings.Contains(res.Text, "found work left") || !strings.Contains(res.Text, "needs a key") {
+		t.Fatalf("done handoff = %+v, want the verification findings sent back for a fix", res)
+	}
+	if st := e.readState(id); st.Stalled != "" {
+		t.Fatalf("stalled=%q after a no-op refine, want the run unstalled", st.Stalled)
+	}
+}
+
+func TestGuardrails_ImplementPassesKeepRunningWhileTheTreeChanges(t *testing.T) {
+	reviews := 0
+	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
+		if stage == "review" {
+			reviews++
+			return reviewSubmit("approve", "none")
+		}
+		if err := os.WriteFile(filepath.Join(e.project, fmt.Sprintf("pass%d.go", reviews+1)), []byte("package retry\n"), 0o600); err != nil {
+			t.Error(err)
+		}
+		return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
+	})
+	for i := range 25 {
+		allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
+		res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
+		must(t, err)
+		if res.IsError {
+			t.Fatalf("implement pass %d = %+v", i+1, res)
+		}
+	}
+	if st := e.readState(id); st.ImplementCalls != 25 || st.Stalled != "" {
+		t.Fatalf("passes=%d stalled=%q, want 25 passes and no stall", st.ImplementCalls, st.Stalled)
+	}
+}
+
+func TestGuardrails_TwoFailedPassesOnOneTreeStall(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
@@ -1097,70 +1237,132 @@ func TestGuardrails_ImplementFailureCap(t *testing.T) {
 	}
 	dispatch := func() (adapter.ToolResult, error) {
 		t.Helper()
-		return e.engine.Execute(e.ctx, "implement_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Implement the plan","runId":%q}`, id)), nil)
+		return e.execute("implement_worker", fmt.Sprintf(`{"prompt":"Implement the plan","runId":%q}`, id))
 	}
 	e.set(func() { e.llmStatus = 418; e.agyFailure = &adapter.Result{Code: 1, Stderr: "refused"} })
-	for i := range workflow.MaxImplementFailures {
+	for i := range 2 {
 		if blk, _ := call(); blk != nil {
-			t.Fatalf("implement call %d before the failure cap = %+v", i+1, blk)
+			t.Fatalf("implement call %d before the tree repeated = %+v", i+1, blk)
 		}
 		res, err := dispatch()
 		if err == nil && !res.IsError {
 			t.Fatalf("failed implement dispatch %d = %+v %v, want an error", i+1, res, err)
 		}
 	}
-	if got := e.readState(id).ImplementFailures; got != workflow.MaxImplementFailures {
-		t.Fatalf("persisted implement failures = %d, want %d", got, workflow.MaxImplementFailures)
+	st := e.readState(id)
+	if st.ImplementCalls != 2 || st.Stalled != "the tree did not change" {
+		t.Fatalf("passes=%d stalled=%q, want two passes stalled on the unchanged tree", st.ImplementCalls, st.Stalled)
 	}
-	want := fmt.Sprintf(workflow.ErrImplementCapFmt, workflow.MaxImplementCalls, workflow.MaxImplementFailures)
+	want := fmt.Sprintf(workflow.ErrImplementCapFmt, st.Stalled)
 	blk, mutated := call()
 	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
-		t.Fatalf("implement call past the failure cap = %+v %v, want block %q", blk, mutated, want)
+		t.Fatalf("implement call after the repeated tree = %+v %v, want block %q", blk, mutated, want)
 	}
 }
 
-func TestGuardrails_ImplementSuccessResetsFailureStreak(t *testing.T) {
-	e := newEnv(t)
-	id := e.startResearch(startPrompt)
-	e.advanceTo(workflow.StageExecute)
-	call := func() (*workflow.Block, map[string]any) {
-		t.Helper()
-		return e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
-	}
-	dispatch := func() (adapter.ToolResult, error) {
-		t.Helper()
-		return e.engine.Execute(e.ctx, "implement_worker", "call-impl", json.RawMessage(fmt.Sprintf(`{"prompt":"Implement the plan","runId":%q}`, id)), nil)
-	}
-	fail := func(label string) {
-		t.Helper()
-		e.set(func() { e.llmStatus = 418; e.agyFailure = &adapter.Result{Code: 1, Stderr: "refused"} })
-		if blk, _ := call(); blk != nil {
-			t.Fatalf("%s implement call = %+v", label, blk)
+func TestGuardrails_RepeatedFindingsStall(t *testing.T) {
+	reviews := 0
+	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
+		if stage == "review" {
+			reviews++
+			return reviewSubmit("changes", fmt.Sprintf("cache.go:%d missing key", reviews))
 		}
-		res, err := dispatch()
-		if err == nil && !res.IsError {
-			t.Fatalf("%s failed implement dispatch = %+v %v", label, res, err)
+		if err := os.WriteFile(filepath.Join(e.project, fmt.Sprintf("pass%d.go", reviews+1)), []byte("package retry\n"), 0o600); err != nil {
+			t.Error(err)
+		}
+		return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
+	})
+	for i := range 2 {
+		allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
+		res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
+		must(t, err)
+		if res.IsError {
+			t.Fatalf("implement pass %d = %+v", i+1, res)
 		}
 	}
-	fail("first")
-	fail("second")
-	e.set(func() { e.llmStatus = 0; e.agyFailure = nil })
-	if blk, _ := call(); blk != nil {
-		t.Fatalf("success implement call = %+v", blk)
+	st := e.readState(id)
+	if st.Stalled != "the review repeated the same findings" {
+		t.Fatalf("stalled=%q, want the repeated findings reason", st.Stalled)
 	}
-	res, err := dispatch()
-	if err != nil || res.IsError {
-		t.Fatalf("successful implement dispatch = %+v %v", res, err)
+	want := fmt.Sprintf(workflow.ErrImplementCapFmt, st.Stalled)
+	blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the change"}})
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("implement call after the repeated findings = %+v %v, want block %q", blk, mutated, want)
 	}
-	if got := e.readState(id).ImplementFailures; got != 0 {
-		t.Fatalf("implement failures after success = %d, want 0", got)
+}
+
+func TestGuardrails_ATreeRepeatedAfterAnotherStalls(t *testing.T) {
+	findings := []string{"finding-alpha", "finding-beta", "finding-gamma"}
+	reviews := 0
+	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
+		if stage == "review" {
+			reviews++
+			return reviewSubmit("changes", findings[reviews-1])
+		}
+		write := func(name string) {
+			if err := os.WriteFile(filepath.Join(e.project, name), []byte("package retry\n"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		remove := func(name string) {
+			if err := os.Remove(filepath.Join(e.project, name)); err != nil && !os.IsNotExist(err) {
+				t.Error(err)
+			}
+		}
+		switch reviews {
+		case 0:
+			write("alpha.go")
+		case 1:
+			remove("alpha.go")
+			write("beta.go")
+		case 2:
+			remove("beta.go")
+			write("alpha.go")
+		}
+		return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
+	})
+	for i := range 3 {
+		allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
+		res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
+		must(t, err)
+		if res.IsError {
+			t.Fatalf("implement pass %d = %+v", i+1, res)
+		}
 	}
-	fail("third")
-	if got := e.readState(id).ImplementFailures; got != 1 {
-		t.Fatalf("implement failures after one failure past success = %d, want 1", got)
+	st := e.readState(id)
+	if st.Stalled != "the tree did not change" {
+		t.Fatalf("stalled=%q, want the repeated tree reason", st.Stalled)
 	}
-	if blk, mutated := call(); blk != nil || mutated == nil {
-		t.Fatalf("implement call after a reset streak = %+v %v", blk, mutated)
+	want := fmt.Sprintf(workflow.ErrImplementCapFmt, st.Stalled)
+	blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the change"}})
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("implement call after the repeated tree = %+v %v, want block %q", blk, mutated, want)
+	}
+}
+
+func TestGuardrails_TheSameApprovedCallRepeatedStalls(t *testing.T) {
+	e, id := passTestEnv(t, func(e *env, pass int, stage string) string {
+		if stage == "review" {
+			return reviewSubmit("approve", "none")
+		}
+		return testkit.LLMSubmit("## Changes\nDone.\n\n## Checks\nRan focused tests.", "done")
+	})
+	for i := range 2 {
+		allowedToolCall(t, e, "implement_worker", map[string]any{"prompt": "Implement the change"}, id)
+		res, err := e.execute("implement_worker", `{"prompt":"Implement the change"}`)
+		must(t, err)
+		if res.IsError {
+			t.Fatalf("implement pass %d = %+v", i+1, res)
+		}
+	}
+	st := e.readState(id)
+	if st.Stalled != "the same call repeated" {
+		t.Fatalf("stalled=%q, want the repeated call reason", st.Stalled)
+	}
+	want := fmt.Sprintf(workflow.ErrImplementCapFmt, st.Stalled)
+	blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the change"}})
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("implement call after the repeated call = %+v %v, want block %q", blk, mutated, want)
 	}
 }
 
@@ -1461,14 +1663,14 @@ func TestANewChangesVerdictReplacesTheOpenReviewReport(t *testing.T) {
 		t.Fatalf("done handoff = %+v, want refusal with only the new finding", res)
 	}
 	st := e.readState(id)
-	if !strings.Contains(st.PassReviewPending, "new-finding") || strings.Contains(st.PassReviewPending, "old-finding") || st.VerifyReturns != 1 {
-		t.Fatalf("state = pending %q returns %d, want the new finding replacing the old with one return", st.PassReviewPending, st.VerifyReturns)
+	if !strings.Contains(st.PassReviewPending, "new-finding") || strings.Contains(st.PassReviewPending, "old-finding") || len(st.Trails["verify-tree"]) != 1 {
+		t.Fatalf("state = pending %q verify tree trail %v, want the new finding replacing the old with one return", st.PassReviewPending, st.Trails["verify-tree"])
 	}
 }
 
 func TestAnExhaustedImplementerRefusesDoneWithoutDeviations(t *testing.T) {
 	e, id := pendingReviewEnv(t)
-	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.ImplementFailures = workflow.MaxImplementFailures })
+	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.Stalled = "the tree did not change" })
 	must(t, err)
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("None.")))
 	must(t, err)
@@ -1482,7 +1684,7 @@ func TestAnExhaustedImplementerRefusesDoneWithoutDeviations(t *testing.T) {
 
 func TestAnExhaustedImplementerRecordsOpenFindingsWithDeviations(t *testing.T) {
 	e, id := pendingReviewEnv(t)
-	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.ImplementCalls = workflow.MaxImplementCalls })
+	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.Stalled = "the tree did not change" })
 	must(t, err)
 	e.set(func() {
 		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\ncache.go:2 open-finding"
@@ -1512,7 +1714,7 @@ func TestAnExhaustedImplementerRecordsOpenFindingsWithDeviations(t *testing.T) {
 
 func TestAnExhaustedImplementerKeepsOpenFindingsWhenVerificationCannotRun(t *testing.T) {
 	e, id := pendingReviewEnv(t)
-	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.ImplementCalls = workflow.MaxImplementCalls })
+	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.Stalled = "the tree did not change" })
 	must(t, err)
 	e.set(func() { e.llmStatus = 418 })
 	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
@@ -1537,7 +1739,7 @@ func TestAnExhaustedImplementerKeepsOpenFindingsWhenVerificationCannotRun(t *tes
 func TestAnExhaustedImplementerRefusesCombinedPendingWithoutImplementWorker(t *testing.T) {
 	e, id := pendingReviewEnv(t)
 	_, err := e.store.UpdateState(id, func(s *workflow.State) {
-		s.ImplementCalls = workflow.MaxImplementCalls
+		s.Stalled = "the tree did not change"
 		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer gave no verdict\n" +
 			fmt.Sprintf(coding.PassReviewChangesFmt, coding.ToolImplementWorkerName) + "\n## Findings\ncache.go:2 old-finding"
 	})
@@ -1600,7 +1802,7 @@ func TestAnsweredDeviationsWithIncompletePendingKeepBothFindingsAndIncomplete(t 
 func TestAnExhaustedImplementerRecordsAnIncompletePassReview(t *testing.T) {
 	e, id := pendingReviewEnv(t)
 	_, err := e.store.UpdateState(id, func(s *workflow.State) {
-		s.ImplementCalls = workflow.MaxImplementCalls
+		s.Stalled = "the tree did not change"
 		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer unavailable"
 	})
 	must(t, err)
@@ -1635,7 +1837,7 @@ func TestAnIncompletePassReviewIsRecordedWithVerificationOff(t *testing.T) {
 		return ""
 	})
 	_, err := e.store.UpdateState(id, func(s *workflow.State) {
-		s.ImplementCalls = workflow.MaxImplementCalls
+		s.Stalled = "the tree did not change"
 		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer unavailable"
 	})
 	must(t, err)
@@ -1696,25 +1898,34 @@ func TestAnsweredDeviationsWithVerificationOffKeepFindingsInTheHandoff(t *testin
 	}
 }
 
-func TestAnsweredPendingFindingsAtTheVerifyCapAreAcceptedWithTheReportRecorded(t *testing.T) {
+func TestAnsweredPendingFindingsWithRepeatedReviewAreAcceptedWithTheReportRecorded(t *testing.T) {
 	e, id := pendingReviewEnv(t)
-	_, err := e.store.UpdateState(id, func(s *workflow.State) { s.VerifyReturns = coding.MaxVerifyReturns })
-	must(t, err)
 	e.set(func() {
 		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\ncache.go:2 open-finding"
 		e.llmOutcome = "changes"
 	})
-	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
-	must(t, err)
-	if res.IsError || len(e.llmRequests) != 1 {
-		t.Fatalf("done handoff = %+v after %d reviews, want acceptance after one review", res, len(e.llmRequests))
+	for round := 1; round <= 2; round++ {
+		res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper.")))
+		must(t, err)
+		if round == 1 {
+			if !res.IsError {
+				t.Fatalf("first done handoff = %+v, want a refusal", res)
+			}
+			continue
+		}
+		if res.IsError {
+			t.Fatalf("repeated done handoff = %+v, want acceptance", res)
+		}
+	}
+	if len(e.llmRequests) != 2 {
+		t.Fatalf("reviews = %d, want two", len(e.llmRequests))
 	}
 	saved := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
 	if !strings.Contains(saved, "## Verification") || !strings.Contains(saved, "open-finding") {
 		t.Fatalf("saved handoff = %q, want the review report under Verification", saved)
 	}
-	if st := e.readState(id); st.PassReviewPending != "" || st.VerifyReturns != coding.MaxVerifyReturns {
-		t.Fatalf("state = pending %q returns %d, want cleared pending at the %d cap", st.PassReviewPending, st.VerifyReturns, coding.MaxVerifyReturns)
+	if st := e.readState(id); st.PassReviewPending != "" {
+		t.Fatalf("state = pending %q, want cleared pending", st.PassReviewPending)
 	}
 	if !slices.ContainsFunc(e.fake.Notifies, func(n testkit.NotifyCall) bool {
 		return n.Level == "warning" && strings.Contains(n.Message, "still found work left")

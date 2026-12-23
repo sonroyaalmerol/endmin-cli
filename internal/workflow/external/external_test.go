@@ -359,25 +359,22 @@ func TestDiscoverProjectDriverWinsOverUserDriverWithSameName(t *testing.T) {
 	}
 }
 
-func TestDiscoverDefaultRequiresAllowProjectEnv(t *testing.T) {
+func TestDiscoverRequiresAllowProjectEnv(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
 	writeFile(t, filepath.Join(project, projectConfigDir, driversDir, "project.driver.json"), driverManifestJSON("project-driver"))
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Chdir(project)
 	t.Setenv(allowProjectEnv, "")
-	types, errs := DiscoverDefault()
+	types, errs := Discover(AllowProject(), DefaultDirs(home, project)...)
 	if len(errs) != 0 {
-		t.Fatalf("DiscoverDefault errors = %v; want none", errs)
+		t.Fatalf("Discover errors = %v; want none", errs)
 	}
 	if len(types) != 0 {
 		t.Fatalf("discovered types = %v; want none without %s", types, allowProjectEnv)
 	}
 	t.Setenv(allowProjectEnv, "1")
-	types, errs = DiscoverDefault()
+	types, errs = Discover(AllowProject(), DefaultDirs(home, project)...)
 	if len(errs) != 0 {
-		t.Fatalf("DiscoverDefault errors = %v; want none", errs)
+		t.Fatalf("Discover errors = %v; want none", errs)
 	}
 	if len(types) != 1 || types[0].Name != "project-driver" {
 		t.Fatalf("discovered types = %v; want project-driver with %s=1", types, allowProjectEnv)

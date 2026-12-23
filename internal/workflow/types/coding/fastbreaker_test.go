@@ -254,6 +254,21 @@ func TestFastBreakerLeavesNonFastExecuteUntouched(t *testing.T) {
 	}
 }
 
+func TestFastStopReportShowsSetTurnAndBudgetThresholds(t *testing.T) {
+	e := newFastBreakerEnv(t, spec.FastBreaker{YellowTurns: 2, RedTurns: 4, SpendBudget: 9000})
+	id := startFastExecute(t, e)
+	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
+	report := e.readFile(fastStopPath(e, id))
+	for _, want := range []string{
+		"- Yellow thresholds: context 32000 tokens, 2 turns, half of the 9000-token budget\n",
+		"- Red thresholds: context 64000 tokens, 4 turns, 9000-token budget\n",
+	} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("fast-stop.md missing %q:\n%s", want, report)
+		}
+	}
+}
+
 func TestFastBreakerHonorsTurnOverrides(t *testing.T) {
 	e := newFastBreakerEnv(t, spec.FastBreaker{YellowTurns: 2, RedTurns: 4})
 	id := startFastExecute(t, e)
@@ -358,8 +373,8 @@ func TestFastStopReportForForcedTrip(t *testing.T) {
 		"forced the jump out of Execute",
 		"context reached 64000 tokens",
 		"- Counters: context 64000 tokens, 0 tool turns, 64000 tokens spent",
-		"- Yellow thresholds: context 32000 tokens, 12 turns",
-		"- Red thresholds: context 64000 tokens, 24 turns",
+		"- Yellow thresholds: context 32000 tokens\n",
+		"- Red thresholds: context 64000 tokens\n",
 		"## Fast plan",
 		e.store.ArtifactPath(id, workflow.StageResearch),
 		e.store.ArtifactPath(id, workflow.StagePlan),
@@ -715,7 +730,7 @@ func TestFastBreakerAutoTuneFixesThresholdsAtRunStart(t *testing.T) {
 		writeFastHistory(t, e, fastHistorySamples(10, 40000, 20))
 	})
 	st := e.readState(id)
-	want := workflow.State{FastYellowTokens: 44000, FastRedTokens: 88000, FastYellowTurns: 22, FastRedTurns: 44, FastTuneSamples: 10}
+	want := workflow.State{FastYellowTokens: 44000, FastRedTokens: 88000, FastTuneSamples: 10}
 	if st.FastYellowTokens != want.FastYellowTokens || st.FastRedTokens != want.FastRedTokens || st.FastYellowTurns != want.FastYellowTurns || st.FastRedTurns != want.FastRedTurns || st.FastTuneSamples != want.FastTuneSamples {
 		t.Fatalf("state thresholds = %+v, want %+v", st, want)
 	}

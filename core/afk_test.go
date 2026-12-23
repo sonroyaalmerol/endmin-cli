@@ -190,9 +190,40 @@ func TestAwayATurnThatEndsWithAQuestionGoesOn(t *testing.T) {
 		}
 		return n
 	}
-	testkit.WaitFor(t, 10*time.Second, func() bool { return nudges() == away.Nudges && !f.host.queue.Busy() }, "the model to be told to go on")
-	if len(f.prompts()) != 1+away.Nudges {
-		t.Fatalf("prompts = %q", f.prompts())
+	testkit.WaitFor(t, 10*time.Second, func() bool { return nudges() == 1 && !f.host.queue.Busy() }, "the model to be told to go on")
+	if len(f.prompts()) != 2 {
+		t.Fatalf("prompts = %q, want the start prompt and one nudge", f.prompts())
+	}
+}
+
+func TestAwayCompletedToolRearmsTheNudge(t *testing.T) {
+	f := newAwayFixture(t, "high")
+	f.host.requestAway("on")
+	if !f.host.away.TakeNudge() {
+		t.Fatal("the first nudge was refused")
+	}
+	completed := acp.ToolCallUpdate{ToolCallID: "call-done", Kind: acp.ToolKindRead, Status: acp.ToolStatusCompleted}
+	f.host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: f.host.SessionID(), Data: completed})
+	if !f.host.away.TakeNudge() {
+		t.Fatal("a completed tool call did not re-arm the away nudge")
+	}
+}
+
+func TestAwayUnfinishedOrFailedToolDoesNotRearmTheNudge(t *testing.T) {
+	f := newAwayFixture(t, "high")
+	f.host.requestAway("on")
+	if !f.host.away.TakeNudge() {
+		t.Fatal("the first nudge was refused")
+	}
+	session := f.host.SessionID()
+	pending := acp.ToolCallUpdate{ToolCallID: "call-pending", Kind: acp.ToolKindExecute, Status: acp.ToolStatusPending}
+	f.host.observe(agent.Event{Type: agent.EventToolCall, SessionID: session, Data: pending})
+	inProgress := acp.ToolCallUpdate{ToolCallID: "call-running", Kind: acp.ToolKindExecute, Status: acp.ToolStatusInProgress}
+	f.host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: session, Data: inProgress})
+	failed := acp.ToolCallUpdate{ToolCallID: "call-denied", Kind: acp.ToolKindExecute, Status: acp.ToolStatusFailed}
+	f.host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: session, Data: failed})
+	if f.host.away.TakeNudge() {
+		t.Fatal("an unfinished or refused tool call re-armed the away nudge")
 	}
 }
 

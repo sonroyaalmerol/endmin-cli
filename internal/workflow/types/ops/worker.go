@@ -23,7 +23,6 @@ import (
 const WorkerName = "ops_worker"
 
 const (
-	workerMaxTurns    = 60
 	workerDeadline    = 45 * time.Minute
 	defaultGateWait   = 15 * time.Second
 	gateWaitingNotice = "waiting for another ops technician to finish"
@@ -80,7 +79,6 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 		Ledger:         failover.NewLedger(nil),
 		Stage:          spec.StageOperate,
 		Workspace:      workspace,
-		MaxTurns:       workerMaxTurns,
 		Deadline:       workerDeadline,
 		Metrics:        deps.Metrics,
 		TracerProvider: deps.TracerProvider,

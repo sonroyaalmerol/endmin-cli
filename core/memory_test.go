@@ -10,6 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/history"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -89,7 +90,7 @@ func TestNoStageTurnsMemoryOrBorrowedToolsOff(t *testing.T) {
 	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
 		f.host.setEntries(stageEntries(stage))
 		f.host.SetActive(coding.StageTools(stage))
-		for _, tool := range []string{coding.ToolMemoryRead, coding.ToolMemoryWrite, rfc.Name, ops.TaskName} {
+		for _, tool := range []string{coding.ToolMemoryRead, coding.ToolMemoryWrite, rfc.Name, history.Name, ops.TaskName} {
 			if !f.host.toolActive(tool) {
 				t.Errorf("stage %d refuses %s", stage, tool)
 			}

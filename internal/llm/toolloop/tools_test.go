@@ -406,7 +406,7 @@ func TestLoopRejectsADisallowedOutcome(t *testing.T) {
 	}
 }
 
-func TestLoopStopsAfterTheRepairBudget(t *testing.T) {
+func TestLoopStopsWhenTheSameSubmissionIsRejectedAgain(t *testing.T) {
 	srv, hts := newScript(t, func(int, wireRequest) string {
 		return submitReply("## Findings\nonly findings\n", "advance")
 	})
@@ -415,8 +415,8 @@ func TestLoopStopsAfterTheRepairBudget(t *testing.T) {
 	if !errors.Is(err, spec.ErrInvalidOutput) {
 		t.Fatalf("err = %v, want pipeline.ErrInvalidOutput", err)
 	}
-	if srv.count() != 3 {
-		t.Fatalf("requests = %d, want 3 (two repairs then a stop)", srv.count())
+	if srv.count() != 2 {
+		t.Fatalf("requests = %d, want 2 (one repair then a stop on the repeated rejection)", srv.count())
 	}
 }
 

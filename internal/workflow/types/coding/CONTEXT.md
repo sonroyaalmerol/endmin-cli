@@ -13,9 +13,9 @@ The workflow runs autonomously. Each stage loads only its contract, the task, th
 
 - `advance` opens the next stage in a fresh session with the same orchestrator model and thinking level.
 - `done` ends the run: Research for audit-only tasks, or Execute after the orchestrator has reviewed and verified the change.
-- `blocked` saves the evidence as `recovery-<n>.md` and restarts Research to find a different safe approach. After two recovery passes endmin stops until the operator writes.
+- `blocked` saves the evidence as `recovery-<n>.md` and restarts Research to find a different safe approach. The first blocked handoff recovers. A later blocked handoff recovers only if the tree changed since the last recovery pass. Otherwise endmin stops until the operator writes.
 
-Each handoff is validated against its stage's `## Output` section before it is saved: the listed `##` headings must be present with real content and the outcome must be allowed for that stage. A stage that ends without an accepted handoff is re-opened with a repair message naming the file, headings and outcomes; after two repairs the stage records a blocked handoff and Research recovers.
+Each handoff is validated against its stage's `## Output` section before it is saved. The listed `##` headings must be present with real content. The outcome must be allowed for that stage. A stage that ends without an accepted handoff is re-opened with a repair message naming the file, headings and outcomes. It repairs again only after a new tool call since the last repair. Otherwise the stage pauses without a handoff until the operator writes.
 
 Conversation stays natural. Ask questions at any point; a stage answers and continues, and a message sent while it works reaches it before it hands off, so it can take it in or go back to the stage it changes; and when the run ends the conversation goes back to home, which knows its report. Say what you want next ("fix it", "just implement that", "go back and redesign", "pause after this", "stop the workflow"): during a run the orchestrator redirects it with `workflow_control`; after it, home starts a follow-up run at the stage that fits, from the earlier run. Durable lessons from earlier runs live in persistent memory under `ENDMIN_DIR`, never in the repository.
 

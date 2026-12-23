@@ -15,6 +15,33 @@ func TestEndsWithQuestion(t *testing.T) {
 	}
 }
 
+func TestTakeNudgeNeedsAToolSinceTheLastNudge(t *testing.T) {
+	var s State
+	s.Set(true, risk.High)
+	if !s.TakeNudge() {
+		t.Fatal("first nudge was refused")
+	}
+	if s.TakeNudge() {
+		t.Fatal("a second nudge was allowed without a tool call since the last one")
+	}
+	s.ToolRan()
+	if !s.TakeNudge() {
+		t.Fatal("a nudge was refused after a tool ran")
+	}
+	if s.TakeNudge() {
+		t.Fatal("a nudge was allowed again without another tool call")
+	}
+	s.Set(false, risk.High)
+	s.Set(true, risk.High)
+	if !s.TakeNudge() {
+		t.Fatal("a new absence refused the first nudge")
+	}
+	s.Set(false, risk.High)
+	if s.TakeNudge() {
+		t.Fatal("a nudge was allowed while the user is present")
+	}
+}
+
 func TestMissedIsReportedOnce(t *testing.T) {
 	var s State
 	s.Set(true, risk.High)

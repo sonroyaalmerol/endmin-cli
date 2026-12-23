@@ -31,7 +31,6 @@ const (
 	Timeout   = 4 * time.Minute
 
 	Same      = 3
-	Nudges    = 2
 	Shown     = 15
 	Question  = 24 << 10
 	Reply     = 2000
@@ -49,7 +48,8 @@ type State struct {
 	mu          sync.Mutex
 	on          bool
 	asked       map[string]int
-	nudges      int
+	nudged      bool
+	toolRan     bool
 	decided     []string
 	missed      []string
 	hidden      int
@@ -122,7 +122,7 @@ func (s *State) Set(on bool, limit risk.Level) Transition {
 				s.ended = nil
 			}
 		}
-		s.asked, s.decided, s.missed, s.hidden, s.nudges = map[string]int{}, nil, nil, 0, 0
+		s.asked, s.decided, s.missed, s.hidden, s.nudged, s.toolRan = map[string]int{}, nil, nil, 0, false, false
 		t.Changed = true
 	}
 	s.mu.Unlock()
@@ -159,14 +159,20 @@ func (s *State) Missed(about string) bool {
 	return true
 }
 
+func (s *State) ToolRan() {
+	s.mu.Lock()
+	s.toolRan = true
+	s.mu.Unlock()
+}
+
 func (s *State) TakeNudge() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	nudge := s.on && s.nudges < Nudges
-	if nudge {
-		s.nudges++
+	if !s.on || s.nudged && !s.toolRan {
+		return false
 	}
-	return nudge
+	s.nudged, s.toolRan = true, false
+	return true
 }
 
 func (s *State) NotePermission(event agent.Event) PermissionNote {

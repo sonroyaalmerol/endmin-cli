@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 )
 
 // defaultContextWindow mirrors the package's assumed context window, which the
@@ -538,6 +540,286 @@ func TestPromptStopsAtMaxTurns(t *testing.T) {
 	}
 	if requests := comp.Requests(); len(requests) != 2 {
 		t.Fatalf("requests = %d, want 2", len(requests))
+	}
+}
+
+func TestPromptStopsWhenOneCallRepeats(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{
+			ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{}`}},
+			FinishReason: "tool_calls",
+		}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stop != acp.StopMaxTurnRequests {
+		t.Fatalf("stop = %q, want max_turn_requests", stop)
+	}
+	requests := comp.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("requests = %d, want 3: a fresh call, one notice and a stop on the repeat", len(requests))
+	}
+	hasNotice := func(index int) bool {
+		body, _ := json.Marshal(requests[index].Messages)
+		return strings.Contains(string(body), toolloop.StallNotice)
+	}
+	if hasNotice(1) || !hasNotice(2) {
+		t.Fatalf("stall notice on request 1 = %v and 2 = %v; want it sent once after the first stale turn", hasNotice(1), hasNotice(2))
+	}
+}
+
+func TestPromptIgnoresRepeatedWaitOnlyTurns(t *testing.T) {
+	for _, name := range []string{toolloop.WaitUntilToolName, "ops_wait", "worker_wait"} {
+		t.Run(name, func(t *testing.T) {
+			tools := append(testTools(), mcp.Tool{Name: name, Description: "Wait", InputSchema: json.RawMessage(`{"type":"object"}`)})
+			comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+				if n <= 3 {
+					return llm.ChatResponse{
+						ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: name, Arguments: `{"seconds":1}`}},
+						FinishReason: "tool_calls",
+					}, nil
+				}
+				return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+			}}
+			handler := &fakeMCP{tools: tools, hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
+				return mcp.Result{Text: "timed out"}, nil
+			}}
+			rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
+			session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stop != acp.StopEndTurn {
+				t.Fatalf("stop = %q, want end_turn after repeated wait-only turns", stop)
+			}
+			requests := comp.Requests()
+			if len(requests) != 4 {
+				t.Fatalf("requests = %d, want 4: three waits and a final answer", len(requests))
+			}
+			for i, request := range requests {
+				body, _ := json.Marshal(request.Messages)
+				if strings.Contains(string(body), toolloop.StallNotice) {
+					t.Fatalf("request %d holds a stall notice; a wait-only turn must not count as a stall", i)
+				}
+			}
+		})
+	}
+}
+
+func TestPromptCompactionClearsTheStallTrail(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		switch n {
+		case 1:
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
+				FinishReason: "tool_calls",
+				Usage:        json.RawMessage(`{"prompt_tokens":1000,"completion_tokens":5}`),
+			}, nil
+		case 2:
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: "call-2", Name: "read", Arguments: `{"path":"a.go"}`}},
+				FinishReason: "tool_calls",
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
+		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stop != acp.StopEndTurn {
+		t.Fatalf("stop = %q, want end_turn", stop)
+	}
+	if got := session.CompactionGen(); got == 0 {
+		t.Fatal("precondition failed: no compaction happened, so the test cannot tell whether a repeat survived it")
+	}
+	requests := comp.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("requests = %d, want 3", len(requests))
+	}
+	body, _ := json.Marshal(requests[2].Messages)
+	if strings.Contains(string(body), toolloop.StallNotice) {
+		t.Fatal("the repeat after compaction sent a stall notice; the cleared trail must treat the call as fresh")
+	}
+}
+
+func TestPromptFreshCallResetsStaleTurns(t *testing.T) {
+	calls := []llm.ToolCall{
+		{ID: "1", Name: "read", Arguments: `{"path":"a.go"}`},
+		{ID: "2", Name: "read", Arguments: `{"path":"a.go"}`},
+		{ID: "3", Name: "read", Arguments: `{"path":"b.go"}`},
+		{ID: "4", Name: "read", Arguments: `{"path":"a.go"}`},
+	}
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n <= len(calls) {
+			return llm.ChatResponse{ToolCalls: []llm.ToolCall{calls[n-1]}, FinishReason: "tool_calls"}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stop != acp.StopEndTurn {
+		t.Fatalf("stop = %q, want end_turn after a fresh call reset the stale count", stop)
+	}
+	requests := comp.Requests()
+	if len(requests) != len(calls)+1 {
+		t.Fatalf("requests = %d, want %d", len(requests), len(calls)+1)
+	}
+	body, _ := json.Marshal(requests[len(calls)].Messages)
+	if got := strings.Count(string(body), toolloop.StallNotice); got != 2 {
+		t.Fatalf("stall notices = %d, want 2: one per stale turn around the fresh call", got)
+	}
+}
+
+func TestPromptCutCallsCountTowardsAStall(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n <= 10 {
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{"path":"a.go"}`}},
+				FinishReason: "length",
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stop != acp.StopMaxTurnRequests {
+		t.Fatalf("stop = %q, want max_turn_requests when a cut call repeats", stop)
+	}
+	if got := len(comp.Requests()); got != 3 {
+		t.Fatalf("requests = %d, want 3: a fresh cut call, one notice and a stop on the repeat", got)
+	}
+}
+
+func TestPromptCutWaitCallsCountTowardsAStall(t *testing.T) {
+	tools := append(testTools(), mcp.Tool{Name: "worker_wait", Description: "Wait", InputSchema: json.RawMessage(`{"type":"object"}`)})
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n <= 10 {
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "worker_wait", Arguments: `{"seconds":1}`}},
+				FinishReason: "length",
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: tools})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stop != acp.StopMaxTurnRequests {
+		t.Fatalf("stop = %q, want max_turn_requests when a cut wait call repeats", stop)
+	}
+	if got := len(comp.Requests()); got != 3 {
+		t.Fatalf("requests = %d, want 3: a fresh cut wait, one notice and a stop on the repeat", got)
+	}
+}
+
+func TestPromptSteeringResetsTheStallTrail(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n <= 4 {
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{"path":"a.go"}`}},
+				FinishReason: "tool_calls",
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
+	var mu sync.Mutex
+	pulls := 0
+	rt.SetSteeringSource(func(string) []string {
+		mu.Lock()
+		defer mu.Unlock()
+		pulls++
+		if pulls == 3 {
+			return []string{"steer now"}
+		}
+		return nil
+	})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stop != acp.StopEndTurn {
+		t.Fatalf("stop = %q, want end_turn after steering reset the stall trail", stop)
+	}
+	requests := comp.Requests()
+	if len(requests) != 5 {
+		t.Fatalf("requests = %d, want 5", len(requests))
+	}
+	body, _ := json.Marshal(requests[3].Messages)
+	if !strings.Contains(string(body), "steer now") {
+		t.Fatal("the steering message is missing from the request after it arrived")
+	}
+}
+
+func TestPromptAllowsTwoHundredDistinctCalls(t *testing.T) {
+	const calls = 200
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n <= calls {
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: fmt.Sprintf(`{"path":"p%d"}`, n)}},
+				FinishReason: "tool_calls",
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stop != acp.StopEndTurn {
+		t.Fatalf("stop = %q, want end_turn after %d distinct calls", stop, calls)
+	}
+	if requests := comp.Requests(); len(requests) != calls+1 {
+		t.Fatalf("requests = %d, want %d distinct calls and a final answer", len(requests), calls)
 	}
 }
 

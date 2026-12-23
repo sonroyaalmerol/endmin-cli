@@ -38,7 +38,6 @@ const (
 	ReviewMaxPaths    = 16
 	ReviewEvidenceFmt = "\n\n## Evidence\n%s"
 	BaselineHeadNote  = "- ran on: a clean checkout of head, without uncommitted or untracked files"
-	ReviewChangeLimit = 2
 	DeviationsHeading = "Deviations"
 
 	ErrReviewPaths        = "Scoped review needs one to sixteen explicit repository-relative source paths."
@@ -882,50 +881,6 @@ func appendCoverageDecls(lines []string, decls []checks.CoverageDecl) []string {
 		lines = append(lines, fmt.Sprintf("- %s:%d %s", decl.File, decl.Line, decl.ID))
 	}
 	return lines
-}
-
-type ReviewLoop struct {
-	mu      sync.Mutex
-	changes map[string]int
-}
-
-func NewReviewLoop() *ReviewLoop {
-	return &ReviewLoop{changes: map[string]int{}}
-}
-
-func (l *ReviewLoop) Record(runID string, outcome spec.Outcome) int {
-	if l == nil || runID == "" || outcome != spec.OutcomeChanges {
-		return l.Changes(runID)
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.changes == nil {
-		l.changes = map[string]int{}
-	}
-	l.changes[runID]++
-	return l.changes[runID]
-}
-
-func (l *ReviewLoop) Changes(runID string) int {
-	if l == nil {
-		return 0
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.changes[runID]
-}
-
-func (l *ReviewLoop) Exhausted(runID string) bool {
-	return l.Changes(runID) > ReviewChangeLimit
-}
-
-func (l *ReviewLoop) Reset(runID string) {
-	if l == nil {
-		return
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.changes, runID)
 }
 
 func (r *Recorder) GateEnabled() bool {

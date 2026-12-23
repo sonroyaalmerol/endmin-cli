@@ -7,11 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 )
 
 const (
-	ReviseCap           = 2
 	outputDirName       = "output"
 	outcomeFileSuffix   = ".outcome"
 	runDirPerm          = 0o700
@@ -41,9 +39,6 @@ type StageRun struct {
 	Schemas Schemas
 	Graph   StageGraph
 	Files   StageFiles
-
-	mu        sync.Mutex
-	revisions map[StageID]int
 }
 
 func (r *StageRun) files() StageFiles {
@@ -120,35 +115,7 @@ func (r *StageRun) Advance(from StageID, verdict Verdict) (StageID, error) {
 	if err != nil {
 		return "", err
 	}
-	effective := parsed
-	if parsed == VerdictRevise {
-		r.mu.Lock()
-		if r.revisions == nil {
-			r.revisions = make(map[StageID]int)
-		}
-		if r.revisions[from] >= ReviseCap {
-			effective = VerdictAccept
-		} else {
-			r.revisions[from]++
-		}
-		r.mu.Unlock()
-	}
-	next, err := r.Graph.Next(from, effective, o.Outcome)
-	if err != nil {
-		return "", err
-	}
-	if next != from {
-		r.mu.Lock()
-		delete(r.revisions, from)
-		r.mu.Unlock()
-	}
-	return next, nil
-}
-
-func (r *StageRun) ReviseCount(stage StageID) int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.revisions[stage]
+	return r.Graph.Next(from, parsed, o.Outcome)
 }
 
 func (r *StageRun) Schema(stage StageID) (Schema, error) {

@@ -143,6 +143,14 @@ func toolReply(id, name, arguments string) string {
 	return fmt.Sprintf(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":%q,"type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, id, name, arguments)
 }
 
+func toolCallsReply(calls ...llm.ToolCall) string {
+	encoded := make([]string, len(calls))
+	for i, call := range calls {
+		encoded[i] = fmt.Sprintf(`{"id":%q,"type":"function","function":{"name":%q,"arguments":%q}}`, call.ID, call.Name, call.Arguments)
+	}
+	return fmt.Sprintf(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[%s]},"finish_reason":"tool_calls"}]}`, strings.Join(encoded, ","))
+}
+
 func textReply(text string) string {
 	encoded, err := json.Marshal(text)
 	if err != nil {
@@ -635,13 +643,15 @@ func messageText(message map[string]any) string {
 
 func TestLoopCompactsHistoryUnderThePromptBudget(t *testing.T) {
 	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "big.txt"), []byte(strings.Repeat("a", 8<<10)+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	const turns = 6
+	for i := range turns {
+		if err := os.WriteFile(filepath.Join(workspace, fmt.Sprintf("big%d.txt", i)), []byte(strings.Repeat("a", 8<<10)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	srv, hts := newScript(t, func(index int, _ map[string]any) string {
 		if index < turns {
-			return toolReply(fmt.Sprintf("read-%d", index), toolloop.ReadFileToolName, `{"path":"big.txt"}`)
+			return toolReply(fmt.Sprintf("read-%d", index), toolloop.ReadFileToolName, fmt.Sprintf(`{"path":"big%d.txt"}`, index))
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})
@@ -801,13 +811,15 @@ func sameTools(first, second wireRequest) bool {
 
 func TestLoopRecordsCompactionSavingsUnderThePromptBudget(t *testing.T) {
 	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "big.txt"), []byte(strings.Repeat("a", 8<<10)+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	const turns = 6
+	for i := range turns {
+		if err := os.WriteFile(filepath.Join(workspace, fmt.Sprintf("big%d.txt", i)), []byte(strings.Repeat("a", 8<<10)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index < turns {
-			return toolReply(fmt.Sprintf("read-%d", index), toolloop.ReadFileToolName, `{"path":"big.txt"}`)
+			return toolReply(fmt.Sprintf("read-%d", index), toolloop.ReadFileToolName, fmt.Sprintf(`{"path":"big%d.txt"}`, index))
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})
@@ -921,7 +933,7 @@ func TestLoopWarnsBeforeTheLimitAndRetriesForcedSubmissions(t *testing.T) {
 	srv, hts := newScript(t, func(index int, request map[string]any) string {
 		switch {
 		case request["tool_choice"] == "auto":
-			return testkit.LLMToolCall(fmt.Sprintf("call_%d", index), toolloop.ListToolName, `{"path":"."}`)
+			return testkit.LLMToolCall(fmt.Sprintf("call_%d", index), toolloop.ReadFileToolName, fmt.Sprintf(`{"path":"f%d.txt"}`, index))
 		case index == turns:
 			return submitReply("no headings at all", "advance")
 		default:
@@ -945,11 +957,312 @@ func TestLoopWarnsBeforeTheLimitAndRetriesForcedSubmissions(t *testing.T) {
 	}
 }
 
+func stallNoticeCount(request wireRequest) int {
+	count := 0
+	for _, message := range request.Messages {
+		if strings.Contains(message.Content, toolloop.StallNotice) {
+			count++
+		}
+	}
+	return count
+}
+
+func TestLoopIgnoresRepeatedWaitOnlyTurns(t *testing.T) {
+	for _, name := range []string{toolloop.WaitUntilToolName, "ops_wait", "worker_wait"} {
+		t.Run(name, func(t *testing.T) {
+			tool := toolloop.Tool{
+				ToolSpec: llm.ToolSpec{Name: name, Parameters: json.RawMessage(`{"type":"object"}`)},
+				Run: func(context.Context, json.RawMessage) (string, error) {
+					return "timed out", nil
+				},
+			}
+			srv, hts := newScript(t, func(index int, request wireRequest) string {
+				if request.autoChoice() && index < 3 {
+					return toolReply(fmt.Sprintf("call-%d", index), name, `{"seconds":1}`)
+				}
+				return submitReply(discoverMarkdown(), "advance")
+			})
+			loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+				l.Tools = []toolloop.Tool{tool}
+				l.Builtins = []string{}
+				l.MaxTurns = 4
+			})
+			output, err := loop.Run(context.Background())
+			if err != nil || output.Outcome != spec.OutcomeAdvance {
+				t.Fatalf("output = %+v, err = %v; want the submission after repeated waits", output, err)
+			}
+			if srv.count() != 4 {
+				t.Fatalf("requests = %d, want 4: three waits then the submission", srv.count())
+			}
+			for i := range srv.count() {
+				if got := stallNoticeCount(srv.request(i)); got != 0 {
+					t.Fatalf("request %d holds %d stall notices; a wait-only turn must not count as a stall", i, got)
+				}
+			}
+			if !srv.request(3).autoChoice() {
+				t.Fatalf("request 3 tool_choice = %s; want auto, not a forced submission", srv.request(3).ToolChoice)
+			}
+		})
+	}
+}
+
+func TestLoopCompactionClearsTheStallTrail(t *testing.T) {
+	big := strings.Repeat("x", 8<<10)
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "note", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return big, nil
+		},
+	}
+	srv, hts := newScript(t, func(index int, request wireRequest) string {
+		if request.autoChoice() && index < 2 {
+			return toolReply(fmt.Sprintf("call-%d", index), "note", `{"n":1}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	rec := &testkit.MetricsRecorder{}
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+		l.MaxTurns = 3
+		l.PromptByteBudget = 5 << 10
+		l.Metrics = rec
+	})
+	output, err := loop.Run(context.Background())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v", output, err)
+	}
+	if len(rec.CompactionRecords()) == 0 {
+		t.Fatal("precondition failed: no compaction happened, so the test cannot tell whether a repeat survived it")
+	}
+	for i := range srv.count() {
+		if got := stallNoticeCount(srv.request(i)); got != 0 {
+			t.Fatalf("request %d holds %d stall notices after compaction; the cleared trail must treat the call as fresh", i, got)
+		}
+	}
+}
+
+func TestLoopFreshCallResetsStaleTurns(t *testing.T) {
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "note", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return "noted", nil
+		},
+	}
+	args := []string{`{"n":1}`, `{"n":1}`, `{"n":2}`, `{"n":1}`}
+	srv, hts := newScript(t, func(index int, request wireRequest) string {
+		if request.autoChoice() && index < len(args) {
+			return toolReply(fmt.Sprintf("call-%d", index), "note", args[index])
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+		l.MaxTurns = 10
+	})
+	output, err := loop.Run(context.Background())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v", output, err)
+	}
+	if srv.count() != len(args)+1 {
+		t.Fatalf("requests = %d, want %d: the repeat after a fresh call must send a notice, not force submission", srv.count(), len(args)+1)
+	}
+	if !srv.request(len(args)).autoChoice() {
+		t.Fatalf("request %d was a forced submission; want the normal loop after a fresh call reset the stale count", len(args))
+	}
+	if got := stallNoticeCount(srv.request(len(args))); got != 2 {
+		t.Fatalf("stall notices = %d, want 2: one per stale turn around the fresh call", got)
+	}
+}
+
+func TestForcedSubmissionStopsOnRepeatedProse(t *testing.T) {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index >= 12 {
+			return `not json`
+		}
+		return textReply(fmt.Sprintf("attempt %c", 'a'+rune(index)))
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) { l.MaxTurns = 1 })
+	_, err := loop.Run(context.Background())
+	if !errors.Is(err, toolloop.ErrNoSubmission) {
+		t.Fatalf("err = %v, want ErrNoSubmission after the same prose rejection repeats", err)
+	}
+	if got := srv.count(); got != 5 {
+		t.Fatalf("requests = %d, want 5: loop turn, nudge, forced call, stale prose, repeated prose", got)
+	}
+}
+
+func TestForcedSubmissionStopsOnRepeatedToolRefusals(t *testing.T) {
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "note", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return "noted", nil
+		},
+	}
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index >= 5 {
+			return `not json`
+		}
+		return toolReply(fmt.Sprintf("call-%d", index), "note", fmt.Sprintf(`{"n":%d}`, index))
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+		l.MaxTurns = 1
+	})
+	_, err := loop.Run(context.Background())
+	if !errors.Is(err, toolloop.ErrMaxTurns) {
+		t.Fatalf("err = %v, want ErrMaxTurns after the same tool refusal repeats", err)
+	}
+	if got := srv.count(); got != 3 {
+		t.Fatalf("requests = %d, want 3: one loop turn and two forced calls with varying arguments", got)
+	}
+}
+
+func TestForcedSubmissionRunsSubmissionAfterToolCallsInOneReply(t *testing.T) {
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "note", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return "noted", nil
+		},
+	}
+	submitArgs, err := json.Marshal(map[string]string{"markdown": discoverMarkdown(), "outcome": "advance"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return toolReply("call-0", "note", `{"n":0}`)
+		}
+		return toolCallsReply(
+			llm.ToolCall{ID: "call-1", Name: "note", Arguments: `{"n":1}`},
+			llm.ToolCall{ID: "call-2", Name: "note", Arguments: `{"n":2}`},
+			llm.ToolCall{ID: "submit", Name: toolloop.SubmitToolName, Arguments: string(submitArgs)},
+		)
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+		l.MaxTurns = 1
+	})
+	output, err := loop.Run(context.Background())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v; want the submission accepted even after repeated refusals in one reply", output, err)
+	}
+	if got := srv.count(); got != 2 {
+		t.Fatalf("requests = %d, want 2: one loop turn and the forced reply carrying the submission", got)
+	}
+}
+
+func TestForcedSubmissionRunsSubmissionAfterEarlierRefusals(t *testing.T) {
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "note", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return "noted", nil
+		},
+	}
+	submitArgs, err := json.Marshal(map[string]string{"markdown": discoverMarkdown(), "outcome": "advance"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return toolReply("call-0", "note", `{"n":0}`)
+		}
+		if index == 1 {
+			return toolReply("call-1", "note", `{"n":1}`)
+		}
+		return toolCallsReply(
+			llm.ToolCall{ID: "call-2", Name: "note", Arguments: `{"n":2}`},
+			llm.ToolCall{ID: "submit", Name: toolloop.SubmitToolName, Arguments: string(submitArgs)},
+		)
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+		l.MaxTurns = 1
+	})
+	output, err := loop.Run(context.Background())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v; want the submission accepted after an earlier refusal", output, err)
+	}
+	if got := srv.count(); got != 3 {
+		t.Fatalf("requests = %d, want 3: one loop turn, one refused reply and the forced reply carrying the submission", got)
+	}
+}
+
+func TestLoopStallSendsOneNoticeThenForcesSubmission(t *testing.T) {
+	srv, hts := newScript(t, func(index int, request wireRequest) string {
+		if request.autoChoice() {
+			return toolReply(fmt.Sprintf("call-%d", index), toolloop.ListToolName, `{"path":"."}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) { l.MaxTurns = 20 })
+	output, err := loop.Run(context.Background())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v; want the forced submission accepted", output, err)
+	}
+	if srv.count() != 4 {
+		t.Fatalf("requests = %d, want 4: two stale turns then one forced submission", srv.count())
+	}
+	hasNotice := func(index int) bool {
+		body, _ := json.Marshal(srv.request(index).Messages)
+		return strings.Contains(string(body), toolloop.StallNotice)
+	}
+	if hasNotice(1) || !hasNotice(2) {
+		t.Fatalf("stall notice on request 1 = %v and 2 = %v; want it sent once after the first stale turn", hasNotice(1), hasNotice(2))
+	}
+}
+
+func TestLoopStallEndsWhenTheModelKeepsRepeatingOneCall(t *testing.T) {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		return toolReply(fmt.Sprintf("call-%d", index), toolloop.ListToolName, `{"path":"."}`)
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) { l.MaxTurns = 0 })
+	_, err := loop.Run(context.Background())
+	if !errors.Is(err, toolloop.ErrMaxTurns) {
+		t.Fatalf("err = %v, want ErrMaxTurns when repeated calls never produce a submission", err)
+	}
+	if srv.count() != 5 {
+		t.Fatalf("requests = %d, want 5: two stale turns, a refused call and the repeated refusal", srv.count())
+	}
+}
+
+func TestLoopAllowsTwoHundredDistinctCalls(t *testing.T) {
+	tool := toolloop.Tool{
+		ToolSpec: llm.ToolSpec{Name: "note", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Run: func(context.Context, json.RawMessage) (string, error) {
+			return "noted", nil
+		},
+	}
+	const calls = 200
+	srv, hts := newScript(t, func(index int, request wireRequest) string {
+		if request.autoChoice() && index < calls {
+			return toolReply(fmt.Sprintf("call-%d", index), "note", fmt.Sprintf(`{"n":%d}`, index))
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Tools = []toolloop.Tool{tool}
+		l.Builtins = []string{}
+		l.MaxTurns = 0
+	})
+	output, err := loop.Run(context.Background())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v; want every distinct call to run", output, err)
+	}
+	if srv.count() != calls+1 {
+		t.Fatalf("requests = %d, want %d distinct calls and a submission", srv.count(), calls)
+	}
+}
+
 func TestAWorkerOutOfTimeSubmitsWhatItHasBeforeTheDeadline(t *testing.T) {
 	srv, hts := newScript(t, func(index int, request map[string]any) string {
 		if request["tool_choice"] == "auto" {
 			time.Sleep(40 * time.Millisecond)
-			return testkit.LLMToolCall(fmt.Sprintf("call_%d", index), toolloop.ListToolName, `{"path":"."}`)
+			return testkit.LLMToolCall(fmt.Sprintf("call_%d", index), toolloop.ReadFileToolName, fmt.Sprintf(`{"path":"f%d.txt"}`, index))
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})

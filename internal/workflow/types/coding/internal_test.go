@@ -305,6 +305,18 @@ func TestCodeToolSpansConfirmCitations(t *testing.T) {
 	}
 }
 
+func TestCodeDefinitionBodyRowsConfirmCitations(t *testing.T) {
+	evidence := map[string]bool{}
+	collectSpanEvidence("internal/workflow/workflow.go:345-348 func workflow.briefHash\n"+
+		"345\tfunc briefHash() {\n"+
+		"346\t\treturn \"\"\n"+
+		"347\t}\n", evidence)
+	report := "`internal/workflow/workflow.go:346`"
+	if got := VerifyCitations(report, evidence); got != report {
+		t.Fatalf("VerifyCitations = %q, want %q: a code_definition body row shows that line", got, report)
+	}
+}
+
 func TestScoutSearchAcceptsCommonRelativeScopes(t *testing.T) {
 	root := t.TempDir()
 	wtWrite(t, root, "pkg/a.go", "package needle")

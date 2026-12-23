@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
@@ -30,9 +31,6 @@ const (
 	// VerifySetting turns off the review that verifies a finished Execute
 	// before its handoff is accepted.
 	VerifySetting = "workflow.verify"
-	// MaxVerifyReturns is how often verification may send a run back to
-	// Execute; the verdict after the last return is recorded, not enforced.
-	MaxVerifyReturns = 3
 
 	verificationHead = "## Verification"
 
@@ -93,23 +91,29 @@ func (e *Engine) verifyHandoff(ctx context.Context, marker spec.Marker, outcome 
 			return "", e.keepOpen(markdown, "", report, incomplete), nil
 		}
 		returns := 0
+		fresh := false
+		reportKey := progress.Key(progress.Normalize(report))
+		treeKey := progress.Key(diff)
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
-			if st.VerifyReturns < MaxVerifyReturns {
-				st.VerifyReturns++
-				returns = st.VerifyReturns
+			if slices.Contains(st.Trails[trailVerifyReport], reportKey) || slices.Contains(st.Trails[trailVerifyTree], treeKey) {
+				return
 			}
-			if returns > 0 && strings.TrimSpace(prior) != "" {
+			addTrail(st, trailVerifyReport, reportKey)
+			addTrail(st, trailVerifyTree, treeKey)
+			fresh = true
+			returns = len(st.Trails[trailVerifyTree])
+			if strings.TrimSpace(prior) != "" {
 				st.PassReviewPending = fmt.Sprintf(PassReviewChangesFmt, ToolImplementWorkerName) + "\n" + report
 			}
 		}); err != nil {
 			return "", "", err
 		}
-		if returns == 0 {
-			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyVerifyUnresolvedFmt, MaxVerifyReturns))
-			return "", e.keepOpen(markdown, fmt.Sprintf(VerifyUnresolvedFmt, MaxVerifyReturns, report), "", incomplete), nil
+		if !fresh {
+			e.host.Notify(spec.LevelWarning, NotifyVerifyUnresolved)
+			return "", e.keepOpen(markdown, fmt.Sprintf(VerifyUnresolvedFmt, report), "", incomplete), nil
 		}
-		e.host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyVerifyReturnFmt, returns, MaxVerifyReturns))
-		refusal := fmt.Sprintf(VerifyReturnFmt, returns, MaxVerifyReturns, report)
+		e.host.Notify(spec.LevelInfo, NotifyVerifyReturn)
+		refusal := fmt.Sprintf(VerifyReturnFmt, report)
 		if returns >= premiseReturns {
 			refusal += fmt.Sprintf(VerifyPremiseFmt, strings.TrimSpace(principles.Text(principles.AttackPremise).String()))
 		}
@@ -218,6 +222,15 @@ func (e *Engine) runDiff(ctx context.Context, runID string) (string, error) {
 	return e.filesDiff(ctx, files)
 }
 
+func (e *Engine) treeKey(ctx context.Context, runID string, changed []string) string {
+	if e.inRepository(ctx) {
+		if diff, err := e.runDiff(ctx, runID); err == nil {
+			return progress.Key(diff)
+		}
+	}
+	return progress.Key(strings.Join(changed, "\n"))
+}
+
 // filesDiff is the whole change of files against HEAD, created files included.
 func (e *Engine) filesDiff(ctx context.Context, files []string) (string, error) {
 	if len(files) == 0 {
@@ -314,14 +327,11 @@ type CheckFinishedData = evidence.CheckFinishedData
 
 type EvidenceReportData = evidence.EvidenceReportData
 
-type ReviewLoop = evidence.ReviewLoop
-
 const (
 	EventCheckStarted  = evidence.EventCheckStarted
 	EventCheckFinished = evidence.EventCheckFinished
 	EventEvidence      = evidence.EventEvidence
 
-	ReviewChangeLimit = evidence.ReviewChangeLimit
 	ViolationEvidence = evidence.ViolationEvidence
 
 	ErrCheckScope          = evidence.ErrCheckScope
@@ -333,10 +343,6 @@ const (
 	ErrEvidenceDeviations  = evidence.ErrEvidenceDeviations
 	ErrEvidenceOverride    = evidence.ErrEvidenceOverride
 )
-
-func NewReviewLoop() *ReviewLoop {
-	return evidence.NewReviewLoop()
-}
 
 func AppendReviewEvidence(task, text string) string {
 	return evidence.AppendReviewEvidence(task, text)

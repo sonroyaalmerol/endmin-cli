@@ -20,7 +20,7 @@ func TestBlockedWithoutAnImplementerGoesToTheUser(t *testing.T) {
 		{"no model to run escalates", workflow.StageExecute, noModel, false, workflow.TransitionEscalate},
 		{"the user's word after escalation recovers", workflow.StageExecute, noModel, true, workflow.TransitionRecover},
 	} {
-		if got := runTransition(c.stage, c.saved, c.override).Kind; got != c.want {
+		if got := runTransition(c.stage, c.saved, true, c.override).Kind; got != c.want {
 			t.Errorf("%s: kind = %v, want %v", c.name, got, c.want)
 		}
 	}

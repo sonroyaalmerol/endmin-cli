@@ -675,7 +675,6 @@ func (e *workerEnv) deps(models spec.ModelConfig) coding.Deps {
 		Store:   workflow.New(e.agentDir, coding.Contracts()),
 		Monitor: e.monitor,
 		Config:  coding.WorkerConfig{Models: models.Now, AgentLoop: agentLoop(e.runner)},
-		Loop:    coding.NewReviewLoop(),
 	}
 }
 

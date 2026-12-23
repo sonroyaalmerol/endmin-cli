@@ -32,7 +32,7 @@ mcpServers:
 
 | Field | Meaning |
 |---|---|
-| `command`, `args`, `env` | Start a stdio server. The process inherits the daemon environment plus `env` values. |
+| `command`, `args`, `env` | Start a stdio server. The process inherits the daemon environment, API keys included. `env` only adds variables. It does not remove inherited ones. |
 | `url`, `headers` | Connect to a Streamable HTTP server with the given headers. |
 | `timeout` | Timeout for initialization, tool listing and tool calls. Defaults to `30s` and must be positive. |
 | `allow_tools` | List of tool names the server exposes. Empty allows every tool the server lists. Names cannot contain whitespace, wildcards or colons. |

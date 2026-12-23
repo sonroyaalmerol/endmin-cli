@@ -14,6 +14,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -26,21 +27,18 @@ import (
 )
 
 const (
-	// DefaultMaxTurns is generous on purpose: a worker making progress should
-	// finish its job, and history compaction keeps long runs inside the prompt
-	// budget. The wrap-up notice and forced submissions bound the tail.
-	DefaultMaxTurns = 150
-	// maxForcedSubmits is how many times a worker out of turns is asked to
-	// submit, each attempt told why the previous one was rejected.
-	maxForcedSubmits = 3
+	roleUser = "user"
+	roleTool = "tool"
 	// minWrapUpTurns is the smallest warning a worker gets before its turns
 	// run out; longer budgets warn a tenth of the way from the end.
 	minWrapUpTurns = 5
+	wrapUpDivisor  = 10
 	// MaxToolTextBytes is how much of one tool result the prompt shows; the
 	// rest is saved for the model to read. 32 KiB keeps a full file read
 	// useful while leaving room for the rest of the turn.
 	MaxToolTextBytes = 32 << 10
 	MaxTurnToolBytes = 64 << 10
+	StallNotice      = "Every call in that turn repeated a tool call whose result you already have. Stop repeating work and use what you have now; note anything left unverified."
 
 	// defaultPromptByteBudget bounds the whole message history of one loop run.
 	// 512 KiB is roughly 128k tokens, the window most current models publish.
@@ -62,7 +60,7 @@ var (
 	ErrUnknownStage     = errors.New("toolloop: unknown pipeline stage")
 	ErrUnknownTool      = errors.New("toolloop: the model called an unknown tool")
 	ErrNoSubmission     = errors.New("toolloop: the model returned no submission")
-	ErrMaxTurns         = errors.New("toolloop: the model used every turn without a submission")
+	ErrMaxTurns         = errors.New("toolloop: the model stopped without a submission")
 	ErrPathEscape       = errors.New("toolloop: the path escapes the workspace")
 	ErrNoWorkspace      = errors.New("toolloop: the workspace directory does not exist")
 	ErrUnknownBuiltin   = errors.New("toolloop: unknown built-in tool")
@@ -273,14 +271,11 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	}
 	l.spent = false
 	maxTurns := l.MaxTurns
-	if maxTurns <= 0 {
-		maxTurns = DefaultMaxTurns
-	}
 	messages := make([]llm.Message, 0, 8)
 	if system := l.SystemPrompt.String(); system != "" {
 		messages = append(messages, llm.Message{Role: "system", Content: system})
 	}
-	messages = append(messages, llm.Message{Role: "user", Content: l.Client.Gate.ToModel(ctx, modelio.Input{Source: fmt.Sprintf("the task for the %s worker", l.Stage), Text: l.Prompt})})
+	messages = append(messages, llm.Message{Role: roleUser, Content: l.Client.Gate.ToModel(ctx, modelio.Input{Source: fmt.Sprintf("the task for the %s worker", l.Stage), Text: l.Prompt})})
 	// One cache key per run and provider: every turn of the run repeats the
 	// same prefix, so the provider can serve it from its prompt cache. The key
 	// ignores compaction on purpose. Providers match a prefix byte for byte, so
@@ -293,16 +288,21 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		budget = defaultPromptByteBudget
 	}
 	ids := &toolCallIDs{}
-	repairs := 0
+	var rejections progress.Trail
 	cacheKey := func() string {
 		return fmt.Sprintf("%s:%s", runID, l.Model.Provider)
 	}
-	wrapUpAt := maxTurns - max(minWrapUpTurns, maxTurns/10)
+	wrapUpAt := 0
+	if maxTurns > 0 {
+		wrapUpAt = maxTurns - max(minWrapUpTurns, maxTurns/wrapUpDivisor)
+	}
 	// A worker out of time has its findings asked for before the deadline
 	// cuts it off, so its work is not lost.
 	timeNoticed := false
 	exhausted := ErrMaxTurns
-	for turn := 0; turn < maxTurns; turn++ {
+	stalls := progress.NewStall()
+	staleTurns := 0
+	for turn := 0; maxTurns <= 0 || turn < maxTurns; turn++ {
 		if turn == wrapUpAt && turn > 0 {
 			messages = append(messages, wrapUpNotice(maxTurns-turn))
 		}
@@ -317,7 +317,12 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 				timeNoticed = true
 			}
 		}
-		messages = l.compact(ctx, messages, budget)
+		var changed bool
+		messages, changed = l.compact(ctx, messages, budget)
+		if changed {
+			stalls.Clear()
+			staleTurns = 0
+		}
 		response, err := l.call(ctx, messages, specs, nil, cacheKey())
 		if err != nil {
 			return spec.StageOutput{}, err
@@ -364,9 +369,9 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 			failed error
 		)
 		RunCalls(len(calls), func(i int) bool { return index[calls[i].Name].Parallel }, func(i int) bool {
-			result := llm.Message{Role: "tool", ToolCallID: calls[i].ID}
+			result := llm.Message{Role: roleTool, ToolCallID: calls[i].ID}
 			// Only a submission, which runs alone, ends the run.
-			out := l.runCall(ctx, index, schema, calls[i], &repairs)
+			out := l.runCall(ctx, index, schema, calls[i], &rejections)
 			if out.accepted || out.err != nil {
 				output, done, failed = out.output, out.accepted, out.err
 				return false
@@ -383,6 +388,24 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 			return output, nil
 		}
 		clipTurnToolResults(results, rawTexts)
+		if len(calls) == 0 || IsWaitOnly(calls) {
+			continue
+		}
+		fresh := false
+		for i, call := range calls {
+			if stalls.Add(call.Name, call.Arguments, results[i].Content) {
+				fresh = true
+			}
+		}
+		if fresh {
+			staleTurns = 0
+			continue
+		}
+		staleTurns++
+		if staleTurns > 1 {
+			break
+		}
+		messages = append(messages, stallNotice())
 	}
 	// Out of turns: ask for the submission, feeding each rejection back so a
 	// worker with useful findings is not discarded over one malformed answer.
@@ -392,8 +415,10 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	if slices.Contains(schema.Outcomes, spec.OutcomeBlocked) {
 		final.Content += " Use blocked if unfinished."
 	}
-	for attempt := 0; attempt < maxForcedSubmits; attempt++ {
-		messages = l.compact(ctx, messages, budget)
+	refusal := fmt.Errorf("%w: only %s is permitted here", ErrToolNotPermitted, SubmitToolName)
+	refusalText := toolText(refusal)
+	for {
+		messages, _ = l.compact(ctx, messages, budget)
 		messages = append(messages, final)
 		forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
 		if err != nil {
@@ -406,39 +431,76 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		}
 		ids.normalize(forced.ToolCalls)
 		messages = append(messages, assistantMessage(forced))
-		for _, call := range forced.ToolCalls {
-			text := toolText(fmt.Errorf("%w: only %s is permitted here", ErrToolNotPermitted, SubmitToolName))
-			if call.Name == SubmitToolName {
-				out := l.runCall(ctx, index, schema, call, &repairs)
-				switch {
-				case out.err != nil:
-					return spec.StageOutput{}, out.err
-				case !out.accepted:
-					text = out.text
-				case l.Stage == spec.StageImplement && out.output.Outcome == spec.OutcomeBlocked:
-					return out.output, exhausted
-				default:
-					return out.output, nil
-				}
+		if len(forced.ToolCalls) == 0 {
+			if !rejections.Add(progress.Key("forced", progress.Normalize(ErrNoSubmission.Error()))) {
+				return spec.StageOutput{}, exhausted
 			}
-			messages = append(messages, llm.Message{Role: "tool", ToolCallID: call.ID, Content: text})
+			continue
+		}
+		results := make([]string, len(forced.ToolCalls))
+		submitted := false
+		for i, call := range forced.ToolCalls {
+			if call.Name != SubmitToolName {
+				continue
+			}
+			submitted = true
+			out := l.runCall(ctx, index, schema, call, &rejections)
+			switch {
+			case out.err != nil:
+				return spec.StageOutput{}, out.err
+			case out.accepted && l.Stage == spec.StageImplement && out.output.Outcome == spec.OutcomeBlocked:
+				return out.output, exhausted
+			case out.accepted:
+				return out.output, nil
+			default:
+				results[i] = out.text
+			}
+		}
+		refused := false
+		for i, call := range forced.ToolCalls {
+			if call.Name == SubmitToolName {
+				continue
+			}
+			refused = true
+			results[i] = refusalText
+		}
+		if refused && !rejections.Add(progress.Key("forced", progress.Normalize(refusal.Error()))) && !submitted {
+			return spec.StageOutput{}, exhausted
+		}
+		for i, call := range forced.ToolCalls {
+			messages = append(messages, llm.Message{Role: roleTool, ToolCallID: call.ID, Content: results[i]})
 		}
 	}
-	return spec.StageOutput{}, exhausted
+}
+
+func IsWaitOnly(calls []llm.ToolCall) bool {
+	if len(calls) == 0 {
+		return false
+	}
+	for _, call := range calls {
+		if call.Name != WaitUntilToolName && !strings.HasSuffix(call.Name, "wait") {
+			return false
+		}
+	}
+	return true
+}
+
+func stallNotice() llm.Message {
+	return llm.Message{Role: roleUser, Content: StallNotice + fmt.Sprintf(" Call %s with your answer.", SubmitToolName)}
 }
 
 // wrapUpNotice tells a worker its turns are nearly spent, so it submits what
 // it has instead of being cut off mid-investigation.
 func wrapUpNotice(left int) llm.Message {
 	return llm.Message{
-		Role:    "user",
+		Role:    roleUser,
 		Content: fmt.Sprintf("Turn budget: %d turns left. Stop exploring, finish the step in hand, and call %s with what you have; note anything left unverified.", left, SubmitToolName),
 	}
 }
 
 func timeUpNotice() llm.Message {
 	return llm.Message{
-		Role:    "user",
+		Role:    roleUser,
 		Content: fmt.Sprintf("Time budget: most of your time is spent. Stop exploring and call %s with what you have now; note anything left unverified.", SubmitToolName),
 	}
 }
@@ -450,7 +512,7 @@ func forcedSubmitChoice() *llm.ToolChoice {
 
 func submitNudge() llm.Message {
 	return llm.Message{
-		Role:    "user",
+		Role:    roleUser,
 		Content: fmt.Sprintf("You must now call the %s tool with your final answer. Do not reply in prose.", SubmitToolName),
 	}
 }
@@ -539,7 +601,7 @@ type callOutcome struct {
 	err      error
 }
 
-func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.Schema, call llm.ToolCall, repairs *int) callOutcome {
+func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.Schema, call llm.ToolCall, rejections *progress.Trail) callOutcome {
 	ctx = edit.With(ctx, l.ledger)
 	started := time.Now()
 	record := func(status, text string) {
@@ -549,7 +611,7 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 		})
 	}
 	if call.Name == SubmitToolName {
-		output, done, text, err := l.submit(schema, call, repairs)
+		output, done, text, err := l.submit(schema, call, rejections)
 		status := "ok"
 		if err != nil || !done {
 			status = "error"
@@ -645,7 +707,7 @@ func (l *Loop) execTool(ctx context.Context, tool Tool, call llm.ToolCall) (stri
 	return tool.Call(ctx, json.RawMessage(call.Arguments))
 }
 
-func (l *Loop) submit(schema spec.Schema, call llm.ToolCall, repairs *int) (spec.StageOutput, bool, string, error) {
+func (l *Loop) submit(schema spec.Schema, call llm.ToolCall, rejections *progress.Trail) (spec.StageOutput, bool, string, error) {
 	submission, err := decodeSubmission(json.RawMessage(call.Arguments))
 	if err == nil {
 		output := spec.StageOutput{
@@ -668,10 +730,9 @@ func (l *Loop) submit(schema spec.Schema, call llm.ToolCall, repairs *int) (spec
 			return output, true, "", nil
 		}
 	}
-	if *repairs >= submitRepairs {
+	if !rejections.Add(progress.Key("submit", progress.Normalize(err.Error()))) {
 		return spec.StageOutput{}, false, "", fmt.Errorf("%w: %w", spec.ErrInvalidOutput, err)
 	}
-	*repairs++
 	return spec.StageOutput{}, false, toolText(err) + " " + submitRepairHint(schema), nil
 }
 
@@ -728,15 +789,15 @@ func (ids *toolCallIDs) mint() string {
 
 // compact compacts the history and records the tokens it saved when the
 // history actually changed.
-func (l *Loop) compact(ctx context.Context, messages []llm.Message, budget int) []llm.Message {
+func (l *Loop) compact(ctx context.Context, messages []llm.Message, budget int) ([]llm.Message, bool) {
 	beforeBytes := messageBytes(messages)
 	if budget <= 0 || beforeBytes <= budget {
-		return messages
+		return messages, false
 	}
 	compacted := compactHistory(messages, budget)
 	afterBytes := messageBytes(compacted)
 	if len(compacted) == len(messages) && afterBytes == beforeBytes {
-		return compacted
+		return compacted, false
 	}
 	beforeTokens, afterTokens := int64(beforeBytes)/4, int64(afterBytes)/4
 	l.metrics().RecordCompaction(ctx, metrics.CompactionRecord{
@@ -747,7 +808,7 @@ func (l *Loop) compact(ctx context.Context, messages []llm.Message, budget int) 
 		MessagesBefore: len(messages),
 		MessagesAfter:  len(compacted),
 	})
-	return compacted
+	return compacted, true
 }
 
 // compactHistory keeps the prompt of a long run under budget. It first replaces
@@ -785,7 +846,7 @@ func clipOldToolOutput(messages []llm.Message, recentTurns int) ([]llm.Message, 
 	out := slices.Clone(messages)
 	changed := false
 	for i := 0; i < start; i++ {
-		if out[i].Role != "tool" || len(out[i].Images) == 0 && len(out[i].Content) <= len(compactedToolText) {
+		if out[i].Role != roleTool || len(out[i].Images) == 0 && len(out[i].Content) <= len(compactedToolText) {
 			continue
 		}
 		out[i].Content = compactedToolText
@@ -849,7 +910,7 @@ func leadingPrompt(messages []llm.Message) int {
 	if len(messages) > 0 && messages[0].Role == "system" {
 		head = 1
 	}
-	if head < len(messages) && messages[head].Role == "user" {
+	if head < len(messages) && messages[head].Role == roleUser {
 		head++
 	}
 	return head
@@ -862,7 +923,7 @@ func turnGroups(messages []llm.Message) []int {
 	for i := 0; i < len(messages); {
 		size := 1
 		if len(messages[i].ToolCalls) > 0 {
-			for i+size < len(messages) && messages[i+size].Role == "tool" {
+			for i+size < len(messages) && messages[i+size].Role == roleTool {
 				size++
 			}
 		}

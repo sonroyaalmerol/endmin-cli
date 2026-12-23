@@ -42,12 +42,6 @@ func TestPresetBehavior(t *testing.T) {
 }
 
 func TestGuardrails_StagesAndJumpProblem(t *testing.T) {
-	if MaxRecoveries != 2 {
-		t.Fatalf("MaxRecoveries = %d, want 2", MaxRecoveries)
-	}
-	if MaxNudges != 2 {
-		t.Fatalf("MaxNudges = %d, want 2", MaxNudges)
-	}
 	wantStages := []string{"research", "design", "plan", "execute"}
 	if !slices.Equal(StageNames, wantStages) {
 		t.Fatalf("StageNames = %v, want %v", StageNames, wantStages)
@@ -78,24 +72,23 @@ func TestGuardrails_PlanTransition(t *testing.T) {
 	cases := []struct {
 		stage      int
 		outcome    Outcome
-		recoveries int
+		progressed bool
 		override   bool
 		want       Transition
 	}{
-		{0, OutcomeAdvance, 0, false, Transition{Kind: TransitionAdvance, Stage: 1}},
-		{0, OutcomeFast, 0, false, Transition{Kind: TransitionAdvance, Stage: 3}},
-		{2, OutcomeAdvance, 0, false, Transition{Kind: TransitionAdvance, Stage: 3}},
-		{0, OutcomeDone, 0, false, Transition{Kind: TransitionFinish}},
-		{3, OutcomeAdvance, 0, false, Transition{Kind: TransitionFinish}},
-		{3, OutcomeBlocked, 0, false, Transition{Kind: TransitionRecover}},
-		{3, OutcomeBlocked, 1, false, Transition{Kind: TransitionRecover}},
-		{3, OutcomeBlocked, 2, false, Transition{Kind: TransitionEscalate}},
-		{3, OutcomeBlocked, 2, true, Transition{Kind: TransitionRecover}},
+		{0, OutcomeAdvance, false, false, Transition{Kind: TransitionAdvance, Stage: 1}},
+		{0, OutcomeFast, false, false, Transition{Kind: TransitionAdvance, Stage: 3}},
+		{2, OutcomeAdvance, false, false, Transition{Kind: TransitionAdvance, Stage: 3}},
+		{0, OutcomeDone, false, false, Transition{Kind: TransitionFinish}},
+		{3, OutcomeAdvance, false, false, Transition{Kind: TransitionFinish}},
+		{3, OutcomeBlocked, true, false, Transition{Kind: TransitionRecover}},
+		{3, OutcomeBlocked, false, false, Transition{Kind: TransitionEscalate}},
+		{3, OutcomeBlocked, false, true, Transition{Kind: TransitionRecover}},
 	}
 	for _, tc := range cases {
-		got := PlanTransition(tc.stage, tc.outcome, tc.recoveries, tc.override)
+		got := PlanTransition(tc.stage, tc.outcome, tc.progressed, tc.override)
 		if got != tc.want {
-			t.Fatalf("PlanTransition(%d, %q, %d, %v) = %+v, want %+v", tc.stage, tc.outcome, tc.recoveries, tc.override, got, tc.want)
+			t.Fatalf("PlanTransition(%d, %q, %v, %v) = %+v, want %+v", tc.stage, tc.outcome, tc.progressed, tc.override, got, tc.want)
 		}
 	}
 }
@@ -917,8 +910,22 @@ func TestTuneFastBreakerIgnoresUnknownOutcomesAndZeroPeaks(t *testing.T) {
 	if samples != 11 {
 		t.Fatalf("samples = %d, want 11", samples)
 	}
-	if got.YellowTokens != 32000 || got.YellowTurns != 12 {
-		t.Fatalf("zero peaks and turns must keep the base tokens and turns: %+v", got)
+	if got.YellowTokens != 32000 || got.YellowTurns != 0 || got.RedTurns != 0 || got.SpendBudget != 0 {
+		t.Fatalf("zero peaks must keep the base tokens and add no turn or spend limit: %+v", got)
+	}
+}
+
+func TestTuneFastBreakerTunesTokensWithoutTurnLimits(t *testing.T) {
+	base := fastTunedBase()
+	got, samples := TuneFastBreaker(base, spec.FastBreaker{}, fastFlatHistory(10, 40000, 20))
+	if samples != 10 {
+		t.Fatalf("samples = %d, want 10", samples)
+	}
+	if got.YellowTokens != 44000 || got.RedTokens != 88000 {
+		t.Fatalf("tuned tokens = %d/%d, want 44000/88000 with turn limits unset", got.YellowTokens, got.RedTokens)
+	}
+	if got.YellowTurns != 0 || got.RedTurns != 0 {
+		t.Fatalf("tuned turn limits = %d/%d, want none", got.YellowTurns, got.RedTurns)
 	}
 }
 

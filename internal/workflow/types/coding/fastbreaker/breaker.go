@@ -322,9 +322,6 @@ func (b *Breaker) breakerConfig(st workflow.State) spec.FastBreaker {
 	if st.FastRedTurns > 0 {
 		cfg.RedTurns = st.FastRedTurns
 	}
-	if b.cfg.ModelConfig().FastBreakerOverrides().SpendBudget == 0 {
-		cfg.SpendBudget = int64(cfg.YellowTokens) * int64(cfg.RedTurns)
-	}
 	return cfg
 }
 
@@ -872,8 +869,22 @@ func (b *Breaker) stopSection(ctx context.Context, marker spec.Marker, st workfl
 		out.Add("- Known context window: unknown\n")
 	}
 	out.Addf("- Counters: context %d tokens, %d tool turns, %d tokens spent\n", st.FastContext, st.FastTurns, st.FastTokens)
-	out.Addf("- Yellow thresholds: context %d tokens, %d turns, half of the %d-token budget\n", yellowTokens, cfg.YellowTurns, cfg.SpendBudget)
-	out.Addf("- Red thresholds: context %d tokens, %d turns, %d-token budget\n", redTokens, cfg.RedTurns, cfg.SpendBudget)
+	yellow := fmt.Sprintf("context %d tokens", yellowTokens)
+	if cfg.YellowTurns > 0 {
+		yellow += fmt.Sprintf(", %d turns", cfg.YellowTurns)
+	}
+	if cfg.SpendBudget > 0 {
+		yellow += fmt.Sprintf(", half of the %d-token budget", cfg.SpendBudget)
+	}
+	out.Addf("- Yellow thresholds: %s\n", yellow)
+	red := fmt.Sprintf("context %d tokens", redTokens)
+	if cfg.RedTurns > 0 {
+		red += fmt.Sprintf(", %d turns", cfg.RedTurns)
+	}
+	if cfg.SpendBudget > 0 {
+		red += fmt.Sprintf(", %d-token budget", cfg.SpendBudget)
+	}
+	out.Addf("- Red thresholds: %s\n", red)
 	if st.FastTuneSamples > 0 {
 		out.Addf("- Thresholds auto-tuned from %d completed fast runs.\n", st.FastTuneSamples)
 	}

@@ -2,6 +2,8 @@ package otel
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -58,9 +60,33 @@ func StartStageSpan(ctx context.Context, tp trace.TracerProvider, workflowType, 
 
 func EndSpan(span trace.Span, err error) {
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
+		span.SetStatus(codes.Error, errorClass(err))
 	}
 	span.End()
+}
+
+func errorClass(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	}
+	var httpErr interface {
+		error
+		HTTPStatusCode() int
+	}
+	if errors.As(err, &httpErr) {
+		return statusDescription(httpErr.HTTPStatusCode())
+	}
+	return statusDescription(0)
+}
+
+func statusDescription(status int) string {
+	if status > 0 {
+		return strconv.Itoa(status)
+	}
+	return "_OTHER"
 }
 
 func WrapRecorder(base metrics.Recorder, tp trace.TracerProvider) metrics.Recorder {
@@ -116,7 +142,7 @@ func (r spanRecorder) RecordCall(ctx context.Context, rec metrics.CallRecord) {
 		trace.WithAttributes(attrs...),
 	)
 	if rec.Error != "" {
-		span.SetStatus(codes.Error, rec.Error)
+		span.SetStatus(codes.Error, statusDescription(rec.StatusCode))
 	}
 	span.End(trace.WithTimestamp(now))
 }

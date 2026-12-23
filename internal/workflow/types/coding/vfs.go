@@ -50,7 +50,7 @@ func (e *Engine) workflowRead(raw json.RawMessage) (adapter.ToolResult, error) {
 	}
 	cwd := e.store.Workspace()
 	if problem := e.store.VirtualReadProblem(cwd, marker, params.Path); problem != "" {
-		return adapter.ToolResult{}, errors.New(e.runRefusal(marker, problem))
+		return adapter.ToolResult{}, errors.New(problem)
 	}
 	target := workflow.ResolveInput(cwd, strings.TrimPrefix(strings.TrimSpace(params.Path), "@"))
 	data, err := e.store.ReadFile(target)
@@ -203,7 +203,7 @@ func (e *Engine) workflowGrep(ctx context.Context, raw json.RawMessage) (adapter
 	target = workflow.ResolveInput(cwd, strings.TrimPrefix(target, "@"))
 	if params.Path != "" && !e.grepSearchRoot(target) {
 		if problem := e.store.StageListProblem(cwd, marker, ToolWorkflowGrep, target); problem != "" {
-			return adapter.ToolResult{}, errors.New(e.runRefusal(marker, problem))
+			return adapter.ToolResult{}, errors.New(problem)
 		}
 	}
 	key, ok := e.store.FS.Rel(target)
@@ -298,7 +298,7 @@ func (e *Engine) virtualListKey(tool, input string) (string, error) {
 		target = e.store.Workspace()
 	}
 	if problem := e.store.StageListProblem(cwd, marker, tool, target); problem != "" {
-		return "", errors.New(e.runRefusal(marker, problem))
+		return "", errors.New(problem)
 	}
 	target = workflow.ResolveInput(cwd, strings.TrimPrefix(strings.TrimSpace(target), "@"))
 	key, ok := e.store.FS.Rel(target)
@@ -349,7 +349,7 @@ func (e *Engine) ReadVirtual(path string) ([]byte, error) {
 	}
 	cwd := e.host.Cwd()
 	if problem := e.store.VirtualReadProblem(cwd, marker, path); problem != "" {
-		return nil, errors.New(e.runRefusal(marker, problem))
+		return nil, errors.New(problem)
 	}
 	target := workflow.ResolveInput(cwd, strings.TrimPrefix(strings.TrimSpace(path), "@"))
 	return e.store.ReadFile(target)

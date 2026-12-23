@@ -1232,7 +1232,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 			break
 		}
 		if !unreached {
-			h.ledger.Mark(current, kind, failover.ResetIn(failure))
+			h.ledger.Mark(current, kind, failover.Cooldown(errors.New(failure), kind))
 		}
 		active := h.activeRuntime()
 		var next string
@@ -1458,7 +1458,7 @@ func (h *Host) finishJob(job, tool string, result mcp.Result) {
 	if shown := h.jobShown.Load(); shown != nil {
 		(*shown)(job, session, result.IsError, result.Text)
 	}
-	result = h.fit(result)
+	result = h.fit(h.driverCtx, tool, result)
 	h.enqueue(conversation.Item{Text: result.Text, Images: result.Images, Governance: true, Job: job, JobTool: tool})
 }
 
@@ -2087,6 +2087,9 @@ func (h *Host) observe(event agent.Event) {
 		}
 		call = value
 		h.queue.CountTool()
+		if call.Status == acp.ToolStatusCompleted {
+			h.away.ToolRan()
+		}
 	default:
 		return
 	}
@@ -2222,7 +2225,7 @@ func (h *Host) failFallback(sessionID string, profile *agent.AgyProfile, tool st
 func (h *Host) blockNotice(sessionID, tool, reason string) {
 	notice := fmt.Sprintf(governancePrefix, tool, h.driver.TypeName(), reason)
 	if over := h.queue.GuardBlocked(notice); over {
-		h.emitError(sessionID, fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", conversation.MaxGuardNotices))
+		h.emitError(sessionID, fmt.Sprintf("workflow: tool guard stopped re-prompting after %s was blocked again", tool))
 	}
 }
 

@@ -580,7 +580,7 @@ func TestExecRunnerEnv(t *testing.T) {
 	}
 }
 
-func TestReviewChangesLoopCap(t *testing.T) {
+func TestReviewChangesStopTheLoopWhenTheReportAndTreeRepeat(t *testing.T) {
 	e := workerNewEnv(t)
 	e.stagedRun(true)
 	ctx := context.Background()
@@ -589,26 +589,63 @@ func TestReviewChangesLoopCap(t *testing.T) {
 		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\nfix the retry.\n"
 		e.llmOutcome = "changes"
 	})
-	for attempt := range 3 {
+	for attempt := range 2 {
 		result, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
 		workerMust(t, err)
 		if result.IsError {
 			t.Fatalf("review %d = %+v", attempt, result)
 		}
-		if strings.Contains(result.Text, coding.ReviewLoopStopText) != (attempt == 2) {
-			t.Fatalf("review %d text = %q", attempt, result.Text)
+		if strings.Contains(result.Text, coding.ReviewLoopStopText) != (attempt == 1) {
+			t.Fatalf("review %d text = %q, want the stop only when the report and tree repeat", attempt, result.Text)
 		}
 	}
+}
 
+func TestReviewChangesWithANewReportOnTheSameTreeStopTheLoop(t *testing.T) {
+	e := workerNewEnv(t)
+	e.stagedRun(true)
+	ctx := context.Background()
 	e.set(func() {
-		e.llmMarkdown = ""
-		e.llmOutcome = ""
+		e.failedReview = true
+		e.llmOutcome = "changes"
 	})
-	prepareImplementRun(e, runID)
-	blocked, err := e.impl.Execute(ctx, coding.ImplementParams{Prompt: "another pass", RunID: runID}, nil)
-	workerMust(t, err)
-	if !blocked.IsError || blocked.Text != coding.ReviewLoopStopText {
-		t.Fatalf("a third change round must stop the implementer: %+v", blocked)
+	reports := []string{
+		"## Verdict\nchanges\n\n## Findings\nfix the retry.\n",
+		"## Verdict\nchanges\n\n## Findings\nfix the cache.\n",
+	}
+	for attempt, report := range reports {
+		e.set(func() { e.llmMarkdown = report })
+		result, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
+		workerMust(t, err)
+		if result.IsError {
+			t.Fatalf("review %d = %+v", attempt, result)
+		}
+		if strings.Contains(result.Text, coding.ReviewLoopStopText) != (attempt == 1) {
+			t.Fatalf("review %d text = %q, want the stop when the tree repeats", attempt, result.Text)
+		}
+	}
+}
+
+func TestReviewChangesOnANewTreeWithTheSameReportStopTheLoop(t *testing.T) {
+	e := workerNewEnv(t)
+	e.stagedRun(true)
+	ctx := context.Background()
+	e.set(func() {
+		e.failedReview = true
+		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\nfix the retry.\n"
+		e.llmOutcome = "changes"
+	})
+	bodies := []string{"package retry\n\n// retry\nfirst\n", "package retry\n\n// retry\nsecond\n"}
+	for attempt, body := range bodies {
+		write(t, filepath.Join(e.repo, "retry.go"), body)
+		result, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
+		workerMust(t, err)
+		if result.IsError {
+			t.Fatalf("review %d = %+v", attempt, result)
+		}
+		if strings.Contains(result.Text, coding.ReviewLoopStopText) != (attempt == 1) {
+			t.Fatalf("review %d text = %q, want the stop when the report repeats", attempt, result.Text)
+		}
 	}
 }
 
@@ -627,7 +664,7 @@ func TestImplementWorkerMaxTurnsAdvice(t *testing.T) {
 	}
 	result, err := e.impl.Execute(context.Background(), coding.ImplementParams{Prompt: "Fix retry", RunID: runID}, nil)
 	workerMust(t, err)
-	want := fmt.Sprintf(coding.MaxTurnsAdviceFmt, toolloop.DefaultMaxTurns)
+	want := coding.MaxTurnsAdvice
 	if !result.IsError || !strings.HasPrefix(result.Text, want+"\nActivity log: ") || result.Details["unsubmitted"] != true {
 		t.Fatalf("result = %+v, want error %q", result, want)
 	}
@@ -1045,47 +1082,89 @@ func (e *env) classifyWith(classifier coding.ScopeJudge, sink *eventSink) {
 
 func TestVerdictReviseReopensTheStageWithTheReason(t *testing.T) {
 	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: spec.VerdictRevise, reason: "cite the failing tests"}
+	reasons := []string{"cite the failing tests", "name the skipped package"}
+	bodies := []string{"# Handoff research first", "# Handoff research second"}
+	classifier := &fakeClassifier{verdict: spec.VerdictRevise, reason: reasons[0]}
 	sink := &eventSink{}
 	e.classifyWith(classifier, sink)
 	id := e.startResearch(startPrompt)
-	for round := 1; round <= spec.ReviseCap; round++ {
-		e.advanceWithReceipt("advance")
+	for round := range 2 {
+		classifier.set(spec.VerdictRevise, reasons[round])
+		e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+		e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
+		e.handoff(bodies[round], "advance")
 		e.nextAuto()
 		st := e.readState(id)
-		if st.Stage != workflow.StageResearch || st.Outcome != "" || st.Revises != round {
-			t.Fatalf("round %d: state = %+v, want the stage re-opened with %d revisions", round, st, round)
+		if st.Stage != workflow.StageResearch || st.Outcome != "" || st.Revises != round+1 {
+			t.Fatalf("round %d: state = %+v, want the stage re-opened with %d revisions", round+1, st, round+1)
 		}
-		want := fmt.Sprintf(workflow.ReviseHeadFmt, workflow.Stages[workflow.StageResearch].Label, classifier.reason)
+		want := fmt.Sprintf(workflow.ReviseHeadFmt, workflow.Stages[workflow.StageResearch].Label, reasons[round])
 		if last := e.lastMessage(); !strings.HasPrefix(last.Text, want) || !strings.Contains(last.Text, e.repairMessage()) {
-			t.Fatalf("round %d: revision message = %q, want %q plus the repair text", round, last.Text, want)
+			t.Fatalf("round %d: revision message = %q, want %q plus the repair text", round+1, last.Text, want)
 		}
-		if got := e.readFile(e.store.RunDir(id) + "/overrides.md"); !strings.Contains(got, fmt.Sprintf(workflow.ReviseNoteFmt, "Research", classifier.reason)) {
-			t.Fatalf("round %d: overrides.md = %q", round, got)
+		if got := e.readFile(e.store.RunDir(id) + "/overrides.md"); !strings.Contains(got, fmt.Sprintf(workflow.ReviseNoteFmt, "Research", reasons[round])) {
+			t.Fatalf("round %d: overrides.md = %q", round+1, got)
 		}
 	}
+	classifier.set(spec.VerdictAccept, "fits")
 	e.advanceWithReceipt("advance")
 	e.nextAuto()
 	if st := e.readState(id); st.Stage != workflow.StageDesign {
-		t.Fatalf("after %d revisions the outcome route must advance: %+v", spec.ReviseCap, st)
+		t.Fatalf("after distinct revisions the outcome route must advance: %+v", st)
 	}
-	if classifier.count() != spec.ReviseCap+1 {
-		t.Fatalf("judge calls = %d, want %d", classifier.count(), spec.ReviseCap+1)
+	if classifier.count() != 3 {
+		t.Fatalf("judge calls = %d, want 3", classifier.count())
 	}
 	verdicts := sink.verdicts()
-	if len(verdicts) != spec.ReviseCap+1 {
+	if len(verdicts) != 3 {
 		t.Fatalf("verdict events = %+v", verdicts)
 	}
-	for i, verdict := range verdicts {
-		if verdict.Stage != "research" || verdict.Verdict != string(spec.VerdictRevise) || verdict.Reason != classifier.reason {
+	for i := range 2 {
+		verdict := verdicts[i]
+		if verdict.Stage != "research" || verdict.Verdict != string(spec.VerdictRevise) || verdict.Reason != reasons[i] {
 			t.Fatalf("verdict event %d = %+v", i, verdict)
 		}
 	}
-	if out := classifier.outputs[0]; out.Stage != spec.StageResearch || out.Outcome != spec.OutcomeAdvance || !strings.Contains(out.Markdown, "# Handoff research") {
+	if out := classifier.outputs[0]; out.Stage != spec.StageResearch || out.Outcome != spec.OutcomeAdvance || !strings.Contains(out.Markdown, "# Handoff research first") {
 		t.Fatalf("judge saw %+v, want the accepted research output", out)
 	}
 	if !strings.Contains(classifier.tasks[0], startPrompt) {
 		t.Fatalf("judge task = %q, want the run task", classifier.tasks[0])
+	}
+}
+
+func TestRepeatedJudgeReasonAdvancesEvenWithNewHandoff(t *testing.T) {
+	e := newEnv(t)
+	classifier := &fakeClassifier{verdict: spec.VerdictRevise, reason: "cite failing test 1"}
+	e.classifyWith(classifier, nil)
+	id := e.startResearch(startPrompt)
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	if st := e.readState(id); st.Stage != workflow.StageResearch || st.Revises != 1 {
+		t.Fatalf("state after first revision = %+v", st)
+	}
+	classifier.set(spec.VerdictRevise, "cite failing test 2")
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
+	e.handoff("# Handoff research second", "advance")
+	e.nextAuto()
+	if st := e.readState(id); st.Stage != workflow.StageDesign {
+		t.Fatalf("state after repeated normalized reason = %+v, want the route advanced", st)
+	}
+}
+
+func TestRepeatedJudgeHandoffAdvancesEvenWithNewReason(t *testing.T) {
+	e := newEnv(t)
+	classifier := &fakeClassifier{verdict: spec.VerdictRevise, reason: "cite the failing tests"}
+	e.classifyWith(classifier, nil)
+	id := e.startResearch(startPrompt)
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	classifier.set(spec.VerdictRevise, "name the skipped package")
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	if st := e.readState(id); st.Stage != workflow.StageDesign {
+		t.Fatalf("state after repeated handoff = %+v, want the route advanced", st)
 	}
 }
 
@@ -1354,6 +1433,36 @@ func TestAnAgyReviewerReadsItsDiffWholeFromAFile(t *testing.T) {
 	}
 	if strings.Contains(prompt, "+a\n+a\n") || !strings.Contains(prompt, path) || !strings.Contains(prompt, "a.go\nz.go") {
 		t.Fatalf("the prompt must name the saved diff and its files instead of inlining it: %d bytes", len(prompt))
+	}
+}
+
+func TestACPReviewerReportsEveryFindingInOneReview(t *testing.T) {
+	e := workerNewEnv(t)
+	e.stagedRun(true)
+	host := testkit.NewACPHost()
+	host.SetScript(testkit.Script{MessageChunks: []string{"## Verdict\napprove\n\n## Findings\nnone"}})
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Reviewer] = []string{"acp/reviewer"}
+	cfg.Providers = map[string]spec.Provider{"acp": {Kind: spec.ProviderKindACP, Command: "acp", Models: []string{"reviewer"}}}
+	deps := e.deps(cfg)
+	models := deps.Config.ModelConfig()
+	provider := models.Providers["acp"]
+	provider.BaseURL = ""
+	models.Providers["acp"] = provider
+	deps.Config.Models = models.Now
+	deps.Registry = agent.NewBackendRegistry(agent.BackendDeps{Config: models, Starter: host.Starter()})
+	e.discover = coding.NewDiscoverWorker(deps)
+	task := fmt.Sprintf(coding.PassReviewTaskFmt, "Implement the pass", "retry.go", coding.PassReviewNone)
+	params := coding.DiscoverParams{Prompt: task, Stage: "review", RunID: runID, Verify: &coding.VerifyInput{Pass: true, Handoff: "handoff", Diff: "diff --git a/retry.go b/retry.go\n+new\n"}}
+	_, err := e.discover.Execute(t.Context(), params, nil)
+	workerMust(t, err)
+	fake := host.Fake()
+	if fake == nil {
+		t.Fatal("no ACP reviewer was started")
+	}
+	prompts := testkit.PromptTexts(fake.Prompts())
+	if len(prompts) != 1 || !strings.Contains(prompts[0], "Report every finding, including missing tests, in one review.") {
+		t.Fatalf("ACP reviewer prompts = %q, want the report-every-finding instruction", prompts)
 	}
 }
 

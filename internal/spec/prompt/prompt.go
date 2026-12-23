@@ -6,7 +6,7 @@
 // harness fact register it, a tool with Tools, a number or word with Value,
 // a derived text with Func, and the template names it: {{tool "read_file"}},
 // {{arg "workflow_check" "scope" "all"}}, {{val "workflow_handoff" "outcome" "done"}},
-// {{.MaxRecoveries}},
+// {{.FastFiles}},
 // {{output "execute"}}. Rendering fails on a tool or value
 // nobody registered. Check refuses a source that writes such a fact by hand:
 // a digit, a number word or a snake_case name outside a template action, and

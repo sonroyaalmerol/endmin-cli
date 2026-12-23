@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -154,8 +157,44 @@ func TestEndSpanMarksErrorAndEndsSpan(t *testing.T) {
 	EndSpan(span, errors.New("boom"))
 
 	ended := findSpan(t, exporter, "invoke_agent coding")
-	if ended.Status.Code != codes.Error || ended.Status.Description != "boom" {
-		t.Fatalf("closed span status = %+v, want codes.Error with description %q", ended.Status, "boom")
+	if ended.Status.Code != codes.Error || ended.Status.Description != "_OTHER" {
+		t.Fatalf("closed span status = %+v, want codes.Error with description %q", ended.Status, "_OTHER")
+	}
+}
+
+func TestEndSpanClassifiesCanceledError(t *testing.T) {
+	tp, exporter := newTestTracerProvider(t)
+	_, span := StartRunSpan(context.Background(), tp, "run-1", "coding")
+	EndSpan(span, fmt.Errorf("request failed: %w", context.Canceled))
+
+	ended := findSpan(t, exporter, "invoke_agent coding")
+	if ended.Status.Code != codes.Error || ended.Status.Description != "canceled" {
+		t.Fatalf("closed span status = %+v, want codes.Error with description %q", ended.Status, "canceled")
+	}
+}
+
+func TestEndSpanClassifiesTimeoutError(t *testing.T) {
+	tp, exporter := newTestTracerProvider(t)
+	_, span := StartRunSpan(context.Background(), tp, "run-1", "coding")
+	EndSpan(span, fmt.Errorf("request failed: %w", context.DeadlineExceeded))
+
+	ended := findSpan(t, exporter, "invoke_agent coding")
+	if ended.Status.Code != codes.Error || ended.Status.Description != "timeout" {
+		t.Fatalf("closed span status = %+v, want codes.Error with description %q", ended.Status, "timeout")
+	}
+}
+
+func TestEndSpanReportsHTTPStatusWithoutErrorBody(t *testing.T) {
+	tp, exporter := newTestTracerProvider(t)
+	_, span := StartRunSpan(context.Background(), tp, "run-1", "coding")
+	EndSpan(span, fmt.Errorf("request failed: %w", &llm.HTTPError{Status: http.StatusBadGateway, Body: "secret sk-token"}))
+
+	ended := findSpan(t, exporter, "invoke_agent coding")
+	if ended.Status.Code != codes.Error || ended.Status.Description != "502" {
+		t.Fatalf("closed span status = %+v, want codes.Error with description %q", ended.Status, "502")
+	}
+	if strings.Contains(fmt.Sprintf("%+v", ended), "sk-token") {
+		t.Fatalf("exported span = %+v, want no HTTP error body", ended)
 	}
 }
 
@@ -239,12 +278,30 @@ func TestCallSpanMarksErrorStatusOnlyForFailedCalls(t *testing.T) {
 	rec.RecordCall(context.Background(), metrics.CallRecord{RequestModel: "claude-haiku"})
 
 	failed := findSpan(t, exporter, "chat claude-sonnet-4")
-	if failed.Status.Code != codes.Error || failed.Status.Description != "upstream 500" {
-		t.Fatalf("failed chat span status = %+v, want codes.Error with description %q", failed.Status, "upstream 500")
+	if failed.Status.Code != codes.Error || failed.Status.Description != "_OTHER" {
+		t.Fatalf("failed chat span status = %+v, want codes.Error with description %q", failed.Status, "_OTHER")
 	}
 	succeeded := findSpan(t, exporter, "chat claude-haiku")
 	if succeeded.Status.Code != codes.Unset {
 		t.Fatalf("successful chat span status = %+v, want codes.Unset", succeeded.Status)
+	}
+}
+
+func TestCallSpanReportsStatusCodeWithoutErrorText(t *testing.T) {
+	tp, exporter := newTestTracerProvider(t)
+	rec := WrapRecorder(metrics.Nop(), tp)
+	rec.RecordCall(context.Background(), metrics.CallRecord{
+		RequestModel: "claude-sonnet-4",
+		Error:        "upstream 500: secret sk-token",
+		StatusCode:   http.StatusInternalServerError,
+	})
+
+	failed := findSpan(t, exporter, "chat claude-sonnet-4")
+	if failed.Status.Code != codes.Error || failed.Status.Description != "500" {
+		t.Fatalf("failed chat span status = %+v, want codes.Error with description %q", failed.Status, "500")
+	}
+	if strings.Contains(fmt.Sprintf("%+v", failed), "sk-token") {
+		t.Fatalf("exported span = %+v, want no error text", failed)
 	}
 }
 
@@ -330,6 +387,27 @@ func TestToolSpanMarksErrorStatusOnlyForFailedOrDeniedCalls(t *testing.T) {
 	}
 	if status := findSpan(t, exporter, "execute_tool write_file").Status; status.Code != codes.Error || status.Description != metrics.ToolDenied {
 		t.Fatalf("denied tool span status = %+v, want codes.Error with description %q", status, metrics.ToolDenied)
+	}
+}
+
+func BenchmarkRecordCallFailed(b *testing.B) {
+	tp := sdktrace.NewTracerProvider()
+	defer func() {
+		_ = tp.Shutdown(context.Background())
+	}()
+	rec := WrapRecorder(metrics.Nop(), tp)
+	ctx := context.Background()
+	record := metrics.CallRecord{
+		Provider:     "anthropic",
+		RequestModel: "claude-sonnet-4",
+		Error:        "llm: http 500: upstream failed",
+		StatusCode:   http.StatusInternalServerError,
+		Duration:     time.Second,
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec.RecordCall(ctx, record)
 	}
 }
 

@@ -42,11 +42,7 @@ func (e *Engine) implementPlan(ctx context.Context, p PlanParams, onUpdate adapt
 	if p.RunID == "" {
 		return adapter.ToolResult{}, errors.New(ErrImplementPlanStage)
 	}
-	plan, err := e.store.ReadFile(filepath.Join(e.store.RunDir(p.RunID), "03_plan", "output", "plan.md"))
-	if err != nil {
-		return adapter.ToolResult{IsError: true, Text: PlanNoStepsText}, nil
-	}
-	steps := specpkg.Steps(string(plan))
+	steps := e.planSteps(p.RunID)
 	if len(steps) == 0 {
 		return adapter.ToolResult{IsError: true, Text: PlanNoStepsText}, nil
 	}
@@ -78,14 +74,17 @@ func (e *Engine) planStep(ctx context.Context, p PlanParams, n, total int, step 
 	if text := strings.TrimSpace(p.Notes); text != "" {
 		notes = fmt.Sprintf(PlanNotesFmt, text)
 	}
-	var fixes, resumes int
 	var continuation string
 	var changed []string
+	var last string
 	for pass := 1; ; pass++ {
 		if err := ctx.Err(); err != nil {
 			return "", "", err
 		}
 		if reason := e.reserveImplementCall(p.RunID); reason != "" {
+			if last != "" {
+				reason += "\n\n" + last
+			}
 			return "", reason, nil
 		}
 		res, files, err := e.implementPass(ctx, ImplementParams{Prompt: prompt + notes + continuation, RunID: p.RunID}, onUpdate)
@@ -93,9 +92,9 @@ func (e *Engine) planStep(ctx context.Context, p PlanParams, n, total int, step 
 			return "", "", err
 		}
 		changed = mergeSorted(changed, files)
+		last = res.Text + passChanged(changed)
 		if res.IsError {
-			if res.Details[detailUnsubmitted] == true && resumes < maxStepResumes {
-				resumes++
+			if res.Details[detailUnsubmitted] == true {
 				continuation = PlanResumeText + passChanged(changed)
 				if report, _ := res.Details[detailPartialReport].(string); report != "" {
 					continuation += fmt.Sprintf(PlanResumeReportFmt, report)
@@ -105,7 +104,7 @@ func (e *Engine) planStep(ctx context.Context, p PlanParams, n, total int, step 
 				}
 				continue
 			}
-			return "", res.Text + passChanged(changed), nil
+			return "", last, nil
 		}
 		continuation = ""
 		verdict, findings := e.passVerdict(p.RunID)
@@ -114,15 +113,20 @@ func (e *Engine) planStep(ctx context.Context, p PlanParams, n, total int, step 
 			report, _ := res.Details[detailArtifactKey].(string)
 			return fmt.Sprintf(PlanStepDoneFmt, n, total, pass, report, strings.Join(changed, ", ")), "", nil
 		case passChanges:
-			fixes++
-			if fixes > maxStepFixes {
-				return "", res.Text, nil
-			}
+			last = res.Text
 			prompt = fmt.Sprintf(PlanFixFmt, n, total, step, findings)
 		default:
 			return "", res.Text, nil
 		}
 	}
+}
+
+func (e *Engine) planSteps(id string) []string {
+	plan, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), "03_plan", "output", "plan.md"))
+	if err != nil {
+		return nil
+	}
+	return specpkg.Steps(string(plan))
 }
 
 func planSummary(done []string) string {
@@ -131,8 +135,3 @@ func planSummary(done []string) string {
 	}
 	return strings.Join(done, "\n") + "\n\n"
 }
-
-const (
-	maxStepFixes   = 2
-	maxStepResumes = 2
-)

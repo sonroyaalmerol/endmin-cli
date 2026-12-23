@@ -25,10 +25,10 @@ const (
 	ErrScopeDriftFmt         = "You have left the %s stage contract: %s Return to the work this stage allows, or hand off with a valid outcome."
 	NotifyScopeDriftFmt      = "Scope drift in %s: %s"
 	ErrMidStageCannotEnd     = "Design and Plan cannot end the run. Use outcome advance, or blocked with the evidence for a recovery pass."
-	ErrHandoffBudget         = "Handoff rejected 5 times this turn. Stop retrying; record the blocking evidence in the handoff and use outcome blocked."
+	ErrHandoffBudget         = "The same handoff problem was refused again on the same tree. Stop retrying; record the blocking evidence in the handoff and use outcome blocked."
 
 	HandoffRejectedHead    = "The handoff was not saved; fix every problem below:"
-	HandoffRejectedTailFmt = "Required ## headings: %s. Allowed outcomes: %s. Save %s and call workflow_handoff again (attempt %d of %d)."
+	HandoffRejectedTailFmt = "Required ## headings: %s. Allowed outcomes: %s. Save %s and call workflow_handoff again."
 	HandoffRepairFmt       = "The %s stage has no accepted handoff yet. Call workflow_handoff directly to save %s with these ## headings and real content in each section: %s. Allowed outcomes: %s. Endmin writes the file after validating the contract."
 
 	ErrJumpCurrentStage = "That is the current stage; keep working here instead."
@@ -37,11 +37,11 @@ const (
 
 	ErrExecuteWorkerReview   = "In Execute a reviewer worker automatically checks each pass. discover_worker is only for quick read-only exploration of committed source here."
 	ErrWorkerResearchOnly    = "Use the worker only for this run's Research discovery."
-	ErrScoutCapFmt           = "This run already used %d scout passes, the cap for one Research visit. Write the Research handoff from the evidence you have; name any gap in it instead of dispatching another scout."
-	ErrScoutFailCapFmt       = "%d worker dispatches failed this stage. Stop dispatching; hand off with what you have (outcome blocked naming what Research must still establish if evidence is insufficient)."
-	ImplementBudgetFmt       = "\n\nImplementation passes used: %d of %d."
-	ErrRefineCapFmt          = "refine_worker limit reached (%d passes). The change has been refined; verify the tree and end Execute."
-	ErrImplementCapFmt       = "implement_worker limit reached (%d passes / %d consecutive failures). Stop dispatching; verify the tree and end Execute, answering any open review findings under ## Deviations for done, or using blocked with evidence if not converged."
+	ErrScoutRepeat           = "This scout prompt was already asked in this Research pass. Send a different question, or write the Research handoff from the evidence you have."
+	ErrScoutStalled          = "A scout report or failure repeated in this Research pass. Stop dispatching; write the Research handoff from the evidence you have, naming any gap instead of dispatching another scout."
+	ImplementBudgetFmt       = "\n\nImplementation passes used: %d."
+	ErrRefineCapFmt          = "refine_worker stopped: %s. The change has been refined; verify the tree and end Execute."
+	ErrImplementCapFmt       = "implement_worker stopped: %s. Stop dispatching; verify the tree and end Execute, answering any open review findings under ## Deviations for done, or using blocked with evidence if not converged."
 	ErrImplementWorkerStage  = "The implementation worker runs only in Execute."
 	ErrExecuteDirectWrite    = "In Execute you orchestrate: send code changes to implement_worker with precise instructions, then verify. You may write only the run's notes such as execution.md."
 	ErrPreExecuteToolBlocked = "That tool is not available before Execute"
@@ -136,7 +136,6 @@ const (
 	NextNoRun           = "no workflow run is open; work with the tools listed, or start a run with workflow_start for staged work"
 	NextUseAllowed      = "work with the tools listed"
 	NextExecuteWrites   = "writes happen in Execute; record the intended change in your handoff"
-	NextRunFilesFmt     = "read this run's files with workflow_read runs/%s/01_research/output/"
 
 	KickoffHeadFmt         = "Endmin %s (%s). What the stage starts from is below, whole: %s. Work from it, and do not read it again with a tool."
 	KickoffFirstFmt        = "its contract and the task"

@@ -76,7 +76,7 @@ func coldCacheSession(t *testing.T, setup cacheSetup) (*fakeCompleter, *agent.Se
 		}
 		if n <= toolTurns {
 			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{"path":"a.go"}`}},
+				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: fmt.Sprintf(`{"path":"a%d.go"}`, n)}},
 				FinishReason: "tool_calls",
 				Usage:        json.RawMessage(usage),
 			}, nil

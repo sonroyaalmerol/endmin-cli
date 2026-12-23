@@ -313,21 +313,21 @@ func TestHindsightConfigDefaultsAndValidation(t *testing.T) {
 }
 
 func TestFastBreakerConfigDefaultsOverridesAndClamping(t *testing.T) {
+	defaults := spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStageDesign, YellowTokens: 32000, RedTokens: 64000}
 	got := (spec.ModelConfig{}).FastBreakerConfig()
-	want := spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStageDesign, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 768000}
-	if got != want {
-		t.Fatalf("FastBreakerConfig defaults = %+v, want %+v", got, want)
+	if got != defaults {
+		t.Fatalf("FastBreakerConfig defaults = %+v, want %+v", got, defaults)
 	}
 	cases := []struct {
 		body string
 		want spec.FastBreaker
 	}{
 		{`{"fastBreaker":{"mode":"warn","yellowTokens":1000,"redTokens":2000,"yellowTurns":5,"redTurns":8,"spendBudget":9000}}`, spec.FastBreaker{Mode: spec.GateWarn, RedStage: spec.FastStageDesign, YellowTokens: 1000, RedTokens: 2000, YellowTurns: 5, RedTurns: 8, SpendBudget: 9000}},
-		{`{"fastBreaker":{"mode":"off"}}`, spec.FastBreaker{Mode: spec.GateOff, RedStage: spec.FastStageDesign, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 768000}},
-		{`{"fastBreaker":{"yellowTokens":5000,"redTokens":1000,"yellowTurns":10,"redTurns":4}}`, spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStageDesign, YellowTokens: 5000, RedTokens: 5000, YellowTurns: 10, RedTurns: 10, SpendBudget: 50000}},
-		{`{"fastBreaker":{"yellowTurns":5}}`, spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStageDesign, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 5, RedTurns: 10, SpendBudget: 320000}},
-		{`{"fastBreaker":{"redStage":"plan"}}`, spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStagePlan, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 768000}},
-		{`{"fastBreaker":{"yellowTokens":0,"redTokens":-1,"yellowTurns":0,"redTurns":-2,"spendBudget":-3}}`, want},
+		{`{"fastBreaker":{"mode":"off"}}`, spec.FastBreaker{Mode: spec.GateOff, RedStage: spec.FastStageDesign, YellowTokens: 32000, RedTokens: 64000}},
+		{`{"fastBreaker":{"yellowTokens":5000,"redTokens":1000,"yellowTurns":10,"redTurns":4}}`, spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStageDesign, YellowTokens: 5000, RedTokens: 5000, YellowTurns: 10, RedTurns: 10}},
+		{`{"fastBreaker":{"yellowTurns":5}}`, spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStageDesign, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 5, RedTurns: 10}},
+		{`{"fastBreaker":{"redStage":"plan"}}`, spec.FastBreaker{Mode: spec.FastEnforce, RedStage: spec.FastStagePlan, YellowTokens: 32000, RedTokens: 64000}},
+		{`{"fastBreaker":{"yellowTokens":0,"redTokens":-1,"yellowTurns":0,"redTurns":-2,"spendBudget":-3}}`, defaults},
 	}
 	for _, tc := range cases {
 		dir := t.TempDir()
@@ -530,7 +530,7 @@ func TestPresetLayers(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = cfg.PresetFor("deepseek", "r1")
-	if len(cfg.Presets) != 2 || p.Name != "first" || p.Nudges() != 2 || cfg.PresetFor("", "").Name != "claude" {
+	if len(cfg.Presets) != 2 || p.Name != "first" || p.Nudges() != 0 || cfg.PresetFor("", "").Name != "claude" {
 		t.Fatal(cfg, p)
 	}
 	if got := p.NudgeText("Plan"); got != "The Plan stage is not finished. Continue autonomously; do not wait for the operator. When done, call workflow_handoff with outcome advance, done, or blocked as the stage contract defines." {

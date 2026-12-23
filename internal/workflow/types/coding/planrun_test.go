@@ -1,6 +1,7 @@
 package coding_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +10,17 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
+
+func planSteps(steps int) string {
+	var plan strings.Builder
+	plan.WriteString("## Steps\n")
+	for i := range steps {
+		fmt.Fprintf(&plan, "%d. Step %d.\n", i+1, i+1)
+	}
+	return plan.String()
+}
 
 func planEnv(t *testing.T, plan string, review func(prompt string) (string, string)) (*env, string, *[]string) {
 	t.Helper()
@@ -74,16 +85,60 @@ func TestImplementPlanStopsAtAStepItCannotSettle(t *testing.T) {
 	})
 	res, err := e.execute("implement_plan", `{}`)
 	must(t, err)
-	if !strings.Contains(res.Text, "Step 1 of 3 approved") || !strings.Contains(res.Text, "Stopped at step 2 of 3") || strings.Contains(res.Text, "Step 3 of 3") {
-		t.Fatalf("result = %s, want step 1 done and a stop at step 2", res.Text)
+	if !strings.Contains(res.Text, "Step 1 of 3 approved") || !strings.Contains(res.Text, "Stopped at step 2 of 3") || !strings.Contains(res.Text, "still wrong") || strings.Contains(res.Text, "Step 3 of 3") {
+		t.Fatalf("result = %s, want step 1 done and a stop at step 2 with the last findings", res.Text)
 	}
-	if calls := e.readState(id).ImplementCalls; calls != 4 {
-		t.Fatalf("%d implementation passes, want one for step 1 and three for step 2", calls)
+	if calls := e.readState(id).ImplementCalls; calls != 3 {
+		t.Fatalf("%d implementation passes, want one for step 1 and two for step 2", calls)
 	}
 	again, err := e.execute("implement_plan", `{"from":3}`)
 	must(t, err)
-	if !strings.Contains(again.Text, "Step 3 of 3 approved") || strings.Contains(again.Text, "Step 1 of 3") {
-		t.Fatalf("resumed result = %s, want only step 3", again.Text)
+	if !strings.Contains(again.Text, "Stopped at step 3 of 3") || strings.Contains(again.Text, "Step 3 of 3 approved") {
+		t.Fatalf("resumed result = %s, want the stalled stage to refuse step 3", again.Text)
+	}
+}
+
+func TestImplementPlanFromSkipsEarlierSteps(t *testing.T) {
+	e, id, asked := planEnv(t, threeSteps, func(string) (string, string) { return "approve", "none" })
+	res, err := e.execute("implement_plan", `{"from":3}`)
+	must(t, err)
+	if res.IsError || !strings.Contains(res.Text, "Step 3 of 3 approved") || strings.Contains(res.Text, "Step 1 of 3") || strings.Contains(res.Text, "Step 2 of 3") {
+		t.Fatalf("result = %s, want only step 3", res.Text)
+	}
+	if calls := e.readState(id).ImplementCalls; calls != 1 || len(*asked) == 0 {
+		t.Fatalf("%d implementation passes and %d asked, want one for step 3", calls, len(*asked))
+	}
+}
+
+func TestImplementPassReportsPassesUsed(t *testing.T) {
+	e, id, _ := planEnv(t, planSteps(12), func(string) (string, string) { return "approve", "none" })
+	allowedToolCall(t, e, "implement_worker", nil, id)
+	res, err := e.execute("implement_worker", `{"prompt":"Implement the plan"}`)
+	must(t, err)
+	if res.IsError || !strings.Contains(res.Text, "Implementation passes used: 1.") {
+		t.Fatalf("pass result = %+v, want the budget to report one implementation pass", res)
+	}
+}
+
+func TestPendingReviewSettlesOnlyWhenTheImplementerStalled(t *testing.T) {
+	e, id := pendingReviewEnv(t)
+	_, err := e.store.UpdateState(id, func(s *workflow.State) {
+		s.PassReviewPending = coding.PassReviewWaiting + "\nreviewer gave no verdict"
+	})
+	must(t, err)
+	handoff := fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, executeDoneHandoff("cache.go: the finding is settled by the cache helper."))
+	res, err := e.execute("workflow_handoff", handoff)
+	must(t, err)
+	if !res.IsError || !strings.Contains(res.Text, "reviewer gave no verdict") {
+		t.Fatalf("done handoff before a stall = %+v, want refusal while the implementer can still pass", res)
+	}
+	_, err = e.store.UpdateState(id, func(s *workflow.State) { s.Stalled = "the tree did not change" })
+	must(t, err)
+	e.set(func() { e.llmStatus = 418 })
+	res, err = e.execute("workflow_handoff", handoff)
+	must(t, err)
+	if res.IsError || e.readState(id).PassReviewPending != "" {
+		t.Fatalf("done handoff after a stall = %+v, want the pending review settled", res)
 	}
 }
 
@@ -145,12 +200,12 @@ func TestImplementPlanResumesExhaustedStepBeforeReview(t *testing.T) {
 	res, err := e.execute("implement_plan", `{"notes":"keep-constraint"}`)
 	must(t, err)
 	state := e.readState(id)
-	if !resumed || !reviewed || reviews != 3 || state.ImplementCalls != 4 || state.ImplementFailures != 0 || len(state.PassReviewFiles) != 0 || !strings.Contains(res.Text, "Step 3 of 3 approved") {
-		t.Fatalf("resumed=%v reviewed=%v reviews=%d passes=%d failures=%d result=%s", resumed, reviewed, reviews, state.ImplementCalls, state.ImplementFailures, res.Text)
+	if !resumed || !reviewed || reviews != 3 || state.ImplementCalls != 4 || state.Stalled != "" || len(state.PassReviewFiles) != 0 || !strings.Contains(res.Text, "Step 3 of 3 approved") {
+		t.Fatalf("resumed=%v reviewed=%v reviews=%d passes=%d stalled=%q result=%s", resumed, reviewed, reviews, state.ImplementCalls, state.Stalled, res.Text)
 	}
 }
 
-func TestImplementPlanStopsAfterBoundedContinuations(t *testing.T) {
+func TestImplementPlanStopsWhenAnUnsubmittedPassRepeats(t *testing.T) {
 	e, id, _ := planEnv(t, threeSteps, nil)
 	e.set(func() {
 		e.llmScript = func(_ int, req map[string]any) string {
@@ -159,8 +214,8 @@ func TestImplementPlanStopsAfterBoundedContinuations(t *testing.T) {
 	})
 	res, err := e.execute("implement_plan", `{"from":3}`)
 	must(t, err)
-	if state := e.readState(id); state.ImplementCalls != 3 || state.ImplementFailures != 3 || !strings.Contains(res.Text, "Stopped at step 3 of 3") || strings.Contains(res.Text, "from 4") {
-		t.Fatalf("calls=%d failures=%d result=%s", state.ImplementCalls, state.ImplementFailures, res.Text)
+	if state := e.readState(id); state.ImplementCalls != 2 || state.Stalled == "" || !strings.Contains(res.Text, "Stopped at step 3 of 3") || strings.Contains(res.Text, "from 4") {
+		t.Fatalf("calls=%d stalled=%q result=%s", state.ImplementCalls, state.Stalled, res.Text)
 	}
 }
 

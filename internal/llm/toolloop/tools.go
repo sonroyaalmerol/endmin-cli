@@ -516,10 +516,7 @@ func WorkspaceTools(root string, opts ...WorkspaceOption) ([]Tool, error) {
 	return builtinTools(workspace), nil
 }
 
-const (
-	SubmitToolName = "submit_output"
-	submitRepairs  = 2
-)
+const SubmitToolName = "submit_output"
 
 type Submission struct {
 	Markdown string `json:"markdown"`

@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
@@ -114,7 +115,6 @@ func (e *Engine) resetRuntimeState() {
 	e.mu.Lock()
 	e.queued = nil
 	e.handoffReady = ""
-	e.handoffRejects = map[string]int{}
 	e.baseTools = nil
 	e.mu.Unlock()
 	e.discover.ClearAwaiting()
@@ -130,6 +130,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*wor
 	if !gated {
 		return nil, nil
 	}
+	e.noteToolCall(ev)
 	if reason := e.nativeVirtual(ev); reason != "" {
 		return &workflow.Block{Block: true, Reason: reason}, nil
 	}
@@ -166,41 +167,55 @@ func (e *Engine) nativeVirtual(ev adapter.ToolCallEvent) string {
 	return e.nativeVirtualProblem(path)
 }
 
-func (e *Engine) reserveScoutCall(id string) string {
-	failCapped := false
-	counted := false
+func (e *Engine) noteToolCall(ev adapter.ToolCallEvent) {
+	raw, err := json.Marshal(ev.Input)
+	if err != nil {
+		raw = []byte(fmt.Sprintf("%v", ev.Input))
+	}
+	key := progress.Key(ev.ToolName, string(raw))
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.seenCalls == nil {
+		e.seenCalls = map[string]struct{}{}
+	}
+	if _, ok := e.seenCalls[key]; !ok {
+		e.seenCalls[key] = struct{}{}
+		e.repairFresh = true
+	}
+}
+
+func (e *Engine) reserveScoutCall(id, prompt string) string {
+	refusal := ""
 	if _, err := e.store.UpdateState(id, func(s *workflow.State) {
-		if s.ScoutFailures >= workflow.MaxScoutFailures {
-			failCapped = true
-			return
+		switch {
+		case len(s.Trails["scoutStopped"]) > 0:
+			refusal = workflow.ErrScoutStalled
+		case !addTrail(s, "scoutPrompt", progress.Key(progress.Normalize(prompt))):
+			refusal = workflow.ErrScoutRepeat
 		}
-		if s.ScoutCalls >= workflow.MaxScoutCalls {
-			return
-		}
-		s.ScoutCalls++
-		counted = true
 	}); err != nil {
 		return ""
 	}
-	if failCapped {
-		return fmt.Sprintf(workflow.ErrScoutFailCapFmt, workflow.MaxScoutFailures)
-	}
-	if !counted {
-		return fmt.Sprintf(workflow.ErrScoutCapFmt, workflow.MaxScoutCalls)
-	}
-	return ""
+	return refusal
 }
 
-func (e *Engine) recordScoutFailure(id string) {
+func (e *Engine) recordScoutResult(id string, res adapter.ToolResult, callErr error) {
 	marker, live := e.liveMarker()
 	if !live || marker.Stage != workflow.StageResearch || marker.ID != id {
 		return
 	}
+	trail := "scoutReport"
+	text := res.Text
+	if callErr != nil || res.IsError {
+		trail = "scoutFailure"
+	}
+	if callErr != nil {
+		text = callErr.Error()
+	}
 	_, err := e.store.UpdateState(id, func(s *workflow.State) {
-		if s.ScoutCalls > 0 {
-			s.ScoutCalls--
+		if !addTrail(s, trail, progress.Key(progress.Normalize(text))) {
+			addTrail(s, "scoutStopped", trail)
 		}
-		s.ScoutFailures++
 	})
 	if err != nil {
 		return
@@ -208,71 +223,133 @@ func (e *Engine) recordScoutFailure(id string) {
 }
 
 func (e *Engine) reserveImplementCall(id string) string {
-	if e.reservePass(id, func(s *workflow.State) *int {
-		if s.ImplementFailures >= workflow.MaxImplementFailures {
-			return nil
-		}
+	return e.reservePass(id, workflow.ErrImplementCapFmt, func(s *workflow.State) *int {
 		return &s.ImplementCalls
-	}, workflow.MaxImplementCalls) {
-		return fmt.Sprintf(workflow.ErrImplementCapFmt, workflow.MaxImplementCalls, workflow.MaxImplementFailures)
-	}
-	return ""
+	}, func(s *workflow.State) string {
+		return s.Stalled
+	})
 }
 
 func (e *Engine) reserveRefineCall(id string) string {
-	if e.reservePass(id, func(s *workflow.State) *int {
-		if s.ImplementFailures >= workflow.MaxImplementFailures {
-			return nil
-		}
+	return e.reservePass(id, workflow.ErrRefineCapFmt, func(s *workflow.State) *int {
 		return &s.RefineCalls
-	}, workflow.MaxRefineCalls) {
-		return fmt.Sprintf(workflow.ErrRefineCapFmt, workflow.MaxRefineCalls)
-	}
-	return ""
+	}, func(s *workflow.State) string {
+		return s.RefineStalled
+	})
 }
 
-// reservePass takes one worker pass from the counter count picks, unless the
-// counter is at limit or count returns nil, and reports whether it was capped.
-func (e *Engine) reservePass(id string, count func(*workflow.State) *int, limit int) bool {
-	capped := false
+func (e *Engine) reservePass(id, refusalFmt string, count func(*workflow.State) *int, stalled func(*workflow.State) string) string {
+	refusal := ""
 	if _, err := e.store.UpdateState(id, func(s *workflow.State) {
-		n := count(s)
-		if n == nil || *n >= limit {
-			capped = true
+		if reason := stalled(s); reason != "" {
+			refusal = fmt.Sprintf(refusalFmt, reason)
 			return
 		}
+		n := count(s)
 		*n++
 	}); err != nil {
-		return false
+		return ""
 	}
-	return capped
+	return refusal
 }
 
-// recordImplementResult updates the failure streak of the live Execute stage
-// and reports how many passes it has used.
 // runTransition is where a saved handoff goes. Execute blocked because no
 // implementation model could run goes to the user: a recovery pass would
 // design the same change again and block on the same models.
-func runTransition(stage int, saved workflow.State, override bool) workflow.Transition {
-	step := workflow.PlanTransition(stage, saved.Outcome, saved.Recoveries, override)
+func runTransition(stage int, saved workflow.State, progressed, override bool) workflow.Transition {
+	step := workflow.PlanTransition(stage, saved.Outcome, progressed, override)
 	if step.Kind == workflow.TransitionRecover && stage == workflow.StageExecute && saved.NoImplementer && !override {
 		return workflow.Transition{Kind: workflow.TransitionEscalate}
 	}
 	return step
 }
 
-func (e *Engine) recordImplementResult(id string, res adapter.ToolResult, callErr error) (int, bool) {
+func recoverTrails(trails map[string]progress.Trail) map[string]progress.Trail {
+	if len(trails[trailRecover]) == 0 {
+		return nil
+	}
+	return map[string]progress.Trail{trailRecover: slices.Clone(trails[trailRecover])}
+}
+
+func (e *Engine) recoveryProgressed(ctx context.Context, marker specpkg.Marker, saved workflow.State) bool {
+	if saved.Outcome != workflow.OutcomeBlocked {
+		return true
+	}
+	return !slices.Contains(saved.Trails[trailRecover], e.treeKey(ctx, marker.ID, nil))
+}
+
+const (
+	stalledTree        = "the tree did not change"
+	stalledFindings    = "the review repeated the same findings"
+	stalledCall        = "the same call repeated"
+	stalledRefine      = "the refine tree repeated"
+	trailOpen          = "open"
+	trailRefineOpen    = "refine-open"
+	trailRecover       = "recover"
+	trailHandoff       = "handoff"
+	trailVerifyReport  = "verify-report"
+	trailVerifyTree    = "verify-tree"
+	trailReviseReason  = "revise-reason"
+	trailReviseHandoff = "revise-handoff"
+)
+
+type passKind int
+
+const (
+	passImplement passKind = iota
+	passRefine
+)
+
+func addTrail(s *workflow.State, name, key string) bool {
+	if s.Trails == nil {
+		s.Trails = map[string]progress.Trail{}
+	}
+	trail := s.Trails[name]
+	fresh := trail.Add(key)
+	s.Trails[name] = trail
+	return fresh
+}
+
+func (e *Engine) recordImplementResult(ctx context.Context, id, prompt string, changed []string, res adapter.ToolResult, callErr error, kind passKind) (int, bool) {
 	marker, live := e.liveMarker()
 	if !live || marker.Stage != workflow.StageExecute || marker.ID != id {
 		return 0, false
 	}
+	failed := callErr != nil || res.IsError
+	verdict, findings := e.passVerdict(id)
+	tree := e.treeKey(ctx, id, changed)
 	st, err := e.store.UpdateState(id, func(s *workflow.State) {
 		s.NoImplementer = callErr == nil && res.Details[DetailNoModel] == true
-		if callErr != nil || res.IsError {
-			s.ImplementFailures++
+		if kind == passRefine {
+			if failed {
+				if !addTrail(s, trailRefineOpen, progress.Key(trailRefineOpen, tree)) && s.RefineStalled == "" {
+					s.RefineStalled = stalledTree
+				}
+				return
+			}
+			fresh := addTrail(s, "refine", progress.Key(tree))
+			if len(changed) == 0 && s.RefineStalled == "" {
+				s.RefineStalled = stalledTree
+			}
+			if !fresh && s.RefineStalled == "" {
+				s.RefineStalled = stalledRefine
+			}
 			return
 		}
-		s.ImplementFailures = 0
+		if !failed && verdict == passApproved {
+			if !addTrail(s, "approved", progress.Key("approved", prompt, tree)) && s.Stalled == "" {
+				s.Stalled = stalledCall
+			}
+			return
+		}
+		if !addTrail(s, trailOpen, progress.Key(trailOpen, tree)) && s.Stalled == "" {
+			s.Stalled = stalledTree
+		}
+		if !failed && verdict == passChanges {
+			if !addTrail(s, "findings", progress.Key("findings", progress.Normalize(findings))) && s.Stalled == "" {
+				s.Stalled = stalledFindings
+			}
+		}
 	})
 	if err != nil {
 		return 0, false
@@ -397,7 +474,7 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 		return
 	}
 	if saved.Outcome != "" {
-		e.advanceSaved(marker, saved)
+		e.advanceSaved(ctx, marker, saved)
 		return
 	}
 	if saved.Escalated || ctx.Err() != nil {
@@ -432,7 +509,7 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 // transition never ran, as after an interrupted turn or an escalation: the
 // operator's next turn is what resumes it. A pause holds until that turn
 // lifts it.
-func (e *Engine) advanceSaved(marker specpkg.Marker, saved workflow.State) {
+func (e *Engine) advanceSaved(ctx context.Context, marker specpkg.Marker, saved workflow.State) {
 	if saved.Paused {
 		return
 	}
@@ -440,7 +517,7 @@ func (e *Engine) advanceSaved(marker specpkg.Marker, saved workflow.State) {
 	if saved.Escalated {
 		next = NextOperator
 	}
-	e.emitTransition(true, transitionLabel(marker.Stage, saved))
+	e.emitTransition(true, transitionLabel(marker.Stage, saved, e.recoveryProgressed(ctx, marker, saved)))
 	e.host.SendUserMessage(next, specpkg.SendOpts{ExpandTemplates: true})
 }
 
@@ -867,7 +944,7 @@ func (e *Engine) cmdWorkflowNext(ctx context.Context, args string) error {
 
 func (e *Engine) transition(ctx context.Context, marker specpkg.Marker, auto bool) {
 	host := e.host
-	e.announceTransition(marker)
+	e.announceTransition(ctx, marker)
 	err := e.transitionLocked(ctx, marker, auto)
 	if err != nil {
 		e.endTransition()
@@ -887,8 +964,9 @@ func (e *Engine) transitionState(marker specpkg.Marker) workflow.State {
 
 // announceTransition opens the handover gap for a stage marker so a front end
 // keeps its loading indicator alive until the next turn starts.
-func (e *Engine) announceTransition(marker specpkg.Marker) {
-	e.emitTransition(true, transitionLabel(marker.Stage, e.transitionState(marker)))
+func (e *Engine) announceTransition(ctx context.Context, marker specpkg.Marker) {
+	saved := e.transitionState(marker)
+	e.emitTransition(true, transitionLabel(marker.Stage, saved, e.recoveryProgressed(ctx, marker, saved)))
 }
 
 func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, auto bool) (err error) {
@@ -910,7 +988,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 	}
 	if saved.Jump != nil && workflow.ValidStage(*saved.Jump) {
 		host.Notify(specpkg.LevelInfo, fmt.Sprintf(NotifySwitchingFmt, workflow.Stages[*saved.Jump].Label))
-		_, err := e.startStage(ctx, specpkg.Marker{ID: marker.ID, Stage: *saved.Jump}, workflow.State{Paused: false, Recoveries: saved.Recoveries, NoFast: saved.NoFast || saved.FastTripped})
+		_, err := e.startStage(ctx, specpkg.Marker{ID: marker.ID, Stage: *saved.Jump}, workflow.State{Paused: false, Recoveries: saved.Recoveries, NoFast: saved.NoFast || saved.FastTripped, Trails: recoverTrails(saved.Trails)})
 		return err
 	}
 	if saved.Outcome == "" {
@@ -938,7 +1016,20 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		e.endTransition()
 		return e.haltWorkflow(marker, reason)
 	case specpkg.VerdictRevise:
-		if saved.Revises < specpkg.ReviseCap {
+		revised := false
+		reasonKey := progress.Key(progress.Normalize(reason))
+		handoffKey := progress.Key(output.Markdown)
+		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+			if slices.Contains(st.Trails[trailReviseReason], reasonKey) || slices.Contains(st.Trails[trailReviseHandoff], handoffKey) {
+				return
+			}
+			addTrail(st, trailReviseReason, reasonKey)
+			addTrail(st, trailReviseHandoff, handoffKey)
+			revised = true
+		}); err != nil {
+			return err
+		}
+		if revised {
 			return e.reviseStage(marker, reason)
 		}
 	case specpkg.VerdictRecover:
@@ -959,7 +1050,18 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		return err
 	}
 	recoveries := saved.Recoveries
-	step := runTransition(marker.Stage, saved, !auto && saved.Escalated)
+	progressed := true
+	if saved.Outcome == workflow.OutcomeBlocked {
+		tree := e.treeKey(ctx, marker.ID, nil)
+		updated, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+			progressed = addTrail(st, trailRecover, tree)
+		})
+		if err != nil {
+			return err
+		}
+		saved = updated
+	}
+	step := runTransition(marker.Stage, saved, progressed, !auto && saved.Escalated)
 	switch step.Kind {
 	case workflow.TransitionFinish:
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Completed = true; st.Escalated = false }); err != nil {
@@ -982,7 +1084,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		if saved.NoImplementer {
 			host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyNoImplementerFmt, path))
 		} else {
-			host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyEscalatedFmt, workflow.MaxRecoveries, path))
+			host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyEscalatedFmt, path))
 		}
 		return nil
 	case workflow.TransitionRecover:
@@ -990,10 +1092,10 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 			return err
 		}
 		host.Notify(specpkg.LevelInfo, fmt.Sprintf(NotifyRecoveryFmt, workflow.Stages[marker.Stage].Label, recoveries+1))
-		_, err := e.startStage(ctx, specpkg.Marker{ID: marker.ID, Stage: workflow.StageResearch}, workflow.State{Paused: saved.Paused, Recoveries: recoveries + 1, NoFast: saved.NoFast || (saved.Fast && saved.FastTripped)})
+		_, err := e.startStage(ctx, specpkg.Marker{ID: marker.ID, Stage: workflow.StageResearch}, workflow.State{Paused: saved.Paused, Recoveries: recoveries + 1, NoFast: saved.NoFast || (saved.Fast && saved.FastTripped), Trails: recoverTrails(saved.Trails)})
 		return err
 	default:
-		carry := workflow.State{Paused: saved.Paused, Recoveries: recoveries}
+		carry := workflow.State{Paused: saved.Paused, Recoveries: recoveries, Trails: recoverTrails(saved.Trails)}
 		if marker.Stage == workflow.StageResearch && saved.Outcome == workflow.OutcomeFast && step.Stage == workflow.StageExecute {
 			if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StagePlan), []byte(strings.TrimSpace(output.Markdown)+"\n"), 0o600); err != nil {
 				return err
@@ -1046,7 +1148,7 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (adap
 			return adapter.ToolResult{}, err
 		}
 		if saved.Outcome != "" {
-			e.emitTransition(true, transitionLabel(marker.Stage, saved))
+			e.emitTransition(true, transitionLabel(marker.Stage, saved, e.recoveryProgressed(ctx, marker, saved)))
 			e.setHandoffReady(session)
 			return reply(ReplyResumingNow, true)
 		}
@@ -1195,10 +1297,10 @@ type handoffParams struct {
 	Outcome  string `json:"outcome"`
 }
 
-const passReviewExhaustedFmt = "Review findings are still open and the implementation passes for this stage are used up. Answer each finding under ## " + evidence.DeviationsHeading + " and hand off with outcome done, or end Execute with outcome blocked and the evidence.\n\n%s"
+const passReviewExhaustedFmt = "Review findings are still open and the implementer stopped making progress in this stage. Answer each finding under ## " + evidence.DeviationsHeading + " and hand off with outcome done, or end Execute with outcome blocked and the evidence.\n\n%s"
 
 func implementExhausted(s workflow.State) bool {
-	return s.ImplementCalls >= workflow.MaxImplementCalls || s.ImplementFailures >= workflow.MaxImplementFailures
+	return s.Stalled != ""
 }
 
 func hasDeviations(markdown string) bool {
@@ -1240,7 +1342,6 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	if err != nil {
 		return adapter.ToolResult{}, err
 	}
-	attempt := saved.Attempt
 	outcome, ok := workflow.ParseOutcome(p.Outcome, e.stagePreset(marker).LenientArgs)
 	if !ok {
 		return adapter.ToolResult{}, errors.New(workflow.ErrOutcomeInvalid)
@@ -1256,10 +1357,8 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fast.ReturnLabel(saved)); problem != "" {
 		return adapter.ToolResult{}, errors.New(problem)
 	}
-	// Every refusal counts toward the cap, so a model that never writes a
-	// handoff the checks take still ends the stage.
 	refuse := func(problem string) (adapter.ToolResult, error) {
-		if e.bumpHandoffReject(marker, attempt) >= handoffRejectCap {
+		if e.refusedBefore(ctx, marker, problem) {
 			return adapter.ToolResult{}, ErrHandoffBudget
 		}
 		return adapter.ToolResult{Text: problem, IsError: true}, nil
@@ -1330,15 +1429,15 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	}
 	if len(violations) > 0 {
 		e.emit(EventOutputRejected, OutputRejectedData{Stage: stageName(marker.Stage), Violations: violationDetails(violations)})
-		attempt := e.bumpHandoffReject(marker, attempt)
-		if attempt >= handoffRejectCap {
+		text := e.rejectionText(marker, violations, outcome)
+		if e.refusedBefore(ctx, marker, text) {
 			return adapter.ToolResult{}, ErrHandoffBudget
 		}
-		return adapter.ToolResult{Text: e.rejectionText(marker, violations, attempt, outcome), IsError: true}, nil
+		return adapter.ToolResult{Text: text, IsError: true}, nil
 	}
-	e.clearHandoffRejects(marker, attempt)
 	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
 		st.Outcome = outcome
+		delete(st.Trails, trailHandoff)
 		if settleReview {
 			st.PassReviewPending = ""
 		}
@@ -1349,7 +1448,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage, onUpd
 	// The handoff ends this turn but the workflow keeps going, so open the
 	// handover gap before the turn settles.
 	saved.Outcome = outcome
-	e.emitTransition(true, transitionLabel(marker.Stage, saved))
+	e.emitTransition(true, transitionLabel(marker.Stage, saved, e.recoveryProgressed(ctx, marker, saved)))
 	e.recordMemoryObservation(marker, outcome, p.Markdown)
 	e.fast.Complete(marker, saved, outcome)
 	e.setHandoffReady(host.SessionID())
@@ -1467,9 +1566,6 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 	if params.RunID == "" {
 		return adapter.ToolResult{}, errors.New(ErrImplementerStage)
 	}
-	if w.deps.Loop != nil && w.deps.Loop.Exhausted(params.RunID) {
-		return adapter.ToolResult{Text: ReviewLoopStopText, IsError: true}, nil
-	}
 	run := store.RunDir(params.RunID)
 	cwdNote, err := store.ReadFile(filepath.Join(run, "cwd.txt"))
 	if err != nil {
@@ -1585,7 +1681,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 			if len(notes) > 0 {
 				details[detailNotesKey] = notes
 			}
-			reason := fmt.Sprintf(MaxTurnsAdviceFmt, toolloop.DefaultMaxTurns)
+			reason := MaxTurnsAdvice
 			if errors.Is(lastRunErr, toolloop.ErrNoSubmission) {
 				reason = UnsubmittedText
 			}

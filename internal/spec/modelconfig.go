@@ -41,7 +41,6 @@ const (
 
 	defaultFastYellowTokens = 32000
 	defaultFastRedTokens    = 64000
-	defaultFastYellowTurns  = 12
 )
 
 var (
@@ -162,7 +161,6 @@ func (c ModelConfig) FastBreakerConfig() FastBreaker {
 		RedStage:     FastStageDesign,
 		YellowTokens: defaultFastYellowTokens,
 		RedTokens:    defaultFastRedTokens,
-		YellowTurns:  defaultFastYellowTurns,
 	}
 	if c.FastBreaker != nil {
 		if c.FastBreaker.Mode != "" {
@@ -196,9 +194,6 @@ func (c ModelConfig) FastBreakerConfig() FastBreaker {
 	}
 	if out.RedTokens < out.YellowTokens {
 		out.RedTokens = out.YellowTokens
-	}
-	if out.SpendBudget == 0 {
-		out.SpendBudget = int64(out.YellowTokens) * int64(out.RedTurns)
 	}
 	return out
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/ignore"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -84,7 +85,6 @@ type Deps struct {
 	// Monitor shows the workers; the engine shares one between them.
 	Monitor  *worker.Monitor
 	LLM      *llm.Client
-	Loop     *ReviewLoop
 	Registry *agent.BackendRegistry
 	// Memory is the persistent memory store. Workers only ever read it: a
 	// delegated pass must never curate memory on its own.
@@ -117,6 +117,7 @@ type DiscoverWorker struct {
 	mu       sync.Mutex
 	awaiting map[spec.Role]bool
 	skipLedger
+	treeKey func(context.Context, string, string) string
 }
 
 func NewDiscoverWorker(deps Deps) *DiscoverWorker {
@@ -132,9 +133,6 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.rules == nil {
 		d.rules = rules.New(d.Runner)
-	}
-	if d.Loop == nil {
-		d.Loop = NewReviewLoop()
 	}
 	return d
 }
@@ -567,8 +565,8 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		code = 0
 	}
 	reviewStop := false
-	if workerRole == spec.Reviewer && stage == string(spec.Reviewer.Spec().Stage) && handoff != nil && params.Verify == nil {
-		reviewStop = w.deps.Loop.Record(runID, handoff.Outcome) > ReviewChangeLimit
+	if workerRole == spec.Reviewer && stage == string(spec.Reviewer.Spec().Stage) && handoff != nil && params.Verify == nil && handoff.Outcome == spec.OutcomeChanges {
+		reviewStop = w.recordReview(ctx, runID, stdout, diff)
 	}
 
 	details := map[string]any{"model": modelID, "exitCode": code}
@@ -663,6 +661,26 @@ type saveStagedOpts struct {
 	suffix     string
 }
 
+func (w *DiscoverWorker) recordReview(ctx context.Context, runID, report, diff string) bool {
+	if runID == "" {
+		return false
+	}
+	tree := progress.Key(diff)
+	if w.treeKey != nil {
+		tree = w.treeKey(ctx, runID, diff)
+	}
+	stop := false
+	_, err := w.deps.Store.UpdateState(runID, func(s *workflow.State) {
+		if !addTrail(s, "review", progress.Key("report", progress.Normalize(report))) {
+			stop = true
+		}
+		if !addTrail(s, "review", progress.Key("tree", tree)) {
+			stop = true
+		}
+	})
+	return err == nil && stop
+}
+
 func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, opts saveStagedOpts) (adapter.ToolResult, error) {
 	run := opts.run
 	if run == "" {
@@ -712,6 +730,7 @@ var (
 	spanRe       = regexp.MustCompile(`^([\w./+@-]+\.\w+):(\d+)-(\d+) `)
 	outlineRe    = regexp.MustCompile(`^([\w./+@-]+\.\w+)$`)
 	outlineRowRe = regexp.MustCompile(`^\s+L(\d+)-(\d+) `)
+	bodyRowRe    = regexp.MustCompile(`^(\d+)\t`)
 )
 
 func SourcePath(path string) bool {
@@ -1010,7 +1029,6 @@ func scoutLines(path string, data []byte, line, limit int) string {
 
 const (
 	scoutTimeout    = 10 * time.Minute
-	scoutMaxTurns   = 100
 	scoutFilesTool  = "scout_files"
 	scoutSearchTool = "scout_search"
 	scoutReadTool   = "scout_read"
@@ -1082,9 +1100,6 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 		Deadline:     scoutTimeout,
 		Metrics:      cfg.Metrics,
 	}
-	if loop.MaxTurns <= 0 {
-		loop.MaxTurns = scoutMaxTurns
-	}
 	output, err := worker.RunLoop(ctx, cfg.AgentLoop, params.Feed, loop)
 	if err != nil {
 		spanErr = err
@@ -1095,7 +1110,7 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 			result.Code = 0
 		}
 		if errors.Is(err, toolloop.ErrMaxTurns) {
-			result.Stderr = fmt.Sprintf(MaxTurnsAdviceFmt, loop.MaxTurns)
+			result.Stderr = MaxTurnsAdvice
 		}
 		return result, nil, nil
 	}
@@ -1196,21 +1211,26 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 // tools show: `path:start-end kind name`, or a `path` outline of `Lstart-end`
 // rows.
 func collectSpanEvidence(text string, evidence map[string]bool) {
-	outline := ""
+	outline, span := "", ""
 	for line := range strings.Lines(text) {
 		line = strings.TrimRight(line, "\r\n")
 		if groups := spanRe.FindStringSubmatch(line); groups != nil {
 			evidence[groups[1]+":"+groups[2]] = true
 			evidence[groups[1]+":"+groups[3]] = true
+			span, outline = groups[1], ""
 			continue
 		}
 		if groups := outlineRe.FindStringSubmatch(line); groups != nil {
-			outline = groups[1]
+			outline, span = groups[1], ""
 			continue
 		}
 		if groups := outlineRowRe.FindStringSubmatch(line); groups != nil && outline != "" {
 			evidence[outline+":"+groups[1]] = true
 			evidence[outline+":"+groups[2]] = true
+			continue
+		}
+		if groups := bodyRowRe.FindStringSubmatch(line); groups != nil && span != "" {
+			evidence[span+":"+groups[1]] = true
 		}
 	}
 }

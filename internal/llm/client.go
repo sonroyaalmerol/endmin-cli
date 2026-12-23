@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -37,6 +38,7 @@ const (
 	baseBackoff       = 250 * time.Millisecond
 	maxBackoff        = 8 * time.Second
 	maxRetryAfter     = 10 * time.Second
+	longReset         = time.Minute
 
 	CompletionTimeout = 10 * time.Minute
 )
@@ -115,7 +117,23 @@ func UsageExhaustedText(text string) bool {
 	return strings.Contains(text, "weekly usage limit") ||
 		strings.Contains(text, "daily usage limit") ||
 		strings.Contains(text, "monthly usage limit") ||
+		strings.Contains(text, "individual quota reached") ||
+		strings.Contains(text, "third-party quota reached") ||
 		strings.Contains(text, "insufficient_quota")
+}
+
+var resetsInRe = regexp.MustCompile(`(?i)\bresets? in ((?:\d+h)?(?:\d+m)?(?:\d+(?:\.\d+)?s)?)\b`)
+
+func ResetIn(text string) time.Duration {
+	match := resetsInRe.FindStringSubmatch(text)
+	if match == nil || match[1] == "" {
+		return 0
+	}
+	wait, err := time.ParseDuration(match[1])
+	if err != nil || wait < 0 {
+		return 0
+	}
+	return wait
 }
 
 func (e *HTTPError) Error() string {
@@ -526,6 +544,7 @@ func callRecord(req ChatRequest, response ChatResponse, started time.Time, ttft 
 func failedCallRecord(req ChatRequest, prepared preparedRequest, err error, started time.Time, ttft time.Duration) metrics.CallRecord {
 	record := callRecord(req, ChatResponse{}, started, ttft)
 	record.Error = err.Error()
+	record.StatusCode = httpStatus(err)
 	record.WastedTokens = record.PromptTokens + record.CompletionTokens
 	if record.WastedTokens == 0 && len(prepared.body) > 0 {
 		// The provider gave no usage before failing, so charge the request
@@ -603,6 +622,9 @@ func statusError(resp *http.Response, data []byte) (bool, time.Duration, error) 
 	case failure.UsageExhausted():
 		return false, 0, failure
 	case resp.StatusCode == http.StatusTooManyRequests:
+		if max(failure.RetryAfter, ResetIn(failure.Body)) > longReset {
+			return false, 0, failure
+		}
 		return true, delay, failure
 	case resp.StatusCode == http.StatusRequestTimeout, resp.StatusCode == http.StatusConflict, resp.StatusCode >= 500:
 		// A timeout or a conflict from a stateless inference endpoint means

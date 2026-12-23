@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -184,16 +183,16 @@ func TestGuardRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.WaitFor(t, 10*time.Second, func() bool {
-		return len(host.governanceNotices()) >= conversation.MaxGuardNotices && host.IsIdle()
-	}, "the governance notices and a settled run")
+		return len(host.governanceNotices()) >= 1 && host.IsIdle()
+	}, "the governance notice and a settled run")
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return errors > 0
 	}, "the guard stop error")
 	notices := host.governanceNotices()
-	if len(notices) != conversation.MaxGuardNotices {
-		t.Fatalf("governance notices = %d, want %d", len(notices), conversation.MaxGuardNotices)
+	if len(notices) != 1 {
+		t.Fatalf("governance notices = %d, want 1 before the repeated blocked call stops re-prompting", len(notices))
 	}
 	for _, notice := range notices {
 		if !strings.Contains(notice, "blocked by the coding workflow") {
@@ -201,8 +200,8 @@ func TestGuardRecovery(t *testing.T) {
 		}
 	}
 	prompts := testkit.PromptTexts(f.fake.Prompts())
-	if len(prompts) != conversation.MaxGuardNotices+1 {
-		t.Fatalf("prompts = %d, want %d", len(prompts), conversation.MaxGuardNotices+1)
+	if len(prompts) != 2 {
+		t.Fatalf("prompts = %d, want 2: the start prompt and one guard notice", len(prompts))
 	}
 	sent := host.lastSent()
 	for _, prompt := range prompts {

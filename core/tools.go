@@ -701,11 +701,21 @@ func (h *Host) toolHandler() mcp.Handler {
 	return toolbridge.NewGated(newBridgeHandler(h), h.toModel, h.callBudgetValue)
 }
 
-func (h *Host) fit(result mcp.Result) mcp.Result {
-	if len(result.Text) <= workflow.ReadMorePartBytes || h.profileFor(h.SessionID()) == nil {
+func (h *Host) fit(ctx context.Context, source string, result mcp.Result) mcp.Result {
+	if len(result.Text) <= workflow.ReadMorePartBytes {
 		return result
 	}
-	result.Text = h.pages.Keep(result.Text)
+	if h.profileFor(h.SessionID()) != nil {
+		result.Text = h.pages.Keep(result.Text)
+		return result
+	}
+	if len(result.Text) <= toolloop.MaxToolTextBytes {
+		return result
+	}
+	callCtx, cancel := context.WithTimeout(ctx, h.callBudgetValue())
+	defer cancel()
+	gated := h.toModel.ToModel(callCtx, modelio.Input{Source: source, Text: result.Text})
+	result.Text = spill.Clip(gated, toolloop.MaxToolTextBytes)
 	return result
 }
 
@@ -783,7 +793,9 @@ func (a bridgeHost) MemoryReminder(tool string, args json.RawMessage) string {
 	return a.h.memoryReminder(a.h.agentSession(), tool, args)
 }
 
-func (a bridgeHost) Fit(result mcp.Result) mcp.Result { return a.h.fit(result) }
+func (a bridgeHost) Fit(ctx context.Context, source string, result mcp.Result) mcp.Result {
+	return a.h.fit(ctx, source, result)
+}
 
 func (a bridgeHost) Describe() adapter.Description { return a.h.describe() }
 

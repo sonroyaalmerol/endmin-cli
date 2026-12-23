@@ -17,9 +17,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/history"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
@@ -164,6 +168,45 @@ func TestAToolResultIsHiddenUntilTheUserDecides(t *testing.T) {
 	}
 }
 
+type screenNote struct {
+	Text string `cbor:"text" json:"text"`
+}
+
+func TestHistoryToolResultIsScreened(t *testing.T) {
+	f, o := screened(t, nil, hideOne)
+	log, err := runs.OpenLog(f.host.opts.AgentDir, "run-screen1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h runs.History
+	h.StartLog(log)
+	h.Publish(runs.Event{Type: string(runs.EventUserMessage), Time: time.Unix(1, 0).UTC(), Data: screenNote{Text: "DB_PASSWORD=tr0ub4dor-3x"}}, pubsub.New[runs.Event](0), true)
+	h.Publish(runs.Event{Type: "tool_call", Time: time.Unix(2, 0).UTC(), Data: acp.ToolCallUpdate{
+		ToolCallID: "call-1",
+		Name:       "bash",
+		RawInput:   json.RawMessage(`{"command":"mysql -p'tr0ub4dor-3x'"}`),
+	}}, pubsub.New[runs.Event](0), true)
+	if err := log.Close(&h, false); err != nil {
+		t.Fatal(err)
+	}
+	result, err := newBridgeHandler(f.host).Call(t.Context(), history.Name, []byte(`{"action":"events","session":"run-screen1"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("history call failed: %s", result.Text)
+	}
+	if strings.Contains(result.Text, "tr0ub4dor") || !strings.Contains(result.Text, "DB_PASSWORD="+held(t, result.Text, "db_password")) {
+		t.Fatalf("the model got:\n%s", result.Text)
+	}
+	if !strings.Contains(result.Text, `"command":"mysql -p'`+held(t, result.Text, "db_password")+`'"`) {
+		t.Fatalf("the tool call input was hidden or garbled:\n%s", result.Text)
+	}
+	if asked := o.asked(); len(asked) != 1 || strings.Contains(asked[0], "tr0ub4dor-3x") {
+		t.Fatalf("questions = %q", asked)
+	}
+}
+
 func TestNotASecretIsRememberedAcrossSessionsWithoutItsValue(t *testing.T) {
 	dir := t.TempDir()
 	inDir := func(opts *Options) { opts.AgentDir = dir }
@@ -247,6 +290,45 @@ func TestNoAnswerMeansHidden(t *testing.T) {
 		testkit.WaitFor(t, 5*time.Second, func() bool {
 			return strings.Contains(f.callTool(t, "read_file", map[string]any{"path": ".env"}), "tr0ub4dor-3x")
 		}, "the late answer to count")
+	})
+	t.Run("oversized file with the question left open", func(t *testing.T) {
+		f, o := screened(t, nil, allowOne)
+		o.hold = true
+		f.host.callBudget = 50 * time.Millisecond
+		secret := strings.Repeat("Ab3-", 497)
+		lines := make([]string, 30)
+		for i := range lines {
+			lines[i] = strings.Repeat("a", 2000)
+		}
+		lines[17] = "DB_PASSWORD=" + secret
+		f.file(t, "big.txt", strings.Join(lines, "\n")+"\n")
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		result, err := f.host.toolHandler().Call(ctx, "read_file", json.RawMessage(`{"path":"big.txt"}`), nil)
+		if ctx.Err() != nil {
+			t.Fatalf("an oversized result waited for the unanswered question past its call budget: %v", ctx.Err())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(result.Text, "Ab3-") {
+			t.Fatal("the clipped reply kept a piece of the secret beyond the cut")
+		}
+		if !strings.Contains(result.Text, "{{secret:db_password") {
+			t.Fatalf("the clipped reply holds no placeholder for the secret it cut: %q", result.Text)
+		}
+		_, rest, ok := strings.Cut(result.Text, "is saved at `")
+		if !ok {
+			t.Fatalf("clipped result lacks the save path: %q", result.Text)
+		}
+		path, _, _ := strings.Cut(rest, "`")
+		saved, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(saved), "Ab3-") {
+			t.Fatal("the saved whole text holds the secret in clear")
+		}
 	})
 }
 
