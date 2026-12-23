@@ -14,6 +14,8 @@ import (
 	"io/fs"
 	"sync"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
 
@@ -138,7 +140,8 @@ type Deps struct {
 	// AgentLoop runs a loop on a model that comes as an agent process.
 	AgentLoop AgentLoop
 	// Metrics receives token, tool and failover events; nil discards them.
-	Metrics metrics.Recorder
+	Metrics        metrics.Recorder
+	TracerProvider trace.TracerProvider
 	// Previews shows the user what is built; nil outside a daemon.
 	Previews preview.ForRun
 	// GitHub is GitHub as the user; nil outside a daemon.

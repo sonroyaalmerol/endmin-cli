@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -158,7 +159,9 @@ func (d *Driver) Describe() adapter.Description {
 	return description
 }
 
-func (d *Driver) Start(ctx context.Context, brief adapter.Brief) error {
+func (d *Driver) Start(ctx context.Context, brief adapter.Brief) (err error) {
+	ctx, span := otelmetrics.StartStageSpan(ctx, d.deps.TracerProvider, d.m.Name, methodStart, "external")
+	defer func() { otelmetrics.EndSpan(span, err) }()
 	payload, err := json.Marshal(briefPayloadOf(brief))
 	if err != nil {
 		return err
@@ -195,7 +198,9 @@ func (d *Driver) Suspend(ctx context.Context, call adapter.Call) (string, error)
 	return response.Checkpoint, nil
 }
 
-func (d *Driver) Resume(ctx context.Context, ret adapter.Return) error {
+func (d *Driver) Resume(ctx context.Context, ret adapter.Return) (err error) {
+	ctx, span := otelmetrics.StartStageSpan(ctx, d.deps.TracerProvider, d.m.Name, methodResume, "external")
+	defer func() { otelmetrics.EndSpan(span, err) }()
 	payload, err := json.Marshal(returnPayloadOf(ret))
 	if err != nil {
 		return err

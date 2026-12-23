@@ -17,11 +17,14 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -61,8 +64,9 @@ type Config struct {
 	MaxTurns  int
 	Deadline  time.Duration
 	// Metrics receives failover, compaction and tool events; nil discards them.
-	Metrics   metrics.Recorder
-	OnAccount func(provider, from, to, reason string)
+	Metrics        metrics.Recorder
+	TracerProvider trace.TracerProvider
+	OnAccount      func(provider, from, to, reason string)
 }
 
 // Chain are the models that can be workers in role's pool, or in the first
@@ -109,6 +113,9 @@ func canWork(models spec.ModelConfig, key string) bool {
 // it. When a model fails in a way another could avoid, such as a quota, the
 // next one of the pool starts over.
 func Run(ctx context.Context, cfg Config, task string, update adapter.Update) (output spec.StageOutput, model string, err error) {
+	ctx, span := otelmetrics.StartStageSpan(ctx, cfg.TracerProvider, "", string(cfg.Stage), cfg.Role.String())
+	defer func() { otelmetrics.EndSpan(span, err) }()
+	cfg.Metrics = otelmetrics.WrapRecorder(cfg.Metrics, cfg.TracerProvider)
 	if len(cfg.Models) == 0 || cfg.Client == nil {
 		return output, "", ErrNoWorker
 	}

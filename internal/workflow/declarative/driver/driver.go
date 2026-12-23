@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
+	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -421,13 +422,19 @@ func (d *DeclarativeDriver) evaluateSwitch(step *declspec.Step) (string, bool, e
 	return target, end, nil
 }
 
-func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, timeout time.Duration) error {
+func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, timeout time.Duration) (err error) {
 	text, err := d.buildPrompt(step)
 	if err != nil {
 		return err
 	}
+	role, ok := corespec.ParseRole(step.Call.With.Role)
+	if !ok {
+		role = corespec.Orchestrator
+	}
 	var out StepOutput
 	if d.opts.stepRunner != nil {
+		ctx, span := otelmetrics.StartStageSpan(ctx, d.deps.TracerProvider, d.m.Document.Name, step.Name, string(role))
+		defer func() { otelmetrics.EndSpan(span, err) }()
 		req := StepRequest{
 			Step:      step,
 			Prompt:    text,
@@ -440,7 +447,7 @@ func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, ti
 		}
 		out, err = d.opts.stepRunner(ctx, req)
 	} else {
-		out, err = d.runStage(ctx, step, text, timeout)
+		out, err = d.runStage(ctx, step, role, text, timeout)
 	}
 	if err != nil {
 		return err
@@ -482,12 +489,10 @@ func exportValue(report, outcome string) string {
 	return outcome
 }
 
-func (d *DeclarativeDriver) runStage(ctx context.Context, step *declspec.Step, text string, timeout time.Duration) (StepOutput, error) {
+func (d *DeclarativeDriver) runStage(ctx context.Context, step *declspec.Step, role corespec.Role, text string, timeout time.Duration) (result StepOutput, err error) {
 	models := d.deps.ModelConfig()
-	role, ok := corespec.ParseRole(step.Call.With.Role)
-	if !ok {
-		role = corespec.Orchestrator
-	}
+	ctx, span := otelmetrics.StartStageSpan(ctx, d.deps.TracerProvider, d.m.Document.Name, step.Name, string(role))
+	defer func() { otelmetrics.EndSpan(span, err) }()
 	var current *corespec.Current
 	if d.deps.Host != nil {
 		current = d.deps.Host.Current()
@@ -496,8 +501,9 @@ func (d *DeclarativeDriver) runStage(ctx context.Context, step *declspec.Step, t
 	if len(chain) == 0 {
 		return StepOutput{}, fmt.Errorf(errPrefix+"no model configured for role %q", role)
 	}
+	recorder := otelmetrics.WrapRecorder(d.deps.Metrics, d.deps.TracerProvider)
 	client := llm.NewClient(models, llm.KeyResolver{Providers: models.Providers, AgentDir: d.deps.AgentDir, Secrets: d.deps.Secrets}, d.deps.Doer, d.deps.ToModel)
-	client.Metrics = d.deps.Metrics
+	client.Metrics = recorder
 	if source, ok := d.deps.Secrets.(llm.AccountSource); ok {
 		client.Accounts = source
 	}
@@ -518,20 +524,21 @@ func (d *DeclarativeDriver) runStage(ctx context.Context, step *declspec.Step, t
 		}
 	}
 	output, _, err := worker.Run(ctx, worker.Config{
-		Role:         role,
-		Models:       chain,
-		Client:       client,
-		AgentLoop:    d.deps.AgentLoop,
-		Monitor:      worker.NewMonitor(nil, d.deps.AgentDir),
-		SystemPrompt: stagePrompt.Text(),
-		Tools:        externalTools,
-		Builtins:     builtins,
-		Stage:        corespec.StageBrief,
-		Workspace:    d.workspace(),
-		Env:          d.deps.Env,
-		Watch:        d.deps.Watch,
-		Deadline:     timeout,
-		Metrics:      d.deps.Metrics,
+		Role:           role,
+		Models:         chain,
+		Client:         client,
+		AgentLoop:      d.deps.AgentLoop,
+		Monitor:        worker.NewMonitor(nil, d.deps.AgentDir),
+		SystemPrompt:   stagePrompt.Text(),
+		Tools:          externalTools,
+		Builtins:       builtins,
+		Stage:          corespec.StageBrief,
+		Workspace:      d.workspace(),
+		Env:            d.deps.Env,
+		Watch:          d.deps.Watch,
+		Deadline:       timeout,
+		Metrics:        recorder,
+		TracerProvider: d.deps.TracerProvider,
 	}, text, nil)
 	if err != nil {
 		return StepOutput{}, err

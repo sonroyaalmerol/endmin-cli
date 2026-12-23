@@ -2022,8 +2022,8 @@ do:
 	if got := strings.Join(gotBuiltins, ","); got != "read_file" {
 		t.Fatalf("loop Builtins = %q; want read_file only", got)
 	}
-	if len(gotTools) != 1 || gotTools[0].Name != "mcp:mock:echo" {
-		t.Fatalf("loop Tools = %+v; want only mcp:mock:echo", gotTools)
+	if len(gotTools) != 1 || gotTools[0].Name != "mcp__mock__echo" {
+		t.Fatalf("loop Tools = %+v; want only provider-safe mcp__mock__echo", gotTools)
 	}
 	if gotTools[0].Description != "Echo arguments" {
 		t.Fatalf("tool description = %q; want Echo arguments", gotTools[0].Description)
@@ -2126,8 +2126,8 @@ do:
 	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if len(gotTools) != 1 || gotTools[0].Name != "mcp:mock:echo" {
-		t.Fatalf("loop Tools = %+v; want mcp:mock:echo before closing", gotTools)
+	if len(gotTools) != 1 || gotTools[0].Name != "mcp__mock__echo" {
+		t.Fatalf("loop Tools = %+v; want provider-safe mcp__mock__echo before closing", gotTools)
 	}
 	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
 		t.Fatalf("finished = %+v; want one done finish", finished)

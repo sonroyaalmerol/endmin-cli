@@ -56,8 +56,18 @@ func StartStageSpan(ctx context.Context, tp trace.TracerProvider, workflowType, 
 	))
 }
 
+func EndSpan(span trace.Span, err error) {
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
+	span.End()
+}
+
 func WrapRecorder(base metrics.Recorder, tp trace.TracerProvider) metrics.Recorder {
 	if IsNoop(tp) {
+		return base
+	}
+	if existing, ok := base.(spanRecorder); ok && existing.tp == tp {
 		return base
 	}
 	return spanRecorder{base: metrics.OrNop(base), tp: tp}

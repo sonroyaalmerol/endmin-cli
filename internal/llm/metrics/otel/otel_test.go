@@ -330,6 +330,19 @@ func TestWrapRecorderForwardsEveryRecordToBase(t *testing.T) {
 	}
 }
 
+func TestWrapRecorderDoesNotNestSameTracerProvider(t *testing.T) {
+	tp, exporter := newTestTracerProvider(t)
+	first := WrapRecorder(metrics.Nop(), tp)
+	second := WrapRecorder(first, tp)
+	if second != first {
+		t.Fatalf("WrapRecorder(WrapRecorder(base)) = %T, want the existing recorder so nested wiring emits one span", second)
+	}
+	second.RecordCall(context.Background(), metrics.CallRecord{RequestModel: "m"})
+	if got := len(exporter.GetSpans()); got != 1 {
+		t.Fatalf("spans = %d, want 1 from nested WrapRecorder calls with the same provider", got)
+	}
+}
+
 func TestWrapRecorderReturnsBaseWhenNoTracerProviderConfigured(t *testing.T) {
 	base := &stubRecorder{}
 	for _, tp := range []trace.TracerProvider{nil, noop.NewTracerProvider()} {
@@ -415,7 +428,7 @@ func TestSetupExportsSpansToOTLPEndpoint(t *testing.T) {
 	if IsNoop(tp) {
 		t.Fatalf("Setup() provider = %T, want a live provider when an OTLP endpoint is configured", tp)
 	}
-	_, span := tracer(tp).Start(context.Background(), "setup.endpoint.span")
+	_, span := tp.Tracer("setup-test").Start(context.Background(), "setup.endpoint.span")
 	span.End()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -453,7 +466,7 @@ func TestSetupExportsSpansToTracesEndpoint(t *testing.T) {
 	if IsNoop(tp) {
 		t.Fatalf("Setup() provider = %T, want a live provider when a traces endpoint is configured", tp)
 	}
-	_, span := tracer(tp).Start(context.Background(), "setup.traces.span")
+	_, span := tp.Tracer("setup-test").Start(context.Background(), "setup.traces.span")
 	span.End()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -75,15 +75,16 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 		workspace = deps.Host.Cwd()
 	}
 	base := worker.Config{
-		AgentLoop: deps.AgentLoop,
-		Monitor:   monitor,
-		Ledger:    failover.NewLedger(nil),
-		Stage:     spec.StageOperate,
-		Workspace: workspace,
-		MaxTurns:  workerMaxTurns,
-		Deadline:  workerDeadline,
-		Metrics:   deps.Metrics,
-		OnAccount: deps.OnAccount,
+		AgentLoop:      deps.AgentLoop,
+		Monitor:        monitor,
+		Ledger:         failover.NewLedger(nil),
+		Stage:          spec.StageOperate,
+		Workspace:      workspace,
+		MaxTurns:       workerMaxTurns,
+		Deadline:       workerDeadline,
+		Metrics:        deps.Metrics,
+		TracerProvider: deps.TracerProvider,
+		OnAccount:      deps.OnAccount,
 	}
 	if deps.Registry != nil {
 		base.Runnable = deps.Registry.Runnable
