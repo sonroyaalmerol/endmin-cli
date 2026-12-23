@@ -40,6 +40,7 @@ type DB struct {
 	live      int64
 	index     map[string]map[string]entry
 	closed    bool
+	readOnly  bool
 }
 
 func Open(path string) (*DB, error) {
@@ -63,33 +64,54 @@ func Open(path string) (*DB, error) {
 	return db, nil
 }
 
+func OpenReadOnly(path string) (*DB, error) {
+	file, err := openDBFileReadOnly(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	db := &DB{path: path, file: file, ident: info, index: make(map[string]map[string]entry), readOnly: true}
+	committed, err := db.scanRecords(file, 0, info.Size())
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	db.committed = committed
+	db.size = committed
+	return db, nil
+}
+
 func (db *DB) View(fn func(*Tx) error) error {
 	db.mu.RLock()
 	if db.closed {
 		db.mu.RUnlock()
 		return ErrClosed
 	}
-	fresh, err := db.fresh()
-	if err != nil {
-		db.mu.RUnlock()
-		return err
-	}
-	if !fresh {
-		db.mu.RUnlock()
-		db.mu.Lock()
-		err = db.refreshLocked()
-		db.mu.Unlock()
+	if !db.readOnly {
+		fresh, err := db.fresh()
 		if err != nil {
+			db.mu.RUnlock()
 			return err
 		}
-		db.mu.RLock()
-		if db.closed {
+		if !fresh {
 			db.mu.RUnlock()
-			return ErrClosed
+			db.mu.Lock()
+			err = db.refreshLocked()
+			db.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			db.mu.RLock()
+			if db.closed {
+				db.mu.RUnlock()
+				return ErrClosed
+			}
 		}
 	}
 	tx := &Tx{db: db}
-	err = fn(tx)
+	err := fn(tx)
 	db.mu.RUnlock()
 	if tx.err != nil {
 		return tx.err
@@ -102,6 +124,9 @@ func (db *DB) Update(fn func(*Tx) error) (err error) {
 	defer db.mu.Unlock()
 	if db.closed {
 		return ErrClosed
+	}
+	if db.readOnly {
+		return ErrReadOnly
 	}
 	unlock, err := fileio.Lock(db.path + ".lock")
 	if err != nil {
@@ -268,6 +293,9 @@ func (db *DB) Compact() (err error) {
 	if db.closed {
 		return ErrClosed
 	}
+	if db.readOnly {
+		return ErrReadOnly
+	}
 	unlock, err := fileio.Lock(db.path + ".lock")
 	if err != nil {
 		return err
@@ -287,6 +315,9 @@ func (db *DB) DropBuckets(names ...string) (err error) {
 	defer db.mu.Unlock()
 	if db.closed {
 		return ErrClosed
+	}
+	if db.readOnly {
+		return ErrReadOnly
 	}
 	unlock, err := fileio.Lock(db.path + ".lock")
 	if err != nil {

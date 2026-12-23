@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -294,6 +295,77 @@ func TestConcurrentHandlesReadWrite(t *testing.T) {
 	reopened := open(t, path)
 	if got := snapshot(t, reopened, "c"); got["n"] != want {
 		t.Fatalf("reopened counter = %q, want %q", got["n"], want)
+	}
+}
+
+func TestOpenReadOnlyReadsWithoutWriting(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "store.db")
+	db, err := kv.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, db, "b", "k", "v")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entriesBefore, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOnly, err := kv.OpenReadOnly(path)
+	if err != nil {
+		t.Fatalf("OpenReadOnly: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := readOnly.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	})
+	if got := snapshot(t, readOnly, "b"); got["k"] != "v" {
+		t.Fatalf("read-only snapshot = %v, want v", got)
+	}
+	if err := readOnly.Update(func(*kv.Tx) error { return nil }); !errors.Is(err, kv.ErrReadOnly) {
+		t.Fatalf("Update error = %v, want ErrReadOnly", err)
+	}
+	if err := readOnly.Compact(); !errors.Is(err, kv.ErrReadOnly) {
+		t.Fatalf("Compact error = %v, want ErrReadOnly", err)
+	}
+	if err := readOnly.DropBuckets("b"); !errors.Is(err, kv.ErrReadOnly) {
+		t.Fatalf("DropBuckets error = %v, want ErrReadOnly", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("OpenReadOnly changed the database file")
+	}
+	entriesAfter, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entriesAfter) != len(entriesBefore) {
+		t.Fatalf("OpenReadOnly left %d files, want %d", len(entriesAfter), len(entriesBefore))
+	}
+}
+
+func TestOpenReadOnlyMissingStoreCreatesNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "missing.db")
+	if _, err := kv.OpenReadOnly(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("OpenReadOnly error = %v, want ErrNotExist", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("OpenReadOnly created %v", entries)
 	}
 }
 

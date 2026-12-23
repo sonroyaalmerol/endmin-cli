@@ -166,6 +166,99 @@ func TestAnIdleRunIsCompressedAndStillReadsAndGoesOn(t *testing.T) {
 	}
 }
 
+func TestReadEventsReadOnlyReadsPackedEventsWithoutUnpacking(t *testing.T) {
+	dir := t.TempDir()
+	log, err := OpenLogAt(dir, "r", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h History
+	h.StartLog(log)
+	h.Publish(chunkEvent("Hello"), pubsub.New[Event](0), true)
+	if err := log.Close(&h, false); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(dir, eventsFile)
+	if _, err := storage.Compress(plain, nil); err != nil {
+		t.Fatal(err)
+	}
+	var got []Event
+	if err := ReadEventsReadOnly(dir, func(event Event) { got = append(got, event) }); err != nil {
+		t.Fatalf("ReadEventsReadOnly: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("read %d events, want 1", len(got))
+	}
+	if text, ok := dataAs[agent.TextChunk](got[0]); !ok || text.Content.Text != "Hello" {
+		t.Fatalf("read event data = %#v, want Hello", got[0].Data)
+	}
+	if _, err := os.Stat(plain); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ReadEventsReadOnly unpacked the packed events: %v", err)
+	}
+	if _, err := os.Stat(plain + storage.Suffix); err != nil {
+		t.Fatalf("the packed events are gone: %v", err)
+	}
+}
+
+func TestReadEventsReadOnlyReadsPlainEventsAfterConcurrentUnpack(t *testing.T) {
+	source := t.TempDir()
+	log, err := OpenLogAt(source, "r", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h History
+	h.StartLog(log)
+	h.Publish(chunkEvent("Hello"), pubsub.New[Event](0), true)
+	if err := log.Close(&h, false); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := os.ReadFile(filepath.Join(source, eventsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	plain := filepath.Join(dir, eventsFile)
+	calls := 0
+	open := func(name string) (*os.File, error) {
+		calls++
+		if calls == 1 {
+			if err := os.WriteFile(name, encoded, 0o600); err != nil {
+				return nil, err
+			}
+			return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrNotExist}
+		}
+		return os.Open(name)
+	}
+	var got []Event
+	if err := readEventsReadOnly(plain, open, func(event Event) { got = append(got, event) }); err != nil {
+		t.Fatalf("readEventsReadOnly: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("opened the plain events %d times, want 2", calls)
+	}
+	if len(got) != 1 {
+		t.Fatalf("read %d events, want 1", len(got))
+	}
+	if text, ok := dataAs[agent.TextChunk](got[0]); !ok || text.Content.Text != "Hello" {
+		t.Fatalf("read event data = %#v, want Hello", got[0].Data)
+	}
+}
+
+func TestReadEventsReadOnlyOnAMissingRunReadsNothing(t *testing.T) {
+	dir := t.TempDir()
+	seen := 0
+	if err := ReadEventsReadOnly(dir, func(Event) { seen++ }); err != nil || seen != 0 {
+		t.Fatalf("ReadEventsReadOnly = %d events, %v, want none", seen, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("ReadEventsReadOnly created %v", entries)
+	}
+}
+
 func TestClosingARunLogTwiceIsSafe(t *testing.T) {
 	log, err := OpenLog(t.TempDir(), "idle", nil)
 	if err != nil {

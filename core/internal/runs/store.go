@@ -285,6 +285,39 @@ func ReadEventsWith(dir string, observe func(Event)) (HistoryRead, error) {
 	return out, err
 }
 
+func ReadEventsReadOnly(dir string, observe func(Event)) error {
+	return readEventsReadOnly(filepath.Join(dir, eventsFile), os.Open, observe)
+}
+
+func readEventsReadOnly(plain string, open func(string) (*os.File, error), observe func(Event)) (err error) {
+	file, err := open(plain)
+	if err == nil {
+		defer func() { err = errors.Join(err, file.Close()) }()
+		return decodeEvents(file, observe)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	packed, err := storage.Open(plain + storage.Suffix)
+	if errors.Is(err, os.ErrNotExist) {
+		var retry *os.File
+		retry, err = open(plain)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, retry.Close()) }()
+		return decodeEvents(retry, observe)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, packed.Close()) }()
+	return decodeEvents(packed, observe)
+}
+
 // readEvents decodes the first size bytes of a run's events. A torn last
 // event, cut by a crash mid-write, ends them.
 func readEvents(dir string, size int64, each func(Event)) (err error) {
@@ -296,7 +329,11 @@ func readEvents(dir string, size int64, each func(Event)) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	dec := cbor.NewDecoder(bufio.NewReader(io.LimitReader(file, size)))
+	return decodeEvents(io.LimitReader(file, size), each)
+}
+
+func decodeEvents(r io.Reader, each func(Event)) error {
+	dec := cbor.NewDecoder(bufio.NewReader(r))
 	for {
 		var kept storedEvent
 		if err := dec.Decode(&kept); err != nil {

@@ -11,6 +11,10 @@ func openDBFile(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 }
 
+func openDBFileReadOnly(path string) (*os.File, error) {
+	return os.Open(path)
+}
+
 // installFile replaces the database file with the freshly built tmp file. A
 // rename is atomic on POSIX and open handles keep pointing at the old inode, so
 // readers never observe a partial file.
