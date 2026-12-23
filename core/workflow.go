@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/away"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/guide"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/harness"
@@ -45,6 +47,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
@@ -208,7 +211,8 @@ type Options struct {
 	WorkflowType string
 	// Metrics collects token, cost and runtime telemetry; nil lets the host
 	// create one backed by its own run store.
-	Metrics *metrics.Collector
+	Metrics        *metrics.Collector
+	TracerProvider trace.TracerProvider
 	// Pricing prices model calls when the host creates its own collector.
 	Pricing spec.ModelInfoer
 	// Replay is everything the run published, for a session that carries a
@@ -295,10 +299,11 @@ type Host struct {
 	opts  Options
 	log   *slog.Logger
 
-	metrics       *metrics.Collector
-	metricsStore  endminworkflow.Store
-	metricsOpened bool
-	insights      *telemetry.Insights
+	metrics        *metrics.Collector
+	metricsStore   endminworkflow.Store
+	metricsOpened  bool
+	tracerProvider trace.TracerProvider
+	insights       *telemetry.Insights
 
 	// dirsMu guards the directories and workspace tools, which follow the
 	// add_dirs and shell guard settings; see workspaceSets.
@@ -476,21 +481,22 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		opts.BridgeCommand.Args = []string{BridgeSubcommand}
 	}
 	host := &Host{
-		runtimes:   make(map[string]*hostRuntime, 2),
-		opts:       opts,
-		log:        opts.Logger,
-		driver:     &routing.Driver{},
-		background: toolloop.NewBackground(),
-		agentRoot:  fspath.ResolveLenient(agentDir),
-		driverDone: make(chan struct{}),
-		queue:      conversation.NewRunQueue(isCommandText, steerMode, followMode, conversation.LiveModes(opts.QueueModes)),
-		sess:       &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, effortNow: opts.EffortNow, pin: opts.Pin},
-		tools:      &toolState{},
-		ui:         &uiWaiters{wait: map[string]chan uiAnswer{}},
-		perms:      &permSeen{callIDs: map[string]struct{}{}},
-		ledger:     failover.NewLedger(nil),
-		now:        time.Now,
-		accounts:   maps.Clone(opts.Accounts),
+		runtimes:       make(map[string]*hostRuntime, 2),
+		opts:           opts,
+		log:            opts.Logger,
+		driver:         &routing.Driver{},
+		background:     toolloop.NewBackground(),
+		agentRoot:      fspath.ResolveLenient(agentDir),
+		driverDone:     make(chan struct{}),
+		queue:          conversation.NewRunQueue(isCommandText, steerMode, followMode, conversation.LiveModes(opts.QueueModes)),
+		sess:           &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, effortNow: opts.EffortNow, pin: opts.Pin},
+		tools:          &toolState{},
+		ui:             &uiWaiters{wait: map[string]chan uiAnswer{}},
+		perms:          &permSeen{callIDs: map[string]struct{}{}},
+		ledger:         failover.NewLedger(nil),
+		now:            time.Now,
+		accounts:       maps.Clone(opts.Accounts),
+		tracerProvider: opts.TracerProvider,
 	}
 	host.changes = undo.NewChangeLog(undoAdapter{h: host})
 	host.learner = learning.NewMemory(learningAdapter{h: host})
@@ -1039,6 +1045,10 @@ func (h *Host) Metrics() *metrics.Collector {
 		return nil
 	}
 	return h.metrics
+}
+
+func (h *Host) recorder() metrics.Recorder {
+	return otelmetrics.WrapRecorder(h.metrics, h.tracerProvider)
 }
 
 // openMemory opens the persistent user and repo memory store under the agent
@@ -2130,7 +2140,7 @@ func (h *Host) apiSession() bool {
 
 func (h *Host) recordUsage(usage acp.UsageUpdate) {
 	ctx := metrics.WithScope(h.metricsCtx(h.driverCtx), metrics.CallScope{Operation: "chat"})
-	h.metrics.RecordCall(ctx, h.usageCallRecord(h.sess.desiredModel(), usage))
+	h.recorder().RecordCall(ctx, h.usageCallRecord(h.sess.desiredModel(), usage))
 }
 
 type turnUsage struct {
@@ -2158,7 +2168,7 @@ func (h *Host) recordTurnUsage(usage acp.PromptUsage, turn turnUsage) {
 	ctx := metrics.WithScope(h.metricsCtx(h.driverCtx), metrics.CallScope{Operation: "chat"})
 	provider, id := h.model()
 	if record, ok := turnCallRecord(provider, id, usage, turn); ok {
-		h.metrics.RecordCall(ctx, record)
+		h.recorder().RecordCall(ctx, record)
 	}
 }
 
@@ -2611,7 +2621,7 @@ func (a insightsHost) Registry() *agent.BackendRegistry { return a.h.opts.Regist
 
 func (a insightsHost) APISession() bool { return a.h.apiSession() }
 
-func (a insightsHost) Recorder() telemetry.Recorder { return a.h.metrics }
+func (a insightsHost) Recorder() telemetry.Recorder { return a.h.recorder() }
 
 func (a insightsHost) BridgeTools() policy.Tools { return bridgeToolCatalog() }
 

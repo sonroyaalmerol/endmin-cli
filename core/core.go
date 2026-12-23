@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	leasetools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/leases"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
@@ -36,6 +38,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -147,9 +150,11 @@ type Core struct {
 	// after every turn does not run the provider's usage command each time.
 	quotaCache quota.Cache
 
-	metrics       *metrics.Collector
-	metricsStore  endminworkflow.Store
-	metricsOpened bool
+	metrics        *metrics.Collector
+	metricsStore   endminworkflow.Store
+	metricsOpened  bool
+	tracerProvider trace.TracerProvider
+	shutdownTracer func(context.Context) error
 }
 
 type Quota = quota.Quota
@@ -274,6 +279,7 @@ type Run struct {
 	info         RunInfo
 	title        string
 	history      runs.History
+	span         trace.Span
 
 	wg sync.WaitGroup
 
@@ -339,10 +345,21 @@ func New(opts ...Option) (*Core, error) {
 			cfg.logger.Info("settings: migrated default.model into roles.primary", "model", model)
 		}
 	}
+	var shutdownTracer func(context.Context) error
+	if cfg.tracerProvider == nil {
+		tp, shutdown, err := otelmetrics.Setup(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		cfg.tracerProvider = tp
+		shutdownTracer = shutdown
+	}
 	c := &Core{
-		opts:    cfg,
-		runs:    make(map[string]*Run),
-		notices: pubsub.New[RunNotice](0),
+		opts:           cfg,
+		runs:           make(map[string]*Run),
+		notices:        pubsub.New[RunNotice](0),
+		tracerProvider: cfg.tracerProvider,
+		shutdownTracer: shutdownTracer,
 	}
 	if cfg.metrics != nil {
 		c.metrics = cfg.metrics
@@ -455,6 +472,8 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		run.title = restore.meta.Title
 		run.history.Seed(restore.history)
 	}
+	runCtx, runSpan := otelmetrics.StartRunSpan(runCtx, c.tracerProvider, run.id, defaults.workflowType)
+	run.span = runSpan
 	cleanup := func(cause error) error {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer cancel()
@@ -501,36 +520,37 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		}
 	})
 	hostOpts := Options{
-		AgentDir:      c.opts.agentDir,
-		Cwd:           cwd,
-		AddDirs:       ownDirs,
-		AddDirsNow:    c.settingDirs,
-		Model:         run.model,
-		Pin:           task.Pin,
-		Effort:        run.effort,
-		QueueModes:    c.queueModes,
-		EffortNow:     c.defaultEffort,
-		BridgeCommand: c.opts.bridge,
-		Logger:        c.opts.logger,
-		Events:        run.workflowEvent,
-		Policies:      c.policies(),
-		Runner:        c.runner(),
-		Env:           c.env(),
-		Doer:          c.opts.doer,
-		Resume:        fromResume(task.Resume),
-		Models:        c.mergeExtraProviders(cfg),
-		Runtimes:      rm,
-		Registry:      reg,
-		WorkflowType:  defaults.workflowType,
-		TypeChosen:    task.WorkflowType != "",
-		HasUI:         task.Interactive,
-		AwayRisk:      c.awayRisk,
-		Setting:       c.setting,
-		NoInstalls:    c.opts.noInstalls,
-		ToModel:       c.opts.toModel,
-		Metrics:       c.metrics,
-		Pricing:       c.opts.pricing,
-		Replay:        run.history.Replay,
+		AgentDir:       c.opts.agentDir,
+		Cwd:            cwd,
+		AddDirs:        ownDirs,
+		AddDirsNow:     c.settingDirs,
+		Model:          run.model,
+		Pin:            task.Pin,
+		Effort:         run.effort,
+		QueueModes:     c.queueModes,
+		EffortNow:      c.defaultEffort,
+		BridgeCommand:  c.opts.bridge,
+		Logger:         c.opts.logger,
+		Events:         run.workflowEvent,
+		Policies:       c.policies(),
+		Runner:         c.runner(),
+		Env:            c.env(),
+		Doer:           c.opts.doer,
+		Resume:         fromResume(task.Resume),
+		Models:         c.mergeExtraProviders(cfg),
+		Runtimes:       rm,
+		Registry:       reg,
+		WorkflowType:   defaults.workflowType,
+		TypeChosen:     task.WorkflowType != "",
+		HasUI:          task.Interactive,
+		AwayRisk:       c.awayRisk,
+		Setting:        c.setting,
+		NoInstalls:     c.opts.noInstalls,
+		ToModel:        c.opts.toModel,
+		Metrics:        c.metrics,
+		TracerProvider: c.tracerProvider,
+		Pricing:        c.opts.pricing,
+		Replay:         run.history.Replay,
 	}
 	if restore != nil {
 		hostOpts.Resume.transcript = restore.transcript
@@ -998,6 +1018,9 @@ func (c *Core) Close(ctx context.Context) error {
 	c.starting.Wait()
 	c.notices.Close()
 	c.tidier.Wait()
+	if c.shutdownTracer != nil {
+		err = errors.Join(err, c.shutdownTracer(ctx))
+	}
 	if c.metricsOpened {
 		err = errors.Join(err, c.metricsStore.Close())
 		c.metricsOpened = false
@@ -1236,6 +1259,9 @@ func (r *Run) Close(ctx context.Context) error {
 	}
 	for _, rt := range runtimes {
 		err = errors.Join(err, rt.Close(ctx))
+	}
+	if r.span != nil {
+		r.span.End()
 	}
 	done := make(chan struct{})
 	go func() {
@@ -1659,6 +1685,7 @@ type options struct {
 	noInstalls         bool
 	doer               llm.Doer
 	metrics            *metrics.Collector
+	tracerProvider     trace.TracerProvider
 	pricing            spec.ModelInfoer
 }
 
@@ -1818,6 +1845,10 @@ func WithMetrics(collector *metrics.Collector) Option {
 // to estimate USD cost.
 func WithPricing(pricing spec.ModelInfoer) Option {
 	return func(o *options) { o.pricing = pricing }
+}
+
+func WithTracerProvider(tp trace.TracerProvider) Option {
+	return func(o *options) { o.tracerProvider = tp }
 }
 
 const (

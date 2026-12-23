@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -956,7 +957,7 @@ func (m *runtimeManager) recorder() metrics.Recorder {
 	if m.core.metrics == nil {
 		return nil
 	}
-	return telemetry.Scoped(m.core.metrics, m.liveScope)
+	return telemetry.Scoped(otelmetrics.WrapRecorder(m.core.metrics, m.core.tracerProvider), m.liveScope)
 }
 
 func (m *runtimeManager) liveScope() metrics.CallScope {
@@ -1225,7 +1226,7 @@ func (h *Host) recordWorkerUsage(ctx context.Context, model string, data any) bo
 	if !ok || usage.Meta == nil || usage.Meta.PromptTokens+usage.Meta.CompletionTokens == 0 {
 		return false
 	}
-	h.metrics.RecordCall(ctx, h.usageCallRecord(model, usage))
+	h.recorder().RecordCall(ctx, h.usageCallRecord(model, usage))
 	return true
 }
 
@@ -1236,7 +1237,7 @@ func (h *Host) recordWorkerTurn(ctx context.Context, model string, data any, tur
 	}
 	provider, id := h.modelRef(model)
 	if record, ok := turnCallRecord(provider, id, *end.Usage, turn); ok {
-		h.metrics.RecordCall(ctx, record)
+		h.recorder().RecordCall(ctx, record)
 	}
 }
 
