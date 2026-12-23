@@ -56,8 +56,10 @@ const (
 	phaseKept            = "kept"
 	phaseBefore          = "before"
 	phaseRollbackDecline = "rollback-declined"
+	phaseStarted         = "started"
 
 	auditOutputLines = 10
+	interruptedText  = "interrupted before it finished; check the live state before going on"
 )
 
 // Approval is how often the user is asked while a plan applies.
@@ -394,7 +396,11 @@ func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.T
 			o.phase, o.err = phase.name, ctx.Err()
 			return o
 		}
+		a.audit(plan, i, phaseStarted, "", remote.Result{}, nil)
 		result, err := a.run(ctx, plan, i, target, phase.command, o.output)
+		if ctx.Err() != nil && (err != nil || !result.OK()) {
+			err = fmt.Errorf("%s: %w", interruptedText, ctx.Err())
+		}
 		a.audit(plan, i, phase.name, phase.command, result, err)
 		if phase.name == phaseRun {
 			o.output = result.Stdout
@@ -714,7 +720,7 @@ func (p auditPlan) report() string {
 	var failed []auditRecord
 	for _, step := range steps {
 		target := remote.Local
-		started, ran, checked, stopped, runFailed := false, false, false, false, false
+		before, started, ran, checked, stopped, runFailed := false, false, false, false, false, false
 		var statuses []string
 		for _, record := range byStep[step] {
 			if record.Target != "" {
@@ -722,6 +728,8 @@ func (p auditPlan) report() string {
 			}
 			switch record.Phase {
 			case phaseBefore:
+				before = true
+			case phaseStarted:
 				started = true
 			case phaseRun, phaseCheck, phaseRollback:
 				ran = ran || record.Phase == phaseRun
@@ -753,7 +761,9 @@ func (p auditPlan) report() string {
 		}
 		if !stopped {
 			switch {
-			case !ran && (started || len(statuses) > 0):
+			case !ran && started:
+				statuses = append(statuses, interruptedText)
+			case !ran && (before || len(statuses) > 0):
 				statuses = append(statuses, "run not recorded")
 			case !ran:
 				statuses = append(statuses, "not run")

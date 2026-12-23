@@ -215,7 +215,7 @@ func TestTheAuditLogKeepsPlaceholdersNotSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(log), "hunter2") || !strings.Contains(string(log), "{{secret:api}}") || strings.Count(string(log), "\n") != 3 {
+	if strings.Contains(string(log), "hunter2") || !strings.Contains(string(log), "{{secret:api}}") || strings.Count(string(log), "\n") != 5 {
 		t.Fatalf("audit log:\n%s", log)
 	}
 }
@@ -318,6 +318,19 @@ func TestAuditHistoryReportsAStepWithOnlyABeforeRecordAsRunNotRecorded(t *testin
 	history := changeplan.AuditHistory(dir, 10)
 	if !strings.Contains(history, "1. local: run not recorded") || strings.Contains(history, "1. local: not run") {
 		t.Fatalf("a before-only step was reported as not run:\n%s", history)
+	}
+}
+
+func TestAuditHistoryReportsAStartedOnlyStepAsInterrupted(t *testing.T) {
+	dir := t.TempDir()
+	log := `{"time":"2026-12-22T10:00:00Z","plan":"restart api","phase":"approved"}` + "\n" +
+		`{"time":"2026-12-22T10:00:01Z","plan":"restart api","step":1,"phase":"started","target":"local"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	history := changeplan.AuditHistory(dir, 10)
+	if !strings.Contains(history, "1. local: interrupted before it finished; check the live state before going on") || strings.Contains(history, "run not recorded") {
+		t.Fatalf("a started-only step was not reported as interrupted:\n%s", history)
 	}
 }
 
@@ -519,6 +532,31 @@ func TestCancellationDuringBackupLeavesAReportWithoutAnotherQuestion(t *testing.
 		if !strings.Contains(strings.Join(updates, "\n"), "Step 1 of 3 · local · "+phase) {
 			t.Fatalf("updates %q", updates)
 		}
+	}
+}
+
+func TestCancellationDuringARunReportsAnInterruptedStep(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	host := &targets.Host{Respond: func(script string) adapter.Result {
+		if strings.Contains(script, "systemctl restart api") {
+			cancel()
+			return adapter.Result{Code: 1, Stderr: "killed"}
+		}
+		return adapter.Result{Stdout: "ok"}
+	}}
+	ui := &approver{choices: []string{"Apply it"}}
+	plan := changeplan.Plan{Title: "restart api", Steps: []changeplan.Step{{Why: "restart", Run: "systemctl restart api", Check: "systemctl is-active api"}}}
+	params, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := changeplan.Tool(changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}).Run(ctx, params, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || !strings.Contains(result.Text, "interrupted before it finished; check the live state before going on") || strings.Contains(result.Text, "exited 1") {
+		t.Fatalf("result = %s", result.Text)
 	}
 }
 
