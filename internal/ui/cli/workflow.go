@@ -13,7 +13,9 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/driver"
 	declspec "github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/spec"
 )
 
@@ -21,7 +23,7 @@ const workflowUsage = `workflow commands:
   endmin workflow export [--all] [--agent-dir <path>] <run-id> <dir>
   endmin workflow ls [--agent-dir <path>] <vpath>
   endmin workflow cat [--agent-dir <path>] <vpath>
-  endmin workflow validate <file>...
+  endmin workflow validate [--agent-dir <path>] <file>...
 
 The store lives in the agent directory (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
 A vpath is an absolute path under <agent-dir>/workflows/workflow or a workspace-relative key.
@@ -286,13 +288,23 @@ func catVirtual(store workflow.Store, raw string) ([]byte, error) {
 }
 
 func runWorkflowValidate(args []string) error {
-	flags := flag.NewFlagSet("workflow validate", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
+	flags, agentDir := Flags("workflow validate")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() == 0 {
-		return errors.New("workflow validate: usage: endmin workflow validate <file>...")
+		return errors.New("workflow validate: usage: endmin workflow validate [--agent-dir <path>] <file>...")
+	}
+	loadConfig := func() (external.Config, error) {
+		dir, err := AgentDir(*agentDir)
+		if err != nil {
+			return external.Config{}, err
+		}
+		workspace, err := os.Getwd()
+		if err != nil {
+			return external.Config{}, err
+		}
+		return driver.LoadMCPConfig(dir, workspace)
 	}
 	var errs []error
 	for _, path := range flags.Args() {
@@ -302,6 +314,10 @@ func runWorkflowValidate(args []string) error {
 			continue
 		}
 		if err := declspec.ValidateCanonicalNames(m); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			continue
+		}
+		if err := declspec.ValidateMCPTools(m, loadConfig); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", path, err))
 			continue
 		}

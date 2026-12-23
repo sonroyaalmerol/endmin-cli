@@ -53,8 +53,10 @@ type Config struct {
 	// SystemPrompt tells the worker how to work.
 	SystemPrompt prompt.Text
 	// Tools are what the worker may use.
-	Tools    []toolkit.Tool
-	Builtins []string
+	Tools      []toolkit.Tool
+	Builtins   []string
+	Gate       toolloop.Gate
+	ShellGuard string
 	// Stage is the report schema the worker submits, such as
 	// spec.StageOperate.
 	Stage     spec.StageID
@@ -171,6 +173,8 @@ func loopFor(cfg Config, key, task string, update adapter.Update) *toolloop.Loop
 		Workspace:    cfg.Workspace,
 		Tools:        loopTools(cfg.Tools, update),
 		Builtins:     append([]string{}, cfg.Builtins...),
+		Gate:         cfg.Gate,
+		ShellGuard:   cfg.ShellGuard,
 		Env:          cfg.Env,
 		Watch:        cfg.Watch,
 		MaxTurns:     cfg.MaxTurns,

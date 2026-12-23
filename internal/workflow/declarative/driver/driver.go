@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -88,6 +89,10 @@ func WithWait(w WaitFunc) Option {
 
 func WithMCPManager(m *external.Manager) Option {
 	return func(o *options) { o.mcpManager = m }
+}
+
+func LoadMCPConfig(agentDir, workspace string) (external.Config, error) {
+	return external.LoadDefault(agentDir, workspace, os.Getenv(allowProjectMCPEnv) == "1")
 }
 
 type DeclarativeDriver struct {
@@ -336,7 +341,7 @@ func (d *DeclarativeDriver) executeStep(ctx context.Context, scope *attemptScope
 		if err != nil {
 			return "", false, fmt.Errorf(errPrefix+"step %q: approval: %w", step.Name, err)
 		}
-		approval = approval || mcpApproval
+		approval = approval || mcpApproval || slices.ContainsFunc(step.Call.With.Tools, declspec.Mutates)
 		if approval {
 			approvalCtx, resume := approvalWaitContext(ctx, scope)
 			approved, err := d.askApproval(approvalCtx, step)
@@ -512,6 +517,16 @@ func (d *DeclarativeDriver) runStage(ctx context.Context, step *declspec.Step, r
 		return StepOutput{}, fmt.Errorf(errPrefix+"step %q: %w", step.Name, err)
 	}
 	builtins, externalNames := splitTools(active)
+	var gate toolloop.Gate
+	if slices.ContainsFunc(builtins, declspec.Mutates) {
+		allowed := slices.Clone(builtins)
+		gate = func(_ context.Context, call llm.ToolCall) error {
+			if slices.Contains(allowed, call.Name) {
+				return nil
+			}
+			return toolloop.ErrToolNotPermitted
+		}
+	}
 	var externalTools []adapter.Tool
 	if len(externalNames) > 0 {
 		mgr, err := d.mcpManager()
@@ -532,6 +547,8 @@ func (d *DeclarativeDriver) runStage(ctx context.Context, step *declspec.Step, r
 		SystemPrompt:   stagePrompt.Text(),
 		Tools:          externalTools,
 		Builtins:       builtins,
+		Gate:           gate,
+		ShellGuard:     models.ShellGuardConfig().Mode,
 		Stage:          corespec.StageBrief,
 		Workspace:      d.workspace(),
 		Env:            d.deps.Env,
@@ -581,7 +598,7 @@ func (d *DeclarativeDriver) mcpManager() (*external.Manager, error) {
 	if d.mcpLoaded {
 		return d.mcp, d.mcpErr
 	}
-	cfg, err := external.LoadDefault(d.deps.AgentDir, d.workspace(), os.Getenv(allowProjectMCPEnv) == "1")
+	cfg, err := LoadMCPConfig(d.deps.AgentDir, d.workspace())
 	if err != nil {
 		d.mcpLoaded = true
 		d.mcpErr = err
@@ -731,6 +748,9 @@ func waitContext(ctx context.Context, delay time.Duration) error {
 
 func (d *DeclarativeDriver) askApproval(ctx context.Context, step *declspec.Step) (bool, error) {
 	title := fmt.Sprintf("Approve step %q of workflow %q?", step.Name, d.m.Document.Name)
+	if names := mutatingTools(step.Call.With.Tools); len(names) > 0 {
+		title += fmt.Sprintf(" Mutating tools: %s.", strings.Join(names, ", "))
+	}
 	var (
 		answer string
 		ok     bool
@@ -748,6 +768,16 @@ func (d *DeclarativeDriver) askApproval(ctx context.Context, step *declspec.Step
 		return false, nil
 	}
 	return strings.EqualFold(strings.TrimSpace(answer), approveAnswer), nil
+}
+
+func mutatingTools(tools []string) []string {
+	var names []string
+	for _, tool := range tools {
+		if declspec.Mutates(tool) && !slices.Contains(names, tool) {
+			names = append(names, tool)
+		}
+	}
+	return names
 }
 
 func (d *DeclarativeDriver) buildPrompt(step *declspec.Step) (string, error) {

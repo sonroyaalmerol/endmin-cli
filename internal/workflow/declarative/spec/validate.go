@@ -22,6 +22,7 @@ const endStep = "end"
 const outcomeKey = "outcome"
 
 var (
+	errNilManifest       = errors.New("workflow manifest is nil")
 	errMCPToolNotAllowed = errors.New("not listed in mcp.allow_tools")
 	errMCPReadOnly       = errors.New("read_only requires mcp.allow_read_only")
 	errMCPPolicyEntry    = errors.New("invalid mcp policy entry")
@@ -54,6 +55,10 @@ var mutatingTools = map[string]bool{
 	toolloop.BackgroundToolName:   true,
 }
 
+func Mutates(name string) bool {
+	return mutatingTools[name]
+}
+
 var builtinNames = map[string]bool{
 	"home":   true,
 	"coding": true,
@@ -62,7 +67,7 @@ var builtinNames = map[string]bool{
 
 func Validate(m *Manifest, baseDir string) error {
 	if m == nil {
-		return errors.New("workflow manifest is nil")
+		return errNilManifest
 	}
 	if !json.Valid(SchemaJSON) {
 		return errors.New("embedded workflow schema is not valid JSON")
@@ -84,7 +89,7 @@ func Validate(m *Manifest, baseDir string) error {
 
 func ValidateCanonicalNames(m *Manifest) error {
 	if m == nil {
-		return errors.New("workflow manifest is nil")
+		return errNilManifest
 	}
 	if !canonicalName(m.Document.Name) {
 		return fmt.Errorf("workflow name %q must be lowercase with no surrounding spaces", m.Document.Name)
@@ -92,6 +97,52 @@ func ValidateCanonicalNames(m *Manifest) error {
 	return walkSteps(m.Do, func(step *Step) error {
 		if !canonicalName(step.Name) {
 			return fmt.Errorf("step name %q must be lowercase with no surrounding spaces", step.Name)
+		}
+		return nil
+	})
+}
+
+func ValidateMCPTools(m *Manifest, load func() (external.Config, error)) error {
+	if m == nil {
+		return errNilManifest
+	}
+	var (
+		loaded bool
+		cfg    external.Config
+		cfgErr error
+	)
+	loadConfig := func() (external.Config, error) {
+		if loaded {
+			return cfg, cfgErr
+		}
+		loaded = true
+		if load == nil {
+			cfgErr = errors.New("workflow MCP config loader is nil")
+			return cfg, cfgErr
+		}
+		cfg, cfgErr = load()
+		return cfg, cfgErr
+	}
+	return walkSteps(m.Do, func(step *Step) error {
+		if step.Call == nil {
+			return nil
+		}
+		for _, tool := range step.Call.With.Tools {
+			server, name, ok := external.ParseToolName(tool)
+			if !ok {
+				continue
+			}
+			config, err := loadConfig()
+			if err != nil {
+				return fmt.Errorf("step %q: external MCP tool %q: %w", step.Name, tool, err)
+			}
+			serverConfig, ok := config.MCPServers[server]
+			if !ok {
+				return fmt.Errorf("step %q: external MCP tool %q: %w: %q", step.Name, tool, external.ErrServerNotFound, server)
+			}
+			if len(serverConfig.AllowTools) > 0 && !slices.Contains(serverConfig.AllowTools, name) {
+				return fmt.Errorf("step %q: external MCP tool %q: %w: %q", step.Name, tool, external.ErrToolNotAllowed, name)
+			}
 		}
 		return nil
 	})

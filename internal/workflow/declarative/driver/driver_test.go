@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/driver"
 	declspec "github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/spec"
@@ -54,6 +55,10 @@ func newDriver(t *testing.T, data string, deps adapter.Deps, opts ...driver.Opti
 		t.Fatalf("New: %v", err)
 	}
 	return d
+}
+
+func approveAll() driver.Option {
+	return driver.WithApprover(func(context.Context, string) (string, bool) { return "Approve", true })
 }
 
 func TestSequentialCallStepsRunInOrderAndFinish(t *testing.T) {
@@ -656,7 +661,7 @@ do:
 		return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "done"}, nil
 	})
 	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
-	d := newDriver(t, manifest, deps)
+	d := newDriver(t, manifest, deps, approveAll())
 	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -699,7 +704,7 @@ do:
 		return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "ok"}, nil
 	})
 	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
-	d := newDriver(t, manifest, deps)
+	d := newDriver(t, manifest, deps, approveAll())
 	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -780,7 +785,7 @@ do:
 		return corespec.StageOutput{Outcome: corespec.OutcomeDone, Markdown: "done"}, nil
 	})
 	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
-	d := newDriver(t, manifest, deps)
+	d := newDriver(t, manifest, deps, approveAll())
 	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -1371,6 +1376,15 @@ func modelsDeps(t *testing.T, cfg corespec.ModelConfig, agents adapter.AgentLoop
 	}
 }
 
+func testModelDeps(t *testing.T, serverURL string) adapter.Deps {
+	t.Helper()
+	t.Setenv("ENDMIN_TEST_KEY", "test-key")
+	return modelsDeps(t, corespec.ModelConfig{
+		Roles:     map[corespec.Role][]string{corespec.Orchestrator: {"test/one"}},
+		Providers: map[string]corespec.Provider{"test": {BaseURL: serverURL, Tools: corespec.BoolPtr(true), JSONSchema: corespec.BoolPtr(true), APIKeyEnv: "ENDMIN_TEST_KEY"}},
+	}, nil)
+}
+
 func TestRunStageGivesAStepWithoutToolsAnEmptyBuiltinSet(t *testing.T) {
 	manifest := `document:
   dsl: 1.0.0
@@ -1427,6 +1441,105 @@ do:
 	}
 	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
 		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestMutatingToolStepWritesFileWhenApproved(t *testing.T) {
+	var mu sync.Mutex
+	turns := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		turn := turns
+		turns++
+		mu.Unlock()
+		reply := testkit.LLMToolCall("call_1", toolloop.WriteToolName, `{"path":"notes.txt","content":"approved\n"}`)
+		if turn > 0 {
+			reply = testkit.LLMSubmit("Wrote notes.txt.", "advance")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(reply)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	manifest := `document:
+  dsl: 1.0.0
+  name: mutating-flow
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools: [write]
+`
+	var finished []adapter.Finished
+	workspace := t.TempDir()
+	var title string
+	deps := testModelDeps(t, server.URL)
+	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
+	deps.Host = cwdHost{dir: workspace}
+	d := newDriver(t, manifest, deps, driver.WithApprover(func(_ context.Context, got string) (string, bool) {
+		title = got
+		return "Approve", true
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if !strings.Contains(title, toolloop.WriteToolName) {
+		t.Fatalf("approval title = %q; want it to name the mutating tool write", title)
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, "notes.txt"))
+	if err != nil {
+		t.Fatalf("read written file: %v", err)
+	}
+	if string(data) != "approved\n" {
+		t.Fatalf("written file = %q; want approved content", data)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want one done finish", finished)
+	}
+}
+
+func TestMutatingToolStepWritesNothingWhenRejected(t *testing.T) {
+	var mu sync.Mutex
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		requests++
+		mu.Unlock()
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	manifest := `document:
+  dsl: 1.0.0
+  name: mutating-reject-flow
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools: [write]
+`
+	var finished []adapter.Finished
+	workspace := t.TempDir()
+	deps := testModelDeps(t, server.URL)
+	deps.Finish = func(f adapter.Finished) { finished = append(finished, f) }
+	deps.Host = cwdHost{dir: workspace}
+	d := newDriver(t, manifest, deps, driver.WithApprover(func(context.Context, string) (string, bool) {
+		return "Reject", true
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeStopped {
+		t.Fatalf("finished = %+v; want one stopped finish", finished)
+	}
+	mu.Lock()
+	got := requests
+	mu.Unlock()
+	if got != 0 {
+		t.Fatalf("model requests = %d; want 0 after rejecting a mutating step", got)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "notes.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("notes.txt stat = %v; want no file written after rejection", err)
 	}
 }
 

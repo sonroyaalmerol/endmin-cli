@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -262,6 +263,17 @@ func writeManifest(t *testing.T, dir, name, body string) string {
 	return path
 }
 
+func writeProjectMCPManifest(t *testing.T) (string, string) {
+	t.Helper()
+	project := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(project, ".endmin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeManifest(t, filepath.Join(project, ".endmin"), "mcp.yaml", "mcpServers:\n  project-srv:\n    command: project-mcp\n")
+	path := writeManifest(t, project, "flow.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: mcp-flow\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [mcp:project-srv:run]\n")
+	return project, path
+}
+
 func TestWorkflowValidateAcceptsYAMLAndJSONManifests(t *testing.T) {
 	dir := t.TempDir()
 	yamlPath := writeManifest(t, dir, "release.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: release-check\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        prompt: Summarize the change.\n")
@@ -391,6 +403,81 @@ func TestWorkflowValidateReportsEveryFailure(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error = %q, want it to contain failure %q", err, want)
 		}
+	}
+}
+
+func TestWorkflowValidateRejectsMCPToolFromUnconfiguredServer(t *testing.T) {
+	agentDir := t.TempDir()
+	writeManifest(t, agentDir, "mcp.yaml", "mcpServers:\n  github:\n    command: github-mcp\n")
+	path := writeManifest(t, t.TempDir(), "flow.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: mcp-flow\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [mcp:missing:list_issues]\n")
+	out, err := captureWorkflowStdout(t, func() error {
+		return Workflow([]string{"validate", "--agent-dir", agentDir, path})
+	})
+	if !errors.Is(err, external.ErrServerNotFound) {
+		t.Fatalf("validate error = %v; want external.ErrServerNotFound for unconfigured server", err)
+	}
+	if out != "" {
+		t.Fatalf("stdout = %q for rejected manifest; want no valid line", out)
+	}
+}
+
+func TestWorkflowValidateRejectsMCPToolOutsideServerAllowTools(t *testing.T) {
+	agentDir := t.TempDir()
+	writeManifest(t, agentDir, "mcp.yaml", "mcpServers:\n  github:\n    command: github-mcp\n    allow_tools: [list_issues]\n")
+	path := writeManifest(t, t.TempDir(), "flow.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: mcp-flow\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [mcp:github:create_issue]\n")
+	out, err := captureWorkflowStdout(t, func() error {
+		return Workflow([]string{"validate", "--agent-dir", agentDir, path})
+	})
+	if !errors.Is(err, external.ErrToolNotAllowed) {
+		t.Fatalf("validate error = %v; want external.ErrToolNotAllowed for tool outside server allow_tools", err)
+	}
+	if out != "" {
+		t.Fatalf("stdout = %q for rejected manifest; want no valid line", out)
+	}
+}
+
+func TestWorkflowValidateAcceptsConfiguredMCPTools(t *testing.T) {
+	agentDir := t.TempDir()
+	writeManifest(t, agentDir, "mcp.yaml", "mcpServers:\n  github:\n    command: github-mcp\n    allow_tools: [list_issues]\n  docs:\n    command: docs-mcp\n")
+	path := writeManifest(t, t.TempDir(), "flow.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: mcp-flow\ndo:\n  - list:\n      call: endmin:stage\n      with:\n        tools: [mcp:github:list_issues]\n  - search:\n      call: endmin:stage\n      with:\n        tools: [mcp:docs:search]\n")
+	out, err := captureWorkflowStdout(t, func() error {
+		return Workflow([]string{"validate", "--agent-dir", agentDir, path})
+	})
+	if err != nil {
+		t.Fatalf("validate rejected configured MCP tools: %v", err)
+	}
+	if want := "valid: " + path + "\n"; out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+}
+
+func TestWorkflowValidateIgnoresProjectMCPConfigWithoutOptIn(t *testing.T) {
+	project, path := writeProjectMCPManifest(t)
+	t.Chdir(project)
+	t.Setenv("ENDMIN_ALLOW_PROJECT_MCP", "")
+	out, err := captureWorkflowStdout(t, func() error {
+		return Workflow([]string{"validate", "--agent-dir", t.TempDir(), path})
+	})
+	if !errors.Is(err, external.ErrServerNotFound) {
+		t.Fatalf("validate error = %v; want external.ErrServerNotFound without ENDMIN_ALLOW_PROJECT_MCP=1", err)
+	}
+	if out != "" {
+		t.Fatalf("stdout = %q for rejected manifest; want no valid line", out)
+	}
+}
+
+func TestWorkflowValidateUsesProjectMCPConfigWhenAllowed(t *testing.T) {
+	project, path := writeProjectMCPManifest(t)
+	t.Chdir(project)
+	t.Setenv("ENDMIN_ALLOW_PROJECT_MCP", "1")
+	out, err := captureWorkflowStdout(t, func() error {
+		return Workflow([]string{"validate", "--agent-dir", t.TempDir(), path})
+	})
+	if err != nil {
+		t.Fatalf("validate rejected project MCP tool with ENDMIN_ALLOW_PROJECT_MCP=1: %v", err)
+	}
+	if want := "valid: " + path + "\n"; out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
 	}
 }
 
