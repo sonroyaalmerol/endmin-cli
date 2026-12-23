@@ -201,7 +201,7 @@ func (d *DeclarativeDriver) run(ctx context.Context, start int) error {
 		d.finish(outcome, nil)
 		return nil
 	}
-	_, err := d.runTop(ctx, start)
+	_, err := d.runSequence(ctx, nil, d.m.Do, d.topIndex, start, d.setTopPosition)
 	outcome := adapter.OutcomeDone
 	switch {
 	case err == nil:
@@ -248,10 +248,6 @@ func (d *DeclarativeDriver) finish(outcome adapter.Outcome, failure error) {
 	if d.deps.Finish != nil {
 		d.deps.Finish(adapter.Finished{Workflow: d.m.Document.Name, Outcome: outcome, Report: report})
 	}
-}
-
-func (d *DeclarativeDriver) runTop(ctx context.Context, start int) (bool, error) {
-	return d.runSequence(ctx, nil, d.m.Do, d.topIndex, start, d.setTopPosition)
 }
 
 func (d *DeclarativeDriver) runSteps(ctx context.Context, scope *attemptScope, steps []declspec.Step) (bool, error) {
@@ -790,9 +786,6 @@ func (d *DeclarativeDriver) countStep() error {
 func (d *DeclarativeDriver) incrementAttempt(name string) int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.state.Attempts == nil {
-		d.state.Attempts = map[string]int{}
-	}
 	d.state.Attempts[name]++
 	return d.state.Attempts[name]
 }
@@ -821,18 +814,12 @@ func (d *DeclarativeDriver) setOutcome(outcome string) {
 
 func (d *DeclarativeDriver) setVar(name, value string) {
 	d.mu.Lock()
-	if d.state.Vars == nil {
-		d.state.Vars = map[string]string{}
-	}
 	d.state.Vars[name] = value
 	d.mu.Unlock()
 }
 
 func (d *DeclarativeDriver) setArtifact(name, path string) {
 	d.mu.Lock()
-	if d.state.Artifacts == nil {
-		d.state.Artifacts = map[string]string{}
-	}
 	d.state.Artifacts[name] = path
 	d.mu.Unlock()
 }

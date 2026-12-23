@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -970,7 +971,8 @@ do:
 }
 
 func TestApprovalInsideTryDoesNotUseAttemptTimeout(t *testing.T) {
-	manifest := `document:
+	synctest.Test(t, func(t *testing.T) {
+		manifest := `document:
   dsl: 1.0.0
   name: try-approval-timeout-flow
 limits:
@@ -985,45 +987,40 @@ do:
               with:
                 approval: true
 `
-	var finished []adapter.Finished
-	approverHadDeadline := false
-	approvalCalls := 0
-	stepCalls := 0
-	d := newDriver(t, manifest, newDeps(t, &finished),
-		driver.WithApprover(func(ctx context.Context, _ string) (string, bool) {
-			approvalCalls++
-			if _, ok := ctx.Deadline(); ok {
-				approverHadDeadline = true
-			} else {
-				select {
-				case <-time.After(150 * time.Millisecond):
-				case <-ctx.Done():
+		var finished []adapter.Finished
+		approverHadDeadline := false
+		approvalCalls := 0
+		stepCalls := 0
+		d := newDriver(t, manifest, newDeps(t, &finished),
+			driver.WithApprover(func(ctx context.Context, _ string) (string, bool) {
+				approvalCalls++
+				_, approverHadDeadline = ctx.Deadline()
+				<-time.After(150 * time.Millisecond)
+				return "Approve", true
+			}),
+			driver.WithStepRunner(func(ctx context.Context, _ driver.StepRequest) (driver.StepOutput, error) {
+				stepCalls++
+				if err := ctx.Err(); err != nil {
+					return driver.StepOutput{}, err
 				}
-			}
-			return "Approve", true
-		}),
-		driver.WithStepRunner(func(ctx context.Context, _ driver.StepRequest) (driver.StepOutput, error) {
-			stepCalls++
-			if err := ctx.Err(); err != nil {
-				return driver.StepOutput{}, err
-			}
-			return driver.StepOutput{Report: "shipped"}, nil
-		}))
-	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if approverHadDeadline {
-		t.Fatal("approver context had a deadline; want approval outside the try attempt timeout")
-	}
-	if approvalCalls != 1 {
-		t.Fatalf("approval calls = %d; want 1 because approval pauses the attempt timer", approvalCalls)
-	}
-	if stepCalls != 1 {
-		t.Fatalf("step calls = %d; want 1", stepCalls)
-	}
-	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
-		t.Fatalf("finished = %+v; want one done finish", finished)
-	}
+				return driver.StepOutput{Report: "shipped"}, nil
+			}))
+		if err := d.Start(t.Context(), adapter.Brief{Task: "run it"}); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if approverHadDeadline {
+			t.Fatal("approver context had a deadline; want approval outside the try attempt timeout")
+		}
+		if approvalCalls != 1 {
+			t.Fatalf("approval calls = %d; want 1 because approval pauses the attempt timer", approvalCalls)
+		}
+		if stepCalls != 1 {
+			t.Fatalf("step calls = %d; want 1", stepCalls)
+		}
+		if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
+			t.Fatalf("finished = %+v; want one done finish", finished)
+		}
+	})
 }
 
 func TestApprovalPromptDoesNotUseStepTimeoutContext(t *testing.T) {
