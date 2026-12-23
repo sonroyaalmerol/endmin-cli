@@ -25,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
 
 func (h *Host) governanceNotices() []string {
@@ -416,6 +417,19 @@ func TestTypesListsEveryBuiltinType(t *testing.T) {
 	}
 	if !reflect.DeepEqual(names, []string{"home", "coding", "ops"}) {
 		t.Fatalf("Types() = %v, want [home coding ops]", names)
+	}
+}
+
+func TestExtraTypesSkipsBuiltinsAndDuplicates(t *testing.T) {
+	discovered := []adapter.Type{{Name: TypeHome}, {Name: "alpha"}, {Name: "beta"}}
+	drivers := []adapter.Type{{Name: "beta"}, {Name: "gamma"}, {Name: ops.Name}, {Name: TypeCoding}}
+	extra := extraTypes(discovered, drivers)
+	names := make([]string, 0, len(extra))
+	for _, typ := range extra {
+		names = append(names, typ.Name)
+	}
+	if want := []string{"alpha", "beta", "gamma"}; !slices.Equal(names, want) {
+		t.Fatalf("extraTypes = %v; want %v with built-in and duplicate names skipped", names, want)
 	}
 }
 

@@ -47,6 +47,7 @@ import (
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/registry"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/call"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/preview"
@@ -1839,8 +1840,26 @@ func buildTypes(extra ...adapter.Type) []adapter.Type {
 // task's workflowType.
 var builtinTypes = func() []adapter.Type {
 	discovered, _ := registry.DiscoverDefault()
-	return buildTypes(discovered...)
+	drivers, _ := external.DiscoverDefault()
+	return buildTypes(extraTypes(discovered, drivers)...)
 }()
+
+func extraTypes(discovered, drivers []adapter.Type) []adapter.Type {
+	seen := map[string]bool{
+		TypeHome:   true,
+		TypeCoding: true,
+		ops.Name:   true,
+	}
+	var extra []adapter.Type
+	for _, typ := range slices.Concat(discovered, drivers) {
+		if seen[typ.Name] {
+			continue
+		}
+		seen[typ.Name] = true
+		extra = append(extra, typ)
+	}
+	return extra
+}
 
 func NormalizeType(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
