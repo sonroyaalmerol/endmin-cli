@@ -58,7 +58,7 @@ var pragma = regexp.MustCompile(`^\s*(//|#|/\*|--)?\s*(go:|nolint|noqa|eslint|pr
 func (c *check) comments() {
 	for i, l := range c.now {
 		text := strings.TrimSpace(l.comment)
-		if !c.added[i] || text == "" || pragma.MatchString(l.comment) || todo.MatchString(text) || stand.MatchString(text) || strings.Contains(c.before, text) {
+		if !c.added[i] || text == "" || pragma.MatchString(l.comment) || todo.MatchString(text) || stand.MatchString(text) || strings.Contains(c.before, text) || c.packageDoc(i) {
 			continue
 		}
 		if i > 0 && c.added[i-1] && c.now[i-1].alone && l.alone && strings.TrimSpace(c.now[i-1].comment) != "" {
@@ -66,6 +66,24 @@ func (c *check) comments() {
 		}
 		c.report(i, RuleComment, "a comment; say it in code instead, with a name, a type or a test, and delete the comment")
 	}
+}
+
+func (c *check) packageDoc(i int) bool {
+	if c.ext != ".go" || !c.now[i].alone {
+		return false
+	}
+	first := i
+	for first > 0 && c.now[first-1].alone && strings.HasPrefix(strings.TrimSpace(c.now[first-1].comment), "//") {
+		first--
+	}
+	if !strings.HasPrefix(strings.TrimSpace(c.now[first].comment), "// Package ") {
+		return false
+	}
+	last := i
+	for last+1 < len(c.now) && c.now[last+1].alone && strings.HasPrefix(strings.TrimSpace(c.now[last+1].comment), "//") {
+		last++
+	}
+	return last+1 < len(c.now) && strings.HasPrefix(strings.TrimSpace(c.now[last+1].code), "package ")
 }
 
 var (
