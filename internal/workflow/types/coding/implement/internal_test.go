@@ -281,7 +281,7 @@ func TestImplementerGateRefusesGitCommitThroughASymlinkedTarget(t *testing.T) {
 
 func TestImplementerGateAllowsGitCommitInAnotherRepository(t *testing.T) {
 	workspace := repoDir(t)
-	other := repoDir(t)
+	other := filepath.ToSlash(repoDir(t))
 	gate := implementerGate(workspace, nil)
 	commands := []string{
 		`git -C ` + other + ` commit -m "msg"`,

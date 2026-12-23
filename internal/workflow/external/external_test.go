@@ -686,7 +686,7 @@ func TestDriverUsesHostCwdAndDepsEnv(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(readTrace(t, probe)), "\n")
-	if len(lines) != 2 || lines[0] != resolved || lines[1] != "from-deps" {
+	if len(lines) != 2 || !sameDir(t, lines[0], resolved) || lines[1] != "from-deps" {
 		t.Fatalf("child probe = %q; want cwd %q and env from-deps", lines, resolved)
 	}
 }
@@ -1224,4 +1224,17 @@ func handleHelperMethod(req helperRequest) {
 	default:
 		writeHelperReply(req.ID, nil, &rpcError{Code: codeMethodNotFound, Message: "method not found"})
 	}
+}
+
+func sameDir(t *testing.T, got, want string) bool {
+	t.Helper()
+	a, err := os.Stat(got)
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return os.SameFile(a, b)
 }

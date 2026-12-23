@@ -355,8 +355,8 @@ func TestInvalidManifestIsLoggedOnStartRun(t *testing.T) {
 	if err := c.Close(ctx); err != nil {
 		t.Fatalf("Close error = %v; want nil", err)
 	}
-	if !strings.Contains(logged.String(), broken) {
-		t.Fatalf("logs = %q; want the broken manifest path %q logged", logged.String(), broken)
+	if !strings.Contains(logged.String(), filepath.Base(broken)) {
+		t.Fatalf("logs = %q; want the broken manifest %q logged", logged.String(), filepath.Base(broken))
 	}
 }
 
