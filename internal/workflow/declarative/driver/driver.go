@@ -17,11 +17,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	declspec "github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 const (
@@ -91,7 +91,6 @@ type DeclarativeDriver struct {
 	briefText  string
 	resultNote string
 	runDir     string
-	stepsRun   int
 	finished   bool
 	topIndex   map[string]int
 }
@@ -142,6 +141,7 @@ func (d *DeclarativeDriver) Start(ctx context.Context, brief adapter.Brief) erro
 	d.state.StepName = d.m.Do[idx].Name
 	d.state.Outcome = ""
 	d.state.Report = ""
+	d.state.StepsRun = 0
 	d.state.Attempts = map[string]int{}
 	d.state.Vars = map[string]string{}
 	d.state.Artifacts = map[string]string{}
@@ -251,95 +251,71 @@ func (d *DeclarativeDriver) finish(outcome adapter.Outcome, failure error) {
 }
 
 func (d *DeclarativeDriver) runTop(ctx context.Context, start int) (bool, error) {
-	steps := d.m.Do
-	idx := start
-	for idx < len(steps) {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
-		step := &steps[idx]
-		d.setPosition(idx, step.Name)
-		target, end, err := d.executeStep(ctx, step)
-		if err != nil {
-			return false, err
-		}
-		if end {
-			d.setPosition(len(steps), "")
-			return true, nil
-		}
-		if target == "" {
-			idx++
-			if idx < len(steps) {
-				d.setPosition(idx, steps[idx].Name)
-			} else {
-				d.setPosition(len(steps), "")
-			}
-			continue
-		}
-		if target == endStepName {
-			d.setPosition(len(steps), "")
-			return true, nil
-		}
-		next, ok := d.topIndex[target]
-		if !ok {
-			return false, fmt.Errorf(errPrefix+"step %q: then target %q is not a step", step.Name, target)
-		}
-		idx = next
-		d.setPosition(idx, steps[idx].Name)
-	}
-	d.setPosition(len(steps), "")
-	return false, nil
+	return d.runSequence(ctx, nil, d.m.Do, d.topIndex, start, d.setTopPosition)
 }
 
-func (d *DeclarativeDriver) runSteps(ctx context.Context, steps []declspec.Step) (bool, error) {
+func (d *DeclarativeDriver) runSteps(ctx context.Context, scope *attemptScope, steps []declspec.Step) (bool, error) {
 	byName := make(map[string]int, len(steps))
 	for i := range steps {
 		byName[steps[i].Name] = i
 	}
-	idx := 0
+	return d.runSequence(ctx, scope, steps, byName, 0, nil)
+}
+
+func (d *DeclarativeDriver) runSequence(ctx context.Context, scope *attemptScope, steps []declspec.Step, names map[string]int, start int, move func(int)) (bool, error) {
+	idx := start
 	for idx < len(steps) {
+		if move != nil {
+			move(idx)
+		}
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		step := &steps[idx]
-		target, end, err := d.executeStep(ctx, step)
+		target, end, err := d.executeStep(ctx, scope, &steps[idx])
 		if err != nil {
 			return false, err
 		}
 		if end {
+			if move != nil {
+				move(len(steps))
+			}
 			return true, nil
 		}
 		if target == "" {
 			idx++
 			continue
 		}
-		if target == endStepName {
-			return true, nil
-		}
-		next, ok := byName[target]
+		next, ok := names[target]
 		if !ok {
-			return false, fmt.Errorf(errPrefix+"step %q: then target %q is not a step", step.Name, target)
+			return false, fmt.Errorf(errPrefix+"step %q: then target %q is not a step", steps[idx].Name, target)
 		}
 		idx = next
+	}
+	if move != nil {
+		move(len(steps))
 	}
 	return false, nil
 }
 
-func (d *DeclarativeDriver) executeStep(ctx context.Context, step *declspec.Step) (string, bool, error) {
+func (d *DeclarativeDriver) setTopPosition(idx int) {
+	if idx < len(d.m.Do) {
+		d.setPosition(idx, d.m.Do[idx].Name)
+		return
+	}
+	d.setPosition(len(d.m.Do), "")
+}
+
+func (d *DeclarativeDriver) executeStep(ctx context.Context, scope *attemptScope, step *declspec.Step) (string, bool, error) {
 	if err := d.countStep(); err != nil {
 		return "", false, err
 	}
 	timeout := d.stepTimeout(step)
-	stepCtx := ctx
-	cancel := func() {}
-	if timeout > 0 {
-		stepCtx, cancel = context.WithTimeout(ctx, timeout)
-	}
-	defer cancel()
 	switch {
 	case step.Call != nil:
 		if step.Call.With.Approval {
-			approved, err := d.askApproval(stepCtx, step)
+			approvalCtx, resume := approvalWaitContext(ctx, scope)
+			approved, err := d.askApproval(approvalCtx, step)
+			resume()
 			if err != nil {
 				return "", false, err
 			}
@@ -347,7 +323,9 @@ func (d *DeclarativeDriver) executeStep(ctx context.Context, step *declspec.Step
 				return "", false, fmt.Errorf("%w: step %q was rejected", errWorkflowStopped, step.Name)
 			}
 		}
-		out, err := d.runCall(stepCtx, step, timeout)
+		stepCtx, cancel := context.WithTimeout(ctx, timeout)
+		err := d.runCall(stepCtx, step, timeout)
+		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", false, ctx.Err()
@@ -355,15 +333,12 @@ func (d *DeclarativeDriver) executeStep(ctx context.Context, step *declspec.Step
 			d.setOutcome(string(corespec.OutcomeBlocked))
 			return "", false, err
 		}
-		if out.Outcome == string(corespec.OutcomeBlocked) {
-			return "", false, fmt.Errorf(errPrefix+"step %q reported blocked", step.Name)
-		}
 		target, end := resolveThen(step.Then)
 		return target, end, nil
 	case len(step.Switch) > 0:
 		return d.evaluateSwitch(step)
 	case step.Try != nil:
-		end, err := d.runTry(stepCtx, step)
+		end, err := d.runTry(ctx, scope, step, timeout)
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", false, ctx.Err()
@@ -376,7 +351,10 @@ func (d *DeclarativeDriver) executeStep(ctx context.Context, step *declspec.Step
 		target, end := resolveThen(step.Then)
 		return target, end, nil
 	case step.Wait != nil:
-		if err := d.runWait(stepCtx, step); err != nil {
+		stepCtx, cancel := context.WithTimeout(ctx, timeout)
+		err := d.runWait(stepCtx, step)
+		cancel()
+		if err != nil {
 			if ctx.Err() != nil {
 				return "", false, ctx.Err()
 			}
@@ -419,10 +397,10 @@ func (d *DeclarativeDriver) evaluateSwitch(step *declspec.Step) (string, bool, e
 	return target, end, nil
 }
 
-func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, timeout time.Duration) (StepOutput, error) {
+func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, timeout time.Duration) error {
 	text, err := d.buildPrompt(step)
 	if err != nil {
-		return StepOutput{}, err
+		return err
 	}
 	var out StepOutput
 	if d.opts.stepRunner != nil {
@@ -441,14 +419,14 @@ func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, ti
 		out, err = d.runStage(ctx, step, text, timeout)
 	}
 	if err != nil {
-		return StepOutput{}, err
+		return err
 	}
 	outcome := normalizeOutcome(out.Outcome)
 	report := out.Report
 	if name := strings.TrimSpace(step.Call.With.OutputArtifact); name != "" {
 		path, err := d.writeArtifact(name, report)
 		if err != nil {
-			return StepOutput{}, err
+			return err
 		}
 		d.setArtifact(name, path)
 		d.setVar(name, exportValue(report, outcome))
@@ -457,7 +435,10 @@ func (d *DeclarativeDriver) runCall(ctx context.Context, step *declspec.Step, ti
 		d.setVar(name, exportValue(report, outcome))
 	}
 	d.setLast(outcome, report)
-	return StepOutput{Outcome: outcome, Report: report}, nil
+	if outcome == string(corespec.OutcomeBlocked) {
+		return fmt.Errorf(errPrefix+"step %q reported blocked", step.Name)
+	}
+	return nil
 }
 
 func normalizeOutcome(outcome string) string {
@@ -480,74 +461,61 @@ func exportValue(report, outcome string) string {
 func (d *DeclarativeDriver) runStage(ctx context.Context, step *declspec.Step, text string, timeout time.Duration) (StepOutput, error) {
 	models := d.deps.ModelConfig()
 	role, ok := corespec.ParseRole(step.Call.With.Role)
-	if !ok || strings.TrimSpace(step.Call.With.Role) == "" {
+	if !ok {
 		role = corespec.Orchestrator
 	}
 	var current *corespec.Current
 	if d.deps.Host != nil {
 		current = d.deps.Host.Current()
 	}
-	key := firstModel(models.ChainFor(role, current))
-	if key == "" {
+	chain := worker.ChainFor(models, role, current)
+	if len(chain) == 0 {
 		return StepOutput{}, fmt.Errorf(errPrefix+"no model configured for role %q", role)
-	}
-	provider, id, ok := strings.Cut(key, "/")
-	if !ok || provider == "" || id == "" {
-		return StepOutput{}, fmt.Errorf(errPrefix+"model %q is not a provider/id key", key)
 	}
 	client := llm.NewClient(models, llm.KeyResolver{Providers: models.Providers, AgentDir: d.deps.AgentDir, Secrets: d.deps.Secrets}, d.deps.Doer, d.deps.ToModel)
 	client.Metrics = d.deps.Metrics
 	if source, ok := d.deps.Secrets.(llm.AccountSource); ok {
 		client.Accounts = source
 	}
-	loop := &toolloop.Loop{
+	output, _, err := worker.Run(ctx, worker.Config{
+		Role:         role,
+		Models:       chain,
 		Client:       client,
-		Model:        corespec.ModelRef{Provider: provider, ID: id},
-		Stage:        corespec.StageBrief,
+		AgentLoop:    d.deps.AgentLoop,
+		Monitor:      worker.NewMonitor(nil, d.deps.AgentDir),
 		SystemPrompt: stagePrompt.Text(),
-		Prompt:       text,
+		Builtins:     step.Call.With.Tools,
+		Stage:        corespec.StageBrief,
 		Workspace:    d.workspace(),
-		AgentDir:     d.deps.AgentDir,
-		Builtins:     slices.Clone(step.Call.With.Tools),
 		Env:          d.deps.Env,
 		Watch:        d.deps.Watch,
 		Deadline:     timeout,
 		Metrics:      d.deps.Metrics,
-	}
-	var (
-		output corespec.StageOutput
-		err    error
-	)
-	if corespec.IsAntigravity(key) {
-		if d.deps.AgentLoop == nil {
-			return StepOutput{}, fmt.Errorf(errPrefix+"no agent loop for model %q", key)
-		}
-		output, err = d.deps.AgentLoop(ctx, key, loop)
-	} else {
-		output, err = loop.Run(ctx)
-	}
+	}, text, nil)
 	if err != nil {
 		return StepOutput{}, err
 	}
 	return StepOutput{Outcome: string(output.Outcome), Report: output.Markdown}, nil
 }
 
-func firstModel(keys []string) string {
-	for _, key := range keys {
-		if corespec.IsPattern(key) {
-			continue
-		}
-		if _, _, ok := strings.Cut(key, "/"); ok {
-			return key
-		}
-	}
-	return ""
+func (d *DeclarativeDriver) clearAttempts(name string) {
+	d.mu.Lock()
+	delete(d.state.Attempts, name)
+	d.mu.Unlock()
 }
 
-func (d *DeclarativeDriver) runTry(ctx context.Context, step *declspec.Step) (bool, error) {
+func (d *DeclarativeDriver) runTry(ctx context.Context, scope *attemptScope, step *declspec.Step, timeout time.Duration) (bool, error) {
+	defer d.clearAttempts(step.Name)
+	base := ctx
+	if scope != nil {
+		base = scope.base
+	}
 	maxRetries := d.maxRetries()
 	for {
-		end, err := d.runSteps(ctx, step.Try.Do)
+		attempt := newPausableAttempt(ctx, timeout)
+		inner := &attemptScope{base: base, attempt: attempt, outer: scope}
+		end, err := d.runSteps(attempt, inner, step.Try.Do)
+		attempt.stop()
 		if err == nil {
 			return end, nil
 		}
@@ -563,7 +531,7 @@ func (d *DeclarativeDriver) runTry(ctx context.Context, step *declspec.Step) (bo
 		if catch == nil {
 			return false, err
 		}
-		return d.runSteps(ctx, catch.Do)
+		return d.runSteps(ctx, scope, catch.Do)
 	}
 }
 
@@ -696,38 +664,15 @@ func (d *DeclarativeDriver) buildPrompt(step *declspec.Step) (string, error) {
 
 func (d *DeclarativeDriver) promptText(step *declspec.Step) (string, error) {
 	raw := step.Call.With.Prompt
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || !looksLikePromptPath(trimmed) {
+	if !declspec.IsPromptPath(raw) {
 		return raw, nil
 	}
+	trimmed := strings.TrimSpace(raw)
 	data, err := os.ReadFile(trimmed)
 	if err != nil {
 		return "", fmt.Errorf(errPrefix+"step %q: prompt %q: %w", step.Name, trimmed, err)
 	}
 	return strings.TrimSpace(string(data)), nil
-}
-
-func looksLikePromptPath(value string) bool {
-	if filepath.IsAbs(value) {
-		return true
-	}
-	for _, prefix := range []string{"./", "../", ".\\", "..\\"} {
-		if strings.HasPrefix(value, prefix) {
-			return true
-		}
-	}
-	if strings.ContainsAny(value, " \t\r\n") {
-		return false
-	}
-	if strings.ContainsAny(value, `/\`) {
-		return true
-	}
-	switch strings.ToLower(filepath.Ext(value)) {
-	case ".md", ".txt":
-		return true
-	default:
-		return false
-	}
 }
 
 func (d *DeclarativeDriver) writeArtifact(name, content string) (string, error) {
@@ -835,9 +780,9 @@ func (d *DeclarativeDriver) maxRetries() int {
 func (d *DeclarativeDriver) countStep() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.stepsRun++
-	if d.stepsRun > d.maxSteps() {
-		return fmt.Errorf("%w: max_steps %d", errStepLimit, d.maxSteps())
+	d.state.StepsRun++
+	if limit := d.maxSteps(); d.state.StepsRun > limit {
+		return fmt.Errorf("%w: max_steps %d", errStepLimit, limit)
 	}
 	return nil
 }

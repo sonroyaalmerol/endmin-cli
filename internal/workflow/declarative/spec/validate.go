@@ -90,13 +90,23 @@ func validateStructure(m *Manifest) error {
 	if len(m.Do) == 0 {
 		return errors.New("workflow must have at least one step in do")
 	}
-	names, err := checkStepNames(m.Do)
-	if err != nil {
+	if err := checkStepNames(m.Do); err != nil {
 		return err
 	}
-	return walkSteps(m.Do, func(step *Step) error {
-		return validateStep(step, names)
-	})
+	return validateStepList(m.Do)
+}
+
+func validateStepList(steps []Step) error {
+	names := make(map[string]bool, len(steps))
+	for i := range steps {
+		names[steps[i].Name] = true
+	}
+	for i := range steps {
+		if err := validateStep(&steps[i], names); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateStep(step *Step, names map[string]bool) error {
@@ -148,6 +158,14 @@ func validateStep(step *Step, names map[string]bool) error {
 				return fmt.Errorf("step %q: catch %d needs at least one step in do", step.Name, i)
 			}
 		}
+		if err := validateStepList(step.Try.Do); err != nil {
+			return err
+		}
+		for i := range step.Try.Catch {
+			if err := validateStepList(step.Try.Catch[i].Do); err != nil {
+				return err
+			}
+		}
 	case hasWait:
 		if step.Wait == nil {
 			return fmt.Errorf("step %q: wait needs seconds, duration, url or tcp", step.Name)
@@ -174,12 +192,10 @@ func validateCall(step *Step) error {
 	if call.Call != CallStage {
 		return fmt.Errorf("step %q: call must be %q, got %q", step.Name, CallStage, call.Call)
 	}
-	role := strings.TrimSpace(call.With.Role)
-	if role == "" {
-		role = corespec.Orchestrator.String()
-	}
-	if _, ok := corespec.ParseRole(role); !ok {
-		return fmt.Errorf("step %q: unknown role %q", step.Name, role)
+	if role := strings.TrimSpace(call.With.Role); role != "" {
+		if _, ok := corespec.ParseRole(role); !ok {
+			return fmt.Errorf("step %q: unknown role %q", step.Name, role)
+		}
 	}
 	if err := validateArtifactName(step.Name, call.With.OutputArtifact); err != nil {
 		return err
@@ -215,7 +231,7 @@ func validateWait(step *Step) error {
 	if int64(w.Seconds) > int64(MaxTimeout/time.Second) {
 		return fmt.Errorf("step %q: wait seconds exceed %s", step.Name, MaxTimeout)
 	}
-	if w.Duration < 0 || (w.Duration > 0 && w.Duration > Duration(MaxTimeout)) {
+	if w.Duration < 0 || w.Duration > Duration(MaxTimeout) {
 		return fmt.Errorf("step %q: wait duration must be positive and at most %s", step.Name, MaxTimeout)
 	}
 	if w.Seconds == 0 && w.Duration == 0 && strings.TrimSpace(w.URL) == "" && strings.TrimSpace(w.TCP) == "" {
@@ -269,7 +285,7 @@ func validatePrompts(m *Manifest, baseDir string) error {
 			return nil
 		}
 		prompt := strings.TrimSpace(step.Call.With.Prompt)
-		if prompt == "" || !promptIsPath(prompt) {
+		if !IsPromptPath(prompt) {
 			return nil
 		}
 		base, err := resolveRoot()
@@ -309,7 +325,7 @@ func validateLimits(m *Manifest) error {
 	}
 	return walkSteps(m.Do, func(step *Step) error {
 		t := step.Timeout
-		if t < 0 || (step.timeoutSet && t <= 0) || (t > 0 && t > Duration(MaxTimeout)) {
+		if t < 0 || (step.timeoutSet && t <= 0) || t > Duration(MaxTimeout) {
 			return fmt.Errorf("step %q: timeout must be positive and at most %s, got %s", step.Name, MaxTimeout, time.Duration(t))
 		}
 		return nil

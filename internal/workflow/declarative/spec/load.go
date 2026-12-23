@@ -74,7 +74,7 @@ func Parse(data []byte, baseDir string) (*Manifest, error) {
 	if err := resolvePrompts(m.Do, baseDir); err != nil {
 		return nil, err
 	}
-	if _, err := checkStepNames(m.Do); err != nil {
+	if err := checkStepNames(m.Do); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -98,7 +98,7 @@ func resolvePrompts(steps []Step, baseDir string) error {
 			return nil
 		}
 		prompt := strings.TrimSpace(step.Call.With.Prompt)
-		if prompt == "" || !promptIsPath(prompt) {
+		if !IsPromptPath(prompt) {
 			return nil
 		}
 		candidate := prompt
@@ -121,7 +121,7 @@ func resolvePrompts(steps []Step, baseDir string) error {
 	})
 }
 
-func promptIsPath(prompt string) bool {
+func IsPromptPath(prompt string) bool {
 	trimmed := strings.TrimSpace(prompt)
 	if trimmed == "" {
 		return false
@@ -168,9 +168,9 @@ func walkSteps(steps []Step, fn func(*Step) error) error {
 	return nil
 }
 
-func checkStepNames(steps []Step) (map[string]bool, error) {
+func checkStepNames(steps []Step) error {
 	names := map[string]bool{}
-	err := walkSteps(steps, func(step *Step) error {
+	return walkSteps(steps, func(step *Step) error {
 		if strings.TrimSpace(step.Name) == "" {
 			return errors.New("step name must not be empty")
 		}
@@ -183,8 +183,4 @@ func checkStepNames(steps []Step) (map[string]bool, error) {
 		names[step.Name] = true
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return names, nil
 }

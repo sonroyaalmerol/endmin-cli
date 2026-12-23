@@ -50,13 +50,14 @@ type Config struct {
 	// SystemPrompt tells the worker how to work.
 	SystemPrompt prompt.Text
 	// Tools are what the worker may use.
-	Tools []toolkit.Tool
+	Tools    []toolkit.Tool
+	Builtins []string
 	// Stage is the report schema the worker submits, such as
 	// spec.StageOperate.
-	Stage spec.StageID
-	// Workspace is a directory the loop runs in; the worker gets no file or
-	// shell tools of its own.
+	Stage     spec.StageID
 	Workspace string
+	Env       []string
+	Watch     func(ctx context.Context, tool string, args json.RawMessage) (done func())
 	MaxTurns  int
 	Deadline  time.Duration
 	// Metrics receives failover, compaction and tool events; nil discards them.
@@ -72,17 +73,25 @@ type Config struct {
 // worker's tools; other agents bring tools the harness does not control.
 func Chain(models spec.ModelConfig, role spec.Role) []string {
 	for ; role != "" && !role.Spec().Leads; role = role.Spec().Inherits {
-		var chain []string
-		for _, key := range models.Chain(role) {
-			if canWork(models, key) {
-				chain = append(chain, key)
-			}
-		}
-		if len(chain) > 0 {
+		if chain := workableModels(models, models.Chain(role)); len(chain) > 0 {
 			return chain
 		}
 	}
 	return nil
+}
+
+func ChainFor(models spec.ModelConfig, role spec.Role, current *spec.Current) []string {
+	return workableModels(models, models.ChainFor(role, current))
+}
+
+func workableModels(models spec.ModelConfig, keys []string) []string {
+	var chain []string
+	for _, key := range keys {
+		if canWork(models, key) {
+			chain = append(chain, key)
+		}
+	}
+	return chain
 }
 
 func canWork(models spec.ModelConfig, key string) bool {
@@ -154,7 +163,9 @@ func loopFor(cfg Config, key, task string, update adapter.Update) *toolloop.Loop
 		Prompt:       task,
 		Workspace:    cfg.Workspace,
 		Tools:        loopTools(cfg.Tools, update),
-		Builtins:     []string{},
+		Builtins:     append([]string{}, cfg.Builtins...),
+		Env:          cfg.Env,
+		Watch:        cfg.Watch,
 		MaxTurns:     cfg.MaxTurns,
 		Deadline:     cfg.Deadline,
 		Metrics:      cfg.Metrics,

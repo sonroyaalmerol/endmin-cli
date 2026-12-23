@@ -11,6 +11,7 @@ import (
 type Checkpoint struct {
 	StepIndex int               `json:"stepIndex"`
 	StepName  string            `json:"stepName,omitempty"`
+	StepsRun  int               `json:"stepsRun,omitempty"`
 	Attempts  map[string]int    `json:"attempts,omitempty"`
 	Vars      map[string]string `json:"vars,omitempty"`
 	Artifacts map[string]string `json:"artifacts,omitempty"`

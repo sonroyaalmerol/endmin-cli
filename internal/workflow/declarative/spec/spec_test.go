@@ -477,6 +477,11 @@ func TestLoadFileRejectsInvalidManifests(t *testing.T) {
 			want:     "may not be",
 		},
 		{
+			name:     "try sub-step then top-level step",
+			manifest: baseDoc + "do:\n  - top:\n      call: endmin:stage\n  - attempt:\n      try:\n        do:\n          - work:\n              call: endmin:stage\n              then: top\n",
+			want:     "then target",
+		},
+		{
 			name:     "step named end",
 			manifest: baseDoc + "do:\n  - end:\n      call: endmin:stage\n",
 			want:     "reserved",
