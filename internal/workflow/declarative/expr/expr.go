@@ -20,6 +20,8 @@ const varsKey = "vars"
 
 const disallowedShellChars = ";`$\\\n\r"
 
+const whenDisallowedChars = ";|&$`><(){}\\\n\r*?~#"
+
 var reservedWords = map[string]bool{
 	"true":  true,
 	"false": true,
@@ -151,8 +153,160 @@ func normalize(src string, declared map[string]bool) (string, error) {
 	if strings.ContainsAny(src, disallowedShellChars) {
 		return "", fmt.Errorf("%w: %q", errDisallowed, src)
 	}
+	if normalized, ok := normalizeSimpleWhen(trimmed, declared); ok {
+		return normalized, nil
+	}
 	rewritten := rewriteDeclaredKeys(trimmed, declared)
 	return normalizeLegacyValues(rewritten, declared), nil
+}
+
+type whenClause struct {
+	key    string
+	op     string
+	values []string
+}
+
+func normalizeSimpleWhen(src string, declared map[string]bool) (string, bool) {
+	parsed, ok := parseSimpleWhen(src)
+	if !ok {
+		return "", false
+	}
+	key := parsed.key
+	if declared[key] && strings.ContainsAny(key, ".-") {
+		key = varsKey + "[" + strconv.Quote(key) + "]"
+	}
+	if parsed.op == "in" {
+		values := make([]string, len(parsed.values))
+		for i, value := range parsed.values {
+			values[i] = strconv.Quote(value)
+		}
+		return key + " in [" + strings.Join(values, ", ") + "]", true
+	}
+	return key + " " + parsed.op + " " + strconv.Quote(parsed.values[0]), true
+}
+
+func parseSimpleWhen(src string) (whenClause, bool) {
+	if strings.ContainsAny(src, whenDisallowedChars) {
+		return whenClause{}, false
+	}
+	key, rest, ok := parseWhenKey(src)
+	if !ok {
+		return whenClause{}, false
+	}
+	rest = strings.TrimSpace(rest)
+	var op string
+	switch {
+	case strings.HasPrefix(rest, "=="):
+		op = "=="
+		rest = rest[2:]
+	case strings.HasPrefix(rest, "!="):
+		op = "!="
+		rest = rest[2:]
+	case hasWhenWordPrefix(rest, "in"):
+		op = "in"
+		rest = rest[2:]
+	default:
+		return whenClause{}, false
+	}
+	rest = strings.TrimSpace(rest)
+	if op == "in" {
+		values, tail, ok := parseWhenList(rest)
+		if !ok || strings.TrimSpace(tail) != "" {
+			return whenClause{}, false
+		}
+		return whenClause{key: key, op: op, values: values}, true
+	}
+	value, tail, ok := parseWhenValue(rest)
+	if !ok || strings.TrimSpace(tail) != "" {
+		return whenClause{}, false
+	}
+	return whenClause{key: key, op: op, values: []string{value}}, true
+}
+
+func parseWhenKey(s string) (string, string, bool) {
+	if s == "" || !isIdentStart(s[0]) {
+		return "", "", false
+	}
+	i := 1
+	for i < len(s) && isWhenKeyByte(s[i]) {
+		i++
+	}
+	return s[:i], s[i:], true
+}
+
+func isWhenKeyByte(b byte) bool {
+	return isIdentByte(b) || b == '.' || b == '-'
+}
+
+func hasWhenWordPrefix(s, word string) bool {
+	if !strings.HasPrefix(s, word) {
+		return false
+	}
+	if len(s) == len(word) {
+		return true
+	}
+	return !isWhenKeyByte(s[len(word)])
+}
+
+func parseWhenValue(s string) (string, string, bool) {
+	if s == "" {
+		return "", "", false
+	}
+	quote := s[0]
+	if quote == '"' || quote == '\'' {
+		end := strings.IndexByte(s[1:], quote)
+		if end < 0 {
+			return "", "", false
+		}
+		return s[1 : 1+end], s[2+end:], true
+	}
+	i := 0
+	for i < len(s) && !strings.ContainsRune(" \t,[]\"'", rune(s[i])) {
+		i++
+	}
+	if i == 0 {
+		return "", "", false
+	}
+	value := s[:i]
+	if value == varsKey || strings.HasPrefix(value, varsKey+".") {
+		return "", "", false
+	}
+	return value, s[i:], true
+}
+
+func parseWhenList(s string) ([]string, string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" || s[0] != '[' {
+		return nil, "", false
+	}
+	s = s[1:]
+	var values []string
+	for {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return nil, "", false
+		}
+		if s[0] == ']' {
+			return values, s[1:], true
+		}
+		value, tail, ok := parseWhenValue(s)
+		if !ok {
+			return nil, "", false
+		}
+		values = append(values, value)
+		s = strings.TrimSpace(tail)
+		if s == "" {
+			return nil, "", false
+		}
+		switch s[0] {
+		case ',':
+			s = s[1:]
+		case ']':
+			return values, s[1:], true
+		default:
+			return nil, "", false
+		}
+	}
 }
 
 func rewriteDeclaredKeys(src string, declared map[string]bool) string {

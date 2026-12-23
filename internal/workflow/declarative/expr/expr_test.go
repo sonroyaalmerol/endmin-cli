@@ -28,6 +28,18 @@ func TestEvalLegacyExpressions(t *testing.T) {
 		{name: "declared simple key", src: `analysis == "ok"`, vars: map[string]string{"analysis": "ok"}, want: true},
 		{name: "digit leading bare value", src: "outcome == 2fa-required", vars: map[string]string{"outcome": "2fa-required"}, want: true},
 		{name: "digit leading bare value in list", src: "outcome in [3rd-party, done]", vars: map[string]string{"outcome": "3rd-party"}, want: true},
+		{name: "numeric bare equal matches", src: "report == 200", vars: map[string]string{"report": "200"}, want: true},
+		{name: "numeric bare equal differs", src: "report == 200", vars: map[string]string{"report": "404"}, want: false},
+		{name: "numeric bare value in list matches", src: "report in [200, 404]", vars: map[string]string{"report": "404"}, want: true},
+		{name: "boolean bare equal matches", src: "report == true", vars: map[string]string{"report": "true"}, want: true},
+		{name: "boolean bare equal differs", src: "report == true", vars: map[string]string{"report": "false"}, want: false},
+		{name: "boolean bare not equal matches", src: "report != false", vars: map[string]string{"report": "true"}, want: true},
+		{name: "boolean bare not equal differs", src: "report != false", vars: map[string]string{"report": "false"}, want: false},
+		{name: "declared bare value matches", src: "report == other", vars: map[string]string{"report": "other", "other": "different"}, want: true},
+		{name: "declared bare value differs", src: "report == other", vars: map[string]string{"report": "different", "other": "different"}, want: false},
+		{name: "outcome bare value matches", src: "report == outcome", vars: map[string]string{"report": "outcome", "outcome": "done"}, want: true},
+		{name: "numeric boolean declared bare values in list match", src: "report in [200, true, other]", vars: map[string]string{"report": "other", "other": "x"}, want: true},
+		{name: "numeric boolean declared bare values in list differ", src: "report in [200, true, other]", vars: map[string]string{"report": "false", "other": "x"}, want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
