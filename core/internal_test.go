@@ -409,7 +409,7 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 }
 
 func TestTypesListsEveryBuiltinType(t *testing.T) {
-	types := Types()
+	types := buildTypes()
 	names := make([]string, 0, len(types))
 	for _, typ := range types {
 		names = append(names, typ.Name)

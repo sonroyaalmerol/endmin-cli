@@ -46,6 +46,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/registry"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/call"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/github"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/preview"
@@ -1830,10 +1831,15 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 // type is a package under internal/workflow that returns an adapter.Type;
 // adding it here makes it selectable with the default.workflow setting or a
 // task's workflowType.
-var builtinTypes = func() []adapter.Type {
-	workflows := []adapter.Type{coding.Type(), ops.Type()}
+func buildTypes(extra ...adapter.Type) []adapter.Type {
+	workflows := append([]adapter.Type{coding.Type(), ops.Type()}, extra...)
 	calls := func(t adapter.Type) []adapter.Lending { return []adapter.Lending{call.Lending(workflows, t.Name)} }
 	return routing.Crossed(append([]adapter.Type{home.Type(workflows)}, workflows...), calls, slices.Concat([]adapter.Lending{rfc.Lending(), preview.Lending(), github.Lending()}, leasetools.Lendings())...)
+}
+
+var builtinTypes = func() []adapter.Type {
+	discovered, _ := registry.DiscoverDefault()
+	return buildTypes(discovered...)
 }()
 
 func NormalizeType(name string) string {
