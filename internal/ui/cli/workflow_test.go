@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -224,6 +226,170 @@ func TestWorkflowInvalidArguments(t *testing.T) {
 	for _, args := range cases {
 		if err := Workflow(args); err == nil {
 			t.Fatalf("%v must fail", args)
+		}
+	}
+}
+
+func captureWorkflowStdout(t *testing.T, fn func() error) (string, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	runErr := fn()
+	os.Stdout = old
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return string(data), runErr
+}
+
+func writeManifest(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestWorkflowValidateAcceptsYAMLAndJSONManifests(t *testing.T) {
+	dir := t.TempDir()
+	yamlPath := writeManifest(t, dir, "release.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: release-check\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        prompt: Summarize the change.\n")
+	jsonPath := writeManifest(t, dir, "json.workflow.json", `{"document":{"dsl":"1.0.0","name":"json-flow"},"do":[{"work":{"call":"endmin:stage","with":{"prompt":"Summarize the change."}}}]}`)
+	out, err := captureWorkflowStdout(t, func() error {
+		return Workflow([]string{"validate", yamlPath, jsonPath})
+	})
+	if err != nil {
+		t.Fatalf("validate rejected valid manifests: %v", err)
+	}
+	for _, path := range []string{yamlPath, jsonPath} {
+		if want := "valid: " + path + "\n"; !strings.Contains(out, want) {
+			t.Fatalf("stdout = %q, want it to contain %q", out, want)
+		}
+	}
+}
+
+func TestWorkflowValidateRejectsInvalidManifests(t *testing.T) {
+	base := "document:\n  dsl: 1.0.0\n  name: flow\n"
+	tests := []struct {
+		name     string
+		manifest string
+		want     []string
+	}{
+		{
+			name:     "invalid yaml",
+			manifest: "document: [\n",
+			want:     []string{"yaml"},
+		},
+		{
+			name:     "unknown tool",
+			manifest: base + "do:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [not_a_tool]\n",
+			want:     []string{"unknown tool", "not_a_tool"},
+		},
+		{
+			name:     "mutating tool on read_only stage",
+			manifest: base + "do:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [write]\n        read_only: true\n",
+			want:     []string{"read_only", "write"},
+		},
+		{
+			name:     "non-canonical workflow name",
+			manifest: "document:\n  dsl: 1.0.0\n  name: Bad-Name\ndo:\n  - work:\n      call: endmin:stage\n",
+			want:     []string{"Bad-Name", "lowercase"},
+		},
+		{
+			name:     "non-canonical step name",
+			manifest: base + "do:\n  - Work:\n      call: endmin:stage\n",
+			want:     []string{"Work", "lowercase"},
+		},
+		{
+			name:     "non-canonical step name inside try do",
+			manifest: base + "do:\n  - attempt:\n      try:\n        do:\n          - Inner:\n              call: endmin:stage\n",
+			want:     []string{"Inner", "lowercase"},
+		},
+		{
+			name:     "non-canonical step name inside catch do",
+			manifest: base + "do:\n  - attempt:\n      try:\n        do:\n          - work:\n              call: endmin:stage\n        catch:\n          - on: error\n            do:\n              - Handler:\n                  call: endmin:stage\n",
+			want:     []string{"Handler", "lowercase"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeManifest(t, t.TempDir(), "flow.workflow.yaml", tt.manifest)
+			out, err := captureWorkflowStdout(t, func() error {
+				return Workflow([]string{"validate", path})
+			})
+			if err == nil {
+				t.Fatalf("validate accepted %s manifest; want a non-nil error", tt.name)
+			}
+			if !strings.Contains(err.Error(), path) {
+				t.Fatalf("error = %q, want it to name manifest path %q", err, path)
+			}
+			msg := strings.ReplaceAll(err.Error(), path, "")
+			for _, want := range tt.want {
+				if !strings.Contains(msg, want) {
+					t.Fatalf("error = %q, want it to contain %q", err, want)
+				}
+			}
+			if out != "" {
+				t.Fatalf("stdout = %q for rejected manifest; want no valid line", out)
+			}
+		})
+	}
+}
+
+func TestWorkflowValidateRejectsMissingFileAndMissingArgs(t *testing.T) {
+	err := Workflow([]string{"validate"})
+	if err == nil {
+		t.Fatal("validate with no arguments must fail")
+	}
+	if !strings.Contains(err.Error(), "usage") || !strings.Contains(err.Error(), "validate") {
+		t.Fatalf("error = %q, want the validate usage text", err)
+	}
+	missing := filepath.Join(t.TempDir(), "absent.workflow.yaml")
+	err = Workflow([]string{"validate", missing})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("validate of missing file %q = %v, want an fs.ErrNotExist error", missing, err)
+	}
+	if !strings.Contains(err.Error(), missing) {
+		t.Fatalf("error = %q, want it to name missing path %q", err, missing)
+	}
+}
+
+func TestWorkflowValidateReportsEveryFailure(t *testing.T) {
+	dir := t.TempDir()
+	validPath := writeManifest(t, dir, "good.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: good-flow\ndo:\n  - work:\n      call: endmin:stage\n")
+	firstBadPath := writeManifest(t, dir, "first-bad.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: first-bad\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [first_nope]\n")
+	secondBadPath := writeManifest(t, dir, "second-bad.workflow.yaml", "document:\n  dsl: 1.0.0\n  name: second-bad\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [second_nope]\n")
+	out, err := captureWorkflowStdout(t, func() error {
+		return Workflow([]string{"validate", firstBadPath, validPath, secondBadPath})
+	})
+	if err == nil {
+		t.Fatal("validate accepted a batch containing invalid manifests")
+	}
+	if want := "valid: " + validPath + "\n"; !strings.Contains(out, want) {
+		t.Fatalf("stdout = %q, want it to contain %q", out, want)
+	}
+	for _, bad := range []string{firstBadPath, secondBadPath} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("stdout = %q, must not report invalid manifest %q as valid", out, bad)
+		}
+		if !strings.Contains(err.Error(), bad) {
+			t.Fatalf("error = %q, want it to name invalid manifest %q", err, bad)
+		}
+	}
+	for _, want := range []string{"first_nope", "second_nope"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %q, want it to contain failure %q", err, want)
 		}
 	}
 }

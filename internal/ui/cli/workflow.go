@@ -14,12 +14,14 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	declspec "github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/spec"
 )
 
 const workflowUsage = `workflow commands:
   endmin workflow export [--all] [--agent-dir <path>] <run-id> <dir>
   endmin workflow ls [--agent-dir <path>] <vpath>
   endmin workflow cat [--agent-dir <path>] <vpath>
+  endmin workflow validate <file>...
 
 The store lives in the agent directory (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
 A vpath is an absolute path under <agent-dir>/workflows/workflow or a workspace-relative key.
@@ -36,6 +38,8 @@ func Workflow(args []string) error {
 		return runWorkflowLs(args[1:])
 	case "cat":
 		return runWorkflowCat(args[1:])
+	case "validate":
+		return runWorkflowValidate(args[1:])
 	case "help", "-h", "--help":
 		return errors.New(workflowUsage)
 	}
@@ -279,6 +283,33 @@ func catVirtual(store workflow.Store, raw string) ([]byte, error) {
 		return nil, fmt.Errorf("workflow cat: %s: %w", raw, err)
 	}
 	return data, nil
+}
+
+func runWorkflowValidate(args []string) error {
+	flags := flag.NewFlagSet("workflow validate", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() == 0 {
+		return errors.New("workflow validate: usage: endmin workflow validate <file>...")
+	}
+	var errs []error
+	for _, path := range flags.Args() {
+		m, err := declspec.LoadFile(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			continue
+		}
+		if err := declspec.ValidateCanonicalNames(m); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			continue
+		}
+		if _, err := fmt.Fprintf(os.Stdout, "valid: %s\n", path); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func virtualKey(store workflow.Store, raw string) (string, error) {
