@@ -21,7 +21,7 @@ func (h *host) Start(_ context.Context, spec lease.Spec) (lease.Lease, error) {
 }
 
 func (h *host) Stop(context.Context, string) (lease.Lease, error) { return lease.Lease{}, h.err }
-func (h *host) Held() []lease.Lease                                { return nil }
+func (h *host) Held() []lease.Lease                               { return nil }
 
 func TestLeaseStartChecksTheSpecAndSaysHowItEnds(t *testing.T) {
 	if !json.Valid(startSchema) {
