@@ -58,3 +58,7 @@ Everything lives in `~/.endmin-cli` (or `ENDMIN_DIR`). Use `/settings`, or `endm
 - [JSON-RPC mode and Go library](docs/rpc.md)
 - [How it is built, and how to work on it](docs/development.md)
 - [Command isolation, MCP servers and hooks](docs/harness.md)
+- [Declarative workflows](docs/extending/workflows.md)
+- [External MCP servers](docs/extending/mcp.md)
+- [External workflow drivers](docs/extending/drivers.md)
+- [OpenTelemetry traces](docs/extending/telemetry.md)
