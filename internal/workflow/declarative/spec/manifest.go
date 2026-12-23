@@ -88,6 +88,16 @@ type Step struct {
 	hasWait    bool
 }
 
+type stepFields struct {
+	Call    *string        `yaml:"call"`
+	With    *CallWith      `yaml:"with"`
+	Switch  []SwitchBranch `yaml:"switch"`
+	Try     *TryStep       `yaml:"try"`
+	Wait    *WaitStep      `yaml:"wait"`
+	Timeout *Duration      `yaml:"timeout"`
+	Then    string         `yaml:"then"`
+}
+
 func (s *Step) UnmarshalYAML(value *yaml.Node) error {
 	if value.Kind != yaml.MappingNode || len(value.Content) != 2 {
 		return errors.New("step must be a mapping with exactly one step name")
@@ -96,15 +106,7 @@ func (s *Step) UnmarshalYAML(value *yaml.Node) error {
 	if name == "" {
 		return errors.New("step name must not be empty")
 	}
-	var fields struct {
-		Call    *string        `yaml:"call"`
-		With    *CallWith      `yaml:"with"`
-		Switch  []SwitchBranch `yaml:"switch"`
-		Try     *TryStep       `yaml:"try"`
-		Wait    *WaitStep      `yaml:"wait"`
-		Timeout *Duration      `yaml:"timeout"`
-		Then    string         `yaml:"then"`
-	}
+	var fields stepFields
 	data, err := yaml.Marshal(value.Content[1])
 	if err != nil {
 		return fmt.Errorf("step %q: %w", name, err)

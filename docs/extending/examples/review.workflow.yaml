@@ -1,0 +1,49 @@
+document:
+  dsl: 1.0.0
+  name: review
+  version: 0.1.0
+  title: Review a change
+  summary: Review the current project change with read-only tools and report findings.
+input:
+  write_notes: "false"
+limits:
+  max_steps: 6
+  max_retries: 1
+  timeout: 5m
+do:
+  - review:
+      call: endmin:stage
+      with:
+        role: reviewer
+        prompt: |
+          Review the current project change for bugs, missing tests and regressions.
+          Name each finding with its file and line, or say the change passes review.
+        tools: [read_file, grep_search, git_inspect]
+        read_only: true
+        output_artifact: review.md
+        export:
+          as: findings
+  - decide:
+      switch:
+        - when: write_notes == "false"
+          then: end
+  - write-notes:
+      try:
+        do:
+          - write-notes-file:
+              call: endmin:stage
+              with:
+                role: reviewer
+                prompt: Write the review findings to docs/review.md.
+                tools: [read_file, write]
+                approval: true
+        catch:
+          - on: error
+            do:
+              - report:
+                  call: endmin:stage
+                  with:
+                    role: reviewer
+                    prompt: Report that the review notes could not be written and repeat the findings.
+                    tools: [read_file]
+                    read_only: true

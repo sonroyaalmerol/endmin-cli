@@ -6,11 +6,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -1039,6 +1041,96 @@ func TestValidateRejectsInvalidMCPPolicyEntries(t *testing.T) {
 	}
 }
 
+func TestValidateMCPToolsLoadsConfigOnceForAllSteps(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: mcp-flow
+do:
+  - list:
+      call: endmin:stage
+      with:
+        tools:
+          - mcp:github:list_issues
+  - search:
+      call: endmin:stage
+      with:
+        tools:
+          - mcp:docs:search
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest with MCP tools: %v", err)
+	}
+	calls := 0
+	err = ValidateMCPTools(m, func() (external.Config, error) {
+		calls++
+		return external.Config{MCPServers: map[string]external.ServerConfig{
+			"github": {Command: "github-mcp", AllowTools: []string{"list_issues"}},
+			"docs":   {Command: "docs-mcp"},
+		}}, nil
+	})
+	if err != nil {
+		t.Fatalf("ValidateMCPTools rejected configured MCP tools: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("MCP config loader called %d times; want 1 for a manifest with two MCP steps", calls)
+	}
+}
+
+func TestValidateMCPToolsSkipsConfigWithoutMCPTools(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: plain-flow
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools: [read_file]
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest without MCP tools: %v", err)
+	}
+	calls := 0
+	err = ValidateMCPTools(m, func() (external.Config, error) {
+		calls++
+		return external.Config{}, errors.New("mcp config is unreadable")
+	})
+	if err != nil {
+		t.Fatalf("ValidateMCPTools error = %v; want nil when no step lists an mcp: tool", err)
+	}
+	if calls != 0 {
+		t.Fatalf("MCP config loader called %d times; want 0 when no step lists an mcp: tool", calls)
+	}
+}
+
+func TestValidateMCPToolsReportsConfigLoadError(t *testing.T) {
+	data := `document:
+  dsl: 1.0.0
+  name: mcp-flow
+do:
+  - work:
+      call: endmin:stage
+      with:
+        tools:
+          - mcp:github:list_issues
+`
+	dir := t.TempDir()
+	m, err := Parse([]byte(data), dir)
+	if err != nil {
+		t.Fatalf("Parse rejected manifest with MCP tools: %v", err)
+	}
+	loadErr := errors.New("mcp config is unreadable")
+	err = ValidateMCPTools(m, func() (external.Config, error) {
+		return external.Config{}, loadErr
+	})
+	if !errors.Is(err, loadErr) {
+		t.Fatalf("ValidateMCPTools error = %v; want %v", err, loadErr)
+	}
+}
+
 func TestSchemaMatchesConstants(t *testing.T) {
 	if !json.Valid(SchemaJSON) {
 		t.Fatal("embedded workflow.schema.json is not valid JSON")
@@ -1115,5 +1207,140 @@ func TestSchemaMatchesConstants(t *testing.T) {
 	}
 	if _, ok := corespec.ParseRole(corespec.Orchestrator.String()); !ok {
 		t.Fatal("default orchestrator role is not registered")
+	}
+}
+
+func TestSchemaPropertiesMatchManifestStructs(t *testing.T) {
+	var document struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+		Defs       map[string]json.RawMessage `json:"$defs"`
+	}
+	if err := json.Unmarshal(SchemaJSON, &document); err != nil {
+		t.Fatalf("unmarshal embedded schema: %v", err)
+	}
+	if document.Properties == nil || document.Defs == nil {
+		t.Fatal("schema must declare root properties and $defs")
+	}
+	def := func(name string) json.RawMessage {
+		t.Helper()
+		raw, ok := document.Defs[name]
+		if !ok {
+			t.Fatalf("schema $defs.%s is missing", name)
+		}
+		return raw
+	}
+	callWith := schemaProperties(t, def("callWith"), "$defs.callWith")
+	toolRuleItems := schemaItems(t, schemaProperty(t, callWith, "tool_rules", "$defs.callWith"), "$defs.callWith.tool_rules")
+	cases := []struct {
+		path  string
+		typ   reflect.Type
+		props map[string]json.RawMessage
+	}{
+		{"$", reflect.TypeFor[Manifest](), document.Properties},
+		{"$defs.document", reflect.TypeFor[Document](), schemaProperties(t, def("document"), "$defs.document")},
+		{"$defs.mcpPolicy", reflect.TypeFor[MCPPolicy](), schemaProperties(t, def("mcpPolicy"), "$defs.mcpPolicy")},
+		{"$defs.limits", reflect.TypeFor[Limits](), schemaProperties(t, def("limits"), "$defs.limits")},
+		{"$defs.stepBody", reflect.TypeFor[stepFields](), schemaProperties(t, def("stepBody"), "$defs.stepBody")},
+		{"$defs.callWith", reflect.TypeFor[CallWith](), callWith},
+		{"$defs.callWith.tool_rules.items", reflect.TypeFor[ToolRule](), schemaProperties(t, toolRuleItems, "$defs.callWith.tool_rules.items")},
+		{"$defs.exportSpec", reflect.TypeFor[ExportSpec](), schemaProperties(t, def("exportSpec"), "$defs.exportSpec")},
+		{"$defs.switchBranch", reflect.TypeFor[SwitchBranch](), schemaProperties(t, def("switchBranch"), "$defs.switchBranch")},
+		{"$defs.tryStep", reflect.TypeFor[TryStep](), schemaProperties(t, def("tryStep"), "$defs.tryStep")},
+		{"$defs.catchSpec", reflect.TypeFor[CatchSpec](), schemaProperties(t, def("catchSpec"), "$defs.catchSpec")},
+		{"$defs.waitStep", reflect.TypeFor[WaitStep](), schemaProperties(t, def("waitStep"), "$defs.waitStep")},
+	}
+	for _, tc := range cases {
+		goNames := yamlPropertyNames(tc.typ)
+		slices.Sort(goNames)
+		schemaNames := slices.Sorted(maps.Keys(tc.props))
+		if !slices.Equal(goNames, schemaNames) {
+			t.Errorf("%s properties = %v; Go %s yaml fields = %v", tc.path, schemaNames, tc.typ.Name(), goNames)
+		}
+	}
+	var approval struct {
+		Type []string `json:"type"`
+	}
+	if err := json.Unmarshal(schemaProperty(t, callWith, "approval", "$defs.callWith"), &approval); err != nil {
+		t.Fatalf("unmarshal schema approval property: %v", err)
+	}
+	if !slices.Equal(approval.Type, []string{"boolean", "string"}) {
+		t.Errorf("schema approval type = %v; want boolean and string for ApprovalGate", approval.Type)
+	}
+	var duration struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(def("duration"), &duration); err != nil {
+		t.Fatalf("unmarshal schema duration definition: %v", err)
+	}
+	if duration.Type != "string" {
+		t.Errorf("schema duration type = %q; want string for Duration", duration.Type)
+	}
+}
+
+func yamlPropertyNames(typ reflect.Type) []string {
+	names := make([]string, 0, typ.NumField())
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		tag, hasTag := field.Tag.Lookup("yaml")
+		name, _, _ := strings.Cut(tag, ",")
+		if !hasTag || name == "" {
+			name = strings.ToLower(field.Name)
+		}
+		if name == "-" {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+func schemaProperties(t *testing.T, raw json.RawMessage, path string) map[string]json.RawMessage {
+	t.Helper()
+	var node struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &node); err != nil {
+		t.Fatalf("unmarshal schema %s: %v", path, err)
+	}
+	if node.Properties == nil {
+		t.Fatalf("schema %s has no properties object", path)
+	}
+	return node.Properties
+}
+
+func schemaItems(t *testing.T, raw json.RawMessage, path string) json.RawMessage {
+	t.Helper()
+	var node struct {
+		Items json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &node); err != nil {
+		t.Fatalf("unmarshal schema %s: %v", path, err)
+	}
+	if len(node.Items) == 0 {
+		t.Fatalf("schema %s has no items", path)
+	}
+	return node.Items
+}
+
+func schemaProperty(t *testing.T, props map[string]json.RawMessage, key, path string) json.RawMessage {
+	t.Helper()
+	raw, ok := props[key]
+	if !ok {
+		t.Fatalf("schema %s.%s is missing", path, key)
+	}
+	return raw
+}
+
+func TestExampleReviewManifestLoads(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "..", "docs", "extending", "examples", "review.workflow.yaml")
+	m, err := LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile(%q) error = %v; want the documented example manifest to load", path, err)
+	}
+	if err := ValidateCanonicalNames(m); err != nil {
+		t.Fatalf("ValidateCanonicalNames(%q) error = %v; want canonical workflow and step names", path, err)
 	}
 }
