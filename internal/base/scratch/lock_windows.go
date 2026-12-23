@@ -4,7 +4,6 @@ package scratch
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -43,4 +42,4 @@ func scratchLockFile(f *os.File) (bool, error) {
 	}
 }
 
-func private(fs.FileInfo) bool { return true }
+func restrict(string, os.FileInfo) error { return nil }

@@ -4,7 +4,6 @@ package scratch
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
@@ -25,4 +24,4 @@ func scratchLockFile(*os.File) (bool, error) {
 	return true, nil
 }
 
-func private(fs.FileInfo) bool { return true }
+func restrict(string, os.FileInfo) error { return nil }

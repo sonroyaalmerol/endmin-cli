@@ -13,7 +13,11 @@ import (
 )
 
 func TestTakeTempHoldsWhatTheProcessMakes(t *testing.T) {
-	system := t.TempDir()
+	system, err := os.MkdirTemp("/tmp", "endmin-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(system) })
 	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(name, system)
 	}
@@ -53,14 +57,18 @@ func TestTakeTempHoldsWhatTheProcessMakes(t *testing.T) {
 	}
 }
 
-func TestTakeTempRefusesADirectoryOthersCanReach(t *testing.T) {
-	system := t.TempDir()
+func TestTakeTempTightensADirectoryItOwns(t *testing.T) {
+	system, err := os.MkdirTemp("/tmp", "endmin-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(system) })
 	t.Setenv("TMPDIR", system)
+	t.Cleanup(func() { process.UseTemp("") })
 	dir, err := scratch.TakeTemp()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { process.UseTemp("") })
 	parent := filepath.Dir(dir.Path())
 	if err := dir.Close(); err != nil {
 		t.Fatal(err)
@@ -68,7 +76,49 @@ func TestTakeTempRefusesADirectoryOthersCanReach(t *testing.T) {
 	if err := os.Chmod(parent, 0o777); err != nil {
 		t.Fatal(err)
 	}
+	second, err := scratch.TakeTemp()
+	if err != nil {
+		t.Fatalf("refused an owned directory at mode 777: %v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o700 {
+		t.Fatalf("mode = %o, want 700", mode)
+	}
+}
+
+func TestTakeTempRefusesASymlink(t *testing.T) {
+	system, err := os.MkdirTemp("/tmp", "endmin-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(system) })
+	t.Setenv("TMPDIR", system)
+	t.Cleanup(func() { process.UseTemp("") })
+	dir, err := scratch.TakeTemp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Dir(dir.Path())
+	if err := dir.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(parent); err != nil {
+		t.Fatal(err)
+	}
+	target, err := os.MkdirTemp(system, "target-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, parent); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := scratch.TakeTemp(); err == nil {
-		t.Fatal("took a directory that everyone can write to")
+		t.Fatal("took a scratch parent that is a symlink")
 	}
 }

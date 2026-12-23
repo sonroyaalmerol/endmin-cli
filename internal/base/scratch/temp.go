@@ -45,8 +45,11 @@ func TakeTemp() (*Dir, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() || !private(info) {
+	if !info.IsDir() {
 		return nil, fmt.Errorf("%w: %s", errNotPrivate, parent)
+	}
+	if err := restrict(parent, info); err != nil {
+		return nil, err
 	}
 	dir, err := New(parent)
 	if err != nil {
