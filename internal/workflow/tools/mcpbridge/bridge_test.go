@@ -5,13 +5,17 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/mcpbridge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
+
+const providerToolNameLimit = 64
 
 func TestToolsReturnsServerSchemaAndCallsServer(t *testing.T) {
 	mgr := mockManager(t)
@@ -23,8 +27,11 @@ func TestToolsReturnsServerSchemaAndCallsServer(t *testing.T) {
 		t.Fatalf("bridged tools = %d; want 1", len(bridged))
 	}
 	spec := bridged[0].Spec
-	if spec.Name != "mcp:mock:echo" {
-		t.Fatalf("tool name = %q; want mcp:mock:echo", spec.Name)
+	if spec.Name != "mcp__mock__echo" {
+		t.Fatalf("tool name = %q; want provider-safe mcp__mock__echo", spec.Name)
+	}
+	if spec.Label != "mcp:mock:echo" {
+		t.Fatalf("tool label = %q; want manifest name mcp:mock:echo", spec.Label)
 	}
 	if spec.Description != "Echo arguments" {
 		t.Fatalf("tool description = %q; want Echo arguments", spec.Description)
@@ -42,6 +49,99 @@ func TestToolsReturnsServerSchemaAndCallsServer(t *testing.T) {
 	if result.Text != `echo:{"text":"hi"}` || result.IsError {
 		t.Fatalf("result = %+v; want echo of arguments without error", result)
 	}
+}
+
+func TestToolsExposesProviderSafeNames(t *testing.T) {
+	long := strings.Repeat("a", providerToolNameLimit+10)
+	toolNames := []string{"foo.bar", "dir/sub", long}
+	mgr := mockManagerWithTools(t, mockToolSpecs(toolNames))
+	bridged, err := mcpbridge.Tools(t.Context(), mgr, []string{
+		"mcp:mock:foo.bar",
+		"mcp:mock:dir/sub",
+		"mcp:mock:" + long,
+	})
+	if err != nil {
+		t.Fatalf("Tools: %v", err)
+	}
+	if len(bridged) != len(toolNames) {
+		t.Fatalf("bridged tools = %d; want %d", len(bridged), len(toolNames))
+	}
+	if bridged[0].Spec.Name != "mcp__mock__foo_bar" {
+		t.Fatalf("dot tool name = %q; want mcp__mock__foo_bar", bridged[0].Spec.Name)
+	}
+	if bridged[1].Spec.Name != "mcp__mock__dir_sub" {
+		t.Fatalf("slash tool name = %q; want mcp__mock__dir_sub", bridged[1].Spec.Name)
+	}
+	if len(bridged[2].Spec.Name) != providerToolNameLimit {
+		t.Fatalf("long tool name = %q; want truncated to %d characters", bridged[2].Spec.Name, providerToolNameLimit)
+	}
+	for i, tool := range bridged {
+		assertProviderSafeName(t, tool.Spec.Name)
+		assertToolCallsUnderlying(t, tool, toolNames[i])
+	}
+}
+
+func TestToolsDisambiguatesCollidingExposedNames(t *testing.T) {
+	prefix := strings.Repeat("x", providerToolNameLimit+10)
+	toolNames := []string{"foo.bar", "foo_bar", prefix + "one", prefix + "two"}
+	allowed := make([]string, 0, len(toolNames))
+	for _, name := range toolNames {
+		allowed = append(allowed, "mcp:mock:"+name)
+	}
+	mgr := mockManagerWithTools(t, mockToolSpecs(toolNames))
+	bridged, err := mcpbridge.Tools(t.Context(), mgr, allowed)
+	if err != nil {
+		t.Fatalf("Tools: %v", err)
+	}
+	again, err := mcpbridge.Tools(t.Context(), mgr, allowed)
+	if err != nil {
+		t.Fatalf("Tools second call: %v", err)
+	}
+	seen := make(map[string]bool, len(bridged))
+	for i, tool := range bridged {
+		assertProviderSafeName(t, tool.Spec.Name)
+		if seen[tool.Spec.Name] {
+			t.Fatalf("exposed name %q assigned to more than one tool; want distinct names", tool.Spec.Name)
+		}
+		seen[tool.Spec.Name] = true
+		if tool.Spec.Name != again[i].Spec.Name {
+			t.Fatalf("exposed name for %q = %q then %q; want deterministic name", toolNames[i], tool.Spec.Name, again[i].Spec.Name)
+		}
+		assertToolCallsUnderlying(t, tool, toolNames[i])
+	}
+}
+
+func assertProviderSafeName(t *testing.T, name string) {
+	t.Helper()
+	if len(name) == 0 || len(name) > providerToolNameLimit {
+		t.Fatalf("exposed tool name %q length = %d; want 1..%d characters for provider function names", name, len(name), providerToolNameLimit)
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' {
+			continue
+		}
+		t.Fatalf("exposed tool name %q contains %q; want only letters, digits, underscore and hyphen", name, c)
+	}
+}
+
+func assertToolCallsUnderlying(t *testing.T, tool toolkit.Tool, name string) {
+	t.Helper()
+	result, err := tool.Run(t.Context(), json.RawMessage(`{}`), nil)
+	if err != nil {
+		t.Fatalf("Run %q: %v", name, err)
+	}
+	if result.Text != "called:"+name+":{}" {
+		t.Fatalf("Run %q text = %q; want call of its own underlying tool", name, result.Text)
+	}
+}
+
+func mockToolSpecs(names []string) []mcp.Tool {
+	tools := make([]mcp.Tool, 0, len(names))
+	for _, name := range names {
+		tools = append(tools, mcp.Tool{Name: name, Description: "tool " + name, InputSchema: json.RawMessage(`{"type":"object"}`)})
+	}
+	return tools
 }
 
 func TestToolsRejectsToolMissingFromServer(t *testing.T) {
@@ -138,6 +238,11 @@ func mockManager(t *testing.T) *external.Manager {
 		{Name: "problem", Description: "Returns an error result", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		{Name: "broken", Description: "Returns a protocol error", InputSchema: json.RawMessage(`{"type":"object"}`)},
 	}
+	return mockManagerWithTools(t, tools)
+}
+
+func mockManagerWithTools(t *testing.T, tools []mcp.Tool) *external.Manager {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
 			w.WriteHeader(http.StatusNoContent)
@@ -177,7 +282,7 @@ func mockManager(t *testing.T) *external.Manager {
 			case "broken":
 				response.Error = &mcp.Error{Code: -32603, Message: "server exploded"}
 			default:
-				response.Error = &mcp.Error{Code: -32602, Message: "unknown tool " + call.Name}
+				response.Result = marshalCall(t, callResult{Content: []contentBlock{{Type: "text", Text: "called:" + call.Name + ":" + string(call.Arguments)}}})
 			}
 		default:
 			response.Error = &mcp.Error{Code: mcp.CodeMethodNotFound, Message: "unknown method " + req.Method}

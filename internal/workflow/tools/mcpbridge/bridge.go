@@ -3,6 +3,7 @@ package mcpbridge
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
+)
+
+const (
+	maxToolNameLength = 64
+	nameHashBytes     = 4
 )
 
 var (
@@ -27,6 +33,7 @@ func Tools(ctx context.Context, mgr *external.Manager, allowed []string) ([]tool
 	}
 	listed := make(map[string][]mcp.Tool)
 	seen := make(map[string]bool, len(allowed))
+	exposed := make(map[string]bool, len(allowed))
 	tools := make([]toolkit.Tool, 0, len(allowed))
 	for _, name := range allowed {
 		if seen[name] {
@@ -50,9 +57,43 @@ func Tools(ctx context.Context, mgr *external.Manager, allowed []string) ([]tool
 		if !ok {
 			return nil, fmt.Errorf("%w: server %q has no tool %q", ErrToolNotFound, server, toolName)
 		}
-		tools = append(tools, bridge(mgr, name, server, toolName, schema))
+		tools = append(tools, bridge(mgr, name, exposedName(name, server, toolName, exposed), server, toolName, schema))
 	}
 	return tools, nil
+}
+
+func exposedName(manifestName, server, toolName string, used map[string]bool) string {
+	base := "mcp__" + sanitizeName(server) + "__" + sanitizeName(toolName)
+	candidate := base
+	if len(candidate) > maxToolNameLength {
+		candidate = hashedName(base, manifestName)
+	}
+	for counter := 1; used[candidate]; counter++ {
+		candidate = hashedName(base, fmt.Sprintf("%s#%d", manifestName, counter))
+	}
+	used[candidate] = true
+	return candidate
+}
+
+func hashedName(base, seed string) string {
+	sum := sha256.Sum256([]byte(seed))
+	suffix := "_" + fmt.Sprintf("%x", sum[:nameHashBytes])
+	keep := maxToolNameLength - len(suffix)
+	if len(base) > keep {
+		base = base[:keep]
+	}
+	return base + suffix
+}
+
+func sanitizeName(name string) string {
+	b := []byte(name)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' {
+			continue
+		}
+		b[i] = '_'
+	}
+	return string(b)
 }
 
 func findTool(specs []mcp.Tool, name string) (mcp.Tool, bool) {
@@ -64,15 +105,15 @@ func findTool(specs []mcp.Tool, name string) (mcp.Tool, bool) {
 	return mcp.Tool{}, false
 }
 
-func bridge(mgr *external.Manager, name, server, toolName string, schema mcp.Tool) toolkit.Tool {
+func bridge(mgr *external.Manager, label, exposed, server, toolName string, schema mcp.Tool) toolkit.Tool {
 	parameters := schema.InputSchema
 	if !json.Valid(parameters) {
 		parameters = json.RawMessage(`{"type":"object"}`)
 	}
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:          name,
-			Label:         name,
+			Name:          exposed,
+			Label:         label,
 			Description:   schema.Description,
 			Parameters:    parameters,
 			ExecutionMode: adapter.ExecutionSequential,
