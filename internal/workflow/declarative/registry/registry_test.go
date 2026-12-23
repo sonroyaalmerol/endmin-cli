@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/driver"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/registry"
 	declspec "github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/call"
 )
 
 func writeFile(t *testing.T, path, data string) {
@@ -128,6 +129,46 @@ do:
 	}
 }
 
+func TestDiscoverRejectsNonCanonicalWorkflowNames(t *testing.T) {
+	for _, yamlName := range []string{"Release", `" release "`} {
+		t.Run(yamlName, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, "release.workflow.yaml"), manifest(yamlName, "Release"))
+			types, errs := registry.Discover(dir)
+			if len(types) != 0 {
+				t.Fatalf("discovered types = %v; want none for non-canonical name %s", types, yamlName)
+			}
+			if len(errs) != 1 {
+				t.Fatalf("Discover errors = %v; want one error for non-canonical name %s", errs, yamlName)
+			}
+			if !strings.Contains(errs[0].Error(), "lowercase") {
+				t.Fatalf("error = %q; want a lowercase name error", errs[0])
+			}
+		})
+	}
+}
+
+func TestDiscoverRejectsMixedCaseStepNames(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "mixed.workflow.yaml"), `document:
+  dsl: 1.0.0
+  name: mixed
+do:
+  - runTests:
+      call: endmin:stage
+`)
+	types, errs := registry.Discover(dir)
+	if len(types) != 0 {
+		t.Fatalf("discovered types = %v; want none for a mixed-case step name", types)
+	}
+	if len(errs) != 1 {
+		t.Fatalf("Discover errors = %v; want one error", errs)
+	}
+	if !strings.Contains(errs[0].Error(), "runTests") || !strings.Contains(errs[0].Error(), "lowercase") {
+		t.Fatalf("error = %q; want a lowercase step name error naming runTests", errs[0])
+	}
+}
+
 func TestDiscoverSkipsMissingDirectories(t *testing.T) {
 	types, errs := registry.Discover(filepath.Join(t.TempDir(), "absent"))
 	if len(types) != 0 || len(errs) != 0 {
@@ -148,7 +189,7 @@ func TestDefaultDirsOrdersProjectBeforeUserAndOmitsEmptyRoots(t *testing.T) {
 		t.Fatalf("DefaultDirs with empty roots = %v; want none", empty)
 	}
 	if onlyProject := registry.DefaultDirs("", "/repo"); !slices.Equal(onlyProject, want[:1]) {
-		t.Fatalf("DefaultDirs with home only = %v; want %v", onlyProject, want[:1])
+		t.Fatalf("DefaultDirs with project only = %v; want %v", onlyProject, want[:1])
 	}
 }
 
@@ -185,6 +226,10 @@ do:
 	text := typ.Prompt.String()
 	if !strings.Contains(text, "Release check") || !strings.Contains(text, "prepare, decide") {
 		t.Fatalf("routing prompt = %q; want title and step names", text)
+	}
+	list := call.List([]adapter.Type{typ})
+	if list != "- release-check (Release check): Check release readiness Entries: prepare; decide." {
+		t.Fatalf("call list = %q; want entries without an empty when clause", list)
 	}
 	if desc := typ.Describe(corespec.ModelConfig{}); len(desc.Tools) != 0 {
 		t.Fatalf("described tools = %v; want none", desc.Tools)

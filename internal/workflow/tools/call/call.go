@@ -70,6 +70,10 @@ func List(workflows []adapter.Type) string {
 	for _, t := range workflows {
 		entries := make([]string, 0, len(t.Entries))
 		for _, entry := range t.Entries {
+			if entry.Description == "" {
+				entries = append(entries, entry.Name)
+				continue
+			}
 			entries = append(entries, fmt.Sprintf(entryFmt, entry.Name, entry.Description))
 		}
 		if len(entries) == 0 {

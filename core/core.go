@@ -1827,16 +1827,16 @@ const (
 
 var ErrUnknownType = errors.New("workflow: unknown workflow type")
 
-// builtinTypes lists every workflow type the host can run. A new workflow
-// type is a package under internal/workflow that returns an adapter.Type;
-// adding it here makes it selectable with the default.workflow setting or a
-// task's workflowType.
 func buildTypes(extra ...adapter.Type) []adapter.Type {
 	workflows := append([]adapter.Type{coding.Type(), ops.Type()}, extra...)
 	calls := func(t adapter.Type) []adapter.Lending { return []adapter.Lending{call.Lending(workflows, t.Name)} }
 	return routing.Crossed(append([]adapter.Type{home.Type(workflows)}, workflows...), calls, slices.Concat([]adapter.Lending{rfc.Lending(), preview.Lending(), github.Lending()}, leasetools.Lendings())...)
 }
 
+// builtinTypes lists every workflow type the host can run. A new workflow
+// type is a package under internal/workflow that returns an adapter.Type;
+// adding it here makes it selectable with the default.workflow setting or a
+// task's workflowType.
 var builtinTypes = func() []adapter.Type {
 	discovered, _ := registry.DiscoverDefault()
 	return buildTypes(discovered...)
