@@ -345,6 +345,20 @@ func TestDiscoverAllowsProjectDriversWhenOptedIn(t *testing.T) {
 	}
 }
 
+func TestDiscoverProjectDriverWinsOverUserDriverWithSameName(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	writeFile(t, filepath.Join(home, userConfigDir, driversDir, "shared.driver.json"), `{"name":"shared-driver","title":"User Driver","command":"user-command"}`)
+	writeFile(t, filepath.Join(project, projectConfigDir, driversDir, "shared.driver.json"), `{"name":"shared-driver","title":"Project Driver","command":"project-command"}`)
+	types, errs := Discover(true, DefaultDirs(home, project)...)
+	if len(errs) != 0 {
+		t.Fatalf("Discover errors = %v; want none", errs)
+	}
+	if len(types) != 1 || types[0].Name != "shared-driver" || types[0].Title != "Project Driver" {
+		t.Fatalf("discovered types = %+v; want only the project driver titled Project Driver", types)
+	}
+}
+
 func TestDiscoverDefaultRequiresAllowProjectEnv(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
