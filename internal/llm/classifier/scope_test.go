@@ -120,3 +120,52 @@ func TestAnUnsureJudgeDoesNotSendAStageBack(t *testing.T) {
 		}
 	}
 }
+
+func TestJudgeAsksAgainForANewProblem(t *testing.T) {
+	models := testkit.NewFakePorts("", "")
+	replies := []string{
+		"not json",
+		`{"answers":[]}`,
+		`{"answers":[{"question":"verdict","answer":"accept","sure":true,"reason":"fits the contract"}]}`,
+	}
+	calls := 0
+	models.CompleteFn = func(context.Context, spec.CompleteRequest) (spec.CompleteResponse, error) {
+		reply := replies[calls]
+		calls++
+		return scopeTextReply(reply), nil
+	}
+	checker := classifier.NewScopeChecker(scopeConfig("zai/working"), models)
+	verdict, reason, err := checker.Judge(t.Context(), "Refactor the scheduler", scopeOutput())
+	if err != nil || verdict != spec.VerdictAccept || reason != "fits the contract" {
+		t.Fatalf("verdict = %q %q, err = %v; want the answer once each distinct problem is repaired", verdict, reason, err)
+	}
+	if calls != 3 {
+		t.Fatalf("calls = %d, want 3: two distinct parse problems then the valid reply", calls)
+	}
+}
+
+func TestJudgeStopsWhenTheSameProblemRepeats(t *testing.T) {
+	models := testkit.NewFakePorts("", "")
+	replies := []string{
+		"not json",
+		"still not json",
+		`{"answers":[{"question":"verdict","answer":"accept","sure":true,"reason":"fits the contract"}]}`,
+	}
+	calls := 0
+	models.CompleteFn = func(context.Context, spec.CompleteRequest) (spec.CompleteResponse, error) {
+		reply := replies[calls]
+		calls++
+		return scopeTextReply(reply), nil
+	}
+	checker := classifier.NewScopeChecker(scopeConfig("zai/working"), models)
+	verdict, reason, err := checker.Judge(t.Context(), "Refactor the scheduler", scopeOutput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict != spec.VerdictAccept || reason != classifier.ScopeVerdictReasonUnavailable {
+		t.Fatalf("verdict = %q %q, want the unavailable verdict after the same problem repeats", verdict, reason)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2: a repeated problem must not be repaired again", calls)
+	}
+}

@@ -88,7 +88,8 @@ func (c *ScopeChecker) rewrite(ctx context.Context, model string, rules prompt.T
 	for i := range open {
 		open[i] = true
 	}
-	for attempt := 0; ; attempt++ {
+	remaining := len(texts)
+	for {
 		body, err := c.call(ctx, req)
 		if err != nil && !errors.Is(err, errInvalidReply) {
 			return err
@@ -99,9 +100,19 @@ func (c *ScopeChecker) rewrite(ctx context.Context, model string, rules prompt.T
 		} else {
 			problems = []string{err.Error()}
 		}
-		if len(problems) == 0 || attempt >= repairTurns {
+		if len(problems) == 0 {
 			return nil
 		}
+		stillOpen := 0
+		for _, isOpen := range open {
+			if isOpen {
+				stillOpen++
+			}
+		}
+		if stillOpen >= remaining {
+			return nil
+		}
+		remaining = stillOpen
 		req.Messages = append(req.Messages,
 			spec.Message{Role: "assistant", Content: cmp.Or(strings.TrimSpace(body), judgePlaceholder), Timestamp: c.millis()},
 			spec.Message{Role: "user", Content: fmt.Sprintf(rewriteRepair, "- "+strings.Join(problems, "\n- ")), Timestamp: c.millis()},

@@ -60,7 +60,7 @@ func TestRewriteLeavesPassagesAsTheyWereWhenNothingPasses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out[0] != "bad one" || calls != 3 {
+	if out[0] != "bad one" || calls != 1 {
 		t.Fatalf("out = %q after %d calls", out, calls)
 	}
 }

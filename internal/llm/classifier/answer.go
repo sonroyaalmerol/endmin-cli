@@ -71,7 +71,6 @@ var ErrNoClassifier = errors.New("no classifier can answer")
 const (
 	answersAtOnce = 8
 	answersTokens = 4000
-	repairTurns   = 2
 	// shortAbout is how long what an answer means can be to serve as a reason.
 	shortAbout = 120
 	// slowCalls is how often an agent may be asked, which takes its time for

@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -208,7 +209,8 @@ func (c *ScopeChecker) request(model string, system prompt.Text, content, schema
 func (c *ScopeChecker) exchange(ctx context.Context, req spec.CompleteRequest, parse func(string) ([]llm.DecideAnswer, error)) ([]llm.DecideAnswer, error) {
 	var body string
 	var rejected error
-	for attempt := 0; ; attempt++ {
+	var problems progress.Trail
+	for {
 		var err error
 		body, err = c.call(ctx, req)
 		if err != nil && !errors.Is(err, errInvalidReply) {
@@ -221,7 +223,7 @@ func (c *ScopeChecker) exchange(ctx context.Context, req spec.CompleteRequest, p
 			}
 			err = parseErr
 		}
-		if attempt >= repairTurns {
+		if !problems.Add(progress.Key(progress.Normalize(err.Error()))) {
 			return nil, errors.Join(errInvalidReply, rejected, err)
 		}
 		rejected = err
