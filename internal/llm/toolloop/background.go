@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -32,15 +33,12 @@ const (
 	maxBackgroundWait     = 10 * time.Minute
 	backgroundPoll        = 100 * time.Millisecond
 
-	backgroundDescription = "Run a long-lived process, such as a dev server, file watcher or database, in the background of the workspace root, and look at or stop it. " +
-		"start runs argv, a program and its arguments without a shell, in cwd with env, and returns its job id with what it printed so far; with until it waits, up to timeoutMs, for that text to appear in the output or for the process to exit. " +
-		"output returns what the job printed since the last look and whether it still runs. stop ends the job and every process it started. list shows every job. " +
-		"Jobs end with the session, and a job ends with everything it started once its command exits, so run servers in the foreground mode of their command, and containers, such as a database for tests, with docker run --rm and no -d. " +
-		"Never detach a process with nohup, setsid or disown: " + RunProgramToolName + " kills what a program leaves running."
 	backgroundSchema = `{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["start","output","stop","list"]},"argv":{"type":"array","items":{"type":"string"}},"cwd":{"type":"string"},"env":{"type":"object","additionalProperties":{"type":"string"}},"id":{"type":"string"},"until":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`
 
 	errBackgroundClosed = "the session that owned the background jobs has ended"
 )
+
+var backgroundDescription = prompt.New("toolloop/background", `Run a long-lived process, such as a dev server, file watcher or database, in the background of the workspace root, and look at or stop it. start runs argv, a program and its arguments without a shell, in cwd with env, and returns its job id with what it printed so far; with until it waits, up to timeoutMs, for that text to appear in the output or for the process to exit. output returns what the job printed since the last look and whether it still runs. stop ends the job and every process it started. list shows every job. Jobs end with the session, and a job ends with everything it started once its command exits, so run servers in the foreground mode of their command, and containers, such as a database for tests, with docker run --rm and no -d. Never detach a process with nohup, setsid or disown: {{tool "run_program"}} kills what a program leaves running.`)
 
 var errBackgroundUnknown = errors.New("no such background job; call background with action list to see the jobs")
 
@@ -110,7 +108,7 @@ func (b *Background) Close() error {
 func backgroundTool(w workspace) Tool {
 	return Tool{
 		Name:        BackgroundToolName,
-		Description: backgroundDescription,
+		Description: backgroundDescription.Text().String(),
 		Parameters:  json.RawMessage(backgroundSchema),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed backgroundArgs

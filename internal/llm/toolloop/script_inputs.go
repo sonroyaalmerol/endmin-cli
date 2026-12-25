@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 type scriptHostKey struct{}
@@ -87,14 +89,54 @@ func ScreenScriptDiagnostics(ctx context.Context, screen func(string) string) {
 
 var scriptCallable = []string{ReadFileToolName, ListToolName, GlobFilesToolName, GrepSearchToolName, GitInspectToolName, guard.History, guard.OpsExec}
 
-var runScriptSpec = llm.ToolSpec{
-	Name: RunScriptToolName,
-	Description: "Prefer Yaegi for custom processing over inline Python. Go statements auto-import " + strings.Join(gorun.SnippetPackages(), ", ") + ". Full package main programs use explicit imports. No os/exec or network. Scripts reach only the workspace, TMPDIR and the directories in roots. Read-only by default. Writes require write=true in Execute. " +
-		"tool(name, argsJSON) returns (text, code, err) from " + strings.Join(scriptCallable, ", ") + ", when you have that tool, so filter results here and print only what matters. run(argv...) calls " + RunProgramToolName + ": text is the program's stdout alone and code its exit code, and a failed program sets err, which holds its stderr. Example: " + scriptExample,
-	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code"],"properties":{"code":{"type":"string"},"args":{"type":"array","items":{"type":"string"},"description":"Literal os.Args[1:]"},"stdin":{"type":"string","description":"Text for os.Stdin"},"write":{"type":"boolean","default":false},"roots":{"type":"array","items":{"type":"string"},"description":"Directories outside the workspace to open. The script reaches every file in them"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+var runScriptDescription = prompt.New("toolloop/run_script", `Prefer Yaegi for custom processing over inline Python. Go statements auto-import {{.Packages}}. Full package main programs use explicit imports. No os/exec or network. Scripts reach only the workspace, TMPDIR and the directories in roots. Read-only by default. Writes require write=true in Execute. {{if .Callable}}tool(name, argsJSON) returns (text, code, err) from {{.Callable}}, when you have that tool, so filter results here and print only what matters. {{end}}{{.Program}}Example: {{.Example}}`, "Packages", "Callable", "Program", "Example")
+
+var runScriptProgramDescription = prompt.New("toolloop/run_script_program", "run(argv...) runs a program, when you may run one: text is the program's stdout alone and code its exit code, and a failed program sets err, which holds its stderr. ")
+
+func scriptDescription(offered func(name string) bool) string {
+	program := ""
+	if offered(RunProgramToolName) {
+		rendered, err := runScriptProgramDescription.Render()
+		if err != nil {
+			panic(err)
+		}
+		program = rendered
+	}
+	example := pureScriptExample
+	if offered(GitInspectToolName) {
+		example = gitScriptExample
+	}
+	callable := slices.DeleteFunc(slices.Clone(scriptCallable), func(name string) bool { return !offered(name) })
+	return runScriptDescription.With(map[string]any{
+		"Packages": strings.Join(gorun.SnippetPackages(), ", "),
+		"Callable": strings.Join(callable, ", "),
+		"Program":  program,
+		"Example":  example,
+	}).String()
 }
 
-const scriptExample = `{"code":"log, _, err := tool(\"` + GitInspectToolName + `\", \"{\\\"action\\\":\\\"log\\\"}\"); if err != nil { panic(err) }; for _, line := range strings.Split(log, \"\\n\") { if strings.Contains(line, \"fix\") { fmt.Println(line) } }"}`
+var unfittedScriptDescription = sync.OnceValue(func() string {
+	return scriptDescription(func(string) bool { return true })
+})
+
+func FitDescription(tool Tool, offered func(name string) bool) Tool {
+	if tool.Name == RunScriptToolName {
+		tool.Description = scriptDescription(offered)
+	}
+	return tool
+}
+
+func runScriptSpec() llm.ToolSpec {
+	return llm.ToolSpec{
+		Name:        RunScriptToolName,
+		Description: unfittedScriptDescription(),
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code"],"properties":{"code":{"type":"string"},"args":{"type":"array","items":{"type":"string"},"description":"Literal os.Args[1:]"},"stdin":{"type":"string","description":"Text for os.Stdin"},"write":{"type":"boolean","default":false},"roots":{"type":"array","items":{"type":"string"},"description":"Directories outside the workspace to open. The script reaches every file in them"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+	}
+}
+
+const pureScriptExample = `{"code":"matches, err := filepath.Glob(\"*\"); if err != nil { panic(err) }; fmt.Println(strings.Join(matches, \"\\n\"))"}`
+
+const gitScriptExample = `{"code":"log, _, err := tool(\"` + GitInspectToolName + `\", \"{\\\"action\\\":\\\"log\\\"}\"); if err != nil { panic(err) }; for _, line := range strings.Split(log, \"\\n\") { if strings.Contains(line, \"fix\") { fmt.Println(line) } }"}`
 
 var (
 	ErrScriptRoot   = errors.New("roots")

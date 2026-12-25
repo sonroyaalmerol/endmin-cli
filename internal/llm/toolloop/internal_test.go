@@ -29,6 +29,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -1877,5 +1879,25 @@ func TestGrepSearchClampsLargeContext(t *testing.T) {
 	out, _, err := tool.Call(t.Context(), json.RawMessage(`{"pattern":"needle","context":15}`))
 	if err != nil || !strings.Contains(out, "before") || !strings.Contains(out, "after") || strings.Contains(out, "outside") {
 		t.Fatalf("large context = %q, %v", out, err)
+	}
+}
+
+func TestASubmitDescriptionNamesTheHeadingsAndValueItsSchemaAsksFor(t *testing.T) {
+	value, err := contract.Parse([]byte(`{"type":"object"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := submitTool(spec.Schema{Name: "plan", Headings: []string{"Changes", "Checks"}, Value: value}).Description
+	want := "non-empty `## Changes`, `## Checks` section; its value, when sent, must match the value schema and"
+	if !strings.Contains(got, want) {
+		t.Errorf("description %q, want %q since the schema has headings and a value", got, want)
+	}
+}
+
+func TestASubmitDescriptionAsksForNoHeadingOrValueItsSchemaLacks(t *testing.T) {
+	got := submitTool(spec.Schema{Name: "plan"}).Description
+	want := "accepts it; no headings are required and the outcome"
+	if !strings.Contains(got, want) {
+		t.Errorf("description %q, want %q since the schema has no heading and no value", got, want)
 	}
 }

@@ -179,6 +179,24 @@ func runWrite(arguments string) llm.ToolCall {
 	return llm.ToolCall{ID: "run", Name: mcp.RunToolName, Arguments: `{"name":"write","arguments":` + arguments + "}"}
 }
 
+func TestOfferedToolsIncludeTheLoadersOfADeferredTool(t *testing.T) {
+	var ran []string
+	loop := &toolloop.Loop{Stage: spec.StageExecute, Workspace: t.TempDir(), Builtins: []string{}, Tools: []toolloop.Tool{deferredWrite(&ran)}}
+	tools, err := loop.Offered()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range tools {
+		names = append(names, tool.Name)
+	}
+	for _, want := range []string{mcp.LoadToolName, mcp.RunToolName} {
+		if !slices.Contains(names, want) {
+			t.Errorf("Offered = %v, want %s, which the running loop adds for a deferred tool", names, want)
+		}
+	}
+}
+
 func TestLoopOffersADeferredToolOnlyThroughLoadAndRun(t *testing.T) {
 	_, results, offered := runDeferred(t, toolloop.AllowAll, llm.ToolCall{ID: "load", Name: mcp.LoadToolName, Arguments: `{"name":"write"}`})
 	if offered[toolloop.WriteToolName] || !offered[mcp.LoadToolName] || !offered[mcp.RunToolName] {

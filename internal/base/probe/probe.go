@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	defaultStatusLow   = http.StatusOK
-	defaultStatusLimit = http.StatusBadRequest
+	DefaultStatusLow   = http.StatusOK
+	DefaultStatusLimit = http.StatusBadRequest
 	maxBody            = 1 << 20
 	readChunk          = 32 << 10
 	urlSchemeHTTP      = "http://"
@@ -106,8 +106,8 @@ func inspectHTTP(ctx context.Context, resp *http.Response, check HTTPCheck) (str
 		return "", false, ctx.Err()
 	}
 	if check.Status == 0 {
-		if resp.StatusCode < defaultStatusLow || resp.StatusCode >= defaultStatusLimit {
-			return fmt.Sprintf("HTTP %d from %s, want %d to %d", resp.StatusCode, check.URL, defaultStatusLow, defaultStatusLimit-1), false, nil
+		if resp.StatusCode < DefaultStatusLow || resp.StatusCode >= DefaultStatusLimit {
+			return fmt.Sprintf("HTTP %d from %s, want %d to %d", resp.StatusCode, check.URL, DefaultStatusLow, DefaultStatusLimit-1), false, nil
 		}
 	} else if resp.StatusCode != check.Status {
 		return fmt.Sprintf("HTTP %d from %s, want %d", resp.StatusCode, check.URL, check.Status), false, nil

@@ -235,7 +235,7 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []llm.ToolSpec, error) {
 	for i, tool := range tools {
 		tools[i] = Gated(l.Client.Gate, workspace.root, tool)
 	}
-	tools = append(append(tools, l.deferTools(tools)...), submitTool(schema))
+	tools = l.withLoaders(tools, schema)
 	index := make(map[string]Tool, len(tools))
 	specs := make([]llm.ToolSpec, 0, len(tools))
 	for _, tool := range tools {
@@ -245,6 +245,10 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []llm.ToolSpec, error) {
 		}
 	}
 	return schema, index, specs, nil
+}
+
+func (l *Loop) withLoaders(tools []Tool, schema spec.Schema) []Tool {
+	return append(append(tools, l.deferTools(tools)...), submitTool(schema))
 }
 
 func (l *Loop) deferTools(tools []Tool) []Tool {
@@ -585,6 +589,23 @@ func submitNudge() llm.Message {
 	}
 }
 
+func (l *Loop) Offered() ([]Tool, error) {
+	workspace, err := newWorkspace(l.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	workspace.background = NewBackground()
+	tools, err := l.assemble(workspace)
+	if err != nil {
+		return nil, err
+	}
+	schema, ok := spec.LookupSchema(l.Stage)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrUnknownStage, l.Stage)
+	}
+	return l.withLoaders(tools, schema), nil
+}
+
 func (l *Loop) assemble(workspace workspace) ([]Tool, error) {
 	tools := slices.Clone(l.Tools)
 	if l.Builtins == nil {
@@ -595,12 +616,15 @@ func (l *Loop) assemble(workspace workspace) ([]Tool, error) {
 	for _, tool := range available {
 		index[tool.Name] = tool
 	}
+	offered := func(name string) bool {
+		return slices.Contains(l.Builtins, name) || slices.ContainsFunc(l.Tools, func(tool Tool) bool { return tool.Name == name })
+	}
 	for _, name := range l.Builtins {
 		tool, ok := index[name]
 		if !ok {
 			return nil, fmt.Errorf("%w: %q", ErrUnknownBuiltin, name)
 		}
-		tools = append(tools, tool)
+		tools = append(tools, FitDescription(tool, offered))
 	}
 	return tools, nil
 }

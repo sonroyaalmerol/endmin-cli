@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 // ToolServer offers a loop's tools to a model that runs a loop of its own,
@@ -145,10 +146,12 @@ func WithWaiting(ctx context.Context, tools mcp.Handler, wait string, budget tim
 	return &WaitingTools{Handler: tools, ctx: ctx, wait: wait, budget: budget, running: map[string]*runningCall{}}
 }
 
+var waitJobDescription = prompt.New("toolloop/wait_job", `Wait for a tool call that is still running and return its result. Pass the job id from the notice.`)
+
 func (w *WaitingTools) Tools() []mcp.Tool {
 	return append(w.Handler.Tools(), mcp.Tool{
 		Name:        w.wait,
-		Description: "Wait for a tool call that is still running and return its result. Pass the job id from the notice.",
+		Description: waitJobDescription.Text().String(),
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["job"],"properties":{"job":{"type":"string"}}}`),
 		Meta:        mcp.ToolMeta{AlwaysLoad: true},
 	})

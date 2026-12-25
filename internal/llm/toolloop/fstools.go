@@ -29,6 +29,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -36,6 +37,31 @@ const (
 
 	maxEditDiffBytes = 16 << 10
 	editDiffContext  = 3
+)
+
+const (
+	bytesPerKiB = 1 << 10
+	bytesPerMiB = 1 << 20
+)
+
+var renderedEditFileDescription = sync.OnceValue(func() string {
+	return editFileDescription.With(map[string]any{"HiddenNote": hiddenNote}).String()
+})
+
+var renderedGrepSearchDescription = sync.OnceValue(func() string {
+	return grepSearchDescription.With(map[string]any{"MaxFileMiB": maxGrepFileBytes / bytesPerMiB}).String()
+})
+
+var renderedReadFileDescription = sync.OnceValue(func() string {
+	return readFileDescription.With(map[string]any{"LineBytes": maxReadFileLineBytes, "OutputKiB": maxReadFileOutputBytes / bytesPerKiB}).String()
+})
+
+var (
+	editFileDescription    = prompt.New("toolloop/edit_file", `Replace exact text in a workspace file and return a unified diff. Prefer this over sed -i, perl -pi and rewriting whole files. Set replaceAll to replace every occurrence; expectedCount asserts how many occurrences must exist.{{.HiddenNote}}`, "HiddenNote")
+	globFilesDescription   = prompt.New("toolloop/glob_files", `Find files inside the workspace by path glob, sorted lexically. Prefer this over find, fd, tree and ls -R. Uses .gitignore rules unless includeIgnored is set; there is no global excludes file and matching is case-sensitive.`)
+	grepSearchDescription  = prompt.New("toolloop/grep_search", `Search workspace files with a regular expression or literal string and return path:line:text matches with optional context. Prefer this over grep, egrep, rg, ag and ack. Files over {{.MaxFileMiB}} MiB and binary files are skipped; .gitignore rules apply unless includeIgnored is set.`, "MaxFileMiB")
+	readFileDescription    = prompt.New("toolloop/read_file", `Read a file inside the workspace with line numbers. Prefer this over cat, head, tail, sed -n and python for reading files. Streams any offset, clips each line at {{.LineBytes}} bytes, caps output at {{.OutputKiB}} KiB and ends with a lines and bytes footer. An image file (PNG, JPEG, GIF or WebP) is shown to you as the image.`, "LineBytes", "OutputKiB")
+	inputReaderDescription = prompt.New("toolloop/input_reader", `Read a supplied review file by its exact path, or working tree source by relative path. Use offset and limit for a range of lines.`)
 )
 
 var EditFileArgKeys = []string{"path", "old", "new", "replaceAll", "expectedCount"}
@@ -60,7 +86,7 @@ type editChange struct {
 func editFileTool(w workspace) Tool {
 	return Tool{
 		Name:        EditFileToolName,
-		Description: "Replace exact text in a workspace file and return a unified diff. Prefer this over sed -i, perl -pi and rewriting whole files. Set replaceAll to replace every occurrence; expectedCount asserts how many occurrences must exist." + hiddenNote,
+		Description: renderedEditFileDescription(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"},"expectedCount":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -367,7 +393,7 @@ func globFilesTool(w workspace) Tool {
 	return Tool{
 		Name:        GlobFilesToolName,
 		Parallel:    true,
-		Description: "Find files inside the workspace by path glob, sorted lexically. Prefer this over find, fd, tree and ls -R. Uses .gitignore rules unless includeIgnored is set; there is no global excludes file and matching is case-sensitive.",
+		Description: globFilesDescription.Text().String(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"},"includeIgnored":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":1000}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -663,7 +689,7 @@ func grepSearchTool(w workspace) Tool {
 	return Tool{
 		Name:        GrepSearchToolName,
 		Parallel:    true,
-		Description: "Search workspace files with a regular expression or literal string and return path:line:text matches with optional context. Prefer this over grep, egrep, rg, ag and ack. Files over 1 MiB and binary files are skipped; .gitignore rules apply unless includeIgnored is set.",
+		Description: renderedGrepSearchDescription(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"literal":{"type":"boolean"},"path":{"type":"string"},"include":{"type":"array","items":{"type":"string"}},"exclude":{"type":"array","items":{"type":"string"}},"ignoreCase":{"type":"boolean"},"context":{"type":"integer","minimum":0,"maximum":5},"limit":{"type":"integer","minimum":1,"maximum":500},"includeIgnored":{"type":"boolean"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -808,7 +834,7 @@ func readFileTool(w workspace) Tool {
 	return Tool{
 		Name:        ReadFileToolName,
 		Parallel:    true,
-		Description: fmt.Sprintf("Read a file inside the workspace with line numbers. Prefer this over cat, head, tail, sed -n and python for reading files. Streams any offset, clips each line at %d bytes, caps output at %d KiB and ends with a lines and bytes footer.", maxReadFileLineBytes, maxReadFileOutputBytes>>10) + " An image file (PNG, JPEG, GIF or WebP) is shown to you as the image.",
+		Description: renderedReadFileDescription(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":5000}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			text, _, err := readFile(ctx, w, args, false)
@@ -872,7 +898,7 @@ func (parsed *readFileArgs) normalizeRange() {
 func InputReader(files map[string]string, sourceRead func(path string, line, limit int) (string, error)) Tool {
 	files = maps.Clone(files)
 	t := readFileTool(workspace{})
-	t.Description = "Read a supplied review file by its exact path, or working tree source by relative path. Use offset and limit for a range of lines."
+	t.Description = inputReaderDescription.Text().String()
 	t.RunImages = nil
 	t.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
 		if err := ctx.Err(); err != nil {

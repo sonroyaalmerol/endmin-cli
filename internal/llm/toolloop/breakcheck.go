@@ -13,9 +13,12 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const BreakCheckToolName = "break_check"
+
+var breakCheckDescription = prompt.New("toolloop/break_check", `Prove a test guards a line. Run a clean baseline, replace old once with new in path, rerun the same test and restore the file byte for byte. Select runner as in {{tool "project_check"}}. Use run for a focused test or omit it for the full suite. Reports caught only for recognizable test failures. Timeouts and build failures are inconclusive.`)
 
 type breakCheckArgs struct {
 	Runner    string   `json:"runner,omitempty"`
@@ -35,7 +38,7 @@ type breakCheckArgs struct {
 func breakCheckTool(w workspace) Tool {
 	return Tool{
 		Name:        BreakCheckToolName,
-		Description: "Prove a test guards a line. Run a clean baseline, replace old once with new in path, rerun the same test and restore the file byte for byte. Select runner as in " + ProjectCheckToolName + ". Use run for a focused test or omit it for the full suite. Reports caught only for recognizable test failures. Timeouts and build failures are inconclusive.",
+		Description: breakCheckDescription.Text().String(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node"]},"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"run":{"type":"string"},"packages":{"type":"array","items":{"type":"string"}},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, raw json.RawMessage) (out string, err error) {
 			var args breakCheckArgs

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -42,6 +43,11 @@ var (
 	spacePattern   = regexp.MustCompile(`[ \t\r\f\v]+`)
 	linkPattern    = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>`)
 	snippetPattern = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>`)
+)
+
+var (
+	webSearchDescription = prompt.New("toolloop/web_search", `Search the web and return numbered titles, URLs and snippets. Uses Brave when {{.BraveKeyEnv}} is set, otherwise keyless DuckDuckGo HTML.`, "BraveKeyEnv")
+	webFetchDescription  = prompt.New("toolloop/fetch_content", `Fetch an http or https URL and return it as text. HTML is reduced to readable text.`)
 )
 
 type WebClient struct {
@@ -165,7 +171,7 @@ func (c *WebClient) Tools() []Tool {
 		{
 			Name:        WebSearchToolName,
 			Parallel:    true,
-			Description: "Search the web and return numbered titles, URLs and snippets. Uses Brave when BRAVE_API_KEY is set, otherwise keyless DuckDuckGo HTML.",
+			Description: webSearchDescription.With(map[string]any{"BraveKeyEnv": WebBraveKeyEnv}).String(),
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":10}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				if err := ctx.Err(); err != nil {
@@ -181,7 +187,7 @@ func (c *WebClient) Tools() []Tool {
 		{
 			Name:        WebFetchToolName,
 			Parallel:    true,
-			Description: "Fetch an http or https URL and return it as text. HTML is reduced to readable text.",
+			Description: webFetchDescription.Text().String(),
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["url"],"properties":{"url":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				if err := ctx.Err(); err != nil {

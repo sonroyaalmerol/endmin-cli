@@ -14,30 +14,32 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
-	WaitToolName        = "worker_wait"
-	BackgroundParam     = "background"
-	JobPendingFmt       = "%s is still running in the background as job %s after %s. End your turn now with one short line and no other tool call: ending the turn does not cancel the job, and its result comes back to you as the next message once it finishes. %s"
-	JobBlocksAll        = "Other tools are unavailable until it finishes."
-	jobAbandonWait      = 10 * time.Second
-	waitToolDescription = "Wait for a bridge tool call that is still running in the background, such as implement_worker or discover_worker, and return its result if it finishes within this call. Pass the job id from the pending notice. If it is still running after that, end your turn: its result comes back to you as the next message."
-	waitToolSchema      = `{"type":"object","additionalProperties":false,"required":["job"],"properties":{"job":{"type":"string","description":"The job id from the still-running notice."}}}`
-	busyWaits           = 4
-	jobDetachedFmt      = "%s is running in the background as job %s while you work. Call %s with {\"job\":%q} for its result, or end your turn: its result then comes back to you as the next message. %s"
-	jobBlocksChanges    = "Until it finishes, only tools that read are available."
-	jobAbandonedFmt     = "%s showed no progress for %d waits of %s and was cancelled. Edits it made remain in the working tree; inspect them with read-only tools before dispatching again with a narrower prompt."
-	jobBusyFmt          = "%s is still running as job %s. Call %s with {\"job\":%q} first."
-	jobUnknownFmt       = "no running job %q; it was cancelled, or its result already came to you as a message"
-	jobSteeredFmt       = "The user sent a message while %s keeps running in the background as job %s:\n\n%s\n\nAnswer it briefly, then end your turn: the job keeps running and its result comes back to you as the next message."
-	jobFinishedFmt      = "%s, job %s, finished in the background. Its result:\n\n%s"
-	jobFailedFmt        = "%s, job %s, failed in the background:\n\n%s"
-	jobDeliveredFmt     = "%s, job %s, already finished and its result came to you as a message."
-	handoffHeldFmt      = "Not saved: the user wrote while you worked:\n%s\n\nIf it changes what an earlier stage settled, call workflow_control with action jump, that stage and a brief of the change. Otherwise take it into this stage's handoff, and save it again."
-	jobLatestFmt        = "\n\nIts latest progress, %s ago: %s"
-	steeringNoteFmt     = "\n\n[The user sent a message while you were working. Address it before continuing.]\n%s"
+	WaitToolName     = "worker_wait"
+	BackgroundParam  = "background"
+	JobPendingFmt    = "%s is still running in the background as job %s after %s. End your turn now with one short line and no other tool call: ending the turn does not cancel the job, and its result comes back to you as the next message once it finishes. %s"
+	JobBlocksAll     = "Other tools are unavailable until it finishes."
+	jobAbandonWait   = 10 * time.Second
+	waitToolSchema   = `{"type":"object","additionalProperties":false,"required":["job"],"properties":{"job":{"type":"string","description":"The job id from the still-running notice."}}}`
+	busyWaits        = 4
+	jobDetachedFmt   = "%s is running in the background as job %s while you work. Call %s with {\"job\":%q} for its result, or end your turn: its result then comes back to you as the next message. %s"
+	jobBlocksChanges = "Until it finishes, only tools that read are available."
+	jobAbandonedFmt  = "%s showed no progress for %d waits of %s and was cancelled. Edits it made remain in the working tree; inspect them with read-only tools before dispatching again with a narrower prompt."
+	jobBusyFmt       = "%s is still running as job %s. Call %s with {\"job\":%q} first."
+	jobUnknownFmt    = "no running job %q; it was cancelled, or its result already came to you as a message"
+	jobSteeredFmt    = "The user sent a message while %s keeps running in the background as job %s:\n\n%s\n\nAnswer it briefly, then end your turn: the job keeps running and its result comes back to you as the next message."
+	jobFinishedFmt   = "%s, job %s, finished in the background. Its result:\n\n%s"
+	jobFailedFmt     = "%s, job %s, failed in the background:\n\n%s"
+	jobDeliveredFmt  = "%s, job %s, already finished and its result came to you as a message."
+	handoffHeldFmt   = "Not saved: the user wrote while you worked:\n%s\n\nIf it changes what an earlier stage settled, call workflow_control with action jump, that stage and a brief of the change. Otherwise take it into this stage's handoff, and save it again."
+	jobLatestFmt     = "\n\nIts latest progress, %s ago: %s"
+	steeringNoteFmt  = "\n\n[The user sent a message while you were working. Address it before continuing.]\n%s"
 )
+
+var waitToolDescription = prompt.New("toolbridge/worker_wait", `Wait for a bridge tool call that is still running in the background, such as a delegated task or a long check, and return its result if it finishes within this call. Pass the job id from the pending notice. If it is still running after that, end your turn: its result comes back to you as the next message.`)
 
 type JobOutcome struct {
 	Text      string
@@ -226,7 +228,7 @@ func (t *JobTable) All() []*Job {
 }
 
 func waitTool() mcp.Tool {
-	return mcp.Tool{Name: WaitToolName, Description: waitToolDescription, InputSchema: json.RawMessage(waitToolSchema)}
+	return mcp.Tool{Name: WaitToolName, Description: waitToolDescription.Text().String(), InputSchema: json.RawMessage(waitToolSchema)}
 }
 
 func (b *Handler) Busy(name string) (mcp.Result, bool) {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
@@ -14,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -26,8 +28,7 @@ const (
 	defaultWaitAttempt = 10 * time.Second
 	commandNotFound    = 127
 
-	waitDescription = "Wait for readiness without sleep loops: url (HTTP 200 to 399 unless status is set, contains checks the body), tcp (host:port), command (a read-only command that exits 0), or seconds (a plain pause). Give one mode only. When time runs out, look into what holds it up before waiting again."
-	waitSchema      = `{"type":"object","additionalProperties":false,"properties":{"url":{"type":"string"},"status":{"type":"integer"},"contains":{"type":"string"},"tcp":{"type":"string"},"command":{"type":"string"},"seconds":{"type":"integer","minimum":1,"maximum":900},"every_seconds":{"type":"integer","minimum":1,"maximum":300},"timeout_seconds":{"type":"integer","minimum":1,"maximum":900}}}`
+	waitSchema = `{"type":"object","additionalProperties":false,"properties":{"url":{"type":"string"},"status":{"type":"integer"},"contains":{"type":"string"},"tcp":{"type":"string"},"command":{"type":"string"},"seconds":{"type":"integer","minimum":1,"maximum":900},"every_seconds":{"type":"integer","minimum":1,"maximum":300},"timeout_seconds":{"type":"integer","minimum":1,"maximum":900}}}`
 )
 
 var (
@@ -41,6 +42,12 @@ var (
 	ErrWaitStopped  = errors.New("toolloop: the wait cannot work, so it was not run again")
 	ErrWaitTimeout  = errors.New("toolloop: the wait timed out")
 )
+
+var renderedWaitDescription = sync.OnceValue(func() string {
+	return waitDescription.With(map[string]any{"StatusLow": probe.DefaultStatusLow, "StatusHigh": probe.DefaultStatusLimit - 1}).String()
+})
+
+var waitDescription = prompt.New("toolloop/wait_until", `Wait for readiness without sleep loops: url (HTTP {{.StatusLow}} to {{.StatusHigh}} unless status is set, contains checks the body), tcp (host:port), command (a read-only command that exits {{lit "0"}}), or seconds (a plain pause). Give one mode only. When time runs out, look into what holds it up before waiting again.`, "StatusLow", "StatusHigh")
 
 type waitArgs struct {
 	URL            string `json:"url,omitempty"`
@@ -56,7 +63,7 @@ type waitArgs struct {
 func waitTool(w workspace) Tool {
 	return Tool{
 		Name:        WaitUntilToolName,
-		Description: waitDescription,
+		Description: renderedWaitDescription(),
 		Parameters:  json.RawMessage(waitSchema),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {

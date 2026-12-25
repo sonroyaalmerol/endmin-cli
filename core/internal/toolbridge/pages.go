@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
@@ -29,6 +30,8 @@ const (
 	pageNoteFmt = "\n\n[Part %d of %d of this result. Read the next with read_more {\"id\":%q,\"part\":%d}.]"
 	pageLastFmt = "\n\n[Part %d of %d of this result; it ends here.]"
 )
+
+var readMoreDescription = prompt.New("toolbridge/read_more", `Read the next part of a long tool result, as its end says.`)
 
 // pages are the long results of a session, until their parts are read.
 type Pages struct {
@@ -98,7 +101,7 @@ func (p *Pages) Keep(text string) string {
 func (p *Pages) ReadMoreTool() toolloop.Tool {
 	return toolloop.Tool{
 		Name:        workflow.ReadMoreTool,
-		Description: "Read the next part of a long tool result, as its end says.",
+		Description: readMoreDescription.Text().String(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["id","part"],"properties":{"id":{"type":"string"},"part":{"type":"integer","minimum":2}}}`),
 		Run: func(_ context.Context, args json.RawMessage) (string, error) {
 			var input struct {

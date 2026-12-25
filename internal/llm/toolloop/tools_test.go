@@ -962,3 +962,24 @@ func TestScriptExampleInTheDescriptionRuns(t *testing.T) {
 		t.Fatalf("example returned %q, err %v; want only the line that mentions a fix", got, err)
 	}
 }
+
+func TestScriptExampleForASessionWithoutGitInspectRuns(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "notes.md"), []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := toolloop.WorkspaceTools(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := toolloop.FitDescription(tools[slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == toolloop.RunScriptToolName })],
+		func(name string) bool { return name != toolloop.GitInspectToolName })
+	_, example, ok := strings.Cut(tool.Description, " Example: ")
+	if !ok || strings.Contains(example, toolloop.GitInspectToolName) {
+		t.Fatalf("description = %q, want an example that does not call the unoffered git_inspect", tool.Description)
+	}
+	got, err := tool.Run(t.Context(), json.RawMessage(example))
+	if err != nil || !strings.HasPrefix(got, "notes.md\n") {
+		t.Fatalf("example returned %q, err %v; want the files of the workspace listed", got, err)
+	}
+}

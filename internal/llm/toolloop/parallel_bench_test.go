@@ -81,6 +81,16 @@ func BenchmarkEightReads(b *testing.B) {
 	}
 }
 
+func BenchmarkWorkspaceTools(b *testing.B) {
+	root := b.TempDir()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := toolloop.WorkspaceTools(root); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkRunCallsAlone(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {

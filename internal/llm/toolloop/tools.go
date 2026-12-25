@@ -37,6 +37,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -397,11 +398,13 @@ type listArgs struct {
 	Path string `json:"path,omitempty"`
 }
 
+var listDescription = prompt.New("toolloop/ls", `List a directory inside the workspace. Directories carry a trailing slash. For a single file, set size to true to get its exact byte count without reading its contents.`)
+
 func listTool(w workspace) Tool {
 	return Tool{
 		Name:        ListToolName,
 		Parallel:    true,
-		Description: "List a directory inside the workspace. Directories carry a trailing slash. For a single file, set size to true to get its exact byte count without reading its contents.",
+		Description: listDescription.Text().String(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"},"size":{"type":"boolean"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -475,10 +478,12 @@ type writeArgs struct {
 	Content string `json:"content"`
 }
 
+var writeDescription = prompt.New("toolloop/write", `Write a file inside the workspace, creating parent directories. The content replaces the file.`)
+
 func writeTool(w workspace) Tool {
 	return Tool{
 		Name:        WriteToolName,
-		Description: "Write a file inside the workspace, creating parent directories. The content replaces the file.",
+		Description: writeDescription.Text().String(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","content"],"properties":{"path":{"type":"string"},"content":{"type":"string"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -584,6 +589,11 @@ func (e *ViolationError) Error() string {
 	return "submit_output was rejected:\n" + strings.Join(lines, "\n")
 }
 
+var submitOutputDescription = prompt.New("toolloop/submit_output", "Finish the stage by submitting its output. The output is saved only when the {{.Schema}} schema accepts it; "+
+	"{{if .Headings}}the markdown must hold a non-empty `## {{.Headings}}` section{{else}}no headings are required{{end}}"+
+	"{{if .HasValue}}; its value, when sent, must match the value schema{{end}} and the outcome must be one of: {{.Outcomes}}.",
+	"Schema", "Headings", "HasValue", "Outcomes")
+
 func submitTool(schema spec.Schema) Tool {
 	return Tool{
 		Name:        SubmitToolName,
@@ -593,18 +603,12 @@ func submitTool(schema spec.Schema) Tool {
 }
 
 func submitDescription(schema spec.Schema) string {
-	headings := "no headings are required"
-	if len(schema.Headings) > 0 {
-		headings = "the markdown must hold a non-empty `## " + strings.Join(schema.Headings, "`, `## ") + "` section"
-	}
-	value := ""
-	if !schema.Value.IsZero() {
-		value = "; its value, when sent, must match the value schema"
-	}
-	return fmt.Sprintf(
-		"Finish the stage by submitting its output. The output is saved only when the %s schema accepts it; %s%s and the outcome must be one of: %s.",
-		schema.Name, headings, value, strings.Join(schema.OutcomeEnum(), ", "),
-	)
+	return submitOutputDescription.With(map[string]any{
+		"Schema":   schema.Name,
+		"Headings": strings.Join(schema.Headings, "`, `## "),
+		"HasValue": !schema.Value.IsZero(),
+		"Outcomes": strings.Join(schema.OutcomeEnum(), ", "),
+	}).String()
 }
 
 func submitParameters(schema spec.Schema) json.RawMessage {
@@ -669,7 +673,7 @@ type runScriptArgs struct {
 
 func runScriptTool(w workspace) Tool {
 	return Tool{
-		ToolSpec: runScriptSpec,
+		ToolSpec: runScriptSpec(),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -784,11 +788,17 @@ func (w workspace) prepareProgram(ctx context.Context, call programArgs, stdin s
 	return prepared, nil
 }
 
+var renderedRunProgramDescription = sync.OnceValue(func() string {
+	return runProgramDescription.With(map[string]any{"HiddenNote": hiddenNote}).String()
+})
+
+var runProgramDescription = prompt.New("toolloop/run_program", `Run one program with its arguments, without a shell: {{lit "argv[0]"}} is the program, and pipes, redirects, globs and variables are not interpreted. Inline shell scripts such as sh -c are refused; use {{tool "run_script"}} for logic. It runs to its end in the workspace root, or in cwd, and what it leaves running is killed then: start long-lived processes with {{tool "background"}}.{{.HiddenNote}}`, "HiddenNote")
+
 func runProgramTool(w workspace) Tool {
 	return Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        RunProgramToolName,
-			Description: "Run one program with its arguments, without a shell: argv[0] is the program, and pipes, redirects, globs and variables are not interpreted. Inline shell scripts such as sh -c are refused; use " + RunScriptToolName + " for logic. It runs to its end in the workspace root, or in cwd, and what it leaves running is killed then: start long-lived processes with " + BackgroundToolName + "." + hiddenNote,
+			Description: renderedRunProgramDescription(),
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["argv"],"properties":{"argv":{"type":"array","minItems":1,"items":{"type":"string"}},"cwd":{"type":"string"},"env":{"type":"object","additionalProperties":{"type":"string"}},"stdin":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1},"measure":{"type":"boolean","description":"Report wall time, startup included"}}}`),
 		},
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -886,6 +896,12 @@ type gitInspectArgs struct {
 	Limit  int      `json:"limit,omitempty"`
 }
 
+var renderedGitInspectDescription = sync.OnceValue(func() string {
+	return gitInspectDescription.With(map[string]any{"LogLimit": defaultGitLogLimit, "Ref": defaultGitRef}).String()
+})
+
+var gitInspectDescription = prompt.New("toolloop/git_inspect", `Inspect the repository with git, read-only. status: short status with branch. diff: working tree changes (staged for the index, ref to compare against a commit, stat for a summary). log: one line per commit, newest first (limit, default {{.LogLimit}}). show: one commit (ref, default {{.Ref}}), as a stat summary unless paths narrow it. file: exact text at ref (default {{.Ref}}) for one path. tree: list paths at ref, including files deleted locally. Use relative slash paths.`, "LogLimit", "Ref")
+
 func gitInspectTool(w workspace) Tool {
 	return GitInspectTool(w.root, w.env, nil)
 }
@@ -894,7 +910,7 @@ func GitInspectTool(root string, env []string, allow func(string) bool) Tool {
 	return Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        GitInspectToolName,
-			Description: "Inspect the repository with git, read-only. status: short status with branch. diff: working tree changes (staged for the index, ref to compare against a commit, stat for a summary). log: one line per commit, newest first (limit, default 20). show: one commit (ref, default HEAD), as a stat summary unless paths narrow it. file: exact text at ref (default HEAD) for one path. tree: list paths at ref, including files deleted locally. Use relative slash paths.",
+			Description: renderedGitInspectDescription(),
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["status","diff","log","show","file","tree"]},"ref":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"staged":{"type":"boolean"},"stat":{"type":"boolean"},"limit":{"type":"integer","minimum":1}}}`),
 		},
 		Parallel: true,
@@ -1299,12 +1315,14 @@ func splitDiffGitPaths(rest string) (string, string, bool) {
 	return "", "", false
 }
 
+var projectCheckDescription = prompt.New("toolloop/project_check", `Run a native project check. Use kind list for detected targets. Set runner to disambiguate mixed projects. Missing runners use the host installer when available. Use kind prepare with a runner to request it without running project code. For test, run filters names with go, cargo, pytest or node. Omit run for a full suite. Go also accepts packages, race, vet and read-only fmt. Use the shell for unsupported flags and benchmarks.`)
+
 func projectCheckTool(w workspace) Tool {
 	last := &checkMemo{}
 	return Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        ProjectCheckToolName,
-			Description: "Run a native project check. Use kind list for detected targets. Set runner to disambiguate mixed projects. Missing runners use the host installer when available. Use kind prepare with a runner to request it without running project code. For test, run filters names with go, cargo, pytest or node. Omit run for a full suite. Go also accepts packages, race, vet and read-only fmt. Use the shell for unsupported flags and benchmarks.",
+			Description: projectCheckDescription.Text().String(),
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["list","prepare","build","lint","test","typecheck","vet","fmt"]},"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		},
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
