@@ -21,11 +21,16 @@ tasks:
 
   spec:
     platforms: [linux]
-    desc: Check that internal/spec and its packages depend only on the standard library
+    desc: Check that internal/spec and its packages use only approved dependencies
     cmds:
       - |
-        deps=$(go list -deps -f '{{`{{if not .Standard}}{{.ImportPath}}{{end}}`}}' ./internal/spec/...) || exit 1
-        extra=$(printf '%s\n' "$deps" | grep -vE '^github.com/sonroyaalmerol/endmin-cli/internal/spec(/|$)' || true)
+        deps=$(go list -f '{{`{{range .Imports}}{{$.ImportPath}} {{.}}{{"\n"}}{{end}}`}}' ./internal/spec/...) || exit 1
+        extra=$(printf '%s\n' "$deps" | awk '
+          $2 ~ /^[^.\/]+(\/|$)/ { next }
+          $2 ~ /^github.com\/sonroyaalmerol\/endmin-cli\/internal\/spec(\/|$)/ { next }
+          $1 ~ /\/spec\/contract$/ && $2 == "github.com/santhosh-tekuri/jsonschema/v6" { next }
+          NF { print }
+        ')
         if [ -n "$extra" ]; then
           printf 'Forbidden dependencies in internal/spec\n%s\n' "$extra" >&2
           exit 1

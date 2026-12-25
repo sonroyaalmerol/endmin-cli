@@ -25,6 +25,7 @@ require (
 	github.com/odvcencio/gotreesitter v0.59.0
 	github.com/pkg/sftp v1.13.13
 	github.com/restic/chunker v0.5.0
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/sergi/go-diff v1.4.0
 	github.com/traefik/yaegi/v2 v2.0.2
 	github.com/valyala/fastjson v1.6.10
@@ -196,7 +197,6 @@ require (
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 // indirect
 	github.com/safchain/ethtool v0.7.0 // indirect
-	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
 	github.com/skeema/knownhosts v1.3.1 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
