@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
@@ -160,7 +161,9 @@ type Loop struct {
 	// ShellApproval decides about commands of high risk; nil refuses them.
 	ShellApproval guard.Approval
 	// OnEvent receives each step of the run as it happens, for live display.
-	OnEvent func(LoopEvent)
+	OnEvent   func(LoopEvent)
+	OnAccount func(provider, from, to, reason string)
+	account   string
 	// OnAlive is called while the model answers, between events, so that a
 	// slow answer can be told from none. It must be quick.
 	OnAlive func()
@@ -331,6 +334,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		return spec.StageOutput{}, err
 	}
 	l.spent = false
+	l.account = ""
 	maxTurns := l.MaxTurns
 	messages := make([]llm.Message, 0, 8)
 	if system := l.SystemPrompt.String(); system != "" {
@@ -616,7 +620,7 @@ func (l *Loop) call(ctx context.Context, messages []llm.Message, specs []llm.Too
 		CacheKey:       cacheKey,
 		CacheRetention: l.cacheRetention(),
 	}
-	response, err := l.Client.Stream(ctx, request, nil)
+	response, err := l.stream(ctx, request)
 	if err == nil || choice.Type == "auto" || !rejectsToolChoice(err) {
 		return response, err
 	}
@@ -624,7 +628,32 @@ func (l *Loop) call(ctx context.Context, messages []llm.Message, specs []llm.Too
 	// for the submission, so ask again with the model free to choose.
 	l.noForcedChoice.Store(true)
 	request.ToolChoice = &llm.ToolChoice{Type: "auto"}
-	return l.Client.Stream(ctx, request, nil)
+	return l.stream(ctx, request)
+}
+
+func (l *Loop) stream(ctx context.Context, request llm.ChatRequest) (llm.ChatResponse, error) {
+	if l.account != "" {
+		ctx = llm.WithAccounts(ctx, func(string) string { return l.account })
+	}
+	var response llm.ChatResponse
+	err := failover.WalkAccounts(ctx, failover.AccountWalkOptions{
+		Provider: request.Provider,
+		Model:    l.Model.Key(),
+		Source:   l.Client.Accounts,
+		Metrics:  l.metrics(),
+		Try: func(attempt context.Context, _ string) error {
+			var err error
+			response, err = l.Client.Stream(attempt, request, nil)
+			return err
+		},
+		OnSwitch: func(from, to, reason string) {
+			l.account = to
+			if l.OnAccount != nil {
+				l.OnAccount(request.Provider, from, to, reason)
+			}
+		},
+	})
+	return response, err
 }
 
 // rejectsToolChoice says the provider refused the request for its tool_choice.

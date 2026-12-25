@@ -133,25 +133,10 @@ func Run(ctx context.Context, cfg Config, task string, update adapter.Update) (o
 		Ledger:  cfg.Ledger,
 		Metrics: cfg.Metrics,
 		Try: func(key string) (err error) {
-			provider, _, _ := strings.Cut(key, "/")
-			return failover.WalkAccounts(ctx, failover.AccountWalkOptions{
-				Provider: provider,
-				Model:    key,
-				Source:   cfg.Client.Accounts,
-				Metrics:  cfg.Metrics,
-				OnSwitch: func(from, to, reason string) {
-					if cfg.OnAccount != nil {
-						cfg.OnAccount(provider, from, to, reason)
-					}
-				},
-				Try: func(attemptCtx context.Context, _ string) error {
-					feed := monitor.Start(cfg.Role, key, update, skipped...)
-					var runErr error
-					output, runErr = RunLoop(attemptCtx, cfg.AgentLoop, feed, loopFor(cfg, key, task, feed.progress))
-					feed.Finish(Outcome(runErr))
-					return runErr
-				},
-			})
+			feed := monitor.Start(cfg.Role, key, update, skipped...)
+			output, err = RunLoop(ctx, cfg.AgentLoop, feed, loopFor(cfg, key, task, feed.progress))
+			feed.Finish(Outcome(err))
+			return err
 		},
 		OnSkip: func(key, reason string) { skipped = append(skipped, key+": "+reason) },
 	}
@@ -166,6 +151,7 @@ func loopFor(cfg Config, key, task string, update adapter.Update) *toolloop.Loop
 	provider, id, _ := strings.Cut(key, "/")
 	return &toolloop.Loop{
 		Client:       cfg.Client,
+		OnAccount:    cfg.OnAccount,
 		Model:        spec.ModelRef{Provider: provider, ID: id},
 		Stage:        cfg.Stage,
 		SystemPrompt: cfg.SystemPrompt,

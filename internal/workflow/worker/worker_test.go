@@ -284,7 +284,7 @@ func (a workerAccounts) Credential(_ context.Context, _ string, account string) 
 	return llm.Credential{Key: key, Account: account}, nil
 }
 
-func accountsProvider(t *testing.T, respond func(key, model string, turn int) (int, string)) (*httptest.Server, *[]string, *[]string) {
+func accountsProvider(t *testing.T, respond func(key, model string, turn int, body string) (int, string)) (*httptest.Server, *[]string, *[]string) {
 	t.Helper()
 	var mu sync.Mutex
 	var models, keys []string
@@ -306,7 +306,7 @@ func accountsProvider(t *testing.T, respond func(key, model string, turn int) (i
 		models = append(models, request.Model)
 		keys = append(keys, key)
 		turn := turns
-		status, reply := respond(key, request.Model, turn)
+		status, reply := respond(key, request.Model, turn, string(body))
 		if status == http.StatusOK {
 			turns++
 		}
@@ -334,7 +334,7 @@ func uptimeTool() toolkit.Tool {
 }
 
 func TestAWorkerExhaustsEveryAccountBeforeMovingToAnotherModel(t *testing.T) {
-	srv, models, _ := accountsProvider(t, func(key, model string, turn int) (int, string) {
+	srv, models, _ := accountsProvider(t, func(key, model string, turn int, body string) (int, string) {
 		switch key {
 		case "key-default":
 			return http.StatusTooManyRequests, `{"error":{"message":"rate limit exceeded"}}`
@@ -404,7 +404,7 @@ func TestAWorkerExhaustsEveryAccountBeforeMovingToAnotherModel(t *testing.T) {
 }
 
 func TestAWorkerMovesToTheNextModelAfterEveryAccountFails(t *testing.T) {
-	srv, models, keys := accountsProvider(t, func(_, model string, turn int) (int, string) {
+	srv, models, keys := accountsProvider(t, func(_, model string, turn int, _ string) (int, string) {
 		if model == "worker" {
 			return http.StatusTooManyRequests, `{"error":{"message":"rate limit exceeded"}}`
 		}
@@ -470,7 +470,7 @@ func TestAWorkerMovesToTheNextModelAfterEveryAccountFails(t *testing.T) {
 }
 
 func TestAWorkerReportsEveryFailedAccountWhenNoModelWorks(t *testing.T) {
-	srv, _, _ := accountsProvider(t, func(string, string, int) (int, string) {
+	srv, _, _ := accountsProvider(t, func(string, string, int, string) (int, string) {
 		return http.StatusTooManyRequests, `{"error":{"message":"rate limit exceeded"}}`
 	})
 	source := workerAccounts{keys: map[string]string{"default": "key-default", "work": "key-work", "me": "key-me"}}
@@ -523,6 +523,55 @@ func TestAPoolFallsBackToTheOneItInherits(t *testing.T) {
 		models := spec.ModelConfig{Roles: tc.roles, Providers: map[string]spec.Provider{"custom": {Kind: spec.ProviderKindACP}}}
 		if got := worker.Chain(models, spec.LinuxTechnician); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestAccountSwitchContinuesWorkerAfterToolCall(t *testing.T) {
+	for _, pinned := range []bool{false, true} {
+		srv, _, sent := accountsProvider(t, func(key, model string, turn int, body string) (int, string) {
+			if turn == 0 {
+				return http.StatusOK, testkit.LLMToolCall("call_1", "uptime", `{"target":"web-1"}`)
+			}
+			if key == "key-default" {
+				return http.StatusPaymentRequired, `{"error":{"message":"insufficient balance"}}`
+			}
+			if !strings.Contains(body, "uptime confirmed") {
+				t.Error("account switch lost the first tool result")
+			}
+			if turn == 1 {
+				return http.StatusOK, testkit.LLMToolCall("call_2", "uptime", `{"target":"web-2"}`)
+			}
+			return http.StatusOK, testkit.LLMSubmit("## Findings\nBoth servers are up.\n\n## Changes\nNone.\n\n## Next\nNothing.\n", "done")
+		})
+		source := workerAccounts{keys: map[string]string{"default": "key-default", "work": "key-work", "me": "key-me"}}
+		client := &llm.Client{
+			Providers: map[string]spec.Provider{"test": {BaseURL: srv.URL, Tools: spec.BoolPtr(true)}},
+			Keys:      source, Accounts: source,
+		}
+		tool := uptimeTool()
+		var targets []string
+		tool.Run = func(_ context.Context, args json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
+			targets = append(targets, string(args))
+			return adapter.ToolResult{Text: "uptime confirmed"}, nil
+		}
+		cfg := worker.Config{
+			Role: spec.Technician, Client: client, Models: []string{"test/worker"},
+			Stage: spec.StageOperate, Workspace: t.TempDir(), Tools: []toolkit.Tool{tool}, MaxTurns: 3,
+		}
+		ctx := t.Context()
+		if pinned {
+			ctx = llm.WithAccount(ctx, "test", "default")
+		}
+		out, _, err := worker.Run(ctx, cfg, "Check both servers", nil)
+		if pinned {
+			if err == nil || len(targets) != 1 || !slices.Equal(*sent, []string{"key-default", "key-default"}) {
+				t.Fatalf("pinned worker: targets=%v accounts=%v error=%v", targets, *sent, err)
+			}
+			continue
+		}
+		if err != nil || out.Outcome != spec.OutcomeDone || !slices.Equal(*sent, []string{"key-default", "key-default", "key-work", "key-work"}) || !slices.Equal(targets, []string{`{"target":"web-1"}`, `{"target":"web-2"}`}) {
+			t.Fatalf("worker: targets=%v accounts=%v error=%v", targets, *sent, err)
 		}
 	}
 }
