@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -92,26 +93,20 @@ func TestToolServerKilledDuringCall(t *testing.T) {
 		name      string
 		readOnly  bool
 		want      string
-		wantCalls int
+		wantCalls []string
 	}{
-		{name: "a read is repeated", readOnly: true, want: "ok", wantCalls: 2},
-		{name: "a write is not repeated", readOnly: false, want: "check whether the call took effect", wantCalls: 1},
+		{name: "a read is repeated", readOnly: true, want: "ok", wantCalls: []string{"read", "read", "read"}},
+		{name: "a write is not repeated", readOnly: false, want: "check whether the call took effect", wantCalls: []string{"write", "read"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := &fakeMCP{tools: testTools()}
+			handler := &fakeMCP{tools: append(testTools(), mcp.Tool{Name: "write", InputSchema: json.RawMessage(`{"type":"object"}`)})}
 			var served mcp.Handler = handler
 			if tc.readOnly {
 				served = readsOnly{handler}
 			}
 			dial := &killableDial{handler: served}
-			var mu sync.Mutex
-			calls := 0
 			handler.hook = func(ctx context.Context, _ string, _ json.RawMessage) (mcp.Result, error) {
-				mu.Lock()
-				calls++
-				first := calls == 1
-				mu.Unlock()
-				if first {
+				if len(handler.Calls()) == 1 {
 					go dial.killServer()
 					<-ctx.Done()
 					return mcp.Result{}, ctx.Err()
@@ -120,7 +115,14 @@ func TestToolServerKilledDuringCall(t *testing.T) {
 			}
 			comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 				if n == 1 {
-					return llm.ChatResponse{ToolCalls: []llm.ToolCall{{ID: "1", Name: "read", Arguments: `{}`}}, FinishReason: "tool_calls"}, nil
+					name := "write"
+					if tc.readOnly {
+						name = "read"
+					}
+					return llm.ChatResponse{ToolCalls: []llm.ToolCall{{ID: "1", Name: name, Arguments: `{}`}}, FinishReason: "tool_calls"}, nil
+				}
+				if n == 2 {
+					return llm.ChatResponse{ToolCalls: []llm.ToolCall{{ID: "2", Name: "read", Arguments: `{"path":"verify"}`}}, FinishReason: "tool_calls"}, nil
 				}
 				return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
 			}}
@@ -132,14 +134,12 @@ func TestToolServerKilledDuringCall(t *testing.T) {
 			if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
 				t.Fatal(err)
 			}
-			results := toolResults(comp.Requests()[1])
-			if len(results) != 1 || (tc.readOnly && results[0] != tc.want) || !strings.Contains(results[0], tc.want) {
+			results := toolResults(comp.Requests()[2])
+			if len(results) != 2 || results[1] != "ok" || (tc.readOnly && results[0] != tc.want) || !strings.Contains(results[0], tc.want) {
 				t.Fatalf("tool results = %q, want %q", results, tc.want)
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			if calls != tc.wantCalls {
-				t.Fatalf("calls = %d, want %d; results %q", calls, tc.wantCalls, results)
+			if calls := handler.Calls(); !slices.Equal(calls, tc.wantCalls) || dial.Dials() != 2 {
+				t.Fatalf("calls = %q, dials = %d, want %q over two connections", calls, dial.Dials(), tc.wantCalls)
 			}
 		})
 	}
