@@ -437,8 +437,12 @@ func TestARestoredCalleeEndingReturnsToItsRestoredCaller(t *testing.T) {
 		opts.Resume = &HostResume{transcript: items}
 	})
 	f.inFront(t, "home>ops>build")
-	drivers["build"].finish(adapter.Finished{Outcome: adapter.OutcomeDone, Report: "done"})
+	drivers["build"].finish(adapter.Finished{Workflow: "build", RunID: "private", Outcome: adapter.OutcomeDone, Report: "done"})
 	f.inFront(t, "home>ops")
+	if open := f.host.stack.log.Stack(); len(open) != 1 || open[0].RunID != "ops-1" {
+		t.Fatalf("after return: %+v", open)
+	}
+
 }
 
 // A call the daemon stopped before it started is the caller's to make

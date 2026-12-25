@@ -300,6 +300,12 @@ func renderFor(item Item, self string) string {
 		if item.RunID == "" {
 			return fmt.Sprintf("[The %s workflow could not start: %s]\n", item.Workflow, item.Text)
 		}
+		if len(item.Value) > 0 {
+			item.Text += "\nReturn value: " + string(item.Value)
+		}
+		for _, check := range item.Checks {
+			item.Text += fmt.Sprintf("\nCheck %s passed=%t %s", check.Command, check.Passed, check.Evidence)
+		}
 		return fmt.Sprintf("[Run %s of the %s workflow ended: %s. Its report:\n%s\n]\n", item.RunID, item.Workflow, item.Outcome, item.Text)
 	case Paused:
 		if item.Text == "" {

@@ -199,3 +199,13 @@ func TestMalformedLeaseEntriesDoNotBreakRestore(t *testing.T) {
 		t.Fatal("lost conversation")
 	}
 }
+
+func TestHomeSeesTypedReturns(t *testing.T) {
+	l := new(Log)
+	l.Add(Item{Kind: Ended, RunID: "run", Workflow: "build", Value: json.RawMessage(`{"artifact":"app"}`), Checks: []adapter.Check{{Command: "go test", Passed: true, Evidence: "ev-3"}}})
+	for _, want := range []string{`"artifact":"app"`, "go test", "true", "ev-3"} {
+		if !strings.Contains(l.Render(), want) {
+			t.Errorf("missing %q in %s", want, l.Render())
+		}
+	}
+}

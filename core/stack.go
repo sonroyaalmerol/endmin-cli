@@ -418,12 +418,8 @@ func (h *Host) pop(ctx context.Context, depth int, call *adapter.Call, f adapter
 
 // ended records how done ended, with what it changed in the project.
 func (h *Host) ended(ctx context.Context, done frame, by string, f adapter.Finished) adapter.Finished {
-	if f.Workflow == "" {
-		f.Workflow = done.workflow
-	}
-	if f.RunID == "" {
-		f.RunID = done.runID
-	}
+	f.Workflow = done.workflow
+	f.RunID = done.runID
 	if done.before != nil {
 		if changed, err := changes.Since(ctx, h.opts.Cwd, *done.before); err == nil {
 			f.Changed = changed
