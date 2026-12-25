@@ -85,6 +85,8 @@ func psQuote(value string) string {
 	return out.String()
 }
 
+const shPath = "PATH=\"${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/usr/bin:/bin\"; export PATH\n"
+
 // script is what the interpreter reads: the secret bindings, the prelude
 // and the command, set up so the command cannot read the rest of the input
 // or wait for a person.
@@ -95,7 +97,7 @@ func (d Dialect) script(bound []binding, prelude, command string) string {
 	var script base.TextBuffer
 	script.Add("export LC_ALL=C TERM=dumb NO_COLOR=1 PAGER=cat SYSTEMD_PAGER=cat GIT_PAGER=cat\n")
 	// A non-login shell often lacks the directories admin tools live in.
-	script.Add("PATH=\"$PATH:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin\"; export PATH\n")
+	script.Add(shPath)
 	for _, b := range bound {
 		script.Add(b.variable + "=" + shellQuote(b.value) + "\n")
 	}

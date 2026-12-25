@@ -43,7 +43,11 @@ func (s *Script) parseSh(command string, in context) error {
 		switch n := node.(type) {
 		case *syntax.Assign:
 			if n.Name != nil {
-				r.assign(n.Name.Value)
+				if n.Name.Value == "PATH" && !n.Append && n.Index == nil && n.Array == nil && n.Value != nil && systemPath(r.word(n.Value)) {
+					r.set[n.Name.Value]++
+				} else {
+					r.assign(n.Name.Value)
+				}
 			}
 		case *syntax.WordIter:
 			r.assign(n.Name.Value)

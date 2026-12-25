@@ -64,7 +64,7 @@ func (e *Executor) SFTP(ctx context.Context, target Target, elevated bool) (*Str
 		// that the password never reaches the server instead.
 		sudo = "sudo -k -S -p ''"
 	}
-	script := "for s in " + sftpServers + "; do [ -x \"$s\" ] && exec " + sudo + " \"$s\"; done; echo 'no sftp-server is installed' >&2; exit 127"
+	script := sftpScript(sudo, sftpServers, "/etc/ssh/sshd_config")
 	feed := ""
 	if password != "" {
 		feed = password + "\n"
@@ -74,6 +74,26 @@ func (e *Executor) SFTP(ctx context.Context, target Target, elevated bool) (*Str
 	}
 	name, args, env := e.sshCommand(target, "sh -c "+shellQuote(script))
 	return e.stream(ctx, name, args, env, feed)
+}
+
+func sftpScript(sudo, servers, config string) string {
+	return shPath + `for s in ` + servers + `; do
+	[ -x "$s" ] && exec ` + sudo + ` "$s"
+done
+config=` + shellQuote(config) + `
+server=
+if [ -r "$config" ]; then
+	while read -r key name program options; do
+		case "$key" in
+			[Ss][Uu][Bb][Ss][Yy][Ss][Tt][Ee][Mm])
+				[ "$name" = sftp ] || continue
+				case "$program" in /*/sftp-server) server=$program ;; esac
+				break ;;
+		esac
+	done < "$config"
+	[ -n "$server" ] && [ -x "$server" ] && exec ` + sudo + ` "$server"
+fi
+echo 'no sftp-server is installed' >&2; exit 127`
 }
 
 // stream starts a program whose input and output carry a protocol; feed goes

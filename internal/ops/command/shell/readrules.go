@@ -124,6 +124,29 @@ func (c Call) readOnly() error {
 
 var systemPaths = []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/local/bin/", "/usr/local/sbin/", "/opt/homebrew/bin/", "/snap/bin/"}
 
+func systemPath(value Word) bool {
+	if value.Open {
+		return false
+	}
+	for dir := range strings.SplitSeq(value.Text, ":") {
+		if !slices.Contains(systemPaths, strings.TrimSuffix(dir, "/")+"/") {
+			return false
+		}
+	}
+	return true
+}
+
+func steeringVariable(arg Word) string {
+	name, value, _ := strings.Cut(arg.Text, "=")
+	if name == "PATH" && systemPath(Word{Text: value, Open: arg.Open}) {
+		return ""
+	}
+	if steers.MatchString(name) {
+		return name
+	}
+	return ""
+}
+
 var metadataOnly = []string{"ls", "stat", "test", "[", "realpath", "readlink", "basename", "dirname", "getfacl", "lsattr"}
 
 var configValueFlags = map[string][]string{
