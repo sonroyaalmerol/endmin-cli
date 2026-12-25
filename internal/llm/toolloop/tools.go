@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -518,7 +519,7 @@ func writeTool(w workspace) Tool {
 
 // argOptions decode tool arguments as encoding/json does, refusing fields
 // the tool does not have. They are joined once: joining allocates.
-var argOptions = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(true))
+var argOptions = jsonv2.JoinOptions(json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false), jsonv2.RejectUnknownMembers(true))
 
 func DecodeArgs(args json.RawMessage, target any) error {
 	trimmed := bytes.TrimSpace(args)
@@ -526,9 +527,28 @@ func DecodeArgs(args json.RawMessage, target any) error {
 		trimmed = []byte("{}")
 	}
 	if err := jsonv2.Unmarshal(trimmed, target, argOptions); err != nil {
+		var field *jsonv2.SemanticError
+		if errors.Is(err, jsonv2.ErrUnknownName) && errors.As(err, &field) && field.GoType != nil && field.GoType.Kind() == reflect.Struct {
+			names := argumentNames(field.GoType)
+			if len(names) > 0 {
+				return fmt.Errorf("the tool arguments are not valid: unknown field %q, valid fields: %s", field.JSONPointer.LastToken(), strings.Join(names, ", "))
+			}
+		}
 		return fmt.Errorf("the tool arguments are not valid: %w", err)
 	}
 	return nil
+}
+
+func argumentNames(t reflect.Type) []string {
+	var names []string
+	for _, f := range reflect.VisibleFields(t) {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if !f.IsExported() || name == "-" || f.Anonymous && name == "" {
+			continue
+		}
+		names = append(names, cmp.Or(name, f.Name))
+	}
+	return names
 }
 
 func WorkspaceTools(root string, opts ...WorkspaceOption) ([]Tool, error) {

@@ -1847,3 +1847,35 @@ func TestWaitReportTimesOutAfterCommandFailures(t *testing.T) {
 		}
 	})
 }
+
+func TestDecodeArgsListsAcceptedJSONNames(t *testing.T) {
+	var args struct {
+		Input struct {
+			Path   string `json:"path"`
+			Offset int    `json:"startLine,omitempty"`
+			Ignore bool   `json:"-"`
+		} `json:"input"`
+	}
+	err := DecodeArgs(json.RawMessage(`{"input":{"start":2}}`), &args)
+	if err == nil || !strings.Contains(err.Error(), `unknown field "start"`) || !strings.Contains(err.Error(), "valid fields: path, startLine") || strings.Contains(err.Error(), "Ignore") {
+		t.Fatalf("unknown field diagnostic = %v", err)
+	}
+	if err := DecodeArgs(json.RawMessage(`{"input":{"startLine":2}}`), &args); err != nil || args.Input.Offset != 2 {
+		t.Fatalf("accepted field = %+v, %v", args, err)
+	}
+	if err := DecodeArgs(json.RawMessage(`{"input":{"startLine":"invalid"}}`), &args); err == nil || strings.Contains(err.Error(), "valid fields") {
+		t.Fatalf("type error = %v", err)
+	}
+}
+
+func TestGrepSearchClampsLargeContext(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "sample.txt"), []byte("outside\nbefore\n1\n2\n3\n4\nneedle\n1\n2\n3\n4\nafter\noutside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tool := grepSearchTool(workspace{root: root})
+	out, _, err := tool.Call(t.Context(), json.RawMessage(`{"pattern":"needle","context":15}`))
+	if err != nil || !strings.Contains(out, "before") || !strings.Contains(out, "after") || strings.Contains(out, "outside") {
+		t.Fatalf("large context = %q, %v", out, err)
+	}
+}
