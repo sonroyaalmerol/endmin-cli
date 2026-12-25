@@ -27,10 +27,7 @@ const Name = "coding"
 const (
 	ToolWorkflowControl     = "workflow_control"
 	ToolWorkflowHandoff     = "workflow_handoff"
-	ToolWorkflowRead        = "workflow_read"
 	ToolWorkflowHandoffRead = "workflow_handoff_read"
-	ToolWorkflowLs          = "workflow_ls"
-	ToolWorkflowGrep        = "workflow_grep"
 	ToolWorkflowCheck       = "workflow_check"
 	ToolWorkflowEvidence    = "workflow_evidence"
 
@@ -39,16 +36,10 @@ const (
 	ToolWorkflowEvidenceLabel = "Read workflow evidence"
 	ToolWorkflowEvidenceDesc  = "List the evidence records captured in this run or read one by id (ev-<n>): the command, tree state, counts and failing names with path:line."
 
-	ToolWorkflowReadLabel        = "Read workflow run file"
 	ToolWorkflowHandoffReadLabel = "Read stage handoff"
 	ToolWorkflowHandoffReadDesc  = "Read a stage handoff of the active run by stage name (research, design, plan or execute), without building its path. Without stage it reads the latest handoff before the current stage. Optionally a window of lines; output is capped at 2000 lines."
-	ErrNoHandoffYet              = "No earlier stage handoff exists yet; read the task with workflow_read."
+	ErrNoHandoffYet              = "No earlier stage handoff exists yet; read the task with read_file."
 	ErrUnknownHandoffStageFmt    = "unknown stage %q: use research, design, plan or execute"
-	ToolWorkflowReadDesc         = "Read a workflow run file or stage contract by path, optionally a window of lines. Output is capped at 2000 lines."
-	ToolWorkflowLsLabel          = "List workflow run files"
-	ToolWorkflowLsDesc           = "List a workflow run directory. Directories carry a trailing slash."
-	ToolWorkflowGrepLabel        = "Search workflow run files"
-	ToolWorkflowGrepDesc         = "Search workflow run files with a regular expression and return key:line: text. At most 200 matches."
 
 	CmdWorkflow      = "workflow"
 	CmdWorkflowBegin = "workflow-begin"
@@ -70,9 +61,7 @@ const (
 )
 
 const (
-	maxWorkflowLines   = 2000
-	maxWorkflowGrep    = 200
-	maxWorkflowGrepLen = 1 << 20
+	maxWorkflowLines = 2000
 )
 
 const (
@@ -147,7 +136,7 @@ const (
 	ScoutReadMoreFmt = "[The rest is not shown yet. Read again from line %d.]"
 	NoLinesInRange   = "No lines in that range."
 
-	ScoutFilesDesc      = "List working tree source paths filtered by a literal path fragment. Private and ignored files are out of scope."
+	ScoutFilesDesc      = "Match source paths with a glob under a relative directory. Private and ignored files are out of scope."
 	ScoutSearchDesc     = "Find a literal symbol or phrase in working tree source. Returns actual path:line matches. Narrow the search with a relative file or directory path."
 	ReviewerSearchDesc  = ScoutSearchDesc + " A supplied review file can be searched by its exact path."
 	ScoutReadDesc       = "Read a focused range of a working tree source file, with real line numbers. No access to files outside the allowed source paths."
@@ -415,7 +404,7 @@ func init() {
 	prompt.Tools(exposedToolNames...)
 	prompt.Tools(ResearchWebTools...)
 	prompt.Tools(EveryStage...)
-	prompt.Tools(scoutFilesTool, scoutSearchTool, scoutReadTool)
+	prompt.Tools(toolloop.ListToolName, scoutFilesTool, scoutSearchTool, scoutReadTool)
 	prompt.Value("FastFiles", fastFiles)
 	prompt.Value("DiscoverWordsPerQuestion", discoverWordsPerQuestion)
 	prompt.Value("DiscoverWords", discoverWords)

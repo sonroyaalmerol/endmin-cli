@@ -414,9 +414,9 @@ func TestReviewerScoutSearchFindsSuppliedFileByExactPath(t *testing.T) {
 	inputs := scoutInputs{files: map[string]string{patch: "diff --git a/a.go b/a.go\n+needle\n"}}
 	evidence := map[string]bool{}
 	search := scoutTool(t, scoutTools(t.TempDir(), evidence, nil, inputs), scoutSearchTool)
-	out, err := search.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"query":"needle","path":%q}`, patch)))
+	out, err := search.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"pattern":"needle","path":%q}`, patch)))
 	if err != nil || out != patch+":2: +needle" || !evidence[patch+":2"] {
-		t.Fatalf("scout_search(%q) = %q, %v; evidence = %v", patch, out, err, evidence)
+		t.Fatalf("grep_search(%q) = %q, %v; evidence = %v", patch, out, err, evidence)
 	}
 }
 
@@ -424,14 +424,14 @@ func TestReviewerScoutSearchDescriptionNamesSuppliedFilePaths(t *testing.T) {
 	inputs := scoutInputs{files: map[string]string{"/runs/run-x/review-diff.patch": "diff\n"}}
 	search := scoutTool(t, scoutTools(t.TempDir(), map[string]bool{}, nil, inputs), scoutSearchTool)
 	if !strings.Contains(search.Description, "exact path") {
-		t.Fatalf("reviewer scout_search description = %q; want it to say a supplied review file can be searched by its exact path", search.Description)
+		t.Fatalf("reviewer grep_search description = %q; want it to say a supplied review file can be searched by its exact path", search.Description)
 	}
 }
 
 func TestScoutSearchDescriptionStaysRelative(t *testing.T) {
 	search := scoutTool(t, scoutTools(t.TempDir(), map[string]bool{}, nil, scoutInputs{}), scoutSearchTool)
 	if strings.Contains(search.Description, "exact path") {
-		t.Fatalf("scout scout_search description = %q; want relative source paths only", search.Description)
+		t.Fatalf("scout grep_search description = %q; want relative source paths only", search.Description)
 	}
 }
 
@@ -440,9 +440,9 @@ func suppliedSearch(t *testing.T, matchCount int) (string, []string) {
 	patch := "/runs/run-x/review-diff.patch"
 	inputs := scoutInputs{files: map[string]string{patch: strings.Repeat("+needle\n", matchCount)}}
 	search := scoutTool(t, scoutTools(t.TempDir(), map[string]bool{}, nil, inputs), scoutSearchTool)
-	out, err := search.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"query":"needle","path":%q}`, patch)))
+	out, err := search.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"pattern":"needle","path":%q}`, patch)))
 	if err != nil {
-		t.Fatalf("scout_search of a supplied file = %v", err)
+		t.Fatalf("grep_search of a supplied file = %v", err)
 	}
 	lines := make([]string, min(matchCount, scoutMatchLimit))
 	for i := range lines {
@@ -454,14 +454,14 @@ func suppliedSearch(t *testing.T, matchCount int) (string, []string) {
 func TestReviewerScoutSearchReturnsMatchesBeyondPerFileLimit(t *testing.T) {
 	out, lines := suppliedSearch(t, scoutFileMatchLimit+1)
 	if want := strings.Join(lines, "\n"); out != want {
-		t.Fatalf("scout_search of a supplied file with %d matches = %q; want %q with every match", scoutFileMatchLimit+1, out, want)
+		t.Fatalf("grep_search of a supplied file with %d matches = %q; want %q with every match", scoutFileMatchLimit+1, out, want)
 	}
 }
 
 func TestReviewerScoutSearchOmitsMoreNoticeAtMatchLimit(t *testing.T) {
 	out, lines := suppliedSearch(t, scoutMatchLimit)
 	if want := strings.Join(lines, "\n"); out != want {
-		t.Fatalf("scout_search of a supplied file with %d matches = %q; want %q with no %q notice", scoutMatchLimit, out, want, ScoutMoreMatches)
+		t.Fatalf("grep_search of a supplied file with %d matches = %q; want %q with no %q notice", scoutMatchLimit, out, want, ScoutMoreMatches)
 	}
 }
 
@@ -469,15 +469,15 @@ func TestReviewerScoutSearchAddsMoreNoticeBeyondMatchLimit(t *testing.T) {
 	out, lines := suppliedSearch(t, scoutMatchLimit+1)
 	lines = append(lines, ScoutMoreMatches)
 	if want := strings.Join(lines, "\n"); out != want {
-		t.Fatalf("scout_search of a supplied file with %d matches = %q; want %q", scoutMatchLimit+1, out, want)
+		t.Fatalf("grep_search of a supplied file with %d matches = %q; want %q", scoutMatchLimit+1, out, want)
 	}
 }
 
 func TestReviewerScoutSearchRefusesUnsuppliedAbsolutePath(t *testing.T) {
 	inputs := scoutInputs{files: map[string]string{"/runs/run-x/review-diff.patch": "diff\n"}}
 	search := scoutTool(t, scoutTools(t.TempDir(), map[string]bool{}, nil, inputs), scoutSearchTool)
-	if _, err := search.Run(t.Context(), json.RawMessage(`{"query":"diff","path":"/runs/run-x/other.patch"}`)); !errors.Is(err, ErrScoutScope) {
-		t.Fatalf("scout_search of an unsupplied path = %v, want %v", err, ErrScoutScope)
+	if _, err := search.Run(t.Context(), json.RawMessage(`{"pattern":"diff","path":"/runs/run-x/other.patch"}`)); !errors.Is(err, ErrScoutScope) {
+		t.Fatalf("grep_search of an unsupplied path = %v, want %v", err, ErrScoutScope)
 	}
 }
 
@@ -660,5 +660,26 @@ func TestAReviewReadsWhatItWasHandedAndTheFilesItsDiffChanged(t *testing.T) {
 	}
 	if _, err := scoutRead(root, ".env", 1, 1, inputs); !errors.Is(err, ErrScoutReadPath) {
 		t.Fatalf("unchanged hidden file = %v, want refused", err)
+	}
+}
+
+func TestScoutFileToolsStayInSourceScope(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "src/a.go", "package a\n")
+	writeFile(t, root, "src/b.go", "package b\n")
+	writeFile(t, root, "src/.env", "private")
+	tools := scoutTools(root, map[string]bool{}, nil, scoutInputs{})
+	for _, tc := range []struct{ name, args, want string }{
+		{"ls", "{}", "src/"},
+		{"glob_files", `{"path":"src","pattern":"*.go"}`, "a.go\nb.go"},
+	} {
+		tool := scoutTool(t, tools, tc.name)
+		got, err := tool.Run(t.Context(), json.RawMessage(tc.args))
+		if err != nil || got != tc.want {
+			t.Errorf("%s: %q %v", tc.name, got, err)
+		}
+		if _, err := tool.Run(t.Context(), json.RawMessage(`{"path":".."}`)); !errors.Is(err, ErrScoutScope) {
+			t.Errorf("%s outside scope: %v", tc.name, err)
+		}
 	}
 }

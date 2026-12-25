@@ -839,15 +839,34 @@ func scoutScope(path string) (string, error) {
 }
 
 func ScoutFiles(ctx context.Context, cwd, query string) (string, error) {
+	return scoutPaths(ctx, cwd, "", func(rel string) string {
+		if strings.Contains(rel, query) {
+			return rel
+		}
+		return ""
+	})
+}
+
+func scoutPaths(ctx context.Context, cwd, path string, match func(string) string) (string, error) {
 	root, err := filepath.Abs(cwd)
 	if err != nil {
 		return "", err
 	}
+	scope, err := scoutScope(path)
+	if err != nil {
+		return "", err
+	}
+	seen := map[string]bool{}
 	var paths []string
-	walkErr := walkSources(ctx, root, func(rel string) error {
-		if !strings.Contains(rel, query) {
+	walkErr := walkSourceScope(ctx, root, scope, func(rel string) error {
+		if scope != "" {
+			rel = strings.TrimPrefix(rel, scope+"/")
+		}
+		rel = match(rel)
+		if rel == "" || seen[rel] {
 			return nil
 		}
+		seen[rel] = true
 		paths = append(paths, rel)
 		if len(paths) >= scoutPathLimit {
 			return errScoutLimit
@@ -1029,9 +1048,9 @@ func scoutLines(path string, data []byte, line, limit int) string {
 
 const (
 	scoutTimeout    = 10 * time.Minute
-	scoutFilesTool  = "scout_files"
-	scoutSearchTool = "scout_search"
-	scoutReadTool   = "scout_read"
+	scoutFilesTool  = toolloop.GlobFilesToolName
+	scoutSearchTool = toolloop.GrepSearchToolName
+	scoutReadTool   = toolloop.ReadFileToolName
 )
 
 var scoutBuiltins = []string{}
@@ -1134,61 +1153,56 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 		searchDesc = ReviewerSearchDesc
 	}
 	tools := []toolloop.Tool{
-		{
-			Name:        scoutFilesTool,
-			Parallel:    true,
-			Description: ScoutFilesDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"}}}`),
-			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				var parsed struct {
-					Query string `json:"query"`
+		{Name: toolloop.ListToolName, Parallel: true, Description: "List source files and directories in a relative directory.", Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}}}`), Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var parsed struct {
+				Path string `json:"path"`
+			}
+			if err := toolloop.DecodeArgs(args, &parsed); err != nil {
+				return "", err
+			}
+			return scoutPaths(ctx, cwd, parsed.Path, func(rel string) string {
+				if name, _, ok := strings.Cut(rel, "/"); ok {
+					return name + "/"
 				}
-				if err := json.Unmarshal(args, &parsed); err != nil {
-					return "", err
+				return rel
+			})
+		}},
+		{Name: scoutFilesTool, Parallel: true, Description: ScoutFilesDesc, Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`), Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var parsed struct {
+				Pattern string `json:"pattern"`
+				Path    string `json:"path"`
+			}
+			if err := toolloop.DecodeArgs(args, &parsed); err != nil {
+				return "", err
+			}
+			return scoutPaths(ctx, cwd, parsed.Path, func(rel string) string {
+				if ignore.Match(parsed.Pattern, rel) {
+					return rel
 				}
-				return ScoutFiles(ctx, cwd, parsed.Query)
-			},
-		},
+				return ""
+			})
+		}},
 		{
 			Name:        scoutSearchTool,
 			Parallel:    true,
 			Description: searchDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"path":{"type":"string"}}}`),
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
-					Query string `json:"query"`
-					Path  string `json:"path"`
+					Pattern string `json:"pattern"`
+					Path    string `json:"path"`
 				}
-				if err := json.Unmarshal(args, &parsed); err != nil {
+				if err := toolloop.DecodeArgs(args, &parsed); err != nil {
 					return "", err
 				}
-				text, err := scoutSearch(ctx, cwd, parsed.Query, parsed.Path, inputs)
-				cite(text)
-				return text, err
-			},
-		},
-		{
-			Name:        scoutReadTool,
-			Parallel:    true,
-			Description: ScoutReadDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
-			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				var parsed struct {
-					Path  string `json:"path"`
-					Line  int    `json:"line"`
-					Limit int    `json:"limit"`
-				}
-				if err := json.Unmarshal(args, &parsed); err != nil {
-					return "", err
-				}
-				text, err := scoutRead(cwd, parsed.Path, parsed.Line, parsed.Limit, inputs)
+				text, err := scoutSearch(ctx, cwd, parsed.Pattern, parsed.Path, inputs)
 				cite(text)
 				return text, err
 			},
 		},
 	}
 	tools = append(tools, toolloop.GitInspectTool(cwd, env, scoutGitAllow(cwd, inputs)))
-	// A line the code tools show is as confirmed as one scout_read shows.
+	// A line the code tools show is as confirmed as one read_file shows.
 	for _, tool := range codegraphtools.LoopTools(cwd, env) {
 		run := tool.Run
 		tool.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -1200,14 +1214,15 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 		}
 		tools = append(tools, tool)
 	}
-	if len(inputs.files) > 0 {
-		tools = append(tools, toolloop.InputReader(inputs.files, scoutReadTool, func(path string, line, limit int) (string, error) {
-			text, err := scoutRead(cwd, path, line, limit, inputs)
-			cite(text)
-			return text, err
-		}))
+	reader := toolloop.InputReader(inputs.files, func(path string, line, limit int) (string, error) {
+		text, err := scoutRead(cwd, path, line, limit, inputs)
+		cite(text)
+		return text, err
+	})
+	if len(inputs.files) == 0 {
+		reader.Description = ScoutReadDesc
 	}
-	return tools
+	return append(tools, reader)
 }
 
 // collectSpanEvidence notes the first and last line of each symbol the code

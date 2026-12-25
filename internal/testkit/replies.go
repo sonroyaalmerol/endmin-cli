@@ -43,9 +43,9 @@ func LLMStage(request map[string]any) string {
 	switch {
 	case names["write"] && names["run_program"]:
 		return "implement"
-	case names["scout_files"] && enum["approve"]:
+	case names["glob_files"] && enum["approve"]:
 		return "review"
-	case names["scout_files"]:
+	case names["glob_files"]:
 		return "discover"
 	}
 	return "discover"

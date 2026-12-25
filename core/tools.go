@@ -372,7 +372,7 @@ var WorkspaceToolNames = []string{
 // direct MCP functions. The rest stay behind call_mcp_tool. agy truncates eager
 // schemas past its customization budget, so the list holds only the hot ones.
 var eagerToolNames = append(slices.Clone(WorkspaceToolNames),
-	coding.ToolWorkflowHandoff, coding.ToolWorkflowHandoffRead, coding.ToolWorkflowRead, TodoToolName)
+	coding.ToolWorkflowHandoff, coding.ToolWorkflowHandoffRead, TodoToolName)
 
 func workspaceCallable(name string) bool {
 	return slices.Contains(WorkspaceToolNames, name)

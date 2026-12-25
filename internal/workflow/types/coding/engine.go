@@ -310,14 +310,8 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return e.workflowControl(ctx, params)
 	case ToolWorkflowHandoff:
 		return e.workflowHandoff(ctx, params, onUpdate)
-	case ToolWorkflowRead:
-		return e.workflowRead(params)
 	case ToolWorkflowHandoffRead:
 		return e.workflowHandoffRead(params)
-	case ToolWorkflowLs:
-		return e.workflowLs(params)
-	case ToolWorkflowGrep:
-		return e.workflowGrep(ctx, params)
 	case ToolWorkflowCheck:
 		result, err := e.workflowCheck(ctx, params)
 		if marker, ok := e.liveMarker(); ok && err == nil && marker.Stage == workflow.StageExecute {
@@ -703,9 +697,9 @@ func ToolSets(desc adapter.Description) (all, active []string) {
 	return all, active
 }
 
-var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
+var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowHandoffRead, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
 
-var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName}
+var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", ToolWorkflowHandoffRead, "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName}
 
 func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
@@ -771,9 +765,6 @@ const (
 	schemaImplementPlan       = `{"type":"object","additionalProperties":false,"properties":{"from":{"type":"integer","minimum":1,"description":%s},"notes":{"type":"string","description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
 	schemaRefineWorker        = `{"type":"object","properties":{"focus":{"type":"string","description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
 	schemaWorkflowHandoffRead = `{"type":"object","additionalProperties":false,"properties":{"stage":{"type":"string","enum":["research","design","plan","execute"]},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
-	schemaWorkflowRead        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
-	schemaWorkflowLs          = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1}}}`
-	schemaWorkflowGrep        = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
 	schemaWorkflowCheck       = `{"type":"object","additionalProperties":false,"properties":{"checks":{"type":"array","items":{"type":"string","minLength":1,"maxLength":80},"maxItems":16},"scope":{"type":"string","enum":["impacted","all"]},"coverage":{"type":"boolean"}}}`
 	schemaWorkflowEvidence    = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","minLength":1,"maxLength":80}}}`
 )
@@ -887,36 +878,12 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Parameters:    schema(schemaRefineWorker, ParamRefineFocusDesc, ParamImplementRunIDDesc),
 		},
 		{
-			Name:          ToolWorkflowRead,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolWorkflowReadLabel,
-			Description:   ToolWorkflowReadDesc,
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaWorkflowRead),
-		},
-		{
 			Name:          ToolWorkflowHandoffRead,
 			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolWorkflowHandoffReadLabel,
 			Description:   ToolWorkflowHandoffReadDesc,
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowHandoffRead),
-		},
-		{
-			Name:          ToolWorkflowLs,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolWorkflowLsLabel,
-			Description:   ToolWorkflowLsDesc,
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaWorkflowLs),
-		},
-		{
-			Name:          ToolWorkflowGrep,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolWorkflowGrepLabel,
-			Description:   ToolWorkflowGrepDesc,
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaWorkflowGrep),
 		},
 		{
 			Name:          ToolWorkflowCheck,
@@ -1329,7 +1296,7 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: access.Every, Tools: []string{glossarytool.Name}, Check: onlyExecuteChanges(glossarytool.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossarytool.Changes, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.RunScriptToolName}, Check: onlyExecuteChanges(runScriptWrites, toolloop.RunScriptToolName+" with write=true is only allowed in the Execute stage; run read-only here or move writes to Execute"), Changes: runScriptWrites, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: append(append([]string{
-		ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolMemoryRead, ToolMemoryWrite, browser.Name,
+		ToolWorkflowHandoffRead, ToolMemoryRead, ToolMemoryWrite, browser.Name,
 	}, codeTools...), append(EveryStage, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowHandoff, ToolWorkflowControl)...)},
 )
 

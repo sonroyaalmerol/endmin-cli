@@ -178,20 +178,6 @@ func TestGuidanceMissingWorkspaceFile(t *testing.T) {
 	}
 }
 
-func TestWorkflowLsOnAFileKey(t *testing.T) {
-	e := newEnv(t)
-	id := e.startResearch(startPrompt)
-	res, err := e.execute(coding.ToolWorkflowLs, fmt.Sprintf(`{"path":%q}`, filepath.Join(e.store.RunDir(id), ".run")))
-	must(t, err)
-	text := strings.TrimSpace(res.Text)
-	if strings.Contains(text, "\n") {
-		t.Fatalf("workflow_ls on a file returned several entries: %q", res.Text)
-	}
-	if !strings.HasPrefix(text, ".run  ") || !strings.HasSuffix(text, "  file") {
-		t.Fatalf("workflow_ls on a file = %q", res.Text)
-	}
-}
-
 type schema struct {
 	Type                 string            `json:"type"`
 	Required             []string          `json:"required"`
@@ -1132,7 +1118,7 @@ func TestOnlyChangesAreCheckedForDrift(t *testing.T) {
 	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
 	for n := range 12 {
-		e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: coding.ToolWorkflowRead, Input: map[string]any{"path": fmt.Sprintf("./r%d", n)}})
+		e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "read_file", Input: map[string]any{"path": fmt.Sprintf("./r%d", n)}})
 		e.scopeUsage()
 	}
 	if turn.count() != 0 {

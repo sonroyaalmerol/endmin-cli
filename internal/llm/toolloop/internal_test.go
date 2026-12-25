@@ -1416,7 +1416,7 @@ func TestACutToolResultCanBeReadWhole(t *testing.T) {
 func TestInputReaderIsBoundToOneReview(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "review-diff.patch")
 	files := map[string]string{path: "first\nsecond\nthird\n"}
-	reader := InputReader(files, "scout_read", nil)
+	reader := InputReader(files, nil)
 	files[path] = "different review"
 	read := func(name string) (string, error) {
 		return reader.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"path":%q,"offset":2,"limit":1}`, name)))
@@ -1438,7 +1438,7 @@ func TestInputReaderDelegatesUnknownPathsToSourceRead(t *testing.T) {
 	files := map[string]string{"/runs/run-x/review-diff.patch": "diff\n"}
 	var gotPath string
 	var gotLine, gotLimit int
-	reader := InputReader(files, "scout_read", func(path string, line, limit int) (string, error) {
+	reader := InputReader(files, func(path string, line, limit int) (string, error) {
 		gotPath, gotLine, gotLimit = path, line, limit
 		return path + ":4: package x", nil
 	})

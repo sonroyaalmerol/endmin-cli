@@ -230,8 +230,8 @@ func TestVirtualFSReadAndWrite(t *testing.T) {
 	}
 
 	err = runtime.writeTextFile(context.Background(), acp.WriteTextFileParams{SessionID: "s1", Path: path, Content: "changed"})
-	if err == nil || !errors.Is(err, ErrVirtualWrite) || !strings.Contains(err.Error(), "workflow_read") {
-		t.Fatalf("virtual write = %v, want ErrVirtualWrite naming workflow_read", err)
+	if err == nil || !errors.Is(err, ErrVirtualWrite) || !strings.Contains(err.Error(), "read_file") {
+		t.Fatalf("virtual write = %v, want ErrVirtualWrite naming read_file", err)
 	}
 	if _, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: filepath.Join(agentDir, "workflows", "endmin", "missing.md")}); err == nil {
 		t.Fatal("a missing virtual file must not fall through to the disk read")

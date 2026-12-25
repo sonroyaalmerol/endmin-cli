@@ -869,10 +869,10 @@ func (parsed *readFileArgs) normalizeRange() {
 	parsed.Limit = min(parsed.Limit, maxReadFileLimit)
 }
 
-func InputReader(files map[string]string, sourceTool string, sourceRead func(path string, line, limit int) (string, error)) Tool {
+func InputReader(files map[string]string, sourceRead func(path string, line, limit int) (string, error)) Tool {
 	files = maps.Clone(files)
 	t := readFileTool(workspace{})
-	t.Description = "Read a supplied review file by its exact path, or working tree source using the same rules as " + sourceTool + ". Use offset and limit for a range of lines."
+	t.Description = "Read a supplied review file by its exact path, or working tree source by relative path. Use offset and limit for a range of lines."
 	t.RunImages = nil
 	t.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
 		if err := ctx.Err(); err != nil {
@@ -889,7 +889,7 @@ func InputReader(files map[string]string, sourceTool string, sourceRead func(pat
 		if sourceRead != nil {
 			return sourceRead(parsed.Path, parsed.Offset, parsed.Limit)
 		}
-		return "", errors.New("use the exact handoff or diff path from the review request, or " + sourceTool + " for source")
+		return "", errors.New("use the exact handoff or diff path from the review request, or a relative source path")
 	}
 	return t
 }

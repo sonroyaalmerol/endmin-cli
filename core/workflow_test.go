@@ -612,13 +612,6 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	mounted := mountedReads(t, f.host.Cwd(), toolloop.WithMount(store.RunDir(marker.ID), sub), runFiles)
 	for index, path := range paths {
 		want := wants[index]
-		bridge, err := testkit.CallBridge(context.Background(), f.host.bridge.Path, f.host.bridge.Token, "workflow_read", map[string]any{"path": path})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bridge.IsError || bridge.Text != want {
-			t.Fatalf("mcp workflow_read(%s) = %q (error %v), want %d bytes", path, bridge.Text, bridge.IsError, len(want))
-		}
 		var read acp.ReadTextFileResult
 		if err := f.fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session, Path: path}, &read); err != nil {
 			t.Fatalf("acp read(%s): %v", path, err)

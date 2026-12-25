@@ -1929,5 +1929,5 @@ func (e *Engine) executeProgress(id string) string {
 	for _, report := range reports[:min(6, len(reports))] {
 		paths = append(paths, filepath.Join(dir, report.Name()))
 	}
-	return "Previous Execute work exists. Use workflow_read on these recent reports and compare the plan and current changes before dispatching workers. Confirm the last approved step from review evidence. Resume unfinished work without repeating approved steps. A report name alone does not establish approval. Recent reports: " + strings.Join(paths, ", ")
+	return "Previous Execute work exists. Use read_file on these recent reports and compare the plan and current changes before dispatching workers. Confirm the last approved step from review evidence. Resume unfinished work without repeating approved steps. A report name alone does not establish approval. Recent reports: " + strings.Join(paths, ", ")
 }

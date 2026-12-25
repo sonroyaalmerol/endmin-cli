@@ -47,7 +47,7 @@ var (
 	ErrProcessExited     = errors.New("agent: process exited")
 	ErrInvalidVerdict    = errors.New("agent: invalid verdict")
 	ErrResumeUnsupported = errors.New("agent: the agent does not advertise session resume")
-	ErrVirtualWrite      = errors.New("agent: the path is a workflow virtual file; use workflow_handoff to save run files and workflow_read to read them")
+	ErrVirtualWrite      = errors.New("agent: the path is a workflow virtual file; use workflow_handoff to save run files and read_file to read them")
 )
 
 type VirtualFS interface {
