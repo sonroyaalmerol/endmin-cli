@@ -16,8 +16,8 @@ import (
 // Snapshot is a look at a project: its commit, and what each of its
 // uncommitted files held.
 type Snapshot struct {
-	Head   string
-	Prints map[string]string
+	Head   string            `json:"head"`
+	Prints map[string]string `json:"prints"`
 }
 
 // Take looks at the project in dir.

@@ -1,11 +1,15 @@
 package changes
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 )
 
 func run(t *testing.T, dir string, args ...string) {
@@ -49,6 +53,60 @@ func TestSinceSeesCommittedAndUncommittedChanges(t *testing.T) {
 	}
 	if want := []string{"a.go", "b.go", "new.go"}; !slices.Equal(got, want) {
 		t.Fatalf("changed = %v, want %v", got, want)
+	}
+}
+
+func TestSnapshotKeepsItsKeysThroughJSONAndCBOR(t *testing.T) {
+	snap := Snapshot{Head: "abc", Prints: map[string]string{"a.go": "h1"}}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"head":"abc","prints":{"a.go":"h1"}}`; string(raw) != want {
+		t.Fatalf("JSON = %s, want %s", raw, want)
+	}
+	var back Snapshot
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back, snap) {
+		t.Fatalf("JSON round trip = %+v, want %+v", back, snap)
+	}
+	data, err := cbor.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromCBOR Snapshot
+	if err := cbor.Unmarshal(data, &fromCBOR); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fromCBOR, snap) {
+		t.Fatalf("CBOR round trip = %+v, want %+v", fromCBOR, snap)
+	}
+}
+
+func TestSnapshotReadsTheKeysStoredBeforeTheTags(t *testing.T) {
+	type storedSnapshot struct {
+		Head   string
+		Prints map[string]string
+	}
+	stored, err := cbor.Marshal(storedSnapshot{Head: "abc", Prints: map[string]string{"a.go": "h1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromCBOR Snapshot
+	if err := cbor.Unmarshal(stored, &fromCBOR); err != nil {
+		t.Fatal(err)
+	}
+	if fromCBOR.Head != "abc" || fromCBOR.Prints["a.go"] != "h1" {
+		t.Fatalf("CBOR snapshot = %+v, want the head and prints stored under the old keys", fromCBOR)
+	}
+	var fromJSON Snapshot
+	if err := json.Unmarshal([]byte(`{"Head":"abc","Prints":{"a.go":"h1"}}`), &fromJSON); err != nil {
+		t.Fatal(err)
+	}
+	if fromJSON.Head != "abc" || fromJSON.Prints["a.go"] != "h1" {
+		t.Fatalf("JSON snapshot = %+v, want the head and prints stored under the old keys", fromJSON)
 	}
 }
 
