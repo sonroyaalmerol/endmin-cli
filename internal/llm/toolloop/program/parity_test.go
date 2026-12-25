@@ -189,13 +189,13 @@ func writeFiles(t *testing.T, root string, files map[string]string) {
 	}
 }
 
-func installPrograms(t *testing.T, root, executable string, names []string) {
+func installPrograms(t *testing.T, root, executable string, names []string) string {
 	t.Helper()
 	suffix := ""
 	if runtime.GOOS == "windows" {
 		suffix = ".exe"
 	}
-	for _, name := range names {
+	for _, name := range append(names, helperMode) {
 		binary, err := os.ReadFile(executable)
 		if err != nil {
 			t.Fatal(err)
@@ -208,6 +208,7 @@ func installPrograms(t *testing.T, root, executable string, names []string) {
 			t.Fatal(err)
 		}
 	}
+	return filepath.ToSlash(filepath.Join(root, helperMode+suffix))
 }
 
 func TestEveryBashConstructHasAnEquivalentWithoutBash(t *testing.T) {
@@ -215,12 +216,12 @@ func TestEveryBashConstructHasAnEquivalentWithoutBash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	helper := filepath.ToSlash(executable)
+
 	for _, row := range readRows(t) {
 		t.Run(row.Construct, func(t *testing.T) {
 			root := t.TempDir()
 			writeFiles(t, root, row.Files)
-			installPrograms(t, root, executable, row.Programs)
+			helper := installPrograms(t, root, executable, row.Programs)
 			jobs := toolloop.NewBackground()
 			t.Cleanup(func() {
 				if err := jobs.Close(); err != nil {
@@ -301,7 +302,7 @@ func TestScriptRunReturnsStdoutThatReadsLikeAReportVerbatim(t *testing.T) {
 		Args []string `json:"args"`
 	}{
 		Code: "out, code, err := run(os.Args[1], \"parity-helper\", \"cat\", \"report.txt\")\nfmt.Printf(\"%q %d %v\", out, code, err)",
-		Args: []string{filepath.ToSlash(executable)},
+		Args: []string{installPrograms(t, root, executable, nil)},
 	})
 	if err != nil {
 		t.Fatal(err)
