@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +22,7 @@ const (
 	KillGrace   = 2 * time.Second
 	DefaultCap  = 64 << 10
 	ErrEmptyArg = "procexec: the argv is empty"
+	pathName    = "PATH"
 )
 
 type RunResult struct {
@@ -36,6 +40,26 @@ func RunCommand(ctx context.Context, dir string, argv []string, env []string, ti
 }
 
 func RunCommandInput(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, capBytes int, input []byte) (RunResult, error) {
+	return runWired(ctx, dir, argv, env, timeout, capBytes, func(cmd *exec.Cmd) (func(), error) {
+		if input != nil {
+			cmd.Stdin = bytes.NewReader(input)
+		}
+		return func() {}, nil
+	})
+}
+
+func RunDuplex(ctx context.Context, dir string, argv []string, env []string, capBytes int, stdout io.Writer, started func(stdin io.WriteCloser)) (RunResult, error) {
+	return runWired(ctx, dir, argv, env, 0, capBytes, func(cmd *exec.Cmd) (func(), error) {
+		cmd.Stdout = stdout
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, err
+		}
+		return func() { started(stdin) }, nil
+	})
+}
+
+func runWired(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, capBytes int, wire func(*exec.Cmd) (func(), error)) (RunResult, error) {
 	if len(argv) == 0 || argv[0] == "" {
 		return RunResult{}, errors.New(ErrEmptyArg)
 	}
@@ -44,6 +68,7 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	}
 	stdout := &CapWriter{Limit: capBytes}
 	stderr := &CapWriter{Limit: capBytes}
+	argv = FromEnvPath(dir, argv, env)
 	actual, err := sandbox.CommandArgs(ctx, dir, argv)
 	if err != nil {
 		return RunResult{}, err
@@ -64,9 +89,6 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 		defer cancel()
 	}
 	cmd := exec.CommandContext(runCtx, actual[0], actual[1:]...)
-	if input != nil {
-		cmd.Stdin = bytes.NewReader(input)
-	}
 	cmd.Dir = dir
 	env, temp, err := NewTemp(env)
 	if err != nil {
@@ -76,6 +98,10 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	cmd.Env, marker = Mark(env)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+	started, err := wire(cmd)
+	if err != nil {
+		return RunResult{}, errors.Join(err, temp.Close(true))
+	}
 	PrepareCmd(cmd)
 	var treeMu sync.Mutex
 	var tree *ProcTree
@@ -98,7 +124,7 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 		}
 		again, err := base.GetProgram(ctx, argv[0], err)
 		if again {
-			return RunCommandInput(base.WithProgramGetter(ctx, nil), dir, argv, env, timeout, capBytes, input)
+			return runWired(base.WithProgramGetter(ctx, nil), dir, argv, env, timeout, capBytes, wire)
 		}
 		return RunResult{}, err
 	}
@@ -106,6 +132,7 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 	treeMu.Lock()
 	tree = attached
 	treeMu.Unlock()
+	started()
 	watch := WatchMemory(cmd.Process.Pid, cmd.Cancel)
 	leftErr := KillLeftovers(cmd.Process.Pid, marker)
 	runErr := cmd.Wait()
@@ -132,6 +159,34 @@ func RunCommandInput(ctx context.Context, dir string, argv []string, env []strin
 		}
 	}
 	return result, treeErr
+}
+
+func FromEnvPath(dir string, argv, env []string) []string {
+	if len(argv) == 0 || argv[0] == "" || filepath.Base(argv[0]) != argv[0] {
+		return argv
+	}
+	for _, entry := range filepath.SplitList(searchPath(env)) {
+		if entry == "" {
+			continue
+		}
+		if !filepath.IsAbs(entry) {
+			entry = filepath.Join(dir, entry)
+		}
+		if found, err := exec.LookPath(filepath.Join(entry, argv[0])); err == nil {
+			return append([]string{found}, argv[1:]...)
+		}
+	}
+	return argv
+}
+
+func searchPath(env []string) string {
+	for _, assignment := range slices.Backward(env) {
+		name, value, _ := strings.Cut(assignment, "=")
+		if name == pathName || runtime.GOOS == "windows" && strings.EqualFold(name, pathName) {
+			return value
+		}
+	}
+	return ""
 }
 
 // KillGroup kills the process group of cmd, which must have been prepared by

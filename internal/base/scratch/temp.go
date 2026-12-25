@@ -15,6 +15,8 @@ const keepLeft = 24 * time.Hour
 
 var errNotPrivate = errors.New("scratch: another user can reach the directory")
 
+var TempEnv = []string{"TMPDIR", "TMP", "TEMP"}
+
 // tempName is the directory in the system's temporary directory that holds one
 // directory for each process that called TakeTemp.
 func tempName() string { return fmt.Sprintf("endmin-%d", max(os.Getuid(), 0)) }
@@ -55,7 +57,7 @@ func TakeTemp() (*Dir, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+	for _, name := range TempEnv {
 		if err := os.Setenv(name, dir.Path()); err != nil {
 			return nil, errors.Join(err, dir.Close())
 		}
