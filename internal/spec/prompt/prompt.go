@@ -265,9 +265,16 @@ func (s *Source) execute(data map[string]any) (string, error) {
 		return "`" + name + "`", nil
 	}
 	funcs["lit"] = func(text string) string { return text }
+	funcs["json"] = func(text string) json.RawMessage { return json.RawMessage(text) }
 	funcs["arg"] = func(tool, name string, value ...any) (string, error) {
 		if !tools[tool] {
 			return "", fmt.Errorf("no session is offered a tool named %q", tool)
+		}
+		if strings.TrimSpace(name) == "" {
+			return "", fmt.Errorf("tool %q argument has no name", tool)
+		}
+		if len(value) > 1 {
+			return "", fmt.Errorf("argument %q of tool %q takes at most one value, given %d", name, tool, len(value))
 		}
 		if len(value) == 0 {
 			return "`" + name + "`", nil
@@ -278,9 +285,12 @@ func (s *Source) execute(data map[string]any) (string, error) {
 		}
 		return "`" + name + ": " + string(given) + "`", nil
 	}
-	funcs["val"] = func(tool, _ string, value any) (string, error) {
+	funcs["val"] = func(tool, name string, value any) (string, error) {
 		if !tools[tool] {
 			return "", fmt.Errorf("no session is offered a tool named %q", tool)
+		}
+		if strings.TrimSpace(name) == "" {
+			return "", fmt.Errorf("tool %q value has no argument name", tool)
 		}
 		return "`" + fmt.Sprint(value) + "`", nil
 	}
@@ -296,14 +306,15 @@ func (s *Source) execute(data map[string]any) (string, error) {
 }
 
 var (
-	actionRe   = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
+	actionRe   = regexp.MustCompile(`(?s)\{\{(?:"(?:[^"\\]|\\.)*"|\x60[^\x60]*\x60|[^"\x60])*?\}\}`)
 	listItemRe = regexp.MustCompile(`(?m)^\s*\d+\.\s`)
 	digitRe    = regexp.MustCompile(`\S*\d\S*`)
 	snakeRe    = regexp.MustCompile(`\S*\w_\w\S*`)
 	numberRe   = regexp.MustCompile(`(?i)\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|twice|thrice)\b`)
 	codeSpanRe = regexp.MustCompile("`([^`\n]+)`")
 	toolCallRe = regexp.MustCompile(`\btool\s+"([^"]+)"`)
-	argCallRe  = regexp.MustCompile(`\b(?:arg|val)\s+"([^"]+)"\s+"([^"]+)"(?:\s+("[^"]*"|[^\s}]+))?`)
+	argCallRe  = regexp.MustCompile(`\b(?:arg|val)\s+"([^"]+)"\s+"([^"]+)"(?:\s+(\(json\s+\x60[^\x60]*\x60\)|"(?:[^"\\]|\\.)*"|[^\s}]+))?`)
+	jsonCallRe = regexp.MustCompile(`^\(json\s+\x60([^\x60]*)\x60\)$`)
 	toolWordRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9]*) tool\b`)
 )
 
@@ -334,7 +345,7 @@ func (s *Source) Args() []Arg {
 	var args []Arg
 	for _, action := range actionRe.FindAllString(s.text, -1) {
 		for _, m := range argCallRe.FindAllStringSubmatch(action, -1) {
-			args = append(args, Arg{Tool: m[1], Name: m[2], Value: json.RawMessage(m[3])})
+			args = append(args, Arg{Tool: m[1], Name: m[2], Value: json.RawMessage(jsonCallRe.ReplaceAllString(m[3], "$1"))})
 		}
 	}
 	return args

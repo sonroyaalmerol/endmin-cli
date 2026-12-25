@@ -85,6 +85,84 @@ func TestToolsAreTheToolsASourceNames(t *testing.T) {
 	}
 }
 
+func TestArgAndValRejectEmptyArgumentNames(t *testing.T) {
+	Tools("probe_tool")
+	for _, text := range []string{
+		`{{arg "probe_tool" ""}}`,
+		`{{arg "probe_tool" "  "}}`,
+		`{{arg "probe_tool" "" "all"}}`,
+		`{{val "probe_tool" "" "all"}}`,
+		`{{val "probe_tool" " " "all"}}`,
+	} {
+		if got, err := New("probe-empty-name", text).Render(); err == nil {
+			t.Errorf("%s rendered %q, want an error for an empty argument name", text, got)
+		}
+	}
+}
+
+func TestArgRejectsMoreThanOneValue(t *testing.T) {
+	Tools("probe_tool")
+	if _, err := New("probe-extra-value", `{{arg "probe_tool" "scope" "all" "extra"}}`).Render(); err == nil {
+		t.Fatal("arg with two values rendered, want an error")
+	}
+	if got, err := New("probe-one-value", `{{arg "probe_tool" "scope" "all"}}`).Render(); err != nil || got != "`scope: \"all\"`" {
+		t.Fatalf("one value rendered %q with error %v, want `scope: \"all\"`", got, err)
+	}
+}
+
+func TestArgsPreserveNestedArgumentPathsAndLiterals(t *testing.T) {
+	Tools("probe_tool")
+	source := New("probe-nested", "Use {{arg \"probe_tool\" \"payload.name\" \"Ada Lovelace\"}} and {{arg \"probe_tool\" \"payload\" (json `{\"name\": \"Ada\", \"age\": 2}`)}} items {{arg \"probe_tool\" \"payload.tags\" (json `[1, 2, 3]`)}}, or {{arg \"probe_tool\" \"payload\" nil}}.")
+	rendered, err := source.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Use `payload.name: \"Ada Lovelace\"` and `payload: {\"name\":\"Ada\",\"age\":2}` items `payload.tags: [1,2,3]`, or `payload: null`."; rendered != want {
+		t.Errorf("rendered %q, want %q", rendered, want)
+	}
+	want := []Arg{
+		{"probe_tool", "payload.name", json.RawMessage("\"Ada Lovelace\"")},
+		{"probe_tool", "payload", json.RawMessage("{\"name\": \"Ada\", \"age\": 2}")},
+		{"probe_tool", "payload.tags", json.RawMessage("[1, 2, 3]")},
+		{"probe_tool", "payload", json.RawMessage("nil")},
+	}
+	args := source.Args()
+	if len(args) != len(want) {
+		t.Fatalf("Args = %v, want %d entries", args, len(want))
+	}
+	for i := range want {
+		if args[i].Tool != want[i].Tool || args[i].Name != want[i].Name || string(args[i].Value) != string(want[i].Value) {
+			t.Errorf("Args[%d] = %+v, want %+v", i, args[i], want[i])
+		}
+	}
+}
+
+func TestANestedJSONObjectRendersAndIsReadAsOneArgument(t *testing.T) {
+	Tools("probe_tool")
+	source := New("probe-nested-object", "Use {{arg \"probe_tool\" \"payload\" (json `{\"a\":{\"b\":1}}`)}}.")
+	rendered, err := source.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Use `payload: {\"a\":{\"b\":1}}`."; rendered != want {
+		t.Errorf("rendered %q, want %q", rendered, want)
+	}
+	args := source.Args()
+	if len(args) != 1 || string(args[0].Value) != `{"a":{"b":1}}` {
+		t.Errorf("Args = %v, want one payload with the whole nested object, so a schema can check it", args)
+	}
+	if problems := source.Check(); len(problems) != 0 {
+		t.Errorf("Check = %q, want none, the braces and number are inside an action", problems)
+	}
+}
+
+func TestRenderRefusesAJSONValueThatDoesNotParse(t *testing.T) {
+	Tools("probe_tool")
+	if got, err := New("probe-bad-json", "{{arg \"probe_tool\" \"payload\" (json `{name}`)}}").Render(); err == nil {
+		t.Fatalf("rendered %q, want an error for a value that is no JSON", got)
+	}
+}
+
 func TestArgNamesAnArgumentOfARegisteredTool(t *testing.T) {
 	Tools("probe_tool")
 	source := New("probe-args", `Call {{tool "probe_tool"}} with {{arg "probe_tool" "scope" "all"}} and {{arg "probe_tool" "deep" true}}, or {{arg "probe_tool" "focus"}}; {{val "probe_tool" "scope" "all"}} is one.`)
