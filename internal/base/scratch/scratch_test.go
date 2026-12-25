@@ -55,6 +55,10 @@ func TestMap(t *testing.T) {
 	dir := newDir(t)
 	temp := filepath.Clean(os.TempDir())
 	outside := filepath.Join(filepath.VolumeName(temp)+string(filepath.Separator), "endmin-scratch-outside", "file.txt")
+	escape, err := filepath.Rel(temp, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name string
 		path string
@@ -66,7 +70,7 @@ func TestMap(t *testing.T) {
 		{name: "nested tmp", path: filepath.Join(temp, "a", "b", "c"), want: filepath.Join(dir.Path(), "a", "b", "c"), ok: true},
 		{name: "cleaned tmp", path: temp + string(filepath.Separator) + "a" + string(filepath.Separator) + ".." + string(filepath.Separator) + "b", want: filepath.Join(dir.Path(), "b"), ok: true},
 		{name: "non tmp", path: outside, want: "", ok: false},
-		{name: "escape", path: temp + string(filepath.Separator) + ".." + string(filepath.Separator) + "endmin-scratch-outside" + string(filepath.Separator) + "file.txt", want: "", ok: false},
+		{name: "escape", path: temp + string(filepath.Separator) + escape, want: "", ok: false},
 		{name: "already inside", path: filepath.Join(dir.Path(), "nested", "a.txt"), want: filepath.Join(dir.Path(), "nested", "a.txt"), ok: true},
 		{name: "already inside root", path: dir.Path(), want: dir.Path(), ok: true},
 		{name: "empty", path: "", want: "", ok: false},

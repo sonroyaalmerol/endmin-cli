@@ -118,7 +118,13 @@ func bashCommandCall(t *testing.T, command string) llm.ToolCall {
 func repoDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+	gitDir := filepath.Join(dir, ".git")
+	for _, name := range []string{"objects", "refs"} {
+		if err := os.MkdirAll(filepath.Join(gitDir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -167,6 +173,82 @@ func TestImplementerGateRefusesGitCommitInTheCurrentRepository(t *testing.T) {
 		if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
 			t.Errorf("%q = %v, want errImplementerCommit so endmin can review and commit the changes", command, err)
 		}
+	}
+}
+
+func TestImplementerGateRefusesGitCommitWhenTheGitEntryIsNotARepository(t *testing.T) {
+	workspace := repoDir(t)
+	stray := filepath.Join(workspace, "stray")
+	if err := os.MkdirAll(filepath.Join(stray, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gate := implementerGate(workspace, nil)
+	command := `git -C ` + stray + ` commit -m "msg"`
+	if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+		t.Errorf("%q = %v, want errImplementerCommit because a .git directory without HEAD and objects does not prove the target is another repository", command, err)
+	}
+}
+
+func TestImplementerGateRefusesGitCommitBelowAStrayGitDirectory(t *testing.T) {
+	workspace := repoDir(t)
+	stray := filepath.Join(workspace, "stray")
+	if err := os.MkdirAll(filepath.Join(stray, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(stray, "child")
+	if err := os.Mkdir(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gate := implementerGate(workspace, nil)
+	command := `git -C ` + child + ` commit -m "msg"`
+	if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+		t.Errorf("%q = %v, want errImplementerCommit because the child of a stray .git directory proves no other repository", command, err)
+	}
+}
+
+func TestImplementerGateRefusesGitCommitInARepositoryBelowAMalformedGitFile(t *testing.T) {
+	other := repoDir(t)
+	sub := filepath.Join(other, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, ".git"), []byte("not a gitdir\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := implementerGate(repoDir(t), nil)
+	command := `git -C ` + sub + ` commit -m "msg"`
+	if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+		t.Errorf("%q = %v, want errImplementerCommit because a malformed .git file does not prove the target is another repository", command, err)
+	}
+}
+
+func TestImplementerGateRefusesGitCommitInAnOuterRepositoryBelowAStrayGitDirectory(t *testing.T) {
+	outer := repoDir(t)
+	workspace := filepath.Join(outer, "sub")
+	if err := os.MkdirAll(filepath.Join(workspace, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gate := implementerGate(workspace, nil)
+	command := `git -C .. commit -m "msg"`
+	if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+		t.Errorf("%q = %v, want errImplementerCommit because git skips the stray .git directory and commits in the outer repository", command, err)
+	}
+}
+
+func TestImplementerGateRefusesGitCommitBelowAGitDirectoryWithoutRefs(t *testing.T) {
+	workspace := repoDir(t)
+	child := filepath.Join(workspace, "sub")
+	gitDir := filepath.Join(child, ".git")
+	if err := os.MkdirAll(filepath.Join(gitDir, "objects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := implementerGate(workspace, nil)
+	command := `git -C ` + child + ` commit -m "msg"`
+	if err := gate(t.Context(), bashCommandCall(t, command)); err != errImplementerCommit {
+		t.Errorf("%q = %v, want errImplementerCommit because a .git directory without refs is not a repository", command, err)
 	}
 }
 

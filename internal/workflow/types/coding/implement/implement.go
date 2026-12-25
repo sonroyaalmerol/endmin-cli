@@ -742,8 +742,13 @@ func repoIdentity(dir string) string {
 	}
 	for {
 		candidate := filepath.Join(abs, ".git")
-		if _, err := os.Stat(candidate); err == nil {
-			return gitCommonDir(candidate)
+		if info, err := os.Stat(candidate); err == nil {
+			if !info.IsDir() {
+				return gitCommonDir(candidate)
+			}
+			if identity := gitCommonDir(candidate); identity != "" {
+				return identity
+			}
 		}
 		parent := filepath.Dir(abs)
 		if parent == abs {
@@ -773,9 +778,25 @@ func gitCommonDir(gitDir string) string {
 		}
 	}
 	if resolved, err := filepath.EvalSymlinks(gitDir); err == nil {
-		return resolved
+		gitDir = resolved
+	}
+	if !isGitDir(gitDir) {
+		return ""
 	}
 	return filepath.Clean(gitDir)
+}
+
+func isGitDir(gitDir string) bool {
+	if info, err := os.Stat(filepath.Join(gitDir, "HEAD")); err != nil || info.IsDir() {
+		return false
+	}
+	for _, name := range []string{"objects", "refs"} {
+		info, err := os.Stat(filepath.Join(gitDir, name))
+		if err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 func readGitDirFile(path string) (string, bool) {
