@@ -47,12 +47,12 @@ const (
 
 var (
 	availabilityFailureRe = regexp.MustCompile(`(?i)\b(?:401|402|403|404|408|429|50[0234]|quota|rate[- ]limit(?:ed)?|resource[_ -]exhausted|insufficient balance|no resource package|model (?:not found|unavailable)|authentication|unauthori[sz]ed|service unavailable|timed? ?out|connection (?:closed|refused|reset))\b`)
-	quotaFailureRe        = regexp.MustCompile(`(?i)\b(?:402|quota|rate[- ]limit(?:ed)?|resource[_ -]exhausted|insufficient balance|no resource package|usage limit)\b`)
+	paymentRequiredRe     = regexp.MustCompile(`\b402\b`)
 
 	noKeyTextRe         = regexp.MustCompile(`(?i)\bno (?:api[ _-]?)?(?:key|token|credential)\b|\bmissing (?:api[ _-]?)?(?:key|token|credential)\b|\bcredential(?:s)? (?:missing|unavailable|not configured)\b|\bkey (?:is )?not configured\b|\bnot authenticated\b`)
 	authTextRe          = regexp.MustCompile(`(?i)\b(?:401|403)\b|\bunauthori[sz]ed\b|\bforbidden\b|\bauthentication\b|\binvalid (?:api[ _-]?)?key\b|\bincorrect (?:api[ _-]?)?key\b`)
 	quotaTextRe         = regexp.MustCompile(`(?i)\b(?:402|quota|insufficient balance|resource[_ -]exhausted|no resource package|payment required|credit balance|usage limit)\b`)
-	rateLimitTextRe     = regexp.MustCompile(`(?i)\b429\b|\brate[- ]limit(?:ed|ing)?\b|\btoo many requests\b|\bthrottl`)
+	rateLimitTextRe     = regexp.MustCompile(`(?i)\b429\b|\brate[- _]limit(?:ed|ing|_error)?\b|\btoo many requests\b|\bthrottl`)
 	rejectTextRe        = regexp.MustCompile(`(?i)\bmodel not found\b|\bmodel (?:is )?unavailable\b|\bmodel .* not (?:found|supported|available)\b|\bnot available on\b[^\n]*\bplan\b`)
 	requestRejectTextRe = regexp.MustCompile(`(?i)\bcontext length\b|\bmaximum context length\b|\bcontext_length_exceeded\b|\bmax[ _-]tokens\b|\binvalid[_ ]params\b|\bdoes not support\b|\bunsupported\b`)
 	contextOverflowRE   = regexp.MustCompile(`(?i)context[_ ]length[_ ]exceeded|\bmaximum context length\b|\bcontext length\b|\bprompt (?:is too long|too long)\b|\btoo many (?:input )?tokens\b|\bexceeds? the (?:model'?s? )?(?:maximum )?context\b`)
@@ -108,7 +108,7 @@ func ClassifyText(text string) Kind {
 		return NoKey
 	case authTextRe.MatchString(text):
 		return Auth
-	case quotaTextRe.MatchString(text):
+	case quotaTextRe.MatchString(text), llm.UsageExhaustedText(text):
 		return Quota
 	case rateLimitTextRe.MatchString(text):
 		return RateLimit
@@ -177,7 +177,7 @@ func Cooldown(err error, kind Kind) time.Duration {
 	// Probe again in an hour if the provider gave no reset time. The
 	// allowance may renew or be upgraded during a long session. A worker's
 	// failure often comes back as its text alone, without the HTTP error.
-	if reset == 0 && kind == Quota && exhausted {
+	if reset == 0 && kind == Quota && (exhausted || paymentRequiredRe.MatchString(text)) {
 		return time.Hour
 	}
 	return reset
@@ -241,7 +241,7 @@ func Label(kind Kind) string {
 }
 
 func QuotaFailure(text string) bool {
-	return quotaFailureRe.MatchString(text)
+	return quotaTextRe.MatchString(text) || rateLimitTextRe.MatchString(text) || llm.UsageExhaustedText(text)
 }
 
 func FmtAttempts(attempts []Attempt) string {

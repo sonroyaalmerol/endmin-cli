@@ -934,3 +934,27 @@ func BenchmarkLedgerUsable(b *testing.B) {
 		})
 	}
 }
+
+func TestExhaustedAllowancesKeepTheirCooldownAcrossWorkerBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want time.Duration
+	}{
+		{&llm.HTTPError{Status: 402}, time.Hour},
+		{&llm.HTTPError{Status: 402, RetryAfter: 7 * time.Minute}, 7 * time.Minute},
+		{&llm.HTTPError{Status: 429, Body: "insufficient balance"}, time.Hour},
+		{errors.New("llm: http 402"), time.Hour},
+		{errors.New("insufficient balance"), time.Hour},
+		{errors.New("insufficient_quota"), time.Hour},
+		{errors.New("weekly limit reached"), time.Hour},
+		{errors.New("weekly usage limit reached. Resets in 29m"), 29 * time.Minute},
+	} {
+		kind := failover.Classify(tc.err)
+		if kind != failover.Quota || !failover.QuotaFailure(tc.err.Error()) || failover.Cooldown(tc.err, kind) != tc.want {
+			t.Errorf("%v: kind %v, cooldown %v, want quota and %v", tc.err, kind, failover.Cooldown(tc.err, kind), tc.want)
+		}
+	}
+	if err := errors.New("rate_limit_error"); failover.Classify(err) != failover.RateLimit || failover.Cooldown(err, failover.RateLimit) != 0 {
+		t.Error("a burst limit should use the short cooldown")
+	}
+}

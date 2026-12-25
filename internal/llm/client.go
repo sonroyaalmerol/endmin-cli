@@ -104,10 +104,7 @@ type HTTPError struct {
 // UsageExhausted distinguishes an exhausted allowance from a burst limit.
 // Sending the same request again after a few seconds cannot restore it.
 func (e *HTTPError) UsageExhausted() bool {
-	if e.Status != http.StatusTooManyRequests {
-		return false
-	}
-	return UsageExhaustedText(e.Body)
+	return e.Status == http.StatusPaymentRequired || e.Status == http.StatusTooManyRequests && UsageExhaustedText(e.Body)
 }
 
 // UsageExhaustedText says whether a failure's text tells of an allowance used
@@ -115,6 +112,9 @@ func (e *HTTPError) UsageExhausted() bool {
 func UsageExhaustedText(text string) bool {
 	text = strings.ToLower(text)
 	return strings.Contains(text, "weekly usage limit") ||
+		strings.Contains(text, "weekly limit") ||
+		strings.Contains(text, "insufficient balance") ||
+		strings.Contains(text, "payment required") ||
 		strings.Contains(text, "daily usage limit") ||
 		strings.Contains(text, "monthly usage limit") ||
 		strings.Contains(text, "individual quota reached") ||

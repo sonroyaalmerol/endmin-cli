@@ -2151,7 +2151,7 @@ func TestALongRateLimitResetDoesNotRetry(t *testing.T) {
 }
 
 func TestAQuotaNoticeDoesNotRetry(t *testing.T) {
-	for _, notice := range []string{"Individual quota reached", "third-party quota reached"} {
+	for _, notice := range []string{"Individual quota reached", "third-party quota reached", "insufficient balance", "weekly limit reached"} {
 		srv, hts := newServer(t)
 		srv.statuses = []int{429}
 		srv.replies = []string{fmt.Sprintf(`{"error":{"message":%q}}`, notice)}
