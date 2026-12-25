@@ -249,6 +249,17 @@ func (g *Graph) sort() {
 func (g *Graph) resolve(sym string) []int {
 	sym = strings.TrimSpace(sym)
 	sym = strings.TrimPrefix(sym, "./")
+	if prefix, name, ok := strings.Cut(sym, ".go:"); ok {
+		file := filepath.ToSlash(prefix + ".go")
+		var matches []int
+		for _, i := range g.resolve(name) {
+			path := g.Decls[i].File
+			if path == file || !strings.Contains(file, "/") && filepath.Base(path) == file {
+				matches = append(matches, i)
+			}
+		}
+		return matches
+	}
 	sym = normalizeReceiver(sym)
 	if sym == "" {
 		return nil
@@ -257,8 +268,10 @@ func (g *Graph) resolve(sym string) []int {
 	if idx, ok := g.byID[sym]; ok {
 		exact = append(exact, idx)
 	}
+	pkg, member, qualified := strings.Cut(sym, ".")
 	for i, decl := range g.Decls {
-		if decl.ID != sym && !strings.HasSuffix(decl.ID, "."+sym) {
+		byPackage := qualified && decl.PkgName == pkg && strings.TrimPrefix(decl.ID, decl.Pkg+".") == member
+		if !byPackage && decl.ID != sym && !strings.HasSuffix(decl.ID, "."+sym) {
 			continue
 		}
 		if !containsInt(exact, i) {

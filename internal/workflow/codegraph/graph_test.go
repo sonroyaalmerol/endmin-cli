@@ -769,3 +769,29 @@ func BenchmarkBuildSelf(b *testing.B) {
 		}
 	}
 }
+
+func TestQualifiedGoDefinitions(t *testing.T) {
+	graph, err := Build(t.Context(), "testdata/qualified", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for symbol, want := range map[string]string{
+		"scratch.Dir.Map":         "base/dir.go",
+		"Dir.Map":                 "base/dir.go",
+		"dir.go:Dir.Map":          "base/dir.go",
+		"./base/dir.go:Dir.Map":   "base/dir.go",
+		"scratch.Tagged":          "base/tagged.go",
+		"prompt.Tools":            "onlytag/prompt.go",
+		"onlytag/prompt.go:Tools": "onlytag/prompt.go",
+	} {
+		got, err := graph.Definition(symbol)
+		if err != nil || got.File != want {
+			t.Errorf("%s = %+v, %v, want %s", symbol, got, err, want)
+		}
+	}
+	for _, symbol := range []string{"other.Dir.Map", "tagged.go:Dir.Map", "other/dir.go:Dir.Map", "base/dir.go:Tagged"} {
+		if _, err := graph.Definition(symbol); err == nil {
+			t.Errorf("%s resolved in wrong package or file", symbol)
+		}
+	}
+}

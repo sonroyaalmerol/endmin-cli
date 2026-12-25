@@ -38,7 +38,7 @@ const (
 
 	GetSymbolsDesc     = "List the declarations a workspace file or directory defines, grouped by file with line spans, kinds and names. Prefer this over a text search when you need an outline. Filter with kinds (func, method, type) or a case-insensitive name query."
 	CodeSymbolsDesc    = "Search the static code graph for declarations whose name or id starts with, or contains, the query. Returns file, line span, kind and symbol id."
-	CodeDefinitionDesc = "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, a package-qualified name or a full declaration id. With body true it also returns the declaration's source lines: read one function this way instead of its whole file."
+	CodeDefinitionDesc = "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, pkg.Func, pkg.Type.Method, file.go:Type.Method or a full declaration id. With body true it also returns the declaration's source lines: read one function this way instead of its whole file."
 	CodeCallersDesc    = "List the transitive callers of a symbol from the static code graph, up to depth 5. Every edge is labelled exact or heuristic."
 	CodeCalleesDesc    = "List the transitive callees of a symbol from the static code graph, up to depth 5. Every edge is labelled exact or heuristic."
 	CodeImpactDesc     = "Estimate the declarations, packages and tests affected by files, symbols or the pending diff (git diff HEAD). Uses reverse call edges and labels the graph precision."

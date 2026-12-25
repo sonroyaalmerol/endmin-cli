@@ -26,12 +26,9 @@ type Options struct {
 }
 
 type listPackage struct {
-	ImportPath   string
-	Dir          string
-	Name         string
-	GoFiles      []string
-	TestGoFiles  []string
-	XTestGoFiles []string
+	ImportPath string
+	Dir        string
+	GoFiles    []string
 }
 
 type unit struct {
@@ -122,30 +119,21 @@ func Build(ctx context.Context, root string, opts Options) (*Graph, error) {
 }
 
 func (s *state) load(ctx context.Context) error {
-	pkgs, err := listPackages(ctx, s.root, s.env)
+	pkgs, err := walkPackages(ctx, s.root, s.env)
 	if err != nil {
-		pkgs, err = walkPackages(s.root)
-		if err != nil {
-			return err
-		}
+		return err
 	}
-	seen := make(map[string]bool, len(s.units))
 	for _, pkg := range pkgs {
-		names := make([]string, 0, len(pkg.GoFiles)+len(pkg.TestGoFiles)+len(pkg.XTestGoFiles))
-		names = append(names, pkg.GoFiles...)
-		names = append(names, pkg.TestGoFiles...)
-		names = append(names, pkg.XTestGoFiles...)
-		for _, name := range names {
+		for _, name := range pkg.GoFiles {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			abs := filepath.Join(pkg.Dir, name)
 			rel, relErr := filepath.Rel(s.root, abs)
 			if relErr != nil {
 				continue
 			}
 			rel = filepath.ToSlash(rel)
-			if seen[rel] {
-				continue
-			}
-			seen[rel] = true
 			parsed, parseErr := parseUnit(rel, abs, pkg.ImportPath, &s.src)
 			if parseErr != nil {
 				return parseErr
@@ -496,8 +484,8 @@ func astRecvName(expr ast.Expr) string {
 	return ""
 }
 
-func listPackages(ctx context.Context, root string, env []string) ([]listPackage, error) {
-	cmd := exec.CommandContext(ctx, "go", "list", "-json", "./...")
+func packagePaths(ctx context.Context, root string, env []string) (map[string]string, error) {
+	cmd := exec.CommandContext(ctx, "go", "list", "-json=Dir,ImportPath", "./...")
 	cmd.Dir = root
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
@@ -507,7 +495,7 @@ func listPackages(ctx context.Context, root string, env []string) ([]listPackage
 		return nil, fmt.Errorf("codegraph: go list: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	dec := json.NewDecoder(&stdout)
-	var out []listPackage
+	out := map[string]string{}
 	for {
 		var pkg listPackage
 		if err := dec.Decode(&pkg); err != nil {
@@ -519,24 +507,30 @@ func listPackages(ctx context.Context, root string, env []string) ([]listPackage
 		if pkg.Dir == "" {
 			continue
 		}
-		out = append(out, pkg)
+		out[pkg.Dir] = pkg.ImportPath
 	}
 	return out, nil
 }
 
-func walkPackages(root string) ([]listPackage, error) {
+func walkPackages(ctx context.Context, root string, env []string) ([]listPackage, error) {
+	paths, err := packagePaths(ctx, root, env)
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	dirs := map[string][]string{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
+		name := entry.Name()
+		hidden := strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 		if entry.IsDir() {
-			if path != root && skipWalkDir(entry.Name()) {
+			if path != root && (hidden || name == "testdata" || skipWalkDir(name)) {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if !strings.HasSuffix(entry.Name(), ".go") {
+		if hidden || !entry.Type().IsRegular() || !strings.HasSuffix(name, ".go") {
 			return nil
 		}
 		dir := filepath.Dir(path)
@@ -559,8 +553,10 @@ func walkPackages(root string) ([]listPackage, error) {
 			continue
 		}
 		rel = filepath.ToSlash(rel)
-		pkg := listPackage{Dir: dir, Name: filepath.Base(dir)}
+		pkg := listPackage{Dir: dir, GoFiles: dirs[dir]}
 		switch {
+		case paths[dir] != "":
+			pkg.ImportPath = paths[dir]
 		case module != "" && rel == ".":
 			pkg.ImportPath = module
 		case module != "":
@@ -569,13 +565,6 @@ func walkPackages(root string) ([]listPackage, error) {
 			pkg.ImportPath = filepath.Base(root)
 		default:
 			pkg.ImportPath = rel
-		}
-		for _, name := range dirs[dir] {
-			if strings.HasSuffix(name, "_test.go") {
-				pkg.TestGoFiles = append(pkg.TestGoFiles, name)
-				continue
-			}
-			pkg.GoFiles = append(pkg.GoFiles, name)
 		}
 		out = append(out, pkg)
 	}
