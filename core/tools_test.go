@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -723,3 +725,112 @@ func TestFitPagesALargeResultForAnAgyAgent(t *testing.T) {
 		t.Fatalf("agy result of %d bytes was not paged into a read_more part", len(got.Text))
 	}
 }
+
+func specBytes(tools []mcp.Tool) int {
+	total := 0
+	for _, tool := range tools {
+		total += len(tool.Name) + len(tool.Description) + len(tool.InputSchema)
+	}
+	return total
+}
+
+func TestToolSpecBytes(t *testing.T) {
+	codingHost := newFixture(t, nil).host
+	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
+		tools := codingHost.bridge.ForStage(stage).Tools()
+		size := specBytes(tools)
+		if len(tools) == 0 || size == 0 {
+			t.Fatalf("coding %s offers %d tools in %d bytes", workflow.StageName(stage), len(tools), size)
+		}
+		t.Logf("coding %s: %d tools, %d bytes", workflow.StageName(stage), len(tools), size)
+	}
+	roles := map[spec.Role][]string{}
+	for _, role := range []spec.Role{spec.Technician, spec.LinuxTechnician, spec.WindowsTechnician, spec.NetworkTechnician, spec.KubernetesTechnician} {
+		roles[role] = []string{"antigravity/worker"}
+	}
+	leadSizes := map[string]int{}
+	leadTools := map[string][]mcp.Tool{}
+	for _, mode := range []struct {
+		name    string
+		models  spec.ModelConfig
+		staffed bool
+	}{
+		{"ops lead", spec.ModelConfig{}, false},
+		{"ops lead with worker", spec.ModelConfig{Roles: roles}, true},
+	} {
+		host := newFixture(t, func(opts *Options) {
+			opts.WorkflowType = ops.Name
+			opts.Models = mode.models
+		}).host
+		tools := host.bridge.ForStage(-1).Tools()
+		hasWorker := slices.ContainsFunc(tools, func(tool mcp.Tool) bool { return tool.Name == ops.WorkerName })
+		if hasWorker != mode.staffed {
+			t.Fatalf("%s offers %s: %v, want %v", mode.name, ops.WorkerName, hasWorker, mode.staffed)
+		}
+		size := specBytes(tools)
+		if len(tools) == 0 || size == 0 {
+			t.Fatalf("%s offers %d tools in %d bytes", mode.name, len(tools), size)
+		}
+		leadSizes[mode.name] = size
+		leadTools[mode.name] = tools
+		t.Logf("%s: %d tools, %d bytes", mode.name, len(tools), size)
+	}
+	if leadSizes["ops lead with worker"] >= leadSizes["ops lead"] {
+		t.Fatalf("staffed ops lead offers %d bytes, want fewer than the unstaffed %d", leadSizes["ops lead with worker"], leadSizes["ops lead"])
+	}
+	var workerLoop *toolloop.Loop
+	var workerTools []mcp.Tool
+	var serveErr, closeErr error
+	executeOpsWorker(t, newFixture(t, opsLead).host.guide.Guide, func(ctx context.Context, _ string, loop *toolloop.Loop) (spec.StageOutput, error) {
+		workerLoop = loop
+		server, err := loop.Serve()
+		if err != nil {
+			serveErr = err
+			return spec.StageOutput{}, err
+		}
+		tools := toolloop.WithWaiting(ctx, server, WaitToolName, defaultCallBudget)
+		workerTools = tools.Tools()
+		tools.Close()
+		closeErr = server.Close()
+		return spec.StageOutput{Outcome: spec.OutcomeDone, Markdown: "ok"}, nil
+	})
+	if workerLoop == nil {
+		t.Fatal("ops worker ran no loop")
+	}
+	if serveErr != nil {
+		t.Fatal(serveErr)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	for _, want := range []string{toolloop.SubmitToolName, WaitToolName, guidance.ReadSkillName} {
+		if !slices.ContainsFunc(workerTools, func(tool mcp.Tool) bool { return tool.Name == want }) {
+			t.Fatalf("ops worker offers no %s tool", want)
+		}
+	}
+	size := specBytes(workerTools)
+	if len(workerTools) == 0 || size == 0 {
+		t.Fatalf("ops worker offers %d tools in %d bytes", len(workerTools), size)
+	}
+	t.Logf("ops worker: %d tools, %d bytes", len(workerTools), size)
+}
+
+func executeOpsWorker(t *testing.T, guide *guidance.Guide, agentLoop func(context.Context, string, *toolloop.Loop) (spec.StageOutput, error)) {
+	t.Helper()
+	driver, err := ops.New(adapter.Deps{
+		Runner:    &targets.Host{},
+		Vault:     targets.NewVault(nil),
+		Guide:     guide,
+		Models:    spec.ModelConfig{Roles: map[spec.Role][]string{spec.LinuxTechnician: {"antigravity/worker"}}}.Now,
+		AgentLoop: agentLoop,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := driver.Execute(t.Context(), ops.WorkerName, "", json.RawMessage(`{"task":"look","targets":["local"]}`), nil)
+	if err != nil || result.IsError {
+		t.Fatalf("ops worker = %+v, %v", result, err)
+	}
+}
+
+func opsLead(opts *Options) { opts.WorkflowType = ops.Name }
