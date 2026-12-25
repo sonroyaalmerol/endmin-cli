@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"slices"
@@ -150,9 +151,14 @@ type wireReasoning struct {
 	Effort string `json:"effort"`
 }
 
-// anthropicOutput holds the effort of Anthropic's newer models.
 type anthropicOutput struct {
-	Effort string `json:"effort"`
+	Effort string           `json:"effort,omitempty"`
+	Format *anthropicFormat `json:"format,omitempty"`
+}
+
+type anthropicFormat struct {
+	Type   string          `json:"type"`
+	Schema json.RawMessage `json:"schema,omitempty"`
 }
 
 func (s *leastSetting) apply(out *wireRequest, openRouter bool) {
@@ -173,6 +179,6 @@ func (s *leastSetting) applyAnthropic(out *anthropicRequest) {
 	case s.off:
 		out.Thinking = &anthropicThinking{Type: "disabled"}
 	case s.effort != "":
-		out.OutputConfig = &anthropicOutput{Effort: s.effort}
+		outputConfigOf(out).Effort = s.effort
 	}
 }

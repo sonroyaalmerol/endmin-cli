@@ -1046,6 +1046,7 @@ func decodeResponse(data []byte) (ChatResponse, error) {
 type providerCompat struct {
 	// anthropicMessages selects the native /messages wire dialect.
 	anthropicMessages        bool
+	anthropicFirstParty      bool
 	supportsUsageInStreaming bool
 	// supportsAnthropicCache enables native Anthropic cache_control
 	// breakpoints.
@@ -1089,6 +1090,7 @@ func resolveCompat(providerName string, provider spec.Provider, model string) pr
 		(provider.API == "" && (name == "anthropic" || host == "api.anthropic.com"))
 	if anthropic {
 		compat.anthropicMessages = true
+		compat.anthropicFirstParty = host == "api.anthropic.com"
 		compat.supportsAnthropicCache = true
 		compat.supportsUsageInStreaming = true
 		applyCompatOverrides(&compat, provider.Compat)

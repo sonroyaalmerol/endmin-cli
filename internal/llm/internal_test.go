@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestAnthropicImagesGoInTheirBlocks(t *testing.T) {
@@ -48,6 +50,77 @@ func TestAnthropicStreamAsksForTheModelCeiling(t *testing.T) {
 	}
 	if set.MaxTokens != 500 {
 		t.Fatalf("explicit max_tokens = %d, want 500", set.MaxTokens)
+	}
+}
+
+func TestAnthropicStructuredOutputUsesOutputConfigOnFirstParty(t *testing.T) {
+	provider := spec.Provider{BaseURL: "https://api.anthropic.com/v1", API: spec.DialectAnthropicMessages}
+	compat := resolveCompat("anthropic", provider, "claude-sonnet-4-5")
+	req := ChatRequest{
+		Provider:       "anthropic",
+		Model:          "claude-sonnet-4-5",
+		Messages:       []Message{{Role: "system", Content: "be brief"}, {Role: "user", Content: "hi"}},
+		ResponseFormat: &ResponseFormat{Type: "json_schema", Name: "answer", Schema: json.RawMessage(`{"type":"object","properties":{"choice":{"type":"integer"}}}`), Strict: true},
+	}
+	req.least = &leastSetting{effort: "low"}
+	out, err := anthropicRequestFrom(req, compat, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := encodeRequest(out, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		OutputConfig struct {
+			Effort string `json:"effort"`
+			Format *struct {
+				Type   string          `json:"type"`
+				Schema json.RawMessage `json:"schema"`
+			} `json:"format"`
+		} `json:"output_config"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire.OutputConfig.Effort != "low" {
+		t.Fatalf("output_config.effort = %q, want low", wire.OutputConfig.Effort)
+	}
+	if wire.OutputConfig.Format == nil || wire.OutputConfig.Format.Type != "json_schema" || !strings.Contains(string(wire.OutputConfig.Format.Schema), `"choice"`) {
+		t.Fatalf("output_config.format = %+v, want the json_schema", wire.OutputConfig.Format)
+	}
+}
+
+func TestAnthropicEffortKeepsAnExistingFormat(t *testing.T) {
+	out := anthropicRequest{OutputConfig: &anthropicOutput{Format: &anthropicFormat{Type: "json_schema", Schema: json.RawMessage(`{"type":"object"}`)}}}
+	setting := leastSetting{effort: "low"}
+	setting.applyAnthropic(&out)
+	if out.OutputConfig == nil || out.OutputConfig.Format == nil || out.OutputConfig.Format.Type != "json_schema" {
+		t.Fatalf("output_config = %+v, want the format kept", out.OutputConfig)
+	}
+	if out.OutputConfig.Effort != "low" {
+		t.Fatalf("output_config.effort = %q, want low beside the format", out.OutputConfig.Effort)
+	}
+}
+
+func TestAnthropicStructuredOutputUsesSystemBlockElsewhere(t *testing.T) {
+	provider := spec.Provider{BaseURL: "https://proxy.example/v1", API: spec.DialectAnthropicMessages}
+	compat := resolveCompat("proxy", provider, "claude-sonnet-4-5")
+	req := ChatRequest{
+		Provider:       "proxy",
+		Model:          "claude-sonnet-4-5",
+		Messages:       []Message{{Role: "system", Content: "be brief"}, {Role: "user", Content: "hi"}},
+		ResponseFormat: &ResponseFormat{Type: "json_schema", Name: "answer", Schema: json.RawMessage(`{"type":"object","properties":{"choice":{"type":"integer"}}}`), Strict: true},
+	}
+	out, err := anthropicRequestFrom(req, compat, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.OutputConfig != nil && out.OutputConfig.Format != nil {
+		t.Fatalf("output_config.format was sent to a server that need not support it: %+v", out.OutputConfig)
+	}
+	if len(out.System) != 2 || !strings.Contains(out.System[1].Text, `"choice"`) {
+		t.Fatalf("system = %+v, want the schema as an extra system block", out.System)
 	}
 }
 

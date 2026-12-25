@@ -43,6 +43,32 @@ func TestTurnFallsBackToAToolCall(t *testing.T) {
 	}
 }
 
+func TestTurnFallsBackWhenTheModelRefusesOutputConfig(t *testing.T) {
+	models := testkit.NewFakePorts("", "")
+	var calls []spec.CompleteRequest
+	models.CompleteFn = func(_ context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
+		calls = append(calls, req)
+		if req.ResponseFormat != nil {
+			return spec.CompleteResponse{StopReason: "error", ErrorMessage: "400 invalid request parameter output_config"}, nil
+		}
+		return spec.CompleteResponse{
+			StopReason: "tool_calls",
+			ToolCalls:  []spec.ToolCall{{Name: classifier.AnswersTool, Arguments: `{"answers":[{"question":"in_scope","answer":"no","sure":true,"reason":"replans in Execute"}]}`}},
+		}, nil
+	}
+	checker := classifier.NewScopeChecker(scopeConfig("zai/scope-model"), models)
+	inScope, reason, err := checker.Turn(t.Context(), "execute", turnContract, turnSummary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inScope || reason != "replans in Execute" {
+		t.Fatalf("turn = %v %q, want the tool-call drift", inScope, reason)
+	}
+	if len(calls) != 2 || calls[1].ResponseFormat != nil || len(calls[1].Tools) != 1 || calls[1].Tools[0].Name != classifier.AnswersTool {
+		t.Fatalf("fallback calls = %+v", calls)
+	}
+}
+
 func TestTurnIsInScopeAndNotifiesOnceWithoutAScopeModel(t *testing.T) {
 	models := testkit.NewFakePorts("", "")
 	var notices []string

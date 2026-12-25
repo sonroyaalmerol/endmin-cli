@@ -1,8 +1,11 @@
 package llm
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func BenchmarkReasoningEncoding(b *testing.B) {
@@ -13,6 +16,31 @@ func BenchmarkReasoningEncoding(b *testing.B) {
 	for b.Loop() {
 		wire := wireRequestFrom(req, providerCompat{returnsReasoning: true})
 		if _, err := encodeRequest(wire, req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkAnthropicEncoding(b *testing.B) {
+	req := ChatRequest{
+		Provider: "anthropic",
+		Model:    "claude-sonnet-4-5",
+		Messages: []Message{
+			{Role: "system", Content: strings.Repeat("these are the system instructions. ", 120)},
+			{Role: "user", Content: strings.Repeat("this is the question. ", 60)},
+		},
+		Tools:          []ToolSpec{{Name: "read_file", Description: "Read a file", Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`)}},
+		ResponseFormat: &ResponseFormat{Type: "json_schema", Name: "answer", Schema: json.RawMessage(`{"type":"object","properties":{"choice":{"type":"integer"},"reason":{"type":"string"}}}`), Strict: true},
+		MaxTokens:      1024,
+		CacheRetention: "long",
+	}
+	compat := resolveCompat("anthropic", spec.Provider{BaseURL: "https://api.anthropic.com/v1", API: spec.DialectAnthropicMessages}, req.Model)
+	for b.Loop() {
+		out, err := anthropicRequestFrom(req, compat, false, "")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := encodeRequest(out, req); err != nil {
 			b.Fatal(err)
 		}
 	}

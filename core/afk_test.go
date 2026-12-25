@@ -4,7 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -378,5 +383,65 @@ func TestAwayNewsAfterTheLastToolResultWaitsForTheNextPrompt(t *testing.T) {
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.prompts()) == 2 }, "the next prompt")
 	if prompt := f.prompts()[1]; !strings.Contains(prompt, "The user went away") || strings.Count(prompt, "The user went away") != 1 {
 		t.Fatalf("next prompt = %q, want the news once", prompt)
+	}
+}
+
+type anthropicBlockBody struct {
+	Text string `json:"text"`
+}
+
+type anthropicRequestBody struct {
+	System []anthropicBlockBody `json:"system"`
+}
+
+func TestAwayAnswersThroughAnthropicWireWithStructuredOutput(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []anthropicRequestBody
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		var decoded anthropicRequestBody
+		if err := json.Unmarshal(body, &decoded); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		mu.Lock()
+		bodies = append(bodies, decoded)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := io.WriteString(w, `{"content":[{"type":"text","text":"{\"reason\":\"it is what they asked for\",\"choice\":1}"}],"stop_reason":"end_turn"}`); err != nil {
+			t.Errorf("write reply: %v", err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("TEST_API_KEY", "key")
+	desk := &changeDesk{silent: true}
+	models := workerConfig(srv.URL)
+	models.Providers["test"] = spec.Provider{BaseURL: srv.URL, API: spec.DialectAnthropicMessages, Tools: spec.BoolPtr(true)}
+	models.Roles = map[spec.Role][]string{spec.Home: {"test/worker-model"}}
+	f := newFixture(t, func(opts *Options) {
+		opts.HasUI, opts.TypeChosen, opts.UITimeout = true, true, 20*time.Second
+		opts.Events = desk.sink
+		opts.Models = models
+		opts.AwayRisk = func() string { return "high" }
+	})
+	desk.host = f.host
+	f.host.requestAway("high")
+	answer, ok := f.host.Select(risk.With(t.Context(), risk.High), "Apply the plan?", []string{"Apply it", "Reject it"})
+	if !ok || answer != "Apply it" {
+		t.Fatalf("answer = %q, %v, want the model's answer carried back", answer, ok)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 1 {
+		t.Fatalf("the Anthropic endpoint saw %d calls, want 1", len(bodies))
+	}
+	foundSchema := slices.ContainsFunc(bodies[0].System, func(block anthropicBlockBody) bool {
+		return strings.Contains(block.Text, `"properties"`)
+	})
+	if !foundSchema {
+		t.Fatalf("system = %+v, want the answer schema carried over the Anthropic wire", bodies[0].System)
 	}
 }

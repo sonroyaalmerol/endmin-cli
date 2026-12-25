@@ -23,6 +23,8 @@ const (
 	// A streamed request asks for the model's own ceiling instead, so a long
 	// reply is never cut off by a limit of ours.
 	defaultAnthropicMaxTokens = 8192
+	anthropicBlockText        = "text"
+	anthropicFormatPrompt     = "Answer with only one JSON object of this schema, without code fences:\n"
 )
 
 type anthropicRequest struct {
@@ -61,6 +63,24 @@ type anthropicBlock struct {
 	IsError      bool              `json:"is_error,omitempty"`
 	CacheControl *wireCacheControl `json:"cache_control,omitempty"`
 	Source       *anthropicSource  `json:"source,omitempty"`
+}
+
+func (c providerCompat) applyFormat(out *anthropicRequest, format *ResponseFormat) {
+	if format == nil || format.Type != "json_schema" || len(bytes.TrimSpace(format.Schema)) == 0 {
+		return
+	}
+	if c.anthropicFirstParty {
+		outputConfigOf(out).Format = &anthropicFormat{Type: format.Type, Schema: format.Schema}
+		return
+	}
+	out.System = append(out.System, anthropicBlock{Type: anthropicBlockText, Text: anthropicFormatPrompt + string(format.Schema)})
+}
+
+func outputConfigOf(out *anthropicRequest) *anthropicOutput {
+	if out.OutputConfig == nil {
+		out.OutputConfig = &anthropicOutput{}
+	}
+	return out.OutputConfig
 }
 
 // anthropicSource is the data of an image block.
@@ -115,7 +135,7 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, o
 			if message.Content == "" {
 				continue
 			}
-			out.System = append(out.System, anthropicBlock{Type: "text", Text: message.Content})
+			out.System = append(out.System, anthropicBlock{Type: anthropicBlockText, Text: message.Content})
 		}
 	}
 	for _, message := range req.Messages {
@@ -125,7 +145,7 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, o
 		case "assistant":
 			blocks := make([]anthropicBlock, 0, 1+len(message.ToolCalls))
 			if message.Content != "" {
-				blocks = append(blocks, anthropicBlock{Type: "text", Text: message.Content})
+				blocks = append(blocks, anthropicBlock{Type: anthropicBlockText, Text: message.Content})
 			}
 			for _, call := range message.ToolCalls {
 				blocks = append(blocks, anthropicBlock{
@@ -146,7 +166,7 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, o
 			}
 			block := anthropicBlock{Type: "tool_result", ToolUseID: message.ToolCallID, Content: content}
 			if len(message.Images) > 0 {
-				block.Content = append([]anthropicBlock{{Type: "text", Text: content}}, anthropicImages(message.Images)...)
+				block.Content = append([]anthropicBlock{{Type: anthropicBlockText, Text: content}}, anthropicImages(message.Images)...)
 			}
 			out.appendUserBlock(block)
 		default:
@@ -156,7 +176,7 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, o
 			if message.Content == "" {
 				continue
 			}
-			out.appendUserBlock(anthropicBlock{Type: "text", Text: message.Content})
+			out.appendUserBlock(anthropicBlock{Type: anthropicBlockText, Text: message.Content})
 		}
 	}
 	for _, tool := range req.Tools {
@@ -180,6 +200,7 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, o
 		out.Thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
 	}
 	req.least.applyAnthropic(&out)
+	compat.applyFormat(&out, req.ResponseFormat)
 	if compat.supportsAnthropicCache {
 		switch retention := cacheRetention(req.CacheRetention); retention {
 		case "none":
@@ -216,9 +237,9 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, o
 		// on the block the caller rendered.
 		var injected []anthropicBlock
 		if header := anthropic.BillingHeader(oauthVersion, firstUserText(req.Messages)); header != "" {
-			injected = append(injected, anthropicBlock{Type: "text", Text: header})
+			injected = append(injected, anthropicBlock{Type: anthropicBlockText, Text: header})
 		}
-		injected = append(injected, anthropicBlock{Type: "text", Text: anthropic.IdentityPrompt})
+		injected = append(injected, anthropicBlock{Type: anthropicBlockText, Text: anthropic.IdentityPrompt})
 		out.System = append(injected, out.System...)
 	}
 	return out, nil

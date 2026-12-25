@@ -297,7 +297,7 @@ func unsupportedStatusText(text string) bool {
 	if !strings.Contains(lower, "400") && !strings.Contains(lower, "422") && !strings.Contains(lower, "404") {
 		return false
 	}
-	return strings.Contains(lower, "response_format") || strings.Contains(lower, "json_schema") || strings.Contains(lower, "schema") || strings.Contains(lower, "tool")
+	return strings.Contains(lower, "response_format") || strings.Contains(lower, "output_config") || strings.Contains(lower, "json_schema") || strings.Contains(lower, "schema") || strings.Contains(lower, "tool")
 }
 
 // replyTools are the tools a model without structured output replies with,
