@@ -63,10 +63,10 @@ func TestErrorLineCapsSignatureAtRuneBoundary(t *testing.T) {
 	}
 }
 
-func TestArgPatternMatchesSameCommandWithAnotherPath(t *testing.T) {
+func TestArgPatternKeepsPathLiteral(t *testing.T) {
 	pattern := regexp.MustCompile(ArgPattern("go test ./a/..."))
-	if !pattern.MatchString(Normalize("go test ./b/...")) {
-		t.Fatalf("pattern %q does not match the same command with another path", pattern.String())
+	if !pattern.MatchString("go test ./a/...") || pattern.MatchString("go test ./b/...") {
+		t.Fatalf("pattern %q must only match the given path", pattern.String())
 	}
 }
 
@@ -78,8 +78,8 @@ func TestArgPatternRejectsDifferentCommand(t *testing.T) {
 }
 
 func TestArgPatternLetsAPlaceholderMatchAnyToken(t *testing.T) {
-	pattern := regexp.MustCompile(ArgPattern("open /a/b.go"))
-	if !pattern.MatchString("open /c/d.go") {
+	pattern := regexp.MustCompile(ArgPattern("open 42"))
+	if !pattern.MatchString("open 99") {
 		t.Fatalf("pattern %q requires the literal placeholder instead of any single token", pattern.String())
 	}
 }
@@ -135,5 +135,12 @@ func TestCleanRejectsSecretAndKeepsPlainText(t *testing.T) {
 	}
 	if !Clean("go test ./internal/memory/hindsight/... failed") {
 		t.Fatalf("Clean rejected plain failure text, want it kept")
+	}
+}
+
+func TestArgPatternKeepsBareFilenamesDistinct(t *testing.T) {
+	pattern := regexp.MustCompile(ArgPattern("file1.go"))
+	if !pattern.MatchString("file1.go") || pattern.MatchString("file2.go") {
+		t.Fatalf("filename pattern %q lost the literal path", pattern)
 	}
 }

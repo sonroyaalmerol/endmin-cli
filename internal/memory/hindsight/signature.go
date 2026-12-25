@@ -102,10 +102,25 @@ func MainArg(_ string, args json.RawMessage) string {
 	return base.Head(string(args), 200)
 }
 
+func containsPath(raw string) bool {
+	return strings.ContainsAny(raw, `/\.`)
+}
+
+func argumentSignature(raw string) string {
+	if containsPath(raw) {
+		return raw
+	}
+	return Normalize(raw)
+}
+
 // ArgPattern turns a normalised argument into an anchored pattern that matches
 // calls of the same shape, with any placeholder left as a single token.
 func ArgPattern(mainArg string) string {
-	return "^" + placeholderForm.Replace(regexp.QuoteMeta(Normalize(mainArg))) + "$"
+	arg := regexp.QuoteMeta(argumentSignature(mainArg))
+	if !containsPath(mainArg) {
+		arg = placeholderForm.Replace(arg)
+	}
+	return "^" + arg + "$"
 }
 
 // Clean reports whether text holds no suspected secret and may be kept in a

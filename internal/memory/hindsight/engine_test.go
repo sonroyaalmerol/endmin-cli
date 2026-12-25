@@ -64,7 +64,7 @@ func TestRepeatBreakerWarnsOnlyOnThirdIdenticalFailure(t *testing.T) {
 	}
 }
 
-func TestFixRulePromotesAfterTwoSightingsAndWarnsOnSimilarArg(t *testing.T) {
+func TestFixRulePromotesAfterTwoSightingsAndWarnsOnMatchingArg(t *testing.T) {
 	e := openTestEngine(t, t.TempDir(), "repo")
 	failArgs := bashArgs(t, "go test ./a/...")
 	okArgs := bashArgs(t, "go test -count=1 ./a/...")
@@ -89,9 +89,9 @@ func TestFixRulePromotesAfterTwoSightingsAndWarnsOnSimilarArg(t *testing.T) {
 		t.Fatalf("Rules = %+v after two cycles, want one enabled fix rule", rules)
 	}
 
-	v := e.Check("s", "bash", bashArgs(t, "go test ./b/..."))
+	v := e.Check("s", "bash", bashArgs(t, "go test ./a/..."))
 	if len(v.Notes) != 1 || !strings.Contains(v.Notes[0], "go test -count=1 ./a/...") {
-		t.Fatalf("Check with a similar arg returned %q, want one note naming the working call", v.Notes)
+		t.Fatalf("Check with a matching arg returned %q, want one note naming the working call", v.Notes)
 	}
 	if v.Refuse {
 		t.Fatalf("Check refused on a default warn rule, want Refuse false")
@@ -104,7 +104,10 @@ func TestCheckRefusesWhenRuleActionIsRefuse(t *testing.T) {
 	if err := e.Set(r.ID, true, ActionRefuse); err != nil {
 		t.Fatalf("Set refuse: %v", err)
 	}
-	v := e.Check("s", "bash", bashArgs(t, "go test ./b/..."))
+	v := e.Check("s", "bash", bashArgs(t, "go test ./a/..."))
+	if again := e.Check("s", "bash", bashArgs(t, "go test ./a/...")); !again.Refuse || len(again.Notes) != 1 {
+		t.Fatalf("repeat refusal lost its explanation: %+v", again)
+	}
 	if !v.Refuse {
 		t.Fatalf("Check returned Refuse false, want true after the rule action was set to refuse")
 	}
@@ -113,7 +116,7 @@ func TestCheckRefusesWhenRuleActionIsRefuse(t *testing.T) {
 func TestObserveCountsHelpOnlyForTheLatestCheck(t *testing.T) {
 	e := openTestEngine(t, t.TempDir(), "repo")
 	r := enableFixRule(t, e)
-	e.Check("s", "bash", bashArgs(t, "go test ./b/..."))
+	e.Check("s", "bash", bashArgs(t, "go test ./a/..."))
 	other := bashArgs(t, "go test -run TestOther ./b/...")
 	e.Check("s", "bash", other)
 	e.Observe("s", "bash", other, "ok", false)
@@ -126,7 +129,7 @@ func TestObserveCountsHelpOnlyForTheLatestCheck(t *testing.T) {
 func TestAutoRetireDisablesRuleAfterFiveUnhelpedHits(t *testing.T) {
 	e := openTestEngine(t, t.TempDir(), "repo")
 	r := enableFixRule(t, e)
-	args := bashArgs(t, "go test ./b/...")
+	args := bashArgs(t, "go test ./a/...")
 	for i := 1; i <= retireHits; i++ {
 		e.Check("s", "bash", args)
 		e.Observe("s", "bash", args, "error: build failed", true)
@@ -145,13 +148,13 @@ func TestAutoRetireDisablesRuleAfterFiveUnhelpedHits(t *testing.T) {
 func TestRetiredRuleIsNotReenabledByNewSightings(t *testing.T) {
 	e := openTestEngine(t, t.TempDir(), "repo")
 	r := enableFixRule(t, e)
-	args := bashArgs(t, "go test ./b/...")
+	args := bashArgs(t, "go test ./a/...")
 	for range retireHits {
 		e.Check("s", "bash", args)
 		e.Observe("s", "bash", args, "error: build failed", true)
 	}
-	failArgs := bashArgs(t, "go test ./c/...")
-	okArgs := bashArgs(t, "go test -count=1 ./c/...")
+	failArgs := bashArgs(t, "go test ./a/...")
+	okArgs := bashArgs(t, "go test -count=1 ./a/...")
 	for range promoteN {
 		e.Observe("s", "bash", failArgs, "error: build failed", true)
 		e.Observe("s", "bash", okArgs, "ok", false)
@@ -184,7 +187,7 @@ func TestAutoRetireSparesUserSetRule(t *testing.T) {
 	if err := e.Set(r.ID, true, ""); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
-	args := bashArgs(t, "go test ./b/...")
+	args := bashArgs(t, "go test ./a/...")
 	for range retireHits {
 		e.Check("s", "bash", args)
 		e.Observe("s", "bash", args, "error: build failed", true)
@@ -243,7 +246,7 @@ func TestCheckPicksUpEditFromAnotherEngine(t *testing.T) {
 	dir := t.TempDir()
 	first := openTestEngine(t, dir, "repo")
 	r := enableFixRule(t, first)
-	args := bashArgs(t, "go test ./b/...")
+	args := bashArgs(t, "go test ./a/...")
 	if v := first.Check("s", "bash", args); len(v.Notes) != 1 {
 		t.Fatalf("Check before the edit returned %q, want the enabled rule's note", v.Notes)
 	}
@@ -259,7 +262,7 @@ func TestCheckPicksUpEditFromAnotherEngine(t *testing.T) {
 	if err := os.Chtimes(Path(dir, "repo"), later, later); err != nil {
 		t.Fatalf("Chtimes: %v", err)
 	}
-	if v := first.Check("s", "bash", args); len(v.Notes) != 0 {
+	if v := first.Check("other", "bash", args); len(v.Notes) != 0 {
 		t.Fatalf("Check after another engine disabled the rule returned %q, want no note", v.Notes)
 	}
 }
@@ -334,7 +337,7 @@ func TestFixNotMinedWhenSuccessIsFourCallsAfterFailure(t *testing.T) {
 func TestHelpedRuleStaysEnabledPastRetireHits(t *testing.T) {
 	e := openTestEngine(t, t.TempDir(), "repo")
 	r := enableFixRule(t, e)
-	args := bashArgs(t, "go test ./b/...")
+	args := bashArgs(t, "go test ./a/...")
 	e.Check("s", "bash", args)
 	e.Observe("s", "bash", args, "ok", false)
 	if got := ruleByID(e.Rules(), r.ID); got == nil || got.Helped != 1 {
@@ -358,4 +361,54 @@ func ruleByID(rules []Rule, id string) *Rule {
 		}
 	}
 	return nil
+}
+
+func TestReplayWarnsOnceForTheSamePathPerSession(t *testing.T) {
+	e := openTestEngine(t, t.TempDir(), "repo")
+	fail := json.RawMessage(`{"argv":["go","test","./core/..."]}`)
+	ok := json.RawMessage(`{"argv":["go","test","-race","./core/..."]}`)
+	for range promoteN {
+		e.Observe("learn", "run_program", fail, "error: build failed", true)
+		e.Observe("learn", "run_program", ok, "ok", false)
+	}
+	var notes int
+	for _, session := range []string{"first", "second"} {
+		for i, args := range []json.RawMessage{
+			json.RawMessage(`{"argv":["go","test","./internal/llm/agent/..."]}`),
+			fail, fail,
+		} {
+			got := e.Check(session, "run_program", args)
+			notes += len(got.Notes)
+			if (len(got.Notes) == 1) != (i == 1) {
+				t.Errorf("session %s call %d notes = %v", session, i, got.Notes)
+			}
+			e.Observe(session, "run_program", args, "ok", false)
+		}
+	}
+	t.Logf("six replayed calls received %d notes", notes)
+}
+
+func BenchmarkCheck(b *testing.B) {
+	e, err := Open(b.TempDir(), "repo")
+	if err != nil {
+		b.Fatal(err)
+	}
+	args := json.RawMessage(`{"argv":["go","test","./core/..."]}`)
+	for range promoteN {
+		e.Observe("learn", "run_program", args, "error: build failed", true)
+		e.Observe("learn", "run_program", json.RawMessage(`{"argv":["go","test","-race","./core/..."]}`), "ok", false)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		e.Check("run", "run_program", args)
+	}
+}
+
+func TestFixSkipsUnrelatedSuccess(t *testing.T) {
+	e := openTestEngine(t, t.TempDir(), "repo")
+	e.Observe("s", "read_file", json.RawMessage(`{"path":"internal/llm/agent"}`), "not found", true)
+	e.Observe("s", "read_file", json.RawMessage(`{"path":"core"}`), "ok", false)
+	if rules := e.Rules(); len(rules) != 0 {
+		t.Fatalf("unrelated reads produced rules %v", rules)
+	}
 }

@@ -3,6 +3,7 @@ package hindsight
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ type history struct {
 	// pending holds the rule IDs Check matched for a tool, consumed by that
 	// call's Observe so help and retire counts follow the runtime outcome.
 	pending map[string][]string
+	noted   map[string]bool
 }
 
 // Engine checks tool calls against the learned rules and learns new ones from
@@ -63,7 +65,7 @@ func (e *Engine) Check(session, tool string, args json.RawMessage) Verdict {
 		// A broken or unreadable file keeps the rules already in memory.
 		e.fail(err)
 	}
-	arg := Normalize(MainArg(tool, args))
+	arg := argumentSignature(MainArg(tool, args))
 	hist := e.session(session)
 	hist.pending[tool] = nil
 	var best *Rule
@@ -80,6 +82,15 @@ func (e *Engine) Check(session, tool string, args json.RawMessage) Verdict {
 	}
 	if best == nil {
 		return Verdict{}
+	}
+	if best.Action != ActionRefuse {
+		if hist.noted[best.ID] {
+			return Verdict{}
+		}
+		if hist.noted == nil {
+			hist.noted = make(map[string]bool)
+		}
+		hist.noted[best.ID] = true
 	}
 	note := "hindsight " + best.ID
 	if best.Hint != "" {
@@ -124,7 +135,7 @@ func (e *Engine) Observe(session, tool string, args json.RawMessage, result stri
 	if failed {
 		sig = ErrorLine(result)
 	}
-	head := hist.push(entry{tool: tool, arg: Normalize(raw), rawArg: raw, sig: sig, failed: failed})
+	head := hist.push(entry{tool: tool, arg: argumentSignature(raw), rawArg: raw, sig: sig, failed: failed})
 	var notes []string
 	if failed && head.count >= repeatK {
 		notes = append(notes, fmt.Sprintf("this call failed %d times with the same error (%s); change approach instead of retrying", head.count, sig))
@@ -254,10 +265,10 @@ func (e *Engine) record(cand Rule) bool {
 // same tool with another argument into a fix lesson.
 func (e *Engine) mineFix(h *history, tool, raw string) bool {
 	last := len(h.entries) - 1
-	arg := Normalize(raw)
+	arg := h.entries[last].arg
 	for i := last - 1; i >= 0 && i >= last-fixWindow; i-- {
 		prev := &h.entries[i]
-		if prev.fixUsed || !prev.failed || prev.tool != tool || prev.arg == arg {
+		if prev.fixUsed || !prev.failed || prev.tool != tool || prev.arg == arg || !sharedToken(prev.rawArg, raw) {
 			continue
 		}
 		prev.fixUsed = true
@@ -268,6 +279,19 @@ func (e *Engine) mineFix(h *history, tool, raw string) bool {
 			Hint:       base.Head(fmt.Sprintf("earlier `%s` failed with `%s`; instead this worked: `%s`", prev.rawArg, prev.sig, raw), maxNoteBytes),
 			Source:     SourceFix,
 		})
+	}
+	return false
+}
+
+func sharedToken(a, b string) bool {
+	tokens := make(map[string]bool)
+	for token := range strings.FieldsSeq(a) {
+		tokens[token] = true
+	}
+	for token := range strings.FieldsSeq(b) {
+		if tokens[token] {
+			return true
+		}
 	}
 	return false
 }
