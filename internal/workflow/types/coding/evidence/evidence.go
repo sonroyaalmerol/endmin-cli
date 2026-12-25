@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -283,43 +285,49 @@ func (r *Recorder) treeState(ctx context.Context, cwd string) (string, string) {
 		return "", ""
 	}
 	g := git.Open(cwd)
-	var listed base.TextBuffer
-	if entries, err := g.Status(ctx); err == nil {
-		for _, entry := range entries {
-			listed.Addf("%c%c %s\x00", entry.X, entry.Y, entry.Path)
-		}
-	}
-	status := r.withoutAgentDir(cwd, listed.String())
-	diff, err := g.Diff(ctx, git.DiffOptions{From: "HEAD"})
+	entries, err := g.Status(ctx)
 	if err != nil {
-		diff = ""
+		return "", head
 	}
-	sum := sha256.Sum256([]byte(status + "\x00" + diff))
-	return head + "-" + hex.EncodeToString(sum[:])[:12], head
-}
-
-func (r *Recorder) withoutAgentDir(cwd, status string) string {
-	if status == "" || r.cfg.AgentDir == "" {
-		return status
+	root, err := g.Toplevel(ctx)
+	if err != nil {
+		return "", head
 	}
-	rel, err := filepath.Rel(cwd, r.cfg.AgentDir)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-		return status
-	}
-	prefix := filepath.ToSlash(rel) + "/"
-	entries := strings.Split(status, "\x00")
-	kept := entries[:0]
+	agent, err := filepath.Rel(root, r.cfg.AgentDir)
+	skip := err == nil && filepath.IsLocal(agent) && agent != "."
+	h := sha256.New()
 	for _, entry := range entries {
-		path := entry
-		if len(path) > 3 {
-			path = path[3:]
-		}
-		if strings.HasPrefix(filepath.ToSlash(path), prefix) {
+		if skip && strings.HasPrefix(entry.Path, filepath.ToSlash(agent)+"/") {
 			continue
 		}
-		kept = append(kept, entry)
+		if err := ctx.Err(); err != nil {
+			return "", head
+		}
+		path := filepath.Join(root, filepath.FromSlash(entry.Path))
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			if _, err := fmt.Fprintf(h, "deleted %q\n", entry.Path); err != nil {
+				return "", head
+			}
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return "", head
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return "", head
+		}
+		sum := sha256.New()
+		_, readErr := io.Copy(sum, file)
+		if closeErr := file.Close(); readErr != nil || closeErr != nil {
+			return "", head
+		}
+		if _, err := fmt.Fprintf(h, "%c%c %q %q %v %x\n", entry.X, entry.Y, entry.Path, entry.From, info.Mode(), sum.Sum(nil)); err != nil {
+			return "", head
+		}
 	}
-	return strings.Join(kept, "\x00")
+	return head + "-" + hex.EncodeToString(h.Sum(nil))[:16], head
 }
 
 // A canceled invocation or a missing runner says nothing about HEAD.
@@ -535,7 +543,7 @@ func (r *Recorder) WorkflowCheck(ctx context.Context, raw json.RawMessage) (adap
 	if scope == scopeImpacted {
 		list = r.impactedChecks(ctx, cwd, list)
 	}
-	r.cfg.Emit(EventCheckStarted, CheckStartedData{Run: marker.ID, Stage: r.cfg.StageName(marker.Stage), Checks: checks.Names(list), Scope: scope})
+
 	opts := checks.Options{Coverage: wantCoverage, MaxCheckMS: evidenceCfg.MaxCheckMS, Env: r.cfg.Env}
 	baselineOpts := opts
 	baselineOpts.Baseline = true
@@ -545,6 +553,18 @@ func (r *Recorder) WorkflowCheck(ctx context.Context, raw json.RawMessage) (adap
 	var delta *checks.Delta
 	var coverage *checks.DiffCoverageResult
 	tree, head := r.treeState(ctx, cwd)
+	if marker.Stage == workflow.StageExecute && !wantCoverage && tree != "" {
+		for _, prev := range slices.Backward(r.checkRecords(marker.ID, tree, scope)) {
+			if prev.Cwd != cwd || prev.CommandKey != commandKey || !slices.Equal(prev.Checks, names) {
+				continue
+			}
+			if prev.Timed || prev.Report == nil || !reusableBaseline(*prev.Report) {
+				break
+			}
+			return checkResult(prev, evidenceSummary(prev, *prev.Report, prev.Delta)), nil
+		}
+	}
+	r.cfg.Emit(EventCheckStarted, CheckStartedData{Run: marker.ID, Stage: r.cfg.StageName(marker.Stage), Checks: checks.Names(list), Scope: scope})
 	if marker.Stage != workflow.StageExecute {
 		kind = evidenceKindBaseline
 		cached, ok := r.lookupBaseline(marker.ID, cwd, head, commandKey)
@@ -623,11 +643,14 @@ func (r *Recorder) WorkflowCheck(ctx context.Context, raw json.RawMessage) (adap
 		finished.Flaky = len(delta.Flaky)
 	}
 	r.cfg.Emit(EventCheckFinished, finished)
-	text := summary
-	if delta != nil {
-		text += "\n\n" + delta.Summary()
+	return checkResult(rec, summary), nil
+}
+
+func checkResult(rec evidenceRecord, text string) adapter.ToolResult {
+	if rec.Delta != nil {
+		text += "\n\n" + rec.Delta.Summary()
 	}
-	return adapter.ToolResult{Text: text + "\n\nevidence: " + stored.ID}, nil
+	return adapter.ToolResult{Text: text + "\n\nevidence: " + rec.ID}
 }
 
 func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Delta) string {
@@ -922,7 +945,7 @@ func (r *Recorder) Gate(ctx context.Context, marker spec.Marker, markdown string
 		return nil, nil
 	}
 	tree, _ := r.treeState(ctx, cwd)
-	records := r.checkRecords(marker.ID, tree)
+	records := r.checkRecords(marker.ID, tree, scopeAll)
 	wanted := checks.Names(detected)
 	record, ok := pickCheckRecord(records, wanted)
 	if !ok {
@@ -995,7 +1018,7 @@ func missingChecks(have, wanted []string) []string {
 	return missing
 }
 
-func (r *Recorder) checkRecords(runID, tree string) []evidenceRecord {
+func (r *Recorder) checkRecords(runID, tree, scope string) []evidenceRecord {
 	dir := r.evidenceDir(runID)
 	entries, err := r.cfg.Store.ReadDir(dir)
 	if err != nil {
@@ -1015,7 +1038,7 @@ func (r *Recorder) checkRecords(runID, tree string) []evidenceRecord {
 		if err := json.Unmarshal(data, &record); err != nil {
 			continue
 		}
-		if record.Kind != evidenceKindCheck || record.Scope != scopeAll || record.Tree != tree {
+		if record.Kind != evidenceKindCheck || record.Scope != scope || record.Tree != tree {
 			continue
 		}
 		out = append(out, record)

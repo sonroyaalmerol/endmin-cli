@@ -396,3 +396,37 @@ func TestEvidenceGateSkipsOutsideGit(t *testing.T) {
 		t.Fatalf("evidence_report = %+v", reports)
 	}
 }
+
+func TestWorkflowCheckReusesOnlyTheSameExecution(t *testing.T) {
+	testkit.RequireGit(t)
+	e := newEnv(t)
+	initGoProject(t, e.project)
+	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	check := func(args string) string {
+		t.Helper()
+		res, err := e.execute("workflow_check", args)
+		must(t, err)
+		if res.IsError || !strings.Contains(res.Text, "evidence: ev-") {
+			t.Fatal(res.Text)
+		}
+		return res.Text
+	}
+	path := filepath.Join(e.project, "new.go")
+	must(t, os.WriteFile(path, []byte("package retry\n"), 0600))
+	first := check(`{"coverage":false}`)
+	if got := check(`{"scope":"all","coverage":false}`); got != first {
+		t.Fatalf("repeated check created new evidence: %s", got)
+	}
+	must(t, os.WriteFile(path, []byte("package retry\nconst X=1\n"), 0600))
+	next := check(`{"coverage":false}`)
+	if first == next {
+		t.Fatal("edit of untracked file reused evidence")
+	}
+	if check(`{"scope":"impacted","coverage":false}`) == next {
+		t.Fatal("different scope reused evidence")
+	}
+	if check(`{"coverage":true}`) == next {
+		t.Fatal("coverage reused evidence")
+	}
+}
