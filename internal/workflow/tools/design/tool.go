@@ -80,13 +80,13 @@ func New(deps Deps) *Studio {
 	return &Studio{deps: deps, fonts: fonts{project: deps.Root}, shown: map[[sha256.Size]byte]bool{}, ideas: map[string]bool{}}
 }
 
-const description = `Design logos, icons and other vector drawings, and see them. You describe geometry on a grid and the tool writes the SVG, so never write SVG yourself. Actions:
-- draw: up to 6 designs in designs, or a saved one by file. One design comes back as a review sheet: large on light and dark with the grid, in one color, at 64, 32 and 16 pixels, and with its name. Several come back side by side. Look at the picture and at what is reported, then change the design and draw again.
+var description = prompt.New("design/tool", `Design logos, icons and other vector drawings, and see them. You describe geometry on a grid and the tool writes the SVG, so never write SVG yourself. Actions:
+- draw: up to {{.MaxDesigns}} designs in designs, or a saved one by file. One design comes back as a review sheet: large on light and dark with the grid, in one color, at {{.ReviewLargeIcon}}, {{.ReviewMiddleIcon}} and {{.SmallestIcon}} pixels, and with its name. Several come back side by side. Look at the picture and at what is reported, then change the design and draw again.
 - export: one design in designs, exactly as it was last drawn, into the directory dir: SVGs of the mark, for dark surfaces and in one color, with the name when there is one, PNGs, a favicon.ico, and <name>.logo.json to draw it again later.
 - check: an SVG that exists, by file: shows it and says what is wrong. clean rewrites it: scripts and links removed, viewBox and size made consistent.
 - fonts: the installed fonts whose name holds the words of query. Only those and font files in the project can be used.
 
-A design: name (names the files), palette {"ink":{"hex":"#0F172A"},"sun":{"from":"#F97316","to":"#DB2777","angle":45}}, shapes, and optionally dark (replacement colors for dark surfaces), mono_cut (colors that become gaps in the one-color version), wordmark, and width and height for drawings that are not on the 64 by 64 grid of a logo. x goes right, y down, angles are clockwise degrees with 0 at the top.
+A design: name (names the files), palette {{lit "{\"ink\":{\"hex\":\"#0F172A\"},\"sun\":{\"from\":\"#F97316\",\"to\":\"#DB2777\",\"angle\":45}}"}}, shapes, and optionally dark (replacement colors for dark surfaces), {{lit "mono_cut"}} (colors that become gaps in the one-color version), wordmark, and width and height for drawings that are not on the {{.DefaultGrid}} by {{.DefaultGrid}} grid of a logo. x goes right, y down, angles are clockwise degrees with {{lit "0"}} at the top.
 
 Shapes, painted in order; fill is a palette name:
 - circle x y r; ellipse x y w h; ring x y r width (r is the outer edge); arc x y r width from to, round for round ends
@@ -96,7 +96,9 @@ Shapes, painted in order; fill is a palette name:
 - letters text font h, with the middle of the ink at x y and capitals h high
 - group shapes, to place or cut several together
 For every shape: op cut takes it out of everything before it in its group, op clip keeps only what is inside it (neither needs fill); rotate and scale about its own middle, or about the point about; repeat n copies turned around about (step degrees apart, or evenly all around); mirror x or y adds the mirror image across about; opacity.
-wordmark: text, font, fill, height (capitals, as a share of the mark's height, 0.5), gap (0.28), tracking (thousandths, -20 is slightly tight), below to set it under the mark.`
+wordmark: text, font, fill, height (capitals, as a share of the mark's height, {{.WordmarkHeight}}), gap ({{.WordmarkGap}}), tracking (thousandths, {{lit "-20"}} is slightly tight), below to set it under the mark.`)
+
+func Description() prompt.Text { return description.Text() }
 
 var parameters = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 	`"action":{"type":"string","enum":["draw","export","check","clean","fonts"]},` +
@@ -121,7 +123,7 @@ const colorSchema = `{"type":"object","additionalProperties":false,"properties":
 
 // ToolSpec is the tool without a project, to describe it.
 func ToolSpec() llm.ToolSpec {
-	return llm.ToolSpec{Name: Name, Description: description, Parameters: parameters}
+	return llm.ToolSpec{Name: Name, Description: Description().String(), Parameters: parameters}
 }
 
 func (s *Studio) Tool() toolloop.Tool {

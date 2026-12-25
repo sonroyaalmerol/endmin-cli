@@ -163,7 +163,7 @@ func review(ctx context.Context, r Renderer, d *drawing) (image.Image, []string,
 	w, h := fit(d.spec.Width, d.spec.Height, large-40)
 	mw, mh := fit(d.spec.Width, d.spec.Height, middle-30)
 	pictures := []picture{{versions[onLight], w, h}, {versions[onDark], w, h}, {versions[onMono], mw, mh}}
-	for _, size := range []int{64, 32, 16} {
+	for _, size := range reviewSizes {
 		sw, sh := fit(d.spec.Width, d.spec.Height, size)
 		pictures = append(pictures, picture{versions[onLight], sw, sh}, picture{versions[onDark], sw, sh})
 	}

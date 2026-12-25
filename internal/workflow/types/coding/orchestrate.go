@@ -1153,7 +1153,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 		searchDesc = ReviewerSearchDesc
 	}
 	tools := []toolloop.Tool{
-		{Name: toolloop.ListToolName, Parallel: true, Description: "List source files and directories in a relative directory.", Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}}}`), Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+		{Name: toolloop.ListToolName, Parallel: true, Description: scoutListDescription.Text().String(), Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}}}`), Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed struct {
 				Path string `json:"path"`
 			}
@@ -1167,7 +1167,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 				return rel
 			})
 		}},
-		{Name: scoutFilesTool, Parallel: true, Description: ScoutFilesDesc, Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`), Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+		{Name: scoutFilesTool, Parallel: true, Description: ScoutFilesDesc.Text().String(), Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`), Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed struct {
 				Pattern string `json:"pattern"`
 				Path    string `json:"path"`
@@ -1185,7 +1185,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 		{
 			Name:        scoutSearchTool,
 			Parallel:    true,
-			Description: searchDesc,
+			Description: searchDesc.Text().String(),
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
@@ -1220,7 +1220,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 		return text, err
 	})
 	if len(inputs.files) == 0 {
-		reader.Description = ScoutReadDesc
+		reader.Description = ScoutReadDesc.Text().String()
 	}
 	return append(tools, reader)
 }

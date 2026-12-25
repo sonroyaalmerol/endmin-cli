@@ -82,8 +82,12 @@ type Wordmark struct {
 
 const (
 	defaultSize = 64
-	maxSize     = 4096
-	maxShapes   = 400
+
+	defaultWordmarkHeight = 0.5
+	defaultWordmarkGap    = 0.28
+
+	maxSize   = 4096
+	maxShapes = 400
 )
 
 var (
@@ -511,10 +515,10 @@ func (s *Spec) check() error {
 			return fmt.Errorf("wordmark: fill is one of the palette's names (%s), not %q", strings.Join(names(s.Palette), ", "), w.Fill)
 		}
 		if w.Height == 0 {
-			w.Height = 0.5
+			w.Height = defaultWordmarkHeight
 		}
 		if w.Gap == 0 {
-			w.Gap = 0.28
+			w.Gap = defaultWordmarkGap
 		}
 		if w.Height < 0.1 || w.Height > 2 || w.Gap < 0 || w.Gap > 2 || math.Abs(w.Tracking) > 500 {
 			return errors.New("wordmark: height is 0.1 to 2 and gap 0 to 2 times the mark's height, tracking -500 to 500")

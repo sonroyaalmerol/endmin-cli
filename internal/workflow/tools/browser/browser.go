@@ -25,6 +25,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/mxschmitt/playwright-go"
 
@@ -84,16 +85,16 @@ type Browser struct {
 // New makes a browser that starts when first used.
 func New(deps Deps) *Browser { return &Browser{deps: deps} }
 
+var description = prompt.New("browser/tool", "Use a headless web browser. open loads a URL (http or https, such as the app you are building on localhost) and returns the page as an accessibility snapshot, in which each element you can act on has a ref such as {{lit \"e12\"}}. click, fill, select and press act on a ref and return only what changed on the page; snapshot returns the whole page, or with ref only that element's part. wait waits for text to appear. console returns the page's console messages and errors, screenshot shows you the visible page, or with ref one element, as an image and saves it; width and theme set how wide the page is and whether it is light or dark, and stay set, back goes back, close closes the browser. To read or use a page, snapshots are enough and far cheaper. To judge how a page looks, only a screenshot will do: whenever you build or change UI, take them, at a desktop and a phone width.")
+
+func Description() prompt.Text { return description.Text() }
+
 // Tool is the browser tool.
 func (b *Browser) Tool() toolloop.Tool {
 	return toolloop.Tool{
 		ToolSpec: llm.ToolSpec{
-			Name: Name,
-			Description: "Use a headless web browser. open loads a URL (http or https, such as the app you are building on localhost) and returns the page " +
-				"as an accessibility snapshot, in which each element you can act on has a ref such as e12. click, fill, select and press act on a ref and " +
-				"return only what changed on the page; snapshot returns the whole page, or with ref only that element's part. wait waits for text to " +
-				"appear. console returns the page's console messages and errors, screenshot shows you the visible page, or with ref one element, as an image and saves it; width and theme set how wide the page is and whether it is light or dark, and stay set, back goes back, close " +
-				"closes the browser. To read or use a page, snapshots are enough and far cheaper. To judge how a page looks, only a screenshot will do: whenever you build or change UI, take them, at a desktop and a phone width.",
+			Name:        Name,
+			Description: Description().String(),
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 				`"action":{"type":"string","enum":["open","snapshot","click","fill","select","press","wait","back","console","screenshot","close"]},` +
 				`"url":{"type":"string","description":"open: the URL"},` +
