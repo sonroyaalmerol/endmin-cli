@@ -8,4 +8,4 @@ func init() {
 }
 
 // Introduction tells a technician what the target is.
-var Introduction = prompt.New("tools/cloudflare/introduction", `Target {{lit "cloudflare"}}: the user's Cloudflare account, through its API. Read it with the {{tool "cloudflare"}} tool; it is no host, so {{tool "ops_exec"}} and {{tool "ops_manual"}} do not work on it.`)
+var Introduction = prompt.New("tools/cloudflare/introduction", `Target {{lit "cloudflare"}}: the user's Cloudflare account, through its API. Read it with the {{tool "cloudflare"}} tool; it is no host, so {{tool "ops_manual"}} does not work on it and {{tool "ops_exec"}} only changes it, with why and check.`)

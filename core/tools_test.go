@@ -2,11 +2,10 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,14 +16,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/cloudflare"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
@@ -391,11 +397,11 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 	}
 	host.setEntries(nil)
 	pathArgs := map[string]any{"path": filepath.Join(host.opts.AgentDir, "workflows", "workflow-store.db")}
-	if text, isErr := call(toolloop.ReadFileToolName, pathArgs); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "workflow_read") {
+	if text, isErr := call(toolloop.ReadFileToolName, pathArgs); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) {
 		t.Fatalf("read inside the workflow dir = %q (error %v)", text, isErr)
 	}
 	pathArgs["path"] = filepath.Join(host.opts.AgentDir, "runs", "run.json")
-	if text, isErr := call(toolloop.ReadFileToolName, pathArgs); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || strings.Contains(text, "workflow_read") {
+	if text, isErr := call(toolloop.ReadFileToolName, pathArgs); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) {
 		t.Fatalf("read inside the agent dir outside workflows = %q (error %v)", text, isErr)
 	}
 	if text, isErr := call(toolloop.WriteToolName, map[string]any{"path": "written.txt", "content": "hi"}); isErr {
@@ -436,16 +442,45 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 	if text, isErr := call(toolloop.EditFileToolName, map[string]any{"path": "main.go", "old": "a", "new": "b"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("edit in research = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(toolloop.BashToolName, map[string]any{"command": "true"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
-		t.Fatalf("bash in research = %q (error %v)", text, isErr)
+	if text, isErr := call(toolloop.RunProgramToolName, map[string]any{"argv": []string{"true"}}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
+		t.Fatalf("run_program in research = %q (error %v)", text, isErr)
 	}
 	inRun(t, host, workflow.StageExecute)
-	if text, isErr := call(toolloop.BashToolName, map[string]any{"command": "printf bridge"}); isErr || !strings.Contains(text, "bridge") {
-		t.Fatalf("bash in execute = %q (error %v)", text, isErr)
+	if text, isErr := call(toolloop.RunProgramToolName, map[string]any{"argv": []string{"printf", "bridge"}}); isErr || !strings.Contains(text, "bridge") {
+		t.Fatalf("run_program in execute = %q (error %v)", text, isErr)
 	}
 	// The primary model writes the run's notes; workers write the code.
 	if text, isErr := call(toolloop.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, workflow.ErrExecuteDirectWrite) {
 		t.Fatalf("write in execute = %q (error %v)", text, isErr)
+	}
+}
+
+func TestProgramsRunInAnAddDirNamedByCwdWithoutAsking(t *testing.T) {
+	extra := t.TempDir()
+	f := newFixture(t, func(opts *Options) { opts.AddDirs = []string{extra} })
+	asked := denyOutside(f.host)
+	relative, err := filepath.Rel(f.host.Cwd(), extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{toolloop.RunProgramToolName, map[string]any{"argv": []string{"pwd"}, "cwd": extra}},
+		{toolloop.RunProgramToolName, map[string]any{"argv": []string{"pwd"}, "cwd": relative}},
+		{toolloop.BackgroundToolName, map[string]any{"action": "start", "argv": []string{"pwd"}, "cwd": extra, "until": "never printed"}},
+	} {
+		result, err := callBridgeTool(t, f.host, call.tool, call.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.IsError || !strings.Contains(result.Text, filepath.Base(extra)) {
+			t.Errorf("%s with %v = %q (error %v), want it to run in the add dir", call.tool, call.args, result.Text, result.IsError)
+		}
+	}
+	if len(*asked) > 0 {
+		t.Errorf("asked about %q, want an add dir to need no approval", *asked)
 	}
 }
 
@@ -473,18 +508,18 @@ func TestBridgeShellGuardMode(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			result, err := callBridgeTool(t, f.host, toolloop.BashToolName, map[string]any{"command": "cat main.go"})
+			result, err := callBridgeTool(t, f.host, toolloop.RunProgramToolName, map[string]any{"argv": []string{"cat", "main.go"}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if result.IsError != tc.isErr {
-				t.Fatalf("bash error = %v, text = %q", result.IsError, result.Text)
+				t.Fatalf("run_program error = %v, text = %q", result.IsError, result.Text)
 			}
 			if tc.isErr && !strings.Contains(result.Text, "[shell-guard]") {
-				t.Fatalf("bash error text = %q", result.Text)
+				t.Fatalf("run_program error text = %q", result.Text)
 			}
 			if !tc.isErr && !strings.Contains(result.Text, tc.output) {
-				t.Fatalf("bash text = %q, want %q", result.Text, tc.output)
+				t.Fatalf("run_program text = %q, want %q", result.Text, tc.output)
 			}
 		})
 	}
@@ -525,7 +560,7 @@ func TestOpsDoesNotOfferToolsItRefuses(t *testing.T) {
 			t.Errorf("ops offers %s, which it refuses", name)
 		}
 	}
-	for _, name := range []string{"change_plan", "secret_request", AskUserToolName} {
+	for _, name := range []string{"ops_exec", "secret_request", AskUserToolName} {
 		if !slices.Contains(names, name) {
 			t.Errorf("ops does not offer %s; it has %v", name, names)
 		}
@@ -585,8 +620,11 @@ func TestACommandOfTheModelInExecuteChangesNothing(t *testing.T) {
 	if err := os.WriteFile(file, []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(host.Cwd(), "change.sh"), []byte("printf 'package other\\n' > main.go && printf x > new.txt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	inRun(t, host, workflow.StageExecute)
-	result, err := callBridgeTool(t, host, toolloop.BashToolName, map[string]any{"command": "printf 'package other\\n' > main.go && printf x > new.txt"})
+	result, err := callBridgeTool(t, host, toolloop.RunProgramToolName, map[string]any{"argv": []string{"sh", "./change.sh"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -813,6 +851,33 @@ func TestToolSpecBytes(t *testing.T) {
 		t.Fatalf("ops worker offers %d tools in %d bytes", len(workerTools), size)
 	}
 	t.Logf("ops worker: %d tools, %d bytes", len(workerTools), size)
+	hidden := append(gitops.Names(), backups.Name, cloudflare.Name)
+	requireDeferred(t, "ops lead", leadTools["ops lead"], hidden)
+	requireDeferred(t, "ops worker", workerTools, hidden)
+}
+
+func requireDeferred(t *testing.T, who string, offered []mcp.Tool, hidden []string) {
+	t.Helper()
+	byName := map[string]mcp.Tool{}
+	for _, tool := range offered {
+		byName[tool.Name] = tool
+	}
+	for _, name := range []string{mcp.LoadToolName, mcp.RunToolName} {
+		if _, ok := byName[name]; !ok {
+			t.Fatalf("%s is not offered %s, want it to reach the deferred tools", who, name)
+		}
+	}
+	description := byName[mcp.LoadToolName].Description
+	_, list, _ := strings.Cut(description, "The tools: ")
+	loadable := strings.Split(strings.TrimSuffix(list, "."), ", ")
+	for _, name := range hidden {
+		if _, ok := byName[name]; ok {
+			t.Errorf("%s is offered %s directly, want it deferred so its schema is not sent", who, name)
+		}
+		if !slices.Contains(loadable, name) {
+			t.Errorf("%s cannot load %s, want load_tool to name it: %q", who, name, description)
+		}
+	}
 }
 
 func executeOpsWorker(t *testing.T, guide *guidance.Guide, agentLoop func(context.Context, string, *toolloop.Loop) (spec.StageOutput, error)) {
@@ -834,3 +899,115 @@ func executeOpsWorker(t *testing.T, guide *guidance.Guide, agentLoop func(contex
 }
 
 func opsLead(opts *Options) { opts.WorkflowType = ops.Name }
+
+func logPromptBytes(t *testing.T, mode, text string) {
+	t.Helper()
+	if text == "" {
+		t.Fatalf("%s has an empty system prompt", mode)
+	}
+	t.Logf("%s: %d prompt bytes, sha256 %x", mode, len(text), sha256.Sum256([]byte(text)))
+}
+
+func TestOfferedToolPromptsFollowTheStage(t *testing.T) {
+	const guidance = "Delegate workflow discovery to `discover_worker`"
+	const implementGuidance = "Delegate Execute-stage code changes to `implement_worker`"
+	f := newFixture(t, nil)
+	compose := func(stage int) string {
+		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
+			t.Fatal(err)
+		}
+		return lastSystemPrompt(f)
+	}
+	design := compose(workflow.StageDesign)
+	if strings.Contains(design, guidance) {
+		t.Fatalf("the design prompt carries the discover_worker guidance, but design does not offer discover_worker")
+	}
+	plan := compose(workflow.StagePlan)
+	if strings.Contains(plan, guidance) {
+		t.Fatalf("the plan prompt carries the discover_worker guidance, but plan does not offer discover_worker")
+	}
+	if strings.Contains(plan, implementGuidance) {
+		t.Fatalf("the plan prompt carries the implement_worker guidance, but plan does not offer implement_worker")
+	}
+	execute := compose(workflow.StageExecute)
+	if !strings.Contains(execute, guidance) || !strings.Contains(execute, implementGuidance) {
+		t.Fatalf("the execute prompt lacks the discover_worker or implement_worker guidance after a plan session: the offered tools' prompts do not reach the model")
+	}
+	if again := compose(workflow.StageExecute); again != execute {
+		t.Fatalf("the execute prompt changes between sessions, so the prompt cache misses: first %d bytes, second %d bytes", len(execute), len(again))
+	}
+}
+
+func TestSessionWithoutStagePromptFollowsTheEnabledTools(t *testing.T) {
+	const guidance = "Delegate workflow discovery to `discover_worker`"
+	f := newFixture(t, nil)
+	compose := func(enabled []string) string {
+		f.host.SetActive(enabled)
+		if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{}); err != nil {
+			t.Fatal(err)
+		}
+		return lastSystemPrompt(f)
+	}
+	if on := compose([]string{coding.ToolDiscoverWorkerName}); !strings.Contains(on, guidance) {
+		t.Fatalf("the prompt lacks the discover_worker guidance although discover_worker is enabled")
+	}
+	if off := compose(nil); strings.Contains(off, guidance) {
+		t.Fatalf("the prompt carries the discover_worker guidance although discover_worker is disabled")
+	}
+}
+
+func TestBorrowedToolPromptReachesAStage(t *testing.T) {
+	const lentPrompt = "Lent tool guidance for the model."
+	f := newFixture(t, nil)
+	lent := adapter.Lending{Tool: func(adapter.Deps) adapter.Tool {
+		return adapter.Tool{Spec: adapter.ToolSpec{Name: "lent", Prompt: prompt.Content(lentPrompt)}}
+	}}
+	typ := routing.Borrowing(adapter.Type{
+		Name:     "plain",
+		Describe: func(spec.ModelConfig) adapter.Description { return adapter.Description{} },
+		New:      func(adapter.Deps) (adapter.Driver, error) { return &strictDriver{}, nil },
+	}, []adapter.Lending{lent})
+	driver, err := typ.New(adapter.Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.host.driver.Swap(typ, typ.Prompt, driver, nil, nil)
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageDesign)); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastSystemPrompt(f); strings.Count(got, lentPrompt) != 1 {
+		t.Fatalf("the design prompt carries the borrowed tool's prompt %d times, want once: the model is told when to call it; got %q", strings.Count(got, lentPrompt), got)
+	}
+}
+
+func TestPromptBytes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if got, err := os.UserHomeDir(); err != nil || got != home {
+		t.Fatalf("home directory = %q (error %v), want the test home %q, so the prompt bytes do not depend on the machine", got, err, home)
+	}
+	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
+		f := newFixture(t, nil)
+		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
+			t.Fatal(err)
+		}
+		logPromptBytes(t, "coding "+workflow.StageName(stage), lastSystemPrompt(f))
+	}
+	homeHost := newFixture(t, atHome)
+	if _, err := homeHost.host.NewSession(t.Context(), spec.NewSessionSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	logPromptBytes(t, "home", lastSystemPrompt(homeHost))
+	lead := newFixture(t, opsLead)
+	if _, err := lead.host.NewSession(t.Context(), spec.NewSessionSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	logPromptBytes(t, "ops lead", lastSystemPrompt(lead))
+	var workerPrompt string
+	executeOpsWorker(t, lead.host.guide.Guide, func(_ context.Context, _ string, loop *toolloop.Loop) (spec.StageOutput, error) {
+		workerPrompt = loop.SystemPrompt.String()
+		return spec.StageOutput{Outcome: spec.OutcomeDone, Markdown: "ok"}, nil
+	})
+	logPromptBytes(t, "ops worker", workerPrompt)
+}

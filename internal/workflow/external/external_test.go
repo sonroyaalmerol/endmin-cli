@@ -18,40 +18,48 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 const (
-	helperEnv            = "GO_WANT_EXTERNAL_DRIVER_HELPER"
-	helperCrashEnv       = "GO_WANT_EXTERNAL_DRIVER_CRASH"
-	helperMalformedEnv   = "GO_WANT_EXTERNAL_DRIVER_MALFORMED"
-	helperHangEnv        = "GO_WANT_EXTERNAL_DRIVER_HANG"
-	helperCancelPathEnv  = "GO_WANT_EXTERNAL_DRIVER_CANCEL_PATH"
-	helperTraceEnv       = "GO_WANT_EXTERNAL_DRIVER_TRACE_PATH"
-	helperPidEnv         = "GO_WANT_EXTERNAL_DRIVER_PID_PATH"
-	helperNoHooksEnv     = "GO_WANT_EXTERNAL_DRIVER_NO_HOOKS"
-	helperRPCErrorEnv    = "GO_WANT_EXTERNAL_DRIVER_RPC_ERROR"
-	helperStopReadEnv    = "GO_WANT_EXTERNAL_DRIVER_STOP_READING"
-	helperCloseOutEnv    = "GO_WANT_EXTERNAL_DRIVER_CLOSE_STDOUT"
-	helperNoDescribeEnv  = "GO_WANT_EXTERNAL_DRIVER_NO_DESCRIBE"
-	helperFinishEnv      = "GO_WANT_EXTERNAL_DRIVER_FINISH"
-	helperHoldAfterEnv   = "GO_WANT_EXTERNAL_DRIVER_HOLD_AFTER"
-	helperHoldReadyEnv   = "GO_WANT_EXTERNAL_DRIVER_HOLD_READY"
-	helperHoldReleaseEnv = "GO_WANT_EXTERNAL_DRIVER_HOLD_RELEASE"
-	helperExitAfterEnv   = "GO_WANT_EXTERNAL_DRIVER_EXIT_AFTER"
-	helperPadEnv         = "GO_WANT_EXTERNAL_DRIVER_PAD"
-	helperOrphanSpawn    = "GO_WANT_EXTERNAL_DRIVER_ORPHAN_SPAWN"
-	helperOrphanHoldEnv  = "GO_WANT_EXTERNAL_DRIVER_ORPHAN_HOLD"
-	helperProbeEnv       = "GO_WANT_EXTERNAL_DRIVER_PROBE_PATH"
-	helperEnvValueEnv    = "GO_WANT_EXTERNAL_DRIVER_PROBE_VALUE"
-	helperDriverName     = "helper-driver"
-	helperToolName       = "echo"
-	helperEntryName      = "work"
-	helperRunID          = "run-1"
-	helperToolArgsJSON   = `{"x":1}`
-	helperRPCErrorCode   = -32000
-	helperInvalidParams  = -32602
+	helperEnv             = "GO_WANT_EXTERNAL_DRIVER_HELPER"
+	helperCrashEnv        = "GO_WANT_EXTERNAL_DRIVER_CRASH"
+	helperMalformedEnv    = "GO_WANT_EXTERNAL_DRIVER_MALFORMED"
+	helperHangEnv         = "GO_WANT_EXTERNAL_DRIVER_HANG"
+	helperCancelPathEnv   = "GO_WANT_EXTERNAL_DRIVER_CANCEL_PATH"
+	helperTraceEnv        = "GO_WANT_EXTERNAL_DRIVER_TRACE_PATH"
+	helperPidEnv          = "GO_WANT_EXTERNAL_DRIVER_PID_PATH"
+	helperNoHooksEnv      = "GO_WANT_EXTERNAL_DRIVER_NO_HOOKS"
+	helperRPCErrorEnv     = "GO_WANT_EXTERNAL_DRIVER_RPC_ERROR"
+	helperStopReadEnv     = "GO_WANT_EXTERNAL_DRIVER_STOP_READING"
+	helperCloseOutEnv     = "GO_WANT_EXTERNAL_DRIVER_CLOSE_STDOUT"
+	helperNoDescribeEnv   = "GO_WANT_EXTERNAL_DRIVER_NO_DESCRIBE"
+	helperFinishEnv       = "GO_WANT_EXTERNAL_DRIVER_FINISH"
+	helperHoldAfterEnv    = "GO_WANT_EXTERNAL_DRIVER_HOLD_AFTER"
+	helperHoldReadyEnv    = "GO_WANT_EXTERNAL_DRIVER_HOLD_READY"
+	helperHoldReleaseEnv  = "GO_WANT_EXTERNAL_DRIVER_HOLD_RELEASE"
+	helperExitAfterEnv    = "GO_WANT_EXTERNAL_DRIVER_EXIT_AFTER"
+	helperPadEnv          = "GO_WANT_EXTERNAL_DRIVER_PAD"
+	helperOrphanSpawn     = "GO_WANT_EXTERNAL_DRIVER_ORPHAN_SPAWN"
+	helperOrphanHoldEnv   = "GO_WANT_EXTERNAL_DRIVER_ORPHAN_HOLD"
+	helperProbeEnv        = "GO_WANT_EXTERNAL_DRIVER_PROBE_PATH"
+	helperEnvValueEnv     = "GO_WANT_EXTERNAL_DRIVER_PROBE_VALUE"
+	helperDriverName      = "helper-driver"
+	helperToolName        = "echo"
+	helperPromptSnippet   = "Echo snippet for the model."
+	helperPromptGuideline = "Echo guideline for the model."
+	helperEntryName       = "work"
+	helperRunID           = "run-1"
+	helperToolArgsJSON    = `{"x":1}`
+	helperRPCErrorCode    = -32000
+	helperInvalidParams   = -32602
+	helperValueReplyEnv   = "GO_WANT_EXTERNAL_DRIVER_REPLY_VALUE"
+	helperOutcomeEnv      = "GO_WANT_EXTERNAL_DRIVER_REPLY_OUTCOME"
+	helperInputSchema     = `{"type":"object","properties":{"target":{"type":"string"}},"required":["target"]}`
+	helperOutputSchema    = `{"type":"object","properties":{"failures":{"type":"integer"}},"required":["failures"]}`
+	helperOptionalSchema  = `{"type":"object","properties":{"target":{"type":"string"}}}`
 )
 
 var helperEmptyResult = json.RawMessage(`{}`)
@@ -271,7 +279,7 @@ func TestToAdapterTypeMapsManifestFields(t *testing.T) {
 		Description: "Does typed work",
 		Command:     "echo",
 		Entries:     []adapter.Entry{{Name: helperEntryName, Description: "Work"}},
-		Tools:       []adapter.ToolSpec{{Name: helperToolName, Label: "Echo", Description: "Echo", Parameters: json.RawMessage(`{"type":"object"}`)}},
+		Tools:       []toolWire{{Name: helperToolName, Label: "Echo", Description: "Echo", Parameters: json.RawMessage(`{"type":"object"}`)}},
 	}
 	typ := ToAdapterType(m)
 	if typ.Name != "typed-driver" || typ.Title != "Typed Driver" || typ.Description != "Does typed work" {
@@ -296,6 +304,170 @@ func TestToAdapterTypeDefaultsTitleToName(t *testing.T) {
 	typ := ToAdapterType(&Manifest{Name: "plain-driver", Command: "echo"})
 	if typ.Title != "plain-driver" {
 		t.Fatalf("title = %q; want fallback plain-driver", typ.Title)
+	}
+}
+
+func schemaManifest(t *testing.T, input, output string, env map[string]string) *Manifest {
+	t.Helper()
+	m := helperManifest(t, env, "")
+	if input != "" {
+		if err := m.InputSchema.UnmarshalJSON([]byte(input)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if output != "" {
+		if err := m.OutputSchema.UnmarshalJSON([]byte(output)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m
+}
+
+func schemaDriver(t *testing.T, input, output string, env map[string]string) (adapter.Driver, *[]adapter.Finished) {
+	t.Helper()
+	finished := new([]adapter.Finished)
+	drv, err := ToAdapterType(schemaManifest(t, input, output, env)).New(adapter.Deps{Finish: func(f adapter.Finished) { *finished = append(*finished, f) }})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := drv.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return drv, finished
+}
+
+func TestLoadFileReadsSchemas(t *testing.T) {
+	manifests := map[string]string{
+		"s.driver.json": `{"name":"s","command":"echo","input_schema":` + helperInputSchema + `,"output_schema":` + helperOutputSchema + "}",
+		"s.driver.yaml": "name: s\ncommand: echo\ninput_schema: " + helperInputSchema + "\noutput_schema: " + helperOutputSchema + "\n",
+	}
+	for file, text := range manifests {
+		t.Run(file, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), file)
+			writeFile(t, path, text)
+			m, err := LoadFile(path)
+			if err != nil {
+				t.Fatalf("LoadFile: %v; want both schemas accepted", err)
+			}
+			if err := m.InputSchema.Validate([]byte(`{"target":"x"}`)); err != nil {
+				t.Fatalf("input schema: %v; want the declared input_schema", err)
+			}
+			if err := m.OutputSchema.Validate([]byte(`{"failures":1}`)); err != nil {
+				t.Fatalf("output schema: %v; want the declared output_schema", err)
+			}
+		})
+	}
+}
+
+func TestLoadFileRejectsSchemaThatDoesNotCompile(t *testing.T) {
+	manifests := map[string]string{
+		"input.driver.json":  `{"name":"s","command":"echo","input_schema":{"type":"nothing"}}`,
+		"output.driver.json": `{"name":"s","command":"echo","output_schema":{"type":"nothing"}}`,
+		"input.driver.yaml":  "name: s\ncommand: echo\ninput_schema: {type: nothing}\n",
+		"output.driver.yaml": "name: s\ncommand: echo\noutput_schema: {type: nothing}\n",
+	}
+	for file, text := range manifests {
+		t.Run(file, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), file)
+			writeFile(t, path, text)
+			if _, err := LoadFile(path); !errors.Is(err, contract.ErrSchema) {
+				t.Fatalf("LoadFile error = %v; want contract.ErrSchema", err)
+			}
+		})
+	}
+}
+
+func TestToAdapterTypeCarriesManifestSchemas(t *testing.T) {
+	typ := ToAdapterType(schemaManifest(t, helperInputSchema, helperOutputSchema, nil))
+	if got := string(typ.Input.Raw()); got != helperInputSchema {
+		t.Fatalf("Input = %s; want the input_schema", got)
+	}
+	if got := string(typ.Output.Raw()); got != helperOutputSchema {
+		t.Fatalf("Output = %s; want the output_schema", got)
+	}
+}
+
+func TestDriverStartForwardsArgsThatMatchInputSchema(t *testing.T) {
+	drv, finished := schemaDriver(t, helperInputSchema, "", nil)
+	if err := drv.Start(t.Context(), adapter.Brief{Args: json.RawMessage(`{"target":"web1"}`)}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(*finished) != 1 || string((*finished)[0].Value) != `{"target":"web1"}` {
+		t.Fatalf("finished = %+v; want the child to echo the args it got", *finished)
+	}
+}
+
+func TestDriverStartAcceptsAbsentArgsWhenNoFieldIsRequired(t *testing.T) {
+	drv, finished := schemaDriver(t, helperOptionalSchema, "", nil)
+	if err := drv.Start(t.Context(), adapter.Brief{}); err != nil {
+		t.Fatalf("Start: %v; want absent args checked as an empty object", err)
+	}
+	if len(*finished) != 1 {
+		t.Fatalf("finish calls = %d; want 1", len(*finished))
+	}
+}
+
+func TestDriverStartRefusesArgsThatMissARequiredField(t *testing.T) {
+	drv, finished := schemaDriver(t, helperInputSchema, "", nil)
+	err := drv.Start(t.Context(), adapter.Brief{})
+	if !errors.Is(err, contract.ErrValue) || len(*finished) != 0 {
+		t.Fatalf("error = %v, finished = %+v; want contract.ErrValue before the child is called", err, *finished)
+	}
+}
+
+func TestDriverForwardsDoneValueThatMatchesOutputSchema(t *testing.T) {
+	drv, finished := schemaDriver(t, "", helperOutputSchema, map[string]string{helperValueReplyEnv: `{"failures":2}`})
+	if err := drv.Start(t.Context(), adapter.Brief{}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(*finished) != 1 || (*finished)[0].Outcome != adapter.OutcomeDone || string((*finished)[0].Value) != `{"failures":2}` {
+		t.Fatalf("finished = %+v; want done with the value", *finished)
+	}
+}
+
+func TestDriverBlocksDoneValueThatMissesOutputSchema(t *testing.T) {
+	drv, finished := schemaDriver(t, "", helperOutputSchema, map[string]string{helperValueReplyEnv: `{"failures":"two"}`})
+	if err := drv.Start(t.Context(), adapter.Brief{Task: "count"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(*finished) != 1 || (*finished)[0].Outcome != adapter.OutcomeBlocked || (*finished)[0].Value != nil {
+		t.Fatalf("finished = %+v; want blocked without a value", *finished)
+	}
+	if report := (*finished)[0].Report; !strings.HasPrefix(report, "started:count") || !strings.Contains(report, "/failures") {
+		t.Fatalf("report = %q; want the child's report and the failing path", report)
+	}
+}
+
+func TestDriverAcceptsDoneWithoutValueWhenNoFieldIsRequired(t *testing.T) {
+	drv, finished := schemaDriver(t, "", helperOptionalSchema, nil)
+	if err := drv.Start(t.Context(), adapter.Brief{}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(*finished) != 1 || (*finished)[0].Outcome != adapter.OutcomeDone {
+		t.Fatalf("finished = %+v; want an absent value checked as an empty object", *finished)
+	}
+}
+
+func TestDriverLeavesBlockedOutcomeUnchecked(t *testing.T) {
+	drv, finished := schemaDriver(t, "", helperOutputSchema, map[string]string{helperOutcomeEnv: string(adapter.OutcomeBlocked)})
+	if err := drv.Start(t.Context(), adapter.Brief{Task: "count"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(*finished) != 1 || (*finished)[0].Report != "started:count" {
+		t.Fatalf("finished = %+v; want the child's report with no schema error", *finished)
+	}
+}
+
+func TestDriverResumeForwardsResultValue(t *testing.T) {
+	drv, finished := schemaDriver(t, "", "", nil)
+	err := drv.Resume(t.Context(), adapter.Return{Result: &adapter.Finished{Value: json.RawMessage(`{"failures":3}`)}})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if len(*finished) != 1 || string((*finished)[0].Value) != `{"failures":3}` {
+		t.Fatalf("finished = %+v; want the result value the child got", *finished)
 	}
 }
 
@@ -410,6 +582,36 @@ func TestDriverDescribeReturnsChildDescription(t *testing.T) {
 	}
 	if len(desc.Commands) != 1 || desc.Commands[0].Name != "ping" {
 		t.Fatalf("described commands = %+v; want one ping command", desc.Commands)
+	}
+}
+
+func TestDriverDescribeMapsToolPromptToItsSpec(t *testing.T) {
+	drv := newHelperDriver(t, nil, "", adapter.Deps{})
+	desc := drv.Describe()
+	if len(desc.Tools) != 1 {
+		t.Fatalf("described tools = %+v; want one echo tool", desc.Tools)
+	}
+	want := helperPromptSnippet + "\n" + helperPromptGuideline
+	if got := desc.Tools[0].Prompt.String(); got != want {
+		t.Fatalf("described tool prompt = %q; want %q from promptSnippet and promptGuidelines", got, want)
+	}
+}
+
+func TestToAdapterTypeMapsToolPromptToItsSpec(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "prompted-driver.driver.json")
+	writeFile(t, path, fmt.Sprintf(`{"name":"prompted-driver","command":"echo","entries":[{"name":%q,"description":"Work"}],"tools":[{"name":%q,"promptSnippet":%q,"promptGuidelines":[%q]}]}`, helperEntryName, helperToolName, helperPromptSnippet, helperPromptGuideline))
+	m, err := LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	typ := ToAdapterType(m)
+	desc := typ.Describe(corespec.ModelConfig{})
+	if len(desc.Tools) != 1 {
+		t.Fatalf("described tools = %+v; want one echo tool", desc.Tools)
+	}
+	want := helperPromptSnippet + "\n" + helperPromptGuideline
+	if got := desc.Tools[0].Prompt.String(); got != want {
+		t.Fatalf("manifest tool prompt = %q; want %q from promptSnippet and promptGuidelines", got, want)
 	}
 }
 
@@ -627,7 +829,7 @@ func TestDriverPropagatesRPCError(t *testing.T) {
 
 func TestDriverDescribeFallsBackToManifestTools(t *testing.T) {
 	m := helperManifest(t, map[string]string{helperNoDescribeEnv: "1"}, "")
-	m.Tools = []adapter.ToolSpec{{Name: "manifest-tool", Label: "Manifest", Parameters: json.RawMessage(`{"type":"object"}`)}}
+	m.Tools = []toolWire{{Name: "manifest-tool", Label: "Manifest", Parameters: json.RawMessage(`{"type":"object"}`)}}
 	if err := Validate(m); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
@@ -1120,12 +1322,8 @@ func writeHelperEncoded(id json.RawMessage, value json.RawMessage, err error) {
 func handleHelperMethod(req helperRequest) {
 	switch req.Method {
 	case methodDescribe:
-		desc := adapter.Description{
-			Tools:    []adapter.ToolSpec{{Name: helperToolName, Label: "Echo", Description: "Echo arguments", Parameters: json.RawMessage(`{"type":"object"}`)}},
-			Commands: []adapter.CommandSpec{{Name: "ping", Description: "Ping"}},
-		}
-		encoded, err := json.Marshal(desc)
-		writeHelperEncoded(req.ID, encoded, err)
+		describe := fmt.Sprintf(`{"tools":[{"name":%q,"label":"Echo","description":"Echo arguments","promptSnippet":%q,"promptGuidelines":[%q],"parameters":{"type":"object"}}],"commands":[{"name":"ping","description":"Ping"}]}`, helperToolName, helperPromptSnippet, helperPromptGuideline)
+		writeHelperReply(req.ID, json.RawMessage(describe), nil)
 	case methodStart:
 		var params briefPayload
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -1137,7 +1335,14 @@ func handleHelperMethod(req helperRequest) {
 			RunID:       helperRunID,
 			Outcome:     adapter.OutcomeDone,
 			Report:      "started:" + params.Task,
+			Value:       params.Args,
 		}}
+		if value := os.Getenv(helperValueReplyEnv); value != "" {
+			result.Finished.Value = json.RawMessage(value)
+		}
+		if outcome := os.Getenv(helperOutcomeEnv); outcome != "" {
+			result.Finished.Outcome = adapter.Outcome(outcome)
+		}
 		encoded, err := json.Marshal(result)
 		writeHelperEncoded(req.ID, encoded, err)
 	case methodSuspend:
@@ -1161,6 +1366,9 @@ func handleHelperMethod(req helperRequest) {
 			Outcome:     adapter.OutcomeDone,
 			Report:      "resumed:" + params.Checkpoint,
 		}}
+		if params.Result != nil {
+			result.Finished.Value = params.Result.Value
+		}
 		encoded, err := json.Marshal(result)
 		writeHelperEncoded(req.ID, encoded, err)
 	case methodExecute:

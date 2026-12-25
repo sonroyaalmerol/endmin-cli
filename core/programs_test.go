@@ -133,7 +133,7 @@ func TestInstallationFailureUsesTechnicianAdviceOnce(t *testing.T) {
 			t.Errorf("expected the installer failure and technician model, got %s, %v", body, err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if _, err := io.WriteString(w, testkit.LLMSubmit("## Findings\nPackage mirror unreachable.\n\n## Changes\nNone.\n\n## Next\nCheck mirror connectivity.\n", "done")); err != nil {
+		if _, err := io.WriteString(w, testkit.LLMSubmitValue("## Findings\nPackage mirror unreachable.\n\n## Changes\nNone.\n", "done", `{"next":["Check mirror connectivity."]}`)); err != nil {
 			t.Error(err)
 		}
 	}))

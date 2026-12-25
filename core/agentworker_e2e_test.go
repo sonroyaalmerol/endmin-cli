@@ -86,7 +86,7 @@ func TestAgyWorkerHasOnlyTheHarnessTools(t *testing.T) {
 // on this machine that changes nothing.
 func TestAgyTechnicianWorksThroughTheOpsTools(t *testing.T) {
 	h := liveHost(t, testkit.GitRepo(t), spec.ModelConfig{Roles: map[spec.Role][]string{spec.LinuxTechnician: {"antigravity/gemini-4-neon-medium"}}})
-	driver, err := h.newDriver(ops.Type())
+	driver, err := h.newDriver(ops.Type(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,7 +28,7 @@ func TestToolKind(t *testing.T) {
 		"edit":             acp.ToolKindEdit,
 		"write":            acp.ToolKindEdit,
 		"apply_patch":      acp.ToolKindEdit,
-		"bash":             acp.ToolKindExecute,
+		"run_program":      acp.ToolKindExecute,
 		"web_fetch":        acp.ToolKindFetch,
 		"web_search":       acp.ToolKindSearch,
 		"unknown_tool":     acp.ToolKindOther,

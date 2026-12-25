@@ -48,6 +48,10 @@ tools:
 | `entries` | Start points: `name` and `description`. Names must be non-empty and unique. The first entry is the default. |
 | `timeout` | Per-request JSON-RPC timeout. Defaults to `30s`, must be positive and at most `5m`. |
 | `tools` | Tools the driver exposes: `name`, `label`, `description`, `promptSnippet`, `promptGuidelines`, `parameters` as a JSON Schema object, `executionMode` (`parallel` or `sequential`), `readOnly` and `defaultActive` booleans. Names must be non-empty and unique. `parameters` must be valid JSON. |
+| `input_schema` | Optional JSON Schema for the `args` of a brief. `driver/start` fails without reaching the driver when `args` do not match. Absent `args` are checked as `{}`. |
+| `output_schema` | Optional JSON Schema for the `value` of a `done` result. A `value` that does not match turns the outcome into `blocked`, adds the failing path to `report`, and drops the `value`. An absent `value` is checked as `{}`. |
+
+A manifest with a schema that does not compile fails to load.
 
 Unknown fields and extra documents are rejected. YAML manifests are converted to JSON before decoding, so field names follow the JSON tags.
 
@@ -76,8 +80,8 @@ A missing method (`-32601`) is treated as absent for `driver/runCommand`, `drive
 
 ### Payloads
 
-- brief: `{task, entry, context, from, prior, project}`. `prior` is a finished payload.
-- finished: `{workflow, runId, outcome, report, changed}`. `outcome` is `done`, `blocked` or `stopped`. `changed` lists project-relative paths.
+- brief: `{task, entry, context, from, prior, project, args}`. `prior` is a finished payload. `args` is the JSON value that `input_schema` describes.
+- finished: `{workflow, runId, outcome, report, changed, value}`. `value` is the JSON value that `output_schema` describes. `outcome` is `done`, `blocked` or `stopped`. `changed` lists project-relative paths.
 - call: `{workflow, why, brief}`.
 - return: `{workflow, runId, brief, checkpoint, conversation, call, result, interrupted}`. `call` and `result` are optional.
 - `block` on `driver/onToolCall`: `{block, reason}`. A block stops the tool call.

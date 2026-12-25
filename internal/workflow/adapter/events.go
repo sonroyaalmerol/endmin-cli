@@ -6,6 +6,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 // The events the host sends a Driver, and what the Driver answers.
@@ -81,15 +82,15 @@ const (
 )
 
 type ToolSpec struct {
-	Name             string          `json:"name"`
-	Label            string          `json:"label"`
-	Description      string          `json:"description"`
-	PromptSnippet    string          `json:"promptSnippet,omitempty"`
-	PromptGuidelines []string        `json:"promptGuidelines,omitempty"`
-	Parameters       json.RawMessage `json:"parameters"`
-	ExecutionMode    string          `json:"executionMode,omitempty"`
-	ReadOnly         *bool           `json:"readOnly,omitempty"`
-	DefaultActive    *bool           `json:"defaultActive,omitempty"`
+	Name          string          `json:"name"`
+	Label         string          `json:"label"`
+	Description   string          `json:"description"`
+	Parameters    json.RawMessage `json:"parameters"`
+	ExecutionMode string          `json:"executionMode,omitempty"`
+	ReadOnly      *bool           `json:"readOnly,omitempty"`
+	DefaultActive *bool           `json:"defaultActive,omitempty"`
+	Prompt        prompt.Text     `json:"-"`
+	Deferred      bool            `json:"deferred,omitempty"`
 }
 
 func (t ToolSpec) OnlyReads() bool {

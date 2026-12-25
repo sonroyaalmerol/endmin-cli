@@ -157,30 +157,25 @@ func TestShellGuardModes(t *testing.T) {
 	}
 }
 
-func bashToolFor(t *testing.T, root, mode string) toolloop.Tool {
+func programToolFor(t *testing.T, root, mode string) toolloop.Tool {
 	t.Helper()
 	tools, err := toolloop.WorkspaceTools(root, toolloop.WithShellGuard(mode))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tool := range tools {
-		if tool.Name == toolloop.BashToolName {
+		if tool.Name == toolloop.RunProgramToolName {
 			return tool
 		}
 	}
-	t.Fatal("bash is not registered")
+	t.Fatal("run_program is not registered")
 	return toolloop.Tool{}
 }
 
 func TestShellGuardStrictDoesNotStartTheProcess(t *testing.T) {
 	root := t.TempDir()
-	tool := bashToolFor(t, root, guard.Strict)
-	command := "cat > marker <<'EOF'\nhidden\nEOF"
-	args, err := json.Marshal(map[string]string{"command": command})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = tool.Run(context.Background(), args)
+	tool := programToolFor(t, root, guard.Strict)
+	_, err := tool.Run(context.Background(), json.RawMessage(`{"argv":["tee","marker"],"stdin":"hidden"}`))
 	if err == nil || !strings.Contains(err.Error(), "[shell-guard]") {
 		t.Fatalf("strict error = %v", err)
 	}
@@ -194,16 +189,16 @@ func TestShellGuardWarnPrependsNotices(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tool := bashToolFor(t, root, guard.Warn)
-	out, err := tool.Run(context.Background(), json.RawMessage(`{"command":"cat a.txt"}`))
+	tool := programToolFor(t, root, guard.Warn)
+	out, err := tool.Run(context.Background(), json.RawMessage(`{"argv":["cat","a.txt"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(out, "[shell-guard]") || !strings.Contains(out, "alpha") || !strings.Contains(out, "exit code: 0") {
 		t.Fatalf("warn output = %q", out)
 	}
-	off := bashToolFor(t, root, guard.Off)
-	out, err = off.Run(context.Background(), json.RawMessage(`{"command":"cat a.txt"}`))
+	off := programToolFor(t, root, guard.Off)
+	out, err = off.Run(context.Background(), json.RawMessage(`{"argv":["cat","a.txt"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,13 +207,13 @@ func TestShellGuardWarnPrependsNotices(t *testing.T) {
 	}
 }
 
-func TestLoopDoesNotAskTheGateForDeniedBash(t *testing.T) {
+func TestLoopDoesNotAskTheGateForADeniedProgram(t *testing.T) {
 	workspace := t.TempDir()
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
-			return toolReply("call_0", toolloop.BashToolName, `{"command":"cat > marker <<'EOF'\nhidden\nEOF"}`)
+			return toolReply("call_0", toolloop.RunProgramToolName, `{"argv":["tee","marker"],"stdin":"hidden"}`)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	gated := 0
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
@@ -324,7 +319,7 @@ func TestShellGuardRunScriptNoticeNamesWorkspaceLimit(t *testing.T) {
 	if len(notices) != 1 || !strings.Contains(notices[0], "use run_script instead") {
 		t.Fatalf("notices = %v, want a run_script notice", notices)
 	}
-	if !strings.Contains(notices[0], "read only paths inside the workspace") {
+	if !strings.Contains(notices[0], "name other directories in roots") {
 		t.Fatalf("notice = %q, want the workspace read limit", notices[0])
 	}
 }

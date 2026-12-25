@@ -86,7 +86,7 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 		t.Fatalf("marker = %+v, want Execute", marker)
 	}
 	e.expectStatus("Endmin " + id + ": Execute")
-	e.expectActive("read", "bash", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
+	e.expectActive("read", "run_program", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
 	must(t, os.WriteFile(filepath.Join(e.project, "changed.go"), []byte("package retry\n"), 0o600))
 	_, err = e.execute("workflow_handoff", `{"markdown":"# Executed","outcome":"done"}`)
 	expectError(t, err, workflow.ErrExecuteNeedsImplement)
@@ -118,7 +118,7 @@ func TestGuardrails_WorkflowHandoffFinishAndFollowUp(t *testing.T) {
 	e.expectNotify("info", "Workflow complete: "+e.store.ArtifactPath(id, 3))
 	_, err := e.execute("workflow_control", `{"action":"pause"}`)
 	expectError(t, err, "No active workflow stage here. For new work use workflow_start.")
-	e.expectActive("read", "bash", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
+	e.expectActive("read", "run_program", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
 
 	e.fake.SetIdle(true)
 	must(t, e.engine.RunCommand(e.ctx, "workflow", "Fix the remaining flaky test"))
@@ -229,7 +229,7 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	}
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Execute")
-	e.expectActive("read", "bash", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
+	e.expectActive("read", "run_program", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
 	must(t, os.WriteFile(filepath.Join(e.project, "progress.go"), []byte("package progress\n"), 0o600))
 	_, err = e.store.WriteNote(id, "touched.txt", "progress.go\n")
 	must(t, err)
@@ -420,16 +420,16 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 		t.Fatalf("state after stop = %+v", st)
 	}
 	e.expectStatus("Endmin " + id + ": closed; chat freely")
-	e.expectActive("read", "bash", "edit", "write", "discover_worker", "implement_worker")
+	e.expectActive("read", "run_program", "edit", "write", "discover_worker", "implement_worker")
 	_, err = e.execute("workflow_control", `{"action":"pause"}`)
 	expectError(t, err, "No active workflow stage here. For new work use workflow_start.")
-	blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "ls"}})
+	blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "run_program", Input: map[string]any{"argv": []string{"ls"}}})
 	if blk != nil || mutated != nil {
 		t.Fatalf("gating must stop once the stage is closed: %+v %v", blk, mutated)
 	}
 	e.engine.OnSessionStart(e.ctx)
 	e.expectStatus("Endmin " + id + ": closed; chat freely")
-	e.expectActive("read", "bash", "edit", "write", "discover_worker", "implement_worker")
+	e.expectActive("read", "run_program", "edit", "write", "discover_worker", "implement_worker")
 }
 
 func TestGuardrails_ToolCallGating(t *testing.T) {
@@ -458,18 +458,18 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	}
 
 	expectPass("read", map[string]any{"path": "retry.go"})
-	expectBlock("read", map[string]any{"path": researchFile}, workflow.ErrNativeVirtual)
-	expectBlock("read", map[string]any{"path": "@" + researchFile}, workflow.ErrNativeVirtual)
-	expectBlock("read", map[string]any{"path": e.store.ContractPath(0)}, workflow.ErrNativeVirtual)
+	expectPass("read", map[string]any{"path": researchFile})
+	expectPass("read", map[string]any{"path": "@" + researchFile})
+	expectPass("read", map[string]any{"path": e.store.ContractPath(0)})
+	expectPass("read", map[string]any{"path": runDir})
 	expectBlock("read", map[string]any{"path": filepath.Join(e.project, ".git", "config")}, workflow.ErrReadResearchBlocked)
-	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrNativeVirtual)
+	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrReadRunBookkeeping)
 	outsideDir := t.TempDir()
 	outsideFile := filepath.Join(outsideDir, "notes.md")
 	must(t, os.WriteFile(outsideFile, []byte("notes\n"), 0o600))
 	expectPass("read", map[string]any{"path": outsideFile})
-	expectPass("web_enable", map[string]any{})
 	expectPass("web_search", map[string]any{"query": "go 1.26 release notes"})
-	expectPass("ollama_web_fetch", map[string]any{"url": "https://example.com"})
+	expectPass("fetch_content", map[string]any{"url": "https://example.com"})
 	expectPass("grep", map[string]any{"path": outsideDir})
 	expectPass("find", map[string]any{"path": outsideDir})
 	expectPass("ls", map[string]any{"path": outsideDir})
@@ -477,7 +477,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectBlock("find", map[string]any{"path": filepath.Dir(e.project)}, workflow.ErrListResearchBlocked)
 	expectPass("ls", map[string]any{})
 	expectBlock("grep", map[string]any{"path": 5}, workflow.ErrPreExecuteToolBlocked)
-	expectBlock("bash", map[string]any{"command": "ls"}, workflow.ErrPreExecuteToolBlocked)
+	expectBlock("run_program", map[string]any{"argv": []string{"ls"}}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("edit", map[string]any{"path": "retry.go"}, workflow.ErrPreExecuteToolBlocked)
 	expectPass("workflow_handoff", map[string]any{"markdown": "x"})
 	expectPass("workflow_control", map[string]any{"action": "pause"})
@@ -499,9 +499,9 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	e.beginStage()
 	expectPass("read", map[string]any{"path": "retry.go"})
 	expectPass("read", map[string]any{"path": filepath.Join(e.project, "retry.go")})
-	expectBlock("read", map[string]any{"path": researchFile}, workflow.ErrNativeVirtual)
+	expectPass("read", map[string]any{"path": researchFile})
 	expectBlock("read", map[string]any{"path": ".git/config"}, workflow.ErrReadStageBlocked)
-	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrNativeVirtual)
+	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrReadRunBookkeeping)
 	expectBlock("read", map[string]any{"path": filepath.Join(e.agentDir, "auth.json")}, workflow.ErrReadNotExist)
 	expectBlock("read", map[string]any{"path": 5}, workflow.ErrPreExecuteToolBlocked)
 	// A read without a path is about the project.
@@ -527,6 +527,8 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	}
 	expectBlock("edit", map[string]any{"path": filepath.Join(runDir, "04_execute", "output", "execution.md")}, workflow.ErrNativeVirtual)
 	expectBlock("write", map[string]any{"path": "@" + researchFile}, workflow.ErrNativeVirtual)
+	expectPass("read", map[string]any{"path": researchFile})
+	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrReadRunBookkeeping)
 	expectBlock("edit", map[string]any{"path": filepath.Join(e.project, "retry.go")}, workflow.ErrExecuteDirectWrite)
 	expectBlock("edit", map[string]any{"path": "../escape.go"}, workflow.ErrExecuteDirectWrite)
 	expectBlock("edit", map[string]any{}, workflow.ErrExecuteDirectWrite)
@@ -541,7 +543,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	if blk != nil || !equalJSON(mutated, map[string]any{"prompt": "Audit", "model": "zai/glm-5.3-flash"}) {
 		t.Fatalf("execute exploration with a worker model = %+v %v", blk, mutated)
 	}
-	expectPass("bash", map[string]any{"command": "go test ./..."})
+	expectPass("run_program", map[string]any{"argv": []string{"go", "test", "./..."}})
 	expectPass("read", map[string]any{"path": "retry.go"})
 	expectPass("read", map[string]any{"path": ".git/config"})
 }
@@ -2172,6 +2174,32 @@ func TestGuardrails_RunHandsBackWhenItEnds(t *testing.T) {
 		e.nextAuto()
 		if len(e.finished) != 1 || e.finished[0].RunID != id || e.finished[0].Outcome != adapter.OutcomeDone || !strings.Contains(e.finished[0].Report, "Nothing to change.") {
 			t.Fatalf("finished = %+v", e.finished)
+		}
+		if got := string(e.finished[0].Value); got != `{"remaining":[]}` {
+			t.Fatalf("finished value = %s; want the remaining list the handoff gives, empty here", got)
+		}
+	})
+	t.Run("the value and the checks of the latest check run", func(t *testing.T) {
+		testkit.RequireGit(t)
+		e := newEnv(t)
+		initGoProject(t, e.project)
+		id := executeDone(t, e)
+		if res, err := e.execute("workflow_check", `{"scope":"all"}`); err != nil || res.IsError {
+			t.Fatalf("workflow_check = %+v, %v", res, err)
+		}
+		handoff := e.handoffWithCommits("- retry the push", "- test: retry the push | retry_test.go")
+		if handoff.IsError {
+			t.Fatalf("handoff = %+v", handoff)
+		}
+		e.nextAuto()
+		if len(e.finished) != 1 || e.finished[0].RunID != id {
+			t.Fatalf("finished = %+v", e.finished)
+		}
+		if got := string(e.finished[0].Value); got != `{"remaining":["retry the push"]}` {
+			t.Fatalf("finished value = %s; want the remaining risk as a list", got)
+		}
+		if got := e.finished[0].Checks; len(got) != 3 || got[2].Command != "go test -json -count=1 ./..." || !got[2].Passed {
+			t.Fatalf("finished checks = %+v; want the build, vet and test runs of the latest check, the test run passing", got)
 		}
 	})
 	t.Run("stopped", func(t *testing.T) {

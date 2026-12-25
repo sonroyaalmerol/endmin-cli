@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,14 +26,16 @@ const opsPrompt = "You run the ops workflow."
 // opsDriver is a second workflow type for the tests of home. It records
 // the prompts it is given and handles them itself, so no agent turn runs.
 type opsDriver struct {
-	mu       sync.Mutex
-	inputs   []string
-	started  int
-	briefs   []adapter.Brief
-	stopped  int
-	calls    []adapter.Call
-	returns  []adapter.Return
-	startErr error
+	mu         sync.Mutex
+	inputs     []string
+	started    int
+	briefs     []adapter.Brief
+	stopped    int
+	calls      []adapter.Call
+	returns    []adapter.Return
+	startErr   error
+	suspendErr error
+	finish     func(adapter.Finished)
 }
 
 func (d *opsDriver) OnToolCall(context.Context, adapter.ToolCallEvent) (*adapter.Block, map[string]any) {
@@ -66,6 +69,9 @@ func (d *opsDriver) Suspend(_ context.Context, call adapter.Call) (string, error
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls = append(d.calls, call)
+	if d.suspendErr != nil {
+		return "", d.suspendErr
+	}
 	return "ops checkpoint", nil
 }
 func (d *opsDriver) Resume(_ context.Context, ret adapter.Return) error {
@@ -84,6 +90,7 @@ func (d *opsDriver) Changed(context.Context, adapter.ToolCallEvent, []string) ([
 	return nil, ""
 }
 func (d *opsDriver) ContainsVirtual(string) bool        { return false }
+func (d *opsDriver) RunFiles() (string, fs.FS)          { return "", nil }
 func (d *opsDriver) ReadVirtual(string) ([]byte, error) { return nil, nil }
 func (d *opsDriver) Describe() adapter.Description      { return adapter.Description{} }
 func (d *opsDriver) Execute(context.Context, string, string, json.RawMessage, adapter.Update) (adapter.ToolResult, error) {
@@ -239,7 +246,7 @@ func TestStopEndsTheWorkflowInFront(t *testing.T) {
 func TestAFinishedRunCarriesIntoTheNextOne(t *testing.T) {
 	driver := withOpsType(t)
 	f := newFixture(t, atHome)
-	f.host.stack.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: "coding", RunID: "run-abc", Outcome: "done", Text: "## Findings\nThe retry loop never backs off."})
+	f.host.stack.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: "coding", RunID: "run-abc", Outcome: "done", Text: "## Findings\nThe retry loop never backs off.", Value: json.RawMessage(`{"remaining":["retry the push"]}`), Checks: []adapter.Check{{Command: "go test ./...", Passed: true}}})
 	f.host.recordInput("ok go ahead and implement all that")
 	if notes := f.host.takeNotes(); !strings.Contains(notes, "run-abc") {
 		t.Fatalf("no note points at the run: %q", notes)
@@ -256,6 +263,9 @@ func TestAFinishedRunCarriesIntoTheNextOne(t *testing.T) {
 	driver.mu.Unlock()
 	if prior == nil || prior.Report != "## Findings\nThe retry loop never backs off." || prior.Workflow != "coding" {
 		t.Fatalf("prior = %+v", prior)
+	}
+	if string(prior.Value) != `{"remaining":["retry the push"]}` || len(prior.Checks) != 1 || prior.Checks[0].Command != "go test ./..." {
+		t.Fatalf("prior value and checks = %s, %+v; want the run's value and checks carried into the brief", prior.Value, prior.Checks)
 	}
 	if err := f.host.callWorkflow(adapter.Call{Workflow: "ops", Brief: adapter.Brief{Task: "another"}}); err == nil {
 		t.Fatal("a second workflow must wait for the first to end")

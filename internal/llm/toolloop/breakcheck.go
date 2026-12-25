@@ -52,7 +52,7 @@ func breakCheckTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
-			resolved, err := w.resolve(args.Path, true)
+			resolved, err := w.resolve(ctx, args.Path, true)
 			if err != nil {
 				return "", err
 			}
@@ -75,9 +75,9 @@ func breakCheckTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
-			timeout := defaultBashTimeout
+			timeout := defaultCommandTimeout
 			if args.TimeoutMS > 0 {
-				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxBashTimeout)
+				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxCommandTimeout)
 			}
 			// Python can reuse bytecode for a same-size edit in the same second.
 			// Isolate both runs from existing caches and leave no mutated bytecode.
@@ -101,7 +101,7 @@ func breakCheckTool(w workspace) Tool {
 				return "not checked: no test matched before the break. The file is unchanged.", nil
 			}
 			if baseline.Code != 0 || baseline.ContextErr != nil || baseline.Dropped {
-				return "inconclusive: baseline failed or was incomplete. No break applied.\n" + bashReport(baseline), nil
+				return "inconclusive: baseline failed or was incomplete. No break applied.\n" + commandReport(baseline), nil
 			}
 			if now, err := os.ReadFile(resolved); err != nil || !bytes.Equal(now, original) {
 				return "", errors.New("the source changed during the baseline, no break applied")

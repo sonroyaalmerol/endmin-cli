@@ -1,6 +1,6 @@
 // Package cloudflare lets ops work on a Cloudflare account: a tool that
 // looks calls up in Cloudflare's own description of its API and reads with
-// them, and the requests that change plans make. A request is checked against
+// them, and the requests that changes make. A request is checked against
 // that description before anyone sees it, and no model sees the token or a
 // credential in an answer.
 package cloudflare
@@ -28,14 +28,13 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/change"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
 const (
 	// Name is the tool's name.
-	Name = "cloudflare"
-	// Target is what a step of a change plan names to change the account.
+	Name   = "cloudflare"
 	Target = "cloudflare"
 
 	maxFound = 25
@@ -126,18 +125,17 @@ func (s *System) read(ctx context.Context, text string) (cloudflare.Request, *cl
 	return r, call, err
 }
 
-// Check says what is wrong with a step before the user sees the plan.
-func (s *System) Check(ctx context.Context, step changeplan.Step) error {
+func (s *System) Check(ctx context.Context, c change.Change) error {
 	if _, err := s.client.Token(ctx); err != nil {
 		return err
 	}
-	if strings.Contains(step.Run, "{{run.") {
-		return errors.New("{{run.FIELD}} is what the step's own run returned, so only check and rollback can have it")
+	if strings.Contains(c.Command, "{{run.") {
+		return errors.New("{{run.FIELD}} is what the change's own command returned, so only check and rollback can have it")
 	}
 	for _, part := range []struct {
 		name, text string
 		reads      bool
-	}{{"run", step.Run, false}, {"check", step.Check, true}, {"rollback", step.Rollback, false}} {
+	}{{"command", c.Command, false}, {"check", c.Check, true}, {"rollback", c.Rollback, false}} {
 		if strings.TrimSpace(part.text) == "" {
 			continue
 		}
@@ -156,7 +154,6 @@ func (s *System) Check(ctx context.Context, step changeplan.Step) error {
 	return nil
 }
 
-// Risk says how risky a request of a plan is.
 func (s *System) Risk(request string) (risk.Level, string) {
 	r, err := cloudflare.ParseRequest(request)
 	if err != nil {
@@ -183,7 +180,6 @@ func (s *System) Before(ctx context.Context, request string) string {
 	return string(s.hide(was, reply.Result))
 }
 
-// Run sends a request of a plan.
 func (s *System) Run(ctx context.Context, request, ran string) (remote.Result, error) {
 	request, err := fill(request, ran)
 	if err != nil {
@@ -395,12 +391,12 @@ var parameters = json.RawMessage(`{"type":"object","additionalProperties":false,
 func (s *System) Tool() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name: Name, Label: "Read the Cloudflare account", ExecutionMode: adapter.ExecutionParallel, Parameters: parameters,
+			Name: Name, Label: "Read the Cloudflare account", ExecutionMode: adapter.ExecutionParallel, Parameters: parameters, Deferred: true,
 			Description: "The user's Cloudflare account: DNS, zones, tunnels, Workers, R2, rules, Zero Trust and all else its API has. It only reads. " +
 				"Never write a call from memory: find it, then describe it. " +
-				`Change things with change_plan and target cloudflare, where run and rollback are requests such as PATCH /zones/ID/dns_records/ID {"content":"192.0.2.1"}, ` +
+				`Change things with ops_exec, giving why and check, and target cloudflare, where command and rollback are requests such as PATCH /zones/ID/dns_records/ID {"content":"192.0.2.1"}, ` +
 				`and check is a GET that says what it has to find: GET /zones/ID/dns_records/ID expect {"content":"192.0.2.1"}, or expect gone. ` +
-				"{{run.id}} in a check or rollback is the id of what the step's run made.",
+				"{{run.id}} in a check or rollback is the id of what the change's command made.",
 		},
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var args struct {

@@ -79,7 +79,7 @@ func editFileTool(w workspace) Tool {
 			if _, _, ok := w.mountKey(parsed.Path); ok {
 				return "", fmt.Errorf("%w: %s", ErrMountReadOnly, parsed.Path)
 			}
-			resolved, err := w.resolve(parsed.Path, true)
+			resolved, err := w.resolve(ctx, parsed.Path, true)
 			if err != nil {
 				return "", err
 			}
@@ -393,11 +393,11 @@ func globFilesTool(w workspace) Tool {
 					if !globMatches(pattern, key, name) {
 						return nil
 					}
-					found = append(found, name)
+					found = append(found, filepath.Join(w.mount.Prefix, name))
 					return nil
 				})
 			} else {
-				resolved, resolveErr := w.resolveRead(parsed.Path)
+				resolved, resolveErr := w.resolveRead(ctx, parsed.Path)
 				if resolveErr != nil {
 					return "", resolveErr
 				}
@@ -712,7 +712,7 @@ func grepSearchTool(w workspace) Tool {
 					if err != nil {
 						return nil
 					}
-					collector.file(name, file)
+					collector.file(filepath.Join(w.mount.Prefix, name), file)
 					if closeErr := file.Close(); closeErr != nil {
 						return nil
 					}
@@ -722,7 +722,7 @@ func grepSearchTool(w workspace) Tool {
 					return nil
 				})
 			} else {
-				resolved, resolveErr := w.resolveRead(parsed.Path)
+				resolved, resolveErr := w.resolveRead(ctx, parsed.Path)
 				if resolveErr != nil {
 					return "", resolveErr
 				}
@@ -835,7 +835,7 @@ func readFile(ctx context.Context, w workspace, args json.RawMessage, images boo
 	if !images {
 		return "", nil, fmt.Errorf("%s is an image, which this caller cannot show you", parsed.Path)
 	}
-	img, err := readImage(w, parsed.Path)
+	img, err := readImage(ctx, w, parsed.Path)
 	if err != nil {
 		return "", nil, err
 	}
@@ -843,7 +843,7 @@ func readFile(ctx context.Context, w workspace, args json.RawMessage, images boo
 }
 
 // readImage reads an image file of the workspace, or of its mount.
-func readImage(w workspace, path string) (llm.Image, error) {
+func readImage(ctx context.Context, w workspace, path string) (llm.Image, error) {
 	if key, fsys, ok := w.mountKey(path); ok {
 		data, err := fs.ReadFile(fsys, key)
 		if err != nil {
@@ -851,7 +851,7 @@ func readImage(w workspace, path string) (llm.Image, error) {
 		}
 		return llm.PrepareImage(data)
 	}
-	resolved, err := w.resolve(path, true)
+	resolved, err := w.resolve(ctx, path, true)
 	if err != nil {
 		return llm.Image{}, err
 	}
@@ -918,7 +918,7 @@ func readText(ctx context.Context, w workspace, parsed readFileArgs) (string, er
 		}
 		return text, nil
 	}
-	resolved, err := w.resolveRead(parsed.Path)
+	resolved, err := w.resolveRead(ctx, parsed.Path)
 	if err != nil {
 		return "", err
 	}
@@ -1158,6 +1158,7 @@ func walkFiles(ctx context.Context, w workspace, root string, includeIgnored boo
 	if !includeIgnored {
 		matcher = ignore.New(base)
 	}
+	outsideRoot := !w.within(root)
 	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if entry != nil && entry.IsDir() {
@@ -1173,7 +1174,7 @@ func walkFiles(ctx context.Context, w workspace, root string, includeIgnored boo
 			stats.truncated = true
 			return fs.SkipAll
 		}
-		if current != root && w.hidden(current) {
+		if current != root && (w.hidden(current) || outsideRoot && !fspath.ReadableBelow(root, current)) {
 			stats.escaped++
 			if entry.IsDir() {
 				return fs.SkipDir

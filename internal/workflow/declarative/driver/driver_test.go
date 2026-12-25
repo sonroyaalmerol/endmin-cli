@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/declarative/driver"
@@ -817,7 +818,7 @@ do:
   - work:
       call: endmin:stage
       with:
-        tools: [read_file, write, edit_file, bash]
+        tools: [read_file, write, edit_file, run_program]
         tool_rules:
           - tool: write
             when: status == "ok"
@@ -825,9 +826,9 @@ do:
             when: outcome == "blocked"
           - tool: edit_file
             when: status != "ok"
-          - tool: bash
+          - tool: run_program
             when: outcome == "done"
-          - tool: bash
+          - tool: run_program
             when: size(status) == 2
 `
 	var finished []adapter.Finished
@@ -846,8 +847,8 @@ do:
 	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if got := strings.Join(gotBuiltins, ","); got != "read_file,bash" {
-		t.Fatalf("loop Builtins = %q; want read_file,bash", got)
+	if got := strings.Join(gotBuiltins, ","); got != "read_file,run_program" {
+		t.Fatalf("loop Builtins = %q; want read_file,run_program", got)
 	}
 	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone {
 		t.Fatalf("finished = %+v; want one done finish", finished)
@@ -3300,5 +3301,158 @@ do:
 	}
 	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeDone || finished[0].Report != "second" {
 		t.Fatalf("finished = %+v; want done with the second model's report", finished)
+	}
+}
+
+const typedManifest = `document:
+  dsl: 1.0.0
+  name: typed-flow
+input:
+  target: dev
+  failures: "3"
+  build: "42"
+  note: "7"
+input_schema:
+  type: object
+  properties:
+    target: {type: string}
+output_schema:
+  type: object
+  required: [failures]
+  properties:
+    failures: {type: integer}
+    build: {type: string}
+    note: {type: [string, "null"]}
+do:
+  - first:
+      call: endmin:stage
+`
+
+func runTyped(t *testing.T, args, outcome string) (adapter.Finished, map[string]string) {
+	t.Helper()
+	var finished []adapter.Finished
+	var vars map[string]string
+	d := newDriver(t, typedManifest, newDeps(t, &finished), driver.WithStepRunner(func(_ context.Context, req driver.StepRequest) (driver.StepOutput, error) {
+		vars = req.Vars
+		return driver.StepOutput{Outcome: outcome, Report: "ran"}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it", Args: json.RawMessage(args)}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(finished) != 1 {
+		t.Fatalf("finish calls = %d; want 1", len(finished))
+	}
+	return finished[0], vars
+}
+
+func TestBriefArgsOverrideInputVariables(t *testing.T) {
+	_, vars := runTyped(t, `{"target":"prod","failures": [ 1, 2 ]}`, "done")
+	if vars["target"] != "prod" || vars["failures"] != "[1,2]" || vars["build"] != "42" {
+		t.Fatalf("vars = %v; want the raw string, compact JSON and the untouched default", vars)
+	}
+}
+
+func TestStartRefusesArgsThatBreakTheInputSchema(t *testing.T) {
+	var finished []adapter.Finished
+	ran := false
+	d := newDriver(t, typedManifest, newDeps(t, &finished), driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+		ran = true
+		return driver.StepOutput{}, nil
+	}))
+	err := d.Start(context.Background(), adapter.Brief{Args: json.RawMessage(`{"target":5}`)})
+	if !errors.Is(err, contract.ErrValue) || ran {
+		t.Fatalf("error = %v, step ran = %v; want contract.ErrValue before any step", err, ran)
+	}
+}
+
+func TestStartRefusesArgsThatAreNotAnObjectWithoutAnInputSchema(t *testing.T) {
+	manifest := "document:\n  dsl: 1.0.0\n  name: untyped\ndo:\n  - first:\n      call: endmin:stage\n"
+	for _, args := range []string{`[1]`, `null`} {
+		t.Run(args, func(t *testing.T) {
+			var finished []adapter.Finished
+			ran := false
+			d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+				ran = true
+				return driver.StepOutput{}, nil
+			}))
+			err := d.Start(context.Background(), adapter.Brief{Args: json.RawMessage(args)})
+			if err == nil || ran {
+				t.Fatalf("error = %v, step ran = %v; want a refusal before any step, because the arguments are not an object", err, ran)
+			}
+		})
+	}
+}
+
+const requiredArgManifest = `document:
+  dsl: 1.0.0
+  name: required-flow
+input_schema:
+  type: object
+  required: [task]
+  properties:
+    task: {type: string}
+do:
+  - first:
+      call: endmin:stage
+`
+
+func TestStartRefusesEmptyArgsThatLeaveARequiredArgumentUnset(t *testing.T) {
+	var finished []adapter.Finished
+	ran := false
+	d := newDriver(t, requiredArgManifest, newDeps(t, &finished), driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+		ran = true
+		return driver.StepOutput{Outcome: "done"}, nil
+	}))
+	err := d.Start(context.Background(), adapter.Brief{Task: "run it"})
+	if err == nil || !strings.Contains(err.Error(), `"task"`) || ran {
+		t.Fatalf("error = %v, step ran = %v; want a refusal naming task before any step", err, ran)
+	}
+}
+
+func TestStartRunsWhenTheInputDefaultSuppliesTheRequiredArgument(t *testing.T) {
+	var finished []adapter.Finished
+	ran := false
+	manifest := requiredArgManifest + "input:\n  task: default task\n"
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+		ran = true
+		return driver.StepOutput{Outcome: "done"}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{Task: "run it"}); err != nil || !ran {
+		t.Fatalf("error = %v, step ran = %v; want the step to run with the default task", err, ran)
+	}
+}
+
+func TestFinishedValueTypesTheOutputVariablesBySchema(t *testing.T) {
+	got, _ := runTyped(t, "", "done")
+	if want := `{"build":"42","failures":3,"note":"7"}`; got.Outcome != adapter.OutcomeDone || string(got.Value) != want {
+		t.Fatalf("finished = %s %s; want done with %s", got.Outcome, got.Value, want)
+	}
+}
+
+func TestOutputVariableOfTheWrongTypeEndsTheRunBlockedAndNamesItsPath(t *testing.T) {
+	got, _ := runTyped(t, `{"failures":"many"}`, "done")
+	if got.Outcome != adapter.OutcomeBlocked || got.Value != nil || !strings.Contains(got.Report, "/failures") || !strings.HasPrefix(got.Report, "ran") {
+		t.Fatalf("finished = %+v; want blocked without a value, the report followed by the path /failures", got)
+	}
+}
+
+func TestMissingOutputVariableEndsTheRunBlockedAndNamesIt(t *testing.T) {
+	var finished []adapter.Finished
+	manifest := strings.Replace(typedManifest, "  failures: \"3\"\n", "", 1)
+	d := newDriver(t, manifest, newDeps(t, &finished), driver.WithStepRunner(func(context.Context, driver.StepRequest) (driver.StepOutput, error) {
+		return driver.StepOutput{Outcome: "done"}, nil
+	}))
+	if err := d.Start(context.Background(), adapter.Brief{}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(finished) != 1 || finished[0].Outcome != adapter.OutcomeBlocked || !strings.Contains(finished[0].Report, "'failures'") {
+		t.Fatalf("finished = %+v; want one blocked finish naming the missing failures", finished)
+	}
+}
+
+func TestBlockedRunSkipsTheOutputSchema(t *testing.T) {
+	got, _ := runTyped(t, `{"failures":"many"}`, "blocked")
+	if got.Outcome != adapter.OutcomeBlocked || got.Value != nil || strings.Contains(got.Report, "output_schema") {
+		t.Fatalf("finished = %+v; want blocked without a value or an output_schema error", got)
 	}
 }

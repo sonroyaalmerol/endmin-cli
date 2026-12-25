@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -18,10 +19,13 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/program"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
@@ -75,6 +79,8 @@ type Tool struct {
 	RunImages func(ctx context.Context, args json.RawMessage) (string, []llm.Image, error)
 	// Parallel is for a tool that only reads: its calls may overlap.
 	Parallel bool
+	Deferred bool
+	Prompt   prompt.Text
 }
 
 // Call runs the tool, with the images it returns when it can return some.
@@ -188,6 +194,8 @@ type Loop struct {
 	// noForcedChoice is set once the model refused a forced tool_choice.
 	noForcedChoice atomic.Bool
 	background     *Background
+	deferred       mcp.DeferredSet
+	runSchema      json.RawMessage
 }
 
 // prepare builds the tools of the loop, each behind the gate, and the one that
@@ -207,7 +215,6 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []llm.ToolSpec, error) {
 	}
 	workspace = workspace.withMount(l.Mount)
 	WithAddDirs(l.AddDirs)(&workspace)
-	workspace.builtins = l.Builtins
 	if l.AgentDir != "" {
 		workspace.agentDir = fspath.ResolveLenient(l.AgentDir)
 	}
@@ -225,14 +232,68 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []llm.ToolSpec, error) {
 	for i, tool := range tools {
 		tools[i] = Gated(l.Client.Gate, workspace.root, tool)
 	}
-	tools = append(tools, submitTool(schema))
+	tools = append(append(tools, l.deferTools(tools)...), submitTool(schema))
 	index := make(map[string]Tool, len(tools))
 	specs := make([]llm.ToolSpec, 0, len(tools))
 	for _, tool := range tools {
 		index[tool.Name] = tool
-		specs = append(specs, tool.ToolSpec)
+		if !tool.Deferred {
+			specs = append(specs, tool.ToolSpec)
+		}
 	}
 	return schema, index, specs, nil
+}
+
+func (l *Loop) deferTools(tools []Tool) []Tool {
+	var deferred []mcp.DeferredTool
+	for _, tool := range tools {
+		if tool.Deferred {
+			deferred = append(deferred, mcp.DeferredTool{Tool: mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters}, Prompt: tool.Prompt})
+		}
+	}
+	set, err := mcp.NewDeferredSet(deferred)
+	if err != nil {
+		slog.Warn("toolloop: deferred tools", "error", err)
+	}
+	l.deferred = set
+	var loaders []Tool
+	for _, offered := range set.Tools() {
+		loader := Tool{ToolSpec: llm.ToolSpec{Name: offered.Name, Description: offered.Description, Parameters: offered.InputSchema}}
+		switch offered.Name {
+		case mcp.LoadToolName:
+			loader.Parallel = true
+			loader.Run = func(_ context.Context, args json.RawMessage) (string, error) {
+				_, result := set.Load(args)
+				if result.IsError {
+					return "", errors.New(result.Text)
+				}
+				return result.Text, nil
+			}
+		case mcp.RunToolName:
+			l.runSchema = loader.Parameters
+			loader.Run = func(_ context.Context, args json.RawMessage) (string, error) {
+				_, _, refusal := set.Unwrap(args)
+				if refusal == nil {
+					return "", ErrToolNotPermitted
+				}
+				return "", errors.New(refusal.Text)
+			}
+		}
+		loaders = append(loaders, loader)
+	}
+	return loaders
+}
+
+func (l *Loop) unwrap(call llm.ToolCall) llm.ToolCall {
+	if call.Name != mcp.RunToolName {
+		return call
+	}
+	name, args, refusal := l.deferred.Unwrap(edit.Fit(json.RawMessage(call.Arguments), l.runSchema))
+	if refusal != nil {
+		return call
+	}
+	call.Name, call.Arguments = name, string(args)
+	return call
 }
 
 func (l *Loop) metrics() metrics.Recorder {
@@ -359,6 +420,9 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 			}
 		}
 		calls := response.ToolCalls
+		for i := range calls {
+			calls[i] = l.unwrap(calls[i])
+		}
 		from := len(messages)
 		messages = slices.Grow(messages, len(calls))[:from+len(calls)]
 		results := messages[from:]
@@ -626,6 +690,9 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 		return callOutcome{text: text, raw: text}
 	}
 	l.emit(LoopEvent{Kind: LoopToolStart, ID: call.ID, Name: call.Name, Text: call.Arguments})
+	if call.Name == RunScriptToolName {
+		ctx = WithScriptHost(ctx, l.scriptHost(index))
+	}
 	raw, images, err := l.execTool(ctx, tool, call)
 	status := "ok"
 	if err != nil {
@@ -640,6 +707,20 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil})
 	record(status, text)
 	return callOutcome{text: text, raw: raw, images: images}
+}
+
+func (l *Loop) scriptHost(index map[string]Tool) gorun.Dispatcher {
+	return func(ctx context.Context, name string, args json.RawMessage) (string, int, error) {
+		tool, ok := index[name]
+		if !ok {
+			return "", 1, fmt.Errorf("%w: %s", ErrUnknownTool, name)
+		}
+		text, _, err := l.execTool(ctx, tool, llm.ToolCall{Name: name, Arguments: string(args)})
+		if err != nil {
+			return "", 1, err
+		}
+		return text, 0, nil
+	}
 }
 
 func clipTurnToolResults(messages []llm.Message, rawTexts []string) {
@@ -685,12 +766,10 @@ func (e *toolDeniedError) Unwrap() error { return e.err }
 // execTool runs one call past the shell guard and the gate; every refusal
 // comes back as an error the model reads as the tool's result.
 func (l *Loop) execTool(ctx context.Context, tool Tool, call llm.ToolCall) (string, []llm.Image, error) {
-	if call.Name == BashToolName {
-		var parsed bashArgs
-		if err := DecodeArgs(json.RawMessage(call.Arguments), &parsed); err == nil && strings.TrimSpace(parsed.Command) != "" {
-			if notices, deny := guard.Check(l.ShellGuard, parsed.Command); deny {
-				return "", nil, &toolDeniedError{err: errors.New(strings.Join(notices, "\n"))}
-			}
+	call.Arguments = string(edit.Fit(json.RawMessage(call.Arguments), tool.Parameters))
+	if call.Name == RunProgramToolName {
+		if notices, deny := guard.Check(l.ShellGuard, program.Line([]byte(call.Arguments))); deny {
+			return "", nil, &toolDeniedError{err: errors.New(strings.Join(notices, "\n"))}
 		}
 	}
 	if gatedTool(call.Name, json.RawMessage(call.Arguments)) {
@@ -714,8 +793,10 @@ func (l *Loop) submit(schema spec.Schema, call llm.ToolCall, rejections *progres
 			Stage:    l.Stage,
 			Outcome:  spec.Outcome(strings.TrimSpace(submission.Outcome)),
 			Markdown: submission.Markdown,
+			Value:    submission.Value,
 		}
-		if violations := schema.Validate(output); len(violations) > 0 {
+		violations := append(schema.Validate(output), schema.ValidateValue(output)...)
+		if len(violations) > 0 {
 			err = &ViolationError{Violations: violations}
 		} else {
 			if l.Review != nil {
@@ -995,7 +1076,7 @@ func gatedTool(name string, args json.RawMessage) bool {
 		var parsed runScriptArgs
 		return DecodeArgs(args, &parsed) == nil && parsed.Write
 	}
-	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == BashToolName || name == BackgroundToolName || name == ProjectCheckToolName || name == BreakCheckToolName
+	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == RunProgramToolName || name == BackgroundToolName || name == ProjectCheckToolName || name == BreakCheckToolName
 }
 
 func toolText(err error) string {

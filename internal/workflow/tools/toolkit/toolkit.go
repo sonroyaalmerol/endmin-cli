@@ -3,7 +3,7 @@
 // A workflow type whose work is "call the right tools, with the right
 // guards" does not need an engine of its own: it lists its tools, names the
 // host tools it refuses, and NewDriver gives it an adapter.Driver. Tool
-// packages such as opstools and changeplan return []Tool, so any workflow
+// packages such as opstools and opstools/change return []Tool, so any workflow
 // can reuse them by adding them to its list.
 package toolkit
 
@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
@@ -25,9 +26,6 @@ type Tool = adapter.Tool
 
 // Options shape a Driver beyond its tools.
 type Options struct {
-	// Blocked maps kinds of agent tools the workflow refuses, such as bash,
-	// write and edit (see adapter.NativeToolName), to the reason the model
-	// is told.
 	Blocked map[string]string
 	// Redact cleans every result before the model sees it; nil keeps it.
 	Redact func(string) string
@@ -145,6 +143,7 @@ func (d *Driver) OnResume(context.Context, adapter.ResumeEvent) bool { return fa
 func (d *Driver) OnSessionStart(context.Context)                     {}
 func (d *Driver) OnSessionReplaced(context.Context, string)          {}
 func (d *Driver) ContainsVirtual(string) bool                        { return false }
+func (d *Driver) RunFiles() (string, fs.FS)                          { return "", nil }
 func (d *Driver) Start(ctx context.Context, brief adapter.Brief) error {
 	if d.options.Open == nil {
 		return errors.New("toolkit: this workflow cannot be started with a brief")

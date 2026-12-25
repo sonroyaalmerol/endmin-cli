@@ -237,7 +237,7 @@ func TestWaitForCommandLetsARunInFlightFinishPastTheLimit(t *testing.T) {
 	exec := targets.Executor(host, targets.NewVault(nil))
 	exec.Runner = &slowCommandHost{Host: host, delay: 1200 * time.Millisecond}
 	var wait toolkit.Tool
-	for _, tool := range opstools.New(opstools.Deps{Exec: exec}).Tools() {
+	for _, tool := range opstools.New(opstools.Deps{Exec: exec}).Tools(nil) {
 		if tool.Spec.Name == opstools.WaitName {
 			wait = tool
 		}
@@ -264,7 +264,7 @@ func TestExecRefusesAWindowsStartSleep(t *testing.T) {
 	exec := targets.Executor(&targets.Host{Facts: "os=windows\narch=amd64\nuser=admin\nrelease=Windows Server 2022\nsudo=\ntools=\n"}, targets.NewVault(nil))
 	exec.LocalOS = "windows"
 	var execTool toolkit.Tool
-	for _, tool := range opstools.New(opstools.Deps{Exec: exec}).Tools() {
+	for _, tool := range opstools.New(opstools.Deps{Exec: exec}).Tools(nil) {
 		if tool.Spec.Name == opstools.ExecName {
 			execTool = tool
 		}

@@ -51,7 +51,7 @@ const (
 
 // Native are the agent's own tools a home session has: it reads, edits a
 // little, and runs commands.
-var Native = []string{"read", "edit", toolloop.WriteToolName, "bash", "ls", "grep", "find", toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.EditFileToolName, toolloop.GitInspectToolName, toolloop.ProjectCheckToolName, toolloop.RunScriptToolName, toolloop.BackgroundToolName, toolloop.WaitUntilToolName}
+var Native = []string{"read", "edit", toolloop.WriteToolName, toolloop.RunProgramToolName, "ls", "grep", "find", toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.EditFileToolName, toolloop.GitInspectToolName, toolloop.ProjectCheckToolName, toolloop.RunScriptToolName, toolloop.BackgroundToolName, toolloop.WaitUntilToolName}
 
 // Passthrough are the host's tools every home session has.
 var Passthrough = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool, toolloop.WebSearchToolName, toolloop.WebFetchToolName}

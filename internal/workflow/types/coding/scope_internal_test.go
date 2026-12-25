@@ -25,30 +25,30 @@ func BenchmarkRecordScopeCall(b *testing.B) {
 func TestScopeSkipsReviewedChangesButKeepsNewEdits(t *testing.T) {
 	var e Engine
 	m := spec.Marker{ID: "run"}
-	record := func(id int, cmd string) (scopeBatch, bool) {
-		return e.recordScopeCall(m, adapter.ToolCallEvent{ID: fmt.Sprint(id), ToolName: "bash", Input: map[string]any{"command": cmd}}, 1)
+	record := func(id int, argv ...string) (scopeBatch, bool) {
+		return e.recordScopeCall(m, adapter.ToolCallEvent{ID: fmt.Sprint(id), ToolName: "run_program", Input: map[string]any{"argv": argv}}, 1)
 	}
 	for i := range 3 {
-		record(i, "cat main.go")
+		record(i, "cat", "main.go")
 	}
-	batch, due := record(3, "echo first > main.go")
+	batch, due := record(3, "cp", "first", "main.go")
 	if !due {
 		t.Fatal("missed first edit")
 	}
-	record(4, "echo second > main.go")
+	record(4, "cp", "second", "main.go")
 	if !e.finishScopeBatch(m, batch) {
 		t.Fatal("unexpected stale verdict")
 	}
 	for i := 5; i < 7; i++ {
-		record(i, "cat main.go")
+		record(i, "cat", "main.go")
 	}
-	batch, due = record(7, "cat main.go")
+	batch, due = record(7, "cat", "main.go")
 	if !due || strings.Contains(batch.summary, "first") || !strings.Contains(batch.summary, "second") {
 		t.Fatalf("wrong next batch %+v", batch)
 	}
 	e.finishScopeBatch(m, batch)
 	for i := 8; i < 16; i++ {
-		if _, due := record(i, "cd internal && sed -n '1,50p' main.go"); due {
+		if _, due := record(i, "sed", "-n", "1,50p", "internal/main.go"); due {
 			t.Fatal("read-only calls triggered another check")
 		}
 	}

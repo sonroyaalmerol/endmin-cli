@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -27,6 +26,9 @@ func (s Store) StageReadProblem(cwd string, marker spec.Marker, input string) st
 	raw := strings.TrimPrefix(input, "@")
 	candidate := ResolveInput(cwd, raw)
 	if s.virtual(candidate) {
+		if s.virtualDir(candidate) {
+			return s.virtualListProblem(marker, candidate)
+		}
 		return s.virtualReadProblem(marker, candidate)
 	}
 	resolved, err := filepath.EvalSymlinks(candidate)
@@ -118,6 +120,15 @@ func (s Store) missingText(marker spec.Marker, candidate string) string {
 
 func (s Store) virtual(candidate string) bool {
 	return s.FS != nil && s.FS.Contains(candidate)
+}
+
+func (s Store) virtualDir(candidate string) bool {
+	key, ok := s.virtualRel(candidate)
+	if !ok {
+		return false
+	}
+	info, err := s.virtualStat(key)
+	return err == nil && info.IsDir()
 }
 
 func (s Store) virtualReadProblem(marker spec.Marker, candidate string) string {
@@ -255,11 +266,7 @@ func ResolveInput(cwd, raw string) string {
 	if raw == "" {
 		return filepath.Clean(cwd)
 	}
-	if raw == "~" || strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, "~\\") {
-		if home, err := os.UserHomeDir(); err == nil {
-			raw = filepath.Join(home, strings.TrimLeft(raw[1:], `/\`))
-		}
-	}
+	raw = fspath.ExpandHome(raw)
 	if filepath.IsAbs(raw) {
 		return filepath.Clean(raw)
 	}

@@ -1,0 +1,29 @@
+removed := 0
+err := filepath.WalkDir("src", func(path string, entry fs.DirEntry, err error) error {
+	if err != nil || entry.IsDir() || filepath.Ext(path) != ".tmp" {
+		return err
+	}
+	removed++
+	return os.Remove(path)
+})
+if err != nil {
+	panic(err)
+}
+if err := os.MkdirAll("out", 0o700); err != nil {
+	panic(err)
+}
+matches, err := filepath.Glob("src/*.txt")
+if err != nil {
+	panic(err)
+}
+kept, err := os.ReadFile(matches[0])
+if err != nil {
+	panic(err)
+}
+if err := os.WriteFile("out/copy.txt", kept, 0o600); err != nil {
+	panic(err)
+}
+if err := os.Rename("move.txt", "out/moved.txt"); err != nil {
+	panic(err)
+}
+fmt.Println("removed", removed)

@@ -986,28 +986,28 @@ func TestSelfGraph(t *testing.T) {
 
 // Outside a run the hint must not point at a tool that only works in one.
 func TestNextStepOutsideARunNamesNoRunTool(t *testing.T) {
-	if got := NextStep("workflow_ls", -1, []string{"bash", "workflow_start"}); got != NextNoRun {
+	if got := NextStep("workflow_ls", -1, []string{"run_program", "workflow_start"}); got != NextNoRun {
 		t.Fatalf("NextStep = %q, want %q", got, NextNoRun)
 	}
-	if got := NextStep("workflow_ls", -1, []string{"bash"}); got != NextUseAllowed {
+	if got := NextStep("workflow_ls", -1, []string{"run_program"}); got != NextUseAllowed {
 		t.Fatalf("NextStep = %q, want %q", got, NextUseAllowed)
 	}
-	if got := NextStep("write", -1, []string{"bash", "workflow_start"}); got != NextNoRun {
+	if got := NextStep("write", -1, []string{"run_program", "workflow_start"}); got != NextNoRun {
 		t.Fatalf("NextStep(write) = %q, want %q", got, NextNoRun)
 	}
-	if got := NextStep("write", -1, []string{"bash"}); got != NextUseAllowed {
+	if got := NextStep("write", -1, []string{"run_program"}); got != NextUseAllowed {
 		t.Fatalf("NextStep(write) = %q, want %q", got, NextUseAllowed)
 	}
 }
 
 func TestSortedToolsListsOneNamePerAlias(t *testing.T) {
-	got := SortedTools([]string{"read", "read_file", "edit", "edit_file", "find", "glob_files", "grep", "grep_search", "bash"})
-	want := []string{"bash", "edit_file", "glob_files", "grep_search", "read_file"}
+	got := SortedTools([]string{"read", "read_file", "edit", "edit_file", "find", "glob_files", "grep", "grep_search", "run_program"})
+	want := []string{"edit_file", "glob_files", "grep_search", "read_file", "run_program"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("SortedTools = %v, want %v", got, want)
 	}
-	solo := SortedTools([]string{"read", "bash"})
-	wantSolo := []string{"bash", "read"}
+	solo := SortedTools([]string{"read", "run_program"})
+	wantSolo := []string{"read", "run_program"}
 	if !slices.Equal(solo, wantSolo) {
 		t.Fatalf("SortedTools(native only) = %v, want %v", solo, wantSolo)
 	}

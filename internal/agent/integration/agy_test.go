@@ -91,7 +91,7 @@ func TestRenderRejectsInvalidSpecs(t *testing.T) {
 
 func TestRenderDeduplicatesTools(t *testing.T) {
 	spec := testSpec()
-	spec.Tools = []string{"read", "read", "bash"}
+	spec.Tools = []string{"read", "read", "run_program"}
 	out, err := agent.RenderAgyAgent(spec)
 	if err != nil {
 		t.Fatal(err)

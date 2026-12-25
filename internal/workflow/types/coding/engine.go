@@ -29,6 +29,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/program"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
@@ -671,8 +672,8 @@ func (e *Engine) preExecuteBlock(marker spec.Marker, tool string) *workflow.Bloc
 }
 
 var (
-	NativeTools       = []string{"read", "edit", toolloop.WriteToolName, toolloop.EditFileToolName, toolloop.BashToolName, toolloop.BackgroundToolName, toolloop.ListToolName, "grep", "find", toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.GitInspectToolName, toolloop.ProjectCheckToolName, toolloop.RunScriptToolName, toolloop.WaitUntilToolName}
-	ResearchWebTools  = []string{"web_enable", "web_search", "fetch_content", "get_search_content", "source_check", "ollama_web_search", "ollama_web_fetch"}
+	NativeTools       = []string{"read", "edit", toolloop.WriteToolName, toolloop.EditFileToolName, toolloop.RunProgramToolName, toolloop.BackgroundToolName, toolloop.ListToolName, "grep", "find", toolloop.ReadFileToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.GitInspectToolName, toolloop.ProjectCheckToolName, toolloop.RunScriptToolName, toolloop.WaitUntilToolName}
+	ResearchWebTools  = []string{toolloop.WebSearchToolName, toolloop.WebFetchToolName}
 	ResearchListTools = []string{"grep", "find", toolloop.ListToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName}
 )
 
@@ -830,6 +831,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Label:       "Design a logo or drawing",
 			Description: designSpec.Description,
 			Parameters:  designSpec.Parameters,
+			Deferred:    true,
 		},
 		{
 			Name:          ToolWorkflowControl,
@@ -848,11 +850,10 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Parameters:    handoffSchema(defaultHandoffOutcomes),
 		},
 		{
-			Name:             ToolDiscoverWorkerName,
-			Label:            ToolDiscoverWorkerLabel,
-			Description:      workers.DiscoverWorkerDescription(models),
-			PromptSnippet:    ToolDiscoverWorkerSnippet,
-			PromptGuidelines: []string{ToolDiscoverWorkerGuidelines, ToolDiscoverWorkerGuideline2, ToolDiscoverWorkerGuideline3},
+			Name:        ToolDiscoverWorkerName,
+			Label:       ToolDiscoverWorkerLabel,
+			Description: workers.DiscoverWorkerDescription(models),
+			Prompt:      discoverWorkerPrompt.Text(),
 			Parameters: schema(schemaDiscoverWorker,
 				ParamDiscoverPromptDesc, workers.DiscoverModelParamDesc(models), ParamDiscoverStageDesc,
 				ParamDiscoverRunIDDesc, ParamDiscoverReviewPathsDesc, ParamDiscoverBackgroundDesc,
@@ -865,7 +866,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Name:          ToolImplementWorkerName,
 			Label:         ToolImplementWorkerLabel,
 			Description:   ToolImplementWorkerDescription,
-			PromptSnippet: ToolImplementWorkerSnippet,
+			Prompt:        implementWorkerPrompt.Text(),
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaImplementWorker, ParamImplementPromptDesc, ParamImplementRunIDDesc),
 		},
@@ -873,7 +874,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Name:          ToolImplementPlanName,
 			Label:         ToolImplementPlanLabel,
 			Description:   ToolImplementPlanDescription,
-			PromptSnippet: ToolImplementPlanSnippet,
+			Prompt:        implementPlanPrompt.Text(),
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaImplementPlan, ParamPlanFromDesc, ParamPlanNotesDesc, ParamImplementRunIDDesc),
 		},
@@ -881,7 +882,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Name:          ToolRefineWorkerName,
 			Label:         ToolRefineWorkerLabel,
 			Description:   ToolRefineWorkerDescription,
-			PromptSnippet: ToolRefineWorkerSnippet,
+			Prompt:        refineWorkerPrompt.Text(),
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaRefineWorker, ParamRefineFocusDesc, ParamImplementRunIDDesc),
 		},
@@ -949,6 +950,9 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 	for _, spec := range codegraphtools.Specs() {
 		spec.DefaultActive = inactive()
 		specs = append(specs, spec)
+	}
+	for i := range specs {
+		specs[i] = adapter.Register(specs[i])
 	}
 	return specs
 }
@@ -1123,15 +1127,21 @@ func (e *Engine) finishScopeBatch(marker spec.Marker, batch scopeBatch) bool {
 	return true
 }
 
-// The access gate treats all bash calls as potentially mutating. For
-// drift alone, omit inspections the shell checker can prove read-only.
 func scopeChange(ev adapter.ToolCallEvent) bool {
-	if ev.ToolName == "bash" {
-		if cmd, _ := ev.Input["command"].(string); cmd != "" && shell.ReadOnly(shell.Sh, cmd) == nil {
+	if ev.ToolName == toolloop.RunProgramToolName {
+		if cmd := commandLine(ev.Input); cmd != "" && shell.ReadOnly(shell.Sh, cmd) == nil {
 			return false
 		}
 	}
 	return changes(ev)
+}
+
+func commandLine(input map[string]any) string {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return ""
+	}
+	return program.Line(raw)
 }
 
 func (e *Engine) recordScopeCall(marker spec.Marker, ev adapter.ToolCallEvent, every int) (scopeBatch, bool) {
@@ -1314,7 +1324,7 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always, Leaves: executing},
 	access.Rule[gate]{In: executing, Tools: []string{ToolImplementPlanName}, Check: checkPlanRun, Elsewhere: ErrImplementPlanStage, Changes: access.Always, Leaves: executing},
 	access.Rule[gate]{In: executing, Tools: []string{"edit", toolloop.WriteToolName, toolloop.EditFileToolName, "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},
-	access.Rule[gate]{In: executing, Tools: []string{"bash", toolloop.BackgroundToolName, toolloop.ProjectCheckToolName}, Changes: access.Always},
+	access.Rule[gate]{In: executing, Tools: []string{toolloop.RunProgramToolName, toolloop.BackgroundToolName, toolloop.ProjectCheckToolName}, Changes: access.Always},
 	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: []string{glossarytool.Name}, Check: onlyExecuteChanges(glossarytool.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossarytool.Changes, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.RunScriptToolName}, Check: onlyExecuteChanges(runScriptWrites, toolloop.RunScriptToolName+" with write=true is only allowed in the Execute stage; run read-only here or move writes to Execute"), Changes: runScriptWrites, Leaves: executing},

@@ -29,12 +29,35 @@ The JSON Schema for manifests is `internal/workflow/declarative/spec/workflow.sc
 |---|---|---|
 | `document` | object | Required. `dsl` must be `1.0.0`. `name` is the workflow name in lowercase. Optional `namespace`, `version`, `title` and `summary`. |
 | `input` | map of strings | Initial workflow variables, available to expressions and shown to step workers with the other variables. |
+| `input_schema` | JSON Schema | Schema for the arguments of a call. See [Arguments and results](#arguments-and-results). |
+| `output_schema` | JSON Schema | Schema for the value that a finished run returns. |
 | `mcp` | object | External MCP policy: `allow_tools`, `allow_read_only` and `bypass_approval` lists of `mcp:<server>:<tool>` names. See [MCP servers](mcp.md). |
 | `timeout` | duration | Overall run timeout, positive and at most 24h. |
 | `limits` | object | `max_steps` and `max_retries` default to 0 and accept any non-negative value. `max_steps` 0 stops when a step repeats with the same output and outcome. `max_retries` 0 retries a `try` while the failure is new. `timeout` is the default step timeout, defaults to 5m and accepts up to 24h. |
 | `do` | list of steps | Required, at least one step. |
 
 Durations are Go duration strings such as `30s`, `5m` or `1h30m`.
+
+## Arguments and results
+
+A manifest that has a schema which does not compile fails to load.
+
+The arguments of a call must be a JSON object that matches `input_schema`. Each argument sets the variable of the same name and replaces the value from `input`. A string argument keeps its text. Any other argument becomes compact JSON.
+
+When a run ends with `done`, Endmin builds the result value from the variables named in the `properties` of `output_schema`. For a property whose `type` does not allow `string`, Endmin reads the variable as JSON. A property without a `type` stays a string. If the value does not match the schema, the run ends `blocked`, returns no value and adds the validation error to the report.
+
+```yaml
+input_schema:
+  type: object
+  required: [target]
+  properties:
+    target: {type: string}
+output_schema:
+  type: object
+  required: [failures]
+  properties:
+    failures: {type: integer}
+```
 
 ## Steps
 
@@ -71,7 +94,7 @@ Each entry in `do`, and in the `do` list of a `try` or `catch`, is a mapping wit
 | `output_artifact` | Relative path under the run's artifacts directory. The step report is written there and appended to later prompts. |
 | `export.as` | Variable name that receives the step report, or its outcome when the report is empty. |
 
-Built-in tool names are `ls`, `read_file`, `glob_files`, `grep_search`, `git_inspect`, `wait_until`, `write`, `edit_file`, `bash`, `project_check`, `break_check`, `run_script` and `background`. Mutating tools are `write`, `edit_file`, `bash`, `project_check`, `break_check`, `run_script` and `background`.
+Built-in tool names are `ls`, `read_file`, `glob_files`, `grep_search`, `git_inspect`, `wait_until`, `write`, `edit_file`, `run_program`, `project_check`, `break_check`, `run_script` and `background`. Mutating tools are `write`, `edit_file`, `run_program`, `project_check`, `break_check`, `run_script` and `background`.
 
 ### switch
 
@@ -87,7 +110,7 @@ Built-in tool names are `ls`, `read_file`, `glob_files`, `grep_search`, `git_ins
 
 ## Expressions
 
-`switch` branches, `approval` expressions and `tool_rules` conditions take boolean CEL expressions over the string variables. Those variables are `outcome`, the input variables and the variables set by `export.as` and `output_artifact`. A dotted variable name is addressed through `vars["name"]`. The simple forms `name == "value"`, `name != "value"` and `name in ["a", "b"]` are accepted with bare values as well. Expressions that name an undeclared variable, produce a non-boolean value or exceed the evaluation cost limit fail validation or evaluation.
+`switch` branches, `approval` expressions and `tool_rules` conditions take boolean CEL expressions over the string variables. Those variables are `outcome`, the input variables, the properties that `input_schema` lists in `required`, and the variables set by `export.as` and `output_artifact`. A dotted variable name is addressed through `vars["name"]`. The simple forms `name == "value"`, `name != "value"` and `name in ["a", "b"]` are accepted with bare values as well. Expressions that name an undeclared variable, produce a non-boolean value or exceed the evaluation cost limit fail validation or evaluation.
 
 `outcome` is the normalized outcome of the last completed step: usually `done` or `blocked`.
 

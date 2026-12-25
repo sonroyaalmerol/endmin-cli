@@ -1,0 +1,19 @@
+out, _, err := run(os.Args[1], "parity-helper", "args", "built")
+if err != nil {
+	panic(err)
+}
+line, _, _ := strings.Cut(out, "|")
+if err := os.WriteFile("out.log", []byte(line+"\n"), 0o600); err != nil {
+	panic(err)
+}
+log, err := os.OpenFile("build.log", os.O_APPEND|os.O_WRONLY, 0o600)
+if err != nil {
+	panic(err)
+}
+if _, err := log.WriteString(line + "\n"); err != nil {
+	panic(err)
+}
+if err := log.Close(); err != nil {
+	panic(err)
+}
+fmt.Println(line)

@@ -31,13 +31,18 @@ const (
 	paramContext    = "What the entry builds on: findings, decisions, constraints, in full."
 	paramFrom       = "A run that ended in this conversation which the work builds on; its report goes to the workflow as written."
 	paramWhy        = "Why your work needs it, in one sentence: the user sees it, and you read it again when you carry on."
+	paramArgs       = "The arguments the workflow's input schema, listed with it, asks for, as a JSON object."
 	startedFmt      = "The %s workflow starts when this turn settles. End your turn now; you carry on once it ended."
 	errWorkflowFmt  = "unknown workflow %q: use one of %s"
 	errEntryFmt     = "the %s workflow has no entry %q: use one of %s"
 	errTask         = "task must say what the work is"
 	errWhy          = "why must say what your work needs it for"
 	errNoHost       = "no host can start a workflow here"
+	errNoArgsFmt    = "the %s workflow takes no args"
+	noArgs          = "{}"
+	nullArgs        = "null"
 	workflowLineFmt = "- %s (%s): %s Entries: %s."
+	inputLineFmt    = " Args: %s."
 	entryFmt        = "%s, when %s"
 	noEntries       = "none, it starts from the task"
 )
@@ -57,11 +62,14 @@ func init() {
 // workflows but itself.
 func Lending(workflows []adapter.Type, borrower string) adapter.Lending {
 	callable := slices.DeleteFunc(slices.Clone(workflows), func(t adapter.Type) bool { return t.Name == borrower })
-	lending := adapter.Lending{Tool: func(deps adapter.Deps) adapter.Tool { return Tool(callable, borrower, deps.Call) }}
-	if borrower != Home {
-		lending.Prompt = callPrompt.With(map[string]any{"Workflows": List(callable)})
+	return adapter.Lending{Tool: func(deps adapter.Deps) adapter.Tool { return Tool(callable, borrower, deps.Call) }}
+}
+
+func borrowerPrompt(workflows []adapter.Type, borrower string) prompt.Text {
+	if borrower == Home {
+		return prompt.Text{}
 	}
-	return lending
+	return callPrompt.With(map[string]any{"Workflows": List(workflows)})
 }
 
 // List is what a prompt says of each workflow that can be called.
@@ -79,18 +87,23 @@ func List(workflows []adapter.Type) string {
 		if len(entries) == 0 {
 			entries = append(entries, noEntries)
 		}
-		lines = append(lines, fmt.Sprintf(workflowLineFmt, t.Name, t.Title, strings.TrimSpace(t.Description), strings.Join(entries, "; ")))
+		line := fmt.Sprintf(workflowLineFmt, t.Name, t.Title, strings.TrimSpace(t.Description), strings.Join(entries, "; "))
+		if !t.Input.IsZero() {
+			line += fmt.Sprintf(inputLineFmt, t.Input.Raw())
+		}
+		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
 }
 
 type params struct {
-	Workflow string `json:"workflow"`
-	Task     string `json:"task"`
-	Entry    string `json:"entry,omitempty"`
-	Context  string `json:"context,omitempty"`
-	From     string `json:"from,omitempty"`
-	Why      string `json:"why,omitempty"`
+	Workflow string          `json:"workflow"`
+	Task     string          `json:"task"`
+	Entry    string          `json:"entry,omitempty"`
+	Context  string          `json:"context,omitempty"`
+	From     string          `json:"from,omitempty"`
+	Why      string          `json:"why,omitempty"`
+	Args     json.RawMessage `json:"args,omitempty"`
 }
 
 func schema(workflows []adapter.Type, borrower string) json.RawMessage {
@@ -123,6 +136,7 @@ func schema(workflows []adapter.Type, borrower string) json.RawMessage {
 			"context":  map[string]any{"type": "string", "description": paramContext},
 			"from":     map[string]any{"type": "string", "description": paramFrom},
 			"why":      map[string]any{"type": "string", "description": paramWhy},
+			"args":     map[string]any{"type": "object", "description": paramArgs},
 		},
 	})
 	if err != nil {
@@ -135,7 +149,7 @@ func schema(workflows []adapter.Type, borrower string) json.RawMessage {
 // call, which the host gives.
 func Tool(workflows []adapter.Type, borrower string, call func(adapter.Call) error) toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{Name: Name, Label: "Hand work to a workflow", Description: description, Parameters: schema(workflows, borrower)},
+		Spec: adapter.ToolSpec{Name: Name, Label: "Hand work to a workflow", Description: description, Parameters: schema(workflows, borrower), Prompt: borrowerPrompt(workflows, borrower)},
 		Run: func(_ context.Context, raw json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var p params
 			if err := toolkit.Decode(raw, &p); err != nil {
@@ -155,16 +169,39 @@ func Tool(workflows []adapter.Type, borrower string, call func(adapter.Call) err
 			if borrower != Home && strings.TrimSpace(p.Why) == "" {
 				return toolkit.Fail("%s", errWhy), nil
 			}
+			args, err := checkArgs(t, p.Args)
+			if err != nil {
+				return toolkit.Fail("%s", err), nil
+			}
 			if call == nil {
 				return toolkit.Fail("%s", errNoHost), nil
 			}
-			brief := adapter.Brief{Task: p.Task, Entry: entry, Context: p.Context, From: strings.TrimSpace(p.From)}
+			brief := adapter.Brief{Task: p.Task, Entry: entry, Context: p.Context, From: strings.TrimSpace(p.From), Args: args}
 			if err := call(adapter.Call{Workflow: t.Name, Why: strings.TrimSpace(p.Why), Brief: brief}); err != nil {
 				return toolkit.Fail("%s", err), nil
 			}
 			return adapter.ToolResult{Text: fmt.Sprintf(startedFmt, t.Title), Terminate: true}, nil
 		},
 	}
+}
+
+func checkArgs(t adapter.Type, args json.RawMessage) (json.RawMessage, error) {
+	if string(args) == nullArgs {
+		args = nil
+	}
+	if t.Input.IsZero() {
+		if len(args) > 0 && string(args) != noArgs {
+			return nil, fmt.Errorf(errNoArgsFmt, t.Name)
+		}
+		return nil, nil
+	}
+	if len(args) == 0 {
+		args = json.RawMessage(noArgs)
+	}
+	if err := t.Input.Validate(args); err != nil {
+		return nil, err
+	}
+	return args, nil
 }
 
 func find(workflows []adapter.Type, name string) (adapter.Type, error) {

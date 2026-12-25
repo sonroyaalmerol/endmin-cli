@@ -16,17 +16,19 @@ import (
 // TargetsName is the target list tool.
 const TargetsName = "ops_targets"
 
+var targetsSpec = adapter.Register(adapter.ToolSpec{
+	Name:          TargetsName,
+	ExecutionMode: adapter.ExecutionParallel,
+	Label:         "List targets",
+	Description: "List the ssh hosts in the ssh config and the Kubernetes contexts on this machine. " +
+		"With probe, connect to those targets and report each one's OS, shell dialect, sudo and installed tools.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
+		`"probe":{"type":"array","items":{"type":"string"},"maxItems":20,"description":"Targets to profile, such as [\"web-1\",\"local\"]"}}}`),
+})
+
 func (k *kit) targets() toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:          TargetsName,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         "List targets",
-			Description: "List the ssh hosts in the ssh config and the Kubernetes contexts on this machine. " +
-				"With probe, connect to those targets and report each one's OS, shell dialect, sudo and installed tools.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
-				`"probe":{"type":"array","items":{"type":"string"},"maxItems":20,"description":"Targets to profile, such as [\"web-1\",\"local\"]"}}}`),
-		},
+		Spec: targetsSpec,
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var args struct {
 				Probe []string `json:"probe"`

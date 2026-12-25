@@ -1,0 +1,28 @@
+out, _, err := run(os.Args[1], "parity-helper", "cat", "rows.jsonl")
+if err != nil {
+	panic(err)
+}
+var names []string
+sum := 0
+for _, line := range strings.Split(out, "\n") {
+	var row struct {
+		Name string `json:"name"`
+		N    int    `json:"n"`
+	}
+	if json.Unmarshal([]byte(line), &row) != nil || row.N == 0 {
+		continue
+	}
+	names = append(names, row.Name)
+	sum += row.N
+}
+sort.Strings(names)
+fmt.Println("matched", len(names), "first", names[0], "last", names[len(names)-1], "sum", sum)
+call, err := json.Marshal(map[string]any{"argv": []string{os.Args[1], "parity-helper", "cat"}, "stdin": "piped " + names[0]})
+if err != nil {
+	panic(err)
+}
+piped, _, err := tool("run_program", string(call))
+if err != nil {
+	panic(err)
+}
+fmt.Println(piped)

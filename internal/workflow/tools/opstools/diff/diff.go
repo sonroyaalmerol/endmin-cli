@@ -81,23 +81,25 @@ type hunkRange struct {
 	end   int
 }
 
+var diffSpec = adapter.Register(adapter.ToolSpec{
+	Name:          Name,
+	ExecutionMode: adapter.ExecutionParallel,
+	Label:         "Diff files or output",
+	Description: "Compare two files or read-only command outputs, on the same target or two targets, and show a local unified diff. " +
+		"Each side needs a target and exactly one of path or command. Both sides are read in parallel, " +
+		"and no remote diff tool is needed on the target. Set format to json or yaml to canonicalize both sides before comparing. " +
+		"Returns \"no differences\" when the contents match.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["left","right"],"properties":{` +
+		`"left":` + sideSchema + `,` +
+		`"right":` + sideSchema + `,` +
+		`"format":{"type":"string","enum":["raw","json","yaml"],"description":"Canonicalize both sides before diffing; default raw"},` +
+		`"context_lines":{"type":"integer","minimum":0,"maximum":` + strconv.Itoa(maxContextLines) + `,"description":"Lines of context around each change, default ` + strconv.Itoa(defaultContextLines) + `"},` +
+		`"max_lines":{"type":"integer","minimum":` + strconv.Itoa(minMaxLines) + `,"maximum":` + strconv.Itoa(toolkit.MaxLinesCeiling) + `,"description":"Diff lines kept, default ` + strconv.Itoa(toolkit.DefaultMaxLines) + `"}}}`),
+})
+
 func Tool(runner target.Runner) toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:          Name,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         "Diff files or output",
-			Description: "Compare two files or read-only command outputs, on the same target or two targets, and show a local unified diff. " +
-				"Each side needs a target and exactly one of path or command. Both sides are read in parallel, " +
-				"and no remote diff tool is needed on the target. Set format to json or yaml to canonicalize both sides before comparing. " +
-				"Returns \"no differences\" when the contents match.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["left","right"],"properties":{` +
-				`"left":` + sideSchema + `,` +
-				`"right":` + sideSchema + `,` +
-				`"format":{"type":"string","enum":["raw","json","yaml"],"description":"Canonicalize both sides before diffing; default raw"},` +
-				`"context_lines":{"type":"integer","minimum":0,"maximum":` + strconv.Itoa(maxContextLines) + `,"description":"Lines of context around each change, default ` + strconv.Itoa(defaultContextLines) + `"},` +
-				`"max_lines":{"type":"integer","minimum":` + strconv.Itoa(minMaxLines) + `,"maximum":` + strconv.Itoa(toolkit.MaxLinesCeiling) + `,"description":"Diff lines kept, default ` + strconv.Itoa(toolkit.DefaultMaxLines) + `"}}}`),
-		},
+		Spec: diffSpec,
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var args struct {
 				Left         side   `json:"left"`

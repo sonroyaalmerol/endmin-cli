@@ -207,14 +207,18 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *to
 		loop.SystemPrompt = prompt.Join(loop.SystemPrompt, guide.Text(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role, Task: loop.Prompt}))
 		loop.Tools = append(loop.Tools, guide.Tool())
 	}
-	loop.SystemPrompt = prompt.Join(loop.SystemPrompt, glossary.Prompt(loop.Workspace))
+	loop.SystemPrompt = prompt.Join(loop.SystemPrompt, toolInstructions(loop.Tools), glossary.Prompt(loop.Workspace))
 	if note := feed.monitor.overNote(feed.role); note != "" {
 		loop.Prompt += "\n\n" + note
 	}
 	output, err := run(ctx, agents, feed.model, loop)
 	if err == nil {
 		feed.monitor.measure(feed.role, output)
-		if report := strings.TrimSpace(output.Markdown); report != "" {
+		report, err := output.ReportText()
+		if err != nil {
+			return output, err
+		}
+		if report = strings.TrimSpace(report); report != "" {
 			feed.Event(toolloop.LoopEvent{Kind: toolloop.LoopText, Text: report})
 		}
 	}
@@ -265,9 +269,13 @@ func AgentGuidance(feed *Feed, task string) string {
 }
 
 // Report is the worker's submitted report as the primary model reads it.
-func Report(model string, output spec.StageOutput) adapter.ToolResult {
-	text := fmt.Sprintf("%s finished with outcome %s.\n\n%s", model, output.Outcome, strings.TrimSpace(output.Markdown))
-	return adapter.ToolResult{Text: text, IsError: output.Outcome == spec.OutcomeBlocked}
+func Report(model string, output spec.StageOutput) (adapter.ToolResult, error) {
+	report, err := output.ReportText()
+	if err != nil {
+		return adapter.ToolResult{}, err
+	}
+	text := fmt.Sprintf("%s finished with outcome %s.\n\n%s", model, output.Outcome, report)
+	return adapter.ToolResult{Text: text, IsError: output.Outcome == spec.OutcomeBlocked}, nil
 }
 
 // loopTools adapts toolkit tools to the worker loop: a failed result is an
@@ -279,6 +287,8 @@ func loopTools(tools []toolkit.Tool, update adapter.Update) []toolloop.Tool {
 		out = append(out, toolloop.Tool{
 			ToolSpec: llm.ToolSpec{Name: tool.Spec.Name, Description: tool.Spec.Description, Parameters: tool.Spec.Parameters},
 			Parallel: tool.Spec.ExecutionMode == adapter.ExecutionParallel,
+			Deferred: tool.Spec.Deferred,
+			Prompt:   tool.Spec.Prompt,
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				result, err := tool.Run(ctx, args, update)
 				if err != nil {
@@ -292,4 +302,14 @@ func loopTools(tools []toolkit.Tool, update adapter.Update) []toolloop.Tool {
 		})
 	}
 	return out
+}
+
+func toolInstructions(tools []toolloop.Tool) prompt.Text {
+	texts := make([]prompt.Text, 0, len(tools))
+	for _, tool := range tools {
+		if !tool.Deferred {
+			texts = append(texts, tool.Prompt)
+		}
+	}
+	return prompt.Distinct(texts...)
 }

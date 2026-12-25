@@ -87,9 +87,13 @@ func (h *Host) titleOf(name string) string {
 	return name
 }
 
-// newDriver builds a session driver of type wt over this host.
-func (h *Host) newDriver(wt adapter.Type) (adapter.Driver, error) {
-	return wt.New(h.deps())
+// newDriver builds a session driver of type wt over this host. Its Finish hands back only while the run that call started is in front.
+func (h *Host) newDriver(wt adapter.Type, call *adapter.Call) (adapter.Driver, error) {
+	deps := h.deps()
+	deps.Finish = func(f adapter.Finished) {
+		h.handBack(f, func(top frame) bool { return top.call == call })
+	}
+	return wt.New(deps)
 }
 
 // deps are what a session of any type needs of this host.

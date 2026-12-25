@@ -24,15 +24,16 @@ import (
 const modulePath = "github.com/sonroyaalmerol/endmin-cli"
 
 var allow = map[string]string{
-	"internal/agent/acp/conn.go:Conn.Wait:R6":            "bounded by the conn read and write loops",
-	"internal/ui/daemon/client/screen.go:Client.RPC:R6":  "os.Stdin cannot be unblocked; the process exits after",
-	"core/core.go:New:R3":                                "New has no context; trace setup starts from a background context",
-	"core/core.go:Run.Close:R6":                          "done closer bounded by the run wg",
-	"internal/llm/mcp/mcp.go:Serve:R6":                   "the reader blocks on stdin and drains through the buffered channel after Serve returns",
-	"internal/ui/daemon/rpc/rpc.go:Server.stop:R6":       "done closer bounded by the handler wg",
-	"core/internal/toolbridge/bridge.go:RunBridge:R6":    "os.Stdin cannot be unblocked; the result is drained on return",
-	"core/internal/toolbridge/bridge.go:Bridge.Close:R6": "done closer bounded by the bridge wg",
-	"core/workflow.go:Host.Close:R6":                     "done closer bounded by the host wg",
+	"internal/agent/acp/conn.go:Conn.Wait:R6":                "bounded by the conn read and write loops",
+	"internal/ui/daemon/client/screen.go:Client.RPC:R6":      "os.Stdin cannot be unblocked; the process exits after",
+	"core/core.go:New:R3":                                    "New has no context; trace setup starts from a background context",
+	"core/core.go:Run.Close:R6":                              "done closer bounded by the run wg",
+	"internal/llm/mcp/mcp.go:Serve:R6":                       "the reader blocks on stdin and drains through the buffered channel after Serve returns",
+	"internal/ui/daemon/rpc/rpc.go:Server.stop:R6":           "done closer bounded by the handler wg",
+	"core/internal/toolbridge/bridge.go:RunBridge:R6":        "os.Stdin cannot be unblocked; the result is drained on return",
+	"core/internal/toolbridge/bridge.go:Bridge.Close:R6":     "done closer bounded by the bridge wg",
+	"core/workflow.go:Host.Close:R6":                         "done closer bounded by the host wg",
+	"internal/llm/toolloop/gorun/frame.go:frameSink.take:R5": "buffered call queue drained by serveHost until the child exits",
 }
 
 type violation struct {

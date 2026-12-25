@@ -14,6 +14,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
 	corespec "github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 )
 
 func TestParseAcceptsYAMLAndAppliesDefaults(t *testing.T) {
@@ -324,8 +325,8 @@ func TestLoadFileRejectsInvalidManifests(t *testing.T) {
 			want:     "wildcards",
 		},
 		{
-			name:     "read_only with bash",
-			manifest: baseDoc + "do:\n  - work:\n      call: endmin:stage\n      with:\n        read_only: true\n        tools: [read_file, bash]\n",
+			name:     "read_only with run_program",
+			manifest: baseDoc + "do:\n  - work:\n      call: endmin:stage\n      with:\n        read_only: true\n        tools: [read_file, run_program]\n",
 			want:     "read_only",
 		},
 		{
@@ -882,7 +883,7 @@ do:
           - inner:
               call: endmin:stage
               with:
-                tools: [bash]
+                tools: [run_program]
         catch:
           - on: error
             do:
@@ -909,6 +910,17 @@ do:
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("StepsNeedingApproval = %v; want %v", got, want)
+	}
+}
+
+func TestValidateNamesRunProgramForTheRemovedShellTool(t *testing.T) {
+	m, err := Parse([]byte("document:\n  dsl: 1.0.0\n  name: shell-flow\ndo:\n  - work:\n      call: endmin:stage\n      with:\n        tools: [bash]\n"), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Validate(m, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "run_program") {
+		t.Fatalf("Validate = %v, want an error that names run_program as the replacement", err)
 	}
 }
 
@@ -1413,5 +1425,59 @@ func TestExampleReviewManifestLoads(t *testing.T) {
 	}
 	if err := ValidateCanonicalNames(m); err != nil {
 		t.Fatalf("ValidateCanonicalNames(%q) error = %v; want canonical workflow and step names", path, err)
+	}
+}
+
+func dataSchemaManifest(field, schema string) string {
+	return "document:\n  dsl: 1.0.0\n  name: typed\n" + field + ": " + schema + "\ndo:\n  - first:\n      call: endmin:stage\n"
+}
+
+func TestValidateAcceptsDataSchemasThatCompile(t *testing.T) {
+	for _, field := range []string{"input_schema", "output_schema"} {
+		m, err := Parse([]byte(dataSchemaManifest(field, "{type: object}")), t.TempDir())
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", field, err)
+		}
+		if err := Validate(m, t.TempDir()); err != nil {
+			t.Fatalf("%s: a compiling schema must load, got %v", field, err)
+		}
+	}
+}
+
+func switchOnSchemaArgument(schema string) string {
+	return "document:\n  dsl: 1.0.0\n  name: typed\ninput_schema: " + schema + "\ndo:\n  - decide:\n      switch:\n        - when: target == \"prod\"\n          then: end\n"
+}
+
+func TestSwitchMayReadARequiredSchemaArgument(t *testing.T) {
+	schema := "{type: object, required: [target], properties: {target: {type: string}}}"
+	m, err := Parse([]byte(switchOnSchemaArgument(schema)), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if err := Validate(m, t.TempDir()); err != nil {
+		t.Fatalf("a required argument is always set, so switch may read it; got %v", err)
+	}
+}
+
+func TestSwitchMayNotReadAnOptionalSchemaArgumentWithoutADefault(t *testing.T) {
+	schema := "{type: object, properties: {target: {type: string}}}"
+	m, err := Parse([]byte(switchOnSchemaArgument(schema)), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if err := Validate(m, t.TempDir()); err == nil {
+		t.Fatal("Validate accepted a switch on an optional argument; want a refusal, because the argument may be unset")
+	}
+}
+
+func TestLoadRefusesDataSchemaThatDoesNotCompile(t *testing.T) {
+	for _, field := range []string{"input_schema", "output_schema"} {
+		m, err := Parse([]byte(dataSchemaManifest(field, "{type: nonsense}")), t.TempDir())
+		if err == nil {
+			err = Validate(m, t.TempDir())
+		}
+		if !errors.Is(err, contract.ErrSchema) {
+			t.Fatalf("%s: error = %v; want contract.ErrSchema", field, err)
+		}
 	}
 }

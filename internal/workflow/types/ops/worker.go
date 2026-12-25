@@ -66,6 +66,21 @@ var technicians = worker.Team{
 	},
 }
 
+var workerSpec = adapter.Register(adapter.ToolSpec{
+	Name:          WorkerName,
+	ExecutionMode: adapter.ExecutionParallel,
+	ReadOnly:      spec.BoolPtr(false),
+	Label:         "Hand a task to an ops technician",
+	Description: "Hand an ops task to a worker model, which is much cheaper than you: it investigates with the read-only tools, " +
+		"reads manuals, and makes changes the user approves. It cannot make extremely risky changes; " +
+		"those come back to you with its evidence. Give it the whole task in one message; it reports its findings and changes, and its remaining items as a list. " +
+		"The harness checks what each target is and picks the technician for it: Linux and Unix, Windows, network, or Kubernetes. " +
+		"Give systems of different platforms separate tasks unless the problem spans them.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task"],"properties":{` +
+		`"task":{"type":"string","description":"The whole task: the goal, what is already known and what to report. The worker sees nothing else."},` +
+		opstools.SystemsProperties + `}}`),
+})
+
 // workerTool hands a task to the technician for its targets. tools makes the
 // tools of one worker from its own copy of kit.
 func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, tools func(opstools.Kit) []toolkit.Tool) toolkit.Tool {
@@ -89,20 +104,7 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 	}
 	gate := make(chan struct{}, 1)
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:          WorkerName,
-			ExecutionMode: adapter.ExecutionParallel,
-			ReadOnly:      spec.BoolPtr(false),
-			Label:         "Hand a task to an ops technician",
-			Description: "Hand an ops task to a worker model, which is much cheaper than you: it investigates with the read-only tools, " +
-				"reads manuals, and proposes and applies change plans the user approves. It cannot propose extremely risky plans; " +
-				"those come back to you with its evidence. Give it the whole task in one message; it reports Findings, Changes and Next. " +
-				"The harness checks what each target is and picks the technician for it: Linux and Unix, Windows, network, or Kubernetes. " +
-				"Give systems of different platforms separate tasks unless the problem spans them.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task"],"properties":{` +
-				`"task":{"type":"string","description":"The whole task: the goal, what is already known and what to report. The worker sees nothing else."},` +
-				opstools.SystemsProperties + `}}`),
-		},
+		Spec: workerSpec,
 		Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
 			var args struct {
 				Task string `json:"task"`
@@ -152,7 +154,7 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 			cfg.Role, cfg.SystemPrompt = technicians.For(kinds...)
 			cfg.Models = worker.Chain(models, cfg.Role)
 			if len(cfg.Models) == 0 {
-				return toolkit.Fail("no model is configured for the %s role; do this task yourself with the read-only tools and change_plan", cfg.Role), nil
+				return toolkit.Fail("no model is configured for the %s role; do this task yourself with ops_exec and the read tools", cfg.Role), nil
 			}
 			cfg.Tools = tools(own)
 			output, model, err := worker.Run(ctx, cfg, survey.Introduction+"\n"+args.Task, update)
@@ -162,7 +164,11 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 			case err != nil:
 				return toolkit.Fail("The worker could not finish: %v", err), nil
 			}
-			return worker.Report(model, output), nil
+			result, err := worker.Report(model, output)
+			if err != nil {
+				return toolkit.Fail("The worker could not finish: %v", err), nil
+			}
+			return result, nil
 		},
 	}
 }

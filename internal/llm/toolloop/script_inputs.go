@@ -3,99 +3,152 @@ package toolloop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 )
 
-// Inputs run before the interpreter starts. Only workspace-local reads
-// are available. Results cross the process boundary as data, never Go source.
-type scriptInput struct {
-	Tool string          `json:"tool"`
-	Args json.RawMessage `json:"args"`
+type scriptHostKey struct{}
+
+func WithScriptHost(ctx context.Context, host gorun.Dispatcher) context.Context {
+	return context.WithValue(ctx, scriptHostKey{}, host)
 }
 
-func (w workspace) scriptInputs(ctx context.Context, inputs []scriptInput) ([]string, error) {
-	if len(inputs) > maxScriptInputs {
-		return nil, fmt.Errorf("%s accepts up to %d inputs", RunScriptToolName, maxScriptInputs)
+func scriptHost(ctx context.Context) gorun.Dispatcher {
+	host, _ := ctx.Value(scriptHostKey{}).(gorun.Dispatcher)
+	if host == nil {
+		return nil
 	}
-	w.allow = nil
-	w.mount = nil
-	var out []string
-	remaining := maxScriptMiB << 20
-	for i, input := range inputs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	return func(ctx context.Context, name string, args json.RawMessage) (string, int, error) {
+		if name != gorun.RunProgramCall && !slices.Contains(scriptCallable, name) {
+			return "", 1, fmt.Errorf("%w: %s. It can call %s", ErrScriptTool, name, strings.Join(scriptCallable, ", "))
 		}
-		if w.builtins != nil && !slices.Contains(w.builtins, input.Tool) {
-			return nil, fmt.Errorf("input %d: %q is unavailable here", i+1, input.Tool)
+		if name != RunProgramToolName {
+			return host(ctx, name, args)
 		}
-		var tool Tool
-		switch input.Tool {
-		case GitInspectToolName:
-			tool = gitInspectTool(w)
-		case GlobFilesToolName:
-			tool = globFilesTool(w)
-		case GrepSearchToolName:
-			tool = grepSearchTool(w)
-		default:
-			return nil, fmt.Errorf("input %d: use %s", i+1, strings.Join(scriptInputTools, ", "))
+		ran := &scriptRun{}
+		stdout, code, err := host(context.WithValue(ctx, scriptRunKey{}, ran), name, args)
+		if err != nil || !ran.finished {
+			return stdout, code, err
 		}
-		if len(input.Args) == 0 || input.Args[0] != '{' {
-			return nil, fmt.Errorf("input %d: args must be an object", i+1)
+		if ran.failed {
+			err = errors.New(ran.diagnostics)
 		}
-		text, err := tool.Run(ctx, input.Args)
+		return stdout, ran.code, err
+	}
+}
+
+type scriptRunKey struct{}
+
+type scriptRun struct {
+	finished, failed bool
+	code             int
+	diagnostics      string
+}
+
+func (r *scriptRun) record(ctx context.Context, result process.RunResult) string {
+	stdout := strings.TrimRight(result.Stdout, "\n")
+	r.finished, r.code = true, result.Code
+	r.failed = result.Code != 0 || result.ContextErr != nil || result.Dropped
+	missing := missingPrograms(ctx, result)
+	result.Stdout = ""
+	r.diagnostics = commandReport(result) + missing
+	return stdout
+}
+
+func FailScriptRun(ctx context.Context, reason string) bool {
+	ran, ok := ctx.Value(scriptRunKey{}).(*scriptRun)
+	if !ok || !ran.finished {
+		return false
+	}
+	ran.failed = true
+	ran.diagnostics += reason
+	return true
+}
+
+func ScreenScriptDiagnostics(ctx context.Context, screen func(string) string) {
+	if ran, ok := ctx.Value(scriptRunKey{}).(*scriptRun); ok {
+		ran.diagnostics = screen(ran.diagnostics)
+	}
+}
+
+var scriptCallable = []string{ReadFileToolName, ListToolName, GlobFilesToolName, GrepSearchToolName, GitInspectToolName, guard.History, guard.OpsExec}
+
+var runScriptSpec = llm.ToolSpec{
+	Name: RunScriptToolName,
+	Description: "Prefer Yaegi for custom processing over inline Python. Go statements auto-import " + strings.Join(gorun.SnippetPackages(), ", ") + ". Full package main programs use explicit imports. No os/exec or network. Scripts reach only the workspace, TMPDIR and the directories in roots. Read-only by default. Writes require write=true in Execute. " +
+		"tool(name, argsJSON) returns (text, code, err) from " + strings.Join(scriptCallable, ", ") + ", when you have that tool, so filter results here and print only what matters. run(argv...) calls " + RunProgramToolName + ": text is the program's stdout alone and code its exit code, and a failed program sets err, which holds its stderr. Example: " + scriptExample,
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code"],"properties":{"code":{"type":"string"},"args":{"type":"array","items":{"type":"string"},"description":"Literal os.Args[1:]"},"stdin":{"type":"string","description":"Text for os.Stdin"},"write":{"type":"boolean","default":false},"roots":{"type":"array","items":{"type":"string"},"description":"Directories outside the workspace to open. The script reaches every file in them"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+}
+
+const scriptExample = `{"code":"log, _, err := tool(\"` + GitInspectToolName + `\", \"{\\\"action\\\":\\\"log\\\"}\"); if err != nil { panic(err) }; for _, line := range strings.Split(log, \"\\n\") { if strings.Contains(line, \"fix\") { fmt.Println(line) } }"}`
+
+var (
+	ErrScriptRoot   = errors.New("roots")
+	ErrNotDirectory = errors.New("not a directory")
+	ErrScriptTool   = errors.New("a script cannot call this tool")
+
+	ErrScriptMeasure = errors.New("measure is not for a script, which times a call with time.Now and time.Since")
+)
+
+func (w workspace) scriptRoots(ctx context.Context, roots []string) ([]string, error) {
+	if !w.write && holdsTemp(w.root) {
+		return nil, gorun.ErrWorkspaceHoldsTemp
+	}
+	dirs := make([]string, 0, len(roots))
+	for _, root := range roots {
+		dir, err := w.scriptRoot(root)
 		if err != nil {
-			return nil, fmt.Errorf("input %d (%s): %w", i+1, input.Tool, err)
+			return nil, fmt.Errorf("%w: %w", ErrScriptRoot, err)
 		}
-		if !utf8.ValidString(text) {
-			return nil, fmt.Errorf("input %d is not UTF-8 text", i+1)
-		}
-		remaining -= len(text)
-		if remaining < 0 {
-			return nil, fmt.Errorf("%s inputs exceed %d MiB in total. Narrow the paths or filter the search", RunScriptToolName, maxScriptMiB)
-		}
-		out = append(out, text)
+		dirs = append(dirs, dir)
 	}
-	return out, nil
+	mode := guard.MountReadAccess
+	if w.write {
+		mode = guard.MountWriteAccess
+	}
+	for i, dir := range dirs {
+		if err := w.checkAccess(ctx, roots[i], dir, mode); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrScriptRoot, err)
+		}
+	}
+	return dirs, nil
 }
 
-var scriptInputTools = []string{GitInspectToolName, GlobFilesToolName, GrepSearchToolName}
-
-const (
-	maxScriptInputs = 16
-	maxScriptMiB    = 2
-)
-
-var scriptDescription = "Prefer Yaegi for custom processing over inline Python. Go statements auto-import " + strings.Join(gorun.SnippetPackages(), ", ") + ". Full package main programs use explicit imports. No os/exec. Read-only by default. Writes require write=true in Execute."
-
-func (w workspace) scriptInputNames() []string {
-	var names []string
-	for _, name := range scriptInputTools {
-		if w.builtins == nil || slices.Contains(w.builtins, name) {
-			names = append(names, name)
-		}
-	}
-	return names
+func holdsTemp(dir string) bool {
+	return fspath.Within(fspath.ResolveLenient(dir), fspath.ResolveLenient(os.TempDir()))
 }
 
-func (w workspace) scriptSpec() llm.ToolSpec {
-	desc := scriptDescription
-	inputs := ""
-	if names := w.scriptInputNames(); len(names) > 0 {
-		desc += fmt.Sprintf(" Code Mode passes up to %d read results (%d MiB total) as os.Args[1:] in input order. Use inputs or args. Reads share the script timeout.", maxScriptInputs, maxScriptMiB)
-		if slices.Contains(names, GitInspectToolName) {
-			desc += ` Example: {"code":"b, err := os.ReadFile(\"a.go\"); if err != nil { panic(err) }; fmt.Println(string(b) == os.Args[1])","inputs":[{"tool":"` + GitInspectToolName + `","args":{"action":"file","paths":["a.go"]}}]}`
-		}
-		inputs = fmt.Sprintf(`"inputs":{"type":"array","maxItems":%d,"items":{"type":"object","additionalProperties":false,"required":["tool","args"],"properties":{"tool":{"type":"string","enum":["%s"]},"args":{"type":"object","description":"Use the chosen tool's normal arguments."}}}},`, maxScriptInputs, strings.Join(names, `","`))
+func (w workspace) scriptRoot(root string) (string, error) {
+	target := fspath.ExpandHome(strings.TrimSpace(root))
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(w.root, target)
 	}
-	return llm.ToolSpec{
-		Name:        RunScriptToolName,
-		Description: desc,
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code"],"properties":{` + inputs + `"code":{"type":"string"},"args":{"type":"array","items":{"type":"string"},"description":"Literal os.Args[1:]"},"stdin":{"type":"string","description":"Text for os.Stdin"},"write":{"type":"boolean","default":false},"timeoutMs":{"type":"integer","minimum":1}}}`),
+	dir, err := fspath.ResolveExisting(target)
+	if err != nil {
+		return "", err
 	}
+	if !w.within(dir) && w.agentDir != "" && fspath.Within(dir, fspath.ResolveLenient(w.agentDir)) {
+		return "", fmt.Errorf("%s holds the agent directory; name a narrower directory", root)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is %w", root, ErrNotDirectory)
+	}
+	if !w.write && holdsTemp(dir) {
+		return "", gorun.ErrRootHoldsTemp
+	}
+	return dir, nil
 }

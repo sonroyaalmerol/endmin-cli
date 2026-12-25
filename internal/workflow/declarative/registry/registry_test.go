@@ -283,3 +283,25 @@ func TestDiscoverWithOptionsAppliesDriverOptions(t *testing.T) {
 		t.Fatal("step runner was not called; want options applied to discovered workflow")
 	}
 }
+
+func TestToAdapterTypeCarriesTheManifestDataSchemas(t *testing.T) {
+	m := loadManifest(t, t.TempDir(), "typed.workflow.yaml", `document:
+  dsl: 1.0.0
+  name: typed
+input_schema: {type: object, required: [target]}
+output_schema: {type: object, required: [failures]}
+do:
+  - first:
+      call: endmin:stage
+`)
+	typ := registry.ToAdapterType(m)
+	if typ.Input.IsZero() || typ.Output.IsZero() {
+		t.Fatalf("input zero = %v, output zero = %v; want both schemas on the type", typ.Input.IsZero(), typ.Output.IsZero())
+	}
+	if err := typ.Input.Validate([]byte(`{"failures":1}`)); err == nil {
+		t.Fatal("the input schema accepted an object without target; want the input_schema wired to Input")
+	}
+	if err := typ.Output.Validate([]byte(`{"target":"x"}`)); err == nil {
+		t.Fatal("the output schema accepted an object without failures; want the output_schema wired to Output")
+	}
+}

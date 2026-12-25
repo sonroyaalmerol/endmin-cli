@@ -11,7 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
-func TestBashRefusesADiscardEvenWithTheShellGuardOff(t *testing.T) {
+func TestRunProgramRefusesADiscardEvenWithTheShellGuardOff(t *testing.T) {
 	testkit.RequireGit(t)
 	dir := t.TempDir()
 	testkit.Git(t, dir, "init", "-q")
@@ -24,10 +24,10 @@ func TestBashRefusesADiscardEvenWithTheShellGuardOff(t *testing.T) {
 	if err := os.WriteFile(path, []byte("user edit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tool := bashTool(workspace{root: dir, guard: guard.Off})
-	out, err := tool.Run(t.Context(), json.RawMessage(`{"command":"git restore README.md"}`))
+	tool := runProgramTool(workspace{root: dir, guard: guard.Off})
+	out, err := tool.Run(t.Context(), json.RawMessage(`{"argv":["git","restore","README.md"]}`))
 	if err == nil {
-		t.Fatalf("bash git restore ran (%q); want it refused before it starts", out)
+		t.Fatalf("git restore ran (%q); want it refused before it starts", out)
 	}
 	if !strings.Contains(err.Error(), "edit_file") {
 		t.Fatalf("refusal = %q, want it to point at edit_file for undoing the worker's own edits", err)

@@ -3,9 +3,11 @@ package call
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -39,8 +41,26 @@ func TestStartHandsAValidCallToTheHost(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 	want := adapter.Call{Workflow: "coding", Brief: adapter.Brief{Task: "Split the scheduler.", Entry: "design", Context: "Keep the API.", From: "run-abc"}}
-	if len(calls) != 1 || calls[0].Workflow != want.Workflow || calls[0].Brief != want.Brief {
+	if len(calls) != 1 || !reflect.DeepEqual(calls[0], want) {
 		t.Fatalf("called %+v, want %+v", calls, want)
+	}
+}
+
+func TestStartHandsValidArgsToTheHostAsTheBriefsArgs(t *testing.T) {
+	typed := []adapter.Type{{Name: "ops", Title: "Ops", Input: contract.For[struct {
+		Target string `json:"target"`
+	}]()}}
+	var calls []adapter.Call
+	tool := Tool(typed, Home, func(c adapter.Call) error {
+		calls = append(calls, c)
+		return nil
+	})
+	res, err := tool.Run(context.Background(), json.RawMessage(`{"workflow":"ops","task":"restart nginx","args":{"target":"web1"}}`), nil)
+	if err != nil || res.IsError {
+		t.Fatalf("result %+v, %v; want the valid args accepted", res, err)
+	}
+	if len(calls) != 1 || string(calls[0].Brief.Args) != `{"target":"web1"}` {
+		t.Fatalf("called %+v; want the args reach Brief.Args as sent", calls)
 	}
 }
 
@@ -79,10 +99,10 @@ func TestAWorkflowCallsTheOthersAndSaysWhy(t *testing.T) {
 	if strings.Join(schema.Properties.Workflow.Enum, ",") != "ops" || !strings.Contains(strings.Join(schema.Required, ","), "why") {
 		t.Fatalf("schema = %+v", schema)
 	}
-	if text := lending.Prompt.String(); !strings.Contains(text, "- ops (Ops)") || strings.Contains(text, "- coding") || !strings.Contains(text, "`workflow_start`") {
+	if text := tool.Spec.Prompt.String(); !strings.Contains(text, "- ops (Ops)") || strings.Contains(text, "- coding") || !strings.Contains(text, "`workflow_start`") {
 		t.Fatalf("prompt = %s", text)
 	}
-	if !Lending(workflows, Home).Prompt.Empty() {
+	if !Lending(workflows, Home).Tool(adapter.Deps{}).Spec.Prompt.Empty() {
 		t.Fatal("home's own prompt says how it hands work on")
 	}
 	callable := []adapter.Type{workflows[1]}
@@ -94,6 +114,45 @@ func TestAWorkflowCallsTheOthersAndSaysWhy(t *testing.T) {
 	res, calls := startAs(t, "coding", `{"workflow":"ops","task":"start postgres","why":"the tests need a database"}`)
 	if res.IsError || len(calls) != 1 || calls[0].Why != "the tests need a database" {
 		t.Fatalf("result %+v, calls %+v", res, calls)
+	}
+}
+
+func TestStartRefusesArgsThatTheInputSchemaRefuses(t *testing.T) {
+	typed := []adapter.Type{{Name: "ops", Title: "Ops", Input: contract.For[struct {
+		Target string `json:"target"`
+	}]()}}
+	var calls []adapter.Call
+	tool := Tool(typed, Home, func(c adapter.Call) error {
+		calls = append(calls, c)
+		return nil
+	})
+	res, err := tool.Run(context.Background(), json.RawMessage(`{"workflow":"ops","task":"restart nginx","args":{"target":3}}`), nil)
+	if err != nil || !res.IsError || !strings.Contains(res.Text, "/target") || len(calls) != 0 {
+		t.Fatalf("result %+v, %v, called %v; want a refusal that names /target before any call", res, err, calls)
+	}
+}
+
+func TestStartRefusesArgsForAWorkflowThatTakesNone(t *testing.T) {
+	res, calls := start(t, `{"workflow":"ops","task":"restart nginx","args":{"target":"web1"}}`)
+	if !res.IsError || len(calls) != 0 {
+		t.Fatalf("result %+v, called %v; want a refusal for args a workflow without an input schema does not take", res, calls)
+	}
+}
+
+func TestStartTakesNullArgsForAWorkflowWithoutInput(t *testing.T) {
+	res, calls := start(t, `{"workflow":"ops","task":"restart nginx","args":null}`)
+	if res.IsError || len(calls) != 1 || calls[0].Brief.Args != nil {
+		t.Fatalf("result %+v, called %+v; want null args accepted as no args for a workflow without input", res, calls)
+	}
+}
+
+func TestListPrintsTheInputSchemaOfAWorkflowThatTakesArgs(t *testing.T) {
+	typed := []adapter.Type{{Name: "ops", Title: "Ops", Description: "Operating live systems.", Input: contract.For[struct {
+		Target string `json:"target"`
+	}]()}, {Name: "coding", Title: "Coding", Description: "Changes to software."}}
+	lines := strings.Split(List(typed), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `Args: {`) || !strings.Contains(lines[0], `"target"`) || strings.Contains(lines[1], "Args:") {
+		t.Fatalf("list = %q; want the input schema on the ops line only", List(typed))
 	}
 }
 

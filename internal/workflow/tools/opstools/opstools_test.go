@@ -22,7 +22,7 @@ import (
 func kitOver(host *targets.Host) (opstools.Kit, map[string]toolkit.Tool) {
 	kit := opstools.New(opstools.Deps{Exec: targets.Executor(host, targets.NewVault(nil))})
 	tools := map[string]toolkit.Tool{}
-	for _, tool := range kit.Tools() {
+	for _, tool := range kit.Tools(nil) {
 		tools[tool.Spec.Name] = tool
 	}
 	return kit, tools
@@ -124,7 +124,7 @@ func TestHTTPCheckReportsOneLine(t *testing.T) {
 	}}
 	kit := opstools.New(opstools.Deps{Exec: targets.Executor(host, targets.NewVault(map[string]string{"tok": "t0ken-value"}))})
 	var check toolkit.Tool
-	for _, tool := range kit.Tools() {
+	for _, tool := range kit.Tools(nil) {
 		if tool.Spec.Name == opstools.HTTPCheckName {
 			check = tool
 		}
@@ -149,7 +149,7 @@ func TestTargetsListsConcreteSSHHosts(t *testing.T) {
 	host := &targets.Host{}
 	kit := opstools.New(opstools.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), SSHConfig: config})
 	var targets toolkit.Tool
-	for _, tool := range kit.Tools() {
+	for _, tool := range kit.Tools(nil) {
 		if tool.Spec.Name == opstools.TargetsName {
 			targets = tool
 		}
@@ -158,7 +158,7 @@ func TestTargetsListsConcreteSSHHosts(t *testing.T) {
 	if !strings.Contains(result.Text, "ssh hosts: web-1 web-2 db") || !strings.Contains(result.Text, "local: Ubuntu") {
 		t.Fatalf("result:\n%s", result.Text)
 	}
-	if names := toolkit.Names(kit.Tools()); !slices.Contains(names, opstools.ManualName) {
+	if names := toolkit.Names(kit.Tools(nil)); !slices.Contains(names, opstools.ManualName) {
 		t.Fatalf("tools = %v", names)
 	}
 }

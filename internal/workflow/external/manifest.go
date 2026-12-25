@@ -9,17 +9,23 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 const (
 	defaultTimeout = 30 * time.Second
 	maxTimeout     = 5 * time.Minute
+
+	inputSchemaKey  = "input_schema"
+	outputSchemaKey = "output_schema"
 )
 
 var (
@@ -39,15 +45,68 @@ var (
 )
 
 type Manifest struct {
-	Name        string             `json:"name" yaml:"name"`
-	Title       string             `json:"title,omitempty" yaml:"title,omitempty"`
-	Description string             `json:"description,omitempty" yaml:"description,omitempty"`
-	Command     string             `json:"command" yaml:"command"`
-	Args        []string           `json:"args,omitempty" yaml:"args,omitempty"`
-	Env         map[string]string  `json:"env,omitempty" yaml:"env,omitempty"`
-	Entries     []adapter.Entry    `json:"entries,omitempty" yaml:"entries,omitempty"`
-	Timeout     string             `json:"timeout,omitempty" yaml:"timeout,omitempty"`
-	Tools       []adapter.ToolSpec `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Name        string            `json:"name" yaml:"name"`
+	Title       string            `json:"title,omitempty" yaml:"title,omitempty"`
+	Description string            `json:"description,omitempty" yaml:"description,omitempty"`
+	Command     string            `json:"command" yaml:"command"`
+	Args        []string          `json:"args,omitempty" yaml:"args,omitempty"`
+	Env         map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
+	Entries     []adapter.Entry   `json:"entries,omitempty" yaml:"entries,omitempty"`
+	Timeout     string            `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	Tools       []toolWire        `json:"tools,omitempty" yaml:"tools,omitempty"`
+
+	InputSchema  dataSchema `json:"input_schema,omitempty" yaml:"input_schema,omitempty"`
+	OutputSchema dataSchema `json:"output_schema,omitempty" yaml:"output_schema,omitempty"`
+}
+
+type dataSchema struct {
+	contract.Schema
+}
+
+func (s *dataSchema) UnmarshalJSON(raw []byte) error {
+	schema, err := contract.Parse(slices.Clone(raw))
+	s.Schema = schema
+	return err
+}
+
+func (s dataSchema) compile() error {
+	if s.IsZero() {
+		return nil
+	}
+	return s.Compile()
+}
+
+type toolWire struct {
+	Name             string          `json:"name" yaml:"name"`
+	Label            string          `json:"label,omitempty" yaml:"label,omitempty"`
+	Description      string          `json:"description,omitempty" yaml:"description,omitempty"`
+	PromptSnippet    string          `json:"promptSnippet,omitempty" yaml:"promptSnippet,omitempty"`
+	PromptGuidelines []string        `json:"promptGuidelines,omitempty" yaml:"promptGuidelines,omitempty"`
+	Parameters       json.RawMessage `json:"parameters,omitempty" yaml:"parameters,omitempty"`
+	ExecutionMode    string          `json:"executionMode,omitempty" yaml:"executionMode,omitempty"`
+	ReadOnly         *bool           `json:"readOnly,omitempty" yaml:"readOnly,omitempty"`
+	DefaultActive    *bool           `json:"defaultActive,omitempty" yaml:"defaultActive,omitempty"`
+}
+
+func (m *Manifest) toolSpecs() []adapter.ToolSpec {
+	specs := make([]adapter.ToolSpec, 0, len(m.Tools))
+	for _, tool := range m.Tools {
+		specs = append(specs, tool.spec())
+	}
+	return specs
+}
+
+func (t toolWire) spec() adapter.ToolSpec {
+	return adapter.ToolSpec{
+		Name:          t.Name,
+		Label:         t.Label,
+		Description:   t.Description,
+		Prompt:        prompt.Content(strings.Join(append([]string{t.PromptSnippet}, t.PromptGuidelines...), "\n")),
+		Parameters:    t.Parameters,
+		ExecutionMode: t.ExecutionMode,
+		ReadOnly:      t.ReadOnly,
+		DefaultActive: t.DefaultActive,
+	}
 }
 
 func LoadFile(path string) (*Manifest, error) {
@@ -132,6 +191,12 @@ func Validate(m *Manifest) error {
 	}
 	if _, err := m.rpcTimeout(); err != nil {
 		return err
+	}
+	if err := m.InputSchema.compile(); err != nil {
+		return fmt.Errorf("%s: %w", inputSchemaKey, err)
+	}
+	if err := m.OutputSchema.compile(); err != nil {
+		return fmt.Errorf("%s: %w", outputSchemaKey, err)
 	}
 	entries := make(map[string]bool, len(m.Entries))
 	for _, entry := range m.Entries {

@@ -12,7 +12,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/program"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -43,7 +46,7 @@ type Host interface {
 	ToolKnown(name string) bool
 	ToolActive(name string) bool
 	InactiveTool(name string) string
-	PathAllowed(tool, path string) bool
+	PathAllowed(ctx context.Context, path string, mode guard.Access) error
 	OnToolCall(ctx context.Context, event adapter.ToolCallEvent) *adapter.Block
 	Cwd() string
 	Tools() Tools
@@ -60,6 +63,7 @@ func New(host Host, profile *agent.AgyProfile) *StagePolicy {
 
 func (p *StagePolicy) Decide(ctx context.Context, req agent.PermissionRequest) (agent.Decision, error) {
 	p.host.MarkPermission(req.Request.ToolCall.ToolCallID)
+	req.Request.ToolCall = unwrapRunTool(req.Request.ToolCall)
 	decision := p.check(ctx, req.Request.ToolCall, req.Paths, req.Denied)
 	if decision.Verdict == agent.VerdictReject {
 		name, _ := CanonicalCall(req.Request.ToolCall)
@@ -75,7 +79,36 @@ func (p *StagePolicy) Check(ctx context.Context, call acp.ToolCallUpdate, resolv
 	return p.check(ctx, call, resolved, denied)
 }
 
+func unwrapRunTool(call acp.ToolCallUpdate) acp.ToolCallUpdate {
+	reported := call.Name
+	if reported == "" {
+		reported = call.Title
+	}
+	name, args := mcp.Unwrapped(reported, call.RawInput)
+	if name == reported {
+		return call
+	}
+	call.Name, call.Title, call.RawInput = name, name, args
+	call.Kind = unwrappedKind(name)
+	return call
+}
+
+func unwrappedKind(name string) string {
+	switch name {
+	case toolloop.RunProgramToolName, toolloop.BackgroundToolName:
+		return acp.ToolKindExecute
+	case toolloop.ReadToolName, toolloop.ReadFileToolName:
+		return acp.ToolKindRead
+	case toolloop.ListToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, toolloop.WebSearchToolName:
+		return acp.ToolKindSearch
+	case toolloop.WebFetchToolName:
+		return acp.ToolKindFetch
+	}
+	return acp.ToolKindOther
+}
+
 func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolved, denied []string) agent.Decision {
+	call = unwrapRunTool(call)
 	if call.Kind == acp.ToolKindThink {
 		return agent.Decision{Verdict: agent.VerdictAllow}
 	}
@@ -114,8 +147,8 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		return RejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), denied[0]))
 	}
 	for _, path := range requestPaths(call, resolved) {
-		if !p.host.PathAllowed(name, path) {
-			return RejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), path))
+		if err := p.host.PathAllowed(ctx, path, accessOf(name, call)); err != nil {
+			return RejectDecision(fmt.Sprintf("%s: %s. %s", agent.ErrPathDenied.Error(), path, err))
 		}
 	}
 	block := p.host.OnToolCall(ctx, adapter.ToolCallEvent{ID: call.ToolCallID, ToolName: name, Input: input})
@@ -143,8 +176,8 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 		return RejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), denied[0])), false
 	}
 	for _, path := range requestPaths(call, resolved) {
-		if !host.PathAllowed(tool, path) {
-			return RejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), path)), false
+		if err := host.PathAllowed(ctx, path, accessOf(canonical, call)); err != nil {
+			return RejectDecision(fmt.Sprintf("%s: %s. %s", agent.ErrPathDenied.Error(), path, err)), false
 		}
 	}
 	block := host.OnToolCall(ctx, adapter.ToolCallEvent{ID: call.ToolCallID, ToolName: canonical, Input: input})
@@ -409,7 +442,7 @@ func ShellCommandOf(call acp.ToolCallUpdate) string {
 			return command
 		}
 	}
-	return ""
+	return program.Line(call.RawInput)
 }
 
 const pathKey = "path"
@@ -434,13 +467,28 @@ func kindTool(kind string) string {
 	case acp.ToolKindEdit:
 		return "write"
 	case acp.ToolKindDelete, acp.ToolKindMove, acp.ToolKindExecute:
-		return "bash"
+		return toolloop.RunProgramToolName
 	case acp.ToolKindFetch:
 		return "fetch_content"
 	case acp.ToolKindThink:
 		return "think"
 	}
 	return "other"
+}
+
+func accessOf(name string, call acp.ToolCallUpdate) guard.Access {
+	if readOnlyKind(call.Kind) || readOnlyTool(name) {
+		return guard.ReadAccess
+	}
+	return guard.WriteAccess
+}
+
+func readOnlyTool(name string) bool {
+	switch name {
+	case toolloop.ReadToolName, toolloop.ReadFileToolName, toolloop.ListToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName:
+		return true
+	}
+	return false
 }
 
 func readOnlyKind(kind string) bool {

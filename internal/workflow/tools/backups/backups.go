@@ -45,32 +45,31 @@ type params struct {
 	ReadData   bool     `json:"readData,omitempty"`
 }
 
-// Tool is the backup tool.
+var toolSpec = adapter.Register(adapter.ToolSpec{
+	Name:     Name,
+	Label:    "Keep and restore files",
+	Deferred: true,
+	Description: "The harness keeps the files a change through ops_exec touches before it runs, and offers them back if the change fails. Use this tool to back up more on your own before a risky change, to see what was kept, and to restore it. " +
+		"target is this machine or an ssh host. Actions: backup keeps paths of target; snapshots lists what was kept; ls shows what a snapshot holds below path; " +
+		"restore writes a snapshot, or only path of it, back where it was, or under the folder into, on target; check looks for damage, and with readData reads all data. " +
+		"restore asks the user first. Linux, BSD, macOS and Windows targets are all served; on Windows, paths are such as C:/ProgramData/app.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
+		`"action":{"type":"string","enum":["backup","snapshots","ls","restore","check"]},` +
+		`"repository":{"type":"string","description":"A folder on this machine, or sftp:HOST:/folder; default the configured repository"},` +
+		`"target":{"type":"string","description":"\"local\" or an ssh host: what is backed up, or where a restore writes. Default local."},` +
+		`"paths":{"type":"array","items":{"type":"string"},"description":"backup: absolute paths on target"},` +
+		`"exclude":{"type":"array","items":{"type":"string"},"description":"backup: names or paths to leave out, with * and ?"},` +
+		`"tags":{"type":"array","items":{"type":"string"}},` +
+		`"snapshot":{"type":"string","description":"ls, restore: an ID, its beginning, or latest (default)"},` +
+		`"host":{"type":"string","description":"snapshots, ls, restore: only snapshots of this host"},` +
+		`"path":{"type":"string","description":"ls: the folder to show; restore: only this file or folder"},` +
+		`"into":{"type":"string","description":"restore: a folder on target to put the files under instead of where they were"},` +
+		`"readData":{"type":"boolean","description":"check: read and verify all data, which takes long"}}}`),
+})
+
 func Tool(keeper *Keeper) toolkit.Tool {
 	t := &tool{keeper: keeper}
-	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:  Name,
-			Label: "Keep and restore files",
-			Description: "The harness keeps the files a change_plan step changes before it runs, and offers them back if the plan fails. Use this tool to back up more on your own before a risky change, to see what was kept, and to restore it. " +
-				"target is this machine or an ssh host. Actions: backup keeps paths of target; snapshots lists what was kept; ls shows what a snapshot holds below path; " +
-				"restore writes a snapshot, or only path of it, back where it was, or under the folder into, on target; check looks for damage, and with readData reads all data. " +
-				"restore asks the user first. Linux, BSD, macOS and Windows targets are all served; on Windows, paths are such as C:/ProgramData/app.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
-				`"action":{"type":"string","enum":["backup","snapshots","ls","restore","check"]},` +
-				`"repository":{"type":"string","description":"A folder on this machine, or sftp:HOST:/folder; default the configured repository"},` +
-				`"target":{"type":"string","description":"\"local\" or an ssh host: what is backed up, or where a restore writes. Default local."},` +
-				`"paths":{"type":"array","items":{"type":"string"},"description":"backup: absolute paths on target"},` +
-				`"exclude":{"type":"array","items":{"type":"string"},"description":"backup: names or paths to leave out, with * and ?"},` +
-				`"tags":{"type":"array","items":{"type":"string"}},` +
-				`"snapshot":{"type":"string","description":"ls, restore: an ID, its beginning, or latest (default)"},` +
-				`"host":{"type":"string","description":"snapshots, ls, restore: only snapshots of this host"},` +
-				`"path":{"type":"string","description":"ls: the folder to show; restore: only this file or folder"},` +
-				`"into":{"type":"string","description":"restore: a folder on target to put the files under instead of where they were"},` +
-				`"readData":{"type":"boolean","description":"check: read and verify all data, which takes long"}}}`),
-		},
-		Run: t.run,
-	}
+	return toolkit.Tool{Spec: toolSpec, Run: t.run}
 }
 
 type tool struct{ keeper *Keeper }

@@ -167,9 +167,25 @@ func submitReply(markdown, outcome string) string {
 	return toolReply("submit", toolloop.SubmitToolName, string(args))
 }
 
-func discoverMarkdown() string {
-	return "## Findings\nThe cache is cold.\n\n## Paths\ninternal/cache.go\n"
+type submitArgs struct {
+	Markdown string          `json:"markdown"`
+	Outcome  string          `json:"outcome"`
+	Value    json.RawMessage `json:"value"`
 }
+
+func submitValueReply(markdown, outcome, value string) string {
+	args, err := json.Marshal(submitArgs{Markdown: markdown, Outcome: outcome, Value: json.RawMessage(value)})
+	if err != nil {
+		return `{"choices":[]}`
+	}
+	return toolReply("submit", toolloop.SubmitToolName, string(args))
+}
+
+func discoverMarkdown() string {
+	return "## Findings\nThe cache is cold.\n"
+}
+
+const discoverValue = `{"paths":[{"path":"internal/cache.go"}]}`
 
 func executeMarkdown() string {
 	return "## Changes\nAdded the cache.\n\n## Checks\ngo test ./...\n\n## Deviations\nNone.\n\n## Remaining risks\nNone.\n"
@@ -216,7 +232,7 @@ func TestLoopRejectsPathsOutsideTheWorkspace(t *testing.T) {
 		case 1:
 			return toolReply("link", toolloop.ReadFileToolName, `{"path":"link.txt"}`)
 		default:
-			return submitReply(discoverMarkdown(), "advance")
+			return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 		}
 	})
 	if _, err := testLoop(t, hts.URL, workspace, spec.StageDiscover, nil).Run(context.Background()); err != nil {
@@ -268,12 +284,15 @@ func TestLoopReturnsGateDenialsToTheModel(t *testing.T) {
 
 func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
 	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "slow.sh"), []byte("sleep 30 & echo $!; wait\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	pid := 0
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
-			return toolReply("sleep", toolloop.BashToolName, `{"command":"sleep 30 & echo $!; wait","timeoutMs":300}`)
+			return toolReply("sleep", toolloop.RunProgramToolName, `{"argv":["sh","./slow.sh"],"timeoutMs":300}`)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	if _, err := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Gate = toolloop.AllowAll
@@ -283,7 +302,7 @@ func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
 	}
 	result := srv.request(1).toolResults()
 	if len(result) != 1 || !strings.Contains(result[0], "command killed: timeout") {
-		t.Fatalf("bash result = %v", result)
+		t.Fatalf("program result = %v", result)
 	}
 	for field := range strings.FieldsSeq(result[0]) {
 		value, err := strconv.Atoi(field)
@@ -293,7 +312,7 @@ func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
 		}
 	}
 	if pid == 0 {
-		t.Fatalf("the bash result holds no pid: %v", result)
+		t.Fatalf("the program result holds no pid: %v", result)
 	}
 	if !processStopped(t, pid) {
 		t.Fatalf("the background child %d still runs after the timeout", pid)
@@ -328,9 +347,9 @@ func TestLoopTruncatesToolOutput(t *testing.T) {
 	workspace := t.TempDir()
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
-			return toolReply("big", toolloop.BashToolName, `{"command":"head -c 200000 /dev/zero | tr '\\0' x"}`)
+			return toolReply("big", toolloop.RunProgramToolName, `{"argv":["seq","100000"]}`)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	if _, err := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) { l.Gate = toolloop.AllowAll }).Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -369,7 +388,7 @@ func TestLoopCapsAggregateToolOutputInOneTurn(t *testing.T) {
 		if index == 0 {
 			return toolsReply(calls...)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Tools = []toolloop.Tool{tool("large", large), tool("small", small)}
@@ -410,7 +429,7 @@ func TestLoopEmitsToolResultBeforeReviewOfTheSameTurn(t *testing.T) {
 		if index == 0 {
 			return toolsReply([2]string{"note", `{}`}, [2]string{toolloop.SubmitToolName, string(args)})
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	rec := &testkit.MetricsRecorder{}
 	seen := false
@@ -451,7 +470,7 @@ func TestLoopEmitsEachToolResultBeforeTheNextCallStarts(t *testing.T) {
 		if index == 0 {
 			return toolsReply([2]string{"note", `{}`}, [2]string{"note", `{}`})
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Tools = []toolloop.Tool{tool}
@@ -488,7 +507,7 @@ func TestLoopClippedTurnResultsKeepTheOriginalSpillFile(t *testing.T) {
 		if index == 0 {
 			return toolsReply(calls...)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Tools = []toolloop.Tool{tool}
@@ -543,7 +562,7 @@ func TestLoopKeepsTurnResultsAtTheAggregateCap(t *testing.T) {
 		if index == 0 {
 			return toolsReply(calls...)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Tools = []toolloop.Tool{tool}
@@ -577,7 +596,7 @@ func TestLoopCapsAggregateToolOutputKeepsLargeResultsUseful(t *testing.T) {
 		if index == 0 {
 			return toolsReply(calls...)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Tools = []toolloop.Tool{tool}
@@ -653,7 +672,7 @@ func TestLoopCompactsHistoryUnderThePromptBudget(t *testing.T) {
 		if index < turns {
 			return toolReply(fmt.Sprintf("read-%d", index), toolloop.ReadFileToolName, fmt.Sprintf(`{"path":"big%d.txt"}`, index))
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
 		l.MaxTurns = turns
@@ -729,7 +748,7 @@ func TestLoopCompactsHistoryUnderThePromptBudget(t *testing.T) {
 
 func TestLoopRejectsUnknownStages(t *testing.T) {
 	_, hts := newScript(t, func(int, wireRequest) string {
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageID("nonsense"), nil)
 	if _, err := loop.Run(context.Background()); !errors.Is(err, toolloop.ErrUnknownStage) {
@@ -739,7 +758,7 @@ func TestLoopRejectsUnknownStages(t *testing.T) {
 
 func TestLoopMissingWorkspace(t *testing.T) {
 	_, hts := newScript(t, func(int, wireRequest) string {
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, filepath.Join(t.TempDir(), "missing"), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err == nil {
@@ -770,7 +789,7 @@ func TestLoopFailsClosedWithoutAGate(t *testing.T) {
 func TestLoopBuiltinsAllowlist(t *testing.T) {
 	workspace := t.TempDir()
 	srv, hts := newScript(t, func(int, wireRequest) string {
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Builtins = []string{toolloop.ReadFileToolName, toolloop.GrepSearchToolName}
@@ -784,7 +803,7 @@ func TestLoopBuiltinsAllowlist(t *testing.T) {
 			t.Fatalf("tool %q is missing from %v", want, names)
 		}
 	}
-	for _, unwanted := range []string{toolloop.WriteToolName, toolloop.EditFileToolName, toolloop.BashToolName, toolloop.ListToolName, toolloop.GlobFilesToolName} {
+	for _, unwanted := range []string{toolloop.WriteToolName, toolloop.EditFileToolName, toolloop.RunProgramToolName, toolloop.ListToolName, toolloop.GlobFilesToolName} {
 		if names[unwanted] {
 			t.Fatalf("tool %q is present in %v", unwanted, names)
 		}
@@ -793,7 +812,7 @@ func TestLoopBuiltinsAllowlist(t *testing.T) {
 
 func TestLoopRejectsUnknownBuiltins(t *testing.T) {
 	_, hts := newScript(t, func(int, wireRequest) string {
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Builtins = []string{"nonsense"}
@@ -821,7 +840,7 @@ func TestLoopRecordsCompactionSavingsUnderThePromptBudget(t *testing.T) {
 		if index < turns {
 			return toolReply(fmt.Sprintf("read-%d", index), toolloop.ReadFileToolName, fmt.Sprintf(`{"path":"big%d.txt"}`, index))
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	rec := &testkit.MetricsRecorder{}
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
@@ -860,7 +879,7 @@ func TestLoopRecordsToolCallStatuses(t *testing.T) {
 		case 1:
 			return toolReply("unknown", "nope", `{}`)
 		case 2:
-			return toolReply("guard", toolloop.BashToolName, `{"command":"cat a.txt"}`)
+			return toolReply("guard", toolloop.RunProgramToolName, `{"argv":["cat","a.txt"]}`)
 		case 3:
 			return toolReply("write", toolloop.WriteToolName, `{"path":"b.txt","content":"x"}`)
 		default:
@@ -886,11 +905,11 @@ func TestLoopRecordsToolCallStatuses(t *testing.T) {
 		statuses[record.Name] = record.Status
 	}
 	for name, want := range map[string]string{
-		toolloop.ReadFileToolName: "ok",
-		"nope":                    "error",
-		toolloop.BashToolName:     "denied",
-		toolloop.WriteToolName:    "denied",
-		toolloop.SubmitToolName:   "ok",
+		toolloop.ReadFileToolName:   "ok",
+		"nope":                      "error",
+		toolloop.RunProgramToolName: "denied",
+		toolloop.WriteToolName:      "denied",
+		toolloop.SubmitToolName:     "ok",
 	} {
 		if got := statuses[name]; got != want {
 			t.Fatalf("tool %q status = %q, want %q (all records: %+v)", name, got, want, rec.ToolRecords())
@@ -901,7 +920,7 @@ func TestLoopRecordsToolCallStatuses(t *testing.T) {
 func TestLoopToolMetricsKeepCallerScopeAndDoNotRecordAPICalls(t *testing.T) {
 	workspace := t.TempDir()
 	srv, hts := newScript(t, func(int, wireRequest) string {
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	rec := &testkit.MetricsRecorder{}
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) { l.Metrics = rec })
@@ -937,7 +956,7 @@ func TestLoopWarnsBeforeTheLimitAndRetriesForcedSubmissions(t *testing.T) {
 		case index == turns:
 			return submitReply("no headings at all", "advance")
 		default:
-			return submitReply(discoverMarkdown(), "advance")
+			return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 		}
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) { l.MaxTurns = turns })
@@ -980,7 +999,7 @@ func TestLoopIgnoresRepeatedWaitOnlyTurns(t *testing.T) {
 				if request.autoChoice() && index < 3 {
 					return toolReply(fmt.Sprintf("call-%d", index), name, `{"seconds":1}`)
 				}
-				return submitReply(discoverMarkdown(), "advance")
+				return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 			})
 			loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 				l.Tools = []toolloop.Tool{tool}
@@ -1018,7 +1037,7 @@ func TestLoopCompactionClearsTheStallTrail(t *testing.T) {
 		if request.autoChoice() && index < 2 {
 			return toolReply(fmt.Sprintf("call-%d", index), "note", `{"n":1}`)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	rec := &testkit.MetricsRecorder{}
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
@@ -1054,7 +1073,7 @@ func TestLoopFreshCallResetsStaleTurns(t *testing.T) {
 		if request.autoChoice() && index < len(args) {
 			return toolReply(fmt.Sprintf("call-%d", index), "note", args[index])
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Tools = []toolloop.Tool{tool}
@@ -1127,7 +1146,7 @@ func TestForcedSubmissionRunsSubmissionAfterToolCallsInOneReply(t *testing.T) {
 			return "noted", nil
 		},
 	}
-	submitArgs, err := json.Marshal(map[string]string{"markdown": discoverMarkdown(), "outcome": "advance"})
+	submission, err := json.Marshal(submitArgs{Markdown: discoverMarkdown(), Outcome: "advance", Value: json.RawMessage(discoverValue)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1138,7 +1157,7 @@ func TestForcedSubmissionRunsSubmissionAfterToolCallsInOneReply(t *testing.T) {
 		return toolCallsReply(
 			llm.ToolCall{ID: "call-1", Name: "note", Arguments: `{"n":1}`},
 			llm.ToolCall{ID: "call-2", Name: "note", Arguments: `{"n":2}`},
-			llm.ToolCall{ID: "submit", Name: toolloop.SubmitToolName, Arguments: string(submitArgs)},
+			llm.ToolCall{ID: "submit", Name: toolloop.SubmitToolName, Arguments: string(submission)},
 		)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
@@ -1162,7 +1181,7 @@ func TestForcedSubmissionRunsSubmissionAfterEarlierRefusals(t *testing.T) {
 			return "noted", nil
 		},
 	}
-	submitArgs, err := json.Marshal(map[string]string{"markdown": discoverMarkdown(), "outcome": "advance"})
+	submission, err := json.Marshal(submitArgs{Markdown: discoverMarkdown(), Outcome: "advance", Value: json.RawMessage(discoverValue)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1175,7 +1194,7 @@ func TestForcedSubmissionRunsSubmissionAfterEarlierRefusals(t *testing.T) {
 		}
 		return toolCallsReply(
 			llm.ToolCall{ID: "call-2", Name: "note", Arguments: `{"n":2}`},
-			llm.ToolCall{ID: "submit", Name: toolloop.SubmitToolName, Arguments: string(submitArgs)},
+			llm.ToolCall{ID: "submit", Name: toolloop.SubmitToolName, Arguments: string(submission)},
 		)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
@@ -1197,7 +1216,7 @@ func TestLoopStallSendsOneNoticeThenForcesSubmission(t *testing.T) {
 		if request.autoChoice() {
 			return toolReply(fmt.Sprintf("call-%d", index), toolloop.ListToolName, `{"path":"."}`)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) { l.MaxTurns = 20 })
 	output, err := loop.Run(context.Background())
@@ -1242,7 +1261,7 @@ func TestLoopAllowsTwoHundredDistinctCalls(t *testing.T) {
 		if request.autoChoice() && index < calls {
 			return toolReply(fmt.Sprintf("call-%d", index), "note", fmt.Sprintf(`{"n":%d}`, index))
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Tools = []toolloop.Tool{tool}
@@ -1264,7 +1283,7 @@ func TestAWorkerOutOfTimeSubmitsWhatItHasBeforeTheDeadline(t *testing.T) {
 			time.Sleep(40 * time.Millisecond)
 			return testkit.LLMToolCall(fmt.Sprintf("call_%d", index), toolloop.ReadFileToolName, fmt.Sprintf(`{"path":"f%d.txt"}`, index))
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.MaxTurns = 1000

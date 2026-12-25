@@ -8,6 +8,8 @@
   "properties": {
     "document": { "$ref": "#/$defs/document" },
     "input": { "type": "object" },
+    "input_schema": { "type": "object" },
+    "output_schema": { "type": "object" },
     "mcp": { "$ref": "#/$defs/mcpPolicy" },
     "timeout": { "$ref": "#/$defs/duration" },
     "limits": { "$ref": "#/$defs/limits" },
@@ -109,7 +111,7 @@
               "wait_until",
               "write",
               "edit_file",
-              "bash",
+              "run_program",
               "project_check",
               "break_check",
               "run_script",

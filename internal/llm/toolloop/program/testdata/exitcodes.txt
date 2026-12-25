@@ -1,0 +1,13 @@
+_, first, err := run(os.Args[1], "parity-helper", "exit", "0")
+if err != nil {
+	panic(err)
+}
+fmt.Print("first ", first)
+if first == 0 {
+	_, second, err := run(os.Args[1], "parity-helper", "exit", "3")
+	fmt.Print(" second ", second, " failed ", err != nil)
+	if second != 0 {
+		fmt.Print(" fallback ran")
+	}
+}
+fmt.Println(" always ran")

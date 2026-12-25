@@ -1477,9 +1477,12 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 		return text, nil, true
 	}
 	server := binding.server
-	title := "mcp_" + server + "_" + call.Name
-	kind := toolKind(call.Name)
-	input := bridgeInput(server, call.Name, args)
+	ran := call
+	name, ranArgs := mcp.Unwrapped(call.Name, args)
+	ran.Name, ran.Arguments = name, string(ranArgs)
+	title := "mcp_" + server + "_" + name
+	kind := toolKind(name)
+	input := bridgeInput(server, name, ranArgs)
 	if err := s.emit(toolCallUpdate{
 		SessionUpdate: acp.UpdateToolCall,
 		ToolCallID:    call.ID,
@@ -1494,16 +1497,16 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 	if err != nil {
 		text = "error: " + err.Error()
 		s.emitToolResult(call.ID, title, kind, input, text, true)
-		s.recordToolCall(ctx, call, "error", started, text)
+		s.recordToolCall(ctx, ran, metrics.ToolError, started, text)
 		return text, nil, ctx.Err() == nil
 	}
 	text = spill.Clip(result.Text, toolloop.MaxToolTextBytes)
 	s.emitToolResult(call.ID, title, kind, input, text, result.IsError)
-	status := "ok"
+	status := metrics.ToolOK
 	if result.IsError {
-		status = "error"
+		status = metrics.ToolError
 	}
-	s.recordToolCall(ctx, call, status, started, text)
+	s.recordToolCall(ctx, ran, status, started, text)
 	return text, result.Images, true
 }
 

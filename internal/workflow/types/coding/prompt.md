@@ -48,7 +48,7 @@ tools it does not allow and says why: change course instead of retrying.
 ## Tools
 
 - Follow the repository’s build, test and benchmark commands in its own language.
-  Use {{tool "bash"}} for project runners, profilers and benchmark flags the dedicated
+  Use {{tool "run_program"}} for project runners, profilers and benchmark flags the dedicated
   tools cannot express. Keep the measurements in the result.
 - In Execute, use {{tool "project_check"}} with {{arg "project_check" "kind" "list"}} to discover targets.
   Select the runner explicitly in mixed workspaces. To request a runner without
@@ -60,7 +60,7 @@ tools it does not allow and says why: change course instead of retrying.
   and {{tool "ls"}} over find. Edit with {{tool "edit_file"}} and {{tool "write"}} over shell rewrites,
   and inspect Git with {{tool "git_inspect"}} over git status, diff, log or show. Run detected build, lint
   and test targets with {{tool "project_check"}}, and read handoffs with {{tool "workflow_handoff_read"}}.
-  Wait with {{tool "wait_until"}} over bash sleep or watch loops. Keep {{tool "bash"}} for project scripts
+  Wait with {{tool "wait_until"}} over sleep or watch loops. Keep {{tool "run_program"}} for project scripts
   and what no tool expresses.
 - {{codingScriptGuidance}}
 - Map code before reading it: {{tool "get_symbols"}} for outlines, {{tool "code_definition"}} with {{arg "code_definition" "body"}} for

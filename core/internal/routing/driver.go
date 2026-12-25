@@ -4,6 +4,7 @@ package routing
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"slices"
 	"sync"
 
@@ -167,6 +168,10 @@ func (f *Driver) ContainsVirtual(path string) bool {
 
 func (f *Driver) ReadVirtual(path string) ([]byte, error) {
 	return f.Current().ReadVirtual(path)
+}
+
+func (f *Driver) RunFiles() (string, fs.FS) {
+	return f.Current().RunFiles()
 }
 
 func (f *Driver) Describe() adapter.Description {

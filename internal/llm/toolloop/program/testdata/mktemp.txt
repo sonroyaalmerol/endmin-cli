@@ -1,0 +1,16 @@
+dir, err := os.MkdirTemp("", "parity-*")
+if err != nil {
+	panic(err)
+}
+path := filepath.Join(dir, "note")
+if err := os.WriteFile(path, []byte("scratch"), 0o600); err != nil {
+	panic(err)
+}
+kept, err := os.ReadFile(path)
+if err != nil {
+	panic(err)
+}
+if err := os.RemoveAll(dir); err != nil {
+	panic(err)
+}
+fmt.Println("kept", string(kept))

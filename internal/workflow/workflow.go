@@ -457,7 +457,7 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 
 const ToolDiscoverWorker = "discover_worker"
 
-var mutatingTools = []string{"bash", "background", "write", "edit", "edit_file", "write_file", "apply_patch"}
+var mutatingTools = []string{"run_program", "background", "write", "edit", "edit_file", "write_file", "apply_patch"}
 
 func StageName(stage int) string {
 	if !ValidStage(stage) {

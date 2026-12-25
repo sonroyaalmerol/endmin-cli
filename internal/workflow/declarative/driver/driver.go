@@ -1,10 +1,12 @@
 package driver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -159,6 +161,15 @@ func (d *DeclarativeDriver) Start(ctx context.Context, brief adapter.Brief) erro
 		}
 		idx = found
 	}
+	args, err := d.argVars(brief.Args)
+	if err != nil {
+		return err
+	}
+	vars := cloneMap(d.m.Input)
+	maps.Copy(vars, args)
+	if name, missing := d.m.InputSchema.MissingRequired(vars); missing {
+		return fmt.Errorf(errPrefix+"missing required argument %q", name)
+	}
 	d.mu.Lock()
 	d.briefText = brief.Text()
 	d.resultNote = ""
@@ -168,12 +179,47 @@ func (d *DeclarativeDriver) Start(ctx context.Context, brief adapter.Brief) erro
 	d.state.Report = ""
 	d.state.StepsRun = 0
 	d.state.Attempts = map[string]int{}
-	d.state.Vars = cloneMap(d.m.Input)
+	d.state.Vars = vars
 	d.state.Artifacts = map[string]string{}
 	d.state.Trail = nil
 	d.state.Errors = map[string]progress.Trail{}
 	d.mu.Unlock()
 	return d.run(ctx, idx)
+}
+
+func (d *DeclarativeDriver) argVars(args json.RawMessage) (map[string]string, error) {
+	if len(args) == 0 {
+		return nil, nil
+	}
+	if schema := d.m.InputSchema; !schema.IsZero() {
+		if err := schema.Contract.Validate(args); err != nil {
+			return nil, fmt.Errorf(errPrefix+"arguments: %w", err)
+		}
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(args, &fields); err != nil {
+		return nil, fmt.Errorf(errPrefix+"arguments must be a JSON object: %w", err)
+	}
+	if fields == nil {
+		return nil, errors.New(errPrefix + "arguments must be a JSON object")
+	}
+	vars := make(map[string]string, len(fields))
+	for name, field := range fields {
+		var text string
+		if field[0] == '"' {
+			if err := json.Unmarshal(field, &text); err != nil {
+				return nil, fmt.Errorf(errPrefix+"argument %q: %w", name, err)
+			}
+		} else {
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, field); err != nil {
+				return nil, fmt.Errorf(errPrefix+"argument %q: %w", name, err)
+			}
+			text = compact.String()
+		}
+		vars[name] = text
+	}
+	return vars, nil
 }
 
 func (d *DeclarativeDriver) Suspend(ctx context.Context, call adapter.Call) (string, error) {
@@ -272,6 +318,13 @@ func (d *DeclarativeDriver) finish(outcome adapter.Outcome, failure error) {
 	}
 	d.finished = true
 	report := strings.TrimSpace(d.state.Report)
+	var value json.RawMessage
+	if schema := d.m.OutputSchema; outcome == adapter.OutcomeDone && !schema.IsZero() {
+		var err error
+		if value, err = schema.OutputValue(d.state.Vars); err != nil {
+			outcome, failure = adapter.OutcomeBlocked, err
+		}
+	}
 	d.mu.Unlock()
 	if failure != nil {
 		message := strings.TrimSpace(failure.Error())
@@ -282,7 +335,7 @@ func (d *DeclarativeDriver) finish(outcome adapter.Outcome, failure error) {
 		}
 	}
 	if d.deps.Finish != nil {
-		d.deps.Finish(adapter.Finished{Workflow: d.m.Document.Name, Outcome: outcome, Report: report})
+		d.deps.Finish(adapter.Finished{Workflow: d.m.Document.Name, Outcome: outcome, Report: report, Value: value})
 	}
 }
 
@@ -1136,6 +1189,8 @@ func (d *DeclarativeDriver) OnSessionStart(context.Context) {}
 func (d *DeclarativeDriver) OnSessionReplaced(context.Context, string) {}
 
 func (d *DeclarativeDriver) ContainsVirtual(string) bool { return false }
+
+func (d *DeclarativeDriver) RunFiles() (string, fs.FS) { return "", nil }
 
 func (d *DeclarativeDriver) ReadVirtual(path string) ([]byte, error) {
 	return nil, fmt.Errorf(errPrefix+"no virtual file %s", path)

@@ -10,6 +10,6 @@ Under `## Findings`, answer each question of the task in its order, numbered as 
 - **Tests:** the existing tests that cover it and the gaps.
 - **Not settled:** each question or part you could not answer, and why.
 
-Under `## Paths`, list the files that matter.
+In the submitted `value`, list the files that matter under `paths`, each with its `path`, its `lines` and a `note`.
 
 Cite a line only when a tool showed it to you. No pasted code or logs. About {{.DiscoverWordsPerQuestion}} words per question, at most {{.DiscoverWords}} in all.

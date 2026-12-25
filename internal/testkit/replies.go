@@ -41,7 +41,7 @@ func LLMStage(request map[string]any) string {
 		}
 	}
 	switch {
-	case names["write"] && names["bash"]:
+	case names["write"] && names["run_program"]:
 		return "implement"
 	case names["scout_files"] && enum["approve"]:
 		return "review"
@@ -58,7 +58,16 @@ func DefaultLLMMarkdown(stage string) string {
 	case "review":
 		return "## Verdict\napprove\n\n## Findings\nNo actionable findings.\n"
 	}
-	return "## Findings\nSee retry.go:4 and retry.go:40.\n\n## Paths\nretry.go\n"
+	return "## Findings\nSee retry.go:4 and retry.go:40.\n"
+}
+
+const DefaultLLMDiscoverValue = `{"paths":[{"path":"retry.go"}]}`
+
+func DefaultLLMValue(stage string) string {
+	if stage == string(spec.StageDiscover) {
+		return DefaultLLMDiscoverValue
+	}
+	return ""
 }
 
 func DefaultLLMOutcome(stage string) string {
@@ -72,7 +81,15 @@ func DefaultLLMOutcome(stage string) string {
 }
 
 func LLMSubmit(markdown, outcome string) string {
-	args, err := json.Marshal(map[string]string{"markdown": markdown, "outcome": outcome})
+	return LLMSubmitValue(markdown, outcome, "")
+}
+
+func LLMSubmitValue(markdown, outcome, value string) string {
+	submission := map[string]any{"markdown": markdown, "outcome": outcome}
+	if value != "" {
+		submission["value"] = json.RawMessage(value)
+	}
+	args, err := json.Marshal(submission)
 	if err != nil {
 		return `{"choices":[]}`
 	}

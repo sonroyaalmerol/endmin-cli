@@ -53,7 +53,7 @@ var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"req
 
 // Lending gives every workflow the tool.
 func Lending() adapter.Lending {
-	return adapter.Lending{Tool: Tool, Prompt: Prompt.Text()}
+	return adapter.Lending{Tool: Tool}
 }
 
 type args struct {
@@ -76,13 +76,15 @@ type hub struct {
 	repo string // owner/name
 }
 
+var toolSpec = adapter.Register(adapter.ToolSpec{
+	Name: Name, Label: "Work on GitHub", Parameters: schema, Prompt: Prompt.Text(),
+	Description: "Work on GitHub as the user: open a pull request, see why checks fail, or send any request of the REST API, such as to read or answer reviews and issues, start workflows or make releases. " +
+		"Answers leave out what is of no use to you, such as links to other API pages. The user is asked before anything changes.",
+})
+
 func Tool(deps adapter.Deps) toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name: Name, Label: "Work on GitHub", Parameters: schema,
-			Description: "Work on GitHub as the user: open a pull request, see why checks fail, or send any request of the REST API, such as to read or answer reviews and issues, start workflows or make releases. " +
-				"Answers leave out what is of no use to you, such as links to other API pages. The user is asked before anything changes.",
-		},
+		Spec: toolSpec,
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var a args
 			if err := toolkit.Decode(params, &a); err != nil {

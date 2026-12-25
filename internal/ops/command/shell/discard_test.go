@@ -24,6 +24,16 @@ func TestDiscardGuardRefusesGitCommandsThatDropUncommittedWork(t *testing.T) {
 		"git -C sub restore a.go",
 		"go build ./... && git restore README.md && git status --short",
 		"bash -c 'git checkout -- README.md'",
+		"zsh -oextendedglob -c 'git checkout -- .'",
+		"bash -login -c 'git checkout -- .'",
+		"bash -noprofile -c 'git checkout -- .'",
+		"bash -rcfile rc -c 'git checkout -- .'",
+		"sh -onoglob -c 'git checkout -- .'",
+		"zsh -fO -c 'git checkout -- .'",
+		"sh -oerrexit -c 'git checkout -- .'",
+		"sh -onounset -c 'git checkout -- .'",
+		"zsh -rcfile 'git checkout -- .'",
+		"bash -e -rcfile 'git checkout -- .'",
 	} {
 		if shell.Assess(shell.Sh, command, shell.Where{Root: t.TempDir()}).Discards == "" {
 			t.Errorf("%q was allowed; it discards uncommitted changes and must be refused", command)

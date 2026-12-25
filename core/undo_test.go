@@ -96,7 +96,7 @@ func newUndoFixtureIn(t *testing.T, cwd string) *undoFixture {
 		opts.Events = desk.sink
 	})}
 	desk.host = f.host
-	f.host.SetActive([]string{toolloop.ReadToolName, toolloop.EditToolName, toolloop.WriteToolName, toolloop.BashToolName})
+	f.host.SetActive([]string{toolloop.ReadToolName, toolloop.EditToolName, toolloop.WriteToolName, toolloop.RunProgramToolName})
 	f.fake.SetScript(testkit.Script{PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
 		if f.edit != nil {
 			f.edit(func(tool, args string) {
@@ -151,11 +151,11 @@ func TestUndoPutsBackWhatTheModelChangedAndTellsIt(t *testing.T) {
 	}
 	f.turn("change the greeting", func(call func(tool, args string)) {
 		call(toolloop.WriteToolName, `{"path":"a.txt","content":"model\n"}`)
-		if runtime.GOOS == "windows" { // there may be no bash
+		if runtime.GOOS == "windows" {
 			call(toolloop.WriteToolName, `{"path":"b.txt","content":"made"}`)
 			return
 		}
-		call(toolloop.BashToolName, `{"command":"printf made > b.txt"}`)
+		call(toolloop.RunProgramToolName, `{"argv":["tee","b.txt"],"stdin":"made"}`)
 	})
 	if f.read("a.txt") != "model\n" || f.read("b.txt") != "made" {
 		t.Fatalf("a = %q, b = %q", f.read("a.txt"), f.read("b.txt"))

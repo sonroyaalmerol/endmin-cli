@@ -312,6 +312,7 @@ type Host struct {
 	workspaces []workspaceSet
 	background *toolloop.Background
 	agentRoot  string
+	outside    guard.Outside
 
 	driverCtx    context.Context
 	driverCancel context.CancelFunc
@@ -499,6 +500,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		tracerProvider: opts.TracerProvider,
 	}
 	host.changes = undo.NewChangeLog(undoAdapter{h: host})
+	host.outside = guard.AskOutside(host, host.agentRoot)
 	host.learner = learning.NewMemory(learningAdapter{h: host})
 	host.insights = telemetry.NewInsights(insightsHost{h: host})
 	host.vault = newVault(host)
@@ -535,7 +537,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if err := host.harness.Open(ctx, host.opts.Cwd, host.opts.Env, hc); err != nil {
 		return nil, err
 	}
-	host.bridge, err = newBridge(ctx, host, BridgeServerURL, host.toolHandler())
+	host.bridge, err = newSessionBridge(ctx, host, BridgeServerURL, host.toolHandler())
 	if err != nil {
 		return nil, err
 	}
@@ -560,7 +562,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if err != nil {
 		return nil, errors.Join(err, host.bridge.Close(ctx))
 	}
-	driver, err := host.newDriver(front)
+	driver, err := host.newDriver(front, host.stack.top().call)
 	if err != nil {
 		return nil, errors.Join(err, host.bridge.Close(ctx))
 	}
@@ -1536,10 +1538,6 @@ func (h *Host) setEntries(entries []spec.Entry) (int, bool) {
 	return stage, live
 }
 
-func (h *Host) paths() (string, []string) {
-	return h.opts.Cwd, h.sessionDirs()
-}
-
 // workDirs are the run's directories besides its working directory: its own
 // and those of the add_dirs setting as it is now.
 func (h *Host) workDirs() []string {
@@ -1567,7 +1565,7 @@ func (h *Host) workspaceSets() []workspaceSet {
 	if h.workspaces != nil && key == h.dirsKey {
 		return h.workspaces
 	}
-	h.workspaces = newWorkspaceSets(h.log, h.opts.Cwd, h.opts.AgentDir, dirs, guardMode, h.outsideReadable, guard.Ask(h), h.background)
+	h.workspaces = newWorkspaceSets(h.log, h.opts.Cwd, h.opts.AgentDir, dirs, guardMode, h.outsideGate, guard.Ask(h), h.background)
 	h.dirsKey = key
 	return h.workspaces
 }
@@ -1965,7 +1963,9 @@ func (p policyHost) ToolActive(name string) bool { return p.h.toolActive(name) }
 
 func (p policyHost) InactiveTool(name string) string { return p.h.inactiveTool(name) }
 
-func (p policyHost) PathAllowed(tool, path string) bool { return p.h.pathAllowed(tool, path) }
+func (p policyHost) PathAllowed(ctx context.Context, path string, mode guard.Access) error {
+	return p.h.pathAllowed(ctx, path, mode)
+}
 
 func (p policyHost) OnToolCall(ctx context.Context, event adapter.ToolCallEvent) *adapter.Block {
 	if p.h.driver == nil {
@@ -1981,7 +1981,7 @@ func (p policyHost) Tools() policy.Tools { return p.h.bridgeToolCatalog() }
 
 func (h *Host) bridgeToolCatalog() policy.Tools {
 	types := h.Types()
-	return policy.Tools{Bridge: bridgeToolNames(types), Types: typeToolNames(types)}
+	return policy.Tools{Bridge: append(bridgeToolNames(types), mcp.LoadToolName, mcp.RunToolName), Types: typeToolNames(types)}
 }
 
 func (h *Host) stagePolicy(profile *agent.AgyProfile) *policy.StagePolicy {
@@ -1990,12 +1990,12 @@ func (h *Host) stagePolicy(profile *agent.AgyProfile) *policy.StagePolicy {
 
 const governancePrefix = "The %s call was blocked by the %s workflow: %s. Continue the current stage within its rules."
 
-func (h *Host) pathAllowed(tool, path string) bool {
+func (h *Host) pathAllowed(ctx context.Context, path string, mode guard.Access) error {
 	if path == "" {
-		return true
+		return nil
 	}
-	cwd, dirs := h.paths()
-	candidate := path
+	cwd, dirs := h.opts.Cwd, h.workDirs()
+	candidate := fspath.ExpandHome(path)
 	if !filepath.IsAbs(candidate) {
 		if runtime.GOOS == "windows" && policy.RootedLikeUnix(candidate) {
 			candidate = filepath.Join(filepath.VolumeName(cwd)+string(filepath.Separator), candidate)
@@ -2005,7 +2005,7 @@ func (h *Host) pathAllowed(tool, path string) bool {
 	}
 	absolute, err := filepath.Abs(candidate)
 	if err != nil {
-		return false
+		return err
 	}
 	resolved := fspath.ResolveLenient(absolute)
 	for i := -1; i < len(dirs); i++ {
@@ -2015,10 +2015,13 @@ func (h *Host) pathAllowed(tool, path string) bool {
 		}
 		rootResolved := fspath.ResolveLenient(root)
 		if fspath.Within(rootResolved, resolved) {
-			return true
+			return nil
 		}
 	}
-	return h.outsideAllowed(tool, resolved)
+	if mode == guard.ReadAccess && (h.agyOwned(resolved) || h.Contains(resolved)) {
+		return nil
+	}
+	return h.outsideGate(ctx, resolved, mode)
 }
 
 func (h *Host) watch(sub *agent.Subscription) {

@@ -104,9 +104,20 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := worker.Report(model, output)
+	result, err := worker.Report(model, output)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if result.IsError || !strings.Contains(result.Text, "test/worker finished with outcome done") || !strings.Contains(result.Text, "web-1 is up 3 days") {
 		t.Fatalf("result:\n%s", result.Text)
+	}
+	output.Value = json.RawMessage(`{"next":["restart web-1"]}`)
+	if result, err := worker.Report(model, output); err != nil || !strings.HasSuffix(result.Text, "## Next\n- restart web-1") {
+		t.Fatalf("result = %q (%v), want the typed value rendered as a Next section at its end", result.Text, err)
+	}
+	output.Value = json.RawMessage(`{"next":`)
+	if _, err := worker.Report(model, output); err == nil {
+		t.Fatal("a value that is not JSON was reported, want an error")
 	}
 	if len(ran) != 1 || !strings.Contains(ran[0], "web-1") {
 		t.Fatalf("the worker's tool ran %v", ran)

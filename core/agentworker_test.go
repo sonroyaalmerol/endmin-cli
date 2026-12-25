@@ -17,6 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -123,7 +124,7 @@ func TestAnAgentWorkerGetsTheLoopsToolsAndNothingElse(t *testing.T) {
 	if strings.Contains(string(definition), `"path"`) {
 		t.Errorf("the agent definition repeats schemas agy shows the model itself:\n%s", definition)
 	}
-	if strings.Contains(string(definition), "bash") || f.start.Agent == agent.AgyAgentName {
+	if strings.Contains(string(definition), AskUserToolName) || f.start.Agent == agent.AgyAgentName {
 		t.Errorf("the worker shares the main session's definition or has a tool its loop has not:\n%s", definition)
 	}
 }
@@ -281,5 +282,35 @@ func TestAnAgentWorkersBodyLeavesOutTheSchemasAgyShowsItself(t *testing.T) {
 	text := describeTools([]mcp.Tool{eager, hidden}).String()
 	if strings.Contains(text, "scout_read") || !strings.Contains(text, "rare_tool") || !strings.Contains(text, `"mode"`) {
 		t.Fatalf("tool description = %q, want only the tool agy hides", text)
+	}
+}
+
+func TestAnAgentWorkerRunsADeferredToolThroughTheLoopsGate(t *testing.T) {
+	var f *workerFixture
+	f = newWorkerFixture(t, testkit.Script{PromptHook: func(ctx context.Context, _ acp.PromptParams) {
+		f.call(ctx, t, mcp.RunToolName, map[string]any{"name": toolloop.WriteToolName, "arguments": map[string]any{"path": "a"}})
+		f.call(ctx, t, toolloop.SubmitToolName, map[string]any{"markdown": workerReport, "outcome": "done"})
+	}})
+	var gated []string
+	_, err := f.host.runAgentLoop(t.Context(), "antigravity/gemini-x", &toolloop.Loop{
+		Client: f.host.client(), Stage: spec.StageImplement, Prompt: "Write.", Workspace: f.host.opts.Cwd, Builtins: []string{}, Deadline: 20 * time.Second,
+		Tools: []toolloop.Tool{{ToolSpec: llm.ToolSpec{Name: toolloop.WriteToolName, Parameters: json.RawMessage(`{"type":"object"}`)}, Deferred: true}},
+		Gate: func(_ context.Context, call llm.ToolCall) error {
+			gated = append(gated, call.Name+" "+call.Arguments)
+			return errors.New("refused")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{toolloop.WriteToolName + ` {"path":"a"}`}; !slices.Equal(gated, want) {
+		t.Fatalf("gated = %q, want %q", gated, want)
+	}
+	definition, err := os.ReadFile(filepath.Join(f.start.GeminiDir, "config", "agents", f.start.Agent, "agent.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(definition); !strings.Contains(got, mcp.LoadToolName+": {eager: true}") || !strings.Contains(got, mcp.RunToolName+": {eager: true}") || strings.Contains(got, " "+toolloop.WriteToolName+": {eager: true}") {
+		t.Fatalf("the agent definition does not offer load_tool and run_tool in place of write:\n%s", got)
 	}
 }

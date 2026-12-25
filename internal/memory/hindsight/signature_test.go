@@ -109,6 +109,17 @@ func TestMainArgPicksNamedFieldThenCompactJSON(t *testing.T) {
 	}
 }
 
+func TestMainArgKeepsProgramsOfDifferentArgvApart(t *testing.T) {
+	test := MainArg("run_program", json.RawMessage(`{"argv":["go","test","./..."],"cwd":"sub"}`))
+	if test != "go test ./..." {
+		t.Errorf("MainArg = %q, want the joined argv", test)
+	}
+	build := MainArg("run_program", json.RawMessage(`{"argv":["go","build","./..."]}`))
+	if Normalize(test) == Normalize(build) {
+		t.Errorf("both signatures are %q, want different programs to differ", Normalize(test))
+	}
+}
+
 func TestMainArgCapsJSONFallback(t *testing.T) {
 	args := json.RawMessage(`{"other":"` + strings.Repeat("a", 500) + `"}`)
 	got := MainArg("bash", args)

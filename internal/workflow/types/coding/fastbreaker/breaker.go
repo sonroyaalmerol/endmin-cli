@@ -22,6 +22,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -744,7 +745,7 @@ func fastWindowClass(b *Breaker, tool string, input map[string]any) string {
 	switch {
 	case strings.Contains(lower, "implement"):
 		return fastWindowImplement
-	case strings.Contains(lower, "bash") || strings.Contains(lower, "shell") || lower == "exec" || lower == "run_command":
+	case strings.Contains(lower, "bash") || strings.Contains(lower, "shell") || lower == "exec" || lower == "run_command" || lower == toolloop.RunProgramToolName:
 		return fastWindowShell
 	case b.cfg.Changes(tool, input):
 		return fastWindowEdit

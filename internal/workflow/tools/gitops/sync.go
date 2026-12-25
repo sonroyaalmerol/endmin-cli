@@ -117,17 +117,20 @@ func (g gitops) offerSync(ctx context.Context, cluster controller, kube, commit 
 	return out.String() + next
 }
 
+var syncSpec = adapter.Register(adapter.ToolSpec{
+	Name:     SyncName,
+	Label:    "Sync a GitOps change now",
+	Deferred: true,
+	Description: "Have the Argo CD Applications and Flux Kustomizations of a cluster that build the last commit of a checkout look at Git and apply it now instead of at their next poll. " +
+		"The user is asked first. gitops_publish with a context already offers this after a push, so use it only for a commit that was pushed without one, or when the user asks to sync again.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["checkout","context"],"properties":{` +
+		`"checkout":{"type":"string","description":"The checkout's name"},` +
+		`"context":{"type":"string","description":"kubeconfig context of the cluster that syncs the repository"}}}`),
+})
+
 func (g gitops) sync() toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:  SyncName,
-			Label: "Sync a GitOps change now",
-			Description: "Have the Argo CD Applications and Flux Kustomizations of a cluster that build the last commit of a checkout look at Git and apply it now instead of at their next poll. " +
-				"The user is asked first. gitops_publish with a context already offers this after a push, so use it only for a commit that was pushed without one, or when the user asks to sync again.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["checkout","context"],"properties":{` +
-				`"checkout":{"type":"string","description":"The checkout's name"},` +
-				`"context":{"type":"string","description":"kubeconfig context of the cluster that syncs the repository"}}}`),
-		},
+		Spec: syncSpec,
 		Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
 			var args struct{ Checkout, Context string }
 			if err := toolkit.Decode(params, &args); err != nil {

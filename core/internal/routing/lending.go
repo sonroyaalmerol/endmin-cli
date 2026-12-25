@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -50,7 +49,6 @@ func Borrowing(t adapter.Type, lent []adapter.Lending) adapter.Type {
 		spec := l.Tool(adapter.Deps{}).Spec
 		specs = append(specs, spec)
 		t.Tools = append(t.Tools, spec.Name)
-		t.Prompt = prompt.Join(t.Prompt, l.Prompt)
 		t.Description += l.Purpose
 	}
 	describe := t.Describe

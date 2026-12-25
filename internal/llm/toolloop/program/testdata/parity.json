@@ -1,0 +1,111 @@
+[
+	{
+		"construct": "flags reach the program unexpanded",
+		"steps": [
+			{"tool": "run_program", "args": {"argv": ["{helper}", "parity-helper", "args", "-n", "--name=a b", "*.txt", "$HOME"]}, "want": ["-n|--name=a b|*.txt|$HOME|", "exit code: 0"]}
+		]
+	},
+	{
+		"construct": "env assignment and venv activation",
+		"files": {"here.txt": "from the venv\n"},
+		"programs": [".venv/bin/endmin-parity-venv-tool"],
+		"steps": [
+			{"tool": "run_program", "args": {"argv": ["endmin-parity-venv-tool", "parity-helper", "env", "VIRTUAL_ENV"], "env": {"PATH": "{root}/.venv/bin", "VIRTUAL_ENV": ".venv"}}, "want": ["VIRTUAL_ENV=.venv"]},
+			{"tool": "background", "args": {"action": "start", "argv": ["endmin-parity-venv-tool", "parity-helper", "serve", "here.txt", "VIRTUAL_ENV"], "env": {"PATH": "{root}/.venv/bin", "VIRTUAL_ENV": ".venv"}, "until": "ready"}, "want": ["from the venv", "VIRTUAL_ENV=.venv", "ready"]},
+			{"tool": "background", "args": {"action": "stop", "id": "bg1"}, "want": ["stopped:"]}
+		]
+	},
+	{
+		"construct": "cd into a directory and run",
+		"files": {"sub/here.txt": "inside sub\n"},
+		"steps": [
+			{"tool": "run_program", "args": {"argv": ["{helper}", "parity-helper", "cat", "here.txt"], "cwd": "sub"}, "want": ["inside sub"]}
+		]
+	},
+	{
+		"construct": "heredoc, pipe in and input redirect",
+		"steps": [
+			{"tool": "run_program", "args": {"argv": ["{helper}", "parity-helper", "cat"], "stdin": "first\nsecond\n"}, "want": ["first\nsecond"]}
+		]
+	},
+	{
+		"construct": "grep, head, tail, wc, sort, awk and jq pipes",
+		"files": {"rows.jsonl": "{\"name\":\"pear\",\"n\":2}\n{\"name\":\"fig\",\"n\":5}\n{\"name\":\"kiwi\",\"n\":0}\n{\"name\":\"date\",\"n\":1}\n"},
+		"steps": [
+			{"tool": "run_script", "script": "pipes.txt", "args": {"args": ["{helper}"]}, "want": ["matched 3 first date last pear sum 8", "piped date"]}
+		]
+	},
+	{
+		"construct": "output redirects and tee",
+		"files": {"build.log": "old line\n"},
+		"steps": [
+			{"tool": "run_script", "script": "redirect.txt", "args": {"args": ["{helper}"], "write": true}, "want": ["built"]}
+		],
+		"leaves": {"out.log": "built\n", "build.log": "old line\nbuilt\n"}
+	},
+	{
+		"construct": "and, semicolon, or and the last exit code",
+		"steps": [
+			{"tool": "run_script", "script": "exitcodes.txt", "args": {"args": ["{helper}"]}, "want": ["first 0 second 3 failed true fallback ran always ran"]}
+		]
+	},
+	{
+		"construct": "loops, xargs and command substitution",
+		"files": {"list.txt": "a.txt\nb.txt\n", "a.txt": "alpha\n", "b.txt": "beta\n"},
+		"steps": [
+			{"tool": "run_script", "script": "loops.txt", "args": {"args": ["{helper}"]}, "want": ["a.txt=alpha\nb.txt=beta\nall alpha beta\n", "missing 2 \"alpha\" true true"]}
+		]
+	},
+	{
+		"construct": "globs, find, rm, mv, cp, mkdir and in-place sed",
+		"files": {"src/a.tmp": "scratch", "src/keep.txt": "colour\n", "src/deep/b.tmp": "scratch", "move.txt": "moved\n"},
+		"steps": [
+			{"tool": "glob_files", "args": {"pattern": "**/*.tmp"}, "want": ["src/a.tmp", "src/deep/b.tmp"]},
+			{"tool": "edit_file", "args": {"path": "src/keep.txt", "old": "colour", "new": "color"}, "want": ["+color"]},
+			{"tool": "run_script", "script": "files.txt", "args": {"write": true}, "want": ["removed 2"]},
+			{"tool": "write", "args": {"path": "new/dir/made.txt", "content": "made\n"}, "want": ["made.txt"]}
+		],
+		"leaves": {"src/keep.txt": "color\n", "out/copy.txt": "color\n", "out/moved.txt": "moved\n", "new/dir/made.txt": "made\n"},
+		"removes": ["src/a.tmp", "src/deep/b.tmp", "move.txt"]
+	},
+	{
+		"construct": "mktemp",
+		"steps": [
+			{"tool": "run_script", "script": "mktemp.txt", "args": {"write": true}, "want": ["kept scratch"]}
+		]
+	},
+	{
+		"construct": "ampersand and nohup",
+		"files": {"sub/here.txt": "inside sub\n"},
+		"steps": [
+			{"tool": "background", "args": {"action": "start", "argv": ["{helper}", "parity-helper", "serve", "here.txt", "MODE"], "cwd": "sub", "env": {"MODE": "dev"}, "until": "ready"}, "want": ["running", "inside sub", "MODE=dev", "ready"]},
+			{"tool": "background", "args": {"action": "stop", "id": "bg1"}, "want": ["stopped:"]}
+		]
+	},
+	{
+		"construct": "timeout",
+		"steps": [
+			{"tool": "run_program", "args": {"argv": ["{helper}", "parity-helper", "sleep"], "timeoutMs": 50}, "want": ["command killed: timeout"]},
+			{"tool": "run_program", "args": {"argv": ["{helper}", "parity-helper", "args", "quick"], "timeoutMs": 60000}, "want": ["quick|", "exit code: 0"]}
+		]
+	},
+	{
+		"construct": "time",
+		"steps": [
+			{"tool": "run_program", "args": {"argv": ["{helper}", "parity-helper", "args"], "measure": true}, "want": ["wall time (including startup): ", "exit code: 0"]}
+		]
+	},
+	{
+		"construct": "command -v",
+		"steps": [
+			{"tool": "run_program", "args": {"argv": ["endmin-parity-no-such-program"]}, "wantError": ["endmin-parity-no-such-program", "executable file not found"]}
+		]
+	},
+	{
+		"construct": "diff of two process substitutions",
+		"files": {"old.txt": "same\nbefore\n", "new.txt": "same\nafter\nadded\n"},
+		"steps": [
+			{"tool": "run_script", "script": "diff.txt", "args": {"args": ["{helper}"]}, "want": ["line 2: \"before\" != \"after\"\nline 3: \"\" != \"added\"\n"]}
+		]
+	}
+]

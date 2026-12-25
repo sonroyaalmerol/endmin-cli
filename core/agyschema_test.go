@@ -7,11 +7,72 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
+
+func TestPolicyAllowsReadsOfAgyToolSchemasWithoutAsking(t *testing.T) {
+	answers := &approver{}
+	f := newFixture(t, func(opts *Options) {
+		opts.HasUI = true
+		opts.Events = answers.sink
+	})
+	answers.mu.Lock()
+	answers.host = f.host
+	answers.mu.Unlock()
+	schema := filepath.Join(agent.AgyToolSchemaDir(f.host.opts.AgentDir), "workflow", "project_check.json")
+	if err := f.host.pathAllowed(t.Context(), schema, guard.ReadAccess); err != nil {
+		t.Fatalf("pathAllowed(read, %s) = %v, want nil: agy reads its own tool schemas", schema, err)
+	}
+	answers.mu.Lock()
+	asked := len(answers.titles)
+	answers.mu.Unlock()
+	if asked != 0 {
+		t.Fatalf("a read of an agy tool schema asked the user %d times, want 0", asked)
+	}
+}
+
+func TestPolicyRefusesWritesOfAgyToolSchemas(t *testing.T) {
+	f := newFixture(t, nil)
+	schema := filepath.Join(agent.AgyToolSchemaDir(f.host.opts.AgentDir), "workflow", "project_check.json")
+	if err := f.host.pathAllowed(t.Context(), schema, guard.WriteAccess); err == nil {
+		t.Fatalf("pathAllowed(write, %s) = nil, want a refusal: agy tool schemas are read-only", schema)
+	}
+}
+
+func TestPolicyAllowsBareReadsOfAgyOwnFilesWithoutAsking(t *testing.T) {
+	answers := &approver{}
+	f := newFixture(t, func(opts *Options) {
+		opts.HasUI = true
+		opts.Events = answers.sink
+	})
+	answers.mu.Lock()
+	answers.host = f.host
+	answers.mu.Unlock()
+	f.host.setEntries(stageEntries(workflow.StageResearch))
+	schema := filepath.Join(agent.AgyToolSchemaDir(f.host.opts.AgentDir), "workflow", "project_check.json")
+	step := filepath.Join(agent.AgyStepDir(f.host.opts.AgentDir, f.host.SessionID()), "steps", "5", "output.txt")
+	for _, path := range []string{schema, step} {
+		decision := decideBare(t, f.host, acp.ToolCallUpdate{
+			ToolCallID: "call-agy-own",
+			Name:       toolloop.ReadFileToolName,
+			RawInput:   []byte(`{"path":` + quote(path) + `,"offset":1,"limit":5}`),
+		})
+		if decision.Verdict != agent.VerdictAllow {
+			t.Errorf("bare read_file of %s = %v (%s), want allow: agy reads its own files", path, decision.Verdict, decision.Reason)
+		}
+	}
+	answers.mu.Lock()
+	asked := len(answers.titles)
+	answers.mu.Unlock()
+	if asked != 0 {
+		t.Fatalf("bare reads of agy's own files asked the user %d times, want 0", asked)
+	}
+}
 
 func TestAgyToolSchemasAreReadableButNotWritable(t *testing.T) {
 	f := newFixture(t, nil)

@@ -9,15 +9,19 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
@@ -43,6 +47,7 @@ type runScriptToolInput struct {
 	Args      []string `json:"args,omitempty"`
 	Stdin     string   `json:"stdin,omitempty"`
 	Write     bool     `json:"write,omitempty"`
+	Roots     []string `json:"roots,omitempty"`
 	TimeoutMS int      `json:"timeoutMs,omitempty"`
 }
 
@@ -56,7 +61,7 @@ func callInlineScript(t *testing.T, workspace string, input runScriptToolInput, 
 		if index == 0 {
 			return toolReply("call_go", toolloop.RunScriptToolName, string(encoded))
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	return srv, testLoop(t, hts.URL, workspace, spec.StageDiscover, mutate)
 }
@@ -152,6 +157,9 @@ func TestLoopRunScriptTimeoutReportsTheKill(t *testing.T) {
 
 func TestLoopRunsTheBuiltinTools(t *testing.T) {
 	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "exit3.sh"), []byte("printf out; printf err >&2; exit 3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	steps := []struct {
 		tool string
 		args string
@@ -162,13 +170,13 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 		{toolloop.GrepSearchToolName, `{"pattern":"alpha","path":"pkg"}`},
 		{toolloop.GlobFilesToolName, `{"pattern":"*.txt","path":"pkg"}`},
 		{toolloop.ListToolName, `{"path":"pkg"}`},
-		{toolloop.BashToolName, `{"command":"printf out; printf err >&2; exit 3"}`},
+		{toolloop.RunProgramToolName, `{"argv":["sh","./exit3.sh"]}`},
 	}
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index < len(steps) {
 			return toolReply(indexString(index), steps[index].tool, steps[index].args)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) { l.Gate = toolloop.AllowAll })
 	if _, err := loop.Run(context.Background()); err != nil {
@@ -195,7 +203,7 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 		t.Errorf("grep result = %q", results[3])
 	}
 	if !strings.Contains(results[6], "out") || !strings.Contains(results[6], "err") {
-		t.Errorf("bash result = %q", results[6])
+		t.Errorf("run_program result = %q", results[6])
 	}
 	data, err := os.ReadFile(filepath.Join(workspace, "pkg", "a.txt"))
 	if err != nil {
@@ -215,7 +223,7 @@ func TestLoopRejectsAnAmbiguousEdit(t *testing.T) {
 		if index == 0 {
 			return toolReply("edit", toolloop.EditFileToolName, `{"path":"a.txt","old":"x","new":"y"}`)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) { l.Gate = toolloop.AllowAll })
 	if _, err := loop.Run(context.Background()); err != nil {
@@ -243,7 +251,7 @@ func TestLoopNudgesWithTheSameToolsAfterPlainText(t *testing.T) {
 		if index == 0 {
 			return textReply("I am done thinking.")
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	output, err := loop.Run(context.Background())
@@ -275,7 +283,7 @@ func TestLoopNormalizesAToolCallIDReturnedByANudge(t *testing.T) {
 		case 1:
 			return textReply("I am done thinking.")
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
@@ -309,7 +317,7 @@ func TestLoopForcesASubmitAfterASecondProseAnswer(t *testing.T) {
 		if index < 2 {
 			return textReply("I am still thinking.")
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	output, err := loop.Run(context.Background())
@@ -345,7 +353,7 @@ func TestLoopOffersTheSameToolsOnEveryRequest(t *testing.T) {
 		case 3:
 			return submitReply("no headings at all", "advance")
 		default:
-			return submitReply(discoverMarkdown(), "advance")
+			return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 		}
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) { l.MaxTurns = 2 })
@@ -366,9 +374,9 @@ func TestLoopOffersTheSameToolsOnEveryRequest(t *testing.T) {
 func TestLoopRepairsAnInvalidSubmission(t *testing.T) {
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
-			return submitReply("## Findings\nonly findings\n", "advance")
+			return submitValueReply("## Paths\nonly paths\n", "advance", discoverValue)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
@@ -378,7 +386,7 @@ func TestLoopRepairsAnInvalidSubmission(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("tool results = %v", results)
 	}
-	for _, want := range []string{"missing heading \"Paths\"", "Findings", "Paths"} {
+	for _, want := range []string{"missing heading \"Findings\"", "Findings"} {
 		if !strings.Contains(results[0], want) {
 			t.Fatalf("repair text = %q, want %q", results[0], want)
 		}
@@ -408,7 +416,7 @@ func TestLoopRejectsADisallowedOutcome(t *testing.T) {
 
 func TestLoopStopsWhenTheSameSubmissionIsRejectedAgain(t *testing.T) {
 	srv, hts := newScript(t, func(int, wireRequest) string {
-		return submitReply("## Findings\nonly findings\n", "advance")
+		return submitValueReply(discoverMarkdown(), "advance", `{"paths":[{"lines":"1-2"}]}`)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	_, err := loop.Run(context.Background())
@@ -420,12 +428,52 @@ func TestLoopStopsWhenTheSameSubmissionIsRejectedAgain(t *testing.T) {
 	}
 }
 
+func TestLoopRefusesAValueThatBreaksItsSchemaWithThePath(t *testing.T) {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return submitValueReply(discoverMarkdown(), "advance", `{"paths":[{"lines":"1-2"}]}`)
+		}
+		return submitValueReply(discoverMarkdown(), "advance", `{"paths":[{"path":"internal/cache.go"}]}`)
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if srv.count() != 2 {
+		t.Fatalf("requests = %d, want 2: one refused submission and its repair", srv.count())
+	}
+	results := srv.request(1).toolResults()
+	if len(results) != 1 || !strings.Contains(results[0], "paths/0") {
+		t.Fatalf("repair text = %v, want the failing path paths/0 named", results)
+	}
+}
+
+func TestLoopRefusesAnAdvanceWithoutTheValueItNeeds(t *testing.T) {
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return submitReply(discoverMarkdown(), "advance")
+		}
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if srv.count() != 2 {
+		t.Fatalf("requests = %d, want 2: one refused advance and its repair", srv.count())
+	}
+	results := srv.request(1).toolResults()
+	if len(results) != 1 || !strings.Contains(results[0], "value: missing") {
+		t.Fatalf("repair text = %v, want the missing value named", results)
+	}
+}
+
 func TestLoopRejectsAMalformedSubmission(t *testing.T) {
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
 			return toolReply("bad", toolloop.SubmitToolName, `{"markdown":42}`)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
@@ -442,7 +490,7 @@ func TestLoopReturnsUnknownToolCallsToTheModel(t *testing.T) {
 		if index == 0 {
 			return toolReply("unknown", "teleport", `{}`)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil)
 	if _, err := loop.Run(context.Background()); err != nil {
@@ -481,12 +529,13 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 		{toolloop.GlobFilesToolName, fmt.Sprintf(`{"pattern":"*.md","path":%q}`, filepath.Join(prefix, "runs", "run-abc123"))},
 		{toolloop.EditFileToolName, fmt.Sprintf(`{"path":%q,"old":"alpha","new":"gamma"}`, taskPath)},
 		{toolloop.WriteToolName, fmt.Sprintf(`{"path":%q,"content":"gone"}`, taskPath)},
+		{toolloop.ListToolName, fmt.Sprintf(`{"path":%q}`, prefix)},
 	}
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index < len(steps) {
 			return toolReply(indexString(index), steps[index].tool, steps[index].args)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Gate = toolloop.AllowAll
@@ -503,9 +552,10 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 		0: "beta",
 		1: "task.md",
 		2: "task.md:2:beta",
-		3: "task.md",
+		3: taskPath,
 		4: "read-only",
 		5: "read-only",
+		6: "runs/",
 	} {
 		if !strings.Contains(results[index], want) {
 			t.Errorf("result %d = %q, want %q", index, results[index], want)
@@ -669,7 +719,7 @@ func TestLoopReportsEachToolCallAndItsFailure(t *testing.T) {
 		if index == 0 {
 			return toolReply("call_a", toolloop.ReadFileToolName, `{"path":"missing.txt"}`)
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	var events []toolloop.LoopEvent
 	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
@@ -687,5 +737,228 @@ func TestLoopReportsEachToolCallAndItsFailure(t *testing.T) {
 	}
 	if result.Kind != toolloop.LoopToolResult || result.ID != "call_a" || !result.Failed || result.Text == "" {
 		t.Fatalf("result = %+v, want a failed result for the same call", result)
+	}
+}
+
+type outsideRequest struct {
+	path   string
+	access guard.Access
+}
+
+func runScriptWithRoot(t *testing.T, root string, write bool, answer error, opts ...toolloop.WorkspaceOption) (string, []outsideRequest, error) {
+	t.Helper()
+	return runScriptAsking(t, runScriptToolInput{Code: "e, err := os.ReadDir(os.Args[1])\nif err != nil { panic(err) }\nfmt.Println(len(e))", Args: []string{root}, Roots: []string{root}, Write: write}, answer, opts...)
+}
+
+func runScriptAsking(t *testing.T, input runScriptToolInput, answer error, opts ...toolloop.WorkspaceOption) (string, []outsideRequest, error) {
+	t.Helper()
+	return runScriptAskingIn(t, t.TempDir(), input, answer, opts...)
+}
+
+func runScriptAskingIn(t *testing.T, workspace string, input runScriptToolInput, answer error, opts ...toolloop.WorkspaceOption) (string, []outsideRequest, error) {
+	t.Helper()
+	var asked []outsideRequest
+	opts = append(opts, toolloop.WithOutside(func(_ context.Context, path string, access guard.Access) error {
+		asked = append(asked, outsideRequest{path, access})
+		return answer
+	}))
+	tools, err := toolloop.WorkspaceTools(workspace, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == toolloop.RunScriptToolName })
+	out, err := tools[index].Run(t.Context(), args)
+	return out, asked, err
+}
+
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestRunScriptAsksForEachRootAndOpensIt(t *testing.T) {
+	root := resolvedTempDir(t)
+	out, asked, err := runScriptWithRoot(t, root, false, nil)
+	if err != nil || !strings.Contains(out, "exit code: 0") {
+		t.Fatalf("out = %q, err = %v, want a granted root to be readable", out, err)
+	}
+	if want := []outsideRequest{{root, guard.MountReadAccess}}; !slices.Equal(asked, want) {
+		t.Fatalf("asked = %v, want %v", asked, want)
+	}
+}
+
+func TestRunScriptAsksForWriteAccessToRootsOfAWritableScript(t *testing.T) {
+	root := resolvedTempDir(t)
+	_, asked, err := runScriptWithRoot(t, root, true, nil)
+	if want := []outsideRequest{{root, guard.MountWriteAccess}}; err != nil || !slices.Equal(asked, want) {
+		t.Fatalf("asked = %v, err = %v, want %v", asked, err, want)
+	}
+}
+
+func TestRunScriptRefusesADeniedRoot(t *testing.T) {
+	_, _, err := runScriptWithRoot(t, resolvedTempDir(t), false, guard.ErrOutsideDenied)
+	if !errors.Is(err, guard.ErrOutsideDenied) || !errors.Is(err, toolloop.ErrScriptRoot) {
+		t.Fatalf("err = %v, want the denial named under roots", err)
+	}
+}
+
+func TestRunScriptRefusesARootHoldingTheAgentDirectory(t *testing.T) {
+	root := resolvedTempDir(t)
+	_, asked, err := runScriptWithRoot(t, root, false, nil, toolloop.WithAgentDir(filepath.Join(root, "agent")))
+	if err == nil || len(asked) != 0 {
+		t.Fatalf("asked = %v, err = %v, want a refusal without asking", asked, err)
+	}
+}
+
+func TestRunScriptRefusesAFileRootWithoutAsking(t *testing.T) {
+	file := filepath.Join(resolvedTempDir(t), "notes.md")
+	if err := os.WriteFile(file, []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, asked, err := runScriptWithRoot(t, file, false, nil)
+	if !errors.Is(err, toolloop.ErrScriptRoot) || !errors.Is(err, toolloop.ErrNotDirectory) || len(asked) != 0 {
+		t.Fatalf("asked = %v, err = %v, want a file root refused before its folder is granted", asked, err)
+	}
+}
+
+func rootHoldingTMPDIR(t *testing.T) string {
+	t.Helper()
+	root := resolvedTempDir(t)
+	temp := filepath.Join(root, "tmp")
+	if err := os.Mkdir(temp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range scratch.TempEnv {
+		t.Setenv(name, temp)
+	}
+	return root
+}
+
+func TestRunScriptRefusesAReadOnlyRootHoldingTMPDIRWithoutAsking(t *testing.T) {
+	_, asked, err := runScriptWithRoot(t, rootHoldingTMPDIR(t), false, nil)
+	if !errors.Is(err, gorun.ErrRootHoldsTemp) || len(asked) != 0 {
+		t.Fatalf("asked = %v, err = %v, want the root refused before the user is asked for it", asked, err)
+	}
+}
+
+func TestRunScriptAsksForNoRootWhenALaterRootHoldsTMPDIR(t *testing.T) {
+	holder := rootHoldingTMPDIR(t)
+	_, asked, err := runScriptAsking(t, runScriptToolInput{Code: "fmt.Println()", Roots: []string{resolvedTempDir(t), holder}}, nil)
+	if !errors.Is(err, gorun.ErrRootHoldsTemp) || len(asked) != 0 {
+		t.Fatalf("asked = %v, err = %v, want every root validated before the user is asked for the first", asked, err)
+	}
+}
+
+func TestRunScriptRefusesAReadOnlyWorkspaceHoldingTMPDIRWithoutAsking(t *testing.T) {
+	workspace := rootHoldingTMPDIR(t)
+	_, asked, err := runScriptAskingIn(t, workspace, runScriptToolInput{Code: "fmt.Println()", Roots: []string{resolvedTempDir(t)}}, nil)
+	if !errors.Is(err, gorun.ErrWorkspaceHoldsTemp) || len(asked) != 0 {
+		t.Fatalf("asked = %v, err = %v, want the workspace refused before the user is asked for a root", asked, err)
+	}
+}
+
+func TestRunScriptAsksForAWritableRootHoldingTMPDIR(t *testing.T) {
+	root := rootHoldingTMPDIR(t)
+	_, asked, err := runScriptWithRoot(t, root, true, nil)
+	if want := []outsideRequest{{root, guard.MountWriteAccess}}; err != nil || !slices.Equal(asked, want) {
+		t.Fatalf("asked = %v, err = %v, want %v: a writable root keeps TMPDIR writable", asked, err, want)
+	}
+}
+
+func TestRunScriptExpandsTheHomeDirectoryInRoots(t *testing.T) {
+	home := resolvedTempDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	notes := filepath.Join(home, "notes")
+	if err := os.Mkdir(notes, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, asked, err := runScriptAsking(t, runScriptToolInput{Code: "fmt.Println()", Roots: []string{"~/notes"}}, nil)
+	if want := []outsideRequest{{notes, guard.MountReadAccess}}; err != nil || !strings.Contains(out, "exit code: 0") || !slices.Equal(asked, want) {
+		t.Fatalf("out = %q, asked = %v, err = %v, want %v", out, asked, err, want)
+	}
+}
+
+func scriptResult(t *testing.T, workspace, code string, mutate func(*toolloop.Loop)) string {
+	t.Helper()
+	srv, loop := callInlineScript(t, workspace, runScriptToolInput{Code: code}, mutate)
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	results := srv.request(1).toolResults()
+	if len(results) != 1 {
+		t.Fatalf("tool results = %v, want the one script result", results)
+	}
+	return results[0]
+}
+
+func TestScriptReadsAndInspectsThroughTheSessionTools(t *testing.T) {
+	testkit.RequireGit(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("needle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, dir, "add", "-A")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "fix the reader")
+	got := scriptResult(t, dir, `read, _, err := tool("read_file", "{\"path\":\"a.txt\"}")
+if err != nil { panic(err) }
+log, _, err := tool("git_inspect", "{\"action\":\"log\"}")
+if err != nil { panic(err) }
+fmt.Println(strings.Contains(read, "needle"), strings.Contains(log, "fix the reader"))`, nil)
+	if !strings.Contains(got, "true true") {
+		t.Fatalf("script result = %q, want the file and the log read through tool()", got)
+	}
+}
+
+func TestScriptCannotCallRunScript(t *testing.T) {
+	got := scriptResult(t, t.TempDir(), `_, _, err := tool("run_script", "{\"code\":\"fmt.Println(1)\"}")
+fmt.Println(err)`, nil)
+	if !strings.Contains(got, toolloop.ErrScriptTool.Error()) {
+		t.Fatalf("script result = %q, want a nested run_script refused", got)
+	}
+}
+
+func TestScriptCannotCallAToolOutsideItsList(t *testing.T) {
+	workspace := t.TempDir()
+	got := scriptResult(t, workspace, `_, _, err := tool("write", "{\"path\":\"out.txt\",\"content\":\"x\"}")
+fmt.Println(err)`, func(l *toolloop.Loop) { l.Gate = toolloop.AllowAll })
+	if _, err := os.Stat(filepath.Join(workspace, "out.txt")); !strings.Contains(got, toolloop.ErrScriptTool.Error()) || !os.IsNotExist(err) {
+		t.Fatalf("script result = %q, stat = %v, want write refused and nothing written", got, err)
+	}
+}
+
+func TestScriptCannotCallAToolTheSessionDoesNotOffer(t *testing.T) {
+	got := scriptResult(t, t.TempDir(), `_, _, err := tool("git_inspect", "{\"action\":\"log\"}")
+fmt.Println(err)`, func(l *toolloop.Loop) { l.Builtins = []string{toolloop.RunScriptToolName} })
+	if !strings.Contains(got, toolloop.ErrUnknownTool.Error()) {
+		t.Fatalf("script result = %q, want the unoffered git_inspect refused", got)
+	}
+}
+
+func TestScriptExampleInTheDescriptionRuns(t *testing.T) {
+	tools, err := toolloop.WorkspaceTools(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := tools[slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == toolloop.RunScriptToolName })]
+	_, example, ok := strings.Cut(tool.Description, " Example: ")
+	if !ok {
+		t.Fatalf("description = %q, want an example", tool.Description)
+	}
+	ctx := toolloop.WithScriptHost(t.Context(), func(context.Context, string, json.RawMessage) (string, int, error) {
+		return "add a cache\nfix the reader", 0, nil
+	})
+	got, err := tool.Run(ctx, json.RawMessage(example))
+	if err != nil || !strings.HasPrefix(got, "fix the reader\n") {
+		t.Fatalf("example returned %q, err %v; want only the line that mentions a fix", got, err)
 	}
 }

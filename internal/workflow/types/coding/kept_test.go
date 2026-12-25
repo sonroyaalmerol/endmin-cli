@@ -71,7 +71,7 @@ func inExecute(t *testing.T, strike Striker) (*Engine, spec.Marker) {
 func TestTheModelOfExecuteChangesNothingItself(t *testing.T) {
 	e, _ := inExecute(t, striker{byProducts: []string{"cover.out"}})
 	code, cover := filepath.Join(e.host.Cwd(), "cache.go"), filepath.Join(e.host.Cwd(), "cover.out")
-	back, note := e.Changed(t.Context(), adapter.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "go test -cover ./... && sed -i s/a/b/ cache.go"}}, []string{code, cover})
+	back, note := e.Changed(t.Context(), adapter.ToolCallEvent{ToolName: "run_program", Input: map[string]any{"argv": []string{"sh", "./cover.sh"}}}, []string{code, cover})
 	if !slices.Equal(back, []string{code}) || !strings.Contains(note, "cache.go") || !strings.Contains(note, "implement_worker") {
 		t.Fatalf("back %q, %q", back, note)
 	}
@@ -80,7 +80,7 @@ func TestTheModelOfExecuteChangesNothingItself(t *testing.T) {
 	}
 	// Without a classifier, all the rule found goes back.
 	e.cfg.Strike = nil
-	if back, _ := e.Changed(t.Context(), adapter.ToolCallEvent{ToolName: "bash"}, []string{code, cover}); len(back) != 2 {
+	if back, _ := e.Changed(t.Context(), adapter.ToolCallEvent{ToolName: "run_program"}, []string{code, cover}); len(back) != 2 {
 		t.Fatalf("back %q", back)
 	}
 }

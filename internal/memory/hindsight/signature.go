@@ -87,6 +87,14 @@ func MainArg(_ string, args json.RawMessage) string {
 			}
 		}
 	}
+	var program struct {
+		Argv []string `json:"argv"`
+	}
+	if json.Unmarshal(args, &program) == nil {
+		if line := strings.TrimSpace(strings.Join(program.Argv, " ")); line != "" {
+			return line
+		}
+	}
 	var buf bytes.Buffer
 	if err := json.Compact(&buf, args); err == nil {
 		return base.Head(buf.String(), 200)

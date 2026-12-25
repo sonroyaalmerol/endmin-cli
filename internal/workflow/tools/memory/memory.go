@@ -336,17 +336,22 @@ const (
 	WriteSchema = `{"type":"object","additionalProperties":false,"required":["target"],"properties":{"scope":{"type":"string","enum":["user","repo"]},"target":{"type":"string","enum":["rule","topic"]},"op":{"type":"string","enum":["set","delete"]},"payload":{"type":["string","object"],"description":"object keys for rule: name, category, content, globs; for topic: slug, title, content"}}}`
 )
 
+var (
+	readSpec  = adapter.Register(adapter.ToolSpec{Name: ReadName, Label: ReadLabel, Description: ReadDesc, ExecutionMode: adapter.ExecutionParallel, Parameters: json.RawMessage(ReadSchema)})
+	writeSpec = adapter.Register(adapter.ToolSpec{Name: WriteName, Label: WriteLabel, Description: WriteDesc, Parameters: json.RawMessage(WriteSchema)})
+)
+
 // Tools are both tools on a store, for a workflow to offer.
 func Tools(store *memory.Store) []toolkit.Tool {
 	return []toolkit.Tool{
 		{
-			Spec: adapter.ToolSpec{Name: ReadName, Label: ReadLabel, Description: ReadDesc, ExecutionMode: adapter.ExecutionParallel, Parameters: json.RawMessage(ReadSchema)},
+			Spec: readSpec,
 			Run: func(_ context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 				return answered(Read(store, params))
 			},
 		},
 		{
-			Spec: adapter.ToolSpec{Name: WriteName, Label: WriteLabel, Description: WriteDesc, Parameters: json.RawMessage(WriteSchema)},
+			Spec: writeSpec,
 			Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 				return answered(Write(ctx, store, params))
 			},

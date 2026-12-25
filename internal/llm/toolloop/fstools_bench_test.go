@@ -17,6 +17,28 @@ var grepSearchSink string
 
 var editFileSink string
 
+var resolveSink string
+
+func BenchmarkWorkspaceResolve(b *testing.B) {
+	root := b.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "dir"), 0o755); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dir", "file.txt"), nil, 0o644); err != nil {
+		b.Fatal(err)
+	}
+	w := workspace{root: root}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		resolved, err := w.resolve(context.Background(), "dir/file.txt", true)
+		if err != nil {
+			b.Fatal(err)
+		}
+		resolveSink = resolved
+	}
+}
+
 func benchmarkEditFile(b *testing.B, eol string) {
 	root := b.TempDir()
 	path := filepath.Join(root, "file.txt")

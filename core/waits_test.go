@@ -50,7 +50,7 @@ func TestWaitingForAWorkerIsPartOfTheCallThatStartedIt(t *testing.T) {
 		{toolEvent("w3", WaitToolName, acp.ToolStatusInProgress, `{"job":"job-a"}`, ""), "a", acp.ToolStatusInProgress, ""},
 		{toolEvent("w3", "", acp.ToolStatusCompleted, ``, "implemented"), "a", acp.ToolStatusCompleted, "implemented"},
 		// Output that only quotes such a notice is left alone.
-		{toolEvent("c", "bash", acp.ToolStatusCompleted, `{}`, pendingText("made-up")), "c", acp.ToolStatusCompleted, pendingText("made-up")},
+		{toolEvent("c", "run_program", acp.ToolStatusCompleted, `{}`, pendingText("made-up")), "c", acp.ToolStatusCompleted, pendingText("made-up")},
 	} {
 		got, shown := f.Fold(step.event)
 		if !shown || step.id == "" {

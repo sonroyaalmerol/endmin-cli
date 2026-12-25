@@ -3,10 +3,12 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
 )
 
@@ -39,6 +41,7 @@ type Brief struct {
 	// Project is the state of the project the work happens in, such as its
 	// Git branch and changes.
 	Project string
+	Args    json.RawMessage
 }
 
 // Outcome is how a workflow ended.
@@ -60,7 +63,21 @@ type Finished struct {
 	// Changed are the project's files, by their paths in it, that changed
 	// while the workflow ran.
 	Changed []string
+	Value   json.RawMessage
+	Checks  []Check
 }
+
+type Check struct {
+	Command  string `json:"command"`
+	Passed   bool   `json:"passed"`
+	Evidence string `json:"evidence,omitempty"`
+}
+
+type Remaining struct {
+	Remaining []string `json:"remaining" desc:"What is left for the user or the next workflow, one item each; an empty list when nothing is left."`
+}
+
+var RemainingOutput = contract.For[Remaining]()
 
 // Call is a workflow, or home, handing work to another workflow and waiting
 // for it to end.
@@ -97,6 +114,7 @@ const (
 	briefPriorFmt   = "\n\nThis builds on run %s of the %s workflow, which ended %s. Its report, as written:\n\n<prior-report>\n%s\n</prior-report>"
 	briefContextFmt = "\n\nWhat the conversation settled:\n\n%s"
 	briefProjectFmt = "\n\n%s"
+	briefArgsFmt    = "\n\nArguments, as the input schema asks for them:\n\n%s"
 )
 
 // Text is the brief as a workflow without stages reads it in its first
@@ -112,6 +130,9 @@ func (b Brief) Text() string {
 	if project := strings.TrimSpace(b.Project); project != "" {
 		text += fmt.Sprintf(briefProjectFmt, project)
 	}
+	if len(b.Args) > 0 {
+		text += fmt.Sprintf(briefArgsFmt, b.Args)
+	}
 	return text
 }
 
@@ -120,6 +141,11 @@ const (
 	returnInterrupted    = " The daemon stopped while it ran; nothing of the session it ran in is left but what follows."
 	returnResultFmt      = "The %s workflow you called ended: %s. Its report, as written:\n\n<called-report>\n%s\n</called-report>"
 	returnChangedFmt     = "\n\nFiles of the project it changed: %s."
+	returnValueFmt       = "\n\nIts value: %s."
+	returnChecksFmt      = "\n\nChecks it ran: %s."
+	checkLineFmt         = "%s (%s)"
+	checkPassed          = "passed"
+	checkFailed          = "failed"
 	returnHeldHead       = "Leases you hold:"
 	returnHeldFmt        = "\n- %s"
 	returnCallLostFmt    = "You had called the %s workflow, but the daemon stopped before it ended; call it again if you still need it."
@@ -167,11 +193,29 @@ func (r Return) ResultText() string {
 		if len(r.Result.Changed) > 0 {
 			text += fmt.Sprintf(returnChangedFmt, strings.Join(r.Result.Changed, ", "))
 		}
+		if len(r.Result.Value) > 0 {
+			text += fmt.Sprintf(returnValueFmt, r.Result.Value)
+		}
+		if len(r.Result.Checks) > 0 {
+			text += fmt.Sprintf(returnChecksFmt, checksText(r.Result.Checks))
+		}
 		return text
 	case r.Call != nil:
 		return fmt.Sprintf(returnCallLostFmt, r.Call.Workflow)
 	}
 	return ""
+}
+
+func checksText(checks []Check) string {
+	lines := make([]string, 0, len(checks))
+	for _, check := range checks {
+		state := checkFailed
+		if check.Passed {
+			state = checkPassed
+		}
+		lines = append(lines, fmt.Sprintf(checkLineFmt, check.Command, state))
+	}
+	return strings.Join(lines, "; ")
 }
 
 // FinishToolName is the tool a workflow without an end of its own finishes
@@ -183,19 +227,26 @@ const (
 	finishReplyFmt    = "The workflow has ended as %s. Stop now: the conversation goes back to Endmin."
 	errFinishOutcome  = "outcome must be done or blocked"
 	errFinishReport   = "report must say what was found, changed and checked"
+	errFinishValue    = "/value: missing; send the JSON the output schema asks for"
 )
 
 var finishSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["outcome","report"],"properties":{"outcome":{"type":"string","enum":["done","blocked"],"description":"done when the task is done; blocked when it cannot be done, with the evidence in the report."},"report":{"type":"string","description":"Markdown: Findings, Changes and Next."}}}`)
 
 // FinishTool ends a workflow that has no end of its own: its model calls it,
 // and the workflow hands back what it reports.
-func FinishTool(workflow string, finish func(Finished)) Tool {
+func FinishTool(workflow string, output contract.Schema, finish func(Finished)) Tool {
+	parameters := finishSchema
+	if !output.IsZero() {
+		parameters = finishSchemaWith(output)
+	}
+	var refused string
 	return Tool{
-		Spec: ToolSpec{Name: FinishToolName, Label: "Finish the workflow", Description: finishDescription, Parameters: finishSchema},
+		Spec: ToolSpec{Name: FinishToolName, Label: "Finish the workflow", Description: finishDescription, Parameters: parameters},
 		Run: func(_ context.Context, params json.RawMessage, _ Update) (ToolResult, error) {
 			var p struct {
-				Outcome string `json:"outcome"`
-				Report  string `json:"report"`
+				Outcome string          `json:"outcome"`
+				Report  string          `json:"report"`
+				Value   json.RawMessage `json:"value,omitempty"`
 			}
 			if err := json.Unmarshal(params, &p); err != nil {
 				return ToolResult{Text: err.Error(), IsError: true}, nil
@@ -207,10 +258,51 @@ func FinishTool(workflow string, finish func(Finished)) Tool {
 			if strings.TrimSpace(p.Report) == "" {
 				return ToolResult{Text: errFinishReport, IsError: true}, nil
 			}
+			if !output.IsZero() {
+				if err := validateFinishValue(output, p.Value); err != nil {
+					if refused != err.Error() {
+						refused = err.Error()
+						return ToolResult{Text: refused, IsError: true}, nil
+					}
+					outcome, p.Value = OutcomeBlocked, nil
+					p.Report = strings.TrimSpace(p.Report) + "\n\n" + refused
+				}
+			}
 			if finish != nil {
-				finish(Finished{Workflow: workflow, Outcome: outcome, Report: p.Report})
+				finish(Finished{Workflow: workflow, Outcome: outcome, Report: p.Report, Value: p.Value})
 			}
 			return ToolResult{Text: fmt.Sprintf(finishReplyFmt, outcome), Terminate: true}, nil
 		},
 	}
+}
+
+type finishShape struct {
+	Type                 string                     `json:"type"`
+	AdditionalProperties bool                       `json:"additionalProperties"`
+	Required             []string                   `json:"required"`
+	Properties           map[string]json.RawMessage `json:"properties"`
+}
+
+func validateFinishValue(output contract.Schema, value json.RawMessage) error {
+	if len(value) == 0 {
+		return errors.New(errFinishValue)
+	}
+	if err := output.Validate(value); err != nil {
+		return fmt.Errorf("/value: %w", err)
+	}
+	return nil
+}
+
+func finishSchemaWith(output contract.Schema) json.RawMessage {
+	var shape finishShape
+	if err := json.Unmarshal(finishSchema, &shape); err != nil {
+		panic(err)
+	}
+	shape.Required = append(shape.Required, "value")
+	shape.Properties["value"] = output.Raw()
+	raw, err := json.Marshal(shape)
+	if err != nil {
+		panic(err)
+	}
+	return raw
 }

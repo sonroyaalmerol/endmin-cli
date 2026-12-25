@@ -1,5 +1,4 @@
-// Package opstools are read-only tools for operating systems: run a
-// read-only command, read Kubernetes state, check an HTTP endpoint or a
+// Package opstools are tools for operating systems: run a command, read Kubernetes state, check an HTTP endpoint or a
 // network path, wait for something, and list the targets there are. Each takes a target, this
 // machine or an ssh host, and runs through a remote.Executor, so it works
 // the same on any target and its output never carries a secret. Any
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/change"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/diff"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/inspect"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/query"
@@ -64,10 +64,9 @@ func (k Kit) Again() Kit {
 	return Kit{&kit{deps: k.deps, introduced: map[string]bool{}, consulted: k.consulted}}
 }
 
-// Tools are the read-only ops tools, in the order the model sees them.
-func (k Kit) Tools() []toolkit.Tool {
+func (k Kit) Tools(changes *change.Applier) []toolkit.Tool {
 	r := k.runner()
-	return []toolkit.Tool{k.targets(), k.manual(), k.exec(), k.kubectl(), k.httpCheck(), k.netCheck(), query.Tool(r), diff.Tool(r), inspect.Tool(r), versions.Tool(k.deps.Cache), k.wait()}
+	return []toolkit.Tool{k.targets(), k.manual(), k.exec(changes), k.kubectl(), k.httpCheck(), k.netCheck(), query.Tool(r), diff.Tool(r), inspect.Tool(r), versions.Tool(k.deps.Cache), k.wait()}
 }
 
 func (k *kit) runner() target.Runner {

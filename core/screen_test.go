@@ -367,9 +367,10 @@ func TestWhatTheModelWritesHasTheRealValues(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(f.host.opts.Cwd, "copy.env")); err != nil || string(data) != "DB_PASSWORD=tr0ub4dor-3x\n" {
 		t.Fatalf("copy.env is %q, %v", data, err)
 	}
-	got := f.callTool(t, "bash", map[string]any{"command": "sort -u .env copy.env | awk -v 'want=DB_PASSWORD=" + secret + "' '$0 == want {print \"same\"}'; echo \"now " + secret + "\""})
+	f.file(t, "same.sh", "sort -u .env copy.env | awk -v \"want=DB_PASSWORD=$1\" '$0 == want {print \"same\"}'; echo \"now $1\"\n")
+	got := f.callTool(t, "run_program", map[string]any{"argv": []string{"sh", "./same.sh", secret}})
 	if !strings.Contains(got, "same") || !strings.Contains(got, "now "+secret) || strings.Contains(got, "tr0ub4dor") {
-		t.Fatalf("bash gave:\n%s", got)
+		t.Fatalf("run_program gave:\n%s", got)
 	}
 }
 
@@ -529,7 +530,7 @@ func TestAStringHiddenInAHurryIsAskedAboutLater(t *testing.T) {
 func TestAWorkflowTypeGetsTheGate(t *testing.T) {
 	f := newFixture(t, nil)
 	var got adapter.Deps
-	if _, err := f.host.newDriver(adapter.Type{New: func(deps adapter.Deps) (adapter.Driver, error) { got = deps; return &opsDriver{}, nil }}); err != nil {
+	if _, err := f.host.newDriver(adapter.Type{New: func(deps adapter.Deps) (adapter.Driver, error) { got = deps; return &opsDriver{}, nil }}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got.ToModel == nil || got.ToModel != f.host.toModel {

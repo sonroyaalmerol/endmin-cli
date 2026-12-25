@@ -41,13 +41,13 @@ func TestTheDriverBlocksToolKindsAndRedactsResults(t *testing.T) {
 		},
 	}
 	driver, err := toolkit.NewDriver([]toolkit.Tool{echo}, toolkit.Options{
-		Blocked: map[string]string{"bash": "use the ops tools"},
+		Blocked: map[string]string{"run_program": "use the ops tools"},
 		Redact:  func(text string) string { return strings.ReplaceAll(text, "s3cret", "{{secret:x}}") },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"bash", "run_shell_command", "shell"} {
+	for _, name := range []string{"run_program", "bash", "run_shell_command", "shell"} {
 		if block, _ := driver.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: name}); block == nil || !block.Block {
 			t.Errorf("%s was not blocked", name)
 		}

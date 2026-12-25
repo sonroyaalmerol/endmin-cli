@@ -208,7 +208,12 @@ func (h *Host) callWorkflow(call adapter.Call) error {
 	}
 	h.stack.pending = &call
 	h.stack.mu.Unlock()
-	h.pause(h.driverCtx, call)
+	if err := h.pause(h.driverCtx, call); err != nil {
+		h.stack.mu.Lock()
+		h.stack.pending = nil
+		h.stack.mu.Unlock()
+		return err
+	}
 	h.enqueue(conversation.Item{Do: func(ctx context.Context) error {
 		return h.push(ctx, wt, call)
 	}})
@@ -233,15 +238,16 @@ func (h *Host) checkCall(name string) (adapter.Type, error) {
 }
 
 // pause has the session in front keep what it needs to carry on later.
-func (h *Host) pause(ctx context.Context, call adapter.Call) {
+func (h *Host) pause(ctx context.Context, call adapter.Call) error {
 	caller := h.stack.top()
 	checkpoint, err := h.driver.Suspend(ctx, call)
 	if err != nil {
-		h.log.Warn("workflow: pause for a call", "error", err)
+		return err
 	}
 	if caller.runID != "" {
 		h.stack.log.Add(transcript.Item{Kind: transcript.Paused, Workflow: caller.workflow, RunID: caller.runID, Called: call.Workflow, Why: call.Why, Text: strings.TrimSpace(checkpoint)})
 	}
+	return nil
 }
 
 // finishedRun is a run that ended in this conversation, as it handed back.
@@ -252,7 +258,7 @@ func (h *Host) finishedRun(id string) (adapter.Finished, error) {
 			continue
 		}
 		if item.RunID == id {
-			return adapter.Finished{Workflow: item.Workflow, RunID: item.RunID, Outcome: adapter.Outcome(item.Outcome), Report: item.Text, Changed: item.Changed}, nil
+			return adapter.Finished{Workflow: item.Workflow, RunID: item.RunID, Outcome: adapter.Outcome(item.Outcome), Report: item.Text, Changed: item.Changed, Value: item.Value, Checks: item.Checks}, nil
 		}
 		ended = append(ended, item.RunID)
 	}
@@ -270,7 +276,7 @@ func (h *Host) push(ctx context.Context, wt adapter.Type, call adapter.Call) err
 	h.stack.pending = nil
 	h.stack.mu.Unlock()
 	caller := h.stack.top()
-	driver, err := h.newDriver(wt)
+	driver, err := h.newDriver(wt, &call)
 	if err != nil {
 		return h.callFailed(ctx, caller, call, err)
 	}
@@ -347,7 +353,7 @@ func (h *Host) launch(ctx context.Context, wt adapter.Type, call adapter.Call) e
 	if call.Prior != nil {
 		from = call.Prior.RunID
 	}
-	h.stack.log.Add(transcript.Item{Kind: transcript.Started, Workflow: wt.Name, Entry: brief.Entry, RunID: id, From: from, By: by, Why: call.Why, Context: brief.Context, Text: brief.Task})
+	h.stack.log.Add(transcript.Item{Kind: transcript.Started, Workflow: wt.Name, Entry: brief.Entry, RunID: id, From: from, By: by, Why: call.Why, Context: brief.Context, Text: brief.Task, Args: brief.Args, Before: before})
 	h.emitWorkflow()
 	return nil
 }
@@ -368,23 +374,29 @@ func (h *Host) callFailed(ctx context.Context, caller frame, call adapter.Call, 
 // workflowFinished is the run in front handing back. It may be called in
 // the middle of a turn, so its caller carries on once the queue gets to it.
 func (h *Host) workflowFinished(f adapter.Finished) {
+	h.handBack(f, func(frame) bool { return true })
+}
+
+func (h *Host) handBack(f adapter.Finished, owns func(frame) bool) {
 	h.stack.mu.Lock()
 	depth := len(h.stack.frames)
-	if h.stack.finished || depth < 2 {
+	if h.stack.finished || depth < 2 || !owns(h.stack.frames[depth-1]) {
 		h.stack.mu.Unlock()
 		return
 	}
 	h.stack.finished = true
+	call := h.stack.frames[depth-1].call
 	h.stack.mu.Unlock()
-	h.enqueue(conversation.Item{Do: func(ctx context.Context) error { return h.pop(ctx, depth, f) }})
+	h.enqueue(conversation.Item{Do: func(ctx context.Context) error { return h.pop(ctx, depth, call, f) }})
 }
 
 // pop ends the run in front with f, and its caller carries on. depth is
-// the stack's when the run handed back: a pop for a run that is gone
-// already does nothing.
-func (h *Host) pop(ctx context.Context, depth int, f adapter.Finished) error {
+// the stack's when the run handed back, and call is the call that started
+// it: a pop for a run that is gone already, or is not the one that started
+// call, does nothing.
+func (h *Host) pop(ctx context.Context, depth int, call *adapter.Call, f adapter.Finished) error {
 	h.stack.mu.Lock()
-	if len(h.stack.frames) < 2 || len(h.stack.frames) != depth {
+	if len(h.stack.frames) < 2 || len(h.stack.frames) != depth || h.stack.frames[depth-1].call != call {
 		h.stack.mu.Unlock()
 		return nil
 	}
@@ -417,7 +429,7 @@ func (h *Host) ended(ctx context.Context, done frame, by string, f adapter.Finis
 			f.Changed = changed
 		}
 	}
-	h.stack.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: f.Workflow, RunID: f.RunID, By: by, Outcome: string(f.Outcome), Changed: f.Changed, Text: strings.TrimSpace(f.Report)})
+	h.stack.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: f.Workflow, RunID: f.RunID, By: by, Outcome: string(f.Outcome), Changed: f.Changed, Text: strings.TrimSpace(f.Report), Value: f.Value, Checks: f.Checks})
 	if f.RunID != "" {
 		h.leaseEvent(ctx, lease.Event{Kind: lease.RunEnds, Run: f.RunID})
 	}
@@ -432,7 +444,7 @@ func (h *Host) carryOn(ctx context.Context, caller frame, call *adapter.Call, re
 		return err
 	}
 	if h.driver.TypeName() != caller.workflow {
-		driver, err := h.newDriver(wt)
+		driver, err := h.newDriver(wt, caller.call)
 		if err != nil {
 			return err
 		}
@@ -493,8 +505,9 @@ func (h *Host) stopWorkflow(ctx context.Context) error {
 	}
 	h.stack.finished = true
 	depth := len(h.stack.frames)
+	call := h.stack.frames[depth-1].call
 	h.stack.mu.Unlock()
-	return h.pop(ctx, depth, adapter.Finished{Outcome: adapter.OutcomeStopped, Report: reportStopped})
+	return h.pop(ctx, depth, call, adapter.Finished{Outcome: adapter.OutcomeStopped, Report: reportStopped})
 }
 
 // stopAll ends every workflow in the stack, the one in front first, and home
@@ -566,7 +579,10 @@ func (h *Host) requestWorkflow(wt adapter.Type, task string) {
 			h.stack.log.Add(transcript.Item{Kind: transcript.Asked, Text: "/" + wt.Name + " " + task})
 		}
 		call := adapter.Call{Workflow: wt.Name, Why: whyUser, Brief: adapter.Brief{Task: task}}
-		h.pause(ctx, call)
+		if err := h.pause(ctx, call); err != nil {
+			h.Notify(LevelWarning, fmt.Sprintf(notifyStartFailed, wt.Title, err))
+			return nil
+		}
 		return h.push(ctx, wt, call)
 	}})
 }
@@ -592,8 +608,8 @@ func restoreStack(items []transcript.Item) []frame {
 	var log transcript.Log
 	log.Seed(items)
 	for _, item := range log.Stack() {
-		call := adapter.Call{Workflow: item.Workflow, Why: item.Why, Brief: adapter.Brief{Task: item.Text, Entry: item.Entry, Context: item.Context, From: item.From}}
-		frames = append(frames, frame{workflow: item.Workflow, runID: item.RunID, call: &call})
+		call := adapter.Call{Workflow: item.Workflow, Why: item.Why, Brief: adapter.Brief{Task: item.Text, Entry: item.Entry, Context: item.Context, From: item.From, Args: item.Args}}
+		frames = append(frames, frame{workflow: item.Workflow, runID: item.RunID, call: &call, before: item.Before})
 	}
 	return frames
 }

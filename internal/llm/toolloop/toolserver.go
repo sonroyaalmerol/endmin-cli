@@ -56,7 +56,11 @@ func (s *ToolServer) Tools() []mcp.Tool {
 func (s *ToolServer) Parallel(name string) bool { return s.index[name].Parallel }
 
 func (s *ToolServer) Call(ctx context.Context, name string, args json.RawMessage, _ func(string)) (mcp.Result, error) {
-	if s.Parallel(name) {
+	if len(args) == 0 {
+		args = json.RawMessage("{}")
+	}
+	call := s.loop.unwrap(llm.ToolCall{Name: name, Arguments: string(args)})
+	if s.Parallel(call.Name) {
 		s.calling.RLock()
 		defer s.calling.RUnlock()
 	} else {
@@ -71,10 +75,7 @@ func (s *ToolServer) Call(ctx context.Context, name string, args json.RawMessage
 	if finished {
 		return mcp.Result{Text: "Your report was already accepted. End your turn."}, nil
 	}
-	if len(args) == 0 {
-		args = json.RawMessage("{}")
-	}
-	out := s.loop.runCall(ctx, s.index, s.schema, llm.ToolCall{Name: name, Arguments: string(args)}, &rejections)
+	out := s.loop.runCall(ctx, s.index, s.schema, call, &rejections)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, key := range rejections[base:] {

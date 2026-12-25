@@ -12,6 +12,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 )
 
+const hookDeniedPath = "../outside.txt"
+
 type fixtureServer struct{}
 
 func (fixtureServer) Tools() []mcp.Tool {
@@ -48,7 +50,7 @@ func TestHarnessHelper(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if input.Input["deny"] == true {
+	if input.Input["deny"] == true || input.Input["path"] == hookDeniedPath {
 		t.Fatal("denied")
 	}
 }

@@ -130,7 +130,7 @@ const (
 	ErrReadRunBookkeeping   = "That file is endmin's own bookkeeping for this run, not for reading. Read the task, the notes and the handoffs: the .md files workflow_ls lists, or workflow_handoff_read by stage name"
 	ErrReadStageBlocked     = "That path is not readable in this stage; readable are the task, run notes, earlier handoffs and project files"
 	ErrListResearchBlocked  = "Research lists the project and paths outside it, not .git, the harness files or a whole parent of the project"
-	ErrNativeVirtual        = "This is a workflow virtual file. Use workflow_read / workflow_ls / workflow_grep with the same path."
+	ErrNativeVirtual        = "This is a workflow virtual file and it is read-only. Save run files with workflow_handoff."
 
 	NextResearchHandoff = "read the research handoff with workflow_handoff_read stage research"
 	NextNoRun           = "no workflow run is open; work with the tools listed, or start a run with workflow_start for staged work"
@@ -149,7 +149,7 @@ const (
 	// KickoffFileFmt holds a file the stage starts from: what it is, where it
 	// is kept, and what it says.
 	KickoffFileFmt     = "\n\n<%s path=\"%s\">\n%s\n</%s>"
-	KickoffStoreFmt    = "Run files under %s live in the workflow store; read them with workflow_read / workflow_ls / workflow_grep."
+	KickoffStoreFmt    = "Run files under %s live in the workflow store; read them with read_file, ls, and grep_search."
 	KickoffOutcomesFmt = "Allowed workflow_handoff outcomes for this stage: %s."
 	KickoffMemoryFmt   = "Persistent memory already lists %d rules for this repository (%s); read a topic with memory_read before working in its area."
 	KickoffTail        = "Work autonomously; never wait for the operator. Answer operator questions directly and keep going. If the operator asks to change course (skip ahead, go back, redo a stage, pause, resume, or stop the workflow), call workflow_control. Complete only this stage, then call workflow_handoff with its outcome and stop."

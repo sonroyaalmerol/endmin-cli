@@ -114,7 +114,7 @@ func TestLoopRunsReadsOfOneTurnTogether(t *testing.T) {
 		if index == 0 {
 			return toolsReply([2]string{"look", `{"n":1}`}, [2]string{"look", `{"n":2}`}, [2]string{"look", `{"n":3}`}, [2]string{"change", `{}`})
 		}
-		return submitReply(discoverMarkdown(), "advance")
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
 	loop := testLoop(t, srv.URL, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
 		l.Tools = []toolloop.Tool{look, change}

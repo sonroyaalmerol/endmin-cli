@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
 )
 
 func TestReplyClosesWhenTheNextItemComes(t *testing.T) {
@@ -103,6 +106,36 @@ func TestTheStackIsTheRunsStillOpen(t *testing.T) {
 	}
 	if last, ok := l.LastRun(); !ok || last.RunID != "c1" {
 		t.Fatalf("last run home called = %+v", last)
+	}
+}
+
+func TestAnItemKeepsItsArgsAndValueThroughJSON(t *testing.T) {
+	item := Item{Kind: Ended, Workflow: "ops", RunID: "o1", Outcome: "done", Args: []byte(`{"target":"web1"}`), Value: []byte(`{"remaining":["x"]}`), Checks: []adapter.Check{{Command: "go test ./...", Passed: true}}, Before: &changes.Snapshot{Head: "abc", Prints: map[string]string{"a.go": "h1"}}}
+	raw, err := json.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Item
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if string(back.Args) != `{"target":"web1"}` || string(back.Value) != `{"remaining":["x"]}` || len(back.Checks) != 1 || back.Checks[0].Command != "go test ./..." || back.Before == nil || back.Before.Prints["a.go"] != "h1" {
+		t.Fatalf("item after JSON = %+v; want its args, value, checks and snapshot back", back)
+	}
+}
+
+func TestAnItemWrittenBeforeTheNewFieldsStillRestores(t *testing.T) {
+	var old Item
+	if err := json.Unmarshal([]byte(`{"kind":"started","workflow":"coding","runId":"c1","text":"add the test"}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	var l Log
+	l.Seed([]Item{old})
+	if got := runs(l.Stack()); got != "c1" {
+		t.Fatalf("stack = %s; want the run that was open before the fields existed", got)
+	}
+	if old.Args != nil || old.Before != nil {
+		t.Fatalf("item = %+v; want the new fields empty for an old item", old)
 	}
 }
 

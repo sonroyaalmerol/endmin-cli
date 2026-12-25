@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -329,7 +331,7 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 func TestReadsMayJoinARunningReadButNotAChange(t *testing.T) {
 	f := newFixture(t, nil)
 	handler := newBridgeHandler(f.host)
-	if !handler.Parallel(toolloop.ReadFileToolName) || handler.Parallel(toolloop.BashToolName) || handler.Parallel(toolloop.EditFileToolName) || handler.Parallel(AskUserToolName) || !handler.Parallel(WaitToolName) {
+	if !handler.Parallel(toolloop.ReadFileToolName) || handler.Parallel(toolloop.RunProgramToolName) || handler.Parallel(toolloop.EditFileToolName) || handler.Parallel(AskUserToolName) || !handler.Parallel(WaitToolName) {
 		t.Fatal("only tools that read may overlap")
 	}
 	release := make(chan struct{})
@@ -339,8 +341,8 @@ func TestReadsMayJoinARunningReadButNotAChange(t *testing.T) {
 	if _, busy := handler.Busy(toolloop.ReadFileToolName); busy {
 		t.Fatal("a read had to wait for another read")
 	}
-	if _, busy := handler.Busy(toolloop.BashToolName); !busy {
-		t.Fatal("bash ran beside a read")
+	if _, busy := handler.Busy(toolloop.RunProgramToolName); !busy {
+		t.Fatal("run_program ran beside a read")
 	}
 	slowJob(f.host, "changing", release)
 	if _, busy := handler.Busy(toolloop.ReadFileToolName); !busy {
@@ -423,7 +425,7 @@ func TestOpsTaskRunsInTheBackgroundWithoutBlockingReads(t *testing.T) {
 	f.host.maxJobWaits = 1 << 20
 	handler := newBridgeHandler(f.host)
 	if mcp.ReadsOnly(handler, ops.TaskName) {
-		t.Fatal("ops_task is annotated read-only although it applies change plans")
+		t.Fatal("ops_task is annotated read-only although it makes changes")
 	}
 	result, err := handler.Call(context.Background(), ops.TaskName, json.RawMessage(`{"task":"look at cloudflare","targets":["cloudflare"]}`), nil)
 	if err != nil || result.IsError || toolbridge.JobID(result.Text) == "" {
@@ -440,8 +442,8 @@ func TestOpsTaskRunsInTheBackgroundWithoutBlockingReads(t *testing.T) {
 	if _, busy := handler.Busy(toolloop.ReadFileToolName); busy {
 		t.Fatal("a read had to wait for a running ops task")
 	}
-	if _, busy := handler.Busy(toolloop.BashToolName); !busy {
-		t.Fatal("bash ran beside a running ops task")
+	if _, busy := handler.Busy(toolloop.RunProgramToolName); !busy {
+		t.Fatal("run_program ran beside a running ops task")
 	}
 }
 
@@ -526,20 +528,23 @@ func TestALongWorkspaceCallGoesOnInTheBackground(t *testing.T) {
 	stopDriver(t, f.host)
 	f.host.driverCtx = t.Context()
 	f.host.setEntries(stageEntries(workflow.StageExecute))
-	f.host.SetActive([]string{toolloop.BashToolName})
+	f.host.SetActive([]string{toolloop.RunProgramToolName})
 	f.host.vault.Protect("service", "k3y-9fA2bC7d")
 	f.host.callBudget = 200 * time.Millisecond
 	f.host.maxJobWaits = 1 << 20
 	handler := newBridgeHandler(f.host)
+	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "slow.sh"), []byte("sleep 2; echo finished k3y-9fA2bC7d\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	quick, err := handler.Call(t.Context(), toolloop.BashToolName, json.RawMessage(`{"command":"echo quick"}`), nil)
+	quick, err := handler.Call(t.Context(), toolloop.RunProgramToolName, json.RawMessage(`{"argv":["echo","quick"]}`), nil)
 	if err != nil || quick.IsError || !strings.Contains(quick.Text, "quick") && toolbridge.JobID(quick.Text) == "" {
 		t.Fatalf("quick = %+v, %v", quick, err)
 	}
 	if toolbridge.JobID(quick.Text) != "" {
 		queued(t, f.host, "quick")
 	}
-	slow, err := handler.Call(t.Context(), toolloop.BashToolName, json.RawMessage(`{"command":"sleep 2; echo finished k3y-9fA2bC7d"}`), nil)
+	slow, err := handler.Call(t.Context(), toolloop.RunProgramToolName, json.RawMessage(`{"argv":["sh","./slow.sh"]}`), nil)
 	if err != nil || slow.IsError || toolbridge.JobID(slow.Text) == "" {
 		t.Fatalf("slow = %+v, %v, want a notice that it runs on", slow, err)
 	}
@@ -572,11 +577,11 @@ func TestACancelledWorkspaceCallStopsItsCommand(t *testing.T) {
 	stopDriver(t, f.host)
 	f.host.driverCtx = t.Context()
 	f.host.setEntries(stageEntries(workflow.StageExecute))
-	f.host.SetActive([]string{toolloop.BashToolName})
+	f.host.SetActive([]string{toolloop.RunProgramToolName})
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	began := time.Now()
-	_, err := newBridgeHandler(f.host).Call(ctx, toolloop.BashToolName, json.RawMessage(`{"command":"sleep 30"}`), nil)
+	_, err := newBridgeHandler(f.host).Call(ctx, toolloop.RunProgramToolName, json.RawMessage(`{"argv":["sleep","30"]}`), nil)
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > 15*time.Second {
 		t.Fatalf("err = %v after %s", err, time.Since(began))
 	}

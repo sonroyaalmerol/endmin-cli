@@ -704,7 +704,13 @@ func failureOutput(result checks.Result) string {
 	if text := strings.TrimSpace(result.Stderr); text != "" {
 		return text
 	}
-	return strings.TrimSpace(result.Stdout)
+	if text := strings.TrimSpace(result.Stdout); text != "" {
+		return text
+	}
+	if result.TimedOut {
+		return "timed out"
+	}
+	return strings.TrimSpace(result.Error)
 }
 
 func (r *Recorder) WorkflowEvidence(ctx context.Context, raw json.RawMessage) (adapter.ToolResult, error) {
@@ -1016,6 +1022,29 @@ func (r *Recorder) checkRecords(runID, tree string) []evidenceRecord {
 	}
 	slices.SortStableFunc(out, func(a, b evidenceRecord) int { return evidenceSeqOf(a.ID) - evidenceSeqOf(b.ID) })
 	return out
+}
+
+func (r *Recorder) LatestChecks(runID string) []adapter.Check {
+	record, ok := r.latestCheckRecord(runID)
+	if !ok || record.Report == nil {
+		return nil
+	}
+	out := make([]adapter.Check, 0, len(record.Report.Results))
+	for _, result := range record.Report.Results {
+		check := adapter.Check{Command: checkCommand(result), Passed: result.Passed}
+		if !result.Passed {
+			check.Evidence = failureOutput(result)
+		}
+		out = append(out, check)
+	}
+	return out
+}
+
+func checkCommand(result checks.Result) string {
+	if len(result.Argv) == 0 {
+		return result.Name
+	}
+	return strings.Join(result.Argv, " ")
 }
 
 func (r *Recorder) latestCheckRecord(runID string) (evidenceRecord, bool) {

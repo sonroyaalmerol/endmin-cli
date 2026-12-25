@@ -174,20 +174,102 @@ func (s *Script) inline(call Call, script Word, dialect Dialect, in context) err
 
 var shells = []string{"sh", "bash", "dash", "zsh", "ksh", "ash", "mksh", "fish"}
 
+var attachedValueShells = []string{"zsh", "ksh", "mksh", "fish"}
+
+const shellLetterFlags = "abcefhiklmnoprstuvxBCDEHIOPTV"
+
+var longShellFlags = []string{"-debugger", "-dump-po-strings", "-dump-strings", "-help", "-init-file", "-login", "-noediting", "-noprofile", "-norc", "-posix", "-pretty-print", "-rcfile", "-restricted", "-verbose", "-version", "-wordexp"}
+
+var longFlagShells = []string{"sh", "bash"}
+
+var startupFileFlags = []string{"-rcfile", "-init-file"}
+
+type shellOptions struct {
+	shell     string
+	shortSeen bool
+}
+
+func (o *shellOptions) singleDashLong(flag string) bool {
+	return !o.shortSeen && slices.Contains(longFlagShells, o.shell) && slices.Contains(longShellFlags, flag)
+}
+
 // interpreter says whether a call is a shell that reads its script from its
 // input, as after a pipe.
 func interpreter(call Call) bool {
 	switch {
 	case slices.Contains(shells, call.Name):
-		_, script := firstArgument(call.Args, "-o", "+o", "-O", "+O", "--rcfile", "--init-file")
+		_, script := shellArgument(&shellOptions{shell: call.Name}, call.Args)
 		if slices.ContainsFunc(call.Args, func(w Word) bool { return w.Text == "-s" }) {
 			return true
 		}
-		return !script && !slices.ContainsFunc(call.Args, func(w Word) bool { return commandFlag(w.Text) || w.Text == "--version" })
+		options := shellOptions{shell: call.Name}
+		return !script && !slices.ContainsFunc(call.Args, func(w Word) bool {
+			runs := options.commandFlag(w.Text) || w.Text == "--version"
+			if startsOption(w.Text) {
+				options.valueWords(w.Text, nil)
+			}
+			return runs
+		})
 	case call.Name == "powershell" || call.Name == "pwsh":
 		return len(call.Args) > 0 && call.Args[len(call.Args)-1].Text == "-"
 	}
 	return false
+}
+
+func (c Call) RunsInlineScript() bool {
+	if interpreter(c) || readsStdinAsFile(c) {
+		return true
+	}
+	_, _, ok := inlineScript(c)
+	return ok
+}
+
+func (o *shellOptions) valueWords(flag string, after []Word) int {
+	long := o.singleDashLong(flag)
+	o.shortSeen = o.shortSeen || !long && !strings.HasPrefix(flag, "--")
+	if flag == "--rcfile" || flag == "--init-file" || long && slices.Contains(startupFileFlags, flag) {
+		return 1
+	}
+	if len(flag) < 2 || flag[0] != '-' && flag[0] != '+' || flag[1] == '-' {
+		return 0
+	}
+	letters := flag[1:]
+	if slices.Contains(attachedValueShells, o.shell) {
+		if strings.IndexByte(letters, 'o') == len(letters)-1 {
+			return optionNames(after, 1)
+		}
+		return 0
+	}
+	if long || strings.Trim(letters, shellLetterFlags) != "" {
+		return 0
+	}
+	return optionNames(after, strings.Count(letters, "o")+strings.Count(letters, "O"))
+}
+
+func optionNames(after []Word, most int) int {
+	count := 0
+	for count < most && count < len(after) && !startsOption(after[count].Text) {
+		count++
+	}
+	return count
+}
+
+func startsOption(text string) bool {
+	return strings.HasPrefix(text, "-") || strings.HasPrefix(text, "+")
+}
+
+func shellArgument(options *shellOptions, args []Word) (int, bool) {
+	return argumentPast(args, options.valueWords)
+}
+
+var stdinFiles = []string{"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
+
+func readsStdinAsFile(c Call) bool {
+	if !slices.Contains(shells, c.Name) {
+		return false
+	}
+	at, ok := shellArgument(&shellOptions{shell: c.Name}, c.Args)
+	return ok && slices.Contains(stdinFiles, c.Args[at].Text)
 }
 
 // readInput reads the script that a shell gets as its input.
@@ -224,7 +306,10 @@ func (c Call) says() (string, bool) {
 }
 
 // commandFlag says whether an option of a shell is -c, also in -ec.
-func commandFlag(text string) bool {
+func (o *shellOptions) commandFlag(text string) bool {
+	if o.singleDashLong(text) {
+		return false
+	}
 	return len(text) > 1 && text[0] == '-' && text[1] != '-' && strings.Contains(text, "c") || text == "--command"
 }
 
@@ -232,17 +317,20 @@ func commandFlag(text string) bool {
 func inlineScript(call Call) (Word, Dialect, bool) {
 	switch {
 	case slices.Contains(shells, call.Name):
+		options := shellOptions{shell: call.Name}
 		for i := 0; i < len(call.Args); i++ {
 			switch text := call.Args[i].Text; {
-			case slices.Contains([]string{"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}, text):
-				i++
-			case commandFlag(text):
+			case options.commandFlag(text):
+				i += options.valueWords(text, call.Args[i+1:])
 				// Options may stand between -c and the script.
-				if at, ok := firstArgument(call.Args[i+1:], "-o", "+o", "-O", "+O"); ok {
-					return call.Args[i+1+at], Sh, true
+				rest := call.Args[min(i+1, len(call.Args)):]
+				if at, ok := shellArgument(&options, rest); ok {
+					return rest[at], Sh, true
 				}
 				return Word{}, "", false
-			case !strings.HasPrefix(text, "-") && !strings.HasPrefix(text, "+"):
+			case startsOption(text):
+				i += options.valueWords(text, call.Args[i+1:])
+			default:
 				return Word{}, "", false
 			}
 		}
@@ -349,15 +437,22 @@ var wrappers = map[string]func(*Call) ([]Word, bool){
 // firstArgument is the index of the first word that is neither an option nor
 // the value of one.
 func firstArgument(args []Word, withValue ...string) (int, bool) {
+	return argumentPast(args, func(flag string, _ []Word) int {
+		if slices.Contains(withValue, flag) {
+			return 1
+		}
+		return 0
+	})
+}
+
+func argumentPast(args []Word, valueWords func(string, []Word) int) (int, bool) {
 	for i := 0; i < len(args); i++ {
 		text := args[i].Text
 		switch {
 		case text == "--":
 			return i + 1, i+1 < len(args)
 		case len(text) > 1 && (text[0] == '-' || text[0] == '+'):
-			if slices.Contains(withValue, text) {
-				i++
-			}
+			i += valueWords(text, args[i+1:])
 		default:
 			return i, true
 		}

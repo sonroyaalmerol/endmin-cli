@@ -330,6 +330,44 @@ func TestPromptUsesSystemPromptToolsAndMCP(t *testing.T) {
 	}
 }
 
+func TestARunToolCallIsShownUnderTheNameOfTheToolItRuns(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: mcp.RunToolName, Arguments: `{"name":"read","arguments":{"path":"a.go"}}`}},
+				FinishReason: "tool_calls",
+			}, nil
+		}
+		return llm.ChatResponse{Content: "finished", FinishReason: "stop"}, nil
+	}}
+	handler := &fakeMCP{tools: []mcp.Tool{{Name: mcp.RunToolName, InputSchema: json.RawMessage(`{"type":"object"}`)}}, hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
+		return mcp.Result{Text: "file contents"}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
+	sub := rt.Subscribe()
+	defer sub.Unsubscribe()
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")}); err != nil {
+		t.Fatal(err)
+	}
+	var shown []acp.ToolCallUpdate
+	for _, event := range drain(sub) {
+		if call, ok := event.Data.(acp.ToolCallUpdate); ok && event.Type == agent.EventToolCall {
+			shown = append(shown, call)
+		}
+	}
+	if len(shown) != 1 {
+		t.Fatalf("tool call events = %+v, want one", shown)
+	}
+	assertBridgeShape(t, shown[0])
+	if calls := handler.Calls(); len(calls) != 1 || calls[0] != mcp.RunToolName {
+		t.Fatalf("the server got %v, want run_tool as the model called it, for the server to check", calls)
+	}
+}
+
 func TestPromptCancelDuringToolCall(t *testing.T) {
 	started := make(chan struct{})
 	var once sync.Once

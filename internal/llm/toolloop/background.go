@@ -17,7 +17,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
 )
 
 const (
@@ -34,11 +33,11 @@ const (
 	backgroundPoll        = 100 * time.Millisecond
 
 	backgroundDescription = "Run a long-lived process, such as a dev server, file watcher or database, in the background of the workspace root, and look at or stop it. " +
-		"start runs command and returns its job id with what it printed so far; with until it waits, up to timeoutMs, for that text to appear in the output or for the process to exit. " +
+		"start runs argv, a program and its arguments without a shell, in cwd with env, and returns its job id with what it printed so far; with until it waits, up to timeoutMs, for that text to appear in the output or for the process to exit. " +
 		"output returns what the job printed since the last look and whether it still runs. stop ends the job and every process it started. list shows every job. " +
 		"Jobs end with the session, and a job ends with everything it started once its command exits, so run servers in the foreground mode of their command, and containers, such as a database for tests, with docker run --rm and no -d. " +
-		"Never background a command in bash with &, nohup, setsid or disown: bash kills what a command leaves running."
-	backgroundSchema = `{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["start","output","stop","list"]},"command":{"type":"string"},"id":{"type":"string"},"until":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`
+		"Never detach a process with nohup, setsid or disown: " + RunProgramToolName + " kills what a program leaves running."
+	backgroundSchema = `{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["start","output","stop","list"]},"argv":{"type":"array","items":{"type":"string"}},"cwd":{"type":"string"},"env":{"type":"object","additionalProperties":{"type":"string"}},"id":{"type":"string"},"until":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`
 
 	errBackgroundClosed = "the session that owned the background jobs has ended"
 )
@@ -46,8 +45,8 @@ const (
 var errBackgroundUnknown = errors.New("no such background job; call background with action list to see the jobs")
 
 type backgroundArgs struct {
+	programArgs
 	Action    string `json:"action"`
-	Command   string `json:"command,omitempty"`
 	ID        string `json:"id,omitempty"`
 	Until     string `json:"until,omitempty"`
 	TimeoutMS int    `json:"timeoutMs,omitempty"`
@@ -145,26 +144,15 @@ func backgroundTool(w workspace) Tool {
 }
 
 func (b *Background) start(ctx context.Context, w workspace, args backgroundArgs) (string, error) {
-	command := strings.TrimSpace(args.Command)
-	if command == "" {
-		return "", errors.New("start needs the command to run")
-	}
-	shellCmd := localshell.Resolve(command)
-	if err := guard.Allow(ctx, w.root, w.agentDir, shellCmd.Dialect, command, w.approve); err != nil {
-		return "", err
-	}
-	if notices, deny := guard.Check(w.guard, command); deny {
-		return "", errors.New(strings.Join(notices, "\n"))
-	}
-	filled, env, err := w.fillCommand(ctx, shellCmd.Dialect, command)
+	prepared, err := w.prepareProgram(ctx, args.programArgs, "")
 	if err != nil {
 		return "", err
 	}
-	argv, err := sandbox.CommandArgs(ctx, w.root, localshell.Resolve(filled).Args)
+	argv, err := sandbox.CommandArgs(ctx, prepared.dir, process.FromEnvPath(prepared.dir, prepared.argv, prepared.env))
 	if err != nil {
 		return "", err
 	}
-	job, err := b.add(command, w.root, argv, env)
+	job, err := b.add(prepared.line, prepared.dir, argv, prepared.env)
 	if err != nil {
 		return "", err
 	}

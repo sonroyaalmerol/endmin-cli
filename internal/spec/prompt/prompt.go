@@ -58,6 +58,16 @@ func (t Text) String() string {
 	return strings.Join(texts, "\n\n")
 }
 
+func (t Text) Sources() []*Source {
+	var sources []*Source
+	for _, p := range t.parts {
+		if p.src != nil {
+			sources = append(sources, p.src)
+		}
+	}
+	return sources
+}
+
 // MarshalJSON writes the text as it reads.
 func (t Text) MarshalJSON() ([]byte, error) {
 	return json.Marshal(t.String())
@@ -75,6 +85,20 @@ func Join(texts ...Text) Text {
 		parts = append(parts, t.parts...)
 	}
 	return Text{parts}
+}
+
+func Distinct(texts ...Text) Text {
+	var kept []Text
+	seen := map[string]bool{}
+	for _, t := range texts {
+		text := t.String()
+		if text == "" || seen[text] {
+			continue
+		}
+		seen[text] = true
+		kept = append(kept, t)
+	}
+	return Join(kept...)
 }
 
 // Content is text a model reads that the harness passes on and did not write:

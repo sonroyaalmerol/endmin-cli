@@ -149,18 +149,21 @@ func repoName(url string) string {
 	return name
 }
 
+var checkoutSpec = adapter.Register(adapter.ToolSpec{
+	Name:     CheckoutName,
+	Label:    "Check out a GitOps repository",
+	Deferred: true,
+	Description: "Check out the Git repository that holds a system's desired state, such as the repo Argo CD or Flux syncs from, into a directory the harness owns. " +
+		"repo is its URL, or the path of a clone already on this machine, whose origin is then cloned; the user's own clone is never changed. " +
+		"A checkout made before is fetched, not cloned again, and keeps its local changes. Returns the checkout's name: the gitops file tools take paths that start with it.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["repo"],"properties":{` +
+		`"repo":{"type":"string","description":"Repository URL, or the path of a local clone"},` +
+		`"ref":{"type":"string","description":"Branch to check out; default the repository's default branch"}}}`),
+})
+
 func (g gitops) checkout() toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:  CheckoutName,
-			Label: "Check out a GitOps repository",
-			Description: "Check out the Git repository that holds a system's desired state, such as the repo Argo CD or Flux syncs from, into a directory the harness owns. " +
-				"repo is its URL, or the path of a clone already on this machine, whose origin is then cloned; the user's own clone is never changed. " +
-				"A checkout made before is fetched, not cloned again, and keeps its local changes. Returns the checkout's name: the gitops file tools take paths that start with it.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["repo"],"properties":{` +
-				`"repo":{"type":"string","description":"Repository URL, or the path of a local clone"},` +
-				`"ref":{"type":"string","description":"Branch to check out; default the repository's default branch"}}}`),
-		},
+		Spec: checkoutSpec,
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var args struct{ Repo, Ref string }
 			if err := toolkit.Decode(params, &args); err != nil {
@@ -258,6 +261,7 @@ func (g gitops) files() []toolkit.Tool {
 					Description:   tool.Description + " Works in the GitOps checkouts: paths start with a checkout's name. Changes stay local until gitops_publish.",
 					Parameters:    tool.Parameters,
 					ExecutionMode: mode,
+					Deferred:      true,
 				},
 				Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 					root, err := g.root()
@@ -319,6 +323,7 @@ func (g gitops) git() toolkit.Tool {
 			Label:         "Inspect a GitOps checkout",
 			Description:   description + " checkout names the checkout; paths are relative to it.",
 			Parameters:    json.RawMessage(parameters),
+			Deferred:      true,
 		},
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var args map[string]json.RawMessage
@@ -352,27 +357,30 @@ func (g gitops) git() toolkit.Tool {
 	}
 }
 
+var evaluateSpec = adapter.Register(adapter.ToolSpec{
+	Name:     EvaluateName,
+	Label:    "Evaluate GitOps manifests",
+	Deferred: true,
+	Description: "Evaluate part of a checkout the way the GitOps controller and the cluster will, without changing anything. " +
+		"With context, the Argo CD Applications and Flux Kustomizations of that cluster say how path is built: kustomize, a Helm chart from the " +
+		"repository or from a Helm or OCI repository with its values files, or plain manifests, and into which namespace; every one that builds " +
+		"path is evaluated. Without, or when none does, the files decide: a kustomization, a chart, a values file with the chart above it, or manifests. " +
+		"Reports YAML errors, objects defined twice, unknown or mistyped fields of built-in kinds, and, with context, a server-side dry run of every " +
+		"object that checks custom resources, admission and PodSecurity, and says what each would create or change, by field path. " +
+		"show prints one built object's YAML by its kind/namespace/name.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{` +
+		`"path":{"type":"string","description":"A directory, manifest or values file, starting with the checkout's name"},` +
+		`"context":{"type":"string","description":"kubeconfig context of the cluster that syncs the repository; omit to check offline only"},` +
+		`"build":{"type":"string","enum":["auto","kustomize","helm","files"],"description":"Force a way to build; auto, the default, finds it as above"},` +
+		`"values":{"type":"array","items":{"type":"string"},"description":"More Helm values files, starting with the checkout's name"},` +
+		`"release":{"type":"string","description":"Helm release name, when no controller says"},` +
+		`"namespace":{"type":"string","description":"Namespace for objects without one, when no controller says"},` +
+		`"show":{"type":"string","description":"kind/namespace/name of a built object to print"}}}`),
+})
+
 func (g gitops) evaluate() toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:  EvaluateName,
-			Label: "Evaluate GitOps manifests",
-			Description: "Evaluate part of a checkout the way the GitOps controller and the cluster will, without changing anything. " +
-				"With context, the Argo CD Applications and Flux Kustomizations of that cluster say how path is built: kustomize, a Helm chart from the " +
-				"repository or from a Helm or OCI repository with its values files, or plain manifests, and into which namespace; every one that builds " +
-				"path is evaluated. Without, or when none does, the files decide: a kustomization, a chart, a values file with the chart above it, or manifests. " +
-				"Reports YAML errors, objects defined twice, unknown or mistyped fields of built-in kinds, and, with context, a server-side dry run of every " +
-				"object that checks custom resources, admission and PodSecurity, and says what each would create or change, by field path. " +
-				"show prints one built object's YAML by its kind/namespace/name.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{` +
-				`"path":{"type":"string","description":"A directory, manifest or values file, starting with the checkout's name"},` +
-				`"context":{"type":"string","description":"kubeconfig context of the cluster that syncs the repository; omit to check offline only"},` +
-				`"build":{"type":"string","enum":["auto","kustomize","helm","files"],"description":"Force a way to build; auto, the default, finds it as above"},` +
-				`"values":{"type":"array","items":{"type":"string"},"description":"More Helm values files, starting with the checkout's name"},` +
-				`"release":{"type":"string","description":"Helm release name, when no controller says"},` +
-				`"namespace":{"type":"string","description":"Namespace for objects without one, when no controller says"},` +
-				`"show":{"type":"string","description":"kind/namespace/name of a built object to print"}}}`),
-		},
+		Spec: evaluateSpec,
 		Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
 			var args struct {
 				Path, Build, Release, Namespace, Context, Show string
@@ -589,20 +597,23 @@ func hasDeletion(entries []git.Entry) bool {
 	return slices.ContainsFunc(entries, func(e git.Entry) bool { return e.X == 'D' || e.Y == 'D' })
 }
 
+var publishSpec = adapter.Register(adapter.ToolSpec{
+	Name:     PublishName,
+	Label:    "Commit and push a GitOps change",
+	Deferred: true,
+	Description: "Commit every change in a checkout and push it, which is what makes the GitOps controller apply it. The user sees the diff first and decides; " +
+		"if they decline, nothing is committed or pushed and you must not try another way. Evaluate the change with gitops_evaluate, with a context to dry-run it, before you publish it. " +
+		"With context, the Argo CD Applications and Flux Kustomizations of that cluster that use the changed files are found after the push, and the user is asked whether to sync them at once.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["checkout","message"],"properties":{` +
+		`"checkout":{"type":"string","description":"The checkout's name"},` +
+		`"message":{"type":"string","description":"The commit message: what changes and why"},` +
+		`"branch":{"type":"string","description":"Branch to push to; default the checked-out branch. A new branch name pushes for review instead of applying"},` +
+		`"context":{"type":"string","description":"kubeconfig context of the cluster that syncs the repository; always give it when you know it"}}}`),
+})
+
 func (g gitops) publish() toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:  PublishName,
-			Label: "Commit and push a GitOps change",
-			Description: "Commit every change in a checkout and push it, which is what makes the GitOps controller apply it. The user sees the diff first and decides; " +
-				"if they decline, nothing is committed or pushed and you must not try another way. Evaluate the change with gitops_evaluate, with a context to dry-run it, before you publish it. " +
-				"With context, the Argo CD Applications and Flux Kustomizations of that cluster that use the changed files are found after the push, and the user is asked whether to sync them at once.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["checkout","message"],"properties":{` +
-				`"checkout":{"type":"string","description":"The checkout's name"},` +
-				`"message":{"type":"string","description":"The commit message: what changes and why"},` +
-				`"branch":{"type":"string","description":"Branch to push to; default the checked-out branch. A new branch name pushes for review instead of applying"},` +
-				`"context":{"type":"string","description":"kubeconfig context of the cluster that syncs the repository; always give it when you know it"}}}`),
-		},
+		Spec: publishSpec,
 		Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
 			var args struct{ Checkout, Message, Branch, Context string }
 			if err := toolkit.Decode(params, &args); err != nil {
@@ -612,7 +623,7 @@ func (g gitops) publish() toolkit.Tool {
 				return toolkit.Fail("give a commit message"), nil
 			}
 			if g.deps.Approver == nil || !g.deps.Approver.HasUI() {
-				return toolkit.Fail("nobody is there to approve a push; put the change under Next instead"), nil
+				return toolkit.Fail("nobody is there to approve a push; put the change in the next list instead"), nil
 			}
 			dir, err := g.checkoutDir(args.Checkout)
 			if err != nil {
@@ -682,7 +693,7 @@ func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.
 		if ctx.Err() != nil {
 			return adapter.ToolResult{}, push{}, ctx.Err()
 		}
-		return toolkit.Fail("nothing was committed or pushed. %s", verdict.Told("The user did not approve the push. Report the change under Next and do not try another way")), push{}, nil
+		return toolkit.Fail("nothing was committed or pushed. %s", verdict.Told("The user did not approve the push. Report the change in the next list and do not try another way")), push{}, nil
 	}
 	commit, err := repo.CommitStaged(ctx, message)
 	if err != nil {

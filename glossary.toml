@@ -15,7 +15,7 @@ aliases = ["cborx"]
 [[term]]
 id = "cloudflare"
 canonical = "cloudflare"
-definition = "the Cloudflare account a tool reads and a change plan changes, through Cloudflare's own description of its API."
+definition = "the Cloudflare account a tool reads and a change through ops_exec changes, through Cloudflare's own description of its API."
 aliases = ["cloudflares"]
 
 [[term]]

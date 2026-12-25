@@ -1,10 +1,16 @@
 package policy
 
 import (
+	"context"
+	"slices"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 var testTools = Tools{
@@ -64,7 +70,7 @@ func TestBridgeCallWorkspaceClassification(t *testing.T) {
 		{"bare grep_search native args", acp.ToolCallUpdate{Name: toolloop.GrepSearchToolName, RawInput: []byte(`{"Query":"x","SearchPath":"."}`)}, "", false, false},
 		{"bare glob_files native args", acp.ToolCallUpdate{Name: toolloop.GlobFilesToolName, RawInput: []byte(`{"Pattern":"*.go","SearchDirectory":"."}`)}, "", false, false},
 		{"bare edit_file missing new", acp.ToolCallUpdate{Name: toolloop.EditFileToolName, RawInput: []byte(`{"path":"a.go","old":"a"}`)}, "", false, true},
-		{"bare bash", acp.ToolCallUpdate{Name: toolloop.BashToolName, RawInput: []byte(`{"command":"cat f"}`)}, "", false, false},
+		{"bare run_program", acp.ToolCallUpdate{Name: toolloop.RunProgramToolName, RawInput: []byte(`{"argv":["cat","f"]}`)}, "", false, false},
 		{"bare write", acp.ToolCallUpdate{Name: toolloop.WriteToolName, RawInput: []byte(`{"path":"a.go","content":"x"}`)}, "", false, false},
 		{"bare ls", acp.ToolCallUpdate{Name: toolloop.ListToolName, RawInput: []byte(`{"path":"."}`)}, "", false, false},
 		{"bare legacy read", acp.ToolCallUpdate{Name: toolloop.ReadToolName, RawInput: []byte(`{"path":"a.go"}`)}, "", false, false},
@@ -84,5 +90,36 @@ func TestBridgeCallWorkspaceClassification(t *testing.T) {
 				t.Fatalf("NativeAgyTool = %v, want %v", native, tc.native)
 			}
 		})
+	}
+}
+
+type awayHost struct {
+	Host
+	asked *[]string
+}
+
+func (awayHost) MarkPermission(string)                                   {}
+func (awayHost) Away() bool                                              { return true }
+func (awayHost) PastEnd() (string, bool)                                 { return "", false }
+func (awayHost) Tools() Tools                                            { return Tools{} }
+func (awayHost) ToolKnown(string) bool                                   { return false }
+func (awayHost) PathAllowed(context.Context, string, guard.Access) error { return nil }
+func (awayHost) OnToolCall(context.Context, adapter.ToolCallEvent) *adapter.Block {
+	return nil
+}
+
+func (h awayHost) DecidePermission(_ context.Context, req agent.PermissionRequest) agent.Decision {
+	*h.asked = append(*h.asked, req.Request.ToolCall.Name+" "+string(req.Request.ToolCall.RawInput))
+	return agent.Decision{Verdict: agent.VerdictReject}
+}
+
+func TestAnAwayDecisionOnRunToolIsAboutTheRealTool(t *testing.T) {
+	var asked []string
+	call := acp.ToolCallUpdate{Name: mcp.RunToolName, RawInput: []byte(`{"name":"deploy_probe","arguments":{"host":"db"}}`)}
+	if _, err := New(awayHost{asked: &asked}, nil).Decide(t.Context(), agent.PermissionRequest{Request: acp.PermissionRequest{ToolCall: call}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`deploy_probe {"host":"db"}`}; !slices.Equal(asked, want) {
+		t.Fatalf("asked about %q, want %q", asked, want)
 	}
 }

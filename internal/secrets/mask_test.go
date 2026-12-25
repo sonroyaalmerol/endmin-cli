@@ -1,7 +1,6 @@
 package secrets
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -10,7 +9,6 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -18,7 +16,6 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 )
 
 type quietOperator struct {
@@ -213,52 +210,6 @@ func TestAKeyReadWithLineNumbersIsRestoredWithoutThem(t *testing.T) {
 	token := placeholderRegex.FindString(masked)
 	if back, err := v.FromModel(modelio.Output{Text: token}); err != nil || back != key {
 		t.Fatalf("masked %q came back as %q, %v", masked, back, err)
-	}
-}
-
-// Every way of quoting gives a program exactly the value, whatever is in it.
-func TestAShellGetsExactlyTheValue(t *testing.T) {
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("needs bash")
-	}
-	r := rand.New(rand.NewPCG(3, 4))
-	const token = "{{secret:pw}}"
-	for round := range 12 {
-		value := randomSecret(r)
-		v, _ := testKeeper("")
-		if err := v.store("pw", value); err != nil {
-			t.Fatal(err)
-		}
-		for script, want := range map[string]string{
-			"printf %s " + token:                                          value,
-			"printf %s a" + token + "b":                                   "a" + value + "b",
-			`printf %s "a ` + token + ` b"`:                               "a " + value + " b",
-			"printf %s 'a " + token + " $b'":                              "a " + value + " $b",
-			`printf %s $'a\t` + token + `\tb'`:                            "a\t" + value + "\tb",
-			`x=` + token + `; printf %s "$x"`:                             value,
-			`printf %s "$(printf %s '` + token + `')"`:                    value,
-			`printf %s "$(printf %s "` + token + `")"`:                    value,
-			"cat <<EOF\n" + token + " $((1+1))\nEOF":                      value + " 2\n",
-			"cat <<'EOF'\n" + token + " $((1+1))\nEOF":                    value + " $((1+1))\n",
-			"printf %s \"it's " + token + "\"; printf %s '" + token + "'": "it's " + value + value,
-		} {
-			filler, err := shell.NewFiller(shell.Sh, script)
-			if err != nil {
-				t.Fatal(err)
-			}
-			filled, err := v.FromModel(modelio.Output{Text: script, Fill: func(at int, value string) (string, error) { return filler.Fill(at, "FILLED", value) }})
-			if err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.Command(bash, "-c", filled)
-			cmd.Env = append(os.Environ(), "FILLED="+value)
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			if out, err := cmd.Output(); err != nil || string(out) != want {
-				t.Fatalf("round %d: %s\nfilled: %s\n got %q %v %s\nwant %q", round, script, filled, out, err, &stderr, want)
-			}
-		}
 	}
 }
 

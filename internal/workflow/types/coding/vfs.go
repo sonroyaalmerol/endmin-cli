@@ -308,11 +308,64 @@ func (e *Engine) virtualListKey(tool, input string) (string, error) {
 	return key, nil
 }
 
-func (e *Engine) nativeVirtualProblem(path string) string {
-	if path == "" || !e.ContainsVirtual(workflow.ResolveInput(e.host.Cwd(), strings.TrimPrefix(path, "@"))) {
+func (e *Engine) nativeVirtualProblem(marker spec.Marker, tool, path string) string {
+	cwd := e.host.Cwd()
+	target := workflow.ResolveInput(cwd, strings.TrimPrefix(path, "@"))
+	if path == "" || !e.ContainsVirtual(target) {
 		return ""
 	}
-	return workflow.ErrNativeVirtual
+	if tool == "edit" || tool == "write" {
+		return workflow.ErrNativeVirtual
+	}
+	return e.store.StageReadProblem(cwd, marker, target)
+}
+
+func (e *Engine) RunFiles() (string, fs.FS) {
+	marker, ok := e.liveMarker()
+	if !ok || e.store.FS == nil {
+		return "", nil
+	}
+	return e.store.Workspace(), stageFiles{engine: e, marker: marker}
+}
+
+type stageFiles struct {
+	engine *Engine
+	marker spec.Marker
+}
+
+func (f stageFiles) Rel(abs string) (string, bool) {
+	return f.engine.store.FS.Rel(abs)
+}
+
+func (f stageFiles) visible(op, name string) error {
+	if fs.ValidPath(name) && f.engine.readableUnder(f.marker, name) {
+		return nil
+	}
+	return &fs.PathError{Op: op, Path: name, Err: fs.ErrNotExist}
+}
+
+func (f stageFiles) Open(name string) (fs.File, error) {
+	if err := f.visible("open", name); err != nil {
+		return nil, err
+	}
+	return f.engine.store.FS.Open(name)
+}
+
+func (f stageFiles) Stat(name string) (fs.FileInfo, error) {
+	if err := f.visible("stat", name); err != nil {
+		return nil, err
+	}
+	return f.engine.store.FS.Stat(name)
+}
+
+func (f stageFiles) ReadDir(name string) ([]fs.DirEntry, error) {
+	if err := f.visible("readdir", name); err != nil {
+		return nil, err
+	}
+	entries, err := f.engine.store.FS.ReadDir(name)
+	return slices.DeleteFunc(entries, func(entry fs.DirEntry) bool {
+		return !f.engine.readableUnder(f.marker, filepath.ToSlash(filepath.Join(name, entry.Name())))
+	}), err
 }
 
 type storeFiles struct {

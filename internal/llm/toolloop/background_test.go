@@ -39,6 +39,14 @@ func call(t *testing.T, tool toolloop.Tool, args map[string]any) (string, error)
 	return tool.Run(t.Context(), raw)
 }
 
+func script(t *testing.T, root, name, body string) []string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, name), []byte(body+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"sh", "./" + name}
+}
+
 func pidIn(t *testing.T, path string) int {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -75,7 +83,7 @@ func TestABackgroundJobRunsUntilItIsStoppedWithEverythingItStarted(t *testing.T)
 	t.Cleanup(func() { _ = jobs.Close() })
 	tool := workspaceTool(t, root, toolloop.BackgroundToolName, toolloop.WithBackground(jobs))
 
-	out, err := call(t, tool, map[string]any{"action": "start", "command": "setsid sh -c 'echo $$ > child; exec sleep 300' & echo listening; exec sleep 300", "until": "listening"})
+	out, err := call(t, tool, map[string]any{"action": "start", "argv": script(t, root, "serve.sh", "setsid sh -c 'echo $$ > child; exec sleep 300' & echo listening; exec sleep 300"), "until": "listening"})
 	if err != nil || !strings.Contains(out, "job bg1: running") || !strings.Contains(out, "listening") {
 		t.Fatalf("start = %q, %v", out, err)
 	}
@@ -102,11 +110,11 @@ func TestABackgroundJobThatExitsSaysSoAndTheSessionEndStopsTheRest(t *testing.T)
 	jobs := toolloop.NewBackground()
 	tool := workspaceTool(t, root, toolloop.BackgroundToolName, toolloop.WithBackground(jobs))
 
-	out, err := call(t, tool, map[string]any{"action": "start", "command": "echo boom; exit 3", "until": "never printed"})
+	out, err := call(t, tool, map[string]any{"action": "start", "argv": script(t, root, "boom.sh", "echo boom; exit 3"), "until": "never printed"})
 	if err != nil || !strings.Contains(out, "exited with code 3") || !strings.Contains(out, "boom") {
 		t.Fatalf("start = %q, %v", out, err)
 	}
-	if _, err = call(t, tool, map[string]any{"action": "start", "command": "echo $$ > server; exec sleep 300", "timeoutMs": 100}); err != nil {
+	if _, err = call(t, tool, map[string]any{"action": "start", "argv": script(t, root, "server.sh", "echo $$ > server; exec sleep 300"), "timeoutMs": 100}); err != nil {
 		t.Fatal(err)
 	}
 	server := pidIn(t, filepath.Join(root, "server"))
@@ -116,7 +124,7 @@ func TestABackgroundJobThatExitsSaysSoAndTheSessionEndStopsTheRest(t *testing.T)
 	if !gone(server) {
 		t.Fatalf("the job %d outlived its session", server)
 	}
-	if _, err = call(t, tool, map[string]any{"action": "start", "command": "true"}); err == nil {
+	if _, err = call(t, tool, map[string]any{"action": "start", "argv": []string{"true"}}); err == nil {
 		t.Fatal("a job started after its session ended")
 	}
 }
@@ -125,29 +133,24 @@ func TestABackgroundPythonJobShowsItsOutputAsItPrints(t *testing.T) {
 	jobs := toolloop.NewBackground()
 	t.Cleanup(func() { _ = jobs.Close() })
 	tool := workspaceTool(t, t.TempDir(), toolloop.BackgroundToolName, toolloop.WithBackground(jobs))
-	out, err := call(t, tool, map[string]any{"action": "start", "command": "python3 -c 'import time; print(\"ready\"); time.sleep(300)'", "until": "ready", "timeoutMs": 10000})
+	out, err := call(t, tool, map[string]any{"action": "start", "argv": []string{"python3", "-c", "import time; print('ready'); time.sleep(300)"}, "until": "ready", "timeoutMs": 10000})
 	if err != nil || !strings.Contains(out, "running") || !strings.Contains(out, "ready") {
 		t.Fatalf("start = %q, %v", out, err)
 	}
 }
 
-func TestBashRefusesToDetachAProcessAndNamesTheBackgroundTool(t *testing.T) {
-	bash := workspaceTool(t, t.TempDir(), toolloop.BashToolName)
-	for _, command := range []string{"npm run dev &", "nohup ./server", "setsid -f ./server", "./server & disown"} {
-		if _, err := call(t, bash, map[string]any{"command": command}); err == nil || !strings.Contains(err.Error(), toolloop.BackgroundToolName) {
-			t.Errorf("%q: %v", command, err)
+func TestRunProgramRefusesToDetachAProcessAndNamesTheBackgroundTool(t *testing.T) {
+	program := workspaceTool(t, t.TempDir(), toolloop.RunProgramToolName)
+	for _, argv := range [][]string{{"nohup", "./server"}, {"setsid", "-f", "./server"}} {
+		if _, err := call(t, program, map[string]any{"argv": argv}); err == nil || !strings.Contains(err.Error(), toolloop.BackgroundToolName) {
+			t.Errorf("%q: %v", argv, err)
 		}
-	}
-	if out, err := call(t, bash, map[string]any{"command": "echo a & echo b & wait"}); err != nil || !strings.Contains(out, "exit code: 0") {
-		t.Fatalf("commands run side by side and awaited were refused: %q, %v", out, err)
 	}
 }
 
-// A container the engine keeps after the command ends is refused in bash
-// and in background, naming lease_start.
 func TestDetachedContainersAreRefusedForALease(t *testing.T) {
 	dir := t.TempDir()
-	bash := workspaceTool(t, dir, toolloop.BashToolName)
+	program := workspaceTool(t, dir, toolloop.RunProgramToolName)
 	jobs := toolloop.NewBackground()
 	t.Cleanup(func() {
 		if err := jobs.Close(); err != nil {
@@ -155,17 +158,17 @@ func TestDetachedContainersAreRefusedForALease(t *testing.T) {
 		}
 	})
 	background := workspaceTool(t, dir, toolloop.BackgroundToolName, toolloop.WithBackground(jobs))
-	for _, command := range []string{"docker run -d --name pg postgres:16", "docker compose up -d"} {
-		if _, err := call(t, bash, map[string]any{"command": command}); err == nil || !strings.Contains(err.Error(), "lease_start") {
-			t.Errorf("bash %q: %v", command, err)
+	for _, argv := range [][]string{{"docker", "run", "-d", "--name", "pg", "postgres:16"}, {"docker", "compose", "up", "-d"}} {
+		if _, err := call(t, program, map[string]any{"argv": argv}); err == nil || !strings.Contains(err.Error(), "lease_start") {
+			t.Errorf("run_program %q: %v", argv, err)
 		}
-		if _, err := call(t, background, map[string]any{"action": "start", "command": command}); err == nil || !strings.Contains(err.Error(), "lease_start") {
-			t.Errorf("background %q: %v", command, err)
+		if _, err := call(t, background, map[string]any{"action": "start", "argv": argv}); err == nil || !strings.Contains(err.Error(), "lease_start") {
+			t.Errorf("background %q: %v", argv, err)
 		}
 	}
 }
 
-func TestWorkspaceCommandsStayOutOfAgentSettingsAndUseHarnessWorkers(t *testing.T) {
+func TestWorkspaceProgramsStayOutOfAgentSettingsAndUseHarnessWorkers(t *testing.T) {
 	root, agent := t.TempDir(), t.TempDir()
 	db := filepath.Join(agent, "settings.db")
 	if err := os.WriteFile(db, []byte("private"), 0600); err != nil {
@@ -180,33 +183,39 @@ func TestWorkspaceCommandsStayOutOfAgentSettingsAndUseHarnessWorkers(t *testing.
 			t.Error(err)
 		}
 	})
-	for _, name := range []string{toolloop.BashToolName, toolloop.BackgroundToolName, toolloop.WaitUntilToolName} {
+	refused := func(name string, args map[string]any, reason string) {
 		tool := workspaceTool(t, root, name, toolloop.WithBackground(jobs), toolloop.WithAgentDir(agent))
-		reasons := map[string]string{
-			"env /dummy/agy --help":                   "harness runs agy",
-			"sh -c 'agy --version'":                   "harness runs agy",
-			"strings " + db:                           "settings database",
-			"cat < " + db + "-wal":                    "settings database",
-			"cd " + agent + " && strings settings.db": "settings database",
-			"strings ./link":                          "settings database",
-			"cat \"$ENDMIN_DIR/settings.db\"":         "settings database",
+		if _, err := call(t, tool, args); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("%s %v: %v", name, args, err)
 		}
-		if name == toolloop.WaitUntilToolName {
-			reasons["env /dummy/agy --help"] = toolloop.ErrWaitReadOnly.Error()
-			reasons["sh -c 'agy --version'"] = toolloop.ErrWaitReadOnly.Error()
-		}
-		for cmd, reason := range reasons {
-			args := map[string]any{"command": cmd}
-			if name == toolloop.BackgroundToolName {
-				args["action"] = "start"
-			}
-			if _, err := call(t, tool, args); err == nil || !strings.Contains(err.Error(), reason) {
-				t.Errorf("%s %q: %v", name, cmd, err)
+	}
+	for _, name := range []string{toolloop.RunProgramToolName, toolloop.BackgroundToolName} {
+		for reason, argvs := range map[string][][]string{
+			"harness runs agy":  {{"env", "/dummy/agy", "--help"}},
+			"settings database": {{"strings", db}, {"cat", db + "-wal"}, {"strings", "./link"}},
+		} {
+			for _, argv := range argvs {
+				args := map[string]any{"argv": argv}
+				if name == toolloop.BackgroundToolName {
+					args["action"] = "start"
+				}
+				refused(name, args, reason)
 			}
 		}
 	}
-	bash := workspaceTool(t, root, toolloop.BashToolName, toolloop.WithAgentDir(agent))
-	if _, err := call(t, bash, map[string]any{"command": "echo agy settings.db"}); err != nil {
+	for command, reason := range map[string]string{
+		"env /dummy/agy --help":                   toolloop.ErrWaitReadOnly.Error(),
+		"sh -c 'agy --version'":                   toolloop.ErrWaitReadOnly.Error(),
+		"strings " + db:                           "settings database",
+		"cat < " + db + "-wal":                    "settings database",
+		"cd " + agent + " && strings settings.db": "settings database",
+		"strings ./link":                          "settings database",
+		"cat \"$ENDMIN_DIR/settings.db\"":         "settings database",
+	} {
+		refused(toolloop.WaitUntilToolName, map[string]any{"command": command}, reason)
+	}
+	program := workspaceTool(t, root, toolloop.RunProgramToolName, toolloop.WithAgentDir(agent))
+	if _, err := call(t, program, map[string]any{"argv": []string{"echo", "agy", "settings.db"}}); err != nil {
 		t.Fatal(err)
 	}
 }

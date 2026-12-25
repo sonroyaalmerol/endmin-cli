@@ -37,7 +37,7 @@ func TestTheOrchestratorDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 	}
 	typ := ops.Type()
 	primary := names(typ.Describe(withWorker))
-	if want := []string{"ops_worker", "ops_targets", "ops_manual", "ops_wait", "change_plan", "ops_plan_history", "backup", "secret_request", "secret_generate", "workflow_finish", "memory_read", "memory_write"}; !slices.Equal(primary, want) {
+	if want := []string{"ops_worker", "ops_targets", "ops_manual", "ops_exec", "ops_wait", "ops_change_history", "backup", "secret_request", "secret_generate", "workflow_finish", "memory_read", "memory_write"}; !slices.Equal(primary, want) {
 		t.Fatalf("with a worker the orchestrator gets %v, want %v", primary, want)
 	}
 	partly := names(typ.Describe(spec.ModelConfig{Roles: map[spec.Role][]string{spec.WindowsTechnician: {"ollama-cloud/deepseek-v4.1-flash"}}}))
@@ -46,7 +46,7 @@ func TestTheOrchestratorDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 	}
 	alone := names(typ.Describe(spec.ModelConfig{}))
 	want := append([]string{"ops_targets", "ops_manual", "ops_exec", "kubectl_read", "http_check", "net_check", "ops_query", "ops_diff", "ops_inspect", "version_check", "ops_wait"}, gitops.Names()...)
-	if want = append(want, "cloudflare", "change_plan", "ops_plan_history", "backup", "secret_request", "secret_generate", "workflow_finish", "memory_read", "memory_write"); !slices.Equal(alone, want) {
+	if want = append(want, "cloudflare", "ops_change_history", "backup", "secret_request", "secret_generate", "workflow_finish", "memory_read", "memory_write"); !slices.Equal(alone, want) {
 		t.Fatalf("without a worker the orchestrator gets %v, want %v", alone, want)
 	}
 	for _, name := range append(primary, alone...) {
@@ -65,7 +65,7 @@ func TestOpsTaskRunsInParallel(t *testing.T) {
 		t.Fatalf("%s runs %q, want %q: it hands work to a worker", task.Spec.Name, task.Spec.ExecutionMode, adapter.ExecutionParallel)
 	}
 	if task.Spec.OnlyReads() {
-		t.Fatalf("%s is marked read-only although it applies change plans", task.Spec.Name)
+		t.Fatalf("%s is marked read-only although it makes changes", task.Spec.Name)
 	}
 }
 
@@ -84,7 +84,7 @@ func TestOpsSessionsRefuseTheAgentsOwnShellAndEdits(t *testing.T) {
 	}
 }
 
-func TestPlanHistoryReadsTheAuditLogAfterARestart(t *testing.T) {
+func TestChangeHistoryReadsAnAuditLogOfStepPlansAfterARestart(t *testing.T) {
 	agentDir := t.TempDir()
 	logs := filepath.Join(agentDir, "ops-logs")
 	if err := os.MkdirAll(logs, 0o700); err != nil {
@@ -99,7 +99,7 @@ func TestPlanHistoryReadsTheAuditLogAfterARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := driver.Execute(t.Context(), "ops_plan_history", "", nil, nil)
+	result, err := driver.Execute(t.Context(), "ops_change_history", "", nil, nil)
 	if err != nil || result.IsError || !strings.Contains(result.Text, `"restart endmin"`) {
 		t.Fatalf("history = %+v, %v", result, err)
 	}
@@ -108,13 +108,13 @@ func TestPlanHistoryReadsTheAuditLogAfterARestart(t *testing.T) {
 	}
 }
 
-func TestPlanHistorySaysSoWhenTheAuditLogIsEmpty(t *testing.T) {
+func TestChangeHistorySaysSoWhenTheAuditLogIsEmpty(t *testing.T) {
 	driver, err := ops.New(adapter.Deps{AgentDir: t.TempDir(), Runner: &targets.Host{}, Vault: targets.NewVault(nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := driver.Execute(t.Context(), "ops_plan_history", "", nil, nil)
-	if err != nil || result.IsError || result.Text != "No change plans have reported results in this Ops session." {
+	result, err := driver.Execute(t.Context(), "ops_change_history", "", nil, nil)
+	if err != nil || result.IsError || result.Text != "No changes have reported results in this Ops session." {
 		t.Fatalf("history = %+v, %v", result, err)
 	}
 }

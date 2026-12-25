@@ -47,37 +47,39 @@ type waitArgs struct {
 	TimeoutSeconds                 int `json:"timeout_seconds"`
 }
 
+var waitSpec = adapter.Register(adapter.ToolSpec{
+	Name:          WaitName,
+	ExecutionMode: adapter.ExecutionParallel,
+	Label:         "Wait",
+	Description: "Wait, in one of five ways. Never wait with sleep, a loop or a slow command in another tool. Give one way only. " +
+		"(1) Kubernetes object: give context, kind and name, and until ready (default) or deleted. The cluster reports each change, so it returns the moment it is so, " +
+		"and early when it cannot get there. ready means rolled out for workloads, complete for Jobs, bound for claims, Synced and Healthy for an Argo CD Application, " +
+		"reconciled for Flux; revision also requires that Git commit to be the one applied. " +
+		"(2) HTTP endpoint: give url, and optionally status and contains. It is probed from this machine every few seconds until the status and body match. " +
+		"(3) TCP port: give tcp as host:port. It is probed from this machine every few seconds until it accepts connections. " +
+		"(4) Anything else: give command, a read-only command for target that exits 0 once the thing is so, such as systemctl is-active --quiet nginx; it is run again every few seconds. " +
+		"(5) Plain pause: give only seconds. Prefer 1 to 4 whenever there is something to look at. " +
+		"When time runs out the result says how far it got; look into it before waiting again.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
+		`"context":{"type":"string","description":"kubeconfig context on this machine, for a Kubernetes object"},` +
+		`"kind":{"type":"string","description":"Such as deployment, pod, job, pvc, applications.argoproj.io, kustomization"},` +
+		`"namespace":{"type":"string"},"name":{"type":"string"},` +
+		`"until":{"type":"string","enum":["ready","deleted"]},` +
+		`"revision":{"type":"string","description":"Git commit that must have been applied, for an Argo CD Application or Flux Kustomization"},` +
+		`"url":{"type":"string","description":"HTTP endpoint to probe"},` +
+		`"status":{"type":"integer","minimum":100,"maximum":599,"description":"Expected HTTP status, default 200 to 399"},` +
+		`"contains":{"type":"string","description":"Text the body must contain"},` +
+		`"tcp":{"type":"string","description":"host:port that must accept connections"},` +
+		targetProperty + `,` +
+		`"command":{"type":"string","description":"Read-only command that exits 0 when the wait is over"},` +
+		`"every_seconds":{"type":"integer","minimum":2,"maximum":300,"description":"How often to check, default 10"},` +
+		`"seconds":{"type":"integer","minimum":1,"maximum":900,"description":"Plain pause"},` +
+		`"timeout_seconds":{"type":"integer","minimum":5,"maximum":900,"description":"How long to wait at most, default 300"}}}`),
+})
+
 func (k *kit) wait() toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:          WaitName,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         "Wait",
-			Description: "Wait, in one of five ways. Never wait with sleep, a loop or a slow command in another tool. Give one way only. " +
-				"(1) Kubernetes object: give context, kind and name, and until ready (default) or deleted. The cluster reports each change, so it returns the moment it is so, " +
-				"and early when it cannot get there. ready means rolled out for workloads, complete for Jobs, bound for claims, Synced and Healthy for an Argo CD Application, " +
-				"reconciled for Flux; revision also requires that Git commit to be the one applied. " +
-				"(2) HTTP endpoint: give url, and optionally status and contains. It is probed from this machine every few seconds until the status and body match. " +
-				"(3) TCP port: give tcp as host:port. It is probed from this machine every few seconds until it accepts connections. " +
-				"(4) Anything else: give command, a read-only command for target that exits 0 once the thing is so, such as systemctl is-active --quiet nginx; it is run again every few seconds. " +
-				"(5) Plain pause: give only seconds. Prefer 1 to 4 whenever there is something to look at. " +
-				"When time runs out the result says how far it got; look into it before waiting again.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
-				`"context":{"type":"string","description":"kubeconfig context on this machine, for a Kubernetes object"},` +
-				`"kind":{"type":"string","description":"Such as deployment, pod, job, pvc, applications.argoproj.io, kustomization"},` +
-				`"namespace":{"type":"string"},"name":{"type":"string"},` +
-				`"until":{"type":"string","enum":["ready","deleted"]},` +
-				`"revision":{"type":"string","description":"Git commit that must have been applied, for an Argo CD Application or Flux Kustomization"},` +
-				`"url":{"type":"string","description":"HTTP endpoint to probe"},` +
-				`"status":{"type":"integer","minimum":100,"maximum":599,"description":"Expected HTTP status, default 200 to 399"},` +
-				`"contains":{"type":"string","description":"Text the body must contain"},` +
-				`"tcp":{"type":"string","description":"host:port that must accept connections"},` +
-				targetProperty + `,` +
-				`"command":{"type":"string","description":"Read-only command that exits 0 when the wait is over"},` +
-				`"every_seconds":{"type":"integer","minimum":2,"maximum":300,"description":"How often to check, default 10"},` +
-				`"seconds":{"type":"integer","minimum":1,"maximum":900,"description":"Plain pause"},` +
-				`"timeout_seconds":{"type":"integer","minimum":5,"maximum":900,"description":"How long to wait at most, default 300"}}}`),
-		},
+		Spec: waitSpec,
 		Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
 			var args waitArgs
 			if err := toolkit.Decode(params, &args); err != nil {

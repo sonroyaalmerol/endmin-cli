@@ -118,14 +118,23 @@ type Bridge struct {
 	once   sync.Once
 	wg     sync.WaitGroup
 	hangUp context.CancelFunc
+	defers bool
 }
 
 func NewBridge(ctx context.Context, host Host, name string, tools mcp.Handler) (*Bridge, error) {
+	return newBridge(ctx, &Bridge{host: host, name: name, tools: tools})
+}
+
+func NewSessionBridge(ctx context.Context, host Host, name string, tools mcp.Handler) (*Bridge, error) {
+	return newBridge(ctx, &Bridge{host: host, name: name, tools: tools, defers: true})
+}
+
+func newBridge(ctx context.Context, b *Bridge) (*Bridge, error) {
 	listener, err := endpoint.Listen()
 	if err != nil {
 		return nil, err
 	}
-	b := &Bridge{Endpoint: listener, host: host, name: name, tools: tools}
+	b.Endpoint = listener
 	ctx, b.hangUp = context.WithCancel(ctx)
 	b.wg.Go(func() {
 		b.serve(ctx)
@@ -230,10 +239,14 @@ type stageHandler struct {
 }
 
 func (b *Bridge) ForStage(stage int) mcp.Handler {
-	if !workflow.ValidStage(stage) {
-		return b.tools
+	tools := b.tools
+	if workflow.ValidStage(stage) {
+		tools = &stageHandler{Handler: tools, host: b.host, stage: stage}
 	}
-	return &stageHandler{Handler: b.tools, host: b.host, stage: stage}
+	if b.defers {
+		return deferring(tools, b.host)
+	}
+	return tools
 }
 
 func (s *stageHandler) Parallel(name string) bool { return mcp.RunsParallel(s.Handler, name) }
@@ -360,9 +373,7 @@ func (b *Handler) Call(ctx context.Context, name string, args json.RawMessage, p
 	if ledger := b.host.Ledger(); ledger != nil {
 		ctx = edit.With(ctx, ledger)
 	}
-	if schema, ok := b.schemas.Load(name); ok {
-		args = edit.Fit(args, schema.(json.RawMessage))
-	}
+	args = b.fitted(name, args)
 	engine := b.host.Hindsight()
 	session := b.host.SessionID()
 	var notes []string
@@ -424,6 +435,9 @@ func (b *Handler) call(ctx context.Context, name string, args json.RawMessage, p
 		return b.wait(ctx, args, progress)
 	}
 	if b.host.WorkspaceCallable(name) {
+		if name == toolloop.RunScriptToolName {
+			ctx = toolloop.WithScriptHost(ctx, b.scriptCall)
+		}
 		return b.within(ctx, name, args, func(ctx context.Context) (mcp.Result, error) {
 			return b.host.CallWorkspace(ctx, name, args, b.decide)
 		})
@@ -436,32 +450,13 @@ func (b *Handler) call(ctx context.Context, name string, args json.RawMessage, p
 	if !slices.Contains(b.host.DriverTools(), name) {
 		return mcp.Result{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
 	}
-	if !b.host.ToolActive(name) {
-		text := b.host.InactiveTool(name)
-		b.host.RecordPolicyBlock(name, text)
-		return mcp.Result{IsError: true, Text: text}, nil
-	}
-	input, err := policy.DecodeInput(args)
-	if err != nil {
-		return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
-	}
-	block, rewritten := b.decide(ctx, name, input)
-	if block != nil && block.Block {
-		b.host.RecordPolicyBlock(name, block.Reason)
-		return mcp.Result{IsError: true, Text: block.Reason}, nil
-	}
-	params := args
-	if rewritten != nil {
-		encoded, err := json.Marshal(rewritten)
-		if err != nil {
-			return mcp.Result{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
-		}
-		params = encoded
+	params, background, refusal := b.admit(ctx, name, args)
+	if refusal != nil {
+		return *refusal, nil
 	}
 	if progress == nil {
 		progress = func(string) {}
 	}
-	background, _ := input[BackgroundParam].(bool)
 	mode := jobAwait
 	if background && b.Parallel(name) {
 		mode = jobBackground
@@ -474,6 +469,87 @@ func (b *Handler) call(ctx context.Context, name string, args json.RawMessage, p
 		return b.Detach(job), nil
 	}
 	return b.Await(ctx, job)
+}
+
+func (b *Handler) admit(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, bool, *mcp.Result) {
+	refuse := func(text string) (json.RawMessage, bool, *mcp.Result) {
+		return nil, false, &mcp.Result{IsError: true, Text: text}
+	}
+	if !b.host.ToolActive(name) {
+		text := b.host.InactiveTool(name)
+		b.host.RecordPolicyBlock(name, text)
+		return refuse(text)
+	}
+	input, err := policy.DecodeInput(args)
+	if err != nil {
+		return refuse("invalid arguments: " + err.Error())
+	}
+	block, rewritten := b.decide(ctx, name, input)
+	if block != nil && block.Block {
+		b.host.RecordPolicyBlock(name, block.Reason)
+		return refuse(block.Reason)
+	}
+	background, _ := input[BackgroundParam].(bool)
+	if rewritten == nil {
+		return args, background, nil
+	}
+	params, err := json.Marshal(rewritten)
+	if err != nil {
+		return refuse("invalid arguments: " + err.Error())
+	}
+	return params, background, nil
+}
+
+func (b *Handler) fitted(name string, args json.RawMessage) json.RawMessage {
+	schema, ok := b.schemas.Load(name)
+	if !ok {
+		b.Tools()
+		schema, _ = b.schemas.LoadOrStore(name, json.RawMessage(nil))
+	}
+	return edit.Fit(args, schema.(json.RawMessage))
+}
+
+func (b *Handler) scriptCall(ctx context.Context, name string, args json.RawMessage) (string, int, error) {
+	args = b.fitted(name, args)
+	if engine := b.host.Hindsight(); engine != nil {
+		if verdict := engine.Check(b.host.SessionID(), name, args); verdict.Refuse {
+			return "", 1, errors.New(strings.Join(verdict.Notes, "\n"))
+		}
+	}
+	if err := b.host.Hook(ctx, "PreToolUse", name, args, false); err != nil {
+		return "", 1, err
+	}
+	result, err := b.sessionTool(ctx, name, args)
+	if hookErr := b.host.Hook(ctx, "PostToolUse", name, args, err != nil || result.IsError); hookErr != nil {
+		b.host.Log().Warn("post-tool hook", fieldError, hookErr)
+	}
+	source := toolloop.CallSource(name, args)
+	text := b.host.Gate().ToModel(ctx, modelio.Input{Source: source, Text: result.Text})
+	toolloop.ScreenScriptDiagnostics(ctx, func(diagnostics string) string {
+		return b.host.Gate().ToModel(ctx, modelio.Input{Source: source, Text: diagnostics})
+	})
+	if err = b.host.Gate().Err(ctx, source, err); err != nil {
+		return "", 1, err
+	}
+	if result.IsError {
+		return "", 1, errors.New(text)
+	}
+	return text, 0, nil
+}
+
+func (b *Handler) sessionTool(ctx context.Context, name string, args json.RawMessage) (mcp.Result, error) {
+	if b.host.WorkspaceCallable(name) {
+		return b.host.CallWorkspace(ctx, name, args, b.decide)
+	}
+	if !slices.Contains(b.host.DriverTools(), name) {
+		return mcp.Result{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
+	}
+	params, _, refusal := b.admit(ctx, name, args)
+	if refusal != nil {
+		return *refusal, nil
+	}
+	result, err := b.host.DriverExecute(ctx, name, b.host.NewID(), params, func(string) {})
+	return mcp.Result{Text: result.Text, IsError: result.IsError}, err
 }
 
 func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, stdout io.Writer) (err error) {

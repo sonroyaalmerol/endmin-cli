@@ -31,7 +31,7 @@ func TestLoopAsksAgainWithoutAForcedToolWhenTheModelRefusesIt(t *testing.T) {
 			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"tool_choice: type \"tool\" and \"any\" are not supported for this model."}}`)
 			return
 		}
-		reply := submitReply(discoverMarkdown(), "advance")
+		reply := submitValueReply(discoverMarkdown(), "advance", discoverValue)
 		if index < 2 {
 			reply = textReply("I am done thinking.")
 		}

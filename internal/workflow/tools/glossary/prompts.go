@@ -1,8 +1,7 @@
 package glossary
 
-import "github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+import "github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 
-// The tools this package names, for prompts to name them.
 func init() {
-	prompt.Tools(Name)
+	adapter.Register(Spec())
 }

@@ -34,7 +34,7 @@ var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"req
 
 // Lending gives every workflow the tool.
 func Lending() adapter.Lending {
-	return adapter.Lending{Tool: Tool, Prompt: Prompt.Text()}
+	return adapter.Lending{Tool: Tool}
 }
 
 type args struct {
@@ -48,15 +48,17 @@ const (
 	optionNo    = "Don't"
 )
 
+var toolSpec = adapter.Register(adapter.ToolSpec{
+	Name: Name, Label: "Show a preview", Parameters: schema, Prompt: Prompt.Text(), Deferred: true,
+	Description: "Show the user a dev server, page or folder of this machine in their own browser, wherever they are: on this machine, " +
+		"over ssh, on another of their devices or anywhere else. It returns the link that works from where they are. " +
+		"Start a server first, in the background, as it is bound: hot reload and websockets work through the preview. " +
+		"A preview ends with the session. Each port needs its own: when a page calls an API on another port, prefer the dev server's proxy for it.",
+})
+
 func Tool(deps adapter.Deps) toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name: Name, Label: "Show a preview", Parameters: schema,
-			Description: "Show the user a dev server, page or folder of this machine in their own browser, wherever they are: on this machine, " +
-				"over ssh, on another of their devices or anywhere else. It returns the link that works from where they are. " +
-				"Start a server first, in the background, as it is bound: hot reload and websockets work through the preview. " +
-				"A preview ends with the session. Each port needs its own: when a page calls an API on another port, prefer the dev server's proxy for it.",
-		},
+		Spec: toolSpec,
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var a args
 			if err := toolkit.Decode(params, &a); err != nil {

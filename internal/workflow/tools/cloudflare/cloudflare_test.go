@@ -10,13 +10,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/change"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
 // cloud is Cloudflare with one account, one zone and its records.
@@ -25,7 +28,6 @@ type cloud struct {
 	mu      sync.Mutex
 	records map[string]map[string]any
 	sent    []string
-	broken  bool // records do not take a new content
 }
 
 func (c *cloud) Do(req *http.Request) (*http.Response, error) {
@@ -85,10 +87,8 @@ func (c *cloud) Do(req *http.Request) (*http.Response, error) {
 		}
 		switch req.Method {
 		case http.MethodPatch:
-			if !c.broken {
-				if err := json.Unmarshal(body, &record); err != nil {
-					return nil, err
-				}
+			if err := json.Unmarshal(body, &record); err != nil {
+				return nil, err
 			}
 		case http.MethodDelete:
 			delete(c.records, id)
@@ -137,14 +137,11 @@ func call(t *testing.T, s *System, args string) (string, bool) {
 	return result.Text, result.IsError
 }
 
-func apply(t *testing.T, s *System, p *person, steps ...changeplan.Step) (string, bool, string) {
+func apply(t *testing.T, s *System, p *person, c change.Change) (string, bool, string) {
 	t.Helper()
 	logs := t.TempDir()
-	raw, err := json.Marshal(changeplan.Plan{Title: "Change DNS", Steps: steps})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := changeplan.Tool(changeplan.Deps{Approver: p, AuditDir: logs, Systems: map[string]changeplan.System{Target: s}}).Run(t.Context(), raw, nil)
+	c.Target = Target
+	result, err := change.New(change.Deps{Approver: p, AuditDir: logs, Systems: map[string]change.System{Target: s}}).Apply(t.Context(), c, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,15 +182,11 @@ func TestReadingTheAccount(t *testing.T) {
 	}
 }
 
-func TestAPlanChangesTheAccount(t *testing.T) {
+func TestAChangeReachesTheAccount(t *testing.T) {
 	s, c, p := signedIn(t)
-	text, failed, log := apply(t, s, p,
-		changeplan.Step{Target: "cloudflare", Why: "Point www at the new server", Run: `PATCH /zones/z1/dns_records/r1 {"content":"192.0.2.9"}`,
-			Check: `GET /zones/z1/dns_records/r1 expect {"content":"192.0.2.9"}`, Rollback: `PATCH /zones/z1/dns_records/r1 {"content":"192.0.2.1"}`},
-		changeplan.Step{Target: "cloudflare", Why: "Add the API", Run: `POST /zones/z1/dns_records {"type":"A","name":"api.example.com","content":"192.0.2.10"}`,
-			Check: `GET /zones/z1/dns_records/{{run.id}} expect {"name":"api.example.com"}`, Rollback: `DELETE /zones/z1/dns_records/{{run.id}}`},
-	)
-	if failed || c.records["r1"]["content"] != "192.0.2.9" || c.records["r2"]["name"] != "api.example.com" {
+	text, failed, log := apply(t, s, p, change.Change{Why: "Point www at the new server", Command: `PATCH /zones/z1/dns_records/r1 {"content":"192.0.2.9"}`,
+		Check: `GET /zones/z1/dns_records/r1 expect {"content":"192.0.2.9"}`, Rollback: `PATCH /zones/z1/dns_records/r1 {"content":"192.0.2.1"}`})
+	if failed || c.records["r1"]["content"] != "192.0.2.9" {
 		t.Fatalf("%s\n%v", text, c.records)
 	}
 	if !strings.Contains(p.asked[0], "on cloudflare") || !strings.Contains(p.asked[0], "PATCH /zones/z1/dns_records/r1") {
@@ -206,57 +199,49 @@ func TestAPlanChangesTheAccount(t *testing.T) {
 
 func TestAFailedCheckOffersTheRollback(t *testing.T) {
 	s, c, p := signedIn(t)
-	c.broken = true
 	p.answer = func(title string, options []string) string {
-		if strings.Contains(title, "Roll back") {
+		if strings.Contains(title, "Roll it back") {
 			return "Roll back"
-		}
-		if len(options) > 1 && options[1] == "Apply every step" {
-			return options[1]
 		}
 		return options[0]
 	}
-	text, failed, _ := apply(t, s, p,
-		changeplan.Step{Target: "cloudflare", Why: "Add the API", Run: `POST /zones/z1/dns_records {"type":"A","name":"api.example.com","content":"192.0.2.10"}`,
-			Check: `GET /zones/z1/dns_records/{{run.id}} expect {"type":"A"}`, Rollback: `DELETE /zones/z1/dns_records/{{run.id}}`},
-		changeplan.Step{Target: "cloudflare", Why: "Point www elsewhere", Run: `PATCH /zones/z1/dns_records/r1 {"content":"192.0.2.9"}`,
-			Check: `GET /zones/z1/dns_records/r1 expect {"content":"192.0.2.9"}`},
-	)
+	text, failed, _ := apply(t, s, p, change.Change{Why: "Add the API", Command: `POST /zones/z1/dns_records {"type":"A","name":"api.example.com","content":"192.0.2.10"}`,
+		Check: `GET /zones/z1/dns_records/{{run.id}} expect {"name":"other.example.com"}`, Rollback: `DELETE /zones/z1/dns_records/{{run.id}}`})
 	if !failed || !strings.Contains(text, "the result does not have") || !strings.Contains(text, "rolled back") || len(c.records) != 1 {
 		t.Fatalf("%s\n%v", text, c.records)
 	}
 	p.answer = nil
-	if text, failed, _ = apply(t, s, p, changeplan.Step{Target: "cloudflare", Why: "Remove www", Run: "DELETE /zones/z1/dns_records/r1", Check: "GET /zones/z1/dns_records/r1 expect gone"}); failed || len(c.records) != 0 {
+	if text, failed, _ = apply(t, s, p, change.Change{Why: "Remove www", Command: "DELETE /zones/z1/dns_records/r1", Check: "GET /zones/z1/dns_records/r1 expect gone"}); failed || len(c.records) != 0 {
 		t.Fatalf("%s\n%v", text, c.records)
 	}
 }
 
-func TestAWrongPlanNeverReachesTheUser(t *testing.T) {
+func TestAWrongChangeNeverReachesTheUser(t *testing.T) {
 	s, c, p := signedIn(t)
 	const good = `GET /zones/z1/dns_records/r1 expect {"content":"x"}`
-	for _, step := range []changeplan.Step{
-		{Run: `PATCH /zones/z1/dns_records/r1 {"contnt":"x"}`, Check: good},
-		{Run: `PATCH /zones/z1/dns_records/r1 {"content":"x"}`, Check: `GET /zones/z1/dns_records/r1`},
-		{Run: `PATCH /zones/z1/dns_records/r1 {"content":"x"}`, Check: good, Rollback: `GET /zones`},
-		{Run: `PATCH /zones/z1/dns_records/{{run.id}} {"content":"x"}`, Check: good},
-		{Run: `GET /zones`, Check: good},
-		{Run: `curl -X DELETE https://api.cloudflare.com/client/v4/zones/z1`, Check: good},
+	for _, wrong := range []change.Change{
+		{Command: `PATCH /zones/z1/dns_records/r1 {"contnt":"x"}`, Check: good},
+		{Command: `PATCH /zones/z1/dns_records/r1 {"content":"x"}`, Check: `GET /zones/z1/dns_records/r1`},
+		{Command: `PATCH /zones/z1/dns_records/r1 {"content":"x"}`, Check: good, Rollback: `GET /zones`},
+		{Command: `PATCH /zones/z1/dns_records/{{run.id}} {"content":"x"}`, Check: good},
+		{Command: `GET /zones`, Check: good},
+		{Command: `curl -X DELETE https://api.cloudflare.com/client/v4/zones/z1`, Check: good},
 	} {
-		step.Target, step.Why = "cloudflare", "try"
-		if text, failed, _ := apply(t, s, p, step); !failed || !strings.Contains(text, "not shown to the user") {
-			t.Errorf("%s: %s", step.Run, text)
+		wrong.Why = "try"
+		if text, failed, _ := apply(t, s, p, wrong); !failed || !strings.Contains(text, "was not asked") {
+			t.Errorf("%s: %s", wrong.Command, text)
 		}
 	}
 	if len(p.asked) > 0 || len(c.sent) > 0 {
 		t.Fatalf("asked %q, sent %q", p.asked, c.sent)
 	}
-	plan := changeplan.Plan{Steps: []changeplan.Step{{Target: "cloudflare", Run: "DELETE /zones/z1"}}}
-	raw, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := changeplan.Tool(changeplan.Deps{Approver: p, Gate: changeplan.WorkerGate, Systems: map[string]changeplan.System{Target: s}}).Run(t.Context(), bytes.Replace(raw, []byte(`"title":""`), []byte(`"title":"x"`), 1), nil)
-	if err != nil || !strings.Contains(result.Text, "too risky for a worker") {
+}
+
+func TestAWorkerMayNotDeleteAZone(t *testing.T) {
+	s, _, p := signedIn(t)
+	applier := change.New(change.Deps{Approver: p, Gate: change.WorkerGate, Systems: map[string]change.System{Target: s}})
+	result, err := applier.Apply(t.Context(), change.Change{Target: Target, Why: "x", Command: "DELETE /zones/z1", Check: "GET /zones/z1 expect gone"}, nil)
+	if err != nil || !strings.Contains(result.Text, "too risky for a worker") || len(p.asked) > 0 {
 		t.Errorf("a worker may delete a zone: %v, %s", err, result.Text)
 	}
 }
@@ -273,5 +258,33 @@ func TestNewCredentialsStayHidden(t *testing.T) {
 	body, err := s.withSecrets([]byte(`{"a":"{{secret:cloudflare_token}}"}`))
 	if err != nil || string(body) != `{"a":"eyJhIjoidHVubmVsLXNlY3JldCJ9"}` {
 		t.Errorf("%s, %v", body, err)
+	}
+}
+
+func execOnAccount(t *testing.T, s *System, p *person, args string) (string, bool) {
+	t.Helper()
+	applier := change.New(change.Deps{Approver: p, Systems: map[string]change.System{Target: s}})
+	tools := opstools.New(opstools.Deps{Systems: map[string]string{Target: "the account"}}).Tools(applier)
+	exec := tools[slices.IndexFunc(tools, func(tool toolkit.Tool) bool { return tool.Spec.Name == opstools.ExecName })]
+	result, err := exec.Run(t.Context(), json.RawMessage(args), func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.Text, result.IsError
+}
+
+func TestOpsExecChangesTheAccount(t *testing.T) {
+	s, c, p := signedIn(t)
+	text, failed := execOnAccount(t, s, p, `{"target":"cloudflare","why":"move www","command":"PATCH /zones/z1/dns_records/r1 {\"content\":\"192.0.2.9\"}","check":"GET /zones/z1/dns_records/r1 expect {\"content\":\"192.0.2.9\"}"}`)
+	if failed || len(p.asked) != 1 || c.records["r1"]["content"] != "192.0.2.9" {
+		t.Fatalf("result %q, asked %q, records %v, want one approval and the new content", text, p.asked, c.records)
+	}
+}
+
+func TestOpsExecAsksForWhyAndCheckOfAnAccountRequest(t *testing.T) {
+	s, c, p := signedIn(t)
+	text, failed := execOnAccount(t, s, p, `{"target":"cloudflare","command":"DELETE /zones/z1/dns_records/r1"}`)
+	if !failed || !strings.Contains(text, "why, command and check") || len(p.asked) != 0 || len(c.sent) != 0 {
+		t.Fatalf("result %q, asked %q, sent %q, want a refusal that asks for why and check", text, p.asked, c.sent)
 	}
 }

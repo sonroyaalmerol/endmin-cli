@@ -27,13 +27,14 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
-const Name = "history"
+const Name = guard.History
 
 const (
 	defaultEventLimit      = 100
@@ -52,7 +53,7 @@ var Prompt = prompt.New("tools/history", "The {{tool \"history\"}} tool reads th
 	"and read or list a file inside a workflow run. Use it instead of guessing what happened in an earlier session.")
 
 func Lending() adapter.Lending {
-	return adapter.Lending{Tool: Tool, Prompt: Prompt.Text()}
+	return adapter.Lending{Tool: Tool}
 }
 
 type Query struct {
@@ -87,13 +88,15 @@ var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"req
 	`"sum":{"type":"array","items":{"type":"string"},"description":"For events with count: dotted JSON paths of numeric data fields to add up in each group"},` +
 	`"path":{"type":"string","description":"For read: a path inside a run, such as runs/run-id/state.json"}}}`)
 
+var toolSpec = adapter.Register(adapter.ToolSpec{
+	Name: Name, Label: "Read past history", ExecutionMode: adapter.ExecutionParallel, Parameters: schema, Prompt: Prompt.Text(),
+	Description: "Read past sessions and workflow runs without changing them: list sessions, read a session's events, " +
+		"list workflow run ids, and list or read files inside a workflow run.",
+})
+
 func Tool(deps adapter.Deps) toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name: Name, Label: "Read past history", ExecutionMode: adapter.ExecutionParallel, Parameters: schema,
-			Description: "Read past sessions and workflow runs without changing them: list sessions, read a session's events, " +
-				"list workflow run ids, and list or read files inside a workflow run.",
-		},
+		Spec: toolSpec,
 		Run: func(_ context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var q Query
 			if err := toolkit.Decode(params, &q); err != nil {

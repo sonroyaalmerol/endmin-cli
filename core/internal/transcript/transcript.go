@@ -6,12 +6,15 @@
 package transcript
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
@@ -58,7 +61,11 @@ type Item struct {
 	// Called is the workflow a Paused run called.
 	Called string `json:"called,omitempty"`
 	// Changed are the project's files an Ended run changed.
-	Changed []string `json:"changed,omitempty"`
+	Changed []string          `json:"changed,omitempty"`
+	Args    json.RawMessage   `json:"args,omitempty"`
+	Value   json.RawMessage   `json:"value,omitempty"`
+	Checks  []adapter.Check   `json:"checks,omitempty"`
+	Before  *changes.Snapshot `json:"before,omitempty"`
 	// Lease is what a LeaseStarted or LeaseEnded item is about.
 	Lease   *lease.Lease `json:"lease,omitempty"`
 	Outcome string       `json:"outcome,omitempty"`

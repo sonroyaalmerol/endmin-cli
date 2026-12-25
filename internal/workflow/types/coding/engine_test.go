@@ -141,13 +141,13 @@ func TestGuidanceRefusalsNameActiveTools(t *testing.T) {
 		t.Fatalf("Research reading the project = %+v, want it allowed", blk)
 	}
 	expectRefusal(t, e.pathCall("read", filepath.Join(e.project, ".git", "config")), workflow.ErrReadResearchBlocked)
-	expectGuidance(t, call("bash", map[string]any{"command": "ls"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
+	expectGuidance(t, call("run_program", map[string]any{"argv": []string{"ls"}}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 	expectGuidance(t, call("write", map[string]any{"path": "new.go", "content": "x"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 
 	e.advanceTo(workflow.StageDesign)
 	expectRefusal(t, e.pathCall("read", ".git/config"), workflow.ErrReadStageBlocked)
 	expectRefusal(t, e.pathCall("ls", ".git"), workflow.ErrReadStageBlocked)
-	expectGuidance(t, call("bash", map[string]any{"command": "ls"}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
+	expectGuidance(t, call("run_program", map[string]any{"argv": []string{"ls"}}), workflow.ErrPreExecuteToolBlocked, workflow.NextExecuteWrites, e.activeTools())
 
 	e.advanceTo(workflow.StagePlan)
 	expectRefusal(t, e.pathCall("glob_files", e.store.Workspace()), workflow.ErrReadStageBlocked)
@@ -589,7 +589,7 @@ func TestGuardrails_DiscoverWorkerExplore(t *testing.T) {
 	if explored.Details["model"] != "zai/glm-5.3-flash" {
 		t.Fatalf("explored details = %+v", explored.Details)
 	}
-	if !strings.HasPrefix(explored.Text, "## Findings\nSee retry.go (line unverified) and retry.go (line unverified).\n\n## Paths\nretry.go\nActivity log: ") || !strings.Contains(explored.Text, "-scout.log") {
+	if !strings.HasPrefix(explored.Text, "## Findings\nSee retry.go (line unverified) and retry.go (line unverified).\n\n## Paths\n- retry.go\nActivity log: ") || !strings.Contains(explored.Text, "-scout.log") {
 		t.Fatalf("explored text = %q", explored.Text)
 	}
 	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.3-flash"}) {
@@ -878,13 +878,13 @@ func (e *env) scopeTurnEnv(turn coding.ScopeTurn, mode string, every int) {
 
 func (e *env) scopeCall(path string) *workflow.Block {
 	e.t.Helper()
-	block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "bash", Input: map[string]any{"path": path}})
+	block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "run_program", Input: map[string]any{"path": path}})
 	return block
 }
 
 func (e *env) scopeCallID(path, id string) *workflow.Block {
 	e.t.Helper()
-	block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ID: id, ToolName: "bash", Input: map[string]any{"path": path}})
+	block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ID: id, ToolName: "run_program", Input: map[string]any{"path": path}})
 	return block
 }
 

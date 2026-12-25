@@ -28,10 +28,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/program"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -46,12 +47,14 @@ const (
 	ListToolName       = guard.List
 	EditToolName       = "edit"
 	WriteToolName      = guard.Write
-	BashToolName       = "bash"
-	DetachRefusal      = "bash runs a command to its end and kills whatever it leaves running, so &, nohup, setsid and disown cannot keep a process alive. Start a long-lived process, such as a server or watcher, with the background tool, look at it with action output and end it with action stop. To run commands side by side and wait for all of them, end the script with wait."
+	DetachRefusal      = "run_program runs a program to its end and kills whatever it leaves running, so &, nohup, setsid and disown cannot keep a process alive. Start a long-lived process, such as a server or watcher, with the background tool, look at it with action output and end it with action stop. To run commands side by side and wait for all of them, end the script with wait."
 
 	GitInspectToolName   = guard.GitInspect
 	ProjectCheckToolName = guard.ProjectCheck
 	RunScriptToolName    = guard.RunScript
+	RunProgramToolName   = gorun.RunProgramCall
+
+	exitCodePrefix = "exit code: "
 
 	defaultGitLogLimit = 20
 	defaultGitRef      = "HEAD"
@@ -67,7 +70,7 @@ const (
 )
 
 var (
-	ErrMountReadOnly    = errors.New("toolloop: the workflow store is read-only for this tool; use workflow_read / workflow_ls / workflow_grep")
+	ErrMountReadOnly    = errors.New("toolloop: the workflow store is read-only for this tool")
 	ErrGitInspectPath   = errors.New("toolloop: that path is outside the paths git_inspect can read")
 	errGitInspectRef    = errors.New("ref must name a commit, not an option")
 	errGitInspectAction = errors.New("unknown action")
@@ -86,14 +89,14 @@ func WithMount(prefix string, fsys fs.FS) *Mount {
 }
 
 type workspace struct {
-	builtins []string
 	root     string
 	addDirs  []string
 	agentDir string
 	mount    *Mount
 	guard    string
 	env      []string
-	allow    func(string) bool
+	outside  guard.Outside
+	write    bool
 	// approve decides about commands of high risk; nil refuses them.
 	approve    guard.Approval
 	background *Background
@@ -107,6 +110,10 @@ func WithShellApproval(approve guard.Approval) WorkspaceOption {
 	return func(w *workspace) {
 		w.approve = approve
 	}
+}
+
+func WithMounted(mount *Mount) WorkspaceOption {
+	return func(w *workspace) { w.mount = mount }
 }
 
 func WithAgentDir(dir string) WorkspaceOption {
@@ -136,14 +143,35 @@ func WithShellGuard(mode string) WorkspaceOption {
 	}
 }
 
-func WithOutsideAllow(allow func(string) bool) WorkspaceOption {
+func WithOutside(outside guard.Outside) WorkspaceOption {
 	return func(w *workspace) {
-		w.allow = allow
+		w.outside = outside
 	}
 }
 
-func (w workspace) outsideAllowed(resolved string) bool {
-	return w.allow != nil && w.allow(resolved)
+func (w workspace) checkPath(ctx context.Context, arg, resolved string) error {
+	mode := guard.ReadAccess
+	if w.write {
+		mode = guard.WriteAccess
+	}
+	return w.checkAccess(ctx, arg, resolved, mode)
+}
+
+func (w workspace) checkAccess(ctx context.Context, arg, resolved string, mode guard.Access) error {
+	if w.within(resolved) {
+		return nil
+	}
+	if w.outside == nil {
+		return w.escape(arg)
+	}
+	if err := w.outside(ctx, resolved, mode); err != nil {
+		return fmt.Errorf("%w. %w", w.escape(arg), err)
+	}
+	return nil
+}
+
+func (w workspace) escape(arg string) error {
+	return fmt.Errorf("%w: %s; %s", ErrPathEscape, arg, w.allowedRoots())
 }
 
 func (w workspace) hidden(path string) bool {
@@ -200,7 +228,7 @@ func (w workspace) mountKey(arg string) (string, fs.FS, bool) {
 	if w.mount == nil || w.mount.FS == nil {
 		return "", nil, false
 	}
-	target := strings.TrimSpace(arg)
+	target := fspath.ExpandHome(strings.TrimPrefix(strings.TrimSpace(arg), "@"))
 	if target == "" {
 		target = "."
 	}
@@ -214,7 +242,7 @@ func (w workspace) mountKey(arg string) (string, fs.FS, bool) {
 	cleaned := filepath.Clean(absolute)
 	if rel, ok := w.mount.FS.(interface{ Rel(string) (string, bool) }); ok {
 		if key, ok := rel.Rel(cleaned); ok {
-			return key, w.mount.FS, true
+			return cmp.Or(key, "."), w.mount.FS, true
 		}
 		return "", nil, false
 	}
@@ -251,8 +279,8 @@ func newWorkspace(dir string) (workspace, error) {
 	return workspace{root: resolved}, nil
 }
 
-func (w workspace) resolve(arg string, mustExist bool) (string, error) {
-	target := strings.TrimSpace(arg)
+func (w workspace) resolve(ctx context.Context, arg string, mustExist bool) (string, error) {
+	target := fspath.ExpandHome(strings.TrimSpace(arg))
 	if target == "" {
 		target = "."
 	}
@@ -264,8 +292,8 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !w.within(resolved) && !w.outsideAllowed(resolved) {
-			return "", fmt.Errorf("%w: %s; %s", ErrPathEscape, arg, w.allowedRoots())
+		if err := w.checkPath(ctx, arg, resolved); err != nil {
+			return "", err
 		}
 		return resolved, nil
 	}
@@ -273,19 +301,19 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 	if err != nil {
 		resolved = target
 	}
-	if !w.within(resolved) && !w.outsideAllowed(resolved) {
-		return "", fmt.Errorf("%w: %s; %s", ErrPathEscape, arg, w.allowedRoots())
+	if err := w.checkPath(ctx, arg, resolved); err != nil {
+		return "", err
 	}
 	return resolved, nil
 }
 
 // resolveRead is resolve for a read, which may also open a text saved whole
 // when a tool result was cut.
-func (w workspace) resolveRead(arg string) (string, error) {
+func (w workspace) resolveRead(ctx context.Context, arg string) (string, error) {
 	if target := filepath.Clean(strings.TrimSpace(arg)); spill.Readable(target) {
 		return target, nil
 	}
-	return w.resolve(arg, true)
+	return w.resolve(ctx, arg, true)
 }
 
 // maxNearest is how many names an error about a missing path lists.
@@ -340,16 +368,16 @@ func relativePath(root, path string) string {
 
 func builtinTools(w workspace) []Tool {
 	writeTools := w
-	writeTools.allow = nil
+	writeTools.write = true
 	localTools := w
-	localTools.allow = nil
+	localTools.outside = nil
 	tools := []Tool{
 		listTool(w),
 		writeTool(writeTools),
-		bashTool(writeTools),
+		runProgramTool(writeTools),
 		readFileTool(w),
-		globFilesTool(localTools),
-		grepSearchTool(localTools),
+		globFilesTool(w),
+		grepSearchTool(w),
 		editFileTool(writeTools),
 		gitInspectTool(localTools),
 		projectCheckTool(writeTools),
@@ -403,7 +431,7 @@ func listTool(w workspace) Tool {
 				}
 				return strings.Join(names, "\n"), nil
 			}
-			resolved, err := w.resolve(parsed.Path, true)
+			resolved, err := w.resolve(ctx, parsed.Path, true)
 			if err != nil {
 				return "", err
 			}
@@ -462,7 +490,7 @@ func writeTool(w workspace) Tool {
 			if _, _, ok := w.mountKey(parsed.Path); ok {
 				return "", fmt.Errorf("%w: %s", ErrMountReadOnly, parsed.Path)
 			}
-			resolved, err := w.resolve(parsed.Path, false)
+			resolved, err := w.resolve(ctx, parsed.Path, false)
 			if err != nil {
 				return "", err
 			}
@@ -519,8 +547,9 @@ func WorkspaceTools(root string, opts ...WorkspaceOption) ([]Tool, error) {
 const SubmitToolName = "submit_output"
 
 type Submission struct {
-	Markdown string `json:"markdown"`
-	Outcome  string `json:"outcome"`
+	Markdown string          `json:"markdown"`
+	Outcome  string          `json:"outcome"`
+	Value    json.RawMessage `json:"value,omitempty"`
 }
 
 type ViolationError struct {
@@ -548,9 +577,13 @@ func submitDescription(schema spec.Schema) string {
 	if len(schema.Headings) > 0 {
 		headings = "the markdown must hold a non-empty `## " + strings.Join(schema.Headings, "`, `## ") + "` section"
 	}
+	value := ""
+	if !schema.Value.IsZero() {
+		value = "; its value, when sent, must match the value schema"
+	}
 	return fmt.Sprintf(
-		"Finish the stage by submitting its output. The output is saved only when the %s schema accepts it; %s and the outcome must be one of: %s.",
-		schema.Name, headings, strings.Join(schema.OutcomeEnum(), ", "),
+		"Finish the stage by submitting its output. The output is saved only when the %s schema accepts it; %s%s and the outcome must be one of: %s.",
+		schema.Name, headings, value, strings.Join(schema.OutcomeEnum(), ", "),
 	)
 }
 
@@ -559,9 +592,13 @@ func submitParameters(schema spec.Schema) json.RawMessage {
 	if err != nil {
 		enum = []byte("[]")
 	}
+	properties := fmt.Sprintf(`"markdown":{"type":"string"},"outcome":{"type":"string","enum":%s}`, enum)
+	if !schema.Value.IsZero() {
+		properties += fmt.Sprintf(`,"value":%s`, schema.Value.Raw())
+	}
 	return json.RawMessage(fmt.Sprintf(
-		`{"type":"object","additionalProperties":false,"required":["markdown","outcome"],"properties":{"markdown":{"type":"string"},"outcome":{"type":"string","enum":%s}}}`,
-		enum,
+		`{"type":"object","additionalProperties":false,"required":["markdown","outcome"],"properties":{%s}}`,
+		properties,
 	))
 }
 
@@ -591,8 +628,8 @@ func decodeSubmission(args json.RawMessage) (Submission, error) {
 }
 
 const (
-	defaultBashTimeout = 2 * time.Minute
-	maxBashTimeout     = 10 * time.Minute
+	defaultCommandTimeout = 2 * time.Minute
+	maxCommandTimeout     = 10 * time.Minute
 	// A check of a whole project takes minutes on a small machine.
 	defaultCheckTimeout = 10 * time.Minute
 	maxCheckTimeout     = 15 * time.Minute
@@ -601,73 +638,18 @@ const (
 // killedByTimeout ends the report of a command that ran out of time.
 const killedByTimeout = "command killed: timeout. It ran past its time limit, so this is no result. Set a higher timeoutMs, or run less at once, such as one package or one test."
 
-type bashArgs struct {
-	Measure   bool   `json:"measure,omitempty"`
-	Command   string `json:"command"`
-	TimeoutMS int    `json:"timeoutMs,omitempty"`
-}
-
-func bashTool(w workspace) Tool {
-	return Tool{
-		Name:        BashToolName,
-		Description: "Run a command in the workspace root. Set measure to true for one wall-clock sample including process startup. Use project benchmarks for per-operation costs. The command runs to its end, and everything it leaves running is killed then: start servers, watchers and other long-lived processes with " + BackgroundToolName + " instead. Output past " + fmt.Sprint(MaxToolTextBytes>>10) + " KiB is shown in part, and the whole is saved for you to read. The workflow store mount is not visible to " + BashToolName + ". Use it only for what no dedicated tool expresses: inspect git with " + GitInspectToolName + ", run supported build, lint and test targets with " + ProjectCheckToolName + ", use " + RunScriptToolName + " for inline Go statements instead of python -c or heredocs, and read, search and edit files with " + ReadFileToolName + ", " + GlobFilesToolName + ", " + GrepSearchToolName + " and " + EditFileToolName + ". The shell guard warns about or refuses shell work a tool covers." + hiddenNote,
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"measure":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
-		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var parsed bashArgs
-			if err := DecodeArgs(args, &parsed); err != nil {
-				return "", err
-			}
-			if strings.TrimSpace(parsed.Command) == "" {
-				return "", errors.New("the command is empty")
-			}
-			if guard.Detaches(parsed.Command) {
-				return "", errors.New(DetachRefusal)
-			}
-			cmd := localshell.Resolve(parsed.Command)
-			if err := guard.Allow(ctx, w.root, w.agentDir, cmd.Dialect, parsed.Command, w.approve); err != nil {
-				return "", err
-			}
-			notices, deny := guard.Check(w.guard, parsed.Command)
-			if deny {
-				return "", errors.New(strings.Join(notices, "\n"))
-			}
-			command, env, err := w.fillCommand(ctx, cmd.Dialect, parsed.Command)
-			if err != nil {
-				return "", err
-			}
-			w := w
-			w.env = env
-			argv := localshell.Resolve(command).Args
-			var status *pipeStatus
-			if cmd.Dialect == shell.Sh && len(argv) == 3 && strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe") == "bash" {
-				made := newPipeStatus()
-				status = &made
-				argv = []string{argv[0], argv[1], status.wrap(argv[2])}
-			}
-			output, err := w.bash(ctx, argv, parsed, status)
-			if err != nil {
-				return "", err
-			}
-			if len(notices) > 0 {
-				return strings.Join(notices, "\n") + "\n" + output, nil
-			}
-			return output, nil
-		},
-	}
-}
-
 type runScriptArgs struct {
-	Inputs    []scriptInput `json:"inputs,omitempty"`
-	Code      string        `json:"code"`
-	Args      []string      `json:"args,omitempty"`
-	Stdin     string        `json:"stdin,omitempty"`
-	Write     bool          `json:"write,omitempty"`
-	TimeoutMS int           `json:"timeoutMs"`
+	Code      string   `json:"code"`
+	Args      []string `json:"args,omitempty"`
+	Stdin     string   `json:"stdin,omitempty"`
+	Write     bool     `json:"write,omitempty"`
+	Roots     []string `json:"roots,omitempty"`
+	TimeoutMS int      `json:"timeoutMs"`
 }
 
 func runScriptTool(w workspace) Tool {
 	return Tool{
-		ToolSpec: w.scriptSpec(),
+		ToolSpec: runScriptSpec,
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -679,34 +661,25 @@ func runScriptTool(w workspace) Tool {
 			if strings.TrimSpace(parsed.Code) == "" {
 				return "", errors.New("the code is empty")
 			}
-			timeout := defaultBashTimeout
+			timeout := defaultCommandTimeout
 			if parsed.TimeoutMS > 0 {
-				timeout = min(time.Duration(parsed.TimeoutMS)*time.Millisecond, maxBashTimeout)
+				timeout = min(time.Duration(parsed.TimeoutMS)*time.Millisecond, maxCommandTimeout)
 			}
-			if len(parsed.Inputs) > 0 {
-				if len(parsed.Args) > 0 {
-					return "", errors.New("use inputs or args, not both")
-				}
-				limited, cancel := context.WithTimeout(ctx, timeout)
-				defer cancel()
-				data, err := w.scriptInputs(limited, parsed.Inputs)
-				if err != nil {
-					return "", err
-				}
-				parsed.Args = data
-				ctx = limited
+			scoped := w
+			scoped.write = parsed.Write
+			roots, err := scoped.scriptRoots(ctx, parsed.Roots)
+			if err != nil {
+				return "", err
 			}
-			req := gorun.Request{Code: parsed.Code, Args: parsed.Args, Stdin: parsed.Stdin, ReadOnly: !parsed.Write}
+			req := gorun.Request{Code: parsed.Code, Args: parsed.Args, Stdin: parsed.Stdin, ReadOnly: !parsed.Write, Roots: roots, Call: scriptHost(ctx)}
 			result, err := gorun.Exec(ctx, w.root, w.env, req, timeout, maxCaptureBytes)
 			if err != nil {
 				return "", err
 			}
-			report := bashReport(result)
+			report := commandReport(result)
 			if result.Code != 0 || result.ContextErr != nil {
 				if strings.Contains(result.Stderr, `import "os/exec" is not allowed`) {
-					if names := w.scriptInputNames(); len(names) > 0 {
-						report += "\nUse " + RunScriptToolName + " inputs with " + strings.Join(names, ", ") + ". Read their results from os.Args[1:]."
-					}
+					report += "\nCall a read tool with tool(name, argsJSON) instead."
 				}
 				return "", errors.New(report)
 			}
@@ -715,36 +688,156 @@ func runScriptTool(w workspace) Tool {
 	}
 }
 
-func (w workspace) bash(ctx context.Context, argv []string, args bashArgs, status *pipeStatus) (string, error) {
-	timeout := defaultBashTimeout
-	if args.TimeoutMS > 0 {
-		timeout = time.Duration(args.TimeoutMS) * time.Millisecond
+type programArgs struct {
+	Argv []string          `json:"argv,omitempty"`
+	Cwd  string            `json:"cwd,omitempty"`
+	Env  map[string]string `json:"env,omitempty"`
+}
+
+type runProgramArgs struct {
+	programArgs
+	Stdin     string `json:"stdin,omitempty"`
+	TimeoutMS int    `json:"timeoutMs,omitempty"`
+	Measure   bool   `json:"measure,omitempty"`
+}
+
+type preparedProgram struct {
+	dir, line   string
+	argv, env   []string
+	stdin       []byte
+	guardNotice []string
+}
+
+func (w workspace) prepareProgram(ctx context.Context, call programArgs, stdin string) (preparedProgram, error) {
+	line, err := program.CommandLine(call.Env, call.Argv)
+	if err != nil {
+		return preparedProgram{}, err
 	}
-	timeout = min(timeout, maxBashTimeout)
+	if err := program.RefuseInlineShell(call.Argv); err != nil {
+		return preparedProgram{}, err
+	}
+	fed := program.Fed(line, stdin)
+	dir, assessed := w.root, fed
+	if call.Cwd != "" {
+		if dir, err = w.resolve(ctx, call.Cwd, true); err != nil {
+			return preparedProgram{}, err
+		}
+		if assessed, err = program.In(dir, fed); err != nil {
+			return preparedProgram{}, err
+		}
+	}
+	if err := guard.Allow(ctx, w.root, w.agentDir, shell.Sh, assessed, w.approve); err != nil {
+		return preparedProgram{}, err
+	}
+	notices, deny := guard.Check(w.guard, fed)
+	if deny {
+		return preparedProgram{}, errors.New(strings.Join(notices, "\n"))
+	}
+	prepared := preparedProgram{dir: dir, line: line, guardNotice: notices}
+	gate, _ := ctx.Value(gateKey{}).(*modelio.Gate)
+	restore := func(text string) (string, error) {
+		if !mayHoldPlaceholder(text) {
+			return text, nil
+		}
+		return gate.FromModel(modelio.Output{Text: text})
+	}
+	prepared.argv = make([]string, len(call.Argv))
+	for i, arg := range call.Argv {
+		if prepared.argv[i], err = restore(arg); err != nil {
+			return preparedProgram{}, err
+		}
+	}
+	env := make(map[string]string, len(call.Env))
+	for name, value := range call.Env {
+		if env[name], err = restore(value); err != nil {
+			return preparedProgram{}, err
+		}
+	}
+	prepared.env = program.Environ(w.env, env)
+	if stdin != "" {
+		text, err := restore(stdin)
+		if err != nil {
+			return preparedProgram{}, err
+		}
+		prepared.stdin = []byte(text)
+	}
+	return prepared, nil
+}
+
+func runProgramTool(w workspace) Tool {
+	return Tool{
+		ToolSpec: llm.ToolSpec{
+			Name:        RunProgramToolName,
+			Description: "Run one program with its arguments, without a shell: argv[0] is the program, and pipes, redirects, globs and variables are not interpreted. Inline shell scripts such as sh -c are refused; use " + RunScriptToolName + " for logic. It runs to its end in the workspace root, or in cwd, and what it leaves running is killed then: start long-lived processes with " + BackgroundToolName + "." + hiddenNote,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["argv"],"properties":{"argv":{"type":"array","minItems":1,"items":{"type":"string"}},"cwd":{"type":"string"},"env":{"type":"object","additionalProperties":{"type":"string"}},"stdin":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1},"measure":{"type":"boolean","description":"Report wall time, startup included"}}}`),
+		},
+		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var parsed runProgramArgs
+			if err := DecodeArgs(args, &parsed); err != nil {
+				return "", err
+			}
+			if _, scripted := ctx.Value(scriptRunKey{}).(*scriptRun); scripted && parsed.Measure {
+				return "", ErrScriptMeasure
+			}
+			if guard.Detaches(program.Line(args)) {
+				return "", errors.New(DetachRefusal)
+			}
+			prepared, err := w.prepareProgram(ctx, parsed.programArgs, parsed.Stdin)
+			if err != nil {
+				return "", err
+			}
+			w := w
+			w.env = prepared.env
+			output, err := w.execute(ctx, execution{dir: prepared.dir, argv: prepared.argv, stdin: prepared.stdin, timeoutMS: parsed.TimeoutMS, measure: parsed.Measure})
+			if err != nil {
+				return "", err
+			}
+			if ran, ok := ctx.Value(scriptRunKey{}).(*scriptRun); ok {
+				ran.diagnostics = strings.Join(append(prepared.guardNotice, ran.diagnostics), "\n")
+				return output, nil
+			}
+			if len(prepared.guardNotice) > 0 {
+				return strings.Join(prepared.guardNotice, "\n") + "\n" + output, nil
+			}
+			return output, nil
+		},
+	}
+}
+
+type execution struct {
+	dir       string
+	argv      []string
+	stdin     []byte
+	timeoutMS int
+	measure   bool
+}
+
+func (w workspace) execute(ctx context.Context, run execution) (string, error) {
+	timeout := defaultCommandTimeout
+	if run.timeoutMS > 0 {
+		timeout = time.Duration(run.timeoutMS) * time.Millisecond
+	}
+	timeout = min(timeout, maxCommandTimeout)
 	var start time.Time
-	if args.Measure {
+	if run.measure {
 		start = time.Now()
 	}
-	result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxCaptureBytes)
+	result, err := process.RunCommandInput(ctx, run.dir, run.argv, w.env, timeout, maxCaptureBytes, run.stdin)
 	if err != nil {
 		return "", err
 	}
-	note := ""
-	if status != nil {
-		result.Stderr, note = status.take(result.Stderr)
+	if ran, ok := ctx.Value(scriptRunKey{}).(*scriptRun); ok {
+		return ran.record(ctx, result), nil
 	}
-	report := bashReport(result)
-	if note != "" {
-		report += "\n" + note
-	}
+	report := commandReport(result)
 	report += missingPrograms(ctx, result)
-	if args.Measure {
+	if run.measure {
 		return "wall time (including startup): " + time.Since(start).String() + "\n" + report, nil
 	}
 	return report, nil
 }
 
-func bashReport(result process.RunResult) string {
+func commandReport(result process.RunResult) string {
 	parts := make([]string, 0, 4)
 	if out := strings.TrimRight(result.Stdout, "\n"); out != "" {
 		parts = append(parts, out)
@@ -760,7 +853,7 @@ func bashReport(result process.RunResult) string {
 	if result.Dropped {
 		parts = append(parts, CaptureDroppedNote)
 	}
-	parts = append(parts, fmt.Sprintf("exit code: %d", result.Code))
+	parts = append(parts, exitCodePrefix+strconv.Itoa(result.Code))
 	return strings.Join(parts, "\n")
 }
 
@@ -773,9 +866,6 @@ type gitInspectArgs struct {
 	Limit  int      `json:"limit,omitempty"`
 }
 
-// gitInspectTool answers the read-only git questions workers otherwise ask
-// through bash: status, diff, log and show, through git, which never runs a
-// shell or a program the repository configures.
 func gitInspectTool(w workspace) Tool {
 	return GitInspectTool(w.root, w.env, nil)
 }
@@ -1244,7 +1334,7 @@ func projectCheckTool(w workspace) Tool {
 				return command + ": no tests ran, check the filter and test discovery", nil
 			}
 			if args.Kind == "test" && result.Dropped {
-				return command + ": incomplete test output, narrow the selection\n" + bashReport(result), nil
+				return command + ": incomplete test output, narrow the selection\n" + commandReport(result), nil
 			}
 			report := checkReport(command, result)
 			if print != "" {

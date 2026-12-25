@@ -39,7 +39,7 @@ var AgyBridge = []struct{ Native, Bridge string }{
 	{"find_by_name", "glob_files"},
 	{"replace_file_content", "edit_file"},
 	{"write_file", "write"},
-	{"run_command", "bash"},
+	{"run_command", "run_program"},
 	{"search_web", "web_search"},
 	{"ask_question", "ask_user"},
 	{"update_steps", "todo"},

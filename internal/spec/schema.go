@@ -1,11 +1,14 @@
 package spec
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 )
 
 type Schema struct {
@@ -15,6 +18,41 @@ type Schema struct {
 	Headings        []string
 	Outcomes        []Outcome
 	OutcomeHeadings map[Outcome][]string
+	Value           contract.Schema
+	ValueRequired   []Outcome
+}
+
+type ReviewValue struct {
+	Findings []ReviewFinding `json:"findings,omitempty" desc:"Each problem the review found in the change."`
+}
+
+type ReviewFinding struct {
+	Path    string `json:"path" desc:"Repository-relative file of the problem."`
+	Line    int    `json:"line,omitempty" desc:"Line of the problem, when one line holds it."`
+	Problem string `json:"problem" desc:"What is wrong, and why it matters."`
+}
+
+type DiscoverValue struct {
+	Paths []DiscoverPath `json:"paths" desc:"Each file that matters to the task."`
+}
+
+type DiscoverPath struct {
+	Path  string `json:"path" desc:"Repository-relative file."`
+	Lines string `json:"lines,omitempty" desc:"Line range that matters, such as 12-40."`
+	Note  string `json:"note,omitempty" desc:"What the file holds for the task."`
+}
+
+type ImplementValue struct {
+	Deviations []Deviation `json:"deviations,omitempty" desc:"Each change outside the plan, and why it was made."`
+}
+
+type Deviation struct {
+	Path string `json:"path" desc:"Repository-relative file that changed outside the plan."`
+	Why  string `json:"why" desc:"Why the change was needed."`
+}
+
+type OperateValue struct {
+	Next []string `json:"next,omitempty" desc:"Each step that remains, with its evidence."`
 }
 
 // Over is what to tell a model whose output was longer than it should be, so
@@ -94,6 +132,112 @@ func (s Schema) Validate(o StageOutput) []Violation {
 		})
 	}
 	return violations
+}
+
+func (s Schema) ValidateValue(o StageOutput) []Violation {
+	if s.Value.IsZero() {
+		return nil
+	}
+	value := bytes.TrimSpace(o.Value)
+	if len(value) == 0 {
+		if slices.Contains(s.ValueRequired, o.Outcome) {
+			return []Violation{{Code: ViolationValue, Detail: fmt.Sprintf("value: missing; outcome %q needs a value", o.Outcome)}}
+		}
+		return nil
+	}
+	if err := s.Value.Validate(value); err != nil {
+		return []Violation{{Code: ViolationValue, Detail: "value: " + err.Error()}}
+	}
+	if o.Stage == StageDiscover && o.Outcome == OutcomeAdvance && discoverPathsEmpty(value) {
+		return []Violation{{Code: ViolationValue, Detail: `value: paths: no file is listed; outcome "advance" needs at least one path`}}
+	}
+	return nil
+}
+
+func discoverPathsEmpty(value json.RawMessage) bool {
+	var discovery DiscoverValue
+	return json.Unmarshal(value, &discovery) == nil && len(discovery.Paths) == 0
+}
+
+const (
+	pathsHeading      = "Paths"
+	citedHeading      = "Cited findings"
+	deviationsHeading = "Deviations"
+	nextHeading       = "Next"
+)
+
+func (o StageOutput) ReportText() (string, error) {
+	markdown := strings.TrimSpace(o.Markdown)
+	section, err := o.valueSection()
+	if err != nil || section == "" {
+		return markdown, err
+	}
+	return markdown + "\n\n" + section, nil
+}
+
+func (o StageOutput) valueSection() (string, error) {
+	if len(o.Value) == 0 {
+		return "", nil
+	}
+	var heading string
+	var items []string
+	switch o.Stage {
+	case StageDiscover:
+		var value DiscoverValue
+		if err := json.Unmarshal(o.Value, &value); err != nil {
+			return "", err
+		}
+		heading = pathsHeading
+		for _, path := range value.Paths {
+			location := path.Path
+			if path.Lines != "" {
+				location += ":" + path.Lines
+			}
+			items = append(items, bullet(location, path.Note))
+		}
+	case StageReview:
+		var value ReviewValue
+		if err := json.Unmarshal(o.Value, &value); err != nil {
+			return "", err
+		}
+		heading = citedHeading
+		for _, finding := range value.Findings {
+			location := finding.Path
+			if finding.Line > 0 {
+				location = fmt.Sprintf("%s:%d", finding.Path, finding.Line)
+			}
+			items = append(items, bullet(location, finding.Problem))
+		}
+	case StageImplement:
+		var value ImplementValue
+		if err := json.Unmarshal(o.Value, &value); err != nil {
+			return "", err
+		}
+		heading = deviationsHeading
+		for _, deviation := range value.Deviations {
+			items = append(items, bullet(deviation.Path+":", deviation.Why))
+		}
+	case StageOperate:
+		var value OperateValue
+		if err := json.Unmarshal(o.Value, &value); err != nil {
+			return "", err
+		}
+		heading = nextHeading
+		for _, next := range value.Next {
+			items = append(items, "- "+next)
+		}
+	}
+	if len(items) == 0 {
+		return "", nil
+	}
+	return "## " + heading + "\n" + strings.Join(items, "\n"), nil
+}
+
+func bullet(head, tail string) string {
+	if tail == "" {
+		return "- " + head
+	}
+	return "- " + head + " " + tail
 }
 
 func (s Schema) OutcomeEnum() []string {
@@ -224,7 +368,11 @@ func fencesOnly(lines []string) bool {
 	return seenFence
 }
 
-const DefaultOutputMaxBytes = 16 * 1024
+const (
+	DefaultOutputMaxBytes = 16 * 1024
+	findingsHeading       = "Findings"
+	changesHeading        = "Changes"
+)
 
 type Schemas map[StageID]Schema
 
@@ -261,32 +409,37 @@ var defaultSchemas = Schemas{
 		Outcomes: []Outcome{OutcomeDone, OutcomeBlocked},
 	},
 	StageDiscover: {
-		Name:     "discover",
-		File:     "findings.md",
-		MaxBytes: DefaultOutputMaxBytes,
-		Headings: []string{"Findings", "Paths"},
-		Outcomes: []Outcome{OutcomeAdvance, OutcomeBlocked},
+		Name:          "discover",
+		File:          "findings.md",
+		MaxBytes:      DefaultOutputMaxBytes,
+		Headings:      []string{findingsHeading},
+		Outcomes:      []Outcome{OutcomeAdvance, OutcomeBlocked},
+		Value:         contract.For[DiscoverValue](),
+		ValueRequired: []Outcome{OutcomeAdvance},
 	},
 	StageReview: {
 		Name:     "review",
 		File:     "review.md",
 		MaxBytes: DefaultOutputMaxBytes,
-		Headings: []string{"Verdict", "Findings"},
+		Headings: []string{"Verdict", findingsHeading},
 		Outcomes: []Outcome{OutcomeApprove, OutcomeChanges, OutcomeBlocked},
+		Value:    contract.For[ReviewValue](),
 	},
 	StageImplement: {
 		Name:     "implement",
 		File:     "report.md",
 		MaxBytes: DefaultOutputMaxBytes,
-		Headings: []string{"Changes", "Checks"},
+		Headings: []string{changesHeading, "Checks"},
 		Outcomes: []Outcome{OutcomeDone, OutcomeBlocked},
+		Value:    contract.For[ImplementValue](),
 	},
 	StageOperate: {
 		Name:     "operate",
 		File:     "operate.md",
 		MaxBytes: DefaultOutputMaxBytes,
-		Headings: []string{"Findings", "Changes", "Next"},
+		Headings: []string{findingsHeading, changesHeading},
 		Outcomes: []Outcome{OutcomeDone, OutcomeBlocked},
+		Value:    contract.For[OperateValue](),
 	},
 	StageBrief: {
 		Name:     "brief",

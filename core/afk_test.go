@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/away"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -93,6 +96,28 @@ func TestAwayThePrimaryModelAnswersWithinTheRiskLimit(t *testing.T) {
 	f.desk.last(t, &f.desk.notices, away.Usage)
 	if f.host.Away() {
 		t.Fatal("an unknown level turned it on")
+	}
+}
+
+func TestAwayAnswersOutsideReadsWithinTheRiskLimitOnly(t *testing.T) {
+	f := newAwayFixture(t, "medium")
+	outside := t.TempDir()
+	notes := filepath.Join(outside, "notes.md")
+	if err := os.WriteFile(notes, []byte("notes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.host.requestAway("medium")
+	if err := f.host.pathAllowed(t.Context(), notes, guard.ReadAccess); err != nil {
+		t.Fatalf("a read within the limit was declined: %v", err)
+	}
+	if f.model.count() != 1 {
+		t.Fatalf("the model saw %d questions for the read, want 1", f.model.count())
+	}
+	if err := f.host.pathAllowed(t.Context(), filepath.Join(outside, "out.md"), guard.WriteAccess); err == nil {
+		t.Fatal("a write above the limit was answered, want it declined")
+	}
+	if f.model.count() != 1 {
+		t.Fatalf("the model saw %d questions after a write above the limit, want still 1", f.model.count())
 	}
 }
 

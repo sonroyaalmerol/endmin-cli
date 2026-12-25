@@ -234,7 +234,7 @@ func (e *env) startLLMServer() {
 			if outcome == "" {
 				outcome = testkit.DefaultLLMOutcome(stage)
 			}
-			reply = testkit.LLMSubmit(markdown, outcome)
+			reply = testkit.LLMSubmitValue(markdown, outcome, testkit.DefaultLLMValue(stage))
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, reply)
@@ -570,6 +570,7 @@ type workerEnv struct {
 	agyResponse  string
 	llmMarkdown  string
 	llmOutcome   string
+	llmValue     string
 	llmStatus    int
 	llmScript    func(index int, request map[string]any) string
 	llmRequests  []map[string]any
@@ -712,7 +713,7 @@ func (e *workerEnv) startLLMServer() {
 		}
 		status := e.llmStatus
 		script := e.llmScript
-		markdown, outcome := e.llmMarkdown, e.llmOutcome
+		markdown, outcome, value := e.llmMarkdown, e.llmOutcome, e.llmValue
 		e.mu.Unlock()
 		if status != 0 {
 			w.WriteHeader(status)
@@ -731,7 +732,10 @@ func (e *workerEnv) startLLMServer() {
 			if outcome == "" {
 				outcome = testkit.DefaultLLMOutcome(stage)
 			}
-			reply = testkit.LLMSubmit(markdown, outcome)
+			if value == "" {
+				value = testkit.DefaultLLMValue(stage)
+			}
+			reply = testkit.LLMSubmitValue(markdown, outcome, value)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, reply)

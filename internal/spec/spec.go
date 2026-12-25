@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -99,6 +100,7 @@ type StageOutput struct {
 	Stage    StageID
 	Outcome  Outcome
 	Markdown string
+	Value    json.RawMessage
 }
 
 type ViolationCode string
@@ -111,6 +113,7 @@ const (
 	ViolationOutcome        ViolationCode = "outcome"
 	ViolationTranscript     ViolationCode = "transcript"
 	ViolationGarbled        ViolationCode = "garbled"
+	ViolationValue          ViolationCode = "value"
 )
 
 type Violation struct {

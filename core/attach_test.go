@@ -1,10 +1,13 @@
 package core
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +16,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -50,7 +55,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 		t.Fatalf("the paste's file: %v, %v", info, err)
 	}
 	for _, path := range []string{match[1], own} {
-		if !f.host.outsideReadable(fspath.ResolveLenient(path)) {
+		if !f.host.attached.Readable(fspath.ResolveLenient(path)) {
 			t.Fatalf("%s cannot be read", path)
 		}
 	}
@@ -82,6 +87,57 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 	}
 	if _, err := os.Stat(own); err != nil {
 		t.Fatalf("the user's own file is gone: %v", err)
+	}
+}
+
+func TestAttachedFileIsReadableButNotWritable(t *testing.T) {
+	f := newFixture(t, nil)
+	own := filepath.Join(t.TempDir(), "report.txt")
+	if err := os.WriteFile(own, []byte("the user's report"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var asked []guard.Access
+	f.host.outside = func(ctx context.Context, path string, mode guard.Access) error {
+		asked = append(asked, mode)
+		return errors.New("refused by the test")
+	}
+	if _, err := f.host.attached.Refer("read it", []Attachment{{Label: "[File #1: report.txt]", Path: own}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.host.pathAllowed(t.Context(), own, guard.ReadAccess); err != nil {
+		t.Fatalf("a read of the attached file was refused: %v", err)
+	}
+	if len(asked) != 0 {
+		t.Fatalf("a read of the attached file asked the gate %d times, want 0", len(asked))
+	}
+	if err := f.host.pathAllowed(t.Context(), own, guard.WriteAccess); err == nil {
+		t.Fatal("a write to the attached file was allowed, want the gate to decide")
+	}
+	if !slices.Equal(asked, []guard.Access{guard.WriteAccess}) {
+		t.Fatalf("the gate saw %v, want one write question", asked)
+	}
+}
+
+func TestSpilledTextIsReadableButNotWritable(t *testing.T) {
+	spill.Use(spill.Dir(t.TempDir()))
+	f := newFixture(t, nil)
+	path, err := spill.Keep("the whole output\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked []guard.Access
+	f.host.outside = func(ctx context.Context, path string, mode guard.Access) error {
+		asked = append(asked, mode)
+		return errors.New("refused by the test")
+	}
+	if err := f.host.pathAllowed(t.Context(), path, guard.ReadAccess); err != nil {
+		t.Fatalf("a read of the spilled text was refused: %v", err)
+	}
+	if err := f.host.pathAllowed(t.Context(), path, guard.WriteAccess); err == nil {
+		t.Fatal("a write to the spilled text was allowed, want the gate to decide")
+	}
+	if !slices.Equal(asked, []guard.Access{guard.WriteAccess}) {
+		t.Fatalf("the gate saw %v, want one write question", asked)
 	}
 }
 

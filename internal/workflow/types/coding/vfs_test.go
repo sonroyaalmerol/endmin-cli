@@ -38,8 +38,8 @@ func TestVirtualFilesServeTheKickoffPaths(t *testing.T) {
 			t.Fatalf("workflow_read window(%s) = %q, want %q", path, res.Text, first)
 		}
 		blk, mutated := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
-		if mutated != nil || blk == nil || !blk.Block || !strings.Contains(blk.Reason, "workflow_read") {
-			t.Fatalf("native read(%s) = %+v %v, want a block naming workflow_read", path, blk, mutated)
+		if mutated != nil || blk != nil {
+			t.Fatalf("native read(%s) = %+v %v, want pass", path, blk, mutated)
 		}
 	}
 

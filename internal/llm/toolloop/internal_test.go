@@ -465,6 +465,44 @@ func TestWorkspaceAddDirsRefusePathsOutsideEveryRoot(t *testing.T) {
 	}
 }
 
+type questionCounter struct {
+	asked int
+}
+
+func (q *questionCounter) Select(ctx context.Context, title string, options []string) (string, bool) {
+	q.asked++
+	return options[0], true
+}
+
+func TestWorkspaceRefusesHomeSecretsAndAgentFilesWithoutAsking(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	agentDir := filepath.Join(home, "endmin-agent")
+	for _, path := range []string{filepath.Join(home, ".ssh", "id_rsa"), filepath.Join(agentDir, "workflows", "plan.toml")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asker := &questionCounter{}
+	w, err := newWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithOutside(guard.AskOutside(asker, agentDir))(&w)
+	for _, path := range []string{"~/.ssh/id_rsa", "~/endmin-agent/workflows/plan.toml"} {
+		if _, err := runTool(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q}`, path)); !errors.Is(err, ErrPathEscape) {
+			t.Fatalf("read of %s error = %v, want ErrPathEscape", path, err)
+		}
+	}
+	if asker.asked != 0 {
+		t.Fatalf("the user was asked %d times about ~/ paths that must be refused, want 0", asker.asked)
+	}
+}
+
 func TestWorkspaceAddDirsKeepTheAgentDirClosed(t *testing.T) {
 	root := t.TempDir()
 	agentDir := t.TempDir()
@@ -509,6 +547,91 @@ func TestWorkspaceAddDirsHideTheAgentDirInWalks(t *testing.T) {
 	grepOut := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"secret|visible","path":%q,"includeIgnored":true}`, parent))
 	if strings.Contains(grepOut, "private.txt") || strings.Contains(grepOut, "secret") || !strings.Contains(grepOut, "public.txt") {
 		t.Fatalf("grep = %q, want public.txt without private.txt", grepOut)
+	}
+}
+
+func TestWalksOutsideTheWorkspaceSkipSecretsInsideAnApprovedFolder(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(folder, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, ".ssh", "id_rsa"), []byte("needle key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "notes.txt"), []byte("needle notes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithOutside(guard.AskOutside(&questionCounter{}, ""))(&w)
+	for _, includeIgnored := range []string{"false", "true"} {
+		globOut := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*","path":%q,"includeIgnored":%s}`, folder, includeIgnored))
+		if strings.Contains(globOut, "id_rsa") || !strings.Contains(globOut, "notes.txt") {
+			t.Fatalf("glob with includeIgnored=%s = %q, want notes.txt without id_rsa", includeIgnored, globOut)
+		}
+		grepOut := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"needle","path":%q,"includeIgnored":%s}`, folder, includeIgnored))
+		if strings.Contains(grepOut, "id_rsa") || strings.Contains(grepOut, "key") || !strings.Contains(grepOut, "notes.txt:1:needle notes") {
+			t.Fatalf("grep with includeIgnored=%s = %q, want notes.txt without id_rsa", includeIgnored, grepOut)
+		}
+	}
+}
+
+func TestWalksOfAnApprovedFolderUnderADotDirectoryListItsFiles(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), ".config", "nvim")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "init.lua"), []byte("needle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithAddDirs([]string{folder})(&w)
+	questions := &questionCounter{}
+	WithOutside(guard.AskOutside(questions, ""))(&w)
+	globOut := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*","path":%q}`, folder))
+	if !strings.Contains(globOut, "init.lua") {
+		t.Fatalf("glob of %s = %q, want init.lua listed", folder, globOut)
+	}
+	grepOut := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"needle","path":%q}`, folder))
+	if !strings.Contains(grepOut, "init.lua:1:needle") {
+		t.Fatalf("grep of %s = %q, want init.lua:1 matched", folder, grepOut)
+	}
+	if questions.asked != 0 {
+		t.Fatalf("questions = %d, want 0: an attached folder is in the workspace and needs no question", questions.asked)
+	}
+}
+
+func TestWalksOfAnAllowedOutsideFolderUnderADotDirectoryListItsFiles(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), ".config", "nvim")
+	if err := os.MkdirAll(filepath.Join(folder, "secrets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "init.lua"), []byte("needle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "secrets", "token.txt"), []byte("needle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	WithOutside(func(context.Context, string, guard.Access) error { return nil })(&w)
+	globOut := mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*","path":%q}`, folder))
+	if !strings.Contains(globOut, "init.lua") {
+		t.Fatalf("glob of %s = %q, want init.lua listed", folder, globOut)
+	}
+	grepOut := mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"needle","path":%q}`, folder))
+	if !strings.Contains(grepOut, "init.lua:1:needle") {
+		t.Fatalf("grep of %s = %q, want init.lua:1 matched", folder, grepOut)
+	}
+	if strings.Contains(grepOut, "token.txt") {
+		t.Fatalf("grep of %s = %q, want the secrets subtree skipped", folder, grepOut)
 	}
 }
 
@@ -1236,16 +1359,16 @@ func TestReadFileCountsSkippedLinesAcrossBuffers(t *testing.T) {
 }
 
 func TestMeasurePreservesCommandOutputAndStatus(t *testing.T) {
-	tool := bashTool(workspace{root: t.TempDir(), guard: guard.Strict})
-	out, err := tool.Run(t.Context(), json.RawMessage(`{"command":"echo sample","measure":true}`))
+	tool := runProgramTool(workspace{root: t.TempDir(), guard: guard.Strict})
+	out, err := tool.Run(t.Context(), json.RawMessage(`{"argv":["echo","sample"],"measure":true}`))
 	if err != nil || !strings.HasPrefix(out, "wall time (including startup): ") || !strings.Contains(out, "sample") || !strings.Contains(out, "exit code: 0") {
 		t.Fatalf("measured command lost timing, output or status: %q, %v", out, err)
 	}
-	out, err = tool.Run(t.Context(), json.RawMessage(`{"command":"exit 7","measure":true}`))
-	if err != nil || !strings.Contains(out, "exit code: 7") {
+	out, err = tool.Run(t.Context(), json.RawMessage(`{"argv":["false"],"measure":true}`))
+	if err != nil || !strings.Contains(out, "exit code: 1") {
 		t.Fatalf("measured failure = %q, %v", out, err)
 	}
-	if _, err := tool.Run(t.Context(), json.RawMessage(`{"command":"cat file","measure":true}`)); err == nil || !strings.Contains(err.Error(), "shell-guard") {
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"argv":["cat","file"],"measure":true}`)); err == nil || !strings.Contains(err.Error(), "shell-guard") {
 		t.Fatalf("timing bypassed the shell guard: %v", err)
 	}
 }
@@ -1571,91 +1694,6 @@ func TestFilteredGitInspectDiffChecksBothEndsOfARange(t *testing.T) {
 	blob := strings.TrimSpace(testkit.Git(t, dir, "rev-parse", "HEAD:main.go"))
 	if _, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Ref: "HEAD.." + blob}, allow); !errors.Is(err, ErrGitInspectPath) {
 		t.Fatalf("filtered diff HEAD..blob = %v, want %v", err, ErrGitInspectPath)
-	}
-}
-
-func TestScriptInputsCompareCommittedTextWithWorkspace(t *testing.T) {
-	testkit.RequireGit(t)
-	dir := t.TempDir()
-	testkit.Git(t, dir, "init", "-q")
-	file := filepath.Join(dir, "a.go")
-	if err := os.WriteFile(file, []byte("package old\n// \"quotes\"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	testkit.Git(t, dir, "add", "-A")
-	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
-	if err := os.WriteFile(file, []byte("package changed\n// \"quotes\"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(runScriptArgs{
-		Code: `b, err := os.ReadFile("a.go")
-if err != nil { panic(err) }
-fmt.Println(string(b) == strings.ReplaceAll(os.Args[1],"old","changed"), os.Args[2], strings.Contains(os.Args[3],"a.go"), strings.Contains(os.Args[4],"changed"))`,
-		Inputs: []scriptInput{
-			{GitInspectToolName, json.RawMessage(`{"action":"file","paths":["a.go"]}`)},
-			{GitInspectToolName, json.RawMessage(`{"action":"tree"}`)},
-			{GlobFilesToolName, json.RawMessage(`{"pattern":"*.go"}`)},
-			{GrepSearchToolName, json.RawMessage(`{"pattern":"changed"}`)},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tool := runScriptTool(workspace{root: dir})
-	_, example, ok := strings.Cut(tool.Description, " Example: ")
-	if !ok || !json.Valid([]byte(example)) {
-		t.Fatalf("missing script example in %q", tool.Description)
-	}
-	got, _, err := tool.Call(t.Context(), json.RawMessage(example))
-	if err != nil || !strings.HasPrefix(got, "false\n") {
-		t.Fatalf("script example returned %q, err %v", got, err)
-	}
-	got, err = tool.Run(t.Context(), raw)
-	if err != nil || !strings.Contains(got, "true a.go true true") {
-		t.Fatalf("output %q, err %v", got, err)
-	}
-}
-
-func TestScriptInputsRestricted(t *testing.T) {
-	w := workspace{root: t.TempDir()}
-	for _, tool := range []string{"bash", "run_script", "write", "edit_file"} {
-		if _, err := w.scriptInputs(t.Context(), []scriptInput{{tool, json.RawMessage("{}")}}); err == nil || !strings.Contains(err.Error(), "use git_inspect") {
-			t.Fatalf("%s: %v", tool, err)
-		}
-	}
-	if _, err := w.scriptInputs(t.Context(), make([]scriptInput, 17)); err == nil || !strings.Contains(err.Error(), "16") {
-		t.Fatal(err)
-	}
-	for _, raw := range []string{
-		`{"code":"fmt.Println(1)","inputs":[{"tool":"git_inspect","args":null}]}`,
-		`{"code":"fmt.Println(1)","inputs":[{"tool":"git_inspect","args":{"action":"file","paths":["../outside"]}}]}`,
-		`{"code":"fmt.Println(1)","inputs":[{"tool":"glob_files","args":{"pattern":"*"}}],"args":["other"]}`,
-	} {
-		if _, err := runScriptTool(w).Run(t.Context(), json.RawMessage(raw)); err == nil {
-			t.Fatalf("accepted %s", raw)
-		}
-	}
-	w.builtins = []string{RunScriptToolName}
-	if _, err := w.scriptInputs(t.Context(), []scriptInput{{GlobFilesToolName, json.RawMessage(`{"pattern":"*"}`)}}); err == nil || !strings.Contains(err.Error(), "unavailable") {
-		t.Fatal(err)
-	}
-}
-
-func TestScriptSpecOnlyOffersAvailableInputs(t *testing.T) {
-	for _, builtins := range [][]string{nil, {RunScriptToolName}, {RunScriptToolName, GrepSearchToolName}} {
-		spec := (workspace{builtins: builtins}).scriptSpec()
-		if !json.Valid(spec.Parameters) {
-			t.Fatalf("bad script schema %s", spec.Parameters)
-		}
-		for _, name := range []string{GitInspectToolName, GlobFilesToolName, GrepSearchToolName} {
-			want := builtins == nil || slices.Contains(builtins, name)
-			if strings.Contains(string(spec.Parameters), name) != want || (!want && strings.Contains(spec.Description, name)) {
-				t.Errorf("incorrectly described %s for %v", name, builtins)
-			}
-		}
-		if len(builtins) == 1 && (strings.Contains(spec.Description, "Code Mode") || strings.Contains(string(spec.Parameters), `"inputs"`)) {
-			t.Error("offered inputs when no input tools available")
-		}
 	}
 }
 

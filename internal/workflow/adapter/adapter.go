@@ -16,6 +16,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
 
@@ -52,6 +53,8 @@ type Type struct {
 	// Contracts is the tree the run store serves to the type's sessions; build
 	// it with workflow.ContractFS.
 	Contracts fs.FS
+	Input     contract.Schema
+	Output    contract.Schema
 	// Describe lists the tools and commands the type offers, without a session.
 	Describe func(spec.ModelConfig) Description
 	// Tools are the names of the type's own tools the host serves over the
@@ -75,8 +78,6 @@ type Lending struct {
 	// Tool builds the tool for a session of another type. It takes its work as
 	// {"task": "..."}; the host adds what the session knows to the task.
 	Tool func(Deps) Tool
-	// Prompt tells the borrowing model when to use it.
-	Prompt prompt.Text
 	// Purpose says, in a sentence for the router, what work the borrowing
 	// type can now do without a switch.
 	Purpose string
@@ -203,6 +204,7 @@ type Driver interface {
 	Resume(ctx context.Context, ret Return) error
 	ContainsVirtual(path string) bool
 	ReadVirtual(path string) ([]byte, error)
+	RunFiles() (string, fs.FS)
 	Describe() Description
 	Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate Update) (ToolResult, error)
 	RunCommand(ctx context.Context, name, args string) error
@@ -246,8 +248,23 @@ func DescribedToolSets(desc Description) (known, active []string) {
 	return known, active
 }
 
-// nativeToolNames maps the names agents give their built-in tools to one
-// name per kind: read, write, edit and bash.
+func Register(spec ToolSpec) ToolSpec {
+	prompt.Tools(spec.Name)
+	return spec
+}
+
+func Instructions(specs []ToolSpec) prompt.Text {
+	texts := make([]prompt.Text, 0, len(specs))
+	for _, spec := range specs {
+		if !spec.Deferred {
+			texts = append(texts, spec.Prompt)
+		}
+	}
+	return prompt.Distinct(texts...)
+}
+
+const foreignShellName = "bash"
+
 var nativeToolNames = map[string]string{
 	"read_file":                  "read",
 	"view_file":                  "read",
@@ -260,9 +277,9 @@ var nativeToolNames = map[string]string{
 	"replace_file_content":       "edit",
 	"multi_replace_file_content": "edit",
 	"edit":                       "edit",
-	"run_shell_command":          "bash",
-	"run_command":                "bash",
-	"shell":                      "bash",
+	"run_shell_command":          toolloop.RunProgramToolName,
+	"run_command":                toolloop.RunProgramToolName,
+	"shell":                      toolloop.RunProgramToolName,
 }
 
 func init() {
@@ -272,10 +289,10 @@ func init() {
 	prompt.Tools(FinishToolName)
 }
 
-// NativeToolName is the kind of an agent's built-in tool, such as bash for
-// run_shell_command, or name itself when it is not a known alias. Workflows
-// use it to allow or refuse a kind of tool whatever the agent calls it.
 func NativeToolName(name string) string {
+	if name == foreignShellName {
+		return toolloop.RunProgramToolName
+	}
 	if kind, ok := nativeToolNames[name]; ok {
 		return kind
 	}

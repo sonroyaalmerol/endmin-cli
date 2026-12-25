@@ -3,6 +3,7 @@ package spec
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -990,15 +991,19 @@ func TestValidateReportsEveryViolationCode(t *testing.T) {
 		}
 		heading := schema.Headings[0]
 		t.Run(string(stage)+"/missing_heading", func(t *testing.T) {
-			got := schema.Validate(StageOutput{Stage: stage, Outcome: outcome, Markdown: "## " + schema.Headings[1] + "\n\nSubstantive text.\n"})
+			markdown := "Substantive text.\n\n"
+			for _, other := range schema.Headings[1:] {
+				markdown += "## " + other + "\n\nSubstantive text.\n\n"
+			}
+			got := schema.Validate(StageOutput{Stage: stage, Outcome: outcome, Markdown: markdown})
 			violations := 0
 			for _, violation := range got {
 				if violation.Code == ViolationMissingHeading {
 					violations++
 				}
 			}
-			if violations != len(schema.Headings)-1 {
-				t.Fatalf("missing heading count = %d, want %d (%+v)", violations, len(schema.Headings)-1, got)
+			if violations != 1 {
+				t.Fatalf("missing heading count = %d, want 1 (%+v)", violations, got)
 			}
 			violation := requireCode(t, got, ViolationMissingHeading)
 			if !strings.Contains(violation.Detail, heading) {
@@ -1146,5 +1151,103 @@ func TestSomewhatTooLongIsUsedAndMentioned(t *testing.T) {
 	}
 	if note := schema.Over("short"); note != "" {
 		t.Fatalf("note = %q", note)
+	}
+}
+
+func TestDiscoverAdvanceNeedsItsPathsValue(t *testing.T) {
+	schema := mustSchema(t, StageDiscover)
+	markdown := validMarkdown(schema)
+	got := schema.ValidateValue(StageOutput{Stage: StageDiscover, Outcome: OutcomeAdvance, Markdown: markdown})
+	if !hasCode(got, ViolationValue) {
+		t.Fatalf("advance without a value = %+v, want a value violation: the paths are how Execute finds the files", got)
+	}
+	if got := schema.ValidateValue(StageOutput{Stage: StageDiscover, Outcome: OutcomeBlocked, Markdown: markdown}); len(got) != 0 {
+		t.Fatalf("blocked without a value = %+v, want no value violation", got)
+	}
+}
+
+func TestDiscoverAdvanceRefusesAnEmptyPathsValue(t *testing.T) {
+	schema := mustSchema(t, StageDiscover)
+	markdown := validMarkdown(schema)
+	got := schema.ValidateValue(StageOutput{Stage: StageDiscover, Outcome: OutcomeAdvance, Markdown: markdown, Value: json.RawMessage(`{"paths":[]}`)})
+	if !hasCode(got, ViolationValue) {
+		t.Fatalf("advance with paths [] = %+v, want a value violation: Execute needs a file to start from", got)
+	}
+	if got := schema.ValidateValue(StageOutput{Stage: StageDiscover, Outcome: OutcomeBlocked, Markdown: markdown, Value: json.RawMessage(`{"paths":[]}`)}); len(got) != 0 {
+		t.Fatalf("blocked with paths [] = %+v, want no value violation", got)
+	}
+}
+
+func TestDiscoverAdvanceAcceptsOnePath(t *testing.T) {
+	schema := mustSchema(t, StageDiscover)
+	markdown := validMarkdown(schema)
+	if got := schema.ValidateValue(StageOutput{Stage: StageDiscover, Outcome: OutcomeAdvance, Markdown: markdown, Value: json.RawMessage(`{"paths":[{"path":"retry.go"}]}`)}); len(got) != 0 {
+		t.Fatalf("advance with one path = %+v, want no value violation", got)
+	}
+}
+
+func TestReviewReportTextRendersFindingsAsCitations(t *testing.T) {
+	output := StageOutput{Stage: StageReview, Outcome: OutcomeChanges, Markdown: "## Verdict\nchanges", Value: json.RawMessage(`{"findings":[{"path":"retry.go","line":4,"problem":"drops the error"},{"path":"cache.go","problem":"no test"}]}`)}
+	text, err := output.ReportText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "## Verdict\nchanges\n\n## Cited findings\n- retry.go:4 drops the error\n- cache.go no test"
+	if text != want {
+		t.Fatalf("report text = %q, want %q", text, want)
+	}
+}
+
+func TestImplementReportTextRendersDeviationsAsASection(t *testing.T) {
+	output := StageOutput{Stage: StageImplement, Outcome: OutcomeDone, Markdown: "## Changes\nEdited retry.go.", Value: json.RawMessage(`{"deviations":[{"path":"cache.go","why":"the retry needed a helper"}]}`)}
+	text, err := output.ReportText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "## Changes\nEdited retry.go.\n\n## Deviations\n- cache.go: the retry needed a helper"
+	if text != want {
+		t.Fatalf("report text = %q, want %q", text, want)
+	}
+}
+
+func TestOperateReportTextRendersNextStepsAsASection(t *testing.T) {
+	output := StageOutput{Stage: StageOperate, Outcome: OutcomeDone, Markdown: "## Findings\nweb-1 is down.", Value: json.RawMessage(`{"next":["restart web-1"]}`)}
+	text, err := output.ReportText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "## Findings\nweb-1 is down.\n\n## Next\n- restart web-1"
+	if text != want {
+		t.Fatalf("report text = %q, want %q", text, want)
+	}
+}
+
+func TestReportTextRefusesAValueThatIsNotJSON(t *testing.T) {
+	output := StageOutput{Stage: StageOperate, Outcome: OutcomeDone, Markdown: "## Findings\nweb-1 is down.", Value: json.RawMessage(`{"next":`)}
+	if _, err := output.ReportText(); err == nil {
+		t.Fatal("ReportText of a value that is not JSON returned no error")
+	}
+}
+
+func TestReportTextRendersTheValueAsSections(t *testing.T) {
+	output := StageOutput{Stage: StageDiscover, Outcome: OutcomeAdvance, Markdown: "## Findings\nThe cache is cold.", Value: json.RawMessage(`{"paths":[{"path":"internal/cache.go","lines":"12-40","note":"holds the cache"}]}`)}
+	text, err := output.ReportText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "## Findings\nThe cache is cold.\n\n## Paths\n- internal/cache.go:12-40 holds the cache"
+	if text != want {
+		t.Fatalf("report text = %q, want %q", text, want)
+	}
+}
+
+func TestReportTextKeepsTheMarkdownWithoutAValue(t *testing.T) {
+	output := StageOutput{Stage: StageDiscover, Outcome: OutcomeBlocked, Markdown: "## Findings\nNo files found."}
+	text, err := output.ReportText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "## Findings\nNo files found." {
+		t.Fatalf("report text = %q, want the markdown alone", text)
 	}
 }

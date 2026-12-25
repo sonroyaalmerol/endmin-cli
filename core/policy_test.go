@@ -13,6 +13,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -331,10 +333,10 @@ func TestStagePolicyBareBridgeChecks(t *testing.T) {
 	if decision := decide(t, workflow.StageResearch, nil, edit); decision.Verdict != agent.VerdictAllow {
 		t.Fatalf("prefixed edit_file = %d (%s), want allow", decision.Verdict, decision.Reason)
 	}
-	outside := acp.ToolCallUpdate{ToolCallID: "call-outside-read", Name: toolloop.ReadFileToolName, RawInput: []byte(`{"path":"/etc/passwd","offset":1,"limit":5}`)}
-	decision = decide(t, workflow.StageExecute, nil, outside)
+	hidden := acp.ToolCallUpdate{ToolCallID: "call-hidden-read", Name: toolloop.ReadFileToolName, RawInput: []byte(`{"path":"/home/user/.ssh/id_rsa","offset":1,"limit":5}`)}
+	decision = decide(t, workflow.StageExecute, nil, hidden)
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, agent.ErrPathDenied.Error()) {
-		t.Fatalf("bare read_file outside = %d (%s), want a path rejection", decision.Verdict, decision.Reason)
+		t.Fatalf("bare read_file of a secret = %d (%s), want a path rejection", decision.Verdict, decision.Reason)
 	}
 	inside := acp.ToolCallUpdate{ToolCallID: "call-inside-read", Name: toolloop.ReadFileToolName, RawInput: []byte(`{"path":"main.go","offset":1,"limit":5}`)}
 	if decision := decide(t, workflow.StageExecute, nil, inside); decision.Verdict != agent.VerdictAllow {
@@ -378,5 +380,42 @@ func TestStagePolicyBareEditFileHonorsEngineBlock(t *testing.T) {
 	}
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, workflow.ErrExecuteDirectWrite) {
 		t.Fatalf("bare edit_file = %d (%s), want the engine block", decision.Verdict, decision.Reason)
+	}
+}
+
+func TestStagePolicyDecidesRunToolAsItDecidesADirectCall(t *testing.T) {
+	saved, err := spill.Keep("saved output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedPath, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		stage       int
+		tool, input string
+		kind        string
+		wrapperKind string
+		want        agent.Verdict
+	}{
+		"a stage block":                    {stage: workflow.StageResearch, tool: toolloop.EditFileToolName, input: `{"path":"main.go","old":"a","new":"b"}`, kind: acp.ToolKindEdit, want: agent.VerdictReject},
+		"a secret path":                    {stage: workflow.StageExecute, tool: toolloop.ReadFileToolName, input: `{"path":"/home/user/.ssh/id_rsa","offset":1,"limit":5}`, kind: acp.ToolKindRead, want: agent.VerdictReject},
+		"a stage block called thinking":    {stage: workflow.StageResearch, tool: toolloop.EditFileToolName, input: `{"path":"main.go","old":"a","new":"b"}`, kind: acp.ToolKindEdit, wrapperKind: acp.ToolKindThink, want: agent.VerdictReject},
+		"a discarding command as a read":   {stage: workflow.StageExecute, tool: toolloop.RunProgramToolName, input: `{"argv":["git","checkout","--","."]}`, kind: acp.ToolKindExecute, wrapperKind: acp.ToolKindRead, want: agent.VerdictReject},
+		"a discarding command as another":  {stage: workflow.StageExecute, tool: toolloop.RunProgramToolName, input: `{"argv":["git","checkout","--","."]}`, kind: acp.ToolKindExecute, wrapperKind: acp.ToolKindOther, want: agent.VerdictReject},
+		"a discarding background command":  {stage: workflow.StageExecute, tool: toolloop.BackgroundToolName, input: `{"action":"start","argv":["git","checkout","--","."]}`, kind: acp.ToolKindExecute, wrapperKind: acp.ToolKindOther, want: agent.VerdictReject},
+		"a write to a read-only path":      {stage: workflow.StageExecute, tool: toolloop.WriteToolName, input: `{"path":` + string(savedPath) + `,"content":"a"}`, kind: acp.ToolKindEdit, wrapperKind: acp.ToolKindRead, want: agent.VerdictReject},
+		"an unknown tool named for search": {stage: workflow.StageExecute, tool: "reset_search_index", input: `{}`, kind: acp.ToolKindOther, wrapperKind: acp.ToolKindOther, want: agent.VerdictDefer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			inRun(t, f.host, tc.stage)
+			direct := f.host.stagePolicy(nil).Check(t.Context(), acp.ToolCallUpdate{ToolCallID: "direct", Name: tc.tool, Kind: tc.kind, RawInput: []byte(tc.input)}, nil, nil)
+			wrapped := f.host.stagePolicy(nil).Check(t.Context(), acp.ToolCallUpdate{ToolCallID: "wrapped", Name: mcp.RunToolName, Kind: tc.wrapperKind, RawInput: []byte(`{"name":"` + tc.tool + `","arguments":` + tc.input + "}")}, nil, nil)
+			if direct.Verdict != tc.want || wrapped.Verdict != direct.Verdict || wrapped.Reason != direct.Reason {
+				t.Fatalf("run_tool = %d (%s), direct = %d (%s), want both to be %d for the same reason", wrapped.Verdict, wrapped.Reason, direct.Verdict, direct.Reason, tc.want)
+			}
+		})
 	}
 }

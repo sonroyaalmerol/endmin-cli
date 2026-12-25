@@ -305,6 +305,14 @@ func TestCodeToolSpansConfirmCitations(t *testing.T) {
 	}
 }
 
+func TestScoutPathsCitationsAreVerifiedAgainstTheEvidence(t *testing.T) {
+	evidence := map[string]bool{}
+	collectSpanEvidence("retry.go:4-9 func retry.Run\n", evidence)
+	if got := VerifyCitations("## Paths\n- retry.go:4-9 holds the loop\n- retry.go:40 holds the cache", evidence); got != "## Paths\n- retry.go:4-9 holds the loop\n- retry.go (line unverified) holds the cache" {
+		t.Fatalf("VerifyCitations = %q: a line the scout read is kept, and one it did not read is marked unverified", got)
+	}
+}
+
 func TestCodeDefinitionBodyRowsConfirmCitations(t *testing.T) {
 	evidence := map[string]bool{}
 	collectSpanEvidence("internal/workflow/workflow.go:345-348 func workflow.briefHash\n"+

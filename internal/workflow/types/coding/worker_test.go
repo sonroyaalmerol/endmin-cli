@@ -204,7 +204,7 @@ func TestRunImplementerShellGuardMode(t *testing.T) {
 	marker := filepath.Join(repo, "shell-guard-marker")
 	script := func(index int, _ map[string]any) string {
 		if index == 0 {
-			return testkit.LLMToolCall("call_bash", "bash", `{"command":"python3 -c \"open('shell-guard-marker','w').write('x')\""}`)
+			return testkit.LLMToolCall("call_python", "run_program", `{"argv":["python3","-c","open('shell-guard-marker','w').write('x')"]}`)
 		}
 		return testkit.LLMSubmit("## Changes\nNone.\n\n## Checks\nnone\n", "done")
 	}
@@ -711,7 +711,7 @@ func TestScoutIsOfferedReadOnlyGitInspect(t *testing.T) {
 	if !slices.Contains(tools, toolloop.GitInspectToolName) {
 		t.Fatalf("scout tools = %v, want %s", tools, toolloop.GitInspectToolName)
 	}
-	for _, unwanted := range []string{toolloop.BashToolName, toolloop.WriteToolName, toolloop.EditFileToolName} {
+	for _, unwanted := range []string{toolloop.RunProgramToolName, toolloop.WriteToolName, toolloop.EditFileToolName} {
 		if slices.Contains(tools, unwanted) {
 			t.Fatalf("scout tools = %v, must not include %s", tools, unwanted)
 		}
@@ -737,7 +737,7 @@ func TestReviewerIsOfferedReadOnlyGitInspect(t *testing.T) {
 	if !slices.Contains(tools, toolloop.GitInspectToolName) {
 		t.Fatalf("reviewer tools = %v, want %s", tools, toolloop.GitInspectToolName)
 	}
-	for _, unwanted := range []string{toolloop.BashToolName, toolloop.WriteToolName, toolloop.EditFileToolName} {
+	for _, unwanted := range []string{toolloop.RunProgramToolName, toolloop.WriteToolName, toolloop.EditFileToolName} {
 		if slices.Contains(tools, unwanted) {
 			t.Fatalf("reviewer tools = %v, must not include %s", tools, unwanted)
 		}
@@ -777,6 +777,54 @@ func TestWorkersNeverExecPi(t *testing.T) {
 	}
 	if _, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: quietFeed("zai/glm-5.4")}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDiscoverPathsLinesAreCheckedAgainstWhatTheScoutRead(t *testing.T) {
+	e := workerNewEnv(t)
+	e.repo = workerInitRepo(t)
+	e.fake.SetCwd(e.repo)
+	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n\nfunc a() {}\nfunc b() {}\nfunc c() {}\nfunc d() {}\nfunc e() {}\n")
+	commitAll(t, e.repo)
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Scout] = []string{"zai/glm-5.3-flash"}
+	e.discover = coding.NewDiscoverWorker(e.deps(cfg))
+	e.set(func() {
+		e.llmScript = func(index int, _ map[string]any) string {
+			if index == 0 {
+				return testkit.LLMToolCall("call_read", "scout_read", `{"path":"retry.go","line":1,"limit":5}`)
+			}
+			return ""
+		}
+		e.llmValue = `{"paths":[{"path":"retry.go","lines":"4-9","note":"the retry loop"}]}`
+	})
+	scout, err := e.discover.Execute(context.Background(), coding.DiscoverParams{Prompt: "Map the retry code"}, nil)
+	workerMust(t, err)
+	if scout.IsError || !strings.Contains(scout.Text, "## Paths\n- retry.go:4 the retry loop") {
+		t.Fatalf("scout text = %q, want the path value with its unread end line 9 dropped", scout.Text)
+	}
+}
+
+func TestReviewFindingsValueRendersCitedFindingsInResultAndArtifact(t *testing.T) {
+	e := workerNewEnv(t)
+	run := e.stagedRun(true)
+	store := workflow.New(e.agentDir, coding.Contracts())
+	e.set(func() {
+		e.failedReview = true
+		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\nfix the retry.\n"
+		e.llmOutcome = "changes"
+		e.llmValue = `{"findings":[{"path":"retry.go","line":4,"problem":"drops the error"},{"path":"retry.go","line":40,"problem":"has no test"}]}`
+	})
+	result, err := e.discover.Execute(context.Background(), reviewParams("retry.go"), nil)
+	workerMust(t, err)
+	const cited = "## Cited findings\n- retry.go:4 drops the error\n- retry.go (line unverified) has no test"
+	if result.IsError || !strings.Contains(result.Text, cited) {
+		t.Fatalf("review text = %q, want %q", result.Text, cited)
+	}
+	content, err := store.ReadFile(filepath.Join(run, "04_execute", "output", "review.md"))
+	workerMust(t, err)
+	if !strings.Contains(string(content), cited) {
+		t.Fatalf("review.md = %q, want %q", content, cited)
 	}
 }
 
@@ -1393,6 +1441,56 @@ func TestARuleBrokenByTheImplementerComesBack(t *testing.T) {
 	}
 	if done.IsError || !strings.Contains(done.Text, finding) {
 		t.Fatalf("done = %+v, want the finding for the orchestrator", done)
+	}
+}
+
+func TestARuleExplainedInTheDeviationsValueIsAccepted(t *testing.T) {
+	testkit.RequireGit(t)
+	e := workerNewEnv(t)
+	e.repo = workerInitRepo(t)
+	e.fake.SetCwd(e.repo)
+	prepareImplementRun(e, "run-rules2")
+	e.runner.Handler = func(call Call) (adapter.Result, error) {
+		if call.Name != "git" {
+			return e.exec(call)
+		}
+		return execrun.Runner{}.Run(t.Context(), call.Name, call.Args, call.Opts, nil)
+	}
+	e.useModels(spec.ModelConfig{Roles: map[spec.Role][]string{spec.Implementer: {"zai/glm-5.4"}}})
+	e.llmScript = func(index int, _ map[string]any) string {
+		if index == 0 {
+			return testkit.LLMToolCall("call_write", "write", `{"path":"retry_rules.go","content":"package a\n\n// TODO: retry\nvar tries = 1\n"}`)
+		}
+		return testkit.LLMSubmitValue("## Changes\nWrote retry_rules.go.\n\n## Checks\nnone\n", "done", `{"deviations":[{"path":"retry_rules.go","why":"the placeholder TODO stays until the retry is released"}]}`)
+	}
+	done, err := e.impl.Execute(t.Context(), coding.ImplementParams{Prompt: "Only step 1", RunID: "run-rules2"}, nil)
+	workerMust(t, err)
+	if models := e.llmModels(); len(models) != 2 {
+		t.Fatalf("the worker was asked %d times, want 2: the value names the file under Deviations, so the first report is accepted and the rules gate asks nothing more", len(models))
+	}
+	if done.IsError {
+		t.Fatalf("done = %+v, want the implementation accepted", done)
+	}
+	store := workflow.New(e.agentDir, coding.Contracts())
+	report, err := store.ReadFile(filepath.Join(store.StageOutput("run-rules2", 3), "implement.md"))
+	workerMust(t, err)
+	if !strings.Contains(string(report), "## Deviations\n- retry_rules.go: the placeholder TODO stays until the retry is released") {
+		t.Fatalf("implement.md = %q, want the Deviations section from the value", report)
+	}
+}
+
+func TestRunImplementerReportsDeviationsFromTheValue(t *testing.T) {
+	e := workerNewEnv(t)
+	repo := workerInitRepo(t)
+	e.llmScript = func(int, map[string]any) string {
+		return testkit.LLMSubmitValue("## Changes\nWrote a.go.\n\n## Checks\ngo build ./...\n", "done", `{"deviations":[{"path":"a.go","why":"the helper needed a file"}]}`)
+	}
+	feed := worker.NewMonitor(nil, t.TempDir()).Start(spec.Implementer, "zai/glm-5.4", nil)
+	result, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: feed})
+	feed.Finish("done")
+	workerMust(t, err)
+	if !result.OK || !strings.Contains(result.Text, "## Deviations\n- a.go: the helper needed a file") {
+		t.Fatalf("result = %+v, want the Deviations section from the value", result)
 	}
 }
 

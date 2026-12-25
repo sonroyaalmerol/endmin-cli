@@ -71,6 +71,23 @@ func (h *Host) ActiveTools() []string {
 	return workflow.SortedTools(h.tools.enabled())
 }
 
+func (h *Host) toolInstructions(toolStage int) prompt.Text {
+	var offered []adapter.ToolSpec
+	for _, spec := range h.describe().Tools {
+		if h.offersTool(toolStage, spec.Name) {
+			offered = append(offered, spec)
+		}
+	}
+	return adapter.Instructions(offered)
+}
+
+func (h *Host) offersTool(toolStage int, name string) bool {
+	if !workflow.ValidStage(toolStage) {
+		return h.tools.isEnabled(name)
+	}
+	return slices.Contains(coding.StageTools(toolStage), name) || h.driver.Borrows(name)
+}
+
 func (h *Host) stageInfo() (int, string) {
 	if marker, ok := workflow.StageMarker(h); ok {
 		return marker.Stage, workflow.StageName(marker.Stage)
@@ -343,7 +360,7 @@ var WorkspaceToolNames = []string{
 	toolloop.GrepSearchToolName,
 	toolloop.EditFileToolName,
 	toolloop.WriteToolName,
-	toolloop.BashToolName,
+	toolloop.RunProgramToolName,
 	toolloop.BackgroundToolName,
 	toolloop.GitInspectToolName,
 	toolloop.ProjectCheckToolName,
@@ -400,7 +417,7 @@ type workspaceSet struct {
 	index map[string]toolloop.Tool
 }
 
-func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guardMode string, allow func(string) bool, approve guard.Approval, background *toolloop.Background) []workspaceSet {
+func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guardMode string, outside guard.Outside, approve guard.Approval, background *toolloop.Background) []workspaceSet {
 	agentRoot := fspath.ResolveLenient(agentDir)
 	roots := append([]string{cwd}, fspath.NormalizeDirs(addDirs)...)
 	seen := make(map[string]bool, len(roots))
@@ -415,16 +432,12 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, 
 			log.Debug("workflow: skipping a workspace root inside the agent directory", "root", root)
 			continue
 		}
-		tools, err := toolloop.WorkspaceTools(resolved, toolloop.WithAgentDir(agentRoot), toolloop.WithShellGuard(guardMode), toolloop.WithOutsideAllow(allow), toolloop.WithShellApproval(approve), toolloop.WithBackground(background))
+		tools, err := toolloop.WorkspaceTools(resolved, toolloop.WithAgentDir(agentRoot), toolloop.WithShellGuard(guardMode), toolloop.WithOutside(outside), toolloop.WithShellApproval(approve), toolloop.WithBackground(background))
 		if err != nil {
 			log.Warn("workflow: workspace tools", "root", root, "error", err)
 			continue
 		}
-		set := workspaceSet{root: resolved, tools: tools, index: make(map[string]toolloop.Tool, len(tools))}
-		for _, tool := range tools {
-			set.index[tool.Name] = tool
-		}
-		sets = append(sets, set)
+		sets = append(sets, newWorkspaceSet(resolved, tools))
 	}
 	return sets
 }
@@ -468,6 +481,23 @@ func (h *Host) agyDirs() *agyReadDirs {
 	return dirs
 }
 
+func (h *Host) agyRootOf(resolved string) string {
+	if h.agentRoot == "" {
+		return ""
+	}
+	root := ""
+	for _, dir := range h.agyDirs().list {
+		if dir != "" && fspath.Within(dir, resolved) {
+			root = dir
+		}
+	}
+	return root
+}
+
+func (h *Host) agyOwned(resolved string) bool {
+	return h.agyRootOf(resolved) != ""
+}
+
 // cwdRoot is the working directory resolved, once: it does not change.
 func (h *Host) cwdRoot() string {
 	h.cwdOnce.Do(func() { h.cwdResolved = fspath.ResolveLenient(h.opts.Cwd) })
@@ -478,13 +508,7 @@ func (h *Host) agyRead(name, resolved string) (workspaceSet, bool) {
 	if h.agentRoot == "" || workspaceCanonical(name) != toolloop.ReadToolName {
 		return workspaceSet{}, false
 	}
-	dirs := h.agyDirs()
-	root := ""
-	for _, dir := range dirs.list {
-		if dir != "" && fspath.Within(dir, resolved) {
-			root = dir
-		}
-	}
+	root := h.agyRootOf(resolved)
 	if root == "" {
 		return workspaceSet{}, false
 	}
@@ -492,11 +516,30 @@ func (h *Host) agyRead(name, resolved string) (workspaceSet, bool) {
 	if err != nil {
 		return workspaceSet{}, false
 	}
+	return newWorkspaceSet(root, tools), true
+}
+
+func newWorkspaceSet(root string, tools []toolloop.Tool) workspaceSet {
 	set := workspaceSet{root: root, tools: tools, index: make(map[string]toolloop.Tool, len(tools))}
 	for _, tool := range tools {
 		set.index[tool.Name] = tool
 	}
-	return set, true
+	return set
+}
+
+func (h *Host) runFileRead(name, root, absolute string) (workspaceSet, bool) {
+	if h.driver == nil || workspaceCanonical(name) != toolloop.ReadToolName || !h.driver.ContainsVirtual(absolute) {
+		return workspaceSet{}, false
+	}
+	mount := toolloop.WithMount(h.driver.RunFiles())
+	if mount == nil {
+		return workspaceSet{}, false
+	}
+	tools, err := toolloop.WorkspaceTools(root, toolloop.WithMounted(mount))
+	if err != nil {
+		return workspaceSet{}, false
+	}
+	return newWorkspaceSet(root, tools), true
 }
 
 func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, error) {
@@ -505,10 +548,13 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 		return workspaceSet{}, toolloop.ErrNoWorkspace
 	}
 	path := policy.InputPath(input)
+	if canonical := workspaceCanonical(name); canonical == toolloop.RunProgramToolName || canonical == toolloop.BackgroundToolName {
+		path, _ = input[cwdKey].(string)
+	}
 	if path == "" {
 		return set, nil
 	}
-	target := path
+	target := fspath.ExpandHome(strings.TrimPrefix(path, "@"))
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(set.root, target)
 	}
@@ -523,14 +569,14 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	if agyFiles, ok := h.agyRead(name, resolved); ok {
 		return agyFiles, nil
 	}
+	if runFiles, ok := h.runFileRead(name, set.root, absolute); ok {
+		return runFiles, nil
+	}
 	// A text the harness saved whole, which it told the model to read.
 	if spill.Readable(absolute) && slices.Contains(spillReaders, workspaceCanonical(name)) {
 		return set, nil
 	}
 	if h.agentRoot != "" && fspath.Within(h.agentRoot, resolved) {
-		if fspath.Within(filepath.Join(h.agentRoot, "workflows"), resolved) {
-			return workspaceSet{}, fmt.Errorf("%w: %s; use workflow_read", ErrAgentDirPath, path)
-		}
 		return workspaceSet{}, fmt.Errorf("%w: %s; this directory is outside the workspace and cannot be read with workspace tools", ErrAgentDirPath, path)
 	}
 	for _, candidate := range h.workspaceSets() {
@@ -538,50 +584,30 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 			return candidate, nil
 		}
 	}
-	if h.outsideAllowed(name, resolved) {
-		return set, nil
-	}
-	return workspaceSet{}, fmt.Errorf("%w: %s; the allowed root is %s", toolloop.ErrPathEscape, path, set.root)
+	return set, nil
 }
 
-// spillReaders are the tools that open a text saved whole.
+const cwdKey = "cwd"
+
+var workspacePathKeys = append(slices.Clip(policy.InputPathKeys), cwdKey)
+
 var spillReaders = []string{toolloop.ReadToolName, toolloop.ReadFileToolName, toolloop.GrepSearchToolName}
 
-var outsideReadTools = []string{toolloop.ReadToolName, toolloop.ReadFileToolName, toolloop.ListToolName}
-
-func (h *Host) outsideAllowed(name, resolved string) bool {
-	if !slices.Contains(outsideReadTools, name) {
-		return false
+func (h *Host) outsideGate(ctx context.Context, resolved string, mode guard.Access) error {
+	if mode == guard.ReadAccess && h.attached.Readable(resolved) {
+		return nil
 	}
-	return h.outsideReadable(resolved)
-}
-
-func (h *Host) outsideReadable(resolved string) bool {
-	// What the user attached is there to be read, in any stage.
-	if h.attached.Readable(resolved) {
-		return true
+	if mode == guard.ReadAccess && spill.Readable(resolved) {
+		return nil
 	}
-	// Before a run the model may look around, as in Research; later stages
-	// work from what Research found.
-	if stage, _ := h.stageInfo(); stage > workflow.StageResearch {
-		return false
-	}
-	if h.agentRoot != "" && fspath.Within(h.agentRoot, resolved) {
-		return false
-	}
-	for _, set := range h.workspaceSets() {
-		if fspath.Within(set.root, resolved) {
-			return false
-		}
-	}
-	return fspath.OutsideReadable(resolved)
+	return h.outside(ctx, resolved, mode)
 }
 
 // hasRelativePath says whether input has a relative path workspaceParams
 // would change.
 func hasRelativePath(input map[string]any) bool {
-	for _, key := range policy.InputPathKeys {
-		if value, ok := input[key].(string); ok && value != "" && !filepath.IsAbs(value) {
+	for _, key := range workspacePathKeys {
+		if value, ok := input[key].(string); ok && value != "" && !filepath.IsAbs(fspath.ExpandHome(value)) {
 			return true
 		}
 	}
@@ -591,9 +617,14 @@ func hasRelativePath(input map[string]any) bool {
 func workspaceParams(input map[string]any, root string) map[string]any {
 	params := make(map[string]any, len(input))
 	maps.Copy(params, input)
-	for _, key := range policy.InputPathKeys {
+	for _, key := range workspacePathKeys {
 		value, ok := params[key].(string)
-		if !ok || value == "" || filepath.IsAbs(value) {
+		if !ok || value == "" {
+			continue
+		}
+		value = fspath.ExpandHome(value)
+		if filepath.IsAbs(value) {
+			params[key] = value
 			continue
 		}
 		params[key] = filepath.Join(root, value)
@@ -661,7 +692,9 @@ func (a bridgeHost) CallWorkspace(ctx context.Context, name string, args json.Ra
 		}
 		return mcp.Result{IsError: true, Text: err.Error() + note}, nil
 	}
-	text += note
+	if note != "" && !toolloop.FailScriptRun(ctx, note) {
+		text += note
+	}
 	return mcp.Result{Text: text, Images: images}, nil
 }
 
@@ -684,6 +717,10 @@ func (h *Host) checkToolCollision() error {
 
 func newBridge(ctx context.Context, host *Host, name string, tools mcp.Handler) (*toolbridge.Bridge, error) {
 	return toolbridge.NewBridge(ctx, bridgeHost{h: host}, name, tools)
+}
+
+func newSessionBridge(ctx context.Context, host *Host, name string, tools mcp.Handler) (*toolbridge.Bridge, error) {
+	return toolbridge.NewSessionBridge(ctx, bridgeHost{h: host}, name, tools)
 }
 
 func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, stdout io.Writer) error {

@@ -44,7 +44,7 @@ var Prompt = prompt.New("tools/rfc", "RFCs: the {{tool \"rfc\"}} tool reads any 
 
 // Lending gives every workflow the tool.
 func Lending() adapter.Lending {
-	return adapter.Lending{Tool: Tool, Prompt: Prompt.Text()}
+	return adapter.Lending{Tool: Tool}
 }
 
 var (
@@ -90,15 +90,16 @@ type args struct {
 	Part    int    `json:"part"`
 }
 
-// Tool is the rfc tool of a session.
+var toolSpec = adapter.Register(adapter.ToolSpec{
+	Name: Name, Label: "Read an RFC", ExecutionMode: adapter.ExecutionParallel, Parameters: schema, Prompt: Prompt.Text(), Deferred: true,
+	Description: "Read RFCs from the RFC Editor: find them by topic, see whether one is obsolete, read a section, " +
+		"list its requirements, get the ABNF of a rule with what it uses, and see its errata. The text comes " +
+		"without page breaks and is cached, so asking again is cheap.",
+})
+
 func Tool(deps adapter.Deps) toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name: Name, Label: "Read an RFC", ExecutionMode: adapter.ExecutionParallel, Parameters: schema,
-			Description: "Read RFCs from the RFC Editor: find them by topic, see whether one is obsolete, read a section, " +
-				"list its requirements, get the ABNF of a rule with what it uses, and see its errata. The text comes " +
-				"without page breaks and is cached, so asking again is cheap.",
-		},
+		Spec: toolSpec,
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var a args
 			if err := toolkit.Decode(params, &a); err != nil {

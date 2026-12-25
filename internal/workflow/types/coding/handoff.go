@@ -505,11 +505,12 @@ func wholeCoding(task string) bool {
 }
 
 func Lending() *adapter.Lending {
-	return &adapter.Lending{Tool: lent, Prompt: lentPrompt.Text(), Purpose: lentPurpose}
+	return &adapter.Lending{Tool: lent, Purpose: lentPurpose}
 }
 
+var lentSpec = adapter.Register(adapter.ToolSpec{Name: TaskName, Label: "Hand a change of the project to coding", Description: lentDescription, Parameters: lentSchema, Prompt: lentPrompt.Text()})
+
 func lent(deps adapter.Deps) adapter.Tool {
-	lentSpec := adapter.ToolSpec{Name: TaskName, Label: "Hand a change of the project to coding", Description: lentDescription, Parameters: lentSchema}
 	return toolkit.WholeWorkflow(adapter.LazyTool(lentSpec, func() adapter.Tool {
 		runner := deps.Runner
 		if runner == nil {

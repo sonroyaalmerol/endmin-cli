@@ -131,7 +131,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*wor
 		return nil, nil
 	}
 	e.noteToolCall(ev)
-	if reason := e.nativeVirtual(ev); reason != "" {
+	if reason := e.nativeVirtual(marker, ev); reason != "" {
 		return &workflow.Block{Block: true, Reason: reason}, nil
 	}
 	if block := e.fast.Block(ctx, marker, ev.ToolName, ev.Input); block != nil {
@@ -154,7 +154,7 @@ func cloneInput(input map[string]any) map[string]any {
 	return out
 }
 
-func (e *Engine) nativeVirtual(ev adapter.ToolCallEvent) string {
+func (e *Engine) nativeVirtual(marker specpkg.Marker, ev adapter.ToolCallEvent) string {
 	switch ev.ToolName {
 	case "read", "ls", "grep", "find", "edit", "write":
 	default:
@@ -164,7 +164,7 @@ func (e *Engine) nativeVirtual(ev adapter.ToolCallEvent) string {
 	if !ok {
 		return ""
 	}
-	return e.nativeVirtualProblem(path)
+	return e.nativeVirtualProblem(marker, ev.ToolName, path)
 }
 
 func (e *Engine) noteToolCall(ev adapter.ToolCallEvent) {
@@ -864,14 +864,55 @@ func (e *Engine) Start(ctx context.Context, brief adapter.Brief) error {
 	return e.openRun(ctx, task, entry, seed, prior)
 }
 
-// finish hands the run back once it is over, with its last handoff as the
-// report.
 func (e *Engine) finish(id string, outcome adapter.Outcome) {
 	if e.cfg.Finish == nil {
 		return
 	}
 	report, _ := e.lastHandoff(id)
-	e.cfg.Finish(adapter.Finished{Workflow: Name, RunID: id, Outcome: outcome, Report: report})
+	e.cfg.Finish(adapter.Finished{Workflow: Name, RunID: id, Outcome: outcome, Report: report, Value: remainingValue(report), Checks: e.evidence.LatestChecks(id)})
+}
+
+const remainingHeading = "Remaining risks"
+
+var remainingBullet = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s+`)
+
+func remainingValue(report string) json.RawMessage {
+	out := adapter.Remaining{Remaining: []string{}}
+	var items []string
+	inFence := false
+	for line := range strings.SplitSeq(evidence.SectionBody(report, remainingHeading), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+		}
+		if !inFence && remainingBullet.MatchString(trimmed) {
+			items = append(items, remainingBullet.ReplaceAllString(trimmed, ""))
+			continue
+		}
+		if trimmed == "" && !inFence {
+			continue
+		}
+		text := trimmed
+		if inFence {
+			text = line
+		}
+		if len(items) == 0 {
+			items = append(items, trimmed)
+			continue
+		}
+		items[len(items)-1] += "\n" + text
+	}
+	for _, item := range items {
+		if item == "" || strings.EqualFold(strings.TrimSuffix(item, "."), "none") {
+			continue
+		}
+		out.Remaining = append(out.Remaining, item)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		panic(err)
+	}
+	return raw
 }
 
 func (e *Engine) cmdWorkflowBegin(ctx context.Context, args string) error {

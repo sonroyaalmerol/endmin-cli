@@ -12,7 +12,7 @@ import (
 type rule func(args []string) error
 
 // propose is what a model can do instead, where it has a tool for changes.
-const propose = "; propose it as a step of change_plan instead"
+const propose = "; a change goes through ops_exec with why and check"
 
 const (
 	outputFlag     = "--output"

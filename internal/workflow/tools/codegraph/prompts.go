@@ -1,7 +1,9 @@
 package codegraph
 
-import "github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+import "github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 
 func init() {
-	prompt.Tools(Names()...)
+	for _, spec := range Specs() {
+		adapter.Register(spec)
+	}
 }

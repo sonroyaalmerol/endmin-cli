@@ -33,28 +33,30 @@ const (
 	minMaxLines = 10
 )
 
+var querySpec = adapter.Register(adapter.ToolSpec{
+	Name:          Name,
+	ExecutionMode: adapter.ExecutionParallel,
+	Label:         "Query JSON or YAML",
+	Description: "Run a jq expression over JSON or single or multi-document YAML on the harness side, so the target needs no jq or yq. " +
+		"Give exactly one source: input text, a file path on a target, or a read-only command on a target whose output is queried. " +
+		"Without slurp the query runs once per document; with slurp all documents form one array. Raw prints strings without quotes. Output is JSON by default or YAML when output is yaml; pretty indents JSON output.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{` +
+		`"query":{"type":"string","description":"jq expression, such as .items[].metadata.name"},` +
+		`"format":{"type":"string","enum":["auto","json","yaml"],"description":"Input format; default auto"},` +
+		`"output":{"type":"string","enum":["json","yaml"],"description":"Output format; default json"},` +
+		`"input":{"type":"string","description":"JSON or YAML text to query"},` +
+		target.DefaultSchema + `,` +
+		`"path":{"type":"string","description":"File on the target to read"},` +
+		`"command":{"type":"string","description":"Read-only command on the target whose output is queried"},` +
+		`"raw":{"type":"boolean","description":"Print strings without quotes"},` +
+		`"pretty":{"type":"boolean","description":"Indent JSON output"},` +
+		`"slurp":{"type":"boolean","description":"Read all documents as one array"},` +
+		`"max_lines":{"type":"integer","minimum":` + strconv.Itoa(minMaxLines) + `,"maximum":` + strconv.Itoa(toolkit.MaxLinesCeiling) + `,"description":"Output lines kept, default ` + strconv.Itoa(toolkit.DefaultMaxLines) + `"}}}`),
+})
+
 func Tool(runner target.Runner) toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:          Name,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         "Query JSON or YAML",
-			Description: "Run a jq expression over JSON or single or multi-document YAML on the harness side, so the target needs no jq or yq. " +
-				"Give exactly one source: input text, a file path on a target, or a read-only command on a target whose output is queried. " +
-				"Without slurp the query runs once per document; with slurp all documents form one array. Raw prints strings without quotes. Output is JSON by default or YAML when output is yaml; pretty indents JSON output.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{` +
-				`"query":{"type":"string","description":"jq expression, such as .items[].metadata.name"},` +
-				`"format":{"type":"string","enum":["auto","json","yaml"],"description":"Input format; default auto"},` +
-				`"output":{"type":"string","enum":["json","yaml"],"description":"Output format; default json"},` +
-				`"input":{"type":"string","description":"JSON or YAML text to query"},` +
-				target.DefaultSchema + `,` +
-				`"path":{"type":"string","description":"File on the target to read"},` +
-				`"command":{"type":"string","description":"Read-only command on the target whose output is queried"},` +
-				`"raw":{"type":"boolean","description":"Print strings without quotes"},` +
-				`"pretty":{"type":"boolean","description":"Indent JSON output"},` +
-				`"slurp":{"type":"boolean","description":"Read all documents as one array"},` +
-				`"max_lines":{"type":"integer","minimum":` + strconv.Itoa(minMaxLines) + `,"maximum":` + strconv.Itoa(toolkit.MaxLinesCeiling) + `,"description":"Output lines kept, default ` + strconv.Itoa(toolkit.DefaultMaxLines) + `"}}}`),
-		},
+		Spec: querySpec,
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var args struct {
 				Query    string `json:"query"`

@@ -15,7 +15,7 @@ func toolKind(name string) string {
 		return acp.ToolKindSearch
 	case "edit", "write", "apply_patch":
 		return acp.ToolKindEdit
-	case "bash":
+	case "run_program":
 		return acp.ToolKindExecute
 	case "web_fetch":
 		return acp.ToolKindFetch

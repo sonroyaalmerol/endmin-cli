@@ -25,18 +25,18 @@ func TestWorkerUsesProviderRetentionUnlessOverridden(t *testing.T) {
 	}
 }
 
-func TestWorkerShellProtectsAgentSettings(t *testing.T) {
+func TestWorkerProgramsProtectAgentSettings(t *testing.T) {
 	l := Loop{Workspace: t.TempDir(), AgentDir: t.TempDir(), Client: &llm.Client{}, Stage: spec.StageImplement}
 	_, tools, _, err := l.prepare()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.background.Close()
-	args, err := json.Marshal(bashArgs{Command: "strings '" + filepath.Join(l.AgentDir, "settings.db") + "'"})
+	args, err := json.Marshal(programArgs{Argv: []string{"strings", filepath.Join(l.AgentDir, "settings.db")}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tools[BashToolName].Run(t.Context(), args); err == nil || !strings.Contains(err.Error(), "settings database") {
+	if _, err := tools[RunProgramToolName].Run(t.Context(), args); err == nil || !strings.Contains(err.Error(), "settings database") {
 		t.Fatalf("guard = %v", err)
 	}
 }

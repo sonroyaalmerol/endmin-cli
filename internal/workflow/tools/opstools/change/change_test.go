@@ -1,8 +1,7 @@
-package changeplan_test
+package change_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,7 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit/targets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/change"
 )
 
 // approver answers each question with the next choice and records it.
@@ -26,14 +25,16 @@ type approver struct {
 	choices   []string
 	questions []string
 	options   [][]string
+	levels    []risk.Level
 	headless  bool
 }
 
 func (a *approver) HasUI() bool { return !a.headless }
 
-func (a *approver) Select(_ context.Context, title string, options []string) (string, bool) {
+func (a *approver) Select(ctx context.Context, title string, options []string) (string, bool) {
 	a.questions = append(a.questions, title)
 	a.options = append(a.options, options)
+	a.levels = append(a.levels, risk.Of(ctx))
 	if len(a.choices) == 0 {
 		return "", false
 	}
@@ -43,13 +44,9 @@ func (a *approver) Select(_ context.Context, title string, options []string) (st
 }
 
 const (
-	stepByStep = "Approve each step as it comes"
-	apply      = "Apply every step"
-	reject     = "Don't apply it"
-	runStep    = "Run this step"
-	runRest    = "Run this and the remaining steps"
-	stop       = "Stop here"
-	rollback   = "Roll back"
+	apply    = "Apply it"
+	reject   = "Don't apply it"
+	rollback = "Roll back"
 )
 
 // failing answers every command with success except those containing one of
@@ -65,105 +62,95 @@ func failing(texts ...string) func(string) adapter.Result {
 	}
 }
 
-func run(t *testing.T, deps changeplan.Deps, plan changeplan.Plan) adapter.ToolResult {
+func run(t *testing.T, deps change.Deps, c change.Change) adapter.ToolResult {
 	t.Helper()
-	params, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := changeplan.Tool(deps).Run(t.Context(), params, nil)
+	result, err := change.New(deps).Apply(t.Context(), c, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return result
 }
 
-func threeSteps() changeplan.Plan {
-	return changeplan.Plan{Title: "Move nginx to the new config", Steps: []changeplan.Step{
-		{Why: "install config", Run: "cp new.conf /etc/nginx/nginx.conf", Check: "nginx -t", Rollback: "cp old.conf /etc/nginx/nginx.conf"},
-		{Why: "reload", Run: "systemctl reload nginx", Check: "systemctl is-active nginx", Rollback: "systemctl restart nginx"},
-		{Why: "warm cache", Run: "curl -fsS localhost/warm", Check: "curl -fsS localhost/health"},
-	}}
+func reload() change.Change {
+	return change.Change{Why: "reload", Command: "systemctl reload nginx", Check: "systemctl is-active nginx", Rollback: "systemctl restart nginx"}
 }
 
-func TestAnApprovedPlanRunsEveryStepAndItsCheckInOrder(t *testing.T) {
+func over(host *targets.Host, ui change.Approver) change.Deps {
+	return change.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}
+}
+
+func TestAnApprovedChangeRunsItsCommandThenItsCheck(t *testing.T) {
 	host := &targets.Host{Respond: failing()}
 	ui := &approver{choices: []string{apply}}
-	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
-	if result.IsError || !strings.Contains(result.Text, "Applied 3 of 3") {
-		t.Fatalf("result = %+v", result)
+	result := run(t, over(host, ui), reload())
+	if result.IsError || !strings.Contains(result.Text, "was applied and passed its check") {
+		t.Fatalf("result = %+v, want the change applied", result)
 	}
 	var order []string
 	for _, c := range host.Commands() {
-		for _, command := range []string{"cp new.conf", "nginx -t", "systemctl reload", "is-active", "localhost/warm", "localhost/health"} {
+		for _, command := range []string{"systemctl reload", "is-active", "systemctl restart"} {
 			if strings.Contains(c.Script(), command) {
 				order = append(order, command)
 			}
 		}
 	}
-	if want := []string{"cp new.conf", "nginx -t", "systemctl reload", "is-active", "localhost/warm", "localhost/health"}; !slices.Equal(order, want) {
+	if want := []string{"systemctl reload", "is-active"}; !slices.Equal(order, want) {
 		t.Fatalf("ran %v, want %v", order, want)
 	}
-	if len(ui.questions) != 1 || !strings.Contains(ui.questions[0], "rollback: none") || !strings.Contains(ui.questions[0], "check:    nginx -t") {
-		t.Fatalf("the user was shown %q", ui.questions)
+	if len(ui.questions) != 1 || !strings.Contains(ui.questions[0], "rollback: systemctl restart nginx") || !strings.Contains(ui.questions[0], "check:    systemctl is-active nginx") {
+		t.Fatalf("the user was shown %q, want one question with the check and rollback", ui.questions)
 	}
 }
 
-func TestARejectedPlanChangesNothing(t *testing.T) {
+func TestARejectedChangeRunsNothing(t *testing.T) {
 	host := &targets.Host{Respond: failing()}
-	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: &approver{choices: []string{reject}}}, threeSteps())
+	result := run(t, over(host, &approver{choices: []string{reject}}), reload())
 	if len(host.Commands()) != 0 || !strings.Contains(result.Text, "did not approve") {
-		t.Fatalf("ran %d commands, result %q", len(host.Commands()), result.Text)
+		t.Fatalf("ran %d commands, result %q, want nothing run", len(host.Commands()), result.Text)
 	}
 }
 
-func TestAFailedCheckStopsThePlanAndRollsBackNewestFirst(t *testing.T) {
+func TestAFailedCheckRollsTheChangeBackWhenTheUserAgrees(t *testing.T) {
 	host := &targets.Host{Respond: failing("is-active")}
 	ui := &approver{choices: []string{apply, rollback}}
-	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
-	if !result.IsError || !strings.Contains(result.Text, "2. reload: FAILED at check, rolled back") || !strings.Contains(result.Text, "3. warm cache: not run") {
-		t.Fatalf("report:\n%s", result.Text)
+	result := run(t, over(host, ui), reload())
+	if !result.IsError || !strings.Contains(result.Text, "FAILED at check, rolled back") || !host.Ran("systemctl restart nginx") {
+		t.Fatalf("report %q, want the rollback run after the failed check", result.Text)
 	}
-	if host.Ran("localhost/warm") {
-		t.Fatal("the step after the failure ran")
-	}
-	var rollbacks []string
-	for _, c := range host.Commands() {
-		switch {
-		case strings.Contains(c.Script(), "systemctl restart nginx"):
-			rollbacks = append(rollbacks, "step 2")
-		case strings.Contains(c.Script(), "cp old.conf"):
-			rollbacks = append(rollbacks, "step 1")
-		}
-	}
-	if !slices.Equal(rollbacks, []string{"step 2", "step 1"}) {
-		t.Fatalf("rollbacks ran %v, want step 2 then step 1", rollbacks)
-	}
-	if len(ui.questions) != 2 || !strings.Contains(ui.questions[1], "Step 2 (reload) failed its check") {
-		t.Fatalf("questions = %q", ui.questions)
+	if len(ui.questions) != 2 || !strings.Contains(ui.questions[1], "\"reload\" failed its check") {
+		t.Fatalf("questions = %q, want a rollback question", ui.questions)
 	}
 }
 
-func TestPlansAreRefusedBeforeTheUserSeesThem(t *testing.T) {
-	missingCheck := threeSteps()
-	missingCheck.Steps[1].Check = ""
-	risky := changeplan.Plan{Title: "clean up", Steps: []changeplan.Step{{Why: "free space", Run: "rm -rf /var/lib/docker", Check: "df -h"}}}
+func TestAFailedChangeStaysWhenTheUserDeclinesTheRollback(t *testing.T) {
+	host := &targets.Host{Respond: failing("is-active")}
+	result := run(t, over(host, &approver{choices: []string{apply, "Leave things as they are"}}), reload())
+	if host.Ran("systemctl restart nginx") || !strings.Contains(result.Text, "chose not to roll back") {
+		t.Fatalf("report %q, want no rollback", result.Text)
+	}
+}
+
+func TestChangesAreRefusedBeforeTheUserSeesThem(t *testing.T) {
+	noWhy, noCheck := reload(), reload()
+	noWhy.Why, noCheck.Check = "", ""
+	risky := change.Change{Why: "free space", Command: "rm -rf /var/lib/docker", Check: "df -h"}
 	consulted := func(_ remote.Target, _ remote.Dialect, program string) bool { return program != "systemctl" }
 	for _, tc := range []struct {
-		name string
-		deps changeplan.Deps
-		plan changeplan.Plan
-		want string
+		name   string
+		deps   change.Deps
+		change change.Change
+		want   string
 	}{
-		{"missing check", changeplan.Deps{}, missingCheck, "step 2 needs both run and check"},
-		{"unread manual", changeplan.Deps{Consulted: consulted}, threeSteps(), "read the manual of systemctl on local"},
-		{"worker gate", changeplan.Deps{Gate: changeplan.WorkerGate}, risky, "too risky for a worker"},
+		{"missing why", change.Deps{}, noWhy, "a change needs why, command and check"},
+		{"missing check", change.Deps{}, noCheck, "a change needs why, command and check"},
+		{"unread manual", change.Deps{Consulted: consulted}, reload(), "read the manual of systemctl on local"},
+		{"worker gate", change.Deps{Gate: change.WorkerGate}, risky, "too risky for a worker"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host := &targets.Host{Respond: failing()}
 			ui := &approver{choices: []string{apply}}
 			tc.deps.Exec, tc.deps.Approver = targets.Executor(host, targets.NewVault(nil)), ui
-			result := run(t, tc.deps, tc.plan)
+			result := run(t, tc.deps, tc.change)
 			if !result.IsError || !strings.Contains(result.Text, tc.want) {
 				t.Fatalf("result = %q, want it to contain %q", result.Text, tc.want)
 			}
@@ -182,24 +169,23 @@ func TestRisksCatchTheOperationsAWorkerMustHandUp(t *testing.T) {
 		"docker volume rm data", "zfs destroy tank/x", "aws ec2 terminate-instances --instance-ids i-1",
 		"Remove-Item C:\\data -Recurse -Force", "Restart-Computer",
 	} {
-		plan := changeplan.Plan{Steps: []changeplan.Step{{Run: command}}}
-		if len(changeplan.Risks(plan)) == 0 {
+		if len(change.Risks(change.Change{Command: command})) == 0 {
 			t.Errorf("Risks(%q) found nothing", command)
 		}
 	}
 	for _, command := range []string{"systemctl restart nginx", "kubectl rollout restart deploy/api", "apt-get install -y jq", "rm /tmp/old.log", "kubectl delete pod api-0"} {
-		if risks := changeplan.Risks(changeplan.Plan{Steps: []changeplan.Step{{Run: command}}}); len(risks) > 0 {
+		if risks := change.Risks(change.Change{Command: command}); len(risks) > 0 {
 			t.Errorf("Risks(%q) = %v, want it routine", command, risks)
 		}
 	}
 }
 
 func TestRisksAndLevelIncludeCheckCommands(t *testing.T) {
-	plan := changeplan.Plan{Steps: []changeplan.Step{{Run: "echo ok", Check: "rm -rf /srv/data"}}}
-	if risks := changeplan.Risks(plan); len(risks) == 0 {
+	c := change.Change{Command: "echo ok", Check: "rm -rf /srv/data"}
+	if risks := change.Risks(c); len(risks) == 0 {
 		t.Fatal("a destructive check command was not reported as a risk")
 	}
-	if level := changeplan.Level(plan); level != risk.Extreme {
+	if level := change.Level(c); level != risk.Extreme {
 		t.Fatalf("level = %v, want extreme because the check is destructive", level)
 	}
 }
@@ -208,9 +194,9 @@ func TestTheAuditLogKeepsPlaceholdersNotSecrets(t *testing.T) {
 	dir := t.TempDir()
 	host := &targets.Host{Respond: func(script string) adapter.Result { return adapter.Result{Stdout: "token was hunter2-xyz"} }}
 	vault := targets.NewVault(map[string]string{"api": "hunter2-xyz"})
-	plan := changeplan.Plan{Title: "rotate", Steps: []changeplan.Step{{Why: "set token", Run: "set-token {{secret:api}}", Check: "check-token"}}}
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	run(t, changeplan.Deps{Exec: targets.Executor(host, vault), Approver: &approver{choices: []string{"Apply it"}}, AuditDir: dir, Now: func() time.Time { return now }}, plan)
+	run(t, change.Deps{Exec: targets.Executor(host, vault), Approver: &approver{choices: []string{apply}}, AuditDir: dir, Now: func() time.Time { return now }},
+		change.Change{Why: "set token", Command: "set-token {{secret:api}}", Check: "check-token"})
 	log, err := os.ReadFile(filepath.Join(dir, "2026-12-15.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -224,15 +210,16 @@ func TestAuditHistoryRecoversAnInterruptedPlanNewestFirst(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	host := &targets.Host{Respond: failing("kubectl rollout status")}
-	plan := changeplan.Plan{Title: "restart api", Steps: []changeplan.Step{{Why: "restart", Run: "systemctl restart api", Check: "kubectl rollout status deploy/api"}}}
-	run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: &approver{choices: []string{"Apply it"}}, AuditDir: dir, Now: func() time.Time { return now }}, plan)
+	deps := over(host, &approver{choices: []string{apply}})
+	deps.AuditDir, deps.Now = dir, func() time.Time { return now }
+	run(t, deps, change.Change{Why: "restart api", Command: "systemctl restart api", Check: "kubectl rollout status deploy/api"})
 	interrupted := `{"time":"2026-12-23T09:00:00Z","plan":"upgrade kernel","phase":"approved"}` + "\n" +
 		`{"time":"2026-12-23T09:00:01Z","plan":"upgrade kernel","step":1,"phase":"run","target":"local","command":"apt-get install -y linux-image","code":0}` + "\n" +
 		`{"time":"2026-12-23T09:05:00Z","plan":"rejected idea","phase":"rejected"}` + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "2026-12-23.jsonl"), []byte(interrupted), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	history := changeplan.AuditHistory(dir, 10)
+	history := change.AuditHistory(dir, 10)
 	newest := strings.Index(history, `"upgrade kernel"`)
 	older := strings.Index(history, `"restart api"`)
 	if newest < 0 || older < 0 || newest > older {
@@ -258,14 +245,14 @@ func TestAuditHistoryKeepsOnlyTheMostRecentPlans(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	history := changeplan.AuditHistory(dir, 2)
+	history := change.AuditHistory(dir, 2)
 	if strings.Contains(history, `"first"`) || !strings.Contains(history, `"second"`) || !strings.Contains(history, `"third"`) {
 		t.Fatalf("history with max 2 = %q", history)
 	}
 	if strings.Index(history, `"third"`) > strings.Index(history, `"second"`) {
 		t.Fatalf("history is not newest first: %q", history)
 	}
-	all := changeplan.AuditHistory(dir, 10)
+	all := change.AuditHistory(dir, 10)
 	if !strings.Contains(all, `"first"`) || !strings.Contains(all, `"second"`) || !strings.Contains(all, `"third"`) {
 		t.Fatalf("history with max 10 = %q", all)
 	}
@@ -279,7 +266,7 @@ func TestAuditHistoryAttachesInterleavedRecordsToTheirPlan(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	history := changeplan.AuditHistory(dir, 10)
+	history := change.AuditHistory(dir, 10)
 	sections := strings.Split(history, "\n\n")
 	if len(sections) != 2 || !strings.Contains(sections[0], `"plan b"`) || !strings.Contains(sections[1], `"plan a"`) {
 		t.Fatalf("history is not newest first per plan:\n%s", history)
@@ -302,7 +289,7 @@ func TestAuditHistoryKeepsAPlanThatCrossesMidnightTogether(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(newer), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	history := changeplan.AuditHistory(dir, 10)
+	history := change.AuditHistory(dir, 10)
 	if !strings.Contains(history, "1. local: run ok, check not recorded") {
 		t.Fatalf("the run after midnight was lost:\n%s", history)
 	}
@@ -315,7 +302,7 @@ func TestAuditHistoryReportsAStepWithOnlyABeforeRecordAsRunNotRecorded(t *testin
 	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	history := changeplan.AuditHistory(dir, 10)
+	history := change.AuditHistory(dir, 10)
 	if !strings.Contains(history, "1. local: run not recorded") || strings.Contains(history, "1. local: not run") {
 		t.Fatalf("a before-only step was reported as not run:\n%s", history)
 	}
@@ -328,87 +315,31 @@ func TestAuditHistoryReportsAStartedOnlyStepAsInterrupted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "2026-12-22.jsonl"), []byte(log), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	history := changeplan.AuditHistory(dir, 10)
+	history := change.AuditHistory(dir, 10)
 	if !strings.Contains(history, "1. local: interrupted before it finished; check the live state before going on") || strings.Contains(history, "run not recorded") {
 		t.Fatalf("a started-only step was not reported as interrupted:\n%s", history)
 	}
 }
 
-func TestPlansNeedSomeoneToApprove(t *testing.T) {
+func TestChangesNeedSomeoneToApprove(t *testing.T) {
 	host := &targets.Host{Respond: failing()}
-	for _, ui := range []changeplan.Approver{nil, &approver{choices: []string{apply}, headless: true}} {
-		result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
+	for _, ui := range []change.Approver{nil, &approver{choices: []string{apply}, headless: true}} {
+		result := run(t, over(host, ui), reload())
 		if !result.IsError || len(host.Commands()) != 0 {
-			t.Fatalf("result %q after %d commands", result.Text, len(host.Commands()))
+			t.Fatalf("result %q after %d commands, want a refusal", result.Text, len(host.Commands()))
 		}
 	}
 }
 
-func TestByDefaultTheUserApprovesEveryStepBeforeItRuns(t *testing.T) {
+func TestASaferWayRunsNothingAndKeepsTheModelLooking(t *testing.T) {
 	host := &targets.Host{Respond: failing()}
-	ui := &approver{choices: []string{stepByStep, runStep, runRest}}
-	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
-	if result.IsError || !strings.Contains(result.Text, "Applied 3 of 3") {
-		t.Fatalf("result:\n%s", result.Text)
-	}
-	if !slices.Equal(ui.options[0], []string{stepByStep, apply, reject, risk.Safer}) {
-		t.Fatalf("the plan offered %v", ui.options[0])
-	}
-	// The plan, step 1, and step 2, whose answer approved the rest.
-	if len(ui.questions) != 3 || !strings.Contains(ui.questions[1], "Run step 1 of 3") || !strings.Contains(ui.questions[2], "run:      systemctl reload nginx") {
-		t.Fatalf("questions = %q", ui.questions)
+	result := run(t, over(host, &approver{choices: []string{risk.Safer}}), reload())
+	if len(host.Commands()) != 0 || !strings.Contains(result.Text, risk.SaferWay) {
+		t.Fatalf("ran %v and said %q, want nothing run", host.Commands(), result.Text)
 	}
 }
 
-func TestTheUserCanStopAPlanBetweenSteps(t *testing.T) {
-	host := &targets.Host{Respond: failing()}
-	ui := &approver{choices: []string{stepByStep, runStep, stop}}
-	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
-	if !strings.Contains(result.Text, "Applied 1 of 3") || !strings.Contains(result.Text, "stopped the plan before step 2") {
-		t.Fatalf("result:\n%s", result.Text)
-	}
-	if host.Ran("systemctl reload") || !host.Ran("cp new.conf") {
-		t.Fatalf("ran %v", host.Commands())
-	}
-	stopFirst := &approver{choices: []string{stepByStep, stop}}
-	host = &targets.Host{Respond: failing()}
-	result = run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: stopFirst}, threeSteps())
-	if len(host.Commands()) != 0 || !strings.Contains(result.Text, "Applied 0 of 3") {
-		t.Fatalf("stopping before step 1 ran %d commands: %s", len(host.Commands()), result.Text)
-	}
-}
-
-func TestASaferWayStopsThePlanAndKeepsTheModelLooking(t *testing.T) {
-	for _, choices := range [][]string{{risk.Safer}, {stepByStep, risk.Safer}} {
-		host := &targets.Host{Respond: failing()}
-		result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: &approver{choices: choices}}, threeSteps())
-		if len(host.Commands()) != 0 || !strings.Contains(result.Text, risk.SaferWay) {
-			t.Errorf("%q ran %v and said:\n%s", choices, host.Commands(), result.Text)
-		}
-	}
-}
-
-func TestWholePlanApprovalAsksOnce(t *testing.T) {
-	host := &targets.Host{Respond: failing()}
-	ui := &approver{choices: []string{apply}}
-	run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui, Approval: changeplan.ApprovePlan}, threeSteps())
-	if len(ui.questions) != 1 || !slices.Equal(ui.options[0], []string{apply, reject, risk.Safer}) {
-		t.Fatalf("asked %d times with %v", len(ui.questions), ui.options)
-	}
-}
-
-func TestAOneStepPlanAsksOnce(t *testing.T) {
-	host := &targets.Host{Respond: failing()}
-	ui := &approver{choices: []string{"Apply it"}}
-	plan := threeSteps()
-	plan.Steps = plan.Steps[:1]
-	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, plan)
-	if len(ui.questions) != 1 || !strings.Contains(result.Text, "Applied 1 of 1") {
-		t.Fatalf("asked %d times; result:\n%s", len(ui.questions), result.Text)
-	}
-}
-
-func TestAFailedStepGetsItsFilesBackFromTheBackup(t *testing.T) {
+func TestAFailedChangeGetsItsFilesBackFromTheBackup(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "app.conf")
 	if err := os.WriteFile(conf, []byte("port=80\n"), 0o600); err != nil {
@@ -428,12 +359,10 @@ func TestAFailedStepGetsItsFilesBackFromTheBackup(t *testing.T) {
 	}}
 	vault := targets.NewVault(nil)
 	exec := targets.Executor(host, vault)
-	ui := &approver{choices: []string{"Apply it", rollback}}
+	ui := &approver{choices: []string{apply, rollback}}
 	keeper := backups.NewKeeper(backups.Deps{Exec: exec, Vault: vault, Approver: ui, Default: filepath.Join(t.TempDir(), "backups")})
-	plan := changeplan.Plan{Title: "Move the app to port 81", Steps: []changeplan.Step{
-		{Why: "set the port", Run: "sed -i s/80/81/ '" + filepath.ToSlash(conf) + "'", Check: "grep -q 81 '" + filepath.ToSlash(conf) + "'"},
-	}}
-	result := run(t, changeplan.Deps{Exec: exec, Approver: ui, Keeper: keeper}, plan)
+	c := change.Change{Why: "set the port", Command: "sed -i s/80/81/ '" + filepath.ToSlash(conf) + "'", Check: "grep -q 81 '" + filepath.ToSlash(conf) + "'"}
+	result := run(t, change.Deps{Exec: exec, Approver: ui, Keeper: keeper}, c)
 	if !result.IsError || !strings.Contains(result.Text, "files put back from the backup") || !strings.Contains(result.Text, "keeps "+filepath.ToSlash(conf)) {
 		t.Fatalf("result = %s", result.Text)
 	}
@@ -441,7 +370,7 @@ func TestAFailedStepGetsItsFilesBackFromTheBackup(t *testing.T) {
 		t.Fatalf("the rollback question = %s", ui.questions[1])
 	}
 	if got, err := os.ReadFile(conf); err != nil || string(got) != "port=80\n" {
-		t.Fatalf("app.conf = %q, %v; want it as it was before the step", got, err)
+		t.Fatalf("app.conf = %q, %v; want it as it was before the change", got, err)
 	}
 }
 
@@ -475,8 +404,8 @@ func TestManualExceptionIsLocalAndSpecificToEachExecutable(t *testing.T) {
 			executor := targets.Executor(host, targets.NewVault(nil))
 			executor.LocalDir = root
 			ui := &approver{choices: []string{reject}}
-			deps := changeplan.Deps{Exec: executor, Approver: ui, Consulted: func(remote.Target, remote.Dialect, string) bool { return false }}
-			result := run(t, deps, changeplan.Plan{Title: "Check program", Steps: []changeplan.Step{{Target: tc.target, Run: tc.cmd, Check: "true"}}})
+			deps := change.Deps{Exec: executor, Approver: ui, Consulted: func(remote.Target, remote.Dialect, string) bool { return false }}
+			result := run(t, deps, change.Change{Why: "check program", Target: tc.target, Command: tc.cmd, Check: "true"})
 			if (len(ui.questions) > 0) != tc.allowed || !tc.allowed && !strings.Contains(result.Text, "manual") {
 				t.Fatalf("questions %v, result %+v", ui.questions, result)
 			}
@@ -492,17 +421,17 @@ func TestApprovedWorkspaceExecutableRunsWithoutInstallation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "retryctl"), []byte("#!/bin/sh\nprintf ok > result\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	ui := &approver{choices: []string{"Apply it"}}
+	ui := &approver{choices: []string{apply}}
 	executor := &remote.Executor{Runner: execrun.Runner{}, LocalDir: dir, Vault: targets.NewVault(nil)}
-	deps := changeplan.Deps{Exec: executor, Approver: ui, Consulted: func(remote.Target, remote.Dialect, string) bool { return false }}
-	result := run(t, deps, changeplan.Plan{Title: "Run local program", Steps: []changeplan.Step{{Run: "./retryctl", Check: "test -s result"}}})
+	deps := change.Deps{Exec: executor, Approver: ui, Consulted: func(remote.Target, remote.Dialect, string) bool { return false }}
+	result := run(t, deps, change.Change{Why: "run local program", Command: "./retryctl", Check: "test -s result"})
 	data, err := os.ReadFile(filepath.Join(dir, "result"))
 	if result.IsError || len(ui.questions) != 1 || err != nil || string(data) != "ok" {
-		t.Fatalf("plan %+v, file %q, error %v", result, data, err)
+		t.Fatalf("result %+v, file %q, error %v", result, data, err)
 	}
 }
 
-func TestCancellationDuringBackupLeavesAReportWithoutAnotherQuestion(t *testing.T) {
+func TestCancellationDuringBackupRunsNothingAndAsksNothingMore(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	host := &targets.Host{Respond: failing()}
@@ -511,47 +440,29 @@ func TestCancellationDuringBackupLeavesAReportWithoutAnotherQuestion(t *testing.
 	ui := &approver{choices: []string{apply}}
 	keeper := backups.NewKeeper(backups.Deps{Exec: exec, Vault: vault, Approver: ui, Default: t.TempDir()})
 	var report string
-	tool := changeplan.Tool(changeplan.Deps{Exec: exec, Approver: ui, Keeper: keeper, Applied: func(text string) { report = text }})
-	plan := threeSteps()
-	plan.Steps[0].Run = "mkdir -p '" + filepath.ToSlash(t.TempDir()) + "'"
-	params, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var updates []string
-	_, err = tool.Run(ctx, params, func(text string) {
-		updates = append(updates, text)
-		if strings.Contains(text, "Step 2 of 3 · local · Preparing backup") {
+	applier := change.New(change.Deps{Exec: exec, Approver: ui, Keeper: keeper, Applied: func(text string) { report = text }})
+	c := change.Change{Why: "make the folder", Command: "mkdir -p '" + filepath.ToSlash(t.TempDir()) + "'", Check: "true"}
+	_, err := applier.Apply(ctx, c, func(text string) {
+		if strings.Contains(text, "Preparing backup") {
 			cancel()
 		}
 	})
-	if err != nil || !strings.Contains(report, "Cancelled before step 2") || !strings.Contains(report, "Applied 1 of 3") || len(ui.questions) != 1 || host.Ran("systemctl reload") {
-		t.Fatalf("updates %q, questions %q, report %q, error %v", updates, ui.questions, report, err)
-	}
-	for _, phase := range []string{"Running", "Checking"} {
-		if !strings.Contains(strings.Join(updates, "\n"), "Step 1 of 3 · local · "+phase) {
-			t.Fatalf("updates %q", updates)
-		}
+	if err != nil || !strings.Contains(report, "Cancelled before the command ran") || len(ui.questions) != 1 || host.Ran("mkdir") {
+		t.Fatalf("questions %q, report %q, error %v", ui.questions, report, err)
 	}
 }
 
-func TestCancellationDuringARunReportsAnInterruptedStep(t *testing.T) {
+func TestCancellationDuringARunReportsItInterrupted(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	host := &targets.Host{Respond: func(script string) adapter.Result {
-		if strings.Contains(script, "systemctl restart api") {
+		if strings.Contains(script, "systemctl reload") {
 			cancel()
 			return adapter.Result{Code: 1, Stderr: "killed"}
 		}
 		return adapter.Result{Stdout: "ok"}
 	}}
-	ui := &approver{choices: []string{"Apply it"}}
-	plan := changeplan.Plan{Title: "restart api", Steps: []changeplan.Step{{Why: "restart", Run: "systemctl restart api", Check: "systemctl is-active api"}}}
-	params, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := changeplan.Tool(changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}).Run(ctx, params, nil)
+	result, err := change.New(over(host, &approver{choices: []string{apply}})).Apply(ctx, reload(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,9 +472,8 @@ func TestCancellationDuringARunReportsAnInterruptedStep(t *testing.T) {
 }
 
 func TestFailedRollbackDoesNotReportSuccess(t *testing.T) {
-	host := &targets.Host{Respond: failing("nginx -t", "cp old.conf")}
-	ui := &approver{choices: []string{apply, rollback}}
-	result := run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui}, threeSteps())
+	host := &targets.Host{Respond: failing("is-active", "systemctl restart")}
+	result := run(t, over(host, &approver{choices: []string{apply, rollback}}), reload())
 	if !strings.Contains(result.Text, "Rollback incomplete") || strings.Contains(result.Text, "Rolled back at") {
 		t.Fatal(result.Text)
 	}
@@ -572,12 +482,40 @@ func TestFailedRollbackDoesNotReportSuccess(t *testing.T) {
 func TestApprovalShowsBackupScopeAndPreservesCommandLines(t *testing.T) {
 	host := &targets.Host{Respond: failing()}
 	ui := &approver{choices: []string{reject}}
-	plan := threeSteps()
-	plan.Steps[0].Run = "set -eu\n# restrict access\nchmod 700 /srv/state\nchmod -R 700 /srv/cache"
-	run(t, changeplan.Deps{Exec: targets.Executor(host, targets.NewVault(nil)), Approver: ui, Keeper: &backups.Keeper{}}, plan)
+	deps := over(host, ui)
+	deps.Keeper = &backups.Keeper{}
+	run(t, deps, change.Change{Why: "restrict access", Command: "set -eu\n# restrict access\nchmod 700 /srv/state\nchmod -R 700 /srv/cache", Check: "true"})
 	for _, want := range []string{"# restrict access\n", "/srv/state (folders: mode and owner only)", "/srv/cache (includes folder contents)"} {
 		if len(ui.questions) != 1 || !strings.Contains(ui.questions[0], want) {
 			t.Fatalf("missing %q in %q", want, ui.questions)
 		}
+	}
+}
+
+func TestApprovalOfAnOrdinaryChangeIsAskedAtHighRisk(t *testing.T) {
+	ui := &approver{choices: []string{reject}}
+	run(t, over(&targets.Host{}, ui), reload())
+	if want := []risk.Level{risk.High}; !slices.Equal(ui.levels, want) {
+		t.Fatalf("asked at %v, want %v for a service reload", ui.levels, want)
+	}
+}
+
+func TestApprovalOfADestructiveChangeIsAskedAtExtremeRisk(t *testing.T) {
+	ui := &approver{choices: []string{reject}}
+	run(t, over(&targets.Host{}, ui), change.Change{Why: "restart the host", Command: "reboot", Check: "uptime"})
+	if want := []risk.Level{risk.Extreme}; !slices.Equal(ui.levels, want) {
+		t.Fatalf("asked at %v, want %v for a reboot", ui.levels, want)
+	}
+}
+
+func TestAGatedApplierHoldsBackAfterAChangeThatFailedOnTheUngatedOne(t *testing.T) {
+	host := &targets.Host{Respond: failing("is-active")}
+	applier := change.New(over(host, &approver{choices: []string{apply, "Leave things as they are", apply}}))
+	if _, err := applier.Apply(t.Context(), reload(), nil); err != nil {
+		t.Fatal(err)
+	}
+	result, err := applier.Gated(change.WorkerGate).Apply(t.Context(), reload(), nil)
+	if err != nil || !strings.Contains(result.Text, "after_failure") {
+		t.Fatalf("result = %+v, %v, want the gated applier to share the failure", result, err)
 	}
 }

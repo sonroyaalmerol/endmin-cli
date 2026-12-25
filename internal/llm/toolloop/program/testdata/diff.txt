@@ -1,0 +1,21 @@
+before, _, err := run(os.Args[1], "parity-helper", "noisy", "old.txt")
+if err != nil {
+	panic(err)
+}
+after, _, err := run(os.Args[1], "parity-helper", "noisy", "new.txt")
+if err != nil {
+	panic(err)
+}
+left, right := strings.Split(before, "\n"), strings.Split(after, "\n")
+for i := range max(len(left), len(right)) {
+	var was, now string
+	if i < len(left) {
+		was = left[i]
+	}
+	if i < len(right) {
+		now = right[i]
+	}
+	if was != now {
+		fmt.Printf("line %d: %q != %q\n", i+1, was, now)
+	}
+}

@@ -117,7 +117,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 		Cwd:          h.opts.Cwd,
 		AddDirs:      h.sessionDirs(),
 		McpServers:   []acp.McpServer{h.bridge.StageServer(toolStage)},
-		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), bridgeGuidance.Text(), h.guide.Lead(h.leadRole()), prompt.Content(h.conversationFor()), carried), nil),
+		SystemPrompt: h.withMemory(prompt.Join(h.driver.SystemPrompt(), h.toolInstructions(toolStage), bridgeGuidance.Text(), h.guide.Lead(h.leadRole()), prompt.Content(h.conversationFor()), carried), nil),
 		Mode:         ModeDefault,
 		Effort:       h.sess.desiredEffort(),
 	}

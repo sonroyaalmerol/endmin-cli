@@ -88,25 +88,27 @@ func (s sinceFilter) active() bool {
 	return s.duration > 0 || s.isTime
 }
 
+var inspectSpec = adapter.Register(adapter.ToolSpec{
+	Name:          Name,
+	ExecutionMode: adapter.ExecutionParallel,
+	Label:         "Inspect services and logs",
+	Description: "Inspect services or logs on a target: one service, the list of services filtered by state, or recent logs filtered by service, level and start time. " +
+		"Uses each system's own tools: systemctl and journalctl with service or /var/log fallback on Linux, service and /var/log/messages on BSD, " +
+		"launchctl and log show on macOS, and Get-Service and Get-WinEvent on Windows. On plain log files without journalctl, since is rejected. Every command is read-only.",
+	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["target","kind"],"properties":{` +
+		target.Schema + `,` +
+		`"kind":{"type":"string","enum":["service","services","logs"],"description":"What to inspect"},` +
+		`"name":{"type":"string","description":"Service, unit or process name; required for kind service"},` +
+		`"state":{"type":"string","enum":["all","failed","running"],"description":"Service state filter, default all; on Windows failed means automatic services that are not running"},` +
+		`"lines":{"type":"integer","minimum":1,"maximum":` + strconv.Itoa(maxLines) + `,"description":"Log lines to fetch, default ` + strconv.Itoa(defaultLines) + `"},` +
+		`"since":{"type":"string","description":"Start time as a duration such as 10m or an RFC3339 time; rejected on plain log files without journalctl"},` +
+		`"level":{"type":"string","enum":["error","warning","info"],"description":"Log level filter"},` +
+		`"log":{"type":"string","description":"Windows Event Log name, default ` + logName + `"}}}`),
+})
+
 func Tool(runner target.Runner) toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{
-			Name:          Name,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         "Inspect services and logs",
-			Description: "Inspect services or logs on a target: one service, the list of services filtered by state, or recent logs filtered by service, level and start time. " +
-				"Uses each system's own tools: systemctl and journalctl with service or /var/log fallback on Linux, service and /var/log/messages on BSD, " +
-				"launchctl and log show on macOS, and Get-Service and Get-WinEvent on Windows. On plain log files without journalctl, since is rejected. Every command is read-only.",
-			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["target","kind"],"properties":{` +
-				target.Schema + `,` +
-				`"kind":{"type":"string","enum":["service","services","logs"],"description":"What to inspect"},` +
-				`"name":{"type":"string","description":"Service, unit or process name; required for kind service"},` +
-				`"state":{"type":"string","enum":["all","failed","running"],"description":"Service state filter, default all; on Windows failed means automatic services that are not running"},` +
-				`"lines":{"type":"integer","minimum":1,"maximum":` + strconv.Itoa(maxLines) + `,"description":"Log lines to fetch, default ` + strconv.Itoa(defaultLines) + `"},` +
-				`"since":{"type":"string","description":"Start time as a duration such as 10m or an RFC3339 time; rejected on plain log files without journalctl"},` +
-				`"level":{"type":"string","enum":["error","warning","info"],"description":"Log level filter"},` +
-				`"log":{"type":"string","description":"Windows Event Log name, default ` + logName + `"}}}`),
-		},
+		Spec: inspectSpec,
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var req request
 			if err := toolkit.Decode(params, &req); err != nil {

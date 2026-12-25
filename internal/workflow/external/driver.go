@@ -5,14 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
 	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
+
+var emptyObject = json.RawMessage(`{}`)
 
 type briefPayload struct {
 	Task    string           `json:"task,omitempty"`
@@ -21,6 +23,7 @@ type briefPayload struct {
 	From    string           `json:"from,omitempty"`
 	Prior   *finishedPayload `json:"prior,omitempty"`
 	Project string           `json:"project,omitempty"`
+	Args    json.RawMessage  `json:"args,omitempty"`
 }
 
 type workflowRef struct {
@@ -33,6 +36,7 @@ type finishedPayload struct {
 	Outcome adapter.Outcome `json:"outcome,omitempty"`
 	Report  string          `json:"report,omitempty"`
 	Changed []string        `json:"changed,omitempty"`
+	Value   json.RawMessage `json:"value,omitempty"`
 }
 
 type callPayload struct {
@@ -136,25 +140,52 @@ func (d *Driver) finish(p *finishedPayload) {
 	if p == nil || d.deps.Finish == nil {
 		return
 	}
-	d.deps.Finish(adapter.Finished{
+	finished := adapter.Finished{
 		Workflow: p.Workflow,
 		RunID:    p.RunID,
 		Outcome:  p.Outcome,
 		Report:   p.Report,
 		Changed:  p.Changed,
-	})
+		Value:    p.Value,
+	}
+	if p.Outcome == adapter.OutcomeDone {
+		if err := validateObject(d.m.OutputSchema, p.Value); err != nil {
+			finished.Outcome, finished.Value = adapter.OutcomeBlocked, nil
+			finished.Report = strings.TrimSpace(p.Report) + "\n\n/value: " + err.Error()
+		}
+	}
+	d.deps.Finish(finished)
+}
+
+func validateObject(schema dataSchema, object json.RawMessage) error {
+	if schema.IsZero() {
+		return nil
+	}
+	if len(object) == 0 {
+		object = emptyObject
+	}
+	return schema.Validate(object)
+}
+
+type describeWire struct {
+	Tools    []toolWire            `json:"tools"`
+	Commands []adapter.CommandSpec `json:"commands"`
 }
 
 func (d *Driver) Describe() adapter.Description {
-	var description adapter.Description
+	var wire describeWire
 	result, err := d.proc.callTimeout(d.timeout, methodDescribe, nil)
 	if err == nil && len(result) > 0 && !isNullRaw(result) {
-		if decodeErr := json.Unmarshal(result, &description); decodeErr != nil {
-			description = adapter.Description{}
+		if decodeErr := json.Unmarshal(result, &wire); decodeErr != nil {
+			wire = describeWire{}
 		}
 	}
+	description := adapter.Description{Commands: wire.Commands}
+	for _, tool := range wire.Tools {
+		description.Tools = append(description.Tools, tool.spec())
+	}
 	if len(description.Tools) == 0 {
-		description.Tools = slices.Clone(d.m.Tools)
+		description.Tools = d.m.toolSpecs()
 	}
 	return description
 }
@@ -162,6 +193,9 @@ func (d *Driver) Describe() adapter.Description {
 func (d *Driver) Start(ctx context.Context, brief adapter.Brief) (err error) {
 	ctx, span := otelmetrics.StartStageSpan(ctx, d.deps.TracerProvider, d.m.Name, methodStart, "external")
 	defer func() { otelmetrics.EndSpan(span, err) }()
+	if err := validateObject(d.m.InputSchema, brief.Args); err != nil {
+		return fmt.Errorf("external driver %q: args: %w", d.m.Name, err)
+	}
 	payload, err := json.Marshal(briefPayloadOf(brief))
 	if err != nil {
 		return err
@@ -351,6 +385,8 @@ func (d *Driver) OnSessionReplaced(context.Context, string) {}
 
 func (d *Driver) ContainsVirtual(string) bool { return false }
 
+func (d *Driver) RunFiles() (string, fs.FS) { return "", nil }
+
 func (d *Driver) ReadVirtual(path string) ([]byte, error) {
 	return nil, fmt.Errorf("external driver %q: no virtual file %s", d.m.Name, path)
 }
@@ -373,6 +409,7 @@ func briefPayloadOf(brief adapter.Brief) briefPayload {
 		Context: brief.Context,
 		From:    brief.From,
 		Project: brief.Project,
+		Args:    brief.Args,
 	}
 	if brief.Prior != nil {
 		prior := finishedPayloadOf(*brief.Prior)
@@ -388,6 +425,7 @@ func finishedPayloadOf(finished adapter.Finished) finishedPayload {
 		Outcome:     finished.Outcome,
 		Report:      finished.Report,
 		Changed:     finished.Changed,
+		Value:       finished.Value,
 	}
 }
 

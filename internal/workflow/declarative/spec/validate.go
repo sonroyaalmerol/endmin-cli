@@ -28,6 +28,8 @@ var (
 	errMCPPolicyEntry    = errors.New("invalid mcp policy entry")
 )
 
+const removedShellTool = "bash"
+
 var allowedTools = map[string]bool{
 	toolloop.ListToolName:         true,
 	toolloop.ReadFileToolName:     true,
@@ -37,7 +39,7 @@ var allowedTools = map[string]bool{
 	toolloop.WaitUntilToolName:    true,
 	toolloop.WriteToolName:        true,
 	toolloop.EditFileToolName:     true,
-	toolloop.BashToolName:         true,
+	toolloop.RunProgramToolName:   true,
 	toolloop.ProjectCheckToolName: true,
 	toolloop.BreakCheckToolName:   true,
 	toolloop.RunScriptToolName:    true,
@@ -48,7 +50,7 @@ var mutatingTools = map[string]bool{
 	toolloop.WriteToolName:        true,
 	toolloop.EditFileToolName:     true,
 	toolloop.EditToolName:         true,
-	toolloop.BashToolName:         true,
+	toolloop.RunProgramToolName:   true,
 	toolloop.ProjectCheckToolName: true,
 	toolloop.BreakCheckToolName:   true,
 	toolloop.RunScriptToolName:    true,
@@ -106,6 +108,9 @@ func Validate(m *Manifest, baseDir string) error {
 		return errors.New("embedded workflow schema is not valid JSON")
 	}
 	if err := validateStructure(m); err != nil {
+		return err
+	}
+	if err := validateSchemas(m); err != nil {
 		return err
 	}
 	if err := validateTools(m); err != nil {
@@ -381,6 +386,9 @@ func validateTools(m *Manifest) error {
 				}
 				continue
 			}
+			if tool == removedShellTool {
+				return fmt.Errorf("step %q: the tool %q is removed; use %q", step.Name, tool, toolloop.RunProgramToolName)
+			}
 			if !allowedTools[tool] {
 				return fmt.Errorf("step %q: unknown tool %q", step.Name, tool)
 			}
@@ -483,6 +491,9 @@ func validateLimits(m *Manifest) error {
 func validateWhens(m *Manifest) error {
 	declared := make(map[string]bool, len(m.Input))
 	for name := range m.Input {
+		declared[name] = true
+	}
+	for _, name := range m.InputSchema.required {
 		declared[name] = true
 	}
 	return walkSteps(m.Do, func(step *Step) error {

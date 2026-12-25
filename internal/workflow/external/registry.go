@@ -108,12 +108,11 @@ func ToAdapterType(m *Manifest) adapter.Type {
 	if title == "" {
 		title = m.Name
 	}
-	toolNames := make([]string, 0, len(m.Tools))
-	for _, tool := range m.Tools {
-		toolNames = append(toolNames, tool.Name)
-	}
-	if len(toolNames) > 0 {
-		prompt.Tools(toolNames...)
+	tools := m.toolSpecs()
+	toolNames := make([]string, 0, len(tools))
+	for i := range tools {
+		tools[i] = adapter.Register(tools[i])
+		toolNames = append(toolNames, tools[i].Name)
 	}
 	entries := slices.Clone(m.Entries)
 	mount := prompt.New("external/"+m.Name, routingPrompt, "Title", "Summary", "Entries").With(map[string]any{
@@ -128,8 +127,10 @@ func ToAdapterType(m *Manifest) adapter.Type {
 		Entries:     entries,
 		Lead:        corespec.Orchestrator,
 		Prompt:      mount,
+		Input:       m.InputSchema.Schema,
+		Output:      m.OutputSchema.Schema,
 		Describe: func(corespec.ModelConfig) adapter.Description {
-			return adapter.Description{Tools: slices.Clone(m.Tools)}
+			return adapter.Description{Tools: m.toolSpecs()}
 		},
 		Tools: toolNames,
 		New: func(deps adapter.Deps) (adapter.Driver, error) {

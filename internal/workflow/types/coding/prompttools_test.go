@@ -5,8 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 )
@@ -46,6 +49,32 @@ func TestEveryPromptNamesOnlyToolsItsReaderHas(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestEveryStageNamesOnlyToolsTheHostServes(t *testing.T) {
+	workspace, err := toolloop.WorkspaceTools(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := slices.Concat(toolNames(Describe(spec.ModelConfig{})), EveryStage)
+	for _, tool := range slices.Concat(workspace, toolloop.NewWebClient().Tools()) {
+		served = append(served, tool.Name)
+	}
+	for number, stage := range workflow.Stages {
+		for _, name := range stage.Contract.Tools() {
+			if !slices.Contains(served, name) {
+				t.Errorf("stage %d names %s, which the host does not serve", number, name)
+			}
+		}
+	}
+}
+
+func toolNames(desc adapter.Description) []string {
+	names := make([]string, 0, len(desc.Tools))
+	for _, tool := range desc.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
 }
 
 func TestScriptGuidanceReachesCodingRolesWithScripts(t *testing.T) {

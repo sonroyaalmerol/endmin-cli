@@ -39,12 +39,14 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 }
 
 type Manifest struct {
-	Document Document          `yaml:"document"`
-	Input    map[string]string `yaml:"input,omitempty"`
-	MCP      MCPPolicy         `yaml:"mcp,omitempty"`
-	Timeout  *Duration         `yaml:"timeout,omitempty"`
-	Limits   Limits            `yaml:"limits,omitempty"`
-	Do       []Step            `yaml:"do"`
+	Document     Document          `yaml:"document"`
+	Input        map[string]string `yaml:"input,omitempty"`
+	InputSchema  DataSchema        `yaml:"input_schema,omitempty"`
+	OutputSchema DataSchema        `yaml:"output_schema,omitempty"`
+	MCP          MCPPolicy         `yaml:"mcp,omitempty"`
+	Timeout      *Duration         `yaml:"timeout,omitempty"`
+	Limits       Limits            `yaml:"limits,omitempty"`
+	Do           []Step            `yaml:"do"`
 }
 
 type MCPPolicy struct {

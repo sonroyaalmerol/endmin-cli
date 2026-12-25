@@ -1,0 +1,19 @@
+list, _, err := run(os.Args[1], "parity-helper", "cat", "list.txt")
+if err != nil {
+	panic(err)
+}
+var all []string
+for _, name := range strings.Fields(list) {
+	out, _, err := run(os.Args[1], "parity-helper", "noisy", name)
+	if err != nil {
+		panic(err)
+	}
+	all = append(all, out)
+	fmt.Println(name + "=" + out)
+}
+fmt.Println("all", strings.Join(all, " "))
+partial, code, err := run(os.Args[1], "parity-helper", "noisy", "a.txt", "missing.txt")
+if err == nil {
+	panic("a failed program gave no error")
+}
+fmt.Printf("missing %d %q %t %t\n", code, partial, strings.HasPrefix(err.Error(), "stderr:\nnoisy warning\n"), strings.HasSuffix(err.Error(), "exit code: 2"))

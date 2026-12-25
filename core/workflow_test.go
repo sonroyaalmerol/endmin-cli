@@ -26,14 +26,13 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -244,7 +243,7 @@ func TestStagePolicyMatrix(t *testing.T) {
 		// The primary model orchestrates: workers write the code.
 		{"execute edit", workflow.StageExecute, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
 		{"execute read", workflow.StageExecute, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
-		{"outside read", workflow.StageExecute, acp.ToolKindRead, "/etc/passwd", nil, agent.VerdictReject},
+		{"outside read without anyone to ask", workflow.StageExecute, acp.ToolKindRead, "/etc/passwd", nil, agent.VerdictReject},
 		{"outside write", workflow.StageExecute, acp.ToolKindEdit, "/tmp/escape.txt", nil, agent.VerdictReject},
 		{"inactive tool", workflow.StageExecute, acp.ToolKindExecute, "", []string{"read"}, agent.VerdictReject},
 		{"think", workflow.StageResearch, acp.ToolKindThink, "", []string{}, agent.VerdictAllow},
@@ -396,6 +395,176 @@ func TestHostServesTheVirtualStore(t *testing.T) {
 	}
 }
 
+func TestRunFilesAreReadableByTheFileToolsOnly(t *testing.T) {
+	f := newFixture(t, nil)
+	gate := holdResearchPrompt(t, f.fake)
+	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
+		t.Fatal(err)
+	}
+	gate.wait(t)
+	defer gate.open()
+	marker, ok := workflow.StageMarker(f.host)
+	if !ok {
+		t.Fatal("no stage marker after the kickoff")
+	}
+	store, err := workflow.Open(f.host.opts.AgentDir, coding.Contracts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	runDir := store.RunDir(marker.ID)
+	task := filepath.Join(runDir, "task.md")
+	other := filepath.Join(store.RunDir("run-other1"), "task.md")
+	if err := store.WriteFile(other, []byte("scheduler of another run\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	call := func(tool string, args map[string]any) (string, bool) {
+		t.Helper()
+		result, err := callBridgeTool(t, f.host, tool, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Text, result.IsError
+	}
+
+	if text, isErr := call(toolloop.ListToolName, map[string]any{"path": runDir}); isErr || !strings.Contains(text, "task.md") || strings.Contains(text, "cwd.txt") {
+		t.Fatalf("ls(run) = %q (error %v), want task.md without bookkeeping files", text, isErr)
+	}
+	if text, isErr := call(toolloop.GrepSearchToolName, map[string]any{"pattern": "scheduler", "path": runDir}); isErr || !strings.Contains(text, task+":") {
+		t.Fatalf("grep_search(run) = %q (error %v), want a match naming %s", text, isErr, task)
+	}
+	for _, refused := range []string{other, filepath.Join(runDir, "cwd.txt")} {
+		if text, isErr := call(toolloop.ReadFileToolName, map[string]any{"path": refused}); !isErr {
+			t.Fatalf("read_file(%s) = %q, want a refusal", refused, text)
+		}
+	}
+	for _, spelled := range []string{"@" + task, tildePath(t, task)} {
+		if text, isErr := call(toolloop.ReadFileToolName, map[string]any{"path": spelled}); isErr || !strings.Contains(text, "inject a clock") {
+			t.Fatalf("read_file(%s) = %q (error %v), want the task", spelled, text, isErr)
+		}
+	}
+	otherDir := filepath.Dir(other)
+	if text, isErr := call(toolloop.ListToolName, map[string]any{"path": otherDir}); !isErr || !strings.Contains(text, workflow.ErrListResearchBlocked) {
+		t.Fatalf("ls(other run) = %q (error %v), want %q", text, isErr, workflow.ErrListResearchBlocked)
+	}
+	if text, isErr := call(toolloop.GrepSearchToolName, map[string]any{"pattern": "scheduler", "path": otherDir}); !isErr || !strings.Contains(text, workflow.ErrListResearchBlocked) {
+		t.Fatalf("grep_search(other run) = %q (error %v), want %q", text, isErr, workflow.ErrListResearchBlocked)
+	}
+	cwdNote, err := store.ReadFile(filepath.Join(runDir, "cwd.txt"))
+	if err != nil || strings.TrimSpace(string(cwdNote)) == "" {
+		t.Fatalf("cwd.txt = %q (error %v), want the project path to search for", cwdNote, err)
+	}
+	if text, isErr := call(toolloop.GrepSearchToolName, map[string]any{"pattern": regexp.QuoteMeta(strings.TrimSpace(string(cwdNote))), "path": runDir}); isErr || !strings.Contains(text, "[0 matches") {
+		t.Fatalf("grep_search(cwd.txt content) = %q (error %v), want no match in bookkeeping files", text, isErr)
+	}
+	_, files := f.host.driver.RunFiles()
+	for _, hidden := range []string{"runs/run-other1/task.md", "runs/" + marker.ID + "/cwd.txt"} {
+		if data, err := fs.ReadFile(files, hidden); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("run files read(%s) = %q (error %v), want not exist", hidden, data, err)
+		}
+	}
+}
+
+func tildePath(t *testing.T, path string) string {
+	t.Helper()
+	t.Setenv("HOME", filepath.Dir(path))
+	t.Setenv("USERPROFILE", filepath.Dir(path))
+	return "~/" + filepath.Base(path)
+}
+
+func TestRunFilesAreWriteProtectedInExecute(t *testing.T) {
+	f := newFixture(t, nil)
+	gate := holdResearchPrompt(t, f.fake)
+	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
+		t.Fatal(err)
+	}
+	gate.wait(t)
+	defer gate.open()
+	marker, ok := workflow.StageMarker(f.host)
+	if !ok {
+		t.Fatal("no stage marker after the kickoff")
+	}
+	f.host.AppendEntry(workflow.MarkerType, spec.Marker{ID: marker.ID, Stage: workflow.StageExecute})
+	f.host.SetActive([]string{toolloop.WriteToolName, toolloop.EditToolName})
+	task := filepath.Join(f.host.opts.AgentDir, "workflows", "workflow", "runs", marker.ID, "task.md")
+	for tool, args := range map[string]map[string]any{
+		toolloop.WriteToolName:    {"path": task, "content": "changed"},
+		toolloop.EditFileToolName: {"path": task, "old": "scheduler", "new": "parser"},
+	} {
+		result, err := callBridgeTool(t, f.host, tool, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.IsError || !strings.Contains(result.Text, workflow.ErrNativeVirtual) {
+			t.Fatalf("%s(%s) = %+v, want %q", tool, task, result, workflow.ErrNativeVirtual)
+		}
+	}
+}
+
+func TestBareReadsOfRunFilesAreLeftToTheStageGate(t *testing.T) {
+	f := newFixture(t, nil)
+	gate := holdResearchPrompt(t, f.fake)
+	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
+		t.Fatal(err)
+	}
+	gate.wait(t)
+	defer gate.open()
+	marker, ok := workflow.StageMarker(f.host)
+	if !ok {
+		t.Fatal("no stage marker after the kickoff")
+	}
+	runs := filepath.Join(f.host.opts.AgentDir, "workflows", "workflow", "runs")
+	task := filepath.Join(runs, marker.ID, "task.md")
+	for tool, input := range map[string]string{
+		toolloop.ReadFileToolName:   `{"path":` + quote(task) + `}`,
+		toolloop.ListToolName:       `{"path":` + quote(filepath.Dir(task)) + `}`,
+		toolloop.GrepSearchToolName: `{"pattern":"scheduler","path":` + quote(filepath.Dir(task)) + `}`,
+	} {
+		decision := decideBare(t, f.host, acp.ToolCallUpdate{ToolCallID: "call-run-file", Name: tool, RawInput: []byte(input)})
+		if decision.Verdict == agent.VerdictReject {
+			t.Fatalf("%s(%s) = %+v, want a run file not refused as an agent directory path", tool, input, decision)
+		}
+	}
+	other := filepath.Join(runs, "run-other1", "task.md")
+	decision := decideBare(t, f.host, acp.ToolCallUpdate{ToolCallID: "call-other-run", Name: toolloop.ReadFileToolName, RawInput: []byte(`{"path":` + quote(other) + `}`)})
+	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, workflow.ErrReadNotExist) {
+		t.Fatalf("read_file(other run) = %+v, want the stage gate's %q", decision, workflow.ErrReadNotExist)
+	}
+}
+
+func TestRunFilesAreReadableThroughASymlinkedAgentDir(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "agent")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, func(o *Options) { o.AgentDir = link })
+	gate := holdResearchPrompt(t, f.fake)
+	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
+		t.Fatal(err)
+	}
+	gate.wait(t)
+	defer gate.open()
+	marker, ok := workflow.StageMarker(f.host)
+	if !ok {
+		t.Fatal("no stage marker after the kickoff")
+	}
+	for _, root := range []string{link, resolved} {
+		task := filepath.Join(root, "workflows", "workflow", "runs", marker.ID, "task.md")
+		result, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": task})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.IsError || !strings.Contains(result.Text, "inject a clock") {
+			t.Fatalf("read_file(%s) = %+v, want the task", task, result)
+		}
+	}
+}
+
 type channelKeys struct{}
 
 func (channelKeys) APIKey(context.Context, string) (string, error) { return "test-key", nil }
@@ -457,9 +626,12 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 		if read.Content != want {
 			t.Fatalf("acp read(%s) = %d bytes, want %d bytes", path, len(read.Content), len(want))
 		}
-		block, _ := f.host.driver.OnToolCall(context.Background(), adapter.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
-		if block == nil || !block.Block || !strings.Contains(block.Reason, "workflow_read") {
-			t.Fatalf("native read(%s) = %+v, want a block naming workflow_read", path, block)
+		native, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if native.IsError || !readFileHasContent(native.Text, want) {
+			t.Fatalf("read_file(%s) = %q (error %v), want the store bytes %q", path, native.Text, native.IsError, want)
 		}
 	}
 	for index, path := range runFiles {
@@ -539,7 +711,7 @@ func mountedReads(t *testing.T, project string, mount *toolloop.Mount, paths []s
 			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c%d","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, index, toolloop.ReadFileToolName, string(args))
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"submit","type":"function","function":{"name":"submit_output","arguments":"{\"markdown\":\"## Findings\\nthe scheduler is fixed\\n\\n## Paths\\ninternal/cache.go\\n\",\"outcome\":\"advance\"}"}}]},"finish_reason":"tool_calls"}]}`)
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"submit","type":"function","function":{"name":"submit_output","arguments":"{\"markdown\":\"## Findings\\nthe scheduler is fixed\\n\",\"outcome\":\"advance\",\"value\":{\"paths\":[{\"path\":\"internal/cache.go\"}]}}"}}]},"finish_reason":"tool_calls"}]}`)
 	}))
 	t.Cleanup(srv.Close)
 	loop := &toolloop.Loop{
@@ -987,7 +1159,11 @@ func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
 	if err := os.WriteFile(secret, []byte("key\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f := newFixture(t, nil)
+	answers := &approver{}
+	f := newFixture(t, func(opts *Options) { opts.HasUI = true; opts.Events = answers.sink })
+	answers.mu.Lock()
+	answers.host = f.host
+	answers.mu.Unlock()
 	f.host.setEntries(stageEntries(workflow.StageResearch))
 
 	decision := decideBare(t, f.host, acp.ToolCallUpdate{
@@ -997,6 +1173,12 @@ func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
 	})
 	if decision.Verdict != agent.VerdictAllow {
 		t.Fatalf("research read of an outside file = %d (%s), want allow", decision.Verdict, decision.Reason)
+	}
+	answers.mu.Lock()
+	asked := slices.Clone(answers.titles)
+	answers.mu.Unlock()
+	if len(asked) != 1 || !strings.Contains(asked[0], "read access to the folder "+outside) {
+		t.Fatalf("questions = %q, want one question for read access to %s", asked, outside)
 	}
 	hidden := decideBare(t, f.host, acp.ToolCallUpdate{
 		ToolCallID: "call-outside-secret",
@@ -1028,8 +1210,8 @@ func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
 		Name:       toolloop.ReadFileToolName,
 		RawInput:   []byte(`{"path":` + quote(notes) + `,"offset":1,"limit":5}`),
 	})
-	if design.Verdict != agent.VerdictReject {
-		t.Fatalf("design read of an outside file = %d (%s), want reject", design.Verdict, design.Reason)
+	if design.Verdict != agent.VerdictAllow {
+		t.Fatalf("design read of an outside file = %d (%s), want allow: the outside gate asks the user", design.Verdict, design.Reason)
 	}
 }
 
@@ -1037,13 +1219,17 @@ func quote(value string) string {
 	return `"` + strings.ReplaceAll(value, `\`, `\\`) + `"`
 }
 
-func TestResearchOutsideRecursiveToolsRefused(t *testing.T) {
+func TestResearchOutsideRecursiveToolsAskOncePerFolder(t *testing.T) {
 	outside := t.TempDir()
 	notes := filepath.Join(outside, "notes.txt")
 	if err := os.WriteFile(notes, []byte("needle\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f := newFixture(t, nil)
+	answers := &approver{}
+	f := newFixture(t, func(opts *Options) { opts.HasUI = true; opts.Events = answers.sink })
+	answers.mu.Lock()
+	answers.host = f.host
+	answers.mu.Unlock()
 	f.host.setEntries(stageEntries(workflow.StageResearch))
 	f.host.SetActive([]string{toolloop.ReadToolName, toolloop.ListToolName, toolloop.GlobFilesToolName, toolloop.GrepSearchToolName, workflow.ToolDiscoverWorker})
 	for _, tc := range []struct {
@@ -1057,15 +1243,22 @@ func TestResearchOutsideRecursiveToolsRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.tool, err)
 		}
-		if !result.IsError || !strings.Contains(result.Text, toolloop.ErrPathEscape.Error()) {
-			t.Fatalf("%s outside = %+v, want a path escape", tc.tool, result)
+		if result.IsError || !strings.Contains(result.Text, "notes.txt") {
+			t.Fatalf("%s outside = %+v, want the file found", tc.tool, result)
 		}
-		if !strings.Contains(result.Text, "the allowed root is "+fspath.ResolveLenient(f.host.Cwd())) {
-			t.Fatalf("%s outside refusal %q does not name the allowed root", tc.tool, result.Text)
-		}
-		if strings.Contains(result.Text, "Next: ") || strings.Contains(result.Text, " use: ") {
-			t.Fatalf("%s outside refusal %q still carries stage advice", tc.tool, result.Text)
-		}
+	}
+	answers.mu.Lock()
+	asked := slices.Clone(answers.titles)
+	answers.mu.Unlock()
+	if len(asked) != 1 {
+		t.Fatalf("questions = %q, want one for the folder", asked)
+	}
+	list, err := callBridgeTool(t, f.host, toolloop.ListToolName, map[string]any{"path": outside})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.IsError || !strings.Contains(list.Text, "notes.txt") {
+		t.Fatalf("ls(outside) = %+v, want notes.txt listed", list)
 	}
 	read, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": notes, "offset": 1, "limit": 5})
 	if err != nil {
@@ -1074,12 +1267,137 @@ func TestResearchOutsideRecursiveToolsRefused(t *testing.T) {
 	if read.IsError || !strings.Contains(read.Text, "needle") {
 		t.Fatalf("read_file(outside) = %+v", read)
 	}
-	list, err := callBridgeTool(t, f.host, toolloop.ListToolName, map[string]any{"path": outside})
+}
+
+func TestHomeAgentDirectoryIsRefusedWithoutAsking(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	agentDir := filepath.Join(home, "endmin-agent")
+	if err := os.MkdirAll(filepath.Join(agentDir, "workflows"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	answers := &approver{}
+	f := newFixture(t, func(opts *Options) {
+		opts.HasUI = true
+		opts.Events = answers.sink
+		opts.AgentDir = agentDir
+	})
+	answers.mu.Lock()
+	answers.host = f.host
+	answers.mu.Unlock()
+	if err := f.host.pathAllowed(t.Context(), "~/endmin-agent/workflows/plan.toml", guard.ReadAccess); err == nil {
+		t.Fatal("a read of ~/endmin-agent/workflows/plan.toml was allowed, want a refusal")
+	}
+	answers.mu.Lock()
+	asked := len(answers.titles)
+	answers.mu.Unlock()
+	if asked != 0 {
+		t.Fatalf("a read of the agent directory asked the user %d times, want 0", asked)
+	}
+}
+
+func TestHomePathsAreRefusedWithoutAskingWhenSecret(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	key := filepath.Join(home, ".ssh", "id_rsa")
+	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, []byte("key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answers := &approver{}
+	f := newFixture(t, func(opts *Options) { opts.HasUI = true; opts.Events = answers.sink })
+	answers.mu.Lock()
+	answers.host = f.host
+	answers.mu.Unlock()
+	if err := f.host.pathAllowed(t.Context(), "~/.ssh/id_rsa", guard.ReadAccess); err == nil {
+		t.Fatal("a read of ~/.ssh/id_rsa was allowed, want a refusal")
+	}
+	answers.mu.Lock()
+	asked := len(answers.titles)
+	answers.mu.Unlock()
+	if asked != 0 {
+		t.Fatalf("a read of ~/.ssh/id_rsa asked the user %d times, want 0", asked)
+	}
+}
+
+func TestHomePathInsideAnAddedDirectoryIsAllowedWithoutAsking(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	notes := filepath.Join(home, "projects", "notes.md")
+	if err := os.MkdirAll(filepath.Dir(notes), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notes, []byte("needle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answers := &approver{}
+	dirs := []string{filepath.Join(home, "projects")}
+	f := newFixture(t, func(opts *Options) {
+		opts.HasUI = true
+		opts.Events = answers.sink
+		opts.AddDirsNow = func() []string { return dirs }
+	})
+	answers.mu.Lock()
+	answers.host = f.host
+	answers.mu.Unlock()
+	if err := f.host.pathAllowed(t.Context(), "~/projects/notes.md", guard.ReadAccess); err != nil {
+		t.Fatalf("a read of ~/projects/notes.md inside an added directory was refused: %v", err)
+	}
+	answers.mu.Lock()
+	asked := len(answers.titles)
+	answers.mu.Unlock()
+	if asked != 0 {
+		t.Fatalf("a read inside an added directory asked the user %d times, want 0", asked)
+	}
+	read, err := callBridgeTool(t, f.host, toolloop.ReadFileToolName, map[string]any{"path": "~/projects/notes.md"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if list.IsError || !strings.Contains(list.Text, "notes.txt") {
-		t.Fatalf("ls(outside) = %+v", list)
+	if read.IsError || !strings.Contains(read.Text, "needle") {
+		t.Fatalf("read_file(~/projects/notes.md) = %+v, want the file content", read)
+	}
+	answers.mu.Lock()
+	asked = len(answers.titles)
+	answers.mu.Unlock()
+	if asked != 0 {
+		t.Fatalf("read_file(~/projects/notes.md) asked the user %d times, want 0", asked)
+	}
+}
+
+func TestHomePathOutsideTheAddedDirectoryIsAsked(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	notes := filepath.Join(home, "elsewhere", "notes.md")
+	if err := os.MkdirAll(filepath.Dir(notes), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notes, []byte("needle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answers := &approver{}
+	dirs := []string{filepath.Join(home, "projects")}
+	f := newFixture(t, func(opts *Options) {
+		opts.HasUI = true
+		opts.Events = answers.sink
+		opts.AddDirsNow = func() []string { return dirs }
+	})
+	answers.mu.Lock()
+	answers.host = f.host
+	answers.mu.Unlock()
+	if err := f.host.pathAllowed(t.Context(), "~/elsewhere/notes.md", guard.ReadAccess); err != nil {
+		t.Fatalf("a read of ~/elsewhere/notes.md was refused: %v", err)
+	}
+	answers.mu.Lock()
+	asked := len(answers.titles)
+	answers.mu.Unlock()
+	if asked != 1 {
+		t.Fatalf("a read of ~/elsewhere/notes.md outside the added directory asked the user %d times, want 1", asked)
 	}
 }
 

@@ -55,7 +55,7 @@ func newFastBreakerEnv(t *testing.T, breaker spec.FastBreaker) *env {
 }
 
 func fastToolCall(e *env) *workflow.Block {
-	block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "go test ./..."}})
+	block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "run_program", Input: map[string]any{"argv": []string{"go", "test", "./..."}}})
 	return block
 }
 
@@ -109,7 +109,7 @@ func TestFastBreakerTrippedHandoffRejectedAndControlJumpAccepted(t *testing.T) {
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	reason := "context reached 64000 tokens, the 64000-token red limit"
 	expectFastTrip(t, e, id, reason, workflow.StageDesign)
-	for _, tool := range []string{"bash", "workflow_handoff"} {
+	for _, tool := range []string{"run_program", "workflow_handoff"} {
 		expectBlock(t, func() *workflow.Block {
 			block, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: tool})
 			return block
@@ -532,9 +532,9 @@ func TestFastStopReportAttributesShellWindow(t *testing.T) {
 	e := newEnv(t)
 	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
-	fastTool(t, e, "bash", map[string]any{"command": "make"})
+	fastTool(t, e, "run_program", map[string]any{"argv": []string{"make"}})
 	must(t, os.WriteFile(filepath.Join(e.project, "shell.go"), []byte("one\n"), 0o600))
-	fastTool(t, e, "bash", map[string]any{"command": "make"})
+	fastTool(t, e, "run_program", map[string]any{"argv": []string{"make"}})
 	e.engine.OnUsage(e.ctx, adapter.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	if !strings.Contains(report, "A\tshell.go (run: shell command)") {
@@ -576,7 +576,7 @@ func TestFastStopReportAttributesMixedWindow(t *testing.T) {
 	e := newEnv(t)
 	git := &fastGitState{}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
-	fastTool(t, e, "bash", map[string]any{"command": "make"})
+	fastTool(t, e, "run_program", map[string]any{"argv": []string{"make"}})
 	must(t, os.WriteFile(filepath.Join(e.project, "mixed.go"), []byte("one\n"), 0o600))
 	fastTool(t, e, "read", map[string]any{"path": "mixed.go"})
 	must(t, os.WriteFile(filepath.Join(e.project, "mixed.go"), []byte("two\n"), 0o600))

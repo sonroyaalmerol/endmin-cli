@@ -21,6 +21,8 @@ const (
 	RunScript    = "run_script"
 	Background   = "background"
 	WaitUntil    = "wait_until"
+	History      = "history"
+	OpsExec      = "ops_exec"
 
 	Off    = "off"
 	Warn   = "warn"
@@ -67,7 +69,7 @@ func shellGuardNotices(script *shell.Script) []string {
 func shellGuardNotice(call shell.Call, tool string) string {
 	notice := "[shell-guard] `" + clipShellSegment(call.Text) + "`: use " + tool + " instead"
 	if tool == RunScript {
-		notice += ". Use short Go statements like b, err := os.ReadFile(\"a.go\"); fmt.Println(len(b), err). Read-only scripts read only paths inside the workspace. For Git, pass " + GitInspect + " inputs via os.Args[1:]."
+		notice += ". Use short Go statements like b, err := os.ReadFile(\"a.go\"); fmt.Println(len(b), err). Scripts reach only the workspace and TMPDIR; name other directories in roots. For Git, call tool(\"" + GitInspect + "\", argsJSON) in the script."
 	}
 	return notice
 }
@@ -366,9 +368,6 @@ func onlyMutatingFind(args []string) bool {
 	return mutating
 }
 
-// devToolFor names the dedicated tool for a command that is only a git
-// inspection or a project check the tool can express exactly. Pipelines, compound
-// commands and flags the tool lacks (-tags, --name-only) are left to bash.
 func devToolFor(call shell.Call) (string, bool) {
 	if call.Piped || call.Open || len(call.Args) == 0 || len(call.Redirects) > 0 {
 		return "", false

@@ -46,14 +46,10 @@ var startPrompt = prompt.New("leases/prompt", "## Leases\n\n"+
 	"When only a model can tell it is no longer needed, such as once the tests pass, say so in {{arg \"lease_start\" \"stop_when\"}}: the run it is for is told to stop it with {{tool \"lease_stop\"}}, and the harness stops it with that run if it does not. "+
 	"When you hold a lease, stop it with {{tool \"lease_stop\"}} as soon as it is no longer needed. Changes meant to stay are not leases.")
 
-func init() {
-	prompt.Tools(StartName, StopName)
-}
-
 // Lendings are the lease tools, for every type.
 func Lendings() []adapter.Lending {
 	return []adapter.Lending{
-		{Tool: func(deps adapter.Deps) adapter.Tool { return Start(deps.Leases) }, Prompt: startPrompt.Text()},
+		{Tool: func(deps adapter.Deps) adapter.Tool { return Start(deps.Leases) }},
 		{Tool: func(deps adapter.Deps) adapter.Tool { return Stop(deps.Leases) }},
 	}
 }
@@ -89,10 +85,12 @@ var startSchema = func() json.RawMessage {
 	return raw
 }()
 
+var startSpec = adapter.Register(adapter.ToolSpec{Name: StartName, Label: "Start a lease", Description: startDescription, Parameters: startSchema, Prompt: startPrompt.Text(), Deferred: true})
+
 // Start is lease_start over host.
 func Start(host lease.Host) toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{Name: StartName, Label: "Start a lease", Description: startDescription, Parameters: startSchema},
+		Spec: startSpec,
 		Run: func(ctx context.Context, raw json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var spec lease.Spec
 			if err := toolkit.Decode(raw, &spec); err != nil {
@@ -113,11 +111,12 @@ func Start(host lease.Host) toolkit.Tool {
 	}
 }
 
+var stopSpec = adapter.Register(adapter.ToolSpec{Name: StopName, Label: "Stop a lease", Deferred: true, Description: stopDescription, Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string","description":` + quote(paramID) + `}}}`)})
+
 // Stop is lease_stop over host.
 func Stop(host lease.Host) toolkit.Tool {
-	schema := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string","description":` + quote(paramID) + `}}}`)
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{Name: StopName, Label: "Stop a lease", Description: stopDescription, Parameters: schema},
+		Spec: stopSpec,
 		Run: func(ctx context.Context, raw json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var p struct {
 				ID string `json:"id"`

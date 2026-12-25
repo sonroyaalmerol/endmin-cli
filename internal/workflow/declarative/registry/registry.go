@@ -121,6 +121,8 @@ func toAdapterType(m *declspec.Manifest, opts []driver.Option) adapter.Type {
 		Entries:     entries,
 		Lead:        leadRole(m.Do),
 		Prompt:      routingPromptFor(m, title),
+		Input:       m.InputSchema.Contract,
+		Output:      m.OutputSchema.Contract,
 		Describe: func(corespec.ModelConfig) adapter.Description {
 			return adapter.Description{}
 		},

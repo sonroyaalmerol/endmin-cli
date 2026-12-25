@@ -1114,9 +1114,12 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 		}
 		return result, nil, nil
 	}
-	result := adapter.Result{Stdout: VerifyCitations(output.Markdown, evidence)}
-	output.Markdown = result.Stdout
-	return result, &output, nil
+	text, err := output.ReportText()
+	if err != nil {
+		return adapter.Result{}, nil, err
+	}
+	output.Markdown = VerifyCitations(text, evidence)
+	return adapter.Result{Stdout: output.Markdown}, &output, nil
 }
 
 func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scoutInputs) []toolloop.Tool {

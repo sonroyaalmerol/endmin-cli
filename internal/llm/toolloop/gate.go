@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
@@ -32,6 +33,9 @@ func Gated(gate *modelio.Gate, root string, tool Tool) Tool {
 			return "", err
 		}
 		text, err := run(ctx, args)
+		ScreenScriptDiagnostics(ctx, func(diagnostics string) string {
+			return gate.ToModel(ctx, modelio.Input{Source: source, Text: diagnostics})
+		})
 		return gate.ToModel(ctx, modelio.Input{Source: source, Text: text}), gate.Err(ctx, source, err)
 	}
 	// Every way of running the tool passes the gate. Images cannot be
@@ -61,7 +65,7 @@ func RestoreArgs(ctx context.Context, gate *modelio.Gate, root, name string, arg
 	var fields []string
 	writes := false
 	switch name {
-	case BashToolName, BackgroundToolName:
+	case BackgroundToolName, RunProgramToolName:
 		return withGate(ctx, gate), args, nil
 	case WriteToolName:
 		fields, writes = []string{"path", "content"}, true
@@ -134,17 +138,18 @@ var errAlreadyThere = errors.New("nothing to change: a {{secret:name}} placehold
 // CallSource names a tool call for the user: "read_file config/.env".
 func CallSource(name string, args json.RawMessage) string {
 	var about struct {
-		Path    string `json:"path"`
-		Command string `json:"command"`
-		URL     string `json:"url"`
-		Query   string `json:"query"`
-		Pattern string `json:"pattern"`
-		Target  string `json:"target"`
+		Path    string   `json:"path"`
+		Command string   `json:"command"`
+		Argv    []string `json:"argv"`
+		URL     string   `json:"url"`
+		Query   string   `json:"query"`
+		Pattern string   `json:"pattern"`
+		Target  string   `json:"target"`
 	}
 	if err := base.Unmarshal(args, &about); err != nil {
 		return name
 	}
-	for _, detail := range []string{about.Path, about.Command, about.URL, about.Pattern, about.Query} {
+	for _, detail := range []string{about.Path, about.Command, strings.Join(about.Argv, " "), about.URL, about.Pattern, about.Query} {
 		if detail = base.OneLine(detail); detail != "" {
 			if runes := []rune(detail); len(runes) > 80 {
 				detail = string(runes[:80]) + "…"
