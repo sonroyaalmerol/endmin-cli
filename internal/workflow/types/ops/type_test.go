@@ -45,7 +45,7 @@ func TestTheOrchestratorDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 		t.Fatalf("with a worker for one platform only, the orchestrator gets %v", partly)
 	}
 	alone := names(typ.Describe(spec.ModelConfig{}))
-	want := append([]string{"ops_targets", "ops_manual", "ops_exec", "kubectl_read", "http_check", "net_check", "ops_query", "ops_diff", "ops_inspect", "version_check", "ops_wait"}, gitops.Names()...)
+	want := append([]string{"ops_targets", "ops_manual", "ops_exec", "ops_query", "ops_diff", "ops_inspect", "version_check", "ops_wait"}, gitops.Names()...)
 	if want = append(want, "cloudflare", "ops_change_history", "backup", "secret_request", "secret_generate", "workflow_finish", "memory_read", "memory_write"); !slices.Equal(alone, want) {
 		t.Fatalf("without a worker the orchestrator gets %v, want %v", alone, want)
 	}

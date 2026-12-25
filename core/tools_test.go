@@ -556,11 +556,11 @@ func TestOpsDoesNotOfferToolsItRefuses(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	for _, name := range WorkspaceToolNames {
-		if slices.Contains(names, name) {
+		if name != toolloop.RunScriptToolName && slices.Contains(names, name) {
 			t.Errorf("ops offers %s, which it refuses", name)
 		}
 	}
-	for _, name := range []string{"ops_exec", "secret_request", AskUserToolName} {
+	for _, name := range []string{"ops_exec", "secret_request", AskUserToolName, toolloop.RunScriptToolName} {
 		if !slices.Contains(names, name) {
 			t.Errorf("ops does not offer %s; it has %v", name, names)
 		}
@@ -841,7 +841,7 @@ func TestToolSpecBytes(t *testing.T) {
 	if closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	for _, want := range []string{toolloop.SubmitToolName, WaitToolName, guidance.ReadSkillName} {
+	for _, want := range []string{toolloop.SubmitToolName, WaitToolName, guidance.ReadSkillName, toolloop.RunScriptToolName} {
 		if !slices.ContainsFunc(workerTools, func(tool mcp.Tool) bool { return tool.Name == want }) {
 			t.Fatalf("ops worker offers no %s tool", want)
 		}

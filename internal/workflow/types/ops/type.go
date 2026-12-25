@@ -46,6 +46,8 @@ var routing string
 // routingPrompt is the system prompt of every ops session.
 var routingPrompt = prompt.New("ops/prompt.md", routing)
 
+var native = []string{toolloop.RunScriptToolName}
+
 const commandsRefusal = "The ops workflow runs commands through ops_exec, which vets them and asks before a change; use that."
 
 // blocked are the agent's own tools an ops session refuses: commands and
@@ -67,7 +69,11 @@ func Type() adapter.Type {
 		Describe: func(models spec.ModelConfig) adapter.Description {
 			return toolkit.Describe(build(nil, adapter.Deps{Models: models.Now}, nil, nil))
 		},
-		Tools:  allToolNames(),
+		Tools: allToolNames(),
+		ToolSets: func(desc adapter.Description) (known, active []string) {
+			known, active = adapter.DescribedToolSets(desc)
+			return append(known, native...), append(active, native...)
+		},
 		Output: adapter.RemainingOutput,
 		New:    New,
 		Lends:  Lending(),
@@ -96,7 +102,24 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	}
 	options.Handover = done.text
 	options.Open = opener(deps)
-	return toolkit.NewDriver(build(executor, deps, monitor, done), options)
+	driver, err := toolkit.NewDriver(build(executor, deps, monitor, done), options)
+	if err != nil {
+		return nil, err
+	}
+	return &opsDriver{driver}, nil
+}
+
+type opsDriver struct{ *toolkit.Driver }
+
+func (d *opsDriver) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*adapter.Block, map[string]any) {
+	if ev.ToolName == toolloop.RunScriptToolName {
+		for key, value := range ev.Input {
+			if strings.EqualFold(key, "write") && value != false {
+				return &adapter.Block{Block: true, Reason: "Ops scripts are read-only. Make changes through ops_exec."}, nil
+			}
+		}
+	}
+	return d.Driver.OnToolCall(ctx, ev)
 }
 
 // NewExecutor runs commands on the targets of a session.

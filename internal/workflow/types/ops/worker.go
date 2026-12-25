@@ -94,6 +94,7 @@ func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, to
 		Ledger:         failover.NewLedger(nil),
 		Stage:          spec.StageOperate,
 		Workspace:      workspace,
+		Builtins:       native,
 		Deadline:       workerDeadline,
 		Metrics:        deps.Metrics,
 		TracerProvider: deps.TracerProvider,

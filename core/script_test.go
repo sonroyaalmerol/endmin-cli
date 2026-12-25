@@ -193,3 +193,20 @@ fmt.Println(strings.Contains(err.Error(), "help {{sec" + "ret:service"), strings
 		t.Fatalf("run_script = %q, want the error to hold the program's stderr with the value redacted", got)
 	}
 }
+
+func TestOpsScriptOnlyReads(t *testing.T) {
+	f := newFixture(t, opsLead)
+	got := bridgeScript(t, f.host, `out, _, err := tool("ops_exec", "{\"command\":\"echo read-from-ops\"}")
+fmt.Println(out, err)
+_, _, err = tool("ops_exec", "{\"command\":\"echo change\",\"why\":\"test\",\"check\":\"true\"}")
+fmt.Println(err)`)
+	if !strings.Contains(got, "read-from-ops") || !strings.Contains(got, "Scripts may only read") {
+		t.Fatalf("run_script = %q, want a read and a refusal", got)
+	}
+	for _, args := range []string{`{"code":"fmt.Println(1)","write":true}`, `{"code":"fmt.Println(1)","Write":true}`} {
+		result, err := newBridgeHandler(f.host).Call(t.Context(), toolloop.RunScriptToolName, json.RawMessage(args), nil)
+		if err != nil || !result.IsError || !strings.Contains(result.Text, "read-only") {
+			t.Errorf("run_script with %s = %+v, %v, want writes refused", args, result, err)
+		}
+	}
+}

@@ -66,7 +66,7 @@ func (k Kit) Again() Kit {
 
 func (k Kit) Tools(changes *change.Applier) []toolkit.Tool {
 	r := k.runner()
-	return []toolkit.Tool{k.targets(), k.manual(), k.exec(changes), k.kubectl(), k.httpCheck(), k.netCheck(), query.Tool(r), diff.Tool(r), inspect.Tool(r), versions.Tool(k.deps.Cache), k.wait()}
+	return []toolkit.Tool{k.targets(), k.manual(), k.exec(changes), query.Tool(r), diff.Tool(r), inspect.Tool(r), versions.Tool(k.deps.Cache), k.wait()}
 }
 
 func (k *kit) runner() target.Runner {

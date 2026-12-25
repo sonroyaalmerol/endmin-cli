@@ -1213,7 +1213,7 @@ var rules = map[string]rule{
 	"curl": curlRule, "ethtool": refuse("-s", "--change", "-K", "--features", "--offload", "-A", "--pause", "-C", "--coalesce", "-G", "--set-ring", "-L", "--set-channels", "-E", "--change-eeprom", "-f", "--flash", "-r", "--negotiate", "-p", "--identify", "-t", "--test", "--reset", "-W", "--set-dump"),
 	"iptables": iptablesRule, "ip6tables": iptablesRule, "nft": subcommands([]string{"list"}, []string{"-f", "--file"}, nil), "ufw": subcommands([]string{"status", "show", "app"}, nil, nil),
 	"openssl": all(refuse("-out", "-keyout"), subcommands([]string{"x509", "s_client", "version", "verify", "ciphers", "crl", "asn1parse"}, nil, nil)),
-	"nc":      all(require("-z"), refuse("-e", "-c", "--exec", "--sh-exec", "-l", "--listen")),
+	"nc":      all(require("-z", "-zv", "-vz"), refuse("-e", "-c", "--exec", "--sh-exec", "-l", "--listen")),
 	// Services.
 	"nginx": all(require("-t", "-T", "-v", "-V"), refuse("-s", "-g")), "apachectl": all(require("-t", "-S", "-M", "configtest", "-v", "-V"), refuse("-k")), "apache2ctl": all(require("-t", "-S", "-M", "configtest", "-v", "-V"), refuse("-k")),
 	"haproxy": require("-c", "-v", "-vv"), "caddy": all(refuse("--overwrite", "-w"), subcommands([]string{"validate", "version", "list-modules", "fmt"}, nil, nil)), "certbot": subcommands([]string{"certificates"}, nil, nil),

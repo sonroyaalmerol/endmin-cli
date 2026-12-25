@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -56,6 +57,9 @@ func (k *kit) exec(changes *change.Applier) toolkit.Tool {
 			}
 			if err := toolkit.Decode(params, &args); err != nil {
 				return toolkit.Fail("%v", err), nil
+			}
+			if toolloop.InScript(ctx) && (args.Why != "" || args.Check != "" || args.Rollback != "" || args.AfterFailure) {
+				return toolkit.Fail("Scripts may only read through ops_exec. Send changes directly to ops_exec."), nil
 			}
 			asked := change.Change{
 				Target: args.Target, Why: args.Why, Command: args.Command, Check: args.Check, Rollback: args.Rollback,

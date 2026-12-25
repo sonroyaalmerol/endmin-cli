@@ -12,7 +12,7 @@ import (
 // platform's notes reach a technician, which has only its own tools.
 func TestTechnicianPromptsNameOnlyTheirTools(t *testing.T) {
 	p := newParts(nil, adapter.Deps{}, nil)
-	var offered []string
+	offered := slices.Clone(native)
 	for _, tool := range p.technician(p.kit) {
 		offered = append(offered, tool.Spec.Name)
 	}

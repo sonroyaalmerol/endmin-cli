@@ -23,6 +23,10 @@ func WithScriptHost(ctx context.Context, host gorun.Dispatcher) context.Context 
 	return context.WithValue(ctx, scriptHostKey{}, host)
 }
 
+func InScript(ctx context.Context) bool {
+	return ctx.Value(scriptHostKey{}) != nil
+}
+
 func scriptHost(ctx context.Context) gorun.Dispatcher {
 	host, _ := ctx.Value(scriptHostKey{}).(gorun.Dispatcher)
 	if host == nil {
