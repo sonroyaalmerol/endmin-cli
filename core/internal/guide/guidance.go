@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
@@ -62,13 +63,19 @@ type Host interface {
 	LastRequest() (id, text string, ok bool)
 }
 
+type skillHints struct {
+	request string
+	names   map[string]bool
+}
+
 type Session struct {
 	*guidance.Guide
-	host                               Host
-	store                              *memory.Store
-	skillHintRequest, skillHintSession string
-	instructing                        atomic.Bool
-	installingSkills                   atomic.Bool
+	host             Host
+	store            *memory.Store
+	hintMu           sync.Mutex
+	hints            map[string]*skillHints
+	instructing      atomic.Bool
+	installingSkills atomic.Bool
 }
 
 func New(host Host, store *memory.Store, agentDir, cwd string, settings SkillSettings) *Session {
@@ -105,14 +112,26 @@ func (s *Session) Lead(role spec.Role) prompt.Text {
 
 func (s *Session) WithSkillHint(session, text string) string {
 	id, reqText, ok := s.host.LastRequest()
-	if !ok || (s.skillHintRequest == id && s.skillHintSession == session) {
+	if !ok {
 		return text
 	}
-	s.skillHintRequest, s.skillHintSession = id, session
+	s.hintMu.Lock()
+	defer s.hintMu.Unlock()
+	if s.hints == nil {
+		s.hints = make(map[string]*skillHints)
+	}
+	h := s.hints[session]
+	if h == nil {
+		h = &skillHints{names: make(map[string]bool)}
+		s.hints[session] = h
+	} else if h.request == id {
+		return text
+	}
+	h.request = id
 	if strings.Contains(text, "<skill_content ") {
 		return text
 	}
-	if hint := s.Guide.Matches(reqText).String(); hint != "" {
+	if hint := s.Guide.Matches(reqText, h.names).String(); hint != "" {
 		return hint + "\n\n" + text
 	}
 	return text

@@ -13,11 +13,11 @@ var matchesPrompt = prompt.New("guidance/matches", "Potential matches for this t
 
 // Matches draws attention to a few candidates without loading skill bodies.
 // The catalog remains available when the task uses different terminology.
-func (g *Guide) Matches(task string) prompt.Text {
-	return matches(task, g.visible(false))
+func (g *Guide) Matches(task string, hinted map[string]bool) prompt.Text {
+	return matches(task, g.visible(false), hinted)
 }
 
-func matches(task string, visible []Skill) prompt.Text {
+func matches(task string, visible []Skill, hinted map[string]bool) prompt.Text {
 	if len(visible) == 0 || task == "" || strings.Contains(task, "<skill_content ") {
 		return prompt.Text{}
 	}
@@ -39,7 +39,7 @@ func matches(task string, visible []Skill) prompt.Text {
 	}
 	for _, s := range visible {
 		name := strings.ToLower(s.Name)
-		if len(name) > 80 || strings.ContainsAny(name, "\r\n<>") {
+		if hinted[s.Name] || len(name) > 80 || strings.ContainsAny(name, "\r\n<>") {
 			continue
 		}
 		if words[name] {
@@ -68,6 +68,9 @@ func matches(task string, visible []Skill) prompt.Text {
 	var names []string
 	for _, m := range found[:min(len(found), 3)] {
 		names = append(names, m.name)
+		if hinted != nil {
+			hinted[m.name] = true
+		}
 	}
 	return matchesPrompt.With(map[string]any{"Names": strings.Join(names, ", ")})
 }

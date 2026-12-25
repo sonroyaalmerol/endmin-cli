@@ -251,7 +251,7 @@ func (g *Guide) text(audience Audience, of string, paths bool) prompt.Text {
 		if paths {
 			skills = agentSkillsPrompt
 		}
-		out = prompt.Join(out, skills.With(map[string]any{"Catalog": catalog}), matches(audience.Task, visible))
+		out = prompt.Join(out, skills.With(map[string]any{"Catalog": catalog}), matches(audience.Task, visible, nil))
 	}
 	return out
 }

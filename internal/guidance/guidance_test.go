@@ -490,11 +490,11 @@ func TestSkillMatchesRespectVisibilityAndTask(t *testing.T) {
 	skill(t, root, "hidden", "description: profile memory allocation\ndisable-model-invocation: true")
 	g := New(Config{Roots: []string{root}, Allow: []string{"alpha", "beta", "gamma", "delta", "my-tool", "hidden"}})
 	task := "Use my-tool to profile memory allocation with hidden and excluded"
-	hint := g.Matches(task).String()
+	hint := g.Matches(task, nil).String()
 	if !strings.Contains(hint, "my-tool, alpha, beta.") || strings.Contains(hint, "hidden") || strings.Contains(hint, "excluded") {
 		t.Fatalf("unexpected matches %q", hint)
 	}
-	if got := g.Matches("memory memory memory").String(); got != "" {
+	if got := g.Matches("memory memory memory", nil).String(); got != "" {
 		t.Fatalf("one term matched repeatedly: %q", got)
 	}
 	for _, text := range []string{g.Text(Audience{Task: task}).String(), g.AgentText(Audience{Task: task}).String()} {
