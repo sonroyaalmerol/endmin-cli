@@ -1,48 +1,119 @@
 package learning
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
 
-func TestOlderReminderSampleDoesNotClaimAnotherRefresh(t *testing.T) {
-	m := &Memory{track: memoryTrack{version: 5, compacted: 2}}
-	refresh, _ := m.claimReminder(6, 2, nil, nil)
-	if !refresh {
-		t.Fatal("sample with the newer store version = no refresh, want a refresh")
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+)
+
+func TestReminderDoesNotRegressAfterOlderSamples(t *testing.T) {
+	m := &Memory{}
+	rules := []ScopedRule{
+		{Scope: memory.ScopeUser, Rule: memory.Rule{Name: "global", Content: "Current rule."}},
+		{Scope: memory.ScopeUser, Rule: memory.Rule{Name: "scoped", Globs: []string{"*.go"}, Content: "Go rule."}},
 	}
-	refresh, _ = m.claimReminder(5, 2, nil, nil)
-	if refresh {
-		t.Fatal("sample taken before the newer claim = a second refresh, want none")
+	paths := []string{"main.go"}
+	if got := m.claimReminder(5, 2, rules, paths); len(got) != 2 {
+		t.Fatalf("first sample = %q", got)
 	}
-	if m.track.version != 6 || m.track.compacted != 2 {
-		t.Fatalf("track = version %d compaction %d, want version 6 compaction 2", m.track.version, m.track.compacted)
+	if got := m.claimReminder(4, 3, nil, nil); len(got) != 0 {
+		t.Fatalf("older version sent %q", got)
+	}
+	if got := m.claimReminder(5, 3, rules, paths); len(got) != 1 || !strings.Contains(got[0], "Go rule.") {
+		t.Fatalf("compaction with an older version should clear only path reminders, got %q", got)
+	}
+	m.claimReminder(6, 2, rules, paths)
+	if got := m.claimReminder(6, 3, rules, paths); len(got) != 0 {
+		t.Fatalf("older generation repeated %q", got)
 	}
 }
 
-func TestOlderVersionSampleKeepsHigherVersion(t *testing.T) {
-	m := &Memory{track: memoryTrack{version: 5, compacted: 1}}
-	refresh, _ := m.claimReminder(4, 2, nil, nil)
-	if !refresh {
-		t.Fatal("sample with the newer compaction = no refresh, want a refresh")
+type reminderHost struct {
+	Host
+	store *memory.Store
+}
+
+func (h reminderHost) MemoryStore() *memory.Store { return h.store }
+
+func TestReminderOnlySendsApplicableRulesAfterCompactionOrChange(t *testing.T) {
+	store, err := memory.Open(t.TempDir(), memory.RepoIdentity{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if m.track.version != 5 {
-		t.Fatalf("track.version = %d, want 5 kept from the earlier claim", m.track.version)
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	set := func(name, content string, globs ...string) {
+		t.Helper()
+		if err := store.SetRule(memory.ScopeUser, memory.Rule{Name: name, Content: content, Globs: globs}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	refresh, _ = m.claimReminder(5, 2, nil, nil)
-	if refresh {
-		t.Fatal("sample at version 5 and compaction 2 = a second refresh, want none")
+	set("general", "Keep existing formatting.")
+	set("tests", "Use table tests.", "**/*_test.go")
+	set("docs", "Use sentence case.", "**/*.md")
+	m := NewMemory(reminderHost{store: store})
+	if m.block(nil, memory.ModeMain).Empty() {
+		t.Fatal("missing initial memory")
+	}
+	args := json.RawMessage(`{"path":"main_test.go"}`)
+	if first := m.reminder(0, "read_file", args); !strings.Contains(first, "Use table tests.") {
+		t.Fatalf("initial reminder = %q", first)
+	}
+	after := m.reminder(1, "read_file", args)
+	t.Logf("reminder after compaction = %d bytes", len(after))
+	if !strings.Contains(after, "Use table tests.") || strings.Contains(after, "general") || memory.HasBlock(after) {
+		t.Errorf("after compaction = %q", after)
+	}
+	if got := m.reminder(2, "read_file", json.RawMessage(`{"path":"main.go"}`)); got != "" {
+		t.Errorf("unmatched path after compaction = %q", got)
+	}
+	m.reminder(2, "read_file", args)
+	set("general", "Preserve existing formatting.")
+	if delta := m.reminder(2, "read_file", args); !strings.Contains(delta, "Preserve existing formatting.") || strings.Contains(delta, "tests") || memory.HasBlock(delta) {
+		t.Errorf("global change = %q", delta)
+	}
+	set("tests", "Use subtests.", "**/*_test.go")
+	if got := m.reminder(2, "read_file", json.RawMessage(`{"path":"main.go"}`)); got != "" {
+		t.Errorf("unrelated change = %q", got)
+	}
+	if got := m.reminder(2, "read_file", args); !strings.Contains(got, "Use subtests.") || strings.Contains(got, "general") {
+		t.Errorf("deferred change = %q", got)
+	}
+	if got := m.reminder(2, "read_file", args); got != "" {
+		t.Errorf("duplicate reminder = %q", got)
 	}
 }
 
-func TestOlderCompactionSampleKeepsHigherCompaction(t *testing.T) {
-	m := &Memory{track: memoryTrack{version: 5, compacted: 6}}
-	refresh, _ := m.claimReminder(6, 3, nil, nil)
-	if !refresh {
-		t.Fatal("sample with the newer store version = no refresh, want a refresh")
+func TestScopedOnlyMemoryReachesFirstMatchingRead(t *testing.T) {
+	store, err := memory.Open(t.TempDir(), memory.RepoIdentity{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if m.track.compacted != 6 {
-		t.Fatalf("track.compacted = %d, want 6 kept from the earlier claim", m.track.compacted)
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	m := NewMemory(reminderHost{store: store})
+	if err := store.SetRule(memory.ScopeUser, memory.Rule{Name: "tests", Globs: []string{"**/*_test.go"}, Content: "Use subtests."}); err != nil {
+		t.Fatal(err)
 	}
-	refresh, _ = m.claimReminder(6, 6, nil, nil)
-	if refresh {
-		t.Fatal("sample at version 6 and compaction 6 = a second refresh, want none")
+	if !m.block(nil, memory.ModeMain).Empty() {
+		t.Fatal("unexpected block before a path matches")
+	}
+	args := json.RawMessage(`{"path":"main_test.go"}`)
+	if got := m.Reminder(nil, "read_file", args); !strings.Contains(got, "Use subtests.") {
+		t.Fatalf("first matching read = %q", got)
+	}
+	if block := m.block([]string{"main_test.go"}, memory.ModeMain); !strings.Contains(block.String(), "Use subtests.") {
+		t.Fatal("initial block lost the matching rule")
+	}
+	if got := m.Reminder(nil, "read_file", args); got != "" {
+		t.Fatalf("repeated rule from the initial block: %q", got)
 	}
 }

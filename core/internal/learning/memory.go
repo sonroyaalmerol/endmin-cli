@@ -3,7 +3,6 @@ package learning
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -23,8 +22,6 @@ import (
 const (
 	ReminderOpen  = "<memory-reminder>"
 	ReminderClose = "</memory-reminder>"
-	reminderNote  = "Persistent memory was refreshed: the conversation was compacted or persistent memory changed. Treat it as standing instructions again."
-	rulesFmt      = "Rules for the paths this call touched:\n%s"
 )
 
 type Host interface {
@@ -67,6 +64,7 @@ type memoryTrack struct {
 	version   uint64
 	compacted uint64
 	seen      map[string]bool
+	rendered  map[string]string
 }
 
 func (m *Memory) Reset() {
@@ -84,13 +82,23 @@ func (m *Memory) block(paths []string, mode string) prompt.Text {
 	if store == nil {
 		return prompt.Text{}
 	}
-	block, version := store.RenderFor(paths, mode)
-	if block.Empty() {
+	snap, err := store.Snapshot()
+	if err != nil {
 		return prompt.Text{}
 	}
+	block := memory.Render(snap, paths, mode)
+	rules := scopedRules(snap)
+	track := memoryTrack{injected: true, version: snap.Version, rendered: renderedRules(rules)}
+	if len(paths) > 0 {
+		track.seen = make(map[string]bool)
+		for _, rule := range rules {
+			if rule.matches(paths) {
+				track.seen[rule.key()] = true
+			}
+		}
+	}
 	m.mu.Lock()
-	m.track.injected = true
-	m.track.version = version
+	m.track = track
 	m.mu.Unlock()
 	return block
 }
@@ -113,6 +121,18 @@ func (m *Memory) Rules() []ScopedRule {
 	if err != nil {
 		return nil
 	}
+	return scopedRules(snap)
+}
+
+func renderedRules(rules []ScopedRule) map[string]string {
+	lines := make(map[string]string, len(rules))
+	for _, r := range rules {
+		lines[r.key()] = r.line()
+	}
+	return lines
+}
+
+func scopedRules(snap memory.Snapshot) []ScopedRule {
 	out := make([]ScopedRule, 0, len(snap.UserRules)+len(snap.RepoRules))
 	for _, rule := range snap.UserRules {
 		out = append(out, ScopedRule{Scope: memory.ScopeUser, Rule: rule})
@@ -125,6 +145,14 @@ func (m *Memory) Rules() []ScopedRule {
 
 func (r ScopedRule) key() string { return r.Scope + "\x00" + r.Rule.Name }
 
+func (r ScopedRule) matches(paths []string) bool {
+	return slices.ContainsFunc(paths, func(p string) bool {
+		return slices.ContainsFunc(r.Rule.Globs, func(glob string) bool {
+			return memory.MatchGlob(glob, p)
+		})
+	})
+}
+
 func (r ScopedRule) line() string {
 	line := "- [" + r.Scope + "] " + r.Rule.Name
 	if len(r.Rule.Globs) > 0 {
@@ -134,6 +162,14 @@ func (r ScopedRule) line() string {
 }
 
 func (m *Memory) Reminder(session *agent.Session, toolName string, args json.RawMessage) string {
+	var compaction uint64
+	if session != nil {
+		compaction = session.CompactionGen()
+	}
+	return m.reminder(compaction, toolName, args)
+}
+
+func (m *Memory) reminder(compaction uint64, toolName string, args json.RawMessage) string {
 	store := m.host.MemoryStore()
 	if store == nil {
 		return ""
@@ -144,91 +180,64 @@ func (m *Memory) Reminder(session *agent.Session, toolName string, args json.Raw
 	if !injected {
 		return ""
 	}
-	rules := m.Rules()
+	snap, err := store.Snapshot()
+	if err != nil {
+		return ""
+	}
+	rules := scopedRules(snap)
 	var paths []string
 	if slices.ContainsFunc(rules, func(r ScopedRule) bool { return len(r.Rule.Globs) > 0 }) {
 		paths = memoryPaths(toolName, args)
 	}
-	version := store.Version()
-	var compaction uint64
-	if session != nil {
-		compaction = session.CompactionGen()
+	lines := m.claimReminder(snap.Version, compaction, rules, paths)
+	if len(lines) == 0 {
+		return ""
 	}
-	refresh, unseen := m.claimReminder(version, compaction, rules, paths)
-	if refresh {
-		block, renderVersion := store.RenderFor(paths, memory.ModeMain)
-		if block.Empty() {
-			return ""
-		}
-		m.mu.Lock()
-		if renderVersion > m.track.version {
-			m.track.version = renderVersion
-		}
-		m.mu.Unlock()
-		return ReminderOpen + "\n" + reminderNote + "\n" + block.String() + ReminderClose
-	}
-	if len(unseen) > 0 {
-		lines := make([]string, 0, len(unseen))
-		for _, rule := range unseen {
-			lines = append(lines, rule.line())
-		}
-		return ReminderOpen + "\n" + fmt.Sprintf(rulesFmt, strings.Join(lines, "\n")) + "\n" + ReminderClose
-	}
-	return ""
+	return ReminderOpen + "\nApplicable memory rules:\n" + strings.Join(lines, "\n") + "\n" + ReminderClose
 }
 
-func (m *Memory) claimReminder(version, compaction uint64, rules []ScopedRule, paths []string) (bool, []ScopedRule) {
+func (m *Memory) claimReminder(version, compaction uint64, rules []ScopedRule, paths []string) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	refresh := version > m.track.version || compaction > m.track.compacted
-	if refresh {
-		m.track.version = max(m.track.version, version)
-		m.track.compacted = max(m.track.compacted, compaction)
-		m.track.seen = nil
+	t := &m.track
+	if compaction > t.compacted {
+		t.compacted = compaction
+		t.seen = nil
 	}
-	unseen := m.unseenRules(rules, paths)
-	m.markSeenLocked(unseen)
-	return refresh, unseen
-}
-
-func (m *Memory) unseenRules(rules []ScopedRule, paths []string) []ScopedRule {
-	if len(rules) == 0 {
+	if version < t.version {
 		return nil
 	}
-	var matched []ScopedRule
-	for _, rule := range rules {
-		if len(rule.Rule.Globs) == 0 {
-			continue
+	var lines []string
+	if version > t.version {
+		rendered := renderedRules(rules)
+		for key := range t.seen {
+			if rendered[key] != t.rendered[key] {
+				delete(t.seen, key)
+			}
 		}
-		if slices.ContainsFunc(paths, func(p string) bool {
-			return slices.ContainsFunc(rule.Rule.Globs, func(glob string) bool {
-				return memory.MatchGlob(glob, p)
-			})
-		}) {
-			matched = append(matched, rule)
+		for _, rule := range rules {
+			key := rule.key()
+			if len(rule.Rule.Globs) == 0 && rendered[key] != t.rendered[key] {
+				lines = append(lines, rendered[key])
+			}
 		}
-	}
-	out := matched[:0]
-	for _, rule := range matched {
-		if m.track.seen[rule.Scope+"\x00"+rule.Rule.Name] {
-			continue
-		}
-		out = append(out, rule)
-	}
-	slices.SortFunc(out, func(a, b ScopedRule) int { return strings.Compare(a.key(), b.key()) })
-	return out
-}
-
-func (m *Memory) markSeenLocked(rules []ScopedRule) {
-	if len(rules) == 0 {
-		return
-	}
-	if m.track.seen == nil {
-		m.track.seen = make(map[string]bool, len(rules))
+		t.rendered = rendered
+		t.version = version
 	}
 	for _, rule := range rules {
-		m.track.seen[rule.key()] = true
+		if len(rule.Rule.Globs) == 0 || t.seen[rule.key()] {
+			continue
+		}
+		if rule.matches(paths) {
+			if t.seen == nil {
+				t.seen = make(map[string]bool)
+			}
+			t.seen[rule.key()] = true
+			lines = append(lines, t.rendered[rule.key()])
+		}
 	}
+	slices.Sort(lines)
+	return lines
 }
 
 func memoryPaths(toolName string, args json.RawMessage) []string {
