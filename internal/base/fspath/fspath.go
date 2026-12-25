@@ -33,9 +33,18 @@ func SkipPath(path string) bool {
 }
 
 func OutsideReadable(path string) bool {
-	if SkipPath(path) {
+	return !SkipPath(path) && notPseudo(path)
+}
+
+func ReadableBelow(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	if err != nil {
 		return false
 	}
+	return !SkipPath(relative) && (notPseudo(path) || !notPseudo(root))
+}
+
+func notPseudo(path string) bool {
 	cleaned := filepath.ToSlash(filepath.Clean(path))
 	for _, root := range pseudoRoots {
 		if cleaned == root || strings.HasPrefix(cleaned, root+"/") {
@@ -43,6 +52,17 @@ func OutsideReadable(path string) bool {
 		}
 	}
 	return true
+}
+
+func ExpandHome(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") && !strings.HasPrefix(path, `~\`) {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return filepath.Join(home, strings.TrimLeft(path[1:], `/\`))
 }
 
 func ResolveExisting(path string) (string, error) {

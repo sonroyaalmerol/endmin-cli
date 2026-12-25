@@ -185,6 +185,23 @@ func TestWithinOnAbsolutePaths(t *testing.T) {
 	}
 }
 
+func TestReadableBelowSkipsSecretsAndPseudoFilesystems(t *testing.T) {
+	cases := []struct {
+		name, root, path string
+		want             bool
+	}{
+		{"file under a dot directory root", "/home/me/.config/app", "/home/me/.config/app/notes.txt", true},
+		{"secret part below the root", "/home/me/repo", "/home/me/repo/secrets/key.pem", false},
+		{"pseudo filesystem below a walk from root", "/", "/proc/x", false},
+		{"file under a mounted disk below run", "/run/media/u/disk", "/run/media/u/disk/docs/a.txt", true},
+	}
+	for _, tc := range cases {
+		if got := fspath.ReadableBelow(tc.root, tc.path); got != tc.want {
+			t.Errorf("%s: ReadableBelow(%q, %q) = %v, want %v", tc.name, tc.root, tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestResolveUnderMatchesAFullResolve(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
