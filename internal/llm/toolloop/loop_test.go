@@ -726,7 +726,7 @@ func TestLoopCompactsHistoryUnderThePromptBudget(t *testing.T) {
 			if id == "" || !minted[id] {
 				t.Fatalf("message %d is an orphaned tool result: %+v", i, message)
 			}
-			if messageText(message) == "[earlier tool output compacted]" {
+			if strings.HasPrefix(messageText(message), "[earlier tool output compacted]") {
 				placeholder = true
 			}
 			continue

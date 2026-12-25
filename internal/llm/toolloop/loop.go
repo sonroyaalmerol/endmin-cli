@@ -903,7 +903,11 @@ func compactHistory(messages []llm.Message, budget int) []llm.Message {
 		return messages
 	}
 	target := compactTarget(budget)
-	out, _ := clipOldToolOutput(messages, compactRecentTurns)
+	out := messages
+	start := recentTurnStart(messages, compactRecentTurns)
+	if messageBytes(messages[start:]) < target {
+		out = clipOldToolOutput(messages, start, target)
+	}
 	if messageBytes(out) > target {
 		if trimmed, dropped := dropOldTurns(out, target); dropped {
 			out = trimmed
@@ -916,25 +920,43 @@ func compactTarget(budget int) int {
 	return budget * compactTargetPercent / percentWhole
 }
 
-// clipOldToolOutput replaces the content of every tool message that predates the
-// newest turns with a short placeholder, so the conversation keeps its shape
-// while the bulk of the older output leaves the prompt.
-func clipOldToolOutput(messages []llm.Message, recentTurns int) ([]llm.Message, bool) {
-	start := recentTurnStart(messages, recentTurns)
-	if start <= 0 {
-		return messages, false
-	}
-	out := slices.Clone(messages)
-	changed := false
-	for i := 0; i < start; i++ {
-		if out[i].Role != roleTool || len(out[i].Images) == 0 && len(out[i].Content) <= len(compactedToolText) {
+func clipOldToolOutput(messages []llm.Message, start, target int) []llm.Message {
+	remaining := messageBytes(messages)
+	var out []llm.Message
+	var calls []llm.ToolCall
+	for i := 0; i < start && remaining > target; i++ {
+		m := &messages[i]
+		if m.Role == "assistant" {
+			calls = m.ToolCalls
+		}
+		if m.Role != roleTool {
 			continue
 		}
-		out[i].Content = compactedToolText
+		size := len(m.Content) + len(m.Images)*llm.ImagePromptBytes
+		if size <= len(compactedToolText) {
+			continue
+		}
+		placeholder := compactedToolText
+		for _, call := range calls {
+			if call.ID == m.ToolCallID {
+				placeholder += " " + base.ClipBytes(CallSource(call.Name, json.RawMessage(call.Arguments)), 160)
+				break
+			}
+		}
+		if size <= len(placeholder) {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(messages)
+		}
+		out[i].Content = placeholder
 		out[i].Images = nil
-		changed = true
+		remaining -= size - len(placeholder)
 	}
-	return out, changed
+	if out == nil {
+		return messages
+	}
+	return out
 }
 
 // recentTurnStart returns the index of the assistant message that opens the

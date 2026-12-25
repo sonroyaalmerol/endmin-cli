@@ -44,8 +44,8 @@ func TestWorkerProgramsProtectAgentSettings(t *testing.T) {
 func TestClipLargeBatchAndOldImages(t *testing.T) {
 	images := []llm.Image{{Data: []byte("image")}}
 	h := []llm.Message{{Role: "user", Images: images}, {Role: "assistant"}, {Role: "tool", Images: images}, {Role: "assistant"}, {Role: "tool", Images: images}}
-	out, changed := clipOldToolOutput(h, 1)
-	if !changed || len(out[0].Images) != 1 || len(out[2].Images) != 0 || len(out[4].Images) != 1 || messageBytes(out) >= messageBytes(h) {
+	out := clipOldToolOutput(h, recentTurnStart(h, 1), 1)
+	if len(out[0].Images) != 1 || len(out[2].Images) != 0 || len(out[4].Images) != 1 || messageBytes(out) >= messageBytes(h) {
 		t.Fatal("expected only the old tool image to be removed")
 	}
 	batch := make([]llm.Message, 5)
@@ -96,8 +96,13 @@ func TestCompactHistoryStopsAfterClippingOldOutputUnderTheTarget(t *testing.T) {
 	if len(compacted) != len(messages) {
 		t.Fatalf("messages after compaction = %d, want all %d kept once clipping old output reaches the %d byte target", len(compacted), len(messages), compactTarget(budget))
 	}
-	if compacted[3].Content != compactedToolText {
-		t.Fatalf("old tool output = %q, want the %q placeholder", compacted[3].Content, compactedToolText)
+	if !strings.Contains(compacted[3].Content, "read_file a.txt") {
+		t.Fatalf("old tool output lost its source: %q", compacted[3].Content)
+	}
+	for i := 9; i < len(compacted); i += 2 {
+		if compacted[i].Content != messages[i].Content {
+			t.Fatalf("tool result %d discarded after the first three clips reached the target", i)
+		}
 	}
 	if size := messageBytes(compacted); size > compactTarget(budget) {
 		t.Fatalf("compacted history = %d bytes, want at most the %d byte target", size, compactTarget(budget))
@@ -138,5 +143,20 @@ func BenchmarkCompactHistory(b *testing.B) {
 	b.SetBytes(int64(messageBytes(messages)))
 	for b.Loop() {
 		compactHistorySink = compactHistory(messages, budget)
+	}
+}
+
+func TestClipParallelResultsByCallIDUntilTarget(t *testing.T) {
+	messages := []llm.Message{
+		{Role: "assistant", ToolCalls: []llm.ToolCall{
+			{ID: "first", Name: ReadFileToolName, Arguments: `{"path":"one.go"}`},
+			{ID: "second", Name: ReadFileToolName, Arguments: `{"path":"two.go"}`},
+		}},
+		{Role: "tool", ToolCallID: "second", Content: strings.Repeat("a", 1024)},
+		{Role: "tool", ToolCallID: "first", Content: strings.Repeat("b", 1024)},
+	}
+	out := clipOldToolOutput(messages, len(messages), messageBytes(messages)-512)
+	if !strings.Contains(out[1].Content, "read_file two.go") || len(out[2].Content) != 1024 || len(messages[1].Content) != 1024 {
+		t.Fatalf("unexpected compaction: %v", out)
 	}
 }
