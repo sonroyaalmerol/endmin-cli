@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/change"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -18,19 +19,21 @@ import (
 
 const ExecName = guard.OpsExec
 
+var execDescription = prompt.New("tools/opstools/exec/description", "Run a command on a target and get its exit status and compacted output. "+
+	"Write it in the target's dialect: POSIX sh on Unix-like hosts whatever the login shell, PowerShell on Windows; "+
+	"the first call on a target reports which. A command that only reads runs at once and returns its output. "+
+	"One that changes the system also needs why and check: the user approves it, the harness backs up the files it changes, "+
+	"runs it and then check, reports how both went, and offers the rollback when either fails. check is a read-only command that exits {{lit \"0\"}} only if the change worked, "+
+	"such as systemctl is-active nginx. With target cloudflare, command, check and rollback are API requests, as that target's introduction says. "+
+	"Never change what you have not checked needs it. Wait through {{tool \"ops_wait\"}}. Join independent reads with && or ; to save calls. "+
+	"Prefix with sudo when root is needed; the harness handles the password.")
+
 var execSpec = adapter.Register(adapter.ToolSpec{
 	Name:          ExecName,
 	ExecutionMode: adapter.ExecutionSequential,
 	ReadOnly:      spec.BoolPtr(false),
 	Label:         "Run a command",
-	Description: "Run a command on a target and get its exit status and compacted output. " +
-		"Write it in the target's dialect: POSIX sh on Unix-like hosts whatever the login shell, PowerShell on Windows; " +
-		"the first call on a target reports which. A command that only reads runs at once and returns its output. " +
-		"One that changes the system also needs why and check: the user approves it, the harness backs up the files it changes, " +
-		"runs it and then check, reports how both went, and offers the rollback when either fails. check is a read-only command that exits 0 only if the change worked, " +
-		"such as systemctl is-active nginx. With target cloudflare, command, check and rollback are API requests, as that target's introduction says. " +
-		"Never change what you have not checked needs it. Wait through " + WaitName + ". Join independent reads with && or ; to save calls. " +
-		"Prefix with sudo when root is needed; the harness handles the password.",
+	Description:   execDescription.Text(),
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{` + targetProperty + `,` +
 		`"command":{"type":"string"},` +
 		`"why":{"type":"string","description":"A change: why it is made, in a few words"},` +

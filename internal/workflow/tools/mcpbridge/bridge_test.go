@@ -33,8 +33,11 @@ func TestToolsReturnsServerSchemaAndCallsServer(t *testing.T) {
 	if spec.Label != "mcp:mock:echo" {
 		t.Fatalf("tool label = %q; want manifest name mcp:mock:echo", spec.Label)
 	}
-	if spec.Description != "Echo arguments" {
+	if spec.Description.String() != "Echo arguments" {
 		t.Fatalf("tool description = %q; want Echo arguments", spec.Description)
+	}
+	if sources := spec.Description.Sources(); len(sources) != 0 {
+		t.Fatalf("tool description sources = %d; want 0, the server's text passes through unrendered", len(sources))
 	}
 	if string(spec.Parameters) != `{"type":"object","properties":{"text":{"type":"string"}}}` {
 		t.Fatalf("tool parameters = %s; want server schema", spec.Parameters)

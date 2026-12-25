@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"strings"
 )
 
@@ -71,9 +72,12 @@ const (
 	CmdWorkflowNextDesc  = "Apply the saved stage outcome now (used automatically between stages)"
 
 	ToolWorkflowControlLabel = "Change workflow course"
-	ToolWorkflowControlDesc  = "Act on the operator's natural-language request to change the workflow: jump to a stage (skip ahead or go back/redo), pause after this stage, resume, or stop the workflow entirely. Only call this when the operator asked for it."
 	ToolWorkflowHandoffLabel = "Save workflow handoff"
-	ToolWorkflowHandoffDesc  = "Save the Markdown handoff for the active workflow stage and choose its outcome. endmin continues automatically: advance opens the next stage, fast (Research only) skips Design and Plan and opens Execute with the handoff's ## Plan, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass."
+)
+
+var (
+	ToolWorkflowControlDesc = prompt.New("workflow/tools/control", "Act on the operator's natural-language request to change the workflow: jump to a stage (skip ahead or go back/redo), pause after this stage, resume, or stop the workflow entirely. Only call this when the operator asked for it.")
+	ToolWorkflowHandoffDesc = prompt.New("workflow/tools/handoff", "Save the Markdown handoff for the active workflow stage and choose its outcome. endmin continues automatically: advance opens the next stage, fast (Research only) skips Design and Plan and opens Execute with the handoff's ## Plan, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass.")
 )
 
 func JumpNeedsBriefText(stage int) string {

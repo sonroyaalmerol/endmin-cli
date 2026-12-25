@@ -13,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
@@ -39,9 +40,7 @@ const (
 
 const (
 	ReadLabel  = "Read persistent memory"
-	ReadDesc   = "Read persistent memory. scope user is machine-wide, repo is this repository. target index (default) lists the learned topic slugs; topic reads one entry by slug; instructions reads the curated rules of the scope; rules lists the path-scoped rules. The rules and the index are in your prompt already: read only a topic it names. Nothing here writes to the repository."
 	WriteLabel = "Write persistent memory"
-	WriteDesc  = "Keep something for later sessions, outside the repository: target rule (payload {name, category, content, globs}; category is code, design, workflow, systems or decisions; one or two sentences on one matter, and a rule on the same matter is replaced by its name), or topic (payload {slug, title, content}); op delete removes a rule by name or a topic by slug. Write what a later session should know and cannot find in the project: how the user wants things done, a correction they made, a decision with its reason, how a system is set up. Scope user is for what holds in every project, repo for this one. Not for progress, what the code or Git says, or anything secret."
 
 	ErrUnavailable  = "Persistent memory is unavailable: no memory store is open in this session. Continue without it."
 	ErrScope        = "memory: scope must be user or repo."
@@ -53,6 +52,14 @@ const (
 	ErrRulePayload  = `memory: a rule payload is an object {"name", "category", "content", "globs"}, and needs a name.`
 	ErrTopicPayload = `memory: a topic payload is an object {"slug", "title", "content"}, and needs a slug.`
 )
+
+var readDescription = prompt.New("tools/memory/read/description", "Read persistent memory. scope user is machine-wide, repo is this repository. target index (default) lists the learned topic slugs; topic reads one entry by slug; instructions reads the curated rules of the scope; rules lists the path-scoped rules. The rules and the index are in your prompt already: read only a topic it names. Nothing here writes to the repository.")
+
+var writeDescription = prompt.New("tools/memory/write/description", "Keep something for later sessions, outside the repository: target rule (payload {name, category, content, globs}; category is code, design, workflow, systems or decisions; {{lit \"one or two\"}} sentences on one matter, and a rule on the same matter is replaced by its name), or topic (payload {slug, title, content}); op delete removes a rule by name or a topic by slug. Write what a later session should know and cannot find in the project: how the user wants things done, a correction they made, a decision with its reason, how a system is set up. Scope user is for what holds in every project, repo for this one. Not for progress, what the code or Git says, or anything secret.")
+
+func ReadDescription() prompt.Text { return readDescription.Text() }
+
+func WriteDescription() prompt.Text { return writeDescription.Text() }
 
 type memoryReadParams struct {
 	Scope  string `json:"scope,omitempty"`
@@ -299,7 +306,7 @@ func WorkerRead(store *memory.Store) toolloop.Tool {
 	return toolloop.Tool{
 		Name:        ReadName,
 		Parallel:    true,
-		Description: ReadDesc,
+		Description: ReadDescription().String(),
 		Parameters:  json.RawMessage(ReadSchema),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -337,8 +344,8 @@ const (
 )
 
 var (
-	readSpec  = adapter.Register(adapter.ToolSpec{Name: ReadName, Label: ReadLabel, Description: ReadDesc, ExecutionMode: adapter.ExecutionParallel, Parameters: json.RawMessage(ReadSchema)})
-	writeSpec = adapter.Register(adapter.ToolSpec{Name: WriteName, Label: WriteLabel, Description: WriteDesc, Parameters: json.RawMessage(WriteSchema)})
+	readSpec  = adapter.Register(adapter.ToolSpec{Name: ReadName, Label: ReadLabel, Description: ReadDescription(), ExecutionMode: adapter.ExecutionParallel, Parameters: json.RawMessage(ReadSchema)})
+	writeSpec = adapter.Register(adapter.ToolSpec{Name: WriteName, Label: WriteLabel, Description: WriteDescription(), Parameters: json.RawMessage(WriteSchema)})
 )
 
 // Tools are both tools on a store, for a workflow to offer.

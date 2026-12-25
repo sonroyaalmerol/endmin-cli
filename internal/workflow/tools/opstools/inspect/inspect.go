@@ -13,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/target"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -88,13 +89,15 @@ func (s sinceFilter) active() bool {
 	return s.duration > 0 || s.isTime
 }
 
+var description = prompt.New("tools/opstools/inspect/description", "Inspect services or logs on a target: one service, the list of services filtered by state, or recent logs filtered by service, level and start time. "+
+	"Uses each system's own tools: systemctl and journalctl with service or /var/log fallback on Linux, service and /var/log/messages on BSD, "+
+	"launchctl and log show on macOS, and Get-Service and Get-WinEvent on Windows. On plain log files without journalctl, since is rejected. Every command is read-only.")
+
 var inspectSpec = adapter.Register(adapter.ToolSpec{
 	Name:          Name,
 	ExecutionMode: adapter.ExecutionParallel,
 	Label:         "Inspect services and logs",
-	Description: "Inspect services or logs on a target: one service, the list of services filtered by state, or recent logs filtered by service, level and start time. " +
-		"Uses each system's own tools: systemctl and journalctl with service or /var/log fallback on Linux, service and /var/log/messages on BSD, " +
-		"launchctl and log show on macOS, and Get-Service and Get-WinEvent on Windows. On plain log files without journalctl, since is rejected. Every command is read-only.",
+	Description:   description.Text(),
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["target","kind"],"properties":{` +
 		target.Schema + `,` +
 		`"kind":{"type":"string","enum":["service","services","logs"],"description":"What to inspect"},` +

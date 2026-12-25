@@ -76,10 +76,11 @@ type hub struct {
 	repo string // owner/name
 }
 
+var description = prompt.New("tools/github/description", "Work on GitHub as the user: open a pull request, see why checks fail, or send any request of the REST API, such as to read or answer reviews and issues, start workflows or make releases. "+
+	"Answers leave out what is of no use to you, such as links to other API pages. The user is asked before anything changes.")
+
 var toolSpec = adapter.Register(adapter.ToolSpec{
-	Name: Name, Label: "Work on GitHub", Parameters: schema, Prompt: Prompt.Text(),
-	Description: "Work on GitHub as the user: open a pull request, see why checks fail, or send any request of the REST API, such as to read or answer reviews and issues, start workflows or make releases. " +
-		"Answers leave out what is of no use to you, such as links to other API pages. The user is asked before anything changes.",
+	Name: Name, Label: "Work on GitHub", Description: description.Text(), Parameters: schema, Prompt: Prompt.Text(),
 })
 
 func Tool(deps adapter.Deps) toolkit.Tool {

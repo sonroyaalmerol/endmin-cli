@@ -100,7 +100,7 @@ func (t toolWire) spec() adapter.ToolSpec {
 	return adapter.ToolSpec{
 		Name:          t.Name,
 		Label:         t.Label,
-		Description:   t.Description,
+		Description:   prompt.Content(t.Description),
 		Prompt:        prompt.Content(strings.Join(append([]string{t.PromptSnippet}, t.PromptGuidelines...), "\n")),
 		Parameters:    t.Parameters,
 		ExecutionMode: t.ExecutionMode,

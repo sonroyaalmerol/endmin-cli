@@ -157,7 +157,7 @@ func loopFor(cfg Config, key, task string, update adapter.Update) *toolloop.Loop
 		SystemPrompt: cfg.SystemPrompt,
 		Prompt:       task,
 		Workspace:    cfg.Workspace,
-		Tools:        loopTools(cfg.Tools, update),
+		Tools:        LoopTools(cfg.Tools, update),
 		Builtins:     append([]string{}, cfg.Builtins...),
 		Gate:         cfg.Gate,
 		ShellGuard:   cfg.ShellGuard,
@@ -264,14 +264,14 @@ func Report(model string, output spec.StageOutput) (adapter.ToolResult, error) {
 	return adapter.ToolResult{Text: text, IsError: output.Outcome == spec.OutcomeBlocked}, nil
 }
 
-// loopTools adapts toolkit tools to the worker loop: a failed result is an
+// LoopTools adapts toolkit tools to the worker loop: a failed result is an
 // error the worker reads and can correct. update is told what a tool is doing
 // while it runs.
-func loopTools(tools []toolkit.Tool, update adapter.Update) []toolloop.Tool {
+func LoopTools(tools []toolkit.Tool, update adapter.Update) []toolloop.Tool {
 	out := make([]toolloop.Tool, 0, len(tools))
 	for _, tool := range tools {
 		out = append(out, toolloop.Tool{
-			ToolSpec: llm.ToolSpec{Name: tool.Spec.Name, Description: tool.Spec.Description, Parameters: tool.Spec.Parameters},
+			ToolSpec: llm.ToolSpec{Name: tool.Spec.Name, Description: tool.Spec.Description.String(), Parameters: tool.Spec.Parameters},
 			Parallel: tool.Spec.ExecutionMode == adapter.ExecutionParallel,
 			Deferred: tool.Spec.Deferred,
 			Prompt:   tool.Spec.Prompt,

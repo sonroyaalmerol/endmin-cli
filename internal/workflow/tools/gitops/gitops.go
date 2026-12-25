@@ -30,6 +30,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/kube/manifests"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 	"sigs.k8s.io/yaml"
@@ -149,13 +150,15 @@ func repoName(url string) string {
 	return name
 }
 
+var checkoutDescription = prompt.New("tools/gitops/checkout/description", "Check out the Git repository that holds a system's desired state, such as the repo Argo CD or Flux syncs from, into a directory the harness owns. "+
+	"repo is its URL, or the path of a clone already on this machine, whose origin is then cloned; the user's own clone is never changed. "+
+	"A checkout made before is fetched, not cloned again, and keeps its local changes. Returns the checkout's name: the gitops file tools take paths that start with it.")
+
 var checkoutSpec = adapter.Register(adapter.ToolSpec{
-	Name:     CheckoutName,
-	Label:    "Check out a GitOps repository",
-	Deferred: true,
-	Description: "Check out the Git repository that holds a system's desired state, such as the repo Argo CD or Flux syncs from, into a directory the harness owns. " +
-		"repo is its URL, or the path of a clone already on this machine, whose origin is then cloned; the user's own clone is never changed. " +
-		"A checkout made before is fetched, not cloned again, and keeps its local changes. Returns the checkout's name: the gitops file tools take paths that start with it.",
+	Name:        CheckoutName,
+	Label:       "Check out a GitOps repository",
+	Description: checkoutDescription.Text(),
+	Deferred:    true,
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["repo"],"properties":{` +
 		`"repo":{"type":"string","description":"Repository URL, or the path of a local clone"},` +
 		`"ref":{"type":"string","description":"Branch to check out; default the repository's default branch"}}}`),
@@ -237,6 +240,10 @@ func (g gitops) originOf(ctx context.Context, repo string) (string, error) {
 	return url, nil
 }
 
+const baseKey = "Base"
+
+var fileDescription = prompt.New("tools/gitops/file/description", "{{.Base}} Works in the GitOps checkouts: paths start with a checkout's name. Changes stay local until {{tool \"gitops_publish\"}}.", baseKey)
+
 // files are the coding workflow's file tools, over the checkout directory.
 func (g gitops) files() []toolkit.Tool {
 	specs, err := toolloop.WorkspaceTools(os.TempDir())
@@ -258,7 +265,7 @@ func (g gitops) files() []toolkit.Tool {
 				Spec: adapter.ToolSpec{
 					Name:          names.to,
 					Label:         "GitOps " + strings.ReplaceAll(from, "_", " "),
-					Description:   tool.Description + " Works in the GitOps checkouts: paths start with a checkout's name. Changes stay local until gitops_publish.",
+					Description:   fileDescription.With(map[string]any{baseKey: tool.Description}),
 					Parameters:    tool.Parameters,
 					ExecutionMode: mode,
 					Deferred:      true,
@@ -295,6 +302,8 @@ func result(text string, err error) (adapter.ToolResult, error) {
 	return toolkit.Text(text), nil
 }
 
+var inspectDescription = prompt.New("tools/gitops/inspect/description", "{{.Base}} checkout names the checkout; paths are relative to it.", baseKey)
+
 // git is the coding workflow's git_inspect, for one checkout.
 func (g gitops) git() toolkit.Tool {
 	specs, err := toolloop.WorkspaceTools(os.TempDir())
@@ -321,7 +330,7 @@ func (g gitops) git() toolkit.Tool {
 			Name:          GitName,
 			ExecutionMode: adapter.ExecutionParallel,
 			Label:         "Inspect a GitOps checkout",
-			Description:   description + " checkout names the checkout; paths are relative to it.",
+			Description:   inspectDescription.With(map[string]any{baseKey: description}),
 			Parameters:    json.RawMessage(parameters),
 			Deferred:      true,
 		},
@@ -357,17 +366,19 @@ func (g gitops) git() toolkit.Tool {
 	}
 }
 
+var evaluateDescription = prompt.New("tools/gitops/evaluate/description", "Evaluate part of a checkout the way the GitOps controller and the cluster will, without changing anything. "+
+	"With context, the Argo CD Applications and Flux Kustomizations of that cluster say how path is built: kustomize, a Helm chart from the "+
+	"repository or from a Helm or OCI repository with its values files, or plain manifests, and into which namespace; every one that builds "+
+	"path is evaluated. Without, or when none does, the files decide: a kustomization, a chart, a values file with the chart above it, or manifests. "+
+	"Reports YAML errors, objects defined {{lit \"twice\"}}, unknown or mistyped fields of built-in kinds, and, with context, a server-side dry run of every "+
+	"object that checks custom resources, admission and PodSecurity, and says what each would create or change, by field path. "+
+	"show prints one built object's YAML by its kind/namespace/name.")
+
 var evaluateSpec = adapter.Register(adapter.ToolSpec{
-	Name:     EvaluateName,
-	Label:    "Evaluate GitOps manifests",
-	Deferred: true,
-	Description: "Evaluate part of a checkout the way the GitOps controller and the cluster will, without changing anything. " +
-		"With context, the Argo CD Applications and Flux Kustomizations of that cluster say how path is built: kustomize, a Helm chart from the " +
-		"repository or from a Helm or OCI repository with its values files, or plain manifests, and into which namespace; every one that builds " +
-		"path is evaluated. Without, or when none does, the files decide: a kustomization, a chart, a values file with the chart above it, or manifests. " +
-		"Reports YAML errors, objects defined twice, unknown or mistyped fields of built-in kinds, and, with context, a server-side dry run of every " +
-		"object that checks custom resources, admission and PodSecurity, and says what each would create or change, by field path. " +
-		"show prints one built object's YAML by its kind/namespace/name.",
+	Name:        EvaluateName,
+	Label:       "Evaluate GitOps manifests",
+	Description: evaluateDescription.Text(),
+	Deferred:    true,
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{` +
 		`"path":{"type":"string","description":"A directory, manifest or values file, starting with the checkout's name"},` +
 		`"context":{"type":"string","description":"kubeconfig context of the cluster that syncs the repository; omit to check offline only"},` +
@@ -597,13 +608,15 @@ func hasDeletion(entries []git.Entry) bool {
 	return slices.ContainsFunc(entries, func(e git.Entry) bool { return e.X == 'D' || e.Y == 'D' })
 }
 
+var publishDescription = prompt.New("tools/gitops/publish/description", "Commit every change in a checkout and push it, which is what makes the GitOps controller apply it. The user sees the diff first and decides; "+
+	"if they decline, nothing is committed or pushed and you must not try another way. Evaluate the change with {{tool \"gitops_evaluate\"}}, with a context to dry-run it, before you publish it. "+
+	"With context, the Argo CD Applications and Flux Kustomizations of that cluster that use the changed files are found after the push, and the user is asked whether to sync them at once.")
+
 var publishSpec = adapter.Register(adapter.ToolSpec{
-	Name:     PublishName,
-	Label:    "Commit and push a GitOps change",
-	Deferred: true,
-	Description: "Commit every change in a checkout and push it, which is what makes the GitOps controller apply it. The user sees the diff first and decides; " +
-		"if they decline, nothing is committed or pushed and you must not try another way. Evaluate the change with gitops_evaluate, with a context to dry-run it, before you publish it. " +
-		"With context, the Argo CD Applications and Flux Kustomizations of that cluster that use the changed files are found after the push, and the user is asked whether to sync them at once.",
+	Name:        PublishName,
+	Label:       "Commit and push a GitOps change",
+	Description: publishDescription.Text(),
+	Deferred:    true,
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["checkout","message"],"properties":{` +
 		`"checkout":{"type":"string","description":"The checkout's name"},` +
 		`"message":{"type":"string","description":"The commit message: what changes and why"},` +

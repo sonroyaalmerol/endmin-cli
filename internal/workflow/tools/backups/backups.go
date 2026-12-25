@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/backup"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -45,14 +47,20 @@ type params struct {
 	ReadData   bool     `json:"readData,omitempty"`
 }
 
+var description = prompt.New("tools/backups/description", "The harness keeps the files a change through {{tool \"ops_exec\"}} touches before it runs, and offers them back if the change fails. Use this tool to back up more on your own before a risky change, to see what was kept, and to restore it. "+
+	"target is this machine or an ssh host. Actions: backup keeps paths of target; snapshots lists what was kept; ls shows what a snapshot holds below path; "+
+	"restore writes a snapshot, or only path of it, back where it was, or under the folder into, on target; check looks for damage, and with readData reads all data. "+
+	"restore asks the user first. Linux, BSD, macOS and Windows targets are all served; on Windows, paths are such as C:/ProgramData/app.")
+
+func init() {
+	prompt.Tools(guard.OpsExec)
+}
+
 var toolSpec = adapter.Register(adapter.ToolSpec{
-	Name:     Name,
-	Label:    "Keep and restore files",
-	Deferred: true,
-	Description: "The harness keeps the files a change through ops_exec touches before it runs, and offers them back if the change fails. Use this tool to back up more on your own before a risky change, to see what was kept, and to restore it. " +
-		"target is this machine or an ssh host. Actions: backup keeps paths of target; snapshots lists what was kept; ls shows what a snapshot holds below path; " +
-		"restore writes a snapshot, or only path of it, back where it was, or under the folder into, on target; check looks for damage, and with readData reads all data. " +
-		"restore asks the user first. Linux, BSD, macOS and Windows targets are all served; on Windows, paths are such as C:/ProgramData/app.",
+	Name:        Name,
+	Label:       "Keep and restore files",
+	Description: description.Text(),
+	Deferred:    true,
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 		`"action":{"type":"string","enum":["backup","snapshots","ls","restore","check"]},` +
 		`"repository":{"type":"string","description":"A folder on this machine, or sftp:HOST:/folder; default the configured repository"},` +

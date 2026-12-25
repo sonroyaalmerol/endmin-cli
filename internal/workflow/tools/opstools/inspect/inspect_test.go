@@ -378,8 +378,9 @@ func TestInspectRejectsUnsafeWindowsEventLogName(t *testing.T) {
 
 func TestInspectDescriptionDocumentsSinceRejectionOnPlainLogFiles(t *testing.T) {
 	tool := toolOver(okHost(targets.LinuxFacts))
-	if !strings.Contains(tool.Spec.Description, "plain log files") || !strings.Contains(tool.Spec.Description, "since is rejected") {
-		t.Fatalf("description = %q, want the plain log file since restriction", tool.Spec.Description)
+	description := tool.Spec.Description.String()
+	if !strings.Contains(description, "plain log files") || !strings.Contains(description, "since is rejected") {
+		t.Fatalf("description = %q, want the plain log file since restriction", description)
 	}
 	params := string(tool.Spec.Parameters)
 	if !strings.Contains(params, "rejected on plain log files without journalctl") {

@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/kube/manifests"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
@@ -47,19 +48,21 @@ type waitArgs struct {
 	TimeoutSeconds                 int `json:"timeout_seconds"`
 }
 
+var waitDescription = prompt.New("tools/opstools/wait/description", "Wait, in one of {{lit \"five\"}} ways. Never wait with sleep, a loop or a slow command in another tool. Give one way only. "+
+	"{{lit \"(1)\"}} Kubernetes object: give context, kind and name, and until ready (default) or deleted. The cluster reports each change, so it returns the moment it is so, "+
+	"and early when it cannot get there. ready means rolled out for workloads, complete for Jobs, bound for claims, Synced and Healthy for an Argo CD Application, "+
+	"reconciled for Flux; revision also requires that Git commit to be the one applied. "+
+	"{{lit \"(2)\"}} HTTP endpoint: give url, and optionally status and contains. It is probed from this machine every few seconds until the status and body match. "+
+	"{{lit \"(3)\"}} TCP port: give tcp as host:port. It is probed from this machine every few seconds until it accepts connections. "+
+	"{{lit \"(4)\"}} Anything else: give command, a read-only command for target that exits {{lit \"0\"}} once the thing is so, such as systemctl is-active --quiet nginx; it is run again every few seconds. "+
+	"{{lit \"(5)\"}} Plain pause: give only seconds. Prefer {{lit \"1\"}} to {{lit \"4\"}} whenever there is something to look at. "+
+	"When time runs out the result says how far it got; look into it before waiting again.")
+
 var waitSpec = adapter.Register(adapter.ToolSpec{
 	Name:          WaitName,
 	ExecutionMode: adapter.ExecutionParallel,
 	Label:         "Wait",
-	Description: "Wait, in one of five ways. Never wait with sleep, a loop or a slow command in another tool. Give one way only. " +
-		"(1) Kubernetes object: give context, kind and name, and until ready (default) or deleted. The cluster reports each change, so it returns the moment it is so, " +
-		"and early when it cannot get there. ready means rolled out for workloads, complete for Jobs, bound for claims, Synced and Healthy for an Argo CD Application, " +
-		"reconciled for Flux; revision also requires that Git commit to be the one applied. " +
-		"(2) HTTP endpoint: give url, and optionally status and contains. It is probed from this machine every few seconds until the status and body match. " +
-		"(3) TCP port: give tcp as host:port. It is probed from this machine every few seconds until it accepts connections. " +
-		"(4) Anything else: give command, a read-only command for target that exits 0 once the thing is so, such as systemctl is-active --quiet nginx; it is run again every few seconds. " +
-		"(5) Plain pause: give only seconds. Prefer 1 to 4 whenever there is something to look at. " +
-		"When time runs out the result says how far it got; look into it before waiting again.",
+	Description:   waitDescription.Text(),
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
 		`"context":{"type":"string","description":"kubeconfig context on this machine, for a Kubernetes object"},` +
 		`"kind":{"type":"string","description":"Such as deployment, pod, job, pvc, applications.argoproj.io, kustomization"},` +

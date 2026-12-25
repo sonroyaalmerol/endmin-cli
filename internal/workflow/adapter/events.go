@@ -84,7 +84,7 @@ const (
 type ToolSpec struct {
 	Name          string          `json:"name"`
 	Label         string          `json:"label"`
-	Description   string          `json:"description"`
+	Description   prompt.Text     `json:"description"`
 	Parameters    json.RawMessage `json:"parameters"`
 	ExecutionMode string          `json:"executionMode,omitempty"`
 	ReadOnly      *bool           `json:"readOnly,omitempty"`

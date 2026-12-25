@@ -795,11 +795,6 @@ func inactive() *bool {
 	return &value
 }
 
-// browserSpec is the browser tool as the primary model sees it.
-var designSpec = design.ToolSpec()
-
-var browserSpec = browser.New(browser.Deps{}).Tool().ToolSpec
-
 // browserApprover is who agrees to download the browser; nobody without a
 // host.
 func browserApprover(host spec.Host) browser.Approver {
@@ -814,20 +809,20 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 		{
 			Name:        browser.Name,
 			Label:       "Use a web browser",
-			Description: browserSpec.Description,
-			Parameters:  browserSpec.Parameters,
+			Description: browser.Description(),
+			Parameters:  browser.New(browser.Deps{}).Tool().Parameters,
 		},
 		{
 			Name:        design.Name,
 			Label:       "Design a logo or drawing",
-			Description: designSpec.Description,
-			Parameters:  designSpec.Parameters,
+			Description: design.Description(),
+			Parameters:  design.ToolSpec().Parameters,
 			Deferred:    true,
 		},
 		{
 			Name:          ToolWorkflowControl,
 			Label:         workflow.ToolWorkflowControlLabel,
-			Description:   workflow.ToolWorkflowControlDesc,
+			Description:   workflow.ToolWorkflowControlDesc.Text(),
 			DefaultActive: inactive(),
 			Parameters: schema(schemaWorkflowControl,
 				ParamControlStageDesc, ParamControlBriefDesc,
@@ -836,7 +831,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 		{
 			Name:          ToolWorkflowHandoff,
 			Label:         workflow.ToolWorkflowHandoffLabel,
-			Description:   workflow.ToolWorkflowHandoffDesc,
+			Description:   workflow.ToolWorkflowHandoffDesc.Text(),
 			DefaultActive: inactive(),
 			Parameters:    handoffSchema(defaultHandoffOutcomes),
 		},
@@ -856,7 +851,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 		{
 			Name:          ToolImplementWorkerName,
 			Label:         ToolImplementWorkerLabel,
-			Description:   ToolImplementWorkerDescription,
+			Description:   ToolImplementWorkerDescription.Text(),
 			Prompt:        implementWorkerPrompt.Text(),
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaImplementWorker, ParamImplementPromptDesc, ParamImplementRunIDDesc),
@@ -864,7 +859,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 		{
 			Name:          ToolImplementPlanName,
 			Label:         ToolImplementPlanLabel,
-			Description:   ToolImplementPlanDescription,
+			Description:   ToolImplementPlanDescription.Text(),
 			Prompt:        implementPlanPrompt.Text(),
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaImplementPlan, ParamPlanFromDesc, ParamPlanNotesDesc, ParamImplementRunIDDesc),
@@ -872,7 +867,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 		{
 			Name:          ToolRefineWorkerName,
 			Label:         ToolRefineWorkerLabel,
-			Description:   ToolRefineWorkerDescription,
+			Description:   ToolRefineWorkerDescription.Text(),
 			Prompt:        refineWorkerPrompt.Text(),
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaRefineWorker, ParamRefineFocusDesc, ParamImplementRunIDDesc),
@@ -881,21 +876,21 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Name:          ToolWorkflowHandoffRead,
 			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolWorkflowHandoffReadLabel,
-			Description:   ToolWorkflowHandoffReadDesc,
+			Description:   ToolWorkflowHandoffReadDesc.Text(),
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowHandoffRead),
 		},
 		{
 			Name:          ToolWorkflowCheck,
 			Label:         ToolWorkflowCheckLabel,
-			Description:   ToolWorkflowCheckDesc,
+			Description:   ToolWorkflowCheckDesc.Text(),
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowCheck),
 		},
 		{
 			Name:          ToolWorkflowEvidence,
 			Label:         ToolWorkflowEvidenceLabel,
-			Description:   ToolWorkflowEvidenceDesc,
+			Description:   ToolWorkflowEvidenceDesc.Text(),
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowEvidence),
 		},
@@ -904,13 +899,13 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Name:          ToolMemoryRead,
 			ExecutionMode: adapter.ExecutionParallel,
 			Label:         memorytool.ReadLabel,
-			Description:   memorytool.ReadDesc,
+			Description:   memorytool.ReadDescription(),
 			Parameters:    json.RawMessage(memorytool.ReadSchema),
 		},
 		{
 			Name:        ToolMemoryWrite,
 			Label:       memorytool.WriteLabel,
-			Description: memorytool.WriteDesc,
+			Description: memorytool.WriteDescription(),
 			Parameters:  json.RawMessage(memorytool.WriteSchema),
 		},
 	}

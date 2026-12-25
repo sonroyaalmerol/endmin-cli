@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	graph "github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -35,13 +36,6 @@ const (
 	CodeCallersLabel    = "Find code callers"
 	CodeCalleesLabel    = "Find code callees"
 	CodeImpactLabel     = "Estimate change impact"
-
-	GetSymbolsDesc     = "List the declarations a workspace file or directory defines, grouped by file with line spans, kinds and names. Prefer this over a text search when you need an outline. Filter with kinds (func, method, type) or a case-insensitive name query."
-	CodeSymbolsDesc    = "Search the static code graph for declarations whose name or id starts with, or contains, the query. Returns file, line span, kind and symbol id."
-	CodeDefinitionDesc = "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, pkg.Func, pkg.Type.Method, file.go:Type.Method or a full declaration id. With body true it also returns the declaration's source lines: read one function this way instead of its whole file."
-	CodeCallersDesc    = "List the transitive callers of a symbol from the static code graph, up to depth 5. Every edge is labelled exact or heuristic."
-	CodeCalleesDesc    = "List the transitive callees of a symbol from the static code graph, up to depth 5. Every edge is labelled exact or heuristic."
-	CodeImpactDesc     = "Estimate the declarations, packages and tests affected by files, symbols or the pending diff (git diff HEAD). Uses reverse call edges and labels the graph precision."
 
 	GetSymbolsSchema     = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
 	CodeSymbolsSchema    = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
@@ -63,6 +57,7 @@ const (
 	ErrGetSymbolsKinds  = "get_symbols kinds must be func, method or type"
 	ErrGetSymbolsHidden = "Hidden paths such as .git are out of scope."
 
+	sourcePrefix           = "tools/codegraph/"
 	defaultHits            = 20
 	maxDiffBytes           = 2 << 20
 	getSymbolsDefaultLimit = 200
@@ -72,18 +67,22 @@ const (
 type definition struct {
 	name        string
 	label       string
-	description string
+	description *prompt.Source
 	schema      string
 	run         func(context.Context, string, graph.Options, json.RawMessage) (string, error)
 }
 
+func init() {
+	prompt.Value("MaxGraphDepth", graph.MaxGraphDepth)
+}
+
 var definitions = []definition{
-	{name: GetSymbolsTool, label: GetSymbolsLabel, description: GetSymbolsDesc, schema: GetSymbolsSchema, run: GetSymbols},
-	{name: CodeSymbolsTool, label: CodeSymbolsLabel, description: CodeSymbolsDesc, schema: CodeSymbolsSchema, run: CodeSymbols},
-	{name: CodeDefinitionTool, label: CodeDefinitionLabel, description: CodeDefinitionDesc, schema: CodeDefinitionSchema, run: CodeDefinition},
-	{name: CodeCallersTool, label: CodeCallersLabel, description: CodeCallersDesc, schema: CodeGraphSchema, run: CodeCallers},
-	{name: CodeCalleesTool, label: CodeCalleesLabel, description: CodeCalleesDesc, schema: CodeGraphSchema, run: CodeCallees},
-	{name: CodeImpactTool, label: CodeImpactLabel, description: CodeImpactDesc, schema: CodeImpactSchema, run: CodeImpact},
+	{name: GetSymbolsTool, label: GetSymbolsLabel, description: prompt.New(sourcePrefix+GetSymbolsTool, "List the declarations a workspace file or directory defines, grouped by file with line spans, kinds and names. Prefer this over a text search when you need an outline. Filter with kinds (func, method, type) or a case-insensitive name query."), schema: GetSymbolsSchema, run: GetSymbols},
+	{name: CodeSymbolsTool, label: CodeSymbolsLabel, description: prompt.New(sourcePrefix+CodeSymbolsTool, "Search the static code graph for declarations whose name or id starts with, or contains, the query. Returns file, line span, kind and symbol id."), schema: CodeSymbolsSchema, run: CodeSymbols},
+	{name: CodeDefinitionTool, label: CodeDefinitionLabel, description: prompt.New(sourcePrefix+CodeDefinitionTool, "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, pkg.Func, pkg.Type.Method, file.go:Type.Method or a full declaration id. With body true it also returns the declaration's source lines: read one function this way instead of its whole file."), schema: CodeDefinitionSchema, run: CodeDefinition},
+	{name: CodeCallersTool, label: CodeCallersLabel, description: prompt.New(sourcePrefix+CodeCallersTool, "List the transitive callers of a symbol from the static code graph, up to depth {{.MaxGraphDepth}}. Every edge is labelled exact or heuristic."), schema: CodeGraphSchema, run: CodeCallers},
+	{name: CodeCalleesTool, label: CodeCalleesLabel, description: prompt.New(sourcePrefix+CodeCalleesTool, "List the transitive callees of a symbol from the static code graph, up to depth {{.MaxGraphDepth}}. Every edge is labelled exact or heuristic."), schema: CodeGraphSchema, run: CodeCallees},
+	{name: CodeImpactTool, label: CodeImpactLabel, description: prompt.New(sourcePrefix+CodeImpactTool, "Estimate the declarations, packages and tests affected by files, symbols or the pending diff (git diff HEAD). Uses reverse call edges and labels the graph precision."), schema: CodeImpactSchema, run: CodeImpact},
 }
 
 func (d definition) spec() adapter.ToolSpec {
@@ -91,7 +90,7 @@ func (d definition) spec() adapter.ToolSpec {
 		Name:          d.name,
 		ExecutionMode: adapter.ExecutionParallel,
 		Label:         d.label,
-		Description:   d.description,
+		Description:   d.description.Text(),
 		Parameters:    json.RawMessage(d.schema),
 	}
 }
@@ -139,7 +138,7 @@ func LoopTools(cwd string, env []string) []toolloop.Tool {
 		tools = append(tools, toolloop.Tool{
 			Name:        def.name,
 			Parallel:    true,
-			Description: def.description,
+			Description: def.description.Text().String(),
 			Parameters:  json.RawMessage(def.schema),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				return def.run(ctx, cwd, graph.Options{Env: env}, args)

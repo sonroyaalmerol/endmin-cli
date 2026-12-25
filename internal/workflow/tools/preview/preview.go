@@ -48,12 +48,13 @@ const (
 	optionNo    = "Don't"
 )
 
+var description = prompt.New("tools/preview/description", "Show the user a dev server, page or folder of this machine in their own browser, wherever they are: on this machine, "+
+	"over ssh, on another of their devices or anywhere else. It returns the link that works from where they are. "+
+	"Start a server first, in the background, as it is bound: hot reload and websockets work through the preview. "+
+	"A preview ends with the session. Each port needs its own: when a page calls an API on another port, prefer the dev server's proxy for it.")
+
 var toolSpec = adapter.Register(adapter.ToolSpec{
-	Name: Name, Label: "Show a preview", Parameters: schema, Prompt: Prompt.Text(), Deferred: true,
-	Description: "Show the user a dev server, page or folder of this machine in their own browser, wherever they are: on this machine, " +
-		"over ssh, on another of their devices or anywhere else. It returns the link that works from where they are. " +
-		"Start a server first, in the background, as it is bound: hot reload and websockets work through the preview. " +
-		"A preview ends with the session. Each port needs its own: when a page calls an API on another port, prefer the dev server's proxy for it.",
+	Name: Name, Label: "Show a preview", Description: description.Text(), Parameters: schema, Prompt: Prompt.Text(), Deferred: true,
 })
 
 func Tool(deps adapter.Deps) toolkit.Tool {

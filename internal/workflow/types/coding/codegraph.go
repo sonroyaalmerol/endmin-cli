@@ -21,17 +21,11 @@ const (
 	ToolCodeImpact     = codegraphtools.CodeImpactTool
 
 	ToolGetSymbolsLabel     = codegraphtools.GetSymbolsLabel
-	ToolGetSymbolsDesc      = codegraphtools.GetSymbolsDesc
 	ToolCodeSymbolsLabel    = codegraphtools.CodeSymbolsLabel
-	ToolCodeSymbolsDesc     = codegraphtools.CodeSymbolsDesc
 	ToolCodeDefinitionLabel = codegraphtools.CodeDefinitionLabel
-	ToolCodeDefinitionDesc  = codegraphtools.CodeDefinitionDesc
 	ToolCodeCallersLabel    = codegraphtools.CodeCallersLabel
-	ToolCodeCallersDesc     = codegraphtools.CodeCallersDesc
 	ToolCodeCalleesLabel    = codegraphtools.CodeCalleesLabel
-	ToolCodeCalleesDesc     = codegraphtools.CodeCalleesDesc
 	ToolCodeImpactLabel     = codegraphtools.CodeImpactLabel
-	ToolCodeImpactDesc      = codegraphtools.CodeImpactDesc
 
 	ErrCodeNoStage = codegraphtools.ErrCodeNoStage
 	ErrCodeQuery   = codegraphtools.ErrCodeQuery

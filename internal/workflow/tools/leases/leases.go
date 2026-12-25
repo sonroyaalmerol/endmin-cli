@@ -22,22 +22,24 @@ const (
 )
 
 const (
-	startDescription = "Start something the work needs for a while, such as a database or a container for tests, or a namespace on a test cluster, and tell the harness how to stop it and when. The user approves start and stop together; the harness runs the start, waits until ready says it is up, and runs the stop by itself once a condition in until holds, or when the user or you stop it. Not for changes meant to stay."
-	stopDescription  = "Stop a lease now, before its conditions end it: the harness runs its stop command."
-	paramWhat        = "What it is and where, such as postgres 16 for the integration tests, on this machine."
-	paramTarget      = "local, or an ssh host; default local."
-	paramStart       = "The command that starts it and returns once it is started, such as docker run -d --rm --name endmin-pg-tests postgres:16."
-	paramReady       = "A read-only command that exits 0 once it is ready to use; the harness runs it until it does."
-	paramStop        = "The command that stops it and removes what it left, such as docker rm -f endmin-pg-tests."
-	paramGone        = "A read-only command that exits 0 once it is gone."
-	paramUntil       = "What ends the lease; the first that holds does. Leave it out to end it with the run it is for: the run that called yours when one did, else yours."
-	paramKind        = "run_ends: a run ended, named in run as self, caller, or a run's id. home: every workflow ended. conversation_closes: the user closed the conversation. after: minutes have passed."
-	paramStopWhen    = "When the run it is for should stop it, for what only its model can tell, starting with once, such as: once the integration tests pass. The harness tells that run, and still stops it with the run if it never does."
-	paramID          = "The lease's id, as lease_start returned it."
-	startedFmt       = "Lease started. %s Do not stop it any other way."
-	stoppedFmt       = "Lease %s stopped: %s."
-	errNoHost        = "no host keeps leases here"
+	paramWhat     = "What it is and where, such as postgres 16 for the integration tests, on this machine."
+	paramTarget   = "local, or an ssh host; default local."
+	paramStart    = "The command that starts it and returns once it is started, such as docker run -d --rm --name endmin-pg-tests postgres:16."
+	paramReady    = "A read-only command that exits 0 once it is ready to use; the harness runs it until it does."
+	paramStop     = "The command that stops it and removes what it left, such as docker rm -f endmin-pg-tests."
+	paramGone     = "A read-only command that exits 0 once it is gone."
+	paramUntil    = "What ends the lease; the first that holds does. Leave it out to end it with the run it is for: the run that called yours when one did, else yours."
+	paramKind     = "run_ends: a run ended, named in run as self, caller, or a run's id. home: every workflow ended. conversation_closes: the user closed the conversation. after: minutes have passed."
+	paramStopWhen = "When the run it is for should stop it, for what only its model can tell, starting with once, such as: once the integration tests pass. The harness tells that run, and still stops it with the run if it never does."
+	paramID       = "The lease's id, as lease_start returned it."
+	startedFmt    = "Lease started. %s Do not stop it any other way."
+	stoppedFmt    = "Lease %s stopped: %s."
+	errNoHost     = "no host keeps leases here"
 )
+
+var startDescription = prompt.New("leases/start/description", "Start something the work needs for a while, such as a database or a container for tests, or a namespace on a test cluster, and tell the harness how to stop it and when. The user approves start and stop together; the harness runs the start, waits until ready says it is up, and runs the stop by itself once a condition in until holds, or when the user or you stop it. Not for changes meant to stay.")
+
+var stopDescription = prompt.New("leases/stop/description", "Stop a lease now, before its conditions end it: the harness runs its stop command.")
 
 var startPrompt = prompt.New("leases/prompt", "## Leases\n\n"+
 	"What the work needs only for a while, such as a database or a container for its tests or a namespace on a test cluster, is a lease: start it with {{tool \"lease_start\"}}, never with a command of your own that leaves something running. "+
@@ -85,7 +87,7 @@ var startSchema = func() json.RawMessage {
 	return raw
 }()
 
-var startSpec = adapter.Register(adapter.ToolSpec{Name: StartName, Label: "Start a lease", Description: startDescription, Parameters: startSchema, Prompt: startPrompt.Text(), Deferred: true})
+var startSpec = adapter.Register(adapter.ToolSpec{Name: StartName, Label: "Start a lease", Description: startDescription.Text(), Parameters: startSchema, Prompt: startPrompt.Text(), Deferred: true})
 
 // Start is lease_start over host.
 func Start(host lease.Host) toolkit.Tool {
@@ -111,7 +113,7 @@ func Start(host lease.Host) toolkit.Tool {
 	}
 }
 
-var stopSpec = adapter.Register(adapter.ToolSpec{Name: StopName, Label: "Stop a lease", Deferred: true, Description: stopDescription, Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string","description":` + quote(paramID) + `}}}`)})
+var stopSpec = adapter.Register(adapter.ToolSpec{Name: StopName, Label: "Stop a lease", Description: stopDescription.Text(), Deferred: true, Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string","description":` + quote(paramID) + `}}}`)})
 
 // Stop is lease_stop over host.
 func Stop(host lease.Host) toolkit.Tool {

@@ -26,9 +26,9 @@ var wholeOps = regexp.MustCompile(`(?i)\b((re)?deploy(s|ed|ing)?|roll(ing|ed)? ?
 const wholeOpsRefusal = "This reads like deploying or setting up an environment, which is the ops workflow's whole process: call it with workflow_start, and you carry on once it ended. " +
 	"For something the work needs only for a while, such as a database for tests, use lease_start. If this is one step after all, call ops_task again with single set to true."
 
-const taskDescription = "Hand a task on systems outside this project to an ops technician: servers over ssh, Kubernetes clusters, databases and the like. " +
-	"It investigates with read-only tools, reads manuals on the target, and makes only changes the user approves, backing up what they change. " +
-	"Extremely risky changes come back to you with their evidence; those need the ops workflow. Give it the whole task in one message; it reports its findings and changes, and its remaining items as a list."
+var taskDescription = prompt.New("ops/tools/task", "Hand a task on systems outside this project to an ops technician: servers over ssh, Kubernetes clusters, databases and the like. "+
+	"It investigates with read-only tools, reads manuals on the target, and makes only changes the user approves, backing up what they change. "+
+	"Extremely risky changes come back to you with their evidence; those need the ops workflow. Give it the whole task in one message; it reports its findings and changes, and its remaining items as a list.")
 
 // Lending is what ops does for sessions of other workflows.
 func Lending() *adapter.Lending {
@@ -43,7 +43,7 @@ const TaskPurpose = " Single tasks on servers, databases or clusters that the wo
 // ops session.
 func Task(deps adapter.Deps) toolkit.Tool {
 	spec := workerTool(adapter.Deps{}, nil, newParts(nil, adapter.Deps{}, nil).kit, nil).Spec
-	spec.Name, spec.Label, spec.Description, spec.Prompt = TaskName, "Hand a task on systems to ops", taskDescription, TaskPrompt.Text()
+	spec.Name, spec.Label, spec.Description, spec.Prompt = TaskName, "Hand a task on systems to ops", taskDescription.Text(), TaskPrompt.Text()
 	return toolkit.WholeWorkflow(adapter.LazyTool(adapter.Register(spec), func() adapter.Tool {
 		monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
 		p := newParts(NewExecutor(deps), deps, nil)

@@ -61,11 +61,12 @@ var blocked = map[string]string{
 // Type is the ops workflow as the host sees it.
 func Type() adapter.Type {
 	return adapter.Type{
-		Name:        Name,
-		Lead:        spec.OpsOrchestrator,
-		Title:       "Ops",
-		Description: "Operating live systems, including the user’s own computer. Choose Ops for installing applications or games, configuring launchers, troubleshooting peripherals and drivers, changing kernel settings, and managing local users or permissions. Also covers inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl, the Cloudflare API and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply.",
-		Prompt:      routingPrompt.Text(),
+		Name:         Name,
+		Lead:         spec.OpsOrchestrator,
+		Title:        "Ops",
+		Description:  "Operating live systems, including the user’s own computer. Choose Ops for installing applications or games, configuring launchers, troubleshooting peripherals and drivers, changing kernel settings, and managing local users or permissions. Also covers inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl, the Cloudflare API and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply.",
+		Prompt:       routingPrompt.Text(),
+		PromptScopes: promptScopes,
 		Describe: func(models spec.ModelConfig) adapter.Description {
 			return toolkit.Describe(build(nil, adapter.Deps{Models: models.Now}, nil, nil))
 		},
@@ -78,6 +79,25 @@ func Type() adapter.Type {
 		New:    New,
 		Lends:  Lending(),
 	}
+}
+
+func promptScopes(tempDir string) ([]adapter.PromptScope, error) {
+	p := newParts(nil, adapter.Deps{AgentDir: tempDir}, nil)
+	tools := p.technician(p.kit)
+	var scopes []adapter.PromptScope
+	for _, source := range []*prompt.Source{workerPrompt, linuxNotes, windowsNotes, networkNotes, kubernetesNotes} {
+		scope, err := adapter.WorkerScope(source.Name(), source.Text(), &toolloop.Loop{
+			Stage:     spec.StageOperate,
+			Workspace: tempDir,
+			Tools:     worker.LoopTools(tools, nil),
+			Builtins:  native,
+		})
+		if err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, scope)
+	}
+	return scopes, nil
 }
 
 // New builds the driver of one ops session.
@@ -198,7 +218,9 @@ func auditDir(agentDir string) string {
 	return filepath.Join(agentDir, "ops-logs")
 }
 
-var historySpec = adapter.Register(adapter.ToolSpec{Name: historyName, Label: "Review changes", Description: "Read change results, newest first, including interrupted commands and rollback outcomes. After a restart it reads the shared audit log, which may include other Ops sessions. Does not execute commands.", Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`)})
+var historyDescription = prompt.New("ops/tools/change_history", "Read change results, newest first, including interrupted commands and rollback outcomes. After a restart it reads the shared audit log, which may include other Ops sessions. Does not execute commands.")
+
+var historySpec = adapter.Register(adapter.ToolSpec{Name: historyName, Label: "Review changes", Description: historyDescription.Text(), Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`)})
 
 func (j *journal) historyTool() toolkit.Tool {
 	return toolkit.Tool{

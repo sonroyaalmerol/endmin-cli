@@ -20,7 +20,7 @@ func TestModelTextHidesReviewerWildcards(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got := workers.DiscoverWorkerDescription(cfg); got != plainDiscoverWorkerDescription {
+	if got := workers.DiscoverWorkerDescription(cfg).String(); got != plainDiscoverWorkerDescription {
 		t.Fatalf("DiscoverWorkerDescription = %q\nwant no wildcard in %q", got, plainDiscoverWorkerDescription)
 	}
 	if got := workers.DiscoverModelParamDesc(cfg); got != plainDiscoverModelParamDesc {

@@ -16,6 +16,7 @@ import (
 	yaml "go.yaml.in/yaml/v3"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/target"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -81,14 +82,16 @@ type hunkRange struct {
 	end   int
 }
 
+var description = prompt.New("tools/opstools/diff/description", "Compare {{lit \"two\"}} files or read-only command outputs, on the same target or {{lit \"two\"}} targets, and show a local unified diff. "+
+	"Each side needs a target and exactly one of path or command. Both sides are read in parallel, "+
+	"and no remote diff tool is needed on the target. Set format to json or yaml to canonicalize both sides before comparing. "+
+	"Returns \"no differences\" when the contents match.")
+
 var diffSpec = adapter.Register(adapter.ToolSpec{
 	Name:          Name,
 	ExecutionMode: adapter.ExecutionParallel,
 	Label:         "Diff files or output",
-	Description: "Compare two files or read-only command outputs, on the same target or two targets, and show a local unified diff. " +
-		"Each side needs a target and exactly one of path or command. Both sides are read in parallel, " +
-		"and no remote diff tool is needed on the target. Set format to json or yaml to canonicalize both sides before comparing. " +
-		"Returns \"no differences\" when the contents match.",
+	Description:   description.Text(),
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["left","right"],"properties":{` +
 		`"left":` + sideSchema + `,` +
 		`"right":` + sideSchema + `,` +

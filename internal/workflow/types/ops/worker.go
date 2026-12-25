@@ -66,16 +66,18 @@ var technicians = worker.Team{
 	},
 }
 
+var workerDescription = prompt.New("ops/tools/worker", "Hand an ops task to a worker model, which is much cheaper than you: it investigates with the read-only tools, "+
+	"reads manuals, and makes changes the user approves. It cannot make extremely risky changes; "+
+	"those come back to you with its evidence. Give it the whole task in one message; it reports its findings and changes, and its remaining items as a list. "+
+	"The harness checks what each target is and picks the technician for it: Linux and Unix, Windows, network, or Kubernetes. "+
+	"Give systems of different platforms separate tasks unless the problem spans them.")
+
 var workerSpec = adapter.Register(adapter.ToolSpec{
 	Name:          WorkerName,
 	ExecutionMode: adapter.ExecutionParallel,
 	ReadOnly:      spec.BoolPtr(false),
 	Label:         "Hand a task to an ops technician",
-	Description: "Hand an ops task to a worker model, which is much cheaper than you: it investigates with the read-only tools, " +
-		"reads manuals, and makes changes the user approves. It cannot make extremely risky changes; " +
-		"those come back to you with its evidence. Give it the whole task in one message; it reports its findings and changes, and its remaining items as a list. " +
-		"The harness checks what each target is and picks the technician for it: Linux and Unix, Windows, network, or Kubernetes. " +
-		"Give systems of different platforms separate tasks unless the problem spans them.",
+	Description:   workerDescription.Text(),
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task"],"properties":{` +
 		`"task":{"type":"string","description":"The whole task: the goal, what is already known and what to report. The worker sees nothing else."},` +
 		opstools.SystemsProperties + `}}`),

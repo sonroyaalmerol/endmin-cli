@@ -88,10 +88,11 @@ var schema = json.RawMessage(`{"type":"object","additionalProperties":false,"req
 	`"sum":{"type":"array","items":{"type":"string"},"description":"For events with count: dotted JSON paths of numeric data fields to add up in each group"},` +
 	`"path":{"type":"string","description":"For read: a path inside a run, such as runs/run-id/state.json"}}}`)
 
+var description = prompt.New("tools/history/description", "Read past sessions and workflow runs without changing them: list sessions, read a session's events, "+
+	"list workflow run ids, and list or read files inside a workflow run.")
+
 var toolSpec = adapter.Register(adapter.ToolSpec{
-	Name: Name, Label: "Read past history", ExecutionMode: adapter.ExecutionParallel, Parameters: schema, Prompt: Prompt.Text(),
-	Description: "Read past sessions and workflow runs without changing them: list sessions, read a session's events, " +
-		"list workflow run ids, and list or read files inside a workflow run.",
+	Name: Name, Label: "Read past history", Description: description.Text(), ExecutionMode: adapter.ExecutionParallel, Parameters: schema, Prompt: Prompt.Text(),
 })
 
 func Tool(deps adapter.Deps) toolkit.Tool {

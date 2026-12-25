@@ -25,7 +25,6 @@ const Name = "workflow_start"
 const Home = "home"
 
 const (
-	description     = "Hand work to another workflow. It comes in front once this turn settles, talks to the user while it runs, and when it ends you carry on, in a new session, with its report. Use it for work that needs that workflow's own process; do single tasks yourself or with the tools other workflows lend."
 	paramTask       = "The work, self-contained: goal, constraints, and how to tell it is done. The workflow sees nothing else of yours. Never secrets or the transcript."
 	paramEntry      = "Where the workflow starts; empty is its first entry."
 	paramContext    = "What the entry builds on: findings, decisions, constraints, in full."
@@ -46,6 +45,8 @@ const (
 	entryFmt        = "%s, when %s"
 	noEntries       = "none, it starts from the task"
 )
+
+var description = prompt.New("call/description", "Hand work to another workflow. It comes in front once this turn settles, talks to the user while it runs, and when it ends you carry on, in a new session, with its report. Use it for work that needs that workflow's own process; do single tasks yourself or with the tools other workflows lend.")
 
 var callPrompt = prompt.New("call/prompt", "## Calling another workflow\n\n"+
 	"When your work needs what another workflow does as a whole, such as deploying to a test environment, a change to the code larger than a few files, or work on systems in many steps, call it with {{tool \"workflow_start\"}}. "+
@@ -149,7 +150,7 @@ func schema(workflows []adapter.Type, borrower string) json.RawMessage {
 // call, which the host gives.
 func Tool(workflows []adapter.Type, borrower string, call func(adapter.Call) error) toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{Name: Name, Label: "Hand work to a workflow", Description: description, Parameters: schema(workflows, borrower), Prompt: borrowerPrompt(workflows, borrower)},
+		Spec: adapter.ToolSpec{Name: Name, Label: "Hand work to a workflow", Description: description.Text(), Parameters: schema(workflows, borrower), Prompt: borrowerPrompt(workflows, borrower)},
 		Run: func(_ context.Context, raw json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var p params
 			if err := toolkit.Decode(raw, &p); err != nil {

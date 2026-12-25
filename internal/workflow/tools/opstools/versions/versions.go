@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/kube/upgrades"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
@@ -14,15 +15,17 @@ import (
 // Name is the tool that looks up newer versions.
 const Name = "version_check"
 
+var description = prompt.New("tools/opstools/versions/description", "Find what container images and Helm charts can be upgraded to, read from their registry or repository now. "+
+	"For an image: the newest tag of the same variant (alpine stays alpine, no pre-releases), the newest within the same major and minor version, and its digest. "+
+	"For a chart: the same, the change of app version, dependencies and needed Kubernetes version, and which default values are new, changed or gone. "+
+	"For one item it adds the release notes between the {{lit \"two\"}} versions when its source publishes them on GitHub or Codeberg, with the lines an upgrade must heed first. "+
+	"Public registries and repositories only.")
+
 var versionSpec = adapter.Register(adapter.ToolSpec{
 	Name:          Name,
 	ExecutionMode: adapter.ExecutionParallel,
 	Label:         "Look up newer versions",
-	Description: "Find what container images and Helm charts can be upgraded to, read from their registry or repository now. " +
-		"For an image: the newest tag of the same variant (alpine stays alpine, no pre-releases), the newest within the same major and minor version, and its digest. " +
-		"For a chart: the same, the change of app version, dependencies and needed Kubernetes version, and which default values are new, changed or gone. " +
-		"For one item it adds the release notes between the two versions when its source publishes them on GitHub or Codeberg, with the lines an upgrade must heed first. " +
-		"Public registries and repositories only.",
+	Description:   description.Text(),
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
 		`"images":{"type":"array","maxItems":20,"items":{"type":"string"},"description":"Images as the containers have them, such as ghcr.io/me/app:1.2.3"},` +
 		`"charts":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["repo","name"],"properties":{` +

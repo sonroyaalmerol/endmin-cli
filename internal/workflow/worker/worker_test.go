@@ -83,7 +83,7 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 	}
 	var ran []string
 	uptime := toolkit.Tool{
-		Spec: adapter.ToolSpec{Name: "uptime", Description: "uptime of a target", Parameters: json.RawMessage(`{"type":"object","properties":{"target":{"type":"string"}}}`)},
+		Spec: adapter.ToolSpec{Name: "uptime", Description: prompt.Content("uptime of a target"), Parameters: json.RawMessage(`{"type":"object","properties":{"target":{"type":"string"}}}`)},
 		Run: func(_ context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			ran = append(ran, string(params))
 			return toolkit.Fail("web-1 refused: read the manual first"), nil
@@ -326,7 +326,7 @@ func accountsProvider(t *testing.T, respond func(key, model string, turn int, bo
 
 func uptimeTool() toolkit.Tool {
 	return toolkit.Tool{
-		Spec: adapter.ToolSpec{Name: "uptime", Description: "uptime of a target", Parameters: json.RawMessage(`{"type":"object","properties":{"target":{"type":"string"}}}`)},
+		Spec: adapter.ToolSpec{Name: "uptime", Description: prompt.Content("uptime of a target"), Parameters: json.RawMessage(`{"type":"object","properties":{"target":{"type":"string"}}}`)},
 		Run: func(context.Context, json.RawMessage, adapter.Update) (adapter.ToolResult, error) {
 			return adapter.ToolResult{Text: "web-1 is up 3 days"}, nil
 		},

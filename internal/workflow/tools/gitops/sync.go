@@ -10,6 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/kube/manifests"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
@@ -117,12 +118,14 @@ func (g gitops) offerSync(ctx context.Context, cluster controller, kube, commit 
 	return out.String() + next
 }
 
+var syncDescription = prompt.New("tools/gitops/sync/description", "Have the Argo CD Applications and Flux Kustomizations of a cluster that build the last commit of a checkout look at Git and apply it now instead of at their next poll. "+
+	"The user is asked first. {{tool \"gitops_publish\"}} with a context already offers this after a push, so use it only for a commit that was pushed without one, or when the user asks to sync again.")
+
 var syncSpec = adapter.Register(adapter.ToolSpec{
-	Name:     SyncName,
-	Label:    "Sync a GitOps change now",
-	Deferred: true,
-	Description: "Have the Argo CD Applications and Flux Kustomizations of a cluster that build the last commit of a checkout look at Git and apply it now instead of at their next poll. " +
-		"The user is asked first. gitops_publish with a context already offers this after a push, so use it only for a commit that was pushed without one, or when the user asks to sync again.",
+	Name:        SyncName,
+	Label:       "Sync a GitOps change now",
+	Description: syncDescription.Text(),
+	Deferred:    true,
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["checkout","context"],"properties":{` +
 		`"checkout":{"type":"string","description":"The checkout's name"},` +
 		`"context":{"type":"string","description":"kubeconfig context of the cluster that syncs the repository"}}}`),

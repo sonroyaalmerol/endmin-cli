@@ -471,10 +471,11 @@ const TaskName = "coding_task"
 const (
 	lentPurpose      = " Small changes to the project's own files that the work needs, such as its Dockerfile or manifests, are made from here too; features are coding work."
 	lentInstructions = "Make the whole change of the task above in the project, then run the checks it names."
-	lentDescription  = "Hand a change of the project's own files to a coding worker: its Dockerfile, manifests or chart in the repository, configuration, or a fix in its code. It edits the working tree, runs the checks you name, and reports Changes and Checks; /undo takes it back."
 )
 
 var lentSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task"],"properties":{"task":{"type":"string","description":"The whole change: what, where, why, and how to check it. The worker sees nothing else."}}}`)
+
+var lentDescription = prompt.New("coding/lend/description", "Hand a change of the project's own files to a coding worker: its Dockerfile, manifests or chart in the repository, configuration, or a fix in its code. It edits the working tree, runs the checks you name, and reports Changes and Checks; /undo takes it back.")
 
 var lentPrompt = prompt.New("coding/lend", "## Changes to the project's code\n\n"+
 	"When the work needs a change in the project's own files, such as its Dockerfile, its manifests or Helm chart in the repository, its configuration or a fix in its code, hand it to {{tool \"coding_task\"}} instead of editing the files yourself. "+
@@ -508,7 +509,7 @@ func Lending() *adapter.Lending {
 	return &adapter.Lending{Tool: lent, Purpose: lentPurpose}
 }
 
-var lentSpec = adapter.Register(adapter.ToolSpec{Name: TaskName, Label: "Hand a change of the project to coding", Description: lentDescription, Parameters: lentSchema, Prompt: lentPrompt.Text()})
+var lentSpec = adapter.Register(adapter.ToolSpec{Name: TaskName, Label: "Hand a change of the project to coding", Description: lentDescription.Text(), Parameters: lentSchema, Prompt: lentPrompt.Text()})
 
 func lent(deps adapter.Deps) adapter.Tool {
 	return toolkit.WholeWorkflow(adapter.LazyTool(lentSpec, func() adapter.Tool {

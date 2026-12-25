@@ -11,16 +11,18 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
 	ErrNoWorkerModels = "No worker model is ready: "
 
-	ToolDiscoverWorkerDescriptionFmt = "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about the source go to the fast quota-checked scout (%s), which reads the working tree and inspects Git read-only: no shell, web or files outside the project, so do those yourself. Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else %s; the picker can offer the other listed review models for a scoped tracked diff."
-	ParamDiscoverModelDescFmt        = "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model%s. Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else %s. An explicit Antigravity model or preferred reviewer makes a standalone call a review."
-	ErrDiscoverModelChoiceFmt        = "Use %s for exploration; use %s for review."
-	ReviewerWorkerFmt                = "%s reviewer"
+	ParamDiscoverModelDescFmt = "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model%s. Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else %s. An explicit Antigravity model or preferred reviewer makes a standalone call a review."
+	ErrDiscoverModelChoiceFmt = "Use %s for exploration; use %s for review."
+	ReviewerWorkerFmt         = "%s reviewer"
 )
+
+var discoverWorkerDescription = prompt.New("coding/tools/discover_worker/description", "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about the source go to the fast quota-checked scout ({{.Scouts}}), which reads the working tree and inspects Git read-only: no shell, web or files outside the project, so do those yourself. Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else {{.Review}}; the picker can offer the other listed review models for a scoped tracked diff.", "Scouts", "Review")
 
 func WorkerModels(ctx context.Context, cfg spec.ModelConfig, agentDir string, secrets llm.SecretSource) ([]spec.Model, error) {
 	return workerModelsFor(ctx, cfg, newRegistry(cfg, agentDir, secrets))
@@ -137,9 +139,12 @@ func reviewerChains(cfg spec.ModelConfig) (agyIDs, reviewerKeys []string) {
 	return agyIDs, reviewerKeys
 }
 
-func DiscoverWorkerDescription(cfg spec.ModelConfig) string {
+func DiscoverWorkerDescription(cfg spec.ModelConfig) prompt.Text {
 	agyIDs, reviewers := reviewerChains(cfg)
-	return fmt.Sprintf(ToolDiscoverWorkerDescriptionFmt, scoutLead(cfg.Chain(spec.Scout)), reviewLead(agyIDs, reviewers))
+	return discoverWorkerDescription.With(map[string]any{
+		"Scouts": scoutLead(cfg.Chain(spec.Scout)),
+		"Review": reviewLead(agyIDs, reviewers),
+	})
 }
 
 func DiscoverModelParamDesc(cfg spec.ModelConfig) string {

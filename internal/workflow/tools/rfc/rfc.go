@@ -90,11 +90,12 @@ type args struct {
 	Part    int    `json:"part"`
 }
 
+var description = prompt.New("tools/rfc/description", "Read RFCs from the RFC Editor: find them by topic, see whether one is obsolete, read a section, "+
+	"list its requirements, get the ABNF of a rule with what it uses, and see its errata. The text comes "+
+	"without page breaks and is cached, so asking again is cheap.")
+
 var toolSpec = adapter.Register(adapter.ToolSpec{
-	Name: Name, Label: "Read an RFC", ExecutionMode: adapter.ExecutionParallel, Parameters: schema, Prompt: Prompt.Text(), Deferred: true,
-	Description: "Read RFCs from the RFC Editor: find them by topic, see whether one is obsolete, read a section, " +
-		"list its requirements, get the ABNF of a rule with what it uses, and see its errata. The text comes " +
-		"without page breaks and is cached, so asking again is cheap.",
+	Name: Name, Label: "Read an RFC", Description: description.Text(), ExecutionMode: adapter.ExecutionParallel, Parameters: schema, Prompt: Prompt.Text(), Deferred: true,
 })
 
 func Tool(deps adapter.Deps) toolkit.Tool {

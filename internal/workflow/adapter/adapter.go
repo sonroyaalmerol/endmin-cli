@@ -65,11 +65,34 @@ type Type struct {
 	// spec says otherwise.
 	ToolSets func(Description) (known, active []string)
 	// New builds the driver for one session.
-	New func(Deps) (Driver, error)
+	New          func(Deps) (Driver, error)
+	PromptScopes func(tempDir string) ([]PromptScope, error)
 	// Lends is the work this type does for sessions of the others; nil lends
 	// none. Crossing between workflows is normal: the host gives every type
 	// what the others lend.
 	Lends *Lending
+}
+
+type PromptScope struct {
+	Name        string
+	Prompt      prompt.Text
+	Offered     []string
+	Tools       []llm.ToolSpec
+	FromSession bool
+}
+
+func WorkerScope(name string, brief prompt.Text, loop *toolloop.Loop) (PromptScope, error) {
+	loop.Tools = append(loop.Tools, (&guidance.Guide{}).Tool())
+	tools, err := loop.Offered()
+	if err != nil {
+		return PromptScope{}, err
+	}
+	scope := PromptScope{Name: name, Prompt: brief}
+	for _, tool := range tools {
+		scope.Offered = append(scope.Offered, tool.Name)
+		scope.Tools = append(scope.Tools, tool.ToolSpec)
+	}
+	return scope, nil
 }
 
 // Lending is a tool a workflow type lends to the others, so that a session

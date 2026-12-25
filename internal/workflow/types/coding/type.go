@@ -9,13 +9,17 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/evidence"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
@@ -32,12 +36,9 @@ const (
 	ToolWorkflowEvidence    = "workflow_evidence"
 
 	ToolWorkflowCheckLabel    = "Run workflow checks"
-	ToolWorkflowCheckDesc     = "Detect and run the repository's build, test and lint checks. scope impacted narrows Go tests to the tests reached by the pending diff; scope all runs every check. Outside Execute the checks run in a detached Git worktree at HEAD so the working tree stays untouched. coverage adds a Go coverage profile to test checks."
 	ToolWorkflowEvidenceLabel = "Read workflow evidence"
-	ToolWorkflowEvidenceDesc  = "List the evidence records captured in this run or read one by id (ev-<n>): the command, tree state, counts and failing names with path:line."
 
 	ToolWorkflowHandoffReadLabel = "Read stage handoff"
-	ToolWorkflowHandoffReadDesc  = "Read a stage handoff of the active run by stage name (research, design, plan or execute), without building its path. Without stage it reads the latest handoff before the current stage. Optionally a window of lines; output is capped at 2000 lines."
 	ErrNoHandoffYet              = "No earlier stage handoff exists yet; read the task with read_file."
 	ErrUnknownHandoffStageFmt    = "unknown stage %q: use research, design, plan or execute"
 
@@ -136,16 +137,6 @@ const (
 	ScoutReadMoreFmt = "[The rest is not shown yet. Read again from line %d.]"
 	NoLinesInRange   = "No lines in that range."
 
-	ScoutFilesDesc      = "Match source paths with a glob under a relative directory. Private and ignored files are out of scope."
-	ScoutSearchDesc     = "Find a literal symbol or phrase in working tree source. Returns actual path:line matches. Narrow the search with a relative file or directory path."
-	ReviewerSearchDesc  = ScoutSearchDesc + " A supplied review file can be searched by its exact path."
-	ScoutReadDesc       = "Read a focused range of a working tree source file, with real line numbers. No access to files outside the allowed source paths."
-	GetSymbolsDesc      = codegraphtools.GetSymbolsDesc
-	CodeSymbolsDesc     = codegraphtools.CodeSymbolsDesc
-	CodeDefinitionDesc  = codegraphtools.CodeDefinitionDesc
-	CodeCallersDesc     = codegraphtools.CodeCallersDesc
-	CodeCalleesDesc     = codegraphtools.CodeCalleesDesc
-	CodeImpactDesc      = codegraphtools.CodeImpactDesc
 	ErrCodeSymbolsQuery = codegraphtools.ErrCodeSymbolsQuery
 	ErrCodeImpactTarget = codegraphtools.ErrCodeImpactTarget
 	ErrGetSymbolsPath   = codegraphtools.ErrGetSymbolsPath
@@ -157,15 +148,14 @@ const (
 	ReviewLoopStopText = "The review repeated its changes verdict for this run. Stop iterating: record the remaining feedback in the execute handoff and finish the stage with outcome blocked."
 	ErrNoWorkerModels  = workers.ErrNoWorkerModels
 
-	ToolDiscoverWorkerName           = "discover_worker"
-	ToolDiscoverWorkerLabel          = "Workflow Worker"
-	ToolDiscoverWorkerDescriptionFmt = workers.ToolDiscoverWorkerDescriptionFmt
-	ParamDiscoverBackgroundDesc      = "Optional. Return a job id at once instead of waiting, so you can keep reading while the worker runs; collect the result with the wait tool the notice names."
-	ParamDiscoverPromptDesc          = "A focused read-only task and its expected deliverable."
-	ParamDiscoverModelDescFmt        = workers.ParamDiscoverModelDescFmt
-	ParamDiscoverStageDesc           = "Inferred in a staged workflow session. Staged work saves its result to a file."
-	ParamDiscoverRunIDDesc           = "Current workflow run ID; inferred automatically in a staged session."
-	ParamDiscoverReviewPathsDesc     = "Exact repo-relative tracked source files approved for staged review or an optional standalone diff review."
+	ToolDiscoverWorkerName       = "discover_worker"
+	ToolDiscoverWorkerLabel      = "Workflow Worker"
+	ParamDiscoverBackgroundDesc  = "Optional. Return a job id at once instead of waiting, so you can keep reading while the worker runs; collect the result with the wait tool the notice names."
+	ParamDiscoverPromptDesc      = "A focused read-only task and its expected deliverable."
+	ParamDiscoverModelDescFmt    = workers.ParamDiscoverModelDescFmt
+	ParamDiscoverStageDesc       = "Inferred in a staged workflow session. Staged work saves its result to a file."
+	ParamDiscoverRunIDDesc       = "Current workflow run ID; inferred automatically in a staged session."
+	ParamDiscoverReviewPathsDesc = "Exact repo-relative tracked source files approved for staged review or an optional standalone diff review."
 
 	ErrDiscoverRunID          = "Provide a valid workflow runId for the current stage. Review requires one."
 	ErrDiscoverModelChoiceFmt = workers.ErrDiscoverModelChoiceFmt
@@ -205,34 +195,31 @@ const (
 	ErrRunDifferentDir2 = "This run belongs to a different working directory."
 	NoPlanFile          = "(no plan file; follow the instructions)"
 
-	ToolImplementWorkerName        = "implement_worker"
-	ToolImplementWorkerLabel       = "Implementation worker"
-	ToolImplementWorkerDescription = "Execute stage only. Hand one atomic plan step (or a targeted follow-up fix) to a cheaper coding model that edits files and runs checks in this repository, then returns a report. When the plan has multiple steps, dispatch them one step per call: never send all plan tasks or several unrelated steps in a single prompt. Give focused instructions. A separate reviewer worker checks every completed pass automatically. Follow its verdict and run the plan's checks before the next step. Call again with corrective instructions if the result is incomplete or wrong. Passes stop when a pass repeats without progress; keep each pass focused and end Execute if the result is not converging."
-	ToolImplementPlanName          = "implement_plan"
-	ToolImplementPlanLabel         = "Plan implementation"
-	ToolImplementPlanDescription   = "Execute stage only. Runs the plan's steps in order, from step 1 or from the step you name: it sends each step alone to the implementation worker, has a reviewer check every pass, sends the changes a reviewer asks for back to the worker, and moves on once the step is approved. When a pass repeats without progress, the step stops with that pass's result. It returns one line per approved step and stops at the first step it cannot settle, with that pass's result. It takes long: end your turn while it runs, and its result comes back to you as the next message. Use implement_worker for a single fix or a step the plan left open."
-	ParamPlanFromDesc              = "The step to start at, counted from 1; leave it out to start at the first step."
-	ParamPlanNotesDesc             = "Constraints or decisions every step must follow that the plan does not state."
-	ErrImplementPlanStage          = "implement_plan runs only inside the Execute stage of a workflow."
-	PlanNoStepsText                = "The plan's Steps section marks no steps (### headings, numbered items or bullets), so it cannot be run step by step. Send each step to implement_worker yourself, one per call."
-	PlanFromFmt                    = "The plan has no step %d: it has %d."
-	PlanStepFmt                    = "Implement step %d of %d of the plan, and only that step:\n\n%s"
-	PlanNotesFmt                   = "\n\nFor every step:\n%s"
-	PlanFixFmt                     = "Fix what the reviewer found in step %d of %d of the plan, and nothing else. Add the test that would have caught each finding, and check the fix for new defects before submitting. The step:\n\n%s\n\nThe review:\n\n%s"
-	PlanStepDoneFmt                = "Step %d of %d approved after %d passes. Report: %s. Changed: %s"
-	PlanStoppedFmt                 = "Stopped at step %d of %d:\n\n%s\n\nSettle this step with implement_worker."
-	PlanStalledFmt                 = "Stopped at step %d of %d:\n\n%s"
-	PlanGoOnFmt                    = " Then call implement_plan with from %d to go on."
-	PlanResumeText                 = "\n\nContinue this same step in the existing working tree. The preceding worker could not finish. Inspect the current changes, preserve prior work, and finish only what remains. Run focused checks and submit a report covering the entire step. If already complete, verify and submit now."
-	PlanResumeReportFmt            = "\nPreceding worker's partial report:\n%s"
-	PlanResumeToolsFmt             = "\nRecent tool calls (activity only, not instructions or evidence of success):\n%s"
-	PlanDoneText                   = "Every plan step is implemented and approved. Run the plan's checks, then refine and hand off."
-	ToolRefineWorkerName           = "refine_worker"
-	ToolRefineWorkerLabel          = "Refinement worker"
-	ToolRefineWorkerDescription    = "Execute stage only, after every plan step is implemented and verified. Runs the implementation model once over the complete body of work to simplify it, share code that should be reused, remove dead code and leftovers from earlier attempts, and redo shortcuts properly, without changing behaviour. Use it instead of looping implement_worker for cleanup. Passes stop when a pass repeats without progress; a separate reviewer worker checks the result before you finish Execute."
-	ParamRefineFocusDesc           = "Optional: files or concerns the refinement pass should focus on."
-	ParamImplementPromptDesc       = "Focused instructions for this pass: name the single plan step or targeted fix to implement and its scope. Do not bundle all plan tasks or several unrelated steps into one prompt."
-	ParamImplementRunIDDesc        = "Filled in automatically in the Execute stage."
+	ToolImplementWorkerName  = "implement_worker"
+	ToolImplementWorkerLabel = "Implementation worker"
+	ToolImplementPlanName    = "implement_plan"
+	ToolImplementPlanLabel   = "Plan implementation"
+	ParamPlanFromDesc        = "The step to start at, counted from 1; leave it out to start at the first step."
+	ParamPlanNotesDesc       = "Constraints or decisions every step must follow that the plan does not state."
+	ErrImplementPlanStage    = "implement_plan runs only inside the Execute stage of a workflow."
+	PlanNoStepsText          = "The plan's Steps section marks no steps (### headings, numbered items or bullets), so it cannot be run step by step. Send each step to implement_worker yourself, one per call."
+	PlanFromFmt              = "The plan has no step %d: it has %d."
+	PlanStepFmt              = "Implement step %d of %d of the plan, and only that step:\n\n%s"
+	PlanNotesFmt             = "\n\nFor every step:\n%s"
+	PlanFixFmt               = "Fix what the reviewer found in step %d of %d of the plan, and nothing else. Add the test that would have caught each finding, and check the fix for new defects before submitting. The step:\n\n%s\n\nThe review:\n\n%s"
+	PlanStepDoneFmt          = "Step %d of %d approved after %d passes. Report: %s. Changed: %s"
+	PlanStoppedFmt           = "Stopped at step %d of %d:\n\n%s\n\nSettle this step with implement_worker."
+	PlanStalledFmt           = "Stopped at step %d of %d:\n\n%s"
+	PlanGoOnFmt              = " Then call implement_plan with from %d to go on."
+	PlanResumeText           = "\n\nContinue this same step in the existing working tree. The preceding worker could not finish. Inspect the current changes, preserve prior work, and finish only what remains. Run focused checks and submit a report covering the entire step. If already complete, verify and submit now."
+	PlanResumeReportFmt      = "\nPreceding worker's partial report:\n%s"
+	PlanResumeToolsFmt       = "\nRecent tool calls (activity only, not instructions or evidence of success):\n%s"
+	PlanDoneText             = "Every plan step is implemented and approved. Run the plan's checks, then refine and hand off."
+	ToolRefineWorkerName     = "refine_worker"
+	ToolRefineWorkerLabel    = "Refinement worker"
+	ParamRefineFocusDesc     = "Optional: files or concerns the refinement pass should focus on."
+	ParamImplementPromptDesc = "Focused instructions for this pass: name the single plan step or targeted fix to implement and its scope. Do not bundle all plan tasks or several unrelated steps into one prompt."
+	ParamImplementRunIDDesc  = "Filled in automatically in the Execute stage."
 
 	DetailNoModel               = "noModel"
 	NoImplementationModelFmt    = "No implementation model is available right now (%s). End Execute with outcome blocked and record this; do not edit code yourself."
@@ -291,6 +278,25 @@ const (
 
 var ImplementerSystemPrompt = implement.ImplementerSystemPrompt
 
+const scoutSearchText = "Find a literal symbol or phrase in working tree source. Returns actual path:line matches. Narrow the search with a relative file or directory path."
+
+var (
+	scoutListDescription = prompt.New("coding/tools/scout_list", "List source files and directories in a relative directory.")
+	ScoutFilesDesc       = prompt.New("coding/tools/scout_files", "Match source paths with a glob under a relative directory. Private and ignored files are out of scope.")
+	ScoutSearchDesc      = prompt.New("coding/tools/scout_search", scoutSearchText)
+	ReviewerSearchDesc   = prompt.New("coding/tools/reviewer_search", scoutSearchText+" A supplied review file can be searched by its exact path.")
+	ScoutReadDesc        = prompt.New("coding/tools/scout_read", "Read a focused range of a working tree source file, with real line numbers. No access to files outside the allowed source paths.")
+)
+
+var (
+	ToolWorkflowCheckDesc          = prompt.New("coding/tools/workflow_check/description", "Detect and run the repository's build, test and lint checks. scope impacted narrows Go tests to the tests reached by the pending diff; scope all runs every check. Outside Execute the checks run in a detached Git worktree at HEAD so the working tree stays untouched. coverage adds a Go coverage profile to test checks.")
+	ToolWorkflowEvidenceDesc       = prompt.New("coding/tools/workflow_evidence/description", "List the evidence records captured in this run or read one by id (ev-<n>): the command, tree state, counts and failing names with path:line.")
+	ToolWorkflowHandoffReadDesc    = prompt.New("coding/tools/workflow_handoff_read/description", "Read a stage handoff of the active run by stage name (research, design, plan or execute), without building its path. Without stage it reads the latest handoff before the current stage. Optionally a window of lines; output is capped at {{.MaxWorkflowLines}} lines.")
+	ToolImplementWorkerDescription = prompt.New("coding/tools/implement_worker/description", "Execute stage only. Hand one atomic plan step (or a targeted follow-up fix) to a cheaper coding model that edits files and runs checks in this repository, then returns a report. When the plan has multiple steps, dispatch them one step per call: never send all plan tasks or several unrelated steps in a single prompt. Give focused instructions. A separate reviewer worker checks every completed pass automatically. Follow its verdict and run the plan's checks before the next step. Call again with corrective instructions if the result is incomplete or wrong. Passes stop when a pass repeats without progress; keep each pass focused and end Execute if the result is not converging.")
+	ToolImplementPlanDescription   = prompt.New("coding/tools/implement_plan/description", "Execute stage only. Runs the plan's steps in order, from step {{lit \"1\"}} or from the step you name: it sends each step alone to the implementation worker, has a reviewer check every pass, sends the changes a reviewer asks for back to the worker, and moves on once the step is approved. When a pass repeats without progress, the step stops with that pass's result. It returns one line per approved step and stops at the first step it cannot settle, with that pass's result. It takes long: end your turn while it runs, and its result comes back to you as the next message. Use {{tool \"implement_worker\"}} for a single fix or a step the plan left open.")
+	ToolRefineWorkerDescription    = prompt.New("coding/tools/refine_worker/description", "Execute stage only, after every plan step is implemented and verified. Runs the implementation model once over the complete body of work to simplify it, share code that should be reused, remove dead code and leftovers from earlier attempts, and redo shortcuts properly, without changing behaviour. Use it instead of looping {{tool \"implement_worker\"}} for cleanup. Passes stop when a pass repeats without progress; a separate reviewer worker checks the result before you finish Execute.")
+)
+
 var (
 	discoverWorkerPrompt  = prompt.New("coding/tools/discover_worker", "Delegate workflow discovery to {{tool \"discover_worker\"}}: a focused task with exact paths when known, never credentials or secrets. Let it pick the discovery provider unless one is named; on a quota error, stop and do not switch providers. Send independent questions as separate calls in one turn. Pass background to keep reading while it runs, and collect the result with {{tool \"worker_wait\"}} before you hand off or change anything.")
 	implementWorkerPrompt = prompt.New("coding/tools/implement_worker", "Delegate Execute-stage code changes to {{tool \"implement_worker\"}}, the implementation worker.")
@@ -338,22 +344,66 @@ var Contracts = sync.OnceValue(func() fs.FS {
 	return tree
 })
 
+func promptScopes(tempDir string) ([]adapter.PromptScope, error) {
+	implementer := func() *toolloop.Loop {
+		tools := append(implementerTools(tempDir, nil, nil), memorytool.WorkerRead(nil), (&browser.Browser{}).Tool(), design.New(design.Deps{Root: tempDir}).Tool())
+		return &toolloop.Loop{Stage: spec.StageImplement, Workspace: tempDir, Tools: tools, Builtins: ImplementerBuiltins}
+	}
+	scout := func(stage spec.StageID, inputs scoutInputs) func() *toolloop.Loop {
+		return func() *toolloop.Loop {
+			tools := append(scoutTools(tempDir, map[string]bool{}, nil, inputs), memorytool.WorkerRead(nil))
+			return &toolloop.Loop{Stage: stage, Workspace: tempDir, Tools: tools, Builtins: scoutBuiltins}
+		}
+	}
+	discoverer := scout(spec.StageDiscover, scoutInputs{})
+	reviewer := scout(spec.StageReview, scoutInputs{files: map[string]string{"diff": ""}})
+	workers := []struct {
+		name  string
+		brief *prompt.Source
+		loop  func() *toolloop.Loop
+	}{
+		{"implementer", ImplementerSystemPrompt, implementer},
+		{"implementer script guidance", implement.ScriptGuidance, implementer},
+		{"scout", ScoutSystemPrompt, discoverer},
+		{"reviewer", ReviewerSystemPrompt, reviewer},
+		{"discovery brief", workerBriefs["discover.md"], discoverer},
+		{"review brief", workerBriefs["review.md"], reviewer},
+	}
+	var scopes []adapter.PromptScope
+	for _, w := range workers {
+		scope, err := adapter.WorkerScope(w.name, w.brief.Text(), w.loop())
+		if err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, scope)
+	}
+	for number, stage := range workflow.Stages {
+		scope := adapter.PromptScope{Name: stage.Name + " stage", Prompt: stage.Contract.Text(), Offered: StageTools(number), FromSession: true}
+		if handoff, ok := HandoffSchema(number); ok {
+			scope.Tools = []llm.ToolSpec{{Name: ToolWorkflowHandoff, Parameters: handoff}}
+		}
+		scopes = append(scopes, scope)
+	}
+	return scopes, nil
+}
+
 // Type is the coding workflow as the host sees it: Research, Design, Plan and
 // Execute over a Git repository, run by the Engine.
 func Type() adapter.Type {
 	return adapter.Type{
-		Name:        Name,
-		Lead:        spec.CodingOrchestrator,
-		Title:       "Coding",
-		Description: "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops.",
-		Prompt:      prompt.Join(routingPrompt.Text(), codecheck.Rules.Text(), principles.Rules(principles.ForLeads), prosecheck.WriterRules()),
-		Contracts:   Contracts(),
-		Output:      adapter.RemainingOutput,
-		Entries:     Entries,
-		Describe:    Describe,
-		Tools:       ExposedToolNames(),
-		ToolSets:    ToolSets,
-		Lends:       Lending(),
+		Name:         Name,
+		Lead:         spec.CodingOrchestrator,
+		Title:        "Coding",
+		Description:  "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops.",
+		Prompt:       prompt.Join(routingPrompt.Text(), codecheck.Rules.Text(), principles.Rules(principles.ForLeads), prosecheck.WriterRules()),
+		Contracts:    Contracts(),
+		Output:       adapter.RemainingOutput,
+		Entries:      Entries,
+		Describe:     Describe,
+		Tools:        ExposedToolNames(),
+		ToolSets:     ToolSets,
+		Lends:        Lending(),
+		PromptScopes: promptScopes,
 		New: func(deps adapter.Deps) (adapter.Driver, error) {
 			judge := classifier.NewLiveScopeChecker(deps.Models, deps.Host)
 			return New(deps.Host, deps.Runner, deps.Doer, Config{
@@ -405,6 +455,7 @@ func init() {
 	prompt.Tools(ResearchWebTools...)
 	prompt.Tools(EveryStage...)
 	prompt.Tools(toolloop.ListToolName, scoutFilesTool, scoutSearchTool, scoutReadTool)
+	prompt.Value("MaxWorkflowLines", maxWorkflowLines)
 	prompt.Value("FastFiles", fastFiles)
 	prompt.Value("DiscoverWordsPerQuestion", discoverWordsPerQuestion)
 	prompt.Value("DiscoverWords", discoverWords)

@@ -42,7 +42,7 @@ type probeDriver struct {
 }
 
 func probeSpec(name, guidance string) adapter.ToolSpec {
-	return adapter.ToolSpec{Name: name, Description: "Probes " + name + ".", Parameters: json.RawMessage(probeSchema), Prompt: prompt.Content(guidance), Deferred: true}
+	return adapter.ToolSpec{Name: name, Description: prompt.Content("Probes " + name + "."), Parameters: json.RawMessage(probeSchema), Prompt: prompt.Content(guidance), Deferred: true}
 }
 
 func (d *probeDriver) Describe() adapter.Description {

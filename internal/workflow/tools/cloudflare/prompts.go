@@ -1,10 +1,13 @@
 package cloudflare
 
-import "github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+)
 
 // The tools this package names, for prompts to name them.
 func init() {
-	prompt.Tools(Name)
+	prompt.Tools(Name, guard.OpsExec)
 }
 
 // Introduction tells a technician what the target is.

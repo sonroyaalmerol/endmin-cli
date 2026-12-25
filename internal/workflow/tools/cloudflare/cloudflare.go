@@ -27,6 +27,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools/change"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -387,16 +388,18 @@ var parameters = json.RawMessage(`{"type":"object","additionalProperties":false,
 	`"path":{"type":"string","description":"get: the path with its query, such as /zones?name=example.com. {account_id} is filled in"},` +
 	`"fields":{"type":"array","items":{"type":"string"},"description":"get: only these fields of the result or of each item, such as id, name, settings.ssl. Give them whenever you know what you look for"}}}`)
 
+var description = prompt.New("tools/cloudflare/description", "The user's Cloudflare account: DNS, zones, tunnels, Workers, {{lit \"R2\"}}, rules, Zero Trust and all else its API has. It only reads. "+
+	"Never write a call from memory: find it, then describe it. "+
+	"Change things with {{tool \"ops_exec\"}}, giving why and check, and target cloudflare, where command and rollback are requests such as {{lit `PATCH /zones/ID/dns_records/ID {\"content\":\"192.0.2.1\"}`}}, "+
+	`and check is a GET that says what it has to find: {{lit "GET /zones/ID/dns_records/ID"}} expect {{lit "{\"content\":\"192.0.2.1\"}"}}, or expect gone. `+
+	`{{lit "{{run.id}}"}} in a check or rollback is the id of what the change's command made.`)
+
 // Tool reads the account.
 func (s *System) Tool() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
 			Name: Name, Label: "Read the Cloudflare account", ExecutionMode: adapter.ExecutionParallel, Parameters: parameters, Deferred: true,
-			Description: "The user's Cloudflare account: DNS, zones, tunnels, Workers, R2, rules, Zero Trust and all else its API has. It only reads. " +
-				"Never write a call from memory: find it, then describe it. " +
-				`Change things with ops_exec, giving why and check, and target cloudflare, where command and rollback are requests such as PATCH /zones/ID/dns_records/ID {"content":"192.0.2.1"}, ` +
-				`and check is a GET that says what it has to find: GET /zones/ID/dns_records/ID expect {"content":"192.0.2.1"}, or expect gone. ` +
-				"{{run.id}} in a check or rollback is the id of what the change's command made.",
+			Description: description.Text(),
 		},
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var args struct {

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
 )
 
@@ -223,12 +224,13 @@ func checksText(checks []Check) string {
 const FinishToolName = "workflow_finish"
 
 const (
-	finishDescription = "End this workflow and hand the conversation back. Call it once the task is done, or cannot be done, with the report the user and the next workflow read: what was found, what changed and was checked, and what is left. Then end your turn."
-	finishReplyFmt    = "The workflow has ended as %s. Stop now: the conversation goes back to Endmin."
-	errFinishOutcome  = "outcome must be done or blocked"
-	errFinishReport   = "report must say what was found, changed and checked"
-	errFinishValue    = "/value: missing; send the JSON the output schema asks for"
+	finishReplyFmt   = "The workflow has ended as %s. Stop now: the conversation goes back to Endmin."
+	errFinishOutcome = "outcome must be done or blocked"
+	errFinishReport  = "report must say what was found, changed and checked"
+	errFinishValue   = "/value: missing; send the JSON the output schema asks for"
 )
+
+var finishDescription = prompt.New("workflow/tools/finish", "End this workflow and hand the conversation back. Call it once the task is done, or cannot be done, with the report the user and the next workflow read: what was found, what changed and was checked, and what is left. Then end your turn.")
 
 var finishSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["outcome","report"],"properties":{"outcome":{"type":"string","enum":["done","blocked"],"description":"done when the task is done; blocked when it cannot be done, with the evidence in the report."},"report":{"type":"string","description":"Markdown: Findings, Changes and Next."}}}`)
 
@@ -241,7 +243,7 @@ func FinishTool(workflow string, output contract.Schema, finish func(Finished)) 
 	}
 	var refused string
 	return Tool{
-		Spec: ToolSpec{Name: FinishToolName, Label: "Finish the workflow", Description: finishDescription, Parameters: parameters},
+		Spec: ToolSpec{Name: FinishToolName, Label: "Finish the workflow", Description: finishDescription.Text(), Parameters: parameters},
 		Run: func(_ context.Context, params json.RawMessage, _ Update) (ToolResult, error) {
 			var p struct {
 				Outcome string          `json:"outcome"`

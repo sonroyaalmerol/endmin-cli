@@ -9,6 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
@@ -16,12 +17,14 @@ import (
 // TargetsName is the target list tool.
 const TargetsName = "ops_targets"
 
+var targetsDescription = prompt.New("tools/opstools/targets/description", "List the ssh hosts in the ssh config and the Kubernetes contexts on this machine. "+
+	"With probe, connect to those targets and report each one's OS, shell dialect, sudo and installed tools.")
+
 var targetsSpec = adapter.Register(adapter.ToolSpec{
 	Name:          TargetsName,
 	ExecutionMode: adapter.ExecutionParallel,
 	Label:         "List targets",
-	Description: "List the ssh hosts in the ssh config and the Kubernetes contexts on this machine. " +
-		"With probe, connect to those targets and report each one's OS, shell dialect, sudo and installed tools.",
+	Description:   targetsDescription.Text(),
 	Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
 		`"probe":{"type":"array","items":{"type":"string"},"maxItems":20,"description":"Targets to profile, such as [\"web-1\",\"local\"]"}}}`),
 })

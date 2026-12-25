@@ -341,12 +341,14 @@ func (b *Handler) Tools() []mcp.Tool {
 		if !slices.Contains(exposed, spec.Name) {
 			continue
 		}
-		specs[spec.Name] = mcp.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters}
+		specs[spec.Name] = mcp.Tool{Name: spec.Name, Description: spec.Description.String(), InputSchema: spec.Parameters}
 	}
+	known := func(name string) bool { return b.host.ToolKnown(policy.WorkspaceCanonical(name)) }
 	for _, tool := range b.host.WorkspaceTools() {
-		if !b.host.ToolKnown(policy.WorkspaceCanonical(tool.Name)) {
+		if !known(tool.Name) {
 			continue
 		}
+		tool = toolloop.FitDescription(tool, known)
 		specs[tool.Name] = mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters}
 	}
 	for name, tool := range b.host.PassthroughTools() {

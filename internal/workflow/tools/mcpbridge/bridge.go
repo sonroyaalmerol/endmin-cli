@@ -10,6 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp/external"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
@@ -114,7 +115,7 @@ func bridge(mgr *external.Manager, label, exposed, server, toolName string, sche
 		Spec: adapter.ToolSpec{
 			Name:          exposed,
 			Label:         label,
-			Description:   schema.Description,
+			Description:   prompt.Content(schema.Description),
 			Parameters:    parameters,
 			ExecutionMode: adapter.ExecutionSequential,
 		},

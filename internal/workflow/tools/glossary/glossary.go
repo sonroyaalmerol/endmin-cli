@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -84,13 +85,15 @@ func Changes(input map[string]any) bool {
 	return !ok || action != "show" && action != "audit"
 }
 
+var description = prompt.New("tools/glossary/description", "Change what the project calls something, everywhere at once: types, functions, fields, variables, comments and documents, in every casing {{lit \"(JobStream, jobStream, job_stream, JOB_STREAM)\"}}. "+
+	"Use it instead of searching and editing files yourself whenever a name of a concept changes. In Go it follows the types, leaves what other modules or generated code ask for, and checks that the result compiles and that every name still stands for the same thing before it writes: a change with conflicts writes nothing and says where they are. "+
+	"Strings, struct tags and file names are listed, never changed. You need not read the files again afterwards: an edit that still has old names is done with the new ones.")
+
 // Spec describes the tool.
 func Spec() adapter.ToolSpec {
 	return adapter.ToolSpec{
 		Name: Name, Label: "Change a term everywhere",
-		Description: "Change what the project calls something, everywhere at once: types, functions, fields, variables, comments and documents, in every casing (JobStream, jobStream, job_stream, JOB_STREAM). " +
-			"Use it instead of searching and editing files yourself whenever a name of a concept changes. In Go it follows the types, leaves what other modules or generated code ask for, and checks that the result compiles and that every name still stands for the same thing before it writes: a change with conflicts writes nothing and says where they are. " +
-			"Strings, struct tags and file names are listed, never changed. You need not read the files again afterwards: an edit that still has old names is done with the new ones.",
+		Description: description.Text(),
 		Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 			`"action":{"type":"string","enum":["show","define","rename","merge","deprecate","split","audit"],"description":` +
 			`"show: the terms. define: add a term. rename: call a term (a new one or one of the glossary) something else. merge: make terms one, under the name to. deprecate: an alias is no name for a term any more; fix changes where it is used. ` +
