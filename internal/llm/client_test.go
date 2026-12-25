@@ -2059,6 +2059,26 @@ func TestOpenCodeGoIsToldTheConversation(t *testing.T) {
 	}
 }
 
+func TestCommandCodeIsToldTheConversation(t *testing.T) {
+	srv, hts := newServer(t)
+	client := compatClient(hts.URL, spec.ProviderCommandCode, nil)
+	turn := func(messages ...llm.Message) string {
+		t.Helper()
+		if _, err := client.Complete(t.Context(), llm.ChatRequest{Provider: spec.ProviderCommandCode, Model: "m", Messages: messages}); err != nil {
+			t.Fatal(err)
+		}
+		return srv.call(len(srv.calls) - 1).Header.Get("CommandCode-Session-Id")
+	}
+	system, task := llm.Message{Role: "system", Content: "be brief"}, llm.Message{Role: "user", Content: "fix it"}
+	first := turn(system, task)
+	if first == "" || turn(system, task, llm.Message{Role: "assistant", Content: "done"}, llm.Message{Role: "user", Content: "thanks"}) != first {
+		t.Fatalf("the conversation changed its session ID: %q", first)
+	}
+	if turn(system, llm.Message{Role: "user", Content: "something else"}) == first {
+		t.Fatal("two conversations share one session ID")
+	}
+}
+
 // DeepSeek's thinking mode refuses tool calls it cannot match to its own
 // output unless each assistant message carries its reasoning_content.
 func TestDeepSeekGetsReasoningBack(t *testing.T) {

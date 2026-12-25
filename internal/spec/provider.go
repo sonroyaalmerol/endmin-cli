@@ -53,6 +53,7 @@ const (
 	ProviderXAI         = "xai"
 	ProviderMistral     = "mistral"
 	ProviderGroq        = "groq"
+	ProviderCommandCode = "commandcode"
 
 	apiKeySuffix = "_API_KEY"
 
@@ -164,6 +165,7 @@ func BuiltinProviders() map[string]Provider {
 			ProviderXAI:             openAICompatible("https://api.x.ai/v1", "XAI_API_KEY"),
 			ProviderMistral:         openAICompatible("https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
 			ProviderGroq:            openAICompatible("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+			ProviderCommandCode:     openAICompatible("https://api.commandcode.ai/provider/v1", "COMMANDCODE_API_KEY"),
 			"cerebras":              openAICompatible("https://api.cerebras.ai/v1", "CEREBRAS_API_KEY"),
 			"together":              openAICompatible("https://api.together.ai/v1", "TOGETHER_API_KEY"),
 			"fireworks":             openAICompatible("https://api.fireworks.ai/inference/v1", "FIREWORKS_API_KEY"),

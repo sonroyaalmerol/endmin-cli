@@ -383,6 +383,7 @@ var providerLabels = map[string]string{
 	spec.ProviderXAI:         "xAI",
 	spec.ProviderMistral:     "Mistral",
 	spec.ProviderGroq:        "Groq",
+	spec.ProviderCommandCode: "Command Code",
 	"cerebras":               "Cerebras",
 	"together":               "Together AI",
 	"fireworks":              "Fireworks AI",

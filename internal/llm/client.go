@@ -1111,6 +1111,8 @@ func resolveCompat(providerName string, provider spec.Provider, model string) pr
 		compat.supportsReasoningEffort = true
 	case name == spec.ProviderOpenCodeGo || host == "opencode.ai":
 		compat.sessionHeader = "x-opencode-session"
+	case name == spec.ProviderCommandCode || host == "api.commandcode.ai":
+		compat.sessionHeader = "CommandCode-Session-Id"
 	case name == spec.ProviderOpenAI || host == "api.openai.com":
 		compat.supportsPromptCacheKey = true
 		compat.supportsPromptCacheRetention = true

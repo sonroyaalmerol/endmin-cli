@@ -124,19 +124,20 @@ var loginDocs = map[string]string{
 
 // keyDocs say what each provider is, before what all of them have in common.
 var keyDocs = map[string]string{
-	spec.ProviderOpenAI:     "The models of OpenAI, who make ChatGPT.",
-	spec.ProviderOpenRouter: "One key for the models of many companies, some of them free.",
-	spec.ProviderDeepSeek:   "The models of DeepSeek.",
-	spec.ProviderZAI:        "The GLM models of Z.ai.",
-	spec.ProviderAnthropic:  "The Claude models of Anthropic.",
-	spec.ProviderGemini:     "Google's Gemini models, with a key from Google AI Studio; it has a free tier.",
-	spec.ProviderXAI:        "The Grok models of xAI.",
-	spec.ProviderMistral:    "The models of Mistral.",
-	spec.ProviderGroq:       "Open models on Groq's fast chips; it has a free tier.",
-	"huggingface":           "Open models from many hosts, with a Hugging Face token.",
-	"vercel-ai-gateway":     "One key for the models of many companies, through Vercel.",
-	"zai-coding":            "Z.ai's GLM Coding Plan: a subscription, not pay for use.",
-	"kimi-coding":           "Kimi's coding subscription.",
+	spec.ProviderOpenAI:      "The models of OpenAI, who make ChatGPT.",
+	spec.ProviderOpenRouter:  "One key for the models of many companies, some of them free.",
+	spec.ProviderDeepSeek:    "The models of DeepSeek.",
+	spec.ProviderZAI:         "The GLM models of Z.ai.",
+	spec.ProviderAnthropic:   "The Claude models of Anthropic.",
+	spec.ProviderGemini:      "Google's Gemini models, with a key from Google AI Studio; it has a free tier.",
+	spec.ProviderXAI:         "The Grok models of xAI.",
+	spec.ProviderMistral:     "The models of Mistral.",
+	spec.ProviderGroq:        "Open models on Groq's fast chips; it has a free tier.",
+	spec.ProviderCommandCode: "The models of Command Code, through its Provider API.",
+	"huggingface":            "Open models from many hosts, with a Hugging Face token.",
+	"vercel-ai-gateway":      "One key for the models of many companies, through Vercel.",
+	"zai-coding":             "Z.ai's GLM Coding Plan: a subscription, not pay for use.",
+	"kimi-coding":            "Kimi's coding subscription.",
 }
 
 // keyPages are where each provider gives out keys.

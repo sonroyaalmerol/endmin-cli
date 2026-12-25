@@ -454,6 +454,21 @@ func TestAProviderWithNoAccountOffersNoAddOption(t *testing.T) {
 	}
 }
 
+func TestCommandCodeIsOfferedAsAnAPIKey(t *testing.T) {
+	h := newHome(t, "no-such-gh")
+	if err := h.engine.Start(Models); err != nil {
+		t.Fatal(err)
+	}
+	q := h.answer(t, Models, "How should endmin reach an AI model", "", "")
+	index := slices.IndexFunc(q.Options, func(o setup.Option) bool { return o.ID == keyPrefix+spec.ProviderCommandCode })
+	if index < 0 {
+		t.Fatalf("options = %+v, want the Command Code API key among them", q.Options)
+	}
+	if label := q.Options[index].Label; label != "Command Code" {
+		t.Fatalf("label = %q, want Command Code", label)
+	}
+}
+
 func TestAProviderWithSeveralAccountsOffersNoAddOption(t *testing.T) {
 	h := newHome(t, "no-such-gh")
 	if err := h.store.SetSecret(settings.AccountSecretName(spec.ProviderOpenRouter, settings.DefaultAccount), "first-key"); err != nil {
