@@ -1,6 +1,8 @@
 package gorun
 
 import (
+	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -18,7 +20,38 @@ var snippetImports = map[string]string{
 	"filepath": "path/filepath", "fs": "io/fs", "hex": "encoding/hex", "io": "io",
 	"json": "encoding/json", "math": "math", "os": "os", "path": "path",
 	"regexp": "regexp", "sha256": "crypto/sha256", "sort": "sort", "strconv": "strconv",
-	"strings": "strings", "time": "time",
+	"strings": "strings", "time": "time", "errors": "errors", "slices": "slices",
+	"maps": "maps", "unicode": "unicode", "utf8": "unicode/utf8", "url": "net/url",
+}
+
+var ErrNetwork = errors.New("scripts have no network access")
+
+var socketImports = []string{"net", "crypto/tls", "log/syslog", "syscall"}
+
+var offlineNetImports = []string{"net/url", "net/netip", "net/mail"}
+
+func opensSockets(path string) bool {
+	if slices.Contains(offlineNetImports, path) {
+		return false
+	}
+	return slices.Contains(socketImports, path) || strings.HasPrefix(path, "net/")
+}
+
+func refuseNetwork(code string) error {
+	file, err := parser.ParseFile(token.NewFileSet(), "", code, 0)
+	if err != nil {
+		return err
+	}
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			return err
+		}
+		if opensSockets(path) {
+			return fmt.Errorf("%w: import %q is not allowed", ErrNetwork, path)
+		}
+	}
+	return nil
 }
 
 // SnippetPackages lists the identifiers Yaegi can import for short statements.
@@ -26,7 +59,7 @@ func SnippetPackages() []string { return slices.Sorted(maps.Keys(snippetImports)
 
 func program(code string) (string, error) {
 	if _, err := parser.ParseFile(token.NewFileSet(), "", code, parser.PackageClauseOnly); err == nil {
-		return code, nil
+		return code, refuseNetwork(code)
 	}
 	const head = "package main\n"
 	body := "func main(){\n//line snippet.go:1\n" + code + "\n}\n"
