@@ -91,6 +91,33 @@ func TestHistoryEventsTypeFlagRepeats(t *testing.T) {
 	}
 }
 
+func TestHistoryEventsBytesCountAndSumFlags(t *testing.T) {
+	agentDir := t.TempDir()
+	at := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
+	writeStoredEvents(t, agentDir, "run-ev", []storedEvent{
+		{RunID: "run-ev", Type: "note", Time: at, Data: rawString(t, strings.Repeat("x", 50)), Seq: 1},
+		{RunID: "run-ev", Type: "note", Time: at.Add(time.Second), Data: rawString(t, strings.Repeat("x", 50)), Seq: 2},
+	})
+	clipped, err := captureWorkflowStdout(t, func() error {
+		return History([]string{"events", "--agent-dir", agentDir, "--bytes", "10", "--limit", "1", "run-ev"})
+	})
+	if err != nil {
+		t.Fatalf("history events --bytes: %v", err)
+	}
+	if want := "1 " + at.Format(time.RFC3339) + " note " + "\"" + strings.Repeat("x", 9) + "…\nnext offset: 1\n"; clipped != want {
+		t.Fatalf("clipped output = %q, want %q", clipped, want)
+	}
+	counted, err := captureWorkflowStdout(t, func() error {
+		return History([]string{"events", "--agent-dir", agentDir, "--count", "type", "--sum", "n", "run-ev"})
+	})
+	if err != nil {
+		t.Fatalf("history events --count: %v", err)
+	}
+	if counted != "type\tcount\tn\nnote\t2\t0\n" {
+		t.Fatalf("count output = %q, want note counted twice with n zero", counted)
+	}
+}
+
 func TestHistorySessionsDefaultsToCurrentProject(t *testing.T) {
 	agentDir := t.TempDir()
 	project := t.TempDir()

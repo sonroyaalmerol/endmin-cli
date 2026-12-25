@@ -43,6 +43,8 @@ func init() {
 // Raw is a value still encoded, to be decoded once its type is known.
 type Raw = fxcbor.RawMessage
 
+type Tag = fxcbor.Tag
+
 func Marshal(v any) ([]byte, error) { return encMode.Marshal(v) }
 
 // MarshalToBuffer appends v directly. On error, discard any partial output.

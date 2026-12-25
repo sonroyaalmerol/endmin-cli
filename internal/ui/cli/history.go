@@ -10,7 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
-const historyEventsUsage = "endmin history events [--type <name>]... [--grep <regexp>] [--offset <n>] [--limit <n>] [--agent-dir <path>] <session-id>"
+const historyEventsUsage = "endmin history events [--type <name>]... [--grep <regexp>] [--offset <n>] [--limit <n>] [--bytes <n>] [--count <field>] [--sum <field>]... [--agent-dir <path>] <session-id>"
 
 const historyUsage = `history commands:
   endmin history sessions [--all] [--cwd <path>] [--agent-dir <path>]
@@ -73,6 +73,10 @@ func runHistoryEvents(args []string) error {
 	grep := flags.String("grep", "", "regular expression the event type or data must match")
 	offset := flags.Int("offset", 0, "how many matching events to skip")
 	limit := flags.Int("limit", 0, "how many matching events to return")
+	bytes := flags.Int("bytes", 0, "most data bytes each event prints")
+	count := flags.String("count", "", "group matching events by type or by a dotted JSON data field path")
+	var sum Strings
+	flags.Var(&sum, "sum", "dotted JSON data field path of a number to add up in each count group; repeat for more")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -85,6 +89,7 @@ func runHistoryEvents(args []string) error {
 	}
 	return writeHistory(dir, core.HistoryQuery{
 		Action: "events", Session: flags.Arg(0), Types: types, Grep: *grep, Offset: *offset, Limit: *limit,
+		Bytes: *bytes, Count: *count, Sum: sum,
 	})
 }
 
