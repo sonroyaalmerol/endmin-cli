@@ -87,3 +87,20 @@ func TestATurnWhoseUsageUpdatesCarriedTokensIsNotCountedTwice(t *testing.T) {
 		t.Fatalf("calls = %d, want 1", calls)
 	}
 }
+
+func TestAntigravityWorkerCountsTurnAfterContextUpdates(t *testing.T) {
+	h := newFixture(t, nil).host
+	const model = "antigravity/worker"
+	for _, used := range []int64{8300, 12450, 15600} {
+		update := acp.UsageUpdate{Used: used, Size: 1 << 20, Meta: &acp.UsageMeta{}}
+		if h.recordWorkerUsage(t.Context(), model, update) {
+			t.Fatalf("context update with %d tokens was counted as a call", used)
+		}
+	}
+	end := agent.TurnEnd{Usage: &acp.PromptUsage{InputTokens: 8354, CachedReadTokens: 802658, OutputTokens: 1646}}
+	h.recordWorkerTurn(t.Context(), model, end, turnUsage{})
+	totals := h.Metrics().Snapshot().Totals
+	if totals.Calls != 1 || totals.PromptTokens != 811012 || totals.CacheReadTokens != 802658 || totals.CompletionTokens != 1646 {
+		t.Fatalf("turn totals = %+v, want one call with 812658 tokens including 802658 cached", totals)
+	}
+}
