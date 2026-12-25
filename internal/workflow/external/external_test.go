@@ -615,6 +615,27 @@ func TestToAdapterTypeMapsToolPromptToItsSpec(t *testing.T) {
 	}
 }
 
+func TestManifestToolTextIsPassedOnUnrendered(t *testing.T) {
+	const written = `Keep {{tool "no_such_tool"}} as written.`
+	path := filepath.Join(t.TempDir(), "verbatim-driver.driver.json")
+	writeFile(t, path, fmt.Sprintf(`{"name":"verbatim-driver","command":"echo","entries":[{"name":%q,"description":"Work"}],"tools":[{"name":%q,"description":%q,"promptSnippet":%q}]}`, helperEntryName, helperToolName, written, written))
+	m, err := LoadFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	desc := ToAdapterType(m).Describe(corespec.ModelConfig{})
+	if len(desc.Tools) != 1 {
+		t.Fatalf("described tools = %+v; want one echo tool", desc.Tools)
+	}
+	tool := desc.Tools[0]
+	if description, guidance := tool.Description.String(), tool.Prompt.String(); description != written || guidance != written {
+		t.Fatalf("description = %q, prompt = %q; want both %q, untemplated", description, guidance, written)
+	}
+	if sources := len(tool.Description.Sources()) + len(tool.Prompt.Sources()); sources != 0 {
+		t.Fatalf("manifest tool text has %d sources; want none, the harness did not write it", sources)
+	}
+}
+
 func TestDriverStartForwardsBriefAndFinishes(t *testing.T) {
 	var finished []adapter.Finished
 	drv := newHelperDriver(t, nil, "", adapter.Deps{Finish: func(f adapter.Finished) { finished = append(finished, f) }})
