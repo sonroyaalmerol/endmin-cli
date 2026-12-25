@@ -90,6 +90,10 @@ func (k *kit) exec(changes *change.Applier) toolkit.Tool {
 					holdBack()
 					return toolkit.Fail("%sNot run: %v\nA change needs why and check.", introduction, refusal), nil
 				}
+				if err := checkCommand(profile.Dialect, args.Check); err != nil {
+					holdBack()
+					return toolkit.Fail("%sNot run: a change needs a read-only check: %v", introduction, err), nil
+				}
 				intro = introduction
 			}
 			result, err := changes.Apply(ctx, asked, update)

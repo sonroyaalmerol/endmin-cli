@@ -304,3 +304,14 @@ func TestExecRunsTheChangeAfterASuccessfulOne(t *testing.T) {
 		t.Fatalf("result %q, want the second change run", result.Text)
 	}
 }
+
+func TestExecRefusesChangesAndWaitsInChecks(t *testing.T) {
+	for _, check := range []string{"systemctl stop nginx", "sleep 2 && systemctl is-active nginx"} {
+		host := &targets.Host{}
+		tool, ui := changingExec(host)
+		result := execute(t, tool, execArgs{Command: "systemctl restart nginx", Why: "reload config", Check: check})
+		if !result.IsError || len(ui.asked) != 0 || host.Ran("restart") || !strings.Contains(result.Text, "read-only check") {
+			t.Errorf("check %q: result %q, asked %q, want refusal before approval", check, result.Text, ui.asked)
+		}
+	}
+}
