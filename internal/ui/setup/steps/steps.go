@@ -7,12 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -53,10 +53,7 @@ type Deps struct {
 
 // All are the steps, in the order to take them.
 func All(d Deps) []setup.Task {
-	tasks := []setup.Task{d.models(), d.primary(), d.gitHub()}
-	if _, err := exec.LookPath("git"); err == nil {
-		tasks = append(tasks, d.identity())
-	}
+	tasks := []setup.Task{d.models(), d.primary(), d.gitHub(), d.identity()}
 	if d.Tailnet != nil {
 		tasks = append(tasks, d.tailscale())
 	}
@@ -524,32 +521,25 @@ func (d Deps) gitHubInBrowser(ctx context.Context, talk *setup.Talk) error {
 	}, login.Wait, nil)
 }
 
-// gitConfig is the user's git setting; empty when it is not set.
-func gitConfig(ctx context.Context, name string) string {
-	out, err := exec.CommandContext(ctx, "git", "config", "--global", name).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func setGitConfig(ctx context.Context, name, value string) error {
-	return exec.CommandContext(ctx, "git", "config", "--global", name, strings.TrimSpace(value)).Run()
-}
+const (
+	gitUser  = "user"
+	gitName  = "name"
+	gitEmail = "email"
+)
 
 func (d Deps) identity() setup.Task {
 	return setup.Task{
 		ID: Identity, Title: "Your name on commits",
 		Why: "Optional. Git, which records the changes to your code, writes a name and an email address on every change endmin saves for you.",
-		Check: func(ctx context.Context) (bool, string) {
-			name, email := gitConfig(ctx, "user.name"), gitConfig(ctx, "user.email")
+		Check: func(context.Context) (bool, string) {
+			name, email := git.GlobalConfig(gitUser, gitName), git.GlobalConfig(gitUser, gitEmail)
 			if name == "" || email == "" {
 				return false, ""
 			}
 			return true, name + " <" + email + ">"
 		},
 		Run: func(ctx context.Context, talk *setup.Talk) error {
-			name, email := gitConfig(ctx, "user.name"), gitConfig(ctx, "user.email")
+			name, email := git.GlobalConfig(gitUser, gitName), git.GlobalConfig(gitUser, gitEmail)
 			if token, ok := d.GitHub.Token(ctx); ok && (name == "" || email == "") {
 				if account, err := d.GitHub.Whose(ctx, token); err == nil {
 					if name == "" {
@@ -576,7 +566,7 @@ func (d Deps) identity() setup.Task {
 			if err != nil {
 				return err
 			}
-			return errors.Join(setGitConfig(ctx, "user.name", given), setGitConfig(ctx, "user.email", address))
+			return errors.Join(git.SetGlobalConfig(gitUser, gitName, given), git.SetGlobalConfig(gitUser, gitEmail, address))
 		},
 	}
 }

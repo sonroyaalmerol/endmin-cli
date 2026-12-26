@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -186,6 +185,7 @@ func TestClaudeSignInWaysAreOfferedAndHideTheirKeyRow(t *testing.T) {
 }
 
 func TestGitHubIsSignedInWithACode(t *testing.T) {
+	t.Setenv("PATH", "")
 	h := newHome(t, "no-such-gh")
 	var approved atomic.Bool
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -217,9 +217,6 @@ func TestGitHubIsSignedInWithACode(t *testing.T) {
 	waitFor(t, "the sign-in", func() bool { return h.step(GitHub).State == setup.Done })
 	if got := h.step(GitHub).Detail; got != "signed in as ada" {
 		t.Fatalf("detail = %q", got)
-	}
-	if _, err := exec.LookPath("git"); err != nil {
-		return
 	}
 	if err := h.engine.Start(Identity); err != nil {
 		t.Fatal(err)
