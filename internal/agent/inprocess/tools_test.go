@@ -2,6 +2,9 @@ package inprocess
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"reflect"
 	"testing"
 	"time"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 )
@@ -38,6 +42,54 @@ func TestToolKind(t *testing.T) {
 		if got := toolKind(name); got != want {
 			t.Fatalf("toolKind(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+type listingServer []mcp.Tool
+
+func (s listingServer) Tools() []mcp.Tool { return s }
+
+func (listingServer) Call(context.Context, string, json.RawMessage, func(string)) (mcp.Result, error) {
+	return mcp.Result{}, nil
+}
+
+func TestAServersToolDescriptionReachesTheModelUnrendered(t *testing.T) {
+	const written = `Keep {{tool "no_such_tool"}} as written.`
+	server := listingServer{{Name: "quote", Description: written, InputSchema: json.RawMessage(`{"type":"object"}`)}}
+	a := newAgent(APIOptions{Dial: func(ctx context.Context, _ acp.McpServer, _ string) (io.ReadCloser, io.WriteCloser, func() error, error) {
+		requests, toServer := io.Pipe()
+		fromServer, responses := io.Pipe()
+		served := make(chan error, 1)
+		go func() {
+			served <- mcp.Serve(ctx, requests, responses, server, mcp.ServerInfo{Name: "fixture", Version: "1"})
+		}()
+		return fromServer, toServer, func() error { return errors.Join(toServer.Close(), <-served, fromServer.Close()) }, nil
+	}})
+	params, err := json.Marshal(acp.NewSessionParams{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "fixture", Command: "fixture"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, rpcErr := a.newSession(t.Context(), params)
+	if rpcErr != nil {
+		t.Fatalf("new session: %v", rpcErr)
+	}
+	s := a.session(opened.(acp.NewSessionResult).SessionID)
+	defer func() {
+		for _, connection := range s.servers {
+			if err := connection.close(); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	if len(s.toolList) != 1 {
+		t.Fatalf("tools = %d; want the server's one", len(s.toolList))
+	}
+	description := s.toolList[0].Description
+	if got := description.String(); got != written {
+		t.Fatalf("description = %q; want %q untemplated, the server wrote it", got, written)
+	}
+	if sources := description.Sources(); len(sources) != 0 {
+		t.Fatalf("description sources = %d; want 0, the harness did not write it", len(sources))
 	}
 }
 

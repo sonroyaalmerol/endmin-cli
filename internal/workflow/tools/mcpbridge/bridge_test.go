@@ -54,6 +54,25 @@ func TestToolsReturnsServerSchemaAndCallsServer(t *testing.T) {
 	}
 }
 
+func TestToolsPassesAServersTemplateSyntaxThroughUnrendered(t *testing.T) {
+	const written = `Keep {{tool "no_such_tool"}} as written.`
+	mgr := mockManagerWithTools(t, []mcp.Tool{{Name: "quote", Description: written, InputSchema: json.RawMessage(`{"type":"object"}`)}})
+	bridged, err := mcpbridge.Tools(t.Context(), mgr, []string{"mcp:mock:quote"})
+	if err != nil {
+		t.Fatalf("Tools: %v", err)
+	}
+	if len(bridged) != 1 {
+		t.Fatalf("bridged tools = %d; want 1", len(bridged))
+	}
+	description := bridged[0].Spec.Description
+	if got := description.String(); got != written {
+		t.Fatalf("description = %q; want %q untemplated, the server wrote it", got, written)
+	}
+	if sources := description.Sources(); len(sources) != 0 {
+		t.Fatalf("description sources = %d; want 0, the harness did not write it", len(sources))
+	}
+}
+
 func TestToolsExposesProviderSafeNames(t *testing.T) {
 	long := strings.Repeat("a", providerToolNameLimit+10)
 	toolNames := []string{"foo.bar", "dir/sub", long}
