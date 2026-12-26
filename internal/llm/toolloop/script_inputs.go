@@ -89,9 +89,9 @@ func ScreenScriptDiagnostics(ctx context.Context, screen func(string) string) {
 
 var scriptCallable = []string{ReadFileToolName, ListToolName, GlobFilesToolName, GrepSearchToolName, GitInspectToolName, guard.History, guard.OpsExec}
 
-var runScriptDescription = prompt.New("toolloop/run_script", `Prefer Yaegi for custom processing over inline Python. Go statements auto-import {{.Packages}}. Full package main programs use explicit imports. No os/exec or network. Scripts reach only the workspace, TMPDIR and the directories in roots. Read-only by default. Writes require write=true in Execute. {{if .Callable}}tool(name, argsJSON) returns (text, code, err) from {{.Callable}}, when you have that tool, so filter results here and print only what matters. {{end}}{{.Program}}Example: {{.Example}}`, "Packages", "Callable", "Program", "Example")
+var runScriptDescription = prompt.New("toolloop/run_script", `Prefer Yaegi for custom processing over inline Python. Go statements auto-import {{.Packages}}. Full package main programs use explicit imports. No os/exec or network. Scripts reach only the workspace, TMPDIR and the directories in roots. Read-only by default. Writes require write=true in Execute. {{if .Callable}}tool(name, argsJSON) returns (text, code, err) from {{.Callable}}, when you have that tool, so filter results here and print only what matters. {{end}}{{if .Program}}{{.Program}} {{end}}Example: {{.Example}}`, "Packages", "Callable", "Program", "Example")
 
-var runScriptProgramDescription = prompt.New("toolloop/run_script_program", "run(argv...) runs a program, when you may run one: text is the program's stdout alone and code its exit code, and a failed program sets err, which holds its stderr. ")
+var runScriptProgramDescription = prompt.New("toolloop/run_script_program", "run(argv...) runs a program, when you may run one: text is the program's stdout alone and code its exit code, and a failed program sets err, which holds its stderr.")
 
 func scriptDescription(offered func(name string) bool) prompt.Text {
 	program := ""

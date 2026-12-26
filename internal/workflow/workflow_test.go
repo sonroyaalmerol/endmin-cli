@@ -758,9 +758,9 @@ func TestOpenUpgradesStockBriefsAndKeepsEditedOnes(t *testing.T) {
 		stored []byte
 		want   []byte
 	}{
-		{name: "seeded stock copy", before: testContracts(t), want: upgradedFS["discover.md"].Data},
+		{name: "seeded stock copy", before: testContracts(t), want: bytes.TrimSpace(upgradedFS["discover.md"].Data)},
 		{name: "edited seeded copy", before: testContracts(t), stored: []byte("custom"), want: []byte("custom")},
-		{name: "unrecorded shipped copy", stored: legacy, want: upgradedFS["discover.md"].Data},
+		{name: "unrecorded shipped copy", stored: legacy, want: bytes.TrimSpace(upgradedFS["discover.md"].Data)},
 		{name: "unrecorded edited copy", stored: []byte("custom"), want: []byte("custom")},
 	}
 	for _, tc := range cases {
