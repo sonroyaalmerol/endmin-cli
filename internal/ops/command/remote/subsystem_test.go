@@ -13,6 +13,9 @@ func TestMinimalPathFindsSystemCommands(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell")
 	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available")
+	}
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", Sh.script(nil, "", "echo \":$PATH:\" && command -v uname && command -v cat"))
 	cmd.Env = []string{"PATH=/missing"}
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), ":/usr/bin:") || !strings.Contains(string(out), ":/bin:") {
@@ -23,6 +26,9 @@ func TestMinimalPathFindsSystemCommands(t *testing.T) {
 func TestSFTPServerFromSSHDConfig(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell")
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available")
 	}
 	dir := t.TempDir()
 	server := filepath.Join(dir, "sftp-server")
