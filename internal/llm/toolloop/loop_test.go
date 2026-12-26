@@ -320,30 +320,6 @@ func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
 	}
 }
 
-func processStopped(t *testing.T, pid int) bool {
-	t.Helper()
-	path := fmt.Sprintf("/proc/%d/stat", pid)
-	for range 100 {
-		data, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return true
-		}
-		if err != nil {
-			return false
-		}
-		fields := strings.Fields(string(data))
-		if len(fields) >= 3 {
-			state := fields[2]
-			if state == "Z" || state == "X" || state == "x" {
-				return true
-			}
-		}
-		timer := time.NewTimer(20 * time.Millisecond)
-		<-timer.C
-	}
-	return false
-}
-
 func TestLoopTruncatesToolOutput(t *testing.T) {
 	workspace := t.TempDir()
 	call, err := json.Marshal(programCall{Argv: helperArgv(t, "seq", "100000")})

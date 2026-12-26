@@ -85,6 +85,7 @@ func TestAgyWorkerHasOnlyTheHarnessTools(t *testing.T) {
 // TestAgyTechnicianWorksThroughTheOpsTools gives a real agy worker an ops task
 // on this machine that changes nothing.
 func TestAgyTechnicianWorksThroughTheOpsTools(t *testing.T) {
+	kernel := kernelRelease(t)
 	h := liveHost(t, testkit.GitRepo(t), spec.ModelConfig{Roles: map[spec.Role][]string{spec.LinuxTechnician: {"antigravity/gemini-4-neon-medium"}}})
 	driver, err := h.newDriver(ops.Type(), nil)
 	if err != nil {
@@ -95,9 +96,8 @@ func TestAgyTechnicianWorksThroughTheOpsTools(t *testing.T) {
 		json.RawMessage(`{"task":"Change nothing. Report this machine's exact kernel release as uname -r prints it.","targets":["local"]}`),
 		func(text string) { t.Log(text) })
 	t.Logf("%v\n%s", err, result.Text)
-	kernel, unameErr := exec.Command("uname", "-r").Output()
-	if err != nil || unameErr != nil || result.IsError || !strings.Contains(result.Text, strings.TrimSpace(string(kernel))) {
-		t.Fatalf("%v, %v, want kernel %s", err, unameErr, kernel)
+	if err != nil || result.IsError || !strings.Contains(result.Text, kernel) {
+		t.Fatalf("%v, want kernel %s", err, kernel)
 	}
 }
 
