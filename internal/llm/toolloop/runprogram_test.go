@@ -85,7 +85,7 @@ func rootWithSub(t *testing.T) string {
 func TestRunProgramPassesArgumentsUninterpretedWithCwdEnvAndStdin(t *testing.T) {
 	tool := workspaceTool(t, rootWithSub(t), toolloop.RunProgramToolName)
 	wantOutput(t, tool, programCall{Argv: []string{"printf", "%s|", "$HOME", "a b", "*"}}, "$HOME|a b|*|", "exit code: 0")
-	wantOutput(t, tool, programCall{Argv: []string{"pwd"}, Cwd: "sub"}, string(filepath.Separator)+"sub\n")
+	wantOutput(t, tool, programCall{Argv: []string{"pwd"}, Cwd: "sub"}, "/sub\n")
 	wantOutput(t, tool, programCall{Argv: []string{"sh", greetScript}, Env: map[string]string{"GREETING": "hi there"}}, "got hi there")
 	wantOutput(t, tool, programCall{Argv: []string{"wc", "-c"}, Stdin: "12345"}, "5\n")
 	wantOutput(t, tool, programCall{Argv: []string{"true"}, Measure: true}, "wall time")
@@ -197,7 +197,7 @@ func TestABackgroundJobTakesArgvCwdAndEnv(t *testing.T) {
 	})
 	tool := workspaceTool(t, rootWithSub(t), toolloop.BackgroundToolName, toolloop.WithBackground(jobs))
 	wantOutput(t, tool, programCall{Action: "start", Argv: []string{"sh", greetScript}, Env: map[string]string{"GREETING": "$x"}, Until: "never printed"}, "got $x")
-	wantOutput(t, tool, programCall{Action: "start", Argv: []string{"pwd"}, Cwd: "sub", Until: "never printed"}, string(filepath.Separator)+"sub")
+	wantOutput(t, tool, programCall{Action: "start", Argv: []string{"pwd"}, Cwd: "sub", Until: "never printed"}, "/sub")
 	if _, err := runTyped(t, tool, programCall{Action: "start", Argv: []string{"sh", "-c", "true"}}); !errors.Is(err, program.ErrInlineShell) {
 		t.Errorf("an inline shell in the background gave %v, want ErrInlineShell", err)
 	}

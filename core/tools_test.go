@@ -886,7 +886,7 @@ func executeOpsWorker(t *testing.T, guide *guidance.Guide, agentLoop func(contex
 		Runner:    &targets.Host{},
 		Vault:     targets.NewVault(nil),
 		Guide:     guide,
-		Models:    spec.ModelConfig{Roles: map[spec.Role][]string{spec.LinuxTechnician: {"antigravity/worker"}}}.Now,
+		Models:    spec.ModelConfig{Roles: map[spec.Role][]string{spec.LinuxTechnician: {"antigravity/worker"}, spec.WindowsTechnician: {"antigravity/worker"}}}.Now,
 		AgentLoop: agentLoop,
 	})
 	if err != nil {

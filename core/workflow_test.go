@@ -1140,7 +1140,10 @@ func TestInactiveToolGuidanceNamesOnlyActiveTools(t *testing.T) {
 }
 
 func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
-	outside := t.TempDir()
+	outside, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	notes := filepath.Join(outside, "notes.md")
 	if err := os.WriteFile(notes, []byte("outside notes\n"), 0o600); err != nil {
 		t.Fatal(err)

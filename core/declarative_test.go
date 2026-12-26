@@ -337,6 +337,7 @@ func TestDaemonCwdProjectManifestsStayOutOfOtherSessions(t *testing.T) {
 func TestInvalidManifestIsLoggedOnStartRun(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	broken := filepath.Join(home, ".endmin-cli", "workflows", "broken.workflow.yaml")
 	if err := os.MkdirAll(filepath.Dir(broken), 0o755); err != nil {
 		t.Fatal(err)
