@@ -792,7 +792,7 @@ var ImplementerSystemPrompt = prompt.New("coding/ImplementerSystemPrompt", "You 
 
 // Both coding roles with workspace scripting receive the same selection rules.
 var ScriptGuidance = prompt.New("coding/scriptGuidance", `Prefer dedicated tools for simple reads, searches and edits. For custom processing, prefer {{tool "run_script"}} over inline Python, heredocs and shell pipelines in any repository. Give Yaegi short Go statements. It infers common imports for directory walks, hashing, line ranges, regex, JSON, CSV, binary data and {{lit "Base64"}}.
-Filter or compare results inside the script and print only what matters: {{lit "tool(name, argsJSON)"}} returns the text of a {{tool "git_inspect"}}, {{tool "glob_files"}} or {{tool "grep_search"}} call. For Git use file for exact committed text and tree for paths at a revision, including deleted files. No os/exec. Scripts are read-only by default. Set write=true only for approved transformations in Execute. Keep native runners for project scripts and tests.`)
+Filter or compare results inside the script and print only what matters: tool(name, argsJSON) returns the text of a {{tool "git_inspect"}}, {{tool "glob_files"}} or {{tool "grep_search"}} call. For Git use file for exact committed text and tree for paths at a revision, including deleted files. No os/exec. Scripts are read-only by default. Set write=true only for approved transformations in Execute. Keep native runners for project scripts and tests.`)
 
 func init() {
 	prompt.Func("codingScriptGuidance", ScriptGuidance.Text().String)

@@ -19,12 +19,14 @@ package prompt
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"text/template"
@@ -37,21 +39,28 @@ type Text struct{ parts []part }
 
 type part struct {
 	src     *Source
-	data    map[string]any
+	render  func() (string, error)
 	content string
 }
 
+func (p part) String() string {
+	text := p.content
+	if p.src != nil {
+		var err error
+		if text, err = p.render(); err != nil {
+			panic(err) // the prompt tests render every source
+		}
+	}
+	return strings.TrimSpace(text)
+}
+
 func (t Text) String() string {
+	if len(t.parts) == 1 {
+		return t.parts[0].String()
+	}
 	texts := make([]string, 0, len(t.parts))
 	for _, p := range t.parts {
-		text := p.content
-		if p.src != nil {
-			var err error
-			if text, err = p.src.render(p.data); err != nil {
-				panic(err) // the prompt tests render every source
-			}
-		}
-		if text = strings.TrimSpace(text); text != "" {
+		if text := p.String(); text != "" {
 			texts = append(texts, text)
 		}
 	}
@@ -77,6 +86,8 @@ func (t Text) MarshalJSON() ([]byte, error) {
 func (t Text) Empty() bool {
 	return strings.TrimSpace(t.String()) == ""
 }
+
+func (t Text) IsZero() bool { return t.Empty() }
 
 // Join puts texts one after another, separated by a blank line.
 func Join(texts ...Text) Text {
@@ -113,7 +124,8 @@ type Source struct {
 	name string
 	text string
 	// keys are the values each use gives it, with With.
-	keys []string
+	keys  []string
+	whole []part
 
 	once     sync.Once
 	rendered string
@@ -133,6 +145,7 @@ var reg = struct {
 // user set; the rest it reads from what is registered.
 func New(name, text string, keys ...string) *Source {
 	s := &Source{name: name, text: text, keys: keys}
+	s.whole = []part{{src: s, render: s.Render}}
 	reg.Lock()
 	reg.sources = append(reg.sources, s)
 	reg.Unlock()
@@ -211,7 +224,7 @@ func (s *Source) Text() Text {
 	if len(s.keys) > 0 {
 		panic("prompt " + s.name + " takes " + strings.Join(s.keys, ", ") + ": use With")
 	}
-	return Text{[]part{{src: s}}}
+	return Text{s.whole}
 }
 
 // With is the source with the values of this use, one for each of its keys.
@@ -224,23 +237,16 @@ func (s *Source) With(data map[string]any) Text {
 			panic("prompt " + s.name + " needs " + key)
 		}
 	}
-	return Text{[]part{{src: s, data: data}}}
+	return Text{[]part{{src: s, render: sync.OnceValues(func() (string, error) { return s.execute(data) })}}}
 }
 
 // Render renders the source against what is registered, with a stand-in for
 // each key a use gives.
 func (s *Source) Render() (string, error) {
-	return s.render(nil)
-}
-
-func (s *Source) render(data map[string]any) (string, error) {
-	if data == nil {
-		s.once.Do(func() {
-			s.rendered, s.err = s.execute(nil)
-		})
-		return s.rendered, s.err
-	}
-	return s.execute(data)
+	s.once.Do(func() {
+		s.rendered, s.err = s.execute(nil)
+	})
+	return s.rendered, s.err
 }
 
 func (s *Source) execute(data map[string]any) (string, error) {
@@ -264,7 +270,12 @@ func (s *Source) execute(data map[string]any) (string, error) {
 		}
 		return "`" + name + "`", nil
 	}
-	funcs["lit"] = func(text string) string { return text }
+	funcs["lit"] = func(text string) (string, error) {
+		if strings.TrimSpace(text) == "" {
+			return "", errors.New("lit has no text")
+		}
+		return text, nil
+	}
 	funcs["json"] = func(text string) json.RawMessage { return json.RawMessage(text) }
 	funcs["arg"] = func(tool, name string, value ...any) (string, error) {
 		if !tools[tool] {
@@ -310,12 +321,13 @@ var (
 	listItemRe = regexp.MustCompile(`(?m)^\s*\d+\.\s`)
 	digitRe    = regexp.MustCompile(`\S*\d\S*`)
 	snakeRe    = regexp.MustCompile(`\S*\w_\w\S*`)
-	numberRe   = regexp.MustCompile(`(?i)\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|twice|thrice)\b`)
+	numberRe   = regexp.MustCompile(`(?i)\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|twice|thrice)\b`)
 	codeSpanRe = regexp.MustCompile("`([^`\n]+)`")
 	toolCallRe = regexp.MustCompile(`\btool\s+"([^"]+)"`)
 	argCallRe  = regexp.MustCompile(`\b(?:arg|val)\s+"([^"]+)"\s+"([^"]+)"(?:\s+(\(json\s+\x60[^\x60]*\x60\)|"(?:[^"\\]|\\.)*"|[^\s}]+))?`)
 	jsonCallRe = regexp.MustCompile(`^\(json\s+\x60([^\x60]*)\x60\)$`)
 	toolWordRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9]*) tool\b`)
+	litCallRe  = regexp.MustCompile(`\blit\s+("(?:[^"\\]|\\.)*"|\x60[^\x60]*\x60)`)
 )
 
 // Tools are the tools the source names, in order, each once, so a test can
@@ -354,10 +366,27 @@ func (s *Source) Args() []Arg {
 // Check says what in the source states a harness fact by hand instead of
 // naming it from code.
 func (s *Source) Check() []string {
-	prose := actionRe.ReplaceAllString(s.text, " ")
 	reg.Lock()
 	tools := maps.Clone(reg.tools)
 	reg.Unlock()
+	problems := s.handWritten(actionRe.ReplaceAllString(s.text, " "), tools)
+	for _, action := range actionRe.FindAllString(s.text, -1) {
+		for _, m := range litCallRe.FindAllStringSubmatch(action, -1) {
+			text, err := strconv.Unquote(m[1])
+			switch {
+			case err != nil:
+				problems = append(problems, fmt.Sprintf("%s gives {{lit}} the malformed string %s: %v", s.name, m[1], err))
+			case strings.TrimSpace(text) == "":
+				problems = append(problems, fmt.Sprintf("%s gives {{lit}} no text", s.name))
+			case !strings.Contains(text, "{{") && len(s.handWritten(text, tools)) == 0:
+				problems = append(problems, fmt.Sprintf("%s wraps %q in {{lit}}, which no check refuses: write it as plain text", s.name, text))
+			}
+		}
+	}
+	return problems
+}
+
+func (s *Source) handWritten(prose string, tools map[string]bool) []string {
 	var problems []string
 	for _, m := range codeSpanRe.FindAllStringSubmatch(prose, -1) {
 		if tools[m[1]] {

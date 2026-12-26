@@ -3,8 +3,28 @@ package prompt
 import (
 	"encoding/json"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
+
+func BenchmarkTextString(b *testing.B) {
+	for _, bench := range []struct {
+		name string
+		text Text
+	}{
+		{"content", Content("  remembered  ")},
+		{"source", New("bench-source", "Say what is so.").Text()},
+		{"with", New("bench-with", "Up to {{.Limit}} risk.", "Limit").With(map[string]any{"Limit": "high"})},
+	} {
+		b.Run(bench.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = bench.text.String()
+			}
+		})
+	}
+}
 
 func TestRenderNamesRegisteredFacts(t *testing.T) {
 	Tools("probe_tool")
@@ -47,6 +67,101 @@ func TestCheckLeavesNamedFactsAndProse(t *testing.T) {
 	text := "1. Call {{tool \"probe_tool\"}} up to {{.ProbeCap}} times.\n2. Edit `known_hosts` as {{lit \"known_hosts\"}}, one step at a time."
 	if problems := New("probe", strings.ReplaceAll(text, "`known_hosts`", "")).Check(); len(problems) > 0 {
 		t.Fatalf("Check = %v", problems)
+	}
+}
+
+func TestCheckRefusesNumberWordsAboveTwelve(t *testing.T) {
+	for _, word := range []string{"thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "sixty", "seventy", "eighty", "ninety"} {
+		if problems := New("probe-number", "Up to "+word+" passes.").Check(); len(problems) != 1 {
+			t.Errorf("Check of %q = %v, want one problem for a number written as a word", word, problems)
+		}
+	}
+}
+
+func TestCheckRefusesALitThatHidesNothing(t *testing.T) {
+	Tools("probe_tool")
+	for _, text := range []string{
+		`Say {{lit "plain"}}.`,
+		"Say {{lit `plain`}}.",
+		`Say {{ lit "plain" }}.`,
+		`Say {{lit ""}}.`,
+		`Say {{lit "  "}}.`,
+	} {
+		if problems := New("probe-lit", text).Check(); len(problems) != 1 {
+			t.Errorf("Check(%q) = %v, want one problem because the lit exempts nothing", text, problems)
+		}
+	}
+}
+
+func TestCheckKeepsALitThatExemptsAFact(t *testing.T) {
+	Tools("probe_tool", "read")
+	for _, text := range []string{
+		`{{lit "{{secret:NAME}}"}}`,
+		`{{lit "snake_case"}}`,
+		"{{lit `e12`}}",
+		`{{lit "two"}}`,
+		"{{lit \"`read`\"}}",
+		`{{lit "the read tool"}}`,
+	} {
+		if problems := New("probe-lit-kept", text).Check(); len(problems) != 0 {
+			t.Errorf("Check(%q) = %v, want none because a check refuses that text outside lit", text, problems)
+		}
+	}
+}
+
+func TestRenderRefusesALitWithNoText(t *testing.T) {
+	for _, text := range []string{`{{lit ""}}`, `{{lit "  "}}`} {
+		if got, err := New("probe-empty-lit", text).Render(); err == nil {
+			t.Errorf("%s rendered %q, want an error for a lit with no text", text, got)
+		}
+	}
+}
+
+func TestAnEmptyTextIsLeftOutOfJSON(t *testing.T) {
+	got, err := json.Marshal(struct {
+		Empty Text `json:"empty,omitzero"`
+		Blank Text `json:"blank,omitzero"`
+		Said  Text `json:"said,omitzero"`
+	}{Blank: Content("  "), Said: Content("so")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"said":"so"}` {
+		t.Fatalf("marshalled %s, want only the text that says something", got)
+	}
+}
+
+var probeRenders atomic.Int32
+
+func init() {
+	Func("probeRender", func() string {
+		probeRenders.Add(1)
+		return "so"
+	})
+}
+
+func TestOneUseOfASourceIsRenderedOnce(t *testing.T) {
+	before := probeRenders.Load()
+	source := New("probe-cached", "{{probeRender}} {{.Limit}}", "Limit")
+	first := source.With(map[string]any{"Limit": "low"})
+	joined := Join(first, Content("more"))
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if got := first.String(); got != "so low" {
+				t.Errorf("String = %q, want the values of this use", got)
+			}
+		})
+	}
+	wg.Wait()
+	if got := joined.String(); got != "so low\n\nmore" {
+		t.Errorf("joined = %q, want the same use followed by the content", got)
+	}
+	if got := probeRenders.Load() - before; got != 1 {
+		t.Fatalf("one use rendered %d times, want once", got)
+	}
+	if got := source.With(map[string]any{"Limit": "high"}).String(); got != "so high" {
+		t.Fatalf("another use = %q, want its own values", got)
 	}
 }
 
