@@ -349,10 +349,10 @@ func (b *Handler) Tools() []mcp.Tool {
 			continue
 		}
 		tool = toolloop.FitDescription(tool, known)
-		specs[tool.Name] = mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters}
+		specs[tool.Name] = mcp.Tool{Name: tool.Name, Description: tool.Description.String(), InputSchema: tool.Parameters}
 	}
 	for name, tool := range b.host.PassthroughTools() {
-		specs[name] = mcp.Tool{Name: name, Description: tool.Description, InputSchema: tool.Parameters}
+		specs[name] = mcp.Tool{Name: name, Description: tool.Description.String(), InputSchema: tool.Parameters}
 	}
 	specs[WaitToolName] = waitTool()
 	names := b.host.BridgeToolNames()

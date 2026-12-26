@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
@@ -43,9 +42,7 @@ var (
 	ErrWaitTimeout  = errors.New("toolloop: the wait timed out")
 )
 
-var renderedWaitDescription = sync.OnceValue(func() string {
-	return waitDescription.With(map[string]any{"StatusLow": probe.DefaultStatusLow, "StatusHigh": probe.DefaultStatusLimit - 1}).String()
-})
+var waitText = waitDescription.With(map[string]any{"StatusLow": probe.DefaultStatusLow, "StatusHigh": probe.DefaultStatusLimit - 1})
 
 var waitDescription = prompt.New("toolloop/wait_until", `Wait for readiness without sleep loops: url (HTTP {{.StatusLow}} to {{.StatusHigh}} unless status is set, contains checks the body), tcp (host:port), command (a read-only command that exits {{lit "0"}}), or seconds (a plain pause). Give one mode only. When time runs out, look into what holds it up before waiting again.`, "StatusLow", "StatusHigh")
 
@@ -63,7 +60,7 @@ type waitArgs struct {
 func waitTool(w workspace) Tool {
 	return Tool{
 		Name:        WaitUntilToolName,
-		Description: renderedWaitDescription(),
+		Description: waitText,
 		Parameters:  json.RawMessage(waitSchema),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {

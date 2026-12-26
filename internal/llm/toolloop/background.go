@@ -108,7 +108,7 @@ func (b *Background) Close() error {
 func backgroundTool(w workspace) Tool {
 	return Tool{
 		Name:        BackgroundToolName,
-		Description: backgroundDescription.Text().String(),
+		Description: backgroundDescription.Text(),
 		Parameters:  json.RawMessage(backgroundSchema),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed backgroundArgs

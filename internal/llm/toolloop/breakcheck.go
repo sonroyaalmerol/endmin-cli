@@ -38,7 +38,7 @@ type breakCheckArgs struct {
 func breakCheckTool(w workspace) Tool {
 	return Tool{
 		Name:        BreakCheckToolName,
-		Description: breakCheckDescription.Text().String(),
+		Description: breakCheckDescription.Text(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node"]},"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"run":{"type":"string"},"packages":{"type":"array","items":{"type":"string"}},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, raw json.RawMessage) (out string, err error) {
 			var args breakCheckArgs

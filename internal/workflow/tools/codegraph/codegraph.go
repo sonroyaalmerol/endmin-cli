@@ -138,7 +138,7 @@ func LoopTools(cwd string, env []string) []toolloop.Tool {
 		tools = append(tools, toolloop.Tool{
 			Name:        def.name,
 			Parallel:    true,
-			Description: def.description.Text().String(),
+			Description: def.description.Text(),
 			Parameters:  json.RawMessage(def.schema),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				return def.run(ctx, cwd, graph.Options{Env: env}, args)

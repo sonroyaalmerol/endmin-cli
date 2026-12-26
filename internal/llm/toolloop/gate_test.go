@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -145,7 +146,7 @@ func TestScriptsAndSearchesGetTheValueToo(t *testing.T) {
 
 func deferredWrite(ran *[]string) toolloop.Tool {
 	return toolloop.Tool{
-		ToolSpec: llm.ToolSpec{Name: toolloop.WriteToolName, Description: "Writes.", Parameters: json.RawMessage(`{"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}`)},
+		ToolSpec: llm.ToolSpec{Name: toolloop.WriteToolName, Description: prompt.Content("Writes."), Parameters: json.RawMessage(`{"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}`)},
 		Deferred: true,
 		Run: func(_ context.Context, args json.RawMessage) (string, error) {
 			*ran = append(*ran, string(args))

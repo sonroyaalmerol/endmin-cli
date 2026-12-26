@@ -306,7 +306,7 @@ func WorkerRead(store *memory.Store) toolloop.Tool {
 	return toolloop.Tool{
 		Name:        ReadName,
 		Parallel:    true,
-		Description: ReadDescription().String(),
+		Description: ReadDescription(),
 		Parameters:  json.RawMessage(ReadSchema),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {

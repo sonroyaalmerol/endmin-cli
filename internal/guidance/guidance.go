@@ -224,7 +224,7 @@ const catalogKey = "Catalog"
 var (
 	instructionsPrompt   = prompt.New("guidance/instructions", "<instructions>\nThe user's standing instructions. Follow them, unless they conflict with the rules of this {{.Of}}, which win.\n{{.Instructions}}</instructions>", "Of", "Instructions")
 	skillsPrompt         = prompt.New("guidance/skills", "<skills>\nCheck this list before starting and when the work changes. Use {{tool \"read_skill\"}} once per relevant skill and apply its instructions. Read supporting files with path and resolve scripts against the skill directory. When delegating, pass along relevant skill names.\n{{.Catalog}}</skills>", catalogKey)
-	agentSkillsPrompt    = prompt.New("guidance/agent-skills", "<skills>\nCheck this list before starting and when the work changes. For each relevant skill, read its {{lit \"SKILL.md\"}}, at the path given, before you start, and follow it. When a skill references relative paths, resolve them against the skill's directory (the parent of {{lit \"SKILL.md\"}}) and use absolute paths in tool calls.\n{{.Catalog}}</skills>", catalogKey)
+	agentSkillsPrompt    = prompt.New("guidance/agent-skills", "<skills>\nCheck this list before starting and when the work changes. For each relevant skill, read its SKILL.md, at the path given, before you start, and follow it. When a skill references relative paths, resolve them against the skill's directory (the parent of SKILL.md) and use absolute paths in tool calls.\n{{.Catalog}}</skills>", catalogKey)
 	readSkillDescription = prompt.New("guidance/read_skill", `Read a skill listed under <skills>: its SKILL.md, or with path another file of the skill's folder that SKILL.md points to.`)
 )
 
@@ -401,7 +401,7 @@ func (g *Guide) Tool() toolloop.Tool {
 	return toolloop.Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        ReadSkillName,
-			Description: readSkillDescription.Text().String(),
+			Description: readSkillDescription.Text(),
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name"],"properties":{` +
 				`"name":{"type":"string","description":"The skill's name"},` +
 				`"path":{"type":"string","description":"A file of the skill's folder, relative to it; default SKILL.md"}}}`),

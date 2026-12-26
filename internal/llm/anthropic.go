@@ -184,7 +184,7 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool, o
 		if len(bytes.TrimSpace(schema)) == 0 {
 			schema = json.RawMessage(`{"type":"object","properties":{}}`)
 		}
-		out.Tools = append(out.Tools, anthropicTool{Name: tool.Name, Description: tool.Description, InputSchema: schema})
+		out.Tools = append(out.Tools, anthropicTool{Name: tool.Name, Description: tool.Description.String(), InputSchema: schema})
 	}
 	if req.ToolChoice != nil {
 		if choice := anthropicChoiceFrom(*req.ToolChoice); choice != nil {

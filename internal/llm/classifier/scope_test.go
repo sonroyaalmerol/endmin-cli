@@ -2,6 +2,7 @@ package classifier_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -40,6 +41,19 @@ func TestTurnFallsBackToAToolCall(t *testing.T) {
 	}
 	if len(calls) != 2 || calls[1].ResponseFormat != nil || len(calls[1].Tools) != 1 || calls[1].Tools[0].Name != classifier.AnswersTool {
 		t.Fatalf("fallback calls = %+v", calls)
+	}
+	if len(calls[1].Tools[0].Description.Sources()) == 0 {
+		t.Fatalf("reply tool description = %q with no source, want one so the prompt checks cover it", calls[1].Tools[0].Description)
+	}
+}
+
+func TestAToolWithoutADescriptionSendsNoDescriptionKey(t *testing.T) {
+	wire, err := json.Marshal(spec.ToolSpec{Name: classifier.AnswersTool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"name":"` + classifier.AnswersTool + `"}`; string(wire) != want {
+		t.Fatalf("wire = %s, want %s with the description key omitted", wire, want)
 	}
 }
 

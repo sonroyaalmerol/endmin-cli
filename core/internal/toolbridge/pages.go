@@ -101,7 +101,7 @@ func (p *Pages) Keep(text string) string {
 func (p *Pages) ReadMoreTool() toolloop.Tool {
 	return toolloop.Tool{
 		Name:        workflow.ReadMoreTool,
-		Description: readMoreDescription.Text().String(),
+		Description: readMoreDescription.Text(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["id","part"],"properties":{"id":{"type":"string"},"part":{"type":"integer","minimum":2}}}`),
 		Run: func(_ context.Context, args json.RawMessage) (string, error) {
 			var input struct {

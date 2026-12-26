@@ -20,6 +20,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -884,7 +885,7 @@ func anthropicRequest() llm.ChatRequest {
 		},
 		Tools: []llm.ToolSpec{{
 			Name:        "read",
-			Description: "Read a file",
+			Description: prompt.Content("Read a file"),
 			Parameters:  json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`),
 		}},
 		MaxTokens: 256,
@@ -1452,7 +1453,7 @@ func TestAnthropicCacheBreakpointsFollowTheConversationTail(t *testing.T) {
 	}
 	req.Tools = append(req.Tools, llm.ToolSpec{
 		Name:        "write",
-		Description: "Write a file",
+		Description: prompt.Content("Write a file"),
 		Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
 	})
 	if _, err := anthropicClient(hts.URL).Complete(context.Background(), req); err != nil {

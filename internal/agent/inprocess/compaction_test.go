@@ -13,12 +13,13 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 func compactionTools() []llm.ToolSpec {
 	return []llm.ToolSpec{{
 		Name:        "read",
-		Description: "Read a file",
+		Description: prompt.Content("Read a file"),
 		Parameters:  json.RawMessage(`{"type":"object"}`),
 	}}
 }

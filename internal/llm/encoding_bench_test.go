@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 func BenchmarkReasoningEncoding(b *testing.B) {
@@ -29,7 +30,7 @@ func BenchmarkAnthropicEncoding(b *testing.B) {
 			{Role: "system", Content: strings.Repeat("these are the system instructions. ", 120)},
 			{Role: "user", Content: strings.Repeat("this is the question. ", 60)},
 		},
-		Tools:          []ToolSpec{{Name: "read_file", Description: "Read a file", Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`)}},
+		Tools:          []ToolSpec{{Name: "read_file", Description: prompt.Content("Read a file"), Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`)}},
 		ResponseFormat: &ResponseFormat{Type: "json_schema", Name: "answer", Schema: json.RawMessage(`{"type":"object","properties":{"choice":{"type":"integer"},"reason":{"type":"string"}}}`), Strict: true},
 		MaxTokens:      1024,
 		CacheRetention: "long",

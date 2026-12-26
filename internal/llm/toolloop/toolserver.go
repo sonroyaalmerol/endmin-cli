@@ -49,7 +49,7 @@ func (l *Loop) Serve() (*ToolServer, error) {
 func (s *ToolServer) Tools() []mcp.Tool {
 	tools := make([]mcp.Tool, 0, len(s.specs))
 	for _, tool := range s.specs {
-		tools = append(tools, mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters, Meta: mcp.ToolMeta{AlwaysLoad: true}})
+		tools = append(tools, mcp.Tool{Name: tool.Name, Description: tool.Description.String(), InputSchema: tool.Parameters, Meta: mcp.ToolMeta{AlwaysLoad: true}})
 	}
 	return tools
 }

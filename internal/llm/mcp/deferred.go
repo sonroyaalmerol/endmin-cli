@@ -73,11 +73,20 @@ func (s DeferredSet) Tools() []Tool {
 	if len(s.tools) == 0 {
 		return nil
 	}
-	names := strings.Join(slices.Sorted(maps.Keys(s.tools)), ", ")
 	return []Tool{
-		{Name: LoadToolName, Description: loadToolPrompt.With(map[string]any{"Names": names}).String(), InputSchema: json.RawMessage(loadToolSchema)},
-		{Name: RunToolName, Description: runToolPrompt.Text().String(), InputSchema: json.RawMessage(runToolSchema)},
+		{Name: LoadToolName, Description: s.Description(LoadToolName).String(), InputSchema: json.RawMessage(loadToolSchema)},
+		{Name: RunToolName, Description: s.Description(RunToolName).String(), InputSchema: json.RawMessage(runToolSchema)},
 	}
+}
+
+func (s DeferredSet) Description(name string) prompt.Text {
+	switch name {
+	case LoadToolName:
+		return loadToolPrompt.With(map[string]any{"Names": strings.Join(slices.Sorted(maps.Keys(s.tools)), ", ")})
+	case RunToolName:
+		return runToolPrompt.Text()
+	}
+	return prompt.Text{}
 }
 
 func (s DeferredSet) Load(args json.RawMessage) (name string, result Result) {

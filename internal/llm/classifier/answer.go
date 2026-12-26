@@ -192,12 +192,13 @@ func (c *ScopeChecker) decided(ctx context.Context, model string, one Case) ([]l
 const (
 	// AnswersTool is what a model without structured output calls to answer.
 	AnswersTool   = "submit_answers"
-	answersAbout  = "Submit the answer to every question."
 	answersSchema = `{"type":"object","additionalProperties":false,"required":["answers"],"properties":{"answers":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["question","answer","sure"],"properties":{"question":{"type":"string"},"answer":{"type":"string"},"sure":{"type":"boolean"}}}}}}`
 	whySchema     = `{"type":"object","additionalProperties":false,"required":["answers"],"properties":{"answers":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["question","answer","sure","reason"],"properties":{"question":{"type":"string"},"answer":{"type":"string"},"sure":{"type":"boolean"},"reason":{"type":"string"}}}}}}`
 
 	answersRepair = "Your previous reply was rejected: %s. Reply again with only the JSON object, one answer for every question."
 )
+
+var answersAbout = prompt.New("classifier/answers", "Submit the answer to every question.")
 
 // written puts the questions to a model that writes.
 func (c *ScopeChecker) written(ctx context.Context, model string, one Case) ([]llm.DecideAnswer, error) {

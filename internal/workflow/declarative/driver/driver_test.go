@@ -2966,7 +2966,7 @@ do:
 	if len(gotTools) != 1 || gotTools[0].Name != "mcp__mock__echo" {
 		t.Fatalf("loop Tools = %+v; want only provider-safe mcp__mock__echo", gotTools)
 	}
-	if gotTools[0].Description != "Echo arguments" {
+	if gotTools[0].Description.String() != "Echo arguments" {
 		t.Fatalf("tool description = %q; want Echo arguments", gotTools[0].Description)
 	}
 	text, err := gotTools[0].Run(t.Context(), json.RawMessage(`{"text":"hi"}`))

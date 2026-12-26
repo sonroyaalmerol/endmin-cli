@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -116,7 +115,7 @@ func withOpsType(t *testing.T) *opsDriver {
 		Title:       "Ops",
 		Lead:        spec.OpsOrchestrator,
 		Description: "Operating servers and services.",
-		Prompt:      prompt.New("test/ops", opsPrompt).Text(),
+		Prompt:      testSource(t, "test/ops", opsPrompt).Text(),
 		Describe:    func(spec.ModelConfig) adapter.Description { return adapter.Description{} },
 		New:         func(adapter.Deps) (adapter.Driver, error) { return driver, nil },
 	}}

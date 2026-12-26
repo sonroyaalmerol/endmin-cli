@@ -271,7 +271,7 @@ func LoopTools(tools []toolkit.Tool, update adapter.Update) []toolloop.Tool {
 	out := make([]toolloop.Tool, 0, len(tools))
 	for _, tool := range tools {
 		out = append(out, toolloop.Tool{
-			ToolSpec: llm.ToolSpec{Name: tool.Spec.Name, Description: tool.Spec.Description.String(), Parameters: tool.Spec.Parameters},
+			ToolSpec: llm.ToolSpec{Name: tool.Spec.Name, Description: tool.Spec.Description, Parameters: tool.Spec.Parameters},
 			Parallel: tool.Spec.ExecutionMode == adapter.ExecutionParallel,
 			Deferred: tool.Spec.Deferred,
 			Prompt:   tool.Spec.Prompt,

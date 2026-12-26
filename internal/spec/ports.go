@@ -153,7 +153,7 @@ type ResponseFormat struct {
 
 type ToolSpec struct {
 	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
+	Description prompt.Text     `json:"description,omitzero"`
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 }
 

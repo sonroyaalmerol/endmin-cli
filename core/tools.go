@@ -137,13 +137,13 @@ func newPassthrough(h *Host, client *toolloop.WebClient) map[string]toolloop.Too
 
 var (
 	askUserDescription = prompt.New("core/ask_user", `Ask the operator one question and wait for the answer. With options the operator picks one or types their own answer, so give {{.AskOptionsMin}} to {{.AskOptionsMax}} short, distinct options with the recommended one first; without options the answer is free text. Ask only when a decision is genuinely the operator's to make and the request, the repository and sensible defaults do not settle it: never to ask permission to continue or to confirm a plan you can carry out. Write the question so it stands on its own.`)
-	todoDescription    = prompt.New("core/todo", `Replace the operator-visible todo list. Each item has a title and a status of pending, {{lit "in_progress"}} or done.`)
+	todoDescription    = prompt.New("core/todo", `Replace the operator-visible todo list. Each item has a title and a status of {{val "todo" "items.status" "pending"}}, {{val "todo" "items.status" "in_progress"}} or {{val "todo" "items.status" "done"}}.`)
 )
 
 func askUserTool(h *Host) toolloop.Tool {
 	return toolloop.Tool{
 		Name:        AskUserToolName,
-		Description: askUserDescription.Text().String(),
+		Description: askUserDescription.Text(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -279,7 +279,7 @@ func (h *Host) questionScope() (run string, stage, budget int) {
 func todoTool(h *Host) toolloop.Tool {
 	return toolloop.Tool{
 		Name:        TodoToolName,
-		Description: todoDescription.Text().String(),
+		Description: todoDescription.Text(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["items"],"properties":{"items":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title","status"],"properties":{"title":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done"]}}}}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {

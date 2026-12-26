@@ -24,14 +24,15 @@ import (
 const (
 	// RewriteTool is what a model without structured output calls to reply
 	// with its rewrites.
-	RewriteTool  = "submit_rewrites"
-	rewriteAbout = "Submit every passage by its id, rewritten or as it was."
-	rewriteSlot  = "rewrite"
+	RewriteTool = "submit_rewrites"
+	rewriteSlot = "rewrite"
 	// rewriteTimeout is how long one reviewer has for one set of passages.
 	rewriteTimeout = 3 * time.Minute
 	rewriteSchema  = `{"type":"object","additionalProperties":false,"required":["passages"],"properties":{"passages":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","text"],"properties":{"id":{"type":"integer"},"text":{"type":"string"}}}}}}`
 	rewriteRepair  = "Some rewrites were not kept:\n%s\nSend those passages again, fixed, or as they were. Reply with only the JSON object."
 )
+
+var rewriteAbout = prompt.New("classifier/rewrite", "Submit every passage by its id, rewritten or as it was.")
 
 // Rewrite has a reviewer rewrite texts under rules, each with notes on what a
 // check found in it. check says why a

@@ -315,7 +315,7 @@ func (g gitops) git() toolkit.Tool {
 		if tool.Name != toolloop.GitInspectToolName {
 			continue
 		}
-		description = tool.Description
+		description = tool.Description.String()
 		var schema struct {
 			Properties json.RawMessage `json:"properties"`
 		}

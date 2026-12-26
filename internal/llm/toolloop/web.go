@@ -171,7 +171,7 @@ func (c *WebClient) Tools() []Tool {
 		{
 			Name:        WebSearchToolName,
 			Parallel:    true,
-			Description: webSearchDescription.With(map[string]any{"BraveKeyEnv": WebBraveKeyEnv}).String(),
+			Description: webSearchDescription.With(map[string]any{"BraveKeyEnv": WebBraveKeyEnv}),
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":10}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				if err := ctx.Err(); err != nil {
@@ -187,7 +187,7 @@ func (c *WebClient) Tools() []Tool {
 		{
 			Name:        WebFetchToolName,
 			Parallel:    true,
-			Description: webFetchDescription.Text().String(),
+			Description: webFetchDescription.Text(),
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["url"],"properties":{"url":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				if err := ctx.Err(); err != nil {

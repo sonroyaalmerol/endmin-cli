@@ -302,7 +302,7 @@ func unsupportedStatusText(text string) bool {
 
 // replyTools are the tools a model without structured output replies with,
 // and what each says.
-var replyTools = map[string]string{AnswersTool: answersAbout, RewriteTool: rewriteAbout}
+var replyTools = map[string]prompt.Text{AnswersTool: answersAbout.Text(), RewriteTool: rewriteAbout.Text()}
 
 func replyBody(res spec.CompleteResponse, choice *spec.ToolChoice) (string, bool) {
 	var blocks []string
@@ -315,7 +315,7 @@ func replyBody(res spec.CompleteResponse, choice *spec.ToolChoice) (string, bool
 		return strings.Join(blocks, ""), true
 	}
 	for _, call := range res.ToolCalls {
-		if (choice == nil || call.Name == choice.Name) && replyTools[call.Name] != "" && strings.TrimSpace(call.Arguments) != "" {
+		if _, replies := replyTools[call.Name]; replies && (choice == nil || call.Name == choice.Name) && strings.TrimSpace(call.Arguments) != "" {
 			return call.Arguments, true
 		}
 	}

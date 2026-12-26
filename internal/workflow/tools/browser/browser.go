@@ -94,7 +94,7 @@ func (b *Browser) Tool() toolloop.Tool {
 	return toolloop.Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        Name,
-			Description: Description().String(),
+			Description: Description(),
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 				`"action":{"type":"string","enum":["open","snapshot","click","fill","select","press","wait","back","console","screenshot","close"]},` +
 				`"url":{"type":"string","description":"open: the URL"},` +

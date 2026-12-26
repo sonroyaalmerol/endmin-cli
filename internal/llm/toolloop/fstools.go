@@ -44,17 +44,11 @@ const (
 	bytesPerMiB = 1 << 20
 )
 
-var renderedEditFileDescription = sync.OnceValue(func() string {
-	return editFileDescription.With(map[string]any{"HiddenNote": hiddenNote}).String()
-})
-
-var renderedGrepSearchDescription = sync.OnceValue(func() string {
-	return grepSearchDescription.With(map[string]any{"MaxFileMiB": maxGrepFileBytes / bytesPerMiB}).String()
-})
-
-var renderedReadFileDescription = sync.OnceValue(func() string {
-	return readFileDescription.With(map[string]any{"LineBytes": maxReadFileLineBytes, "OutputKiB": maxReadFileOutputBytes / bytesPerKiB}).String()
-})
+var (
+	editFileText   = editFileDescription.With(map[string]any{"HiddenNote": hiddenNote})
+	grepSearchText = grepSearchDescription.With(map[string]any{"MaxFileMiB": maxGrepFileBytes / bytesPerMiB})
+	readFileText   = readFileDescription.With(map[string]any{"LineBytes": maxReadFileLineBytes, "OutputKiB": maxReadFileOutputBytes / bytesPerKiB})
+)
 
 var (
 	editFileDescription    = prompt.New("toolloop/edit_file", `Replace exact text in a workspace file and return a unified diff. Prefer this over sed -i, perl -pi and rewriting whole files. Set replaceAll to replace every occurrence; expectedCount asserts how many occurrences must exist.{{.HiddenNote}}`, "HiddenNote")
@@ -86,7 +80,7 @@ type editChange struct {
 func editFileTool(w workspace) Tool {
 	return Tool{
 		Name:        EditFileToolName,
-		Description: renderedEditFileDescription(),
+		Description: editFileText,
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"},"expectedCount":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -393,7 +387,7 @@ func globFilesTool(w workspace) Tool {
 	return Tool{
 		Name:        GlobFilesToolName,
 		Parallel:    true,
-		Description: globFilesDescription.Text().String(),
+		Description: globFilesDescription.Text(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"},"includeIgnored":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":1000}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -689,7 +683,7 @@ func grepSearchTool(w workspace) Tool {
 	return Tool{
 		Name:        GrepSearchToolName,
 		Parallel:    true,
-		Description: renderedGrepSearchDescription(),
+		Description: grepSearchText,
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"literal":{"type":"boolean"},"path":{"type":"string"},"include":{"type":"array","items":{"type":"string"}},"exclude":{"type":"array","items":{"type":"string"}},"ignoreCase":{"type":"boolean"},"context":{"type":"integer","minimum":0,"maximum":5},"limit":{"type":"integer","minimum":1,"maximum":500},"includeIgnored":{"type":"boolean"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -834,7 +828,7 @@ func readFileTool(w workspace) Tool {
 	return Tool{
 		Name:        ReadFileToolName,
 		Parallel:    true,
-		Description: renderedReadFileDescription(),
+		Description: readFileText,
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":5000}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			text, _, err := readFile(ctx, w, args, false)
@@ -898,7 +892,7 @@ func (parsed *readFileArgs) normalizeRange() {
 func InputReader(files map[string]string, sourceRead func(path string, line, limit int) (string, error)) Tool {
 	files = maps.Clone(files)
 	t := readFileTool(workspace{})
-	t.Description = inputReaderDescription.Text().String()
+	t.Description = inputReaderDescription.Text()
 	t.RunImages = nil
 	t.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
 		if err := ctx.Err(); err != nil {

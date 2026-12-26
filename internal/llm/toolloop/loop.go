@@ -255,7 +255,7 @@ func (l *Loop) deferTools(tools []Tool) []Tool {
 	var deferred []mcp.DeferredTool
 	for _, tool := range tools {
 		if tool.Deferred {
-			deferred = append(deferred, mcp.DeferredTool{Tool: mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters}, Prompt: tool.Prompt})
+			deferred = append(deferred, mcp.DeferredTool{Tool: mcp.Tool{Name: tool.Name, Description: tool.Description.String(), InputSchema: tool.Parameters}, Prompt: tool.Prompt})
 		}
 	}
 	set, err := mcp.NewDeferredSet(deferred)
@@ -265,7 +265,7 @@ func (l *Loop) deferTools(tools []Tool) []Tool {
 	l.deferred = set
 	var loaders []Tool
 	for _, offered := range set.Tools() {
-		loader := Tool{ToolSpec: llm.ToolSpec{Name: offered.Name, Description: offered.Description, Parameters: offered.InputSchema}}
+		loader := Tool{ToolSpec: llm.ToolSpec{Name: offered.Name, Description: set.Description(offered.Name), Parameters: offered.InputSchema}}
 		switch offered.Name {
 		case mcp.LoadToolName:
 			loader.Parallel = true
@@ -483,7 +483,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	// worker with useful findings is not discarded over one malformed answer.
 	l.spent = true
 	final := submitNudge()
-	final.Content += " No further work is possible. Report what you completed and what remains unverified. " + submitDescription(schema)
+	final.Content += " No further work is possible. Report what you completed and what remains unverified. " + submitDescription(schema).String()
 	if slices.Contains(schema.Outcomes, spec.OutcomeBlocked) {
 		final.Content += " Use blocked if unfinished."
 	}

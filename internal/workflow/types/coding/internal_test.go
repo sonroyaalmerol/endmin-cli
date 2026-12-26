@@ -423,14 +423,14 @@ func TestReviewerScoutSearchFindsSuppliedFileByExactPath(t *testing.T) {
 func TestReviewerScoutSearchDescriptionNamesSuppliedFilePaths(t *testing.T) {
 	inputs := scoutInputs{files: map[string]string{"/runs/run-x/review-diff.patch": "diff\n"}}
 	search := scoutTool(t, scoutTools(t.TempDir(), map[string]bool{}, nil, inputs), scoutSearchTool)
-	if !strings.Contains(search.Description, "exact path") {
+	if !strings.Contains(search.Description.String(), "exact path") {
 		t.Fatalf("reviewer grep_search description = %q; want it to say a supplied review file can be searched by its exact path", search.Description)
 	}
 }
 
 func TestScoutSearchDescriptionStaysRelative(t *testing.T) {
 	search := scoutTool(t, scoutTools(t.TempDir(), map[string]bool{}, nil, scoutInputs{}), scoutSearchTool)
-	if strings.Contains(search.Description, "exact path") {
+	if strings.Contains(search.Description.String(), "exact path") {
 		t.Fatalf("scout grep_search description = %q; want relative source paths only", search.Description)
 	}
 }

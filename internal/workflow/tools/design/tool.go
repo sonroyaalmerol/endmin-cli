@@ -86,7 +86,7 @@ var description = prompt.New("design/tool", `Design logos, icons and other vecto
 - check: an SVG that exists, by file: shows it and says what is wrong. clean rewrites it: scripts and links removed, viewBox and size made consistent.
 - fonts: the installed fonts whose name holds the words of query. Only those and font files in the project can be used.
 
-A design: name (names the files), palette {{lit "{\"ink\":{\"hex\":\"#0F172A\"},\"sun\":{\"from\":\"#F97316\",\"to\":\"#DB2777\",\"angle\":45}}"}}, shapes, and optionally dark (replacement colors for dark surfaces), {{lit "mono_cut"}} (colors that become gaps in the one-color version), wordmark, and width and height for drawings that are not on the {{.DefaultGrid}} by {{.DefaultGrid}} grid of a logo. x goes right, y down, angles are clockwise degrees with {{lit "0"}} at the top.
+A design: name (names the files), palette {{lit "{\"ink\":{\"hex\":\"#0F172A\"},\"sun\":{\"from\":\"#F97316\",\"to\":\"#DB2777\",\"angle\":45}}"}}, shapes, and optionally dark (replacement colors for dark surfaces), {{arg "svg_design" "designs.mono_cut"}} (colors that become gaps in the one-color version), wordmark, and width and height for drawings that are not on the {{.DefaultGrid}} by {{.DefaultGrid}} grid of a logo. x goes right, y down, angles are clockwise degrees with {{lit "0"}} at the top.
 
 Shapes, painted in order; fill is a palette name:
 - circle x y r; ellipse x y w h; ring x y r width (r is the outer edge); arc x y r width from to, round for round ends
@@ -123,7 +123,7 @@ const colorSchema = `{"type":"object","additionalProperties":false,"properties":
 
 // ToolSpec is the tool without a project, to describe it.
 func ToolSpec() llm.ToolSpec {
-	return llm.ToolSpec{Name: Name, Description: Description().String(), Parameters: parameters}
+	return llm.ToolSpec{Name: Name, Description: Description(), Parameters: parameters}
 }
 
 func (s *Studio) Tool() toolloop.Tool {

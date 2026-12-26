@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"io"
 	"net/http"
 	"net/url"
@@ -155,7 +156,7 @@ type ToolCall struct {
 
 type ToolSpec struct {
 	Name        string
-	Description string
+	Description prompt.Text
 	Parameters  json.RawMessage
 }
 
@@ -953,7 +954,7 @@ func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
 	for _, tool := range req.Tools {
 		out.Tools = append(out.Tools, wireTool{
 			Type:     "function",
-			Function: wireToolSpec(tool),
+			Function: wireToolSpec{Name: tool.Name, Description: tool.Description.String(), Parameters: tool.Parameters},
 		})
 	}
 	if req.ToolChoice != nil {
@@ -1473,7 +1474,7 @@ func encodeRequest(v any, req ChatRequest) ([]byte, error) {
 		}
 	}
 	for _, tool := range req.Tools {
-		size += len(tool.Name) + len(tool.Description) + len(tool.Parameters) + 64
+		size += len(tool.Name) + len(tool.Description.String()) + len(tool.Parameters) + 64
 	}
 	// Escapes make text longer than its bytes; an eighth covers most.
 	// The encoder writes through its own pooled buffer into this one, sized

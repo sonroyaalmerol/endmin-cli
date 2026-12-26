@@ -27,6 +27,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
 const (
@@ -412,7 +413,7 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 			s.tools[tool.Name] = toolBinding{name: tool.Name, server: server.name, link: server, parallel: tool.Annotations.ReadOnly}
 			s.toolList = append(s.toolList, llm.ToolSpec{
 				Name:        tool.Name,
-				Description: tool.Description,
+				Description: prompt.Content(tool.Description),
 				Parameters:  tool.InputSchema,
 			})
 		}
@@ -1101,7 +1102,7 @@ func estimatePromptBytes(history []llm.Message) int64 {
 func toolSchemaBytes(tools []llm.ToolSpec) int64 {
 	var total int64
 	for _, tool := range tools {
-		total += int64(len(tool.Name) + len(tool.Description) + len(tool.Parameters) + compactFramingBytes)
+		total += int64(len(tool.Name) + len(tool.Description.String()) + len(tool.Parameters) + compactFramingBytes)
 	}
 	return total
 }

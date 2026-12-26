@@ -16,7 +16,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
@@ -38,7 +37,7 @@ func fakeWorkflows(t *testing.T, names ...string) map[string]*opsDriver {
 			Title:       strings.ToUpper(name[:1]) + name[1:],
 			Lead:        spec.Orchestrator,
 			Description: "The " + name + " workflow.",
-			Prompt:      prompt.New("test/"+name, opsPrompt).Text(),
+			Prompt:      testSource(t, "test/"+name, opsPrompt).Text(),
 			Describe:    func(spec.ModelConfig) adapter.Description { return adapter.Description{} },
 			New: func(deps adapter.Deps) (adapter.Driver, error) {
 				driver.finish = deps.Finish

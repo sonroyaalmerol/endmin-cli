@@ -950,7 +950,7 @@ func TestScriptExampleInTheDescriptionRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := tools[slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == toolloop.RunScriptToolName })]
-	_, example, ok := strings.Cut(tool.Description, " Example: ")
+	_, example, ok := strings.Cut(tool.Description.String(), " Example: ")
 	if !ok {
 		t.Fatalf("description = %q, want an example", tool.Description)
 	}
@@ -974,7 +974,7 @@ func TestScriptExampleForASessionWithoutGitInspectRuns(t *testing.T) {
 	}
 	tool := toolloop.FitDescription(tools[slices.IndexFunc(tools, func(tool toolloop.Tool) bool { return tool.Name == toolloop.RunScriptToolName })],
 		func(name string) bool { return name != toolloop.GitInspectToolName })
-	_, example, ok := strings.Cut(tool.Description, " Example: ")
+	_, example, ok := strings.Cut(tool.Description.String(), " Example: ")
 	if !ok || strings.Contains(example, toolloop.GitInspectToolName) {
 		t.Fatalf("description = %q, want an example that does not call the unoffered git_inspect", tool.Description)
 	}

@@ -93,7 +93,7 @@ var runScriptDescription = prompt.New("toolloop/run_script", `Prefer Yaegi for c
 
 var runScriptProgramDescription = prompt.New("toolloop/run_script_program", "run(argv...) runs a program, when you may run one: text is the program's stdout alone and code its exit code, and a failed program sets err, which holds its stderr. ")
 
-func scriptDescription(offered func(name string) bool) string {
+func scriptDescription(offered func(name string) bool) prompt.Text {
 	program := ""
 	if offered(RunProgramToolName) {
 		rendered, err := runScriptProgramDescription.Render()
@@ -112,10 +112,10 @@ func scriptDescription(offered func(name string) bool) string {
 		"Callable": strings.Join(callable, ", "),
 		"Program":  program,
 		"Example":  example,
-	}).String()
+	})
 }
 
-var unfittedScriptDescription = sync.OnceValue(func() string {
+var unfittedScriptDescription = sync.OnceValue(func() prompt.Text {
 	return scriptDescription(func(string) bool { return true })
 })
 

@@ -1887,7 +1887,7 @@ func TestASubmitDescriptionNamesTheHeadingsAndValueItsSchemaAsksFor(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := submitTool(spec.Schema{Name: "plan", Headings: []string{"Changes", "Checks"}, Value: value}).Description
+	got := submitTool(spec.Schema{Name: "plan", Headings: []string{"Changes", "Checks"}, Value: value}).Description.String()
 	want := "non-empty `## Changes`, `## Checks` section; its value, when sent, must match the value schema and"
 	if !strings.Contains(got, want) {
 		t.Errorf("description %q, want %q since the schema has headings and a value", got, want)
@@ -1895,9 +1895,21 @@ func TestASubmitDescriptionNamesTheHeadingsAndValueItsSchemaAsksFor(t *testing.T
 }
 
 func TestASubmitDescriptionAsksForNoHeadingOrValueItsSchemaLacks(t *testing.T) {
-	got := submitTool(spec.Schema{Name: "plan"}).Description
+	got := submitTool(spec.Schema{Name: "plan"}).Description.String()
 	want := "accepts it; no headings are required and the outcome"
 	if !strings.Contains(got, want) {
 		t.Errorf("description %q, want %q since the schema has no heading and no value", got, want)
+	}
+}
+
+func TestDeferredLoaderDescriptionsKeepTheirPromptSource(t *testing.T) {
+	loaders := (&Loop{}).deferTools([]Tool{{Name: "rare", Parameters: json.RawMessage(`{"type":"object"}`), Deferred: true}})
+	if len(loaders) != 2 {
+		t.Fatalf("loaders = %d, want load_tool and run_tool since one tool is deferred", len(loaders))
+	}
+	for _, loader := range loaders {
+		if len(loader.Description.Sources()) == 0 {
+			t.Errorf("%s description %q has no prompt source, want one so the prompt checks cover it", loader.Name, loader.Description)
+		}
 	}
 }
