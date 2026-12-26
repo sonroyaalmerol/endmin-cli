@@ -224,7 +224,7 @@ func (h *testHost) dropScriptTools() {
 	defer h.mu.Unlock()
 	for _, name := range []string{
 		"bash", "curl", "wget", "sha512sum", "shasum", "tar",
-		"cmd.exe", "curl.exe", "findstr", "certutil", "pwsh", "powershell.exe", "xattr",
+		"cmd.exe", "curl.exe", "findstr", "certutil", "pwsh", "powershell.exe",
 	} {
 		delete(h.lookPath, name)
 	}

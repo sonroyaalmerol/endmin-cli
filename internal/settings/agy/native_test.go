@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -146,6 +147,10 @@ func TestInstallNativeExtractsATarball(t *testing.T) {
 	h.serveRelease(t, "linux_amd64", payload, func(body *manifestBody) {
 		body.URL = h.server.URL + "/release/cli_linux_x64.tar.gz"
 	}, nil)
+	h.manager.RemoveQuarantine = func(path string) error {
+		t.Errorf("removed quarantine from %q, want no removal outside macOS", path)
+		return nil
+	}
 
 	res := h.ensure(h.config())
 	if !res.Installed {
@@ -153,6 +158,29 @@ func TestInstallNativeExtractsATarball(t *testing.T) {
 	}
 	if got := readDest(t, nativeDest(h)); !bytes.Equal(got, binary) {
 		t.Fatalf("installed payload = %q, want the tarball entry %q", got, binary)
+	}
+}
+
+func TestInstallNativeOnMacOSSurvivesAFailedQuarantineRemoval(t *testing.T) {
+	h := newHost(t, "darwin")
+	h.dropScriptTools()
+	h.serveRelease(t, "darwin_amd64", []byte("agy-binary"), nil, nil)
+	var cleared []string
+	h.manager.RemoveQuarantine = func(path string) error {
+		cleared = append(cleared, path)
+		return errors.New("quarantine is locked")
+	}
+
+	res := h.ensure(h.config())
+
+	if !res.Installed {
+		t.Fatalf("result = %+v, want an install despite the failed removal", res)
+	}
+	if want := []string{nativeDest(h)}; !slices.Equal(cleared, want) {
+		t.Fatalf("removed quarantine from %q, want %q so macOS lets agy run", cleared, want)
+	}
+	if !h.logsContain("quarantine is locked") {
+		t.Fatal("the removal error is not logged, want it in the debug log")
 	}
 }
 

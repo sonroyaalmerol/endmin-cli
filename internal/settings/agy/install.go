@@ -118,6 +118,7 @@ type InstallManager struct {
 	ProbeTimeout         time.Duration
 	UpdateLockRetries    int
 	UpdateLockRetryDelay time.Duration
+	RemoveQuarantine     func(path string) error
 }
 
 // NewManager returns a Manager wired to the real host. The HTTP client is the
@@ -142,6 +143,7 @@ func NewInstallManager() *InstallManager {
 		UpdateLockRetries:    DefaultUpdateLockRetries,
 		UpdateLockRetryDelay: DefaultUpdateLockRetryDelay,
 		Sleep:                defaultSleep,
+		RemoveQuarantine:     removeQuarantine,
 	}
 }
 
@@ -183,6 +185,9 @@ func (m *InstallManager) withDefaults() *InstallManager {
 	out.ManifestBaseURL = strings.TrimRight(out.ManifestBaseURL, "/")
 	if out.IsMusl == nil {
 		out.IsMusl = defaultIsMusl
+	}
+	if out.RemoveQuarantine == nil {
+		out.RemoveQuarantine = removeQuarantine
 	}
 	if out.InstallTimeout <= 0 {
 		out.InstallTimeout = DefaultInstallTimeout

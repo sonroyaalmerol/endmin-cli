@@ -616,14 +616,8 @@ func (m *InstallManager) installBinary(ctx context.Context, src, dest string) (e
 // Every failure is a debug log, never an error.
 func (m *InstallManager) postInstallNative(ctx context.Context, dest string, logger *slog.Logger) {
 	if m.GOOS == goosDarwin {
-		if xattr, err := m.LookPath("xattr"); err == nil && strings.TrimSpace(xattr) != "" {
-			res, runErr := m.RunCommand(ctx, "", []string{strings.TrimSpace(xattr), "-d", "com.apple.quarantine", dest}, nil, m.UpdateTimeout, scriptCapBytes)
-			switch {
-			case runErr != nil:
-				logger.Debug("cannot clear the agy quarantine attribute", "error", runErr)
-			case res.Code != 0:
-				logger.Debug("xattr could not clear the agy quarantine attribute", "exit_code", res.Code, "stderr", strings.TrimSpace(res.Stderr))
-			}
+		if err := m.RemoveQuarantine(dest); err != nil {
+			logger.Debug("cannot clear the agy quarantine attribute", "error", err)
 		}
 	}
 	res, err := m.RunCommand(ctx, "", []string{dest, "install"}, nil, m.UpdateTimeout, scriptCapBytes)
