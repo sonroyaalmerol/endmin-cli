@@ -284,13 +284,14 @@ func TestLoopReturnsGateDenialsToTheModel(t *testing.T) {
 
 func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
 	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "slow.sh"), []byte("sleep 30 & echo $!; wait\n"), 0o600); err != nil {
+	call, err := json.Marshal(programCall{Argv: helperArgv(t, "spawn-sleep"), TimeoutMS: 500})
+	if err != nil {
 		t.Fatal(err)
 	}
 	pid := 0
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
-			return toolReply("sleep", toolloop.RunProgramToolName, `{"argv":["sh","./slow.sh"],"timeoutMs":300}`)
+			return toolReply("sleep", toolloop.RunProgramToolName, string(call))
 		}
 		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})
@@ -345,9 +346,13 @@ func processStopped(t *testing.T, pid int) bool {
 
 func TestLoopTruncatesToolOutput(t *testing.T) {
 	workspace := t.TempDir()
+	call, err := json.Marshal(programCall{Argv: helperArgv(t, "seq", "100000")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index == 0 {
-			return toolReply("big", toolloop.RunProgramToolName, `{"argv":["seq","100000"]}`)
+			return toolReply("big", toolloop.RunProgramToolName, string(call))
 		}
 		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
 	})

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +147,48 @@ func runProgramHelperMain() {
 	case "ok":
 	case "sleep":
 		time.Sleep(time.Minute)
+	case "spawn-sleep":
+		var exe string
+		exe, err = os.Executable()
+		if err != nil {
+			break
+		}
+		cmd := exec.Command(exe, runProgramHelperMode, "sleep")
+		cmd.Stdout = os.Stdout
+		if err = cmd.Start(); err != nil {
+			break
+		}
+		if _, err = fmt.Println(cmd.Process.Pid); err != nil {
+			break
+		}
+		err = cmd.Wait()
+	case "seq":
+		var n int
+		n, err = strconv.Atoi(os.Args[3])
+		if err != nil {
+			break
+		}
+		out := bufio.NewWriter(os.Stdout)
+		for i := 1; i <= n; i++ {
+			if _, err = fmt.Fprintln(out, i); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			err = out.Flush()
+		}
+	case "exit":
+		var code int
+		code, err = strconv.Atoi(os.Args[3])
+		if err == nil && len(os.Args) > 4 {
+			_, err = fmt.Fprint(os.Stdout, os.Args[4])
+		}
+		if err == nil && len(os.Args) > 5 {
+			_, err = fmt.Fprint(os.Stderr, os.Args[5])
+		}
+		if err == nil {
+			os.Exit(code)
+		}
 	default:
 		err = fmt.Errorf("unknown helper verb %q", os.Args[2])
 	}

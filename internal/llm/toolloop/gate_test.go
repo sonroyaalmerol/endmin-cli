@@ -53,7 +53,8 @@ func TestAWorkerNeverReceivesASecret(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "a.env"), []byte("KEY=s3cret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(workspace, "check.sh"), []byte("[ \"$1\" = s3cre\"\"t ] && echo filled in; echo \"is $1\"\n"), 0o600); err != nil {
+	check, err := json.Marshal(programCall{Argv: helperArgv(t, "secret", "{{secret:x}}")})
+	if err != nil {
 		t.Fatal(err)
 	}
 	var seen []string
@@ -69,7 +70,7 @@ func TestAWorkerNeverReceivesASecret(t *testing.T) {
 		case 1:
 			return testkit.LLMToolCall("c2", "leak", `{}`)
 		case 2:
-			return testkit.LLMToolCall("c3", "run_program", `{"argv":["sh","./check.sh","{{secret:x}}"]}`)
+			return testkit.LLMToolCall("c3", "run_program", string(check))
 		}
 		return testkit.LLMSubmit(executeMarkdown(), "done")
 	})
@@ -87,7 +88,7 @@ func TestAWorkerNeverReceivesASecret(t *testing.T) {
 	if strings.Contains(all, "s3cret") {
 		t.Fatalf("a request holds the secret:\n%s", all)
 	}
-	for _, want := range []string{"The key is {{secret:x}}.", "KEY={{secret:x}}", "login {{secret:x}} failed", `filled in\nis {{secret:x}}`} {
+	for _, want := range []string{"The key is {{secret:x}}.", "KEY={{secret:x}}", "login {{secret:x}} failed", "argv=s3c {{secret:x}}"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no request holds %q", want)
 		}

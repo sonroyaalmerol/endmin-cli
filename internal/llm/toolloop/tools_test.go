@@ -158,7 +158,8 @@ func TestLoopRunScriptTimeoutReportsTheKill(t *testing.T) {
 
 func TestLoopRunsTheBuiltinTools(t *testing.T) {
 	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "exit3.sh"), []byte("printf out; printf err >&2; exit 3\n"), 0o600); err != nil {
+	exit3, err := json.Marshal(programCall{Argv: helperArgv(t, "exit", "3", "out", "err")})
+	if err != nil {
 		t.Fatal(err)
 	}
 	steps := []struct {
@@ -171,7 +172,7 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 		{toolloop.GrepSearchToolName, `{"pattern":"alpha","path":"pkg"}`},
 		{toolloop.GlobFilesToolName, `{"pattern":"*.txt","path":"pkg"}`},
 		{toolloop.ListToolName, `{"path":"pkg"}`},
-		{toolloop.RunProgramToolName, `{"argv":["sh","./exit3.sh"]}`},
+		{toolloop.RunProgramToolName, string(exit3)},
 	}
 	srv, hts := newScript(t, func(index int, _ wireRequest) string {
 		if index < len(steps) {

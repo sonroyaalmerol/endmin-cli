@@ -1364,11 +1364,23 @@ func TestReadFileCountsSkippedLinesAcrossBuffers(t *testing.T) {
 
 func TestMeasurePreservesCommandOutputAndStatus(t *testing.T) {
 	tool := runProgramTool(workspace{root: t.TempDir(), guard: guard.Strict})
-	out, err := tool.Run(t.Context(), json.RawMessage(`{"argv":["echo","sample"],"measure":true}`))
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const helperMode = "__endmin_run_program_helper"
+	measured := func(verb string, args ...string) json.RawMessage {
+		raw, err := json.Marshal(runProgramArgs{programArgs: programArgs{Argv: append([]string{exe, helperMode, verb}, args...)}, Measure: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	out, err := tool.Run(t.Context(), measured("args", "sample"))
 	if err != nil || !strings.HasPrefix(out, "wall time (including startup): ") || !strings.Contains(out, "sample") || !strings.Contains(out, "exit code: 0") {
 		t.Fatalf("measured command lost timing, output or status: %q, %v", out, err)
 	}
-	out, err = tool.Run(t.Context(), json.RawMessage(`{"argv":["false"],"measure":true}`))
+	out, err = tool.Run(t.Context(), measured("fail"))
 	if err != nil || !strings.Contains(out, "exit code: 1") {
 		t.Fatalf("measured failure = %q, %v", out, err)
 	}
