@@ -2,6 +2,7 @@ package llm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -33,15 +34,20 @@ const (
 	ChatCompletionsPath = "/chat/completions"
 	ContentTypeJSON     = "application/json"
 
-	maxResponseBytes  = 8 << 20
-	maxErrorBodyBytes = 2 << 10
-	maxRetries        = 3
-	baseBackoff       = 250 * time.Millisecond
-	maxBackoff        = 8 * time.Second
-	maxRetryAfter     = 10 * time.Second
-	longReset         = time.Minute
+	maxResponseBytes        = 8 << 20
+	maxErrorBodyBytes       = 2 << 10
+	maxAuthErrorDetailBytes = 512
+	maxRetries              = 3
+	baseBackoff             = 250 * time.Millisecond
+	maxBackoff              = 8 * time.Second
+	maxRetryAfter           = 10 * time.Second
+	longReset               = time.Minute
 
 	CompletionTimeout = 10 * time.Minute
+
+	CodeModelRegionUnavailable = "model_region_unavailable"
+	CodeContentPolicyRefused   = "content_policy_refused"
+	CodeUpstreamRefused        = "upstream_refused"
 )
 
 var (
@@ -146,6 +152,71 @@ func (e *HTTPError) Error() string {
 
 func (e *HTTPError) HTTPStatusCode() int {
 	return e.Status
+}
+
+func (e *HTTPError) ErrorCode() string {
+	code, _ := parseErrorDetail(e.Body)
+	return code
+}
+
+type errorFields map[string]json.RawMessage
+
+func (f errorFields) text(name string) string {
+	var value string
+	if err := json.Unmarshal(f[name], &value); err != nil {
+		return ""
+	}
+	return base.OneLine(value)
+}
+
+func parseErrorDetail(body string) (code, message string) {
+	body = strings.TrimSpace(body)
+	if strings.HasPrefix(body, "<") {
+		return "", ""
+	}
+	var top, nested errorFields
+	if err := json.Unmarshal([]byte(body), &top); err != nil {
+		return "", base.Head(base.OneLine(body), maxAuthErrorDetailBytes)
+	}
+	if err := json.Unmarshal(top["error"], &nested); err != nil {
+		nested = nil
+	}
+	code = cmp.Or(nested.text("code"), top.text("code"), top.text("error"), nested.text("type"), top.text("type"))
+	message = cmp.Or(nested.text("message"), top.text("error_description"), top.text("message"))
+	return code, message
+}
+
+type authError struct {
+	http    *HTTPError
+	summary string
+}
+
+func newAuthError(httpErr *HTTPError) error {
+	code, message := parseErrorDetail(httpErr.Body)
+	summary := cmp.Or(code, message)
+	if code != "" && message != "" {
+		summary = code + ": " + message
+	}
+	return &authError{http: httpErr, summary: base.Head(summary, maxAuthErrorDetailBytes)}
+}
+
+func (e *authError) Error() string {
+	if e.summary == "" {
+		return fmt.Sprintf("%s: http %d", ErrAuth, e.http.Status)
+	}
+	return fmt.Sprintf("%s: http %d: %s", ErrAuth, e.http.Status, e.summary)
+}
+
+func (e *authError) Unwrap() []error {
+	return []error{ErrAuth, e.http}
+}
+
+func isNonAuthForbiddenCode(code string) bool {
+	switch strings.ToLower(code) {
+	case CodeModelRegionUnavailable, CodeContentPolicyRefused, CodeUpstreamRefused:
+		return true
+	}
+	return false
 }
 
 type ToolCall struct {
@@ -618,8 +689,10 @@ func statusError(resp *http.Response, data []byte) (bool, time.Duration, error) 
 		delay = min(delay, maxRetryAfter)
 	}
 	switch {
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return false, 0, fmt.Errorf("%w: http %d", ErrAuth, resp.StatusCode)
+	case resp.StatusCode == http.StatusForbidden && isNonAuthForbiddenCode(failure.ErrorCode()):
+		return false, 0, failure
+	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
+		return false, 0, newAuthError(failure)
 	case failure.UsageExhausted():
 		return false, 0, failure
 	case resp.StatusCode == http.StatusTooManyRequests:
@@ -1087,7 +1160,13 @@ func resolveCompat(providerName string, provider spec.Provider, model string) pr
 	host := baseURLHost(provider.BaseURL)
 	compat := providerCompat{supportsUsageInStreaming: true}
 
+	isCommandCode := name == spec.ProviderCommandCode || host == "api.commandcode.ai"
+	if isCommandCode {
+		compat.sessionHeader = "CommandCode-Session-Id"
+	}
+
 	anthropic := provider.API == spec.DialectAnthropicMessages ||
+		(isCommandCode && isAnthropicModel(model)) ||
 		(provider.API == "" && (name == "anthropic" || host == "api.anthropic.com"))
 	if anthropic {
 		compat.anthropicMessages = true
@@ -1112,8 +1191,6 @@ func resolveCompat(providerName string, provider spec.Provider, model string) pr
 		compat.supportsReasoningEffort = true
 	case name == spec.ProviderOpenCodeGo || host == "opencode.ai":
 		compat.sessionHeader = "x-opencode-session"
-	case name == spec.ProviderCommandCode || host == "api.commandcode.ai":
-		compat.sessionHeader = "CommandCode-Session-Id"
 	case name == spec.ProviderOpenAI || host == "api.openai.com":
 		compat.supportsPromptCacheKey = true
 		compat.supportsPromptCacheRetention = true

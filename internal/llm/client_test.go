@@ -180,6 +180,110 @@ func TestCompleteDoesNotRetryAuthErrors(t *testing.T) {
 	}
 }
 
+const authFailurePrefix = "llm: authentication failed: http "
+
+func failedCompletion(t *testing.T, status int, reply string) (error, *server, *testkit.MetricsRecorder) {
+	t.Helper()
+	srv, hts := newServer(t)
+	srv.statuses = []int{status}
+	srv.replies = []string{reply}
+	rec := &testkit.MetricsRecorder{}
+	client, _ := testClient(t, hts.URL, nil)
+	client.Metrics = rec
+	_, err := client.Complete(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"})
+	return err, srv, rec
+}
+
+func assertAuthFailure(t *testing.T, err error, status int, message string) {
+	t.Helper()
+	if !errors.Is(err, llm.ErrAuth) {
+		t.Fatalf("err = %v, want ErrAuth so that another account is tried", err)
+	}
+	var httpError *llm.HTTPError
+	if !errors.As(err, &httpError) || httpError.Status != status {
+		t.Fatalf("err = %v, want an HTTPError %d behind the auth failure", err, status)
+	}
+	if err.Error() != message {
+		t.Fatalf("message = %q, want %q to name the provider's reason", err.Error(), message)
+	}
+}
+
+func TestAuthFailuresKeepTheProviderReasonAndStatus(t *testing.T) {
+	for _, test := range []struct {
+		status int
+		reply  string
+		want   string
+	}{
+		{http.StatusUnauthorized, `{"error":{"type":"authentication_error","message":"Invalid API key"}}`, "401: authentication_error: Invalid API key"},
+		{http.StatusForbidden, `{"error":{"code":"upgrade_required","type":"permission_error","message":"Upgrade your plan"}}`, "403: upgrade_required: Upgrade your plan"},
+	} {
+		t.Run(test.want, func(t *testing.T) {
+			err, srv, rec := failedCompletion(t, test.status, test.reply)
+			assertAuthFailure(t, err, test.status, authFailurePrefix+test.want)
+			if srv.count() != 1 {
+				t.Fatalf("calls = %d, want 1 because a refused key is not retried", srv.count())
+			}
+			calls := rec.CallRecords()
+			if len(calls) != 1 || calls[0].StatusCode != test.status {
+				t.Fatalf("call records = %+v, want one with status %d", calls, test.status)
+			}
+		})
+	}
+}
+
+func TestAuthFailureMessagesAreBoundedAndClean(t *testing.T) {
+	const limit = 512
+	for name, test := range map[string]struct {
+		status int
+		reply  string
+		want   string
+	}{
+		"flat":                        {http.StatusForbidden, `{"code":"key_revoked","type":"ignored","message":"Revoked"}`, "403: key_revoked: Revoked"},
+		"oauth":                       {http.StatusUnauthorized, `{"error":"invalid_token","error_description":"The token expired"}`, "401: invalid_token: The token expired"},
+		"numeric code and newlines":   {http.StatusUnauthorized, `{"error":{"code":401,"message":"No\n\n  such   user"}}`, "401: No such user"},
+		"code alone":                  {http.StatusForbidden, `{"error":{"code":"forbidden"}}`, "403: forbidden"},
+		"plain text":                  {http.StatusForbidden, "access\n  denied", "403: access denied"},
+		"refusal code on a 401":       {http.StatusUnauthorized, `{"code":"upstream_refused"}`, "401: upstream_refused"},
+		"text at the limit":           {http.StatusUnauthorized, strings.Repeat("x", limit), "401: " + strings.Repeat("x", limit)},
+		"text over the limit":         {http.StatusUnauthorized, strings.Repeat("x", limit+1), "401: " + strings.Repeat("x", limit)},
+		"JSON message over the limit": {http.StatusUnauthorized, `{"message":"` + strings.Repeat("x", limit+1) + `"}`, "401: " + strings.Repeat("x", limit)},
+		"HTML page":                   {http.StatusForbidden, "<html><body>blocked by proxy</body></html>", "403"},
+		"empty":                       {http.StatusUnauthorized, "", "401"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err, _, _ := failedCompletion(t, test.status, test.reply)
+			assertAuthFailure(t, err, test.status, authFailurePrefix+test.want)
+		})
+	}
+}
+
+func TestForbiddenRefusalsAreNotAuthFailures(t *testing.T) {
+	for _, code := range []string{llm.CodeModelRegionUnavailable, llm.CodeContentPolicyRefused, llm.CodeUpstreamRefused, strings.ToUpper(llm.CodeUpstreamRefused)} {
+		t.Run(code, func(t *testing.T) {
+			err, srv, _ := failedCompletion(t, http.StatusForbidden, `{"error":{"code":"`+code+`","message":"refused"}}`)
+			if errors.Is(err, llm.ErrAuth) {
+				t.Fatalf("err = %v, want no ErrAuth because the key was accepted", err)
+			}
+			var httpError *llm.HTTPError
+			if !errors.As(err, &httpError) || httpError.Status != http.StatusForbidden || httpError.ErrorCode() != code {
+				t.Fatalf("err = %v, want an HTTPError 403 with code %q", err, code)
+			}
+			if srv.count() != 1 {
+				t.Fatalf("calls = %d, want 1 because a refusal is not retried", srv.count())
+			}
+		})
+	}
+}
+
+func TestDecideKeepsTheProviderReasonOfAnAuthFailure(t *testing.T) {
+	srv, hts := newServer(t)
+	srv.statuses = []int{http.StatusUnauthorized}
+	srv.replies = []string{`{"error":{"code":"expired_key","message":"Expired"}}`}
+	client, _ := testClient(t, hts.URL, nil)
+	_, err := client.Decide(t.Context(), llm.DecideRequest{Provider: "test", Model: "m"})
+	assertAuthFailure(t, err, http.StatusUnauthorized, authFailurePrefix+"401: expired_key: Expired")
+}
+
 func TestCompleteRejectsAnOversizedResponse(t *testing.T) {
 	srv, hts := newServer(t)
 	srv.handler = func(w http.ResponseWriter, _ *http.Request) bool {
@@ -1823,11 +1927,10 @@ func TestStreamRetriesServerErrorsBeforeAnyDelta(t *testing.T) {
 func TestStreamDoesNotRetryAuthErrors(t *testing.T) {
 	srv, hts := newServer(t)
 	srv.statuses = []int{http.StatusUnauthorized, http.StatusOK}
+	srv.replies = []string{`{"error":{"code":"expired_key","message":"Expired"}}`}
 	client, _ := testClient(t, hts.URL, nil)
 	_, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
-	if !errors.Is(err, llm.ErrAuth) {
-		t.Fatalf("err = %v, want ErrAuth", err)
-	}
+	assertAuthFailure(t, err, http.StatusUnauthorized, authFailurePrefix+"401: expired_key: Expired")
 	if srv.count() != 1 {
 		t.Fatalf("calls = %d, want 1", srv.count())
 	}
@@ -2060,6 +2163,120 @@ func TestOpenCodeGoIsToldTheConversation(t *testing.T) {
 	}
 }
 
+const (
+	commandCodeSessionHeader = "CommandCode-Session-Id"
+	commandCodeSession       = "session-1"
+	commandCodeClaude        = "claude-sonnet-4-5"
+	commandCodeDeepSeek      = "deepseek/deepseek-v4.1-flash"
+)
+
+func commandCodeRequest(provider, model string) llm.ChatRequest {
+	return llm.ChatRequest{Provider: provider, Model: model, CacheKey: commandCodeSession, Messages: []llm.Message{{Role: "user", Content: "go"}}}
+}
+
+type loopbackDoer struct{ host string }
+
+func (d loopbackDoer) Do(r *http.Request) (*http.Response, error) {
+	r.URL.Scheme, r.URL.Host = "http", d.host
+	return http.DefaultClient.Do(r)
+}
+
+func assertCommandCodeMessagesCall(t *testing.T, call anthropicCall, path string) {
+	t.Helper()
+	if call.Path != path {
+		t.Fatalf("path = %q, want %q because Command Code serves this request in the Messages dialect", call.Path, path)
+	}
+	if call.APIKey != testkit.TestKey || call.Version == "" || call.Authorization != "" {
+		t.Fatalf("headers = %v, want x-api-key and anthropic-version without Authorization", call.RequestHeaders)
+	}
+	if got := call.RequestHeaders.Get(commandCodeSessionHeader); got != commandCodeSession {
+		t.Fatalf("%s = %q, want the conversation %q", commandCodeSessionHeader, got, commandCodeSession)
+	}
+}
+
+func TestCommandCodeCompletesClaudeModelsOnMessages(t *testing.T) {
+	for _, model := range []string{commandCodeClaude, "anthropic/" + commandCodeClaude} {
+		t.Run(model, func(t *testing.T) {
+			srv, hts := newAnthropicServer(t)
+			client := compatClient(hts.URL, spec.ProviderCommandCode, nil)
+			response, err := client.Complete(t.Context(), commandCodeRequest(spec.ProviderCommandCode, model))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.Content != "ok" {
+				t.Fatalf("content = %q, want the decoded Messages reply", response.Content)
+			}
+			assertCommandCodeMessagesCall(t, srv.call(0), llm.AnthropicMessagesPath)
+		})
+	}
+}
+
+func TestCommandCodeStreamsClaudeModelsOnMessages(t *testing.T) {
+	for _, model := range []string{commandCodeClaude, "anthropic/" + commandCodeClaude} {
+		t.Run(model, func(t *testing.T) {
+			srv, hts := newAnthropicServer(t)
+			srv.streamed = true
+			srv.stream = anthropicSSE(
+				`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`,
+				`{"type":"message_delta","delta":{"stop_reason":"end_turn"}}`,
+				`{"type":"message_stop"}`,
+			)
+			client := compatClient(hts.URL, spec.ProviderCommandCode, nil)
+			response, err := client.Stream(t.Context(), commandCodeRequest(spec.ProviderCommandCode, model), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.Content != "ok" {
+				t.Fatalf("content = %q, want the decoded Messages stream", response.Content)
+			}
+			assertCommandCodeMessagesCall(t, srv.call(0), llm.AnthropicMessagesPath)
+		})
+	}
+}
+
+func TestCommandCodeKeepsOtherModelsOnChatCompletions(t *testing.T) {
+	srv, hts := newServer(t)
+	client := compatClient(hts.URL, spec.ProviderCommandCode, nil)
+	if _, err := client.Complete(t.Context(), commandCodeRequest(spec.ProviderCommandCode, commandCodeDeepSeek)); err != nil {
+		t.Fatal(err)
+	}
+	call := srv.call(0)
+	if call.Path != llm.ChatCompletionsPath {
+		t.Fatalf("path = %q, want %q for a model that is not Claude", call.Path, llm.ChatCompletionsPath)
+	}
+	if call.Auth != "Bearer "+testkit.TestKey {
+		t.Fatal("want the key sent as a bearer token")
+	}
+	if got := call.Header.Get(commandCodeSessionHeader); got != commandCodeSession {
+		t.Fatalf("%s = %q, want the conversation %q", commandCodeSessionHeader, got, commandCodeSession)
+	}
+}
+
+func TestCommandCodeHostUnderAnotherNameRoutesClaudeToMessages(t *testing.T) {
+	builtin, ok := spec.LookupProvider(nil, spec.ProviderCommandCode)
+	if !ok {
+		t.Fatal("want a builtin Command Code provider")
+	}
+	srv, hts := newAnthropicServer(t)
+	client := compatClient(builtin.BaseURL, "proxy", nil)
+	client.Doer = loopbackDoer{host: hts.Listener.Addr().String()}
+	if _, err := client.Complete(t.Context(), commandCodeRequest("proxy", commandCodeClaude)); err != nil {
+		t.Fatal(err)
+	}
+	assertCommandCodeMessagesCall(t, srv.call(0), "/provider/v1"+llm.AnthropicMessagesPath)
+}
+
+func TestCommandCodeExplicitMessagesDialectIsToldTheConversation(t *testing.T) {
+	srv, hts := newAnthropicServer(t)
+	client := compatClient(hts.URL, spec.ProviderCommandCode, nil)
+	client.Providers[spec.ProviderCommandCode] = spec.Provider{BaseURL: hts.URL, API: spec.DialectAnthropicMessages}
+	if _, err := client.Complete(t.Context(), commandCodeRequest(spec.ProviderCommandCode, commandCodeDeepSeek)); err != nil {
+		t.Fatal(err)
+	}
+	assertCommandCodeMessagesCall(t, srv.call(0), llm.AnthropicMessagesPath)
+}
+
 func TestCommandCodeIsToldTheConversation(t *testing.T) {
 	srv, hts := newServer(t)
 	client := compatClient(hts.URL, spec.ProviderCommandCode, nil)
@@ -2068,7 +2285,7 @@ func TestCommandCodeIsToldTheConversation(t *testing.T) {
 		if _, err := client.Complete(t.Context(), llm.ChatRequest{Provider: spec.ProviderCommandCode, Model: "m", Messages: messages}); err != nil {
 			t.Fatal(err)
 		}
-		return srv.call(len(srv.calls) - 1).Header.Get("CommandCode-Session-Id")
+		return srv.call(len(srv.calls) - 1).Header.Get(commandCodeSessionHeader)
 	}
 	system, task := llm.Message{Role: "system", Content: "be brief"}, llm.Message{Role: "user", Content: "fix it"}
 	first := turn(system, task)
