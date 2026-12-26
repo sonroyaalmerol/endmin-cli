@@ -31,6 +31,21 @@ type programCall struct {
 	Measure   bool              `json:"measure,omitempty"`
 }
 
+func workspaceTool(t *testing.T, root, name string, opts ...toolloop.WorkspaceOption) toolloop.Tool {
+	t.Helper()
+	tools, err := toolloop.WorkspaceTools(root, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools {
+		if tool.Name == name {
+			return tool
+		}
+	}
+	t.Fatalf("no %s tool", name)
+	return toolloop.Tool{}
+}
+
 func runTyped(t *testing.T, tool toolloop.Tool, args programCall) (string, error) {
 	t.Helper()
 	raw, err := json.Marshal(args)

@@ -15,21 +15,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 )
 
-func workspaceTool(t *testing.T, root, name string, opts ...toolloop.WorkspaceOption) toolloop.Tool {
-	t.Helper()
-	tools, err := toolloop.WorkspaceTools(root, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range tools {
-		if tool.Name == name {
-			return tool
-		}
-	}
-	t.Fatalf("no %s tool", name)
-	return toolloop.Tool{}
-}
-
 func call(t *testing.T, tool toolloop.Tool, args map[string]any) (string, error) {
 	t.Helper()
 	raw, err := json.Marshal(args)
