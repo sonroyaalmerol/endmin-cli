@@ -3,12 +3,12 @@ package coding
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	gogit "github.com/go-git/go-git/v5"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -20,14 +20,6 @@ import (
 func inRepository(t *testing.T) (*Engine, spec.Marker, func(name, text string)) {
 	t.Helper()
 	agent, cwd := t.TempDir(), t.TempDir()
-	git := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = cwd
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
 	write := func(name, text string) {
 		path := filepath.Join(cwd, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -37,11 +29,10 @@ func inRepository(t *testing.T) (*Engine, spec.Marker, func(name, text string)) 
 			t.Fatal(err)
 		}
 	}
-	git("init", "-q")
+	testkit.GitInitEmpty(t, cwd)
 	write("README", "x\n")
-	git("add", "README")
-	git("commit", "-q", "-m", "feat: start")
-	git("commit", "-q", "--allow-empty", "-m", "fix(core): keep going")
+	testkit.GitCommitAll(t, cwd, "feat: start")
+	testkit.GitCommitAll(t, cwd, "fix(core): keep going")
 	write("mine.txt", "the user's own work\n")
 	host := testkit.NewFakePorts(agent, cwd)
 	env := append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
@@ -99,12 +90,12 @@ func TestADoneRunIsCommittedInTheCommitsItLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.commitRun(ctx, marker)
-	log := gitIn(t, e.host.Cwd(), "log", "--format=%s", "--name-only", "-2")
-	if want := "docs: describe the cache\n\ndocs/cache.md\nfeat(cache): add a cache\n\ncache/cache.go\ncache/cache_test.go\n"; log != want {
-		t.Fatalf("log =\n%s\nwant\n%s", log, want)
+	log := lastCommits(t, e.host.Cwd(), 2)
+	if want := []string{"docs: describe the cache", "docs/cache.md", "feat(cache): add a cache", "cache/cache.go", "cache/cache_test.go"}; !slices.Equal(log, want) {
+		t.Fatalf("log = %q, want %q", log, want)
 	}
-	if status := gitIn(t, e.host.Cwd(), "status", "--porcelain"); strings.TrimSpace(status) != "?? mine.txt" {
-		t.Fatalf("left %q", status)
+	if status := uncommitted(t, e.host.Cwd()); status != "?? mine.txt" {
+		t.Fatalf("left %q, want only the user's file", status)
 	}
 }
 
@@ -168,7 +159,7 @@ func TestADoneRunCommitsWhatADirectoryEntryCovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.commitRun(ctx, marker)
-	if log := gitIn(t, e.host.Cwd(), "log", "--format=%s", "--name-only", "-1"); log != "feat(cache): add a cache\n\ncache/cache.go\ncache/cache_test.go\n" {
+	if log := lastCommits(t, e.host.Cwd(), 1); !slices.Equal(log, []string{"feat(cache): add a cache", "cache/cache.go", "cache/cache_test.go"}) {
 		t.Fatalf("log = %q", log)
 	}
 }
@@ -226,21 +217,46 @@ func TestAProgramAPassBuiltIsToldOfAndNotCommitted(t *testing.T) {
 	if problem, _ := e.commitProblem(ctx, marker, workflow.OutcomeDone, "## Commits\n- feat(cache): add a cache | cache/\n"); problem != "" {
 		t.Fatalf("the handoff has to place the program: %s", problem)
 	}
-	gitIn(t, e.host.Cwd(), "add", "sgl")
+	if _, err := testkit.GitWorktree(t, e.host.Cwd()).Add("sgl"); err != nil {
+		t.Fatal(err)
+	}
 	if left := e.builtLeft(ctx, changed); left != "" {
 		t.Fatalf("told of a program the user tracks: %q", left)
 	}
 }
 
-func gitIn(t *testing.T, dir string, args ...string) string {
+func uncommitted(t *testing.T, dir string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
+	status, err := testkit.GitWorktree(t, dir).Status()
 	if err != nil {
-		t.Fatalf("git %v: %v", args, err)
+		t.Fatal(err)
 	}
-	return string(out)
+	return strings.TrimSpace(status.String())
+}
+
+func lastCommits(t *testing.T, dir string, count int) []string {
+	t.Helper()
+	log, err := testkit.GitOpen(t, dir).Log(&gogit.LogOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for range count {
+		c, err := log.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		subject, _, _ := strings.Cut(c.Message, "\n")
+		lines = append(lines, subject)
+		stats, err := c.Stats()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range stats {
+			lines = append(lines, file.Name)
+		}
+	}
+	return lines
 }
 
 func TestARecoveryPassCannotEndARunWithUncommittedChanges(t *testing.T) {

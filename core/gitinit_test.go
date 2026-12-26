@@ -2,17 +2,18 @@ package core
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestGitInitMakesAFolderARepositoryWithoutItsSecrets(t *testing.T) {
-	testkit.RequireGit(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -42,11 +43,9 @@ func TestGitInitMakesAFolderARepositoryWithoutItsSecrets(t *testing.T) {
 		t.Fatalf("notice = %s", done)
 	}
 	f.idle()
-	cmd := exec.Command("git", "log", "--all", "--name-only", "--format=%an %s")
-	cmd.Dir = root
-	out, err := cmd.CombinedOutput()
-	if log := string(out); err != nil || strings.Contains(log+"\n", "\n.env\n") || !strings.Contains(log, "Ada say hello") || !strings.Contains(log, ".env.example") {
-		t.Fatalf("log = %s, %v", out, err)
+	subjects, files := everyCommit(t, root)
+	if files[".env"] || !files[".env.example"] || !slices.Contains(subjects, "Ada say hello") {
+		t.Fatalf("commits = %q with files %v, want Ada say hello and .env.example without .env", subjects, files)
 	}
 	if f.read(".env") == "(none)" {
 		t.Fatal(".env is gone")
@@ -56,4 +55,29 @@ func TestGitInitMakesAFolderARepositoryWithoutItsSecrets(t *testing.T) {
 	}
 	f.command(CmdGitInit)
 	f.desk.last(t, &f.desk.notices, gitInitAlready)
+}
+
+func everyCommit(t *testing.T, root string) (subjects []string, files map[string]bool) {
+	t.Helper()
+	log, err := testkit.GitOpen(t, root).Log(&gogit.LogOptions{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = map[string]bool{}
+	err = log.ForEach(func(c *object.Commit) error {
+		subject, _, _ := strings.Cut(c.Message, "\n")
+		subjects = append(subjects, c.Author.Name+" "+subject)
+		committed, err := c.Files()
+		if err != nil {
+			return err
+		}
+		return committed.ForEach(func(f *object.File) error {
+			files[f.Name] = true
+			return nil
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return subjects, files
 }

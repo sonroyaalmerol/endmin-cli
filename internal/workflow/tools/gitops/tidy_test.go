@@ -2,7 +2,6 @@ package gitops_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,11 +15,7 @@ func TestOnlyIdleCheckoutsTheRemoteHasGo(t *testing.T) {
 	root, remote := t.TempDir(), t.TempDir()
 	run := func(dir string, args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.name=u", "-c", "user.email=u@example.com", "-c", "commit.gpgsign=false"}, args...)...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
+		testkit.Git(t, dir, append([]string{"-c", "user.name=u", "-c", "user.email=u@example.com"}, args...)...)
 	}
 	run(remote, "init", "-q")
 	run(remote, "commit", "-q", "--allow-empty", "-m", "init")

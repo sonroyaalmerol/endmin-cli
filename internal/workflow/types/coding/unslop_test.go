@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,11 +57,11 @@ func TestADoneRunsProseIsRewrittenBeforeItsCommit(t *testing.T) {
 	if strings.Contains(strings.Join(rewriter.got, "\n"), "utilize") {
 		t.Fatalf("a fix that needs no judgement went to the reviewer: %q", rewriter.got)
 	}
-	log := gitIn(t, e.host.Cwd(), "log", "--format=%s", "-2")
-	if log != "docs: describe the cache\nfeat(cache): add a cache for fast answers\n" {
-		t.Fatalf("log =\n%s", log)
+	log := lastCommits(t, e.host.Cwd(), 2)
+	if want := []string{"docs: describe the cache", "docs/cache.md", "feat(cache): add a cache for fast answers", "cache/cache.go"}; !slices.Equal(log, want) {
+		t.Fatalf("log = %q, want %q", log, want)
 	}
-	if status := gitIn(t, e.host.Cwd(), "status", "--porcelain"); strings.TrimSpace(status) != "?? mine.txt" {
+	if status := uncommitted(t, e.host.Cwd()); status != "?? mine.txt" {
 		t.Fatalf("the rewrite was left out of the commit: %q", status)
 	}
 }

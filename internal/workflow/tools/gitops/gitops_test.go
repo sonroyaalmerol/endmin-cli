@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -24,16 +27,18 @@ func (a *approver) Select(_ context.Context, title string, _ []string) (string, 
 	return a.answer, true
 }
 
-func runGit(t *testing.T, dir string, args ...string) string {
+func mainCommit(t *testing.T, dir string) *object.Commit {
 	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-	out, err := cmd.CombinedOutput()
+	repo := testkit.GitOpen(t, dir)
+	ref, err := repo.Reference(plumbing.Main, true)
 	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
+		t.Fatal(err)
 	}
-	return strings.TrimSpace(string(out))
+	commit, err := repo.CommitObject(ref.Hash())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return commit
 }
 
 const deployment = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: comet\n  namespace: comet\nspec:\n  replicas: 1\n  selector:\n    matchLabels: {app: comet}\n  template:\n    metadata:\n      labels: {app: comet}\n    spec:\n      containers:\n        - name: comet\n          image: comet:1\n"
@@ -44,9 +49,11 @@ func remoteRepo(t *testing.T) (bare, clone string) {
 	t.Helper()
 	dir := t.TempDir()
 	bare = filepath.Join(dir, "k8s-apps.git")
-	runGit(t, dir, "init", "--bare", "--initial-branch=main", bare)
+	if _, err := gogit.PlainInitWithOptions(bare, &gogit.PlainInitOptions{Bare: true, InitOptions: gogit.InitOptions{DefaultBranch: plumbing.Main}}); err != nil {
+		t.Fatal(err)
+	}
 	clone = filepath.Join(dir, "mine")
-	runGit(t, dir, "clone", bare, clone)
+	testkit.GitInitBranch(t, clone, plumbing.Main.Short(), bare)
 	for name, text := range map[string]string{"apps/comet/deployment.yaml": deployment, "apps/comet/kustomization.yaml": "resources: [deployment.yaml]\n"} {
 		path := filepath.Join(clone, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -56,9 +63,10 @@ func remoteRepo(t *testing.T) (bare, clone string) {
 			t.Fatal(err)
 		}
 	}
-	runGit(t, clone, "add", ".")
-	runGit(t, clone, "commit", "-m", "init")
-	runGit(t, clone, "push", "origin", "main")
+	testkit.GitCommitAll(t, clone, "add comet")
+	if err := testkit.GitOpen(t, clone).Push(&gogit.PushOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	return bare, clone
 }
 
@@ -108,18 +116,18 @@ func TestATechnicianChangesARepositoryOnlyThroughAnApprovedPush(t *testing.T) {
 		t.Fatalf("git diff = %+v", out)
 	}
 
-	before := runGit(t, bare, "rev-parse", "main")
+	before := mainCommit(t, bare).Hash
 	out = call(t, tools, PublishName, map[string]any{"checkout": "k8s-apps", "message": "comet: two replicas"})
-	if !out.IsError || runGit(t, bare, "rev-parse", "main") != before || len(ask.asked) != 1 || !strings.Contains(ask.asked[0], "+  replicas: 2") {
+	if !out.IsError || mainCommit(t, bare).Hash != before || len(ask.asked) != 1 || !strings.Contains(ask.asked[0], "+  replicas: 2") {
 		t.Fatalf("a declined push = %+v, asked %q", out, ask.asked)
 	}
 	ask.answer = optionPush
 	out = call(t, tools, PublishName, map[string]any{"checkout": "k8s-apps", "message": "comet: two replicas"})
-	if out.IsError || runGit(t, bare, "log", "-1", "--format=%s", "main") != "comet: two replicas" {
+	if out.IsError || strings.TrimSpace(mainCommit(t, bare).Message) != "comet: two replicas" {
 		t.Fatalf("an approved push = %+v", out)
 	}
-	if runGit(t, clone, "status", "--porcelain") != "" {
-		t.Fatal("the user's own clone was changed")
+	if status, err := testkit.GitWorktree(t, clone).Status(); err != nil || !status.IsClean() {
+		t.Fatalf("the user's own clone was changed: %q, %v", status, err)
 	}
 	if out := call(t, tools, CheckoutName, map[string]any{"repo": bare}); out.IsError {
 		t.Fatalf("a second checkout = %+v", out)
