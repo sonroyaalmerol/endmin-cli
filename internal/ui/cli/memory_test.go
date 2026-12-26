@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 // memoryRun invokes the memory subcommand with stdin and returns its output.
@@ -29,26 +29,9 @@ func memoryArgs(sub, agentDir, cwd string, rest ...string) []string {
 	return append(args, rest...)
 }
 
-// memoryRepo is a git checkout the CLI resolves the repository identity from.
-func memoryRepo(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	for _, args := range [][]string{
-		{"init", "-q"},
-		{"-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"},
-	} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-	}
-	return dir
-}
-
 func TestMemoryCliRoundTrip(t *testing.T) {
 	agentDir := t.TempDir()
-	repo := memoryRepo(t)
+	repo := testkit.GitRepo(t)
 	mem := func(sub string, rest ...string) []string { return memoryArgs(sub, agentDir, repo, rest...) }
 
 	if _, err := memoryRun(t, "prefer small reviewable diffs\n", mem("set-instructions", "--scope", "user", "-")...); err != nil {
@@ -87,7 +70,7 @@ func TestMemoryCliRoundTrip(t *testing.T) {
 // repository is never touched.
 func TestMemoryCliWritesOneFileOutsideTheRepo(t *testing.T) {
 	agentDir := t.TempDir()
-	repo := memoryRepo(t)
+	repo := testkit.GitRepo(t)
 	mem := func(sub string, rest ...string) []string { return memoryArgs(sub, agentDir, repo, rest...) }
 	before := treeSnapshot(t, repo)
 	if _, err := memoryRun(t, "curated\n", mem("set-instructions", "--scope", "repo", "-")...); err != nil {
@@ -119,7 +102,7 @@ func TestMemoryCliWritesOneFileOutsideTheRepo(t *testing.T) {
 
 func TestMemoryCliClearRequiresAScopeAndIsIsolated(t *testing.T) {
 	agentDir := t.TempDir()
-	repo := memoryRepo(t)
+	repo := testkit.GitRepo(t)
 	mem := func(sub string, rest ...string) []string { return memoryArgs(sub, agentDir, repo, rest...) }
 	if _, err := memoryRun(t, "", mem("clear")...); err == nil {
 		t.Fatal("clear without --scope must fail")
@@ -145,7 +128,7 @@ func TestMemoryCliClearRequiresAScopeAndIsIsolated(t *testing.T) {
 
 func TestMemoryCliConsolidateLeavesTheRunsForAModel(t *testing.T) {
 	agentDir := t.TempDir()
-	repo := memoryRepo(t)
+	repo := testkit.GitRepo(t)
 	mem := func(sub string, rest ...string) []string { return memoryArgs(sub, agentDir, repo, rest...) }
 	identity, err := memory.ResolveRepoID(t.Context(), repo)
 	if err != nil {
@@ -184,7 +167,7 @@ func TestMemoryCliConsolidateLeavesTheRunsForAModel(t *testing.T) {
 
 func TestMemoryCliRejectsBadArguments(t *testing.T) {
 	agentDir := t.TempDir()
-	repo := memoryRepo(t)
+	repo := testkit.GitRepo(t)
 	cases := [][]string{
 		{},
 		{"bogus"},

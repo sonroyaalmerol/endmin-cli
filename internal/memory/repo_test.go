@@ -2,40 +2,11 @@ package memory
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
-
-func haveGit(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not installed")
-	}
-}
-
-func runGitCommand(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=endmin",
-		"GIT_AUTHOR_EMAIL=endmin@example.com",
-		"GIT_COMMITTER_NAME=endmin",
-		"GIT_COMMITTER_EMAIL=endmin@example.com",
-	)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
-
-func initRepo(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	runGitCommand(t, dir, "init", "-b", "main")
-	runGitCommand(t, dir, "commit", "--allow-empty", "-m", "seed")
-	return dir
-}
 
 func mustResolve(t *testing.T, dir string) RepoIdentity {
 	t.Helper()
@@ -50,8 +21,7 @@ func mustResolve(t *testing.T, dir string) RepoIdentity {
 // relies on: every path inside one repository, including a linked worktree,
 // resolves to one identity.
 func TestResolveRepoIDSharedByWorktreesAndSubdirs(t *testing.T) {
-	haveGit(t)
-	repo := initRepo(t)
+	repo := testkit.GitRepo(t)
 	sub := filepath.Join(repo, "internal", "deep")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
@@ -65,7 +35,8 @@ func TestResolveRepoIDSharedByWorktreesAndSubdirs(t *testing.T) {
 		t.Fatalf("subdirectory id = %q, want %q", fromSub.ID, root.ID)
 	}
 	worktree := filepath.Join(t.TempDir(), "wt")
-	runGitCommand(t, repo, "worktree", "add", worktree)
+	testkit.RequireGit(t)
+	testkit.Git(t, repo, "worktree", "add", worktree)
 	fromWorktree := mustResolve(t, worktree)
 	if fromWorktree.ID != root.ID {
 		t.Fatalf("worktree id = %q, want %q", fromWorktree.ID, root.ID)
@@ -78,8 +49,7 @@ func TestResolveRepoIDSharedByWorktreesAndSubdirs(t *testing.T) {
 // TestResolveRepoIDSymlinkMatchesTarget proves a symlinked checkout shares its
 // memory with the real path instead of forking a second repository identity.
 func TestResolveRepoIDSymlinkMatchesTarget(t *testing.T) {
-	haveGit(t)
-	repo := initRepo(t)
+	repo := testkit.GitRepo(t)
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(repo, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)

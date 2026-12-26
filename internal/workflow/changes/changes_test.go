@@ -3,23 +3,14 @@ package changes
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
-
-func run(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
 
 func write(t *testing.T, dir, name, text string) {
 	t.Helper()
@@ -32,19 +23,18 @@ func write(t *testing.T, dir, name, text string) {
 // what was already changed before, and stayed so, does not.
 func TestSinceSeesCommittedAndUncommittedChanges(t *testing.T) {
 	dir := t.TempDir()
-	run(t, dir, "init", "-q")
+	testkit.GitInitEmpty(t, dir)
 	write(t, dir, "a.go", "a")
 	write(t, dir, "b.go", "b")
 	write(t, dir, "c.go", "c")
-	run(t, dir, "add", "-A")
-	run(t, dir, "commit", "-qm", "init")
+	testkit.GitCommitAll(t, dir, "init")
 	write(t, dir, "dirty.go", "before the call")
 	before, err := Take(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	write(t, dir, "a.go", "committed by the callee")
-	run(t, dir, "commit", "-qam", "callee")
+	testkit.GitCommitTracked(t, dir, "callee")
 	write(t, dir, "b.go", "left uncommitted")
 	write(t, dir, "new.go", "untracked")
 	got, err := Since(t.Context(), dir, before)
@@ -113,11 +103,12 @@ func TestSnapshotReadsTheKeysStoredBeforeTheTags(t *testing.T) {
 // A file moved with git mv is gone from where it was: both paths changed.
 func TestUncommittedHoldsBothPathsOfARename(t *testing.T) {
 	dir := t.TempDir()
-	run(t, dir, "init", "-q")
+	testkit.GitInitEmpty(t, dir)
 	write(t, dir, "old.go", "a")
-	run(t, dir, "add", "-A")
-	run(t, dir, "commit", "-qm", "init")
-	run(t, dir, "mv", "old.go", "new.go")
+	testkit.GitCommitAll(t, dir, "init")
+	if _, err := testkit.GitWorktree(t, dir).Move("old.go", "new.go"); err != nil {
+		t.Fatal(err)
+	}
 	got, err := Uncommitted(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)

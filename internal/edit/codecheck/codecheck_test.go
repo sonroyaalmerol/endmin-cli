@@ -1,15 +1,14 @@
 package codecheck
 
 import (
-	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 )
@@ -118,30 +117,19 @@ func TestDiffOfLargeChanges(t *testing.T) {
 
 func TestTrackerLeavesTheUsersWorkAlone(t *testing.T) {
 	dir := t.TempDir()
-	git := func(ctx context.Context, args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).Output()
-		return string(out), err
-	}
-	run := func(args ...string) {
-		t.Helper()
-		if _, err := git(t.Context(), args...); err != nil {
-			t.Fatal(err)
-		}
-	}
 	write := func(name, content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	run("init", "-q")
+	testkit.GitInitEmpty(t, dir)
 	if Track(t.Context(), dir).Findings(t.Context()) != nil {
 		t.Fatal("a project without a commit has findings")
 	}
 	write("a.go", "package a\n")
 	write("b.go", "package a\n")
-	run("add", ".")
-	run("commit", "-qm", "start")
+	testkit.GitCommitAll(t, dir, "start")
 	write("a.go", "package a\n\n// TODO: the user's\nvar x = 1\n")
 
 	tracker := Track(t.Context(), dir)
@@ -151,8 +139,7 @@ func TestTrackerLeavesTheUsersWorkAlone(t *testing.T) {
 	write("b.go", "package a\n\n// TODO: one\nvar y = 1\n")
 	write("c.go", "package a\n\n// TODO: two\nvar z = 1\n")
 	tracker.Hear("please make the loader retry three times before it gives up on the server")
-	run("add", ".")
-	run("commit", "-qm", "by the worker")
+	testkit.GitCommitAll(t, dir, "by the worker")
 	found := tracker.Findings(t.Context())
 	if len(found) != 2 || found[0].Path != "b.go" || found[1].Path != "c.go" {
 		t.Fatalf("found %v, want b.go and c.go although they are committed", found)

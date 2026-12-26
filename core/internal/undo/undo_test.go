@@ -48,6 +48,7 @@ func (h host) DriverChanged(context.Context, string, json.RawMessage, []string) 
 
 func newChangeLogHost(t *testing.T) (host, context.Context) {
 	t.Helper()
+	testkit.RequireGit(t)
 	root := testkit.GitRepo(t)
 	testkit.Git(t, root, "config", "user.name", "test")
 	testkit.Git(t, root, "config", "user.email", "test@example.com")
