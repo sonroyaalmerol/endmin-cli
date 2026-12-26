@@ -20,20 +20,27 @@ var ErrNoBrowser = errors.New("there is no browser to open here")
 // OpenURL shows a web page in the user's browser. It returns once the system
 // has taken the link, or the browser it started has ended.
 func OpenURL(ctx context.Context, link string) error {
-	argv, err := browser(programs.Here(), link)
+	return openURL(ctx, programs.Here(), link, runDetached)
+}
+
+func openURL(ctx context.Context, here programs.Machine, link string, run func(argv []string) error) error {
+	argv, err := browser(here, link)
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	// The browser outlives endmin, and its messages stay off the screen.
-	process.PrepareCmd(cmd)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := cmd.Run(); err != nil {
+	if err := run(argv); err != nil {
 		return fmt.Errorf("%s: %w", argv[0], err)
 	}
 	return nil
+}
+
+func runDetached(argv []string) error {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	process.PrepareCmd(cmd)
+	return cmd.Run()
 }
 
 func browser(here programs.Machine, link string) ([]string, error) {

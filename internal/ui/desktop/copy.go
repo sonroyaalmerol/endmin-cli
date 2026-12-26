@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/atotto/clipboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/programs"
 )
@@ -18,8 +19,20 @@ var ErrNoClipboard = errors.New("there is no tool here that writes to the clipbo
 
 // Copy puts text on the clipboard of this machine.
 func Copy(ctx context.Context, text string) error {
-	here := programs.Here()
+	return copyText(ctx, programs.Here(), text, clipboard.WriteAll)
+}
+
+func copyText(ctx context.Context, here programs.Machine, text string, writeWindows func(string) error) error {
 	err := ErrNoClipboard
+	if here.OS == "windows" && here.Desktop {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if err = writeWindows(text); err == nil {
+			return nil
+		}
+		err = fmt.Errorf("clipboard: %w", err)
+	}
 	for _, argv := range copiers(here, os.Getenv) {
 		if !here.Has(argv[0]) {
 			continue

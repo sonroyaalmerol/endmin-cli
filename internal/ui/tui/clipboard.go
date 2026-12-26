@@ -13,6 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/atotto/clipboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 )
 
@@ -91,9 +92,11 @@ close access f`)
 		picture = saved(func(file string) []byte {
 			return ps(`Add-Type -AssemblyName System.Windows.Forms; $i = [Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('` + strings.ReplaceAll(file, "'", "''") + `') } else { exit 1 }`)
 		})
-		text = strings.TrimSuffix(borrow.Own(ps(`Get-Clipboard -Raw`)), "\r\n")
+		if read, err := clipboard.ReadAll(); err == nil {
+			text = read
+		}
 	default:
-		return linuxClipboard(run)
+		return linuxClipboard(run, clipboard.ReadAll)
 	}
 	if len(picture) == 0 && text == "" {
 		return nil, "", errClipboardEmpty
@@ -102,7 +105,7 @@ close access f`)
 }
 
 // linuxClipboard reads the Wayland clipboard, or the X11 one.
-func linuxClipboard(run func(name string, args ...string) []byte) ([]byte, string, error) {
+func linuxClipboard(run func(name string, args ...string) []byte, readText func() (string, error)) ([]byte, string, error) {
 	var types []byte
 	var read func(kind string) []byte
 	if os.Getenv("WAYLAND_DISPLAY") != "" {
@@ -119,7 +122,14 @@ func linuxClipboard(run func(name string, args ...string) []byte) ([]byte, strin
 				return nil, "", errClipboardEmpty
 			}
 		}
-		return nil, "", errNoClipboard
+		text, err := readText()
+		if err != nil {
+			return nil, "", errNoClipboard
+		}
+		if text == "" {
+			return nil, "", errClipboardEmpty
+		}
+		return nil, text, nil
 	}
 	has := func(kind string) bool {
 		for line := range bytes.Lines(types) {
