@@ -58,6 +58,101 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+func codedError(status int, code string) *llm.HTTPError {
+	return &llm.HTTPError{Status: status, Body: fmt.Sprintf(`{"error":{"code":%q}}`, code)}
+}
+
+const upgradeRequired = "upgrade_required"
+
+func TestClassifySeparatesRefusalsFromAuthFailures(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *llm.HTTPError
+		want failover.Kind
+	}{
+		{"invalid key", codedError(401, "authentication_error"), failover.Auth},
+		{"plan upgrade", codedError(403, upgradeRequired), failover.Auth},
+		{"unknown 403", codedError(403, "permission_error"), failover.Auth},
+		{"region", codedError(403, llm.CodeModelRegionUnavailable), failover.Rejected},
+		{"region in capitals", codedError(403, strings.ToUpper(llm.CodeModelRegionUnavailable)), failover.Rejected},
+		{"content policy", codedError(403, llm.CodeContentPolicyRefused), failover.RequestRejected},
+		{"upstream", codedError(403, llm.CodeUpstreamRefused), failover.RequestRejected},
+		{"refusal code on a server error", codedError(500, llm.CodeUpstreamRefused), failover.Provider},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := failover.Classify(fmt.Errorf("send: %w", tt.err)); got != tt.want {
+				t.Fatalf("Classify(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestClassifyTextReadsRefusalCodesBeforeTheStatus(t *testing.T) {
+	tests := []struct {
+		text string
+		want failover.Kind
+	}{
+		{"llm: authentication failed: http 401: authentication_error", failover.Auth},
+		{"llm: authentication failed: http 403: " + upgradeRequired, failover.Auth},
+		{"failed: " + upgradeRequired, failover.Auth},
+		{"llm: http 403: " + llm.CodeModelRegionUnavailable, failover.Rejected},
+		{"llm: http 403: " + llm.CodeContentPolicyRefused, failover.RequestRejected},
+		{"llm: http 403: " + llm.CodeUpstreamRefused, failover.RequestRejected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.text, func(t *testing.T) {
+			if got := failover.ClassifyText(tt.text); got != tt.want {
+				t.Fatalf("ClassifyText(%q) = %v, want %v", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWalkBenchesAModelUnavailableInTheRegion(t *testing.T) {
+	ledger := failover.NewLedger(func() time.Time { return time.Unix(1000, 0) })
+	model, err := failover.Walk(t.Context(), failover.WalkOptions{
+		List:   []string{"commandcode/a", "openai/b"},
+		Ledger: ledger,
+		Try: func(model string) error {
+			if model == "commandcode/a" {
+				return codedError(403, llm.CodeModelRegionUnavailable)
+			}
+			return nil
+		},
+	})
+	if err != nil || model != "openai/b" {
+		t.Fatalf("Walk = %q, %v, want openai/b after the region refusal", model, err)
+	}
+	if ok, reason := ledger.Usable("commandcode/a"); ok || reason != failover.LabelRejectedText {
+		t.Fatalf("Usable(commandcode/a) = %v, %q, want benched with %q because the region does not change", ok, reason, failover.LabelRejectedText)
+	}
+}
+
+func TestWalkKeepsAModelThatRefusedOneRequest(t *testing.T) {
+	for _, code := range []string{llm.CodeContentPolicyRefused, llm.CodeUpstreamRefused} {
+		t.Run(code, func(t *testing.T) {
+			ledger := failover.NewLedger(func() time.Time { return time.Unix(1000, 0) })
+			model, err := failover.Walk(t.Context(), failover.WalkOptions{
+				List:   []string{"commandcode/a", "openai/b"},
+				Ledger: ledger,
+				Try: func(model string) error {
+					if model == "commandcode/a" {
+						return codedError(403, code)
+					}
+					return nil
+				},
+			})
+			if err != nil || model != "openai/b" {
+				t.Fatalf("Walk = %q, %v, want openai/b after the refusal", model, err)
+			}
+			if ok, reason := ledger.Usable("commandcode/a"); !ok {
+				t.Fatalf("commandcode/a benched with %q, want usable for other requests", reason)
+			}
+		})
+	}
+}
+
 func TestLabel(t *testing.T) {
 	tests := map[failover.Kind]string{
 		failover.None:            "",

@@ -117,6 +117,30 @@ func TestWalkAccountsStopsOnRejectedRequest(t *testing.T) {
 	}
 }
 
+func TestWalkAccountsKeepsTheAccountOnARefusal(t *testing.T) {
+	for _, code := range []string{llm.CodeModelRegionUnavailable, llm.CodeContentPolicyRefused, llm.CodeUpstreamRefused} {
+		t.Run(code, func(t *testing.T) {
+			refusal := codedError(403, code)
+			var tried []string
+			err := failover.WalkAccounts(t.Context(), failover.AccountWalkOptions{
+				Provider: "test",
+				Model:    "m",
+				Source:   threeAccounts(),
+				Try: func(_ context.Context, account string) error {
+					tried = append(tried, account)
+					return refusal
+				},
+			})
+			if !errors.Is(err, refusal) {
+				t.Fatalf("err = %v, want the refusal", err)
+			}
+			if fmt.Sprint(tried) != "[default]" {
+				t.Fatalf("tried = %v, want [default] because another account meets the same refusal", tried)
+			}
+		})
+	}
+}
+
 func TestWalkAccountsContinuesOnAccountFailures(t *testing.T) {
 	cases := []struct {
 		name string
@@ -126,6 +150,8 @@ func TestWalkAccountsContinuesOnAccountFailures(t *testing.T) {
 		{"auth", llm.ErrAuth},
 		{"quota", &llm.HTTPError{Status: 402}},
 		{"rate limit", &llm.HTTPError{Status: 429}},
+		{"invalid key", &llm.HTTPError{Status: 401}},
+		{"plan upgrade", codedError(403, upgradeRequired)},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

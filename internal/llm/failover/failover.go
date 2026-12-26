@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"sync"
@@ -50,7 +51,9 @@ var (
 	paymentRequiredRe     = regexp.MustCompile(`\b402\b`)
 
 	noKeyTextRe         = regexp.MustCompile(`(?i)\bno (?:api[ _-]?)?(?:key|token|credential)\b|\bmissing (?:api[ _-]?)?(?:key|token|credential)\b|\bcredential(?:s)? (?:missing|unavailable|not configured)\b|\bkey (?:is )?not configured\b|\bnot authenticated\b`)
-	authTextRe          = regexp.MustCompile(`(?i)\b(?:401|403)\b|\bunauthori[sz]ed\b|\bforbidden\b|\bauthentication\b|\binvalid (?:api[ _-]?)?key\b|\bincorrect (?:api[ _-]?)?key\b`)
+	authTextRe          = regexp.MustCompile(`(?i)\b(?:401|403)\b|\bunauthori[sz]ed\b|\bforbidden\b|\bauthentication\b|\binvalid (?:api[ _-]?)?key\b|\bincorrect (?:api[ _-]?)?key\b|\bupgrade_required\b`)
+	regionRefusalTextRe = regexp.MustCompile(`(?i)\b` + llm.CodeModelRegionUnavailable + `\b`)
+	policyRefusalTextRe = regexp.MustCompile(`(?i)\b(?:` + llm.CodeContentPolicyRefused + `|` + llm.CodeUpstreamRefused + `)\b`)
 	quotaTextRe         = regexp.MustCompile(`(?i)\b(?:402|quota|insufficient balance|resource[_ -]exhausted|no resource package|payment required|credit balance|usage limit)\b`)
 	rateLimitTextRe     = regexp.MustCompile(`(?i)\b429\b|\brate[- _]limit(?:ed|ing|_error)?\b|\btoo many requests\b|\bthrottl`)
 	rejectTextRe        = regexp.MustCompile(`(?i)\bmodel not found\b|\bmodel (?:is )?unavailable\b|\bmodel .* not (?:found|supported|available)\b|\bnot available on\b[^\n]*\bplan\b`)
@@ -83,6 +86,9 @@ func Classify(err error) Kind {
 		if httpErr.UsageExhausted() {
 			return Quota
 		}
+		if kind := forbiddenKind(httpErr); kind != None {
+			return kind
+		}
 		if kind := statusKind(httpErr.Status); kind != None {
 			return kind
 		}
@@ -106,6 +112,10 @@ func ClassifyText(text string) Kind {
 	switch {
 	case noKeyTextRe.MatchString(text):
 		return NoKey
+	case regionRefusalTextRe.MatchString(text):
+		return Rejected
+	case policyRefusalTextRe.MatchString(text):
+		return RequestRejected
 	case authTextRe.MatchString(text):
 		return Auth
 	case quotaTextRe.MatchString(text), llm.UsageExhaustedText(text):
@@ -181,6 +191,19 @@ func Cooldown(err error, kind Kind) time.Duration {
 		return time.Hour
 	}
 	return reset
+}
+
+func forbiddenKind(httpErr *llm.HTTPError) Kind {
+	if httpErr.Status != http.StatusForbidden {
+		return None
+	}
+	switch strings.ToLower(httpErr.ErrorCode()) {
+	case llm.CodeModelRegionUnavailable:
+		return Rejected
+	case llm.CodeContentPolicyRefused, llm.CodeUpstreamRefused:
+		return RequestRejected
+	}
+	return None
 }
 
 func statusKind(status int) Kind {
