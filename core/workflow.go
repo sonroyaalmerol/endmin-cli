@@ -330,10 +330,10 @@ type Host struct {
 	meter  telemetry.Meter
 	// following is set while a followSoon is queued.
 	following atomic.Bool
-	// turn is what the watch goroutine alone knows of the agent's turn in hand.
-	inTurn turnUsage
-	status statusSender
-	perms  *permSeen
+	inTurnMu  sync.Mutex
+	inTurn    turnUsage
+	status    statusSender
+	perms     *permSeen
 
 	ledger *failover.Ledger
 	// bridgeReached is the last session whose agent called one of endmin's
@@ -2047,9 +2047,11 @@ func (h *Host) observe(event agent.Event) {
 	}
 	h.notePermission(event)
 	h.observeNativeCall(event)
+	h.inTurnMu.Lock()
 	if h.inTurn.firstOut.IsZero() && !h.inTurn.started.IsZero() && agentOutput(event.Type) {
 		h.inTurn.firstOut = time.Now()
 	}
+	h.inTurnMu.Unlock()
 	if event.Type == agent.EventMessageChunk {
 		if chunk, ok := event.Data.(agent.TextChunk); ok && chunk.Content.Type == "text" {
 			h.recordReply(chunk.Content.Text)
@@ -2058,17 +2060,22 @@ func (h *Host) observe(event agent.Event) {
 	}
 	switch event.Type {
 	case agent.EventTurnStart:
+		h.inTurnMu.Lock()
 		h.inTurn = turnUsage{started: time.Now()}
+		h.inTurnMu.Unlock()
 	case agent.EventTurnEnd:
 		// The reply ends with its turn's events, which come in order; the
 		// prompt's call can return before the last of them.
 		h.stack.log.EndReply()
 		h.recordTurnEnd(event)
 		end, ok := event.Data.(agent.TurnEnd)
-		if ok && end.Usage != nil && !h.inTurn.metered && !h.apiSession() {
-			h.recordTurnUsage(*end.Usage, h.inTurn)
-		}
+		h.inTurnMu.Lock()
+		turn := h.inTurn
 		h.inTurn = turnUsage{}
+		h.inTurnMu.Unlock()
+		if ok && end.Usage != nil && !turn.metered && !h.apiSession() {
+			h.recordTurnUsage(*end.Usage, turn)
+		}
 	case agent.EventUsage:
 		usage, ok := event.Data.(acp.UsageUpdate)
 		if !ok || usage.Meta == nil {
@@ -2076,7 +2083,9 @@ func (h *Host) observe(event agent.Event) {
 		}
 		h.driver.OnUsage(h.driverCtx, adapter.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
 		if usage.Meta.PromptTokens+usage.Meta.CompletionTokens > 0 && !h.apiSession() {
+			h.inTurnMu.Lock()
 			h.inTurn.metered = true
+			h.inTurnMu.Unlock()
 			h.recordUsage(usage)
 		}
 		return
