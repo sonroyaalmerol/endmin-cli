@@ -28,6 +28,7 @@ import (
 func TestMain(m *testing.M) {
 	sandbox.Main()
 	gorun.Main()
+	runProgramHelperMain()
 	os.Exit(m.Run())
 }
 

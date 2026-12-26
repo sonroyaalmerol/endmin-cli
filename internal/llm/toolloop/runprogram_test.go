@@ -1,14 +1,18 @@
 package toolloop_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
@@ -68,28 +72,106 @@ func wantOutput(t *testing.T, tool toolloop.Tool, args programCall, parts ...str
 	}
 }
 
-const greetScript = "greet.sh"
-
 func rootWithSub(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, greetScript), []byte("echo \"got $GREETING\"\n"), 0o600); err != nil {
+	return root
+}
+
+const runProgramHelperMode = "__endmin_run_program_helper"
+
+func runProgramHelperMain() {
+	if len(os.Args) < 3 || os.Args[1] != runProgramHelperMode {
+		return
+	}
+	var err error
+	switch os.Args[2] {
+	case "args":
+		for _, arg := range os.Args[3:] {
+			if _, err = fmt.Print(arg, "|"); err != nil {
+				break
+			}
+		}
+	case "pwd":
+		var wd string
+		wd, err = os.Getwd()
+		if err == nil {
+			_, err = fmt.Println(wd)
+		}
+	case "env":
+		_, err = fmt.Println("got " + os.Getenv(os.Args[3]))
+	case "count":
+		var n int64
+		n, err = io.Copy(io.Discard, os.Stdin)
+		if err == nil {
+			_, err = fmt.Println(n)
+		}
+	case "cat":
+		for _, name := range os.Args[3:] {
+			var f *os.File
+			f, err = os.Open(name)
+			if err != nil {
+				break
+			}
+			_, err = io.Copy(os.Stdout, f)
+			closeErr := f.Close()
+			if err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				break
+			}
+		}
+	case "secret":
+		arg := ""
+		if len(os.Args) > 3 {
+			arg = os.Args[3]
+		}
+		envVal := os.Getenv("KEY")
+		scanner := bufio.NewScanner(os.Stdin)
+		var line string
+		if scanner.Scan() {
+			line = scanner.Text()
+		}
+		err = scanner.Err()
+		if err == nil {
+			_, err = fmt.Printf("argv=%.3s %s\nenv=%.3s %s\nstdin=%.3s %s\n", arg, arg, envVal, envVal, line, line)
+		}
+	case "fail":
+		os.Exit(1)
+	case "ok":
+	case "sleep":
+		time.Sleep(time.Minute)
+	default:
+		err = fmt.Errorf("unknown helper verb %q", os.Args[2])
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+func helperArgv(t *testing.T, verb string, args ...string) []string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	return root
+	return append([]string{exe, runProgramHelperMode, verb}, args...)
 }
 
 func TestRunProgramPassesArgumentsUninterpretedWithCwdEnvAndStdin(t *testing.T) {
 	tool := workspaceTool(t, rootWithSub(t), toolloop.RunProgramToolName)
-	wantOutput(t, tool, programCall{Argv: []string{"printf", "%s|", "$HOME", "a b", "*"}}, "$HOME|a b|*|", "exit code: 0")
-	wantOutput(t, tool, programCall{Argv: []string{"pwd"}, Cwd: "sub"}, "/sub\n")
-	wantOutput(t, tool, programCall{Argv: []string{"sh", greetScript}, Env: map[string]string{"GREETING": "hi there"}}, "got hi there")
-	wantOutput(t, tool, programCall{Argv: []string{"wc", "-c"}, Stdin: "12345"}, "5\n")
-	wantOutput(t, tool, programCall{Argv: []string{"true"}, Measure: true}, "wall time")
-	wantOutput(t, tool, programCall{Argv: []string{"sleep", "30"}, TimeoutMS: 50}, "command killed: timeout")
+	wantOutput(t, tool, programCall{Argv: helperArgv(t, "args", "$HOME", "a b", "*")}, "$HOME|a b|*|", "exit code: 0")
+	wantOutput(t, tool, programCall{Argv: helperArgv(t, "pwd"), Cwd: "sub"}, string(filepath.Separator)+"sub\n")
+	wantOutput(t, tool, programCall{Argv: helperArgv(t, "env", "GREETING"), Env: map[string]string{"GREETING": "hi there"}}, "got hi there")
+	wantOutput(t, tool, programCall{Argv: helperArgv(t, "count"), Stdin: "12345"}, "5\n")
+	wantOutput(t, tool, programCall{Argv: helperArgv(t, "ok"), Measure: true}, "wall time")
+	wantOutput(t, tool, programCall{Argv: helperArgv(t, "sleep"), TimeoutMS: 50}, "command killed: timeout")
 }
 
 func runScript(t *testing.T, root, code string) string {
@@ -125,8 +207,15 @@ fmt.Printf("%q %v", out, err)`)
 }
 
 func TestScriptRunProgramThatTimesOutSetsErr(t *testing.T) {
-	got := runScript(t, t.TempDir(), `_, _, err := tool("run_program", "{\"argv\":[\"sleep\",\"30\"],\"timeoutMs\":50}")
-fmt.Println(err)`)
+	argvJSON, err := json.Marshal(helperArgv(t, "sleep"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsJSON, err := json.Marshal(fmt.Sprintf(`{"argv":%s,"timeoutMs":50}`, argvJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := runScript(t, t.TempDir(), fmt.Sprintf("_, _, err := tool(\"run_program\", %s)\nfmt.Println(err)", argsJSON))
 	if !strings.Contains(got, "command killed: timeout") {
 		t.Fatalf("run_script = %q, want err to say the program ran out of time", got)
 	}
@@ -137,8 +226,16 @@ func TestScriptRunPastTheCaptureLimitSetsErr(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "big.txt"), make([]byte, 17<<20), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := runScript(t, root, `_, _, err := run("cat", "big.txt")
-fmt.Println(err)`)
+	argv := helperArgv(t, "cat", "big.txt")
+	quoted := make([]string, len(argv))
+	for i, arg := range argv {
+		raw, err := json.Marshal(arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quoted[i] = string(raw)
+	}
+	got := runScript(t, root, fmt.Sprintf("_, _, err := run(%s)\nfmt.Println(err)", strings.Join(quoted, ", ")))
 	if !strings.Contains(got, toolloop.CaptureDroppedNote) {
 		t.Fatalf("run_script = %q, want err to say output was not kept", got)
 	}
@@ -196,8 +293,8 @@ func TestABackgroundJobTakesArgvCwdAndEnv(t *testing.T) {
 		}
 	})
 	tool := workspaceTool(t, rootWithSub(t), toolloop.BackgroundToolName, toolloop.WithBackground(jobs))
-	wantOutput(t, tool, programCall{Action: "start", Argv: []string{"sh", greetScript}, Env: map[string]string{"GREETING": "$x"}, Until: "never printed"}, "got $x")
-	wantOutput(t, tool, programCall{Action: "start", Argv: []string{"pwd"}, Cwd: "sub", Until: "never printed"}, "/sub")
+	wantOutput(t, tool, programCall{Action: "start", Argv: helperArgv(t, "env", "GREETING"), Env: map[string]string{"GREETING": "$x"}, Until: "never printed"}, "got $x")
+	wantOutput(t, tool, programCall{Action: "start", Argv: helperArgv(t, "pwd"), Cwd: "sub", Until: "never printed"}, string(filepath.Separator)+"sub")
 	if _, err := runTyped(t, tool, programCall{Action: "start", Argv: []string{"sh", "-c", "true"}}); !errors.Is(err, program.ErrInlineShell) {
 		t.Errorf("an inline shell in the background gave %v, want ErrInlineShell", err)
 	}
@@ -230,15 +327,15 @@ func toolCallLoop(t *testing.T, root string, gate toolloop.Gate, calls ...string
 
 func TestRunProgramGetsHiddenValuesAndTheModelDoesNot(t *testing.T) {
 	root := t.TempDir()
-	script := "printf 'argv=%.3s %s\\n' \"$1\" \"$1\"\n" +
-		"printf 'env=%.3s %s\\n' \"$KEY\" \"$KEY\"\n" +
-		"read -r line\n" +
-		"printf 'stdin=%.3s %s\\n' \"$line\" \"$line\"\n"
-	if err := os.WriteFile(filepath.Join(root, greetScript), []byte(script), 0o600); err != nil {
+	callArgs, err := json.Marshal(programCall{
+		Argv:  helperArgv(t, "secret", "{{secret:x}}"),
+		Env:   map[string]string{"KEY": "{{secret:x}}"},
+		Stdin: "{{secret:x}}\n",
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	last := toolCallLoop(t, root, toolloop.AllowAll, toolloop.RunProgramToolName,
-		`{"argv":["sh","greet.sh","{{secret:x}}"],"env":{"KEY":"{{secret:x}}"},"stdin":"{{secret:x}}\n"}`)
+	last := toolCallLoop(t, root, toolloop.AllowAll, toolloop.RunProgramToolName, string(callArgs))
 	for _, reached := range []string{"argv=s3c ", "env=s3c ", "stdin=s3c "} {
 		if !strings.Contains(last, reached) {
 			t.Errorf("the program did not get the hidden value, want %q in %s", reached, last)
@@ -255,12 +352,30 @@ func TestRunInAScriptStartsProgramsThroughTheGate(t *testing.T) {
 		gated = append(gated, call.Name+" "+call.Arguments)
 		return nil
 	}
-	last := toolCallLoop(t, t.TempDir(), gate, toolloop.RunScriptToolName,
-		`{"code":"out, code, err := run(\"false\"); fmt.Println(\"got\", code, err == nil, len(out))"}`)
+	argv := helperArgv(t, "fail")
+	argvJSON, err := json.Marshal(argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := make([]string, len(argv))
+	for i, arg := range argv {
+		raw, err := json.Marshal(arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quoted[i] = string(raw)
+	}
+	scriptArgs, err := json.Marshal(map[string]string{
+		"code": fmt.Sprintf("out, code, err := run(%s)\nfmt.Println(\"got\", code, err == nil, len(out))", strings.Join(quoted, ", ")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := toolCallLoop(t, t.TempDir(), gate, toolloop.RunScriptToolName, string(scriptArgs))
 	if !strings.Contains(last, "got 1 false 0") {
 		t.Errorf("the script did not get the exit code of the program: %s", last)
 	}
-	if want := []string{`run_program {"argv":["false"]}`}; !slices.Equal(gated, want) {
+	if want := []string{fmt.Sprintf(`run_program {"argv":%s}`, argvJSON)}; !slices.Equal(gated, want) {
 		t.Errorf("the gate saw %q, want %q", gated, want)
 	}
 }
