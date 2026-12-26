@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1899,6 +1901,63 @@ func TestASubmitDescriptionAsksForNoHeadingOrValueItsSchemaLacks(t *testing.T) {
 	want := "accepts it; no headings are required and the outcome"
 	if !strings.Contains(got, want) {
 		t.Errorf("description %q, want %q since the schema has no heading and no value", got, want)
+	}
+}
+
+type stalledWriter struct {
+	stalled func()
+	release chan struct{}
+}
+
+func (w stalledWriter) Write(p []byte) (int, error) {
+	w.stalled()
+	<-w.release
+	return len(p), nil
+}
+
+func TestABackgroundJobStaysLockableWhileItsCommandIsWaitedFor(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalled, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	cmd := exec.Command(executable, "-test.run=^$")
+	cmd.Stdout = stalledWriter{stalled: sync.OnceFunc(func() { close(stalled) }), release: release}
+	env, marker := process.Mark(nil)
+	cmd.Env = env
+	process.PrepareCmd(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	job := &backgroundJob{cmd: cmd, marker: marker, watch: process.WatchMemory(cmd.Process.Pid, cmd.Process.Kill), done: make(chan struct{})}
+	go job.reap()
+	t.Cleanup(func() {
+		unblock()
+		<-job.done
+	})
+	deadline := time.After(30 * time.Second)
+	select {
+	case <-stalled:
+	case <-deadline:
+		t.Fatal("expected the child to print, so that the wait for it has output to drain")
+	}
+	for process.Alive(cmd.Process.Pid) {
+		select {
+		case <-deadline:
+			t.Fatal("expected the child to be reaped, so that reap is known to be inside cmd.Wait")
+		default:
+			runtime.Gosched()
+		}
+	}
+	if !job.mu.TryLock() {
+		t.Fatal("expected the job lock to be free during cmd.Wait, so that report, stop and list do not block on a running command")
+	}
+	job.mu.Unlock()
+	unblock()
+	<-job.done
+	if !job.reaped || job.failure != nil {
+		t.Fatalf("reaped = %v, failure = %v; expected a reaped job without failure after a clean exit", job.reaped, job.failure)
 	}
 }
 

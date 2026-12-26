@@ -217,9 +217,9 @@ func launch(id, command, dir string, argv, env []string) (*backgroundJob, error)
 
 func (j *backgroundJob) reap() {
 	leftErr := process.KillLeftovers(j.cmd.Process.Pid, j.marker)
-	j.mu.Lock()
 	err := j.cmd.Wait()
 	j.watch.Close()
+	j.mu.Lock()
 	j.reaped = true
 	j.code = j.cmd.ProcessState.ExitCode()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit != nil {
