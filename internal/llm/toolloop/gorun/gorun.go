@@ -81,7 +81,7 @@ func Exec(ctx context.Context, dir string, env []string, req Request, timeout ti
 	close(calls)
 	served.Wait()
 	limit.stop()
-	if err := errors.Join(err, serveErr); err != nil {
+	if err := errors.Join(err, serveErr, os.RemoveAll(sink.temp)); err != nil {
 		return process.RunResult{}, err
 	}
 	if errors.Is(cause, context.DeadlineExceeded) {
@@ -199,11 +199,10 @@ func interpret(ctx context.Context, req Request, stdout, stderr io.Writer, host 
 	if err != nil {
 		return err
 	}
-	temp, restoreTemp, err := scriptTemp(cwd, req)
+	temp, err := scriptTemp(cwd, req, host.frames)
 	if err != nil {
 		return err
 	}
-	defer base.JoinErr(&err, restoreTemp)
 	opts.Mounts = mounts(cwd, temp, req)
 	session, err := vm.NewSession(opts)
 	if err != nil {
@@ -250,29 +249,31 @@ func holds(dir, path string) bool {
 	return fspath.Within(fspath.ResolveLenient(dir), fspath.ResolveLenient(path))
 }
 
-func scriptTemp(workspace string, req Request) (string, func() error, error) {
+func scriptTemp(workspace string, req Request, frames *frameWriter) (string, error) {
 	temp := os.TempDir()
 	if req.ReadOnly && holds(workspace, temp) {
-		return "", nil, ErrWorkspaceHoldsTemp
+		return "", ErrWorkspaceHoldsTemp
 	}
 	if req.ReadOnly && slices.ContainsFunc(req.Roots, func(root string) bool { return holds(root, temp) }) {
-		return "", nil, ErrRootHoldsTemp
+		return "", ErrRootHoldsTemp
 	}
 	below := func(dir string) bool { return holds(temp, dir) && !holds(dir, temp) }
 	if !below(workspace) && !slices.ContainsFunc(req.Roots, below) {
-		return temp, func() error { return nil }, nil
+		return temp, nil
 	}
 	own, err := os.MkdirTemp(temp, "script-")
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-	remove := func() error { return os.RemoveAll(own) }
 	for _, name := range scratch.TempEnv {
 		if err := os.Setenv(name, own); err != nil {
-			return "", nil, errors.Join(err, remove())
+			return "", errors.Join(err, os.RemoveAll(own))
 		}
 	}
-	return own, remove, nil
+	if err := frames.send(frameTemp, own); err != nil {
+		return "", errors.Join(err, os.RemoveAll(own))
+	}
+	return own, nil
 }
 
 func swapStdin(input string) (func() error, error) {

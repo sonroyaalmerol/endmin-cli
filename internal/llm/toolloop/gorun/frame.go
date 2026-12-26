@@ -16,6 +16,7 @@ const (
 	frameStderr
 	frameCall
 	frameReply
+	frameTemp
 )
 
 const (
@@ -92,6 +93,7 @@ type frameSink struct {
 	filled int
 	left   int
 	call   []byte
+	temp   string
 }
 
 func (s *frameSink) Write(p []byte) (int, error) {
@@ -106,7 +108,7 @@ func (s *frameSink) Write(p []byte) (int, error) {
 			}
 			s.filled = 0
 			s.left = int(binary.BigEndian.Uint32(s.head[frameSizeAt:]))
-			if frameKind(s.head[0]) == frameCall {
+			if kind := frameKind(s.head[0]); kind == frameCall || kind == frameTemp {
 				if s.left > maxCallBytes {
 					return 0, errFrame
 				}
@@ -136,6 +138,15 @@ func (s *frameSink) take(part []byte) error {
 		if s.left == 0 {
 			s.calls <- s.call
 		}
+	case frameTemp:
+		s.call = append(s.call, part...)
+		if s.left > 0 {
+			break
+		}
+		if s.temp != "" {
+			return errFrame
+		}
+		s.temp = string(s.call)
 	default:
 		err = errFrame
 	}

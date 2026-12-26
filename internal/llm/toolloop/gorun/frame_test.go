@@ -49,8 +49,25 @@ func TestFrameSinkJoinsACallPayloadSplitAcrossWrites(t *testing.T) {
 	}
 }
 
+func TestFrameSinkKeepsATempDirSplitAcrossWrites(t *testing.T) {
+	sink := &frameSink{}
+	writeInPieces(t, sink, wireFrame(t, frameTemp, []byte("/tmp/script-1")), 3)
+	if sink.temp != "/tmp/script-1" {
+		t.Fatalf("temp = %q, want the whole path written three bytes at a time", sink.temp)
+	}
+}
+
+func TestFrameSinkRefusesASecondTempDir(t *testing.T) {
+	sink := &frameSink{}
+	writeInPieces(t, sink, wireFrame(t, frameTemp, []byte("first")), frameHead)
+	_, err := sink.Write(wireFrame(t, frameTemp, []byte("second")))
+	if !errors.Is(err, errFrame) || sink.temp != "first" {
+		t.Fatalf("temp = %q, err = %v, want the first path kept and %v", sink.temp, err, errFrame)
+	}
+}
+
 func TestFrameSinkRefusesAnUnknownFrameKind(t *testing.T) {
-	_, err := (&frameSink{}).Write(wireFrame(t, frameReply+1, []byte("x")))
+	_, err := (&frameSink{}).Write(wireFrame(t, frameTemp+1, []byte("x")))
 	if !errors.Is(err, errFrame) {
 		t.Fatalf("err = %v, want %v for an unknown frame kind", err, errFrame)
 	}

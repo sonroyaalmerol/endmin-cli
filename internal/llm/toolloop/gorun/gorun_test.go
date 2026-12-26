@@ -214,7 +214,8 @@ fmt.Println(base64.StdEncoding.EncodeToString(header[:4]), len(base64.StdEncodin
 
 func runIn(t *testing.T, dir string, req gorun.Request) process.RunResult {
 	t.Helper()
-	env := append(os.Environ(), "TMPDIR="+t.TempDir())
+	temp := t.TempDir()
+	env := append(os.Environ(), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp)
 	result, err := gorun.Exec(t.Context(), dir, env, req, 30*time.Second, 64<<10)
 	if err != nil {
 		t.Fatal(err)
