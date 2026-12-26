@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"os/exec"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -54,12 +54,28 @@ func TestVirtualFilesServeTheKickoffPaths(t *testing.T) {
 	}
 }
 
-func TestExecRunnerKillsAfterStdioClosed(t *testing.T) {
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("sh not found")
+const (
+	helperEnv       = "__ENDMIN_CODING_HELPER"
+	closeStdioSleep = "close-stdio-sleep"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv(helperEnv) == closeStdioSleep {
+		if err := errors.Join(os.Stdout.Close(), os.Stderr.Close()); err != nil {
+			os.Exit(1)
+		}
+		time.Sleep(5 * time.Second)
+		os.Exit(0)
 	}
+	os.Exit(m.Run())
+}
+
+func TestExecRunnerKillsAfterStdioClosed(t *testing.T) {
+	exe, err := os.Executable()
+	workerMust(t, err)
+	t.Setenv(helperEnv, closeStdioSleep)
 	started := time.Now()
-	res, err := execrun.Runner{}.Run(context.Background(), "sh", []string{"-c", "exec >&- 2>&-; sleep 5"}, adapter.RunOpts{Timeout: 200 * time.Millisecond}, nil)
+	res, err := execrun.Runner{}.Run(context.Background(), exe, nil, adapter.RunOpts{Timeout: 200 * time.Millisecond}, nil)
 	workerMust(t, err)
 	if !res.Killed || res.Code == 0 {
 		t.Fatalf("result = %+v, want killed with nonzero code", res)

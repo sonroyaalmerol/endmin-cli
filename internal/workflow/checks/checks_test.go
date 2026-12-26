@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -52,12 +51,31 @@ not a frame path: nope
 	}
 }
 
-func TestTraceCheckFrames(t *testing.T) {
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("sh is not on PATH")
+const (
+	helperEnv   = "__ENDMIN_CHECKS_HELPER"
+	traceHelper = "trace"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv(helperEnv) == traceHelper {
+		_, panicErr := fmt.Fprint(os.Stderr, "panic: boom\n\tmain.go:7 +0x1\n")
+		_, tracebackErr := fmt.Fprint(os.Stdout, os.Getenv("GOTRACEBACK"))
+		if err := errors.Join(panicErr, tracebackErr); err != nil {
+			os.Exit(2)
+		}
+		os.Exit(1)
 	}
+	os.Exit(m.Run())
+}
+
+func TestTraceCheckFrames(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(helperEnv, traceHelper)
 	dir := t.TempDir()
-	list := []checks.Check{{Name: "trace", Kind: checks.CheckTrace, Argv: []string{"sh", "-c", `printf 'panic: boom\n\tmain.go:7 +0x1\n' >&2; printf '%s' "$GOTRACEBACK"; exit 1`}}}
+	list := []checks.Check{{Name: "trace", Kind: checks.CheckTrace, Argv: []string{exe}}}
 	report := checks.Run(context.Background(), dir, list, checks.Options{})
 	if len(report.Results) != 1 {
 		t.Fatalf("report = %+v", report)
