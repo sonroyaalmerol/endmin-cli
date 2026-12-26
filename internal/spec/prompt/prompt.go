@@ -44,14 +44,14 @@ type part struct {
 }
 
 func (p part) String() string {
-	text := p.content
 	if p.src != nil {
-		var err error
-		if text, err = p.render(); err != nil {
-			panic(err) // the prompt tests render every source
+		text, err := p.render()
+		if err != nil {
+			panic(err)
 		}
+		return text
 	}
-	return strings.TrimSpace(text)
+	return p.content
 }
 
 func (t Text) String() string {
@@ -84,7 +84,7 @@ func (t Text) MarshalJSON() ([]byte, error) {
 
 // Empty says whether the text says nothing.
 func (t Text) Empty() bool {
-	return strings.TrimSpace(t.String()) == ""
+	return t.String() == ""
 }
 
 func (t Text) IsZero() bool { return t.Empty() }
@@ -116,7 +116,7 @@ func Distinct(texts ...Text) Text {
 // memory, skills, what the user said, what a tool found. Harness text never
 // goes through it, since nothing checks it.
 func Content(text string) Text {
-	return Text{[]part{{content: text}}}
+	return Text{[]part{{content: strings.TrimSpace(text)}}}
 }
 
 // Source is a prompt as written, rendered once on first use.
@@ -313,7 +313,7 @@ func (s *Source) execute(data map[string]any) (string, error) {
 	if err := tmpl.Execute(&out, values); err != nil {
 		return "", fmt.Errorf("prompt %s: %w", s.name, err)
 	}
-	return out.String(), nil
+	return strings.TrimSpace(out.String()), nil
 }
 
 var (
