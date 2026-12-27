@@ -186,3 +186,13 @@ func TestReplayOfRecordsFromBeforeRunReportsAddsNoReportSeries(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedCheckLeavesEditsUnverified(t *testing.T) {
+	c := metrics.NewCollector()
+	editFile(c, metrics.ToolOK)
+	c.RecordEvent(runContext(), metrics.HarnessEvent{Kind: metrics.EventCheck, Subject: metrics.CheckFailed})
+	accept(c, spec.OutcomeDone)
+	if got := total(c); got.FreshHandoffs != 0 || got.UnfreshHandoffs != 1 {
+		t.Fatal("failed check marked edits verified")
+	}
+}

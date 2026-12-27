@@ -745,11 +745,13 @@ type callOutcome struct {
 func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.Schema, call llm.ToolCall, rejections *progress.Trail) callOutcome {
 	ctx = edit.With(ctx, l.ledger)
 	started := time.Now()
+	var check checkSlot
 	record := func(status, text string) {
+		verifies := status == metrics.ToolOK && (check.result.PassedCheck() || call.Name == RunProgramToolName && NativeCheck(call.Arguments) && CommandSucceeded(text))
 		l.metrics().RecordToolCall(ctx, metrics.ToolRecord{
 			Name: call.Name, Status: status, Duration: time.Since(started), ResultBytes: int64(len(text)),
 			Provider: l.Model.Provider, Model: l.Model.ID, Skill: SkillOf(call.Name, []byte(call.Arguments)),
-			Input: metrics.InputDigest(call.Arguments), Verifies: Verifies(call.Name, []byte(call.Arguments)),
+			Input: metrics.InputDigest(call.Arguments), Verifies: verifies,
 		})
 	}
 	if call.Name == SubmitToolName {
@@ -771,7 +773,6 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 	if call.Name == RunScriptToolName {
 		ctx = WithScriptHost(ctx, l.scriptHost(index))
 	}
-	var check checkSlot
 	if call.Name == ProjectCheckToolName {
 		ctx = context.WithValue(ctx, checkSlotKey{}, &check)
 	}

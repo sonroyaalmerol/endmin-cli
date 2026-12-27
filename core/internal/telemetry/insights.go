@@ -106,7 +106,7 @@ func (i *Insights) RecordTool(name string, args []byte, failed bool, started tim
 	i.host.Recorder().RecordToolCall(i.MetricsCtx(i.host.DriverContext()), metrics.ToolRecord{
 		Name: name, Status: status, Duration: time.Since(started), ResultBytes: int64(resultBytes),
 		Provider: provider, Model: model, Skill: toolloop.SkillOf(name, args),
-		Input: metrics.InputDigestBytes(args), Verifies: toolloop.Verifies(name, args),
+		Input: metrics.InputDigestBytes(args),
 	})
 }
 
@@ -120,7 +120,7 @@ func (i *Insights) RecordWorkflowEvent(data any) {
 		i.RecordEvent(metrics.EventVerdict, d.Verdict, d.Reason)
 	case coding.CheckFinishedData:
 		subject := metrics.CheckPassed
-		if d.Failed > 0 || d.New > 0 {
+		if d.Passed == 0 || d.Unknown > 0 || d.Failed > 0 || d.New > 0 {
 			subject = metrics.CheckFailed
 		}
 		kind := metrics.EventCheck

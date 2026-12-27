@@ -162,7 +162,9 @@ func (p *unitProgress) noteCheck() {
 func (p *unitProgress) noteEvent(r *HarnessEvent) {
 	switch r.Kind {
 	case EventCheck:
-		p.noteCheck()
+		if r.Subject == CheckPassed {
+			p.noteCheck()
+		}
 	case EventVerdict:
 		p.recovered = p.recovered || r.Subject == string(spec.VerdictRecover)
 	case EventHandoffAccepted:

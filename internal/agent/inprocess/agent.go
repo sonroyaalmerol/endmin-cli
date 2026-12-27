@@ -1323,7 +1323,7 @@ func (s *session) recordToolCall(ctx context.Context, call llm.ToolCall, status 
 		Model:       id,
 		Skill:       toolloop.SkillOf(call.Name, []byte(call.Arguments)),
 		Input:       metrics.InputDigest(call.Arguments),
-		Verifies:    toolloop.Verifies(call.Name, []byte(call.Arguments)),
+		Verifies:    status == metrics.ToolOK && call.Name == toolloop.RunProgramToolName && toolloop.NativeCheck(call.Arguments) && toolloop.CommandSucceeded(text),
 	})
 }
 

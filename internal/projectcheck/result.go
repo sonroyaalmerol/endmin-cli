@@ -45,7 +45,10 @@ type Result struct {
 }
 
 func (r *Result) Verifies(root string, generation int) bool {
-	return r != nil && r.Status == StatusPassed && r.Complete && r.Kind != KindFmt && !r.Focused && r.Root == root && r.Generation == generation
+	return r.PassedCheck() && r.Root == root && r.Generation == generation
+}
+func (r *Result) PassedCheck() bool {
+	return r != nil && r.Status == StatusPassed && r.Complete && r.Kind != KindFmt && !r.Focused
 }
 
 const (

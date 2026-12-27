@@ -1476,18 +1476,6 @@ const ReadSkillName = "read_skill"
 // ReadSkillArgs is shared by the tool and metrics so both accept the same fields.
 type ReadSkillArgs struct{ Name, Path string }
 
-func Verifies(tool string, args []byte) bool {
-	if tool != ProjectCheckToolName {
-		return false
-	}
-	var in projectcheck.Request
-	if DecodeArgs(args, &in) != nil {
-		return false
-	}
-	kind := cmp.Or(in.Kind, in.Action)
-	return kind != "list" && kind != "prepare"
-}
-
 // SkillOf is the skill a read_skill call reads, empty for any other call.
 func SkillOf(tool string, args []byte) string {
 	if tool != ReadSkillName {

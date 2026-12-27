@@ -6,14 +6,14 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 )
 
-func TestOnlyACheckThatRunsSomethingVerifies(t *testing.T) {
-	for args, want := range map[string]bool{`{"kind":"test"}`: true, `{"kind":"list"}`: false, `{"kind":"prepare","runner":"go"}`: false} {
-		if got := Verifies(ProjectCheckToolName, []byte(args)); got != want {
-			t.Errorf("Verifies(%s) = %v, want %v because only a run check says anything about the edits", args, got, want)
-		}
+func TestNativeVerificationNeedsACheckAndASuccessfulResult(t *testing.T) {
+	if !NativeCheck(`{"argv":["go","test","./..."]}`) || NativeCheck(`{"argv":["go","test","-list","."]}`) {
+		t.Fatal("expected only the test run to count")
+	}
+	if !CommandSucceeded("ok\nexit code: 0") || CommandSucceeded("exit code: 1") || CommandSucceeded("ok  example.org/p 0.01s [no tests to run]\nexit code: 0") {
+		t.Fatal("expected only the passing run to count")
 	}
 }
-
 func TestRunReportsClassifyTheToolLoopsOwnToolNames(t *testing.T) {
 	want := map[string]string{
 		ReadToolName:         metrics.ClassRead,
