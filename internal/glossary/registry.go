@@ -2,6 +2,8 @@ package glossary
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -75,6 +77,24 @@ func Load(root string) (*Glossary, error) {
 		return nil, fmt.Errorf("%s: %w", File, err)
 	}
 	return g, g.check()
+}
+
+func Hash(root string) (string, error) {
+	if _, err := os.Stat(filepath.Join(root, File)); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	g, err := Load(root)
+	if err != nil {
+		return "", err
+	}
+	raw, err := g.Bytes()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // Bytes is the glossary as its file holds it.
