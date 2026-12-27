@@ -27,8 +27,8 @@ func BenchmarkRunInventory(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		ids, err := s.ListRuns()
-		if err != nil || len(ids) != 128 {
-			b.Fatal(len(ids), err)
+		if err != nil || len(ids) != 128 || ids[0] != "run-000000" || ids[127] != "run-000127" {
+			b.Fatal(ids, err)
 		}
 	}
 }

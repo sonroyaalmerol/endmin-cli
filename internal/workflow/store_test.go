@@ -19,6 +19,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
+var NamesUnder = (*VFS).namesUnder
+
 func TestGuardrails_Kickoff(t *testing.T) {
 	agentDir := t.TempDir()
 	store := New(agentDir, testContracts(t))

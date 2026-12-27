@@ -276,27 +276,44 @@ func (s *Store) read(ctx context.Context, view func(context.Context, func(*sql.T
 }
 
 func (s *Store) Diff(ctx context.Context, uri URI, fromRev, toRev int64) (string, error) {
-	blobs := map[plumbing.Hash][]byte{}
-	side := func(rev int64) (map[string]git.Blob, error) {
-		document, err := s.Read(ctx, uri, rev)
-		if err != nil {
-			return nil, err
-		}
-		hash := plumbing.ComputeHash(plumbing.BlobObject, document.Content)
-		blobs[hash] = document.Content
-		return map[string]git.Blob{uri.path(): {Hash: hash, Mode: filemode.Regular}}, nil
-	}
-	var from map[string]git.Blob
+	var from *Document
 	if fromRev != 0 {
-		var err error
-		if from, err = side(fromRev); err != nil {
+		document, err := s.Read(ctx, uri, fromRev)
+		if err != nil {
 			return "", err
 		}
+		from = &document
 	}
-	to, err := side(toRev)
+	to, err := s.Read(ctx, uri, toRev)
 	if err != nil {
 		return "", err
 	}
-	text, _, err := git.Patch(from, to, func(blob git.Blob) ([]byte, error) { return blobs[blob.Hash], nil }, "a/", "b/")
+	return patch(from, to)
+}
+
+func (s *Store) DiffAcross(ctx context.Context, fromURI URI, fromRev int64, toURI URI, toRev int64) (string, error) {
+	from, err := s.Read(ctx, fromURI, fromRev)
+	if err != nil {
+		return "", err
+	}
+	to, err := s.Read(ctx, toURI, toRev)
+	if err != nil {
+		return "", err
+	}
+	return patch(&from, to)
+}
+
+func patch(from *Document, to Document) (string, error) {
+	blobs := map[plumbing.Hash][]byte{}
+	side := func(content []byte) map[string]git.Blob {
+		hash := plumbing.ComputeHash(plumbing.BlobObject, content)
+		blobs[hash] = content
+		return map[string]git.Blob{to.URI.path(): {Hash: hash, Mode: filemode.Regular}}
+	}
+	var before map[string]git.Blob
+	if from != nil {
+		before = side(from.Content)
+	}
+	text, _, err := git.Patch(before, side(to.Content), func(blob git.Blob) ([]byte, error) { return blobs[blob.Hash], nil }, "a/", "b/")
 	return text, err
 }

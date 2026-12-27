@@ -645,6 +645,13 @@ func (s Store) stageNotes(id string) ([]string, error) {
 	return out, nil
 }
 
+func (s Store) Artifacts() *artifact.Store {
+	if s.handle == nil {
+		return nil
+	}
+	return s.handle.engine.Artifacts
+}
+
 func (s Store) ReadHandoff(id string, stage int) (string, string, error) {
 	target := s.ArtifactPath(id, stage)
 	info, err := s.Stat(target)

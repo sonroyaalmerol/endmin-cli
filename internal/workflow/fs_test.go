@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -347,6 +348,43 @@ func TestConcurrentWriters(t *testing.T) {
 	}
 	if len(data) != 200 {
 		t.Fatalf("appended length = %d, want 200", len(data))
+	}
+}
+
+func namesUnderFiles(t *testing.T, dir string, files ...string) []string {
+	t.Helper()
+	fsys := newFS(t, openStore(t), t.TempDir(), nil, nil)
+	for _, name := range files {
+		mustWrite(t, fsys, name, "x")
+	}
+	names, err := workflow.NamesUnder(fsys, dir)
+	if err != nil {
+		t.Fatalf("names under %q: %v", dir, err)
+	}
+	return names
+}
+
+func TestNamesUnderTheRootAreTheTopLevelNames(t *testing.T) {
+	got := namesUnderFiles(t, "", "runs/run-1/a", "runs/run-2/a", "notes.md", "\u00e9/x")
+	want := []string{"notes.md", "runs", "\u00e9"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("names = %q, want %q: each top level name once", got, want)
+	}
+}
+
+func TestNamesUnderADirectoryAreItsChildrenOnceEachInByteOrder(t *testing.T) {
+	got := namesUnderFiles(t, "runs",
+		"runs/run-10", "runs/run-1/b", "runs/run-1/a", "runs/run-1.txt", "runs/run-1-extra", "runs/run-1",
+		"runs/run-0/deep/er/file", "runs-old/x", "runs.md", "runs0", "run")
+	want := []string{"run-0", "run-1", "run-1-extra", "run-1.txt", "run-10"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("names = %q, want %q: a file, its subtree and its ASCII neighbors, and no sibling of the directory", got, want)
+	}
+}
+
+func TestNamesUnderAMissingDirectoryAreNone(t *testing.T) {
+	if got := namesUnderFiles(t, "absent", "runs/run-1/a"); len(got) != 0 {
+		t.Fatalf("names = %q, want none for a directory with no files", got)
 	}
 }
 

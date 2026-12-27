@@ -33,8 +33,9 @@ const (
 	selectFile  = `SELECT content, mode, mod_time FROM vfs_files WHERE path = ?`
 	countFile   = `SELECT COUNT(*) FROM vfs_files WHERE path = ?`
 	selectUnder = `SELECT path, mode, mod_time, size FROM vfs_files WHERE path >= ? AND path < ? ORDER BY path`
-	selectFirst = `SELECT DISTINCT substr(rest, 1, instr(rest || '/', '/') - 1) FROM
-		(SELECT substr(path, ?) AS rest FROM vfs_files WHERE path >= ? AND path < ?) ORDER BY 1`
+	selectFirst = `SELECT COALESCE(group_concat(name, '/'), '') FROM
+		(SELECT DISTINCT substr(rest, 1, instr(rest || '/', '/') - 1) AS name FROM
+		(SELECT substr(path, ?) AS rest FROM vfs_files WHERE path >= ? AND path < ?))`
 	upsertFile = `INSERT OR REPLACE INTO vfs_files (path, content, mode, mod_time, size) VALUES (?, ?, ?, ?, ?)`
 	deleteFile = `DELETE FROM vfs_files WHERE path = ?`
 )
@@ -252,6 +253,12 @@ func (f *VFS) Remove(name string) error {
 	return nil
 }
 
+func HandoffURI(runID string, stage StageSpec) artifact.URI {
+	return artifact.URI{Scope: handoffScope, RunID: runID, Stage: stage.Name, Name: strings.TrimSuffix(stage.Artifact, handoffExt)}
+}
+
+func IsHandoffURI(uri artifact.URI) bool { return uri.Scope == handoffScope }
+
 func handoffURI(key string) (artifact.URI, bool) {
 	rest, ok := strings.CutPrefix(key, runsDir+"/")
 	if !ok {
@@ -263,7 +270,7 @@ func handoffURI(key string) (artifact.URI, bool) {
 	}
 	for _, stage := range Stages {
 		if tail == path.Join(stage.Folder, stageOutputDir, stage.Artifact) {
-			return artifact.URI{Scope: handoffScope, RunID: id, Stage: stage.Name, Name: strings.TrimSuffix(stage.Artifact, handoffExt)}, true
+			return HandoffURI(id, stage), true
 		}
 	}
 	return artifact.URI{}, false
@@ -361,24 +368,18 @@ func boundsUnder(dir string) (from, to string) {
 	return dir + "/", dir + string('/'+1)
 }
 
-func (f *VFS) namesUnder(dir string) (names []string, err error) {
+func (f *VFS) namesUnder(dir string) ([]string, error) {
 	from, to := boundsUnder(dir)
-	err = f.db.View(tier1.RootContext{}, func(tx *sql.Tx) (err error) {
-		rows, err := tx.QueryContext(tier1.RootContext{}, selectFirst, len(from)+1, from, to)
-		if err != nil {
-			return err
-		}
-		defer func() { err = errors.Join(err, rows.Close()) }()
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				return err
-			}
-			names = append(names, name)
-		}
-		return rows.Err()
+	var joined string
+	err := f.db.View(tier1.RootContext{}, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(tier1.RootContext{}, selectFirst, len(from)+1, from, to).Scan(&joined)
 	})
-	return names, err
+	if err != nil || joined == "" {
+		return nil, err
+	}
+	names := strings.Split(joined, "/")
+	slices.Sort(names)
+	return names, nil
 }
 
 func rowsUnder(tx *sql.Tx, dir string) (out []vfsRow, err error) {
