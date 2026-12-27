@@ -283,6 +283,11 @@ func TestStagePolicyMatrix(t *testing.T) {
 func inRun(t *testing.T, h *Host, stage int) {
 	t.Helper()
 	store := workflow.New(h.opts.AgentDir, coding.Contracts())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := store.SaveState("run-AbCdEf", workflow.State{Stage: stage, SessionID: h.SessionID()}); err != nil {
 		t.Fatal(err)
 	}

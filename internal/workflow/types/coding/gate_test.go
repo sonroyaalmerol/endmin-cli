@@ -19,8 +19,18 @@ func TestWorkersGetTheSessionsGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = driver.Close() })
-	if got := driver.(*Engine).discover.deps.client().Gate; got != hideValue {
+	engine := driver.(*Engine)
+	closeAtCleanup(t, engine)
+	if got := engine.discover.deps.client().Gate; got != hideValue {
 		t.Fatalf("the workers' model client has gate %v", got)
 	}
+}
+
+func closeAtCleanup(t *testing.T, engine *Engine) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := engine.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 }

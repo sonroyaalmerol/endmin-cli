@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 
@@ -517,19 +518,19 @@ func lent(deps adapter.Deps) adapter.Tool {
 		if runner == nil {
 			runner = execrun.Runner{Env: deps.Env}
 		}
-		impl := NewImplementWorker(Deps{
+		skips := failover.NewLedger(nil)
+		workerDeps := Deps{
 			Host: deps.Host, Runner: runner, Doer: deps.Doer, Registry: deps.Registry, Memory: deps.Memory,
-			Store:   workflow.New(deps.AgentDir, Contracts()),
 			Monitor: worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name),
 			Config: WorkerConfig{
 				Models: deps.Models, Secrets: deps.Secrets, ToModel: deps.ToModel, AgentLoop: deps.AgentLoop,
 				Watch: deps.Watch, Env: deps.Env, Registry: deps.Registry, Memory: deps.Memory, Ask: asker(deps.Host),
 				Metrics: deps.Metrics, TracerProvider: deps.TracerProvider,
 			},
-		})
+		}.withDefaults()
 		return adapter.Tool{
 			Spec: lentSpec,
-			Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
+			Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (result adapter.ToolResult, err error) {
 				var args struct {
 					Task string `json:"task"`
 				}
@@ -543,6 +544,14 @@ func lent(deps adapter.Deps) adapter.Tool {
 						prompt += "\n\n" + advice
 					}
 				}
+				callDeps := workerDeps
+				callDeps.Store, err = workflow.Open(deps.AgentDir, Contracts())
+				if err != nil {
+					return adapter.ToolResult{}, err
+				}
+				defer base.JoinErr(&err, callDeps.Store.Close)
+				impl := NewImplementWorker(callDeps)
+				impl.ledger = skips
 				return impl.pass(ctx, passInput{cwd: cwd, prompt: prompt, brief: args.Task}, adapter.Update(update))
 			},
 		}

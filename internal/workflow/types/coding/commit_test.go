@@ -38,6 +38,7 @@ func inRepository(t *testing.T) (*Engine, spec.Marker, func(name, text string)) 
 	env := append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
 	runner := execrun.Runner{Env: env}
 	e := New(host, runner, nil, Config{AgentDir: agent, Env: env})
+	closeAtCleanup(t, e)
 	id, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: cwd, Task: "add a cache"})
 	if err != nil {
 		t.Fatal(err)

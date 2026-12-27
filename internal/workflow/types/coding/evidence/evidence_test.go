@@ -80,6 +80,11 @@ func TestFailureOutputPrefersStderrThenStdoutThenTheError(t *testing.T) {
 
 func TestLatestChecksReadsTheNewestCheckRecordOfTheRun(t *testing.T) {
 	store := workflow.New(t.TempDir(), fstest.MapFS{})
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	r := New(Config{Store: store})
 	const run = "run-1"
 	dir := r.evidenceDir(run)

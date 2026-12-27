@@ -47,6 +47,7 @@ func inExecute(t *testing.T, strike Striker) (*Engine, spec.Marker) {
 	testkit.Git(t, cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first")
 	host := testkit.NewFakePorts(agent, cwd)
 	e := New(host, execrun.Runner{}, nil, Config{AgentDir: agent, Strike: strike})
+	closeAtCleanup(t, e)
 	id, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: "speed it up"})
 	if err != nil {
 		t.Fatal(err)

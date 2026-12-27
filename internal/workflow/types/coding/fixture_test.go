@@ -90,7 +90,7 @@ func newEnvWith(t *testing.T, models spec.ModelConfig, contracts bool) *env {
 		ctx:         context.Background(),
 		agentDir:    agentDir,
 		project:     project,
-		store:       workflow.New(agentDir, coding.Contracts()),
+		store:       openTestStore(t, agentDir),
 		agyResponse: "No actionable findings.",
 	}
 	e.startLLMServer()
@@ -117,12 +117,34 @@ func newEnvWith(t *testing.T, models spec.ModelConfig, contracts bool) *env {
 		}
 	})
 	e.memory = mem
-	e.engine = coding.New(e.fake, e.runner, llm.DefaultDoer(), coding.Config{AgentDir: agentDir, AgentLoop: agentLoop(e.runner), Models: e.withLLM(models).Now, Memory: mem, Events: e.captureEvent, Finish: func(f adapter.Finished) {
+	e.engine = newTestEngine(t, e.fake, e.runner, llm.DefaultDoer(), coding.Config{AgentDir: agentDir, AgentLoop: agentLoop(e.runner), Models: e.withLLM(models).Now, Memory: mem, Events: e.captureEvent, Finish: func(f adapter.Finished) {
 		e.mu.Lock()
 		e.finished = append(e.finished, f)
 		e.mu.Unlock()
 	}})
 	return e
+}
+
+func openTestStore(t *testing.T, agentDir string) workflow.Store {
+	t.Helper()
+	store := workflow.New(agentDir, coding.Contracts())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return store
+}
+
+func newTestEngine(t *testing.T, host spec.Host, runner adapter.Runner, doer llm.Doer, cfg coding.Config) *coding.Engine {
+	t.Helper()
+	engine := coding.New(host, runner, doer, cfg)
+	t.Cleanup(func() {
+		if err := engine.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return engine
 }
 
 func testPiInventory() []spec.ModelRef {
@@ -673,7 +695,7 @@ func (e *workerEnv) deps(models spec.ModelConfig) coding.Deps {
 		Runner:  e.runner,
 		Agy:     catalog,
 		Doer:    llm.DefaultDoer(),
-		Store:   workflow.New(e.agentDir, coding.Contracts()),
+		Store:   openTestStore(e.t, e.agentDir),
 		Monitor: e.monitor,
 		Config:  coding.WorkerConfig{Models: models.Now, AgentLoop: agentLoop(e.runner)},
 	}
@@ -814,7 +836,7 @@ func (e *workerEnv) resetPrompts() {
 
 func (e *workerEnv) stagedRun(state bool) string {
 	t := e.t
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(t, e.agentDir)
 	run := store.RunDir(runID)
 	workerMust(t, store.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.repo), 0o600))
 	if state {

@@ -1582,7 +1582,7 @@ func pendingReviewEnvWithSetting(t *testing.T, setting func(string) string) (*en
 	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.3-flash"}
 	e := newEnvWithModels(t, cfg)
 	if setting != nil {
-		e.engine = coding.New(e.fake, e.runner, llm.DefaultDoer(), coding.Config{
+		e.engine = newTestEngine(e.t, e.fake, e.runner, llm.DefaultDoer(), coding.Config{
 			AgentDir:  e.agentDir,
 			AgentLoop: agentLoop(e.runner),
 			Models:    e.withLLM(cfg).Now,

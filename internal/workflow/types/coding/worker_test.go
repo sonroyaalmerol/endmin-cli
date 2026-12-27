@@ -411,7 +411,7 @@ func TestReviewerEmitsStageSpan(t *testing.T) {
 
 func TestImplementWorker(t *testing.T) {
 	e := workerNewEnv(t)
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	ctx := context.Background()
 	run := store.RunDir("run-impl1")
 	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
@@ -464,7 +464,7 @@ func TestImplementWorker(t *testing.T) {
 
 func prepareImplementRun(e *workerEnv, id string) string {
 	e.t.Helper()
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	run := store.RunDir(id)
 	writeRun(e.t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
 	writeRun(e.t, store, filepath.Join(run, "task.md"), "Fix retry\n")
@@ -538,7 +538,7 @@ func TestImplementWorkerMissingFiles(t *testing.T) {
 	ctx := context.Background()
 	_, err := e.impl.Execute(ctx, coding.ImplementParams{Prompt: "x", RunID: "run-none1"}, nil)
 	expectResultError(t, adapter.ToolResult{}, err, "file does not exist")
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	writeRun(t, store, filepath.Join(store.RunDir("run-none1"), "cwd.txt"), e.repo)
 	_, err = e.impl.Execute(ctx, coding.ImplementParams{Prompt: "x", RunID: "run-none1"}, nil)
 	expectResultError(t, adapter.ToolResult{}, err, "file does not exist")
@@ -808,7 +808,7 @@ func TestDiscoverPathsLinesAreCheckedAgainstWhatTheScoutRead(t *testing.T) {
 func TestReviewFindingsValueRendersCitedFindingsInResultAndArtifact(t *testing.T) {
 	e := workerNewEnv(t)
 	run := e.stagedRun(true)
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	e.set(func() {
 		e.failedReview = true
 		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\nfix the retry.\n"
@@ -1125,7 +1125,7 @@ func (e *env) classifyWith(classifier coding.ScopeJudge, sink *eventSink) {
 	if sink != nil {
 		cfg.Events = sink.record
 	}
-	e.engine = coding.New(e.fake, e.runner, llm.DefaultDoer(), cfg)
+	e.engine = newTestEngine(e.t, e.fake, e.runner, llm.DefaultDoer(), cfg)
 }
 
 func TestVerdictReviseReopensTheStageWithTheReason(t *testing.T) {
@@ -1349,7 +1349,7 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 	e := workerNewEnv(t)
 	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{spec.Implementer: {"zai/glm-5.4", "antigravity/gemini-4-carbon-medium"}}}
 	e.useModels(cfg)
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	run := store.RunDir("run-cstm1")
 	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
 	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
@@ -1398,7 +1398,7 @@ func TestImplementWorkerMarksAPassWithNoModel(t *testing.T) {
 	e := workerNewEnv(t)
 	e.useModels(spec.ModelConfig{Roles: map[spec.Role][]string{spec.Implementer: {"zai/glm-5.4"}}})
 	e.t.Setenv(spec.APIKeyEnvName("zai"), "")
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	run := store.RunDir("run-nomdl")
 	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
 	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
@@ -1471,7 +1471,7 @@ func TestARuleExplainedInTheDeviationsValueIsAccepted(t *testing.T) {
 	if done.IsError {
 		t.Fatalf("done = %+v, want the implementation accepted", done)
 	}
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	report, err := store.ReadFile(filepath.Join(store.StageOutput("run-rules2", 3), "implement.md"))
 	workerMust(t, err)
 	if !strings.Contains(string(report), "## Deviations\n- retry_rules.go: the placeholder TODO stays until the retry is released") {
@@ -1522,7 +1522,7 @@ func TestAnAgyReviewerReadsItsDiffWholeFromAFile(t *testing.T) {
 	params := coding.DiscoverParams{Prompt: "Verify it", Stage: "review", RunID: runID, Verify: &coding.VerifyInput{Handoff: "handoff", Diff: diff}}
 	_, err := e.discover.Execute(context.Background(), params, nil)
 	workerMust(t, err)
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	path := filepath.Join(store.RunDir(runID), "review-diff.patch")
 	saved, err := store.ReadFile(path)
 	workerMust(t, err)
@@ -1570,7 +1570,7 @@ func TestReviewerCanReadBothFilesNamedInItsPrompt(t *testing.T) {
 	cfg := testkit.TestPrefs()
 	cfg.Roles[spec.Reviewer] = []string{"zai/glm-5.4"}
 	e.discover = coding.NewDiscoverWorker(e.deps(cfg))
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	e.llmScript = func(index int, req map[string]any) string {
 		switch index {
 		case 0, 1:

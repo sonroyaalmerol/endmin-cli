@@ -216,7 +216,7 @@ func TestDescribeDefaultGolden(t *testing.T) {
 	must(t, err)
 	cases := map[string]adapter.Description{
 		"package func with a zero config": coding.Describe(spec.ModelConfig{}),
-		"engine with a zero config":       coding.New(newEnv(t).fake, nil, nil, coding.Config{}).Describe(),
+		"engine with a zero config":       newTestEngine(t, newEnv(t).fake, nil, nil, coding.Config{}).Describe(),
 	}
 	for name, desc := range cases {
 		if got := encodeDescription(t, desc); !bytes.Equal(got, want) {
@@ -278,7 +278,7 @@ func TestDesignGrepSearchReadsProjectAndExternalPaths(t *testing.T) {
 }
 
 func TestGuardrails_WriteWorkerArtifact(t *testing.T) {
-	store := workflow.New(t.TempDir(), coding.Contracts())
+	store := openTestStore(t, t.TempDir())
 	output := filepath.Join(store.Workspace(), "runs", "run-abc123", "01_research", "output")
 	firstPass, err := coding.WriteWorkerArtifact(store, output, "scout", "Initial findings\n")
 	workerMust(t, err)
@@ -428,7 +428,7 @@ func TestGuardrails_ExecStream(t *testing.T) {
 func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	e := workerNewEnv(t)
 	run := e.stagedRun(true)
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	ctx := context.Background()
 	e.set(func() {
 		e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nSee retry.go:4 and retry.go:40.\n"
@@ -658,7 +658,7 @@ func TestDiscoverWorkerKilledAndFailed(t *testing.T) {
 
 func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	e := workerNewEnv(t)
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	ctx := context.Background()
 	e.stagedRun(false)
 	e.runner.Reset()
@@ -668,10 +668,10 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	expectResultError(t, adapter.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
 	_, err = e.discover.Execute(ctx, unmanaged, nil)
 	expectResultError(t, adapter.ToolResult{}, err, "cwd.txt")
-	writeRun(t, workflow.New(e.agentDir, coding.Contracts()), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "cwd.txt"), e.repo)
+	writeRun(t, openTestStore(e.t, e.agentDir), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "cwd.txt"), e.repo)
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
 	expectResultError(t, adapter.ToolResult{}, err, "change.md")
-	writeRun(t, workflow.New(e.agentDir, coding.Contracts()), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("a", 4096))
+	writeRun(t, openTestStore(e.t, e.agentDir), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("a", 4096))
 	_, err = e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
 	expectResultError(t, adapter.ToolResult{}, err, "explicit repository-relative")
 	e.runner.Reset()
@@ -752,7 +752,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 func TestDiscoverWorkerSavesALongReviewWhole(t *testing.T) {
 	e := workerNewEnv(t)
 	e.stagedRun(true)
-	store := workflow.New(e.agentDir, coding.Contracts())
+	store := openTestStore(e.t, e.agentDir)
 	e.set(func() {
 		e.agyResponse = strings.Repeat("finding\n", 1000)
 	})
@@ -855,7 +855,7 @@ func (e *env) scopeTurnEnv(turn coding.ScopeTurn, mode string, every int) {
 	e.t.Helper()
 	models := e.withLLM(testkit.TestPrefs())
 	models.Scope = &spec.ScopeConfig{Mode: mode, EveryTurns: every}
-	e.engine = coding.New(e.fake, e.runner, llm.DefaultDoer(), coding.Config{
+	e.engine = newTestEngine(e.t, e.fake, e.runner, llm.DefaultDoer(), coding.Config{
 		AgentDir:  e.agentDir,
 		Models:    models.Now,
 		ScopeTurn: turn,
@@ -1184,7 +1184,7 @@ func TestScopeTurnWarnsOncePerDriftAndJudgesEachCallOnce(t *testing.T) {
 // reviewInputs are the handoff and diff the last harness review was given.
 func reviewInputs(t *testing.T, agentDir, runID string) (handoff, diff string) {
 	t.Helper()
-	store := workflow.New(agentDir, coding.Contracts())
+	store := openTestStore(t, agentDir)
 	read := func(name string) string {
 		data, err := store.ReadFile(filepath.Join(store.RunDir(runID), name))
 		if err != nil {
@@ -1197,7 +1197,7 @@ func reviewInputs(t *testing.T, agentDir, runID string) (handoff, diff string) {
 
 func savedReviewDiff(t *testing.T, agentDir, runID string) string {
 	t.Helper()
-	store := workflow.New(agentDir, coding.Contracts())
+	store := openTestStore(t, agentDir)
 	data, err := store.ReadFile(filepath.Join(store.RunDir(runID), "review-diff.patch"))
 	if err != nil {
 		t.Fatal(err)
