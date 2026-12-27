@@ -1,8 +1,10 @@
 package projectcheck
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -20,6 +22,43 @@ func List(root string) string {
 	return strings.Join(lines, "\n")
 }
 
+const (
+	checkForRunner = "check for runner"
+	selectARunner  = "select a runner"
+	needsGoRunner  = "require the Go runner"
+	noNameFilter   = "has no portable name filter"
+)
+
+var errNeedsGoRunner = errors.New("packages and race " + needsGoRunner)
+
+func IsWrongRunner(message string) bool {
+	return slices.ContainsFunc([]string{checkForRunner, selectARunner, needsGoRunner, noNameFilter}, func(refusal string) bool {
+		return strings.Contains(message, refusal)
+	})
+}
+
+type Scope string
+
+const (
+	ScopeImpacted         Scope = "impacted"
+	ScopePreviouslyFailed Scope = "previously_failed"
+	ScopeChangedPackages  Scope = "changed_packages"
+)
+
+var scopes = []Scope{ScopeImpacted, ScopePreviouslyFailed, ScopeChangedPackages}
+
+type Selection struct {
+	Packages []string
+	Run      string
+	Fallback string
+}
+
+func (s Selection) Narrows() bool {
+	return len(s.Packages) > 0 || s.Run != ""
+}
+
+type Selector func(ctx context.Context, req Request) (Selection, error)
+
 // Request describes a native check without accepting executable names or flags.
 type Request struct {
 	Runner    string   `json:"runner,omitempty"`
@@ -31,6 +70,44 @@ type Request struct {
 	// Action stands in for kind: git_inspect names its mode action, and
 	// models carry that name over.
 	Action string `json:"action,omitempty"`
+	Scope  Scope  `json:"scope,omitempty"`
+}
+
+func (args Request) Select(ctx context.Context, root string, selector Selector) ([]string, Selection, error) {
+	argv, err := args.Argv(root)
+	if err != nil || args.Scope == "" {
+		return argv, Selection{}, err
+	}
+	if !slices.Contains(scopes, args.Scope) {
+		return nil, Selection{}, fmt.Errorf("unknown scope %q: use one of %v", args.Scope, scopes)
+	}
+	if len(args.Packages) > 0 || args.Run != "" {
+		return nil, Selection{}, errors.New("scope selects the packages and tests: omit packages and run")
+	}
+	var selection Selection
+	switch {
+	case !takesGoPackages(argv):
+		selection.Fallback = "scope narrows Go checks only"
+	case selector == nil:
+		selection.Fallback = "this session has no impact analysis"
+	default:
+		if selection, err = selector(ctx, args); err != nil {
+			if ctx.Err() != nil {
+				return nil, Selection{}, ctx.Err()
+			}
+			selection = Selection{Fallback: "the selection failed: " + err.Error()}
+		}
+	}
+	if !selection.Narrows() && selection.Fallback == "" {
+		selection.Fallback = "the selection named no target"
+	}
+	args.Packages, args.Run = selection.Packages, selection.Run
+	argv, err = args.Argv(root)
+	return argv, selection, err
+}
+
+func takesGoPackages(argv []string) bool {
+	return argv[0] == "go" || argv[0] == "gofmt" || argv[0] == GolangciLint
 }
 
 // Argv selects one check without evaluating model-supplied shell text.
@@ -49,7 +126,7 @@ func (args Request) Argv(root string) ([]string, error) {
 		return args.goArgv(root)
 	}
 	if runner != "" && (args.Race || len(args.Packages) > 0) {
-		return nil, errors.New("packages and race require the Go runner")
+		return nil, errNeedsGoRunner
 	}
 	if runner == "node" && kind == "test" {
 		argv := []string{"node", "--test"}
@@ -69,7 +146,7 @@ func (args Request) Argv(root string) ([]string, error) {
 			continue
 		}
 		if selected != nil {
-			return nil, fmt.Errorf("multiple %s checks, select a runner:\n%s", kind, List(root))
+			return nil, fmt.Errorf("multiple %s checks, "+selectARunner+":\n%s", kind, List(root))
 		}
 		selected = cmd.Argv
 	}
@@ -77,13 +154,13 @@ func (args Request) Argv(root string) ([]string, error) {
 		selected = []string{"pytest"}
 	}
 	if selected == nil {
-		return nil, fmt.Errorf("no matching %s check for runner %q. %s", kind, runner, List(root))
+		return nil, fmt.Errorf("no matching %s "+checkForRunner+" %q. %s", kind, runner, List(root))
 	}
 	if selected[0] == "go" {
 		return args.goArgv(root)
 	}
 	if args.Race || len(args.Packages) > 0 {
-		return nil, errors.New("packages and race require the Go runner")
+		return nil, errNeedsGoRunner
 	}
 	if run == "" {
 		return selected, nil
@@ -97,7 +174,7 @@ func (args Request) Argv(root string) ([]string, error) {
 		}
 		return append(selected, run), nil
 	default:
-		return nil, fmt.Errorf("%s has no portable name filter. Omit run for the full suite or use the project's focused command", selected[0])
+		return nil, fmt.Errorf("%s "+noNameFilter+". Omit run for the full suite or use the project's focused command", selected[0])
 	}
 }
 
