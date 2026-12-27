@@ -98,7 +98,7 @@ func Build(ctx context.Context, root string, opts Options) (*Graph, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("codegraph: %s is not a directory", abs)
 	}
-	sig := worktreeSignature(ctx, abs, opts.Env)
+	sig := Revision(ctx, abs, opts.Env, graphInput)
 	key := cacheKey(abs, opts)
 	if graph := cachedGraph(key, sig); graph != nil {
 		return graph, nil

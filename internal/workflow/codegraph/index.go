@@ -51,6 +51,22 @@ func cachedGraph(key, sig string) *Graph {
 	return nil
 }
 
+func Cached(root string, opts Options) *Graph {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil
+	}
+	key := cacheKey(abs, opts)
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	for _, entry := range cacheLRU {
+		if entry.key == key {
+			return entry.graph
+		}
+	}
+	return nil
+}
+
 func storeGraph(key, sig string, graph *Graph) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
@@ -67,13 +83,15 @@ func storeGraph(key, sig string, graph *Graph) {
 	}
 }
 
-// worktreeSignature fingerprints the files a graph build would read, so a stale
-// cache entry is dropped instead of answering from an older tree.
-func worktreeSignature(ctx context.Context, root string, env []string) string {
+func Revision(ctx context.Context, root string, env []string, counts func(name string) bool) string {
 	g := git.Open(root, git.WithEnv(env))
 	head, err := g.Head(ctx)
 	if err != nil {
-		return "walk:" + walkSignature(root)
+		return "walk:" + walkSignature(root, counts)
+	}
+	top, err := g.Toplevel(ctx)
+	if err != nil {
+		return "walk:" + walkSignature(root, counts)
 	}
 	entries, err := g.Status(ctx)
 	if err != nil {
@@ -87,7 +105,7 @@ func worktreeSignature(ctx context.Context, root string, env []string) string {
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		abs := filepath.Join(root, path)
+		abs := filepath.Join(top, path)
 		info, err := os.Stat(abs)
 		if err != nil {
 			continue
@@ -98,7 +116,7 @@ func worktreeSignature(ctx context.Context, root string, env []string) string {
 	return head + ":" + hex.EncodeToString(sum[:])
 }
 
-func walkSignature(root string) string {
+func walkSignature(root string, counts func(name string) bool) string {
 	var fingerprint []byte
 	count := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -111,7 +129,7 @@ func walkSignature(root string) string {
 			}
 			return nil
 		}
-		if !graphInput(entry.Name()) {
+		if !counts(entry.Name()) {
 			return nil
 		}
 		info, infoErr := entry.Info()
