@@ -22,11 +22,9 @@ const (
 
 func (s Session) handoff(ctx context.Context, params json.RawMessage) (string, error) {
 	var asked struct {
-		RunID   string `json:"run_id"`
-		Stage   string `json:"stage"`
-		Heading string `json:"heading"`
-		Offset  int    `json:"offset"`
-		Limit   int    `json:"limit"`
+		RunID string `json:"run_id"`
+		Stage string `json:"stage"`
+		selection
 	}
 	if err := toolkit.Decode(params, &asked); err != nil {
 		return "", err
@@ -45,7 +43,7 @@ func (s Session) handoff(ctx context.Context, params json.RawMessage) (string, e
 		return "", fmt.Errorf(ErrRunID, runID)
 	}
 	read := func(stage int) (string, error) {
-		return s.show(ctx, s.Handoffs, workflow.HandoffURI(runID, workflow.Stages[stage]), view{heading: asked.Heading, offset: asked.Offset, limit: asked.Limit, outline: true})
+		return s.show(ctx, s.Handoffs, workflow.HandoffURI(runID, workflow.Stages[stage]), view{selection: asked.selection, withOutline: true})
 	}
 	name := strings.ToLower(strings.TrimSpace(asked.Stage))
 	if name != "" {

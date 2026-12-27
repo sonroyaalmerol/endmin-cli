@@ -40,11 +40,13 @@ type ruleValue struct {
 	Category string   `json:"category"`
 	Content  string   `json:"content"`
 	Globs    []string `json:"globs"`
+	memory.Provenance
 }
 
 type topicValue struct {
 	Title   string `json:"title"`
 	Content string `json:"content"`
+	memory.Provenance
 }
 
 type stateParams struct {
@@ -176,7 +178,7 @@ func (s Session) get(asked stateParams) (string, error) {
 			return "", err
 		}
 		if found {
-			return "# " + topic.Title + "\n\n" + topic.Content, nil
+			return "# " + topic.Title + topic.Mark() + "\n\n" + topic.Content, nil
 		}
 		return "", fmt.Errorf("memory: no %s topic named %q; list the topics first.", asked.Scope, memory.Slug(asked.Key))
 	}
@@ -215,14 +217,14 @@ func (s Session) set(asked stateParams) (string, error) {
 		if rule.Category == "" {
 			return "", errors.New(ErrCategory)
 		}
-		err = s.Store.SetRule(asked.Scope, memory.Rule{Name: asked.Key, Category: rule.Category, Globs: rule.Globs, Content: rule.Content})
+		err = s.Store.SetRule(asked.Scope, memory.Rule{Name: asked.Key, Category: rule.Category, Globs: rule.Globs, Content: rule.Content, Provenance: rule.Provenance})
 	case bucketTopic:
 		topic, decodeErr := decodeValue[topicValue](asked.Value)
 		if decodeErr != nil {
 			return "", errors.New(ErrTopicPayload)
 		}
 		asked.Key = memory.Slug(asked.Key)
-		err = s.Store.SetTopic(asked.Scope, memory.Topic{Slug: asked.Key, Title: topic.Title, Content: topic.Content, Kind: memory.TopicCurated})
+		err = s.Store.SetTopic(asked.Scope, memory.Topic{Slug: asked.Key, Title: topic.Title, Content: topic.Content, Kind: memory.TopicCurated, Provenance: topic.Provenance})
 	default:
 		if len(asked.Value) == 0 {
 			return "", errors.New(ErrStateValue)

@@ -17,21 +17,29 @@ import (
 )
 
 const (
-	ErrHidden   = "memory: %s is memory this session may not read."
-	ErrReserved = "memory: %s is saved through its own tool, not committed."
-	noChanges   = "No differences."
+	ErrHidden           = "memory: %s is memory this session may not read."
+	ErrReserved         = "memory: %s is saved through its own tool, not committed."
+	ErrOutlineOfHeading = "memory: outline covers the whole document; give outline or heading, not both."
+	ErrOccurrenceAlone  = "memory: occurrence picks among headings of the same name; give heading too."
+	noChanges           = "No differences."
 )
 
 type addressed struct {
 	URI string `json:"uri"`
 }
 
+type selection struct {
+	Outline    bool   `json:"outline"`
+	Heading    string `json:"heading"`
+	Occurrence int    `json:"occurrence"`
+	Offset     int    `json:"offset"`
+	Limit      int    `json:"limit"`
+}
+
 type view struct {
-	rev     int64
-	heading string
-	offset  int
-	limit   int
-	outline bool
+	selection
+	rev         int64
+	withOutline bool
 }
 
 func (s Session) visible(uri artifact.URI) bool {
@@ -48,11 +56,24 @@ func (s Session) readable(raw string) (artifact.URI, error) {
 }
 
 func (s Session) show(ctx context.Context, store *artifact.Store, uri artifact.URI, want view) (string, error) {
+	if want.Outline && want.Heading != "" {
+		return "", errors.New(ErrOutlineOfHeading)
+	}
+	if want.Occurrence != 0 && want.Heading == "" {
+		return "", errors.New(ErrOccurrenceAlone)
+	}
 	var document artifact.Document
+	var section artifact.Section
+	var contents artifact.Contents
 	var err error
-	if !want.outline && want.heading != "" {
-		document, err = store.ReadHeading(ctx, uri, want.rev, want.heading)
-	} else {
+	switch {
+	case want.Outline:
+		contents, err = store.Outline(ctx, uri, want.rev)
+		document.Revision = contents.Revision
+	case want.Heading != "":
+		section, err = store.ReadSection(ctx, uri, want.rev, want.Heading, want.Occurrence)
+		document = section.Document
+	default:
 		document, err = store.Read(ctx, uri, want.rev)
 	}
 	if err != nil {
@@ -66,21 +87,37 @@ func (s Session) show(ctx context.Context, store *artifact.Store, uri artifact.U
 	}
 	var out base.TextBuffer
 	out.Addf("%s rev %d, glossary %s\n", uri, document.Rev, status)
-	if want.outline {
-		for _, heading := range artifact.Outline(document.Content) {
-			out.Addf("- %s %s (lines %d-%d)\n", strings.Repeat("#", heading.Level), heading.Title, heading.StartLine, heading.EndLine)
-		}
+	if want.Outline {
+		lines := outlineLines(contents.Headings)
+		out.Addf("%d heading%s\n\n%s", len(lines), base.Plural(len(lines)), window(strings.Join(lines, "\n"), want.Offset, want.Limit))
+		return out.String(), nil
 	}
-	content := document.Content
-	if want.outline && want.heading != "" {
-		section, err := store.ReadHeading(ctx, uri, document.Rev, want.heading)
+	if section.Occurrences > 1 {
+		out.Addf("%q occurs %d times: this is occurrence %d, lines %d-%d\n", section.Heading.Title, section.Occurrences, section.Heading.Occurrence, section.Heading.StartLine, section.Heading.EndLine)
+	}
+	if want.withOutline {
+		contents, err = store.Outline(ctx, uri, document.Rev)
 		if err != nil {
 			return "", err
 		}
-		content = section.Content
+		for _, line := range outlineLines(contents.Headings) {
+			out.Add(line, "\n")
+		}
 	}
-	out.Addf("\n%s", window(string(content), want.offset, want.limit))
+	out.Addf("\n%s", window(string(document.Content), want.Offset, want.Limit))
 	return out.String(), nil
+}
+
+func outlineLines(headings []artifact.Heading) []string {
+	lines := make([]string, 0, len(headings))
+	for _, heading := range headings {
+		repeated := ""
+		if heading.Occurrence > 1 {
+			repeated = fmt.Sprintf(", occurrence %d", heading.Occurrence)
+		}
+		lines = append(lines, fmt.Sprintf("- %s %s (lines %d-%d%s)", strings.Repeat("#", heading.Level), heading.Title, heading.StartLine, heading.EndLine, repeated))
+	}
+	return lines
 }
 
 func window(text string, offset, limit int) string {
@@ -100,10 +137,8 @@ func window(text string, offset, limit int) string {
 func (s Session) read(ctx context.Context, params json.RawMessage) (string, error) {
 	var asked struct {
 		addressed
-		Rev     int64  `json:"rev"`
-		Heading string `json:"heading"`
-		Offset  int    `json:"offset"`
-		Limit   int    `json:"limit"`
+		selection
+		Rev int64 `json:"rev"`
 	}
 	if err := toolkit.Decode(params, &asked); err != nil {
 		return "", err
@@ -112,7 +147,7 @@ func (s Session) read(ctx context.Context, params json.RawMessage) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return s.show(ctx, s.Store.Artifacts(), uri, view{rev: asked.Rev, heading: asked.Heading, offset: asked.Offset, limit: asked.Limit})
+	return s.show(ctx, s.Store.Artifacts(), uri, view{selection: asked.selection, rev: asked.Rev})
 }
 
 func (s Session) diff(ctx context.Context, params json.RawMessage) (string, error) {

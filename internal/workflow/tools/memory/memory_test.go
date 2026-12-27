@@ -331,6 +331,62 @@ func TestNamingARunReadsItsLatestHandoff(t *testing.T) {
 	}
 }
 
+const repeatedURI = "artifact://team/notes/design/repeated.md"
+
+func repeatedHeadings(t *testing.T) memorytool.Session {
+	t.Helper()
+	s := session(t)
+	call(t, s, memorytool.CommitName, `{"uri":"`+repeatedURI+`","content":"# A\n## Notes\nfirst\n# B\n## Notes\nsecond\n"}`)
+	return s
+}
+
+func TestAnOutlineListsRepeatedHeadingsByOccurrenceWithoutTheText(t *testing.T) {
+	got := call(t, repeatedHeadings(t), memorytool.ReadName, `{"uri":"`+repeatedURI+`","rev":1,"outline":true}`)
+	if !strings.Contains(got, "- ## Notes (lines 5-6, occurrence 2)") || strings.Contains(got, "second") {
+		t.Fatalf("outline = %q, want the second Notes heading marked and no body text", got)
+	}
+}
+
+func TestAnOccurrenceReadsThatSectionAndSaysWhichItIs(t *testing.T) {
+	got := call(t, repeatedHeadings(t), memorytool.ReadName, `{"uri":"`+repeatedURI+`","heading":"Notes","occurrence":2}`)
+	if !strings.Contains(got, "occurs 2 times: this is occurrence 2, lines 5-6") || !strings.HasSuffix(got, "\n\n## Notes\nsecond\n") {
+		t.Fatalf("read = %q, want the second Notes section, named as occurrence 2 of 2", got)
+	}
+}
+
+func TestAnOutlineOfAHeadingIsRefused(t *testing.T) {
+	got := refusal(t, repeatedHeadings(t), memorytool.ReadName, `{"uri":"`+repeatedURI+`","outline":true,"heading":"Notes"}`)
+	if got != memorytool.ErrOutlineOfHeading {
+		t.Fatalf("refusal = %q, want %q", got, memorytool.ErrOutlineOfHeading)
+	}
+}
+
+func TestAnOccurrenceWithoutAHeadingIsRefused(t *testing.T) {
+	got := refusal(t, repeatedHeadings(t), memorytool.ReadName, `{"uri":"`+repeatedURI+`","occurrence":2}`)
+	if got != memorytool.ErrOccurrenceAlone {
+		t.Fatalf("refusal = %q, want %q", got, memorytool.ErrOccurrenceAlone)
+	}
+}
+
+func TestAHandoffSectionComesWithTheOutlineOfTheWholeHandoff(t *testing.T) {
+	s := withHandoff(t)
+	uri := workflow.HandoffURI("run-abc123", workflow.Stages[workflow.StagePlan])
+	if _, err := s.Handoffs.Commit(t.Context(), artifact.Change{URI: uri, Content: []byte("# Steps\none\n# Risks\ntwo\n")}); err != nil {
+		t.Fatal(err)
+	}
+	got := call(t, s, memorytool.HandoffName, `{"run_id":"run-abc123","stage":"plan","heading":"Risks"}`)
+	if !strings.Contains(got, "- # Steps (lines 1-2)") || !strings.HasSuffix(got, "\n\n# Risks\ntwo\n") || strings.Contains(got, "one") {
+		t.Fatalf("handoff = %q, want every heading listed and only the Risks text", got)
+	}
+}
+
+func TestAHandoffOutlineLeavesTheTextOut(t *testing.T) {
+	got := call(t, withHandoff(t), memorytool.HandoffName, `{"run_id":"run-abc123","outline":true}`)
+	if !strings.HasSuffix(got, "1 heading\n\n- # Chosen approach (lines 1-1)") {
+		t.Fatalf("handoff = %q, want only the outline", got)
+	}
+}
+
 func TestAHandoffWithoutARunIsRefused(t *testing.T) {
 	if got := refusal(t, withHandoff(t), memorytool.HandoffName, `{}`); got != memorytool.ErrNoRun {
 		t.Fatalf("refusal = %q, want %q", got, memorytool.ErrNoRun)
@@ -354,6 +410,34 @@ func TestRecallFindsArtifactsTopicsAndRulesByKind(t *testing.T) {
 		if !strings.Contains(got, want) || strings.Count(got, "\n") != 1 {
 			t.Errorf("recall of %s = %q, want only the line holding %s", kind, got, want)
 		}
+	}
+}
+
+func TestRecallPutsWhatFitsThePathsOfTheWorkFirst(t *testing.T) {
+	s := session(t)
+	call(t, s, memorytool.StateName, `{"op":"set","bucket":"rule","key":"a-docs","value":{"category":"code","content":"retry wording","globs":["docs/**"]}}`)
+	call(t, s, memorytool.StateName, `{"op":"set","bucket":"topic","key":"z-client","value":{"title":"Client","content":"retry backoff","applicability":["internal/**"]}}`)
+	got := call(t, s, memorytool.RecallName, `{"query":"retry","paths":["internal/client.go"],"limit":1}`)
+	if !strings.Contains(got, "z-client") {
+		t.Fatalf("recall = %q, want the topic that applies to the path ahead of the rule", got)
+	}
+}
+
+func TestRecallOfTopicsAloneSkipsTheRepoScopeOutsideARepository(t *testing.T) {
+	store, err := memory.Open(t.Context(), t.TempDir(), memory.RepoIdentity{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	s := memorytool.Session{Store: store}
+	call(t, s, memorytool.StateName, `{"op":"set","scope":"user","bucket":"topic","key":"quokka-care","value":{"content":"quokka diet"}}`)
+	got := call(t, s, memorytool.RecallName, `{"query":"quokka","kinds":["topic"]}`)
+	if !strings.Contains(got, "quokka-care.md") {
+		t.Fatalf("recall = %q, want the user topic, since a missing repository only empties the repo scope", got)
 	}
 }
 
