@@ -3,6 +3,7 @@ package approved
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -103,5 +104,32 @@ func TestOnlyAFileWithinTheSizeLimitIsKept(t *testing.T) {
 	_, big := p.since("big")
 	if len(fits) != 0 || !slices.Equal(big, []string{"big"}) {
 		t.Fatalf("unseen at the limit = %v, over it = %v; want only the file over it unseen", fits, big)
+	}
+}
+
+func TestReviewIncludesAnExecutableBitChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no Unix executable bits")
+	}
+	p := newProject(t)
+	p.write("run", "echo ok")
+	p.approve("run")
+	if err := os.Chmod(filepath.Join(p.root, "run"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	diff, unseen := p.since("run")
+	if len(unseen) != 0 || !strings.Contains(diff, "100755") {
+		t.Fatalf("mode change missing from %q", diff)
+	}
+}
+func TestOversizedApprovalInvalidatesAnEarlierSnapshot(t *testing.T) {
+	p := newProject(t)
+	p.write("file", "old")
+	p.approve("file")
+	p.write("file", strings.Repeat("x", maxVersionBytes+1))
+	p.approve("file")
+	p.write("file", "old")
+	if _, unseen := p.since("file"); !slices.Equal(unseen, []string{"file"}) {
+		t.Fatal("used the superseded snapshot")
 	}
 }

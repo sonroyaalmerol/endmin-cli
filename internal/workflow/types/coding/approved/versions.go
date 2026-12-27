@@ -18,7 +18,9 @@ import (
 
 const (
 	noteDir         = "approved"
-	present         = '+'
+	present         = 'r'
+	executable      = 'x'
+	unavailable     = '?'
 	absent          = '-'
 	maxVersionBytes = 1 << 20
 )
@@ -38,13 +40,18 @@ func Read(root string, files []string) (Versions, error) {
 			return nil, err
 		}
 		if !info.Mode().IsRegular() || info.Size() > maxVersionBytes {
+			versions[file] = []byte{unavailable}
 			continue
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		versions[file] = append([]byte{present}, data...)
+		kind := byte(present)
+		if info.Mode().Perm()&0111 != 0 {
+			kind = executable
+		}
+		versions[file] = append([]byte{kind}, data...)
 	}
 	return versions, nil
 }
@@ -62,16 +69,20 @@ func (v Versions) Diff(store workflow.Store, run string, files []string) (diff s
 	before, after := map[string]git.Blob{}, map[string]git.Blob{}
 	blobs := map[plumbing.Hash][]byte{}
 	add := func(side map[string]git.Blob, file string, version []byte) {
-		if len(version) == 0 || version[0] != present {
+		if version[0] == absent {
 			return
 		}
 		hash := plumbing.ComputeHash(plumbing.BlobObject, version[1:])
 		blobs[hash] = version[1:]
-		side[file] = git.Blob{Hash: hash, Mode: filemode.Regular}
+		mode := filemode.Regular
+		if version[0] == executable {
+			mode = filemode.Executable
+		}
+		side[file] = git.Blob{Hash: hash, Mode: mode}
 	}
 	for _, file := range files {
 		now, read := v[file]
-		if !read {
+		if !read || !known(now) {
 			unseen = append(unseen, file)
 			continue
 		}
@@ -83,6 +94,10 @@ func (v Versions) Diff(store workflow.Store, run string, files []string) (diff s
 		if err != nil {
 			return "", nil, err
 		}
+		if !known(seen) {
+			unseen = append(unseen, file)
+			continue
+		}
 		add(before, file, seen)
 		add(after, file, now)
 	}
@@ -90,6 +105,9 @@ func (v Versions) Diff(store workflow.Store, run string, files []string) (diff s
 	return diff, unseen, err
 }
 
+func known(version []byte) bool {
+	return len(version) > 0 && (version[0] == present || version[0] == executable || version[0] == absent)
+}
 func noteName(file string) string {
 	return filepath.Join(noteDir, progress.Key(file))
 }
