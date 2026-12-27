@@ -82,6 +82,7 @@ type Rule struct {
 	Globs     []string  `json:"globs,omitempty"`
 	Content   string    `json:"content"`
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+	Provenance
 }
 
 var Categories = []Category{
@@ -104,6 +105,7 @@ type Topic struct {
 	Kind      string    `json:"kind,omitempty"`
 	Content   string    `json:"content"`
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+	Provenance
 }
 
 type Observation struct {
@@ -135,7 +137,9 @@ func normalizeRule(rule Rule) (Rule, error) {
 		}
 	}
 	rule.Globs = globs
-	return rule, nil
+	var err error
+	rule.Provenance, err = normalizeProvenance(rule.Provenance)
+	return rule, err
 }
 
 func normalizeTopic(topic Topic) (Topic, error) {
@@ -157,7 +161,9 @@ func normalizeTopic(topic Topic) (Topic, error) {
 	if topic.Kind == "" {
 		topic.Kind = TopicCurated
 	}
-	return topic, nil
+	var err error
+	topic.Provenance, err = normalizeProvenance(topic.Provenance)
+	return topic, err
 }
 
 func Slug(name string) string {

@@ -10,6 +10,13 @@ type migration struct {
 	version    int
 	schema     Schema
 	statements []string
+	columns    []column
+}
+
+type column struct {
+	table      string
+	name       string
+	definition string
 }
 
 var migrations = []migration{
@@ -148,6 +155,14 @@ var migrations = []migration{
 		},
 	},
 	{
+		version: 6,
+		schema:  SchemaState,
+		columns: []column{
+			{table: "memory_rules", name: "provenance", definition: "TEXT NOT NULL DEFAULT ''"},
+			{table: "memory_topics", name: "provenance", definition: "TEXT NOT NULL DEFAULT ''"},
+		},
+	},
+	{
 		version: 1,
 		schema:  SchemaSettings,
 		statements: []string{
@@ -203,12 +218,26 @@ func (db *DB) migrate(ctx context.Context) error {
 					return fmt.Errorf("migration %d: %w", m.version, err)
 				}
 			}
+			for _, c := range m.columns {
+				if err := addColumn(ctx, tx, c); err != nil {
+					return fmt.Errorf("migration %d: %w", m.version, err)
+				}
+			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO migrations (schema, version, applied_at) VALUES (?, ?, unixepoch())`, db.schemaName(), m.version); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func addColumn(ctx context.Context, tx *sql.Tx, c column) error {
+	var present int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.name).Scan(&present); err != nil || present > 0 {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "ALTER TABLE "+c.table+" ADD COLUMN "+c.name+" "+c.definition)
+	return err
 }
 
 func currentMigrations(schema Schema) []migration {

@@ -48,14 +48,14 @@ const (
 	putInstructions    = `INSERT INTO memory_instructions (scope, audience, content, updated_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT(scope, audience) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`
 	deleteInstructions = `DELETE FROM memory_instructions WHERE scope = ? AND audience = ?`
-	selectRules        = `SELECT name, category, globs, content, updated_at FROM memory_rules WHERE scope = ? ORDER BY name`
-	putRule            = `INSERT INTO memory_rules (scope, name, category, globs, content, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(scope, name) DO UPDATE SET category = excluded.category, globs = excluded.globs, content = excluded.content, updated_at = excluded.updated_at`
+	selectRules        = `SELECT name, category, globs, content, updated_at, provenance FROM memory_rules WHERE scope = ? ORDER BY name`
+	putRule            = `INSERT INTO memory_rules (scope, name, category, globs, content, updated_at, provenance) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(scope, name) DO UPDATE SET category = excluded.category, globs = excluded.globs, content = excluded.content, updated_at = excluded.updated_at, provenance = excluded.provenance`
 	deleteRule   = `DELETE FROM memory_rules WHERE scope = ? AND name = ?`
-	selectTopics = `SELECT slug, title, kind, content, updated_at FROM memory_topics WHERE scope = ? ORDER BY slug`
-	putTopic     = `INSERT INTO memory_topics (scope, slug, title, kind, content, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(scope, slug) DO UPDATE SET title = excluded.title, kind = excluded.kind, content = excluded.content, updated_at = excluded.updated_at`
-	selectTopic      = `SELECT slug, title, kind, content, updated_at FROM memory_topics WHERE scope = ? AND slug = ?`
+	selectTopics = `SELECT slug, title, kind, content, updated_at, provenance FROM memory_topics WHERE scope = ? ORDER BY slug`
+	putTopic     = `INSERT INTO memory_topics (scope, slug, title, kind, content, updated_at, provenance) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(scope, slug) DO UPDATE SET title = excluded.title, kind = excluded.kind, content = excluded.content, updated_at = excluded.updated_at, provenance = excluded.provenance`
+	selectTopic      = `SELECT slug, title, kind, content, updated_at, provenance FROM memory_topics WHERE scope = ? AND slug = ?`
 	countOtherTopics = `SELECT COUNT(*) FROM memory_topics WHERE scope = ? AND slug != ?`
 	deleteTopic      = `DELETE FROM memory_topics WHERE scope = ? AND slug = ?`
 	selectMeta       = `SELECT value FROM memory_meta WHERE key = ?`
@@ -73,6 +73,8 @@ type IndexEntry struct {
 	Slug  string `json:"slug"`
 	Title string `json:"title"`
 	Hook  string `json:"hook,omitempty"`
+
+	Provenance Provenance `json:"-"`
 }
 
 type Snapshot struct {
@@ -507,10 +509,13 @@ func (s *Store) readRules(tx *sql.Tx, key string) ([]Rule, error) {
 	var out []Rule
 	err := s.rows(tx, func(rows *sql.Rows) error {
 		var rule Rule
-		var globs string
+		var globs, provenance string
 		var updated int64
-		if err := rows.Scan(&rule.Name, &rule.Category, &globs, &rule.Content, &updated); err != nil {
+		if err := rows.Scan(&rule.Name, &rule.Category, &globs, &rule.Content, &updated, &provenance); err != nil {
 			return err
+		}
+		if err := rule.Provenance.decode(provenance); err != nil {
+			return fmt.Errorf("memory: the provenance of rule %q: %w", rule.Name, err)
 		}
 		if globs != "" {
 			if err := json.Unmarshal([]byte(globs), &rule.Globs); err != nil {
@@ -532,7 +537,11 @@ func (s *Store) writeRule(tx *sql.Tx, key string, rule Rule) error {
 			return err
 		}
 	}
-	return s.exec(tx, putRule, key, rule.Name, rule.Category, string(globs), rule.Content, stamp(rule.UpdatedAt))
+	provenance, err := rule.Provenance.encode()
+	if err != nil {
+		return err
+	}
+	return s.exec(tx, putRule, key, rule.Name, rule.Category, string(globs), rule.Content, stamp(rule.UpdatedAt), provenance)
 }
 
 func (s *Store) Rules(scope string) ([]Rule, error) {
@@ -545,6 +554,11 @@ func (s *Store) Rules(scope string) ([]Rule, error) {
 		out, err = s.readRules(tx, key)
 		return err
 	})
+	if scope == ScopeRepo {
+		for i := range out {
+			out[i].Stale = s.Stale(out[i].Provenance)
+		}
+	}
 	return out, err
 }
 
@@ -558,6 +572,9 @@ func (s *Store) SetRule(scope string, rule Rule) error {
 		return err
 	}
 	normalized.UpdatedAt = s.now().UTC()
+	if err := s.verify(scope, &normalized.Provenance, normalized.UpdatedAt); err != nil {
+		return err
+	}
 	return s.change(func(tx *sql.Tx) error {
 		if err := s.checkRuleCaps(tx, key, normalized.Name); err != nil {
 			return err
@@ -620,8 +637,12 @@ func appendTopic(out *[]Topic) func(*sql.Rows) error {
 	return func(rows *sql.Rows) error {
 		var topic Topic
 		var updated int64
-		if err := rows.Scan(&topic.Slug, &topic.Title, &topic.Kind, &topic.Content, &updated); err != nil {
+		var provenance string
+		if err := rows.Scan(&topic.Slug, &topic.Title, &topic.Kind, &topic.Content, &updated, &provenance); err != nil {
 			return err
+		}
+		if err := topic.Provenance.decode(provenance); err != nil {
+			return fmt.Errorf("memory: the provenance of topic %q: %w", topic.Slug, err)
 		}
 		topic.UpdatedAt = unstamp(updated)
 		*out = append(*out, topic)
@@ -630,7 +651,11 @@ func appendTopic(out *[]Topic) func(*sql.Rows) error {
 }
 
 func (s *Store) writeTopic(tx *sql.Tx, artifacts *artifact.Writer, key string, topic Topic) error {
-	if err := s.exec(tx, putTopic, key, topic.Slug, topic.Title, topic.Kind, topic.Content, stamp(topic.UpdatedAt)); err != nil {
+	provenance, err := topic.Provenance.encode()
+	if err != nil {
+		return err
+	}
+	if err := s.exec(tx, putTopic, key, topic.Slug, topic.Title, topic.Kind, topic.Content, stamp(topic.UpdatedAt), provenance); err != nil {
 		return err
 	}
 	return artifacts.PutIn(s.ctx, tx, topicURI(key, topic.Slug), []byte(topic.Content))
@@ -666,7 +691,17 @@ func (s *Store) Topics(scope string) ([]Topic, error) {
 		out, err = s.readTopics(tx, key)
 		return err
 	})
+	if scope == ScopeRepo {
+		for i := range out {
+			out[i].Stale = s.Stale(out[i].Provenance)
+		}
+	}
 	return out, err
+}
+
+func (s *Store) TopicURI(scope, slug string) (artifact.URI, error) {
+	key, err := s.scopeKey(scope)
+	return topicURI(key, slug), err
 }
 
 func (s *Store) Topic(scope, slug string) (Topic, bool, error) {
@@ -681,6 +716,7 @@ func (s *Store) Topic(scope, slug string) (Topic, bool, error) {
 	if err != nil || len(found) == 0 {
 		return Topic{}, false, err
 	}
+	found[0].Stale = scope == ScopeRepo && s.Stale(found[0].Provenance)
 	return found[0], true, nil
 }
 
@@ -694,6 +730,9 @@ func (s *Store) SetTopic(scope string, topic Topic) error {
 		return err
 	}
 	normalized.UpdatedAt = s.now().UTC()
+	if err := s.verify(scope, &normalized.Provenance, normalized.UpdatedAt); err != nil {
+		return err
+	}
 	artifacts := s.engine.Artifacts.Writer()
 	return s.change(func(tx *sql.Tx) error {
 		if err := s.checkTopicCaps(tx, key, normalized.Slug); err != nil {
@@ -729,7 +768,7 @@ func (s *Store) checkTopicCaps(tx *sql.Tx, key, replacing string) error {
 }
 
 func entryFor(topic Topic) IndexEntry {
-	return IndexEntry{Slug: topic.Slug, Title: topic.Title, Hook: hookOf(topic.Content)}
+	return IndexEntry{Slug: topic.Slug, Title: topic.Title, Hook: hookOf(topic.Content), Provenance: topic.Provenance}
 }
 
 func hookOf(content string) string {

@@ -24,7 +24,7 @@ func (r Rule) Line() string {
 	if len(r.Globs) > 0 {
 		line += " (" + strings.Join(r.Globs, ", ") + ")"
 	}
-	return line + ": " + base.OneLine(r.Content)
+	return line + r.Mark() + ": " + base.OneLine(r.Content)
 }
 
 func (e IndexEntry) Line() string {
@@ -32,6 +32,7 @@ func (e IndexEntry) Line() string {
 	if e.Title != "" && e.Title != e.Slug {
 		line += " — " + e.Title
 	}
+	line += e.Provenance.Mark()
 	if e.Hook != "" {
 		line += ": " + e.Hook
 	}
@@ -96,7 +97,7 @@ func (s *Store) RenderFor(matchedPaths []string, mode string) (prompt.Text, uint
 	if err != nil {
 		return prompt.Text{}, 0
 	}
-	return Render(snap, matchedPaths, mode), snap.Version
+	return Render(s.Revalidated(snap), matchedPaths, mode), snap.Version
 }
 
 func writeRules(body *builder, budget *renderBudget, user, repo []Rule, matchedPaths []string) {
@@ -127,7 +128,7 @@ func writeRules(body *builder, budget *renderBudget, user, repo []Rule, matchedP
 			if len(h.rule.Globs) > 0 {
 				line += " (" + strings.Join(h.rule.Globs, ", ") + ")"
 			}
-			line += ": " + strings.Join(strings.Fields(h.rule.Content), " ") + "\n"
+			line += h.rule.Mark() + ": " + strings.Join(strings.Fields(h.rule.Content), " ") + "\n"
 			if len(line) > budget.rules {
 				if budget.rules < 96 {
 					return
@@ -174,6 +175,7 @@ func writeIndex(body *builder, budget *renderBudget, user, repo []IndexEntry, mo
 			if entry.Title != "" && entry.Title != entry.Slug {
 				line += " — " + base.Head(entry.Title, 100)
 			}
+			line += entry.Provenance.Mark()
 			if entry.Hook != "" {
 				line += ": " + base.Head(entry.Hook, 140)
 			}

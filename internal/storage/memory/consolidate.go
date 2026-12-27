@@ -152,7 +152,7 @@ func (s *Store) plan(ctx context.Context, req ConsolidateRequest, c Consolidator
 	}
 	out := written
 	for _, topic := range topics[:min(len(topics), MaxLearnedTopics)] {
-		topic.Kind = TopicObserved
+		topic.Kind, topic.Provenance = TopicObserved, Provenance{}
 		if len(out) < MaxTopics && !slices.ContainsFunc(written, func(t Topic) bool { return t.Slug == topic.Slug }) {
 			out = append(out, topic)
 		}

@@ -219,6 +219,39 @@ func TestOpeningAVersionOneDatabaseAddsTheArchiveTables(t *testing.T) {
 	}
 }
 
+func TestUpgradingKeepsAColumnThatATableAlreadyHas(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	old, err := OpenSQLite(t.Context(), path, defaultPerm)
+	if err != nil {
+		t.Fatalf("first open: %v", err)
+	}
+	var recorded int64
+	if err := old.Update(t.Context(), func(tx *sql.Tx) error {
+		result, err := tx.Exec(`DELETE FROM migrations WHERE schema = 'state' AND version = 6`)
+		if err != nil {
+			return err
+		}
+		recorded, err = result.RowsAffected()
+		return err
+	}); err != nil {
+		t.Fatalf("forget the column migration: %v", err)
+	}
+	if recorded != 1 {
+		t.Fatalf("forgot %d migrations, want the one that adds the columns", recorded)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	upgraded, err := OpenSQLite(t.Context(), path, defaultPerm)
+	if err != nil {
+		t.Fatalf("open with the columns already there: %v, want the migration to leave them", err)
+	}
+	if err := upgraded.Close(); err != nil {
+		t.Fatalf("close upgraded: %v", err)
+	}
+}
+
 func TestSchemaMigrationIsIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "state.db")
@@ -249,8 +282,8 @@ func TestSchemaMigrationIsIdempotent(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("count migrations: %v", err)
 	}
-	if applied != 5 {
-		t.Fatalf("applied migrations = %d, want 5, one for each state version", applied)
+	if applied != 6 {
+		t.Fatalf("applied migrations = %d, want 6, one for each state version", applied)
 	}
 	var got []byte
 	err = second.ViewTx(context.Background(), func(tx *Tx) error {
