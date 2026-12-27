@@ -77,6 +77,17 @@ type Document struct {
 	Content []byte
 }
 
+type Section struct {
+	Document
+	Heading     Heading
+	Occurrences int
+}
+
+type Contents struct {
+	Revision
+	Headings []Heading
+}
+
 func (r Revision) Stale(glossaryRoot string) (bool, error) {
 	current, err := glossaryHash(glossaryRoot)
 	return err == nil && current != r.GlossaryHash, err
@@ -227,13 +238,35 @@ func cloned(content []byte) ([]byte, error) {
 }
 
 func (s *Store) ReadHeading(ctx context.Context, uri URI, rev int64, heading string) (Document, error) {
-	return s.read(ctx, s.db.View, uri, rev, func(content []byte) ([]byte, error) {
-		found, ok := section(content, heading)
-		if !ok {
+	section, err := s.ReadSection(ctx, uri, rev, heading, 1)
+	return section.Document, err
+}
+
+func (s *Store) ReadSection(ctx context.Context, uri URI, rev int64, heading string, occurrence int) (Section, error) {
+	var section Section
+	document, err := s.read(ctx, s.db.View, uri, rev, func(content []byte) ([]byte, error) {
+		found := titled(Outline(content), heading)
+		if len(found) == 0 {
 			return nil, fmt.Errorf("%w: %q in %s", ErrNoHeading, heading, uri)
 		}
-		return bytes.Clone(found), nil
+		wanted := max(occurrence, 1)
+		if wanted > len(found) {
+			return nil, fmt.Errorf("%w: occurrence %d of %q in %s, which has %d", ErrNoHeading, wanted, heading, uri, len(found))
+		}
+		section.Heading, section.Occurrences = found[wanted-1], len(found)
+		return bytes.Clone(content[section.Heading.from:section.Heading.to]), nil
 	})
+	section.Document = document
+	return section, err
+}
+
+func (s *Store) Outline(ctx context.Context, uri URI, rev int64) (Contents, error) {
+	var headings []Heading
+	document, err := s.read(ctx, s.db.View, uri, rev, func(content []byte) ([]byte, error) {
+		headings = Outline(content)
+		return nil, nil
+	})
+	return Contents{Revision: document.Revision, Headings: headings}, err
 }
 
 func (s *Store) read(ctx context.Context, view func(context.Context, func(*sql.Tx) error) error, uri URI, rev int64, keep func([]byte) ([]byte, error)) (Document, error) {
@@ -246,6 +279,9 @@ func (s *Store) read(ctx context.Context, view func(context.Context, func(*sql.T
 	err := view(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, query, args...).Scan(&rev, &at.Segment, &at.Offset, &at.Length)
 	})
+	if errors.Is(err, sql.ErrNoRows) && rev != 0 {
+		return Document{}, fmt.Errorf("%w: %s rev %d", ErrNotFound, name, rev)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return Document{}, fmt.Errorf("%w: %s", ErrNotFound, name)
 	}

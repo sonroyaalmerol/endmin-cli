@@ -215,6 +215,54 @@ func TestReadingAHeadingThatIsNotThereFails(t *testing.T) {
 	}
 }
 
+const repeated = "# A\n## Notes\nfirst\n# B\n## notes\nsecond\n"
+
+func TestASectionOccurrencePicksAmongHeadingsOfTheSameName(t *testing.T) {
+	store := openEngine(t).Artifacts
+	commit(t, store, artifact.Change{URI: plan, Content: []byte(repeated)})
+	section, err := store.ReadSection(t.Context(), plan, 0, "Notes", 2)
+	if err != nil || string(section.Content) != "## notes\nsecond\n" || section.Occurrences != 2 || section.Heading.Occurrence != 2 || section.Heading.StartLine != 5 {
+		t.Fatalf("section = %+v %q, %v; want the second of 2 Notes headings, from line 5", section.Heading, section.Content, err)
+	}
+}
+
+func TestASectionWithoutAnOccurrenceIsTheFirstOfThatName(t *testing.T) {
+	store := openEngine(t).Artifacts
+	commit(t, store, artifact.Change{URI: plan, Content: []byte(repeated)})
+	section, err := store.ReadSection(t.Context(), plan, 0, "Notes", 0)
+	if err != nil || string(section.Content) != "## Notes\nfirst\n" {
+		t.Fatalf("section = %q, %v; want the first Notes section, as no occurrence was named", section.Content, err)
+	}
+}
+
+func TestAnOccurrenceBeyondTheHeadingsOfThatNameFails(t *testing.T) {
+	store := openEngine(t).Artifacts
+	commit(t, store, artifact.Change{URI: plan, Content: []byte(repeated)})
+	section, err := store.ReadSection(t.Context(), plan, 0, "Notes", 3)
+	if !errors.Is(err, artifact.ErrNoHeading) {
+		t.Fatalf("section = %q, %v; want ErrNoHeading, as there are 2 Notes headings", section.Content, err)
+	}
+}
+
+func TestTheOutlineOfAnEarlierRevisionNamesThatRevisionsHeadings(t *testing.T) {
+	store := openEngine(t).Artifacts
+	commit(t, store, artifact.Change{URI: plan, Content: []byte("# Old\n")})
+	commit(t, store, artifact.Change{URI: plan, ExpectedRev: 1, Content: []byte("# New\n")})
+	contents, err := store.Outline(t.Context(), plan, 1)
+	if err != nil || contents.Rev != 1 || len(contents.Headings) != 1 || contents.Headings[0].Title != "Old" {
+		t.Fatalf("outline = revision %d %+v, %v; want the Old heading of revision 1", contents.Rev, contents.Headings, err)
+	}
+}
+
+func TestAMissingRevisionIsNamedInTheError(t *testing.T) {
+	store := openEngine(t).Artifacts
+	commit(t, store, artifact.Change{URI: plan})
+	_, err := store.Outline(t.Context(), plan, 7)
+	if !errors.Is(err, artifact.ErrNotFound) || !strings.Contains(err.Error(), "rev 7") {
+		t.Fatalf("err = %v; want ErrNotFound naming rev 7, as the artifact itself exists", err)
+	}
+}
+
 func TestReadingWhatWasNeverCommittedFails(t *testing.T) {
 	store := openEngine(t).Artifacts
 	if _, err := store.Read(t.Context(), plan, 0); !errors.Is(err, artifact.ErrNotFound) {

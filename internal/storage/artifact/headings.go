@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 
 	"github.com/yuin/goldmark/ast"
@@ -12,10 +13,11 @@ import (
 var blocks = parser.NewParser(parser.WithBlockParsers(parser.DefaultBlockParsers()...))
 
 type Heading struct {
-	Level     int
-	Title     string
-	StartLine int
-	EndLine   int
+	Level      int
+	Title      string
+	StartLine  int
+	EndLine    int
+	Occurrence int
 
 	from, to int
 }
@@ -32,7 +34,14 @@ func Outline(source []byte) []Heading {
 		from := bytes.LastIndexByte(source[:heading.Pos()], '\n') + 1
 		line += bytes.Count(source[counted:from], []byte{'\n'})
 		counted = from
-		headings = append(headings, Heading{Level: heading.Level, Title: title(heading, source), StartLine: line, from: from})
+		name := title(heading, source)
+		occurrence := 1
+		for _, earlier := range headings {
+			if strings.EqualFold(earlier.Title, name) {
+				occurrence++
+			}
+		}
+		headings = append(headings, Heading{Level: heading.Level, Title: name, StartLine: line, Occurrence: occurrence, from: from})
 	}
 	for i := range headings {
 		end := len(source)
@@ -59,11 +68,6 @@ func title(heading *ast.Heading, source []byte) string {
 	return strings.Join(parts, " ")
 }
 
-func section(source []byte, name string) ([]byte, bool) {
-	for _, heading := range Outline(source) {
-		if strings.EqualFold(heading.Title, name) {
-			return source[heading.from:heading.to], true
-		}
-	}
-	return nil, false
+func titled(headings []Heading, name string) []Heading {
+	return slices.DeleteFunc(headings, func(heading Heading) bool { return !strings.EqualFold(heading.Title, name) })
 }
