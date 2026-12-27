@@ -70,6 +70,7 @@ const (
 
 	sessionUpdateLogMessage = "apiagent: session update"
 	errorAttribute          = "error"
+	watermarkTrigger        = "watermark"
 )
 
 var (
@@ -1038,7 +1039,7 @@ func largestBlob(history []llm.Message) (index, call int, size int64) {
 			index, call, size = i, -1, int64(len(message.Content))
 		}
 		for j, tool := range message.ToolCalls {
-			if int64(len(tool.Arguments)) > size {
+			if len(tool.Arguments) > compactMinArgumentBytes && int64(len(tool.Arguments)) > size {
 				index, call, size = i, j, int64(len(tool.Arguments))
 			}
 		}
@@ -1058,7 +1059,7 @@ func clipBlob(history []llm.Message, index, call int, excess int64) []llm.Messag
 		return out
 	}
 	message.ToolCalls = slices.Clone(message.ToolCalls)
-	message.ToolCalls[call].Arguments = spill.Clip(message.ToolCalls[call].Arguments, len(message.ToolCalls[call].Arguments)-int(excess))
+	message.ToolCalls[call].Arguments = clipArguments(message.ToolCalls[call].Arguments, len(message.ToolCalls[call].Arguments)-int(excess))
 	out[index] = message
 	return out
 }
@@ -1135,10 +1136,10 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 		if s.cacheCold(sentAt, model) {
 			messages = s.maskColdHistory(ctx, size)
 		}
-		if s.promptTokens()*100 >= size*80 {
-			messages = s.compactHistory(ctx, size, "watermark")
+		if overWatermark(s.promptTokens(), size) {
+			messages = s.compactHistory(ctx, size, watermarkTrigger)
 		}
-		response, used, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model, size)
+		response, used, sent, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model)
 		if err != nil {
 			if ctx.Err() != nil {
 				return s.stopReason(err)
@@ -1153,10 +1154,11 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			staleTurns = 0
 		}
 		cacheUsage, _ := llm.ParseUsage(response.Usage)
-		expiresAt := s.recordCacheUse(ctx, sentAt, used, s.retention(opts, used), s.cacheFloor(opts, used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now(), opts.CacheLearner)
-		if usage, ok := parseUsage(response.Usage, messages, tools); ok {
+		usedSize := contextSize(opts.ContextWindow, used)
+		expiresAt := s.recordCacheUse(ctx, sentAt, used, s.retention(opts, used), s.cacheFloor(opts, used), opts.assumeCache(used), cacheUsage, usedSize, opts.now(), opts.CacheLearner)
+		if usage, ok := parseUsage(response.Usage, sent, tools); ok {
 			s.recordPromptTokens(usage.Meta.PromptTokens)
-			usage.Size = size
+			usage.Size = usedSize
 			if !expiresAt.IsZero() {
 				// The client cannot see the cache go cold while the session is
 				// idle, so it is told when that happens instead.
@@ -1246,13 +1248,13 @@ type partialCompletionError struct{ err error }
 
 func (e *partialCompletionError) Error() string { return "partial completion" }
 
-func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, messages []llm.Message, tools []llm.ToolSpec, effort, model string, size int64) (llm.ChatResponse, string, error) {
+func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, messages []llm.Message, tools []llm.ToolSpec, effort, model string) (llm.ChatResponse, string, []llm.Message, error) {
 	attempts := make([]failover.Attempt, 0, 1)
 	compacted := false
 	for {
 		provider, id, ok := splitModel(model)
 		if !ok {
-			return llm.ChatResponse{}, model, fmt.Errorf("the model %q must be provider/model", model)
+			return llm.ChatResponse{}, model, messages, fmt.Errorf("the model %q must be provider/model", model)
 		}
 		request := llm.ChatRequest{
 			Provider:        provider,
@@ -1287,31 +1289,34 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 		})
 		var partialErr *partialCompletionError
 		if errors.As(err, &partialErr) {
-			return llm.ChatResponse{}, model, partialErr.err
+			return llm.ChatResponse{}, model, messages, partialErr.err
 		}
 		if err == nil {
-			return response, model, nil
+			return response, model, messages, nil
 		}
 		if ctx.Err() != nil {
-			return llm.ChatResponse{}, model, err
+			return llm.ChatResponse{}, model, messages, err
 		}
 		kind := failover.Classify(err)
 		if kind == failover.None {
-			return llm.ChatResponse{}, model, err
+			return llm.ChatResponse{}, model, messages, err
 		}
 		// A context-overflow rejection is our own prompt's fault, not the
 		// model's: compact once and retry the same model before benching it.
 		if kind == failover.RequestRejected && !compacted && failover.IsContextOverflow(err) {
 			compacted = true
-			messages = s.compactHistory(ctx, size, "overflow")
-			continue
+			rejected := messages
+			messages = s.compactHistory(ctx, contextSize(opts.ContextWindow, model), "overflow")
+			if !slices.EqualFunc(messages, rejected, sameMessage) {
+				continue
+			}
 		}
 		reason, message := failover.FailureText(err, kind)
 		s.ledger.Mark(model, kind, failover.Cooldown(err, kind))
 		attempts = append(attempts, failover.Attempt{Model: model, Reason: message})
 		next, ok := s.nextFallback()
 		if !ok {
-			return llm.ChatResponse{}, model, &failover.ExhaustedError{Slot: "model", Attempts: attempts}
+			return llm.ChatResponse{}, model, messages, &failover.ExhaustedError{Slot: "model", Attempts: attempts}
 		}
 		s.switchModel(model, next, reason)
 		fromProvider, fromModel := metrics.SplitModelRef(model)
@@ -1324,7 +1329,22 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 			Reason:       reason,
 		})
 		model = next
+		compacted = false
+		size := contextSize(opts.ContextWindow, model)
+		if overWatermark(s.calibratedPromptTokens(messages, tools), size) {
+			messages = s.compactHistory(ctx, size, watermarkTrigger)
+		}
 	}
+}
+
+func overWatermark(tokens, size int64) bool {
+	return tokens*100 >= size*80
+}
+
+func (s *session) calibratedPromptTokens(messages []llm.Message, tools []llm.ToolSpec) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calibratePromptTokens(estimatedPromptTokens(messages, tools))
 }
 
 // cacheKey scopes the prompt cache key to the session and the provider. It

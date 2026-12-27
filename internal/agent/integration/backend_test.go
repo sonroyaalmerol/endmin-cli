@@ -1545,7 +1545,8 @@ func TestPromptFailsOverWithoutCompactingOnANonOverflowRejection(t *testing.T) {
 		}
 		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
 	}}
-	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, 400)
+	const window = 1500
+	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, window)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))})
 	if err != nil {
 		t.Fatalf("prompt: %v", err)
@@ -1556,6 +1557,13 @@ func TestPromptFailsOverWithoutCompactingOnANonOverflowRejection(t *testing.T) {
 	requests := comp.Requests()
 	if len(requests) != 2 {
 		t.Fatalf("requests = %d, want 2", len(requests))
+	}
+	wire, err := json.Marshal([]any{requests[0].Messages, requests[0].Tools})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if least, most := requestBytes(requests[0])/4, len(wire)/4; least <= window/2 || most >= window*80/100 {
+		t.Fatalf("precondition: prompt = %d to %d tokens, want it above the compaction target and below the watermark of the %d window", least, most, window)
 	}
 	// A rejection that is not about the context window cannot be fixed by
 	// compacting, so the fallback replays the same history uncompacted.
@@ -1568,6 +1576,51 @@ func TestPromptFailsOverWithoutCompactingOnANonOverflowRejection(t *testing.T) {
 	}
 	if requests[1].Provider != "zai" || requests[1].Model != "glm-5" {
 		t.Fatalf("retry provider/model = %q/%q, want the zai/glm-5 fallback", requests[1].Provider, requests[1].Model)
+	}
+}
+
+func TestUsageAfterFailoverDescribesTheFallbackRequest(t *testing.T) {
+	const fallbackWindow = 1000
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
+		}
+		return llm.ChatResponse{Content: "ok", FinishReason: "stop", Usage: json.RawMessage(`{"completion_tokens":5}`)}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{
+		Client:  comp,
+		Models:  []string{"openai/gpt-5", "zai/glm-5"},
+		Default: "openai/gpt-5",
+		ContextWindow: func(model string) int {
+			return map[string]int{"openai/gpt-5": 200_000, "zai/glm-5": fallbackWindow}[model]
+		},
+	}, &fakeMCP{tools: testTools()})
+	sub := rt.Subscribe()
+	defer sub.Unsubscribe()
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.SetConfig(t.Context(), "model_fallbacks", `["zai/glm-5"]`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 40_000))}); err != nil {
+		t.Fatal(err)
+	}
+	var reported []acp.UsageUpdate
+	for _, event := range drain(sub) {
+		if usage, ok := event.Data.(acp.UsageUpdate); ok {
+			reported = append(reported, usage)
+		}
+	}
+	if len(reported) != 1 {
+		t.Fatalf("usage updates = %d, want 1", len(reported))
+	}
+	if reported[0].Size != fallbackWindow {
+		t.Fatalf("usage size = %d, want the fallback window of %d", reported[0].Size, fallbackWindow)
+	}
+	if reported[0].Used <= 0 || reported[0].Used > fallbackWindow {
+		t.Fatalf("usage = %d tokens, want the estimate of the compacted prompt that was sent", reported[0].Used)
 	}
 }
 
