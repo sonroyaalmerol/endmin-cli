@@ -17,6 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/migrate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
@@ -27,10 +28,15 @@ const (
 	// SecretTailscale joins the daemon to a tailnet.
 	SecretTailscale = "tailscale.authkey"
 	// SecretGitHub signs in to GitHub, where its own program gh does not.
-	SecretGitHub = "github.token"
-	gitPrefix    = "git/"
-	secretPrefix = "provider/"
-	filePerm     = 0o600
+	SecretGitHub      = "github.token"
+	SecretMemoryEmbed = "memory.embed"
+	gitPrefix         = "git/"
+	secretPrefix      = "provider/"
+	filePerm          = 0o600
+
+	embedBaseURLSetting = "memory.embed.base_url"
+	embedModelSetting   = "memory.embed.model"
+	embedTimeoutSetting = "memory.embed.timeout"
 
 	nsMeta                 = "meta"
 	nsValues               = "values"
@@ -511,7 +517,7 @@ func CheckGitHost(host string) error {
 }
 
 func checkSecretName(name string) error {
-	if name == SecretBrave || name == SecretTailscale || name == SecretGitHub {
+	if name == SecretBrave || name == SecretTailscale || name == SecretGitHub || name == SecretMemoryEmbed {
 		return nil
 	}
 	if host, ok := strings.CutPrefix(name, gitPrefix); ok {
@@ -620,6 +626,58 @@ func (s *Store) SkillAllowlist() []string {
 		return nil
 	}
 	return items
+}
+
+type MissingSettingError struct {
+	Given   string
+	Missing string
+}
+
+func (e *MissingSettingError) Error() string {
+	return fmt.Sprintf("settings: %s is set, so %s must be set too", e.Given, e.Missing)
+}
+
+func (s *Store) Embedder(doer spec.Doer) (cold.Embedder, error) {
+	if s == nil {
+		return nil, nil
+	}
+	baseURL, err := s.String(embedBaseURLSetting)
+	if err != nil {
+		return nil, err
+	}
+	model, err := s.String(embedModelSetting)
+	if err != nil {
+		return nil, err
+	}
+	baseURL, model = strings.TrimSpace(baseURL), strings.TrimSpace(model)
+	if baseURL == "" && model == "" {
+		return nil, nil
+	}
+	if baseURL == "" {
+		return nil, &MissingSettingError{Given: embedModelSetting, Missing: embedBaseURLSetting}
+	}
+	if model == "" {
+		return nil, &MissingSettingError{Given: embedBaseURLSetting, Missing: embedModelSetting}
+	}
+	timeout, err := s.Duration(embedTimeoutSetting)
+	if err != nil {
+		return nil, err
+	}
+	apiKey, _, err := s.Secret(SecretMemoryEmbed)
+	if err != nil {
+		return nil, err
+	}
+	embedder, err := cold.NewOpenAIEmbedder(cold.OpenAIConfig{
+		BaseURL: baseURL,
+		Model:   model,
+		APIKey:  strings.TrimSpace(apiKey),
+		Timeout: timeout,
+		Doer:    doer,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("settings: %w", err)
+	}
+	return embedder, nil
 }
 
 // Normalize is the value Set stores for raw, or why it would refuse it.
