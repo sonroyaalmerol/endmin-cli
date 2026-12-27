@@ -19,7 +19,7 @@ func MessageBytes(messages []llm.Message) int {
 	total := 0
 	for i := range messages {
 		message := &messages[i]
-		total += framingBytes + len(message.Images)*llm.ImagePromptBytes + len(message.Role) + len(message.Content) + len(message.ToolCallID) + len(message.Name)
+		total += framingBytes + len(message.Images)*llm.ImagePromptBytes + len(message.Role) + len(message.Content) + len(message.Reasoning) + len(message.ToolCallID) + len(message.Name)
 		for _, call := range message.ToolCalls {
 			total += framingBytes + len(call.ID) + len(call.Name) + len(call.Arguments)
 		}

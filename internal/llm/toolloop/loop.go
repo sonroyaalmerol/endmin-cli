@@ -387,7 +387,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		}
 		compactions := l.compactions
 		var response llm.ChatResponse
-		response, messages, err = l.ask(ctx, l.compact(ctx, messages, specs), specs, nil, cacheKey())
+		response, messages, err = l.ask(ctx, messages, specs, nil, cacheKey())
 		if err != nil {
 			return spec.StageOutput{}, err
 		}
@@ -491,7 +491,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	refusal := fmt.Errorf("%w: only %s is permitted here", ErrToolNotPermitted, SubmitToolName)
 	refusalText := toolText(refusal)
 	for {
-		messages = append(l.compact(ctx, messages, specs), final)
+		messages = append(messages, final)
 		var forced llm.ChatResponse
 		forced, messages, err = l.ask(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
 		if err != nil {
@@ -631,6 +631,10 @@ func (l *Loop) assemble(workspace workspace) ([]Tool, error) {
 }
 
 func (l *Loop) ask(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, choice *llm.ToolChoice, cacheKey string) (llm.ChatResponse, []llm.Message, error) {
+	messages, err := l.compact(ctx, messages, specs)
+	if err != nil {
+		return llm.ChatResponse{}, messages, err
+	}
 	response, err := l.call(ctx, messages, specs, choice, cacheKey)
 	if failover.IsContextOverflow(err) && failover.Classify(err) == failover.RequestRejected {
 		size := contextbudget.MessageBytes(messages)
@@ -961,12 +965,15 @@ func (ids *toolCallIDs) mint() string {
 	}
 }
 
-func (l *Loop) compact(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec) []llm.Message {
+func (l *Loop) compact(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec) ([]llm.Message, error) {
 	if l.PromptByteBudget > 0 {
-		if contextbudget.MessageBytes(messages) <= l.PromptByteBudget {
-			return messages
+		if contextbudget.MessageBytes(messages) > l.PromptByteBudget {
+			messages = l.shrink(ctx, messages, specs, l.PromptByteBudget*compactTargetPercent/percentWhole, budgetTrigger)
+			if contextbudget.MessageBytes(messages) > l.PromptByteBudget {
+				return messages, errors.New("the required prompt exceeds the worker byte budget")
+			}
 		}
-		return l.shrink(ctx, messages, specs, l.PromptByteBudget*compactTargetPercent/percentWhole, budgetTrigger)
+		return messages, nil
 	}
 	models := spec.ModelConfig{ContextWindows: l.Client.ContextWindows}
 	budget := contextbudget.Budget{
@@ -975,10 +982,13 @@ func (l *Loop) compact(ctx context.Context, messages []llm.Message, specs []llm.
 		SchemaTokens: contextbudget.PromptTokens(nil, specs),
 		Calibration:  l.calibration,
 	}
-	if !budget.Exceeded(l.calibration.Grown(contextbudget.PromptTokens(messages, specs))) {
-		return messages
+	if budget.Exceeded(l.calibration.Grown(contextbudget.PromptTokens(messages, specs))) {
+		messages = l.shrink(ctx, messages, specs, budget.Target(), budgetTrigger)
+		if contextbudget.PromptTokens(messages, specs) > budget.Window-min(budget.Output, budget.Window/2) {
+			return messages, errors.New("the required prompt and tools exceed the worker context window")
+		}
 	}
-	return l.shrink(ctx, messages, specs, budget.Target(), budgetTrigger)
+	return messages, nil
 }
 
 func (l *Loop) shrink(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, target int, trigger string) []llm.Message {
@@ -993,7 +1003,7 @@ func (l *Loop) shrink(ctx context.Context, messages []llm.Message, specs []llm.T
 	}
 	compacted := policy.Compact(messages, target)
 	before, after := contextbudget.PromptTokens(messages, nil), contextbudget.PromptTokens(compacted, nil)
-	if len(compacted) == len(messages) && after == before {
+	if len(compacted) == len(messages) && contextbudget.MessageBytes(compacted) == contextbudget.MessageBytes(messages) {
 		return messages
 	}
 	l.compactions++

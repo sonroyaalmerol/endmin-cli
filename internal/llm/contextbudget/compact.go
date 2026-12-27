@@ -394,8 +394,17 @@ func (p Policy) clipLargest(messages []llm.Message, target int) []llm.Message {
 }
 
 func largestBlob(messages []llm.Message) blob {
-	largest := blob{call: messageContent}
+	var largest, user blob
 	for i, message := range messages {
+		switch message.Role {
+		case roleSystem:
+			continue
+		case roleUser:
+			if len(message.Content) > user.size {
+				user = blob{message: i, call: messageContent, size: len(message.Content)}
+			}
+			continue
+		}
 		if len(message.Content) > largest.size {
 			largest = blob{message: i, call: messageContent, size: len(message.Content)}
 		}
@@ -404,6 +413,9 @@ func largestBlob(messages []llm.Message) blob {
 				largest = blob{message: i, call: j, size: len(call.Arguments)}
 			}
 		}
+	}
+	if largest.size <= minCompactBytes {
+		return user
 	}
 	return largest
 }

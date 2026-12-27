@@ -1668,3 +1668,54 @@ func TestAMissingPathSaysWhatIsThere(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerKeepsSystemRulesWhenTheToolOutputCanShrink(t *testing.T) {
+	srv, hts := newScript(t, notesThenSubmit(1))
+	rules := strings.Repeat("a", 5000) + " respect the file boundary " + strings.Repeat("b", 5000)
+	loop, rec := noteLoop(t, hts.URL, 64000, func(l *toolloop.Loop) {
+		l.SystemPrompt = prompt.Content(rules)
+		l.PromptByteBudget = 15000
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if srv.count() != 2 || len(rec.CompactionRecords()) == 0 {
+		t.Fatal("expected compaction before the second request")
+	}
+	if got := srv.request(1).Messages[0].Content; !strings.Contains(got, rules) {
+		t.Fatalf("system prompt after compaction has %d bytes and lost an instruction", len(got))
+	}
+}
+
+func TestWorkerBudgetsEverySubmissionAttempt(t *testing.T) {
+	const budget = 5000
+	srv, hts := newScript(t, func(i int, _ wireRequest) string {
+		if i < 2 {
+			return textReply(strings.Repeat("x", 6800))
+		}
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
+	})
+	loop, _ := noteLoop(t, hts.URL, 64000, func(l *toolloop.Loop) { l.PromptByteBudget = budget })
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if srv.count() != 3 {
+		t.Fatalf("got %d requests, want the first, nudge and forced submission", srv.count())
+	}
+	for i := range srv.count() {
+		if got := contentTokens(srv.request(i)) * 4; got > budget {
+			t.Errorf("request %d used %d content bytes, budget %d", i, got, budget)
+		}
+	}
+}
+
+func TestWorkerRefusesAnOversizedSystemPrompt(t *testing.T) {
+	srv, hts := newScript(t, notesThenSubmit(0))
+	loop, _ := noteLoop(t, hts.URL, 64000, func(l *toolloop.Loop) {
+		l.SystemPrompt = prompt.Content(strings.Repeat("x", 6000))
+		l.PromptByteBudget = 5000
+	})
+	if _, err := loop.Run(t.Context()); err == nil || srv.count() != 0 {
+		t.Fatalf("got %d requests and %v, want a refusal before sending incomplete instructions", srv.count(), err)
+	}
+}

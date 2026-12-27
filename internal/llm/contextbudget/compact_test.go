@@ -370,3 +370,12 @@ func BenchmarkCompact(b *testing.B) {
 		contextbudget.Policy{}.Compact(messages, 51<<10)
 	}
 }
+
+func TestReplayedReasoningCountsAgainstTheWindow(t *testing.T) {
+	messages := []llm.Message{{Role: "assistant", Content: "done"}}
+	before := contextbudget.MessageBytes(messages)
+	messages[0].Reasoning = strings.Repeat("x", 8000)
+	if got := contextbudget.MessageBytes(messages) - before; got != 8000 {
+		t.Fatalf("reasoning used %d bytes, want 8000", got)
+	}
+}
