@@ -11,27 +11,27 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
-func openStore(t *testing.T) *kv.DB {
+func openStore(t *testing.T) *storage.Engine {
 	t.Helper()
-	db, err := kv.Open(filepath.Join(t.TempDir(), "store.db"))
+	engine, err := storage.OpenEngine(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
+		if err := engine.Close(); err != nil {
 			t.Errorf("close store: %v", err)
 		}
 	})
-	return db
+	return engine
 }
 
-func newFS(t *testing.T, db *kv.DB, prefix string, overlay fs.FS, synth workflow.VFSSynth) *workflow.VFS {
+func newFS(t *testing.T, engine *storage.Engine, prefix string, overlay fs.FS, synth workflow.VFSSynth) *workflow.VFS {
 	t.Helper()
-	fsys, err := workflow.NewVFS(db, prefix, overlay, synth)
+	fsys, err := workflow.NewVFS(engine, prefix, overlay, synth)
 	if err != nil {
 		t.Fatalf("new vfs: %v", err)
 	}
@@ -149,6 +149,13 @@ func TestWriteReadAndStat(t *testing.T) {
 	}
 	if _, err := fsys.Stat("runs/run-b"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("mkdir created an entry: %v", err)
+	}
+}
+
+func TestAMissingFileSatisfiesOSIsNotExist(t *testing.T) {
+	fsys := newFS(t, openStore(t), filepath.Join(t.TempDir(), "workflows", "workflow"), nil, nil)
+	if _, err := fsys.ReadFile("runs/run-a/state.json"); !os.IsNotExist(err) {
+		t.Fatalf("read = %v; want an error os.IsNotExist accepts, as callers of a disk file expect", err)
 	}
 }
 

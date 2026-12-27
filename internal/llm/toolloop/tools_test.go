@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/scratch"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -21,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -507,12 +507,16 @@ func TestLoopReturnsUnknownToolCallsToTheModel(t *testing.T) {
 func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 	agentDir := t.TempDir()
 	prefix := filepath.Join(agentDir, "workflows", "workflow")
-	db, err := kv.Open(filepath.Join(agentDir, "store.db"))
+	engine, err := storage.OpenEngine(t.Context(), agentDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
-	fsys, err := workflow.NewVFS(db, prefix, nil, nil)
+	t.Cleanup(func() {
+		if err := engine.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	fsys, err := workflow.NewVFS(engine, prefix, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

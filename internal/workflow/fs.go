@@ -2,10 +2,11 @@ package workflow
 
 import (
 	"bytes"
-	"encoding/binary"
+	"database/sql"
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"path"
 	"path/filepath"
@@ -13,19 +14,34 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
+	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
 const (
-	VFSBucket   = "files"
-	valueHeader = 12
-	dirPerm     = 0o755
+	dirPerm        = 0o755
+	runsDir        = "runs"
+	cwdFile        = "cwd.txt"
+	stageOutputDir = "output"
+	handoffScope   = "workflow"
+	handoffExt     = ".md"
+	lastRune       = "\U0010ffff"
+	scanOp         = "scan"
+
+	selectFile  = `SELECT content, mode, mod_time FROM vfs_files WHERE path = ?`
+	countFile   = `SELECT COUNT(*) FROM vfs_files WHERE path = ?`
+	selectUnder = `SELECT path, mode, mod_time, size FROM vfs_files WHERE path >= ? AND path < ? ORDER BY path`
+	selectFirst = `SELECT DISTINCT substr(rest, 1, instr(rest || '/', '/') - 1) FROM
+		(SELECT substr(path, ?) AS rest FROM vfs_files WHERE path >= ? AND path < ?) ORDER BY 1`
+	upsertFile = `INSERT OR REPLACE INTO vfs_files (path, content, mode, mod_time, size) VALUES (?, ?, ?, ?, ?)`
+	deleteFile = `DELETE FROM vfs_files WHERE path = ?`
 )
 
 var (
 	ErrVFSNoStore  = errors.New("vfs: missing store")
 	ErrVFSReadOnly = errors.New("vfs: overlay path is read-only")
-	ErrVFSCorrupt  = errors.New("vfs: corrupt file value")
 )
 
 type VFSEntry struct {
@@ -36,14 +52,29 @@ type VFSEntry struct {
 }
 
 type VFS struct {
-	db      *kv.DB
-	roots   []string
-	overlay *overlay
-	synth   VFSSynth
+	db        *tier1.DB
+	artifacts *artifact.Store
+	readOnly  bool
+	roots     []string
+	overlay   *overlay
+	synth     VFSSynth
 }
 
-func NewVFS(db *kv.DB, prefix string, assets fs.FS, synth VFSSynth) (*VFS, error) {
-	if db == nil {
+type vfsFile struct {
+	data  []byte
+	perm  fs.FileMode
+	mtime time.Time
+}
+
+type vfsRow struct {
+	path  string
+	perm  fs.FileMode
+	mtime time.Time
+	size  int64
+}
+
+func NewVFS(engine *storage.Engine, prefix string, assets fs.FS, synth VFSSynth) (*VFS, error) {
+	if engine == nil {
 		return nil, ErrVFSNoStore
 	}
 	root, err := canonicalRoot(prefix)
@@ -62,7 +93,7 @@ func NewVFS(db *kv.DB, prefix string, assets fs.FS, synth VFSSynth) (*VFS, error
 	if err != nil {
 		return nil, err
 	}
-	return &VFS{db: db, roots: roots, overlay: overlay, synth: synth}, nil
+	return &VFS{db: engine.DB, artifacts: engine.Artifacts, roots: roots, overlay: overlay, synth: synth}, nil
 }
 
 func (f *VFS) WriteFile(name string, data []byte, perm fs.FileMode) error {
@@ -71,8 +102,8 @@ func (f *VFS) WriteFile(name string, data []byte, perm fs.FileMode) error {
 
 func (f *VFS) WriteTree(entries []VFSEntry) error {
 	type prepared struct {
-		key   string
-		value []byte
+		key  string
+		file vfsFile
 	}
 	batch := make([]prepared, 0, len(entries))
 	for _, entry := range entries {
@@ -87,14 +118,15 @@ func (f *VFS) WriteTree(entries []VFSEntry) error {
 		if mtime.IsZero() {
 			mtime = time.Now()
 		}
-		batch = append(batch, prepared{key: key, value: encodeValue(entry.Data, entry.Mode, mtime)})
+		batch = append(batch, prepared{key: key, file: vfsFile{data: entry.Data, perm: entry.Mode, mtime: mtime}})
 	}
 	if len(batch) == 0 {
 		return nil
 	}
-	return f.db.Update(func(tx *kv.Tx) error {
+	writer := f.artifacts.Writer()
+	return f.db.Update(tier1.RootContext{}, func(tx *sql.Tx) error {
 		for _, item := range batch {
-			if err := tx.Put(VFSBucket, item.key, item.value); err != nil {
+			if err := putFile(tx, writer, item.key, item.file); err != nil {
 				return err
 			}
 		}
@@ -105,24 +137,19 @@ func (f *VFS) WriteTree(entries []VFSEntry) error {
 func (f *VFS) Stored(prefix string) ([]VFSEntry, error) {
 	key, err := f.key(prefix)
 	if err != nil {
-		return nil, &fs.PathError{Op: "scan", Path: prefix, Err: err}
+		return nil, &fs.PathError{Op: scanOp, Path: prefix, Err: err}
 	}
-	if key != "" {
-		key += "/"
+	rows, err := f.under(key)
+	if err != nil {
+		return nil, &fs.PathError{Op: scanOp, Path: prefix, Err: err}
 	}
 	var out []VFSEntry
-	err = f.db.View(func(tx *kv.Tx) error {
-		return tx.Scan(VFSBucket, key, func(k string, value []byte) error {
-			contents, perm, mtime, err := decodeValue(value)
-			if err != nil {
-				return err
-			}
-			out = append(out, VFSEntry{Path: k, Data: contents, Mode: perm, MTime: mtime})
-			return nil
-		})
-	})
-	if err != nil {
-		return nil, &fs.PathError{Op: "scan", Path: prefix, Err: err}
+	for _, row := range rows {
+		stored, err := f.load(row.path)
+		if err != nil {
+			return nil, &fs.PathError{Op: scanOp, Path: prefix, Err: err}
+		}
+		out = append(out, VFSEntry{Path: row.path, Data: stored.data, Mode: stored.perm, MTime: stored.mtime})
 	}
 	return out, nil
 }
@@ -135,21 +162,16 @@ func (f *VFS) AppendFile(name string, data []byte, perm fs.FileMode) error {
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: "append", Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *kv.Tx) error {
-		mode := perm
-		var existing []byte
-		if value, ok := tx.Get(VFSBucket, key); ok {
-			current, currentPerm, _, err := decodeValue(value)
-			if err != nil {
-				return err
-			}
-			existing = current
-			mode = currentPerm
+	writer := f.artifacts.Writer()
+	err = f.db.Update(tier1.RootContext{}, func(tx *sql.Tx) error {
+		current, err := f.loadIn(tx, key)
+		if errors.Is(err, fs.ErrNotExist) {
+			current = vfsFile{perm: perm}
+		} else if err != nil {
+			return err
 		}
-		combined := make([]byte, 0, len(existing)+len(data))
-		combined = append(combined, existing...)
-		combined = append(combined, data...)
-		return tx.Put(VFSBucket, key, encodeValue(combined, mode, time.Now()))
+		combined := append(slices.Clip(current.data), data...)
+		return putFile(tx, writer, key, vfsFile{data: combined, perm: current.perm, mtime: time.Now()})
 	})
 	if err != nil {
 		return &fs.PathError{Op: "append", Path: name, Err: err}
@@ -165,11 +187,16 @@ func (f *VFS) CreateExclusive(name string, data []byte, perm fs.FileMode) error 
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: "create", Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *kv.Tx) error {
-		if _, ok := tx.Get(VFSBucket, key); ok {
+	writer := f.artifacts.Writer()
+	err = f.db.Update(tier1.RootContext{}, func(tx *sql.Tx) error {
+		var existing int
+		if err := tx.QueryRowContext(tier1.RootContext{}, countFile, key).Scan(&existing); err != nil {
+			return err
+		}
+		if existing > 0 {
 			return fs.ErrExist
 		}
-		return tx.Put(VFSBucket, key, encodeValue(data, perm, time.Now()))
+		return putFile(tx, writer, key, vfsFile{data: data, perm: perm, mtime: time.Now()})
 	})
 	if err != nil {
 		return &fs.PathError{Op: "create", Path: name, Err: err}
@@ -188,21 +215,33 @@ func (f *VFS) Remove(name string) error {
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: "remove", Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *kv.Tx) error {
-		removed := false
-		if _, ok := tx.Get(VFSBucket, key); ok {
-			if err := tx.Delete(VFSBucket, key); err != nil {
+	err = f.db.Update(tier1.RootContext{}, func(tx *sql.Tx) error {
+		nested, err := rowsUnder(tx, key)
+		if err != nil {
+			return err
+		}
+		paths := []string{key}
+		for _, row := range nested {
+			paths = append(paths, row.path)
+		}
+		var removed int64
+		for _, at := range paths {
+			result, err := tx.ExecContext(tier1.RootContext{}, deleteFile, at)
+			if err != nil {
 				return err
 			}
-			removed = true
-		}
-		nested := tx.Keys(VFSBucket, key+"/")
-		for _, k := range nested {
-			if err := tx.Delete(VFSBucket, k); err != nil {
+			count, err := result.RowsAffected()
+			if err != nil {
 				return err
 			}
+			removed += count
+			if uri, ok := handoffURI(at); ok && count > 0 {
+				if err := f.artifacts.RemoveIn(tier1.RootContext{}, tx, uri); err != nil {
+					return err
+				}
+			}
 		}
-		if !removed && len(nested) == 0 {
+		if removed == 0 {
 			return fs.ErrNotExist
 		}
 		return nil
@@ -211,6 +250,163 @@ func (f *VFS) Remove(name string) error {
 		return &fs.PathError{Op: "remove", Path: name, Err: err}
 	}
 	return nil
+}
+
+func handoffURI(key string) (artifact.URI, bool) {
+	rest, ok := strings.CutPrefix(key, runsDir+"/")
+	if !ok {
+		return artifact.URI{}, false
+	}
+	id, tail, _ := strings.Cut(rest, "/")
+	if !ValidRunID(id) {
+		return artifact.URI{}, false
+	}
+	for _, stage := range Stages {
+		if tail == path.Join(stage.Folder, stageOutputDir, stage.Artifact) {
+			return artifact.URI{Scope: handoffScope, RunID: id, Stage: stage.Name, Name: strings.TrimSuffix(stage.Artifact, handoffExt)}, true
+		}
+	}
+	return artifact.URI{}, false
+}
+
+func putFile(tx *sql.Tx, writer *artifact.Writer, key string, file vfsFile) error {
+	content := file.data
+	if uri, ok := handoffURI(key); ok {
+		if err := bindGlossary(tx, writer, uri.RunID); err != nil {
+			return err
+		}
+		if err := writer.PutIn(tier1.RootContext{}, tx, uri, file.data); err != nil {
+			return err
+		}
+		content = nil
+	}
+	if len(content) == 0 {
+		content = []byte{}
+	}
+	_, err := tx.ExecContext(tier1.RootContext{}, upsertFile, key, content, uint32(file.perm), file.mtime.UnixNano(), len(file.data))
+	return err
+}
+
+func bindGlossary(tx *sql.Tx, writer *artifact.Writer, runID string) error {
+	cwd, err := scanFile(tx.QueryRowContext(tier1.RootContext{}, selectFile, path.Join(runsDir, runID, cwdFile)))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	root := strings.TrimSpace(string(cwd.data))
+	if root != "" {
+		root = glossary.Root(root)
+	}
+	if err := writer.Bind(root); err != nil {
+		slog.Warn("workflow: the handoff is not bound to a glossary", "run", runID, "error", err)
+	}
+	return nil
+}
+
+func scanFile(row *sql.Row) (vfsFile, error) {
+	var file vfsFile
+	var mode uint32
+	var modTime int64
+	err := row.Scan(&file.data, &mode, &modTime)
+	if errors.Is(err, sql.ErrNoRows) {
+		return vfsFile{}, fs.ErrNotExist
+	}
+	if err != nil {
+		return vfsFile{}, err
+	}
+	file.perm, file.mtime = fs.FileMode(mode), time.Unix(0, modTime)
+	return file, nil
+}
+
+func withHandoff(key string, file vfsFile, latest func(artifact.URI) (artifact.Document, error)) (vfsFile, error) {
+	uri, ok := handoffURI(key)
+	if !ok {
+		return file, nil
+	}
+	document, err := latest(uri)
+	if err != nil {
+		return vfsFile{}, err
+	}
+	file.data = document.Content
+	return file, nil
+}
+
+func (f *VFS) loadIn(tx *sql.Tx, key string) (vfsFile, error) {
+	file, err := scanFile(tx.QueryRowContext(tier1.RootContext{}, selectFile, key))
+	if err != nil {
+		return vfsFile{}, err
+	}
+	return withHandoff(key, file, func(uri artifact.URI) (artifact.Document, error) {
+		return f.artifacts.ReadIn(tier1.RootContext{}, tx, uri)
+	})
+}
+
+func (f *VFS) load(key string) (vfsFile, error) {
+	var file vfsFile
+	err := f.db.View(tier1.RootContext{}, func(tx *sql.Tx) (err error) {
+		file, err = scanFile(tx.QueryRowContext(tier1.RootContext{}, selectFile, key))
+		return err
+	})
+	if err != nil {
+		return vfsFile{}, err
+	}
+	return withHandoff(key, file, func(uri artifact.URI) (artifact.Document, error) {
+		return f.artifacts.Read(tier1.RootContext{}, uri, 0)
+	})
+}
+
+func boundsUnder(dir string) (from, to string) {
+	if dir == "" {
+		return "", lastRune
+	}
+	return dir + "/", dir + string('/'+1)
+}
+
+func (f *VFS) namesUnder(dir string) (names []string, err error) {
+	from, to := boundsUnder(dir)
+	err = f.db.View(tier1.RootContext{}, func(tx *sql.Tx) (err error) {
+		rows, err := tx.QueryContext(tier1.RootContext{}, selectFirst, len(from)+1, from, to)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, rows.Close()) }()
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return err
+			}
+			names = append(names, name)
+		}
+		return rows.Err()
+	})
+	return names, err
+}
+
+func rowsUnder(tx *sql.Tx, dir string) (out []vfsRow, err error) {
+	from, to := boundsUnder(dir)
+	rows, err := tx.QueryContext(tier1.RootContext{}, selectUnder, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var row vfsRow
+		var mode uint32
+		var modTime int64
+		if err := rows.Scan(&row.path, &mode, &modTime, &row.size); err != nil {
+			return nil, err
+		}
+		row.perm, row.mtime = fs.FileMode(mode), time.Unix(0, modTime)
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+func (f *VFS) under(dir string) (out []vfsRow, err error) {
+	err = f.db.View(tier1.RootContext{}, func(tx *sql.Tx) (err error) {
+		out, err = rowsUnder(tx, dir)
+		return err
+	})
+	return out, err
 }
 
 func (f *VFS) MkdirAll(name string, _ fs.FileMode) error {
@@ -304,8 +500,9 @@ func (f *VFS) put(name string, data []byte, perm fs.FileMode, op string) error {
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: op, Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *kv.Tx) error {
-		return tx.Put(VFSBucket, key, encodeValue(data, perm, time.Now()))
+	writer := f.artifacts.Writer()
+	err = f.db.Update(tier1.RootContext{}, func(tx *sql.Tx) error {
+		return putFile(tx, writer, key, vfsFile{data: data, perm: perm, mtime: time.Now()})
 	})
 	if err != nil {
 		return &fs.PathError{Op: op, Path: name, Err: err}
@@ -316,6 +513,9 @@ func (f *VFS) put(name string, data []byte, perm fs.FileMode, op string) error {
 func (f *VFS) writable(key string) error {
 	if key == "" {
 		return fs.ErrInvalid
+	}
+	if f.readOnly {
+		return ErrVFSReadOnly
 	}
 	if _, ok := f.overlay.files[key]; ok {
 		return ErrVFSReadOnly
@@ -347,28 +547,11 @@ func (f *VFS) readKey(key string) ([]byte, error) {
 	if data, ok := f.synthesize(key); ok {
 		return data, nil
 	}
-	var out []byte
-	var found bool
-	err := f.db.View(func(tx *kv.Tx) error {
-		value, ok := tx.Get(VFSBucket, key)
-		if !ok {
-			return nil
-		}
-		fileBytes, _, _, err := decodeValue(value)
-		if err != nil {
-			return err
-		}
-		out = fileBytes
-		found = true
-		return nil
-	})
+	stored, err := f.load(key)
 	if err != nil {
 		return nil, err
 	}
-	if !found {
-		return nil, fs.ErrNotExist
-	}
-	return out, nil
+	return stored.data, nil
 }
 
 // Keep the lookup result together so Open and ReadDir use one snapshot.
@@ -392,18 +575,12 @@ func (f *VFS) lookup(key string) (vfsNode, error) {
 	if data, ok := f.synthesize(key); ok {
 		return vfsNode{info: newFileInfo(name, int64(len(data)), 0600, time.Time{}), data: data}, nil
 	}
-	var value []byte
-	var found bool
-	err := f.db.View(func(tx *kv.Tx) error { value, found = tx.Get(VFSBucket, key); return nil })
-	if err != nil {
-		return vfsNode{}, err
+	stored, err := f.load(key)
+	if err == nil {
+		return vfsNode{info: newFileInfo(name, int64(len(stored.data)), stored.perm, stored.mtime), data: stored.data}, nil
 	}
-	if found {
-		contents, perm, mtime, err := decodeValue(value)
-		if err != nil {
-			return vfsNode{}, err
-		}
-		return vfsNode{info: newFileInfo(name, int64(len(contents)), perm, mtime), data: contents}, nil
+	if !errors.Is(err, fs.ErrNotExist) {
+		return vfsNode{}, err
 	}
 	children, err := f.children(key)
 	if err != nil {
@@ -436,39 +613,25 @@ func (f *VFS) directory(key string, node vfsNode) ([]fs.DirEntry, error) {
 }
 
 func (f *VFS) children(key string) (map[string]fs.FileInfo, error) {
+	rows, err := f.under(key)
+	if err != nil {
+		return nil, err
+	}
 	prefix := ""
 	if key != "" {
 		prefix = key + "/"
 	}
 	out := make(map[string]fs.FileInfo)
-	err := f.db.View(func(tx *kv.Tx) error {
-		for _, k := range tx.Keys(VFSBucket, prefix) {
-			rest := k[len(prefix):]
-			if rest == "" {
-				continue
-			}
-			name, _, nested := strings.Cut(rest, "/")
-			if existing, ok := out[name]; ok && existing.IsDir() {
-				continue
-			}
-			if nested {
-				out[name] = newDirInfo(name)
-				continue
-			}
-			value, ok := tx.Get(VFSBucket, k)
-			if !ok {
-				break
-			}
-			contents, perm, mtime, err := decodeValue(value)
-			if err != nil {
-				return err
-			}
-			out[name] = newFileInfo(name, int64(len(contents)), perm, mtime)
+	for _, row := range rows {
+		name, _, nested := strings.Cut(row.path[len(prefix):], "/")
+		if existing, ok := out[name]; name == "" || ok && existing.IsDir() {
+			continue
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		if nested {
+			out[name] = newDirInfo(name)
+			continue
+		}
+		out[name] = newFileInfo(name, row.size, row.perm, row.mtime)
 	}
 	maps.Copy(out, f.overlay.list(key))
 	if f.synth != nil {
@@ -484,24 +647,6 @@ func (f *VFS) children(key string) (map[string]fs.FileInfo, error) {
 		}
 	}
 	return out, nil
-}
-
-func encodeValue(data []byte, perm fs.FileMode, mtime time.Time) []byte {
-	out := make([]byte, valueHeader+len(data))
-	binary.BigEndian.PutUint32(out[:4], uint32(perm))
-	binary.BigEndian.PutUint64(out[4:valueHeader], uint64(mtime.UnixNano()))
-	copy(out[valueHeader:], data)
-	return out
-}
-
-func decodeValue(value []byte) ([]byte, fs.FileMode, time.Time, error) {
-	if len(value) < valueHeader {
-		return nil, 0, time.Time{}, ErrVFSCorrupt
-	}
-	perm := fs.FileMode(binary.BigEndian.Uint32(value[:4]))
-	mtime := time.Unix(0, int64(binary.BigEndian.Uint64(value[4:valueHeader])))
-	// Tx.Get returns a private copy, including for pending writes.
-	return value[valueHeader:], perm, mtime, nil
 }
 
 type fileInfo struct {

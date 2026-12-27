@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing/fstest"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/stages/design"
@@ -315,9 +315,13 @@ func (s Store) seed(contracts fs.FS) error {
 	if err := s.FS.WriteTree(entries); err != nil {
 		return err
 	}
-	return s.FS.db.Update(func(tx *kv.Tx) error {
+	return s.FS.db.UpdateTx(tier1.RootContext{}, func(tx *tier1.Tx) error {
 		for path, sum := range stock {
-			if old, ok := tx.Get(briefBucket, path); ok && string(old) == sum {
+			old, ok, err := tx.Get(briefBucket, path)
+			if err != nil {
+				return err
+			}
+			if ok && string(old) == sum {
 				continue
 			}
 			if err := tx.Put(briefBucket, path, []byte(sum)); err != nil {
@@ -334,9 +338,9 @@ func (s Store) seed(contracts fs.FS) error {
 func (s Store) stockBrief(path, sum string) bool {
 	var seeded []byte
 	var recorded bool
-	if err := s.FS.db.View(func(tx *kv.Tx) error {
-		seeded, recorded = tx.Get(briefBucket, path)
-		return nil
+	if err := s.FS.db.ViewTx(tier1.RootContext{}, func(tx *tier1.Tx) (err error) {
+		seeded, recorded, err = tx.Get(briefBucket, path)
+		return err
 	}); err != nil {
 		return false
 	}

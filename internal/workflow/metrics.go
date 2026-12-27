@@ -2,47 +2,51 @@ package workflow
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/maphash"
 	"io/fs"
-	"os"
+	"math"
 	"path/filepath"
-	"slices"
-	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage/partlog"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 	"github.com/valyala/fastjson"
 )
 
-// metricsDir holds the metrics beside the store: they are most of what is
-// recorded, and in the store each record would hold memory while it is kept.
-const metricsDir = "metrics"
-
-// metricsBucket and historyBucket held the metrics before.
 const (
-	metricsBucket = "metrics"
-	historyBucket = "metrics_history"
-	historyFilled = "~filled"
+	metricsDir        = "metrics"
+	metricKind   byte = 1
+	metricBatch       = 512
+	metricStream      = "metrics:"
+
+	metricStreams = `stream >= 'metrics:' AND stream < 'metrics;'`
+	appendTail    = `INSERT INTO metric_tail (stream, at, line) VALUES (?, ?, ?)`
+	oldestTail    = `SELECT rowid, stream, at, line FROM metric_tail ORDER BY rowid LIMIT ?`
+	tailSpan      = `SELECT ? - MIN(rowid) + 1 FROM metric_tail`
+	dropTail      = `DELETE FROM metric_tail WHERE rowid <= ?`
+	countTail     = `SELECT COUNT(*) FROM metric_tail`
+	insertMetric  = `INSERT INTO stream_index (stream, seq, segment_id, offset, length, kind, at)
+		VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM stream_index WHERE stream = ?1), ?2, ?3, ?4, ?5, ?6)`
+	countMetrics = `SELECT (SELECT COUNT(*) FROM stream_index WHERE ` + metricStreams + `) + (SELECT COUNT(*) FROM metric_tail)`
+	runMetrics   = `SELECT segment_id, offset, length, NULL, seq, 0 AS pending, rowid AS n FROM stream_index WHERE stream = ?1
+		UNION ALL SELECT 0, 0, 0, line, 0, 1, rowid FROM metric_tail WHERE stream = ?1 ORDER BY 6, 5, 7`
+	sinceMetrics = `SELECT segment_id, offset, length, NULL, at, 0 AS pending, rowid AS n FROM stream_index WHERE ` + metricStreams + ` AND at >= ?1
+		UNION ALL SELECT 0, 0, 0, line, at, 1, rowid FROM metric_tail WHERE at >= ?1 ORDER BY 5, 6, 7`
+	pruneIndexed = `DELETE FROM stream_index WHERE ` + metricStreams + ` AND at < ?`
+	pruneTail    = `DELETE FROM metric_tail WHERE at < ?`
+	lockIndex    = `UPDATE stream_index SET seq = seq WHERE 0`
+	liveSegments = `SELECT DISTINCT segment_id FROM stream_index WHERE ` + metricStreams
 )
 
 var metricParsers fastjson.ParserPool
 
-func metricLog(dir string) partlog.Log { return partlog.New(dir, metricKey) }
-
-func (s Store) metricLog() partlog.Log { return metricLog(filepath.Join(s.AgentDir, metricsDir)) }
-
-// metricKey puts the metrics of each run in a stream.
 func metricKey(line []byte) (string, time.Time) {
 	parser := metricParsers.Get()
 	defer metricParsers.Put(parser)
-	// A line cut by a crash belongs to no run; the readers pass over it.
 	record, err := parser.ParseBytes(line)
 	if err != nil {
 		return "", time.Time{}
@@ -54,13 +58,90 @@ func metricKey(line []byte) (string, time.Time) {
 	return string(record.GetStringBytes("scope", "runId")), at
 }
 
+func queueMetric(tx *sql.Tx, runID string, at time.Time, line []byte) (int64, error) {
+	if len(line) > segment.MaxPayloadBytes {
+		return 0, fmt.Errorf("%w: a metric of %d bytes", segment.ErrPayloadTooLarge, len(line))
+	}
+	var nanos int64
+	if !at.IsZero() {
+		nanos = at.UnixNano()
+	}
+	result, err := tx.ExecContext(tier1.RootContext{}, appendTail, metricStream+runID, nanos, line)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+type tailMetric struct {
+	id     int64
+	stream string
+	at     int64
+	line   []byte
+}
+
+func oldestMetrics(tx *sql.Tx) (out []tailMetric, err error) {
+	rows, err := tx.QueryContext(tier1.RootContext{}, oldestTail, metricBatch)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var metric tailMetric
+		if err := rows.Scan(&metric.id, &metric.stream, &metric.at, &metric.line); err != nil {
+			return nil, err
+		}
+		out = append(out, metric)
+	}
+	return out, rows.Err()
+}
+
+func batchQueued(tx *sql.Tx) (bool, error) {
+	var queued int
+	err := tx.QueryRowContext(tier1.RootContext{}, countTail).Scan(&queued)
+	return queued >= metricBatch, err
+}
+
+func compactMetrics(tx *sql.Tx, log *segment.Log) error {
+	if _, err := tx.ExecContext(tier1.RootContext{}, lockIndex); err != nil {
+		return err
+	}
+	full, err := batchQueued(tx)
+	if err != nil || !full {
+		return err
+	}
+	pending, err := oldestMetrics(tx)
+	if err != nil {
+		return err
+	}
+	locations := make([]segment.Location, len(pending))
+	if _, err := log.Write(func(batch *segment.Batch) (err error) {
+		for i, metric := range pending {
+			if locations[i], err = batch.Append(metricKind, 0, metric.line); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for i, metric := range pending {
+		at := locations[i]
+		if _, err := tx.ExecContext(tier1.RootContext{}, insertMetric, metric.stream, at.Segment, at.Offset, at.Length, metricKind, metric.at); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(tier1.RootContext{}, dropTail, pending[len(pending)-1].id)
+	return err
+}
+
 // AppendMetric records one metrics envelope, for its run when it has one. It
 // is kept until storage.keep_metrics drops it, even when the run is removed.
 func (s Store) AppendMetric(runID string, record metrics.Envelope) error {
 	if runID != "" && !ValidRunID(runID) {
 		return fmt.Errorf("invalid run id %q", runID)
 	}
-	if err := s.ready(); err != nil {
+	if err := s.writable(); err != nil {
 		return err
 	}
 	if record.Timestamp.IsZero() {
@@ -73,19 +154,81 @@ func (s Store) AppendMetric(runID string, record metrics.Envelope) error {
 	if err != nil {
 		return err
 	}
-	return s.metricLog().Append(record.Timestamp, append(data, '\n'))
+	full := false
+	err = s.handle.engine.DB.Update(tier1.RootContext{}, func(tx *sql.Tx) error {
+		full = false
+		queued, err := queueMetric(tx, record.Scope.RunID, record.Timestamp, data)
+		if err != nil {
+			return err
+		}
+		var span int64
+		if err := tx.QueryRowContext(tier1.RootContext{}, tailSpan, queued).Scan(&span); err != nil || span < metricBatch {
+			return err
+		}
+		full, err = batchQueued(tx)
+		return err
+	})
+	if err != nil || !full {
+		return err
+	}
+	return s.handle.engine.DB.Update(tier1.RootContext{}, func(tx *sql.Tx) error {
+		return compactMetrics(tx, s.handle.metrics)
+	})
 }
 
-func (s Store) readMetrics(q partlog.Query) ([]metrics.Envelope, error) {
+type storedMetric struct {
+	at     segment.Location
+	line   []byte
+	queued bool
+}
+
+func storedMetrics(tx *sql.Tx, query string, arg any) (out []storedMetric, err error) {
+	rows, err := tx.QueryContext(tier1.RootContext{}, query, arg)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var metric storedMetric
+		var order, n int64
+		if err := rows.Scan(&metric.at.Segment, &metric.at.Offset, &metric.at.Length, &metric.line, &order, &metric.queued, &n); err != nil {
+			return nil, err
+		}
+		out = append(out, metric)
+	}
+	return out, rows.Err()
+}
+
+func (s Store) readMetrics(query string, arg any) ([]metrics.Envelope, error) {
+	var stored []storedMetric
+	err := s.handle.engine.DB.View(tier1.RootContext{}, func(tx *sql.Tx) (err error) {
+		stored, err = storedMetrics(tx, query, arg)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
 	var out []metrics.Envelope
-	err := s.metricLog().Read(q, func(line []byte) error {
+	decode := func(line []byte) {
 		var envelope metrics.Envelope
 		if json.Unmarshal(line, &envelope) == nil {
 			out = append(out, envelope)
 		}
-		return nil
-	})
-	return out, err
+	}
+	for _, metric := range stored {
+		if metric.queued {
+			decode(metric.line)
+			continue
+		}
+		err := s.handle.metrics.Read(metric.at, func(record segment.Record) error {
+			decode(record.Payload)
+			return nil
+		})
+		if err != nil && !errors.Is(err, segment.ErrRetired) {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // ReadMetricHistory returns every envelope of every project recorded at or
@@ -94,25 +237,71 @@ func (s Store) ReadMetricHistory(since time.Time) ([]metrics.Envelope, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	out, err := s.readMetrics(partlog.Query{Since: since})
-	slices.SortStableFunc(out, func(a, b metrics.Envelope) int { return a.Timestamp.Compare(b.Timestamp) })
-	return out, err
+	from := int64(math.MinInt64)
+	if !since.IsZero() {
+		from = since.UnixNano()
+	}
+	return s.readMetrics(sinceMetrics, from)
 }
 
-// PruneMetricHistory drops the days of history that ended before before.
-func (s Store) PruneMetricHistory(before time.Time) (int, error) {
-	if err := s.ready(); err != nil {
+func (s Store) PruneMetricHistory(before time.Time) (removed int, err error) {
+	if err := s.writable(); err != nil {
 		return 0, err
 	}
-	return s.metricLog().Prune(before)
+	err = s.handle.engine.DB.Update(tier1.RootContext{}, func(tx *sql.Tx) error {
+		removed = 0
+		for _, query := range []string{pruneIndexed, pruneTail} {
+			result, err := tx.ExecContext(tier1.RootContext{}, query, before.UnixNano())
+			if err != nil {
+				return err
+			}
+			count, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			removed += int(count)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return removed, s.handle.engine.DB.Update(tier1.RootContext{}, func(tx *sql.Tx) error {
+		return retireUnindexed(tx, s.handle.metrics)
+	})
 }
 
-// SealMetricHistory packs the days that are over.
-func (s Store) SealMetricHistory(now time.Time) error {
-	if err := s.ready(); err != nil {
+func retireUnindexed(tx *sql.Tx, log *segment.Log) (err error) {
+	if _, err := tx.ExecContext(tier1.RootContext{}, lockIndex); err != nil {
 		return err
 	}
-	return s.metricLog().Seal(now)
+	manifest, err := log.Manifest()
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(tier1.RootContext{}, liveSegments)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	live := map[uint64]bool{}
+	for rows.Next() {
+		var id uint64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		live[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var unindexed []uint64
+	for _, sealed := range manifest.Segments {
+		if !live[sealed.ID] {
+			unindexed = append(unindexed, sealed.ID)
+		}
+	}
+	return log.Retire(unindexed)
 }
 
 // ReadMetrics returns the metrics envelopes of a run that was not removed, in
@@ -142,118 +331,6 @@ func (s Store) ReadMetrics(runID string) ([]metrics.Envelope, error) {
 		}
 		out = append(out, envelope)
 	}
-	logged, err := s.readMetrics(partlog.Query{Stream: runID})
+	logged, err := s.readMetrics(runMetrics, metricStream+runID)
 	return append(out, logged...), err
-}
-
-// moveMetrics takes the metrics older versions kept in the store out of it,
-// each once although most were kept twice.
-func (s Store) moveMetrics() (err error) {
-	stored := false
-	look := func(tx *kv.Tx) error {
-		stored = tx.Has(metricsBucket) || tx.Has(historyBucket)
-		return nil
-	}
-	if err := s.db.View(look); err != nil || !stored {
-		return err
-	}
-	root := filepath.Join(s.AgentDir, metricsDir)
-	moving := root + ".moving"
-	unlock, err := fileio.Lock(root + ".move.lock")
-	if err != nil {
-		return err
-	}
-	defer base.JoinErr(&err, unlock)
-	if err := s.db.View(look); err != nil || !stored {
-		return err
-	}
-	// Built aside, so that a move cut short starts over without doubling any.
-	if err := os.RemoveAll(moving); err != nil {
-		return err
-	}
-	if err := s.db.View(func(tx *kv.Tx) error { return unpackMetrics(tx, metricLog(moving)) }); err != nil {
-		return err
-	}
-	if err := joinMetrics(moving, root); err != nil {
-		return err
-	}
-	return errors.Join(s.db.DropBuckets(metricsBucket, historyBucket), s.metricLog().Seal(time.Now()))
-}
-
-func unpackMetrics(tx *kv.Tx, log partlog.Log) error {
-	seed := maphash.MakeSeed()
-	written := map[uint64]int{}
-	var day time.Time
-	var lines []byte
-	flush := func() error {
-		if len(lines) == 0 {
-			return nil
-		}
-		err := log.Append(day, lines)
-		lines = lines[:0]
-		return err
-	}
-	add := func(value []byte, runID string) error {
-		stream, at := metricKey(value)
-		if at.IsZero() {
-			return nil
-		}
-		if stream != runID && runID != "" {
-			var envelope metrics.Envelope
-			if err := json.Unmarshal(value, &envelope); err != nil {
-				return err
-			}
-			envelope.Scope.RunID = runID
-			var err error
-			if value, err = json.Marshal(envelope); err != nil {
-				return err
-			}
-		}
-		if at = at.UTC().Truncate(24 * time.Hour); !at.Equal(day) || len(lines) >= 1<<20 {
-			if err := flush(); err != nil {
-				return err
-			}
-			day = at
-		}
-		lines = append(append(lines, value...), '\n')
-		return nil
-	}
-	if err := tx.Scan(metricsBucket, "", func(key string, value []byte) error {
-		runID, _, _ := strings.Cut(key, "/")
-		written[maphash.Bytes(seed, value)]++
-		return add(value, runID)
-	}); err != nil {
-		return err
-	}
-	if err := tx.Scan(historyBucket, "", func(key string, value []byte) error {
-		if key == historyFilled {
-			return nil
-		}
-		if sum := maphash.Bytes(seed, value); written[sum] > 0 {
-			written[sum]--
-			return nil
-		}
-		return add(value, "")
-	}); err != nil {
-		return err
-	}
-	return flush()
-}
-
-// joinMetrics moves the log at from to root, after what root has already.
-func joinMetrics(from, root string) error {
-	if _, err := os.Stat(from); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
-		return os.Rename(from, root)
-	}
-	log := metricLog(root)
-	if err := metricLog(from).Read(partlog.Query{}, func(line []byte) error {
-		_, at := metricKey(line)
-		return log.Append(at, append(slices.Clip(line), '\n'))
-	}); err != nil {
-		return err
-	}
-	return os.RemoveAll(from)
 }

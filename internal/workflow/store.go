@@ -1,10 +1,14 @@
 package workflow
 
 import (
+	"context"
 	"crypto/rand"
+	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,20 +17,42 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/migrate"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
 const (
-	runIDChars   = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-	storeDBName  = "workflow-store.db"
-	locksDirName = "workflow-locks"
+	runIDChars      = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	legacyStoreName = "workflow-store.db"
+	locksDirName    = "workflow-locks"
+
+	legacyFiles   = "files"
+	metricsBucket = "metrics"
+	historyBucket = "metrics_history"
+	historyFilled = "~filled"
+	keptPrefix    = "legacy/"
+	modeBytes     = 4
+	valueHeader   = 12
+
+	insertState = `INSERT OR REPLACE INTO kv_state (bucket, key, value, updated_at) VALUES (?, ?, ?, unixepoch())`
+	countStored = `SELECT (SELECT COUNT(*) FROM vfs_files)
+		+ (SELECT COUNT(*) FROM kv_state WHERE bucket = ? OR bucket >= 'legacy/' AND bucket < 'legacy0')`
 )
+
+var retiredBuckets = []string{"kvec", "kchunk", "kedge", "kentity"}
+
+var ErrStoreNotMigrated = errors.New("workflow: the store of an older version is not migrated yet")
 
 var recoveryNoteRe = regexp.MustCompile(`^recovery-\d+\.md$`)
 
@@ -34,71 +60,8 @@ type Store struct {
 	AgentDir string
 	FS       *VFS
 
-	db       *kv.DB
-	dbPath   string
-	openErr  error
-	readOnly bool
-	// states keeps decoded run states while the database file is unchanged:
-	// every tool call reads the run's state.
-	states *stateCache
-}
-
-// maxCachedStates bounds the run states kept decoded.
-const maxCachedStates = 64
-
-type runState struct {
-	file  os.FileInfo
-	state State
-	// missing says the run has no state.
-	missing bool
-}
-
-type stateCache struct {
-	mu   sync.Mutex
-	runs map[string]runState
-}
-
-// get is the run's state if it was decoded from the file as it is now, or
-// fs.ErrNotExist when there was none.
-func (c *stateCache) get(id string, file os.FileInfo) (State, error, bool) {
-	c.mu.Lock()
-	cached, ok := c.runs[id]
-	c.mu.Unlock()
-	if !ok || !os.SameFile(file, cached.file) || file.Size() != cached.file.Size() || !file.ModTime().Equal(cached.file.ModTime()) {
-		return State{}, nil, false
-	}
-	if cached.missing {
-		return State{}, fs.ErrNotExist, true
-	}
-	return cached.state.clone(), nil, true
-}
-
-func (c *stateCache) put(id string, file os.FileInfo, state State, missing bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.runs) >= maxCachedStates {
-		clear(c.runs)
-	}
-	c.runs[id] = runState{file: file, state: state.clone(), missing: missing}
-}
-
-// clone is st with nothing shared with it.
-func (st State) clone() State {
-	if st.Jump != nil {
-		jump := *st.Jump
-		st.Jump = &jump
-	}
-	st.FastTouched = slices.Clone(st.FastTouched)
-	st.PassReviewFiles = slices.Clone(st.PassReviewFiles)
-	st.Receipts = slices.Clone(st.Receipts)
-	if st.Trails != nil {
-		trails := make(map[string]progress.Trail, len(st.Trails))
-		for name, trail := range st.Trails {
-			trails[name] = slices.Clone(trail)
-		}
-		st.Trails = trails
-	}
-	return st
+	handle  *storeHandle
+	openErr error
 }
 
 // New opens the run store like Open, but keeps the error inside the returned
@@ -124,20 +87,16 @@ func Open(agentDir string, contracts fs.FS) (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
-	dbPath := filepath.Join(abs, storeDBName)
-	db, err := acquireDB(dbPath)
+	handle, err := acquireStore(abs)
 	if err != nil {
 		return Store{}, err
 	}
-	fsys, err := NewVFS(db, workspacePath(abs), contracts, nil)
+	fsys, err := NewVFS(handle.engine, workspacePath(abs), contracts, nil)
 	if err != nil {
-		return Store{}, errors.Join(err, releaseDB(dbPath))
+		return Store{}, errors.Join(err, releaseStore(abs))
 	}
-	store := Store{AgentDir: abs, FS: fsys, db: db, dbPath: dbPath, states: &stateCache{runs: map[string]runState{}}}
+	store := Store{AgentDir: abs, FS: fsys, handle: handle}
 	if err := store.seed(contracts); err != nil {
-		return Store{}, errors.Join(err, store.Close())
-	}
-	if err := store.moveMetrics(); err != nil {
 		return Store{}, errors.Join(err, store.Close())
 	}
 	return store, nil
@@ -148,33 +107,84 @@ func OpenReadOnly(agentDir string) (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
-	dbPath := filepath.Join(abs, storeDBName)
-	db, err := kv.OpenReadOnly(dbPath)
+	legacyStore, err := migrate.IsLegacyKV(filepath.Join(abs, legacyStoreName))
 	if err != nil {
 		return Store{}, err
 	}
-	fsys, err := NewVFS(db, workspacePath(abs), nil, nil)
+	legacyMetrics, err := migrate.HasLegacyPartlog(filepath.Join(abs, metricsDir))
 	if err != nil {
-		return Store{}, errors.Join(err, db.Close())
+		return Store{}, err
 	}
-	return Store{AgentDir: abs, FS: fsys, db: db, dbPath: dbPath, readOnly: true}, nil
+	stored, err := storage.Exists(abs)
+	if err != nil {
+		return Store{}, err
+	}
+	switch {
+	case !stored && (legacyStore || legacyMetrics):
+		return Store{}, fmt.Errorf("%w: %s", ErrStoreNotMigrated, abs)
+	case !stored:
+		return Store{}, fmt.Errorf("workflow: no store in %s: %w", abs, fs.ErrNotExist)
+	}
+	handle, err := openReadOnlyHandle(abs)
+	if err != nil {
+		return Store{}, err
+	}
+	for _, source := range []struct {
+		found    bool
+		imported func(context.Context, *tier1.DB) (bool, error)
+	}{
+		{legacyStore, migrate.WorkflowStoreApplied},
+		{legacyMetrics, migrate.PartlogMetricsApplied},
+	} {
+		if !source.found {
+			continue
+		}
+		imported, err := source.imported(tier1.RootContext{}, handle.engine.DB)
+		if err == nil && !imported {
+			err = fmt.Errorf("%w: %s", ErrStoreNotMigrated, abs)
+		}
+		if err != nil {
+			return Store{}, errors.Join(err, handle.close())
+		}
+	}
+	fsys, err := NewVFS(handle.engine, workspacePath(abs), nil, nil)
+	if err != nil {
+		return Store{}, errors.Join(err, handle.close())
+	}
+	fsys.readOnly = true
+	return Store{AgentDir: abs, FS: fsys, handle: handle}, nil
+}
+
+func openReadOnlyHandle(agentDir string) (*storeHandle, error) {
+	engine, err := storage.OpenEngineReadOnly(tier1.RootContext{}, agentDir)
+	if err != nil {
+		return nil, err
+	}
+	log, err := storage.OpenMetricLogReadOnly(agentDir)
+	if err != nil {
+		return nil, errors.Join(err, engine.Close())
+	}
+	return newStoreHandle(engine, log), nil
 }
 
 func (s Store) Close() error {
-	if s.readOnly {
-		if s.db == nil {
-			return s.openErr
-		}
-		return s.db.Close()
-	}
-	if s.dbPath == "" {
+	if s.handle == nil {
 		return s.openErr
 	}
-	return releaseDB(s.dbPath)
+	if s.FS.readOnly {
+		return s.handle.close()
+	}
+	return releaseStore(s.AgentDir)
 }
 
-func (s Store) DB() *kv.DB {
-	return s.db
+func (s Store) writable() error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	if s.FS.readOnly {
+		return ErrVFSReadOnly
+	}
+	return nil
 }
 
 func workspacePath(agentDir string) string {
@@ -186,7 +196,7 @@ func (s Store) Workspace() string {
 }
 
 func (s Store) RunsDir() string {
-	return filepath.Join(s.Workspace(), "runs")
+	return filepath.Join(s.Workspace(), runsDir)
 }
 
 func (s Store) RunDir(id string) string {
@@ -198,7 +208,7 @@ func (s Store) ContractPath(stage int) string {
 }
 
 func (s Store) StageOutput(id string, stage int) string {
-	return filepath.Join(s.RunDir(id), Stages[stage].Folder, "output")
+	return filepath.Join(s.RunDir(id), Stages[stage].Folder, stageOutputDir)
 }
 
 func (s Store) ArtifactPath(id string, stage int) string {
@@ -244,21 +254,8 @@ func (s Store) ListRuns() ([]string, error) {
 	if !ok {
 		return nil, nil
 	}
-	prefix := root + "/"
-	var out []string
-	err := s.db.View(func(tx *kv.Tx) error {
-		for _, key := range tx.Keys(VFSBucket, prefix) {
-			id, _, _ := strings.Cut(key[len(prefix):], "/")
-			if len(out) > 0 && id == out[len(out)-1] {
-				continue
-			}
-			if ValidRunID(id) {
-				out = append(out, id)
-			}
-		}
-		return nil
-	})
-	return out, err
+	names, err := s.FS.namesUnder(root)
+	return slices.DeleteFunc(names, func(name string) bool { return !ValidRunID(name) }), err
 }
 
 func (s Store) CreateExclusive(path string, data []byte, perm fs.FileMode) error {
@@ -331,7 +328,7 @@ func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if err := s.writeFileMode(filepath.Join(root, "cwd.txt"), []byte(opts.Cwd), 0o600); err != nil {
+	if err := s.writeFileMode(filepath.Join(root, cwdFile), []byte(opts.Cwd), 0o600); err != nil {
 		return "", "", err
 	}
 	if opts.Task != "" {
@@ -426,32 +423,86 @@ type State struct {
 	Receipts []json.RawMessage `json:"receipts,omitempty"`
 }
 
-func (s Store) ReadState(id string) (State, error) {
-	// The file is looked at before it is read: a write in between costs a
-	// read more, never a stale state.
-	var file os.FileInfo
-	if s.states != nil {
-		if info, err := os.Stat(s.dbPath); err == nil {
-			if st, err, ok := s.states.get(id, info); ok {
-				return st, err
-			}
-			file = info
+const maxCachedStates = 64
+
+type runState struct {
+	version int64
+	state   State
+	missing bool
+}
+
+type stateCache struct {
+	mu   sync.Mutex
+	runs map[string]runState
+}
+
+func (c *stateCache) get(id string, version int64) (State, bool, error) {
+	c.mu.Lock()
+	cached, ok := c.runs[id]
+	c.mu.Unlock()
+	if !ok || cached.version != version {
+		return State{}, false, nil
+	}
+	if cached.missing {
+		return State{}, true, fs.ErrNotExist
+	}
+	return cached.state.clone(), true, nil
+}
+
+func (c *stateCache) put(id string, entry runState) {
+	entry.state = entry.state.clone()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.runs) >= maxCachedStates {
+		clear(c.runs)
+	}
+	c.runs[id] = entry
+}
+
+func (st State) clone() State {
+	if st.Jump != nil {
+		jump := *st.Jump
+		st.Jump = &jump
+	}
+	st.FastTouched = slices.Clone(st.FastTouched)
+	st.PassReviewFiles = slices.Clone(st.PassReviewFiles)
+	st.Receipts = slices.Clone(st.Receipts)
+	for i, receipt := range st.Receipts {
+		st.Receipts[i] = slices.Clone(receipt)
+	}
+	if st.Trails != nil {
+		trails := make(map[string]progress.Trail, len(st.Trails))
+		for name, trail := range st.Trails {
+			trails[name] = slices.Clone(trail)
 		}
+		st.Trails = trails
+	}
+	return st
+}
+
+func (s Store) ReadState(id string) (State, error) {
+	if err := s.ready(); err != nil {
+		return State{}, err
+	}
+	version, err := s.handle.engine.DB.DataVersion(tier1.RootContext{})
+	if err != nil {
+		return State{}, err
+	}
+	if st, ok, err := s.handle.states.get(id, version); ok {
+		return st, err
 	}
 	data, err := s.ReadFile(filepath.Join(s.RunDir(id), "state.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		s.handle.states.put(id, runState{version: version, missing: true})
+	}
 	if err != nil {
-		if file != nil && errors.Is(err, fs.ErrNotExist) {
-			s.states.put(id, file, State{}, true)
-		}
 		return State{}, err
 	}
 	var st State
 	if err := base.Unmarshal(data, &st); err != nil {
 		return State{}, err
 	}
-	if file != nil {
-		s.states.put(id, file, st, false)
-	}
+	s.handle.states.put(id, runState{version: version, state: st})
 	return st, nil
 }
 
@@ -464,6 +515,9 @@ func (s Store) SaveState(id string, next State) error {
 }
 
 func (s Store) UpdateState(id string, patch func(*State)) (_ State, err error) {
+	if err := s.writable(); err != nil {
+		return State{}, err
+	}
 	if _, err := s.ReadState(id); err != nil {
 		return State{}, err
 	}
@@ -505,6 +559,9 @@ func (s Store) lock(id, kind string) (func() error, error) {
 }
 
 func (s Store) AcquireAdvanceLock(id string) (func() error, error) {
+	if err := s.writable(); err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(s.AgentDir, locksDirName)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -612,35 +669,53 @@ func (s Store) writeFileMode(path string, data []byte, perm fs.FileMode) error {
 	return s.WriteFile(path, data, perm)
 }
 
-type dbHandle struct {
-	db   *kv.DB
-	refs int
+type storeHandle struct {
+	engine  *storage.Engine
+	metrics *segment.Log
+	states  *stateCache
+	refs    int
 }
 
-var dbHandles = struct {
-	sync.Mutex
-	entries map[string]*dbHandle
-}{entries: make(map[string]*dbHandle)}
+func newStoreHandle(engine *storage.Engine, log *segment.Log) *storeHandle {
+	return &storeHandle{engine: engine, metrics: log, states: &stateCache{runs: map[string]runState{}}, refs: 1}
+}
 
-func acquireDB(path string) (*kv.DB, error) {
-	dbHandles.Lock()
-	defer dbHandles.Unlock()
-	if handle, ok := dbHandles.entries[path]; ok {
+func (h *storeHandle) close() error {
+	return errors.Join(h.metrics.Close(), h.engine.Close())
+}
+
+var storeHandles = struct {
+	sync.Mutex
+	entries map[string]*storeHandle
+}{entries: make(map[string]*storeHandle)}
+
+func acquireStore(agentDir string) (*storeHandle, error) {
+	storeHandles.Lock()
+	defer storeHandles.Unlock()
+	if handle, ok := storeHandles.entries[agentDir]; ok {
 		handle.refs++
-		return handle.db, nil
+		return handle, nil
 	}
-	db, err := kv.Open(path)
+	engine, err := storage.OpenEngine(tier1.RootContext{}, agentDir)
 	if err != nil {
 		return nil, err
 	}
-	dbHandles.entries[path] = &dbHandle{db: db, refs: 1}
-	return db, nil
+	log, err := storage.OpenMetricLog(agentDir)
+	if err != nil {
+		return nil, errors.Join(err, engine.Close())
+	}
+	handle := newStoreHandle(engine, log)
+	if err := handle.importLegacy(agentDir); err != nil {
+		return nil, errors.Join(err, handle.close())
+	}
+	storeHandles.entries[agentDir] = handle
+	return handle, nil
 }
 
-func releaseDB(path string) error {
-	dbHandles.Lock()
-	defer dbHandles.Unlock()
-	handle, ok := dbHandles.entries[path]
+func releaseStore(agentDir string) error {
+	storeHandles.Lock()
+	defer storeHandles.Unlock()
+	handle, ok := storeHandles.entries[agentDir]
 	if !ok {
 		return nil
 	}
@@ -648,8 +723,130 @@ func releaseDB(path string) error {
 	if handle.refs > 0 {
 		return nil
 	}
-	delete(dbHandles.entries, path)
-	return handle.db.Close()
+	delete(storeHandles.entries, agentDir)
+	return handle.close()
+}
+
+func (h *storeHandle) importLegacy(agentDir string) error {
+	if _, err := migrate.PartlogMetrics(tier1.RootContext{}, h.engine.DB, filepath.Join(agentDir, metricsDir), migrate.Destination[[]byte]{
+		Write: func(tx *sql.Tx, line []byte) error {
+			runID, at := metricKey(line)
+			_, err := queueMetric(tx, runID, at, line)
+			return err
+		},
+		Count: countedMetrics,
+	}); err != nil {
+		return err
+	}
+	stored := &storeImport{files: h.engine.Artifacts.Writer(), seed: maphash.MakeSeed()}
+	_, err := migrate.WorkflowStoreDB(tier1.RootContext{}, h.engine.DB, filepath.Join(agentDir, legacyStoreName), migrate.Destination[migrate.Entry]{
+		Write: stored.write,
+		Count: stored.count,
+	})
+	return err
+}
+
+func countedMetrics(tx *sql.Tx) (count int, err error) {
+	err = tx.QueryRowContext(tier1.RootContext{}, countMetrics).Scan(&count)
+	return count, err
+}
+
+type storeImport struct {
+	files *artifact.Writer
+	seed  maphash.Seed
+
+	tx        *sql.Tx
+	inMetrics map[uint64]int
+	discarded int
+	handoffs  []migrate.Entry
+}
+
+func (i *storeImport) join(tx *sql.Tx) {
+	if i.tx != tx {
+		i.tx, i.inMetrics, i.discarded, i.handoffs = tx, map[uint64]int{}, 0, nil
+	}
+}
+
+func (i *storeImport) putLegacy(tx *sql.Tx, entry migrate.Entry) error {
+	return putFile(tx, i.files, entry.Key, vfsFile{
+		data:  entry.Value[valueHeader:],
+		perm:  fs.FileMode(binary.BigEndian.Uint32(entry.Value)),
+		mtime: time.Unix(0, int64(binary.BigEndian.Uint64(entry.Value[modeBytes:valueHeader]))),
+	})
+}
+
+func (i *storeImport) write(tx *sql.Tx, entry migrate.Entry) error {
+	i.join(tx)
+	switch {
+	case entry.Bucket == legacyFiles && len(entry.Value) >= valueHeader:
+		if _, handoff := handoffURI(entry.Key); handoff {
+			i.handoffs = append(i.handoffs, entry)
+			return nil
+		}
+		return i.putLegacy(tx, entry)
+	case entry.Bucket == metricsBucket:
+		runID, _, _ := strings.Cut(entry.Key, "/")
+		i.inMetrics[maphash.Bytes(i.seed, entry.Value)]++
+		return i.addMetric(tx, entry.Value, runID)
+	case entry.Bucket == historyBucket:
+		sum := maphash.Bytes(i.seed, entry.Value)
+		if entry.Key == historyFilled || i.inMetrics[sum] > 0 {
+			i.inMetrics[sum]--
+			i.discarded++
+			return nil
+		}
+		return i.addMetric(tx, entry.Value, "")
+	case slices.Contains(retiredBuckets, entry.Bucket):
+		i.discarded++
+		return nil
+	}
+	bucket := entry.Bucket
+	if bucket != briefBucket {
+		bucket = keptPrefix + bucket
+	}
+	_, err := tx.ExecContext(tier1.RootContext{}, insertState, bucket, entry.Key, entry.Value)
+	return err
+}
+
+func (i *storeImport) addMetric(tx *sql.Tx, line []byte, runID string) error {
+	stream, at := metricKey(line)
+	if at.IsZero() {
+		i.discarded++
+		return nil
+	}
+	if runID != "" && stream != runID {
+		var envelope metrics.Envelope
+		if err := json.Unmarshal(line, &envelope); err != nil {
+			return err
+		}
+		envelope.Scope.RunID = runID
+		var err error
+		if line, err = json.Marshal(envelope); err != nil {
+			return err
+		}
+	}
+	if runID != "" {
+		stream = runID
+	}
+	_, err := queueMetric(tx, stream, at, line)
+	return err
+}
+
+func (i *storeImport) count(tx *sql.Tx) (int, error) {
+	i.join(tx)
+	for _, entry := range i.handoffs {
+		if err := i.putLegacy(tx, entry); err != nil {
+			return 0, err
+		}
+	}
+	i.handoffs = nil
+	logged, err := countedMetrics(tx)
+	if err != nil {
+		return 0, err
+	}
+	var stored int
+	err = tx.QueryRowContext(tier1.RootContext{}, countStored, briefBucket).Scan(&stored)
+	return stored + logged + i.discarded, err
 }
 
 var ErrVFSOutside = errors.New("vfs: path outside the virtual root")
