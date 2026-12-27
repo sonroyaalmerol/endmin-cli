@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
 const (
@@ -42,10 +42,10 @@ func accountRecordKey(provider string) string {
 	return accountsPrefix + provider
 }
 
-func readAccountRecord(tx *kv.Tx, provider string) (Accounts, bool, error) {
-	raw, ok := tx.Get(nsSecrets, accountRecordKey(provider))
-	if !ok {
-		return Accounts{}, false, nil
+func readAccountRecord(tx *tier1.Tx, provider string) (Accounts, bool, error) {
+	raw, ok, err := tx.Get(nsSecrets, accountRecordKey(provider))
+	if err != nil || !ok {
+		return Accounts{}, false, err
 	}
 	var rec Accounts
 	if err := json.Unmarshal(raw, &rec); err != nil {
@@ -54,7 +54,7 @@ func readAccountRecord(tx *kv.Tx, provider string) (Accounts, bool, error) {
 	return rec, true, nil
 }
 
-func writeAccountRecord(tx *kv.Tx, provider string, rec Accounts) error {
+func writeAccountRecord(tx *tier1.Tx, provider string, rec Accounts) error {
 	if rec.List == nil {
 		rec.List = []Account{}
 	}
@@ -192,7 +192,7 @@ func removeAgyAccountDir(agentDir, slug string) error {
 	return nil
 }
 
-func changeAccount(tx *kv.Tx, provider string, rec *Accounts, slug string, change func(Account) Account) error {
+func changeAccount(tx *tier1.Tx, provider string, rec *Accounts, slug string, change func(Account) Account) error {
 	index := findAccount(*rec, slug)
 	if index < 0 {
 		rec.List = append(rec.List, change(Account{Slug: slug, Added: time.Now().UTC()}))
@@ -205,7 +205,7 @@ func changeAccount(tx *kv.Tx, provider string, rec *Accounts, slug string, chang
 	return writeAccountRecord(tx, provider, *rec)
 }
 
-func upsertAccount(tx *kv.Tx, provider, slug, name, kind string) error {
+func upsertAccount(tx *tier1.Tx, provider, slug, name, kind string) error {
 	rec, _, err := readAccountRecord(tx, provider)
 	if err != nil {
 		return err
@@ -233,7 +233,7 @@ func (s *Store) Accounts(provider string) ([]string, error) {
 
 func (s *Store) AccountProviders() ([]string, error) {
 	providers := []string{}
-	err := s.db.View(func(tx *kv.Tx) error {
+	err := s.view(func(tx *tier1.Tx) error {
 		return tx.Scan(nsSecrets, accountsPrefix, func(key string, _ []byte) error {
 			provider, ok := strings.CutPrefix(key, accountsPrefix)
 			if !ok || provider == "" {
@@ -252,7 +252,7 @@ func (s *Store) AccountProviders() ([]string, error) {
 
 func (s *Store) AccountList(provider string) ([]Account, error) {
 	out := []Account{}
-	err := s.db.View(func(tx *kv.Tx) error {
+	err := s.view(func(tx *tier1.Tx) error {
 		rec, ok, err := readAccountRecord(tx, provider)
 		if err != nil || !ok {
 			return err
@@ -271,7 +271,7 @@ func (s *Store) resolveAccount(provider, account string) (string, error) {
 		return account, nil
 	}
 	var slug string
-	err := s.db.View(func(tx *kv.Tx) error {
+	err := s.view(func(tx *tier1.Tx) error {
 		rec, ok, err := readAccountRecord(tx, provider)
 		if err != nil || !ok {
 			return err
@@ -291,7 +291,7 @@ func (s *Store) resolveAccount(provider, account string) (string, error) {
 func (s *Store) Account(provider, slug string) (Account, bool, error) {
 	var out Account
 	found := false
-	err := s.db.View(func(tx *kv.Tx) error {
+	err := s.view(func(tx *tier1.Tx) error {
 		rec, ok, err := readAccountRecord(tx, provider)
 		if err != nil || !ok {
 			return err
@@ -320,7 +320,7 @@ func (s *Store) SetDefaultAccount(provider, slug string) error {
 			return err
 		}
 	}
-	err := s.write(func(tx *kv.Tx) error {
+	err := s.write(func(tx *tier1.Tx) error {
 		rec, ok, err := readAccountRecord(tx, provider)
 		if err != nil {
 			return err
@@ -354,7 +354,7 @@ func (s *Store) UpdateAccount(provider, slug, name, kind, baseURL string) error 
 			return err
 		}
 	}
-	err := s.write(func(tx *kv.Tx) error {
+	err := s.write(func(tx *tier1.Tx) error {
 		rec, _, err := readAccountRecord(tx, provider)
 		if err != nil {
 			return err
@@ -393,7 +393,7 @@ func (s *Store) RenameAccount(provider, oldSlug, newSlug string) error {
 	if err := checkSecretName(AccountSecretName(provider, oldSlug)); err != nil {
 		return err
 	}
-	err := s.write(func(tx *kv.Tx) error {
+	err := s.write(func(tx *tier1.Tx) error {
 		rec, ok, err := readAccountRecord(tx, provider)
 		if err != nil {
 			return err
@@ -410,15 +410,23 @@ func (s *Store) RenameAccount(provider, oldSlug, newSlug string) error {
 		}
 		oldSecret := AccountSecretName(provider, oldSlug)
 		newSecret := AccountSecretName(provider, newSlug)
-		if _, exists := tx.Get(nsSecrets, newSecret); exists {
+		if _, exists, err := tx.Get(nsSecrets, newSecret); err != nil {
+			return err
+		} else if exists {
 			return fmt.Errorf("settings: %s already has a secret for account %q", provider, newSlug)
 		}
 		oldGrant := grantName(oldSecret)
 		newGrant := grantName(newSecret)
-		if _, exists := tx.Get(nsSecrets, newGrant); exists {
+		if _, exists, err := tx.Get(nsSecrets, newGrant); err != nil {
+			return err
+		} else if exists {
 			return fmt.Errorf("settings: %s already has a sign-in for account %q", provider, newSlug)
 		}
-		if oldRaw, hadOld := tx.Get(nsSecrets, oldSecret); hadOld {
+		oldRaw, hadOld, err := tx.Get(nsSecrets, oldSecret)
+		if err != nil {
+			return err
+		}
+		if hadOld {
 			if err := tx.Put(nsSecrets, newSecret, oldRaw); err != nil {
 				return err
 			}
@@ -426,7 +434,11 @@ func (s *Store) RenameAccount(provider, oldSlug, newSlug string) error {
 				return err
 			}
 		}
-		if oldGrantRaw, hadGrant := tx.Get(nsSecrets, oldGrant); hadGrant {
+		oldGrantRaw, hadGrant, err := tx.Get(nsSecrets, oldGrant)
+		if err != nil {
+			return err
+		}
+		if hadGrant {
 			if err := tx.Put(nsSecrets, newGrant, oldGrantRaw); err != nil {
 				return err
 			}
@@ -456,7 +468,7 @@ func (s *Store) ForgetAccount(provider, slug string) error {
 	if err := checkSecretName(AccountSecretName(provider, slug)); err != nil {
 		return err
 	}
-	err := s.write(func(tx *kv.Tx) error {
+	err := s.write(func(tx *tier1.Tx) error {
 		rec, ok, err := readAccountRecord(tx, provider)
 		if err != nil {
 			return err

@@ -64,3 +64,5 @@ type Decoder struct{ dec *fxcbor.Decoder }
 func NewDecoder(r io.Reader) *Decoder { return &Decoder{dec: decMode.NewDecoder(r)} }
 
 func (d *Decoder) Decode(v any) error { return d.dec.Decode(v) }
+
+func (d *Decoder) NumBytesRead() int { return d.dec.NumBytesRead() }

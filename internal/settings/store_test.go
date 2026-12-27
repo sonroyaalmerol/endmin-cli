@@ -1,13 +1,16 @@
 package settings_test
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"hash/crc32"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,11 +18,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
 func open(t *testing.T, dir string) *settings.Store {
@@ -201,49 +204,107 @@ func TestOverlayPrecedence(t *testing.T) {
 	}
 }
 
-// seedRaw writes rows straight into a settings db, as an older release left it.
-func seedRaw(t *testing.T, dir string, rows map[string]string, doc string) {
+func openRaw(t *testing.T, dir string) *tier1.DB {
 	t.Helper()
-	db, err := kv.Open(filepath.Join(dir, settings.DBName))
+	db, err := tier1.OpenSettingsSQLite(t.Context(), filepath.Join(dir, settings.DBName), 0o600)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.Update(func(tx *kv.Tx) error {
-		for key, value := range rows {
-			if err := tx.Put("values", key, []byte(value)); err != nil {
-				return err
-			}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close db: %v", err)
 		}
-		if doc != "" {
-			return tx.Put("docs", "modelconfig", []byte(doc))
-		}
-		return nil
+	})
+	return db
+}
+
+func putRawRecord(t *testing.T, dir, bucket, key string, value []byte) {
+	t.Helper()
+	if err := openRaw(t, dir).UpdateTx(t.Context(), func(tx *tier1.Tx) error {
+		return tx.Put(bucket, key, value)
 	}); err != nil {
-		t.Fatalf("seed rows: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("close db: %v", err)
+		t.Fatalf("seed %s/%s: %v", bucket, key, err)
 	}
 }
 
-// rawValue reads a stored row without the settings layer.
-func rawValue(t *testing.T, dir, key string) (string, bool) {
+func rawRecord(t *testing.T, dir, bucket, key string) (string, bool) {
 	t.Helper()
-	db, err := kv.Open(filepath.Join(dir, settings.DBName))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	defer db.Close()
-	var value string
+	var value []byte
 	found := false
-	if err := db.View(func(tx *kv.Tx) error {
-		raw, ok := tx.Get("values", key)
-		value, found = string(raw), ok
-		return nil
+	if err := openRaw(t, dir).ViewTx(t.Context(), func(tx *tier1.Tx) (err error) {
+		value, found, err = tx.Get(bucket, key)
+		return err
 	}); err != nil {
-		t.Fatalf("read %s: %v", key, err)
+		t.Fatalf("read %s/%s: %v", bucket, key, err)
 	}
-	return value, found
+	return string(value), found
+}
+
+func rawVersion(t *testing.T, dir string) int64 {
+	t.Helper()
+	version, err := openRaw(t, dir).Version(t.Context())
+	if err != nil {
+		t.Fatalf("read the version: %v", err)
+	}
+	return version
+}
+
+// seedRaw writes rows straight into a settings db, as an older release left it.
+func seedRaw(t *testing.T, dir string, rows map[string]string, doc string) {
+	t.Helper()
+	for key, value := range rows {
+		putRawRecord(t, dir, "values", key, []byte(value))
+	}
+	if doc != "" {
+		putRawRecord(t, dir, "docs", "modelconfig", []byte(doc))
+	}
+}
+
+func legacyRecord(op byte, bucket, key, value string) []byte {
+	payload := []byte{op}
+	payload = binary.BigEndian.AppendUint16(payload, uint16(len(bucket)))
+	payload = append(payload, bucket...)
+	payload = binary.BigEndian.AppendUint32(payload, uint32(len(key)))
+	payload = append(payload, key...)
+	payload = append(payload, value...)
+	record := binary.BigEndian.AppendUint32(nil, uint32(4+len(payload)))
+	record = binary.BigEndian.AppendUint32(record, crc32.Checksum(payload, crc32.MakeTable(crc32.Castagnoli)))
+	return append(record, payload...)
+}
+
+func TestOpenReadsWhatALegacyDatabaseHolds(t *testing.T) {
+	const put, commit = 1, 3
+	dir := t.TempDir()
+	legacy := append(legacyRecord(put, "secrets", "brave", "brave-key"), legacyRecord(commit, "", "", "")...)
+	path := filepath.Join(dir, settings.DBName)
+	if err := os.WriteFile(path, legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	value, found, err := open(t, dir).Secret(settings.SecretBrave)
+	if err != nil || !found || value != "brave-key" {
+		t.Fatalf("Secret after opening a legacy database = %q, %v, %v, want the stored key kept", value, found, err)
+	}
+	assertOwnerOnly(t, path)
+	if value, found := rawRecord(t, dir, "secrets", "brave"); !found || value != "brave-key" {
+		t.Fatalf("secrets/brave in the SQLite database = %q, %v, want the legacy key migrated into it", value, found)
+	}
+}
+
+func assertOwnerOnly(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("mode of %s = %o, want 600 because the database holds secrets", path, mode)
+	}
 }
 
 func TestOpenDropsRetiredKeys(t *testing.T) {
@@ -273,13 +334,13 @@ func TestOpenDropsRetiredKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"driver", "driver.command", "models.cycle"} {
-		if _, found := rawValue(t, dir, key); found {
+		if _, found := rawRecord(t, dir, "values", key); found {
 			t.Fatalf("row %q survived the open", key)
 		}
 	}
 	// default.model is not retired: MigrateLegacyDefaultModel moves it into
 	// the primary role and needs the row to still be there.
-	if value, found := rawValue(t, dir, "default.model"); !found || value != "zai/glm-5.4" {
+	if value, found := rawRecord(t, dir, "values", "default.model"); !found || value != "zai/glm-5.4" {
 		t.Fatalf("default.model = %q, %v; want the row kept for its migration", value, found)
 	}
 }
@@ -287,19 +348,12 @@ func TestOpenDropsRetiredKeys(t *testing.T) {
 func TestOpenWithoutRetiredKeysDoesNotWrite(t *testing.T) {
 	dir := t.TempDir()
 	seedRaw(t, dir, map[string]string{"default.effort": "high"}, `{"roles":{"home":["zai/a"]}}`)
-	before, err := os.Stat(filepath.Join(dir, settings.DBName))
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := rawVersion(t, dir)
 	if err := open(t, dir).Close(); err != nil {
 		t.Fatal(err)
 	}
-	after, err := os.Stat(filepath.Join(dir, settings.DBName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.Size() != before.Size() {
-		t.Fatalf("db grew from %d to %d bytes on an open with nothing to retire", before.Size(), after.Size())
+	if after := rawVersion(t, dir); after != before {
+		t.Fatalf("settings version = %d, want %d: an open with nothing to retire must not write", after, before)
 	}
 }
 
@@ -1189,6 +1243,24 @@ func BenchmarkModelConfigUnchanged(b *testing.B) {
 	for b.Loop() {
 		if _, err := store.ModelConfig(); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkGet(b *testing.B) {
+	store, err := settings.Open(b.TempDir())
+	if err != nil {
+		b.Fatalf("Open: %v", err)
+	}
+	b.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			b.Errorf("Close: %v", err)
+		}
+	})
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := store.Get("log.level"); err != nil {
+			b.Fatalf("Get: %v", err)
 		}
 	}
 }

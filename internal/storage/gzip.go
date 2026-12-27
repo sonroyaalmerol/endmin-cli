@@ -13,7 +13,6 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 )
 
 // Suffix ends the name of a compressed file.
@@ -35,9 +34,8 @@ var writers = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
 func Compressed(path string) bool { return strings.HasSuffix(path, Suffix) }
 
 // Compress replaces path with path+Suffix, with the same time of change, and
-// returns the new size. note, at most 64 KiB, can be read back without
-// unpacking the file; see Note.
-func Compress(path string, note []byte) (size int64, err error) {
+// returns the new size.
+func Compress(path string) (size int64, err error) {
 	in, err := os.Open(path)
 	if err != nil {
 		return 0, err
@@ -59,7 +57,7 @@ func Compress(path string, note []byte) (size int64, err error) {
 			err = errors.Join(err, base.IgnoreClosed(out.Close()), os.Remove(out.Name()))
 		}
 	}()
-	if err := pack(out, in, note); err != nil {
+	if err := pack(out, in); err != nil {
 		return 0, err
 	}
 	packed, err := out.Stat()
@@ -86,14 +84,13 @@ func Compress(path string, note []byte) (size int64, err error) {
 	return packed.Size(), os.Remove(path)
 }
 
-func pack(out io.Writer, in io.Reader, note []byte) error {
+func pack(out io.Writer, in io.Reader) error {
 	w, ok := writers.Get().(*gzip.Writer)
 	if !ok {
 		w = gzip.NewWriter(out)
 	}
 	defer writers.Put(w)
 	w.Reset(out)
-	w.Extra = note
 	if _, err := io.Copy(w, in); err != nil {
 		return err
 	}
@@ -104,8 +101,6 @@ func pack(out io.Writer, in io.Reader, note []byte) error {
 type Reader struct {
 	io.Reader
 	file *os.File
-	// Note is what Compress was given; nil for a file that is not compressed.
-	Note []byte
 }
 
 func (r *Reader) Close() error { return r.file.Close() }
@@ -122,7 +117,7 @@ func Open(path string) (*Reader, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("storage: %s: %w", path, err), file.Close())
 	}
-	return &Reader{Reader: unpacked, file: file, Note: unpacked.Extra}, nil
+	return &Reader{Reader: unpacked, file: file}, nil
 }
 
 // ReadFile is os.ReadFile for a file that may be compressed.
@@ -163,31 +158,4 @@ func unpackedSize(file *os.File) (int64, error) {
 		return 0, err
 	}
 	return min(int64(binary.LittleEndian.Uint32(trailer[:])), presizeLimit), nil
-}
-
-// Unpack undoes Compress and returns the path of the plain file.
-func Unpack(path string) (plain string, err error) {
-	plain = strings.TrimSuffix(path, Suffix)
-	in, err := Open(path)
-	if err != nil {
-		return "", err
-	}
-	closeIn := sync.OnceValue(in.Close)
-	defer base.JoinErr(&err, closeIn)
-	info, err := in.file.Stat()
-	if err != nil {
-		return "", err
-	}
-	out, err := os.CreateTemp(filepath.Dir(plain), "."+filepath.Base(plain)+".*.tmp")
-	if err != nil {
-		return "", err
-	}
-	_, copyErr := io.Copy(out, in)
-	if err := errors.Join(copyErr, out.Sync(), out.Close(), closeIn(), os.Chmod(out.Name(), info.Mode().Perm())); err != nil {
-		return "", errors.Join(err, os.Remove(out.Name()))
-	}
-	if err := fileio.Replace(out.Name(), plain); err != nil {
-		return "", errors.Join(err, os.Remove(out.Name()))
-	}
-	return plain, os.Remove(path)
 }

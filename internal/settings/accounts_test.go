@@ -9,52 +9,9 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
-
-func putRawRecord(t *testing.T, dir, bucket, key string, value []byte) {
-	t.Helper()
-	db, err := kv.Open(filepath.Join(dir, settings.DBName))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	err = db.Update(func(tx *kv.Tx) error {
-		return tx.Put(bucket, key, value)
-	})
-	if closeErr := db.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		t.Fatalf("seed %s/%s: %v", bucket, key, err)
-	}
-}
-
-func rawRecord(t *testing.T, dir, bucket, key string) (string, bool) {
-	t.Helper()
-	db, err := kv.Open(filepath.Join(dir, settings.DBName))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	var value string
-	found := false
-	err = db.View(func(tx *kv.Tx) error {
-		raw, ok := tx.Get(bucket, key)
-		if ok {
-			value = string(raw)
-			found = true
-		}
-		return nil
-	})
-	if closeErr := db.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		t.Fatalf("read %s/%s: %v", bucket, key, err)
-	}
-	return value, found
-}
 
 func TestAccountsListTheDefaultFirst(t *testing.T) {
 	store := open(t, t.TempDir())

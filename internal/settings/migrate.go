@@ -16,9 +16,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
 const (
@@ -308,7 +308,7 @@ func (m *legacyImport) importAccounts() {
 
 func (m *legacyImport) migrateAccounts(prefix, kind string) {
 	var items []legacyAccountItem
-	err := m.store.db.View(func(tx *kv.Tx) error {
+	err := m.store.view(func(tx *tier1.Tx) error {
 		return tx.Scan(nsSecrets, prefix, func(key string, value []byte) error {
 			rest := strings.TrimPrefix(key, prefix)
 			if rest == "" || strings.Contains(rest, "/") {
@@ -346,14 +346,18 @@ func (m *legacyImport) migrateAccounts(prefix, kind string) {
 func (m *legacyImport) migrateAccount(prefix string, item legacyAccountItem, kind string) (bool, error) {
 	newName := prefix + item.provider + "/" + DefaultAccount
 	imported := false
-	err := m.store.db.Update(func(tx *kv.Tx) error {
-		if _, exists := tx.Get(nsSecrets, newName); exists {
-			return nil
+	err := m.store.db.UpdateTx(rootContext{}, func(tx *tier1.Tx) error {
+		imported = false
+		if _, exists, err := tx.Get(nsSecrets, newName); err != nil || exists {
+			return err
 		}
 		if err := tx.Put(nsSecrets, newName, item.value); err != nil {
 			return err
 		}
-		back, ok := tx.Get(nsSecrets, newName)
+		back, ok, err := tx.Get(nsSecrets, newName)
+		if err != nil {
+			return err
+		}
 		if !ok || !bytes.Equal(back, item.value) {
 			return fmt.Errorf("settings: read back %s after writing it", newName)
 		}
@@ -408,7 +412,7 @@ func (m *legacyImport) adoptAgyToken() {
 		return
 	}
 	name := agy.TokenEmail(data)
-	err = m.store.db.Update(func(tx *kv.Tx) error {
+	err = m.store.db.UpdateTx(rootContext{}, func(tx *tier1.Tx) error {
 		return upsertAccount(tx, spec.ProviderAntigravity, DefaultAccount, name, AccountKindGrant)
 	})
 	if err != nil {
@@ -427,9 +431,10 @@ func (m *legacyImport) skip(reason string) {
 
 func (s *Store) migrationDone(meta string) (bool, error) {
 	done := false
-	err := s.db.View(func(tx *kv.Tx) error {
-		_, done = tx.Get(nsMeta, meta)
-		return nil
+	err := s.view(func(tx *tier1.Tx) error {
+		_, found, err := tx.Get(nsMeta, meta)
+		done = found
+		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("settings: read the migration marker: %w", err)
@@ -439,7 +444,7 @@ func (s *Store) migrationDone(meta string) (bool, error) {
 
 func (s *Store) markMigrated(key string) error {
 	stamp := []byte(time.Now().UTC().Format(time.RFC3339))
-	if err := s.write(func(tx *kv.Tx) error {
+	if err := s.write(func(tx *tier1.Tx) error {
 		return tx.Put(nsMeta, key, stamp)
 	}); err != nil {
 		return fmt.Errorf("settings: write the migration marker: %w", err)
@@ -505,12 +510,12 @@ func (s *Store) MigrateLegacyDefaultModel() (string, error) {
 
 func (s *Store) storedValue(key string) (string, error) {
 	var value string
-	err := s.db.View(func(tx *kv.Tx) error {
-		raw, ok := tx.Get(nsValues, key)
+	err := s.view(func(tx *tier1.Tx) error {
+		raw, ok, err := tx.Get(nsValues, key)
 		if ok {
 			value = string(raw)
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return "", fmt.Errorf("settings: read %s: %w", key, err)
@@ -565,22 +570,22 @@ func dropRetiredModelKeys(doc []byte) ([]byte, bool, error) {
 	return out, true, nil
 }
 
-// retire drops the retired setting rows and model config keys. It writes only
-// when one is present: the store is an append-only log, so an empty write on
-// every open would grow it for nothing.
 func (s *Store) retire() error {
 	var rows []string
 	var doc []byte
-	err := s.db.View(func(tx *kv.Tx) error {
+	err := s.view(func(tx *tier1.Tx) error {
 		for _, key := range retiredValueKeys {
-			if _, ok := tx.Get(nsValues, key); ok {
+			_, ok, err := tx.Get(nsValues, key)
+			if err != nil {
+				return err
+			}
+			if ok {
 				rows = append(rows, key)
 			}
 		}
-		if raw, ok := tx.Get(nsDocs, modelDocKey); ok {
-			doc = slices.Clone(raw)
-		}
-		return nil
+		raw, _, err := tx.Get(nsDocs, modelDocKey)
+		doc = raw
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("settings: read retired keys: %w", err)
@@ -592,7 +597,7 @@ func (s *Store) retire() error {
 	if len(rows) == 0 && !changed {
 		return nil
 	}
-	if err := s.write(func(tx *kv.Tx) error {
+	if err := s.write(func(tx *tier1.Tx) error {
 		for _, key := range rows {
 			if err := tx.Delete(nsValues, key); err != nil {
 				return err
@@ -611,7 +616,7 @@ func (s *Store) retire() error {
 // deleteValue removes a stored setting row by name, known or not. Migrations
 // use it to clear a legacy row once its value has moved elsewhere.
 func (s *Store) deleteValue(key string) error {
-	if err := s.write(func(tx *kv.Tx) error {
+	if err := s.write(func(tx *tier1.Tx) error {
 		return tx.Delete(nsValues, key)
 	}); err != nil {
 		return fmt.Errorf("settings: delete %s: %w", key, err)

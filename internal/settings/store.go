@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/migrate"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
 const (
@@ -41,6 +41,17 @@ const (
 	migratedBuiltinEnvMeta = "migrated_builtin_env_v2"
 	migratedAccountsMeta   = "migrated_accounts_v3"
 )
+
+type rootContext struct{}
+
+func (rootContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (rootContext) Done() <-chan struct{}       { return nil }
+func (rootContext) Err() error                  { return nil }
+func (rootContext) Value(any) any               { return nil }
+
+func (s *Store) view(fn func(tx *tier1.Tx) error) error {
+	return s.db.ViewTx(rootContext{}, fn)
+}
 
 type Source int
 
@@ -70,7 +81,7 @@ type Entry struct {
 }
 
 type Store struct {
-	db       *kv.DB
+	db       *tier1.DB
 	agentDir string
 	overlay  map[string]string
 	models   *modelCache
@@ -82,7 +93,7 @@ type Store struct {
 // an unchanged document again. The config it hands out is shared: read only.
 type modelCache struct {
 	mu  sync.Mutex
-	at  kv.Version
+	at  int64
 	doc []byte
 	cfg spec.ModelConfig
 	ok  bool
@@ -93,12 +104,12 @@ func Open(agentDir string) (*Store, error) {
 		return nil, fmt.Errorf("settings: the agent directory is required")
 	}
 	path := filepath.Join(agentDir, DBName)
-	db, err := kv.Open(path)
+	if _, err := migrate.SettingsDB(rootContext{}, path); err != nil {
+		return nil, fmt.Errorf("settings: migrate %s: %w", path, err)
+	}
+	db, err := tier1.OpenSettingsSQLite(rootContext{}, path, filePerm)
 	if err != nil {
 		return nil, fmt.Errorf("settings: open %s: %w", path, err)
-	}
-	if err := fileio.RestrictPerm(path, filePerm); err != nil {
-		return nil, errors.Join(fmt.Errorf("settings: restrict %s: %w", path, err), closeStore(db))
 	}
 	store := &Store{db: db, agentDir: agentDir, models: &modelCache{}, changes: &notifier{}}
 	if err := store.retire(); err != nil {
@@ -114,7 +125,7 @@ func (s *Store) Close() error {
 	return closeStore(s.db)
 }
 
-func closeStore(db *kv.DB) error {
+func closeStore(db *tier1.DB) error {
 	if db == nil {
 		return nil
 	}
@@ -150,13 +161,13 @@ func (s *Store) Get(key string) (Entry, error) {
 	}
 	var stored string
 	found := false
-	err := s.db.View(func(tx *kv.Tx) error {
-		value, ok := tx.Get(nsValues, key)
+	err := s.view(func(tx *tier1.Tx) error {
+		value, ok, err := tx.Get(nsValues, key)
 		if ok {
 			stored = string(value)
 			found = true
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return Entry{}, fmt.Errorf("settings: read %s: %w", key, err)
@@ -236,7 +247,7 @@ func (s *Store) Set(key, raw string) error {
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
-	if err := s.write(func(tx *kv.Tx) error {
+	if err := s.write(func(tx *tier1.Tx) error {
 		return tx.Put(nsValues, key, []byte(value))
 	}); err != nil {
 		return fmt.Errorf("settings: write %s: %w", key, err)
@@ -248,7 +259,7 @@ func (s *Store) Unset(key string) error {
 	if _, ok := Lookup(key); !ok {
 		return fmt.Errorf("settings: unknown key %q", key)
 	}
-	if err := s.write(func(tx *kv.Tx) error {
+	if err := s.write(func(tx *tier1.Tx) error {
 		return tx.Delete(nsValues, key)
 	}); err != nil {
 		return fmt.Errorf("settings: delete %s: %w", key, err)
@@ -306,13 +317,13 @@ func (s *Store) Secret(name string) (string, bool, error) {
 	canonical := canonicalSecretName(name)
 	var value string
 	found := false
-	err := s.db.View(func(tx *kv.Tx) error {
-		raw, ok := tx.Get(nsSecrets, canonical)
+	err := s.view(func(tx *tier1.Tx) error {
+		raw, ok, err := tx.Get(nsSecrets, canonical)
 		if ok {
 			value = string(raw)
 			found = true
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return "", false, fmt.Errorf("settings: read secret %s: %w", name, err)
@@ -329,7 +340,7 @@ func (s *Store) SetSecret(name, value string) error {
 	}
 	canonical := canonicalSecretName(name)
 	provider, slug, isAccount := splitAccountSecret(canonical)
-	if err := s.write(func(tx *kv.Tx) error {
+	if err := s.write(func(tx *tier1.Tx) error {
 		if err := tx.Delete(nsSecrets, grantName(canonical)); err != nil {
 			return err
 		}
@@ -352,7 +363,7 @@ func (s *Store) DeleteSecret(name string) error {
 	}
 	canonical := canonicalSecretName(name)
 	provider, slug, isAccount := splitAccountSecret(canonical)
-	if err := s.write(func(tx *kv.Tx) error {
+	if err := s.write(func(tx *tier1.Tx) error {
 		if err := tx.Delete(nsSecrets, grantName(canonical)); err != nil {
 			return err
 		}
@@ -387,7 +398,7 @@ func (s *Store) SecretStatus(name string) (bool, string) {
 
 func (s *Store) SecretNames() ([]string, error) {
 	names := []string{}
-	err := s.db.View(func(tx *kv.Tx) error {
+	err := s.view(func(tx *tier1.Tx) error {
 		return tx.Scan(nsSecrets, "", func(key string, _ []byte) error {
 			if strings.HasPrefix(key, accountsPrefix) {
 				return nil
@@ -419,12 +430,9 @@ func (s *Store) SecretStatuses() (map[string]string, error) {
 
 func (s *Store) ModelConfigDoc() ([]byte, error) {
 	var doc []byte
-	err := s.db.View(func(tx *kv.Tx) error {
-		raw, ok := tx.Get(nsDocs, modelDocKey)
-		if ok {
-			doc = append([]byte(nil), raw...)
-		}
-		return nil
+	err := s.view(func(tx *tier1.Tx) (err error) {
+		doc, _, err = tx.Get(nsDocs, modelDocKey)
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("settings: read the model config: %w", err)
@@ -441,23 +449,18 @@ func (s *Store) ModelConfig() (spec.ModelConfig, error) {
 	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	var doc []byte
-	var read kv.Version
-	same := false
-	err := s.db.View(func(tx *kv.Tx) error {
-		read = tx.Version()
-		if cache.ok && read == cache.at {
-			same = true
-			return nil
-		}
-		doc, _ = tx.Get(nsDocs, modelDocKey)
-		same = cache.ok && bytes.Equal(doc, cache.doc)
-		return nil
-	})
+	read, err := s.db.Version(rootContext{})
 	if err != nil {
-		return spec.ModelConfig{}, fmt.Errorf("settings: read the model config: %w", err)
+		return spec.ModelConfig{}, fmt.Errorf("settings: read the model config version: %w", err)
 	}
-	if same {
+	if cache.ok && read == cache.at {
+		return cache.cfg, nil
+	}
+	doc, err := s.ModelConfigDoc()
+	if err != nil {
+		return spec.ModelConfig{}, err
+	}
+	if cache.ok && bytes.Equal(doc, cache.doc) {
 		cache.at = read
 		return cache.cfg, nil
 	}
@@ -479,11 +482,11 @@ func (s *Store) SetModelConfig(raw []byte) error {
 	if _, err := spec.ParseModelConfig(raw, nil); err != nil {
 		return fmt.Errorf("settings: model config: %w", err)
 	}
-	if err := s.write(func(tx *kv.Tx) error {
+	if err := s.write(func(tx *tier1.Tx) error {
 		if blankDoc(raw) {
 			return tx.Delete(nsDocs, modelDocKey)
 		}
-		return tx.Put(nsDocs, modelDocKey, append([]byte(nil), raw...))
+		return tx.Put(nsDocs, modelDocKey, raw)
 	}); err != nil {
 		return fmt.Errorf("settings: write the model config: %w", err)
 	}

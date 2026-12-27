@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/kv"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -54,18 +53,7 @@ func legacyFixture(t *testing.T) (string, envMap) {
 
 func TestMigrateLegacyBuiltinEnvRunsOnceAfterV1(t *testing.T) {
 	dir := t.TempDir()
-	db, err := kv.Open(filepath.Join(dir, settings.DBName))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	if err := db.Update(func(tx *kv.Tx) error {
-		return tx.Put("meta", "migrated_v1", []byte("2026-01-01T00:00:00Z"))
-	}); err != nil {
-		t.Fatalf("mark v1: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("close db: %v", err)
-	}
+	putRawRecord(t, dir, "meta", "migrated_v1", []byte("2026-01-01T00:00:00Z"))
 	store := open(t, dir)
 	env := envMap{"OLLAMA_CLOUD_API_KEY": "late-builtin-key", "CUSTOM_KEY": "custom-secret-value"}
 	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false)
@@ -328,18 +316,7 @@ func TestMigrateLegacyDefaultModelPrependsHome(t *testing.T) {
 	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["a/b"]}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
-	db, err := kv.Open(filepath.Join(dir, settings.DBName))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	if err := db.Update(func(tx *kv.Tx) error {
-		return tx.Put("values", "default.model", []byte("foo/bar"))
-	}); err != nil {
-		t.Fatalf("seed legacy row: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("close db: %v", err)
-	}
+	putRawRecord(t, dir, "values", "default.model", []byte("foo/bar"))
 	model, err := store.MigrateLegacyDefaultModel()
 	if err != nil {
 		t.Fatalf("MigrateLegacyDefaultModel: %v", err)
