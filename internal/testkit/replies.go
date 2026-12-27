@@ -3,7 +3,10 @@ package testkit
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -111,4 +114,34 @@ func AgyHandoff(body, prompt string) string {
 		return body
 	}
 	return "## Verdict\napprove\n\n## Findings\n" + body + "\n\nOUTCOME: approve"
+}
+
+type embeddingVector struct {
+	Index     int       `json:"index"`
+	Embedding []float32 `json:"embedding"`
+}
+
+type embeddingAnswer struct {
+	Data []embeddingVector `json:"data"`
+}
+
+func EmbeddingServer(t testing.TB) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var asked struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&asked); err != nil {
+			t.Error(err)
+		}
+		vectors := make([]embeddingVector, len(asked.Input))
+		for i := range vectors {
+			vectors[i] = embeddingVector{Index: i, Embedding: []float32{1, 0}}
+		}
+		if err := json.NewEncoder(w).Encode(embeddingAnswer{Data: vectors}); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
 }

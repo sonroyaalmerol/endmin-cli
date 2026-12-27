@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +13,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/history"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -21,6 +24,79 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
+
+func runWithEmbedSettings(t *testing.T, values map[string]string) (*memory.Store, string) {
+	t.Helper()
+	binDir := testkit.WriteAgyStub(t)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	store, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["antigravity/next"]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range values {
+		if err := store.Set(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logFile, err := os.Create(filepath.Join(t.TempDir(), "core.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := logFile.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	c, _ := newScratchCore(t, WithSettings(store), WithLogger(slog.New(slog.NewTextHandler(logFile, nil))))
+	run, err := c.StartRun(t.Context(), Task{Text: "check the release", Cwd: testkit.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings, err := os.ReadFile(logFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := run.host.memoryStore()
+	uri := artifact.URI{Scope: "repo", RunID: "run1", Stage: "plan", Name: "plan"}
+	if _, err := mem.Artifacts().Commit(t.Context(), artifact.Change{URI: uri, Content: []byte("backoff with jitter")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mem.Recall().Index(t.Context(), []string{uri.String()}, []string{"backoff with jitter"}); err != nil {
+		t.Fatal(err)
+	}
+	return mem, string(warnings)
+}
+
+func TestStartRunRecallsByVectorWithTheConfiguredEmbedder(t *testing.T) {
+	mem, _ := runWithEmbedSettings(t, map[string]string{"memory.embed.base_url": testkit.EmbeddingServer(t).URL, "memory.embed.model": "small"})
+	hits, err := mem.Recall().Search(t.Context(), "zebra", 5)
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("hits = %v, %v, want the indexed artifact although it shares no word with the query", hits, err)
+	}
+}
+
+func TestStartRunWarnsAndRecallsByWordsWhenTheEmbedderSettingsAreIncomplete(t *testing.T) {
+	mem, warnings := runWithEmbedSettings(t, map[string]string{"memory.embed.model": "small"})
+	if !strings.Contains(warnings, "core: memory embedder") || !strings.Contains(warnings, "memory.embed.base_url") {
+		t.Fatalf("logs = %q, want a warning that names the missing setting", warnings)
+	}
+	byWords, err := mem.Recall().Search(t.Context(), "jitter", 5)
+	if err != nil || len(byWords) != 1 {
+		t.Fatalf("hits = %v, %v, want the artifact that holds the word", byWords, err)
+	}
+	other, err := mem.Recall().Search(t.Context(), "zebra", 5)
+	if err != nil || len(other) != 0 {
+		t.Fatalf("hits = %v, %v, want none without an embedder", other, err)
+	}
+}
 
 // memoryFixture is a host whose agent directory already holds curated memory,
 // so the injection and policy paths run against a non-empty store.

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
@@ -236,6 +239,81 @@ func TestMemRecallFindsCommittedArtifactsAndUserRules(t *testing.T) {
 	if out := c.must(t, "", c.args("recall", "jitter", "--scope", "repo")); strings.Contains(out, "timers") {
 		t.Fatalf("--scope repo must leave user rules out:\n%s", out)
 	}
+}
+
+func (c memCLI) configure(t *testing.T, values map[string]string) {
+	t.Helper()
+	err := WithStore(c.agentDir, func(store *settings.Store) error {
+		for key, value := range values {
+			if err := store.Set(key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (c memCLI) configureEmbedder(t *testing.T) {
+	t.Helper()
+	c.configure(t, map[string]string{"memory.embed.base_url": testkit.EmbeddingServer(t).URL, "memory.embed.model": "small"})
+}
+
+func TestMemCommitAndRecallUseTheConfiguredEmbedder(t *testing.T) {
+	c := newMemCLI(t)
+	c.configureEmbedder(t)
+	c.must(t, "backoff with jitter\n", c.args("commit", planURI))
+	wantText(t, c.must(t, "", c.args("recall", "zebra")), planURI)
+}
+
+func captureDefaultLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logged bytes.Buffer
+	logger, writer, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(logger)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	})
+	return &logged
+}
+
+func TestMemRecallWarnsThatTheEmbedderSettingsAreIncomplete(t *testing.T) {
+	c := newMemCLI(t)
+	c.configure(t, map[string]string{"memory.embed.model": "small"})
+	c.must(t, "backoff with jitter\n", c.args("commit", planURI))
+	logged := captureDefaultLog(t)
+	c.must(t, "", c.args("recall", "jitter"))
+	wantText(t, logged.String(), "level=WARN", "recall matches words only", "memory.embed.base_url")
+}
+
+func TestMemRecallMatchesOnlyWordsWhenTheEmbedderSettingsAreIncomplete(t *testing.T) {
+	c := newMemCLI(t)
+	c.configure(t, map[string]string{"memory.embed.model": "small"})
+	c.must(t, "backoff with jitter\n", c.args("commit", planURI))
+	wantText(t, c.must(t, "", c.args("recall", "jitter")), planURI)
+	if out := c.must(t, "", c.args("recall", "zebra")); strings.Contains(out, planURI) {
+		t.Fatalf("recall of an absent word must not find the artifact without an embedder:\n%s", out)
+	}
+}
+
+func TestMemLeavesAnUnconfiguredAgentDirectoryWithoutSettings(t *testing.T) {
+	c := newMemCLI(t)
+	c.must(t, "backoff with jitter\n", c.args("commit", planURI))
+	if _, err := os.Stat(filepath.Join(c.agentDir, settings.DBName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stat of the settings database = %v, want none created by a memory command", err)
+	}
+}
+
+func TestMemCompactIndexesArtifactsCommittedBeforeTheEmbedder(t *testing.T) {
+	c := newMemCLI(t)
+	c.must(t, "backoff with jitter\n", c.args("commit", planURI))
+	c.configureEmbedder(t)
+	wantText(t, c.must(t, "", c.args("compact")), "nothing to compact", "artifacts indexed for vector search: 1")
+	wantText(t, c.must(t, "", c.args("recall", "zebra")), planURI)
 }
 
 func TestMemSetInstructionsKeepsThemForTheNamedAudience(t *testing.T) {

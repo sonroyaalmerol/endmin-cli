@@ -97,6 +97,7 @@ type Store struct {
 	snap     Snapshot
 	snapRepo string
 	snapped  bool
+	embedder cold.Embedder
 }
 
 func Open(ctx context.Context, agentDir string, repo RepoIdentity) (*Store, error) {
@@ -163,11 +164,22 @@ func (s *Store) Artifacts() *artifact.Store {
 	return s.engine.Artifacts
 }
 
+func (s *Store) SetEmbedder(e cold.Embedder) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.embedder = e
+}
+
 func (s *Store) Recall() *cold.Recall {
 	if s == nil || s.engine == nil {
 		return nil
 	}
-	return cold.NewRecall(s.engine.DB, filepath.Dir(s.engine.DB.Path()), nil)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cold.NewRecall(s.engine.DB, filepath.Dir(s.engine.DB.Path()), s.embedder)
 }
 
 func (s *Store) TopicScope(uri artifact.URI) (scope string, isTopic bool) {

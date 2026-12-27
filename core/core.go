@@ -580,6 +580,11 @@ func (c *Core) startRun(ctx context.Context, task Task, restore *restoring) (*Ru
 		hostOpts.Skills = c.opts.settings
 		hostOpts.SkillSources = c.opts.skillSources
 		hostOpts.Web = client
+		embedder, err := c.opts.settings.Embedder(nil)
+		if err != nil {
+			c.opts.logger.Warn("core: memory embedder", "run", run.id, logErrorKey, err)
+		}
+		hostOpts.Embedder = embedder
 	}
 	hostOpts.Runnable = reg.Runnable(runCtx)
 	if c.opts.starter == nil && strings.TrimSpace(task.Model) == "" {

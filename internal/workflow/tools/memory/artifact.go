@@ -178,5 +178,9 @@ func (s Session) commit(ctx context.Context, params json.RawMessage) (string, er
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Saved %s rev %d.", uri, saved.Rev), nil
+	confirmation := fmt.Sprintf("Saved %s rev %d.", uri, saved.Rev)
+	if err := s.Store.Recall().Index(ctx, []string{uri.String()}, []string{asked.Content}); err != nil {
+		return fmt.Sprintf("%s Warning: it is not indexed for vector search: %v", confirmation, err), nil
+	}
+	return confirmation, nil
 }

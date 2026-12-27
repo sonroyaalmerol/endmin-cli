@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func openStore(t *testing.T) (*Store, string) {
@@ -431,6 +433,44 @@ func TestSnapshotFollowsTheRepository(t *testing.T) {
 	store.SetRepo(RepoIdentity{ID: "another"})
 	if other, err := store.Snapshot(); err != nil || len(other.RepoRules) != 0 {
 		t.Fatalf("another repository sees %+v, %v; want no rules", other.RepoRules, err)
+	}
+}
+
+func storeWithAnIndexedArtifact(t *testing.T) *Store {
+	t.Helper()
+	store, _ := openStore(t)
+	embedder, err := cold.NewOpenAIEmbedder(cold.OpenAIConfig{BaseURL: testkit.EmbeddingServer(t).URL, Model: "small"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetEmbedder(embedder)
+	uri := artifact.URI{Scope: "repo", RunID: "run1", Stage: "plan", Name: "plan"}
+	if _, err := store.Artifacts().Commit(t.Context(), artifact.Change{URI: uri, Content: []byte("backoff with jitter")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Recall().Index(t.Context(), []string{uri.String()}, []string{"backoff with jitter"}); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func TestRecallFindsByVectorOnceAnEmbedderIsSet(t *testing.T) {
+	store := storeWithAnIndexedArtifact(t)
+	hits, err := store.Recall().Search(t.Context(), "zebra", 5)
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("hits = %v, %v, want the indexed artifact although it shares no word with the query", hits, err)
+	}
+}
+
+func TestRecallMatchesNoOtherWordOnceTheEmbedderIsRemoved(t *testing.T) {
+	store := storeWithAnIndexedArtifact(t)
+	if hits, err := store.Recall().Search(t.Context(), "zebra", 5); err != nil || len(hits) != 1 {
+		t.Fatalf("hits before removal = %v, %v, want the indexed artifact, found by vector alone", hits, err)
+	}
+	store.SetEmbedder(nil)
+	hits, err := store.Recall().Search(t.Context(), "zebra", 5)
+	if err != nil || len(hits) != 0 {
+		t.Fatalf("hits = %v, %v, want none, as no word matches and there is no embedder", hits, err)
 	}
 }
 

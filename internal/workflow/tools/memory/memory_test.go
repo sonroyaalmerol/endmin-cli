@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +17,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
@@ -350,6 +354,39 @@ func TestRecallFindsArtifactsTopicsAndRulesByKind(t *testing.T) {
 		if !strings.Contains(got, want) || strings.Count(got, "\n") != 1 {
 			t.Errorf("recall of %s = %q, want only the line holding %s", kind, got, want)
 		}
+	}
+}
+
+func embeddingSession(t *testing.T, url string) memorytool.Session {
+	t.Helper()
+	s := session(t)
+	embedder, err := cold.NewOpenAIEmbedder(cold.OpenAIConfig{BaseURL: url, Model: "small"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Store.SetEmbedder(embedder)
+	return s
+}
+
+func TestACommittedArtifactIsRecalledByVector(t *testing.T) {
+	s := embeddingSession(t, testkit.EmbeddingServer(t).URL)
+	call(t, s, memorytool.CommitName, `{"uri":"`+notesURI+`","content":"# Quokka plan\n"}`)
+	got := call(t, s, memorytool.RecallName, `{"query":"zebra","kinds":["artifact"]}`)
+	if !strings.Contains(got, notesURI) {
+		t.Fatalf("recall = %q, want %s although it shares no word with the query", got, notesURI)
+	}
+}
+
+func TestACommitIsKeptWithAWarningWhenTheEmbedderFails(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	s := embeddingSession(t, server.URL)
+	got := call(t, s, memorytool.CommitName, `{"uri":"`+notesURI+`","content":"# Quokka plan\n"}`)
+	if !strings.Contains(got, "rev 1. Warning: it is not indexed") {
+		t.Fatalf("commit = %q, want the revision and a warning that it is not indexed", got)
+	}
+	if read := call(t, s, memorytool.ReadName, `{"uri":"`+notesURI+`"}`); !strings.Contains(read, "Quokka plan") {
+		t.Fatalf("read = %q, want the committed content kept", read)
 	}
 }
 

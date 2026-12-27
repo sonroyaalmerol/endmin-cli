@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -21,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
@@ -228,7 +231,24 @@ func (d memDirs) withStore(ctx context.Context, fn func(*memory.Store, string) e
 		return err
 	}
 	defer base.JoinErr(&err, store.Close)
+	store.SetEmbedder(memEmbedder(dir))
 	return fn(store, workDir)
+}
+
+func memEmbedder(dir string) cold.Embedder {
+	if _, err := os.Stat(filepath.Join(dir, settings.DBName)); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var embedder cold.Embedder
+	err := WithStore(dir, func(store *settings.Store) (err error) {
+		embedder, err = store.Embedder(nil)
+		return err
+	})
+	if err != nil {
+		slog.Warn("mem: recall matches words only", "error", err)
+		return nil
+	}
+	return embedder
 }
 
 func (d memDirs) withEngine(ctx context.Context, open func(context.Context, string) (*storage.Engine, error), fn func(*storage.Engine) error) (err error) {
@@ -561,19 +581,39 @@ func runMemCompact(ctx context.Context, args []string, stdout io.Writer) error {
 	if *age < 0 {
 		return fmt.Errorf("mem compact: --age %s is negative", *age)
 	}
+	agentDir, err := AgentDir(*dirs.agentDir)
+	if err != nil {
+		return err
+	}
+	embedder := memEmbedder(agentDir)
 	return dirs.withEngine(ctx, storage.OpenEngine, func(engine *storage.Engine) error {
 		partitions, err := engine.Cold.Export(ctx, time.Now(), *age)
 		if err != nil {
 			return err
 		}
-		if len(partitions) == 0 {
-			_, err = fmt.Fprintf(stdout, "nothing to compact: no sealed segment is older than %s\n", *age)
+		if err := reportExport(stdout, partitions, *age); err != nil {
 			return err
 		}
-		slices.Sort(partitions)
-		_, err = fmt.Fprintf(stdout, "exported:\n%s\n", strings.Join(partitions, "\n"))
+		indexed, err := cold.NewRecall(engine.DB, filepath.Dir(engine.DB.Path()), embedder).IndexUnindexed(ctx, 0)
+		if err != nil {
+			return fmt.Errorf("mem compact: %w", err)
+		}
+		if indexed == 0 {
+			return nil
+		}
+		_, err = fmt.Fprintf(stdout, "artifacts indexed for vector search: %d\n", indexed)
 		return err
 	})
+}
+
+func reportExport(stdout io.Writer, partitions []string, age time.Duration) error {
+	if len(partitions) == 0 {
+		_, err := fmt.Fprintf(stdout, "nothing to compact: no sealed segment is older than %s\n", age)
+		return err
+	}
+	slices.Sort(partitions)
+	_, err := fmt.Fprintf(stdout, "exported:\n%s\n", strings.Join(partitions, "\n"))
+	return err
 }
 
 func runMemVerify(ctx context.Context, args []string, stdout io.Writer) error {

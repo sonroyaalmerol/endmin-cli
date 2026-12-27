@@ -56,6 +56,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
@@ -194,7 +195,8 @@ type Options struct {
 	Runnable     failover.Runnable
 	// Memory overrides the persistent memory store opened by the host. Tests and
 	// the CLI use it to point at a store they already own.
-	Memory *memory.Store
+	Memory   *memory.Store
+	Embedder cold.Embedder
 	// Registry is the single provider registry every model is resolved through.
 	// It is handed to the engine (and through it to workers) so api, antigravity
 	// and acp models behave identically above the transport.
@@ -1073,6 +1075,7 @@ func (h *Host) openMemory(ctx context.Context) error {
 		h.log.Warn("workflow: open persistent memory; memory tools are unavailable this session", "error", err)
 		return nil
 	}
+	store.SetEmbedder(h.opts.Embedder)
 	h.mem = store
 	h.memOwned = true
 	return nil
