@@ -9,9 +9,10 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
-func observeRun(g *projectChecked, id, command, result string, failed bool) {
+func observeRun(g *ProjectChecked, id, command, result string, failed bool) {
 	args := programArgs(strings.Fields(command)...)
 	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: id, Name: toolloop.RunProgramToolName, Text: args})
 	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, ID: id, Name: toolloop.RunProgramToolName, Text: result, Failed: failed})
@@ -25,44 +26,331 @@ func programArgs(argv ...string) string {
 	return string(args)
 }
 
-func observeGoEdit(g *projectChecked, id string) {
+func observeGoEdit(g *ProjectChecked, id string) {
 	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: id, Name: toolloop.EditFileToolName, Text: `{"path":"a.go"}`})
 }
 
-func TestAPassThatChangedGoAfterItsLastPassingCheckIsSentBackOnce(t *testing.T) {
-	g := &projectChecked{}
-	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.EditFileToolName, Text: `{"path":"a.go","old":"x","new":"y"}`})
+func startProjectCheck(g *ProjectChecked, id string) {
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: id, Name: toolloop.ProjectCheckToolName, Text: `{"kind":"build"}`})
+}
+
+func finishProjectCheck(g *ProjectChecked, id, report string) {
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, ID: id, Name: toolloop.ProjectCheckToolName, Text: report})
+}
+
+func passProjectCheck(g *ProjectChecked, id string) {
+	startProjectCheck(g, id)
+	finishProjectCheck(g, id, "go build ./...: pass")
+}
+
+func TestAnUncheckedEditIsSentBackOnEverySubmission(t *testing.T) {
+	g := &ProjectChecked{}
+	observeGoEdit(g, "e1")
+	for submission := range 3 {
+		if g.problem() == nil {
+			t.Fatalf("submission %d of an unchecked edit was accepted, want every one sent back until a check passes", submission+1)
+		}
+	}
+}
+
+func TestAPassingProjectCheckClearsAnEdit(t *testing.T) {
+	g := &ProjectChecked{}
+	observeGoEdit(g, "e1")
+	passProjectCheck(g, "p1")
+	if err := g.problem(); err != nil {
+		t.Fatalf("problem after a passing check of the edit = %v, want nil", err)
+	}
+}
+
+func TestAFailingProjectCheckDoesNotClearAnEdit(t *testing.T) {
+	g := &ProjectChecked{}
+	observeGoEdit(g, "e1")
+	startProjectCheck(g, "p1")
+	finishProjectCheck(g, "p1", "go test ./...: FAIL\n--- FAIL: TestX")
 	if g.problem() == nil {
-		t.Fatal("an unchecked Go edit was not sent back")
+		t.Fatal("a failing check cleared the edit, want only a passing one to count")
 	}
-	if g.problem() != nil {
-		t.Fatal("it was sent back twice")
+}
+
+const (
+	embeddedPage = "page.html"
+	moduleFile   = "go.mod"
+	moduleText   = "module example.com/site\n"
+)
+
+func goWorkspace(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	testkit.GitInitEmpty(t, dir)
+	writeWorkspaceFile(t, dir, moduleFile, moduleText)
+	writeWorkspaceFile(t, dir, embeddedPage, "committed")
+	testkit.GitCommitAll(t, dir, "init")
+	return dir
+}
+
+func writeWorkspaceFile(t *testing.T, dir, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	g = &projectChecked{}
-	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.EditFileToolName, Text: `{"path":"a.go"}`})
-	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, Name: toolloop.ProjectCheckToolName, Text: "go build ./...: pass"})
-	if g.problem() != nil {
-		t.Fatal("a checked edit was sent back")
+}
+
+func renameWorkspaceFile(t *testing.T, dir, from, to string) {
+	t.Helper()
+	if err := os.Rename(filepath.Join(dir, from), filepath.Join(dir, to)); err != nil {
+		t.Fatal(err)
 	}
-	g = &projectChecked{}
-	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.EditFileToolName, Text: `{"path":"a.go"}`})
-	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, Name: toolloop.ProjectCheckToolName, Text: "go test ./...: FAIL\n--- FAIL: TestX"})
+}
+
+func observeSuccessfulRun(g *ProjectChecked, command string) {
+	observeRun(g, "command", command, "exit code: 0", false)
+}
+
+func TestACommandRenameAfterAPassingCheckNeedsANewCheck(t *testing.T) {
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	observeGoEdit(g, "e1")
+	passProjectCheck(g, "p1")
+	renameWorkspaceFile(t, dir, embeddedPage, "renamed.html")
+	observeSuccessfulRun(g, "mv page.html renamed.html")
 	if g.problem() == nil {
-		t.Fatal("a failing check counted as passing")
+		t.Fatal("a rename by a command after the passing check was accepted, want a new check")
+	}
+	passProjectCheck(g, "p2")
+	if err := g.problem(); err != nil {
+		t.Fatalf("problem after a passing check of the renamed file = %v, want nil", err)
+	}
+}
+
+func TestACommandChangeWithoutAnyEditNeedsACheck(t *testing.T) {
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	writeWorkspaceFile(t, dir, "generated.go", "package site\n")
+	observeSuccessfulRun(g, "go generate ./...")
+	if g.problem() == nil {
+		t.Fatal("a file generated by a command was accepted unchecked, want a check though no edit tool ran")
+	}
+}
+
+func TestACommandChangeDuringACheckNeedsANewCheck(t *testing.T) {
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	startProjectCheck(g, "p1")
+	writeWorkspaceFile(t, dir, embeddedPage, "changed during the check")
+	observeSuccessfulRun(g, "cp other.html page.html")
+	finishProjectCheck(g, "p1", "go build ./...: pass")
+	if g.problem() == nil {
+		t.Fatal("a file changed while the check ran was accepted, want the state at the start of the check to count")
+	}
+}
+
+func TestABackgroundChangeAfterAPassingCheckNeedsANewCheck(t *testing.T) {
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: "w1", Name: toolloop.BackgroundToolName, Text: `{"action":"start","argv":["watcher"]}`})
+	passProjectCheck(g, "p1")
+	writeWorkspaceFile(t, dir, embeddedPage, "written by the watcher")
+	if g.problem() == nil {
+		t.Fatal("a file changed by a background process after the passing check was accepted, want a new check")
+	}
+}
+
+const (
+	checkReport   = "report.xml"
+	passingReport = "go test ./...: pass"
+	failingReport = "go test ./...: FAIL\n--- FAIL: TestX"
+	backgroundJob = `{"action":"start","argv":["watcher"]}`
+)
+
+func reportingCheck(t *testing.T, g *ProjectChecked, dir, id, report string) {
+	t.Helper()
+	startProjectCheck(g, id)
+	writeWorkspaceFile(t, dir, checkReport, "written by "+id)
+	finishProjectCheck(g, id, report)
+}
+
+func TestACheckThatWritesADifferentReportEachRunStaysPassed(t *testing.T) {
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	for _, id := range []string{"p1", "p2"} {
+		observeGoEdit(g, "edit before "+id)
+		reportingCheck(t, g, dir, id, passingReport)
+		observeSuccessfulRun(g, "git status")
+		if err := g.problem(); err != nil {
+			t.Fatalf("problem after passing check %s that wrote its report = %v, want its own output accepted", id, err)
+		}
+	}
+}
+
+func TestAReportWrittenByAFailingCheckIsNotAnUncheckedChange(t *testing.T) {
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	reportingCheck(t, g, dir, "p1", failingReport)
+	observeSuccessfulRun(g, "git status")
+	if err := g.problem(); err != nil {
+		t.Fatalf("problem after a failing check wrote its report and nothing else changed = %v, want nil", err)
+	}
+}
+
+func TestAFailingCheckDoesNotClearAnEarlierCommandChange(t *testing.T) {
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	writeWorkspaceFile(t, dir, "generated.go", "package site\n")
+	observeSuccessfulRun(g, "go generate ./...")
+	reportingCheck(t, g, dir, "p1", failingReport)
+	if g.problem() == nil {
+		t.Fatal("a failing check cleared a file generated before it, want only a passing one to count")
+	}
+}
+
+func problemAfterRunChangesAFile(t *testing.T, command string) error {
+	t.Helper()
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: "c", Name: toolloop.RunProgramToolName, Text: programArgs(strings.Fields(command)...)})
+	writeWorkspaceFile(t, dir, embeddedPage, "changed by the run")
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, ID: "c", Name: toolloop.RunProgramToolName, Text: "exit code: 0"})
+	return g.problem()
+}
+
+func TestACheckRunWithARewriteFlagNeedsACheckOfItsRewrite(t *testing.T) {
+	for _, command := range []string{
+		"golangci-lint run --fix",
+		"golangci-lint run --fix=true",
+		"go test ./... -update",
+		"go test ./... -update=true",
+		"ruff check --fix-only",
+		"ruff check --fix-only=true",
+		"ruff check --add-noqa",
+		"ruff check --add-noqa=legacy",
+		"ruff check --add-noqa=false",
+		"golangci-lint run --fix=false --fix",
+	} {
+		if problemAfterRunChangesAFile(t, command) == nil {
+			t.Errorf("a file rewritten by %q was accepted as check output, want a check of the rewrite", command)
+		}
+	}
+}
+
+func TestACheckRunWithADisabledRewriteFlagStillCounts(t *testing.T) {
+	for _, command := range []string{
+		"golangci-lint run --fix=false",
+		"go test ./... -update=false",
+		"ruff check --fix-only=false",
+	} {
+		if err := problemAfterRunChangesAFile(t, command); err != nil {
+			t.Errorf("problem after a passing %q = %v, want its output accepted since it rewrites nothing", command, err)
+		}
+	}
+}
+
+func TestAFileChangedDuringACheckWhileABackgroundJobRunsNeedsANewCheck(t *testing.T) {
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: "w1", Name: toolloop.BackgroundToolName, Text: backgroundJob})
+	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, ID: "w1", Name: toolloop.BackgroundToolName, Text: "job bg1: running"})
+	reportingCheck(t, g, dir, "p1", passingReport)
+	if g.problem() == nil {
+		t.Fatal("a file changed while a background job ran beside the check was accepted, want a new check since the job may have written it")
+	}
+}
+
+func TestACheckAfterItsBackgroundJobStoppedMayWriteItsReport(t *testing.T) {
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	for _, event := range []struct{ id, args string }{{"w1", backgroundJob}, {"w2", `{"action":"stop","id":"bg1"}`}} {
+		g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: event.id, Name: toolloop.BackgroundToolName, Text: event.args})
+		g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, ID: event.id, Name: toolloop.BackgroundToolName, Text: "job bg1"})
+	}
+	reportingCheck(t, g, dir, "p1", passingReport)
+	if err := g.problem(); err != nil {
+		t.Fatalf("problem after a passing check with no background job left = %v, want its report accepted", err)
+	}
+}
+
+func TestACommandThatChangesNothingKeepsThePassingCheck(t *testing.T) {
+	dir := goWorkspace(t)
+	writeWorkspaceFile(t, dir, "earlier.txt", "uncommitted before the pass")
+	g := NewProjectChecked(t.Context(), dir)
+	writeWorkspaceFile(t, dir, "a.go", "package site\n")
+	observeGoEdit(g, "e1")
+	passProjectCheck(g, "p1")
+	observeSuccessfulRun(g, "git status")
+	if err := g.problem(); err != nil {
+		t.Fatalf("problem after a command that changed nothing = %v, want the passing check to stand", err)
+	}
+}
+
+func TestACommandChangeToAnUncommittedFileIsSeenFromASubdirectory(t *testing.T) {
+	module := filepath.Join(goWorkspace(t), "module")
+	if err := os.Mkdir(module, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspaceFile(t, module, moduleFile, moduleText)
+	g := NewProjectChecked(t.Context(), module)
+	passProjectCheck(g, "p1")
+	writeWorkspaceFile(t, module, moduleFile, "module example.com/changed\n")
+	observeSuccessfulRun(g, "go mod edit -module example.com/changed")
+	if g.problem() == nil {
+		t.Fatal("a second change of an uncommitted file below the repository root was accepted, want a new check")
+	}
+}
+
+func TestACommandChangeBeforeTheFirstCommitNeedsACheck(t *testing.T) {
+	dir := t.TempDir()
+	testkit.GitInitEmpty(t, dir)
+	writeWorkspaceFile(t, dir, moduleFile, moduleText)
+	g := NewProjectChecked(t.Context(), dir)
+	writeWorkspaceFile(t, dir, "generated.go", "package site\n")
+	observeSuccessfulRun(g, "go generate ./...")
+	if g.problem() == nil {
+		t.Fatal("a generated file in a repository without commits was accepted unchecked, want a check")
+	}
+}
+
+func TestCommandsOutsideARepositoryKeepThePassingCheck(t *testing.T) {
+	dir := t.TempDir()
+	writeWorkspaceFile(t, dir, moduleFile, moduleText)
+	g := NewProjectChecked(t.Context(), dir)
+	observeGoEdit(g, "e1")
+	passProjectCheck(g, "p1")
+	observeSuccessfulRun(g, "ls")
+	if err := g.problem(); err != nil {
+		t.Fatalf("problem outside a repository after a passing check = %v, want nil", err)
+	}
+}
+
+func TestAWorkspaceThatCanNoLongerBeComparedIsSentBack(t *testing.T) {
+	dir := goWorkspace(t)
+	g := NewProjectChecked(t.Context(), dir)
+	observeSuccessfulRun(g, "ls")
+	renameWorkspaceFile(t, dir, ".git", "moved-git")
+	passProjectCheck(g, "p1")
+	if g.problem() == nil {
+		t.Fatal("a workspace whose repository became unreadable was accepted, want it sent back since command changes are unknown")
+	}
+}
+
+func TestAWorkspaceWithoutChecksIsNeverSentBack(t *testing.T) {
+	g := NewProjectChecked(t.Context(), testkit.GitRepo(t))
+	observeGoEdit(g, "e1")
+	if err := g.problem(); err != nil {
+		t.Fatalf("problem in a workspace with no supported check = %v, want nil", err)
 	}
 }
 
 func TestProjectGateTracksSourcePathsAndInlineWrites(t *testing.T) {
 	for _, path := range []string{"calc.py", "src/main.rs", "lib/math.ts"} {
-		g := &projectChecked{}
+		g := &ProjectChecked{}
 		g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.WriteToolName, Text: `{"path":"` + path + `"}`})
 		if g.problem() == nil {
 			t.Fatalf("%s was not checked", path)
 		}
 	}
-	g := &projectChecked{}
+	g := &ProjectChecked{}
 	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, Name: toolloop.RunScriptToolName, Text: `{"write":true}`})
-	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, Name: toolloop.ProjectCheckToolName, Text: "pytest: no tests ran"})
+	startProjectCheck(g, "p1")
+	finishProjectCheck(g, "p1", "pytest: no tests ran")
 	if g.problem() == nil {
 		t.Fatal("an empty test selection cleared the gate")
 	}
@@ -70,7 +358,7 @@ func TestProjectGateTracksSourcePathsAndInlineWrites(t *testing.T) {
 
 func TestPassingNativeCheckProgramsClearTheGate(t *testing.T) {
 	for _, command := range []string{"go test ./...", "go vet ./...", "go test -run TestFoo ./...", "pytest -q", "python3 -m pytest", "ruff check .", "uv run ruff check .", "mypy src", "tsc --noEmit", "npm test", "npm run typecheck"} {
-		g := &projectChecked{}
+		g := &ProjectChecked{}
 		observeGoEdit(g, "e1")
 		observeRun(g, "b1", command, "ok\nexit code: 0", false)
 		if g.problem() != nil {
@@ -80,7 +368,7 @@ func TestPassingNativeCheckProgramsClearTheGate(t *testing.T) {
 }
 
 func TestAGoTestThatRunsATestInOnePackageClearsTheGate(t *testing.T) {
-	g := &projectChecked{}
+	g := &ProjectChecked{}
 	observeGoEdit(g, "e1")
 	observeRun(g, "b1", "go test -run TestX ./...", "ok  \tpkg/a\t0.1s [no tests to run]\nok  \tpkg/c\t0.2s\nexit code: 0", false)
 	if g.pending {
@@ -89,7 +377,7 @@ func TestAGoTestThatRunsATestInOnePackageClearsTheGate(t *testing.T) {
 }
 
 func TestEditAfterAPassingProgramCheckReArmsTheGate(t *testing.T) {
-	g := &projectChecked{}
+	g := &ProjectChecked{}
 	observeGoEdit(g, "e1")
 	observeRun(g, "b1", "go test ./...", "ok\nexit code: 0", false)
 	if g.pending {
@@ -102,13 +390,58 @@ func TestEditAfterAPassingProgramCheckReArmsTheGate(t *testing.T) {
 }
 
 func TestACheckStartedBeforeAnEditCannotClearTheGate(t *testing.T) {
-	g := &projectChecked{}
+	g := &ProjectChecked{}
 	observeGoEdit(g, "e1")
 	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: "b1", Name: toolloop.RunProgramToolName, Text: programArgs("go", "test", "./...")})
 	observeGoEdit(g, "e2")
 	g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, ID: "b1", Name: toolloop.RunProgramToolName, Text: "ok\nexit code: 0"})
 	if g.problem() == nil {
 		t.Fatal("a program check started before an edit cleared the gate")
+	}
+}
+
+func TestAProjectCheckStartedBeforeAnEditCannotClearTheGate(t *testing.T) {
+	g := &ProjectChecked{}
+	observeGoEdit(g, "e1")
+	startProjectCheck(g, "p1")
+	observeGoEdit(g, "e2")
+	finishProjectCheck(g, "p1", "go build ./...: pass")
+	if g.problem() == nil {
+		t.Fatal("a project check started before an edit cleared the gate, want only a check of the current files to count")
+	}
+}
+
+func TestAFreshProjectCheckClearsTheGateWhileAStaleOneIsStillRunning(t *testing.T) {
+	g := &ProjectChecked{}
+	observeGoEdit(g, "e1")
+	startProjectCheck(g, "p1")
+	observeGoEdit(g, "e2")
+	startProjectCheck(g, "p2")
+	finishProjectCheck(g, "p2", "go build ./...: pass")
+	if err := g.problem(); err != nil {
+		t.Fatalf("problem after a passing check of the current files = %v, want nil", err)
+	}
+}
+
+func TestAProjectCheckResultWithoutItsStartCannotClearTheGate(t *testing.T) {
+	g := &ProjectChecked{}
+	observeGoEdit(g, "e1")
+	finishProjectCheck(g, "p1", "go build ./...: pass")
+	if g.problem() == nil {
+		t.Fatal("a project check with no recorded start cleared the gate, want its edit generation known first")
+	}
+}
+
+func TestEditingAnAssetAfterAPassingProjectCheckReArmsTheGate(t *testing.T) {
+	for _, path := range []string{"web/page.html", "migrations/001.sql", "testdata/golden.txt", moduleFile, "prompts/system.md", "docs/guide.rst"} {
+		g := &ProjectChecked{}
+		observeGoEdit(g, "e1")
+		startProjectCheck(g, "p1")
+		finishProjectCheck(g, "p1", "go build ./...: pass")
+		g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: "e2", Name: toolloop.EditFileToolName, Text: `{"path":"` + path + `"}`})
+		if g.problem() == nil {
+			t.Errorf("an edit of %s after a passing check was not sent back, want a new check since the build may read it", path)
+		}
 	}
 }
 
@@ -443,7 +776,7 @@ func TestImplementerGateRefusesACommitByRunProgramWhereItRuns(t *testing.T) {
 }
 
 func TestAPassingCheckRunByRunProgramClearsTheGate(t *testing.T) {
-	checked := &projectChecked{pending: true}
+	checked := &ProjectChecked{pending: true}
 	checked.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: "c", Name: toolloop.RunProgramToolName, Text: `{"argv":["go","test","./..."]}`})
 	checked.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolResult, ID: "c", Name: toolloop.RunProgramToolName, Text: "ok\nexit code: 0"})
 	if checked.pending {
@@ -493,7 +826,7 @@ func TestProgramResultsThatDoNotProveAPassingCheckKeepTheGate(t *testing.T) {
 		{"go test -h", "usage: go test\nexit code: 0", false},
 	}
 	for _, tc := range cases {
-		g := &projectChecked{}
+		g := &ProjectChecked{}
 		observeGoEdit(g, "e1")
 		observeRun(g, "b1", tc.command, tc.result, tc.failed)
 		if g.problem() == nil {
@@ -504,7 +837,7 @@ func TestProgramResultsThatDoNotProveAPassingCheckKeepTheGate(t *testing.T) {
 
 func TestAShellScriptNeverCountsAsAPassingCheck(t *testing.T) {
 	for _, script := range []string{"go test ./... | tail -n 5", "go test ./... || true", "go test ./...; echo ok"} {
-		g := &projectChecked{}
+		g := &ProjectChecked{}
 		observeGoEdit(g, "e1")
 		args := programArgs("sh", "-c", script)
 		g.observe(toolloop.LoopEvent{Kind: toolloop.LoopToolStart, ID: "c", Name: toolloop.RunProgramToolName, Text: args})

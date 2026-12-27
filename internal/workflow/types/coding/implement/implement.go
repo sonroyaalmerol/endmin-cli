@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -35,7 +36,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
@@ -52,7 +53,7 @@ const (
 	TestWritingRule             = "Write each test as one claim about behaviour: drive the code through the interface its callers use, name the test after the claim, and make each failure message say what was expected and why. Cover both sides of every threshold or branch the change adds. Keep each test body straight-line, with no conditional choosing what to assert; split such cases into separate tests. Keep tests deterministic: inject clocks, timers and randomness and never sleep, not even to cover the real clock; fake the network, poll an asynchronous result against a deadline, and run concurrent code under the race detector. When a test means something only under a precondition, such as a compaction having happened, assert the precondition as well. Prove each new test can fail against the line it guards: use " + toolloop.BreakCheckToolName + " when you have it, which verifies the baseline, applies the break, runs the selected tests and restores the file in one call; otherwise break the line with " + toolloop.EditFileToolName + ", run only that test with " + toolloop.ProjectCheckToolName + ", then reverse the edit with " + toolloop.EditFileToolName + ". Never back files up outside the workspace. Confirm the tests you ran actually ran, uncached: a name filter that matches nothing passes. Never weaken an assertion or delete a failing test to get a pass; fix the code, or report the conflict. When a behaviour change breaks an existing test, update it to the new contract and keep what it checked."
 
 	implementerTimeout = 40 * time.Minute
-	uncheckedText      = "Source files changed after your last passing " + toolloop.ProjectCheckToolName + ". Run a relevant build, lint or test check. If the runner is unsupported, verify with the native command and report the result."
+	uncheckedText      = "Project files changed after your last passing " + toolloop.ProjectCheckToolName + ". Run a relevant build, lint or test check. If the runner is unsupported, verify with the native command and report the result. If no check can pass, submit the outcome " + string(spec.OutcomeBlocked) + " and say why."
 
 	overloadRetryFirst = 2 * time.Second
 	overloadRetryNext  = 5 * time.Second
@@ -63,6 +64,7 @@ var (
 	implementerOverloadRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded\b|\boverload\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b`)
 	implementerOverloadBackoff = []time.Duration{overloadRetryFirst, overloadRetryNext}
 	errImplementerCommit       = errors.New("implementer must not run git commit; leave changes uncommitted so endmin can review and commit them")
+	errUnchecked               = errors.New(uncheckedText)
 )
 
 type Config struct {
@@ -100,11 +102,12 @@ type RefineParams struct {
 }
 
 type ImplementResult struct {
-	OK     bool
-	Killed bool
-	Edits  int
-	Text   string
-	Error  string
+	OK         bool
+	Killed     bool
+	Unverified bool
+	Edits      int
+	Text       string
+	Error      string
 }
 
 type ImplementInput struct {
@@ -119,6 +122,7 @@ type ImplementInput struct {
 	Memory   *memory.Store
 	Tools    []toolloop.Tool
 	Rules    *codecheck.Tracker
+	Checked  *ProjectChecked
 	Review   func(context.Context, *codecheck.Tracker) func(string) error
 }
 
@@ -137,8 +141,15 @@ func RunImplementer(ctx context.Context, runner adapter.Runner, cfg Config, clie
 		}
 		return ImplementResult{}, err
 	}
+	if in.Checked == nil {
+		in.Checked = NewProjectChecked(ctx, in.Cwd)
+	}
 	switch b.Kind() {
 	case agent.KindACP:
+		if err := in.Checked.problem(); err != nil {
+			return unverifiedResult(0, err.Error()), nil
+		}
+		defer in.Checked.finishACP()
 		if cfg.Watch != nil {
 			defer cfg.Watch(ctx, "", nil)()
 		}
@@ -146,6 +157,10 @@ func RunImplementer(ctx context.Context, runner adapter.Runner, cfg Config, clie
 	default:
 		return runLoopImplementer(ctx, cfg, client, ref, in)
 	}
+}
+
+func unverifiedResult(edits int, reason string) ImplementResult {
+	return ImplementResult{Unverified: true, Edits: edits, Error: "Implementation unverified: " + reason}
 }
 
 func runACPImplementer(ctx context.Context, b agent.Backend, ref spec.ModelRef, gate *modelio.Gate, in ImplementInput) (ImplementResult, error) {
@@ -186,9 +201,12 @@ func QuotaError(text string) bool {
 }
 
 func RunImplementerWithRetries(ctx context.Context, runner adapter.Runner, cfg Config, client *llm.Client, in ImplementInput) (ImplementResult, error) {
+	if in.Checked == nil {
+		in.Checked = NewProjectChecked(ctx, in.Cwd)
+	}
 	result, err := RunImplementer(ctx, runner, cfg, client, in)
 	for retry := range 2 {
-		if err != nil || result.OK || result.Killed || result.Edits != 0 || ctx.Err() != nil || QuotaError(result.Error) || !implementerOverloadRe.MatchString(result.Error) {
+		if err != nil || result.OK || result.Killed || result.Unverified || result.Edits != 0 || ctx.Err() != nil || QuotaError(result.Error) || !implementerOverloadRe.MatchString(result.Error) {
 			break
 		}
 		var delay time.Duration
@@ -236,7 +254,8 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 	}
 	tools = append(tools, design.New(studio).Tool())
 	own := &frontend.Look{}
-	checked := &projectChecked{off: len(projectcheck.Detect(in.Cwd)) == 0}
+	checked := in.Checked
+	checked.startNative()
 	loop := &toolloop.Loop{
 		Client:        client,
 		Model:         ref,
@@ -273,9 +292,14 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 	if in.Review != nil {
 		keepsRules = in.Review(ctx, in.Rules)
 	}
+	var unverified error
 	loop.Review = func(out spec.StageOutput) error {
-		if err := checked.problem(); err != nil {
-			return err
+		unverified = nil
+		if out.Outcome != spec.OutcomeBlocked {
+			unverified = checked.problem()
+		}
+		if unverified != nil {
+			return unverified
 		}
 		report, err := out.ReportText()
 		if err != nil {
@@ -303,55 +327,189 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 	if output.Outcome == spec.OutcomeBlocked {
 		return ImplementResult{Edits: edits, Error: "Implementation blocked: " + text}, nil
 	}
+	if unverified != nil {
+		return unverifiedResult(edits, text), nil
+	}
 	return ImplementResult{OK: true, Edits: edits, Text: text}, nil
 }
 
-type projectChecked struct {
-	mu       sync.Mutex
-	off      bool
-	pending  bool
-	asked    bool
-	edits    int
-	commands map[string]int
+type ProjectChecked struct {
+	mu             sync.Mutex
+	off            bool
+	pending        bool
+	ranCommand     bool
+	ranACP         bool
+	edits          int
+	checkEdits     map[string]int
+	commands       map[string]bool
+	backgroundJobs int
+	backgroundCall map[string]string
+	baseline       *changes.Snapshot
+	snapshot       func() (*changes.Snapshot, error)
+	changedSince   func(changes.Snapshot) ([]string, error)
 }
 
-func (g *projectChecked) observe(event toolloop.LoopEvent) {
+func NewProjectChecked(ctx context.Context, cwd string) *ProjectChecked {
+	if len(projectcheck.Detect(cwd)) == 0 {
+		return &ProjectChecked{off: true}
+	}
+	root, err := git.Open(cwd).Toplevel(ctx)
+	if err != nil {
+		return &ProjectChecked{}
+	}
+	g := &ProjectChecked{
+		snapshot:     func() (*changes.Snapshot, error) { return workspaceSnapshot(ctx, root) },
+		changedSince: func(before changes.Snapshot) ([]string, error) { return changes.Since(ctx, root, before) },
+	}
+	if g.baseline, err = g.snapshot(); err != nil {
+		return &ProjectChecked{}
+	}
+	return g
+}
+
+func (g *ProjectChecked) finishACP() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ranACP = true
+}
+
+func (g *ProjectChecked) startNative() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ranCommand = g.ranCommand || g.ranACP
+	g.checkEdits, g.commands, g.backgroundCall, g.backgroundJobs = nil, nil, nil, 0
+}
+
+func workspaceSnapshot(ctx context.Context, root string) (*changes.Snapshot, error) {
+	if taken, err := changes.Take(ctx, root); err == nil {
+		return &taken, nil
+	}
+	uncommitted, err := changes.Uncommitted(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	return &changes.Snapshot{Prints: uncommitted}, nil
+}
+
+func (g *ProjectChecked) observe(event toolloop.LoopEvent) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch {
 	case event.Kind == toolloop.LoopToolStart && (event.Name == toolloop.WriteToolName || event.Name == toolloop.EditToolName || event.Name == toolloop.EditFileToolName):
-		var input struct{ Path string }
-		if json.Unmarshal([]byte(event.Text), &input) == nil && filepath.Ext(input.Path) != ".md" && codegraph.IsSourceFile(filepath.Base(input.Path)) {
-			g.markEdited()
-		}
+		g.markEdited()
 	case event.Kind == toolloop.LoopToolStart && event.Name == toolloop.RunScriptToolName:
+		g.startCommand(event.ID)
 		var input struct{ Write bool }
 		if json.Unmarshal([]byte(event.Text), &input) == nil && input.Write {
 			g.markEdited()
 		}
+	case event.Kind == toolloop.LoopToolResult && event.Name == toolloop.RunScriptToolName:
+		delete(g.commands, event.ID)
+	case event.Kind == toolloop.LoopToolStart && event.Name == toolloop.BackgroundToolName:
+		g.startBackgroundCall(event)
+	case event.Kind == toolloop.LoopToolResult && event.Name == toolloop.BackgroundToolName:
+		g.finishBackgroundCall(event)
 	case event.Kind == toolloop.LoopToolStart && event.Name == toolloop.RunProgramToolName:
 		var input struct{ Argv []string }
 		if json.Unmarshal([]byte(event.Text), &input) == nil && isNativeCheck(input.Argv) {
-			if g.commands == nil {
-				g.commands = map[string]int{}
-			}
-			g.commands[event.ID] = g.edits
+			g.startCheck(event.ID)
+			return
 		}
+		g.startCommand(event.ID)
 	case event.Kind == toolloop.LoopToolResult && event.Name == toolloop.RunProgramToolName:
-		edits, ok := g.commands[event.ID]
 		delete(g.commands, event.ID)
-		if ok && !event.Failed && edits == g.edits && commandSucceeded(event.Text) {
-			g.pending = false
-		}
-	case event.Kind == toolloop.LoopToolResult && event.Name == toolloop.ProjectCheckToolName && !event.Failed:
+		g.finishCheck(event.ID, !event.Failed && commandSucceeded(event.Text))
+	case event.Kind == toolloop.LoopToolStart && event.Name == toolloop.ProjectCheckToolName:
+		g.startCheck(event.ID)
+	case event.Kind == toolloop.LoopToolResult && event.Name == toolloop.ProjectCheckToolName:
 		first, _, _ := strings.Cut(event.Text, "\n")
-		if strings.HasSuffix(strings.TrimSpace(first), ": pass") && !strings.HasPrefix(first, "gofmt ") {
-			g.pending = false
-		}
+		g.finishCheck(event.ID, !event.Failed && strings.HasSuffix(strings.TrimSpace(first), ": pass") && !strings.HasPrefix(first, "gofmt "))
 	}
 }
 
-func (g *projectChecked) markEdited() {
+func (g *ProjectChecked) startCommand(id string) {
+	g.ranCommand = true
+	if g.commands == nil {
+		g.commands = map[string]bool{}
+	}
+	g.commands[id] = true
+}
+
+func (g *ProjectChecked) startBackgroundCall(event toolloop.LoopEvent) {
+	var input struct{ Action string }
+	if json.Unmarshal([]byte(event.Text), &input) != nil {
+		return
+	}
+	if input.Action == toolloop.BackgroundStart {
+		g.ranCommand = true
+		g.backgroundJobs++
+	}
+	if g.backgroundCall == nil {
+		g.backgroundCall = map[string]string{}
+	}
+	g.backgroundCall[event.ID] = input.Action
+}
+
+func (g *ProjectChecked) finishBackgroundCall(event toolloop.LoopEvent) {
+	action := g.backgroundCall[event.ID]
+	delete(g.backgroundCall, event.ID)
+	neverStarted := action == toolloop.BackgroundStart && event.Failed
+	stopped := action == toolloop.BackgroundStop && !event.Failed
+	if neverStarted || stopped {
+		g.backgroundJobs = max(0, g.backgroundJobs-1)
+	}
+}
+
+func (g *ProjectChecked) startCheck(id string) {
+	if g.snapshot != nil && !g.settleCommands() {
+		return
+	}
+	if g.checkEdits == nil {
+		g.checkEdits = map[string]int{}
+	}
+	g.checkEdits[id] = g.edits
+}
+
+func (g *ProjectChecked) settleCommands() bool {
+	current, err := g.snapshot()
+	if err != nil {
+		g.ranCommand = true
+		return false
+	}
+	if g.ranCommand {
+		if changed, err := g.changedSince(*g.baseline); err != nil || len(changed) > 0 {
+			g.markEdited()
+		}
+	}
+	g.baseline = current
+	g.ranCommand = len(g.commands) > 0 || g.backgroundJobs > 0
+	return true
+}
+
+func (g *ProjectChecked) finishCheck(id string, passed bool) {
+	edits, started := g.checkEdits[id]
+	delete(g.checkEdits, id)
+	if !started {
+		return
+	}
+	if passed && edits == g.edits {
+		g.pending = false
+	}
+	if g.snapshot != nil && !g.ranCommand {
+		g.acceptCheckOutput()
+	}
+}
+
+func (g *ProjectChecked) acceptCheckOutput() {
+	current, err := g.snapshot()
+	if err != nil {
+		g.ranCommand = true
+		return
+	}
+	g.baseline = current
+}
+
+func (g *ProjectChecked) markEdited() {
 	g.pending = true
 	g.edits++
 }
@@ -359,6 +517,7 @@ func (g *projectChecked) markEdited() {
 const (
 	commandExitCodePrefix = "exit code: "
 	pytestProgram         = "pytest"
+	ruffAddNoqaFlag       = "--add-noqa"
 )
 
 func commandSucceeded(text string) bool {
@@ -391,6 +550,7 @@ var (
 	}
 	nativeCheckScriptRunners = []string{"npm", "pnpm", "yarn", "bun"}
 	nativeCheckScriptNames   = []string{"build", "test", "lint", "typecheck", "check"}
+	nativeCheckRewriteFlags  = []string{"--fix", "-fix", "--fix-only", "--update", "-update", "-u", "--updateSnapshot", "--snapshot-update"}
 	nativeCheckInfoFlags     = []string{"-h", "--help", "-help", "-V", "--version", "-version", "--collect-only", "--co", "--list", "--listTests", "--showConfig", "--print-config", "--dry-run", "--just-print", "--fixtures", "--markers", "--setup-plan", "-list"}
 )
 
@@ -403,12 +563,19 @@ func informationalArgs(args []string) bool {
 	return false
 }
 
+func rewritesSources(args []string) bool {
+	return slices.ContainsFunc(args, func(arg string) bool {
+		flag, value, _ := strings.Cut(arg, "=")
+		return flag == ruffAddNoqaFlag || value != "false" && slices.Contains(nativeCheckRewriteFlags, flag)
+	})
+}
+
 func isNativeCheck(argv []string) bool {
 	if len(argv) == 0 {
 		return false
 	}
 	name, args := argv[0], argv[1:]
-	if informationalArgs(args) {
+	if informationalArgs(args) || rewritesSources(args) {
 		return false
 	}
 	if slices.Contains(nativeCheckPrograms, name) {
@@ -448,14 +615,29 @@ func isScriptCheck(args []string) bool {
 	return args[0] == "run" && len(args) >= 2 && slices.Contains(nativeCheckScriptNames, args[1])
 }
 
-func (g *projectChecked) problem() error {
+func (g *ProjectChecked) problem() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.off || !g.pending || g.asked {
+	if g.off {
 		return nil
 	}
-	g.asked = true
-	return errors.New(uncheckedText)
+	if g.pending {
+		return errUnchecked
+	}
+	if !g.ranCommand || g.baseline == nil {
+		return nil
+	}
+	changed, err := g.changedSince(*g.baseline)
+	if err != nil {
+		return fmt.Errorf("%w The workspace could not be compared: %w", errUnchecked, err)
+	}
+	if len(changed) > 0 && g.backgroundJobs > 0 {
+		return fmt.Errorf("%w Changed while a background job ran: %s. Stop your background jobs, then run the check again.", errUnchecked, strings.Join(changed, ", "))
+	}
+	if len(changed) > 0 {
+		return fmt.Errorf("%w Changed by commands: %s", errUnchecked, strings.Join(changed, ", "))
+	}
+	return nil
 }
 
 func implementerGate(cwd string, addDirs []string) toolloop.Gate {

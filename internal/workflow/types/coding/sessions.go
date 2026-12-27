@@ -1675,10 +1675,11 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 		lastRunErr error
 	)
 	pass := w.deps.rules.Begin(ctx, rulesID, cwd, in.said...)
+	checked := implement.NewProjectChecked(ctx, cwd)
 	try := func(candidate string) error {
 		feed = w.deps.Monitor.Start(specpkg.Implementer, candidate, onUpdate, notes...)
 		model = candidate
-		result, lastRunErr = implement.RunImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Deadline: params.deadline, Cwd: cwd, AddDirs: addDirs, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory, Tools: implementerTools(cwd, w.deps.Memory, w.deps.Config.Env), Rules: pass, Review: rules.Review})
+		result, lastRunErr = implement.RunImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Deadline: params.deadline, Cwd: cwd, AddDirs: addDirs, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory, Tools: implementerTools(cwd, w.deps.Memory, w.deps.Config.Env), Rules: pass, Checked: checked, Review: rules.Review})
 		feed.Finish(implementFeedSummary(result, lastRunErr))
 		if lastRunErr != nil {
 			failures = append(failures, implementerFailure{model: candidate, err: lastRunErr.Error()})
@@ -1688,7 +1689,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 			return nil
 		}
 		failures = append(failures, implementerFailure{model: candidate, err: result.Error})
-		if result.Killed || result.Edits != 0 {
+		if result.Killed || result.Unverified || result.Edits != 0 {
 			return errImplementerStop
 		}
 		kind := failover.ClassifyText(result.Error)

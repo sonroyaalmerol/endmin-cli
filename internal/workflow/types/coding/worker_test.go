@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -951,6 +952,60 @@ func TestImplementWorkerFailsOverOnQuotaText(t *testing.T) {
 	notes, _ := done.Details["notes"].([]string)
 	if len(notes) != 1 || !strings.HasPrefix(notes[0], "antigravity/gemini-4-carbon-medium: rate limited") {
 		t.Fatalf("notes = %q", notes)
+	}
+}
+
+func implementUnchecked(t *testing.T, runID string, reply func(index int, request map[string]any) string) (*workerEnv, adapter.ToolResult) {
+	t.Helper()
+	e := workerNewEnv(t)
+	must(t, os.WriteFile(filepath.Join(e.repo, "go.mod"), []byte("module example.com/retry\n"), 0o600))
+	prepareImplementRun(e, runID)
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
+	e.impl = coding.NewImplementWorker(e.deps(cfg))
+	e.set(func() { e.llmScript = reply })
+	result, err := e.impl.Execute(context.Background(), coding.ImplementParams{Prompt: "Step 1", RunID: runID}, nil)
+	workerMust(t, err)
+	return e, result
+}
+
+func TestAFallbackModelCannotSubmitTheUncheckedEditOfAFailedOne(t *testing.T) {
+	e, result := implementUnchecked(t, "run-carry1", func(index int, _ map[string]any) string {
+		switch index {
+		case 0:
+			return testkit.LLMToolCall("call_write", toolloop.WriteToolName, `{"path":"prompt.md","content":"embedded"}`)
+		case 1:
+			return `{"error":{"message":"the provider broke"}}`
+		}
+		return ""
+	})
+	if models := e.llmModels(); !slices.Contains(models, "kimi-k2.7-code") {
+		t.Fatalf("models = %q, want the second model to take over", models)
+	}
+	if !result.IsError || !strings.Contains(result.Text, "Implementation unverified: ") {
+		t.Fatalf("result = %+v, want the edit of the failed model to need a check still", result)
+	}
+}
+
+func TestAnUnverifiedReportThatReadsLikeAnOverloadIsNotTriedAgain(t *testing.T) {
+	var attempts atomic.Int32
+	e, result := implementUnchecked(t, "run-carry2", func(_ int, request map[string]any) string {
+		messages, _ := request["messages"].([]any)
+		answered := slices.ContainsFunc(messages, func(message any) bool {
+			fields, _ := message.(map[string]any)
+			return fields["role"] == "tool"
+		})
+		if !answered {
+			attempts.Add(1)
+			return testkit.LLMToolCall("call_move", toolloop.RunProgramToolName, `{"argv":["git","mv","-k","retry.go","500.html"]}`)
+		}
+		return testkit.LLMSubmit("## Changes\nAdded 500.html for an overloaded server.\n\n## Checks\nnone\n", "done")
+	})
+	if !result.IsError || !strings.Contains(result.Text, "Implementation unverified: ") {
+		t.Fatalf("result = %+v, want the renamed file reported as unverified", result)
+	}
+	if models := e.llmModels(); attempts.Load() != 1 || slices.Contains(models, "kimi-k2.7-code") {
+		t.Fatalf("attempts = %d, models = %q, want one attempt since the provider was not overloaded", attempts.Load(), models)
 	}
 }
 
