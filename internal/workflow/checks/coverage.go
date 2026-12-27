@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
@@ -411,7 +412,7 @@ func rerunPasses(ctx context.Context, root string, env []string, result Result, 
 	}
 	// A skipped or absent test also exits zero. Only a positive result
 	// from the original package can clear a new failure.
-	for _, test := range ParseTests(raw.Stdout) {
+	for _, test := range projectcheck.ParseTests(raw.Stdout) {
 		if test.Name == failure.Name && test.Pkg == failure.Pkg {
 			return test.Action == "pass"
 		}

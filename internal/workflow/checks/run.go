@@ -9,10 +9,11 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 )
 
 const (
-	MaxCheckEntries     = 200
+	MaxCheckEntries     = projectcheck.MaxCheckEntries
 	MaxCheckTextBytes   = 32 << 10
 	DefaultCheckCap     = 4 << 20
 	DefaultCheckTimeout = 10 * time.Minute
@@ -173,16 +174,16 @@ func runCheck(ctx context.Context, root string, check Check, opts Options) Resul
 	result.Stderr = raw.Stderr
 	result.Passed = raw.Code == 0 && !raw.TimedOut && raw.ContextErr == nil
 	if check.Kind == CheckTrace {
-		result.Frames = ParseTraceFrames(raw.Stderr+"\n"+raw.Stdout, root)
+		result.Frames = projectcheck.ParseTraceFrames(raw.Stderr+"\n"+raw.Stdout, root)
 	} else if isGoTest(argv) {
-		result.Tests = ParseTests(raw.Stdout)
-		result.Frames = ParseFrames(raw.Stdout, root)
+		result.Tests = projectcheck.ParseTests(raw.Stdout)
+		result.Frames = projectcheck.ParseFrames(raw.Stdout, root)
 	}
 	diagSource := raw.Stdout
 	if check.Kind != CheckTest {
 		diagSource += "\n" + raw.Stderr
 	}
-	result.Diags = ParseDiags(diagSource, root)
+	result.Diags = projectcheck.ParseDiags(diagSource, root)
 	clipResult(&result)
 	return result
 }

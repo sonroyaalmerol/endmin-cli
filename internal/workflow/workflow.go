@@ -386,7 +386,7 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 			redo = p
 		case base == OverridesNote:
 			overrides = append(overrides, p)
-		case base == "fast-stop.md":
+		case base == FastStopNote:
 			fastStop = p
 		case base == EarlierRunNote && stage == StageResearch:
 			earlier = p
@@ -424,7 +424,7 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 		}
 	}
 	text := strings.Join(parts, " ")
-	files := []struct{ tag, path string }{{"stage-contract", s.ContractPath(stage)}, {"task", filepath.Join(s.RunDir(id), "task.md")}}
+	files := []struct{ tag, path string }{{"stage-contract", s.ContractPath(stage)}, {"task", filepath.Join(s.RunDir(id), TaskNote)}}
 	if stage > 0 {
 		files = append(files, struct{ tag, path string }{"handoff-" + Stages[stage-1].Name, s.ArtifactPath(id, stage-1)})
 	}
@@ -455,6 +455,13 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 			return "", fmt.Errorf("the stage cannot start without %s: %w", f.path, err)
 		}
 		text += fmt.Sprintf(KickoffFileFmt, f.tag, f.path, strings.TrimSpace(string(data)), f.tag)
+	}
+	standing, err := s.kickoffContext(id, stage)
+	if err != nil {
+		return "", err
+	}
+	if standing != "" {
+		text += "\n\n" + standing
 	}
 	return text, nil
 }

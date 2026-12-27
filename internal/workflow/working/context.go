@@ -1,0 +1,174 @@
+// Package working renders where a workflow run stands, within a byte limit per section.
+package working
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
+)
+
+const (
+	Open  = "<working-context"
+	Close = "</working-context>"
+
+	headFmt = Open + " run=\"%s\" stage=\"%s\">\nWhere the work stands, taken from the run's records. Go on from it instead of starting over.\n"
+
+	shortestItem = 80
+
+	restFmt     = "- [%d of %d shown whole; all of them: %s]\n"
+	restLostFmt = "- [%d of %d shown whole; the rest could not be saved: %v]\n"
+)
+
+var (
+	entryStart = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s+`)
+	noteStart  = regexp.MustCompile(`^- \(([^,()]*)(?:, attempt (\d+), ([^,()]+))?\) `)
+)
+
+type Section struct {
+	Title       string
+	Items       []string
+	Source      string
+	Limit       int
+	LatestFirst bool
+	InKickoff   bool
+}
+
+type Correction struct {
+	At      time.Time
+	Label   string
+	Attempt int
+	Text    string
+}
+
+func (c Correction) Note() string {
+	return fmt.Sprintf("- (%s, attempt %d, %s) %s\n", c.Label, c.Attempt+1, c.At.UTC().Format(time.RFC3339Nano), c.Text)
+}
+
+func (c Correction) item() string {
+	var tags []string
+	if c.Label != "" {
+		tags = append(tags, c.Label)
+	}
+	if c.Attempt > 0 {
+		tags = append(tags, "attempt "+strconv.Itoa(c.Attempt+1))
+	}
+	if len(tags) == 0 {
+		return c.Text
+	}
+	return "(" + strings.Join(tags, ", ") + ") " + c.Text
+}
+
+func Render(run, stage string, sections []Section) string {
+	var body base.TextBuffer
+	for _, section := range sections {
+		if len(section.Items) > 0 {
+			body.Add(section.render())
+		}
+	}
+	text := body.String()
+	if text == "" {
+		return ""
+	}
+	return fmt.Sprintf(headFmt, run, stage) + text + Close
+}
+
+func (s Section) render() string {
+	items := slices.Clone(s.Items)
+	if s.LatestFirst {
+		slices.Reverse(items)
+	}
+	var lines []string
+	whole, room := 0, s.Limit
+	for _, item := range items {
+		line := "- " + base.OneLine(item)
+		if len(line) > room {
+			if room >= shortestItem {
+				lines = append(lines, base.ClipBytes(line, room)+"\n")
+			}
+			break
+		}
+		lines = append(lines, line+"\n")
+		room -= len(line)
+		whole++
+	}
+	if whole < len(items) {
+		lines = append(lines, s.rest(whole))
+	}
+	if s.LatestFirst {
+		slices.Reverse(lines)
+	}
+	return "\n" + s.Title + ":\n" + strings.Join(lines, "")
+}
+
+func (s Section) rest(whole int) string {
+	source := s.Source
+	if source == "" {
+		path, err := spill.Keep(strings.Join(s.Items, "\n\n"))
+		if err != nil {
+			return fmt.Sprintf(restLostFmt, whole, len(s.Items), err)
+		}
+		source = path
+	}
+	return fmt.Sprintf(restFmt, whole, len(s.Items), source)
+}
+
+func Entries(markdown string) []string {
+	var entries []string
+	for line := range strings.SplitSeq(markdown, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if marker := entryStart.FindString(line); marker != "" || len(entries) == 0 {
+			entries = append(entries, strings.TrimSpace(line[len(marker):]))
+			continue
+		}
+		entries[len(entries)-1] += "\n" + line
+	}
+	return slices.DeleteFunc(entries, func(entry string) bool {
+		return entry == "" || strings.EqualFold(strings.TrimSuffix(entry, "."), "none")
+	})
+}
+
+func Corrections(overrides string, steered []Correction) []string {
+	said := append(parseNotes(overrides), steered...)
+	slices.SortStableFunc(said, func(a, b Correction) int { return a.At.Compare(b.At) })
+	seen := make(map[string]bool, len(said))
+	items := make([]string, 0, len(said))
+	for _, correction := range slices.Backward(said) {
+		key := base.OneLine(correction.Text)
+		if !seen[key] {
+			seen[key] = true
+			items = append(items, correction.item())
+		}
+	}
+	slices.Reverse(items)
+	return items
+}
+
+func parseNotes(overrides string) []Correction {
+	var notes []Correction
+	for line := range strings.SplitSeq(strings.TrimSpace(overrides), "\n") {
+		head := noteStart.FindStringSubmatch(line)
+		switch {
+		case head != nil:
+			note := Correction{Label: head[1], Text: line[len(head[0]):]}
+			attempt, attemptErr := strconv.Atoi(head[2])
+			at, timeErr := time.Parse(time.RFC3339Nano, head[3])
+			if attemptErr == nil && timeErr == nil {
+				note.Attempt, note.At = attempt-1, at
+			}
+			notes = append(notes, note)
+		case len(notes) > 0:
+			notes[len(notes)-1].Text += "\n" + line
+		case line != "":
+			notes = append(notes, Correction{Text: strings.TrimPrefix(line, "- ")})
+		}
+	}
+	return notes
+}

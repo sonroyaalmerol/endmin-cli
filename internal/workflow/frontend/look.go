@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 )
 
@@ -45,6 +46,9 @@ func (l *Look) Edited(arguments string) {
 	}
 	if json.Unmarshal([]byte(arguments), &args) == nil {
 		l.Changed(args.Path + args.FilePath)
+	}
+	for _, path := range toolloop.EditPaths(json.RawMessage(arguments)) {
+		l.Changed(path)
 	}
 }
 

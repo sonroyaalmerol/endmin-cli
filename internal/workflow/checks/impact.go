@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,30 +17,8 @@ func Impacted(graph *codegraph.Graph, diff string, list []Check) []Check {
 	if len(impact.Tests) == 0 {
 		return list
 	}
-	var names []string
-	dirs := make(map[string]bool)
-	for _, decl := range impact.Tests {
-		if !slices.Contains(names, decl.Name) {
-			names = append(names, decl.Name)
-		}
-		dir := filepath.Dir(decl.File)
-		if dir == "" || dir == "." {
-			dir = "."
-		} else {
-			dir = "./" + dir
-		}
-		dirs[dir] = true
-	}
-	if len(names) == 0 {
-		return list
-	}
-	slices.Sort(names)
-	packages := make([]string, 0, len(dirs))
-	for dir := range dirs {
-		packages = append(packages, dir)
-	}
-	slices.Sort(packages)
-	pattern := "^(" + strings.Join(names, "|") + ")$"
+	packages := packageDirs(declFiles(impact.Tests))
+	pattern := testPattern(declNames(impact.Tests))
 	out := make([]Check, 0, len(list))
 	narrowed := false
 	for _, check := range list {
@@ -52,4 +31,38 @@ func Impacted(graph *codegraph.Graph, diff string, list []Check) []Check {
 		out = append(out, check)
 	}
 	return out
+}
+
+func declNames(decls []codegraph.Decl) []string {
+	names := make([]string, 0, len(decls))
+	for _, decl := range decls {
+		names = append(names, decl.Name)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+func declFiles(decls []codegraph.Decl) []string {
+	files := make([]string, 0, len(decls))
+	for _, decl := range decls {
+		files = append(files, decl.File)
+	}
+	return files
+}
+
+func packageDirs(files []string) []string {
+	dirs := make([]string, 0, len(files))
+	for _, file := range files {
+		dir := path.Dir(filepath.ToSlash(file))
+		if dir != "." {
+			dir = "./" + dir
+		}
+		dirs = append(dirs, dir)
+	}
+	slices.Sort(dirs)
+	return slices.Compact(dirs)
+}
+
+func testPattern(names []string) string {
+	return "^(" + strings.Join(names, "|") + ")$"
 }

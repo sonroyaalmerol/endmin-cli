@@ -80,6 +80,9 @@ func ToolArgsLine(rawInput any) string {
 			return text
 		}
 	}
+	if paths := editedPaths(payload["edits"]); len(paths) > 0 {
+		return strings.Join(paths, ", ")
+	}
 	keys := make([]string, 0, len(payload))
 	for key := range payload {
 		keys = append(keys, key)
@@ -97,6 +100,18 @@ func ToolArgsLine(rawInput any) string {
 		return ""
 	}
 	return strings.Join(parts, " ")
+}
+
+func editedPaths(value any) []string {
+	edits, _ := value.([]any)
+	var paths []string
+	for _, item := range edits {
+		one, _ := item.(map[string]any)
+		if path := toolArgValue(one["path"]); path != "" && !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	return paths
 }
 
 func rawInputMap(rawInput any) map[string]any {

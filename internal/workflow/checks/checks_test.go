@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
@@ -26,7 +27,7 @@ func readStream(t *testing.T) string {
 }
 
 func TestGoTestJSONFrames(t *testing.T) {
-	frames := checks.ParseFrames(readStream(t), "/workspace")
+	frames := projectcheck.ParseFrames(readStream(t), "/workspace")
 	want := []checks.Frame{
 		{File: "a_test.go", Line: 12, Test: "TestFail"},
 		{File: "internal/a/a.go", Line: 40, Test: "TestFail"},
@@ -44,7 +45,7 @@ pkg.worker()
 	pkg/worker.go:12:3
 not a frame path: nope
 `
-	frames := checks.ParseTraceFrames(stream, "/workspace")
+	frames := projectcheck.ParseTraceFrames(stream, "/workspace")
 	want := []checks.Frame{{File: "main.go", Line: 7}, {File: "pkg/worker.go", Line: 12}}
 	if len(frames) != len(want) || !slices.Equal(frames, want) {
 		t.Fatalf("frames = %+v, want %+v", frames, want)
@@ -92,7 +93,7 @@ func TestTraceCheckFrames(t *testing.T) {
 
 func TestDiags(t *testing.T) {
 	text := "/workspace/internal/a/a.go:12:3: undefined: foo\n./b.go:7: something\nnot a diagnostic\n"
-	diags := checks.ParseDiags(text, "/workspace")
+	diags := projectcheck.ParseDiags(text, "/workspace")
 	if len(diags) != 2 {
 		t.Fatalf("diags = %+v", diags)
 	}
@@ -371,7 +372,7 @@ func BenchmarkVerboseTest(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		checks.ParseTests(stream)
+		projectcheck.ParseTests(stream)
 	}
 }
 

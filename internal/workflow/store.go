@@ -3,13 +3,16 @@ package workflow
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/maphash"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,6 +33,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/migrate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
 
 const (
@@ -332,7 +336,7 @@ func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
 		return "", "", err
 	}
 	if opts.Task != "" {
-		if err := s.writeFileMode(filepath.Join(root, "task.md"), []byte(opts.Task+"\n"), 0o600); err != nil {
+		if err := s.writeFileMode(filepath.Join(root, TaskNote), []byte(opts.Task+"\n"), 0o600); err != nil {
 			return "", "", err
 		}
 		if opts.Stage > 0 {
@@ -414,13 +418,40 @@ type State struct {
 	FastTouched       []string                  `json:"fastTouched,omitempty"`
 	NoFast            bool                      `json:"noFast,omitempty"`
 	NoImplementer     bool                      `json:"noImplementer,omitempty"`
+	WorkerFailures    int                       `json:"workerFailures,omitempty"`
 	// PassReviewMissed is the assignment of the last pass while its review has
 	// given no verdict.
 	PassReviewMissed string `json:"passReviewMissed,omitempty"`
 	// Waiting names the workflow the run called and waits for.
 	Waiting string `json:"waiting,omitempty"`
 	// Receipts are the stage's worker receipts, kept while it waits.
-	Receipts []json.RawMessage `json:"receipts,omitempty"`
+	Receipts           []json.RawMessage `json:"receipts,omitempty"`
+	PlanDigest         string            `json:"planDigest,omitempty"`
+	PlanApprovals      map[int]bool      `json:"planApprovals,omitempty"`
+	LegacyPlanApproved int               `json:"planApproved,omitempty"`
+}
+
+func PlanDigestOf(plan string) string {
+	sum := sha256.Sum256([]byte(plan))
+	return hex.EncodeToString(sum[:])
+}
+
+func (st *State) AdoptPlan(digest string) {
+	if st.PlanDigest != "" && st.PlanDigest != digest {
+		st.PlanApprovals, st.LegacyPlanApproved = nil, 0
+	}
+	st.PlanDigest = digest
+}
+
+func (st *State) ApprovePlanStep(step int) {
+	if st.PlanApprovals == nil {
+		st.PlanApprovals = map[int]bool{}
+	}
+	st.PlanApprovals[step] = true
+}
+
+func (st State) PlanStepApproved(step int) bool {
+	return step <= st.LegacyPlanApproved || st.PlanApprovals[step]
 }
 
 const maxCachedStates = 64
@@ -466,6 +497,7 @@ func (st State) clone() State {
 	}
 	st.FastTouched = slices.Clone(st.FastTouched)
 	st.PassReviewFiles = slices.Clone(st.PassReviewFiles)
+	st.PlanApprovals = maps.Clone(st.PlanApprovals)
 	st.Receipts = slices.Clone(st.Receipts)
 	for i, receipt := range st.Receipts {
 		st.Receipts[i] = slices.Clone(receipt)
@@ -607,8 +639,10 @@ func (s Store) CopyRecovery(id string, num int, srcPath string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return s.WriteNote(id, fmt.Sprintf("recovery-%d.md", num), string(data))
+	return s.WriteNote(id, recoveryNote(num), string(data))
 }
+
+func recoveryNote(num int) string { return fmt.Sprintf("recovery-%d.md", num) }
 
 func (s Store) RecoveryPaths(id string) ([]string, error) {
 	notes, err := s.stageNotes(id)
@@ -633,7 +667,7 @@ func (s Store) stageNotes(id string) ([]string, error) {
 	var names []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if recoveryNoteRe.MatchString(name) || name == OverridesNote || name == EarlierRunNote || name == ReturnedNote || name == "fast-stop.md" || strings.HasPrefix(name, redoNotePrefix) {
+		if recoveryNoteRe.MatchString(name) || name == OverridesNote || name == EarlierRunNote || name == ReturnedNote || name == FastStopNote || strings.HasPrefix(name, redoNotePrefix) {
 			names = append(names, name)
 		}
 	}
@@ -643,6 +677,236 @@ func (s Store) stageNotes(id string) ([]string, error) {
 		out[i] = filepath.Join(root, name)
 	}
 	return out, nil
+}
+
+const (
+	TaskNote     = "task.md"
+	FastStopNote = "fast-stop.md"
+
+	TouchedNote   = "touched.txt"
+	EvidenceDir   = "evidence"
+	EvidenceCheck = "check"
+
+	workingObjectiveBytes    = 500
+	workingCorrectionBytes   = 1600
+	workingDecisionBytes     = 600
+	workingBlockedBytes      = 500
+	workingPendingBytes      = 700
+	workingChangedBytes      = 400
+	workingVerificationBytes = 500
+	workingUnresolvedBytes   = 800
+	workingRecordBytes       = 900
+)
+
+var (
+	blockedHeadings  = []string{"Remaining risks", "Deviations", "Risks", "Open questions"}
+	evidenceDetailRe = regexp.MustCompile(`^- (?:checks|counts|scope|new|unknown|fail|error|flaky)\b`)
+)
+
+func (s Store) WorkingContext(id string, steered []working.Correction) (string, error) {
+	st, err := s.ReadState(id)
+	if err != nil {
+		return "", err
+	}
+	if !ValidStage(st.Stage) {
+		return "", fmt.Errorf("invalid stage %d", st.Stage)
+	}
+	sections, err := s.workingSections(id, st.Stage, st, steered)
+	if err != nil {
+		return "", err
+	}
+	return working.Render(id, Stages[st.Stage].Label, sections), nil
+}
+
+func (s Store) kickoffContext(id string, stage int) (string, error) {
+	st, err := s.ReadState(id)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	sections, err := s.workingSections(id, stage, st, nil)
+	if err != nil {
+		return "", err
+	}
+	sections = slices.DeleteFunc(sections, func(section working.Section) bool { return section.InKickoff })
+	return working.Render(id, Stages[stage].Label, sections), nil
+}
+
+func (s Store) workingSections(id string, stage int, st State, steered []working.Correction) ([]working.Section, error) {
+	run := s.RunDir(id)
+	taskPath, overridesPath := filepath.Join(run, TaskNote), filepath.Join(run, OverridesNote)
+	redoPath, recoveryPath := filepath.Join(run, RedoNote(stage)), filepath.Join(run, recoveryNote(st.Recoveries))
+	touchedPath := filepath.Join(run, TouchedNote)
+	designPath, planPath := s.ArtifactPath(id, StageDesign), s.ArtifactPath(id, StagePlan)
+	records := map[string]string{taskPath: "", overridesPath: "", redoPath: "", touchedPath: ""}
+	if stage <= StageDesign && st.Recoveries > 0 {
+		records[recoveryPath] = ""
+	}
+	if stage > StageDesign && !st.Fast {
+		stands, err := s.designStands(id, st)
+		if err != nil {
+			return nil, err
+		}
+		if stands {
+			records[designPath] = ""
+		}
+	}
+	if stage == StageExecute {
+		records[planPath] = ""
+	}
+	for path := range records {
+		data, err := s.ReadFile(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		records[path] = string(data)
+	}
+	checks, err := s.latestChecks(id)
+	if err != nil {
+		return nil, err
+	}
+	paths, err := s.workingRecords(id, stage)
+	if err != nil {
+		return nil, err
+	}
+	decisions, _ := spec.Section(records[designPath], "Decisions")
+	var objective []string
+	if task := strings.TrimSpace(records[taskPath]); task != "" {
+		objective = []string{task}
+	}
+	st.AdoptPlan(PlanDigestOf(records[planPath]))
+	steps := spec.Steps(records[planPath])
+	pending := pendingSteps(steps, st)
+	return []working.Section{
+		{Title: WorkingObjective, Items: objective, Source: taskPath, Limit: workingObjectiveBytes, InKickoff: true},
+		{Title: WorkingCorrections, Items: working.Corrections(records[overridesPath], steered), Limit: workingCorrectionBytes, LatestFirst: true, InKickoff: true},
+		{Title: WorkingRedo, Items: working.Entries(records[redoPath]), Source: redoPath, Limit: workingBlockedBytes, LatestFirst: true, InKickoff: true},
+		{Title: WorkingBlocked, Items: blockers(records[recoveryPath]), Source: recoveryPath, Limit: workingBlockedBytes, InKickoff: true},
+		{Title: WorkingDecisions, Items: working.Entries(decisions), Source: designPath, Limit: workingDecisionBytes, InKickoff: stage == StagePlan},
+		{Title: WorkingPending, Items: pending, Source: planPath, Limit: workingPendingBytes, InKickoff: len(pending) == len(steps)},
+		{Title: WorkingChanged, Items: strings.FieldsFunc(records[touchedPath], func(r rune) bool { return r == '\n' }), Limit: workingChangedBytes},
+		{Title: WorkingVerification, Items: checks, Limit: workingVerificationBytes},
+		{Title: WorkingUnresolved, Items: unresolved(st), Limit: workingUnresolvedBytes},
+		{Title: WorkingRecords, Items: paths, Limit: workingRecordBytes, InKickoff: true},
+	}, nil
+}
+
+func (s Store) designStands(id string, st State) (bool, error) {
+	design, err := s.Stat(s.ArtifactPath(id, StageDesign))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	run := s.RunDir(id)
+	for _, path := range []string{
+		s.ArtifactPath(id, StageResearch),
+		filepath.Join(run, RedoNote(StageResearch)),
+		filepath.Join(run, RedoNote(StageDesign)),
+		filepath.Join(run, recoveryNote(st.Recoveries)),
+	} {
+		later, err := s.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if later.ModTime().After(design.ModTime()) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (s Store) latestChecks(id string) ([]string, error) {
+	dir := filepath.Join(s.RunDir(id), EvidenceDir)
+	entries, err := s.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	latest := ""
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasSuffix(name, "-"+EvidenceCheck+".md") && (len(name) > len(latest) || len(name) == len(latest) && name > latest) {
+			latest = name
+		}
+	}
+	if latest == "" {
+		return nil, nil
+	}
+	data, err := s.ReadFile(filepath.Join(dir, latest))
+	if err != nil {
+		return nil, err
+	}
+	title, details, _ := strings.Cut(string(data), "\n")
+	items := []string{strings.TrimPrefix(title, "# ")}
+	for line := range strings.SplitSeq(details, "\n") {
+		if evidenceDetailRe.MatchString(line) {
+			items = append(items, strings.TrimPrefix(line, "- "))
+		}
+	}
+	return items, nil
+}
+
+func (s Store) workingRecords(id string, stage int) ([]string, error) {
+	paths := []string{s.ContractPath(stage)}
+	if stage > StageResearch {
+		paths = append(paths, s.ArtifactPath(id, stage-1))
+	}
+	notes, err := s.stageNotes(id)
+	if err != nil {
+		return nil, err
+	}
+	for _, note := range notes {
+		name := filepath.Base(note)
+		if name == ReturnedNote || name == FastStopNote || name == EarlierRunNote && stage == StageResearch {
+			paths = append(paths, note)
+		}
+	}
+	return paths, nil
+}
+
+func blockers(recovery string) []string {
+	for _, heading := range blockedHeadings {
+		body, _ := spec.Section(recovery, heading)
+		if entries := working.Entries(body); len(entries) > 0 {
+			return entries
+		}
+	}
+	return working.Entries(recovery)
+}
+
+func pendingSteps(steps []string, st State) []string {
+	var pending []string
+	for i, step := range steps {
+		if st.PlanStepApproved(i + 1) {
+			continue
+		}
+		title := strings.TrimLeft(base.FirstLine(strings.TrimSpace(step)), "#-*+ ")
+		pending = append(pending, fmt.Sprintf("step %d of %d: %s", i+1, len(steps), title))
+	}
+	return pending
+}
+
+func unresolved(st State) []string {
+	items := working.Entries(st.PassReviewPending)
+	if len(st.PassReviewFiles) > 0 {
+		items = append(items, fmt.Sprintf(WorkingUnapprovedFmt, strings.Join(st.PassReviewFiles, ", ")))
+	}
+	if st.PassReviewMissed != "" {
+		items = append(items, fmt.Sprintf(WorkingUnreviewedFmt, st.PassReviewMissed))
+	}
+	if st.Stalled != "" {
+		items = append(items, fmt.Sprintf(WorkingStalledFmt, st.Stalled))
+	}
+	if st.RefineStalled != "" {
+		items = append(items, fmt.Sprintf(WorkingRefineFmt, st.RefineStalled))
+	}
+	return items
 }
 
 func (s Store) Artifacts() *artifact.Store {

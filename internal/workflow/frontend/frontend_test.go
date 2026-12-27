@@ -115,3 +115,11 @@ func TestUIWorkIsSentBackOnceUntilItWasLookedAt(t *testing.T) {
 		t.Fatal("a change after the screenshot was accepted unseen")
 	}
 }
+
+func TestAUIFileInAListOfEditsHasToBeLookedAt(t *testing.T) {
+	var l Look
+	l.Edited(`{"edits":[{"path":"main.go","old":"a","new":"b"},{"path":"src/App.tsx","old":"a","new":"b"}]}`)
+	if err := l.Check(); !errors.Is(err, ErrNotSeen) {
+		t.Fatalf("err = %v, want ErrNotSeen for the second edit", err)
+	}
+}

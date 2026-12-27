@@ -64,8 +64,8 @@ const (
 	NotifyStageStillRunning     = "This stage is still running. Message it to steer it, or start the new task after it finishes."
 	NotifyUsageWorkflow         = "Usage: /workflow <task>"
 
-	ReviseHeadFmt = "The %s stage output needs revision: %s"
-	ReviseNoteFmt = "- (revise %s) %s\n"
+	ReviseHeadFmt  = "The %s stage output needs revision: %s"
+	ReviseLabelFmt = "revise %s"
 
 	CmdWorkflowDesc      = "Start a durable workflow in a fresh Research session"
 	CmdWorkflowBeginDesc = "Start a pending stage with the inherited primary model"
@@ -157,6 +157,24 @@ const (
 	KickoffOutcomesFmt = "Allowed workflow_handoff outcomes for this stage: %s."
 	KickoffMemoryFmt   = "Persistent memory already lists %d rules for this repository (%s); read a topic with mem_state_kv before working in its area."
 	KickoffTail        = "Work autonomously; never wait for the operator. Answer operator questions directly and keep going. If the operator asks to change course (skip ahead, go back, redo a stage, pause, resume, or stop the workflow), call workflow_control. Complete only this stage, then call workflow_handoff with its outcome and stop."
+)
+
+const (
+	WorkingObjective    = "Objective"
+	WorkingCorrections  = "Corrections and overrides of the contract, oldest first; the latest wins"
+	WorkingRedo         = "Why this stage is done again"
+	WorkingBlocked      = "What blocked the pass before this recovery"
+	WorkingDecisions    = "Decisions of the design"
+	WorkingPending      = "Plan steps no plan run has approved yet; compare them with the changed files and the reports"
+	WorkingChanged      = "Files the run changed"
+	WorkingVerification = "Latest recorded checks; edits made since then are not covered"
+	WorkingUnresolved   = "Unresolved"
+	WorkingRecords      = "Records to read again when you need them whole"
+
+	WorkingUnapprovedFmt = "No review has approved the changes in: %s"
+	WorkingUnreviewedFmt = "The last pass has no verdict. Its assignment: %s"
+	WorkingStalledFmt    = "Implementation passes stopped: %s"
+	WorkingRefineFmt     = "Refinement passes stopped: %s"
 )
 
 var ErrStageClosed = errors.New(ErrStageSessionClosed)

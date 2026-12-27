@@ -71,6 +71,32 @@ func TestOneRequestChangesAFewFilesAtMost(t *testing.T) {
 	}
 }
 
+func TestAListOfEditsCountsEachOfItsFiles(t *testing.T) {
+	kit, err := toolkit.NewDriver(nil, toolkit.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	d := &Driver{Driver: kit, cwd: func() string { return dir }}
+	edit := func(paths ...string) *adapter.Block {
+		edits := make([]any, len(paths))
+		for i, path := range paths {
+			edits[i] = map[string]any{"path": path}
+		}
+		block, _ := d.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: toolloop.EditFileToolName, Input: map[string]any{"edits": edits}})
+		return block
+	}
+	if block := edit("a.go", "b.go", "c.go", "d.go"); block == nil {
+		t.Fatal("four files in one call were allowed, want them refused like four calls")
+	}
+	if block := edit("a.go", "b.go", "a.go", "c.go"); block != nil {
+		t.Fatalf("three files refused: %+v, want a refused call to count nothing and a file to count once", block)
+	}
+	if block := edit("a.go", "d.go"); block == nil {
+		t.Fatal("a fourth file beside a changed one was allowed")
+	}
+}
+
 func TestHomeOffersWaitUntil(t *testing.T) {
 	typ := Type(workflows)
 	known, active := typ.ToolSets(typ.Describe(spec.ModelConfig{}))

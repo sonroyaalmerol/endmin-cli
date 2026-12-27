@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/auth/github"
@@ -251,6 +252,11 @@ type Stopper interface {
 // needs to know of its work, when the user moves on to another one.
 type Handover interface {
 	Handover(ctx context.Context) string
+}
+
+type WorkingContext interface {
+	StageAttempt() int
+	WorkingContext(steered []working.Correction) (string, error)
 }
 
 // Block stops a tool call, with the reason the model is told.

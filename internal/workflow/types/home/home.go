@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -46,7 +47,7 @@ var homePrompt = prompt.New("home/prompt.md", promptText, "Workflows", "Roles")
 
 const (
 	errNotStarted = "home is where a conversation is, not a workflow to start"
-	errBudgetFmt  = "This request already changed %d files, as many as one request may change directly. Hand the rest to a workflow with %s, with what is done so far in its context, or stop and ask the user."
+	errBudgetFmt  = "One request may change %d files directly, and this call would make it %d. Hand the rest to a workflow with %s, with what is done so far in its context, or stop and ask the user."
 )
 
 // Native are the agent's own tools a home session has: it reads, edits a
@@ -144,23 +145,26 @@ func (d *Driver) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*ada
 	default:
 		return d.Driver.OnToolCall(ctx, ev)
 	}
-	path, _ := ev.Input["path"].(string)
-	target := workflow.ResolveInput(d.cwd(), strings.TrimPrefix(path, "@"))
-	if target == "" {
-		return nil, nil
+	paths := toolloop.InputEditPaths(ev.Input)
+	if len(paths) == 0 {
+		path, _ := ev.Input["path"].(string)
+		paths = []string{path}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.changed[target] {
-		return nil, nil
+	changed := maps.Clone(d.changed)
+	if changed == nil {
+		changed = map[string]bool{}
 	}
-	if len(d.changed) >= EditFiles {
-		return &adapter.Block{Block: true, Reason: fmt.Sprintf(errBudgetFmt, len(d.changed), StartName)}, nil
+	for _, path := range paths {
+		if target := workflow.ResolveInput(d.cwd(), strings.TrimPrefix(path, "@")); target != "" {
+			changed[target] = true
+		}
 	}
-	if d.changed == nil {
-		d.changed = map[string]bool{}
+	if len(changed) > EditFiles {
+		return &adapter.Block{Block: true, Reason: fmt.Sprintf(errBudgetFmt, EditFiles, len(changed), StartName)}, nil
 	}
-	d.changed[target] = true
+	d.changed = changed
 	return nil, nil
 }
 

@@ -13,10 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
 
 var NamesUnder = (*VFS).namesUnder
@@ -929,5 +932,185 @@ func TestMetricHistoryOutlivesRunsAndIsPrunedByAge(t *testing.T) {
 	}
 	if left, _ := store.ReadMetricHistory(time.Time{}); len(left) != 1 || left[0].Kind != "tool" {
 		t.Fatalf("history after pruning = %+v, want only the recent tool", left)
+	}
+}
+
+const (
+	standingRun   = "run-stand1"
+	standingPlan  = "## Steps\n1. Add alpha-step.\n2. Add beta-step.\n3. Add gamma-step.\n"
+	standingCheck = "evidence/2-" + EvidenceCheck + ".md"
+)
+
+func saveStanding(t *testing.T, store Store, id string, st State, notes map[string]string) {
+	t.Helper()
+	if err := store.SaveState(id, st); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range notes {
+		if _, err := store.WriteNote(id, name, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func workingContext(t *testing.T, store Store, id string, steered ...working.Correction) string {
+	t.Helper()
+	text, err := store.WorkingContext(id, steered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
+func planNote(t *testing.T, store Store, id string) string {
+	t.Helper()
+	name, err := filepath.Rel(store.RunDir(id), store.ArtifactPath(id, StagePlan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+func TestWorkingContextSurvivesARestart(t *testing.T) {
+	agentDir := t.TempDir()
+	store := New(agentDir, testContracts(t))
+	saveStanding(t, store, standingRun, State{Stage: StageExecute, PlanApprovals: map[int]bool{1: true}, Stalled: "the tree did not change"}, map[string]string{
+		TaskNote:                              "Speed up the parser\n",
+		OverridesNote:                         "- (Plan) keep the public API\n",
+		TouchedNote:                           "parse file.go\n",
+		planNote(t, store, standingRun):       standingPlan,
+		"evidence/1-" + EvidenceCheck + ".md": "# Old check\n",
+		standingCheck:                         "# Checks failed\n- fail parser\n- log noise\n",
+	})
+	before := workingContext(t, store, standingRun)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := New(agentDir, testContracts(t))
+	t.Cleanup(func() { _ = reopened.Close() })
+	after := workingContext(t, reopened, standingRun)
+	if after != before {
+		t.Fatalf("after the restart = %q, want what stood before it: %q", after, before)
+	}
+	for _, want := range []string{"Speed up the parser", "keep the public API", "step 2 of 3: 2. Add beta-step.\n", "step 3 of 3: 3. Add gamma-step.\n", "- parse file.go\n", "- Checks failed\n- fail parser\n", "the tree did not change", store.ArtifactPath(standingRun, StagePlan)} {
+		if !strings.Contains(after, want) {
+			t.Errorf("no %q after the restart:\n%s", want, after)
+		}
+	}
+	for _, stale := range []string{"step 1 of 3", "Old check", "log noise"} {
+		if strings.Contains(after, stale) {
+			t.Errorf("%q is settled or superseded, but is still shown:\n%s", stale, after)
+		}
+	}
+}
+
+func TestARunSavedWithAnApprovedStepCountKeepsThoseStepsSettled(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	t.Cleanup(func() { _ = store.Close() })
+	saveStanding(t, store, standingRun, State{}, map[string]string{
+		"state.json":                    `{"stage":3,"planApproved":2}`,
+		planNote(t, store, standingRun): standingPlan,
+	})
+	got := workingContext(t, store, standingRun)
+	if !strings.Contains(got, "step 3 of 3: ") || strings.Contains(got, "step 2 of 3: ") {
+		t.Fatalf("working context = %q, want the two counted steps settled and the third pending", got)
+	}
+}
+
+func TestWorkingContextNamesWhatBlockedTheRunBeforeARecovery(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	t.Cleanup(func() { _ = store.Close() })
+	saveStanding(t, store, standingRun, State{Stage: StageResearch, Recoveries: 2}, map[string]string{
+		recoveryNote(1): "## Remaining risks\n- the first obstacle\n",
+		recoveryNote(2): "## Remaining risks\n- the cache is not locked\n",
+	})
+	if got := workingContext(t, store, standingRun); !strings.Contains(got, "- the cache is not locked\n") || strings.Contains(got, "the first obstacle") {
+		t.Fatalf("working context = %q, want the obstacle of the latest recovery only", got)
+	}
+}
+
+func TestWorkingContextKeepsRunsApart(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	t.Cleanup(func() { _ = store.Close() })
+	other := "run-stand2"
+	saveStanding(t, store, standingRun, State{Stage: StagePlan}, map[string]string{TaskNote: "Speed up the parser\n"})
+	saveStanding(t, store, other, State{Stage: StageExecute, Stalled: "foreign stall"}, map[string]string{
+		TaskNote: "Rename the logger\n", OverridesNote: "- (Plan) foreign correction\n", TouchedNote: "foreign.go\n", standingCheck: "# Foreign check\n",
+	})
+	got := workingContext(t, store, standingRun)
+	if !strings.Contains(got, "Speed up the parser") || strings.Contains(strings.ToLower(got), "foreign") || strings.Contains(got, "logger") || strings.Contains(got, other) {
+		t.Fatalf("working context = %q, want only the records of %s", got, standingRun)
+	}
+}
+
+func TestWorkingContextStaysWithinOnePartHoweverMuchTheRunRecorded(t *testing.T) {
+	spill.Use(spill.Dir(t.TempDir()))
+	store := New(t.TempDir(), testContracts(t))
+	t.Cleanup(func() { _ = store.Close() })
+	var record base.TextBuffer
+	for i := range 2000 {
+		record.Addf("- (Plan) line %d of a record that goes on for a while\n", i)
+	}
+	long := record.String()
+	saveStanding(t, store, standingRun, State{Stage: StageExecute, PassReviewPending: long, PassReviewFiles: strings.Fields(long), Stalled: long}, map[string]string{
+		TaskNote: long, OverridesNote: long, TouchedNote: long, RedoNote(StageExecute): long,
+		planNote(t, store, standingRun): "## Steps\n" + long, standingCheck: "# Checks\n" + strings.Repeat("- fail parser\n", 2000),
+	})
+	got := workingContext(t, store, standingRun, working.Correction{At: time.Unix(1, 0), Text: "the last word"})
+	if len(got) > ReadMorePartBytes-500 {
+		t.Fatalf("working context is %d bytes, want it to leave room in the %d of one part", len(got), ReadMorePartBytes)
+	}
+	if !strings.Contains(got, "- the last word\n") {
+		t.Fatalf("working context = %q, want the latest correction kept whole", got)
+	}
+}
+
+func writeDesign(t *testing.T, store Store, researched, designed time.Time) {
+	t.Helper()
+	saveStanding(t, store, standingRun, State{Stage: StageExecute}, map[string]string{TaskNote: "Speed up the parser\n"})
+	if err := store.FS.WriteTree([]VFSEntry{
+		{Path: store.ArtifactPath(standingRun, StageResearch), Data: []byte("## Findings\nnone\n"), Mode: 0o600, MTime: researched},
+		{Path: store.ArtifactPath(standingRun, StageDesign), Data: []byte("## Decisions\n- stream the tokens\n"), Mode: 0o600, MTime: designed},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkingContextShowsTheDecisionsOfACurrentDesign(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	t.Cleanup(func() { _ = store.Close() })
+	researched := time.Unix(1000, 0)
+	writeDesign(t, store, researched, researched.Add(time.Minute))
+	if got := workingContext(t, store, standingRun); !strings.Contains(got, "- stream the tokens\n") {
+		t.Fatalf("working context = %q, want the decisions of the design made after the research", got)
+	}
+}
+
+func TestWorkingContextLeavesOutADesignOlderThanItsResearch(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	t.Cleanup(func() { _ = store.Close() })
+	designed := time.Unix(1000, 0)
+	writeDesign(t, store, designed.Add(time.Minute), designed)
+	if got := workingContext(t, store, standingRun); strings.Contains(got, "stream the tokens") {
+		t.Fatalf("working context = %q, want no decisions from before the research was redone", got)
+	}
+}
+
+func TestKickoffCarriesWhatItsFilesDoNotSay(t *testing.T) {
+	store := New(t.TempDir(), testContracts(t))
+	t.Cleanup(func() { _ = store.Close() })
+	saveStanding(t, store, standingRun, State{Stage: StageExecute, PlanApprovals: map[int]bool{1: true, 2: true}}, map[string]string{
+		TaskNote: "Speed up the parser\n", planNote(t, store, standingRun): standingPlan,
+	})
+	kickoff, err := store.Kickoff(standingRun, StageExecute, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, standing, found := strings.Cut(kickoff, working.Open)
+	if !found || !strings.Contains(standing, "step 3 of 3: 3. Add gamma-step.\n") || strings.Contains(standing, "step 2 of 3") {
+		t.Fatalf("kickoff ends with %q, want the one step that is left", standing)
+	}
+	if strings.Contains(standing, "Speed up the parser") {
+		t.Fatalf("kickoff ends with %q, want no second copy of the task it already holds", standing)
 	}
 }

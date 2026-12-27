@@ -35,6 +35,10 @@ func TestToolArgsLine(t *testing.T) {
 			t.Fatalf("args of %s = %q", wrapped, got)
 		}
 	}
+	raw = json.RawMessage(`{"edits":[{"path":"a.go","old":"x","new":"y"},{"path":"b.go","old":"x","new":"y"},{"path":"a.go","old":"p","new":"q"}]}`)
+	if got := ToolArgsLine(raw); got != "a.go, b.go" {
+		t.Fatalf("args of a list of edits = %q, want each file once", got)
+	}
 	raw = json.RawMessage(`{"zeta":"z","alpha":"a\nb"}`)
 	if got := ToolArgsLine(raw); got != "alpha=a b zeta=z" {
 		t.Fatalf("fallback args = %q", got)
