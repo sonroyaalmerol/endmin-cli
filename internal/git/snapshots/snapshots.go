@@ -52,6 +52,10 @@ const (
 // rawConfig and rawAttributes store every file byte for byte, whatever the
 // project converts on checkout, so that undoing restores exactly what was there.
 const (
+	lsFiles       = "ls-files"
+	othersFlag    = "--others"
+	modifiedFlag  = "--modified"
+	deletedFlag   = "--deleted"
 	rawConfig     = "[core]\n\tautocrlf = false\n\tsafecrlf = false\n\tlongpaths = true\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n"
 	rawAttributes = "* -text -filter -ident -working-tree-encoding -eol\n"
 )
@@ -196,7 +200,7 @@ type state struct {
 func (r *Repo) take(ctx context.Context) (state, error) {
 	now := state{skipped: map[string]string{}}
 	if r.named {
-		known, err := r.git(ctx, nil, "ls-files", "-z", "--modified", "--deleted")
+		known, err := r.git(ctx, nil, lsFiles, "-z", modifiedFlag, deletedFlag)
 		if err != nil {
 			return now, err
 		}
@@ -209,11 +213,11 @@ func (r *Repo) take(ctx context.Context) (state, error) {
 	if err := r.seed(ctx); err != nil {
 		return now, err
 	}
-	changed, err := r.git(ctx, nil, "ls-files", "-z", "--others", "--modified", "--deleted", "--exclude-standard")
+	changed, err := r.git(ctx, nil, lsFiles, "-z", othersFlag, modifiedFlag, deletedFlag, "--exclude-standard")
 	if err != nil {
 		return now, err
 	}
-	ignored, err := r.git(ctx, nil, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	ignored, err := r.git(ctx, nil, lsFiles, "-z", othersFlag, "--ignored", "--exclude-standard", "--directory")
 	if err != nil {
 		return now, err
 	}
@@ -238,7 +242,7 @@ func (r *Repo) seed(ctx context.Context) error {
 		return nil
 	}
 	// A file that is tracked although it is ignored is found only here.
-	tracked, err := r.user(ctx, nil, "ls-files", "-z", "--cached")
+	tracked, err := r.user(ctx, nil, lsFiles, "-z", "--cached")
 	if err != nil {
 		return err
 	}
@@ -320,20 +324,22 @@ func (r *Repo) update(ctx context.Context, list []byte, limit int64, now *state)
 	return err
 }
 
-// touch records one file, whether or not it is ignored.
-func (r *Repo) touch(ctx context.Context, name string) (state, error) {
-	var now state
-	changed, err := r.git(ctx, nil, "ls-files", "-z", "--others", "--modified", "--deleted", "--", ":(literal)"+name)
-	if err != nil {
-		return now, err
-	}
-	if len(changed) > 0 {
-		now.skipped = map[string]string{}
+func (r *Repo) touchAll(ctx context.Context, names []string) (state, error) {
+	now := state{skipped: map[string]string{}}
+	for _, name := range names {
+		changed, err := r.git(ctx, nil, lsFiles, "-z", othersFlag, modifiedFlag, deletedFlag, "--", ":(literal)"+name)
+		if err != nil {
+			return now, err
+		}
+		if len(changed) == 0 {
+			continue
+		}
 		if err := r.update(ctx, append([]byte(name), 0), maxNamed, &now); err != nil {
 			return now, err
 		}
 	}
-	now.tree, err = r.tree(ctx)
+	tree, err := r.tree(ctx)
+	now.tree = tree
 	return now, err
 }
 

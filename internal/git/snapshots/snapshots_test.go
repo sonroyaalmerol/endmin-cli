@@ -202,7 +202,7 @@ func (f *fixture) turn(request string, change func()) {
 // edit is turn for a tool that names the file it changes.
 func (f *fixture) edit(request, path string, change func()) {
 	f.t.Helper()
-	window, err := f.work.BeginFile(f.t.Context(), path)
+	window, err := f.work.BeginFiles(f.t.Context(), path)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -466,6 +466,34 @@ func TestUndoCoversRepositoriesWithinAndAddedDirectories(t *testing.T) {
 	f.redo()
 	if f.files()["nested/deep/new.txt"] != "model\n" {
 		t.Fatal("redo left the repository within out")
+	}
+}
+
+func TestUndoOfNamedFilesReachesARepositoryWithin(t *testing.T) {
+	f := newFixture(t)
+	f.write("sub/c.txt", "c\n")
+	git(t, filepath.Join(f.root, "sub"), "init", "-q")
+	outside := filepath.Join(t.TempDir(), "d.txt")
+	window, err := f.work.BeginFiles(t.Context(), outside, filepath.Join(f.root, "a.txt"), filepath.Join(f.root, "sub", "c.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write("a.txt", "model a\n")
+	f.write("sub/c.txt", "model c\n")
+	f.end(window, "1")
+	f.undo()
+	for name, want := range map[string]string{"a.txt": "one\n", "sub/c.txt": "c\n"} {
+		if got := f.files()[name]; got != want {
+			t.Errorf("%s = %q, want %q, as each named file is recorded in its own repository", name, got, want)
+		}
+	}
+}
+
+func TestNamedFilesAllOutsideTheWorkspaceOpenNoWindow(t *testing.T) {
+	f := newFixture(t)
+	window, err := f.work.BeginFiles(t.Context(), filepath.Join(t.TempDir(), "d.txt"))
+	if err != nil || window != nil {
+		t.Errorf("window = %v, %v, want none, as nothing there can be recorded", window, err)
 	}
 }
 

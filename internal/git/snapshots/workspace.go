@@ -89,13 +89,13 @@ func (w *Workspace) enter(ctx context.Context, dir string) (*Repo, error) {
 type Window struct {
 	workspace *Workspace
 	parts     []windowPart
-	name      string // of the only file to look at, if the tool names one
 }
 
 type windowPart struct {
 	repo   *Repo
 	before state
 	head   head
+	names  []string
 }
 
 // Begin opens a window on every file.
@@ -138,24 +138,61 @@ func (r *Repo) begin(ctx context.Context) (part windowPart, err error) {
 	return part, err
 }
 
-// BeginFile opens a window on one file, which is far cheaper and leaves out
-// what others change meanwhile. It returns nil for a file outside the
-// workspace.
-func (w *Workspace) BeginFile(ctx context.Context, path string) (window *Window, err error) {
+func (w *Workspace) BeginFiles(ctx context.Context, paths ...string) (*Window, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	window := &Window{workspace: w}
+	for _, path := range paths {
+		repo, name, err := w.locate(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		if repo == nil {
+			continue
+		}
+		at := slices.IndexFunc(window.parts, func(part windowPart) bool { return part.repo == repo })
+		if at < 0 {
+			at = len(window.parts)
+			window.parts = append(window.parts, windowPart{repo: repo})
+		}
+		window.parts[at].names = append(window.parts[at].names, name)
+	}
+	if len(window.parts) == 0 {
+		return nil, nil
+	}
+	for i := range window.parts {
+		if err := window.parts[i].beginFiles(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return window, nil
+}
+
+func (p *windowPart) beginFiles(ctx context.Context) (err error) {
+	unlock, err := p.repo.lock()
+	if err != nil {
+		return err
+	}
+	defer base.JoinErr(&err, unlock)
+	if p.before, err = p.repo.touchAll(ctx, p.names); err != nil {
+		return err
+	}
+	return p.repo.others(p.before)
+}
+
+func (w *Workspace) locate(ctx context.Context, path string) (*Repo, string, error) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(w.top, path)
 	}
 	// The file itself may be a link, which is what is recorded.
 	path = filepath.Join(fspath.ResolveLenient(filepath.Dir(path)), filepath.Base(path))
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	if !w.has(path) {
-		return nil, nil
+		return nil, "", nil
 	}
 	for dir := filepath.Dir(path); w.has(dir) && !w.found[dir]; dir = filepath.Dir(dir) {
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
 			if _, err := w.enter(ctx, dir); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			break
 		}
@@ -168,22 +205,9 @@ func (w *Workspace) BeginFile(ctx context.Context, path string) (window *Window,
 	}
 	name, err := filepath.Rel(repo.project.root, path)
 	if err != nil || name == ".git" || strings.HasPrefix(name, ".git"+string(filepath.Separator)) {
-		return nil, err
+		return nil, "", err
 	}
-	name = filepath.ToSlash(name)
-	unlock, err := repo.lock()
-	if err != nil {
-		return nil, err
-	}
-	defer base.JoinErr(&err, unlock)
-	before, err := repo.touch(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	if err := repo.others(before); err != nil {
-		return nil, err
-	}
-	return &Window{workspace: w, name: name, parts: []windowPart{{repo: repo, before: before}}}, nil
+	return repo, filepath.ToSlash(name), nil
 }
 
 // End closes the window and records what changed as edit, if anything did.
@@ -195,19 +219,19 @@ func (window *Window) End(ctx context.Context, edit Edit) error {
 	defer window.workspace.mu.Unlock()
 	var errs []error
 	for _, part := range window.parts {
-		errs = append(errs, part.end(ctx, window.name, edit))
+		errs = append(errs, part.end(ctx, edit))
 	}
 	return errors.Join(errs...)
 }
 
-func (p windowPart) end(ctx context.Context, name string, edit Edit) (err error) {
+func (p windowPart) end(ctx context.Context, edit Edit) (err error) {
 	unlock, err := p.repo.lock()
 	if err != nil {
 		return err
 	}
 	defer base.JoinErr(&err, unlock)
-	if name != "" {
-		after, err := p.repo.touch(ctx, name)
+	if len(p.names) > 0 {
+		after, err := p.repo.touchAll(ctx, p.names)
 		if err != nil {
 			return err
 		}

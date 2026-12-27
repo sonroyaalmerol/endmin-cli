@@ -34,7 +34,8 @@ type property struct {
 	Minimum *float64 `json:"minimum"`
 	Maximum *float64 `json:"maximum"`
 	Items   *struct {
-		Type any `json:"type"`
+		Type       any                 `json:"type"`
+		Properties map[string]property `json:"properties"`
 	} `json:"items"`
 }
 
@@ -82,12 +83,23 @@ func Fit(args, toolSchema json.RawMessage) json.RawMessage {
 	if json.Unmarshal(args, &given) != nil {
 		return args
 	}
+	if !fitObject(given, s.Properties) {
+		return args
+	}
+	out, err := json.Marshal(given)
+	if err != nil {
+		return args
+	}
+	return out
+}
+
+func fitObject(given map[string]json.RawMessage, properties map[string]property) bool {
 	changed := false
 	for key, value := range given {
-		if _, ok := s.Properties[key]; ok {
+		if _, ok := properties[key]; ok {
 			continue
 		}
-		name := match(key, s.Properties, given)
+		name := match(key, properties, given)
 		if name == "" {
 			continue
 		}
@@ -96,7 +108,7 @@ func Fit(args, toolSchema json.RawMessage) json.RawMessage {
 		changed = true
 	}
 	for name, value := range given {
-		prop, ok := s.Properties[name]
+		prop, ok := properties[name]
 		if !ok {
 			continue
 		}
@@ -105,14 +117,24 @@ func Fit(args, toolSchema json.RawMessage) json.RawMessage {
 			changed = true
 		}
 	}
+	return changed
+}
+
+func fitItems(value json.RawMessage, properties map[string]property) (json.RawMessage, bool) {
+	var items []map[string]json.RawMessage
+	if json.Unmarshal(value, &items) != nil {
+		return nil, false
+	}
+	changed := false
+	for _, item := range items {
+		if fitObject(item, properties) {
+			changed = true
+		}
+	}
 	if !changed {
-		return args
+		return nil, false
 	}
-	out, err := json.Marshal(given)
-	if err != nil {
-		return args
-	}
-	return out
+	return marshal(items)
 }
 
 func squash(name string) string {
@@ -178,6 +200,9 @@ func kind(t any) string {
 
 // fit converts a value to the type of its argument where the meaning is plain.
 func fit(value json.RawMessage, prop property) (json.RawMessage, bool) {
+	if prop.Items != nil && len(prop.Items.Properties) > 0 {
+		return fitItems(value, prop.Items.Properties)
+	}
 	var v any
 	if json.Unmarshal(value, &v) != nil {
 		return nil, false

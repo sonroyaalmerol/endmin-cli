@@ -38,6 +38,8 @@ const (
 	MaxVersionBytes = 512 << 10
 	clashLines      = 40
 	clashDiff       = 4000
+
+	ChangedSinceSeen = "changed since you saw it"
 )
 
 // Translator knows what something is called now.
@@ -138,6 +140,11 @@ func (l *Ledger) NoteFile(path string) {
 
 func lf(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }
 
+func UsesCRLF(content string) bool {
+	index := strings.IndexByte(content, '\n')
+	return index > 0 && content[index-1] == '\r'
+}
+
 // versions are what the model saw of a file, the last first.
 func (l *Ledger) versions(path string) []string {
 	if l == nil {
@@ -163,6 +170,19 @@ var ErrUnknown = errors.New("edit: the text is in no version of the file")
 // in it: in the version the model saw, or after names were brought up to
 // date. An edit that clashes fails with the lines as they are now.
 func (l *Ledger) Edit(path, shown, content, old, new string) (Result, error) {
+	result, err := l.Reconcile(path, shown, content, old, new)
+	if errors.Is(err, ErrClash) {
+		l.Note(path, content)
+	}
+	return result, err
+}
+
+type clashError struct{ message string }
+
+func (e *clashError) Error() string { return e.message }
+func (e *clashError) Unwrap() error { return ErrClash }
+
+func (l *Ledger) Reconcile(path, shown, content, old, new string) (Result, error) {
 	if l == nil {
 		return Result{}, ErrUnknown
 	}
@@ -186,9 +206,7 @@ func (l *Ledger) Edit(path, shown, content, old, new string) (Result, error) {
 				return Result{carried.Text, try.note}, nil
 			}
 			if errors.Is(err, ErrClash) && try.seen != version || errors.Is(err, ErrClash) && len(changed) == 0 {
-				// The error shows the file as it is, so the model knows it.
-				l.Note(path, content)
-				return Result{}, fmt.Errorf("%s changed since you saw it, in the very words you edit. Nothing was written. It says now, so there is no need to read it again:\n%s", shown, window(content, carried.Line, carried.Lines))
+				return Result{}, &clashError{fmt.Sprintf("%s "+ChangedSinceSeen+", in the very words you edit. Nothing was written. It says now, so there is no need to read it again:\n%s", shown, window(content, carried.Line, carried.Lines))}
 			}
 		}
 	}
@@ -224,7 +242,7 @@ func (l *Ledger) Write(path, shown, content, next string) (Result, error) {
 		}
 	}
 	l.Note(path, content)
-	return Result{}, fmt.Errorf("%s changed since you saw it, where you change it too. Nothing was written. This is what happened to it, for your version to keep:\n%s", shown, changes(versions[0], content))
+	return Result{}, fmt.Errorf("%s "+ChangedSinceSeen+", where you change it too. Nothing was written. This is what happened to it, for your version to keep:\n%s", shown, changes(versions[0], content))
 }
 
 // Hint says what the names in text are called now, for a search that found

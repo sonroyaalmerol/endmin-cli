@@ -17,6 +17,7 @@ func TestFitRepairsWhatModelsGetWrong(t *testing.T) {
 		{"camel case", `{"properties":{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"}}}`, `{"path":"a.go","startLine":"10","endLine":20}`, `{"end_line":20,"path":"a.go","start_line":10}`},
 		{"options as objects", `{"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}`, `{"question":"Which?","options":[{"label":"A","description":"first"},{"label":"B"}]}`, `{"options":["A: first","B"],"question":"Which?"}`},
 		{"numbers out of range", `{"properties":{"context":{"type":"integer","minimum":0,"maximum":5},"offset":{"type":"integer","minimum":1},"ratio":{"type":"number","maximum":1}}}`, `{"context":15,"offset":"0","ratio":1.5}`, `{"context":5,"offset":1,"ratio":1}`},
+		{"names inside a list of objects", `{"properties":{"edits":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"replaceAll":{"type":"boolean"}}}}}}`, `{"edits":[{"file_path":"a.go","old":"x"},{"Path":"b.go","replace_all":"true"}]}`, `{"edits":[{"path":"a.go","old":"x"},{"path":"b.go","replaceAll":true}]}`},
 		{"bool in quotes", `{"properties":{"diff":{"type":"boolean"}}}`, `{"diff":"true"}`, `{"diff":true}`},
 	}
 	for _, c := range cases {
