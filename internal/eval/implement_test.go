@@ -3,6 +3,7 @@ package eval_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,10 +28,15 @@ type implementation struct {
 	models  spec.ModelConfig
 	keys    llm.KeySource
 	metrics metrics.Recorder
+	live    bool
 }
 
 func implementTask(ctx context.Context, in implementation) (implement.ImplementResult, error) {
-	cfg := implement.Config{Models: func() spec.ModelConfig { return in.models }, Metrics: in.metrics}
+	ctx, env, err := evaluationEnv(ctx, in.dir, in.live)
+	if err != nil {
+		return implement.ImplementResult{}, err
+	}
+	cfg := implement.Config{Env: env, Models: func() spec.ModelConfig { return in.models }, Metrics: in.metrics}
 	client := llm.NewClient(in.models, in.keys, llm.DefaultDoer(), nil)
 	client.Metrics = in.metrics
 	feed := worker.NewMonitor(nil, "").Start(spec.Implementer, in.model, nil)
@@ -54,14 +60,24 @@ func scriptedRepository(t *testing.T, files map[string]string) (string, *scripte
 	return repository(t, files), newScriptedModel(t)
 }
 
-func implementScripted(t *testing.T, model *scriptedModel, dir string, scored task) {
+func implementScripted(t *testing.T, model *scriptedModel, dir string, scored task) []bool {
 	t.Helper()
-	result, err := implementTask(t.Context(), scriptedImplementation(model.url, dir, scored.prompt))
+	in := scriptedImplementation(model.url, dir, scored.prompt)
+	recorder := &testkit.MetricsRecorder{}
+	in.metrics = recorder
+	result, err := implementTask(t.Context(), in)
 	testkit.Must(t, err)
 	if !result.OK {
 		t.Fatalf("result = %+v, want the implementation accepted", result)
 	}
 	testkit.Must(t, score(t, dir, scored))
+	var checks []bool
+	for _, record := range recorder.ToolRecords() {
+		if record.Name == "project_check" {
+			checks = append(checks, record.Verifies)
+		}
+	}
+	return checks
 }
 
 func TestACrossPackageFixIsAppliedInOneCallAndVerified(t *testing.T) {
@@ -105,7 +121,9 @@ func TestASubtleRegressionCannotBeSubmittedAsDone(t *testing.T) {
 		say(checkCall("")),
 		say(submitDone()),
 	))
-	implementScripted(t, model, dir, regressionTask)
+	if got := implementScripted(t, model, dir, regressionTask); !slices.Equal(got, []bool{false, true}) {
+		t.Errorf("verification records = %v, want failed then passing", got)
+	}
 	if refusal := model.answer(3); !strings.Contains(refusal, uncheckedRefusal) {
 		t.Errorf("submission over a failing test answered %q, want it refused", refusal)
 	}
@@ -120,7 +138,9 @@ func TestACheckThatSelectsNoTestDoesNotVerifyAnEdit(t *testing.T) {
 		say(checkCall("")),
 		say(submitDone()),
 	))
-	implementScripted(t, model, dir, percentTask)
+	if got := implementScripted(t, model, dir, percentTask); !slices.Equal(got, []bool{false, true}) {
+		t.Errorf("verification records = %v, want empty then passing", got)
+	}
 	if report := model.answer(2); !strings.Contains(report, "no tests ran") {
 		t.Errorf("check report = %q, want it to say that no test ran", report)
 	}

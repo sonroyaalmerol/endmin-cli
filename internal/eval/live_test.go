@@ -64,6 +64,7 @@ func TestLiveEvaluations(t *testing.T) {
 		{task: unavailableToolTask},
 		compactedScenario(),
 	} {
+		scenario.task.live = true
 		for sample := range *liveSamples {
 			t.Run(scenario.task.name, func(t *testing.T) {
 				models := spec.ModelConfig{}

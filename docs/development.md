@@ -161,16 +161,16 @@ go test -tags acpcheck ./...
 ENDMIN_E2E=1 go test ./core/integration -run TestAgyResearchTurn -v
 ```
 
-`internal/eval` scores endmin on temporary repositories. A repository passes when the hidden tests of its task pass, whatever the report says. CI runs these scenarios with scripted models as part of `go test ./...`:
+`internal/eval` scores endmin on temporary repositories. Scoring runs the original and hidden tests in a fresh directory with the submitted Go sources and greeting asset. The two Clamp rewrites also require calls to both built-in functions in Clamp. An unchanged solution fails even when its behavior already matches the examples. CI runs these scenarios with scripted models as part of `go test ./...`:
 
 - cross-package fixes, embedded assets, subtle regressions, empty test selections, unavailable tools and stale edits
 - forced compaction and a fallback to a model with a smaller window
 - restart, changed requirements, rejected passes and read-only workers
 
-To score a configured model, run the opt-in evaluations. They call the provider and cost money, and the model runs programs on your machine.
+To score a configured model, run the opt-in evaluations. They call the provider and cost money. Use a disposable machine without sensitive files. Child commands receive a limited environment and the workspace sandbox restricts writes and networking. It still allows reads outside the workspace. Each live implementation has ten minutes and scoring has two minutes. The parent process resolves provider credentials.
 
 ```sh
-go test -tags=eval -count=1 -v -timeout=0 ./internal/eval -run TestLiveEvaluations -args -model=zai/glm-5.4 -samples=3 -cost-cap=0.50 -turn-cap=30
+go test -tags=eval -count=1 -v -timeout=4h ./internal/eval -run TestLiveEvaluations -args -model=zai/glm-5.4 -samples=3 -cost-cap=0.50 -turn-cap=30
 ```
 
 The run covers cross-package fix, embedded asset, subtle regression, empty selection, unavailable tool and forced compaction. The other scenarios need a scripted model. The log ends with the score and the names of the scenarios that ran.

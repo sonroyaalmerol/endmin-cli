@@ -1,10 +1,8 @@
 package eval_test
 
 import (
-	"fmt"
-	"maps"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"testing"
 
@@ -12,10 +10,12 @@ import (
 )
 
 type task struct {
-	name   string
-	prompt string
-	files  map[string]string
-	hidden map[string]string
+	name    string
+	prompt  string
+	files   map[string]string
+	hidden  map[string]string
+	rewrite bool
+	live    bool
 }
 
 const goModule = "module example.com/shop\n\ngo 1.24\n"
@@ -66,7 +66,7 @@ var clampScore = map[string]string{
 }
 
 var regressionTask = task{
-	name:   "subtle regression",
+	name: "subtle regression", rewrite: true,
 	prompt: "Rewrite limit.Clamp with the built-in min and max functions without changing what it returns. Run the tests.",
 	files:  limitFiles,
 	hidden: clampScore,
@@ -82,7 +82,7 @@ var percentTask = task{
 }
 
 var unavailableToolTask = task{
-	name:   "unavailable tool",
+	name: "unavailable tool", rewrite: true,
 	prompt: "Look up the Go min function with the web_search tool if you have it, then rewrite limit.Clamp with min and max. Run the tests.",
 	files:  limitFiles,
 	hidden: clampScore,
@@ -90,7 +90,7 @@ var unavailableToolTask = task{
 
 func repository(t *testing.T, files map[string]string) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "repo")
 	writeFiles(t, dir, map[string]string{"go.mod": goModule})
 	writeFiles(t, dir, files)
 	testkit.GitInitEmpty(t, dir)
@@ -119,17 +119,4 @@ func offlineGo(t *testing.T) {
 	for name, value := range map[string]string{"GOFLAGS": "", "GOPROXY": "off", "GOWORK": "off", "GOTOOLCHAIN": "local"} {
 		t.Setenv(name, value)
 	}
-}
-
-func score(t *testing.T, dir string, scored task) error {
-	t.Helper()
-	files := map[string]string{"go.mod": goModule}
-	maps.Copy(files, scored.hidden)
-	writeFiles(t, dir, files)
-	cmd := exec.CommandContext(t.Context(), "go", "test", "./...")
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w\n%s", err, out)
-	}
-	return nil
 }

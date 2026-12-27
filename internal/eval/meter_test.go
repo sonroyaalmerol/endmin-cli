@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -66,7 +67,10 @@ type spent struct {
 
 func evaluate(t *testing.T, in implementation, scored task, limit caps) (spent, error) {
 	t.Helper()
-	ctx, stop := context.WithCancelCause(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	in.live = scored.live
+	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	m := &meter{Recorder: metrics.Nop(), prices: metrics.NewCollector(metrics.WithPricing(limit.pricing)), caps: limit, stop: stop}
 	in.metrics, in.prompt = m, scored.prompt
@@ -102,9 +106,9 @@ func evaluateScripted(t *testing.T, limit caps, reply replyFunc) (spent, error) 
 var roomyCaps = caps{turns: 10, dollars: 100, pricing: dollarPerToken{}}
 
 func TestAnEvaluationPassesWorkThatSatisfiesTheHiddenTests(t *testing.T) {
-	used, err := evaluateScripted(t, roomyCaps, inTurn(t, say(submitDone())))
-	if err != nil || used.turns != 1 {
-		t.Errorf("evaluation = %+v, %v; want a pass in one turn", used, err)
+	used, err := evaluateScripted(t, roomyCaps, inTurn(t, say(editCall(t, limitFile, clampBody, "\treturn max(lo, min(v, hi))\n")), say(checkCall("")), say(submitDone())))
+	if err != nil || used.turns != 3 {
+		t.Errorf("evaluation = %+v, %v; want a pass in three turns", used, err)
 	}
 }
 
@@ -116,7 +120,7 @@ func TestAnEvaluationFailsABlockedReport(t *testing.T) {
 }
 
 func TestAnEvaluationScoresTheTreeAndNotTheReport(t *testing.T) {
-	files := map[string]string{limitFile: strings.Replace(limitFiles[limitFile], "return hi", "return lo", 1)}
+	files := map[string]string{limitFile: strings.Replace(limitFiles[limitFile], clampBody, "\treturn max(lo, min(v, hi-1))\n", 1)}
 	dir, model := scriptedRepository(t, files)
 	model.script(inTurn(t, say(submitDone())))
 	if _, err := evaluate(t, scriptedImplementation(model.url, dir, ""), regressionTask, roomyCaps); !errors.Is(err, errNotScored) {
@@ -144,4 +148,24 @@ func TestTheCostCapStopsAnEvaluation(t *testing.T) {
 
 func pricedReadCall() string {
 	return strings.Replace(readCall(limitFile), `{"choices"`, `{"usage":{"prompt_tokens":10},"choices"`, 1)
+}
+
+func TestRewriteRequiresAnActualChange(t *testing.T) {
+	for _, scored := range []task{regressionTask, unavailableToolTask} {
+		if err := score(t, repository(t, scored.files), scored); err == nil {
+			t.Errorf("%s passed unchanged", scored.name)
+		}
+	}
+}
+func TestScoringDoesNotInheritProviderEnvironment(t *testing.T) {
+	t.Setenv("EVAL_CREDENTIAL_SENTINEL", "present")
+	scored := task{files: limitFiles, hidden: map[string]string{"limit/env_test.go": `package limit
+import ("testing";"os")
+func TestEnvironment(t *testing.T){
+ if os.Getenv("EVAL_CREDENTIAL_SENTINEL")!="" {t.Fatal("inherited parent credentials")}
+}
+`}}
+	if err := score(t, repository(t, scored.files), scored); err != nil {
+		t.Fatal(err)
+	}
 }
