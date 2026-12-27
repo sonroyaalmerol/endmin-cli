@@ -11,6 +11,8 @@ import (
 // user to install it. It returns nil once the program can be run.
 type ProgramGetter func(ctx context.Context, program string) error
 
+const NotOnPath = "is not installed, or not on PATH"
+
 type getterKey struct{}
 
 // WithProgramGetter has commands that run with the context ask get for their
@@ -29,7 +31,7 @@ func GetProgram(ctx context.Context, program string, err error) (again bool, _ e
 	}
 	get, ok := ctx.Value(getterKey{}).(ProgramGetter)
 	if !ok || get == nil {
-		return false, fmt.Errorf("%s is not installed, or not on PATH: %w", program, err)
+		return false, fmt.Errorf("%s "+NotOnPath+": %w", program, err)
 	}
 	if getErr := get(ctx, program); getErr != nil {
 		return false, fmt.Errorf("%w: %w", getErr, err)
