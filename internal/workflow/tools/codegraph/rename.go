@@ -66,8 +66,9 @@ type renamedFile struct {
 }
 
 type preview struct {
-	key   string
-	files []renamedFile
+	key       string
+	files     []renamedFile
+	unchanged func() bool
 }
 
 type previews struct {
@@ -121,6 +122,10 @@ func (s Semantic) previewRename(ctx context.Context, cwd string, opts graph.Opti
 	if err != nil {
 		return "", err
 	}
+	unchanged, err := lsp.WatchSources(found.root)
+	if err != nil {
+		return "", err
+	}
 	changes, err := askGo(ctx, s, found, func(command lsp.Command) ([]lsp.FileEdits, error) {
 		return s.server.Rename(ctx, command, found.at, args.NewName)
 	})
@@ -137,7 +142,7 @@ func (s Semantic) previewRename(ctx context.Context, cwd string, opts graph.Opti
 	if len(changes) > maxRenameFiles {
 		return "", fmt.Errorf("the rename touches %d files, more than the %d it may", len(changes), maxRenameFiles)
 	}
-	made := preview{key: key}
+	made := preview{key: key, unchanged: unchanged}
 	var diff base.TextBuffer
 	for _, change := range changes {
 		path, err := s.within(found.root, change.Path)
@@ -157,6 +162,9 @@ func (s Semantic) previewRename(ctx context.Context, cwd string, opts graph.Opti
 	}
 	if len(made.files) == 0 {
 		return "", errors.New("gopls found nothing to rename")
+	}
+	if !made.unchanged() {
+		return "", ErrRenameStale
 	}
 	s.previews.keep(made)
 	return fmt.Sprintf(RenamePreviewFmt, base.Head(diff.String(), maxDiffShown), len(made.files)), nil
@@ -189,6 +197,9 @@ func (s Semantic) applyRename(ctx context.Context, cwd, newName, key string, raw
 		}
 		files = append(files, file)
 		names.Addf("%s\n", file.Shown)
+	}
+	if !made.unchanged() {
+		return "", ErrRenameStale
 	}
 	if s.Watch != nil {
 		defer s.Watch(ctx, "", raw)()

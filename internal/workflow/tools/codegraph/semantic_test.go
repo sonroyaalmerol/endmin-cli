@@ -234,3 +234,23 @@ func TestARenameWithoutAServerListsTheCallersToEdit(t *testing.T) {
 		t.Fatalf("preview without a server = %v, want ErrUnavailable and the static callers", err)
 	}
 }
+
+func TestARenameWritesNothingAfterACallerAppears(t *testing.T) {
+	repo := newRenameRepo(t)
+	tools := semantic(t, repo.served.Launcher(lsp.Process))
+	tools.Writes = true
+	if _, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeRenameTool, rename); err != nil {
+		t.Fatal(err)
+	}
+	changed := "package retry\nfunc Added()int{return backoff(3)}\n"
+	if err := os.WriteFile(filepath.Join(repo.root, "extra.go"), []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeRenameTool, apply)
+	if !errors.Is(err, codegraph.ErrRenameStale) {
+		t.Fatalf("apply after a change = %v, want %q", err, codegraph.ErrRenameStale)
+	}
+	if contents(t, repo.decl) != retrySource || contents(t, repo.use) != useSource {
+		t.Fatalf("files = %q and %q, want neither written", contents(t, repo.decl), contents(t, repo.use))
+	}
+}

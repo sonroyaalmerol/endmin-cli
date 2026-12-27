@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,20 @@ type sources struct {
 	complete bool
 }
 
+func WatchSources(root string) (func() bool, error) {
+	before, err := scan(root)
+	if err != nil {
+		return nil, err
+	}
+	if !before.complete {
+		return nil, errors.New("too many sources to validate a rename preview")
+	}
+	return func() bool {
+		now, err := scan(root)
+		return err == nil && now.complete && maps.Equal(before.files, now.files)
+	}, nil
+}
+
 type fileEvent struct {
 	URI  string `json:"uri"`
 	Type int    `json:"type"`
@@ -44,6 +59,7 @@ func scan(root string) (sources, error) {
 			if path == root {
 				return err
 			}
+			found.complete = false
 			return fs.SkipDir
 		}
 		name := entry.Name()
