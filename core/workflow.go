@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/harness"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/standing"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/undo"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
@@ -64,6 +65,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
 
 const (
@@ -349,6 +351,7 @@ type Host struct {
 	memOwned bool
 	memRepo  memory.RepoIdentity
 	learner  *learning.Memory
+	standing standing.Reminder
 	// hind holds the learned tool-call rules of this repository.
 	hind *hindsight.Engine
 
@@ -912,6 +915,7 @@ func (h *Host) delivered(texts []string) []string {
 	}
 	for _, text := range texts {
 		h.queue.RecordSent(text)
+		h.recordEvent(metrics.EventSteering, "user", "")
 	}
 	for _, text := range texts {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: h.attached.AsTyped(text), Kind: "steer"})
@@ -1056,7 +1060,7 @@ func (h *Host) recorder() metrics.Recorder {
 }
 
 func (h *Host) openMemory(ctx context.Context) error {
-	defer h.openHindsight()
+	defer h.openHindsight(ctx)
 	if h.opts.Memory != nil {
 		// A caller-provided store stays owned by the caller: the host must not
 		// close a handle it did not open.
@@ -1425,6 +1429,9 @@ func (h *Host) switchPrompt(original string) string {
 	parts = append(parts, continuationPrompt)
 	if original != "" && original != kickoff && original != continuationPrompt && !memory.HasBlock(original) {
 		parts = append(parts, original)
+	}
+	if block := h.standingReminder(h.agentSession(), func(string) bool { return true }); block != "" {
+		parts = append(parts, block)
 	}
 	h.resetMemory()
 	return h.withMemory(prompt.Content(strings.Join(parts, "\n\n")), nil).String()
@@ -2671,6 +2678,40 @@ func (h *Host) withMemory(base prompt.Text, paths []string) prompt.Text {
 
 func (h *Host) memoryReminder(session *agent.Session, toolName string, args json.RawMessage) string {
 	return h.learner.Reminder(session, toolName, args)
+}
+
+func (h *Host) resetStanding() {
+	h.standing.Reset(len(h.CustomEntries(endminworkflow.StageStartedType)) > 0 || len(h.steeredInStage()) > 0)
+}
+
+func (h *Host) standingReminder(session *agent.Session, fits func(string) bool) string {
+	marker, _ := endminworkflow.StageMarker(h)
+	scope := standing.Scope{RunID: marker.ID, Stage: marker.Stage}
+	if session != nil {
+		scope.Compaction = session.CompactionGen()
+	}
+	return h.standing.Claim(scope, func() string {
+		text, err := h.driver.WorkingContext(h.steeredInStage())
+		if err != nil {
+			h.log.Warn("workflow: read where the run stands", "error", err)
+		}
+		return text
+	}, fits)
+}
+
+func (h *Host) steeredInStage() []working.Correction {
+	marker, ok := endminworkflow.StageMarker(h)
+	if !ok || h.homeInFront() {
+		return nil
+	}
+	stage := stageLabel(marker.Stage, true)
+	var said []working.Correction
+	for _, item := range h.stack.log.Items() {
+		if item.Kind == transcript.Steered && item.RunID == marker.ID && item.Stage == stage {
+			said = append(said, working.Correction{At: item.Time, Attempt: item.Attempt, Text: item.Text})
+		}
+	}
+	return said
 }
 
 func (h *Host) maybeConsolidateMemory() { h.learner.MaybeConsolidate() }

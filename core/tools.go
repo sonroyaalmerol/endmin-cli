@@ -548,7 +548,35 @@ func (h *Host) runFileRead(name, root, absolute string) (workspaceSet, bool) {
 	return newWorkspaceSet(root, tools), true
 }
 
+func (h *Host) editingWorkspace(name string, paths []string) (workspaceSet, error) {
+	base, ok := h.cwdWorkspace()
+	if !ok {
+		return workspaceSet{}, toolloop.ErrNoWorkspace
+	}
+	var others []string
+	for _, path := range paths {
+		set, err := h.workspaceFor(name, map[string]any{"path": path})
+		if err != nil {
+			return workspaceSet{}, err
+		}
+		if set.root != base.root {
+			others = append(others, set.root)
+		}
+	}
+	if len(others) == 0 {
+		return base, nil
+	}
+	tools, err := toolloop.WorkspaceTools(base.root, toolloop.WithAgentDir(h.agentRoot), toolloop.WithOutside(h.outsideGate), toolloop.WithAddDirs(others))
+	if err != nil {
+		return workspaceSet{}, err
+	}
+	return newWorkspaceSet(base.root, tools), nil
+}
+
 func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, error) {
+	if paths := toolloop.InputEditPaths(input); name == toolloop.EditFileToolName && len(paths) > 0 {
+		return h.editingWorkspace(name, paths)
+	}
 	set, ok := h.cwdWorkspace()
 	if !ok {
 		return workspaceSet{}, toolloop.ErrNoWorkspace
@@ -745,20 +773,24 @@ func (h *Host) toolHandler() mcp.Handler {
 }
 
 func (h *Host) fit(ctx context.Context, source string, result mcp.Result) mcp.Result {
-	if len(result.Text) <= workflow.ReadMorePartBytes {
+	paged := h.profileFor(h.SessionID()) != nil
+	block := h.standingReminder(h.agentSession(), func(block string) bool {
+		return !paged || toolbridge.FitsFirstPart(result.Text, block)
+	})
+	if paged {
+		result.Text = h.pages.KeepWith(result.Text, block)
 		return result
 	}
-	if h.profileFor(h.SessionID()) != nil {
-		result.Text = h.pages.Keep(result.Text)
-		return result
+	if block != "" {
+		block = "\n\n" + block
 	}
-	if len(result.Text) <= toolloop.MaxToolTextBytes {
-		return result
+	if limit := toolloop.MaxToolTextBytes - len(block); len(result.Text) > limit {
+		callCtx, cancel := context.WithTimeout(ctx, h.callBudgetValue())
+		defer cancel()
+		gated := h.toModel.ToModel(callCtx, modelio.Input{Source: source, Text: result.Text})
+		result.Text = spill.Clip(gated, limit)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, h.callBudgetValue())
-	defer cancel()
-	gated := h.toModel.ToModel(callCtx, modelio.Input{Source: source, Text: result.Text})
-	result.Text = spill.Clip(gated, toolloop.MaxToolTextBytes)
+	result.Text += block
 	return result
 }
 

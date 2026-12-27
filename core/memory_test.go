@@ -8,11 +8,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/history"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
@@ -23,6 +28,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
 
 func runWithEmbedSettings(t *testing.T, values map[string]string) (*memory.Store, string) {
@@ -276,6 +282,126 @@ func TestMemoryReminderAfterRefreshSkipsCoveredRule(t *testing.T) {
 	}
 	if second := f.host.memoryReminder(nil, "read_file", args); strings.Contains(second, learning.ReminderOpen) {
 		t.Fatalf("follow-up reminder = %q, want none after the refresh covered the rule", second)
+	}
+}
+
+const correction = "Keep the public API as it is."
+
+func steeredResearch(t *testing.T, mutate func(*Options)) (f *hostFixture, read func() string) {
+	t.Helper()
+	f = newFixture(t, mutate)
+	f.host.fallbackWait = time.Millisecond
+	gate := holdResearchPrompt(t, f.fake)
+	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
+		t.Fatal(err)
+	}
+	gate.wait(t)
+	if err := f.host.Input(t.Context(), correction, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return f, func() string {
+		t.Helper()
+		result, err := callBridgeTool(t, f.host, "read_file", map[string]any{"path": "main.go"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Text
+	}
+}
+
+func compact(t *testing.T, f *hostFixture, generation uint64) {
+	t.Helper()
+	session := f.host.agentSession()
+	if err := f.fake.Notify(acp.MethodSessionUpdate, map[string]any{
+		"sessionId": session.ID(),
+		"update":    map[string]any{"sessionUpdate": acp.UpdateCompaction, "generation": generation},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 5*time.Second, func() bool { return session.CompactionGen() == generation }, "the compaction update")
+}
+
+func TestToolResultRestoresTheOperatorsCorrectionOncePerCompaction(t *testing.T) {
+	f, read := steeredResearch(t, nil)
+	if before := read(); strings.Contains(before, working.Open) {
+		t.Fatalf("read before a compaction = %q, want no working context while the session still holds the kickoff", before)
+	}
+	compact(t, f, 1)
+	if after := read(); !strings.Contains(after, working.Open) || !strings.Contains(after, correction) || !strings.Contains(after, "inject a clock") {
+		t.Fatalf("first read after the compaction = %q, want the task and the correction", after)
+	}
+	if again := read(); strings.Contains(again, working.Open) {
+		t.Fatalf("second read after the compaction = %q, want the working context once", again)
+	}
+}
+
+func TestALongAgyResultCarriesTheWorkingContextOnItsFirstPart(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "acp.log")
+	if err := os.WriteFile(logFile, []byte("started\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := steeredResearch(t, func(opts *Options) {
+		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
+	})
+	compact(t, f, 1)
+	got := f.host.fit(t.Context(), "read_file", mcp.Result{Text: strings.Repeat("line of the file\n", 2000)}).Text
+	first, _, paged := strings.Cut(got, "\n\n[Part 1 of ")
+	if !paged || len(first) > workflow.ReadMorePartBytes || !strings.Contains(first, correction) || !strings.HasSuffix(first, working.Close) {
+		t.Fatalf("first part is %d bytes, paged %v: %q; want the whole working context within one part", len(first), paged, got[:min(len(got), 200)])
+	}
+}
+
+func TestWorkingContextLeavesOutWhatWasSaidElsewhere(t *testing.T) {
+	f, read := steeredResearch(t, nil)
+	marker, ok := workflow.StageMarker(f.host)
+	if !ok {
+		t.Fatal("no stage marker after the kickoff")
+	}
+	f.host.stack.log.Add(transcript.Item{Kind: transcript.Steered, RunID: marker.ID, Stage: stageLabel(workflow.StageDesign, true), Text: "said in another stage"})
+	f.host.stack.log.Add(transcript.Item{Kind: transcript.Steered, RunID: "run-other1", Stage: stageLabel(marker.Stage, true), Text: "said to another run"})
+	compact(t, f, 1)
+	after := read()
+	if !strings.Contains(after, correction) || strings.Contains(after, "said in another stage") || strings.Contains(after, "said to another run") {
+		t.Fatalf("read after the compaction = %q, want only what was said to this stage of this run", after)
+	}
+}
+
+func TestSessionThatTakesOverAStartedStageIsToldWhereItStands(t *testing.T) {
+	f, read := steeredResearch(t, nil)
+	marker, ok := workflow.StageMarker(f.host)
+	if !ok {
+		t.Fatal("no stage marker after the kickoff")
+	}
+	raw, err := json.Marshal(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := workflow.Open(f.host.opts.AgentDir, coding.Contracts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{
+		Entries: []spec.Entry{{Type: workflow.MarkerType, Data: raw}},
+		Setup: func(sessionID string) error {
+			_, err := store.UpdateState(marker.ID, func(st *workflow.State) { st.SessionID = sessionID })
+			return err
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if first := read(); !strings.Contains(first, working.Open) || !strings.Contains(first, correction) {
+		t.Fatalf("first read of the session that took over = %q, want the working context without a compaction", first)
+	}
+	if second := read(); strings.Contains(second, working.Open) {
+		t.Fatalf("second read = %q, want the working context once", second)
 	}
 }
 

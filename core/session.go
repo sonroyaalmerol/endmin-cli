@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
 type stageData struct {
@@ -181,6 +182,7 @@ func (h *Host) NewSession(ctx context.Context, sessionSpec spec.NewSessionSpec) 
 		}
 	}
 	h.setEntries(entries)
+	h.resetStanding()
 	if previous != nil {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
 		if err := previous.Close(closeCtx); err != nil {
@@ -658,7 +660,7 @@ func (h *Host) agentModel(ref spec.ModelRef) (string, bool) {
 	return key, known && provider.TransportKind() == spec.ProviderKindACP
 }
 
-func (h *Host) openHindsight() {
+func (h *Host) openHindsight(ctx context.Context) {
 	if h.opts.AgentDir == "" {
 		return
 	}
@@ -666,6 +668,12 @@ func (h *Host) openHindsight() {
 	if err != nil {
 		h.log.Warn("workflow: open hindsight rules; learned tool-call rules are unavailable", "error", err)
 		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	e.WorkspaceRevision = func() string {
+		ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+		defer cancel()
+		return codegraph.Revision(ctx, h.Cwd(), h.opts.Env, func(string) bool { return true })
 	}
 	h.hind = e
 }

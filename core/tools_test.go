@@ -413,6 +413,63 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 	}
 }
 
+func TestAListOfEditsReachesAnAddDirWithoutAsking(t *testing.T) {
+	extra := t.TempDir()
+	f := newFixture(t, func(opts *Options) { opts.AddDirs = []string{extra} })
+	asked := denyOutside(f.host)
+	inCwd, inExtra := filepath.Join(f.host.Cwd(), "a.txt"), filepath.Join(extra, "b.txt")
+	for _, path := range []string{inCwd, inExtra} {
+		if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := callBridgeTool(t, f.host, toolloop.EditFileToolName, map[string]any{"edits": []any{
+		map[string]any{"path": "a.txt", "old": "old", "new": "new"},
+		map[string]any{"path": inExtra, "old": "old", "new": "new"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || !strings.Contains(result.Text, "wrote 2 file(s)") || len(*asked) != 0 {
+		t.Fatalf("result = %+v, asked %q, want both files written and nobody asked", result, *asked)
+	}
+	for _, path := range []string{inCwd, inExtra} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "new\n" {
+			t.Errorf("%s = %q, %v, want the edit", path, data, err)
+		}
+	}
+}
+
+func TestAListOfEditsWithOneRefusedPathWritesNothing(t *testing.T) {
+	f := newFixture(t, nil)
+	denyOutside(f.host)
+	inCwd := filepath.Join(f.host.Cwd(), "a.txt")
+	outside := filepath.Join(t.TempDir(), "b.txt")
+	inAgentDir := filepath.Join(f.host.opts.AgentDir, "b.txt")
+	for _, path := range []string{inCwd, outside, inAgentDir} {
+		if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]error{outside: toolloop.ErrPathEscape, inAgentDir: ErrAgentDirPath} {
+		result, err := callBridgeTool(t, f.host, toolloop.EditFileToolName, map[string]any{"edits": []any{
+			map[string]any{"path": "a.txt", "old": "old", "new": "new"},
+			map[string]any{"path": path, "old": "old", "new": "new"},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.IsError || !strings.Contains(result.Text, want.Error()) {
+			t.Errorf("result with %s = %+v, want %v", path, result, want)
+		}
+		for _, kept := range []string{inCwd, path} {
+			if data, err := os.ReadFile(kept); err != nil || string(data) != "old\n" {
+				t.Errorf("%s = %q, %v, want it untouched", kept, data, err)
+			}
+		}
+	}
+}
+
 func TestBridgeServesWaitUntil(t *testing.T) {
 	f := newFixture(t, nil)
 	var names []string

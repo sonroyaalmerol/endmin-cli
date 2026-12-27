@@ -158,7 +158,8 @@ func (h *Host) recordInput(text string) {
 		return
 	}
 	if !h.homeInFront() {
-		h.stack.log.Add(transcript.Item{Kind: transcript.Steered, Workflow: h.driver.TypeName(), RunID: h.workflowRun(), Text: text})
+		marker, live := workflow.StageMarker(h)
+		h.stack.log.Add(transcript.Item{Kind: transcript.Steered, Workflow: h.driver.TypeName(), RunID: h.workflowRun(), Stage: stageLabel(marker.Stage, live), Attempt: h.driver.StageAttempt(), Text: text})
 		return
 	}
 	h.stack.log.Add(transcript.Item{Kind: transcript.Asked, Text: text})
@@ -374,6 +375,9 @@ func (h *Host) callFailed(ctx context.Context, caller frame, call adapter.Call, 
 // workflowFinished is the run in front handing back. It may be called in
 // the middle of a turn, so its caller carries on once the queue gets to it.
 func (h *Host) workflowFinished(f adapter.Finished) {
+	if f.RunID != "" {
+		h.insights.RecordRunFinished(f.RunID, string(f.Outcome))
+	}
 	h.handBack(f, func(frame) bool { return true })
 }
 
