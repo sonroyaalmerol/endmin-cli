@@ -11,8 +11,14 @@ import (
 	"io"
 	"net"
 	"os"
+	"regexp"
 	"runtime/debug"
+	"sync"
 )
+
+func LazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 func IgnoreClosed(err error) error {
 	if err == nil {

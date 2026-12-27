@@ -1,10 +1,10 @@
 package shell
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
 
@@ -22,7 +22,7 @@ func named(reason string, match func(c Call) bool, names ...string) danger {
 	}
 }
 
-var databases = regexp.MustCompile(`(?i)\b(drop|truncate)\s+(database|schema|table|user|role)\b|\btruncate\s+\w|\bdelete\s+from\s+[\w."` + "`" + `]+\s*(;|$|["'])|\bflush(all|db)\b|\bdropdatabase\b|\.drop\(`)
+var databases = base.LazyRegexp(`(?i)\b(drop|truncate)\s+(database|schema|table|user|role)\b|\btruncate\s+\w|\bdelete\s+from\s+[\w."` + "`" + `]+\s*(;|$|["'])|\bflush(all|db)\b|\bdropdatabase\b|\.drop\(`)
 
 var dangers = []danger{
 	named("rewrites disks or partitions", nil, "wipefs", "fdisk", "sfdisk", "cfdisk", "parted", "sgdisk", "gdisk", "blkdiscard", "mkswap", "cryptsetup", "badblocks", "format-volume", "clear-disk", "remove-partition", "initialize-disk", "format", "diskpart"),
@@ -43,7 +43,7 @@ var dangers = []danger{
 	named("changes how people log in", func(c Call) bool { return c.has("-L", "--lock", "-e", "--expiredate") }, "usermod"),
 	named("deletes database data", nil, "dropdb", "dropuser"),
 	named("deletes database data", func(c Call) bool {
-		return databases.MatchString(strings.Join(c.words(), " ") + "\n" + c.Input)
+		return databases().MatchString(strings.Join(c.words(), " ") + "\n" + c.Input)
 	}, "psql", "mysql", "mariadb", "sqlite3", "mongosh", "mongo", "redis-cli", "valkey-cli", "clickhouse-client", "clickhouse", "sqlcmd", "cqlsh", "duckdb", "invoke-sqlcmd"),
 	named("removes cluster-wide or storage resources, or drains a node", func(c Call) bool {
 		return c.sub("drain", "cordon", "taint") || c.sub("delete") && (c.has("--all", "-A", "--all-namespaces") || c.kinds("namespace", "ns", "node", "no", "pv", "persistentvolume", "pvc", "persistentvolumeclaim", "crd", "customresourcedefinition"))
@@ -125,10 +125,10 @@ var fetchers = []string{"curl", "wget", "invoke-webrequest", "invoke-restmethod"
 func (c Call) unseen() bool {
 	if c.Name == "invoke-expression" {
 		return slices.ContainsFunc(c.Feeds, func(name string) bool { return slices.Contains(fetchers, name) }) ||
-			slices.ContainsFunc(c.Args, func(w Word) bool { return w.Open && fetches.MatchString(w.Text) })
+			slices.ContainsFunc(c.Args, func(w Word) bool { return w.Open && fetches().MatchString(w.Text) })
 	}
 	if c.Input != "" || !slices.ContainsFunc(c.Feeds, func(name string) bool { return slices.Contains(fetchers, name) }) {
-		return slices.Contains(shells, c.Name) && slices.ContainsFunc(c.Args, func(w Word) bool { return w.Open && fetches.MatchString(w.Text) })
+		return slices.Contains(shells, c.Name) && slices.ContainsFunc(c.Args, func(w Word) bool { return w.Open && fetches().MatchString(w.Text) })
 	}
 	if slices.Contains(shells, c.Name) {
 		return interpreter(c)
@@ -139,7 +139,7 @@ func (c Call) unseen() bool {
 	})
 }
 
-var fetches = regexp.MustCompile(`(?i)\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|base64)\b`)
+var fetches = base.LazyRegexp(`(?i)\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|base64)\b`)
 
 // gitDanger finds what rewrites the history of others or removes it.
 func gitDanger(c Call) string {

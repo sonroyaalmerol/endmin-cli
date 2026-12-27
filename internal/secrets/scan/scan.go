@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // Finding is one suspected secret.
@@ -41,15 +43,15 @@ type rule struct {
 	kind, name string
 	hints      []string
 	need       string // for rules without hints, a word the line must hold
-	pattern    *regexp.Regexp
+	pattern    func() *regexp.Regexp
 }
 
 func format(kind, name, hints, pattern string) rule {
-	return rule{kind: kind, name: name, hints: strings.Fields(hints), pattern: regexp.MustCompile(pattern)}
+	return rule{kind: kind, name: name, hints: strings.Fields(hints), pattern: base.LazyRegexp(pattern)}
 }
 
 func worded(kind, name, need, pattern string) rule {
-	return rule{kind: kind, name: name, need: need, pattern: regexp.MustCompile(pattern)}
+	return rule{kind: kind, name: name, need: need, pattern: base.LazyRegexp(pattern)}
 }
 
 var formats = [...]rule{
@@ -80,33 +82,33 @@ const headerName = "authorization"
 const keyName = `[A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|master[_-]?key|auth[_-]?key|client-key-data|shared[_-]?key|psk|credential|connection[_-]?string)[A-Za-z0-9_.-]*`
 
 var (
-	quoted = regexp.MustCompile(`(?i)(` + keyName + `)\\?["']?\]?\s*(?::=|=>|[:=])\s*\\?(?:"([^"\n\\]{4,})\\?"|'([^'\n\\]{4,})\\?')`)
+	quoted = base.LazyRegexp(`(?i)(` + keyName + `)\\?["']?\]?\s*(?::=|=>|[:=])\s*\\?(?:"([^"\n\\]{4,})\\?"|'([^'\n\\]{4,})\\?')`)
 	// An unquoted value is trusted only when it is the whole rest of the line,
 	// as in .env, ini and YAML files; elsewhere it is nearly always code.
-	bare = regexp.MustCompile(`(?im)^\s*(?:\d+[\t:|]\s*|[+-]\s*)?(?:export\s+|set\s+|-\s+)?["']?(` + keyName + `)["']?(?:=|\s=\s|:\s+)([^\s"'` + "`" + `,;(){}\[\]<>]{4,})[ \t]*$`)
+	bare = base.LazyRegexp(`(?im)^\s*(?:\d+[\t:|]\s*|[+-]\s*)?(?:export\s+|set\s+|-\s+)?["']?(` + keyName + `)["']?(?:=|\s=\s|:\s+)([^\s"'` + "`" + `,;(){}\[\]<>]{4,})[ \t]*$`)
 	// inline is name=value inside a line, as logs, query strings and error
 	// messages have it, or the way people write it: password is value.
-	inline = regexp.MustCompile(`(?i)(` + keyName + `)(?:=|:[ \t]?|[ \t]+is:?[ \t]+)([^\s"'` + "`" + `,;&(){}\[\]<>|\\]{6,})`)
-	tag    = regexp.MustCompile(`(?i)<(` + keyName + `)(?:\s[^<>]*)?>([^<>\s]{4,})</`)
+	inline = base.LazyRegexp(`(?i)(` + keyName + `)(?:=|:[ \t]?|[ \t]+is:?[ \t]+)([^\s"'` + "`" + `,;&(){}\[\]<>|\\]{6,})`)
+	tag    = base.LazyRegexp(`(?i)<(` + keyName + `)(?:\s[^<>]*)?>([^<>\s]{4,})</`)
 
 	// notSecretName are names that mention a secret without holding one.
-	notSecretName = regexp.MustCompile(`(?i)tokens$|tokeni[sz]|token[_-]?(?:count|limit|usage|budget|type|s[_-]|url|endpoint|name|id$)|(?:max|min|num|total|prompt|completion|input|output|context|cache|per)[_-]?\w*token|(?:password|secret|key|token|credential|passwd)s?[_.-]?(?:file|path|name|policy|length|len|hint|reset|field|label|id|ref|env|expiry|expires\w*|ttl|age|prompt|placeholder|regex|pattern|rule|kind|mode|status|store|source|manager|provider|rotation)s?$|^public|[_-]public|^(?:old)?pwd$`)
+	notSecretName = base.LazyRegexp(`(?i)tokens$|tokeni[sz]|token[_-]?(?:count|limit|usage|budget|type|s[_-]|url|endpoint|name|id$)|(?:max|min|num|total|prompt|completion|input|output|context|cache|per)[_-]?\w*token|(?:password|secret|key|token|credential|passwd)s?[_.-]?(?:file|path|name|policy|length|len|hint|reset|field|label|id|ref|env|expiry|expires\w*|ttl|age|prompt|placeholder|regex|pattern|rule|kind|mode|status|store|source|manager|provider|rotation)s?$|^public|[_-]public|^(?:old)?pwd$`)
 	// envName is the name of a variable, such as S3_SECRET_ACCESS_KEY, which
 	// a program reads the secret from.
-	envName    = regexp.MustCompile(`^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$`)
-	identifier = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)+$`)
-	dummy      = regexp.MustCompile(`(?i)example|placeholder|dummy|redacted|change[_-]?me|your[_-]|my[_-]?(?:secret|password|token|key)|^x{3,}|^\*+|^\.{3}|^<|^\\u003c|^&lt;|\$\{|\{\{|\$\(|^\$[A-Za-z_]|^%[\w({]|^@|…|^\{[A-Z_]+|^_[A-Za-z_]+$|^[A-Za-z][\w.+-]*:\$[A-Za-z_]\w*$`)
+	envName    = base.LazyRegexp(`^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$`)
+	identifier = base.LazyRegexp(`^[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)+$`)
+	dummy      = base.LazyRegexp(`(?i)example|placeholder|dummy|redacted|change[_-]?me|your[_-]|my[_-]?(?:secret|password|token|key)|^x{3,}|^\*+|^\.{3}|^<|^\\u003c|^&lt;|\$\{|\{\{|\$\(|^\$[A-Za-z_]|^%[\w({]|^@|…|^\{[A-Z_]+|^_[A-Za-z_]+$|^[A-Za-z][\w.+-]*:\$[A-Za-z_]\w*$`)
 	// wordPath is a path of words, such as staging/shop/env, and dashed is
 	// short lower-case words joined by dashes, such as scoped-token.
-	wordPath = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)*(?:/(?:[a-z]+(?:-[a-z]+)*)?)+$`)
-	dashed   = regexp.MustCompile(`^[a-z]{1,12}(?:[-_][a-z]{1,12})+$`)
+	wordPath = base.LazyRegexp(`^[a-z]+(?:-[a-z]+)*(?:/(?:[a-z]+(?:-[a-z]+)*)?)+$`)
+	dashed   = base.LazyRegexp(`^[a-z]{1,12}(?:[-_][a-z]{1,12})+$`)
 	// counted is what people type for a made-up value. A known format of key
 	// is hidden all the same.
-	counted = regexp.MustCompile(`0123456789|1234567890|0987654321|_0{6}`)
+	counted = base.LazyRegexp(`0123456789|1234567890|0987654321|_0{6}`)
 	// translation files are full of names such as passwordRequired whose
 	// values are words for people.
-	translation = regexp.MustCompile(`(?i)(?:^|[/\\\s])(?:locales?|i18n|l10n|lang|langs|languages|translations?|messages)[/\\]|\.(?:po|pot|xlf|xliff|arb|strings)\b`)
-	codeFile    = regexp.MustCompile(`(?i)\.(?:go|rs|c|cc|cpp|h|hpp|java|kt|swift|ts|tsx|js|jsx|mjs|cjs|py|rb|php|cs|zig|scala|lua|templ|vue|svelte|md|rst)\b`)
+	translation = base.LazyRegexp(`(?i)(?:^|[/\\\s])(?:locales?|i18n|l10n|lang|langs|languages|translations?|messages)[/\\]|\.(?:po|pot|xlf|xliff|arb|strings)\b`)
+	codeFile    = base.LazyRegexp(`(?i)\.(?:go|rs|c|cc|cpp|h|hpp|java|kt|swift|ts|tsx|js|jsx|mjs|cjs|py|rb|php|cs|zig|scala|lua|templ|vue|svelte|md|rst)\b`)
 )
 
 var plainWords = map[string]bool{
@@ -118,7 +120,7 @@ var plainWords = map[string]bool{
 
 // exampleHost is a domain kept for documentation (RFC 2606); a line that
 // sends a key there shows how, as manuals do.
-var exampleHost = regexp.MustCompile(`(?i)\bexample\.(?:com|org|net)\b|\.example\b`)
+var exampleHost = base.LazyRegexp(`(?i)\bexample\.(?:com|org|net)\b|\.example\b`)
 
 // exampleLine says whether the line around text[start:end] names an
 // example host.
@@ -130,7 +132,7 @@ func exampleLine(text string, start, end int) bool {
 	} else {
 		to += end
 	}
-	return exampleHost.MatchString(text[from:to])
+	return exampleHost().MatchString(text[from:to])
 }
 
 // assignedKind starts the kind of a value that is a suspect for its name.
@@ -148,15 +150,15 @@ func Scan(source, text string) []Finding {
 		}
 	}
 	match := func(dst *[]Finding, r *rule, from, to int) {
-		for _, m := range r.pattern.FindAllStringSubmatchIndex(text[from:to], -1) {
+		for _, m := range r.pattern().FindAllStringSubmatchIndex(text[from:to], -1) {
 			start, end := trimQuotes(text, from+m[2], from+m[3])
-			if value := text[start:end]; !dummy.MatchString(value) && !plainWords[strings.ToLower(value)] && !envName.MatchString(value) && !wordPath.MatchString(value) && !(r.name == headerName && dashed.MatchString(value)) {
+			if value := text[start:end]; !dummy().MatchString(value) && !plainWords[strings.ToLower(value)] && !envName().MatchString(value) && !wordPath().MatchString(value) && !(r.name == headerName && dashed().MatchString(value)) {
 				add(dst, start, end, r.kind, r.name)
 			}
 		}
 	}
-	code := codeFile.MatchString(source)
-	assignments := !translation.MatchString(source)
+	code := codeFile().MatchString(source)
+	assignments := !translation().MatchString(source)
 	// Keep the original tie order for identical spans: formats, providers, names.
 	hinted := loadProviders().scan(text, func(start, end int, r *providerRule) {
 		add(&services, start, end, r.kind(), r.name())
@@ -170,7 +172,7 @@ func Scan(source, text string) []Finding {
 		if !assignments || strings.IndexByte(line, '=') < 0 && strings.IndexByte(line, ':') < 0 && !strings.Contains(line, "</") && !containsFold(line, " is") {
 			return
 		}
-		for _, m := range quoted.FindAllStringSubmatchIndex(line, -1) {
+		for _, m := range quoted().FindAllStringSubmatchIndex(line, -1) {
 			start, end := m[4], m[5]
 			if start < 0 {
 				start, end = m[6], m[7]
@@ -180,19 +182,19 @@ func Scan(source, text string) []Finding {
 			}
 		}
 		if !code {
-			for _, m := range inline.FindAllStringSubmatchIndex(line, -1) {
+			for _, m := range inline().FindAllStringSubmatchIndex(line, -1) {
 				start, end := m[4], m[4]+len(strings.TrimRight(line[m[4]:m[5]], ".:"))
 				if name := line[m[2]:m[3]]; mixed(line[start:end]) && plausible(name, line[start:end], false, false) {
 					add(&names, from+start, from+end, assignedKind+name, Identifier(name))
 				}
 			}
-			if m := bare.FindStringSubmatchIndex(line); m != nil {
+			if m := bare().FindStringSubmatchIndex(line); m != nil {
 				if name := line[m[2]:m[3]]; plausible(name, line[m[4]:m[5]], false, false) {
 					add(&names, from+m[4], from+m[5], assignedKind+name, Identifier(name))
 				}
 			}
 		}
-		for _, m := range tag.FindAllStringSubmatchIndex(line, -1) {
+		for _, m := range tag().FindAllStringSubmatchIndex(line, -1) {
 			if name := line[m[2]:m[3]]; plausible(name, line[m[4]:m[5]], true, false) {
 				add(&names, from+m[4], from+m[5], assignedKind+name, Identifier(name))
 			}
@@ -244,11 +246,11 @@ func plausible(name, value string, isQuoted, code bool) bool {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	password := strings.Contains(strings.ToLower(name), "pass") || strings.Contains(strings.ToLower(name), "pwd")
 	switch {
-	case notSecretName.MatchString(name), plainWords[lower], dummy.MatchString(value), identifier.MatchString(value) && !hasDigit(value), envName.MatchString(value):
+	case notSecretName().MatchString(name), plainWords[lower], dummy().MatchString(value), identifier().MatchString(value) && !hasDigit(value), envName().MatchString(value):
 		return false
 	case strings.HasPrefix(value, "/"), strings.HasPrefix(value, "./"), strings.HasPrefix(value, "~/"), strings.Contains(value, "://"):
 		return false
-	case !password && (wordPath.MatchString(value) || counted.MatchString(value)):
+	case !password && (wordPath().MatchString(value) || counted().MatchString(value)):
 		return false
 	case strings.Contains(strings.TrimSpace(value), " ") && (!password || !mixed(value)):
 		return false // prose
@@ -292,11 +294,11 @@ func withoutOverlaps(found []Finding) []Finding {
 	return kept
 }
 
-var notIdentifier = regexp.MustCompile(`[^a-z0-9]+`)
+var notIdentifier = base.LazyRegexp(`[^a-z0-9]+`)
 
 // Identifier turns a name such as DB-Password into db_password.
 func Identifier(name string) string {
-	id := strings.Trim(notIdentifier.ReplaceAllString(strings.ToLower(name), "_"), "_")
+	id := strings.Trim(notIdentifier().ReplaceAllString(strings.ToLower(name), "_"), "_")
 	if id == "" || id[0] >= '0' && id[0] <= '9' {
 		id = "secret_" + id
 	}

@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 
@@ -55,7 +54,7 @@ func (c Call) fileChanges(at *folders) []Finding {
 		if c.Name == "rsync" && slices.ContainsFunc(c.words(), func(arg string) bool { return strings.HasPrefix(arg, "--delete") || arg == "--del" }) && len(files) > 0 {
 			remove(true, files[len(files)-1])
 		}
-		if len(files) > 0 && !remotePath.MatchString(files[len(files)-1].Text) {
+		if len(files) > 0 && !remotePath().MatchString(files[len(files)-1].Text) {
 			write(files[len(files)-1])
 		}
 	case "mkdir", "touch":
@@ -124,7 +123,7 @@ func (c Call) files() []Word {
 	return out
 }
 
-var remotePath = regexp.MustCompile(`^[\w.@-]+:`)
+var remotePath = base.LazyRegexp(`^[\w.@-]+:`)
 
 // live are programs whose changes reach systems that others use.
 var live = map[string]string{
@@ -186,7 +185,7 @@ func (c Call) changes(at *folders) (risk.Level, string) {
 		high = githubChanges(c)
 	case c.Name == "curl" || c.Name == "wget" || c.Name == "http" || c.Name == "xh" || c.Name == "invoke-webrequest" || c.Name == "invoke-restmethod":
 		high = sends(c)
-	case c.Name == "rsync" && slices.ContainsFunc(c.files(), func(w Word) bool { return remotePath.MatchString(w.Text) }):
+	case c.Name == "rsync" && slices.ContainsFunc(c.files(), func(w Word) bool { return remotePath().MatchString(w.Text) }):
 		high = "copies files to or from another machine"
 	case (c.Name == "docker" || c.Name == "podman") && slices.ContainsFunc(c.words(), func(arg string) bool {
 		return arg == "--privileged" || strings.HasPrefix(arg, "/:") || strings.Contains(arg, "docker.sock") || arg == "--pid=host"
@@ -282,7 +281,7 @@ func sends(c Call) string {
 }
 
 // reaches is code given on the command line that does more than compute.
-var reaches = regexp.MustCompile(`(?i)\b(subprocess|os\.system|os\.popen|os\.exec|pty\.|popen|child_process|execSync|spawn|rmtree|unlink|os\.remove|rmSync|rmdir|File\.delete|FileUtils|shell_exec|passthru|system\s*\(|exec\s*\(|eval\s*\(|__import__|socket|urlopen|requests\.|http\.client|fetch\s*\()`)
+var reaches = base.LazyRegexp(`(?i)\b(subprocess|os\.system|os\.popen|os\.exec|pty\.|popen|child_process|execSync|spawn|rmtree|unlink|os\.remove|rmSync|rmdir|File\.delete|FileUtils|shell_exec|passthru|system\s*\(|exec\s*\(|eval\s*\(|__import__|socket|urlopen|requests\.|http\.client|fetch\s*\()`)
 
 func inlineCode(c Call) string {
 	if !slices.Contains([]string{"python", "python3", "python2", "node", "deno", "bun", "perl", "ruby", "php", "lua", "osascript"}, c.Name) {
@@ -298,7 +297,7 @@ func inlineCode(c Call) string {
 		}
 	}
 	switch _, file := firstArgument(c.Args); {
-	case reaches.MatchString(code):
+	case reaches().MatchString(code):
 		return "runs code that starts programs, deletes files or uses the network"
 	case c.Piped && c.Input == "" && !file && code == "":
 		return "runs whatever the command before it prints"

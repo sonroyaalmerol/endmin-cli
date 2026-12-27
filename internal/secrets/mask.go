@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,11 +55,11 @@ const (
 )
 
 var (
-	placeholderRegex = regexp.MustCompile(`\{\{secret:([A-Za-z][A-Za-z0-9_]{0,79})\}\}`)
+	placeholderRegex = base.LazyRegexp(`\{\{secret:([A-Za-z][A-Za-z0-9_]{0,79})\}\}`)
 	// writtenRegex also takes what models make of a placeholder.
-	writtenRegex = regexp.MustCompile(`(?i)\{\{\s*secret\s*:\s*([a-z][a-z0-9_]{0,79})\s*\}\}`)
-	markRegex    = regexp.MustCompile(`_x([0-9a-f]{6})(?:_[0-9]+)?(?:__[a-z0-9]+)?$`)
-	formRegex    = regexp.MustCompile(`__(?:b64[nru]?|jsonh?|url|path|html|l[0-9]+)$`)
+	writtenRegex = base.LazyRegexp(`(?i)\{\{\s*secret\s*:\s*([a-z][a-z0-9_]{0,79})\s*\}\}`)
+	markRegex    = base.LazyRegexp(`_x([0-9a-f]{6})(?:_[0-9]+)?(?:__[a-z0-9]+)?$`)
+	formRegex    = base.LazyRegexp(`__(?:b64[nru]?|jsonh?|url|path|html|l[0-9]+)$`)
 )
 
 // Placeholder is how a model and every tool result refer to a secret.
@@ -123,7 +122,7 @@ func withoutLineNumbers(value string) string {
 	}
 	lines := strings.Split(rest, "\n")
 	for i, line := range lines {
-		at := lineNumber.FindStringIndex(line)
+		at := lineNumber().FindStringIndex(line)
 		if at == nil {
 			return value
 		}
@@ -140,7 +139,7 @@ func outside(text string, change func(string) string) string {
 	}
 	var out base.TextBuffer
 	last := 0
-	for _, m := range placeholderRegex.FindAllStringIndex(text, -1) {
+	for _, m := range placeholderRegex().FindAllStringIndex(text, -1) {
 		out.Add(change(text[last:m[0]]))
 		out.Add(text[m[0]:m[1]])
 		last = m[1]
@@ -155,7 +154,7 @@ func scanOutside(source, text string) []scan.Finding {
 	if len(found) == 0 || !strings.Contains(text, "{{secret:") {
 		return found
 	}
-	held := placeholderRegex.FindAllStringIndex(text, -1)
+	held := placeholderRegex().FindAllStringIndex(text, -1)
 	return slices.DeleteFunc(found, func(f scan.Finding) bool {
 		return slices.ContainsFunc(held, func(m []int) bool { return f.Start < m[1] && m[0] < f.End })
 	})
@@ -229,7 +228,7 @@ func (v *Keeper) lookup(name string) (*secretEntry, string) {
 		if entry := v.byName[name]; entry != nil {
 			return entry, entry.value
 		}
-		suffix := formRegex.FindString(name)
+		suffix := formRegex().FindString(name)
 		if entry := v.byName[strings.TrimSuffix(name, suffix)]; suffix != "" && entry != nil {
 			if text, ok := formOf(entry.value, suffix); ok {
 				return entry, text
@@ -255,9 +254,9 @@ func (v *Keeper) find(name, current string) (*secretEntry, string) {
 		return entry, text
 	}
 	name = strings.ToLower(name)
-	suffix := formRegex.FindString(name)
+	suffix := formRegex().FindString(name)
 	var found *secretEntry
-	if m := markRegex.FindStringSubmatch(name); m != nil {
+	if m := markRegex().FindStringSubmatch(name); m != nil {
 		for value, entry := range v.byValue {
 			if v.mark(value) == m[1] {
 				found = entry
@@ -277,7 +276,7 @@ func (v *Keeper) find(name, current string) (*secretEntry, string) {
 		}
 		plain := strings.TrimSuffix(name, suffix)
 		for value, entry := range v.byValue {
-			if at := markRegex.FindStringIndex(entry.name); at != nil && entry.name[:at[0]] == plain && strings.Contains(current, value) {
+			if at := markRegex().FindStringIndex(entry.name); at != nil && entry.name[:at[0]] == plain && strings.Contains(current, value) {
 				if found != nil && found != entry {
 					return nil, ""
 				}
@@ -300,7 +299,7 @@ func (v *Keeper) find(name, current string) (*secretEntry, string) {
 // FromModel implements modelio.Restorer: it puts the values back in what a
 // model wrote. The harness's own keys go only where they are already.
 func (v *Keeper) FromModel(out modelio.Output) (string, error) {
-	matches := writtenRegex.FindAllStringSubmatchIndex(out.Text, -1)
+	matches := writtenRegex().FindAllStringSubmatchIndex(out.Text, -1)
 	if matches == nil {
 		return out.Text, nil
 	}
@@ -313,7 +312,7 @@ func (v *Keeper) FromModel(out modelio.Output) (string, error) {
 		entry, value := v.find(name, out.Current)
 		held := entry != nil && strings.Contains(out.Current, entry.value) || value != "" && strings.Contains(out.Current, value)
 		switch {
-		case entry == nil && markRegex.MatchString(strings.ToLower(name)) && !strings.Contains(out.Current, written):
+		case entry == nil && markRegex().MatchString(strings.ToLower(name)) && !strings.Contains(out.Current, written):
 			v.mu.RUnlock()
 			return "", fmt.Errorf("%s stands for a hidden value that is not known any more, as after a restart. Read the file it came from again and copy the placeholder you see there", written)
 		case entry == nil && !strings.Contains(out.Current, written) && v.wasGiven(name):
@@ -402,6 +401,6 @@ func (v *Keeper) noteGiven(name string) {
 }
 
 func (v *Keeper) wasGiven(name string) bool {
-	name = formRegex.ReplaceAllString(name, "")
+	name = formRegex().ReplaceAllString(name, "")
 	return v.agentDir != "" && slices.ContainsFunc(v.givenNames(), func(given string) bool { return strings.EqualFold(given, name) })
 }

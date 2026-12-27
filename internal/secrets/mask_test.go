@@ -155,7 +155,7 @@ func TestSessionsThatStartTogetherShareTheKey(t *testing.T) {
 func TestWhatModelsMakeOfAPlaceholder(t *testing.T) {
 	v, _ := testKeeper("")
 	masked := mask(v, configured)
-	token := placeholderRegex.FindString(masked)
+	token := placeholderRegex().FindString(masked)
 	for _, written := range []string{
 		strings.ToUpper(token), strings.NewReplacer("{{", "{{ ", "}}", " }}", ":", ": ").Replace(token),
 		"{{secret:db_password}}",
@@ -207,7 +207,7 @@ func TestAKeyReadWithLineNumbersIsRestoredWithoutThem(t *testing.T) {
 		lines[i] = fmt.Sprintf("%d\t%s", i+1, line)
 	}
 	masked := mask(v, strings.Join(lines, "\n"))
-	token := placeholderRegex.FindString(masked)
+	token := placeholderRegex().FindString(masked)
 	if back, err := v.FromModel(modelio.Output{Text: token}); err != nil || back != key {
 		t.Fatalf("masked %q came back as %q, %v", masked, back, err)
 	}

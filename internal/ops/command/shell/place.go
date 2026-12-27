@@ -4,11 +4,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 )
 
@@ -79,13 +79,13 @@ func (f *folders) move(call Call) {
 	}
 }
 
-var drive = regexp.MustCompile(`^[A-Za-z]:`)
+var drive = base.LazyRegexp(`^[A-Za-z]:`)
 
 // resolve returns the path a name means from a folder; false for one that
 // begins with a variable or a home other than the user's.
 func (f *folders) resolve(from, name string) (string, bool) {
 	slashed := name
-	if runtime.GOOS == "windows" || drive.MatchString(name) {
+	if runtime.GOOS == "windows" || drive().MatchString(name) {
 		slashed = strings.ReplaceAll(name, `\`, "/")
 	}
 	for _, variable := range []string{"~", "$HOME", "$home", "$env:USERPROFILE", "$Home"} {
@@ -108,7 +108,7 @@ func (f *folders) resolve(from, name string) (string, bool) {
 	switch {
 	case strings.HasPrefix(slashed, "$") || strings.HasPrefix(slashed, "~"):
 		return "", false
-	case strings.HasPrefix(slashed, "/") || drive.MatchString(slashed):
+	case strings.HasPrefix(slashed, "/") || drive().MatchString(slashed):
 		return filepath.Clean(filepath.FromSlash(slashed)), true
 	}
 	return filepath.Join(from, filepath.FromSlash(slashed)), true
@@ -117,7 +117,7 @@ func (f *folders) resolve(from, name string) (string, bool) {
 // onPath reports whether dir is a folder of this machine's PATH, whose
 // programs the bare name runs anyway.
 func (f *folders) onPath(dir string) bool {
-	if f.where.Root == "" || !strings.ContainsAny(dir[:1], "/~$") && !drive.MatchString(dir) {
+	if f.where.Root == "" || !strings.ContainsAny(dir[:1], "/~$") && !drive().MatchString(dir) {
 		return false
 	}
 	full, ok := f.resolve(f.where.Root, strings.TrimSuffix(dir, "/"))
@@ -213,7 +213,7 @@ func far(name string) place {
 	if rest, ok := strings.CutPrefix(name, "/tmp/"); ok && rest != "" && rest[0] != '*' {
 		return temporary
 	}
-	name = drive.ReplaceAllString(name, "")
+	name = drive().ReplaceAllString(name, "")
 	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '/' })
 	for len(parts) > 0 && strings.HasPrefix(parts[len(parts)-1], "*") {
 		parts = parts[:len(parts)-1]

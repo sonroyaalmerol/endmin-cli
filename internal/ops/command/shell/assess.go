@@ -2,7 +2,6 @@ package shell
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -53,7 +52,7 @@ func Assess(dialect Dialect, command string, where Where) Assessment {
 	if err != nil {
 		a := Assessment{Level: risk.Low}
 		level := risk.High
-		if wreckage.MatchString(command) {
+		if wreckage().MatchString(command) {
 			level = risk.Extreme
 		}
 		a.add(level, base.Clip(command, clipped), "cannot be checked: "+err.Error())
@@ -63,7 +62,7 @@ func Assess(dialect Dialect, command string, where Where) Assessment {
 }
 
 // wreckage is looked for in what cannot be read, where a tree is missing.
-var wreckage = regexp.MustCompile(`(?i)\b(del|rd|rmdir|erase)\b.*/s\b|\bformat\s+[a-z]:|\bshutdown\b|\brm\s+-\w*r|\bmkfs|\bdd\b.*\bof=/dev/|Remove-Item\b.*-r|Format-Volume|Clear-Disk`)
+var wreckage = base.LazyRegexp(`(?i)\b(del|rd|rmdir|erase)\b.*/s\b|\bformat\s+[a-z]:|\bshutdown\b|\brm\s+-\w*r|\bmkfs|\bdd\b.*\bof=/dev/|Remove-Item\b.*-r|Format-Volume|Clear-Disk`)
 
 func (a *Assessment) add(level risk.Level, command, reason string) {
 	a.Level = max(a.Level, level)
@@ -94,7 +93,7 @@ func (s *Script) Assess(where Where) Assessment {
 	if text, ok := s.noted(noteMethod); ok {
 		a.add(risk.High, text, "calls into the system directly, which cannot be checked")
 	}
-	if i := slices.IndexFunc(s.assigned, loads.MatchString); i >= 0 {
+	if i := slices.IndexFunc(s.assigned, func(name string) bool { return loads().MatchString(name) }); i >= 0 {
 		a.add(risk.High, s.assigned[i]+"=", "makes other programs load code")
 	}
 	slices.SortStableFunc(a.Findings, func(x, y Finding) int { return int(y.Level - x.Level) })
@@ -102,7 +101,7 @@ func (s *Script) Assess(where Where) Assessment {
 }
 
 // loads are variables that put code into programs which do not expect it.
-var loads = regexp.MustCompile(`^(BASH_ENV|ENV|PROMPT_COMMAND|LD_\w+|DYLD_\w+|GIT_(SSH|EXEC|EXTERNAL|PROXY|ASKPASS)\w*|PSMODULEPATH)$`)
+var loads = base.LazyRegexp(`^(BASH_ENV|ENV|PROMPT_COMMAND|LD_\w+|DYLD_\w+|GIT_(SSH|EXEC|EXTERNAL|PROXY|ASKPASS)\w*|PSMODULEPATH)$`)
 
 // assess is the risk of one call, with the reason when it is not low.
 func (c Call) assess(at *folders) (risk.Level, string) {
@@ -155,10 +154,10 @@ func (c Call) readsOnly() bool {
 }
 
 // credentials are files that hold keys and passwords.
-var credentials = regexp.MustCompile(`(^|/)(\.ssh/(id_\w+|[\w.-]*key)|\.aws/credentials|\.netrc|\.pgpass|\.docker/config\.json|\.kube/config|\.gnupg/.*|shadow|gshadow|\.git-credentials|\.npmrc|\.pypirc)$`)
+var credentials = base.LazyRegexp(`(^|/)(\.ssh/(id_\w+|[\w.-]*key)|\.aws/credentials|\.netrc|\.pgpass|\.docker/config\.json|\.kube/config|\.gnupg/.*|shadow|gshadow|\.git-credentials|\.npmrc|\.pypirc)$`)
 
 func IsCredentialPath(path string) bool {
-	return credentials.MatchString(strings.ReplaceAll(path, `\`, "/")) && !strings.HasSuffix(path, ".pub")
+	return credentials().MatchString(strings.ReplaceAll(path, `\`, "/")) && !strings.HasSuffix(path, ".pub")
 }
 
 func reading(word Word) (risk.Level, string) {
@@ -169,11 +168,11 @@ func reading(word Word) (risk.Level, string) {
 }
 
 // logins are files that decide who may log in, or what runs when they do.
-var logins = regexp.MustCompile(`(?i)(^|/)(sshd_config|authorized_keys|known_hosts|sudoers(\.d/.*)?|passwd|shadow|group|pam\.d/.*)$`)
+var logins = base.LazyRegexp(`(?i)(^|/)(sshd_config|authorized_keys|known_hosts|sudoers(\.d/.*)?|passwd|shadow|group|pam\.d/.*)$`)
 
 // writing is the risk of writing to a file.
 func writing(at *folders, word Word) (risk.Level, string) {
-	if logins.MatchString(word.Text) && at.of(word) != project {
+	if logins().MatchString(word.Text) && at.of(word) != project {
 		return risk.Extreme, "changes how people log in"
 	}
 	switch at.of(word) {

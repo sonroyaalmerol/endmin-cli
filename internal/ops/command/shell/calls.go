@@ -488,7 +488,7 @@ func elevate(withValue ...string) func(*Call) ([]Word, bool) {
 		if !ok {
 			return nil, false
 		}
-		for at < len(call.Args) && assignment.MatchString(call.Args[at].Text) {
+		for at < len(call.Args) && assignment().MatchString(call.Args[at].Text) {
 			if call.Steers == "" {
 				call.Steers = steeringVariable(call.Args[at])
 			}
@@ -513,7 +513,7 @@ func environment(call *Call) ([]Word, bool) {
 			i++
 		case strings.HasPrefix(text, "-S") || strings.HasPrefix(text, "--split-string"):
 			return nil, false
-		case strings.HasPrefix(text, "-") || assignment.MatchString(text):
+		case strings.HasPrefix(text, "-") || assignment().MatchString(text):
 			if steeringVariable(call.Args[i]) != "" {
 				return nil, false
 			}

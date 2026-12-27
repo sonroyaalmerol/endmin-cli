@@ -13,7 +13,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,8 +57,8 @@ var (
 	ErrSecretShort    = fmt.Errorf("secret: values shorter than %d characters cannot be kept out of tool output", secretMinRunes)
 	ErrSecretNewline  = errors.New("secret: values with line breaks are not supported")
 
-	secretNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
-	lineNumber        = regexp.MustCompile(`^ *\d+[\t:|]`)
+	secretNamePattern = base.LazyRegexp(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
+	lineNumber        = base.LazyRegexp(`^ *\d+[\t:|]`)
 )
 
 // Operator is the person at the session, and the session they are at.
@@ -186,7 +185,7 @@ func (v *Keeper) freeName(name string) string {
 }
 
 func (v *Keeper) Ask(ctx context.Context, name, purpose string) error {
-	if !secretNamePattern.MatchString(name) {
+	if !secretNamePattern().MatchString(name) {
 		return ErrSecretName
 	}
 	v.mu.RLock()
@@ -241,7 +240,7 @@ func (v *Keeper) store(name, value string) error {
 	if utf8.RuneCountInString(value) < secretMinRunes {
 		return ErrSecretShort
 	}
-	if formRegex.MatchString(name) {
+	if formRegex().MatchString(name) {
 		return ErrSecretName // it would read as a form of another secret
 	}
 	v.noteGiven(name)

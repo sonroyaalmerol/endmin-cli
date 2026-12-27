@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -47,22 +47,22 @@ const (
 )
 
 var (
-	availabilityFailureRe = regexp.MustCompile(`(?i)\b(?:401|402|403|404|408|429|50[0234]|quota|rate[- ]limit(?:ed)?|resource[_ -]exhausted|insufficient balance|no resource package|model (?:not found|unavailable)|authentication|unauthori[sz]ed|service unavailable|timed? ?out|connection (?:closed|refused|reset))\b`)
-	paymentRequiredRe     = regexp.MustCompile(`\b402\b`)
+	availabilityFailureRe = base.LazyRegexp(`(?i)\b(?:401|402|403|404|408|429|50[0234]|quota|rate[- ]limit(?:ed)?|resource[_ -]exhausted|insufficient balance|no resource package|model (?:not found|unavailable)|authentication|unauthori[sz]ed|service unavailable|timed? ?out|connection (?:closed|refused|reset))\b`)
+	paymentRequiredRe     = base.LazyRegexp(`\b402\b`)
 
-	noKeyTextRe         = regexp.MustCompile(`(?i)\bno (?:api[ _-]?)?(?:key|token|credential)\b|\bmissing (?:api[ _-]?)?(?:key|token|credential)\b|\bcredential(?:s)? (?:missing|unavailable|not configured)\b|\bkey (?:is )?not configured\b|\bnot authenticated\b`)
-	authTextRe          = regexp.MustCompile(`(?i)\b(?:401|403)\b|\bunauthori[sz]ed\b|\bforbidden\b|\bauthentication\b|\binvalid (?:api[ _-]?)?key\b|\bincorrect (?:api[ _-]?)?key\b|\bupgrade_required\b`)
-	regionRefusalTextRe = regexp.MustCompile(`(?i)\b` + llm.CodeModelRegionUnavailable + `\b`)
-	policyRefusalTextRe = regexp.MustCompile(`(?i)\b(?:` + llm.CodeContentPolicyRefused + `|` + llm.CodeUpstreamRefused + `)\b`)
-	quotaTextRe         = regexp.MustCompile(`(?i)\b(?:402|quota|insufficient balance|resource[_ -]exhausted|no resource package|payment required|credit balance|usage limit)\b`)
-	rateLimitTextRe     = regexp.MustCompile(`(?i)\b429\b|\brate[- _]limit(?:ed|ing|_error)?\b|\btoo many requests\b|\bthrottl`)
-	rejectTextRe        = regexp.MustCompile(`(?i)\bmodel not found\b|\bmodel (?:is )?unavailable\b|\bmodel .* not (?:found|supported|available)\b|\bnot available on\b[^\n]*\bplan\b`)
-	requestRejectTextRe = regexp.MustCompile(`(?i)\bcontext length\b|\bmaximum context length\b|\bcontext_length_exceeded\b|\bmax[ _-]tokens\b|\binvalid[_ ]params\b|\bdoes not support\b|\bunsupported\b`)
-	contextOverflowRE   = regexp.MustCompile(`(?i)context[_ ]length[_ ]exceeded|\bmaximum context length\b|\bcontext length\b|\bprompt (?:is too long|too long)\b|\btoo many (?:input )?tokens\b|\bexceeds? the (?:model'?s? )?(?:maximum )?context\b`)
+	noKeyTextRe         = base.LazyRegexp(`(?i)\bno (?:api[ _-]?)?(?:key|token|credential)\b|\bmissing (?:api[ _-]?)?(?:key|token|credential)\b|\bcredential(?:s)? (?:missing|unavailable|not configured)\b|\bkey (?:is )?not configured\b|\bnot authenticated\b`)
+	authTextRe          = base.LazyRegexp(`(?i)\b(?:401|403)\b|\bunauthori[sz]ed\b|\bforbidden\b|\bauthentication\b|\binvalid (?:api[ _-]?)?key\b|\bincorrect (?:api[ _-]?)?key\b|\bupgrade_required\b`)
+	regionRefusalTextRe = base.LazyRegexp(`(?i)\b` + llm.CodeModelRegionUnavailable + `\b`)
+	policyRefusalTextRe = base.LazyRegexp(`(?i)\b(?:` + llm.CodeContentPolicyRefused + `|` + llm.CodeUpstreamRefused + `)\b`)
+	quotaTextRe         = base.LazyRegexp(`(?i)\b(?:402|quota|insufficient balance|resource[_ -]exhausted|no resource package|payment required|credit balance|usage limit)\b`)
+	rateLimitTextRe     = base.LazyRegexp(`(?i)\b429\b|\brate[- _]limit(?:ed|ing|_error)?\b|\btoo many requests\b|\bthrottl`)
+	rejectTextRe        = base.LazyRegexp(`(?i)\bmodel not found\b|\bmodel (?:is )?unavailable\b|\bmodel .* not (?:found|supported|available)\b|\bnot available on\b[^\n]*\bplan\b`)
+	requestRejectTextRe = base.LazyRegexp(`(?i)\bcontext length\b|\bmaximum context length\b|\bcontext_length_exceeded\b|\bmax[ _-]tokens\b|\binvalid[_ ]params\b|\bdoes not support\b|\bunsupported\b`)
+	contextOverflowRE   = base.LazyRegexp(`(?i)context[_ ]length[_ ]exceeded|\bmaximum context length\b|\bcontext length\b|\bprompt (?:is too long|too long)\b|\btoo many (?:input )?tokens\b|\bexceeds? the (?:model'?s? )?(?:maximum )?context\b`)
 	// runawayTextRe is a reply that ran on without end, as a model caught in
 	// a loop writes; another model may well answer.
-	runawayTextRe  = regexp.MustCompile(`(?i)\bresponse is larger than\b`)
-	overloadTextRe = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded?\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b|\btimed? ?out\b|\bconnection (?:closed|refused|reset)\b`)
+	runawayTextRe  = base.LazyRegexp(`(?i)\bresponse is larger than\b`)
+	overloadTextRe = base.LazyRegexp(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded?\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b|\btimed? ?out\b|\bconnection (?:closed|refused|reset)\b`)
 )
 
 func Classify(err error) Kind {
@@ -110,25 +110,25 @@ func ClassifyText(text string) Kind {
 		return None
 	}
 	switch {
-	case noKeyTextRe.MatchString(text):
+	case noKeyTextRe().MatchString(text):
 		return NoKey
-	case regionRefusalTextRe.MatchString(text):
+	case regionRefusalTextRe().MatchString(text):
 		return Rejected
-	case policyRefusalTextRe.MatchString(text):
+	case policyRefusalTextRe().MatchString(text):
 		return RequestRejected
-	case authTextRe.MatchString(text):
+	case authTextRe().MatchString(text):
 		return Auth
-	case quotaTextRe.MatchString(text), llm.UsageExhaustedText(text):
+	case quotaTextRe().MatchString(text), llm.UsageExhaustedText(text):
 		return Quota
-	case rateLimitTextRe.MatchString(text):
+	case rateLimitTextRe().MatchString(text):
 		return RateLimit
-	case rejectTextRe.MatchString(text):
+	case rejectTextRe().MatchString(text):
 		return Rejected
-	case requestRejectTextRe.MatchString(text):
+	case requestRejectTextRe().MatchString(text):
 		return RequestRejected
-	case overloadTextRe.MatchString(text), runawayTextRe.MatchString(text):
+	case overloadTextRe().MatchString(text), runawayTextRe().MatchString(text):
 		return Provider
-	case availabilityFailureRe.MatchString(text):
+	case availabilityFailureRe().MatchString(text):
 		return Provider
 	}
 	return None
@@ -164,7 +164,7 @@ func IsContextOverflow(err error) bool {
 	if err == nil {
 		return false
 	}
-	return contextOverflowRE.MatchString(err.Error())
+	return contextOverflowRE().MatchString(err.Error())
 }
 
 func With(kind Kind, err error) error {
@@ -187,7 +187,7 @@ func Cooldown(err error, kind Kind) time.Duration {
 	// Probe again in an hour if the provider gave no reset time. The
 	// allowance may renew or be upgraded during a long session. A worker's
 	// failure often comes back as its text alone, without the HTTP error.
-	if reset == 0 && kind == Quota && (exhausted || paymentRequiredRe.MatchString(text)) {
+	if reset == 0 && kind == Quota && (exhausted || paymentRequiredRe().MatchString(text)) {
 		return time.Hour
 	}
 	return reset
@@ -264,7 +264,7 @@ func Label(kind Kind) string {
 }
 
 func QuotaFailure(text string) bool {
-	return quotaTextRe.MatchString(text) || rateLimitTextRe.MatchString(text) || llm.UsageExhaustedText(text)
+	return quotaTextRe().MatchString(text) || rateLimitTextRe().MatchString(text) || llm.UsageExhaustedText(text)
 }
 
 func FmtAttempts(attempts []Attempt) string {

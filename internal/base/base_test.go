@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -45,6 +47,32 @@ func TestIgnoreClosed(t *testing.T) {
 				t.Fatalf("IgnoreClosed(%v) = %v, want the same error", tt.in, got)
 			}
 		})
+	}
+}
+
+func TestLazyRegexpCompilesOnlyWhenFirstCalled(t *testing.T) {
+	broken := base.LazyRegexp("(")
+	defer func() {
+		if recover() == nil {
+			t.Error("calling an invalid expression did not panic, want the compile error at first use")
+		}
+	}()
+	broken()
+}
+
+func TestLazyRegexpGivesEveryCallerTheSameCompiledExpression(t *testing.T) {
+	lazy := base.LazyRegexp("a+")
+	compiled := make([]*regexp.Regexp, 8)
+	var callers sync.WaitGroup
+	for i := range compiled {
+		callers.Go(func() { compiled[i] = lazy() })
+	}
+	callers.Wait()
+	later := lazy()
+	for i, got := range compiled {
+		if got != later {
+			t.Errorf("caller %d got %p, a later call got %p, want one compilation shared by all", i, got, later)
+		}
 	}
 }
 

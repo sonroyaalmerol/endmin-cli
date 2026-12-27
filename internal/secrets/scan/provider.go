@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // The provider rules come from betterleaks (MIT, see rules/LICENSE.betterleaks);
@@ -44,7 +46,7 @@ var loadProviders = sync.OnceValue(func() *providers {
 	keywords := make([][]string, len(p.rules), len(p.rules)+len(formats)+len(words))
 	for i := range p.rules {
 		r := &p.rules[i]
-		r.pattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(r.Regex) })
+		r.pattern = base.LazyRegexp(r.Regex)
 		keywords[i] = r.Keywords
 	}
 	// Share one pass across provider keywords, format hints and name stems.
@@ -74,13 +76,13 @@ func (r *providerRule) value(m []int) (start, end int) {
 
 // name turns github-pat or aws-secret-key.2 into github_pat, aws_secret_key.
 func (r *providerRule) name() string {
-	base, _, _ := strings.Cut(r.ID, ".")
-	return Identifier(base)
+	service, _, _ := strings.Cut(r.ID, ".")
+	return Identifier(service)
 }
 
 func (r *providerRule) kind() string {
-	base, _, _ := strings.Cut(r.ID, ".")
-	return strings.ReplaceAll(base, "-", " ")
+	service, _, _ := strings.Cut(r.ID, ".")
+	return strings.ReplaceAll(service, "-", " ")
 }
 
 // Windows around a keyword in which its rule is tried. A key sits next to the
@@ -156,7 +158,7 @@ func (p *providers) scan(text string, report func(start, end int, r *providerRul
 			r := &p.rules[group]
 			for _, m := range r.pattern().FindAllStringSubmatchIndex(text[from:to], -1) {
 				start, end := r.value(m)
-				if value := text[from+start : from+end]; !dummy.MatchString(value) && entropy(value) > r.Entropy {
+				if value := text[from+start : from+end]; !dummy().MatchString(value) && entropy(value) > r.Entropy {
 					report(from+start, from+end, r)
 				}
 			}

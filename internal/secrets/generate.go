@@ -42,7 +42,7 @@ var ErrSecretTaken = errors.New("a secret of that name is set already; pick anot
 // Generate makes a password by rule, keeps it as the secret name for
 // commands, and shows it to the user once. No model sees it.
 func (v *Keeper) Generate(ctx context.Context, name, purpose string, rule PasswordRule) error {
-	if !secretNamePattern.MatchString(name) {
+	if !secretNamePattern().MatchString(name) {
 		return ErrSecretName
 	}
 	v.mu.RLock()

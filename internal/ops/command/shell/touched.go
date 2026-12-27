@@ -73,7 +73,7 @@ func Changes(dialect Dialect, command string, where Where) (changes []Change, un
 // absolute are the paths from the top that a name may mean: one for each
 // folder the script may be in; none when one of those is not known.
 func absolute(at *folders, name string) []string {
-	if drive.MatchString(name) || strings.HasPrefix(name, "/") {
+	if drive().MatchString(name) || strings.HasPrefix(name, "/") {
 		return []string{path.Clean(name)}
 	}
 	if at.where.Root == "" || at.lost {

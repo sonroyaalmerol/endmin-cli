@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars/powershell"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // psReader walks the tree of a PowerShell script.
@@ -41,13 +42,13 @@ func (s *Script) parsePowerShell(command string, in context) (err error) {
 	return r.err
 }
 
-var dotSlashAfterSeparator = regexp.MustCompile(`(^|[\s;|&({}=])\./`)
+var dotSlashAfterSeparator = base.LazyRegexp(`(^|[\s;|&({}=])\./`)
 
 func backslashDotSlash(source []byte) []byte {
 	if !bytes.Contains(source, []byte("./")) {
 		return source
 	}
-	return dotSlashAfterSeparator.ReplaceAll(source, []byte(`${1}.\`))
+	return dotSlashAfterSeparator().ReplaceAll(source, []byte(`${1}.\`))
 }
 
 func (r *psReader) kind(node *gotreesitter.Node) string { return node.Type(r.language) }

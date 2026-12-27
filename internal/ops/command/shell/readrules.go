@@ -3,9 +3,10 @@ package shell
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // rule checks the arguments of one command; nil means they only read.
@@ -39,10 +40,10 @@ const (
 	getFlag        = "--get"
 )
 
-var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+var assignment = base.LazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // steers matches variables that make programs run or load other code.
-var steers = regexp.MustCompile(`^(PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PROMPT_COMMAND|LD_\w+|DYLD_\w+|\w*PAGER|\w*EDITOR|VISUAL|BROWSER|GIT_\w+|PYTHON\w+|PERL5\w+|PERLLIB|RUBYOPT|RUBYLIB|NODE_OPTIONS|JAVA_TOOL_OPTIONS|LESSOPEN|LESSCLOSE|KUBECONFIG|DOCKER_HOST|PSMODULEPATH|CURL_HOME|OPENSSL_CONF|GCONV_PATH|TAR_OPTIONS|TAPE)$`)
+var steers = base.LazyRegexp(`^(PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PROMPT_COMMAND|LD_\w+|DYLD_\w+|\w*PAGER|\w*EDITOR|VISUAL|BROWSER|GIT_\w+|PYTHON\w+|PERL5\w+|PERLLIB|RUBYOPT|RUBYLIB|NODE_OPTIONS|JAVA_TOOL_OPTIONS|LESSOPEN|LESSCLOSE|KUBECONFIG|DOCKER_HOST|PSMODULEPATH|CURL_HOME|OPENSSL_CONF|GCONV_PATH|TAR_OPTIONS|TAPE)$`)
 
 // ReadOnly returns nil when a script only reads, or an error saying what is
 // not allowed and how to proceed. It is strict: refusing a harmless command
@@ -68,7 +69,7 @@ func (s *Script) readOnly() error {
 			return fmt.Errorf("%q runs a script that cannot be read", n.text)
 		}
 	}
-	if i := slices.IndexFunc(s.assigned, steers.MatchString); i >= 0 {
+	if i := slices.IndexFunc(s.assigned, func(name string) bool { return steers().MatchString(name) }); i >= 0 {
 		return fmt.Errorf("setting %s can make programs run other code", s.assigned[i])
 	}
 	for _, call := range s.Calls {
@@ -141,7 +142,7 @@ func steeringVariable(arg Word) string {
 	if name == "PATH" && systemPath(Word{Text: value, Open: arg.Open}) {
 		return ""
 	}
-	if steers.MatchString(name) {
+	if steers().MatchString(name) {
 		return name
 	}
 	return ""
@@ -641,7 +642,7 @@ var (
 	awkValueFlags   = []string{"-F", "--field-separator", "-v", "--assign"}
 	awkRefusedFlags = []string{"-f", fileFlag, "-i", "--include", "-l", "--load", "-E", execFlag, "-o", "--pretty-print", "-d", "--dump-variables", "-p", "--profile"}
 	awkRefusedWords = []string{"getline", "close(", "@include", "@load"}
-	awkSystemCall   = regexp.MustCompile(`\bsystem\b`)
+	awkSystemCall   = base.LazyRegexp(`\bsystem\b`)
 )
 
 // awk programs may not run commands or write files.
@@ -673,7 +674,7 @@ func awkRule(args []string) error {
 			return fmt.Errorf("awk programs may not use %q", bad)
 		}
 	}
-	if awkSystemCall.MatchString(program) {
+	if awkSystemCall().MatchString(program) {
 		return fmt.Errorf("awk programs may not use %q", "system")
 	}
 	if awkRedirects(program) {

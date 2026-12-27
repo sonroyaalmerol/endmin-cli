@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 type Options struct {
@@ -922,21 +924,21 @@ var regexExtensions = map[string]bool{
 
 var genericPatterns = []struct {
 	kind string
-	re   *regexp.Regexp
+	re   func() *regexp.Regexp
 }{
-	{DeclFunc, regexp.MustCompile(`^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(`)},
-	{DeclFunc, regexp.MustCompile(`^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)`)},
-	{DeclType, regexp.MustCompile(`^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:class|interface|type|enum)\s+([A-Za-z_$][\w$]*)`)},
-	{DeclFunc, regexp.MustCompile(`^(?:async\s+)?def\s+(\w+)\s*\(`)},
-	{DeclType, regexp.MustCompile(`^class\s+(\w+)`)},
-	{DeclFunc, regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)`)},
-	{DeclType, regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+(\w+)`)},
-	{DeclFunc, regexp.MustCompile(`^(?:export\s+)?(?:func|fun)\s+(\w+)`)},
-	{DeclType, regexp.MustCompile(`^(?:export\s+)?(?:struct|interface|class|protocol)\s+(\w+)`)},
-	{DeclFunc, regexp.MustCompile(`^(?:function\s+)?(\w+)\s*\(\)\s*\{`)},
-	{DeclFunc, regexp.MustCompile(`^templ\s+(\w+)`)},
-	{DeclType, regexp.MustCompile(`^(?:message|service|enum)\s+(\w+)`)},
-	{DeclFunc, regexp.MustCompile(`^rpc\s+(\w+)`)},
+	{DeclFunc, base.LazyRegexp(`^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(`)},
+	{DeclFunc, base.LazyRegexp(`^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)`)},
+	{DeclType, base.LazyRegexp(`^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:class|interface|type|enum)\s+([A-Za-z_$][\w$]*)`)},
+	{DeclFunc, base.LazyRegexp(`^(?:async\s+)?def\s+(\w+)\s*\(`)},
+	{DeclType, base.LazyRegexp(`^class\s+(\w+)`)},
+	{DeclFunc, base.LazyRegexp(`^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)`)},
+	{DeclType, base.LazyRegexp(`^(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+(\w+)`)},
+	{DeclFunc, base.LazyRegexp(`^(?:export\s+)?(?:func|fun)\s+(\w+)`)},
+	{DeclType, base.LazyRegexp(`^(?:export\s+)?(?:struct|interface|class|protocol)\s+(\w+)`)},
+	{DeclFunc, base.LazyRegexp(`^(?:function\s+)?(\w+)\s*\(\)\s*\{`)},
+	{DeclFunc, base.LazyRegexp(`^templ\s+(\w+)`)},
+	{DeclType, base.LazyRegexp(`^(?:message|service|enum)\s+(\w+)`)},
+	{DeclFunc, base.LazyRegexp(`^rpc\s+(\w+)`)},
 }
 
 type genericFile struct {
@@ -1119,7 +1121,7 @@ func indexRegexFile(rel string, data []byte) []Decl {
 		line = bytes.TrimSpace(line)
 		if len(line) > 0 && line[0] != '#' && !(line[0] == '/' && len(line) > 1 && line[1] == '/') {
 			for _, pattern := range genericPatterns {
-				match := pattern.re.FindSubmatch(line)
+				match := pattern.re().FindSubmatch(line)
 				if match == nil {
 					continue
 				}

@@ -29,6 +29,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -929,11 +931,11 @@ func isTestDecl(rel, name, lang string, marked bool) bool {
 	return false
 }
 
-var testMarkPatterns = map[string]*regexp.Regexp{
-	"jvm":     regexp.MustCompile(`@(Test|ParameterizedTest|RepeatedTest|TestFactory)\b`),
-	"c_sharp": regexp.MustCompile(`\[(?:[\w.]*\.)?(Test|Fact|Theory|TestMethod|TestCase)\b`),
-	"rust":    regexp.MustCompile(`#\[(?:[\w:]*::)?test\]`),
-	"php":     regexp.MustCompile(`#\[Test\]|@test\b`),
+var testMarkPatterns = map[string]func() *regexp.Regexp{
+	"jvm":     base.LazyRegexp(`@(Test|ParameterizedTest|RepeatedTest|TestFactory)\b`),
+	"c_sharp": base.LazyRegexp(`\[(?:[\w.]*\.)?(Test|Fact|Theory|TestMethod|TestCase)\b`),
+	"rust":    base.LazyRegexp(`#\[(?:[\w:]*::)?test\]`),
+	"php":     base.LazyRegexp(`#\[Test\]|@test\b`),
 }
 
 func testMarked(family string, src []byte, starts []int, startRow, nameRow int) bool {
@@ -963,7 +965,7 @@ func testMarked(family string, src []byte, starts []int, startRow, nameRow int) 
 		return false
 	}
 	for i := first; i <= last; i++ {
-		if pattern.Match(lineAt(src, starts, i)) {
+		if pattern().Match(lineAt(src, starts, i)) {
 			return true
 		}
 	}
