@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io/fs"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 )
 
 type headerRecord struct {
@@ -58,39 +59,42 @@ type nameRecord struct {
 
 type Journal struct {
 	path   string
-	id     string
 	header Header
-	file   *os.File
-	ch     chan []byte
-	done   chan struct{}
-	unlock func() error
-	wg     sync.WaitGroup
+	now    func() time.Time
+	write  func(line, header []byte, at time.Time) error
+	close  func() error
 
-	sendMu sync.Mutex
+	mu     sync.Mutex
 	closed bool
-
-	mu  sync.Mutex
-	err error
+	err    error
 }
 
 func (s *Store) Create(cwd string, addDirs []string, title string) (*Journal, error) {
-	if strings.TrimSpace(s.Dir) == "" {
-		return nil, ErrNoDir
+	log, err := s.open()
+	if err != nil {
+		return nil, err
 	}
-	dir := filepath.Join(s.Dir, dirName(cwd))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	journal, err := s.create(log, cwd, addDirs, title)
+	if err != nil {
+		return nil, errors.Join(err, log.Close())
+	}
+	return journal, nil
+}
+
+func (s *Store) create(log *stream.Log, cwd string, addDirs []string, title string) (*Journal, error) {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return nil, err
 	}
 	id, err := base.RandomHex(8)
 	if err != nil {
 		return nil, err
 	}
-	created := time.Now().UTC()
-	path := filepath.Join(dir, created.Format("20060102T150405Z")+"_"+id+journalSuffix)
+	path := filepath.Join(s.Dir, id)
 	unlock, err := lockJournal(path)
 	if err != nil {
 		return nil, err
 	}
+	created := s.now().UTC()
 	header := Header{
 		Version: headerVersion,
 		ID:      id,
@@ -99,6 +103,7 @@ func (s *Store) Create(cwd string, addDirs []string, title string) (*Journal, er
 		AddDirs: addDirs,
 		Title:   truncateTitle(title),
 	}
+	journal := s.journal(log, path, header, unlock)
 	line, err := encode(headerRecord{
 		Type:    recordHeader,
 		T:       created,
@@ -112,59 +117,84 @@ func (s *Store) Create(cwd string, addDirs []string, title string) (*Journal, er
 	if err != nil {
 		return nil, errors.Join(err, unlock())
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
+	meta, err := json.Marshal(header)
 	if err != nil {
 		return nil, errors.Join(err, unlock())
 	}
-	if _, err := file.Write(line); err != nil {
-		return nil, errors.Join(err, file.Close(), unlock())
+	if err := journal.write(line, meta, created); err != nil {
+		return nil, errors.Join(err, unlock())
 	}
-	if err := file.Sync(); err != nil {
-		return nil, errors.Join(err, file.Close(), unlock())
+	return journal, nil
+}
+
+func (s *Store) journal(log *stream.Log, path string, header Header, unlock func() error) *Journal {
+	id := pathID(path)
+	return &Journal{
+		path:   path,
+		header: header,
+		now:    s.now,
+		write: func(line, meta []byte, at time.Time) error {
+			return log.Update(func(w stream.Writer) error {
+				if _, err := w.Append(id, line, at); err != nil || meta == nil {
+					return err
+				}
+				return w.SetMeta(id, meta)
+			})
+		},
+		close: func() error { return errors.Join(unlock(), log.Close()) },
 	}
-	if err := fileio.SyncDir(dir); err != nil {
-		return nil, errors.Join(err, file.Close(), unlock())
-	}
-	return start(path, file, header, unlock), nil
 }
 
 func Open(path string) (*Journal, Log, error) {
-	path = strings.TrimSuffix(path, storage.Suffix)
+	store := &Store{Dir: filepath.Dir(path)}
+	streams, err := store.open()
+	if err != nil {
+		return nil, Log{}, err
+	}
+	journal, log, err := store.resume(streams, path)
+	if err != nil {
+		return nil, Log{}, errors.Join(err, streams.Close())
+	}
+	return journal, log, nil
+}
+
+func (s *Store) resume(streams *stream.Log, path string) (*Journal, Log, error) {
+	if _, err := streams.Meta(pathID(path)); err != nil {
+		return nil, Log{}, err
+	}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return nil, Log{}, err
+	}
 	unlock, err := lockJournal(path)
 	if err != nil {
 		return nil, Log{}, err
 	}
-	if err := unpackJournal(path); err != nil {
-		return nil, Log{}, errors.Join(err, unlock())
-	}
-	data, err := os.ReadFile(path)
+	log, err := readLog(streams, filepath.Base(path))
 	if err != nil {
 		return nil, Log{}, errors.Join(err, unlock())
 	}
-	log, valid := parseLog(data)
-	if log.Header.ID == "" {
-		return nil, Log{}, errors.Join(ErrInvalid, unlock())
-	}
-	if valid != len(data) {
-		if err := os.Truncate(path, int64(valid)); err != nil {
-			return nil, Log{}, errors.Join(err, unlock())
-		}
-		if err := syncFile(path); err != nil {
-			return nil, Log{}, errors.Join(err, unlock())
-		}
-	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return nil, Log{}, errors.Join(err, unlock())
-	}
-	return start(path, file, log.Header, unlock), log, nil
+	return s.journal(streams, path, log.Header, unlock), log, nil
 }
 
-func Read(path string) (Log, error) {
-	data, err := storage.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) && !storage.Compressed(path) {
-		data, err = storage.ReadFile(path + storage.Suffix)
+func Read(path string) (_ Log, err error) {
+	store := &Store{Dir: filepath.Dir(path)}
+	streams, err := store.open()
+	if err != nil {
+		return Log{}, err
 	}
+	defer base.JoinErr(&err, streams.Close)
+	if _, err := streams.Meta(pathID(path)); err != nil {
+		return Log{}, err
+	}
+	return readLog(streams, filepath.Base(path))
+}
+
+func readLog(streams *stream.Log, id string) (Log, error) {
+	content, err := streams.Reader(streamID(id), math.MaxInt64)
+	if err != nil {
+		return Log{}, err
+	}
+	data, err := io.ReadAll(content)
 	if err != nil {
 		return Log{}, err
 	}
@@ -176,50 +206,43 @@ func Read(path string) (Log, error) {
 }
 
 func (j *Journal) AppendBlock(raw json.RawMessage) error {
-	return j.append(blockRecord{Type: recordBlock, T: time.Now().UTC(), Block: raw})
+	at := j.now().UTC()
+	return j.append(blockRecord{Type: recordBlock, T: at, Block: raw}, at)
 }
 
 func (j *Journal) AppendCheckpoint(raw json.RawMessage) error {
-	return j.append(checkpointRecord{Type: recordCheckpoint, T: time.Now().UTC(), Checkpoint: raw})
+	at := j.now().UTC()
+	return j.append(checkpointRecord{Type: recordCheckpoint, T: at, Checkpoint: raw}, at)
 }
 
 func (j *Journal) TurnStart() error {
-	return j.append(turnRecord{Type: recordTurn, T: time.Now().UTC(), State: turnStart})
+	at := j.now().UTC()
+	return j.append(turnRecord{Type: recordTurn, T: at, State: turnStart}, at)
 }
 
 func (j *Journal) TurnEnd() error {
-	return j.append(turnRecord{Type: recordTurn, T: time.Now().UTC(), State: turnEnd})
+	at := j.now().UTC()
+	return j.append(turnRecord{Type: recordTurn, T: at, State: turnEnd}, at)
 }
 
 func (j *Journal) SetName(title string) error {
-	return j.append(nameRecord{Type: recordName, T: time.Now().UTC(), Title: truncateTitle(title)})
+	at := j.now().UTC()
+	return j.append(nameRecord{Type: recordName, T: at, Title: truncateTitle(title)}, at)
 }
 
 func (j *Journal) Close(clean bool) error {
-	j.sendMu.Lock()
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	if j.closed {
-		j.sendMu.Unlock()
-		j.wg.Wait()
-		return j.Err()
+		return j.err
 	}
 	j.closed = true
-	if clean {
-		line, err := encode(closeRecord{Type: recordClose, T: time.Now().UTC()})
-		if err != nil {
-			j.setErr(err)
-		} else {
-			select {
-			case j.ch <- line:
-			case <-j.done:
-			}
-		}
+	if clean && j.err == nil {
+		at := j.now().UTC()
+		j.err = j.writeRecord(closeRecord{Type: recordClose, T: at}, at)
 	}
-	close(j.ch)
-	j.sendMu.Unlock()
-	j.wg.Wait()
-	closeErr := errors.Join(j.file.Sync(), j.file.Close(), j.unlock())
-	j.setErr(closeErr)
-	return errors.Join(j.Err(), closeErr)
+	j.err = errors.Join(j.err, j.close())
+	return j.err
 }
 
 func (j *Journal) Err() error {
@@ -233,72 +256,32 @@ func (j *Journal) Path() string {
 }
 
 func (j *Journal) ID() string {
-	return j.id
+	return j.header.ID
 }
 
-func (j *Journal) append(value any) error {
-	line, err := encode(value)
+func (j *Journal) append(record any, at time.Time) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.closed || j.err != nil {
+		return j.err
+	}
+	j.err = j.writeRecord(record, at)
+	return j.err
+}
+
+func (j *Journal) writeRecord(record any, at time.Time) error {
+	line, err := encode(record)
 	if err != nil {
 		return err
 	}
-	j.sendMu.Lock()
-	defer j.sendMu.Unlock()
-	if j.closed {
-		return j.Err()
-	}
-	select {
-	case j.ch <- line:
-		return nil
-	case <-j.done:
-		return j.Err()
-	}
-}
-
-func (j *Journal) setErr(err error) {
-	if err == nil {
-		return
-	}
-	j.mu.Lock()
-	j.err = errors.Join(j.err, err)
-	j.mu.Unlock()
-}
-
-func (j *Journal) run() {
-	failed := false
-	for line := range j.ch {
-		if failed {
-			continue
-		}
-		if _, err := j.file.Write(line); err != nil {
-			j.setErr(err)
-			failed = true
-			continue
-		}
-		if err := j.file.Sync(); err != nil {
-			j.setErr(err)
-			failed = true
+	var meta []byte
+	if renamed, ok := record.(nameRecord); ok {
+		j.header.Title = renamed.Title
+		if meta, err = json.Marshal(j.header); err != nil {
+			return err
 		}
 	}
-	close(j.done)
-}
-
-func start(path string, file *os.File, header Header, unlock func() error) *Journal {
-	j := &Journal{
-		path:   path,
-		id:     header.ID,
-		header: header,
-		file:   file,
-		ch:     make(chan []byte, channelBuffer),
-		done:   make(chan struct{}),
-		unlock: unlock,
-	}
-	j.wg.Go(j.run)
-	return j
-}
-
-func dirName(cwd string) string {
-	trimmed := strings.TrimLeft(cwd, `/\`)
-	return dirPrefix + dirNameReplacer.Replace(trimmed) + dirPrefix
+	return j.write(line, meta, at)
 }
 
 func truncateTitle(title string) string {
@@ -346,23 +329,23 @@ func parseLog(data []byte) (Log, int) {
 		if !json.Valid(line) {
 			break
 		}
-		applyRecord(&log, line)
+		var envelope struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(line, &envelope); err != nil {
+			break
+		}
+		applyRecord(&log, envelope.Type, line)
 		offset = next
 	}
 	return log, offset
 }
 
-func applyRecord(log *Log, line []byte) {
-	var kind struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(line, &kind); err != nil {
-		return
-	}
-	if kind.Type != recordHeader && kind.Type != recordClose {
+func applyRecord(log *Log, kind string, line []byte) {
+	if kind != recordClose {
 		log.Clean = false
 	}
-	switch kind.Type {
+	switch kind {
 	case recordHeader:
 		var record headerRecord
 		if err := json.Unmarshal(line, &record); err != nil {
@@ -403,12 +386,4 @@ func applyRecord(log *Log, line []byte) {
 		}
 		log.Header.Title = record.Title
 	}
-}
-
-func syncFile(path string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	return errors.Join(f.Sync(), f.Close())
 }

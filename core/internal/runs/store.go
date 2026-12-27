@@ -7,24 +7,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 )
 
 const (
-	runsDir    = "runs"
-	eventsFile = "events.cbor"
-	MetaFile   = "meta.cbor"
+	family     = "runs"
 	FlushEvery = 250 * time.Millisecond
+
+	encodedKept = 64 << 10
 )
 
 type StoredRun struct {
@@ -78,14 +77,14 @@ type Meta struct {
 }
 
 type RunLog struct {
-	dir    string
-	id     string
-	logger *slog.Logger
-	mu     sync.Mutex
-	file   *os.File
-	// size is how much of the file holds flushed events.
+	agentDir string
+	id       string
+	logger   *slog.Logger
+	mu       sync.Mutex
+	streams  *stream.Log
 	size     int64
 	meta     []byte
+	encoded  bytes.Buffer
 	metaFn   func() Meta
 	live     bool
 	stop     chan struct{}
@@ -93,7 +92,8 @@ type RunLog struct {
 }
 
 type HistoryRead struct {
-	Dir        string
+	AgentDir   string
+	ID         string
 	Size       int64
 	Seq        uint64
 	LastActive time.Time
@@ -108,58 +108,30 @@ type storedEvent struct {
 	Seq       uint64    `json:"seq,omitempty"`
 }
 
-func runsRoot(agentDir string) string {
-	return filepath.Join(agentDir, runsDir)
+func ValidID(id string) error {
+	if id == "" || strings.ContainsAny(id, `/\.`) {
+		return fmt.Errorf("invalid run id %q", id)
+	}
+	return nil
 }
 
-func RunDir(agentDir, id string) (string, error) {
-	if id == "" || strings.ContainsAny(id, `/\.`) {
-		return "", fmt.Errorf("invalid run id %q", id)
-	}
-	return filepath.Join(runsRoot(agentDir), id), nil
+func streamID(id string) stream.ID {
+	return stream.ID{Family: family, Key: id}
 }
 
 func OpenLog(agentDir, id string, logger *slog.Logger) (*RunLog, error) {
-	dir, err := RunDir(agentDir, id)
+	if err := ValidID(id); err != nil {
+		return nil, err
+	}
+	streams, err := open(agentDir)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	return OpenLogAt(dir, id, logger)
-}
-
-// unpackEvents makes the events of a run that was idle for long readable.
-func unpackEvents(dir string) error {
-	plain := filepath.Join(dir, eventsFile)
-	if _, err := os.Stat(plain); !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	_, err := storage.Unpack(plain + storage.Suffix)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
-}
-
-func OpenLogAt(dir, id string, logger *slog.Logger) (*RunLog, error) {
-	if err := unpackEvents(dir); err != nil {
-		return nil, err
-	}
-	file, err := os.OpenFile(filepath.Join(dir, eventsFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	size, err := streams.Size(streamID(id))
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, streams.Close())
 	}
-	info, err := file.Stat()
-	if err != nil {
-		return nil, errors.Join(err, file.Close())
-	}
-	return &RunLog{dir: dir, id: id, logger: logger, file: file, size: info.Size(), live: true, stop: make(chan struct{})}, nil
-}
-
-func (l *RunLog) Dir() string {
-	return l.dir
+	return &RunLog{agentDir: agentDir, id: id, logger: logger, streams: streams, size: size, live: true, stop: make(chan struct{})}, nil
 }
 
 func (l *RunLog) Stopped() <-chan struct{} {
@@ -175,38 +147,38 @@ func (l *RunLog) SetMeta(meta func() Meta) {
 func (l *RunLog) Flush(h *History, live bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.file == nil {
+	if l.streams == nil {
 		return nil
 	}
 	events, dirty := h.takePending(l)
 	if len(events) == 0 && !dirty && l.live == live {
 		return nil
 	}
-	var buf []byte
-	for _, event := range events {
-		data, err := cbor.Marshal(event)
-		if err != nil {
-			if l.logger != nil {
-				l.logger.Warn("core: keep an event", "run", l.id, "type", event.Type, "error", err)
-			}
-			continue
-		}
-		buf = append(buf, data...)
-	}
-	if len(buf) > 0 {
-		n, err := l.file.Write(buf)
-		l.size += int64(n)
-		if err != nil {
-			return err
-		}
-	}
+	l.encode(events)
 	l.live = live
 	h.clearMetaDirty()
-	if err := l.saveMeta(live); err != nil {
-		h.MarkMetaDirty()
+	err := l.save(l.encoded.Bytes(), live)
+	if l.encoded.Cap() > encodedKept {
+		l.encoded = bytes.Buffer{}
+	}
+	if err != nil {
+		h.requeue(l, events)
 		return err
 	}
 	return nil
+}
+
+func (l *RunLog) encode(events []Event) {
+	l.encoded.Reset()
+	for _, event := range events {
+		whole := l.encoded.Len()
+		if err := cbor.MarshalToBuffer(event, &l.encoded); err != nil {
+			l.encoded.Truncate(whole)
+			if l.logger != nil {
+				l.logger.Warn("core: keep an event", "run", l.id, "type", event.Type, "error", err)
+			}
+		}
+	}
 }
 
 func (l *RunLog) Close(h *History, live bool) error {
@@ -214,15 +186,15 @@ func (l *RunLog) Close(h *History, live bool) error {
 	err := l.Flush(h, live)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	file := l.file
-	l.file = nil
-	if file == nil {
+	streams := l.streams
+	l.streams = nil
+	if streams == nil {
 		return err
 	}
-	return errors.Join(err, file.Close())
+	return errors.Join(err, streams.Close())
 }
 
-func (l *RunLog) saveMeta(live bool) error {
+func (l *RunLog) save(events []byte, live bool) error {
 	var m Meta
 	if l.metaFn != nil {
 		m = l.metaFn()
@@ -233,47 +205,80 @@ func (l *RunLog) saveMeta(live bool) error {
 	if err != nil {
 		return err
 	}
-	if bytes.Equal(data, l.meta) {
+	var stamped []byte
+	if !bytes.Equal(data, l.meta) {
+		m.Updated = time.Now()
+		if stamped, err = cbor.Marshal(m); err != nil {
+			return err
+		}
+	}
+	if len(events) == 0 && stamped == nil {
 		return nil
 	}
-	m.Updated = time.Now()
-	stamped, err := cbor.Marshal(m)
-	if err != nil {
+	size := l.size
+	if err := l.streams.Update(func(w stream.Writer) (err error) {
+		if len(events) > 0 {
+			if size, err = w.Append(streamID(l.id), events, time.Now()); err != nil {
+				return err
+			}
+		}
+		if stamped == nil {
+			return nil
+		}
+		return w.SetMeta(streamID(l.id), stamped)
+	}); err != nil {
 		return err
 	}
-	if err := fileio.WriteAtomic(filepath.Join(l.dir, MetaFile), stamped, 0o600); err != nil {
-		return err
-	}
-	l.meta = data
+	l.size, l.meta = size, data
 	return nil
 }
 
-func ReadMeta(dir string) (Meta, error) {
-	data, err := os.ReadFile(filepath.Join(dir, MetaFile))
+func ReadMeta(agentDir, id string) (Meta, error) {
+	return readMeta(open, agentDir, id)
+}
+
+func ReadMetaReadOnly(agentDir, id string) (Meta, error) {
+	return readMeta(openReadOnly, agentDir, id)
+}
+
+type opener func(agentDir string) (*stream.Log, error)
+
+func readMeta(open opener, agentDir, id string) (_ Meta, err error) {
+	if err := ValidID(id); err != nil {
+		return Meta{}, err
+	}
+	streams, err := open(agentDir)
+	if err != nil {
+		return Meta{}, err
+	}
+	defer func() { err = errors.Join(err, streams.Close()) }()
+	data, err := streams.Meta(streamID(id))
 	if err != nil {
 		return Meta{}, err
 	}
 	var meta Meta
 	if err := cbor.Unmarshal(data, &meta); err != nil {
-		return Meta{}, fmt.Errorf("%s: %w", dir, err)
+		return Meta{}, fmt.Errorf("run %s: %w", id, err)
 	}
 	return meta, nil
 }
 
-func ReadEvents(dir string) (HistoryRead, error) {
-	return ReadEventsWith(dir, nil)
+func ReadEvents(agentDir, id string) (HistoryRead, error) {
+	return ReadEventsWith(agentDir, id, nil)
 }
 
 // ReadEventsWith reads what a run kept, handing each event to observe.
-func ReadEventsWith(dir string, observe func(Event)) (HistoryRead, error) {
-	out := HistoryRead{Dir: dir}
-	if err := unpackEvents(dir); err != nil {
+func ReadEventsWith(agentDir, id string, observe func(Event)) (_ HistoryRead, err error) {
+	out := HistoryRead{AgentDir: agentDir, ID: id}
+	streams, err := open(agentDir)
+	if err != nil {
 		return out, err
 	}
-	if info, err := os.Stat(filepath.Join(dir, eventsFile)); err == nil {
-		out.Size = info.Size()
+	defer func() { err = errors.Join(err, streams.Close()) }()
+	if out.Size, err = streams.Size(streamID(id)); err != nil {
+		return out, err
 	}
-	err := readEvents(dir, out.Size, func(event Event) {
+	err = readEvents(streams, id, out.Size, func(event Event) {
 		out.Seq = max(out.Seq, event.Seq)
 		if startsActivity(event.Type) {
 			out.LastActive = event.Time
@@ -285,51 +290,28 @@ func ReadEventsWith(dir string, observe func(Event)) (HistoryRead, error) {
 	return out, err
 }
 
-func ReadEventsReadOnly(dir string, observe func(Event)) error {
-	return readEventsReadOnly(filepath.Join(dir, eventsFile), os.Open, observe)
-}
-
-func readEventsReadOnly(plain string, open func(string) (*os.File, error), observe func(Event)) (err error) {
-	file, err := open(plain)
-	if err == nil {
-		defer func() { err = errors.Join(err, file.Close()) }()
-		return decodeEvents(file, observe)
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	packed, err := storage.Open(plain + storage.Suffix)
-	if errors.Is(err, os.ErrNotExist) {
-		var retry *os.File
-		retry, err = open(plain)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		defer func() { err = errors.Join(err, retry.Close()) }()
-		return decodeEvents(retry, observe)
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, packed.Close()) }()
-	return decodeEvents(packed, observe)
-}
-
-// readEvents decodes the first size bytes of a run's events. A torn last
-// event, cut by a crash mid-write, ends them.
-func readEvents(dir string, size int64, each func(Event)) (err error) {
-	file, err := os.Open(filepath.Join(dir, eventsFile))
-	if errors.Is(err, os.ErrNotExist) {
+func ReadEventsReadOnly(agentDir, id string, observe func(Event)) (err error) {
+	streams, err := openReadOnly(agentDir)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, file.Close()) }()
-	return decodeEvents(io.LimitReader(file, size), each)
+	defer func() { err = errors.Join(err, streams.Close()) }()
+	size, err := streams.Size(streamID(id))
+	if err != nil {
+		return err
+	}
+	return readEvents(streams, id, size, observe)
+}
+
+func readEvents(streams *stream.Log, id string, size int64, each func(Event)) error {
+	content, err := streams.Reader(streamID(id), size)
+	if err != nil {
+		return err
+	}
+	return decodeEvents(content, each)
 }
 
 func decodeEvents(r io.Reader, each func(Event)) error {
@@ -351,72 +333,78 @@ func decodeEvents(r io.Reader, each func(Event)) error {
 }
 
 func StoredRuns(agentDir string) ([]StoredRun, error) {
-	root := runsRoot(agentDir)
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
+	return storedRuns(open, agentDir)
+}
+
+func StoredRunsReadOnly(agentDir string) ([]StoredRun, error) {
+	out, err := storedRuns(openReadOnly, agentDir)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	return out, err
+}
+
+func storedRuns(open opener, agentDir string) (_ []StoredRun, err error) {
+	streams, err := open(agentDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, streams.Close()) }()
+	entries, err := streams.List(family)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]StoredRun, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+		if run, ok := storedRun(entry); ok {
+			out = append(out, run)
 		}
-		meta, err := ReadMeta(filepath.Join(root, entry.Name()))
-		if err != nil {
-			continue
-		}
-		out = append(out, StoredRun{ID: meta.ID, Info: meta.Info, Title: meta.Title, Updated: meta.Updated, Live: meta.Live})
 	}
 	slices.SortFunc(out, func(a, b StoredRun) int { return b.Updated.Compare(a.Updated) })
 	return out, nil
 }
 
-func packEvents(agentDir, id string) error {
-	dir, err := RunDir(agentDir, id)
-	if err != nil {
-		return err
+func storedRun(entry stream.Entry) (StoredRun, bool) {
+	var meta Meta
+	if cbor.Unmarshal(entry.Meta, &meta) != nil {
+		return StoredRun{}, false
 	}
-	_, err = storage.Compress(filepath.Join(dir, eventsFile), nil)
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, storage.ErrChanged) {
-		return nil
-	}
-	return err
+	return StoredRun{ID: meta.ID, Info: meta.Info, Title: meta.Title, Updated: meta.Updated, Live: meta.Live}, true
 }
 
-func ForgetRun(agentDir, id string) error {
-	dir, err := RunDir(agentDir, id)
+func ForgetRun(agentDir, id string) (err error) {
+	if err := ValidID(id); err != nil {
+		return err
+	}
+	streams, err := open(agentDir)
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(dir)
+	defer func() { err = errors.Join(err, streams.Close()) }()
+	return streams.Delete(streamID(id))
 }
 
 // packAfter is how long a run is idle before its events are compressed.
 const packAfter = 24 * time.Hour
 
 // Rotatable are the kept runs that are not running.
-func Rotatable(agentDir string, running func(id string) bool) ([]storage.Kept, error) {
-	stored, err := StoredRuns(agentDir)
+func Rotatable(agentDir string, running func(id string) bool) (_ []storage.Kept, err error) {
+	streams, err := open(agentDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, streams.Close()) }()
+	entries, err := streams.List(family)
 	if err != nil {
 		return nil, err
 	}
 	var out []storage.Kept
-	for _, kept := range stored {
-		if kept.Live || running != nil && running(kept.ID) {
+	for _, entry := range entries {
+		kept, ok := storedRun(entry)
+		if !ok || kept.Live || running != nil && running(kept.ID) {
 			continue
 		}
-		dir, err := RunDir(agentDir, kept.ID)
-		if err != nil {
-			return nil, err
-		}
-		size, err := storage.DirSize(dir)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, storage.Kept{At: kept.Updated, Bytes: size, Remove: func() error {
+		out = append(out, storage.Kept{At: kept.Updated, Bytes: entry.Size + int64(len(entry.Meta)), Remove: func() error {
 			if running != nil && running(kept.ID) {
 				return storage.ErrInUse
 			}
@@ -428,12 +416,16 @@ func Rotatable(agentDir string, running func(id string) bool) ([]storage.Kept, e
 
 // TidyKeptRuns removes the runs idle for longer than keep, unless it is zero,
 // and compresses the events of the others.
-func TidyKeptRuns(agentDir string, now time.Time, keep time.Duration, running func(id string) bool) (int, error) {
+func TidyKeptRuns(agentDir string, now time.Time, keep time.Duration, running func(id string) bool) (removed int, err error) {
 	stored, err := StoredRuns(agentDir)
 	if err != nil {
 		return 0, err
 	}
-	removed := 0
+	streams, err := open(agentDir)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, streams.Close()) }()
 	var errs error
 	for _, kept := range stored {
 		idle := now.Sub(kept.Updated)
@@ -443,10 +435,11 @@ func TidyKeptRuns(agentDir string, now time.Time, keep time.Duration, running fu
 			continue
 		}
 		if !old {
-			errs = errors.Join(errs, packEvents(agentDir, kept.ID))
+			_, err := streams.Compact(streamID(kept.ID))
+			errs = errors.Join(errs, err)
 			continue
 		}
-		if err := ForgetRun(agentDir, kept.ID); err != nil {
+		if err := streams.Delete(streamID(kept.ID)); err != nil {
 			errs = errors.Join(errs, err)
 			continue
 		}

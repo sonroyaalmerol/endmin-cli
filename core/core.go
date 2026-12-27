@@ -1535,12 +1535,11 @@ func (r *Run) LastActive() time.Time {
 	return r.history.LastActive(r.info.Started)
 }
 
-func (c *Core) runDir(id string) (string, error) {
-	dir, err := runs.RunDir(c.opts.agentDir, id)
-	if err != nil {
-		return "", fmt.Errorf("%w: run %q", ErrNotFound, id)
+func validRunID(id string) error {
+	if err := runs.ValidID(id); err != nil {
+		return fmt.Errorf("%w: run %q", ErrNotFound, id)
 	}
-	return dir, nil
+	return nil
 }
 
 func (c *Core) StoredRuns() ([]StoredRun, error) {
@@ -1559,18 +1558,17 @@ func (c *Core) Restore(ctx context.Context, id string) (*Run, error) {
 	if run, err := c.Run(id); err == nil {
 		return run, nil
 	}
-	dir, err := c.runDir(id)
-	if err != nil {
+	if err := validRunID(id); err != nil {
 		return nil, err
 	}
-	meta, err := runs.ReadMeta(dir)
+	meta, err := runs.ReadMeta(c.opts.agentDir, id)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%w: run %s", ErrNotFound, id)
 	}
 	if err != nil {
 		return nil, err
 	}
-	history, said, err := readForRestore(dir, meta.Info.Text)
+	history, said, err := readForRestore(c.opts.agentDir, id, meta.Info.Text)
 	if err != nil {
 		return nil, err
 	}
@@ -1620,11 +1618,10 @@ func (c *Core) ForgetRun(id string) error {
 	if _, err := c.Run(id); err == nil {
 		return fmt.Errorf("run %s is going on; close it first", id)
 	}
-	dir, err := c.runDir(id)
-	if err != nil {
+	if err := validRunID(id); err != nil {
 		return err
 	}
-	return os.RemoveAll(dir)
+	return runs.ForgetRun(c.opts.agentDir, id)
 }
 
 type restoring struct {

@@ -82,7 +82,7 @@ func (r Rule) apply(now time.Time, entry fs.DirEntry, freed *Freed) error {
 		freed.Removed++
 		freed.Bytes += info.Size()
 	case r.Compress > 0 && age > r.Compress && !Compressed(name):
-		size, err := Compress(path, nil)
+		size, err := Compress(path)
 		if errors.Is(err, ErrChanged) {
 			return nil
 		}

@@ -2,16 +2,16 @@ package core
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -33,10 +33,20 @@ func TestRestoreKeepsRecentConversationBeyondReplayWindow(t *testing.T) {
 	for range 2100 {
 		add(Event{Type: string(agent.EventToolCall), Data: "tool data"})
 	}
-	if err := os.WriteFile(filepath.Join(dir, "events.cbor"), file.Bytes(), 0600); err != nil {
+	streams, err := stream.Open(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, said, err := readForRestore(dir, "first question")
+	if err := streams.Update(func(w stream.Writer) error {
+		_, err := w.Append(stream.ID{Family: "runs", Key: "r"}, file.Bytes(), time.Time{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := streams.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, said, err := readForRestore(dir, "r", "first question")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,17 +1,23 @@
 package runs
 
 import (
+	"bytes"
+	"compress/gzip"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 )
 
 func chunkEvent(text string) Event {
@@ -20,7 +26,7 @@ func chunkEvent(text string) Event {
 
 func TestAKeptRunReplaysEverythingItPublished(t *testing.T) {
 	dir := t.TempDir()
-	log, err := OpenLogAt(dir, "r", nil)
+	log, err := OpenLog(dir, "r", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +78,7 @@ func TestAKeptRunReplaysEverythingItPublished(t *testing.T) {
 
 func TestARestoredRunReplaysItsWholeLogBeforeItKeepsAgain(t *testing.T) {
 	dir := t.TempDir()
-	log, err := OpenLogAt(dir, "r", nil)
+	log, err := OpenLog(dir, "r", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +92,7 @@ func TestARestoredRunReplaysItsWholeLogBeforeItKeepsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	read, err := ReadEvents(dir)
+	read, err := ReadEvents(dir, "r")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +105,7 @@ func TestARestoredRunReplaysItsWholeLogBeforeItKeepsAgain(t *testing.T) {
 		t.Fatalf("replayed %d events ending %+v, want %d ending with the restore", len(events), events[len(events)-1], want)
 	}
 
-	again, err := OpenLogAt(dir, "r", nil)
+	again, err := OpenLog(dir, "r", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,139 +121,109 @@ func TestARestoredRunReplaysItsWholeLogBeforeItKeepsAgain(t *testing.T) {
 	}
 }
 
-func TestAnIdleRunIsCompressedAndStillReadsAndGoesOn(t *testing.T) {
-	agentDir := t.TempDir()
-	now := time.Now()
-	log, err := OpenLog(agentDir, "idle", nil)
+func keptRun(t *testing.T, agentDir, id string, updated time.Time, data string) {
+	t.Helper()
+	log, err := OpenLog(agentDir, id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	log.SetMeta(func() Meta { return Meta{ID: "idle", Updated: now} })
 	var h History
-	bus := pubsub.New[Event](0)
 	h.StartLog(log)
-	h.Publish(Event{Type: "note", Data: "kept"}, bus, true)
+	h.Publish(Event{Type: "note", Data: data}, pubsub.New[Event](0), true)
 	if err := log.Close(&h, false); err != nil {
 		t.Fatal(err)
 	}
-	plain := filepath.Join(log.Dir(), eventsFile)
+	meta, err := cbor.Marshal(Meta{ID: id, Title: id, Updated: updated})
+	if err != nil {
+		t.Fatal(err)
+	}
+	streams, err := open(agentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = streams.Update(func(w stream.Writer) error { return w.SetMeta(streamID(id), meta) })
+	if err := errors.Join(err, streams.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func segmentFiles(t *testing.T, agentDir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(agentDir, "storage", "streams", "segments", "*.zst"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func heldBytes(t *testing.T, agentDir string) int64 {
+	t.Helper()
+	kept, err := Rotatable(agentDir, nil)
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("rotatable = %+v, %v; want the one run", kept, err)
+	}
+	return kept[0].Bytes
+}
+
+func TestOnlyAnIdleRunThatIsNotRunningIsCompressed(t *testing.T) {
+	agentDir := t.TempDir()
+	now := time.Now()
+	keptRun(t, agentDir, "idle", now, strings.Repeat("kept ", 1000))
 	tidy := func(at time.Time, running bool) {
 		t.Helper()
 		if removed, err := TidyKeptRuns(agentDir, at, 0, func(string) bool { return running }); err != nil || removed != 0 {
 			t.Fatalf("tidy removed %d, %v", removed, err)
 		}
 	}
+	plain := heldBytes(t, agentDir)
 	tidy(now.Add(time.Hour), false)
 	tidy(now.Add(48*time.Hour), true)
-	if _, err := os.Stat(plain); err != nil {
-		t.Fatalf("compressed too early: %v", err)
+	if got := heldBytes(t, agentDir); got != plain {
+		t.Fatalf("held %d bytes, want %d: compressed too early", got, plain)
 	}
 	tidy(now.Add(48*time.Hour), false)
-	if _, err := os.Stat(plain + storage.Suffix); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(plain); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the plain events are still there: %v", err)
+	if got := heldBytes(t, agentDir); got >= plain {
+		t.Fatalf("held %d bytes, want fewer than %d after compression", got, plain)
 	}
 	seen := 0
-	if _, err := ReadEventsWith(log.Dir(), func(Event) { seen++ }); err != nil || seen != 1 {
-		t.Fatalf("read %d events, %v", seen, err)
-	}
-	tidy(now.Add(48*time.Hour), false)
-	again, err := OpenLog(agentDir, "idle", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again.size == 0 {
-		t.Fatal("the run goes on without its events")
-	}
-	if err := again.Close(&h, false); err != nil {
-		t.Fatal(err)
+	if err := ReadEventsReadOnly(agentDir, "idle", func(Event) { seen++ }); err != nil || seen != 1 {
+		t.Fatalf("read %d events, %v; want the compressed one", seen, err)
 	}
 }
 
-func TestReadEventsReadOnlyReadsPackedEventsWithoutUnpacking(t *testing.T) {
-	dir := t.TempDir()
-	log, err := OpenLogAt(dir, "r", nil)
-	if err != nil {
-		t.Fatal(err)
+func TestARunIdleForLessThanItIsKeptStays(t *testing.T) {
+	agentDir := t.TempDir()
+	updated := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	keptRun(t, agentDir, "young", updated, "x")
+	removed, err := TidyKeptRuns(agentDir, updated.Add(47*time.Hour-time.Second), 47*time.Hour, nil)
+	if err != nil || removed != 0 {
+		t.Fatalf("tidy removed %d, %v; want none before the run is as old as it is kept", removed, err)
 	}
-	var h History
-	h.StartLog(log)
-	h.Publish(chunkEvent("Hello"), pubsub.New[Event](0), true)
-	if err := log.Close(&h, false); err != nil {
-		t.Fatal(err)
-	}
-	plain := filepath.Join(dir, eventsFile)
-	if _, err := storage.Compress(plain, nil); err != nil {
-		t.Fatal(err)
-	}
-	var got []Event
-	if err := ReadEventsReadOnly(dir, func(event Event) { got = append(got, event) }); err != nil {
-		t.Fatalf("ReadEventsReadOnly: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("read %d events, want 1", len(got))
-	}
-	if text, ok := dataAs[agent.TextChunk](got[0]); !ok || text.Content.Text != "Hello" {
-		t.Fatalf("read event data = %#v, want Hello", got[0].Data)
-	}
-	if _, err := os.Stat(plain); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("ReadEventsReadOnly unpacked the packed events: %v", err)
-	}
-	if _, err := os.Stat(plain + storage.Suffix); err != nil {
-		t.Fatalf("the packed events are gone: %v", err)
+	if stored, err := StoredRuns(agentDir); err != nil || len(stored) != 1 {
+		t.Fatalf("stored = %+v, %v; want the run", stored, err)
 	}
 }
 
-func TestReadEventsReadOnlyReadsPlainEventsAfterConcurrentUnpack(t *testing.T) {
-	source := t.TempDir()
-	log, err := OpenLogAt(source, "r", nil)
-	if err != nil {
-		t.Fatal(err)
+func TestARunIdleForLongerThanItIsKeptIsForgotten(t *testing.T) {
+	agentDir := t.TempDir()
+	updated := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	keptRun(t, agentDir, "old", updated, "x")
+	removed, err := TidyKeptRuns(agentDir, updated.Add(47*time.Hour), 47*time.Hour, nil)
+	if err != nil || removed != 1 {
+		t.Fatalf("tidy removed %d, %v; want 1", removed, err)
 	}
-	var h History
-	h.StartLog(log)
-	h.Publish(chunkEvent("Hello"), pubsub.New[Event](0), true)
-	if err := log.Close(&h, false); err != nil {
-		t.Fatal(err)
+	if stored, err := StoredRuns(agentDir); err != nil || len(stored) != 0 {
+		t.Fatalf("stored = %+v, %v; want none", stored, err)
 	}
-	encoded, err := os.ReadFile(filepath.Join(source, eventsFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	plain := filepath.Join(dir, eventsFile)
-	calls := 0
-	open := func(name string) (*os.File, error) {
-		calls++
-		if calls == 1 {
-			if err := os.WriteFile(name, encoded, 0o600); err != nil {
-				return nil, err
-			}
-			return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrNotExist}
-		}
-		return os.Open(name)
-	}
-	var got []Event
-	if err := readEventsReadOnly(plain, open, func(event Event) { got = append(got, event) }); err != nil {
-		t.Fatalf("readEventsReadOnly: %v", err)
-	}
-	if calls != 2 {
-		t.Fatalf("opened the plain events %d times, want 2", calls)
-	}
-	if len(got) != 1 {
-		t.Fatalf("read %d events, want 1", len(got))
-	}
-	if text, ok := dataAs[agent.TextChunk](got[0]); !ok || text.Content.Text != "Hello" {
-		t.Fatalf("read event data = %#v, want Hello", got[0].Data)
+	if _, err := ReadMeta(agentDir, "old"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("meta = %v, want not exist", err)
 	}
 }
 
-func TestReadEventsReadOnlyOnAMissingRunReadsNothing(t *testing.T) {
+func TestReadEventsReadOnlyOfAMissingStoreReadsAndCreatesNothing(t *testing.T) {
 	dir := t.TempDir()
 	seen := 0
-	if err := ReadEventsReadOnly(dir, func(Event) { seen++ }); err != nil || seen != 0 {
+	if err := ReadEventsReadOnly(dir, "r", func(Event) { seen++ }); err != nil || seen != 0 {
 		t.Fatalf("ReadEventsReadOnly = %d events, %v, want none", seen, err)
 	}
 	entries, err := os.ReadDir(dir)
@@ -256,6 +232,127 @@ func TestReadEventsReadOnlyOnAMissingRunReadsNothing(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("ReadEventsReadOnly created %v", entries)
+	}
+}
+
+func legacyRun(t *testing.T) (agentDir string, updated time.Time) {
+	t.Helper()
+	agentDir = t.TempDir()
+	updated = time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	dir := filepath.Join(agentDir, "runs", "r")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := cbor.Marshal(Meta{ID: "r", Title: "old", Updated: updated})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := cbor.Marshal(storedEvent{RunID: "r", Type: "note", Seq: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var packed bytes.Buffer
+	zipped := gzip.NewWriter(&packed)
+	if _, err := zipped.Write(append(event, event[:len(event)/2]...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zipped.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"meta.cbor": meta, "events.cbor.gz": packed.Bytes()} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return agentDir, updated
+}
+
+func TestALegacyRunIsImportedWithItsWholeEventsAndGoesOn(t *testing.T) {
+	agentDir, updated := legacyRun(t)
+	stored, err := StoredRuns(agentDir)
+	if err != nil || len(stored) != 1 || stored[0].Title != "old" || !stored[0].Updated.Equal(updated) {
+		t.Fatalf("stored = %+v, %v; want the legacy run", stored, err)
+	}
+	if _, err := os.Stat(filepath.Join(agentDir, "runs")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("legacy runs stat = %v, want them removed", err)
+	}
+	log, err := OpenLog(agentDir, "r", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h History
+	h.StartLog(log)
+	h.Publish(Event{Type: "later"}, pubsub.New[Event](0), true)
+	if err := log.Close(&h, false); err != nil {
+		t.Fatal(err)
+	}
+	var types []string
+	if err := ReadEventsReadOnly(agentDir, "r", func(event Event) { types = append(types, event.Type) }); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(types, []string{"note", "later"}) {
+		t.Fatalf("events = %q; want the whole legacy one, then the new one", types)
+	}
+}
+
+func TestAnImportedLegacyRunIsPackedIntoASegment(t *testing.T) {
+	agentDir := t.TempDir()
+	dir := filepath.Join(agentDir, "runs", "r")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	event, err := cbor.Marshal(storedEvent{RunID: "r", Type: "note", Seq: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "events.cbor"), event, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StoredRuns(agentDir); err != nil {
+		t.Fatal(err)
+	}
+	if files := segmentFiles(t, agentDir); len(files) == 0 {
+		t.Fatal("no segment, want the imported events compressed")
+	}
+}
+
+func TestReplayingAKeptRunDoesNotImportLegacyRuns(t *testing.T) {
+	agentDir := t.TempDir()
+	log, err := OpenLog(agentDir, "new", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h History
+	h.StartLog(log)
+	h.Publish(Event{Type: "note"}, pubsub.New[Event](0), true)
+	if err := log.Flush(&h, true); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(agentDir, "runs", "r", "events.cbor")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(h.Replay()); got != 1 {
+		t.Fatalf("replayed %d events, want 1", got)
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		t.Fatalf("legacy events = %v, want a replay to leave the legacy runs alone", err)
+	}
+	if err := log.Close(&h, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadingWithoutChangingRefusesRunsThatAreNotImported(t *testing.T) {
+	agentDir, _ := legacyRun(t)
+	if _, err := StoredRunsReadOnly(agentDir); !errors.Is(err, ErrNotMigrated) {
+		t.Fatalf("StoredRunsReadOnly = %v, want ErrNotMigrated", err)
+	}
+	if _, err := os.Stat(filepath.Join(agentDir, "runs", "r", "meta.cbor")); err != nil {
+		t.Fatalf("legacy meta = %v, want it left alone", err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -689,7 +690,7 @@ func (a *App) resumeFrom(path string) Cmd {
 
 func (a *App) restoreBlocks(raws []json.RawMessage, path string) {
 	if skipped := len(raws) - savedBlockLimit; skipped > 0 {
-		a.tr.PushNotice("", fmt.Sprintf("… %d earlier blocks in %s", skipped, path))
+		a.tr.PushNotice("", fmt.Sprintf("… %d earlier blocks of session %s", skipped, filepath.Base(path)))
 		raws = raws[skipped:]
 	}
 	primary := a.modelStatus().Lead

@@ -2,8 +2,6 @@ package runs
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 )
 
 func TestHistoryTrimsToEventCountBudget(t *testing.T) {
@@ -174,10 +173,20 @@ func TestRestoredActivityAndSeqComeFromTheWholeLog(t *testing.T) {
 		}
 		file.Write(data)
 	}
-	if err := os.WriteFile(filepath.Join(dir, eventsFile), file.Bytes(), 0o600); err != nil {
+	streams, err := stream.Open(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	read, err := ReadEvents(dir)
+	if err := streams.Update(func(w stream.Writer) error {
+		_, err := w.Append(streamID("r"), file.Bytes(), time.Time{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := streams.Close(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := ReadEvents(dir, "r")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,12 +2,9 @@
 package sessions
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 )
 
 const (
@@ -31,12 +28,9 @@ const (
 
 	headerVersion = 1
 	titleLimit    = 120
-	channelBuffer = 1024
 	listLimit     = 500
 	lockSuffix    = ".lock"
-	journalSuffix = ".jsonl"
-	dirPrefix     = "--"
-	dirSeparator  = "-"
+	family        = "sessions"
 )
 
 var (
@@ -44,8 +38,6 @@ var (
 	ErrInvalid = errors.New("session: invalid journal")
 	ErrNoDir   = errors.New("session: store directory is required")
 )
-
-var dirNameReplacer = strings.NewReplacer("/", dirSeparator, `\`, dirSeparator, ":", "")
 
 type Header struct {
 	Version int       `json:"v"`
@@ -77,6 +69,36 @@ type Info struct {
 
 type Store struct {
 	Dir string
+	Now func() time.Time
+}
+
+func (s *Store) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func streamID(id string) stream.ID {
+	return stream.ID{Family: family, Key: id}
+}
+
+func pathID(path string) stream.ID {
+	return streamID(filepath.Base(path))
+}
+
+func (s *Store) open() (*stream.Log, error) {
+	if strings.TrimSpace(s.Dir) == "" {
+		return nil, ErrNoDir
+	}
+	log, err := stream.Open(filepath.Dir(filepath.Clean(s.Dir)))
+	if err != nil {
+		return nil, err
+	}
+	if err := importJournals(log, s.Dir); err != nil {
+		return nil, errors.Join(err, log.Close())
+	}
+	return log, nil
 }
 
 // SameFolder matches a saved working directory even when a different
@@ -96,44 +118,44 @@ func SameFolder(a, b string) bool {
 	return err == nil && os.SameFile(x, y)
 }
 
-func (s *Store) List(cwd string, all bool) ([]Info, error) {
-	if strings.TrimSpace(s.Dir) == "" {
-		return nil, ErrNoDir
-	}
-	groups, err := os.ReadDir(s.Dir)
+func (s *Store) infos(log *stream.Log) ([]Info, error) {
+	entries, err := log.List(family)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
 		return nil, err
 	}
-	infos := make([]Info, 0, len(groups))
-	for _, group := range groups {
-		if !group.IsDir() {
+	infos := make([]Info, 0, len(entries))
+	for _, entry := range entries {
+		var header Header
+		if json.Unmarshal(entry.Meta, &header) != nil || header.ID == "" {
 			continue
 		}
-		dir := filepath.Join(s.Dir, group.Name())
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-			name := entry.Name()
-			if !isJournal(name) {
-				continue
-			}
-			path := filepath.Join(dir, name)
-			info, err := readInfo(path, entry)
-			if err != nil {
-				continue
-			}
-			if !all && !SameFolder(info.Cwd, cwd) {
-				continue
-			}
-			info.Title = readTitle(path, info.Title)
+		infos = append(infos, Info{
+			Path:     filepath.Join(s.Dir, entry.Key),
+			ID:       header.ID,
+			Cwd:      header.Cwd,
+			Title:    header.Title,
+			Created:  header.Created,
+			Modified: entry.Modified,
+			Size:     entry.Size,
+		})
+	}
+	return infos, nil
+}
+
+func (s *Store) List(cwd string, all bool) (_ []Info, err error) {
+	log, err := s.open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, log.Close()) }()
+	saved, err := s.infos(log)
+	if err != nil {
+		return nil, err
+	}
+	infos := saved[:0]
+	for _, info := range saved {
+		if all || SameFolder(info.Cwd, cwd) {
+			info.InUse = journalInUse(info.Path)
 			infos = append(infos, info)
 		}
 	}
@@ -158,89 +180,6 @@ func (s *Store) Latest(cwd string) (*Info, error) {
 		return nil, nil
 	}
 	return &infos[0], nil
-}
-
-func readInfo(path string, entry fs.DirEntry) (Info, error) {
-	header, err := readHeader(path)
-	if err != nil {
-		return Info{}, err
-	}
-	stat, err := entry.Info()
-	if err != nil {
-		return Info{}, err
-	}
-	return Info{
-		Path:     path,
-		ID:       header.ID,
-		Cwd:      header.Cwd,
-		Title:    header.Title,
-		Created:  header.Created,
-		Modified: stat.ModTime(),
-		Size:     stat.Size(),
-		InUse:    journalInUse(strings.TrimSuffix(path, storage.Suffix)),
-	}, nil
-}
-
-var nameMarker = []byte(`"` + recordName + `"`)
-
-func readTitle(path, fallback string) string {
-	file, err := storage.Open(path)
-	if err != nil {
-		return fallback
-	}
-	if len(file.Note) > 0 {
-		if err := file.Close(); err != nil {
-			return fallback
-		}
-		return string(file.Note)
-	}
-	reader := bufio.NewReaderSize(file, 8192)
-	title := fallback
-	for {
-		line, readErr := reader.ReadBytes('\n')
-		if bytes.Contains(line, nameMarker) {
-			var record nameRecord
-			if json.Unmarshal(line, &record) == nil && record.Type == recordName {
-				title = record.Title
-			}
-
-		}
-		if readErr != nil {
-			break
-		}
-	}
-	if err := file.Close(); err != nil {
-		return fallback
-	}
-	return title
-}
-
-func readHeader(path string) (Header, error) {
-	file, err := storage.Open(path)
-	if err != nil {
-		return Header{}, err
-	}
-	reader := bufio.NewReaderSize(file, 8192)
-	line, readErr := reader.ReadBytes('\n')
-	closeErr := file.Close()
-	if readErr != nil && len(line) == 0 {
-		return Header{}, errors.Join(readErr, closeErr)
-	}
-	var record headerRecord
-	if err := json.Unmarshal(line, &record); err != nil {
-		return Header{}, errors.Join(err, closeErr)
-	}
-	if record.Type != recordHeader || record.ID == "" {
-		return Header{}, errors.Join(ErrInvalid, closeErr)
-	}
-	return Header{
-		Version: record.Version,
-		ID:      record.ID,
-		Created: record.Created,
-		Cwd:     record.Cwd,
-		AddDirs: record.AddDirs,
-		Title:   record.Title,
-	}, closeErr
 }
 
 // journalInUse reports whether another handle holds the journal's lock. It

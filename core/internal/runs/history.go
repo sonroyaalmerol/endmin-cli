@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -90,8 +92,9 @@ type History struct {
 }
 
 type keptLog struct {
-	dir  string
-	size int64
+	agentDir string
+	id       string
+	size     int64
 }
 
 func (h *History) Attach(bus *pubsub.Bus[Event]) ([]Event, *pubsub.Subscription[Event]) {
@@ -106,12 +109,12 @@ func (h *History) Replay() []Event {
 }
 
 func (h *History) replay(kept keptLog, tail []Event) []Event {
-	if kept.dir == "" {
+	if kept.id == "" {
 		return tail
 	}
 	events, err := replayKept(kept, tail)
 	if err != nil && h.logger() != nil {
-		h.logger().Warn("core: replay a kept run", "dir", kept.dir, "error", err)
+		h.logger().Warn("core: replay a kept run", "run", kept.id, "error", err)
 	}
 	return events
 }
@@ -138,9 +141,9 @@ func (h *History) attach(bus *pubsub.Bus[Event]) (keptLog, []Event, *pubsub.Subs
 		var tail []Event
 		switch {
 		case log != nil:
-			kept = keptLog{dir: log.dir, size: log.size}
+			kept = keptLog{agentDir: log.agentDir, id: log.id, size: log.size}
 			tail = slices.Clone(h.pending)
-		case h.seeded.dir != "":
+		case h.seeded.id != "":
 			kept = h.seeded
 			tail = slices.Clone(h.unkept)
 		default:
@@ -172,10 +175,15 @@ func (h *History) logger() *slog.Logger {
 
 // replayKept reads a kept log up to size and follows it with tail, joining
 // streamed text as live history does.
-func replayKept(kept keptLog, tail []Event) ([]Event, error) {
+func replayKept(kept keptLog, tail []Event) (_ []Event, err error) {
 	var whole History
 	whole.whole = true
-	err := readEvents(kept.dir, kept.size, whole.recordLocked)
+	streams, err := stream.Open(kept.agentDir)
+	if err != nil {
+		return tail, err
+	}
+	defer func() { err = errors.Join(err, streams.Close()) }()
+	err = readEvents(streams, kept.id, kept.size, whole.recordLocked)
 	for _, event := range tail {
 		whole.recordLocked(event)
 	}
@@ -189,7 +197,7 @@ func (h *History) Publish(event Event, bus *pubsub.Bus[Event], keepUnkept bool) 
 	h.seq++
 	event.Seq = h.seq
 	if kept, ok := replayed(event); ok {
-		if h.log == nil && h.seeded.dir == "" {
+		if h.log == nil && h.seeded.id == "" {
 			h.recordLocked(kept)
 		} else if startsActivity(kept.Type) {
 			h.lastActive = kept.Time
@@ -218,7 +226,7 @@ func (h *History) Seed(read HistoryRead) {
 	if read.Seq > h.seq {
 		h.seq = read.Seq
 	}
-	h.seeded = keptLog{dir: read.Dir, size: read.Size}
+	h.seeded = keptLog{agentDir: read.AgentDir, id: read.ID, size: read.Size}
 	if !read.LastActive.IsZero() {
 		h.lastActive = read.LastActive
 	}
@@ -263,6 +271,15 @@ func (h *History) takePending(log *RunLog) ([]Event, bool) {
 		h.pending = nil
 	}
 	return events, h.metaDirty
+}
+
+func (h *History) requeue(log *RunLog, events []Event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.log == log {
+		h.pending = append(events, h.pending...)
+	}
+	h.metaDirty = true
 }
 
 func (h *History) clearMetaDirty() {

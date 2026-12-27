@@ -77,32 +77,18 @@ func TestZeroKeepsForEver(t *testing.T) {
 	}
 }
 
-func TestCompressKeepsTheNoteAndUnpacks(t *testing.T) {
+func TestCompressKeepsTheTimeOfChangeAndReadsBack(t *testing.T) {
 	path, at := filepath.Join(t.TempDir(), "a.jsonl"), time.Now().Add(-day).Truncate(time.Second)
 	for _, text := range []string{"", strings.Repeat("é{}\n", 9000)} {
 		write(t, path, text, at)
-		if _, err := storage.Compress(path, []byte("título")); err != nil {
+		if _, err := storage.Compress(path); err != nil {
 			t.Fatal(err)
-		}
-		in, err := storage.Open(path + storage.Suffix)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := in.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if string(in.Note) != "título" {
-			t.Fatalf("note = %q", in.Note)
 		}
 		if info, err := os.Stat(path + storage.Suffix); err != nil || !info.ModTime().Equal(at) {
 			t.Fatalf("time = %v, %v", info, err)
 		}
-		plain, err := storage.Unpack(path + storage.Suffix)
-		if err != nil || plain != path {
-			t.Fatalf("unpack = %q, %v", plain, err)
-		}
-		if data, err := os.ReadFile(path); err != nil || string(data) != text {
-			t.Fatalf("unpacked %d bytes, %v", len(data), err)
+		if data, err := storage.ReadFile(path + storage.Suffix); err != nil || string(data) != text {
+			t.Fatalf("read %d bytes, %v", len(data), err)
 		}
 	}
 }
@@ -118,7 +104,7 @@ func TestADamagedFileIsAnErrorNotACrash(t *testing.T) {
 	}
 	path := filepath.Join(dir, "cut.log")
 	write(t, path, strings.Repeat("some text ", 5000), time.Now())
-	if _, err := storage.Compress(path, nil); err != nil {
+	if _, err := storage.Compress(path); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Truncate(path+storage.Suffix, 60); err != nil {
@@ -152,7 +138,7 @@ func TestRotate(t *testing.T) {
 func BenchmarkReadCompressed(b *testing.B) {
 	path := filepath.Join(b.TempDir(), "a.log")
 	write(b, path, strings.Repeat(`{"type":"block","block":{"text":"a line of a session"}}`+"\n", 20000), time.Now())
-	if _, err := storage.Compress(path, nil); err != nil {
+	if _, err := storage.Compress(path); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()

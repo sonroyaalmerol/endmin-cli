@@ -1,13 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 )
 
 type storedEvent struct {
@@ -21,21 +22,31 @@ type storedEvent struct {
 
 func writeStoredEvents(t *testing.T, agentDir, id string, events []storedEvent) {
 	t.Helper()
-	dir := filepath.Join(agentDir, "runs", id)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	file, err := os.Create(filepath.Join(dir, "events.cbor"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	enc := cbor.NewEncoder(file)
+	var file bytes.Buffer
+	enc := cbor.NewEncoder(&file)
 	for _, event := range events {
 		if err := enc.Encode(event); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := file.Close(); err != nil {
+	meta, err := cbor.Marshal(map[string]string{"id": id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	streams, err := stream.Open(agentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := stream.ID{Family: "runs", Key: id}
+	if err := streams.Update(func(w stream.Writer) error {
+		if _, err := w.Append(run, file.Bytes(), time.Time{}); err != nil {
+			return err
+		}
+		return w.SetMeta(run, meta)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := streams.Close(); err != nil {
 		t.Fatal(err)
 	}
 }

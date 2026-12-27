@@ -14,7 +14,6 @@ import (
 	"maps"
 	"math"
 	"math/big"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -135,7 +134,7 @@ func Render(agentDir string, q Query) (string, error) {
 }
 
 func renderSessions(agentDir string, q Query) (string, error) {
-	stored, err := runs.StoredRuns(agentDir)
+	stored, err := runs.StoredRunsReadOnly(agentDir)
 	if err != nil {
 		return "", err
 	}
@@ -174,11 +173,8 @@ func renderEvents(agentDir string, q Query) (string, error) {
 	if id == "" {
 		return "", errors.New("events needs a session id")
 	}
-	dir, err := runs.RunDir(agentDir, id)
-	if err != nil {
-		return "", err
-	}
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+	_, err := runs.ReadMetaReadOnly(agentDir, id)
+	if errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("no stored session %q", id)
 	} else if err != nil {
 		return "", err
@@ -203,7 +199,7 @@ func renderEvents(agentDir string, q Query) (string, error) {
 		}
 	}
 	if q.Count != "" {
-		return renderEventCount(dir, q, types, grep)
+		return renderEventCount(agentDir, id, q, types, grep)
 	}
 	limit := q.Limit
 	if limit <= 0 {
@@ -217,7 +213,7 @@ func renderEvents(agentDir string, q Query) (string, error) {
 	var lines []string
 	var valueErr error
 	matched, more := 0, false
-	err = runs.ReadEventsReadOnly(dir, func(event runs.Event) {
+	err = runs.ReadEventsReadOnly(agentDir, id, func(event runs.Event) {
 		if more || valueErr != nil {
 			return
 		}
@@ -294,7 +290,7 @@ func renderEvents(agentDir string, q Query) (string, error) {
 	return b.String(), nil
 }
 
-func renderEventCount(dir string, q Query, types map[string]bool, grep *regexp.Regexp) (string, error) {
+func renderEventCount(agentDir, id string, q Query, types map[string]bool, grep *regexp.Regexp) (string, error) {
 	if q.Offset > 0 || q.Limit > 0 {
 		return "", errors.New("count sums every matching event; leave out offset and limit")
 	}
@@ -311,7 +307,7 @@ func renderEventCount(dir string, q Query, types map[string]bool, grep *regexp.R
 	countPath := strings.Split(q.Count, ".")
 	groups := map[string]*eventGroup{}
 	var valueErr error
-	err := runs.ReadEventsReadOnly(dir, func(event runs.Event) {
+	err := runs.ReadEventsReadOnly(agentDir, id, func(event runs.Event) {
 		if valueErr != nil || (len(types) > 0 && !types[event.Type]) {
 			return
 		}

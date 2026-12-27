@@ -2,7 +2,10 @@ package core
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	rfctool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
 )
@@ -177,24 +181,27 @@ func TestTidyTakesTheOldestHistoryWhenItIsTooLarge(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	put := func(name string, days int) string {
-		path := filepath.Join(dir, "sessions", "project", name+".jsonl")
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	saved := &sessions.Store{Dir: filepath.Join(dir, "sessions")}
+	put := func(seed byte, days int) string {
+		saved.Now = func() time.Time { return now.AddDate(0, 0, -days) }
+		journal, err := saved.Create("/work", nil, "kept")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
+		noise := make([]byte, 700<<10)
+		if _, err := rand.NewChaCha8([32]byte{seed}).Read(noise); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Truncate(path, 700<<10); err != nil {
+		block, err := json.Marshal(noise)
+		if err != nil {
 			t.Fatal(err)
 		}
-		at := now.AddDate(0, 0, -days)
-		if err := os.Chtimes(path, at, at); err != nil {
+		if err := errors.Join(journal.AppendBlock(block), journal.Close(true)); err != nil {
 			t.Fatal(err)
 		}
-		return path
+		return journal.Path()
 	}
-	oldest, newest := put("a", 5), put("b", 0)
+	oldest, newest := put(1, 5), put(2, 0)
 	cfg := c.housekeeping()
 	cfg.Duration = func(string) time.Duration { return 30 * 24 * time.Hour }
 	limit := "0"
@@ -204,7 +211,7 @@ func TestTidyTakesTheOldestHistoryWhenItIsTooLarge(t *testing.T) {
 		}
 		return ""
 	}
-	there := func(path string) bool { _, err := os.Stat(path); return err == nil }
+	there := func(path string) bool { _, err := sessions.Read(path); return err == nil }
 	if _, err := housekeeping.Tidy(t.Context(), cfg, now); err != nil || !there(oldest) {
 		t.Fatalf("a session went without a limit: %v", err)
 	}

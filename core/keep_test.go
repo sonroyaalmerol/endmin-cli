@@ -3,9 +3,9 @@ package core
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
 )
 
@@ -29,7 +29,7 @@ func TestARunClosedWhileItBeginsHoldsNoLog(t *testing.T) {
 	default:
 		t.Fatal("a closed run keeps its log open")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "runs", r.id, "meta.cbor")); err != nil {
+	if _, err := runs.ReadMeta(dir, r.id); err != nil {
 		t.Fatalf("where the run stood was not kept: %v", err)
 	}
 	if err := c.Close(t.Context()); err != nil {

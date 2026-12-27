@@ -2,7 +2,10 @@ package sessions_test
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +35,7 @@ func savedSession(t *testing.T, store *sessions.Store, title string) string {
 }
 
 func TestACompressedSessionListsAndResumes(t *testing.T) {
-	store := &sessions.Store{Dir: t.TempDir()}
+	store := newStore(t)
 	path := savedSession(t, store, "título final")
 	before, err := store.List("/work", false)
 	if err != nil || len(before) != 1 {
@@ -43,28 +46,18 @@ func TestACompressedSessionListsAndResumes(t *testing.T) {
 	if err != nil || freed.Compressed != 1 {
 		t.Fatalf("tidy = %+v, %v", freed, err)
 	}
-	packed := path + storage.Suffix
-	if _, err := os.Stat(path); err == nil {
-		t.Fatal("the plain session is still there")
-	}
 	after, err := store.List("/work", false)
 	if err != nil || len(after) != 1 {
 		t.Fatalf("list = %+v, %v", after, err)
 	}
-	if got := after[0]; got.Path != packed || got.Title != "título final" || got.ID != before[0].ID || !got.Modified.Equal(before[0].Modified) {
-		t.Fatalf("listed %+v, before %+v", got, before[0])
+	if got := after[0]; got.Path != path || got.Title != "título final" || got.Size >= before[0].Size || !got.Modified.Equal(before[0].Modified) {
+		t.Fatalf("listed %+v, before %+v; want it smaller and otherwise the same", got, before[0])
 	}
 	if again, err := store.Tidy(t.Context(), later, week, 0); err != nil || again != (storage.Freed{}) {
 		t.Fatalf("tidied twice: %+v, %v", again, err)
 	}
-	// Whoever listed it before it was compressed has the plain path.
-	for _, name := range []string{path, packed} {
-		if log, err := sessions.Read(name); err != nil || len(log.Blocks) != 1 {
-			t.Fatalf("read %s: %+v, %v", name, log, err)
-		}
-	}
-	journal, log, err := sessions.Open(packed)
-	if err != nil || len(log.Blocks) != 1 || journal.Path() != path {
+	journal, log, err := sessions.Open(path)
+	if err != nil || len(log.Blocks) != 1 {
 		t.Fatalf("open: %+v, %v", log, err)
 	}
 	if freed, err := store.Tidy(t.Context(), later, week, week); err != nil || freed != (storage.Freed{}) {
@@ -79,13 +72,10 @@ func TestACompressedSessionListsAndResumes(t *testing.T) {
 	if log, err := sessions.Read(path); err != nil || len(log.Blocks) != 2 {
 		t.Fatalf("after resuming: %+v, %v", log, err)
 	}
-	if _, err := os.Stat(packed); err == nil {
-		t.Fatal("the compressed copy stayed behind")
-	}
 }
 
 func TestSessionsAreDeletedOnlyWithALimit(t *testing.T) {
-	store := &sessions.Store{Dir: t.TempDir()}
+	store := newStore(t)
 	path := savedSession(t, store, "old")
 	later := time.Now().Add(1000 * week)
 	if freed, err := store.Tidy(t.Context(), later, 0, 0); err != nil || freed != (storage.Freed{}) {
@@ -94,9 +84,37 @@ func TestSessionsAreDeletedOnlyWithALimit(t *testing.T) {
 	if freed, err := store.Tidy(t.Context(), later, week, 2*week); err != nil || freed.Removed != 1 {
 		t.Fatalf("with a limit: %+v, %v", freed, err)
 	}
-	for _, name := range []string{path, path + ".lock"} {
-		if _, err := os.Stat(name); err == nil {
-			t.Fatalf("%s stayed behind", name)
-		}
+	if _, err := sessions.Read(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("read after removal = %v, want not exist", err)
+	}
+	if locks, err := filepath.Glob(filepath.Join(store.Dir, "*.lock")); err != nil || len(locks) != 0 {
+		t.Fatalf("locks = %v, %v; want none", locks, err)
+	}
+}
+
+func TestSheddingASessionSparesTheOpenOne(t *testing.T) {
+	store := newStore(t)
+	journal, err := store.Create("/work", nil, "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := store.Rotatable()
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("rotatable = %+v, %v", kept, err)
+	}
+	if err := kept[0].Remove(); !errors.Is(err, storage.ErrInUse) {
+		t.Fatalf("remove = %v, want ErrInUse while it is open", err)
+	}
+	if err := journal.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := kept[0].Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(journal.Path() + ".lock"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("lock stat = %v, want it removed", err)
+	}
+	if left, err := store.List("/work", false); err != nil || len(left) != 0 {
+		t.Fatalf("list = %+v, %v; want nothing left", left, err)
 	}
 }

@@ -18,11 +18,12 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/stream"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
-func writeSession(t testing.TB, agentDir, id, cwd, title string, updated time.Time, live bool, events []runs.Event) string {
+func writeSession(t testing.TB, agentDir, id, cwd, title string, updated time.Time, live bool, events []runs.Event) {
 	t.Helper()
 	log, err := runs.OpenLog(agentDir, id, nil)
 	if err != nil {
@@ -40,19 +41,23 @@ func writeSession(t testing.TB, agentDir, id, cwd, title string, updated time.Ti
 	if err := log.Close(&h, live); err != nil {
 		t.Fatal(err)
 	}
-	dir, err := runs.RunDir(agentDir, id)
-	if err != nil {
-		t.Fatal(err)
-	}
 	meta := runs.Meta{ID: id, Info: runs.RunInfo{Cwd: cwd, Started: updated}, Title: title, Live: live, Updated: updated}
 	data, err := cbor.Marshal(meta)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, runs.MetaFile), data, 0o600); err != nil {
+	streams, err := stream.Open(agentDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return dir
+	if err := streams.Update(func(w stream.Writer) error {
+		return w.SetMeta(stream.ID{Family: "runs", Key: id}, data)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := streams.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func writeWorkflowStore(t *testing.T, agentDir string) {
@@ -1352,24 +1357,15 @@ func TestRenderLeavesTheAgentDirectoryByteIdentical(t *testing.T) {
 	agentDir := t.TempDir()
 	cwd := t.TempDir()
 	at := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
-	dir := writeSession(t, agentDir, "run-packed", cwd, "Packed", at, false, []runs.Event{
+	writeSession(t, agentDir, "run-packed", cwd, "Packed", at, false, []runs.Event{
 		{Type: "user_message", Time: at, Data: "hello"},
 	})
 	if _, err := runs.TidyKeptRuns(agentDir, at.Add(25*time.Hour), 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	packed := false
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".gz") {
-			packed = true
-		}
-	}
-	if !packed {
-		t.Fatalf("the session events were not packed: %v", entries)
+	packed, err := filepath.Glob(filepath.Join(agentDir, "storage", "streams", "segments", "*.zst"))
+	if err != nil || len(packed) == 0 {
+		t.Fatalf("segments = %v, %v; want the session events packed before the snapshot", packed, err)
 	}
 	writeWorkflowStore(t, agentDir)
 	before := snapshotDir(t, agentDir)

@@ -12,7 +12,7 @@ import (
 // readForRestore reads back the conversation's transcript. A run kept before
 // the transcript was has none; its messages and answers make one, whole.
 // Neither tool output nor private reasoning belongs in it.
-func readForRestore(dir, first string) (runs.HistoryRead, []transcript.Item, error) {
+func readForRestore(agentDir, id, first string) (runs.HistoryRead, []transcript.Item, error) {
 	var kept, derived []transcript.Item
 	var reply []byte
 	endReply := func() {
@@ -29,7 +29,7 @@ func readForRestore(dir, first string) (runs.HistoryRead, []transcript.Item, err
 		derived = append(derived, transcript.Item{Kind: transcript.Asked, Text: text})
 	}
 	asked(first)
-	history, err := runs.ReadEventsWith(dir, func(event runs.Event) {
+	history, err := runs.ReadEventsWith(agentDir, id, func(event runs.Event) {
 		raw, ok := event.Data.(cbor.Raw)
 		if !ok {
 			return
