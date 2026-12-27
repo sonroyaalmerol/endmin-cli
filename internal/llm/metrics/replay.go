@@ -32,8 +32,8 @@ func Replay(envelopes []Envelope) MetricsSnapshot {
 			if r.TTFT > 0 && r.Duration > r.TTFT && r.CompletionTokens > 0 {
 				tpot = (r.Duration - r.TTFT).Seconds() / float64(r.CompletionTokens)
 			}
-			addCall(&totals, r, r.Cost, 0, fillRatio)
-			emitCall(sink, r, callAttrs(r, scope), r.Cost, 0, fillRatio, tpot)
+			addCall(&totals, r, r.Cost, r.WastedCostUSD, fillRatio)
+			emitCall(sink, r, callAttrs(r, scope), r.Cost, r.WastedCostUSD, fillRatio, tpot)
 		case "retry":
 			var r RetryRecord
 			if json.Unmarshal(env.Data, &r) != nil {

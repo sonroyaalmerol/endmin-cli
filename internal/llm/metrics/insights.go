@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // Tally adds up the records of one slice of the history: a model, a model in
@@ -42,6 +44,23 @@ type Tally struct {
 	// SkillUnits counts distinct runs or standalone sessions with a successful read.
 	SkillUnits int `json:"skillUnits"`
 	skillUnits map[string]struct{}
+
+	DuplicateCalls   int64         `json:"duplicateCalls"`
+	RecoveryReads    int64         `json:"recoveryReads"`
+	DiscoveryCalls   int64         `json:"discoveryCalls"`
+	FirstEdits       int64         `json:"firstEdits"`
+	FirstEditTime    time.Duration `json:"firstEditTime"`
+	FreshHandoffs    int64         `json:"freshHandoffs"`
+	UnfreshHandoffs  int64         `json:"unfreshHandoffs"`
+	Rework           int64         `json:"rework"`
+	Steers           int64         `json:"steers"`
+	Recoveries       int64         `json:"recoveries"`
+	RecoveriesDone   int64         `json:"recoveriesDone"`
+	TasksDone        int64         `json:"tasksDone"`
+	SystemBytes      int64         `json:"systemBytes"`
+	SchemaBytes      int64         `json:"schemaBytes"`
+	DialogueBytes    int64         `json:"dialogueBytes"`
+	ToolResultsBytes int64         `json:"toolResultsBytes"`
 }
 
 func ratio(part, whole int64) float64 {
@@ -90,6 +109,24 @@ func (t Tally) CostPerHandoff() float64 {
 		return 0
 	}
 	return t.CostUSD / float64(t.HandoffsAccepted)
+}
+
+func (t Tally) AvgFirstEdit() time.Duration {
+	if t.FirstEdits == 0 {
+		return 0
+	}
+	return t.FirstEditTime / time.Duration(t.FirstEdits)
+}
+
+func (t Tally) FreshRate() float64 {
+	return ratio(t.FreshHandoffs, t.FreshHandoffs+t.UnfreshHandoffs)
+}
+
+func (t Tally) CostPerTask() float64 {
+	if t.TasksDone == 0 {
+		return 0
+	}
+	return t.CostUSD / float64(t.TasksDone)
 }
 
 // Score is a 0 to 100 summary of how well a model works in this harness: the
@@ -377,6 +414,10 @@ func (b *insightBuilder) add(env Envelope) {
 			t.ReasoningTokens += max(r.ReasoningTokens, 0)
 			t.CacheReadTokens += max(r.CacheReadTokens, 0)
 			t.CostUSD += r.Cost.Total
+			t.SystemBytes += r.Context.System
+			t.SchemaBytes += r.Context.Schemas
+			t.DialogueBytes += r.Context.Dialogue
+			t.ToolResultsBytes += r.Context.ToolResults
 			t.Duration += r.Duration
 			if r.TTFT > 0 {
 				t.TTFT += r.TTFT
@@ -439,6 +480,19 @@ func (b *insightBuilder) addTool(scope CallScope, r ToolRecord) {
 	model := ModelLabel(r.Provider, r.Model)
 	for _, t := range b.tallies(scope, model) {
 		t.ToolCalls++
+		switch r.Repeat {
+		case RepeatDuplicate:
+			t.DuplicateCalls++
+		case RepeatRecovery:
+			t.RecoveryReads++
+		}
+		if r.Phase == PhaseBeforeEdit {
+			t.DiscoveryCalls++
+		}
+		if r.FirstEdit {
+			t.FirstEdits++
+			t.FirstEditTime += r.SinceStart
+		}
 		switch r.Status {
 		case ToolError:
 			t.ToolErrors++
@@ -511,8 +565,32 @@ func (b *insightBuilder) addEvent(scope CallScope, r HarnessEvent) {
 			t.PolicyBlocks++
 		case EventHandoffAccepted:
 			t.HandoffsAccepted++
+			switch r.Verification {
+			case VerificationFresh:
+				t.FreshHandoffs++
+			case VerificationStale, VerificationUnchecked:
+				t.UnfreshHandoffs++
+			}
 		case EventHandoffRejected:
 			t.HandoffsRejected++
+			t.Rework++
+		case EventVerdict:
+			if r.Subject == string(spec.VerdictRevise) || r.Subject == string(spec.VerdictRecover) {
+				t.Rework++
+			}
+		case EventSteering:
+			t.Steers++
+		case EventRunFinished:
+			done := r.Subject == string(spec.OutcomeDone)
+			if done {
+				t.TasksDone++
+			}
+			if r.Recovered {
+				t.Recoveries++
+				if done {
+					t.RecoveriesDone++
+				}
+			}
 		case EventCheck:
 			if r.Subject == CheckFailed {
 				t.ChecksFailed++

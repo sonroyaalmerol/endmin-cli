@@ -39,12 +39,15 @@ type Attrs struct {
 	Skill             string
 	EventKind         string
 	EventSubject      string
+	ToolClass         string
+	Outcome           string
+	ContextPart       string
 }
 
 // Labels returns the non-empty attributes under their canonical OTel GenAI and
 // endmin names.
 func (a Attrs) Labels() map[string]string {
-	out := make(map[string]string, 18)
+	out := map[string]string{}
 	put := func(key, value string) {
 		if value != "" {
 			out[key] = value
@@ -54,8 +57,8 @@ func (a Attrs) Labels() map[string]string {
 	put("gen_ai.request.model", a.RequestModel)
 	put("gen_ai.response.model", a.ResponseModel)
 	put("gen_ai.operation.name", a.Operation)
-	put("endmin.stage", a.Stage)
-	put("endmin.role", a.Role)
+	put(labelStage, a.Stage)
+	put(labelRole, a.Role)
 	put("endmin.finish_reason", a.FinishReason)
 	put("endmin.service_tier", a.ServiceTier)
 	put("gen_ai.token.type", a.TokenType)
@@ -68,6 +71,9 @@ func (a Attrs) Labels() map[string]string {
 	put("endmin.skill", a.Skill)
 	put("endmin.event.kind", a.EventKind)
 	put("endmin.event.subject", a.EventSubject)
+	put("endmin.tool_class", a.ToolClass)
+	put(labelOutcome, a.Outcome)
+	put("endmin.context.part", a.ContextPart)
 	return out
 }
 
@@ -92,6 +98,15 @@ type CallRecord struct {
 	Duration           time.Duration      `json:"duration"`
 	TTFT               time.Duration      `json:"ttft,omitempty"`
 	Cost               spec.CostBreakdown `json:"cost"`
+	WastedCostUSD      float64            `json:"wastedCostUsd,omitempty"`
+	Context            ContextBytes       `json:"context,omitzero"`
+}
+
+type ContextBytes struct {
+	System      int64 `json:"system,omitempty"`
+	Schemas     int64 `json:"schemas,omitempty"`
+	Dialogue    int64 `json:"dialogue,omitempty"`
+	ToolResults int64 `json:"toolResults,omitempty"`
 }
 
 // RetryRecord is one retry of a model call.
@@ -137,7 +152,13 @@ type ToolRecord struct {
 	Provider    string        `json:"provider,omitempty"`
 	Model       string        `json:"model,omitempty"`
 	// Skill is the skill a read_skill call read.
-	Skill string `json:"skill,omitempty"`
+	Skill      string        `json:"skill,omitempty"`
+	Input      uint64        `json:"-"`
+	Verifies   bool          `json:"-"`
+	Repeat     string        `json:"repeat,omitempty"`
+	Phase      string        `json:"phase,omitempty"`
+	FirstEdit  bool          `json:"firstEdit,omitempty"`
+	SinceStart time.Duration `json:"sinceStart,omitempty"`
 }
 
 // Harness event kinds: what the workflow did to or said of the model's work.
@@ -151,6 +172,8 @@ const (
 	EventVerdict         = "verdict"
 	EventSkillInvoked    = "skill_invoked"
 	EventTurnEnd         = "turn_end"
+	EventSteering        = "steering"
+	EventRunFinished     = "run_finished"
 )
 
 // Check event subjects.
@@ -163,11 +186,14 @@ const (
 // scope drift in a stage or a handoff it refused. Subject is the bounded detail
 // that splits a kind: the outcome, the blocked tool, the stop reason.
 type HarnessEvent struct {
-	Kind     string `json:"kind"`
-	Subject  string `json:"subject,omitempty"`
-	Provider string `json:"provider,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Detail   string `json:"detail,omitempty"`
+	Kind         string  `json:"kind"`
+	Subject      string  `json:"subject,omitempty"`
+	Provider     string  `json:"provider,omitempty"`
+	Model        string  `json:"model,omitempty"`
+	Detail       string  `json:"-"`
+	Verification string  `json:"verification,omitempty"`
+	Recovered    bool    `json:"recovered,omitempty"`
+	CostUSD      float64 `json:"costUsd,omitempty"`
 }
 
 // RunInfo is the environment a run works in, recorded once at its start so

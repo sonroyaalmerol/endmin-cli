@@ -96,8 +96,8 @@ func closeTo(got, want float64) bool { return math.Abs(got-want) < 1e-9 }
 
 func TestCatalogDeclaresEveryMetricWithoutHighCardinalityLabels(t *testing.T) {
 	defs := metrics.Catalog()
-	if len(defs) != 20 {
-		t.Fatalf("Catalog() has %d metrics, want 20 covering OTel GenAI, cost optimization and harness insights", len(defs))
+	if len(defs) != 27 {
+		t.Fatalf("Catalog() has %d metrics, want 27 covering OTel GenAI, cost optimization and harness insights", len(defs))
 	}
 	seen := map[string]bool{}
 	for _, def := range defs {

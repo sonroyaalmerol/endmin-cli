@@ -32,6 +32,11 @@ const (
 	costOutput        = "output"
 	costWasted        = "wasted"
 
+	contextSystem      = "system"
+	contextSchemas     = "schemas"
+	contextDialogue    = "dialogue"
+	contextToolResults = "tool_results"
+
 	perMillion = 1_000_000.0
 
 	kindRunInfo = "run_info"
@@ -162,6 +167,7 @@ type Collector struct {
 	// lastModel is the model of the last call of each session or worker, which
 	// made the tool calls and drew the events that follow it.
 	lastModel map[string]modelRef
+	units     map[unitKey]*unitProgress
 }
 
 type modelRef struct{ provider, model string }
@@ -182,6 +188,7 @@ func NewCollector(opts ...Option) *Collector {
 		runs:       map[string]*ScopeSnapshot{},
 		sessions:   map[string]*ScopeSnapshot{},
 		lastModel:  map[string]modelRef{},
+		units:      map[unitKey]*unitProgress{},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -243,14 +250,13 @@ func (c *Collector) RecordCall(ctx context.Context, r CallRecord) {
 	scope := ScopeFromContext(ctx)
 	model, priced := c.modelInfo(r.Provider, r.RequestModel)
 	var breakdown spec.CostBreakdown
-	var wastedCost float64
 	if priced {
 		breakdown = estimateCallCost(model, r)
 		r.Cost = breakdown
 		if r.Error != "" || r.WastedTokens > 0 {
 			// Wasted tokens were sent before the failure, so they are charged at
 			// the input rate rather than the output rate.
-			wastedCost = float64(max(r.WastedTokens, 0)) * model.CostIn / perMillion
+			r.WastedCostUSD = float64(max(r.WastedTokens, 0)) * model.CostIn / perMillion
 		}
 	}
 	contextWindow := r.ContextWindow
@@ -267,12 +273,14 @@ func (c *Collector) RecordCall(ctx context.Context, r CallRecord) {
 		tpot = (r.Duration - r.TTFT).Seconds() / float64(r.CompletionTokens)
 	}
 	c.noteModel(scope, r.Provider, r.RequestModel)
+	now := c.now()
+	c.track(scope, now, func(p *unitProgress) { p.costUSD += r.Cost.Total })
 	attrs := callAttrs(r, scope)
-	env := envelope("call", scope, c.now(), r)
+	env := envelope("call", scope, now, r)
 	c.record(scope, env, func(s *ScopeSnapshot) {
-		addCall(s, r, breakdown, wastedCost, fillRatio)
+		addCall(s, r, breakdown, r.WastedCostUSD, fillRatio)
 	}, func(s Sink) {
-		emitCall(s, r, attrs, breakdown, wastedCost, fillRatio, tpot)
+		emitCall(s, r, attrs, breakdown, r.WastedCostUSD, fillRatio, tpot)
 	})
 }
 
@@ -342,7 +350,9 @@ func (c *Collector) RecordCompaction(ctx context.Context, r CompactionRecord) {
 		saved = max(r.TokensBefore-r.TokensAfter, 0)
 		r.TokensSaved = saved
 	}
-	env := envelope("compaction", scope, c.now(), r)
+	now := c.now()
+	c.track(scope, now, func(p *unitProgress) { p.compactions[conversationOf(scope)]++ })
+	env := envelope("compaction", scope, now, r)
 	c.record(scope, env, func(s *ScopeSnapshot) {
 		s.Compactions++
 		s.CompactionTokensSaved += saved
@@ -362,7 +372,9 @@ func (c *Collector) RecordToolCall(ctx context.Context, r ToolRecord) {
 		r.Provider, r.Model = c.modelOf(scope)
 	}
 	r.fillSkill()
-	env := envelope("tool", scope, c.now(), r)
+	now := c.now()
+	c.track(scope, now, func(p *unitProgress) { p.noteTool(scope, now, &r) })
+	env := envelope("tool", scope, now, r)
 	c.record(scope, env, func(s *ScopeSnapshot) {
 		addTool(s, r)
 	}, func(s Sink) {
@@ -379,7 +391,12 @@ func (c *Collector) RecordEvent(ctx context.Context, r HarnessEvent) {
 	if r.Model == "" {
 		r.Provider, r.Model = c.modelOf(scope)
 	}
-	env := envelope("event", scope, c.now(), r)
+	now := c.now()
+	c.track(scope, now, func(p *unitProgress) { p.noteEvent(&r) })
+	if r.Kind == EventRunFinished {
+		c.forget(scope)
+	}
+	env := envelope("event", scope, now, r)
 	c.record(scope, env, func(s *ScopeSnapshot) {
 		s.HarnessEvents++
 	}, func(s Sink) {
@@ -394,7 +411,9 @@ func (c *Collector) RecordRunInfo(ctx context.Context, r RunInfo) {
 		return
 	}
 	scope := ScopeFromContext(ctx)
-	env := envelope(kindRunInfo, scope, c.now(), r)
+	now := c.now()
+	c.track(scope, now, func(*unitProgress) {})
+	env := envelope(kindRunInfo, scope, now, r)
 	c.record(scope, env, func(*ScopeSnapshot) {}, func(Sink) {})
 }
 
@@ -459,9 +478,23 @@ func emitTool(s Sink, r ToolRecord, scope CallScope) {
 	s.ObserveHistogram(NameToolResultBytes, "By", float64(r.ResultBytes), attrs)
 	s.ObserveHistogram(NameToolDuration, "s", r.Duration.Seconds(), attrs)
 	attrs.Provider, attrs.RequestModel, attrs.ToolName = r.Provider, r.Model, r.Name
-	s.IncCounter(NameToolCalls, "{call}", 1, attrs)
+	s.IncCounter(NameToolCalls, unitCall, 1, attrs)
 	if r.skillRead() {
 		s.IncCounter(NameSkillReads, "{read}", 1, Attrs{Provider: r.Provider, RequestModel: r.Model, Skill: r.Skill, Stage: scope.Stage, Role: scope.Role})
+	}
+	progress := Attrs{ToolClass: ToolClass(r.Name), Stage: scope.Stage, Role: scope.Role}
+	if r.Phase != "" {
+		discovery := progress
+		discovery.Outcome = r.Phase
+		s.IncCounter(NameDiscoveryCalls, unitCall, 1, discovery)
+	}
+	if r.Repeat != "" {
+		repeated := progress
+		repeated.Outcome = r.Repeat
+		s.IncCounter(NameRepeatedCalls, unitCall, 1, repeated)
+	}
+	if r.FirstEdit {
+		s.ObserveHistogram(NameTimeToFirstEdit, "s", r.SinceStart.Seconds(), Attrs{Stage: scope.Stage, Role: scope.Role})
 	}
 }
 
@@ -470,6 +503,15 @@ func emitEvent(s Sink, r HarnessEvent, scope CallScope) {
 		Provider: r.Provider, RequestModel: r.Model, EventKind: r.Kind, EventSubject: r.Subject,
 		Stage: scope.Stage, Role: scope.Role,
 	})
+	if r.Verification != "" {
+		s.IncCounter(NameVerification, "{handoff}", 1, Attrs{Outcome: r.Verification, Stage: scope.Stage, Role: scope.Role})
+	}
+	if r.Recovered {
+		s.IncCounter(NameRecoveries, "{run}", 1, Attrs{Outcome: r.Subject})
+	}
+	if r.CostUSD > 0 {
+		s.ObserveHistogram(NameTaskCost, "USD", r.CostUSD, Attrs{Outcome: r.Subject})
+	}
 }
 
 // RecordCacheTransition records one change in prompt cache state.
@@ -554,6 +596,9 @@ func compareAttrs(a, b Attrs) int {
 		strings.Compare(a.Skill, b.Skill),
 		strings.Compare(a.EventKind, b.EventKind),
 		strings.Compare(a.EventSubject, b.EventSubject),
+		strings.Compare(a.ToolClass, b.ToolClass),
+		strings.Compare(a.Outcome, b.Outcome),
+		strings.Compare(a.ContextPart, b.ContextPart),
 	)
 }
 
@@ -740,6 +785,16 @@ func emitCall(s Sink, r CallRecord, base Attrs, cost spec.CostBreakdown, wastedC
 	emitTokens(tokenTypeCacheWrite5m, r.CacheWrite5mTokens)
 	emitTokens(tokenTypeCacheWrite1h, r.CacheWrite1hTokens)
 	emitTokens(tokenTypeReasoning, r.ReasoningTokens)
+	emitContext := func(part string, bytes int64) {
+		if bytes <= 0 {
+			return
+		}
+		s.IncCounter(NameContextBytes, "By", float64(bytes), Attrs{Stage: base.Stage, Role: base.Role, ContextPart: part})
+	}
+	emitContext(contextSystem, r.Context.System)
+	emitContext(contextSchemas, r.Context.Schemas)
+	emitContext(contextDialogue, r.Context.Dialogue)
+	emitContext(contextToolResults, r.Context.ToolResults)
 	if r.WastedTokens > 0 {
 		attrs := base
 		attrs.TokenType = tokenTypeWasted

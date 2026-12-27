@@ -74,6 +74,15 @@ func driftRate(t metrics.Tally) string {
 	return fmt.Sprintf("%.1f", t.DriftPer100Tools())
 }
 
+func contextShares(t metrics.Tally) string {
+	total := t.SystemBytes + t.SchemaBytes + t.DialogueBytes + t.ToolResultsBytes
+	if total == 0 {
+		return "-"
+	}
+	share := func(bytes int64) float64 { return 100 * float64(bytes) / float64(total) }
+	return fmt.Sprintf("%.0f/%.0f/%.0f/%.0f%%", share(t.SystemBytes), share(t.SchemaBytes), share(t.DialogueBytes), share(t.ToolResultsBytes))
+}
+
 func writeInsights(w io.Writer, in metrics.Insights) error {
 	if in.Units == 0 {
 		_, err := fmt.Fprintln(w, "No metrics history yet: it fills as runs and sessions work.")
@@ -141,6 +150,22 @@ func writeInsights(w io.Writer, in metrics.Insights) error {
 	for _, e := range in.Environments {
 		row(e.Dimension, e.Value, e.Units, fmt.Sprintf("%.0f", e.Score()), pct(e.HandoffAcceptRate(), e.HandoffsAccepted+e.HandoffsRejected),
 			pct(e.ToolErrorRate(), e.ToolCalls), driftRate(e.Tally), fmt.Sprintf("$%.2f", e.CostUSD))
+	}
+	section("RUN REPORT BY MODEL", "model", "repeats", "rereads", "discovery", "first edit", "fresh", "rework", "steers", "recovered", "$/task", "context sys/tools/talk/results")
+	report := func(model string, t metrics.Tally) {
+		firstEdit, taskCost := "-", "-"
+		if t.FirstEdits > 0 {
+			firstEdit = t.AvgFirstEdit().Round(time.Second).String()
+		}
+		if t.TasksDone > 0 {
+			taskCost = fmt.Sprintf("$%.2f", t.CostPerTask())
+		}
+		row(model, t.DuplicateCalls, t.RecoveryReads, t.DiscoveryCalls, firstEdit, pct(t.FreshRate(), t.FreshHandoffs+t.UnfreshHandoffs),
+			t.Rework, t.Steers, fmt.Sprintf("%d/%d", t.RecoveriesDone, t.Recoveries), taskCost, contextShares(t))
+	}
+	report("all", in.Total)
+	for _, m := range in.Models {
+		report(m.Model, m.Tally)
 	}
 	return errors.Join(werr, tw.Flush())
 }
