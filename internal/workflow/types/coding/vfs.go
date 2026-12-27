@@ -141,7 +141,7 @@ func (e *Engine) Close() error {
 		(*stop)()
 	}
 	e.scopeChecks.Wait()
-	return errors.Join(e.store.Close(), e.browser.Close())
+	return errors.Join(e.store.Close(), e.browser.Close(), e.semantic.Close())
 }
 
 const (

@@ -33,6 +33,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/discovery"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/implement"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/rules"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/workers"
@@ -90,7 +91,8 @@ type Deps struct {
 	// delegated pass must never curate memory on its own.
 	Memory *memory.Store
 
-	rules *rules.RuleBook
+	rules     *rules.RuleBook
+	discovery *discovery.Cache
 }
 
 type DiscoverParams struct {
@@ -133,6 +135,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.rules == nil {
 		d.rules = rules.New(d.Runner)
+	}
+	if d.discovery == nil {
+		d.discovery = discovery.New()
 	}
 	return d
 }
@@ -458,6 +463,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				Feed:        feed,
 				Mount:       w.deps.mount(runID),
 				reviewFiles: reviewFiles,
+				discovery:   w.deps.discovery,
 			})
 			handoff = scoutOutput
 		} else {
@@ -955,6 +961,7 @@ func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, 
 type scoutInputs struct {
 	files   map[string]string
 	changed map[string]bool
+	seen    *discovery.Cache
 }
 
 func (in scoutInputs) allows(path string) bool {
@@ -1063,6 +1070,7 @@ type ScoutParams struct {
 	Mount       *toolloop.Mount
 	MaxTurn     int
 	reviewFiles map[string]string
+	discovery   *discovery.Cache
 }
 
 func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, params ScoutParams) (res adapter.Result, out *spec.StageOutput, err error) {
@@ -1089,7 +1097,7 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 		maps.Copy(evidence, DiffCitations(params.Diff))
 	}
 	// A scout reads curated repository memory but never writes it.
-	inputs := scoutInputs{}
+	inputs := scoutInputs{seen: params.discovery}
 	if params.Review {
 		inputs.files = params.reviewFiles
 		inputs.changed = map[string]bool{}
@@ -1192,7 +1200,14 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 				if err := toolloop.DecodeArgs(args, &parsed); err != nil {
 					return "", err
 				}
-				text, err := scoutSearch(ctx, cwd, parsed.Pattern, parsed.Path, inputs)
+				search := func() (string, error) { return scoutSearch(ctx, cwd, parsed.Pattern, parsed.Path, inputs) }
+				var text string
+				var err error
+				if _, supplied := inputs.files[parsed.Path]; supplied {
+					text, err = search()
+				} else {
+					text, err = inputs.seen.Do(ctx, cwd, scoutSearchTool, args, search)
+				}
 				cite(text)
 				return text, err
 			},
@@ -1201,7 +1216,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string, inputs scout
 	tools = append(tools, toolloop.GitInspectTool(cwd, env, scoutGitAllow(cwd, inputs)))
 	// A line the code tools show is as confirmed as one read_file shows.
 	for _, tool := range codegraphtools.LoopTools(cwd, env) {
-		run := tool.Run
+		run := inputs.seen.Tool(cwd, tool).Run
 		tool.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
 			text, err := run(ctx, args)
 			citing.Lock()

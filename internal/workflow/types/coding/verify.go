@@ -204,7 +204,7 @@ func (e *Engine) verifyPrompt(runID string) string {
 		}
 		return strings.TrimSpace(string(data))
 	}
-	task := read(filepath.Join(e.store.RunDir(runID), "task.md"))
+	task := read(filepath.Join(e.store.RunDir(runID), workflow.TaskNote))
 	plan := read(e.store.ArtifactPath(runID, workflow.StagePlan))
 	if plan == "" {
 		plan = read(e.store.ArtifactPath(runID, workflow.StageResearch))
@@ -386,7 +386,7 @@ func (e *Engine) evidenceGate(ctx context.Context, marker spec.Marker, markdown 
 const ViolationFrontend = spec.ViolationCode("frontend")
 
 func (e *Engine) frontendProject(marker spec.Marker) (frontend.Project, string) {
-	task, err := e.store.ReadFile(filepath.Join(e.store.RunDir(marker.ID), "task.md"))
+	task, err := e.store.ReadFile(filepath.Join(e.store.RunDir(marker.ID), workflow.TaskNote))
 	if err != nil {
 		return frontend.Project{}, ""
 	}

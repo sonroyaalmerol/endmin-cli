@@ -7,8 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph/lsp"
 	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 )
 
@@ -19,6 +22,11 @@ const (
 	ToolCodeCallers    = codegraphtools.CodeCallersTool
 	ToolCodeCallees    = codegraphtools.CodeCalleesTool
 	ToolCodeImpact     = codegraphtools.CodeImpactTool
+
+	ToolCodeReferences      = codegraphtools.CodeReferencesTool
+	ToolCodeImplementations = codegraphtools.CodeImplementationsTool
+	ToolCodeDiagnostics     = codegraphtools.CodeDiagnosticsTool
+	ToolCodeRename          = codegraphtools.CodeRenameTool
 
 	ToolGetSymbolsLabel     = codegraphtools.GetSymbolsLabel
 	ToolCodeSymbolsLabel    = codegraphtools.CodeSymbolsLabel
@@ -35,7 +43,36 @@ const (
 	ErrCodeMissing = codegraphtools.ErrCodeMissing
 )
 
-var codeTools = codegraphtools.Names()
+var codeTools = append(codegraphtools.Names(), codegraphtools.SemanticNames()...)
+
+func newSemantic(env []string, watch func(context.Context, string, json.RawMessage) func(), ask guard.Asker) codegraphtools.Semantic {
+	semantic := codegraphtools.NewSemantic(lsp.Config{})
+	semantic.Env, semantic.Watch = env, watch
+	if ask != nil {
+		semantic.Approve = guard.Ask(ask)
+	}
+	return semantic
+}
+
+func (e *Engine) semanticTool(ctx context.Context, tool string, raw json.RawMessage) (adapter.ToolResult, error) {
+	cwd, err := e.codeCwd()
+	if err != nil {
+		return adapter.ToolResult{}, err
+	}
+	semantic := e.semantic
+	semantic.AddDirs = e.host.AddDirs()
+	text, err := semantic.Run(ctx, tool, cwd, e.codeGraphOptions(), raw)
+	if err != nil {
+		return adapter.ToolResult{}, err
+	}
+	return adapter.ToolResult{Text: text}, nil
+}
+
+func (w *ImplementWorker) semanticTools(cwd string, addDirs []string) []toolloop.Tool {
+	semantic := w.semantic
+	semantic.AddDirs, semantic.Writes = addDirs, true
+	return semantic.LoopTools(cwd)
+}
 
 func (e *Engine) codeGraphOptions() codegraph.Options {
 	return codegraph.Options{Precise: e.cfg.ModelConfig().EvidenceConfig().Precise, Env: e.cfg.Env}

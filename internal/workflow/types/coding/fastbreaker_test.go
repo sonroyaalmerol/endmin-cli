@@ -631,12 +631,13 @@ func TestFastBreakerRecordsTouchedPaths(t *testing.T) {
 		{"paths": []any{"a.go", "b.go"}},
 		{"paths": []string{"c.go"}},
 		{"path": "../escape.go"},
+		{"edits": []any{map[string]any{"path": "d.go"}, map[string]any{"path": "e.go"}}},
 	}
 	for _, input := range inputs {
 		e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "apply_patch", Input: input})
 	}
 	e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": "readme.md"}})
-	want := []string{"retry.go", "sched/clock.go", "plan.md", "notes.md", "a.go", "b.go", "c.go"}
+	want := []string{"retry.go", "sched/clock.go", "plan.md", "notes.md", "a.go", "b.go", "c.go", "d.go", "e.go"}
 	if got := e.readState(id).FastTouched; !slices.Equal(got, want) {
 		t.Fatalf("FastTouched = %v, want %v", got, want)
 	}

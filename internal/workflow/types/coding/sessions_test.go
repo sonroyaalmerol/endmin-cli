@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -198,7 +199,7 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	e.handoff("# Blocked evidence", "blocked")
 	session := e.fake.SessionID()
 	e.nextAuto()
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-1.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked evidence")+"\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-1.md")); !strings.HasPrefix(got, handoffMarkdown(t, workflow.StageExecute, "# Blocked evidence")+"\n\n## Run record at this recovery\n") {
 		t.Fatalf("recovery-1.md = %q", got)
 	}
 	e.expectNotify("info", "Execute was blocked. Starting recovery pass 1 in Research.")
@@ -236,7 +237,7 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 
 	e.handoff("# Blocked again", "blocked")
 	e.nextAuto()
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-2.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked again")+"\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-2.md")); !strings.HasPrefix(got, handoffMarkdown(t, workflow.StageExecute, "# Blocked again")+"\n\n## Run record at this recovery\n") {
 		t.Fatalf("recovery-2.md = %q", got)
 	}
 	e.expectNotify("info", "Execute was blocked. Starting recovery pass 2 in Research.")
@@ -263,12 +264,12 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	e.expectNotify("warning", fmt.Sprintf(coding.NotifyEscalatedFmt, e.store.ArtifactPath(id, 3)))
 
 	e.say("Use approach D")
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (Execute) Use approach D\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); !isOverride(got, "Execute", "Use approach D") {
 		t.Fatalf("overrides.md = %q", got)
 	}
 	e.expectMessage("/workflow-next", true)
 	must(t, e.engine.RunCommand(e.ctx, "workflow-next", ""))
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-3.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked thrice")+"\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-3.md")); !strings.HasPrefix(got, handoffMarkdown(t, workflow.StageExecute, "# Blocked thrice")+"\n\n## Run record at this recovery\n") {
 		t.Fatalf("recovery-3.md = %q", got)
 	}
 	e.expectNotify("info", "Execute was blocked. Starting recovery pass 3 in Research.")
@@ -303,7 +304,7 @@ func TestGuardrails_TheNextMessageEndsAPause(t *testing.T) {
 	e.expectNotify("info", "The workflow paused after Research. Your next message continues it.")
 
 	e.say("Prefer approach B")
-	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (Research) Prefer approach B\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); !isOverride(got, "Research", "Prefer approach B") {
 		t.Fatalf("overrides.md = %q", got)
 	}
 	e.expectMessage("/workflow-next --auto", true)
@@ -705,7 +706,7 @@ func TestGuardrails_WorkflowBeginFailures(t *testing.T) {
 		if res.Action != adapter.InputHandled || res.SendAfter == nil || res.SendAfter.Text != "/workflow-begin" {
 			t.Fatalf("with a model the next message must start the stage: %+v", res)
 		}
-		if got := e.readFile(filepath.Join(e.store.RunDir(e.runID()), "overrides.md")); got != "- (Research) Prefer approach B\n" {
+		if got := e.readFile(filepath.Join(e.store.RunDir(e.runID()), "overrides.md")); !isOverride(got, "Research", "Prefer approach B") {
 			t.Fatalf("overrides.md = %q", got)
 		}
 		must(t, e.engine.RunCommand(e.ctx, "workflow-begin", ""))
@@ -1568,6 +1569,11 @@ func TestEachExecutePassWaitsForADistinctReviewer(t *testing.T) {
 	if len(seen) != 3 || !strings.Contains(seen[0], "Implement the cache step") || !strings.Contains(seen[0], "+package retry") || !strings.Contains(seen[0], "Ran focused tests") || !strings.Contains(seen[1], "missing key handling") {
 		t.Fatalf("reviews saw: %v", seen)
 	}
+}
+
+func isOverride(note, label, text string) bool {
+	line := `^- \(` + label + `, attempt \d+, [^)]+\) ` + regexp.QuoteMeta(text) + `\n$`
+	return regexp.MustCompile(line).MatchString(note)
 }
 
 func pendingReviewEnv(t *testing.T) (*env, string) {

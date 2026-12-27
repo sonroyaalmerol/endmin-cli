@@ -125,6 +125,39 @@ func TestEditFileIsRefusedForRepositoryPathsInExecute(t *testing.T) {
 	}
 }
 
+func TestAListOfEditsIsAllowedInExecuteOnlyWhenEveryPathIsInTheRun(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	list := func(paths ...string) adapter.ToolCallEvent {
+		edits := make([]any, len(paths))
+		for i, path := range paths {
+			edits[i] = map[string]any{"path": path}
+		}
+		return adapter.ToolCallEvent{ToolName: toolloop.EditFileToolName, Input: map[string]any{"edits": edits}}
+	}
+	notes := filepath.Join(e.store.RunDir(id), "task.md")
+	if blk, _ := e.engine.OnToolCall(e.ctx, list(notes, notes)); blk != nil {
+		t.Errorf("edits of the run's notes = %+v, want allowed", blk)
+	}
+	for _, other := range []string{filepath.Join(e.project, "retry.go"), ""} {
+		if blk, _ := e.engine.OnToolCall(e.ctx, list(notes, other)); blk == nil || !strings.HasPrefix(blk.Reason, workflow.ErrExecuteDirectWrite) {
+			t.Errorf("edits of the notes and %q = %+v, want refusal %q", other, blk, workflow.ErrExecuteDirectWrite)
+		}
+	}
+}
+
+func TestAListOfEditsThatReachesAWorkflowFileIsRefused(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	edits := []any{map[string]any{"path": filepath.Join(e.project, "retry.go")}, map[string]any{"path": filepath.Join(e.store.RunDir(id), "task.md")}}
+	blk, _ := e.engine.OnToolCall(e.ctx, adapter.ToolCallEvent{ToolName: "edit", Input: map[string]any{"edits": edits}})
+	if blk == nil || blk.Reason != workflow.ErrNativeVirtual {
+		t.Errorf("edit = %+v, want %q, as the second path is a run file", blk, workflow.ErrNativeVirtual)
+	}
+}
+
 func runScriptCall(t *testing.T, input string) adapter.ToolCallEvent {
 	t.Helper()
 	event := adapter.ToolCallEvent{ToolName: toolloop.RunScriptToolName}

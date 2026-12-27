@@ -34,7 +34,7 @@ const (
 	// touchedNote is the files the run's implementer passes changed, so what
 	// another agent changes in the same tree between passes is not the run's.
 	// A run begun before the note existed has none and counts every change.
-	touchedNote = "touched.txt"
+	touchedNote = workflow.TouchedNote
 
 	putBackFmt        = "\n\nThese changes of yours were put back, as in Execute the implementer changes the project: %s. Send what is to change to implement_worker."
 	unplannedFmt      = "\n\nThe implementer changed files the plan does not name: %s. Before Execute hands off, say under ## Deviations why each was changed, or have refine_worker undo it."

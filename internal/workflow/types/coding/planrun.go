@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -47,7 +47,7 @@ func (e *Engine) implementPlan(ctx context.Context, p PlanParams, onUpdate adapt
 	if p.RunID == "" {
 		return adapter.ToolResult{}, errors.New(ErrImplementPlanStage)
 	}
-	steps := e.planSteps(p.RunID)
+	steps, digest := e.planSteps(p.RunID)
 	if len(steps) == 0 {
 		return adapter.ToolResult{IsError: true, Text: PlanNoStepsText}, nil
 	}
@@ -70,6 +70,12 @@ func (e *Engine) implementPlan(ctx context.Context, p PlanParams, onUpdate adapt
 				text += fmt.Sprintf(PlanGoOnFmt, n+1)
 			}
 			return adapter.ToolResult{Text: text}, nil
+		}
+		if _, err := e.store.UpdateState(p.RunID, func(s *workflow.State) {
+			s.AdoptPlan(digest)
+			s.ApprovePlanStep(n)
+		}); err != nil {
+			return adapter.ToolResult{}, err
 		}
 		done = append(done, line)
 	}
@@ -95,7 +101,7 @@ func (e *Engine) planStep(ctx context.Context, p PlanParams, n, total int, step 
 			}
 			return "", reason, nil
 		}
-		res, files, err := e.implementPass(ctx, ImplementParams{Prompt: prompt + notes + continuation, RunID: p.RunID}, onUpdate)
+		res, files, err := e.implementPass(ctx, ImplementParams{Prompt: prompt + notes + continuation, RunID: p.RunID, PlanStep: step}, onUpdate)
 		if err != nil {
 			return "", "", err
 		}
@@ -129,12 +135,27 @@ func (e *Engine) planStep(ctx context.Context, p PlanParams, n, total int, step 
 	}
 }
 
-func (e *Engine) planSteps(id string) []string {
-	plan, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), "03_plan", "output", "plan.md"))
+func (e *Engine) planSteps(id string) (steps []string, digest string) {
+	plan, err := e.store.ReadFile(e.store.ArtifactPath(id, workflow.StagePlan))
 	if err != nil {
-		return nil
+		return nil, ""
 	}
-	return specpkg.Steps(string(plan))
+	return specpkg.Steps(string(plan)), workflow.PlanDigestOf(string(plan))
+}
+
+func (w *ImplementWorker) briefPlan(ctx context.Context, runID, plan, step string) string {
+	brief, ok := specpkg.StepBrief(plan, step)
+	if !ok {
+		return plan
+	}
+	brief += fmt.Sprintf(StepBriefPlanFmt, w.deps.Store.ArtifactPath(runID, workflow.StagePlan))
+	if w.recentEvidence == nil {
+		return brief
+	}
+	if evidence := w.recentEvidence(ctx, runID); evidence != "" {
+		brief += fmt.Sprintf(StepBriefEvidenceFmt, evidence)
+	}
+	return brief
 }
 
 func planSummary(done []string) string {

@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/discovery"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -398,6 +399,28 @@ func TestReviewerScoutSearchFindsSuppliedFileByExactPath(t *testing.T) {
 	out, err := search.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"pattern":"needle","path":%q}`, patch)))
 	if err != nil || out != patch+":2: +needle" || !evidence[patch+":2"] {
 		t.Fatalf("grep_search(%q) = %q, %v; evidence = %v", patch, out, err, evidence)
+	}
+}
+
+func TestASuppliedFileIsSearchedAfreshByEveryReview(t *testing.T) {
+	testkit.RequireGit(t)
+	root := t.TempDir()
+	testkit.Git(t, root, "init", "-q")
+	testkit.Git(t, root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first")
+	patch := "/runs/run-x/review-diff.patch"
+	seen := discovery.New()
+	args := json.RawMessage(fmt.Sprintf(`{"pattern":"needle","path":%q}`, patch))
+	var answers []string
+	for _, content := range []string{"+needle one\n", "+needle two\n"} {
+		inputs := scoutInputs{files: map[string]string{patch: content}, seen: seen}
+		out, err := scoutTool(t, scoutTools(root, map[string]bool{}, nil, inputs), scoutSearchTool).Run(t.Context(), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answers = append(answers, out)
+	}
+	if answers[1] != patch+":1: +needle two" {
+		t.Fatalf("second review's search = %q; want the file it was handed, which no revision covers", answers[1])
 	}
 }
 

@@ -25,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -160,11 +161,16 @@ func (e *Engine) nativeVirtual(marker specpkg.Marker, ev adapter.ToolCallEvent) 
 	default:
 		return ""
 	}
-	path, ok := ev.Input["path"].(string)
-	if !ok {
-		return ""
+	paths := toolloop.InputEditPaths(ev.Input)
+	if path, ok := ev.Input["path"].(string); ok {
+		paths = append(paths, path)
 	}
-	return e.nativeVirtualProblem(marker, ev.ToolName, path)
+	for _, path := range paths {
+		if reason := e.nativeVirtualProblem(marker, ev.ToolName, path); reason != "" {
+			return reason
+		}
+	}
+	return ""
 }
 
 func (e *Engine) noteToolCall(ev adapter.ToolCallEvent) {
@@ -284,6 +290,7 @@ const (
 	stalledCall        = "the same call repeated"
 	stalledRefine      = "the refine tree repeated"
 	trailOpen          = "open"
+	trailFindings      = "findings"
 	trailRefineOpen    = "refine-open"
 	trailRecover       = "recover"
 	trailHandoff       = "handoff"
@@ -321,6 +328,9 @@ func (e *Engine) recordImplementResult(ctx context.Context, id, prompt string, c
 	tracked := e.inRepository(ctx)
 	st, err := e.store.UpdateState(id, func(s *workflow.State) {
 		s.NoImplementer = callErr == nil && res.Details[DetailNoModel] == true
+		if failed {
+			s.WorkerFailures++
+		}
 		if kind == passRefine {
 			if failed {
 				if !addTrail(s, trailRefineOpen, progress.Key(trailRefineOpen, tree)) && tracked && s.RefineStalled == "" {
@@ -347,7 +357,7 @@ func (e *Engine) recordImplementResult(ctx context.Context, id, prompt string, c
 			s.Stalled = stalledTree
 		}
 		if !failed && verdict == passChanges {
-			if !addTrail(s, "findings", progress.Key("findings", progress.Normalize(findings))) && s.Stalled == "" {
+			if !addTrail(s, trailFindings, progress.Key(trailFindings, progress.Normalize(findings))) && s.Stalled == "" {
 				s.Stalled = stalledFindings
 			}
 		}
@@ -530,7 +540,11 @@ func (e *Engine) beginOnInput(marker specpkg.Marker, ev adapter.InputEvent) (ada
 	if !operatorText(ev, text) || len(e.host.CustomEntries(workflow.StageStartedType)) > 0 || e.host.Current() == nil {
 		return adapter.InputResult{}, false
 	}
-	if _, err := e.store.AppendNote(marker.ID, workflow.OverridesNote, fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
+	saved, err := e.store.ReadState(marker.ID)
+	if err == nil {
+		err = e.appendOverride(marker.ID, workflow.Stages[marker.Stage].Label, saved.Attempt, text)
+	}
+	if err != nil {
 		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
 		return adapter.InputResult{}, false
 	}
@@ -562,7 +576,7 @@ func (e *Engine) resumeOnInput(marker specpkg.Marker, ev adapter.InputEvent) {
 	if err != nil || !(saved.Escalated || (saved.Paused && saved.Outcome != "")) {
 		return
 	}
-	if _, err := e.store.AppendNote(marker.ID, workflow.OverridesNote, fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
+	if err := e.appendOverride(marker.ID, workflow.Stages[marker.Stage].Label, saved.Attempt, text); err != nil {
 		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyCannotResumeFmt, err))
 		return
 	}
@@ -1130,7 +1144,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		}
 		return nil
 	case workflow.TransitionRecover:
-		if _, err := e.store.CopyRecovery(marker.ID, recoveries+1, path); err != nil {
+		if err := e.writeRecovery(ctx, marker.ID, recoveries+1, path, saved); err != nil {
 			return err
 		}
 		host.Notify(specpkg.LevelInfo, fmt.Sprintf(NotifyRecoveryFmt, workflow.Stages[marker.Stage].Label, recoveries+1))
@@ -1155,6 +1169,55 @@ func (e *Engine) transitionLocked(ctx context.Context, marker specpkg.Marker, au
 		_, err := e.startStage(ctx, specpkg.Marker{ID: marker.ID, Stage: step.Stage}, carry)
 		return err
 	}
+}
+
+const (
+	recoverySummaryBytes = 12000
+	recoveryListBytes    = 1500
+
+	recoveryHeading      = "\n## Run record at this recovery\n"
+	recoveryAttemptsFmt  = "Passes: %d implementation, %d refine, %d failed.\n"
+	recoveryFilesFmt     = "\n### Files the run modified\n%s\n"
+	recoveryTestsFmt     = "\n### Failing tests of the latest check\n%s\n"
+	recoveryNoContextFmt = "\nThe working context is unavailable: %v\n"
+	recoveryNoFilesFmt   = "\nThe modified files are unavailable: %v\n"
+)
+
+func (e *Engine) writeRecovery(ctx context.Context, id string, num int, handoff string, saved workflow.State) error {
+	note, err := e.store.CopyRecovery(id, num, handoff)
+	if err != nil {
+		return err
+	}
+	return e.store.AppendFile(note, []byte(e.recoverySummary(ctx, id, saved)), 0o600)
+}
+
+func (e *Engine) recoverySummary(ctx context.Context, id string, saved workflow.State) string {
+	var out base.TextBuffer
+	out.Add(recoveryHeading)
+	out.Addf(recoveryAttemptsFmt, saved.ImplementCalls, saved.RefineCalls, saved.WorkerFailures)
+	files, err := e.runFiles(ctx, id)
+	if err != nil {
+		out.Addf(recoveryNoFilesFmt, err)
+	}
+	if saved.Fast {
+		files = mergeSorted(files, e.fast.ChangedFiles(id, saved))
+	}
+	if len(files) > 0 {
+		out.Addf(recoveryFilesFmt, base.ClipBytes(strings.Join(files, "\n"), recoveryListBytes))
+	}
+	var tests []string
+	for _, test := range e.evidence.FailedTests(id) {
+		tests = append(tests, test.Package+" "+test.Name)
+	}
+	if len(tests) > 0 {
+		out.Addf(recoveryTestsFmt, base.ClipBytes(strings.Join(tests, "\n"), recoveryListBytes))
+	}
+	standing, err := e.store.WorkingContext(id, nil)
+	if err != nil {
+		out.Addf(recoveryNoContextFmt, err)
+	}
+	out.Add("\n" + standing + "\n")
+	return base.ClipBytes(out.String(), recoverySummaryBytes)
 }
 
 type controlParams struct {
@@ -1551,6 +1614,10 @@ var errImplementerStop = errors.New("implementer: stop")
 type ImplementWorker struct {
 	deps Deps
 	skipLedger
+	semantic       codegraphtools.Semantic
+	priorFailures  func(runID string) []projectcheck.TestID
+	recordMutation func(runID string, mutation toolloop.MutationResult) error
+	recentEvidence func(ctx context.Context, runID string) string
 }
 
 type skipLedger struct {
@@ -1617,13 +1684,13 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 	if strings.TrimSpace(string(cwdNote)) != cwd {
 		return adapter.ToolResult{}, errors.New(ErrRunDifferentDir2)
 	}
-	taskBytes, err := store.ReadFile(filepath.Join(run, "task.md"))
+	taskBytes, err := store.ReadFile(filepath.Join(run, workflow.TaskNote))
 	if err != nil {
 		return adapter.ToolResult{}, err
 	}
 	plan := NoPlanFile
-	if planBytes, err := store.ReadFile(filepath.Join(run, "03_plan", "output", "plan.md")); err == nil {
-		plan = string(planBytes)
+	if planBytes, err := store.ReadFile(store.ArtifactPath(params.RunID, workflow.StagePlan)); err == nil {
+		plan = w.briefPlan(ctx, params.RunID, string(planBytes), params.PlanStep)
 	}
 	prompt := ImplementerPrompt(string(taskBytes), plan, params.Prompt)
 	if advice := frontend.Scan(cwd).Guidance(string(taskBytes) + "\n" + params.Prompt); advice != "" {
@@ -1676,10 +1743,21 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 	)
 	pass := w.deps.rules.Begin(ctx, rulesID, cwd, in.said...)
 	checked := implement.NewProjectChecked(ctx, cwd)
+	if w.priorFailures != nil {
+		checked.AddFailedTests(w.priorFailures(params.RunID))
+	}
+	var mutated func(toolloop.MutationResult)
+	if w.recordMutation != nil && params.RunID != "" {
+		mutated = func(mutation toolloop.MutationResult) {
+			if err := w.recordMutation(params.RunID, mutation); err != nil {
+				feed.Add("mutation evidence not saved: " + err.Error())
+			}
+		}
+	}
 	try := func(candidate string) error {
 		feed = w.deps.Monitor.Start(specpkg.Implementer, candidate, onUpdate, notes...)
 		model = candidate
-		result, lastRunErr = implement.RunImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Deadline: params.deadline, Cwd: cwd, AddDirs: addDirs, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory, Tools: implementerTools(cwd, w.deps.Memory, w.deps.Config.Env), Rules: pass, Checked: checked, Review: rules.Review})
+		result, lastRunErr = implement.RunImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Deadline: params.deadline, Cwd: cwd, AddDirs: addDirs, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory, Tools: append(implementerTools(cwd, w.deps.Memory, w.deps.Config.Env), w.semanticTools(cwd, addDirs)...), Rules: pass, Checked: checked, Review: rules.Review, Mutated: mutated})
 		feed.Finish(implementFeedSummary(result, lastRunErr))
 		if lastRunErr != nil {
 			failures = append(failures, implementerFailure{model: candidate, err: lastRunErr.Error()})

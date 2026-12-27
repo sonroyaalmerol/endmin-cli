@@ -1,9 +1,12 @@
 package coding
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 func TestMarkdownVerdict(t *testing.T) {
@@ -24,5 +27,88 @@ func TestMarkdownVerdict(t *testing.T) {
 		if got != c.want || ok != (c.want != "") {
 			t.Errorf("markdownVerdict(%q) = %q, %v; want %q", c.text, got, ok, c.want)
 		}
+	}
+}
+
+func passReviewed(t *testing.T, e *Engine, run string, files ...string) {
+	t.Helper()
+	if err := e.reviewPass(t.Context(), run, "Implement the step", files, &adapter.ToolResult{}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAPassReviewShowsOnlyWhatChangedSinceTheApprovedOne(t *testing.T) {
+	e, marker, calls := verifying(t, spec.OutcomeApprove, spec.OutcomeApprove, spec.OutcomeApprove)
+	passReviewed(t, e, marker.ID, "README")
+	writeFile(t, e.host.Cwd(), "README", "x\ny\nz\n")
+	passReviewed(t, e, marker.ID, "README")
+	first, second := (*calls)[0].in.Diff, (*calls)[1].in.Diff
+	if !strings.Contains(first, "\n+y\n") {
+		t.Fatalf("first pass diff = %q, want the whole change since the run began", first)
+	}
+	if !strings.Contains(second, "\n+z\n") || strings.Contains(second, "\n+y\n") {
+		t.Fatalf("second pass diff = %q, want only the line added since the approved review", second)
+	}
+	handOff(t, e, doneHandoff)
+	if final := (*calls)[2].in.Diff; !strings.Contains(final, "\n+y\n+z\n") {
+		t.Fatalf("final review diff = %q, want the whole change of the run", final)
+	}
+}
+
+func TestAReviewThatAsksForChangesKeepsTheEarlierBaseline(t *testing.T) {
+	e, marker, calls := verifying(t, spec.OutcomeChanges, spec.OutcomeApprove)
+	passReviewed(t, e, marker.ID, "README")
+	writeFile(t, e.host.Cwd(), "README", "x\ny\nz\n")
+	passReviewed(t, e, marker.ID, "README")
+	if second := (*calls)[1].in.Diff; !strings.Contains(second, "\n+y\n+z\n") {
+		t.Fatalf("second pass diff = %q, want the unapproved lines still shown", second)
+	}
+}
+
+func TestAPassReviewIsToldOfCallersOutsideItsDiff(t *testing.T) {
+	e, marker, calls := verifying(t, spec.OutcomeApprove)
+	writeFile(t, e.host.Cwd(), "cache/use.go", "package cache\n\nfunc Use() int { return Get() }\n")
+	passReviewed(t, e, marker.ID, "cache/cache.go")
+	prompt := (*calls)[0].prompt
+	if !strings.Contains(prompt, "Callers outside the diff") || !strings.Contains(prompt, "cache/use.go:3") {
+		t.Fatalf("reviewer prompt = %q, want the caller of the changed function", prompt)
+	}
+}
+
+func callersTold(t *testing.T, count int) string {
+	t.Helper()
+	e, marker, calls := verifying(t, spec.OutcomeApprove)
+	source := "package cache\n"
+	for i := range count {
+		source += fmt.Sprintf("\nfunc Use%d() int { return Get() }\n", i)
+	}
+	writeFile(t, e.host.Cwd(), "cache/use.go", source)
+	passReviewed(t, e, marker.ID, "cache/cache.go")
+	return (*calls)[0].prompt
+}
+
+func TestAsManyCallersAsTheLimitAreAllNamed(t *testing.T) {
+	prompt := callersTold(t, passReviewCallerLimit)
+	if got := strings.Count(prompt, "cache/use.go:"); got != passReviewCallerLimit || strings.Contains(prompt, "more") {
+		t.Fatalf("named %d callers, want all %d and no notice of more: %q", got, passReviewCallerLimit, prompt)
+	}
+}
+
+func TestCallersPastTheLimitAreCounted(t *testing.T) {
+	prompt := callersTold(t, passReviewCallerLimit+1)
+	if got := strings.Count(prompt, "cache/use.go:"); got != passReviewCallerLimit || !strings.Contains(prompt, "and 1 more") {
+		t.Fatalf("named %d callers, want %d and one more counted: %q", got, passReviewCallerLimit, prompt)
+	}
+}
+
+func TestAPassReviewIsToldOfItsOwnUnplannedFiles(t *testing.T) {
+	e, marker, calls := verifying(t, spec.OutcomeApprove)
+	if _, err := e.store.WriteNote(marker.ID, unplannedNote, "README\nearlier.go\n"); err != nil {
+		t.Fatal(err)
+	}
+	passReviewed(t, e, marker.ID, "README")
+	_, listed, _ := strings.Cut((*calls)[0].prompt, "the plan does not name\n")
+	if listed != "README" {
+		t.Fatalf("unplanned files told to the reviewer = %q, want only the one under review", listed)
 	}
 }

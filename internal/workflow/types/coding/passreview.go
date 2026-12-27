@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,7 +10,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding/approved"
 )
+
+const passReviewCallerLimit = 40
 
 // reviewPass waits for the independent reviewer before returning control to
 // the orchestrator. Only a reviewer can clear a pending pass across resumes.
@@ -26,7 +31,7 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 	if err != nil {
 		return err
 	}
-	diff, err := e.filesDiff(ctx, unreviewed)
+	seen, diff, err := e.passDiff(ctx, run, unreviewed)
 	var verdict spec.Outcome
 	var report string
 	if err == nil {
@@ -40,7 +45,7 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 		if earlier == "" {
 			earlier = PassReviewNone
 		}
-		task := fmt.Sprintf(PassReviewTaskFmt, assignment, paths, earlier)
+		task := fmt.Sprintf(PassReviewTaskFmt, assignment, paths, earlier) + e.passContext(ctx, run, diff, unreviewed)
 		verdict, report, err = e.verify(ctx, run, task, VerifyInput{Pass: true, Handoff: e.passHandoff(*res), Diff: diff}, update)
 	}
 	if ctx.Err() != nil {
@@ -74,7 +79,46 @@ func (e *Engine) reviewPass(ctx context.Context, run, assignment string, changed
 			s.PassReviewFiles = slices.DeleteFunc(s.PassReviewFiles, func(file string) bool { return slices.Contains(unreviewed, file) })
 		}
 	})
+	if pending == "" {
+		saveErr = errors.Join(saveErr, seen.Keep(e.store, run))
+	}
 	return saveErr
+}
+
+func (e *Engine) passDiff(ctx context.Context, run string, files []string) (approved.Versions, string, error) {
+	now, err := approved.Read(e.host.Cwd(), files)
+	if err != nil {
+		return nil, "", err
+	}
+	since, unseen, err := now.Diff(e.store, run, files)
+	if err != nil {
+		return nil, "", err
+	}
+	diff, err := e.filesDiff(ctx, unseen)
+	if err != nil {
+		return nil, "", err
+	}
+	return now, since + diff, nil
+}
+
+func (e *Engine) passContext(ctx context.Context, run, diff string, files []string) string {
+	var out string
+	if graph, err := codegraph.Build(ctx, e.host.Cwd(), e.codeGraphOptions()); err == nil {
+		inDiff := diffFiles(diff)
+		callers := slices.DeleteFunc(graph.DiffImpact(diff).Decls, func(d codegraph.Decl) bool { return slices.Contains(inDiff, d.File) })
+		if len(callers) > 0 {
+			shown := codegraph.FormatDecls(callers[:min(len(callers), passReviewCallerLimit)])
+			if hidden := len(callers) - passReviewCallerLimit; hidden > 0 {
+				shown += fmt.Sprintf(PassReviewMoreFmt, hidden)
+			}
+			out += fmt.Sprintf(PassReviewCallersFmt, shown)
+		}
+	}
+	unplanned := slices.DeleteFunc(e.unplanned(run), func(file string) bool { return !slices.Contains(files, file) })
+	if len(unplanned) > 0 {
+		out += fmt.Sprintf(PassReviewUnplannedFmt, strings.Join(unplanned, "\n"))
+	}
+	return out
 }
 
 // retryMissedReview reviews again what the last review gave no verdict on, as

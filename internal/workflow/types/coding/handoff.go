@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
@@ -26,6 +27,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
 
 const (
@@ -311,7 +313,7 @@ func (e *Engine) judge(ctx context.Context, marker spec.Marker, saved workflow.S
 }
 
 func (e *Engine) taskText(id string) (string, error) {
-	data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), "task.md"))
+	data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), workflow.TaskNote))
 	if err != nil {
 		return "", err
 	}
@@ -319,14 +321,15 @@ func (e *Engine) taskText(id string) (string, error) {
 }
 
 func (e *Engine) reviseStage(marker spec.Marker, reason string) error {
-	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+	saved, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
 		st.Outcome = ""
 		st.Attempt++
 		st.Revises++
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
-	if _, err := e.store.AppendNote(marker.ID, workflow.OverridesNote, fmt.Sprintf(workflow.ReviseNoteFmt, workflow.Stages[marker.Stage].Label, reason)); err != nil {
+	if err := e.appendOverride(marker.ID, fmt.Sprintf(workflow.ReviseLabelFmt, workflow.Stages[marker.Stage].Label), saved.Attempt, reason); err != nil {
 		return err
 	}
 	e.host.SendUserMessage(e.reviseText(marker, reason), spec.SendOpts{})
@@ -465,6 +468,32 @@ func (e *Engine) Handover(context.Context) string {
 		break
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func (e *Engine) WorkingContext(steered []working.Correction) (string, error) {
+	marker, live := e.liveMarker()
+	if !live {
+		return "", nil
+	}
+	return e.store.WorkingContext(marker.ID, steered)
+}
+
+func (e *Engine) StageAttempt() int {
+	marker, live := e.liveMarker()
+	if !live {
+		return 0
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil {
+		return 0
+	}
+	return saved.Attempt
+}
+
+func (e *Engine) appendOverride(id, label string, attempt int, text string) error {
+	note := working.Correction{At: time.Now(), Label: label, Attempt: attempt, Text: text}.Note()
+	_, err := e.store.AppendNote(id, workflow.OverridesNote, note)
+	return err
 }
 
 const TaskName = "coding_task"

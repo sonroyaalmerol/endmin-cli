@@ -134,7 +134,8 @@ type Engine struct {
 	// implementer.
 	browser *browser.Browser
 	// studio is the primary model's design tool; an implementer has its own.
-	studio *design.Studio
+	studio   *design.Studio
+	semantic codegraphtools.Semantic
 	// look is whether the primary model has looked at the UI the implementer
 	// changed.
 	look *frontend.Look
@@ -193,6 +194,7 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 	}
 	e := &Engine{
 		host:     host,
+		semantic: newSemantic(cfg.Env, cfg.Watch, asker(host)),
 		browser:  web,
 		studio:   design.New(design.Deps{Root: projectRoot(host), Renderer: web, Watch: cfg.Watch, Teach: true}),
 		look:     look,
@@ -225,6 +227,10 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 			return host.Select(ctx, title, options)
 		},
 	})
+	e.impl.semantic = e.semantic
+	e.impl.priorFailures = e.evidence.FailedTests
+	e.impl.recordMutation = e.evidence.RecordMutation
+	e.impl.recentEvidence = e.evidence.ReviewEvidenceFor
 	e.fast = fastbreaker.New(fastbreaker.Config{
 		Store:       deps.Store,
 		AgentDir:    agentDir,
@@ -247,6 +253,9 @@ func New(host spec.Host, runner adapter.Runner, doer llm.Doer, cfg Config) *Engi
 		Control:      fastBreakerControl,
 		Allowed:      fastBreakerAllowed,
 		StageName:    stageName,
+		GraphOptions: e.codeGraphOptions,
+		FailedChecks: e.evidence.NewFailures,
+		Findings:     func(st workflow.State) int { return len(st.Trails[trailFindings]) },
 	})
 	return e
 }
@@ -344,6 +353,8 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return adapter.ToolResult{Text: text}, err
 	case ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact:
 		return e.codeTool(ctx, tool, params)
+	case ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename:
+		return e.semanticTool(ctx, tool, params)
 	case ToolDiscoverWorkerName:
 		var p DiscoverParams
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -702,9 +713,9 @@ func ToolSets(desc adapter.Description) (all, active []string) {
 	return all, active
 }
 
-var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, memorytool.HandoffName, ToolWorkflowCheck, ToolWorkflowEvidence, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
+var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, memorytool.HandoffName, ToolWorkflowCheck, ToolWorkflowEvidence, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
 
-var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", memorytool.HandoffName, "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName}
+var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", memorytool.HandoffName, "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolCodeReferences, ToolCodeImplementations, ToolCodeDiagnostics, ToolCodeRename, ToolDiscoverWorkerName}
 
 func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
@@ -898,7 +909,7 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 		}
 		specs = append(specs, spec)
 	}
-	for _, spec := range codegraphtools.Specs() {
+	for _, spec := range append(codegraphtools.Specs(), codegraphtools.SemanticSpecs()...) {
 		spec.DefaultActive = inactive()
 		specs = append(specs, spec)
 	}
@@ -1381,20 +1392,25 @@ func checkPlanRun(_ context.Context, g gate, call access.Call) (string, map[stri
 }
 
 func checkWrite(_ context.Context, g gate, call access.Call) (string, map[string]any) {
-	target := ""
+	targets := toolloop.InputEditPaths(call.Input)
 	text, ok := call.Input["path"].(string)
 	if !ok {
 		text, ok = call.Input["file_path"].(string)
 	}
 	if ok {
-		target = workflow.ResolveInput(g.e.host.Cwd(), strings.TrimPrefix(text, "@"))
+		targets = append(targets, text)
 	}
-	if target != "" {
-		runDir := fspath.ResolveLenient(g.e.store.RunDir(g.marker.ID))
-		resolved := fspath.ResolveLenient(target)
-		if fspath.Within(runDir, resolved) && !fspath.Same(runDir, resolved) {
-			return "", nil
+	runDir := fspath.ResolveLenient(g.e.store.RunDir(g.marker.ID))
+	outsideRun := func(path string) bool {
+		target := workflow.ResolveInput(g.e.host.Cwd(), strings.TrimPrefix(path, "@"))
+		if target == "" {
+			return true
 		}
+		resolved := fspath.ResolveLenient(target)
+		return !fspath.Within(runDir, resolved) || fspath.Same(runDir, resolved)
 	}
-	return workflow.ErrExecuteDirectWrite, nil
+	if len(targets) == 0 || slices.ContainsFunc(targets, outsideRun) {
+		return workflow.ErrExecuteDirectWrite, nil
+	}
+	return "", nil
 }
