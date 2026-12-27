@@ -8,7 +8,6 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"hash/maphash"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -17,7 +16,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -1314,7 +1312,6 @@ func splitDiffGitPaths(rest string) (string, string, bool) {
 var projectCheckDescription = prompt.New("toolloop/project_check", `Run a native project check. Use kind list for detected targets. Set runner to disambiguate mixed projects. Missing runners use the host installer when available. Use kind prepare with a runner to request it without running project code. For test, run filters names with go, cargo, pytest or node. Omit run for a full suite. Go also accepts packages, race, vet and read-only fmt. Use the shell for unsupported flags and benchmarks.`)
 
 func projectCheckTool(w workspace) Tool {
-	last := &checkMemo{}
 	return Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        ProjectCheckToolName,
@@ -1350,13 +1347,6 @@ func projectCheckTool(w workspace) Tool {
 				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxCheckTimeout)
 			}
 			command := strings.Join(argv, " ")
-			print := ""
-			if args.Kind != "test" && (argv[0] == "go" || argv[0] == "gofmt") {
-				print = goSourcePrint(w.root)
-				if report, ok := last.same(command, print); ok {
-					return report + goCheckSame, nil
-				}
-			}
 			result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxCaptureBytes)
 			if err != nil {
 				if argv[0] == projectcheck.GolangciLint && errors.Is(err, exec.ErrNotFound) {
@@ -1370,73 +1360,9 @@ func projectCheckTool(w workspace) Tool {
 			if args.Kind == "test" && result.Dropped {
 				return command + ": incomplete test output, narrow the selection\n" + commandReport(result), nil
 			}
-			report := checkReport(command, result)
-			if print != "" {
-				last.keep(command, print, report)
-			}
-			return report, nil
+			return checkReport(command, result), nil
 		},
 	}
-}
-
-// goCheckSame follows a report that a check gave before on the same sources.
-const goCheckSame = "\n(No Go source changed since this check last ran, so this is its result from then. Change something before running it again.)"
-
-// checkMemo keeps the last report of each check with the sources it ran on.
-type checkMemo struct {
-	mu      sync.Mutex
-	reports map[string][2]string
-}
-
-func (m *checkMemo) same(command, print string) (string, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	kept, ok := m.reports[command]
-	return kept[1], ok && kept[0] == print
-}
-
-func (m *checkMemo) keep(command, print, report string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.reports == nil {
-		m.reports = map[string][2]string{}
-	}
-	m.reports[command] = [2]string{print, report}
-}
-
-var printSeed = maphash.MakeSeed()
-
-// goSourcePrint stands for the Go sources under root by their names, sizes and
-// times, or is empty when they cannot be read.
-func goSourcePrint(root string) string {
-	var sum uint64
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		name := entry.Name()
-		if entry.IsDir() {
-			if path != root && (strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "testdata") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		switch filepath.Ext(name) {
-		case ".go", ".mod", ".sum", ".work", ".s", ".c", ".h":
-		default:
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		sum = (sum*1099511628211 ^ maphash.String(printSeed, path)) + uint64(info.Size())*31 + uint64(info.ModTime().UnixNano())
-		return nil
-	})
-	if err != nil {
-		return ""
-	}
-	return strconv.FormatUint(sum, 16)
 }
 
 func NoTestRan(stdout string) bool {

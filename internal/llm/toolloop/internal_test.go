@@ -1291,38 +1291,37 @@ func TestReadFileTakesALineRange(t *testing.T) {
 	}
 }
 
-// A check run again on the same sources gives its earlier result and says so;
-// a changed source runs it anew.
-func TestGoCheckAgainOnTheSameSourcesSaysNothingChanged(t *testing.T) {
+func TestGoCheckFailsAfterItsEmbeddedFileIsRenamed(t *testing.T) {
 	root := t.TempDir()
-	write := func(name, text string) {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
+	page := filepath.Join(root, "page.html")
+	write := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("go.mod", "module example.com/m\n\ngo 1.22\n")
-	write("a.go", "package m\n")
+	write(filepath.Join(root, "go.mod"), "module example.com/m\n\ngo 1.22\n")
+	write(filepath.Join(root, "a.go"), "package m\n\nimport _ \"embed\"\n\n//go:embed page.html\nvar Page string\n")
+	write(page, "<p>hello</p>\n")
 	ws, err := newWorkspace(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tool := projectCheckTool(ws)
-	run := func() string {
-		out, err := tool.Run(t.Context(), json.RawMessage(`{"kind":"vet"}`))
+	build := func() string {
+		out, err := tool.Run(t.Context(), json.RawMessage(`{"kind":"build"}`))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return out
 	}
-	if first := run(); strings.Contains(first, goCheckSame) {
-		t.Fatalf("the first run was kept: %q", first)
+	if out := build(); !strings.HasSuffix(out, ": pass") {
+		t.Fatalf("build with the embedded file present = %q, want a pass", out)
 	}
-	if again := run(); !strings.Contains(again, goCheckSame) {
-		t.Fatalf("the same check on the same sources ran again: %q", again)
+	if err := os.Rename(page, filepath.Join(root, "renamed.html")); err != nil {
+		t.Fatal(err)
 	}
-	write("a.go", "package m\n\nvar X = 1\n")
-	if changed := run(); strings.Contains(changed, goCheckSame) {
-		t.Fatalf("a changed source gave the kept result: %q", changed)
+	if out := build(); !strings.Contains(out, ": fail") || !strings.Contains(out, filepath.Base(page)) {
+		t.Fatalf("build after the embedded file was renamed = %q, want a failure naming the missing file", out)
 	}
 }
 
