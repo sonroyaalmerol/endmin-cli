@@ -1646,7 +1646,7 @@ func TestReviewerCanReadBothFilesNamedInItsPrompt(t *testing.T) {
 		t.Fatal("review did not finish reading both inputs")
 	}
 	messages := fmt.Sprint(e.llmRequests[2]["messages"])
-	for _, want := range []string{"unsaved review handoff", "unique review change"} {
+	for _, want := range []string{"unsaved review handoff", "unique review change", "positive control", "edits after verification"} {
 		if !strings.Contains(messages, want) {
 			t.Errorf("reviewer did not receive %q", want)
 		}

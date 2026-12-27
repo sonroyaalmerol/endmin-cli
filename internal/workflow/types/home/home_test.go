@@ -19,6 +19,15 @@ var workflows = []adapter.Type{
 	{Name: "ops", Title: "Ops", Description: "Operating live systems."},
 }
 
+func TestHomeReviewsCheckTheClaimAndTheEvidence(t *testing.T) {
+	text := Type(workflows).Prompt.String()
+	for _, want := range []string{"passing control", "which revision", "reproduced failures from predictions"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing review guidance about %q", want)
+		}
+	}
+}
+
 func TestThePromptNamesEachWorkflow(t *testing.T) {
 	text := Type(workflows).Prompt.String()
 	for _, want := range []string{"- coding (Coding): Changes to software. Entries: research, when facts are missing; design, when an approach must be chosen.", "- ops (Ops): Operating live systems.", "`workflow_start`"} {
