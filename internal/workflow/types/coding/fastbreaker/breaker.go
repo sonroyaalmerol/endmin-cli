@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
 
 const (
@@ -34,7 +35,7 @@ const (
 
 	fastBaselineName     = "fast-baseline.json"
 	fastWindowsName      = "fast-windows.json"
-	fastStopName         = "fast-stop.md"
+	fastStopName         = workflow.FastStopNote
 	fastExcerptBytes     = 1500
 	fastBriefBytes       = 1200
 	fastReportBodyBytes  = 9000
@@ -78,6 +79,7 @@ type FastBreakerData struct {
 	Target       string `json:"target,omitempty"`
 	AutoTuned    bool   `json:"autoTuned,omitempty"`
 	TuneSamples  int    `json:"tuneSamples,omitempty"`
+	Scope
 }
 
 type fastBaseline struct {
@@ -151,6 +153,9 @@ type Config struct {
 	Control      func(tool string) bool
 	Allowed      func(tool string) bool
 	StageName    func(stage int) string
+	GraphOptions func() codegraph.Options
+	FailedChecks func(id string) int
+	Findings     func(st workflow.State) int
 }
 
 type Breaker struct {
@@ -179,10 +184,10 @@ func (b *Breaker) OnUsage(ctx context.Context, marker spec.Marker, ev adapter.Us
 	if err != nil || !current.Fast || current.FastTripped {
 		return
 	}
-	b.step(ctx, marker, b.breakerConfig(current), fastSample{prompt: prompt, completion: completion, window: ev.ContextWindow, context: true}, false)
+	b.step(ctx, marker, b.breakerConfig(current), b.observe(marker.ID, current), fastSample{prompt: prompt, completion: completion, window: ev.ContextWindow, context: true}, false)
 }
 
-func (b *Breaker) step(ctx context.Context, marker spec.Marker, cfg spec.FastBreaker, sample fastSample, steer bool) fastStep {
+func (b *Breaker) step(ctx context.Context, marker spec.Marker, cfg spec.FastBreaker, scope Scope, sample fastSample, steer bool) fastStep {
 	var out fastStep
 	st, err := b.cfg.Store.UpdateState(marker.ID, func(st *workflow.State) {
 		if !st.Fast {
@@ -207,8 +212,8 @@ func (b *Breaker) step(ctx context.Context, marker spec.Marker, cfg spec.FastBre
 		if sample.window > 0 {
 			st.FastWindow = sample.window
 		}
-		level, reason := workflow.FastPressure(*st, cfg, st.FastWindow)
-		details := b.details(marker, *st, cfg, level.String(), reason)
+		level, reason := pressure(*st, cfg, scope)
+		details := b.details(marker, *st, cfg, scope, level.String(), reason)
 		switch level {
 		case workflow.FastRed:
 			previous := st.FastReason
@@ -287,10 +292,10 @@ func (b *Breaker) Complete(marker spec.Marker, st workflow.State, outcome workfl
 		b.recordHistory(marker.ID, workflow.FastOutcomeBlocked, st)
 	}
 	reason := fmt.Sprintf("handoff accepted (%s)", outcome)
-	b.cfg.Emit(EventFastBreaker, b.details(marker, st, b.breakerConfig(st), "complete", reason))
+	b.cfg.Emit(EventFastBreaker, b.details(marker, st, b.breakerConfig(st), b.observe(marker.ID, st), "complete", reason))
 }
 
-func (b *Breaker) details(marker spec.Marker, st workflow.State, cfg spec.FastBreaker, level, reason string) FastBreakerData {
+func (b *Breaker) details(marker spec.Marker, st workflow.State, cfg spec.FastBreaker, scope Scope, level, reason string) FastBreakerData {
 	yellowTokens, redTokens := workflow.FastThresholds(cfg, st.FastWindow)
 	return FastBreakerData{
 		Stage:        b.cfg.StageName(marker.Stage),
@@ -306,6 +311,7 @@ func (b *Breaker) details(marker spec.Marker, st workflow.State, cfg spec.FastBr
 		RedTurns:     cfg.RedTurns,
 		AutoTuned:    st.FastTuneSamples > 0,
 		TuneSamples:  st.FastTuneSamples,
+		Scope:        scope,
 	}
 }
 
@@ -415,7 +421,7 @@ func (b *Breaker) Block(ctx context.Context, marker spec.Marker, tool string, in
 	if b.cfg.Allowed(tool) {
 		return nil
 	}
-	return b.step(ctx, marker, cfg, fastSample{turn: true}, true).block
+	return b.step(ctx, marker, cfg, b.observe(marker.ID, current), fastSample{turn: true}, true).block
 }
 
 func (b *Breaker) ReturnLabel(st workflow.State) string {
@@ -775,6 +781,9 @@ func fastTouchedPaths(cwd string, input map[string]any) []string {
 			add(value)
 		}
 	}
+	for _, path := range toolloop.InputEditPaths(input) {
+		add(path)
+	}
 	switch paths := input["paths"].(type) {
 	case []string:
 		for _, path := range paths {
@@ -849,7 +858,8 @@ func (b *Breaker) WriteStopReport(ctx context.Context, marker spec.Marker, st wo
 
 func (b *Breaker) stopSection(ctx context.Context, marker spec.Marker, st workflow.State, target int, brief string, agent bool, number int) string {
 	cfg := b.breakerConfig(st)
-	level, _ := workflow.FastPressure(st, cfg, st.FastWindow)
+	scope := b.observe(marker.ID, st)
+	level, _ := pressure(st, cfg, scope)
 	yellowTokens, redTokens := workflow.FastThresholds(cfg, st.FastWindow)
 	var out base.TextBuffer
 	out.Addf("# Fast stop %d\n\n## What happened\n", number)
@@ -870,6 +880,8 @@ func (b *Breaker) stopSection(ctx context.Context, marker spec.Marker, st workfl
 		out.Add("- Known context window: unknown\n")
 	}
 	out.Addf("- Counters: context %d tokens, %d tool turns, %d tokens spent\n", st.FastContext, st.FastTurns, st.FastTokens)
+	out.Addf("- Scope: %d changed files, %d affected packages, %d affected callers\n", scope.ChangedFiles, scope.AffectedPackages, scope.AffectedCallers)
+	out.Addf("- Setbacks: %d new check failures, %d failed worker passes, %d reviews with findings\n", scope.FailedChecks, scope.WorkerFailures, scope.ReviewFindings)
 	yellow := fmt.Sprintf("context %d tokens", yellowTokens)
 	if cfg.YellowTurns > 0 {
 		yellow += fmt.Sprintf(", %d turns", cfg.YellowTurns)

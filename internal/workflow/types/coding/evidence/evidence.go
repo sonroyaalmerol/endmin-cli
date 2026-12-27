@@ -19,7 +19,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -52,9 +54,13 @@ const (
 	ErrEvidenceDeviations = "new failures not addressed in Deviations"
 	ErrEvidenceOverride   = "the detected checks could not be read; fix .endmin/checks.json"
 
-	evidenceKindCheck     = "check"
+	evidenceKindCheck     = workflow.EvidenceCheck
 	evidenceKindBaseline  = "baseline"
-	evidenceDirRel        = "evidence"
+	evidenceKindMutation  = "mutation"
+	mutationSnippetCap    = 512
+	evidenceRecordExt     = ".json"
+	reviewMutationCap     = 8
+	evidenceDirRel        = workflow.EvidenceDir
 	evidenceApprovalName  = "approval.json"
 	evidenceJSONCap       = 256 << 10
 	evidenceSummaryCap    = 4 << 10
@@ -123,6 +129,7 @@ type evidenceRecord struct {
 	Report     *checks.Report             `json:"report,omitempty"`
 	Delta      *checks.Delta              `json:"delta,omitempty"`
 	Coverage   *checks.DiffCoverageResult `json:"coverage,omitempty"`
+	Mutation   *toolloop.MutationResult   `json:"mutation,omitempty"`
 }
 
 type Config struct {
@@ -214,13 +221,44 @@ func (r *Recorder) writeEvidence(marker spec.Marker, rec evidenceRecord, summary
 			return rec, err
 		}
 	}
-	if err := r.cfg.Store.WriteFile(filepath.Join(dir, name+".json"), data, 0o600); err != nil {
+	if err := r.cfg.Store.WriteFile(filepath.Join(dir, name+evidenceRecordExt), data, 0o600); err != nil {
 		return rec, err
 	}
 	if err := r.cfg.Store.WriteFile(filepath.Join(dir, name+".md"), []byte(clipText(summary, evidenceSummaryCap)), 0o600); err != nil {
 		return rec, err
 	}
 	return rec, nil
+}
+
+func (r *Recorder) RecordMutation(runID string, mutation toolloop.MutationResult) error {
+	mutation.Old = clipText(mutation.Old, mutationSnippetCap)
+	mutation.New = clipText(mutation.New, mutationSnippetCap)
+	rec := evidenceRecord{ID: fmt.Sprintf("ev-%d", r.nextEvidenceSeq(runID)), Kind: evidenceKindMutation, Stage: r.cfg.StageName(workflow.StageExecute), Mutation: &mutation}
+	_, err := r.writeEvidence(spec.Marker{ID: runID}, rec, "# "+rec.ID+" "+rec.Kind+"\n- stage: "+rec.Stage+"\n"+describeMutation(mutation))
+	return err
+}
+
+func describeMutation(m toolloop.MutationResult) string {
+	return fmt.Sprintf("- %s with %q changed to %q by %s: baseline %s, with break %s, %s, final rerun %s", m.Path, m.Old, m.New, m.Test, m.Baseline, m.Mutated, m.Restoration, m.Final)
+}
+
+func (r *Recorder) mutationEvidence(runID string) (dirty, proofs []string) {
+	for _, record := range r.recordsOfKind(runID, evidenceKindMutation) {
+		switch {
+		case record.Mutation == nil:
+		case record.Mutation.Restoration == toolloop.RestorationFailed:
+			dirty = append(dirty, "DIRTY WORKTREE: break_check did not restore "+record.Mutation.Path+", check that it no longer holds the break", describeMutation(*record.Mutation))
+		default:
+			proofs = append(proofs, describeMutation(*record.Mutation))
+		}
+	}
+	if more := len(proofs) - reviewMutationCap; more > 0 {
+		proofs = append([]string{fmt.Sprintf("- and %d earlier", more)}, proofs[more:]...)
+	}
+	if len(proofs) > 0 {
+		proofs = append([]string{"Mutation checks:"}, proofs...)
+	}
+	return dirty, proofs
 }
 
 func evidenceSeqOf(id string) int {
@@ -405,7 +443,7 @@ func (r *Recorder) readBaseline(id, head, commandKey string) (checks.Report, boo
 	found := false
 	for _, entry := range entries {
 		name := entry.Name()
-		if !strings.HasSuffix(name, "-"+evidenceKindBaseline+".json") {
+		if !strings.HasSuffix(name, "-"+evidenceKindBaseline+evidenceRecordExt) {
 			continue
 		}
 		data, err := r.cfg.Store.ReadFile(filepath.Join(dir, name))
@@ -677,7 +715,7 @@ func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Del
 	}
 	for _, result := range report.Results {
 		for _, test := range result.Tests {
-			if test.Action == "fail" {
+			if test.Action == projectcheck.ActionFail {
 				lines = append(lines, "- fail "+result.Name+"/"+test.Name)
 			}
 		}
@@ -692,7 +730,7 @@ func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Del
 		if result.Error != "" {
 			lines = append(lines, "- error "+result.Name+" "+result.Error)
 		}
-		if !result.Passed && result.Error == "" && len(result.Diags) == 0 && !slices.ContainsFunc(result.Tests, func(test checks.TestResult) bool { return test.Action == "fail" }) {
+		if !result.Passed && result.Error == "" && len(result.Diags) == 0 && !slices.ContainsFunc(result.Tests, func(test checks.TestResult) bool { return test.Action == projectcheck.ActionFail }) {
 			if output := failureOutput(result); output != "" {
 				lines = append(lines, "- output "+result.Name+"\n"+output)
 			}
@@ -787,7 +825,7 @@ func (r *Recorder) WorkflowEvidence(ctx context.Context, raw json.RawMessage) (a
 		return adapter.ToolResult{}, err
 	}
 	text := string(summary)
-	if data, err := r.cfg.Store.ReadFile(filepath.Join(dir, match+".json")); err == nil {
+	if data, err := r.cfg.Store.ReadFile(filepath.Join(dir, match+evidenceRecordExt)); err == nil {
 		text += "\n\n" + clipText(string(data), evidenceReadCap)
 	}
 	return adapter.ToolResult{Text: text}, nil
@@ -879,10 +917,8 @@ func (r *Recorder) ReviewEvidenceFor(ctx context.Context, runID string) string {
 			lines = appendCoverageDecls(lines, record.Coverage.UncoveredDecls)
 		}
 	}
-	if len(lines) == 0 {
-		return ""
-	}
-	return strings.Join(lines, "\n")
+	dirty, proofs := r.mutationEvidence(runID)
+	return strings.Join(slices.Concat(dirty, lines, proofs), "\n")
 }
 
 func appendEvidenceDecls(lines []string, title string, decls []codegraph.Decl, limit int) []string {
@@ -1019,6 +1055,12 @@ func missingChecks(have, wanted []string) []string {
 }
 
 func (r *Recorder) checkRecords(runID, tree, scope string) []evidenceRecord {
+	return slices.DeleteFunc(r.recordsOfKind(runID, evidenceKindCheck), func(record evidenceRecord) bool {
+		return record.Scope != scope || record.Tree != tree
+	})
+}
+
+func (r *Recorder) recordsOfKind(runID, kind string) []evidenceRecord {
 	dir := r.evidenceDir(runID)
 	entries, err := r.cfg.Store.ReadDir(dir)
 	if err != nil {
@@ -1027,7 +1069,7 @@ func (r *Recorder) checkRecords(runID, tree, scope string) []evidenceRecord {
 	var out []evidenceRecord
 	for _, entry := range entries {
 		name := entry.Name()
-		if !strings.HasSuffix(name, "-"+evidenceKindCheck+".json") {
+		if !strings.HasSuffix(name, "-"+kind+evidenceRecordExt) {
 			continue
 		}
 		data, err := r.cfg.Store.ReadFile(filepath.Join(dir, name))
@@ -1038,7 +1080,7 @@ func (r *Recorder) checkRecords(runID, tree, scope string) []evidenceRecord {
 		if err := json.Unmarshal(data, &record); err != nil {
 			continue
 		}
-		if record.Kind != evidenceKindCheck || record.Scope != scope || record.Tree != tree {
+		if record.Kind != kind {
 			continue
 		}
 		out = append(out, record)
@@ -1063,6 +1105,30 @@ func (r *Recorder) LatestChecks(runID string) []adapter.Check {
 	return out
 }
 
+func (r *Recorder) FailedTests(runID string) []projectcheck.TestID {
+	record, ok := r.latestCheckRecord(runID)
+	if !ok || record.Report == nil {
+		return nil
+	}
+	var failed []projectcheck.TestID
+	for _, result := range record.Report.Results {
+		for _, test := range result.Tests {
+			if test.Action == projectcheck.ActionFail {
+				failed = append(failed, projectcheck.TestID{Package: test.Pkg, Name: test.Name})
+			}
+		}
+	}
+	return failed
+}
+
+func (r *Recorder) NewFailures(runID string) int {
+	record, ok := r.latestCheckRecord(runID)
+	if !ok || record.Delta == nil {
+		return 0
+	}
+	return len(record.Delta.New)
+}
+
 func checkCommand(result checks.Result) string {
 	if len(result.Argv) == 0 {
 		return result.Name
@@ -1071,36 +1137,11 @@ func checkCommand(result checks.Result) string {
 }
 
 func (r *Recorder) latestCheckRecord(runID string) (evidenceRecord, bool) {
-	dir := r.evidenceDir(runID)
-	entries, err := r.cfg.Store.ReadDir(dir)
-	if err != nil {
+	records := r.recordsOfKind(runID, evidenceKindCheck)
+	if len(records) == 0 {
 		return evidenceRecord{}, false
 	}
-	var best evidenceRecord
-	bestSeq := -1
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, "-"+evidenceKindCheck+".json") {
-			continue
-		}
-		data, err := r.cfg.Store.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			continue
-		}
-		var record evidenceRecord
-		if err := json.Unmarshal(data, &record); err != nil {
-			continue
-		}
-		if record.Kind != evidenceKindCheck {
-			continue
-		}
-		seq := evidenceSeqOf(record.ID)
-		if seq > bestSeq {
-			best = record
-			bestSeq = seq
-		}
-	}
-	return best, bestSeq >= 0
+	return records[len(records)-1], true
 }
 
 func failureMentioned(body string, failure checks.Failure) bool {

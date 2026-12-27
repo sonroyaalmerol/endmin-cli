@@ -37,8 +37,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
+	codegraphtools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -94,6 +97,7 @@ type ImplementParams struct {
 	Prompt   string        `json:"prompt"`
 	RunID    string        `json:"runId,omitempty"`
 	Deadline time.Duration `json:"-"`
+	PlanStep string        `json:"-"`
 }
 
 type RefineParams struct {
@@ -123,6 +127,7 @@ type ImplementInput struct {
 	Tools    []toolloop.Tool
 	Rules    *codecheck.Tracker
 	Checked  *ProjectChecked
+	Mutated  func(toolloop.MutationResult)
 	Review   func(context.Context, *codecheck.Tracker) func(string) error
 }
 
@@ -273,9 +278,14 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 		Env:           cfg.Env,
 		ShellGuard:    cfg.ModelConfig().ShellGuardConfig().Mode,
 		ShellApproval: shellApproval(cfg.Ask),
+		CheckSelector: checks.Focus{Root: in.Cwd, Graph: codegraph.Options{Precise: cfg.ModelConfig().EvidenceConfig().Precise, Env: cfg.Env}, Failed: checked.failedTests}.Select,
 		Deadline:      cmp.Or(in.Deadline, implementerTimeout),
+		OnMutation:    in.Mutated,
 		OnEvent: func(event toolloop.LoopEvent) {
 			checked.observe(event)
+			if renames(event) {
+				edits++
+			}
 			if event.Kind == toolloop.LoopToolStart && (event.Name == toolloop.WriteToolName || event.Name == toolloop.EditToolName || event.Name == toolloop.EditFileToolName) {
 				edits++
 				own.Edited(event.Text)
@@ -336,6 +346,7 @@ func runLoopImplementer(ctx context.Context, cfg Config, client *llm.Client, ref
 type ProjectChecked struct {
 	mu             sync.Mutex
 	off            bool
+	root           string
 	pending        bool
 	ranCommand     bool
 	ranACP         bool
@@ -344,6 +355,7 @@ type ProjectChecked struct {
 	commands       map[string]bool
 	backgroundJobs int
 	backgroundCall map[string]string
+	failed         []projectcheck.TestID
 	baseline       *changes.Snapshot
 	snapshot       func() (*changes.Snapshot, error)
 	changedSince   func(changes.Snapshot) ([]string, error)
@@ -353,16 +365,18 @@ func NewProjectChecked(ctx context.Context, cwd string) *ProjectChecked {
 	if len(projectcheck.Detect(cwd)) == 0 {
 		return &ProjectChecked{off: true}
 	}
+	workspace := canonicalDir(cwd)
 	root, err := git.Open(cwd).Toplevel(ctx)
 	if err != nil {
-		return &ProjectChecked{}
+		return &ProjectChecked{root: workspace}
 	}
 	g := &ProjectChecked{
+		root:         workspace,
 		snapshot:     func() (*changes.Snapshot, error) { return workspaceSnapshot(ctx, root) },
 		changedSince: func(before changes.Snapshot) ([]string, error) { return changes.Since(ctx, root, before) },
 	}
 	if g.baseline, err = g.snapshot(); err != nil {
-		return &ProjectChecked{}
+		return &ProjectChecked{root: workspace}
 	}
 	return g
 }
@@ -397,6 +411,8 @@ func (g *ProjectChecked) observe(event toolloop.LoopEvent) {
 	switch {
 	case event.Kind == toolloop.LoopToolStart && (event.Name == toolloop.WriteToolName || event.Name == toolloop.EditToolName || event.Name == toolloop.EditFileToolName):
 		g.markEdited()
+	case renames(event):
+		g.markEdited()
 	case event.Kind == toolloop.LoopToolStart && event.Name == toolloop.RunScriptToolName:
 		g.startCommand(event.ID)
 		var input struct{ Write bool }
@@ -422,9 +438,45 @@ func (g *ProjectChecked) observe(event toolloop.LoopEvent) {
 	case event.Kind == toolloop.LoopToolStart && event.Name == toolloop.ProjectCheckToolName:
 		g.startCheck(event.ID)
 	case event.Kind == toolloop.LoopToolResult && event.Name == toolloop.ProjectCheckToolName:
-		first, _, _ := strings.Cut(event.Text, "\n")
-		g.finishCheck(event.ID, !event.Failed && strings.HasSuffix(strings.TrimSpace(first), ": pass") && !strings.HasPrefix(first, "gofmt "))
+		if event.Check != nil {
+			g.addFailed(event.Check.FailedTests)
+		}
+		g.finishCheck(event.ID, !event.Failed && g.verifies(event.ID, event.Check))
 	}
+}
+
+func renames(event toolloop.LoopEvent) bool {
+	return event.Kind == toolloop.LoopToolStart && event.Name == codegraphtools.CodeRenameTool && codegraphtools.AppliesRename(event.Text)
+}
+
+func (g *ProjectChecked) AddFailedTests(tests []projectcheck.TestID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.addFailed(tests)
+}
+
+func (g *ProjectChecked) addFailed(tests []projectcheck.TestID) {
+	for _, test := range tests {
+		if len(g.failed) < projectcheck.MaxCheckEntries && !slices.Contains(g.failed, test) {
+			g.failed = append(g.failed, test)
+		}
+	}
+}
+
+func (g *ProjectChecked) failedTests() []projectcheck.TestID {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.failed)
+}
+
+func (g *ProjectChecked) verifies(id string, check *projectcheck.Result) bool {
+	generation, started := g.checkEdits[id]
+	if !started || check == nil {
+		return false
+	}
+	stamped := *check
+	stamped.Generation = generation
+	return stamped.Verifies(g.root, g.edits)
 }
 
 func (g *ProjectChecked) startCommand(id string) {

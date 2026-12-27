@@ -1,14 +1,18 @@
 package evidence
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
@@ -75,6 +79,64 @@ func TestFailureOutputPrefersStderrThenStdoutThenTheError(t *testing.T) {
 		if got := failureOutput(tc.result); got != tc.want {
 			t.Fatalf("%s: failureOutput = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestFailedTestsAreTheFailuresOfTheNewestCheckRecord(t *testing.T) {
+	store := workflow.New(t.TempDir(), fstest.MapFS{})
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	r := New(Config{Store: store})
+	record := evidenceRecord{ID: "ev-1", Kind: evidenceKindCheck, Report: &checks.Report{Results: []checks.Result{{Tests: []checks.TestResult{
+		{Pkg: "m/a", Name: "TestGood", Action: "pass"},
+		{Pkg: "m/a", Name: "TestBad", Action: "fail"},
+	}}}}}
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteFile(filepath.Join(r.evidenceDir("run-1"), "001-check.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := []projectcheck.TestID{{Package: "m/a", Name: "TestBad"}}
+	if got := r.FailedTests("run-1"); !slices.Equal(got, want) {
+		t.Errorf("FailedTests = %v, want %v, the only test that failed", got, want)
+	}
+}
+
+func TestReviewEvidenceLeadsWithAFailedRestorationPastTheCap(t *testing.T) {
+	store := workflow.New(t.TempDir(), fstest.MapFS{})
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	cwd := t.TempDir()
+	r := New(Config{
+		Store:       store,
+		StageName:   func(int) string { return "execute" },
+		RunCwd:      func(string) (string, error) { return cwd, nil },
+		PendingDiff: func(context.Context, string) (string, error) { return "", nil },
+	})
+	dirty := toolloop.MutationResult{Path: "dirty.go", Restoration: toolloop.RestorationFailed}
+	if err := r.RecordMutation("run-1", dirty); err != nil {
+		t.Fatal(err)
+	}
+	for i := range reviewMutationCap + 2 {
+		proof := toolloop.MutationResult{Path: fmt.Sprintf("clean%d.go", i), Restoration: toolloop.RestorationDone}
+		if err := r.RecordMutation("run-1", proof); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := r.ReviewEvidenceFor(t.Context(), "run-1")
+	if !strings.HasPrefix(got, "DIRTY WORKTREE: break_check did not restore dirty.go") {
+		t.Errorf("review evidence = %q, want the failed restoration first however many proofs follow", got)
+	}
+	if !strings.Contains(got, "- and 2 earlier") || strings.Contains(got, "clean1.go") || !strings.Contains(got, "clean2.go") {
+		t.Errorf("review evidence = %q, want only the newest %d proofs and a count of the rest", got, reviewMutationCap)
 	}
 }
 
