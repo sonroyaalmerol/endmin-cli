@@ -6,7 +6,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 )
 
 // System is what decides between the two scopes; there are no others.

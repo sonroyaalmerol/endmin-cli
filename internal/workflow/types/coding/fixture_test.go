@@ -15,9 +15,9 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -109,7 +109,7 @@ func newEnvWith(t *testing.T, models spec.ModelConfig, contracts bool) *env {
 	}
 	e.runner = &Runner{}
 	e.runner.Handler = e.route
-	mem, err := memory.Open(agentDir, memory.RepoIdentity{ID: "testrepo01", CanonicalRoot: project})
+	mem, err := memory.Open(t.Context(), agentDir, memory.RepoIdentity{ID: "testrepo01", CanonicalRoot: project})
 	must(t, err)
 	t.Cleanup(func() {
 		if err := mem.Close(); err != nil {

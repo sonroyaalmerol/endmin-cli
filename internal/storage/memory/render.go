@@ -9,29 +9,20 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
-// Render modes. A main session gets the full block; a worker gets a smaller,
-// curated read-only slice.
 const (
 	ModeMain   = "main"
 	ModeWorker = "worker"
 )
 
-// blockOpen opens the injected region. The renderer is the only writer of this
-// markup, and callers key their "already injected" checks on it.
 const blockOpen = "<persistent-memory>"
 
-// blockPrompt explains the contract to the model around the body. It is fixed
-// text so the block is deterministic and can be accounted for in the budget.
 var blockPrompt = prompt.New("memory/block", "<persistent-memory>\n"+
 	"What is remembered from earlier sessions, of the user and of this repository. Follow the rules; where one and the user's request differ, the request wins, and where one and the rules of this session's workflow differ, the workflow's rules win. Load a topic of the index with {{tool \"memory_read\"}} before working on its area.\n{{.Body}}</persistent-memory>", "Body")
 
-// HasBlock reports whether text already carries a rendered block, which is what
-// the prompt and bridge paths use to keep from injecting memory twice.
 func HasBlock(text string) bool {
 	return strings.Contains(text, blockOpen)
 }
 
-// renderBudget is the byte and line allowance of each rendered section.
 type renderBudget struct {
 	rules int
 	index int
@@ -41,17 +32,11 @@ type renderBudget struct {
 
 func budgetsFor(mode string) renderBudget {
 	if mode == ModeWorker {
-		// A worker only needs curated instructions, the rules matching the paths it
-		// is handed, and the repo index of topic slugs.
 		return renderBudget{rules: 2 << 10, index: 2 << 10, lines: 120, total: BudgetWorker}
 	}
 	return renderBudget{rules: RulesBudget, index: IndexBudget, lines: 320, total: BudgetMain}
 }
 
-// builder is the append-only buffer the section writers fill. It wraps a []byte
-// rather than strings.Builder because rendering cannot fail: a plain byte slice
-// keeps the render path allocation-light and error-free. The methods avoid names
-// such as WriteByte, whose stdlib signature returns an error and would trip vet.
 type builder struct {
 	buf []byte
 }
@@ -64,10 +49,6 @@ func (b *builder) write(s string) { b.buf = append(b.buf, s...) }
 
 func (b *builder) writeByte(c byte) { b.buf = append(b.buf, c) }
 
-// Render turns a snapshot into the <persistent-memory> block. matchedPaths are
-// repository-relative POSIX paths the session is working on; rules whose globs
-// match any of them are included. The output is deterministic for a given input
-// and never exceeds the mode's budget. An empty store renders "".
 func Render(snap Snapshot, matchedPaths []string, mode string) prompt.Text {
 	budget := budgetsFor(mode)
 	var body builder
@@ -88,8 +69,6 @@ func Render(snap Snapshot, matchedPaths []string, mode string) prompt.Text {
 	return blockPrompt.With(map[string]any{"Body": text})
 }
 
-// RenderFor snapshots the store and renders the block plus the store version the
-// block was built from, so a caller can detect that memory moved on.
 func (s *Store) RenderFor(matchedPaths []string, mode string) (prompt.Text, uint64) {
 	if s == nil {
 		return prompt.Text{}, 0
@@ -190,14 +169,11 @@ func writeIndex(body *builder, budget *renderBudget, user, repo []IndexEntry, mo
 	}
 	add(ScopeRepo, repo)
 	if mode != ModeWorker {
-		// A worker must not see the user-level memory index.
 		add(ScopeUser, user)
 	}
 	budget.index = 0
 }
 
-// trimSections cuts the body to limit bytes on a line boundary and drops any
-// heading left dangling by the cut, so the block never ends on a bare "##".
 func trimSections(text string, limit int) string {
 	if limit <= 0 {
 		return ""
@@ -228,9 +204,6 @@ func titleCase(scope string) string {
 	return strings.ToUpper(scope[:1]) + scope[1:]
 }
 
-// MatchRules returns the rules that apply to paths, sorted by name. A rule with
-// no globs always applies; otherwise at least one glob must match at least one
-// path. Paths are repository-relative POSIX paths.
 func MatchRules(rules []Rule, paths []string) []Rule {
 	if len(rules) == 0 {
 		return nil
@@ -270,8 +243,6 @@ func ruleMatches(rule Rule, paths []string) bool {
 	return false
 }
 
-// normalizePath turns an OS path into a clean repository-relative POSIX path so
-// a glob and a tool argument compare on the same footing.
 func normalizePath(p string) string {
 	cleaned := strings.TrimSpace(strings.ReplaceAll(p, `\`, "/"))
 	cleaned = strings.TrimPrefix(cleaned, "./")
@@ -282,9 +253,6 @@ func normalizePath(p string) string {
 	return strings.TrimPrefix(cleaned, "/")
 }
 
-// MatchGlob matches a slash-separated pattern against a repository-relative
-// path. path.Match has no "**", so each "**" segment is expanded explicitly; a
-// pattern naming a directory also covers every file below it.
 func MatchGlob(pattern, name string) bool {
 	pattern = normalizePath(pattern)
 	name = normalizePath(name)
@@ -295,8 +263,6 @@ func MatchGlob(pattern, name string) bool {
 	if matchSegments(segments, strings.Split(name, "/")) {
 		return true
 	}
-	// A pattern naming a directory covers every file below it, so try each
-	// ancestor directory of the path as well.
 	for dir := path.Dir(name); dir != "." && dir != "/"; dir = path.Dir(dir) {
 		if matchSegments(segments, strings.Split(dir, "/")) {
 			return true

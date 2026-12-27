@@ -1,6 +1,8 @@
 package memory
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 )
 
 func openStore(t *testing.T) (*Store, string) {
@@ -18,7 +22,7 @@ func openStore(t *testing.T) (*Store, string) {
 	if err != nil {
 		t.Fatalf("resolve repo: %v", err)
 	}
-	store, err := Open(agentDir, repo)
+	store, err := Open(t.Context(), agentDir, repo)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -53,33 +57,17 @@ func listFiles(t *testing.T, root string) []string {
 	return out
 }
 
-// TestStoreWritesOneFileOnly guards the HDD constraint: however much memory is
-// written, the agent directory gains exactly one file.
-func TestStoreWritesOneFileOnly(t *testing.T) {
+func TestStoreWritesOnlyUnderItsStorageDirectory(t *testing.T) {
 	store, agentDir := openStore(t)
-	for i := range 8 {
-		if err := store.SetTopic(ScopeRepo, Topic{Slug: fmt.Sprintf("topic-%d", i), Content: "note"}); err != nil {
-			t.Fatalf("set topic: %v", err)
-		}
-		if err := store.SetRule(ScopeRepo, Rule{Name: fmt.Sprintf("rule-%d", i), Content: "be careful"}); err != nil {
-			t.Fatalf("set rule: %v", err)
-		}
+	if err := store.SetTopic(ScopeRepo, Topic{Slug: "topic", Content: "note"}); err != nil {
+		t.Fatalf("set topic: %v", err)
 	}
-	if err := store.SetInstructions(ScopeUser, "prefer small diffs"); err != nil {
-		t.Fatalf("set instructions: %v", err)
-	}
-	files := listFiles(t, agentDir)
-	// The base log keeps one file per store plus its advisory lock; nothing else
-	// may appear, and in particular no per-topic or per-rule file.
-	for _, file := range files {
-		if file != DBName && file != DBName+".lock" {
-			t.Fatalf("unexpected file %q in the agent dir (files: %v)", file, files)
+	for _, file := range listFiles(t, agentDir) {
+		if !strings.HasPrefix(filepath.ToSlash(file), "storage/") {
+			t.Errorf("unexpected file %q in the agent directory, all memory belongs under storage", file)
 		}
 	}
-	if len(files) == 0 || files[0] != DBName {
-		t.Fatalf("agent dir files = %v, want %q first", files, DBName)
-	}
-	info, err := os.Stat(filepath.Join(agentDir, DBName))
+	info, err := os.Stat(store.Path())
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
@@ -88,8 +76,6 @@ func TestStoreWritesOneFileOnly(t *testing.T) {
 	}
 }
 
-// TestStoreRoundTrip covers the read/write contract the renderer and tools rely
-// on, including that a topic write also maintains its index line.
 func TestStoreRoundTrip(t *testing.T) {
 	store, _ := openStore(t)
 	if err := store.SetInstructions(ScopeUser, "always run gofmt"); err != nil {
@@ -139,7 +125,6 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 }
 
-// TestStoreRejectsBeyondCaps keeps the injected block bounded.
 func TestStoreRejectsBeyondCaps(t *testing.T) {
 	store, _ := openStore(t)
 	if err := store.SetInstructions(ScopeUser, strings.Repeat("x", MaxInstructionsBytes+1)); !errors.Is(err, ErrTooLarge) {
@@ -156,7 +141,6 @@ func TestStoreRejectsBeyondCaps(t *testing.T) {
 	if err := store.SetRule(ScopeUser, Rule{Name: "overflow", Content: "x"}); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("rule overflow error = %v, want ErrTooLarge", err)
 	}
-	// Replacing an existing rule at the limit must still work.
 	if err := store.SetRule(ScopeUser, Rule{Name: "r00", Content: "updated"}); err != nil {
 		t.Fatalf("replace rule at the cap: %v", err)
 	}
@@ -168,10 +152,41 @@ func TestStoreRejectsBeyondCaps(t *testing.T) {
 	if err := store.SetTopic(ScopeUser, Topic{Slug: "overflow", Content: "x"}); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("topic overflow error = %v, want ErrTooLarge", err)
 	}
+	if err := store.SetTopic(ScopeUser, Topic{Slug: "t00", Content: "updated"}); err != nil {
+		t.Fatalf("replace topic at the cap: %v", err)
+	}
 }
 
-// TestStoreScopesAreIsolated proves the user memory survives a repo write and a
-// repo clear.
+func TestOneTopicIsReadAndWrittenWithoutLoadingTheOthers(t *testing.T) {
+	store, _ := openStore(t)
+	for _, slug := range []string{"wanted", "unloadable"} {
+		if err := store.SetTopic(ScopeRepo, Topic{Slug: slug, Content: "note"}); err != nil {
+			t.Fatalf("set topic %s: %v", slug, err)
+		}
+	}
+	if err := store.update(func(tx *sql.Tx) error {
+		return store.exec(tx, `UPDATE memory_topics SET updated_at = 'never' WHERE slug = 'unloadable'`)
+	}); err != nil {
+		t.Fatalf("damage the other topic: %v", err)
+	}
+	if topic, found, err := store.Topic(ScopeRepo, "wanted"); err != nil || !found || topic.Content != "note" {
+		t.Errorf("topic = %q, %v, %v; want it read by its key alone", topic.Content, found, err)
+	}
+	if err := store.SetTopic(ScopeRepo, Topic{Slug: "wanted", Content: "updated"}); err != nil {
+		t.Errorf("set topic = %v, want the cap counted without loading topics", err)
+	}
+	if _, found, err := store.Topic(ScopeRepo, "absent"); err != nil || found {
+		t.Errorf("absent topic found = %v, %v; want it reported missing without an error", found, err)
+	}
+}
+
+func TestOpenRejectsANilContext(t *testing.T) {
+	var missing context.Context
+	if store, err := Open(missing, t.TempDir(), RepoIdentity{}); err == nil {
+		t.Errorf("open = %v, nil; want an error for a nil context", store)
+	}
+}
+
 func TestStoreScopesAreIsolated(t *testing.T) {
 	store, _ := openStore(t)
 	if err := store.SetInstructions(ScopeUser, "user note"); err != nil {
@@ -203,8 +218,6 @@ func TestStoreScopesAreIsolated(t *testing.T) {
 	}
 }
 
-// TestStoreVersionAdvances keeps the bridge reminder honest: every logical write
-// must move the version, and a reopen must see it.
 func TestStoreVersionAdvances(t *testing.T) {
 	store, agentDir := openStore(t)
 	start := store.Version()
@@ -215,7 +228,7 @@ func TestStoreVersionAdvances(t *testing.T) {
 	if afterWrite <= start {
 		t.Fatalf("version = %d after a write, want greater than %d", afterWrite, start)
 	}
-	reopened, err := Open(agentDir, store.Repo())
+	reopened, err := Open(t.Context(), agentDir, store.Repo())
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -229,8 +242,6 @@ func TestStoreVersionAdvances(t *testing.T) {
 	}
 }
 
-// TestStoreJournalKeepsNewestAndCountsRuns covers the consolidation inputs: the
-// journal stays inside its cap and runs are counted in the same transaction.
 func TestStoreJournalKeepsNewestAndCountsRuns(t *testing.T) {
 	store, _ := openStore(t)
 	for i := range 4 {
@@ -264,7 +275,6 @@ func TestStoreJournalKeepsNewestAndCountsRuns(t *testing.T) {
 	}
 }
 
-// TestStoreSnapshotIsConsistent checks the one-transaction render input.
 func TestStoreSnapshotIsConsistent(t *testing.T) {
 	store, _ := openStore(t)
 	if err := store.SetInstructions(ScopeUser, "u"); err != nil {
@@ -294,18 +304,14 @@ func TestStoreSnapshotIsConsistent(t *testing.T) {
 	}
 }
 
-// TestOpenRequiresAgentDir guards the "never inside the repo" rule at the API
-// boundary: without an agent directory there is nowhere legal to write.
 func TestOpenRequiresAgentDir(t *testing.T) {
-	if _, err := Open("  ", RepoIdentity{}); err == nil {
+	if _, err := Open(t.Context(), "  ", RepoIdentity{}); err == nil {
 		t.Fatal("Open accepted an empty agent directory")
 	}
 }
 
-// Instructions can be narrowed to one workflow or role, and clearing a scope
-// takes those too.
 func TestInstructionsByAudience(t *testing.T) {
-	store, err := Open(t.TempDir(), RepoIdentity{ID: "audiencerepo0001"})
+	store, err := Open(t.Context(), t.TempDir(), RepoIdentity{ID: "audiencerepo0001"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +344,7 @@ func TestInstructionsByAudience(t *testing.T) {
 }
 
 func TestRepoTrustIsAskedOnce(t *testing.T) {
-	store, err := Open(t.TempDir(), RepoIdentity{ID: "trustrepo0000001"})
+	store, err := Open(t.Context(), t.TempDir(), RepoIdentity{ID: "trustrepo0000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,17 +370,15 @@ func TestRepoTrustIsAskedOnce(t *testing.T) {
 	}
 }
 
-// The snapshot is kept while the file is as it was; a write by another
-// process, here another handle on the same file, is seen at once.
 func TestSnapshotSeesWritesOfOtherProcesses(t *testing.T) {
 	dir := t.TempDir()
 	repo := RepoIdentity{ID: "snapshotrepo0001"}
-	a, err := Open(dir, repo)
+	a, err := Open(t.Context(), dir, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = a.Close() }()
-	b, err := Open(dir, repo)
+	b, err := Open(t.Context(), dir, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,5 +398,38 @@ func TestSnapshotSeesWritesOfOtherProcesses(t *testing.T) {
 	}
 	if after, err := a.Snapshot(); err != nil || len(after.RepoRules) != 2 {
 		t.Fatalf("after another handle wrote = %+v, %v", after.RepoRules, err)
+	}
+}
+
+func TestATopicIsAnArtifactUntilItIsDeleted(t *testing.T) {
+	store, _ := openStore(t)
+	uri := topicURI(userKey, "deploys")
+	if err := store.SetTopic(ScopeUser, Topic{Slug: "deploys", Content: "Argo CD"}); err != nil {
+		t.Fatal(err)
+	}
+	document, err := store.engine.Artifacts.Read(t.Context(), uri, 0)
+	if err != nil || string(document.Content) != "Argo CD" {
+		t.Fatalf("artifact = %q, %v; want the topic content", document.Content, err)
+	}
+	if err := store.DeleteTopic(ScopeUser, "deploys"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.engine.Artifacts.Read(t.Context(), uri, 0); !errors.Is(err, artifact.ErrNotFound) {
+		t.Fatalf("after delete err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestSnapshotFollowsTheRepository(t *testing.T) {
+	store, _ := openStore(t)
+	if err := store.SetRule(ScopeRepo, Rule{Name: "one", Content: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.Snapshot()
+	if err != nil || len(first.RepoRules) != 1 {
+		t.Fatalf("first = %+v, %v", first.RepoRules, err)
+	}
+	store.SetRepo(RepoIdentity{ID: "another"})
+	if other, err := store.Snapshot(); err != nil || len(other.RepoRules) != 0 {
+		t.Fatalf("another repository sees %+v, %v; want no rules", other.RepoRules, err)
 	}
 }

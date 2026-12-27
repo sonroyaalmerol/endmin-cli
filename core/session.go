@@ -18,8 +18,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"

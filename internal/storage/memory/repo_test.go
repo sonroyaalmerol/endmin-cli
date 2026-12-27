@@ -17,9 +17,6 @@ func mustResolve(t *testing.T, dir string) RepoIdentity {
 	return identity
 }
 
-// TestResolveRepoIDSharedByWorktreesAndSubdirs is the contract repo memory
-// relies on: every path inside one repository, including a linked worktree,
-// resolves to one identity.
 func TestResolveRepoIDSharedByWorktreesAndSubdirs(t *testing.T) {
 	repo := testkit.GitRepo(t)
 	sub := filepath.Join(repo, "internal", "deep")
@@ -46,8 +43,6 @@ func TestResolveRepoIDSharedByWorktreesAndSubdirs(t *testing.T) {
 	}
 }
 
-// TestResolveRepoIDSymlinkMatchesTarget proves a symlinked checkout shares its
-// memory with the real path instead of forking a second repository identity.
 func TestResolveRepoIDSymlinkMatchesTarget(t *testing.T) {
 	repo := testkit.GitRepo(t)
 	link := filepath.Join(t.TempDir(), "link")
@@ -59,8 +54,6 @@ func TestResolveRepoIDSymlinkMatchesTarget(t *testing.T) {
 	}
 }
 
-// TestResolveRepoIDNonGitIsDeterministic covers the fallback identity used by a
-// plain directory: same path, same id, and different paths differ.
 func TestResolveRepoIDNonGitIsDeterministic(t *testing.T) {
 	first := t.TempDir()
 	second := t.TempDir()
@@ -79,8 +72,3 @@ func TestResolveRepoIDNonGitIsDeterministic(t *testing.T) {
 		t.Fatal("two directories share one identity")
 	}
 }
-
-// TestResolveRepoIDRelativeGitFallback exercises the code path used by git older
-// than 2.31, which rejects --path-format and prints a path relative to the work
-
-// TestResolveRepoIDAbsoluteGitPreferred proves the modern invocation is tried

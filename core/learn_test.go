@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 )
 
 // learner is a provider with a decision model and one that writes.

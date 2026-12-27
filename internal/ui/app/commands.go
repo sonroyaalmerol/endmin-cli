@@ -14,11 +14,11 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings/agy"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/chatlog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/dashboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/app/overlay"

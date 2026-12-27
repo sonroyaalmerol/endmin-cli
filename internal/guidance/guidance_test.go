@@ -12,8 +12,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 )
 
 func write(t *testing.T, path, text string) {
@@ -41,7 +41,7 @@ func newFixture(t *testing.T) fixture {
 	t.Helper()
 	base := t.TempDir()
 	f := fixture{repo: filepath.Join(base, "repo"), home: filepath.Join(base, "home"), ag: filepath.Join(base, "agent")}
-	store, err := memory.Open(f.ag, memory.RepoIdentity{ID: "guiderepo0000001", CanonicalRoot: f.repo})
+	store, err := memory.Open(t.Context(), f.ag, memory.RepoIdentity{ID: "guiderepo0000001", CanonicalRoot: f.repo})
 	if err != nil {
 		t.Fatal(err)
 	}

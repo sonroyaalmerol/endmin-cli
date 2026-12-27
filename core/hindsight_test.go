@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 

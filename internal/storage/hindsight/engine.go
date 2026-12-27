@@ -10,33 +10,27 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
-// Verdict is what one Check tells the caller before a tool call runs.
 type Verdict struct {
 	Notes  []string
 	Refuse bool
 }
 
-// entry is one recent tool call in a session ring.
 type entry struct {
 	tool    string
-	arg     string // normalized main argument, for matching history entries
-	rawArg  string // main argument as called, for the hint text
+	arg     string
+	rawArg  string
 	sig     string
 	failed  bool
 	count   int
-	fixUsed bool // already mined into a fix lesson
+	fixUsed bool
 }
 
 type history struct {
 	entries []entry
-	// pending holds the rule IDs Check matched for a tool, consumed by that
-	// call's Observe so help and retire counts follow the runtime outcome.
 	pending map[string][]string
 	noted   map[string]bool
 }
 
-// Engine checks tool calls against the learned rules and learns new ones from
-// their outcomes. It serializes access to the store.
 type Engine struct {
 	mu       sync.Mutex
 	store    *Store
@@ -45,7 +39,6 @@ type Engine struct {
 	lastErr  error
 }
 
-// Open loads the rules of one repository under the agent directory.
 func Open(agentDir, repoID string) (*Engine, error) {
 	store, err := Load(Path(agentDir, repoID))
 	if err != nil {
@@ -56,13 +49,10 @@ func Open(agentDir, repoID string) (*Engine, error) {
 	return e, nil
 }
 
-// Check matches a tool call against the enabled rules and returns at most one
-// note, plus a refusal when the winning rule asks for it.
 func (e *Engine) Check(session, tool string, args json.RawMessage) Verdict {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.store.Reload(); err != nil {
-		// A broken or unreadable file keeps the rules already in memory.
 		e.fail(err)
 	}
 	arg := argumentSignature(MainArg(tool, args))
@@ -99,8 +89,6 @@ func (e *Engine) Check(session, tool string, args json.RawMessage) Verdict {
 	return Verdict{Notes: []string{base.Head(note, maxNoteBytes)}, Refuse: best.Action == ActionRefuse}
 }
 
-// Observe records the outcome of a tool call and returns any warning notes the
-// call just earned: a repeated identical failure or nothing.
 func (e *Engine) Observe(session, tool string, args json.RawMessage, result string, failed bool) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -156,7 +144,6 @@ func (e *Engine) Observe(session, tool string, args json.RawMessage, result stri
 	return notes
 }
 
-// Rules returns a copy of the stored rules, most recently updated first.
 func (e *Engine) Rules() []Rule {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -166,7 +153,6 @@ func (e *Engine) Rules() []Rule {
 	return e.store.Rules()
 }
 
-// Set enables, disables or changes the action of a rule and saves the store.
 func (e *Engine) Set(id string, enabled bool, action string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -179,7 +165,6 @@ func (e *Engine) Set(id string, enabled bool, action string) error {
 	return e.save()
 }
 
-// Delete removes a rule and saves the store.
 func (e *Engine) Delete(id string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -192,8 +177,6 @@ func (e *Engine) Delete(id string) error {
 	return e.save()
 }
 
-// TakeErr returns and clears the last error a background save or reload hit,
-// so the host can log it without Check and Observe growing an error result.
 func (e *Engine) TakeErr() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -231,9 +214,6 @@ func (h *history) push(next entry) *entry {
 	return &h.entries[len(h.entries)-1]
 }
 
-// record folds a candidate lesson into the store and enables it once it has
-// been seen promoteN times, unless the user edited it or it was retired. It
-// reports whether the store changed enough to need a save.
 func (e *Engine) record(cand Rule) bool {
 	if cand.ID == "" {
 		cand.ID = RuleID(cand.Tool, cand.ArgPattern, cand.Signature)
@@ -245,7 +225,6 @@ func (e *Engine) record(cand Rule) bool {
 		prevHint = existing.Hint
 	}
 	if existing != nil && cand.Source == SourceRepeat && existing.Hint != "" {
-		// A later repeat says less than the fix that worked, so keep the hint.
 		cand.Hint = ""
 	}
 	stored := e.store.Upsert(cand)
@@ -261,8 +240,6 @@ func (e *Engine) record(cand Rule) bool {
 	return created || hintChanged
 }
 
-// mineFix turns a success within fixWindow calls of an earlier failure on the
-// same tool with another argument into a fix lesson.
 func (e *Engine) mineFix(h *history, tool, raw string) bool {
 	last := len(h.entries) - 1
 	arg := h.entries[last].arg

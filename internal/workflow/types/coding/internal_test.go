@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -231,7 +231,7 @@ func TestReadSourceRejectsBinaryAndOversize(t *testing.T) {
 // so a worker can never curate persistent memory.
 func TestWorkerToolsReadMemoryButNeverWriteIt(t *testing.T) {
 	agentDir := t.TempDir()
-	store, err := memory.Open(agentDir, memory.RepoIdentity{ID: "testrepo01", CanonicalRoot: t.TempDir()})
+	store, err := memory.Open(t.Context(), agentDir, memory.RepoIdentity{ID: "testrepo01", CanonicalRoot: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

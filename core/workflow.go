@@ -51,13 +51,13 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ui/preview"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -1053,10 +1053,6 @@ func (h *Host) recorder() metrics.Recorder {
 	return otelmetrics.WrapRecorder(h.metrics, h.tracerProvider)
 }
 
-// openMemory opens the persistent user and repo memory store under the agent
-// directory. Memory never lives inside the project: the only file it owns is
-// <agentDir>/memory.db, and an unreadable working tree degrades to a
-// directory-based identity instead of failing the session.
 func (h *Host) openMemory(ctx context.Context) error {
 	defer h.openHindsight()
 	if h.opts.Memory != nil {
@@ -1072,7 +1068,7 @@ func (h *Host) openMemory(ctx context.Context) error {
 	} else {
 		h.memRepo = identity
 	}
-	store, err := memory.Open(h.opts.AgentDir, h.memRepo)
+	store, err := memory.Open(ctx, h.opts.AgentDir, h.memRepo)
 	if err != nil {
 		h.log.Warn("workflow: open persistent memory; memory tools are unavailable this session", "error", err)
 		return nil

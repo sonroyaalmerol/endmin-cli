@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// fakeConsolidator records the request it saw and answers with a fixed plan.
 type fakeConsolidator struct {
 	plan  ConsolidatePlan
 	err   error
@@ -85,8 +84,6 @@ func TestConsolidateWritesTopicsAndClearsJournal(t *testing.T) {
 	}
 }
 
-// TestConsolidateLeavesCuratedMemoryAlone is the invariant that makes a model
-// pass safe: instructions and rules are never read back for rewriting.
 func TestConsolidateLeavesCuratedMemoryAlone(t *testing.T) {
 	store, _ := openStore(t)
 	if err := store.SetInstructions(ScopeRepo, "keep diffs small"); err != nil {
@@ -112,7 +109,6 @@ func TestConsolidateLeavesCuratedMemoryAlone(t *testing.T) {
 		t.Fatalf("rules = %+v, want the curated rule untouched", rules)
 	}
 	if len(client.seen.Topics) != 0 {
-		// The request must not even carry the curated memory.
 		t.Fatalf("request topics = %+v", client.seen.Topics)
 	}
 }
@@ -140,7 +136,6 @@ func TestAFailedConsolidationChangesNothing(t *testing.T) {
 			if entries, err := store.Observations(); err != nil || len(entries) != 3 {
 				t.Fatalf("the journal has %d entries, %v", len(entries), err)
 			}
-			// It is tried again, but not on every turn.
 			if due, err := store.ConsolidationDue(time.Now()); err != nil || due {
 				t.Fatalf("due at once: %v, %v", due, err)
 			}
@@ -189,7 +184,6 @@ func TestConsolidationDue(t *testing.T) {
 	if due, err = store.ConsolidationDue(now); err != nil || due {
 		t.Fatalf("due = %v, err = %v, want false inside the minimum age", due, err)
 	}
-	// A journal over the cap is due regardless of the run count.
 	if err := store.SetJournal([]Observation{{Summary: strings.Repeat("y", MaxJournalBytes-64)}}); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +202,6 @@ func TestConsolidateRejectsAnotherRepository(t *testing.T) {
 	}
 }
 
-// fakeCompleter answers with a fixed reply per model key and records the calls.
 type fakeCompleter struct {
 	replies map[string]string
 	errs    map[string]error
@@ -294,7 +287,6 @@ func TestConsolidateLeavesTopicsWrittenOnPurpose(t *testing.T) {
 	if topics, err := store.Topics(ScopeRepo); err != nil || len(topics) > MaxLearnedTopics+1 {
 		t.Fatalf("%d topics, %v", len(topics), err)
 	}
-	// Nothing worth keeping is an answer too.
 	if err := store.Consolidate(t.Context(), "", &fakeConsolidator{plan: ConsolidatePlan{Topics: []Topic{}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +298,7 @@ func TestConsolidateLeavesTopicsWrittenOnPurpose(t *testing.T) {
 func TestOpeningDropsTheOldDumpOfRunReports(t *testing.T) {
 	dir := t.TempDir()
 	repo := RepoIdentity{ID: "dump00000001"}
-	store, err := Open(dir, repo)
+	store, err := Open(t.Context(), dir, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +308,7 @@ func TestOpeningDropsTheOldDumpOfRunReports(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if store, err = Open(dir, repo); err != nil {
+	if store, err = Open(t.Context(), dir, repo); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {

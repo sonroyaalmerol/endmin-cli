@@ -9,24 +9,15 @@ import (
 	"strings"
 )
 
-// Completer is the one-shot JSON completion a model-backed consolidation needs.
-// It is a seam so the store never depends on the provider client directly and a
-// test can answer without a network.
 type Completer interface {
-	// CompleteJSON asks model for one JSON object and returns the reply text.
 	CompleteJSON(ctx context.Context, model string, system prompt.Text, user string) (string, error)
 }
 
-// ModelConsolidator is a Consolidator backed by a model chain. It tries each
-// model in order and returns the first usable topic set, so a provider outage
-// degrades to the next model.
 type ModelConsolidator struct {
 	Completer Completer
 	Models    []string
 }
 
-// NewModelConsolidator builds a consolidator over models, dropping blanks and
-// driver models the API client cannot call.
 func NewModelConsolidator(c Completer, models []string) *ModelConsolidator {
 	clean := make([]string, 0, len(models))
 	for _, model := range models {
@@ -64,8 +55,6 @@ func (c *ModelConsolidator) Consolidate(ctx context.Context, req ConsolidateRequ
 	return ConsolidatePlan{}, last
 }
 
-// ParseConsolidateReply reads the topics object out of a model reply. A reply
-// without a topic set is rejected; an empty one says nothing is worth keeping.
 func ParseConsolidateReply(body string) (ConsolidatePlan, error) {
 	object, ok := firstJSONObject(body)
 	if !ok {
@@ -83,8 +72,6 @@ func ParseConsolidateReply(body string) (ConsolidatePlan, error) {
 	return plan, nil
 }
 
-// firstJSONObject returns the first balanced JSON object in text, which is what a
-// reply wrapped in prose or a code fence contains.
 func firstJSONObject(text string) (string, bool) {
 	start := strings.IndexByte(text, '{')
 	if start < 0 {

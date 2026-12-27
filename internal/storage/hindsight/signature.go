@@ -1,4 +1,3 @@
-// Package hindsight learns warn rules from tool-call outcomes without a model.
 package hindsight
 
 import (
@@ -11,22 +10,19 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets/scan"
 )
 
-// Limits of the learned-rule store and of the signatures it keeps.
 const (
-	repeatK      = 3   // identical failures in a row before the breaker warns
-	fixWindow    = 3   // earlier failures a success looks back over
-	promoteN     = 2   // times a candidate must be seen before it is enabled
-	retireHits   = 5   // matches without help before an auto rule retires
-	maxRules     = 200 // rules kept per repository
-	ringSize     = 8   // recent calls remembered per session
-	maxNoteBytes = 300 // budget of one note shown to the model
-	maxSigBytes  = 200 // budget of one error signature
+	repeatK      = 3
+	fixWindow    = 3
+	promoteN     = 2
+	retireHits   = 5
+	maxRules     = 200
+	ringSize     = 8
+	maxNoteBytes = 300
+	maxSigBytes  = 200
 )
 
 var (
 	normalizeQuoted = regexp.MustCompile(`"[^"]*"|'[^']*'|` + "`[^`]*`")
-	// One expression for absolute and relative paths together, so that the
-	// leading directory of a relative path is folded with it.
 	normalizePath   = regexp.MustCompile(`(?:~|\.{1,2})?/[\w.\-/]+|\w+(?:/[\w.\-]+)+`)
 	normalizeID     = regexp.MustCompile(`\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8,})\b`)
 	normalizeDigits = regexp.MustCompile(`\d+`)
@@ -38,8 +34,6 @@ var (
 	mainArgFields = []string{"command", "path", "pattern", "file", "url", "query"}
 )
 
-// Normalize folds the details of a tool argument or error line that change
-// between otherwise identical calls: quoting, paths, ids, numbers and spacing.
 func Normalize(text string) string {
 	text = strings.ToLower(text)
 	text = normalizeQuoted.ReplaceAllString(text, "<s>")
@@ -49,8 +43,6 @@ func Normalize(text string) string {
 	return strings.TrimSpace(normalizeSpaces.ReplaceAllString(text, " "))
 }
 
-// errorText picks the raw line that says why a call failed. The secret gate
-// reads it before normalization lowers the case a token shape relies on.
 func errorText(result string) string {
 	first := ""
 	for _, line := range strings.Split(result, "\n") {
@@ -68,14 +60,10 @@ func errorText(result string) string {
 	return first
 }
 
-// ErrorLine picks the line that says why a call failed and returns its
-// normalized signature, capped at maxSigBytes.
 func ErrorLine(result string) string {
 	return base.Head(Normalize(errorText(result)), maxSigBytes)
 }
 
-// MainArg returns the argument that says what a tool call does, falling back
-// to the compact JSON of the args.
 func MainArg(_ string, args json.RawMessage) string {
 	var fields map[string]any
 	if json.Unmarshal(args, &fields) == nil {
@@ -113,8 +101,6 @@ func argumentSignature(raw string) string {
 	return Normalize(raw)
 }
 
-// ArgPattern turns a normalised argument into an anchored pattern that matches
-// calls of the same shape, with any placeholder left as a single token.
 func ArgPattern(mainArg string) string {
 	arg := regexp.QuoteMeta(argumentSignature(mainArg))
 	if !containsPath(mainArg) {
@@ -123,8 +109,6 @@ func ArgPattern(mainArg string) string {
 	return "^" + arg + "$"
 }
 
-// Clean reports whether text holds no suspected secret and may be kept in a
-// rule.
 func Clean(text string) bool {
 	return len(scan.Scan("hindsight", text)) == 0
 }

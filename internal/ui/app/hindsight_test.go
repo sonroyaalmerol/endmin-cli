@@ -3,8 +3,8 @@ package app
 import (
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory/hindsight"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 )
 
 func newHindsightHands(t *testing.T) (*hands, string) {

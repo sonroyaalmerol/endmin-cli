@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
@@ -150,7 +150,7 @@ func TestMemoryToolsNeverWriteIntoTheRepository(t *testing.T) {
 	if after := snapshotTree(t, e.project); !slices.Equal(before, after) {
 		t.Fatalf("memory writes touched the repository: before %v after %v", before, after)
 	}
-	if _, err := os.Stat(filepath.Join(e.agentDir, memory.DBName)); err != nil {
+	if _, err := os.Stat(filepath.Join(e.agentDir, "storage", "state.db")); err != nil {
 		t.Fatalf("the store is not in the agent directory: %v", err)
 	}
 }

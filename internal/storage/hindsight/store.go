@@ -19,7 +19,6 @@ const (
 	permDir  = 0o700
 )
 
-// Path is the rule file of one repository under the agent directory.
 func Path(agentDir, repoID string) string {
 	name := repoID
 	if name == "" {
@@ -28,8 +27,6 @@ func Path(agentDir, repoID string) string {
 	return filepath.Join(agentDir, "hindsight", name+".json")
 }
 
-// Store is the rule file of one repository. It is not safe for concurrent use;
-// the engine serializes access.
 type Store struct {
 	path     string
 	rules    []Rule
@@ -42,7 +39,6 @@ type storeFile struct {
 	Rules []Rule `json:"rules"`
 }
 
-// Load reads a store from path. A missing file is an empty store.
 func Load(path string) (*Store, error) {
 	s := &Store{path: path, now: time.Now}
 	if err := s.read(); err != nil {
@@ -51,8 +47,6 @@ func Load(path string) (*Store, error) {
 	return s, nil
 }
 
-// read replaces the in-memory rules with the file contents and records its
-// mtime. A missing file empties the store.
 func (s *Store) read() error {
 	info, err := os.Stat(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -79,7 +73,6 @@ func (s *Store) read() error {
 	for i := range s.rules {
 		re, err := regexp.Compile(s.rules[i].ArgPattern)
 		if err != nil {
-			// A pattern the user broke stays visible in the list but never matches.
 			s.rules[i].Enabled = false
 			continue
 		}
@@ -89,7 +82,6 @@ func (s *Store) read() error {
 	return nil
 }
 
-// Save writes the rules atomically with owner-only permissions.
 func (s *Store) Save() error {
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, permDir); err != nil {
@@ -113,8 +105,6 @@ func (s *Store) Save() error {
 	return nil
 }
 
-// Reload re-reads the file when another process changed it, so an edit made
-// through the /hindsight command reaches a running engine.
 func (s *Store) Reload() error {
 	info, err := os.Stat(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -132,8 +122,6 @@ func (s *Store) Reload() error {
 	return s.read()
 }
 
-// Upsert adds a rule or folds it into the existing rule with the same ID.
-// Auto-retire counters live in the store and are not reset by a new sighting.
 func (s *Store) Upsert(r Rule) Rule {
 	if r.ID == "" {
 		r.ID = RuleID(r.Tool, r.ArgPattern, r.Signature)
@@ -170,7 +158,6 @@ func (s *Store) Upsert(r Rule) Rule {
 	return r
 }
 
-// evict drops the rules least recently updated down to maxRules.
 func (s *Store) evict() {
 	if len(s.rules) <= maxRules {
 		return
@@ -182,8 +169,6 @@ func (s *Store) evict() {
 	s.rules = s.rules[:maxRules]
 }
 
-// Set enables, disables or changes the action of a rule and marks it as
-// user-edited so auto-retire leaves it alone.
 func (s *Store) Set(id string, enabled bool, action string) error {
 	switch action {
 	case "", ActionWarn, ActionRefuse:
@@ -212,7 +197,6 @@ func (s *Store) Set(id string, enabled bool, action string) error {
 	return nil
 }
 
-// Delete removes a rule by ID.
 func (s *Store) Delete(id string) error {
 	i := slices.IndexFunc(s.rules, func(r Rule) bool { return r.ID == id })
 	if i < 0 {
@@ -223,15 +207,12 @@ func (s *Store) Delete(id string) error {
 	return nil
 }
 
-// Rules returns a copy of the rules, most recently updated first.
 func (s *Store) Rules() []Rule {
 	out := slices.Clone(s.rules)
 	slices.SortStableFunc(out, func(a, b Rule) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
 	return out
 }
 
-// rule returns a pointer to the stored rule with id so callers can update its
-// counters in place.
 func (s *Store) rule(id string) *Rule {
 	i := slices.IndexFunc(s.rules, func(r Rule) bool { return r.ID == id })
 	if i < 0 {
@@ -240,7 +221,6 @@ func (s *Store) rule(id string) *Rule {
 	return &s.rules[i]
 }
 
-// match reports whether arg matches the rule's compiled pattern.
 func (s *Store) match(r *Rule, arg string) bool {
 	re, ok := s.compiled[r.ID]
 	if !ok {

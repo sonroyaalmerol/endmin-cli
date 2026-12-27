@@ -50,7 +50,7 @@ var layers = map[string][]string{
 	"internal/llm/mcp":            {"internal/llm/classifier", "internal/llm/failover", "internal/llm/toolloop"},
 	"internal/llm/classifier":     {"internal/llm/toolloop", "internal/llm/mcp"},
 	"internal/llm/toolloop":       {"internal/llm/classifier"},
-	"internal/memory/hindsight":   {"internal/memory", "internal/workflow", "internal/agent", "core"},
+	"internal/storage/hindsight":  {"internal/storage/memory", "internal/workflow", "internal/agent", "core"},
 	"internal/workflow/codegraph": {"internal/workflow", "internal/llm", "internal/agent", "core"},
 	"internal/edit/codecheck":     {"internal/llm", "internal/workflow", "internal/agent", "core"},
 }

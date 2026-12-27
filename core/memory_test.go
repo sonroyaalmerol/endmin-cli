@@ -12,8 +12,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/history"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/learning"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
@@ -27,7 +27,7 @@ func memoryFixture(t testing.TB) *hostFixture {
 	t.Helper()
 	agentDir := t.TempDir()
 	repo := testkit.GitRepo(t)
-	store, err := memory.Open(agentDir, memory.RepoIdentity{ID: "memtestrepo0001", CanonicalRoot: repo})
+	store, err := memory.Open(t.Context(), agentDir, memory.RepoIdentity{ID: "memtestrepo0001", CanonicalRoot: repo})
 	if err != nil {
 		t.Fatal(err)
 	}

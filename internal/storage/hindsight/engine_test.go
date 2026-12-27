@@ -32,7 +32,6 @@ func bashArgs(t *testing.T, command string) json.RawMessage {
 	return args
 }
 
-// enableFixRule drives fail(A) then ok(B) twice so the mined lesson is promoted.
 func enableFixRule(t *testing.T, e *Engine) Rule {
 	t.Helper()
 	failArgs := bashArgs(t, "go test ./a/...")

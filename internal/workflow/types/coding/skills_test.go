@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -24,7 +24,7 @@ const skillBodySentinel = "ENDMIN-SKILL-BODY-SENTINEL-4f19"
 func (e *workerEnv) guided(t *testing.T) {
 	t.Helper()
 	write(t, filepath.Join(e.agentDir, "skills", "golang", "SKILL.md"), "---\nname: golang\ndescription: Go style, modules and tests\n---\n"+skillBodySentinel+"\n")
-	store, err := memory.Open(t.TempDir(), memory.RepoIdentity{ID: "guidedrepo000001"})
+	store, err := memory.Open(t.Context(), t.TempDir(), memory.RepoIdentity{ID: "guidedrepo000001"})
 	if err != nil {
 		t.Fatal(err)
 	}

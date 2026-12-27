@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 )
 
 const memoryUsage = `memory commands:
@@ -22,8 +22,8 @@ const memoryUsage = `memory commands:
   endmin memory consolidate [--agent-dir <path>] [--cwd <path>]
   endmin memory clear --scope user|repo [--agent-dir <path>] [--cwd <path>]
 
-Persistent memory lives in <agent-dir>/memory.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli),
-never inside the project: it is one file, so writing it stays sequential on an HDD.
+Persistent memory lives under <agent-dir>/storage (--agent-dir, ENDMIN_DIR or ~/.endmin-cli),
+never inside the project.
 --cwd picks the working directory the repository identity is resolved from (default: the
 current directory), so a worktree and its main checkout share the same repo memory.
 --scope user is machine-wide, repo (the default) covers one repository.
@@ -64,9 +64,6 @@ func memoryFlagSet(name, scopeDefault string) (*flag.FlagSet, *string, *string, 
 	return flags, agentDir, cwd, scope
 }
 
-// openMemory opens the store under the agent directory for the repository that
-// cwd belongs to. It is the only place a subcommand touches the store, so every
-// one of them writes to the same single file.
 func openMemory(ctx context.Context, agentDir, cwd string) (*memory.Store, error) {
 	dir, err := AgentDir(agentDir)
 	if err != nil {
@@ -83,7 +80,7 @@ func openMemory(ctx context.Context, agentDir, cwd string) (*memory.Store, error
 	if err != nil {
 		return nil, err
 	}
-	return memory.Open(dir, repo)
+	return memory.Open(ctx, dir, repo)
 }
 
 // resolvedScope normalizes --scope. The repository identity is resolved

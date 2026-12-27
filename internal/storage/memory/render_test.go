@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// TestRenderEmptyStoreIsEmpty keeps every caller simple: nothing to inject means
-// no block at all, not an empty tag.
 func TestRenderEmptyStoreIsEmpty(t *testing.T) {
 	if got := renderText(Snapshot{}, nil, ModeMain); got != "" {
 		t.Fatalf("Render on an empty snapshot = %q, want empty", got)
@@ -18,16 +16,14 @@ func TestRenderEmptyStoreIsEmpty(t *testing.T) {
 	}
 }
 
-// TestRenderOrderAndDeterminism pins the layout the prompt relies on: the same
-// input must produce byte-identical output, twice.
 func TestRenderOrderAndDeterminism(t *testing.T) {
 	snap := Snapshot{
 		UserRules: []Rule{{Name: "user-rule", Content: "user content"}},
 		RepoRules: []Rule{{Name: "zeta", Globs: []string{"internal/**"}, Content: "zeta content"}},
 		RepoIndex: []IndexEntry{{Slug: "alpha", Title: "Alpha", Hook: "first"}},
 	}
-	first := renderText(snap, []string{"internal/memory/render.go"}, ModeMain)
-	second := renderText(snap, []string{"internal/memory/render.go"}, ModeMain)
+	first := renderText(snap, []string{"internal/storage/memory/render.go"}, ModeMain)
+	second := renderText(snap, []string{"internal/storage/memory/render.go"}, ModeMain)
 	if first != second {
 		t.Fatalf("render is not deterministic:\n%s\n---\n%s", first, second)
 	}
@@ -41,8 +37,6 @@ func TestRenderOrderAndDeterminism(t *testing.T) {
 	}
 }
 
-// TestRenderHardCaps feeds maximum-size input and asserts the documented byte
-// ceilings, which is what keeps one injection from crowding out the prompt.
 func TestRenderHardCaps(t *testing.T) {
 	big := Snapshot{
 		UserRules: manyRules(ScopeUser),
@@ -68,14 +62,11 @@ func TestRenderHardCaps(t *testing.T) {
 			t.Fatalf("%s block has unbalanced tags", tc.mode)
 		}
 	}
-	// The worker slice is the smaller one by construction.
 	if worker, main := len(renderText(big, nil, ModeWorker)), len(renderText(big, nil, ModeMain)); worker >= main {
 		t.Fatalf("worker block = %d bytes, main = %d bytes", worker, main)
 	}
 }
 
-// TestRenderWorkerOmitsUserScope enforces the worker contract: a worker sees the
-// curated repository memory, never the user-level preferences.
 func TestRenderWorkerOmitsUserScope(t *testing.T) {
 	snap := Snapshot{
 		UserIndex: []IndexEntry{{Slug: "user-topic"}},
@@ -113,12 +104,11 @@ func manyIndex() []IndexEntry {
 	return out
 }
 
-// TestMatchRules covers the glob semantics a repo rule depends on.
 func TestMatchRules(t *testing.T) {
 	rules := []Rule{
 		{Name: "always", Content: "no globs"},
 		{Name: "go-tests", Globs: []string{"**/*_test.go"}},
-		{Name: "memory-pkg", Globs: []string{"internal/memory/**"}},
+		{Name: "memory-pkg", Globs: []string{"internal/storage/memory/**"}},
 		{Name: "root-file", Globs: []string{"go.mod"}},
 		{Name: "unrelated", Globs: []string{"docs/*.md"}},
 	}
@@ -128,7 +118,7 @@ func TestMatchRules(t *testing.T) {
 		want  []string
 	}{
 		{"no paths keeps only the unconditional rule", nil, []string{"always"}},
-		{"nested test file", []string{"internal/memory/store_test.go"}, []string{"always", "go-tests", "memory-pkg"}},
+		{"nested test file", []string{"internal/storage/memory/store_test.go"}, []string{"always", "go-tests", "memory-pkg"}},
 		{"double star matches zero directories", []string{"main_test.go"}, []string{"always", "go-tests"}},
 		{"exact file", []string{"./go.mod"}, []string{"always", "root-file"}},
 		{"single star is one segment", []string{"docs/readme.md"}, []string{"always", "unrelated"}},
@@ -147,7 +137,6 @@ func TestMatchRules(t *testing.T) {
 	}
 }
 
-// TestMatchGlobEdges covers the recursion and normalization edges directly.
 func TestMatchGlobEdges(t *testing.T) {
 	cases := []struct {
 		pattern string
@@ -174,8 +163,6 @@ func TestMatchGlobEdges(t *testing.T) {
 	}
 }
 
-// TestTrimSectionsKeepsWholeLines guards the truncation helper used when even the
-// section budgets together exceed the block budget.
 func TestTrimSectionsKeepsWholeLines(t *testing.T) {
 	text := "## Instructions\nhello\n## Rules\nworld\n"
 	trimmed := trimSections(text, len(text)-3)
@@ -187,7 +174,6 @@ func TestTrimSectionsKeepsWholeLines(t *testing.T) {
 	}
 }
 
-// renderText is Render as the model reads it.
 func renderText(snap Snapshot, matchedPaths []string, mode string) string {
 	return Render(snap, matchedPaths, mode).String()
 }

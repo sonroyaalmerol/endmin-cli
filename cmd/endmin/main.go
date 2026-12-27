@@ -118,7 +118,7 @@ The settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endm
 Every flag overrides its setting for this process only; the db stays the source of truth.
 The config subcommand reads and writes those settings; run endmin config help for details.
 The memory subcommand reads and curates the persistent user and repo memory in
-<agent-dir>/memory.db, which never lives inside a project repository.
+<agent-dir>/storage, which never lives inside a project repository.
 The interactive UI starts when stdin and stdout are both terminals; otherwise endmin speaks JSON-RPC.
 The terminal UI and the web UI are frontends of one daemon, which keeps the runs going when they
 close; the terminal UI starts the daemon when none runs. daemon install starts it at login instead,

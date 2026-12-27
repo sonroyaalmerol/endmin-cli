@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
@@ -65,10 +65,7 @@ func TestMemoryCliRoundTrip(t *testing.T) {
 	}
 }
 
-// TestMemoryCliWritesOneFileOutsideTheRepo guards both strict divergences at the
-// CLI boundary: the store is one file under the agent directory and the project
-// repository is never touched.
-func TestMemoryCliWritesOneFileOutsideTheRepo(t *testing.T) {
+func TestMemoryCliWritesOnlyUnderTheAgentDirectory(t *testing.T) {
 	agentDir := t.TempDir()
 	repo := testkit.GitRepo(t)
 	mem := func(sub string, rest ...string) []string { return memoryArgs(sub, agentDir, repo, rest...) }
@@ -86,17 +83,15 @@ func TestMemoryCliWritesOneFileOutsideTheRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range entries {
-		if entry.Name() != memory.DBName && entry.Name() != memory.DBName+".lock" {
-			t.Fatalf("unexpected file %q in the agent directory", entry.Name())
-		}
+	if len(entries) != 1 || entries[0].Name() != "storage" {
+		t.Fatalf("agent directory holds %v, want only the storage directory", entries)
 	}
-	info, err := os.Stat(filepath.Join(agentDir, memory.DBName))
+	info, err := os.Stat(filepath.Join(agentDir, "storage", "state.db"))
 	if err != nil {
-		t.Fatalf("stat memory.db: %v", err)
+		t.Fatalf("stat the store: %v", err)
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
-		t.Fatalf("memory.db mode = %v, want 0600", info.Mode().Perm())
+		t.Fatalf("store mode = %v, want 0600", info.Mode().Perm())
 	}
 }
 
@@ -134,7 +129,7 @@ func TestMemoryCliConsolidateLeavesTheRunsForAModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := memory.Open(agentDir, identity)
+	store, err := memory.Open(t.Context(), agentDir, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +146,7 @@ func TestMemoryCliConsolidateLeavesTheRunsForAModel(t *testing.T) {
 	if !strings.Contains(out, "0 topics, 1 finished runs waiting") {
 		t.Fatalf("consolidate output = %q", out)
 	}
-	reopened, err := memory.Open(agentDir, identity)
+	reopened, err := memory.Open(t.Context(), agentDir, identity)
 	if err != nil {
 		t.Fatal(err)
 	}

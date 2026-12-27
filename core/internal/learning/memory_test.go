@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 )
 
 func TestReminderDoesNotRegressAfterOlderSamples(t *testing.T) {
@@ -38,7 +38,7 @@ type reminderHost struct {
 func (h reminderHost) MemoryStore() *memory.Store { return h.store }
 
 func TestReminderOnlySendsApplicableRulesAfterCompactionOrChange(t *testing.T) {
-	store, err := memory.Open(t.TempDir(), memory.RepoIdentity{})
+	store, err := memory.Open(t.Context(), t.TempDir(), memory.RepoIdentity{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestReminderOnlySendsApplicableRulesAfterCompactionOrChange(t *testing.T) {
 }
 
 func TestScopedOnlyMemoryReachesFirstMatchingRead(t *testing.T) {
-	store, err := memory.Open(t.TempDir(), memory.RepoIdentity{})
+	store, err := memory.Open(t.Context(), t.TempDir(), memory.RepoIdentity{})
 	if err != nil {
 		t.Fatal(err)
 	}
