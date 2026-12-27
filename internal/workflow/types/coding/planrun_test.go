@@ -201,8 +201,11 @@ func approveEvery(string) (string, string) { return "approve", "none" }
 
 func TestImplementPlanFromStepThreeLeavesStepTwoPending(t *testing.T) {
 	e, id, _ := planEnv(t, threeSteps, approveEvery)
-	_, err := e.execute("implement_plan", `{"from":3}`)
+	res, err := e.execute("implement_plan", `{"from":3}`)
 	must(t, err)
+	if strings.Contains(res.Text, coding.PlanDoneText) || !strings.Contains(res.Text, "pending steps 1, 2") {
+		t.Fatalf("partial result = %q", res.Text)
+	}
 	if got := approvedSteps(t, e, id); !slices.Equal(got, []bool{false, false, true}) {
 		t.Fatalf("approved steps = %v, want only the step that ran", got)
 	}

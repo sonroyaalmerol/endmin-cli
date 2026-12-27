@@ -56,6 +56,7 @@ func (e *Engine) implementPlan(ctx context.Context, p PlanParams, onUpdate adapt
 		return adapter.ToolResult{IsError: true, Text: fmt.Sprintf(PlanFromFmt, from, len(steps))}, nil
 	}
 	var done []string
+	var state workflow.State
 	for n := from; n <= len(steps); n++ {
 		line, stop, err := e.planStep(ctx, p, n, len(steps), steps[n-1], onUpdate)
 		if err != nil {
@@ -71,13 +72,23 @@ func (e *Engine) implementPlan(ctx context.Context, p PlanParams, onUpdate adapt
 			}
 			return adapter.ToolResult{Text: text}, nil
 		}
-		if _, err := e.store.UpdateState(p.RunID, func(s *workflow.State) {
+		state, err = e.store.UpdateState(p.RunID, func(s *workflow.State) {
 			s.AdoptPlan(digest)
 			s.ApprovePlanStep(n)
-		}); err != nil {
+		})
+		if err != nil {
 			return adapter.ToolResult{}, err
 		}
 		done = append(done, line)
+	}
+	var pending []string
+	for i := range steps {
+		if !state.PlanStepApproved(i + 1) {
+			pending = append(pending, fmt.Sprint(i+1))
+		}
+	}
+	if len(pending) > 0 {
+		return adapter.ToolResult{Text: planSummary(done) + fmt.Sprintf("Resume pending steps %s with implement_plan from %s.", strings.Join(pending, ", "), pending[0])}, nil
 	}
 	return adapter.ToolResult{Text: planSummary(done) + PlanDoneText}, nil
 }
