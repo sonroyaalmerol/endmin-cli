@@ -230,10 +230,13 @@ func (r *Recorder) writeEvidence(marker spec.Marker, rec evidenceRecord, summary
 	return rec, nil
 }
 
-func (r *Recorder) RecordMutation(runID string, mutation toolloop.MutationResult) error {
+func (r *Recorder) RecordMutation(ctx context.Context, runID string, mutation toolloop.MutationResult) error {
 	mutation.Old = clipText(mutation.Old, mutationSnippetCap)
 	mutation.New = clipText(mutation.New, mutationSnippetCap)
 	rec := evidenceRecord{ID: fmt.Sprintf("ev-%d", r.nextEvidenceSeq(runID)), Kind: evidenceKindMutation, Stage: r.cfg.StageName(workflow.StageExecute), Mutation: &mutation}
+	if cwd, err := r.cfg.RunCwd(runID); err == nil && cwd != "" {
+		rec.Tree, rec.Head = r.treeState(ctx, cwd)
+	}
 	_, err := r.writeEvidence(spec.Marker{ID: runID}, rec, "# "+rec.ID+" "+rec.Kind+"\n- stage: "+rec.Stage+"\n"+describeMutation(mutation))
 	return err
 }
@@ -242,13 +245,13 @@ func describeMutation(m toolloop.MutationResult) string {
 	return fmt.Sprintf("- %s with %q changed to %q by %s: baseline %s, with break %s, %s, final rerun %s", m.Path, m.Old, m.New, m.Test, m.Baseline, m.Mutated, m.Restoration, m.Final)
 }
 
-func (r *Recorder) mutationEvidence(runID string) (dirty, proofs []string) {
+func (r *Recorder) mutationEvidence(runID, tree string) (dirty, proofs []string) {
 	for _, record := range r.recordsOfKind(runID, evidenceKindMutation) {
 		switch {
 		case record.Mutation == nil:
 		case record.Mutation.Restoration == toolloop.RestorationFailed:
 			dirty = append(dirty, "DIRTY WORKTREE: break_check did not restore "+record.Mutation.Path+", check that it no longer holds the break", describeMutation(*record.Mutation))
-		default:
+		case tree != "" && record.Tree == tree:
 			proofs = append(proofs, describeMutation(*record.Mutation))
 		}
 	}
@@ -909,7 +912,8 @@ func (r *Recorder) ReviewEvidenceFor(ctx context.Context, runID string) string {
 			lines = appendEvidenceDecls(lines, "Reached tests", impact.Tests, reviewEvidenceTestCap)
 		}
 	}
-	if record, ok := r.latestCheckRecord(runID); ok {
+	tree, _ := r.treeState(ctx, cwd)
+	if record, ok := r.latestCheckRecord(runID); ok && tree != "" && record.Tree == tree {
 		if record.Delta != nil {
 			lines = append(lines, "Check delta: "+record.Delta.Summary())
 		}
@@ -917,7 +921,7 @@ func (r *Recorder) ReviewEvidenceFor(ctx context.Context, runID string) string {
 			lines = appendCoverageDecls(lines, record.Coverage.UncoveredDecls)
 		}
 	}
-	dirty, proofs := r.mutationEvidence(runID)
+	dirty, proofs := r.mutationEvidence(runID, tree)
 	return strings.Join(slices.Concat(dirty, lines, proofs), "\n")
 }
 

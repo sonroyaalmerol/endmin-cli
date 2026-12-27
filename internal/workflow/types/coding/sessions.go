@@ -1616,7 +1616,7 @@ type ImplementWorker struct {
 	skipLedger
 	semantic       codegraphtools.Semantic
 	priorFailures  func(runID string) []projectcheck.TestID
-	recordMutation func(runID string, mutation toolloop.MutationResult) error
+	recordMutation func(ctx context.Context, runID string, mutation toolloop.MutationResult) error
 	recentEvidence func(ctx context.Context, runID string) string
 }
 
@@ -1749,7 +1749,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate adapt
 	var mutated func(toolloop.MutationResult)
 	if w.recordMutation != nil && params.RunID != "" {
 		mutated = func(mutation toolloop.MutationResult) {
-			if err := w.recordMutation(params.RunID, mutation); err != nil {
+			if err := w.recordMutation(ctx, params.RunID, mutation); err != nil {
 				feed.Add("mutation evidence not saved: " + err.Error())
 			}
 		}

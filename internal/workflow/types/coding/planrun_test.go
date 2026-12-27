@@ -117,12 +117,18 @@ func breakSumInTheFirstPass(t *testing.T, e *env) {
 	}
 	e.set(func() {
 		script := e.llmScript
+		var submission string
 		broke := false
 		e.llmScript = func(index int, request map[string]any) string {
 			if testkit.LLMStage(request) == "implement" && !broke {
 				broke = true
+				submission = script(index, request)
 				return testkit.LLMToolCall("break", "break_check", `{"path":"sum.go","old":"a + b","new":"a - b","run":"TestSum"}`)
 			}
+			if testkit.LLMStage(request) == "implement" && submission != "" {
+				return submission
+			}
+			submission = ""
 			return script(index, request)
 		}
 	})
@@ -137,7 +143,7 @@ func TestAPassReviewerSeesTheImplementersMutationCheck(t *testing.T) {
 	breakSumInTheFirstPass(t, e)
 	_, err := e.execute("implement_plan", `{}`)
 	must(t, err)
-	if !askedFor(reviewed, "Mutation checks:", recordedMutation) {
+	if len(reviewed) < 2 || !askedFor(reviewed[:1], "Mutation checks:", recordedMutation) || askedFor(reviewed[1:], recordedMutation) {
 		t.Fatalf("run %s: reviewers were asked %q, want the recorded mutation check in the evidence", id, reviewed)
 	}
 }

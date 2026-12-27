@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
@@ -115,6 +118,10 @@ func TestReviewEvidenceLeadsWithAFailedRestorationPastTheCap(t *testing.T) {
 		}
 	})
 	cwd := t.TempDir()
+	testkit.GitInitEmpty(t, cwd)
+	file := filepath.Join(cwd, "sample")
+	testkit.Must(t, os.WriteFile(file, []byte("before"), 0600))
+	testkit.GitCommitAll(t, cwd, "before")
 	r := New(Config{
 		Store:       store,
 		StageName:   func(int) string { return "execute" },
@@ -122,21 +129,31 @@ func TestReviewEvidenceLeadsWithAFailedRestorationPastTheCap(t *testing.T) {
 		PendingDiff: func(context.Context, string) (string, error) { return "", nil },
 	})
 	dirty := toolloop.MutationResult{Path: "dirty.go", Restoration: toolloop.RestorationFailed}
-	if err := r.RecordMutation("run-1", dirty); err != nil {
+	if err := r.RecordMutation(t.Context(), "run-1", dirty); err != nil {
 		t.Fatal(err)
 	}
 	for i := range reviewMutationCap + 2 {
 		proof := toolloop.MutationResult{Path: fmt.Sprintf("clean%d.go", i), Restoration: toolloop.RestorationDone}
-		if err := r.RecordMutation("run-1", proof); err != nil {
+		if err := r.RecordMutation(t.Context(), "run-1", proof); err != nil {
 			t.Fatal(err)
 		}
 	}
+	tree, _ := r.treeState(t.Context(), cwd)
+	_, err := r.writeEvidence(spec.Marker{ID: "run-1"}, evidenceRecord{Kind: evidenceKindCheck, Tree: tree, Delta: &checks.Delta{}}, "check")
+	testkit.Must(t, err)
 	got := r.ReviewEvidenceFor(t.Context(), "run-1")
+	if !strings.Contains(got, "Check delta:") {
+		t.Fatal("current delta missing")
+	}
 	if !strings.HasPrefix(got, "DIRTY WORKTREE: break_check did not restore dirty.go") {
 		t.Errorf("review evidence = %q, want the failed restoration first however many proofs follow", got)
 	}
 	if !strings.Contains(got, "- and 2 earlier") || strings.Contains(got, "clean1.go") || !strings.Contains(got, "clean2.go") {
 		t.Errorf("review evidence = %q, want only the newest %d proofs and a count of the rest", got, reviewMutationCap)
+	}
+	testkit.Must(t, os.WriteFile(file, []byte("after"), 0600))
+	if got := r.ReviewEvidenceFor(t.Context(), "run-1"); strings.Contains(got, "clean2.go") || strings.Contains(got, "Check delta:") || !strings.Contains(got, "DIRTY WORKTREE") {
+		t.Fatalf("review after edit = %q", got)
 	}
 }
 
