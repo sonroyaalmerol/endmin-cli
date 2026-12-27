@@ -78,8 +78,8 @@ func run(args []string) error {
 			return cli.History(args[1:])
 		case "config":
 			return cli.Config(context.Background(), args[1:], os.Stdin, os.Stdout)
-		case "memory":
-			return cli.Memory(context.Background(), args[1:], os.Stdin, os.Stdout)
+		case "mem":
+			return cli.Mem(context.Background(), args[1:], os.Stdin, os.Stdout)
 		case "skills":
 			return runSkills(args[1:], os.Stdin, os.Stdout)
 		case "metrics":
@@ -109,7 +109,7 @@ func usage() error {
        endmin workflow cat [--agent-dir <path>] <vpath>
        endmin history sessions|events|runs|read [--agent-dir <path>]
        endmin config ls|get|set|unset|secret|models|import [--agent-dir <path>]
-       endmin memory show|set-instructions|set-rule|consolidate|clear [--agent-dir <path>]
+       endmin mem show|set-instructions|set-rule|read|diff|commit|kv|recall|consolidate|clear|compact|verify|migrate [--agent-dir <path>]
        endmin skills ls|add|rm|update [--agent-dir <path>] [GitHub URL]
        endmin metrics insights [--agent-dir <path>] [--since <duration>] [--json]
        endmin version
@@ -117,7 +117,7 @@ func usage() error {
 The settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
 Every flag overrides its setting for this process only; the db stays the source of truth.
 The config subcommand reads and writes those settings; run endmin config help for details.
-The memory subcommand reads and curates the persistent user and repo memory in
+The mem subcommand reads and curates the persistent user and repo memory in
 <agent-dir>/storage, which never lives inside a project repository.
 The interactive UI starts when stdin and stdout are both terminals; otherwise endmin speaks JSON-RPC.
 The terminal UI and the web UI are frontends of one daemon, which keeps the runs going when they

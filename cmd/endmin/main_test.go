@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -38,6 +40,29 @@ func TestChooseMode(t *testing.T) {
 				t.Fatalf("mode = %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+func TestRunSendsTheMemSubcommandToTheMemCommands(t *testing.T) {
+	t.Setenv("ENDMIN_DIR", t.TempDir())
+	out, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = out
+	t.Cleanup(func() { os.Stdout = stdout })
+
+	runErr := run([]string{"mem", "show", "--agent-dir", t.TempDir(), "--cwd", t.TempDir()})
+	if err := errors.Join(runErr, out.Close()); err != nil {
+		t.Fatalf("mem show must succeed: %v", err)
+	}
+	printed, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(printed), "scope: repo") {
+		t.Fatalf("mem show must print the repo scope, printed %q", printed)
 	}
 }
 

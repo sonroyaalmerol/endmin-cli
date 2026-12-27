@@ -1,5 +1,5 @@
 // Package cli holds the subcommands that work on the agent directory without a
-// daemon: config, memory, metrics and workflow.
+// daemon: config, mem, metrics and workflow.
 package cli
 
 import (
