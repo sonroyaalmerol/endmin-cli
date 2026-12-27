@@ -30,7 +30,7 @@ func deferredSet(offered []mcp.Tool, host Host) mcp.DeferredSet {
 			continue
 		}
 		if i := slices.IndexFunc(offered, func(tool mcp.Tool) bool { return tool.Name == spec.Name }); i >= 0 {
-			deferred = append(deferred, mcp.DeferredTool{Tool: offered[i], Prompt: spec.Prompt})
+			deferred = append(deferred, mcp.DeferredTool{Tool: offered[i], Label: spec.Label, Prompt: spec.Prompt})
 		}
 	}
 	set, err := mcp.NewDeferredSet(deferred)
@@ -54,7 +54,7 @@ func (d *deferringHandler) Call(ctx context.Context, name string, args json.RawM
 	switch name {
 	case mcp.LoadToolName:
 		started := time.Now()
-		tool, result := d.set().Load(args)
+		tool, result := d.set().PermittingOnly(d.host.ToolActive).Load(args)
 		if d.set().Has(tool) && !d.host.ToolActive(tool) {
 			result = mcp.Result{IsError: true, Text: d.host.InactiveTool(tool)}
 		}

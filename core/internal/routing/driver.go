@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
 )
 
 // Driver is the workflow type a session is running. The host holds this
@@ -148,6 +149,29 @@ func (f *Driver) Stop(ctx context.Context) error {
 		return stopper.Stop(ctx)
 	}
 	return nil
+}
+
+func (f *Driver) WorkingContext(steered []working.Correction) (string, error) {
+	if staged, ok := f.staged(); ok {
+		return staged.WorkingContext(steered)
+	}
+	return "", nil
+}
+
+func (f *Driver) StageAttempt() int {
+	if staged, ok := f.staged(); ok {
+		return staged.StageAttempt()
+	}
+	return 0
+}
+
+func (f *Driver) staged() (adapter.WorkingContext, bool) {
+	driver := f.Current()
+	if guest, ok := driver.(*guestDriver); ok {
+		driver = guest.Driver
+	}
+	staged, ok := driver.(adapter.WorkingContext)
+	return staged, ok
 }
 
 func (f *Driver) Start(ctx context.Context, brief adapter.Brief) error {

@@ -2,9 +2,11 @@ package learning
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 )
 
@@ -16,17 +18,24 @@ func TestReminderDoesNotRegressAfterOlderSamples(t *testing.T) {
 	}
 	paths := []string{"main.go"}
 	if got := m.claimReminder(5, 2, rules, paths); len(got) != 2 {
-		t.Fatalf("first sample = %q", got)
+		t.Fatalf("first sample = %v", got)
 	}
 	if got := m.claimReminder(4, 3, nil, nil); len(got) != 0 {
-		t.Fatalf("older version sent %q", got)
+		t.Fatalf("older version sent %v", got)
 	}
-	if got := m.claimReminder(5, 3, rules, paths); len(got) != 1 || !strings.Contains(got[0], "Go rule.") {
-		t.Fatalf("compaction with an older version should clear only path reminders, got %q", got)
+	if got := m.claimReminder(5, 3, rules, paths); len(got) != 1 || got[0].Rule.Content != "Go rule." {
+		t.Fatalf("compaction with an older version should clear only path reminders, got %v", got)
 	}
 	m.claimReminder(6, 2, rules, paths)
 	if got := m.claimReminder(6, 3, rules, paths); len(got) != 0 {
-		t.Fatalf("older generation repeated %q", got)
+		t.Fatalf("older generation repeated %v", got)
+	}
+}
+
+func TestEveryPathOfAListOfEditsFindsItsRules(t *testing.T) {
+	got := memoryPaths(toolloop.EditFileToolName, json.RawMessage(`{"edits":[{"path":"a.go"},{"path":"b.md"}]}`))
+	if want := []string{"a.go", "b.md"}; !slices.Equal(got, want) {
+		t.Errorf("paths = %q, want %q so that a path rule fires for each edited file", got, want)
 	}
 }
 

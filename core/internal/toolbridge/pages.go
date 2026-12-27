@@ -29,7 +29,14 @@ const (
 
 	pageNoteFmt = "\n\n[Part %d of %d of this result. Read the next with read_more {\"id\":%q,\"part\":%d}.]"
 	pageLastFmt = "\n\n[Part %d of %d of this result; it ends here.]"
+
+	shortestFirstPart = 200
+	standingSep       = "\n\n"
 )
+
+func FitsFirstPart(text, standing string) bool {
+	return min(len(text), shortestFirstPart)+len(standingSep)+len(standing) <= pageBytes
+}
 
 var readMoreDescription = prompt.New("toolbridge/read_more", `Read the next part of a long tool result, as its end says.`)
 
@@ -63,10 +70,18 @@ func split(text string, size int) []string {
 
 // keep keeps a long text and returns its first part.
 func (p *Pages) Keep(text string) string {
-	parts := split(text, pageBytes)
-	if len(parts) == 1 {
-		return text
+	return p.KeepWith(text, "")
+}
+
+func (p *Pages) KeepWith(text, standing string) string {
+	if standing != "" {
+		standing = standingSep + standing
 	}
+	if len(text)+len(standing) <= pageBytes {
+		return text + standing
+	}
+	first := split(text, pageBytes-len(standing))[0]
+	parts := append([]string{first}, split(text[len(first):], pageBytes)...)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.parts == nil {
@@ -95,7 +110,7 @@ func (p *Pages) Keep(text string) string {
 		clear(p.order[n:])
 		p.order = p.order[:n]
 	}
-	return parts[0] + fmt.Sprintf(pageNoteFmt, 1, len(parts), id, 2)
+	return first + standing + fmt.Sprintf(pageNoteFmt, 1, len(parts), id, 2)
 }
 
 func (p *Pages) ReadMoreTool() toolloop.Tool {

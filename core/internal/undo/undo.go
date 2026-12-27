@@ -155,16 +155,19 @@ func (c *ChangeLog) WatchModel(ctx context.Context, tool string, args json.RawMe
 }
 
 func (c *ChangeLog) recordChanges(ctx context.Context, tool string, args json.RawMessage, check func(*snapshots.Window)) (done func()) {
-	file := ""
+	var files []string
 	switch tool {
 	case toolloop.EditFileToolName, toolloop.EditToolName, toolloop.WriteToolName:
 		var named struct {
 			Path string `json:"path"`
 		}
-		if err := base.Unmarshal(args, &named); err != nil || strings.TrimSpace(named.Path) == "" {
+		if err := base.Unmarshal(args, &named); err != nil {
 			return func() {}
 		}
-		file = named.Path
+		files = slices.DeleteFunc(append(toolloop.EditPaths(args), named.Path), func(path string) bool { return strings.TrimSpace(path) == "" })
+		if len(files) == 0 {
+			return func() {}
+		}
 	case toolloop.RunScriptToolName:
 		var parsed struct {
 			Write bool `json:"write"`
@@ -192,8 +195,8 @@ func (c *ChangeLog) recordChanges(ctx context.Context, tool string, args json.Ra
 	}
 	var window *snapshots.Window
 	var err error
-	if file != "" {
-		window, err = workspace.BeginFile(ctx, file)
+	if len(files) > 0 {
+		window, err = workspace.BeginFiles(ctx, files...)
 	} else {
 		window, err = workspace.Begin(ctx)
 	}

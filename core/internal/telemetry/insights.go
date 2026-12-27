@@ -91,6 +91,12 @@ func (i *Insights) RecordEvent(kind, subject, detail string) {
 	})
 }
 
+func (i *Insights) RecordRunFinished(runID, outcome string) {
+	provider, model := i.Model()
+	ctx := metrics.WithScope(i.MetricsCtx(i.host.DriverContext()), metrics.CallScope{RunID: runID})
+	i.host.Recorder().RecordEvent(ctx, metrics.HarnessEvent{Kind: metrics.EventRunFinished, Subject: outcome, Provider: provider, Model: model})
+}
+
 func (i *Insights) RecordTool(name string, args []byte, failed bool, started time.Time, resultBytes int) {
 	provider, model := i.Model()
 	status := metrics.ToolOK
@@ -100,6 +106,7 @@ func (i *Insights) RecordTool(name string, args []byte, failed bool, started tim
 	i.host.Recorder().RecordToolCall(i.MetricsCtx(i.host.DriverContext()), metrics.ToolRecord{
 		Name: name, Status: status, Duration: time.Since(started), ResultBytes: int64(resultBytes),
 		Provider: provider, Model: model, Skill: toolloop.SkillOf(name, args),
+		Input: metrics.InputDigestBytes(args), Verifies: toolloop.Verifies(name, args),
 	})
 }
 

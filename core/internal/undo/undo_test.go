@@ -81,6 +81,37 @@ func TestRunScriptWriteFalseSkipsSnapshot(t *testing.T) {
 	}
 }
 
+func TestAListOfEditsIsUndoneWithoutWhatTheUserChangedBefore(t *testing.T) {
+	h, ctx := newChangeLogHost(t)
+	put := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(h.cwd, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changes := undo.NewChangeLog(h)
+	changes.Watch(ctx, toolloop.RunProgramToolName, nil)()
+	put("a.txt", "the user's a\n")
+	put("b.txt", "the user's b\n")
+	done := changes.Watch(ctx, toolloop.EditFileToolName, json.RawMessage(`{"edits":[{"path":"a.txt"},{"path":"b.txt"}]}`))
+	put("a.txt", "the model's a\n")
+	put("b.txt", "the model's b\n")
+	done()
+	workspace := changes.Recorded(ctx)
+	plan, err := workspace.Undo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.Apply(ctx, plan, false); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"a.txt": "the user's a\n", "b.txt": "the user's b\n"} {
+		if got, err := os.ReadFile(filepath.Join(h.cwd, name)); err != nil || string(got) != want {
+			t.Errorf("%s after undo = %q, %v, want %q as before the edits", name, got, err, want)
+		}
+	}
+}
+
 func TestRunScriptWriteTrueRecordsSnapshot(t *testing.T) {
 	h, ctx := newChangeLogHost(t)
 	changes := undo.NewChangeLog(h)

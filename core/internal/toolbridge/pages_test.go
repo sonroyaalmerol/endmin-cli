@@ -47,6 +47,33 @@ func TestALongResultComesInParts(t *testing.T) {
 	}
 }
 
+func TestAStandingBlockStaysOnTheFirstPartOfALongResult(t *testing.T) {
+	var pages Pages
+	text, standing := strings.Repeat("a", pageBytes+1), strings.Repeat("s", 2000)
+	first := pages.KeepWith(text, standing)
+	head, _, _ := strings.Cut(first, "\n\n[Part ")
+	body, found := strings.CutSuffix(head, standingSep+standing)
+	if !found || len(head) > pageBytes {
+		t.Fatalf("first part is %d bytes and holds the block: %v, want the block within %d", len(head), found, pageBytes)
+	}
+	next, err := pages.ReadMoreTool().Run(t.Context(), json.RawMessage(`{"id":"r1","part":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest, _, _ := strings.Cut(next, "\n\n[Part ")
+	if body+rest != text {
+		t.Fatalf("the parts hold %d bytes of the result, want all %d", len(body+rest), len(text))
+	}
+}
+
+func TestABlockThatLeavesTooLittleOfAResultDoesNotFitTheFirstPart(t *testing.T) {
+	long := strings.Repeat("a", pageBytes)
+	room := pageBytes - shortestFirstPart - len(standingSep)
+	if !FitsFirstPart(long, strings.Repeat("s", room)) || FitsFirstPart(long, strings.Repeat("s", room+1)) {
+		t.Fatalf("want a block of %d bytes to fit beside a long result and one byte more not to", room)
+	}
+}
+
 func TestPagesEvictOldestOverTheByteCap(t *testing.T) {
 	var pages Pages
 	for range 4 {

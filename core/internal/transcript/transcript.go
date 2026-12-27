@@ -53,6 +53,8 @@ type Item struct {
 	Workflow string `json:"workflow,omitempty"`
 	Entry    string `json:"entry,omitempty"`
 	RunID    string `json:"runId,omitempty"`
+	Stage    string `json:"stage,omitempty"`
+	Attempt  int    `json:"attempt,omitempty"`
 	From     string `json:"from,omitempty"`
 	// By is the run that called this one; empty is home.
 	By      string `json:"by,omitempty"`

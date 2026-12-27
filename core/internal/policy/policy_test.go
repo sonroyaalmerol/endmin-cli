@@ -70,6 +70,7 @@ func TestBridgeCallWorkspaceClassification(t *testing.T) {
 		{"bare grep_search native args", acp.ToolCallUpdate{Name: toolloop.GrepSearchToolName, RawInput: []byte(`{"Query":"x","SearchPath":"."}`)}, "", false, false},
 		{"bare glob_files native args", acp.ToolCallUpdate{Name: toolloop.GlobFilesToolName, RawInput: []byte(`{"Pattern":"*.go","SearchDirectory":"."}`)}, "", false, false},
 		{"bare edit_file missing new", acp.ToolCallUpdate{Name: toolloop.EditFileToolName, RawInput: []byte(`{"path":"a.go","old":"a"}`)}, "", false, true},
+		{"bare edit_file list of edits", acp.ToolCallUpdate{Name: toolloop.EditFileToolName, RawInput: []byte(`{"edits":[{"path":"a.go","old":"a","new":"b"}]}`)}, toolloop.EditFileToolName, true, true},
 		{"bare run_program", acp.ToolCallUpdate{Name: toolloop.RunProgramToolName, RawInput: []byte(`{"argv":["cat","f"]}`)}, "", false, false},
 		{"bare write", acp.ToolCallUpdate{Name: toolloop.WriteToolName, RawInput: []byte(`{"path":"a.go","content":"x"}`)}, "", false, false},
 		{"bare ls", acp.ToolCallUpdate{Name: toolloop.ListToolName, RawInput: []byte(`{"path":"."}`)}, "", false, false},
@@ -88,6 +89,36 @@ func TestBridgeCallWorkspaceClassification(t *testing.T) {
 			_, native := NativeAgyTool(tc.call)
 			if native != tc.native {
 				t.Fatalf("NativeAgyTool = %v, want %v", native, tc.native)
+			}
+		})
+	}
+}
+
+type fencedHost struct {
+	awayHost
+	denied string
+}
+
+func (h fencedHost) Tools() Tools                     { return testTools }
+func (h fencedHost) ToolActive(string) bool           { return true }
+func (h fencedHost) RecordPolicyBlock(string, string) {}
+func (h fencedHost) PathAllowed(_ context.Context, path string, mode guard.Access) error {
+	if path == h.denied && mode == guard.WriteAccess {
+		return guard.ErrOutsideDenied
+	}
+	return nil
+}
+
+func TestEveryPathOfAListOfEditsIsChecked(t *testing.T) {
+	call := acp.ToolCallUpdate{Name: toolloop.EditFileToolName, RawInput: []byte(`{"edits":[{"path":"a.go","old":"a","new":"b"},{"path":"/outside/b.go","old":"a","new":"b"}]}`)}
+	for name, resolved := range map[string][]string{"no location": nil, "only the first path as a location": {"a.go"}} {
+		t.Run(name, func(t *testing.T) {
+			decision := New(fencedHost{denied: "/outside/b.go"}, nil).Check(t.Context(), call, resolved, nil)
+			if decision.Verdict != agent.VerdictReject {
+				t.Fatalf("decision = %+v, want a refusal because the second edit is outside", decision)
+			}
+			if allowed := New(fencedHost{}, nil).Check(t.Context(), call, resolved, nil); allowed.Verdict != agent.VerdictAllow {
+				t.Fatalf("decision = %+v, want the edits allowed when both paths are", allowed)
 			}
 		})
 	}

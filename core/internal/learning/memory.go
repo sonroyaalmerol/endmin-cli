@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
@@ -86,7 +87,7 @@ func (m *Memory) block(paths []string, mode string) prompt.Text {
 	if err != nil {
 		return prompt.Text{}
 	}
-	block := memory.Render(snap, paths, mode)
+	block := memory.Render(store.Revalidated(snap), paths, mode)
 	rules := scopedRules(snap)
 	track := memoryTrack{injected: true, version: snap.Version, rendered: renderedRules(rules)}
 	if len(paths) > 0 {
@@ -158,7 +159,7 @@ func (r ScopedRule) line() string {
 	if len(r.Rule.Globs) > 0 {
 		line += " (" + strings.Join(r.Rule.Globs, ", ") + ")"
 	}
-	return line + ": " + strings.Join(strings.Fields(strings.TrimSpace(r.Rule.Content)), " ")
+	return line + r.Rule.Mark() + ": " + strings.Join(strings.Fields(strings.TrimSpace(r.Rule.Content)), " ")
 }
 
 func (m *Memory) Reminder(session *agent.Session, toolName string, args json.RawMessage) string {
@@ -189,14 +190,20 @@ func (m *Memory) reminder(compaction uint64, toolName string, args json.RawMessa
 	if slices.ContainsFunc(rules, func(r ScopedRule) bool { return len(r.Rule.Globs) > 0 }) {
 		paths = memoryPaths(toolName, args)
 	}
-	lines := m.claimReminder(snap.Version, compaction, rules, paths)
-	if len(lines) == 0 {
+	claimed := m.claimReminder(snap.Version, compaction, rules, paths)
+	if len(claimed) == 0 {
 		return ""
 	}
+	lines := make([]string, 0, len(claimed))
+	for _, rule := range claimed {
+		rule.Rule.Stale = rule.Scope == memory.ScopeRepo && store.Stale(rule.Rule.Provenance)
+		lines = append(lines, rule.line())
+	}
+	slices.Sort(lines)
 	return ReminderOpen + "\nApplicable memory rules:\n" + strings.Join(lines, "\n") + "\n" + ReminderClose
 }
 
-func (m *Memory) claimReminder(version, compaction uint64, rules []ScopedRule, paths []string) []string {
+func (m *Memory) claimReminder(version, compaction uint64, rules []ScopedRule, paths []string) []ScopedRule {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t := &m.track
@@ -207,7 +214,7 @@ func (m *Memory) claimReminder(version, compaction uint64, rules []ScopedRule, p
 	if version < t.version {
 		return nil
 	}
-	var lines []string
+	var claimed []ScopedRule
 	if version > t.version {
 		rendered := renderedRules(rules)
 		for key := range t.seen {
@@ -218,7 +225,7 @@ func (m *Memory) claimReminder(version, compaction uint64, rules []ScopedRule, p
 		for _, rule := range rules {
 			key := rule.key()
 			if len(rule.Rule.Globs) == 0 && rendered[key] != t.rendered[key] {
-				lines = append(lines, rendered[key])
+				claimed = append(claimed, rule)
 			}
 		}
 		t.rendered = rendered
@@ -233,16 +240,20 @@ func (m *Memory) claimReminder(version, compaction uint64, rules []ScopedRule, p
 				t.seen = make(map[string]bool)
 			}
 			t.seen[rule.key()] = true
-			lines = append(lines, t.rendered[rule.key()])
+			claimed = append(claimed, rule)
 		}
 	}
-	slices.Sort(lines)
-	return lines
+	return claimed
 }
 
 func memoryPaths(toolName string, args json.RawMessage) []string {
 	if len(args) == 0 {
 		return nil
+	}
+	if toolName == toolloop.EditFileToolName {
+		if edited := toolloop.EditPaths(args); len(edited) > 0 {
+			return edited
+		}
 	}
 	var shaped struct {
 		Path        string   `json:"path"`

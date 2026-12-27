@@ -199,6 +199,7 @@ func (m *Memory) keep(plan learnPlan) error {
 					name = ""
 				}
 				rule.Globs = old.Rule.Globs
+				rule.Basis, rule.Applicability = old.Rule.Basis, old.Rule.Applicability
 			}
 		}
 		if name == "" {

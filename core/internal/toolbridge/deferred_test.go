@@ -27,9 +27,31 @@ func TestToolSignaturesGiveLoadAndRunInPlaceOfDeferredTools(t *testing.T) {
 	if strings.Contains(text, "- deploy_probe(") {
 		t.Fatalf("signatures list a deferred tool:\n%s", text)
 	}
-	for _, want := range []string{"- status_probe()", "- load_tool(name)", "- run_tool(arguments: object, name)"} {
+	for _, want := range []string{"- status_probe()", "- load_tool(name?, query?)", "- run_tool(arguments: object, name)"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("signatures lack %q:\n%s", want, text)
 		}
+	}
+}
+
+type searchingHost struct{ deferringHost }
+
+func (searchingHost) Describe() adapter.Description {
+	return adapter.Description{Tools: []adapter.ToolSpec{
+		{Name: "deploy_probe", Label: "Rollout", Deferred: true},
+		{Name: "status_probe", Label: "Rollout", Deferred: true},
+	}}
+}
+
+func (searchingHost) ToolActive(name string) bool { return name == "status_probe" }
+
+func (searchingHost) PastEnd() (string, bool) { return "", false }
+
+func (searchingHost) APISession() bool { return true }
+
+func TestASearchOverTheBridgeFindsOnlyActiveToolsByTheirLabel(t *testing.T) {
+	result, err := deferring(listedTools{}, searchingHost{}).Call(t.Context(), mcp.LoadToolName, json.RawMessage(`{"query":"rollout"}`), nil)
+	if err != nil || result.IsError || !strings.Contains(result.Text, "status_probe") || strings.Contains(result.Text, "deploy_probe") {
+		t.Fatalf("load_tool = %+v, %v, want only the active status_probe found by its label", result, err)
 	}
 }

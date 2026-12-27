@@ -192,12 +192,13 @@ func RejectDecision(reason string) agent.Decision {
 }
 
 func requestPaths(call acp.ToolCallUpdate, resolved []string) []string {
-	if len(resolved) > 0 {
-		return resolved
-	}
 	input, err := DecodeInput(call.RawInput)
 	if err != nil {
 		input = map[string]any{}
+	}
+	edited := toolloop.InputEditPaths(input)
+	if len(resolved) > 0 {
+		return append(slices.Clip(resolved), edited...)
 	}
 	paths := make([]string, 0, len(call.Locations)+1)
 	for _, location := range call.Locations {
@@ -210,7 +211,7 @@ func requestPaths(call acp.ToolCallUpdate, resolved []string) []string {
 			paths = append(paths, path)
 		}
 	}
-	return paths
+	return append(paths, edited...)
 }
 
 func AgyServerName(stage int) string {
@@ -307,7 +308,7 @@ func workspaceInputMatches(name string, input map[string]any) bool {
 	if keys == nil {
 		return false
 	}
-	for _, key := range workspaceRequiredKeys(name) {
+	for _, key := range workspaceRequiredKeys(name, input) {
 		if _, ok := input[key]; !ok {
 			return false
 		}
@@ -334,12 +335,12 @@ func workspaceArgKeys(name string) []string {
 	return nil
 }
 
-func workspaceRequiredKeys(name string) []string {
+func workspaceRequiredKeys(name string, input map[string]any) []string {
 	switch name {
 	case toolloop.ReadFileToolName:
 		return toolloop.ReadFileRequiredKeys
 	case toolloop.EditFileToolName:
-		return toolloop.EditFileRequiredKeys
+		return toolloop.EditFileRequiredKeys(input)
 	case toolloop.GlobFilesToolName:
 		return toolloop.GlobFilesRequiredKeys
 	case toolloop.GrepSearchToolName:
