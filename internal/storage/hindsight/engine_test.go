@@ -403,6 +403,19 @@ func BenchmarkCheck(b *testing.B) {
 	}
 }
 
+func BenchmarkObserve(b *testing.B) {
+	e, err := Open(b.TempDir(), "repo")
+	if err != nil {
+		b.Fatal(err)
+	}
+	args := json.RawMessage(`{"path":"internal/storage/hindsight/engine.go"}`)
+	result := strings.Repeat("a line of the file that was read\n", 500)
+	b.ReportAllocs()
+	for b.Loop() {
+		e.Observe("run", "read_file", args, result, false)
+	}
+}
+
 func TestFixSkipsUnrelatedSuccess(t *testing.T) {
 	e := openTestEngine(t, t.TempDir(), "repo")
 	e.Observe("s", "read_file", json.RawMessage(`{"path":"internal/llm/agent"}`), "not found", true)

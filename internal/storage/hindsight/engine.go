@@ -16,22 +16,26 @@ type Verdict struct {
 }
 
 type entry struct {
-	tool    string
-	arg     string
-	rawArg  string
-	sig     string
-	failed  bool
-	count   int
-	fixUsed bool
+	tool      string
+	arg       string
+	rawArg    string
+	sig       string
+	failed    bool
+	count     int
+	fixUsed   bool
+	temporary bool
 }
 
 type history struct {
+	seen    []observation
 	entries []entry
 	pending map[string][]string
 	noted   map[string]bool
 }
 
 type Engine struct {
+	WorkspaceRevision func() string
+
 	mu       sync.Mutex
 	store    *Store
 	sessions map[string]*history
@@ -90,6 +94,12 @@ func (e *Engine) Check(session, tool string, args json.RawMessage) Verdict {
 }
 
 func (e *Engine) Observe(session, tool string, args json.RawMessage, result string, failed bool) []string {
+	latest := outcome{tool: tool, result: result, failed: failed}
+	kind := latest.transient()
+	revision := ""
+	if kind != noTransient && kind != unchangedRead && e.WorkspaceRevision != nil {
+		revision = e.WorkspaceRevision()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	hist := e.session(session)
@@ -109,6 +119,8 @@ func (e *Engine) Observe(session, tool string, args json.RawMessage, result stri
 	}
 	delete(hist.pending, tool)
 
+	notes := hist.warn(latest, kind, revision, args)
+
 	raw := MainArg(tool, args)
 	rawErr := ""
 	if failed {
@@ -116,18 +128,18 @@ func (e *Engine) Observe(session, tool string, args json.RawMessage, result stri
 	}
 	if !Clean(raw) || failed && !Clean(rawErr) {
 		e.saveIf(dirty)
-		return nil
+		return notes
 	}
 
 	sig := ""
 	if failed {
 		sig = ErrorLine(result)
 	}
-	head := hist.push(entry{tool: tool, arg: argumentSignature(raw), rawArg: raw, sig: sig, failed: failed})
-	var notes []string
+	temporary := latest.temporary()
+	head := hist.push(entry{tool: tool, arg: argumentSignature(raw), rawArg: raw, sig: sig, failed: failed, temporary: temporary})
 	if failed && head.count >= repeatK {
 		notes = append(notes, fmt.Sprintf("this call failed %d times with the same error (%s); change approach instead of retrying", head.count, sig))
-		if head.count == repeatK {
+		if head.count == repeatK && !temporary {
 			dirty = e.record(Rule{
 				Tool:       tool,
 				ArgPattern: ArgPattern(raw),
@@ -137,7 +149,7 @@ func (e *Engine) Observe(session, tool string, args json.RawMessage, result stri
 			}) || dirty
 		}
 	}
-	if !failed {
+	if !failed && !temporary {
 		dirty = e.mineFix(hist, tool, raw) || dirty
 	}
 	e.saveIf(dirty)
@@ -245,7 +257,7 @@ func (e *Engine) mineFix(h *history, tool, raw string) bool {
 	arg := h.entries[last].arg
 	for i := last - 1; i >= 0 && i >= last-fixWindow; i-- {
 		prev := &h.entries[i]
-		if prev.fixUsed || !prev.failed || prev.tool != tool || prev.arg == arg || !sharedToken(prev.rawArg, raw) {
+		if prev.fixUsed || prev.temporary || !prev.failed || prev.tool != tool || prev.arg == arg || !sharedToken(prev.rawArg, raw) {
 			continue
 		}
 		prev.fixUsed = true
