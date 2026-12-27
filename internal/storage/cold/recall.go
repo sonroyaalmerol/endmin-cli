@@ -18,6 +18,8 @@ import (
 const (
 	rankDamping      = 60
 	rankedCandidates = 50
+
+	defaultIndexBatch = 32
 )
 
 type Embedder interface {
@@ -78,6 +80,42 @@ func (r *Recall) Index(ctx context.Context, uris, texts []string) error {
 		return errors.Join(fmt.Errorf("cold: record %s: %w", name, err), os.Remove(shardPath(r.storageDir, name)))
 	}
 	return nil
+}
+
+func (r *Recall) IndexUnindexed(ctx context.Context, batchSize int) (int, error) {
+	if r.embedder == nil {
+		return 0, nil
+	}
+	if batchSize <= 0 {
+		batchSize = defaultIndexBatch
+	}
+	indexed := 0
+	for {
+		uris, texts, err := r.unindexed(ctx, batchSize)
+		if err != nil {
+			return indexed, fmt.Errorf("cold: read unindexed: %w", err)
+		}
+		if len(uris) == 0 {
+			return indexed, nil
+		}
+		if err := r.Index(ctx, uris, texts); err != nil {
+			return indexed, err
+		}
+		indexed += len(uris)
+	}
+}
+
+func (r *Recall) unindexed(ctx context.Context, limit int) (uris, texts []string, err error) {
+	err = r.db.View(ctx, func(tx *sql.Tx) error {
+		return eachRow(ctx, tx, func(rows *sql.Rows) error {
+			var uri, title, body string
+			err := rows.Scan(&uri, &title, &body)
+			uris = append(uris, uri)
+			texts = append(texts, strings.TrimSpace(title+"\n"+body))
+			return err
+		}, `SELECT f.uri, f.title, f.body FROM artifacts_fts f LEFT JOIN vector_entries v ON v.uri = f.uri WHERE v.uri IS NULL ORDER BY f.uri LIMIT ?`, limit)
+	})
+	return uris, texts, err
 }
 
 func (r *Recall) Search(ctx context.Context, query string, limit int) ([]Hit, error) {
