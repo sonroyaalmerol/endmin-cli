@@ -52,12 +52,13 @@ type command struct {
 	stdin []byte
 	// timeout is gitTimeout unless it is longer.
 	timeout time.Duration
+	cli     bool
 }
 
 func (c command) git(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, max(c.timeout, gitTimeout))
 	defer cancel()
-	if !git.UsesCLI() {
+	if !c.cli && !git.UsesCLI() {
 		return plumb.Run(ctx, c.dir, c.stdin, c.env, args)
 	}
 	// Neither hooks nor a monitor the user configured for their own work.

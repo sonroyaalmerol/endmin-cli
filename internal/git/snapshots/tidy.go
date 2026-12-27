@@ -168,7 +168,13 @@ const (
 // pack runs a git command that compresses objects, on one core and with a
 // small window, as it works beside the user.
 func (r *Repo) pack(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
-	return r.gitWithin(ctx, packTimeout, stdin, append([]string{"-c", "pack.threads=1", "-c", "pack.windowMemory=64m", "-c", "pack.deltaCacheSize=32m"}, args...)...)
+	return r.packer(stdin).git(ctx, append([]string{"-c", "pack.threads=1", "-c", "pack.windowMemory=64m", "-c", "pack.deltaCacheSize=32m"}, args...)...)
+}
+
+func (r *Repo) packer(stdin []byte) command {
+	c := r.command(stdin)
+	c.timeout, c.cli = packTimeout, git.MayUseCLI()
+	return c
 }
 
 // loose says whether an object lies in a file of its own.
@@ -197,7 +203,7 @@ func (r *Repo) loose() (bool, error) {
 // repository.
 func (r *Repo) packGone(ctx context.Context) (err error) {
 	loose, err := r.loose()
-	if err != nil || !loose || !git.UsesCLI() {
+	if err != nil || !loose || !git.MayUseCLI() {
 		return err
 	}
 	unlock, err := fileio.Lock(r.dir + ".lock")
@@ -205,13 +211,13 @@ func (r *Repo) packGone(ctx context.Context) (err error) {
 		return err
 	}
 	defer base.JoinErr(&err, unlock)
-	names, err := r.git(ctx, nil, "cat-file", "--batch-all-objects", "--unordered", "--batch-check=%(objectname)")
+	names, err := r.packer(nil).git(ctx, "cat-file", "--batch-all-objects", "--unordered", "--batch-check=%(objectname)")
 	if err != nil {
 		return err
 	}
 	if _, err := r.pack(ctx, names, "pack-objects", "--local", "--incremental", "-q", filepath.Join(r.dir, "objects", "pack", "pack")); err != nil {
 		return err
 	}
-	_, err = r.git(ctx, nil, "prune-packed", "-q")
+	_, err = r.packer(nil).git(ctx, "prune-packed", "-q")
 	return err
 }

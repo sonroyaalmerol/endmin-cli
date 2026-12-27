@@ -472,6 +472,28 @@ func TestRemoteWorkAsGitDoes(t *testing.T) {
 	}
 }
 
+func TestModeChoosesWhereTheGitProgramRuns(t *testing.T) {
+	for _, mode := range []struct {
+		value        string
+		uses, mayUse bool
+	}{
+		{"", false, Installed()},
+		{"cli", true, Installed()},
+		{"git", true, Installed()},
+		{"go", false, false},
+		{"go-git", false, false},
+		{" GoGit ", false, false},
+	} {
+		t.Setenv(ModeEnv, mode.value)
+		if got := UsesCLI(); got != mode.uses {
+			t.Errorf("%q: UsesCLI = %v, want %v as only cli and git ask for the program", mode.value, got, mode.uses)
+		}
+		if got := MayUseCLI(); got != mode.mayUse {
+			t.Errorf("%q: MayUseCLI = %v, want %v as only a forced go-git forbids an installed git", mode.value, got, mode.mayUse)
+		}
+	}
+}
+
 func TestTreeFilesUsesCommitAndWorkingDirectory(t *testing.T) {
 	root := fixture(t)
 	for _, mode := range []string{"cli", "go"} {

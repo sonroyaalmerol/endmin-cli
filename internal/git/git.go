@@ -1,7 +1,11 @@
-// Package git is every Git operation of endmin in one place. It runs the git
-// program when the machine has one, and otherwise does the same with go-git,
-// so nothing needs Git installed. ENDMIN_GIT=go uses go-git even where git is
-// installed, and ENDMIN_GIT=cli never uses it.
+// Package git is every Git operation of endmin in one place. It uses go-git, so
+// nothing needs Git installed. ENDMIN_GIT=cli runs the git program instead.
+//
+// go-git has three limits. It cannot repack, so packGone and the other packing
+// in the snapshots package run the git program where it is installed, unless
+// ENDMIN_GIT=go. It runs no credential.helper of git config, so of what Git
+// itself saved, remote.go reads only the file of the store helper. goStatus
+// detects no renames.
 package git
 
 import (
@@ -15,8 +19,6 @@ import (
 	"sync"
 )
 
-// ModeEnv chooses the backend: "go" or "cli"; empty chooses by whether git is
-// installed.
 const ModeEnv = "ENDMIN_GIT"
 
 // ErrNoRepository says a directory is in no Git repository.
@@ -83,14 +85,19 @@ func Installed() bool {
 
 // UsesCLI says whether Git operations run the git program.
 func UsesCLI() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(ModeEnv))) {
+	m := mode()
+	return m == "cli" || m == "git"
+}
+
+func MayUseCLI() bool {
+	switch mode() {
 	case "go", "go-git", "gogit":
 		return false
-	case "cli", "git":
-		return true
 	}
 	return Installed()
 }
+
+func mode() string { return strings.ToLower(strings.TrimSpace(os.Getenv(ModeEnv))) }
 
 // CLI says whether this Git runs the git program.
 func (g *Git) CLI() bool { return g.cli }

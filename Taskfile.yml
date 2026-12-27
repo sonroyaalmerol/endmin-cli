@@ -45,11 +45,10 @@ tasks:
     cmds: [go test -count=1 -tags acpcheck ./...]
 
   test:go-git:
-    desc: Test the pure Go Git backend
-    env:
-      ENDMIN_GIT: go
+    desc: Test all with go-git alone, then the Git packages with the git program
     cmds:
-      - go test -count=1 ./internal/git/... ./internal/git/snapshots/... ./internal/edit/codecheck/... ./internal/storage/... ./internal/workflow/... ./internal/llm/... ./core/...
+      - ENDMIN_GIT=go go test -count=1 ./...
+      - ENDMIN_GIT=cli go test -count=1 ./internal/git/...
 
   ci:
     desc: Run the host build and CI checks

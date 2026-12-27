@@ -163,16 +163,16 @@ func (r *Repo) Root() string { return r.project.root }
 func (r *Repo) lock() (func() error, error) { return fileio.Lock(r.dir + ".lock") }
 
 func (r *Repo) git(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
-	return r.gitWithin(ctx, gitTimeout, stdin, args...)
+	return r.command(stdin).git(ctx, args...)
 }
 
-func (r *Repo) gitWithin(ctx context.Context, timeout time.Duration, stdin []byte, args ...string) ([]byte, error) {
+func (r *Repo) command(stdin []byte) command {
 	env := append(r.project.env[:len(r.project.env):len(r.project.env)], "GIT_DIR="+r.dir, "GIT_WORK_TREE="+r.project.root,
 		"GIT_AUTHOR_NAME=endmin", "GIT_AUTHOR_EMAIL=endmin@localhost", "GIT_COMMITTER_NAME=endmin", "GIT_COMMITTER_EMAIL=endmin@localhost")
 	if r.index != "" {
 		env = append(env, "GIT_INDEX_FILE="+r.index)
 	}
-	return command{dir: r.project.root, env: env, stdin: stdin, timeout: timeout}.git(ctx, args...)
+	return command{dir: r.project.root, env: env, stdin: stdin}
 }
 
 // user runs git in the user's own repository.

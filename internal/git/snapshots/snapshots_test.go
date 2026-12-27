@@ -693,7 +693,7 @@ func (f *fixture) looseObjects() int {
 }
 
 func TestTidyPacksWhatNoEditNeedsAndGoneProjects(t *testing.T) {
-	if !gitrepo.UsesCLI() {
+	if !gitrepo.MayUseCLI() {
 		t.Skip("only the git program packs")
 	}
 	f := newFixture(t)
@@ -730,6 +730,39 @@ func TestTidyPacksWhatNoEditNeedsAndGoneProjects(t *testing.T) {
 	f.undo()
 	if got := f.files()["a.txt"]; got != "one\n" {
 		t.Fatalf("a.txt = %.20q after the project came back and an undo", got)
+	}
+}
+
+func TestTidyForcedToPureGoLeavesLooseObjectsOfALiveProject(t *testing.T) {
+	t.Setenv(gitrepo.ModeEnv, "go")
+	f := newFixture(t)
+	f.turn("1", func() { f.write("a.txt", "model\n") })
+	if f.looseObjects() == 0 {
+		t.Fatal("nothing to pack")
+	}
+	if err := snapshots.Tidy(t.Context(), f.agent, nil, time.Now(), 30*24*time.Hour, 0); err != nil {
+		t.Fatalf("Tidy without the git program should succeed: %v", err)
+	}
+	if f.looseObjects() == 0 {
+		t.Fatal("objects were packed, want them loose as the git program must not run")
+	}
+}
+
+func TestTidyForcedToPureGoLeavesLooseObjectsOfAMovedProject(t *testing.T) {
+	t.Setenv(gitrepo.ModeEnv, "go")
+	f := newFixture(t)
+	f.turn("1", func() { f.write("a.txt", "model\n") })
+	if f.looseObjects() == 0 {
+		t.Fatal("nothing to pack")
+	}
+	if err := os.Rename(f.root, f.root+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshots.Tidy(t.Context(), f.agent, nil, time.Now(), 30*24*time.Hour, 0); err != nil {
+		t.Fatalf("Tidy of a moved project without the git program should succeed: %v", err)
+	}
+	if f.looseObjects() == 0 {
+		t.Fatal("objects were packed, want them loose as the git program must not run")
 	}
 }
 
