@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/atotto/clipboard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ui/desktop"
 )
 
 // A terminal only pastes text. ctrl+v asks the system for what else may be
@@ -34,6 +35,10 @@ var (
 	errClipboardEmpty = errors.New("the clipboard is empty")
 	errNoClipboard    = errors.New("the clipboard cannot be read for files and images without wl-clipboard or xclip")
 )
+
+func copiesWithSystemTool(goos string, env func(string) string) bool {
+	return goos != "linux" && !desktop.OverSSH(env)
+}
 
 func readClipboard(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {

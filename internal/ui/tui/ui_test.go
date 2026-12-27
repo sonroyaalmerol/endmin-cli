@@ -55,6 +55,7 @@ func newTerm(t *testing.T, change func(*Options)) *term {
 		change(&options)
 	}
 	tm.Model = New(t.Context(), options)
+	tm.systemCopy = true
 	tm.ed.focus()
 	tm.send(tea.WindowSizeMsg{Width: 100, Height: 30})
 	tm.show(view.Patch{Op: view.Put, Slot: view.Write, Nodes: []view.Node{{Kind: view.Composer, Options: []view.Option{

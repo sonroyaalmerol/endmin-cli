@@ -49,9 +49,15 @@ func copyText(ctx context.Context, here programs.Machine, text string, writeWind
 	return err
 }
 
+func OverSSH(env func(string) string) bool {
+	return env("SSH_CONNECTION") != "" || env("SSH_TTY") != ""
+}
+
 func copiers(here programs.Machine, env func(string) string) [][]string {
 	var tools [][]string
 	switch {
+	case here.OS == "linux" && OverSSH(env):
+		return nil
 	case here.OS == "linux" && env("WSL_DISTRO_NAME") != "":
 		tools = append(tools, []string{"clip.exe"})
 	case !here.Desktop:

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -108,6 +109,8 @@ type ui struct {
 	// finished says the work ended since the user last pressed a key.
 	finished bool
 
+	systemCopy bool
+
 	note      string // of this frontend's own, such as that a copy failed
 	animArmed bool
 	exitArmed bool
@@ -123,7 +126,7 @@ func New(ctx context.Context, opts Options) Model {
 	a := &ui{
 		ctx: ctx, opts: opts, st: stylepkg.NewStyles(), scr: view.NewScreen(), width: stylepkg.DefaultWidth, height: chatpkg.DefaultHeight,
 		follow: true, folds: map[string]bool{}, items: map[string]chatpkg.ListItem{}, mouse: true,
-		term: envTerminal,
+		term: envTerminal, systemCopy: copiesWithSystemTool(runtime.GOOS, os.Getenv),
 	}
 	a.lay = stylepkg.NewLayout(a.width, a.height)
 	a.common = &chatpkg.Common{Styles: &a.st}
@@ -223,6 +226,8 @@ func (a *ui) update(msg tea.Msg) tea.Cmd {
 		a.refreshCompletion()
 	case clipboardMsg:
 		switch {
+		case errors.Is(msg.err, errNoClipboard):
+			return tea.ReadClipboard
 		case msg.err != nil:
 			a.note = "paste: " + msg.err.Error()
 		case a.dialog != nil:
@@ -234,11 +239,9 @@ func (a *ui) update(msg tea.Msg) tea.Cmd {
 			a.paste(msg.text)
 		}
 	case tea.PasteMsg:
-		if a.dialog != nil {
-			a.ed.insert(msg.Content)
-			return nil
-		}
-		a.paste(msg.Content)
+		a.takeText(msg.Content)
+	case tea.ClipboardMsg:
+		a.takeText(msg.Content)
 	case stylepkg.AnimTickMsg:
 		a.animArmed = false
 		state := a.doing().State
@@ -251,6 +254,14 @@ func (a *ui) update(msg tea.Msg) tea.Cmd {
 		return cmd
 	}
 	return nil
+}
+
+func (a *ui) takeText(text string) {
+	if a.dialog != nil {
+		a.ed.insert(text)
+		return
+	}
+	a.paste(text)
 }
 
 func (m Model) View() tea.View {
@@ -441,11 +452,8 @@ func (a *ui) openLink(link string) tea.Cmd {
 	}
 }
 
-// copyText puts text on the clipboard: through the terminal, which also
-// reaches the user's own machine over ssh, and with the system's tool, as
-// many terminals do not do it.
 func (a *ui) copyText(text string) tea.Cmd {
-	if a.opts.Copy == nil {
+	if a.opts.Copy == nil || !a.systemCopy {
 		return tea.SetClipboard(text)
 	}
 	return tea.Batch(tea.SetClipboard(text), func() tea.Msg {

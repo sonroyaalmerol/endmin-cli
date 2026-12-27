@@ -65,3 +65,31 @@ func TestCopyOnHeadlessWindowsHasNoClipboard(t *testing.T) {
 		t.Errorf("got error %v, %d writes, programs asked for %q, want ErrNoClipboard because nobody sits there", err, writes, asked)
 	}
 }
+
+func TestALinuxSessionOverSSHHasNoClipboardTool(t *testing.T) {
+	for _, set := range []string{"SSH_CONNECTION", "SSH_TTY"} {
+		var asked []string
+		got := copiers(machineWithoutPrograms("linux", true, &asked), func(name string) string {
+			if name == set || name == "DISPLAY" || name == "WSL_DISTRO_NAME" {
+				return "set"
+			}
+			return ""
+		})
+		if got != nil {
+			t.Errorf("%s: got tools %q, want none because they write to the remote machine", set, got)
+		}
+	}
+}
+
+func TestALocalLinuxDesktopKeepsItsClipboardTools(t *testing.T) {
+	var asked []string
+	got := copiers(machineWithoutPrograms("linux", true, &asked), func(name string) string {
+		if name == "WAYLAND_DISPLAY" {
+			return "wayland-0"
+		}
+		return ""
+	})
+	if len(got) != 1 || got[0][0] != "wl-copy" {
+		t.Errorf("got tools %q, want wl-copy on a local Wayland desktop", got)
+	}
+}
