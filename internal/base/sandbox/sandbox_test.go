@@ -2,6 +2,7 @@ package sandbox_test
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,7 +16,56 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 )
 
-func TestMain(m *testing.M) { sandbox.Main(); os.Exit(m.Run()) }
+const helperCommand = "__sandbox-test-helper"
+
+func TestMain(m *testing.M) {
+	sandbox.Main()
+	if len(os.Args) > 1 && os.Args[1] == helperCommand {
+		if err := runHelper(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func runHelper(args []string) error {
+	switch args[0] {
+	case "ready":
+		_, err := fmt.Println("ready")
+		return err
+	case "write":
+		return os.WriteFile(args[1], []byte(args[2]), 0o600)
+	case "dial":
+		conn, err := net.DialTimeout("tcp", args[1], 2*time.Second)
+		if err != nil {
+			return err
+		}
+		return conn.Close()
+	}
+	return fmt.Errorf("unknown helper command %q", args[0])
+}
+
+func sandboxHelperPath(t *testing.T, root string) string {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		return executable
+	}
+	binary, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "sandbox-helper.exe")
+	if err := os.WriteFile(path, binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
 
 func TestSandboxBoundaries(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
@@ -26,6 +76,7 @@ func TestSandboxBoundaries(t *testing.T) {
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal(err)
 	}
+	helper := sandboxHelperPath(t, root)
 	for _, mode := range []string{"read-only", "workspace-write"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, err := sandbox.WithMode(t.Context(), root, mode)
@@ -35,30 +86,26 @@ func TestSandboxBoundaries(t *testing.T) {
 			if _, err := sandbox.CommandArgs(ctx, parent, []string{"test"}); err == nil {
 				t.Fatal("accepted working directory outside project")
 			}
-			run := func(script, ps string) process.RunResult {
-				args := []string{"/bin/sh", "-c", script}
-				if runtime.GOOS == "windows" {
-					args = []string{"powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + ps}
-				}
-				r, err := process.RunCommand(ctx, root, args, nil, 30*time.Second, 8192)
+			run := func(args ...string) process.RunResult {
+				r, err := process.RunCommand(ctx, root, append([]string{helper, helperCommand}, args...), nil, 30*time.Second, 8192)
 				if err != nil {
 					t.Fatal(err)
 				}
 				return r
 			}
-			if r := run("echo ready", "Write-Output ready"); r.Code != 0 || strings.TrimSpace(r.Stdout) != "ready" {
+			if r := run("ready"); r.Code != 0 || strings.TrimSpace(r.Stdout) != "ready" {
 				t.Fatalf("sandbox launch: %+v", r)
 			}
-			if r := run("echo value > local", "Set-Content local value"); (r.Code == 0) != (mode == "workspace-write") {
+			if r := run("write", "local", "value"); (r.Code == 0) != (mode == "workspace-write") {
 				t.Fatalf("local write: %+v", r)
 			}
 			if mode == "workspace-write" {
 				data, err := os.ReadFile(filepath.Join(root, "local"))
-				if err != nil || strings.TrimSpace(string(data)) != "value" {
+				if err != nil || string(data) != "value" {
 					t.Fatalf("workspace file %q: %v", data, err)
 				}
 			}
-			if r := run("sh -c 'echo value > ../outside'", "[IO.File]::WriteAllText([IO.Path]::GetFullPath('..\\outside'), 'value')"); r.Code == 0 {
+			if r := run("write", filepath.Join("..", "outside"), "value"); r.Code == 0 {
 				t.Fatalf("outside write: %+v", r)
 			}
 			if _, err := os.Stat(filepath.Join(parent, "outside")); !os.IsNotExist(err) {
@@ -69,11 +116,7 @@ func TestSandboxBoundaries(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer listener.Close()
-			_, port, err := net.SplitHostPort(listener.Addr().String())
-			if err != nil {
-				t.Fatal(err)
-			}
-			r := run("/bin/bash -c 'echo ping >/dev/tcp/127.0.0.1/"+port+"'", "[Net.Sockets.TcpClient]::new('127.0.0.1',"+port+")")
+			r := run("dial", listener.Addr().String())
 			if r.Code == 0 || r.TimedOut {
 				t.Fatalf("network was not blocked promptly: %+v", r)
 			}
@@ -103,6 +146,7 @@ func TestReadOnlyDowngradesWorkspaceWrite(t *testing.T) {
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal(err)
 	}
+	helper := sandboxHelperPath(t, root)
 	ctx, err := sandbox.WithMode(t.Context(), root, "workspace-write")
 	if err != nil {
 		t.Fatal(err)
@@ -114,11 +158,7 @@ func TestReadOnlyDowngradesWorkspaceWrite(t *testing.T) {
 	if len(args) < 3 || args[1] != "__endmin-sandbox" || args[2] != "read-only" {
 		t.Fatalf("read-only mode not passed to sandbox child: %q", args)
 	}
-	script := []string{"/bin/sh", "-c", "echo value > local"}
-	if runtime.GOOS == "windows" {
-		script = []string{"powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; Set-Content local value"}
-	}
-	result, err := process.RunCommand(sandbox.ReadOnly(ctx), root, script, nil, 30*time.Second, 8192)
+	result, err := process.RunCommand(sandbox.ReadOnly(ctx), root, []string{helper, helperCommand, "write", "local", "value"}, nil, 30*time.Second, 8192)
 	if err != nil {
 		t.Fatal(err)
 	}

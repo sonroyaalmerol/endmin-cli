@@ -86,9 +86,10 @@ if [ -r "$config" ]; then
 	while read -r key name program options; do
 		case "$key" in
 			[Ss][Uu][Bb][Ss][Yy][Ss][Tt][Ee][Mm])
-				[ "$name" = sftp ] || continue
-				case "$program" in /*/sftp-server) server=$program ;; esac
-				break ;;
+				if [ "$name" = sftp ]; then
+					case "$program" in /*/sftp-server) server=$program ;; esac
+					break
+				fi ;;
 		esac
 	done < "$config"
 	[ -n "$server" ] && [ -x "$server" ] && exec ` + sudo + ` "$server"
