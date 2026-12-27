@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -1173,6 +1174,98 @@ func TestPromptRecordsWatermarkCompaction(t *testing.T) {
 	}
 }
 
+const reportedUsage = `{"prompt_tokens":5000,"completion_tokens":5}`
+
+func growthSession(t *testing.T, resultBytes int, usage json.RawMessage) *recordingMetrics {
+	t.Helper()
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
+				FinishReason: "tool_calls",
+				Usage:        usage,
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
+		return mcp.Result{Text: strings.Repeat("x", resultBytes)}, nil
+	}}
+	rec := &recordingMetrics{}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 10_000 }, Metrics: rec}, handler)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func TestPromptCompactsWhenNewResultsCrossTheWatermark(t *testing.T) {
+	if got := len(growthSession(t, 16_000, json.RawMessage(reportedUsage)).Events("compaction")); got != 1 {
+		t.Fatalf("compactions = %d, want 1 because the result adds 4000 tokens to the reported 5000", got)
+	}
+}
+
+func TestPromptKeepsTheHistoryWhenNewResultsStayBelowTheWatermark(t *testing.T) {
+	if got := len(growthSession(t, 4_000, json.RawMessage(reportedUsage)).Events("compaction")); got != 0 {
+		t.Fatalf("compactions = %d, want none because the result adds only 1000 tokens to the reported 5000", got)
+	}
+}
+
+func TestPromptCompactsWhenTheProviderReportsNoUsage(t *testing.T) {
+	if got := len(growthSession(t, 32_000, nil).Events("compaction")); got != 1 {
+		t.Fatalf("compactions = %d, want 1 because the estimate alone crosses the watermark", got)
+	}
+}
+
+func TestPromptMasksRoutineOutputBeforeAFailedProgram(t *testing.T) {
+	const turns, window = 12, 30_000
+	failure := "TestDiscountBoundary failed\n" + strings.Repeat("f", 8<<10) + "\nexit code: 1"
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n > turns {
+			return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+		}
+		name := "read"
+		if n == 1 {
+			name = toolloop.RunProgramToolName
+		}
+		return llm.ChatResponse{ToolCalls: []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: name, Arguments: fmt.Sprintf(`{"path":"%d.go"}`, n)}}, FinishReason: "tool_calls"}, nil
+	}}
+	tools := testTools()
+	program := tools[0]
+	program.Name = toolloop.RunProgramToolName
+	handler := &fakeMCP{tools: append(tools, program), hook: func(_ context.Context, name string, _ json.RawMessage) (mcp.Result, error) {
+		if name == toolloop.RunProgramToolName {
+			return mcp.Result{Text: failure}, nil
+		}
+		return mcp.Result{Text: strings.Repeat("x", 8<<10)}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return window }}, handler)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	requests := comp.Requests()
+	var results []string
+	for _, message := range requests[len(requests)-1].Messages {
+		if message.Role == "tool" {
+			results = append(results, message.Content)
+		}
+	}
+	if !strings.HasPrefix(results[1], contextbudget.CompactedOutput) {
+		t.Fatalf("precondition: routine output starts %q, want it masked", results[1][:40])
+	}
+	if results[0] != failure {
+		t.Fatalf("failed program output starts %q, want it whole while routine output can give way", results[0][:40])
+	}
+}
+
 func TestPromptRecordsOverflowCompaction(t *testing.T) {
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n == 1 {
@@ -1183,7 +1276,7 @@ func TestPromptRecordsOverflowCompaction(t *testing.T) {
 	rec := &recordingMetrics{}
 	rt := apiagentNewRuntime(t, agent.APIOptions{
 		Client:        comp,
-		ContextWindow: func(string) int { return 400 },
+		ContextWindow: func(string) int { return overflowWindow },
 		Metrics:       rec,
 		RunID:         "run-1",
 	}, &fakeMCP{tools: testTools()})

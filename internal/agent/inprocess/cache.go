@@ -7,6 +7,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -227,38 +228,15 @@ type coldCompaction struct {
 // result at a time, until the prompt fits coldTarget. The caller holds the
 // session mutex.
 func (s *session) maskColdLocked(size int64) coldCompaction {
-	framing := toolSchemaBytes(s.toolList) / bytesPerToken
-	target := coldTarget(size)
-	before := estimatePromptTokens(s.history)
-	noop := coldCompaction{before: before, after: before, messages: len(s.history), gen: s.compactionGen}
-	if s.calibratePromptTokens(before+framing) <= target {
-		return noop
-	}
-	recent := recentTurnStart(s.history)
-	history := slices.Clone(s.history)
-	masked := false
-	// The byte total is kept incrementally so the walk stays linear.
-	budget := (s.calibratePromptBudget(target) - framing) * bytesPerToken
-	total := estimatePromptBytes(history)
-	for i := 0; i < recent && total > budget; i++ {
-		message := history[i]
-		if message.Role != "tool" || len(message.Images) == 0 && len(message.Content) <= compactMinToolBytes {
-			continue
-		}
-		total -= int64(len(message.Images)*llm.ImagePromptBytes + len(message.Content) - len(compactedToolPlaceholder))
-		message.Images = nil
-		message.Content = compactedToolPlaceholder
-		history[i] = message
-		masked = true
-	}
-	if !masked {
-		return noop
+	before := contextbudget.PromptTokens(s.history, nil)
+	history := compactionPolicy.MaskOldOutput(s.history, s.budgetLocked(size).MessageRoom(coldTarget(size)))
+	after := contextbudget.PromptTokens(history, nil)
+	if after >= before {
+		return coldCompaction{before: before, after: before, messages: len(s.history), gen: s.compactionGen}
 	}
 	s.history = history
 	s.compactionGen++
-	after := estimatePromptTokens(s.history)
-	s.lastPromptTokens = s.calibratePromptTokens(after + framing)
-	s.lastEstimatedTokens = after + framing
+	s.calibration = s.calibration.Rescaled(contextbudget.PromptTokens(s.history, s.toolList))
 	return coldCompaction{
 		before:   before,
 		after:    after,

@@ -22,6 +22,7 @@ import (
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -46,27 +47,8 @@ const (
 	mcpTimeout           = 30 * time.Second
 	steerTimeout         = 5 * time.Second
 	cutCallText          = "error: not run: your reply reached the model's output limit before this call's arguments were complete. Send it again, shorter: point to files instead of quoting them, or split the content across calls."
-	// compactedToolPlaceholder replaces tool output outside the recent window
-	// once the prompt crosses the compaction watermark.
-	compactedToolPlaceholder = "[earlier tool output compacted]"
-	// defaultContextSize is assumed when a model publishes no context window, so
-	// the compaction watermark and the usage gauge still work.
-	defaultContextSize = 128_000
-	// compactKeepTurns is how many of the newest turns stay verbatim.
-	compactKeepTurns = 4
-	// compactMinToolBytes keeps short tool output intact: replacing a 40-byte
-	// result with a 32-byte placeholder saves nothing and costs cache accuracy.
-	compactMinToolBytes = 256
-	// compactFramingBytes approximates the JSON framing the wire form adds
-	// around one message: role, content and tool_call_id keys plus braces.
-	compactFramingBytes = 32
-	// compactClipSteps bounds the final clip pass so a pathological history
-	// cannot spin.
-	compactClipSteps = 64
-	// bytesPerToken converts between the byte footprint compaction measures and
-	// the token budget the provider reports. It matches llm's prompt rule of
-	// thumb so the two packages agree on a prompt's size.
-	bytesPerToken = 4
+
+	roleTool = "tool"
 
 	sessionUpdateLogMessage = "apiagent: session update"
 	errorAttribute          = "error"
@@ -149,23 +131,19 @@ type session struct {
 	toolList       []llm.ToolSpec
 	logger         *slog.Logger
 
-	mu        sync.Mutex
-	history   []llm.Message
-	model     string
-	fallbacks []string
-	ledger    *failover.Ledger
-	mode      string
-	effort    string
-	running   bool
-	cancelled bool
-	closed    bool
-	cancel    context.CancelFunc
-	noSteer   atomic.Bool
-	// lastPromptTokens is the prompt size of the previous completion. It drives
-	// the history watermark: below 80% of the context window the prompt prefix
-	// stays byte-identical so the provider cache keeps hitting.
-	lastPromptTokens    int64
-	lastEstimatedTokens int64
+	mu          sync.Mutex
+	history     []llm.Message
+	model       string
+	fallbacks   []string
+	ledger      *failover.Ledger
+	mode        string
+	effort      string
+	running     bool
+	cancelled   bool
+	closed      bool
+	cancel      context.CancelFunc
+	noSteer     atomic.Bool
+	calibration contextbudget.Calibration
 	// compactionGen grows on every history compaction. The client reads it
 	// through the ACP compaction update to re-inject persistent memory.
 	compactionGen int
@@ -819,7 +797,7 @@ func (s *session) compactionGeneration() int {
 func (s *session) promptTokens() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.lastPromptTokens
+	return s.calibration.Reported
 }
 
 // recordPromptTokens stores the prompt size that drives the compaction
@@ -827,47 +805,30 @@ func (s *session) promptTokens() int64 {
 // a zero would otherwise disable compaction for the whole session.
 func (s *session) recordPromptTokens(tokens int64) {
 	s.mu.Lock()
-	estimated := estimatePromptTokens(s.history)
 	if tokens <= 0 {
-		tokens = estimated
+		tokens = contextbudget.PromptTokens(s.history, nil)
 	}
-	s.lastPromptTokens = tokens
-	s.lastEstimatedTokens = estimated + toolSchemaBytes(s.toolList)/bytesPerToken
+	s.calibration = contextbudget.Calibration{Reported: tokens, Estimated: contextbudget.PromptTokens(s.history, s.toolList)}
 	s.mu.Unlock()
 }
 
-func (s *session) calibratePromptTokens(estimated int64) int64 {
-	if s.lastEstimatedTokens <= 0 || s.lastPromptTokens <= s.lastEstimatedTokens {
-		return estimated
-	}
-	return estimated * s.lastPromptTokens / s.lastEstimatedTokens
+var compactionPolicy = contextbudget.Policy{Source: callSource}
+
+func callSource(call llm.ToolCall) string {
+	return toolloop.CallSource(mcp.Unwrapped(call.Name, json.RawMessage(call.Arguments)))
 }
 
-func (s *session) calibratePromptBudget(tokens int64) int64 {
-	if s.lastEstimatedTokens <= 0 || s.lastPromptTokens <= s.lastEstimatedTokens {
-		return tokens
-	}
-	return max(tokens*s.lastEstimatedTokens/s.lastPromptTokens, 1)
+func (s *session) budgetLocked(size int64) contextbudget.Budget {
+	return contextbudget.Budget{Window: size, SchemaTokens: contextbudget.PromptTokens(nil, s.toolList), Calibration: s.calibration}
 }
 
 // compactHistory shrinks the conversation once its prompt passes the 80%
 // watermark or a provider rejects the request for exceeding its context window.
-// It is deterministic: no model call, no summarisation. Pass 1 truncates old
-// tool output in place so the older turns keep their shape; pass 2 drops the
-// oldest turn groups when it is still too large; pass 3 clips a single oversized
-// blob that survived both. Assistant tool calls and their tool results are
-// dropped together so a tool message is never orphaned.
 func (s *session) compactHistory(ctx context.Context, size int64, trigger string) []llm.Message {
 	s.mu.Lock()
-	framing := toolSchemaBytes(s.toolList) / bytesPerToken
-	target := max(s.calibratePromptBudget(size/2)-framing, 1)
 	messagesBefore := len(s.history)
-	tokensBefore := estimatePromptTokens(s.history)
-	compacted := compactToolOutput(s.history, recentTurnStart(s.history))
-	if estimatePromptTokens(compacted) > target {
-		compacted = dropOldTurns(compacted, target)
-	}
-	compacted = clipOversizedTurns(compacted, target)
+	tokensBefore := contextbudget.PromptTokens(s.history, nil)
+	compacted := compactionPolicy.Compact(s.history, s.budgetLocked(size).Target())
 	changed := !slices.EqualFunc(compacted, s.history, sameMessage)
 	if changed {
 		// The generation tells the client that the prompt it injected may be
@@ -876,9 +837,8 @@ func (s *session) compactHistory(ctx context.Context, size int64, trigger string
 	}
 	generation := s.compactionGen
 	s.history = compacted
-	tokensAfter := estimatePromptTokens(s.history)
-	s.lastPromptTokens = s.calibratePromptTokens(tokensAfter + framing)
-	s.lastEstimatedTokens = tokensAfter + framing
+	tokensAfter := contextbudget.PromptTokens(s.history, nil)
+	s.calibration = s.calibration.Rescaled(contextbudget.PromptTokens(s.history, s.toolList))
 	messagesAfter := len(s.history)
 	out := slices.Clone(s.history)
 	s.mu.Unlock()
@@ -891,176 +851,6 @@ func (s *session) compactHistory(ctx context.Context, size int64, trigger string
 		}
 		s.announceCompaction(ctx, trigger, tokensBefore, tokensAfter, messagesBefore, messagesAfter)
 	}
-	return out
-}
-
-// recentTurnStart returns the index where the verbatim window starts: the
-// assistant message that opens the newest turn, or the one that opens the
-// compactKeepTurns-th newest turn when the history is long enough. Returning the
-// newest turn for a short history is what lets the older tool output of a
-// two-turn run be compacted instead of waiting for a fifth turn.
-func recentTurnStart(history []llm.Message) int {
-	indexes := make([]int, 0, compactKeepTurns)
-	for i := len(history) - 1; i >= 0 && len(indexes) < compactKeepTurns; i-- {
-		if history[i].Role == "assistant" {
-			indexes = append(indexes, i)
-		}
-	}
-	if len(indexes) == 0 {
-		return 0
-	}
-	return indexes[len(indexes)-1]
-}
-
-// compactToolOutput replaces tool results before the verbatim window with a
-// short placeholder. The message count and every role stay the same, so the
-// prefix is still a prefix and the provider cache still matches everything
-// before the first placeholder. Output already shorter than the placeholder
-// buys nothing and is left alone.
-func compactToolOutput(history []llm.Message, recent int) []llm.Message {
-	out := slices.Clone(history)
-	for i := 0; i < recent && i < len(out); i++ {
-		if out[i].Role != "tool" {
-			continue
-		}
-		if len(out[i].Images) == 0 && len(out[i].Content) <= compactMinToolBytes {
-			continue
-		}
-		out[i].Content = compactedToolPlaceholder
-		out[i].Images = nil
-	}
-	return out
-}
-
-// dropOldTurns removes the oldest turn groups until the estimate fits target.
-// The system prompt at index 0 is preserved, and an assistant message carrying
-// tool calls is only dropped together with the tool results that answer it. The
-// remaining size is derived incrementally so the walk stays O(n) even on a long
-// history, and the budget starts from the full prompt so the system prompt's own
-// bytes count against target. The final group is retained: a turn that is alone
-// over budget is clipped afterwards rather than dropped, so the model still sees
-// what it just asked and answered.
-func dropOldTurns(history []llm.Message, target int64) []llm.Message {
-	start := 0
-	if len(history) > 0 && history[0].Role == "system" {
-		start = 1
-	}
-	groups := turnGroups(history[start:])
-	remaining := estimatePromptTokens(history)
-	dropped := 0
-	for g := 0; g < len(groups)-1 && remaining > target; g++ {
-		remaining -= estimatePromptTokens(history[start+dropped : start+dropped+groups[g]])
-		dropped += groups[g]
-	}
-	if dropped == 0 {
-		return history
-	}
-	out := make([]llm.Message, 0, len(history)-dropped)
-	out = append(out, history[:start]...)
-	out = append(out, history[start+dropped:]...)
-	return out
-}
-
-// turnGroups returns the size in messages of each turn group, pairing an
-// assistant message that requests tools with exactly the tool results that
-// answer those ids. Grouping by tool_call_id rather than by adjacency means a
-// stray tool message is never folded into a turn that did not ask for it, so
-// dropping a group can never orphan a tool_result.
-func turnGroups(history []llm.Message) []int {
-	groups := make([]int, 0, len(history))
-	for i := 0; i < len(history); {
-		size := 1
-		if ids := callIDs(history[i]); len(ids) > 0 {
-			for i+size < len(history) {
-				next := history[i+size]
-				if next.Role != "tool" || !ids[next.ToolCallID] {
-					break
-				}
-				size++
-			}
-		}
-		groups = append(groups, size)
-		i += size
-	}
-	return groups
-}
-
-// callIDs returns the set of tool-call ids one assistant message requested.
-func callIDs(message llm.Message) map[string]bool {
-	if len(message.ToolCalls) == 0 {
-		return nil
-	}
-	ids := make(map[string]bool, len(message.ToolCalls))
-	for _, call := range message.ToolCalls {
-		if call.ID != "" {
-			ids[call.ID] = true
-		}
-	}
-	return ids
-}
-
-// clipOversizedTurns shrinks the largest replayed blob when a single turn alone
-// exceeds the budget. dropOldTurns deliberately retains the newest group, so
-// without this pass a history whose last tool result is huge would stay over
-// budget forever. The loop is bounded so a pathological history cannot spin.
-func clipOversizedTurns(history []llm.Message, target int64) []llm.Message {
-	out := history
-	for range compactClipSteps {
-		total := estimatePromptTokens(out)
-		if total <= target {
-			return out
-		}
-		index, call, size := largestBlob(out)
-		if index < 0 {
-			return out
-		}
-		excess := (total - target) * bytesPerToken
-		if size <= excess {
-			if size <= compactMinToolBytes {
-				return out
-			}
-			excess = size / 2
-		}
-		next := clipBlob(out, index, call, excess)
-		if sameMessage(next[index], out[index]) {
-			return out
-		}
-		out = next
-	}
-	return out
-}
-
-// largestBlob finds the biggest replayable string in the history: a message
-// content or one tool call's arguments. call is -1 when the blob is a content.
-func largestBlob(history []llm.Message) (index, call int, size int64) {
-	index, call = -1, -1
-	for i, message := range history {
-		if int64(len(message.Content)) > size {
-			index, call, size = i, -1, int64(len(message.Content))
-		}
-		for j, tool := range message.ToolCalls {
-			if len(tool.Arguments) > compactMinArgumentBytes && int64(len(tool.Arguments)) > size {
-				index, call, size = i, j, int64(len(tool.Arguments))
-			}
-		}
-	}
-	return index, call, size
-}
-
-// clipBlob truncates one blob by excess bytes. The tool-call slice is copied
-// before it is written because messages are cloned shallowly and the same call
-// list may still be held by the caller.
-func clipBlob(history []llm.Message, index, call int, excess int64) []llm.Message {
-	out := slices.Clone(history)
-	message := out[index]
-	if call < 0 {
-		message.Content = spill.Clip(message.Content, len(message.Content)-int(excess))
-		out[index] = message
-		return out
-	}
-	message.ToolCalls = slices.Clone(message.ToolCalls)
-	message.ToolCalls[call].Arguments = clipArguments(message.ToolCalls[call].Arguments, len(message.ToolCalls[call].Arguments)-int(excess))
-	out[index] = message
 	return out
 }
 
@@ -1081,37 +871,6 @@ func sameMessage(a, b llm.Message) bool {
 		}
 	}
 	return true
-}
-
-// estimatePromptBytes returns the byte footprint of a history as the wire form
-// sends it, the unit the compaction helpers subtract in. Per-message framing is
-// counted because the JSON envelope around a message costs prompt bytes too.
-func estimatePromptBytes(history []llm.Message) int64 {
-	var total int64
-	for _, message := range history {
-		total += int64(len(message.Images)*llm.ImagePromptBytes + len(message.Role) + len(message.Content) + len(message.ToolCallID) + len(message.Name) + compactFramingBytes)
-		for _, call := range message.ToolCalls {
-			total += int64(len(call.ID) + len(call.Name) + len(call.Arguments) + compactFramingBytes)
-		}
-	}
-	return total
-}
-
-// toolSchemaBytes returns the byte footprint of the tool list. It is charged
-// once per compaction instead of per message because the schema rides along with
-// every request but never grows with the history.
-func toolSchemaBytes(tools []llm.ToolSpec) int64 {
-	var total int64
-	for _, tool := range tools {
-		total += int64(len(tool.Name) + len(tool.Description.String()) + len(tool.Parameters) + compactFramingBytes)
-	}
-	return total
-}
-
-// estimatePromptTokens approximates the prompt size at four bytes per token,
-// the same rule of thumb llm uses for its budget.
-func estimatePromptTokens(history []llm.Message) int64 {
-	return estimatePromptBytes(history) / 4
 }
 
 func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, error) {
@@ -1136,7 +895,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 		if s.cacheCold(sentAt, model) {
 			messages = s.maskColdHistory(ctx, size)
 		}
-		if overWatermark(s.promptTokens(), size) {
+		if overWatermark(s.grownPromptTokens(messages, tools), size) {
 			messages = s.compactHistory(ctx, size, watermarkTrigger)
 		}
 		response, used, sent, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model)
@@ -1338,13 +1097,19 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 }
 
 func overWatermark(tokens, size int64) bool {
-	return tokens*100 >= size*80
+	return contextbudget.Budget{Window: size}.Exceeded(tokens)
+}
+
+func (s *session) grownPromptTokens(messages []llm.Message, tools []llm.ToolSpec) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calibration.Grown(contextbudget.PromptTokens(messages, tools))
 }
 
 func (s *session) calibratedPromptTokens(messages []llm.Message, tools []llm.ToolSpec) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.calibratePromptTokens(estimatedPromptTokens(messages, tools))
+	return s.calibration.Tokens(contextbudget.PromptTokens(messages, tools))
 }
 
 // cacheKey scopes the prompt cache key to the session and the provider. It
@@ -1461,7 +1226,7 @@ func (s *session) stopReason(err error) (acp.StopReason, error) {
 func (s *session) callTools(ctx context.Context, calls []llm.ToolCall) []llm.Message {
 	results := make([]llm.Message, len(calls))
 	for i := range calls {
-		results[i] = llm.Message{Role: "tool", ToolCallID: calls[i].ID, Content: "cancelled"}
+		results[i] = llm.Message{Role: roleTool, ToolCallID: calls[i].ID, Content: "cancelled"}
 	}
 	parallel := func(i int) bool {
 		binding, ok := s.tool(calls[i].Name)
@@ -1471,11 +1236,11 @@ func (s *session) callTools(ctx context.Context, calls []llm.ToolCall) []llm.Mes
 		if ctx.Err() != nil {
 			return false
 		}
-		text, images, answered := s.callTool(ctx, calls[i])
+		result, answered := s.callTool(ctx, calls[i])
 		if !answered {
 			return false
 		}
-		results[i].Content, results[i].Images = text, images
+		results[i] = result
 		return true
 	})
 	s.mu.Lock()
@@ -1485,7 +1250,8 @@ func (s *session) callTools(ctx context.Context, calls []llm.ToolCall) []llm.Mes
 }
 
 // callTool runs one call; answered is false when a cancellation cut it off.
-func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string, images []llm.Image, answered bool) {
+func (s *session) callTool(ctx context.Context, call llm.ToolCall) (llm.Message, bool) {
+	answer := llm.Message{Role: roleTool, ToolCallID: call.ID, Failed: true}
 	started := time.Now()
 	args := json.RawMessage(call.Arguments)
 	if len(args) == 0 || !json.Valid(args) || isNullJSON(args) {
@@ -1493,9 +1259,9 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 	}
 	binding, ok := s.tool(call.Name)
 	if !ok {
-		text = "error: unknown tool " + call.Name
-		s.recordToolCall(ctx, call, "error", started, text)
-		return text, nil, true
+		answer.Content = "error: unknown tool " + call.Name
+		s.recordToolCall(ctx, call, metrics.ToolError, started, answer.Content)
+		return answer, true
 	}
 	server := binding.server
 	ran := call
@@ -1516,19 +1282,20 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string,
 	}
 	result, err := binding.link.call(ctx, call.Name, args, binding.parallel)
 	if err != nil {
-		text = "error: " + err.Error()
-		s.emitToolResult(call.ID, title, kind, input, text, true)
-		s.recordToolCall(ctx, ran, metrics.ToolError, started, text)
-		return text, nil, ctx.Err() == nil
+		answer.Content = "error: " + err.Error()
+		s.emitToolResult(call.ID, title, kind, input, answer.Content, true)
+		s.recordToolCall(ctx, ran, metrics.ToolError, started, answer.Content)
+		return answer, ctx.Err() == nil
 	}
-	text = spill.Clip(result.Text, toolloop.MaxToolTextBytes)
+	text := spill.Clip(result.Text, toolloop.MaxToolTextBytes)
 	s.emitToolResult(call.ID, title, kind, input, text, result.IsError)
 	status := metrics.ToolOK
 	if result.IsError {
 		status = metrics.ToolError
 	}
 	s.recordToolCall(ctx, ran, status, started, text)
-	return text, result.Images, true
+	answer.Content, answer.Images, answer.Failed = text, result.Images, result.IsError || toolloop.ReportsFailure(name, result.Text)
+	return answer, true
 }
 
 // refuseCut answers a call the output limit cut off without running it.
@@ -1536,9 +1303,9 @@ func (s *session) refuseCut(ctx context.Context, call llm.ToolCall) {
 	binding, _ := s.tool(call.Name)
 	title := "mcp_" + binding.server + "_" + call.Name
 	s.emitToolResult(call.ID, title, toolKind(call.Name), bridgeInput(binding.server, call.Name, json.RawMessage(`{}`)), cutCallText, true)
-	s.recordToolCall(ctx, call, "error", time.Now(), cutCallText)
+	s.recordToolCall(ctx, call, metrics.ToolError, time.Now(), cutCallText)
 	s.mu.Lock()
-	s.history = append(s.history, llm.Message{Role: "tool", ToolCallID: call.ID, Content: cutCallText})
+	s.history = append(s.history, llm.Message{Role: roleTool, ToolCallID: call.ID, Content: cutCallText, Failed: true})
 	s.mu.Unlock()
 }
 
@@ -1555,6 +1322,8 @@ func (s *session) recordToolCall(ctx context.Context, call llm.ToolCall, status 
 		Provider:    provider,
 		Model:       id,
 		Skill:       toolloop.SkillOf(call.Name, []byte(call.Arguments)),
+		Input:       metrics.InputDigest(call.Arguments),
+		Verifies:    toolloop.Verifies(call.Name, []byte(call.Arguments)),
 	})
 }
 
@@ -1709,18 +1478,11 @@ func validEffort(value string) bool {
 	return value == effortLow || value == effortMedium || value == effortHigh
 }
 
-// contextSize resolves the context window of a model. An unknown window falls
-// back to defaultContextSize rather than zero, because a zero disables both the
-// compaction watermark and the usage gauge, and every current model carries at
-// least 128k.
 func contextSize(window func(model string) int, model string) int64 {
 	if window == nil {
-		return defaultContextSize
+		return contextbudget.DefaultWindow
 	}
-	if size := window(model); size > 0 {
-		return int64(size)
-	}
-	return defaultContextSize
+	return contextbudget.WindowOrDefault(window(model))
 }
 
 // parseUsage normalizes a provider usage payload into an ACP usage update. Used
@@ -1734,7 +1496,7 @@ func parseUsage(raw json.RawMessage, messages []llm.Message, tools []llm.ToolSpe
 	}
 	prompt := usage.PromptTokens
 	if prompt == 0 {
-		prompt = estimatedPromptTokens(messages, tools)
+		prompt = contextbudget.PromptTokens(messages, tools)
 	}
 	return acp.UsageUpdate{
 		Used: prompt,
@@ -1746,12 +1508,6 @@ func parseUsage(raw json.RawMessage, messages []llm.Message, tools []llm.ToolSpe
 			CacheWriteTokens: usage.CacheWriteTokens,
 		},
 	}, true
-}
-
-// estimatedPromptTokens approximates a prompt at four bytes per token, the rule
-// of thumb the rest of the package uses.
-func estimatedPromptTokens(messages []llm.Message, tools []llm.ToolSpec) int64 {
-	return (estimatePromptBytes(messages) + toolSchemaBytes(tools)) / 4
 }
 
 func isNullJSON(raw json.RawMessage) bool {

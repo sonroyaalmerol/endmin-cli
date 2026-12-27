@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 )
 
@@ -93,7 +94,7 @@ func runWithFallbacks(t *testing.T, content string, tools []llm.ToolSpec, fallba
 }
 
 func requestTokens(request llm.ChatRequest) int64 {
-	return estimatedPromptTokens(request.Messages, request.Tools)
+	return contextbudget.PromptTokens(request.Messages, request.Tools)
 }
 
 func TestFallbackPromptFitsEachSmallerWindow(t *testing.T) {
@@ -117,7 +118,7 @@ func TestFallbackCountsToolSchemasTowardsTheWatermark(t *testing.T) {
 	tools := compactionTools()
 	tools[0].Parameters = json.RawMessage(`{"description":"` + strings.Repeat("d", 2*smallWindow) + `"}`)
 	content := strings.Repeat("x", 2*smallWindow)
-	if got := estimatePromptTokens([]llm.Message{{Role: "user", Content: content}}); got*100 >= smallWindow*80 {
+	if got := contextbudget.PromptTokens([]llm.Message{{Role: "user", Content: content}}, nil); got*100 >= smallWindow*80 {
 		t.Fatalf("precondition: messages alone = %d tokens, want them below the watermark", got)
 	}
 	requests := runWithFallbacks(t, content, tools, []string{smallModel}, &llm.HTTPError{Status: 429})

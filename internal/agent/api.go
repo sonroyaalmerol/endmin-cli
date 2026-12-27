@@ -12,9 +12,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/inprocess"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelsdev"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -337,11 +337,7 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 // ContextWindow is the context window of model: as the settings set it, or
 // as models.dev knows it; zero when neither does.
 func ContextWindow(cfg spec.ModelConfig, model string) int {
-	if size := cfg.ContextWindowFor(model); size > 0 {
-		return size
-	}
-	m, _ := modelsdev.Default().Key(model)
-	return m.Context
+	return contextbudget.ConfiguredWindow(cfg, model)
 }
 
 // apiModels is the sorted union of every allowed API provider's models, written

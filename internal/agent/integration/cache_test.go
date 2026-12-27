@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -21,7 +22,6 @@ import (
 const (
 	cachedUsage   = `{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":80}}`
 	uncachedUsage = `{"prompt_tokens":100,"completion_tokens":5}`
-	maskedText    = "[earlier tool output compacted]"
 	// toolTurns tool calls of about 2k tokens each: the newest four turns stay
 	// verbatim, so results 1 to 5 are stale.
 	toolTurns = 8
@@ -120,7 +120,7 @@ func maskedResults(comp *fakeCompleter) []bool {
 	var masked []bool
 	for _, message := range requests[len(requests)-1].Messages {
 		if message.Role == "tool" {
-			masked = append(masked, message.Content == maskedText)
+			masked = append(masked, strings.HasPrefix(message.Content, contextbudget.CompactedOutput))
 		}
 	}
 	return masked

@@ -1423,6 +1423,8 @@ func TestPromptDoesNotFailOverWhenCancelled(t *testing.T) {
 // failover.IsContextOverflow treat as a context-window rejection.
 const overflowBody = "maximum context length exceeded"
 
+const overflowWindow = 1500
+
 // rejectedBody is a request rejection that is not about the context window, so
 // compaction cannot help and the model has to be benched instead.
 const rejectedBody = "invalid_params"
@@ -1491,7 +1493,7 @@ func TestPromptCompactsAndRetriesTheSameModelOnContextOverflow(t *testing.T) {
 		}
 		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
 	}}
-	_, session, sub := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, 400)
+	_, session, sub := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, overflowWindow)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))})
 	if err != nil {
 		t.Fatalf("prompt: %v", err)
@@ -1523,7 +1525,7 @@ func TestPromptExhaustsAfterARepeatedContextOverflow(t *testing.T) {
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: overflowBody}
 	}}
-	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5"}, nil, 400)
+	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5"}, nil, overflowWindow)
 	_, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))})
 	if err == nil {
 		t.Fatal("a repeated context overflow with no fallback must fail the turn")
@@ -1545,8 +1547,7 @@ func TestPromptFailsOverWithoutCompactingOnANonOverflowRejection(t *testing.T) {
 		}
 		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
 	}}
-	const window = 1500
-	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, window)
+	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, overflowWindow)
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))})
 	if err != nil {
 		t.Fatalf("prompt: %v", err)
@@ -1562,8 +1563,8 @@ func TestPromptFailsOverWithoutCompactingOnANonOverflowRejection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if least, most := requestBytes(requests[0])/4, len(wire)/4; least <= window/2 || most >= window*80/100 {
-		t.Fatalf("precondition: prompt = %d to %d tokens, want it above the compaction target and below the watermark of the %d window", least, most, window)
+	if least, most := requestBytes(requests[0])/4, len(wire)/4; least <= overflowWindow/2 || most >= overflowWindow*80/100 {
+		t.Fatalf("precondition: prompt = %d to %d tokens, want it above the compaction target and below the watermark of the %d window", least, most, overflowWindow)
 	}
 	// A rejection that is not about the context window cannot be fixed by
 	// compacting, so the fallback replays the same history uncompacted.

@@ -251,6 +251,7 @@ type Message struct {
 	Images     []Image
 	ToolCalls  []ToolCall
 	ToolCallID string
+	Failed     bool
 	Name       string
 	// Reasoning is what the model thought before an assistant message, which
 	// some providers want back with it.
@@ -294,8 +295,9 @@ type Delta struct {
 }
 
 type Client struct {
-	images    imageCache
-	Providers map[string]spec.Provider
+	images         imageCache
+	Providers      map[string]spec.Provider
+	ContextWindows map[string]int
 	// Vision are the models that describe images, in order, for a model
 	// whose provider refused them.
 	Vision   []string
@@ -316,7 +318,7 @@ type Client struct {
 // NewClient asks for the gate so that no client is built without a thought for
 // it; nil is for clients whose input already passed one.
 func NewClient(cfg spec.ModelConfig, keys KeySource, doer Doer, gate *modelio.Gate) *Client {
-	return &Client{Gate: gate, Providers: cfg.Providers, Vision: cfg.Chain(spec.Vision), Keys: keys, Doer: doer}
+	return &Client{Gate: gate, Providers: cfg.Providers, ContextWindows: cfg.ContextWindows, Vision: cfg.Chain(spec.Vision), Keys: keys, Doer: doer}
 }
 
 // preparedRequest is everything one request needs beyond the caller's
@@ -599,6 +601,7 @@ func callRecord(req ChatRequest, response ChatResponse, started time.Time, ttft 
 		FinishReason: response.FinishReason,
 		Duration:     time.Since(started),
 		TTFT:         ttft,
+		Context:      contextBytes(req),
 	}
 	if usage, ok := ParseUsage(response.Usage); ok {
 		record.PromptTokens = usage.PromptTokens
@@ -611,6 +614,29 @@ func callRecord(req ChatRequest, response ChatResponse, started time.Time, ttft 
 		record.ServiceTier = usage.ServiceTier
 	}
 	return record
+}
+
+func contextBytes(req ChatRequest) metrics.ContextBytes {
+	var out metrics.ContextBytes
+	for _, tool := range req.Tools {
+		out.Schemas += int64(len(tool.Name) + len(tool.Description.String()) + len(tool.Parameters))
+	}
+	for i := range req.Messages {
+		message := &req.Messages[i]
+		size := int64(len(message.Content) + len(message.Images)*ImagePromptBytes)
+		for _, call := range message.ToolCalls {
+			size += int64(len(call.Arguments))
+		}
+		switch message.Role {
+		case "system":
+			out.System += size
+		case "tool":
+			out.ToolResults += size
+		default:
+			out.Dialogue += size
+		}
+	}
+	return out
 }
 
 func failedCallRecord(req ChatRequest, prepared preparedRequest, err error, started time.Time, ttft time.Duration) metrics.CallRecord {
