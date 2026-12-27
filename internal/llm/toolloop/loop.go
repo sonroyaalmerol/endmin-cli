@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
@@ -27,6 +28,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/program"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
@@ -45,19 +47,11 @@ const (
 	MaxTurnToolBytes = 64 << 10
 	StallNotice      = "Every call in that turn repeated a tool call whose result you already have. Stop repeating work and use what you have now; note anything left unverified."
 
-	// defaultPromptByteBudget bounds the whole message history of one loop run.
-	// 512 KiB is roughly 128k tokens, the window most current models publish.
-	defaultPromptByteBudget = 512 << 10
-	// compactRecentTurns is how many of the newest turns stay verbatim when the
-	// history is compacted.
-	compactRecentTurns = 4
-	// compactedToolText replaces tool output outside the recent window.
-	compactedToolText    = "[earlier tool output compacted]"
 	compactTargetPercent = 80
 	percentWhole         = 100
-	// clipIterations bounds the final oversized-message clip so a pathological
-	// history cannot spin.
-	clipIterations = 64
+	budgetTrigger        = "loop_budget"
+	overflowTrigger      = "overflow"
+	checkFailedMark      = ": fail (exit "
 )
 
 var (
@@ -116,6 +110,8 @@ type LoopEvent struct {
 	Name   string `json:"name,omitempty"`
 	Text   string `json:"text,omitempty"`
 	Failed bool   `json:"failed,omitempty"`
+
+	Check *projectcheck.Result `json:"-"`
 }
 
 func (l *Loop) emit(event LoopEvent) {
@@ -160,6 +156,8 @@ type Loop struct {
 	ShellGuard   string
 	// ShellApproval decides about commands of high risk; nil refuses them.
 	ShellApproval guard.Approval
+	CheckSelector projectcheck.Selector
+	OnMutation    func(MutationResult)
 	// OnEvent receives each step of the run as it happens, for live display.
 	OnEvent   func(LoopEvent)
 	OnAccount func(provider, from, to, reason string)
@@ -199,6 +197,8 @@ type Loop struct {
 	background     *Background
 	deferred       mcp.DeferredSet
 	runSchema      json.RawMessage
+	calibration    contextbudget.Calibration
+	compactions    int
 }
 
 // prepare builds the tools of the loop, each behind the gate, and the one that
@@ -224,6 +224,8 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []llm.ToolSpec, error) {
 	workspace.guard = l.ShellGuard
 	workspace.approve = l.ShellApproval
 	workspace.env = l.Env
+	workspace.checkSelector = l.CheckSelector
+	workspace.onMutation = l.OnMutation
 	if l.background == nil {
 		l.background = NewBackground()
 	}
@@ -339,6 +341,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	}
 	l.spent = false
 	l.account = ""
+	l.calibration = contextbudget.Calibration{}
 	maxTurns := l.MaxTurns
 	messages := make([]llm.Message, 0, 8)
 	if system := l.SystemPrompt.String(); system != "" {
@@ -352,10 +355,6 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	// key only routes the request to the machine holding the run's entries,
 	// including the system prompt and task that compaction never touches.
 	runID := runCacheKey()
-	budget := l.PromptByteBudget
-	if budget <= 0 {
-		budget = defaultPromptByteBudget
-	}
 	ids := &toolCallIDs{}
 	var rejections progress.Trail
 	cacheKey := func() string {
@@ -386,22 +385,23 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 				timeNoticed = true
 			}
 		}
-		var changed bool
-		messages, changed = l.compact(ctx, messages, budget)
-		if changed {
-			stalls.Clear()
-			staleTurns = 0
-		}
-		response, err := l.call(ctx, messages, specs, nil, cacheKey())
+		compactions := l.compactions
+		var response llm.ChatResponse
+		response, messages, err = l.ask(ctx, l.compact(ctx, messages, specs), specs, nil, cacheKey())
 		if err != nil {
 			return spec.StageOutput{}, err
+		}
+		if l.compactions != compactions {
+			stalls.Clear()
+			staleTurns = 0
 		}
 		ids.normalize(response.ToolCalls)
 		l.emitResponse(response)
 		messages = append(messages, assistantMessage(response))
 		if len(response.ToolCalls) == 0 {
 			messages = append(messages, submitNudge())
-			nudged, err := l.call(ctx, messages, specs, nil, cacheKey())
+			var nudged llm.ChatResponse
+			nudged, messages, err = l.ask(ctx, messages, specs, nil, cacheKey())
 			if err != nil {
 				return spec.StageOutput{}, err
 			}
@@ -412,7 +412,8 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 				response = nudged
 			} else {
 				messages = append(messages, submitNudge())
-				forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
+				var forced llm.ChatResponse
+				forced, messages, err = l.ask(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
 				if err != nil {
 					return spec.StageOutput{}, err
 				}
@@ -449,7 +450,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 				return false
 			}
 			rawTexts[i] = out.raw
-			result.Content, result.Images = out.text, out.images
+			result.Content, result.Images, result.Failed = out.text, out.images, out.failed
 			results[i] = result
 			return true
 		})
@@ -490,9 +491,9 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 	refusal := fmt.Errorf("%w: only %s is permitted here", ErrToolNotPermitted, SubmitToolName)
 	refusalText := toolText(refusal)
 	for {
-		messages, _ = l.compact(ctx, messages, budget)
-		messages = append(messages, final)
-		forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
+		messages = append(l.compact(ctx, messages, specs), final)
+		var forced llm.ChatResponse
+		forced, messages, err = l.ask(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
 		if err != nil {
 			return spec.StageOutput{}, err
 		}
@@ -540,7 +541,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 			return spec.StageOutput{}, exhausted
 		}
 		for i, call := range forced.ToolCalls {
-			messages = append(messages, llm.Message{Role: roleTool, ToolCallID: call.ID, Content: results[i]})
+			messages = append(messages, llm.Message{Role: roleTool, ToolCallID: call.ID, Content: results[i], Failed: true})
 		}
 	}
 }
@@ -629,6 +630,24 @@ func (l *Loop) assemble(workspace workspace) ([]Tool, error) {
 	return tools, nil
 }
 
+func (l *Loop) ask(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, choice *llm.ToolChoice, cacheKey string) (llm.ChatResponse, []llm.Message, error) {
+	response, err := l.call(ctx, messages, specs, choice, cacheKey)
+	if failover.IsContextOverflow(err) && failover.Classify(err) == failover.RequestRejected {
+		size := contextbudget.MessageBytes(messages)
+		if shrunk := l.shrink(ctx, messages, specs, size/2, overflowTrigger); contextbudget.MessageBytes(shrunk) < size {
+			messages = shrunk
+			response, err = l.call(ctx, messages, specs, choice, cacheKey)
+		}
+	}
+	if err != nil {
+		return llm.ChatResponse{}, messages, err
+	}
+	if usage, ok := llm.ParseUsage(response.Usage); ok && usage.PromptTokens > 0 {
+		l.calibration = contextbudget.Calibration{Reported: usage.PromptTokens, Estimated: contextbudget.PromptTokens(messages, specs)}
+	}
+	return response, messages, nil
+}
+
 func (l *Loop) call(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, choice *llm.ToolChoice, cacheKey string) (llm.ChatResponse, error) {
 	if choice == nil || l.noForcedChoice.Load() {
 		choice = &llm.ToolChoice{Type: "auto"}
@@ -715,6 +734,7 @@ type callOutcome struct {
 	text     string
 	raw      string
 	images   []llm.Image
+	failed   bool
 	err      error
 }
 
@@ -725,6 +745,7 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 		l.metrics().RecordToolCall(ctx, metrics.ToolRecord{
 			Name: call.Name, Status: status, Duration: time.Since(started), ResultBytes: int64(len(text)),
 			Provider: l.Model.Provider, Model: l.Model.ID, Skill: SkillOf(call.Name, []byte(call.Arguments)),
+			Input: metrics.InputDigest(call.Arguments), Verifies: Verifies(call.Name, []byte(call.Arguments)),
 		})
 	}
 	if call.Name == SubmitToolName {
@@ -734,17 +755,21 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 			status = "error"
 		}
 		record(status, text)
-		return callOutcome{output: output, accepted: done, text: text, raw: text, err: err}
+		return callOutcome{output: output, accepted: done, text: text, raw: text, failed: !done, err: err}
 	}
 	tool, ok := index[call.Name]
 	if !ok {
 		text := toolText(fmt.Errorf("%w: %s", ErrUnknownTool, call.Name))
 		record("error", text)
-		return callOutcome{text: text, raw: text}
+		return callOutcome{text: text, raw: text, failed: true}
 	}
 	l.emit(LoopEvent{Kind: LoopToolStart, ID: call.ID, Name: call.Name, Text: call.Arguments})
 	if call.Name == RunScriptToolName {
 		ctx = WithScriptHost(ctx, l.scriptHost(index))
+	}
+	var check checkSlot
+	if call.Name == ProjectCheckToolName {
+		ctx = context.WithValue(ctx, checkSlotKey{}, &check)
 	}
 	raw, images, err := l.execTool(ctx, tool, call)
 	status := "ok"
@@ -757,9 +782,24 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 		raw = toolText(err)
 	}
 	text := spill.Clip(raw, MaxToolTextBytes)
-	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil})
+	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil, Check: check.result})
 	record(status, text)
-	return callOutcome{text: text, raw: raw, images: images}
+	return callOutcome{text: text, raw: raw, images: images, failed: err != nil || ReportsFailure(call.Name, raw)}
+}
+
+func ReportsFailure(tool, result string) bool {
+	switch tool {
+	case ProjectCheckToolName:
+		return strings.Contains(result, checkFailedMark)
+	case RunProgramToolName:
+		at := strings.LastIndex("\n"+result, "\n"+exitCodePrefix)
+		if at < 0 {
+			return false
+		}
+		code, _, _ := strings.Cut(result[at+len(exitCodePrefix):], "\n")
+		return code != "0"
+	}
+	return false
 }
 
 func (l *Loop) scriptHost(index map[string]Tool) gorun.Dispatcher {
@@ -921,229 +961,52 @@ func (ids *toolCallIDs) mint() string {
 	}
 }
 
-// compact compacts the history and records the tokens it saved when the
-// history actually changed.
-func (l *Loop) compact(ctx context.Context, messages []llm.Message, budget int) ([]llm.Message, bool) {
-	beforeBytes := messageBytes(messages)
-	if budget <= 0 || beforeBytes <= budget {
-		return messages, false
+func (l *Loop) compact(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec) []llm.Message {
+	if l.PromptByteBudget > 0 {
+		if contextbudget.MessageBytes(messages) <= l.PromptByteBudget {
+			return messages
+		}
+		return l.shrink(ctx, messages, specs, l.PromptByteBudget*compactTargetPercent/percentWhole, budgetTrigger)
 	}
-	compacted := compactHistory(messages, budget)
-	afterBytes := messageBytes(compacted)
-	if len(compacted) == len(messages) && afterBytes == beforeBytes {
-		return compacted, false
+	models := spec.ModelConfig{ContextWindows: l.Client.ContextWindows}
+	budget := contextbudget.Budget{
+		Window:       contextbudget.WindowOrDefault(contextbudget.ConfiguredWindow(models, l.Model.Key())),
+		Output:       int64(l.MaxTokens),
+		SchemaTokens: contextbudget.PromptTokens(nil, specs),
+		Calibration:  l.calibration,
 	}
-	beforeTokens, afterTokens := int64(beforeBytes)/4, int64(afterBytes)/4
+	if !budget.Exceeded(l.calibration.Grown(contextbudget.PromptTokens(messages, specs))) {
+		return messages
+	}
+	return l.shrink(ctx, messages, specs, budget.Target(), budgetTrigger)
+}
+
+func (l *Loop) shrink(ctx context.Context, messages []llm.Message, specs []llm.ToolSpec, target int, trigger string) []llm.Message {
+	policy := contextbudget.Policy{
+		Source: func(call llm.ToolCall) string {
+			call = l.unwrap(call)
+			return CallSource(call.Name, json.RawMessage(call.Arguments))
+		},
+		Screen: func(source, text string) string {
+			return l.Client.Gate.ToModel(ctx, modelio.Input{Source: source, Text: text})
+		},
+	}
+	compacted := policy.Compact(messages, target)
+	before, after := contextbudget.PromptTokens(messages, nil), contextbudget.PromptTokens(compacted, nil)
+	if len(compacted) == len(messages) && after == before {
+		return messages
+	}
+	l.compactions++
+	l.calibration = l.calibration.Rescaled(contextbudget.PromptTokens(compacted, specs))
 	l.metrics().RecordCompaction(ctx, metrics.CompactionRecord{
-		Trigger:        "loop_budget",
-		TokensBefore:   beforeTokens,
-		TokensAfter:    afterTokens,
-		TokensSaved:    max(beforeTokens-afterTokens, 0),
+		Trigger:        trigger,
+		TokensBefore:   before,
+		TokensAfter:    after,
+		TokensSaved:    max(before-after, 0),
 		MessagesBefore: len(messages),
 		MessagesAfter:  len(compacted),
 	})
-	return compacted, true
-}
-
-// compactHistory keeps the prompt of a long run under budget. It first replaces
-// the tool output of the older turns with a placeholder, which leaves every role
-// and every tool_call_id pair intact, and then drops the oldest complete turn
-// groups when the prompt is still too large. The system prompt, the initial task
-// and the newest turns are always retained. A single turn still over budget
-// after both passes has its largest message clipped.
-func compactHistory(messages []llm.Message, budget int) []llm.Message {
-	if budget <= 0 || len(messages) == 0 || messageBytes(messages) <= budget {
-		return messages
-	}
-	target := compactTarget(budget)
-	out := messages
-	start := recentTurnStart(messages, compactRecentTurns)
-	if messageBytes(messages[start:]) < target {
-		out = clipOldToolOutput(messages, start, target)
-	}
-	if messageBytes(out) > target {
-		if trimmed, dropped := dropOldTurns(out, target); dropped {
-			out = trimmed
-		}
-	}
-	return clipOversizedMessages(out, target)
-}
-
-func compactTarget(budget int) int {
-	return budget * compactTargetPercent / percentWhole
-}
-
-func clipOldToolOutput(messages []llm.Message, start, target int) []llm.Message {
-	remaining := messageBytes(messages)
-	var out []llm.Message
-	var calls []llm.ToolCall
-	for i := 0; i < start && remaining > target; i++ {
-		m := &messages[i]
-		if m.Role == "assistant" {
-			calls = m.ToolCalls
-		}
-		if m.Role != roleTool {
-			continue
-		}
-		size := len(m.Content) + len(m.Images)*llm.ImagePromptBytes
-		if size <= len(compactedToolText) {
-			continue
-		}
-		placeholder := compactedToolText
-		for _, call := range calls {
-			if call.ID == m.ToolCallID {
-				placeholder += " " + base.ClipBytes(CallSource(call.Name, json.RawMessage(call.Arguments)), 160)
-				break
-			}
-		}
-		if size <= len(placeholder) {
-			continue
-		}
-		if out == nil {
-			out = slices.Clone(messages)
-		}
-		out[i].Content = placeholder
-		out[i].Images = nil
-		remaining -= size - len(placeholder)
-	}
-	if out == nil {
-		return messages
-	}
-	return out
-}
-
-// recentTurnStart returns the index of the assistant message that opens the
-// newest recentTurns turns, or 0 when the history holds fewer turns than that.
-func recentTurnStart(messages []llm.Message, recentTurns int) int {
-	if recentTurns <= 0 {
-		return len(messages)
-	}
-	turns := 0
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role != "assistant" {
-			continue
-		}
-		turns++
-		if turns >= recentTurns {
-			return i
-		}
-	}
-	return 0
-}
-
-// dropOldTurns removes the oldest complete turn groups until the prompt fits the
-// budget. The leading system prompt and initial task are pinned, and an
-// assistant message that requests tools is only dropped together with the tool
-// results that answer it, so no tool_call_id is left orphaned.
-func dropOldTurns(messages []llm.Message, budget int) ([]llm.Message, bool) {
-	head := leadingPrompt(messages)
-	if head >= len(messages) {
-		return messages, false
-	}
-	groups := turnGroups(messages[head:])
-	remaining := messageBytes(messages)
-	dropped := 0
-	// The last group is retained: a turn that is alone over budget is clipped
-	// afterwards rather than dropped, so the model still sees what it just asked
-	// and answered.
-	for g := 0; g < len(groups)-1 && remaining > budget; g++ {
-		remaining -= messageBytes(messages[head+dropped : head+dropped+groups[g]])
-		dropped += groups[g]
-	}
-	if dropped == 0 {
-		return messages, false
-	}
-	out := make([]llm.Message, 0, len(messages)-dropped)
-	out = append(out, messages[:head]...)
-	out = append(out, messages[head+dropped:]...)
-	return out, true
-}
-
-// leadingPrompt counts the messages that compaction never drops: the system
-// prompt and the initial task that opened the run.
-func leadingPrompt(messages []llm.Message) int {
-	head := 0
-	if len(messages) > 0 && messages[0].Role == "system" {
-		head = 1
-	}
-	if head < len(messages) && messages[head].Role == roleUser {
-		head++
-	}
-	return head
-}
-
-// turnGroups returns the length in messages of each turn group. An assistant
-// message that requests tools owns the tool results that follow it.
-func turnGroups(messages []llm.Message) []int {
-	groups := make([]int, 0, len(messages))
-	for i := 0; i < len(messages); {
-		size := 1
-		if len(messages[i].ToolCalls) > 0 {
-			for i+size < len(messages) && messages[i+size].Role == roleTool {
-				size++
-			}
-		}
-		groups = append(groups, size)
-		i += size
-	}
-	return groups
-}
-
-// clipOversizedMessages shrinks the largest message contents when a single turn
-// alone exceeds the budget. Without it a run whose last tool result is huge
-// would stay over budget forever. The loop is bounded so a pathological history
-// cannot spin.
-func clipOversizedMessages(messages []llm.Message, budget int) []llm.Message {
-	out := messages
-	for range clipIterations {
-		total := messageBytes(out)
-		if total <= budget {
-			return out
-		}
-		index := largestContent(out)
-		if index < 0 {
-			return out
-		}
-		excess := total - budget
-		size := len(out[index].Content)
-		if size <= excess {
-			excess = size / 2
-		}
-		clipped := spill.Clip(out[index].Content, size-excess)
-		if len(clipped) >= size {
-			return out
-		}
-		if &out[0] == &messages[0] {
-			out = slices.Clone(messages)
-		}
-		out[index].Content = clipped
-	}
-	return out
-}
-
-// largestContent returns the index of the message carrying the most content
-// bytes, or -1 when no message has content to clip.
-func largestContent(messages []llm.Message) int {
-	index, size := -1, 0
-	for i, message := range messages {
-		if len(message.Content) > size {
-			index, size = i, len(message.Content)
-		}
-	}
-	return index
-}
-
-// messageBytes returns the raw byte footprint of a message list, the unit the
-// compaction helpers subtract in.
-func messageBytes(messages []llm.Message) int {
-	total := 0
-	for _, message := range messages {
-		total += len(message.Images)*llm.ImagePromptBytes + len(message.Role) + len(message.Content) + len(message.ToolCallID) + len(message.Name)
-		for _, call := range message.ToolCalls {
-			total += len(call.ID) + len(call.Name) + len(call.Arguments)
-		}
-	}
-	return total
+	return compacted
 }
 
 func gatedTool(name string, args json.RawMessage) bool {

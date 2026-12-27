@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,12 @@ const (
 	RunProgramToolName   = gorun.RunProgramCall
 
 	exitCodePrefix = "exit code: "
+
+	OldStringAbsent     = "the old string does not occur"
+	NoTestsRanReport    = "no tests ran, check the filter and test discovery"
+	NoTestMatchedReport = "pass, but no test matched: check the run pattern"
+	NoGrepMatches       = "[0 matches in "
+	NoGlobMatches       = "[0 of 0 matches"
 
 	defaultGitLogLimit = 20
 	defaultGitRef      = "HEAD"
@@ -98,8 +105,10 @@ type workspace struct {
 	outside  guard.Outside
 	write    bool
 	// approve decides about commands of high risk; nil refuses them.
-	approve    guard.Approval
-	background *Background
+	approve       guard.Approval
+	background    *Background
+	checkSelector projectcheck.Selector
+	onMutation    func(MutationResult)
 }
 
 type WorkspaceOption func(*workspace)
@@ -1309,14 +1318,46 @@ func splitDiffGitPaths(rest string) (string, string, bool) {
 	return "", "", false
 }
 
-var projectCheckDescription = prompt.New("toolloop/project_check", `Run a native project check. Use kind list for detected targets. Set runner to disambiguate mixed projects. Missing runners use the host installer when available. Use kind prepare with a runner to request it without running project code. For test, run filters names with go, cargo, pytest or node. Omit run for a full suite. Go also accepts packages, race, vet and read-only fmt. Use the shell for unsupported flags and benchmarks.`)
+var projectCheckDescription = prompt.New("toolloop/project_check", `Run a native project check. Use kind list for detected targets. Set runner to disambiguate mixed projects. Missing runners use the host installer when available. Use kind prepare with a runner to request it without running project code. For test, run filters names with go, cargo, pytest or node. Omit run for a full suite. Go also accepts packages, race, vet and read-only fmt. Set scope instead of packages and run to check only what your changes affect or what failed before; a check narrowed this way is not the final one. Use the shell for unsupported flags and benchmarks.`)
+
+type checkSlotKey struct{}
+
+type checkSlot struct{ result *projectcheck.Result }
+
+const goTestJSONFlag = "-json"
+
+func isGoTest(argv []string) bool {
+	return len(argv) > 1 && argv[0] == "go" && argv[1] == projectcheck.KindTest
+}
+
+func checkResult(root, kind string, argv []string, run *process.RunResult) projectcheck.Result {
+	checked := projectcheck.Result{
+		Kind:     kind,
+		Status:   projectcheck.StatusPassed,
+		Complete: !interrupted(*run),
+		Root:     root,
+	}
+	if isGoTest(argv) {
+		run.Stdout = checked.ReadGoTests(run.Stdout)
+	}
+	switch {
+	case kind == projectcheck.KindTest && noTests(argv[0], *run):
+		checked.Status = projectcheck.StatusEmpty
+	case run.Code != 0 || run.ContextErr != nil:
+		checked.Status = projectcheck.StatusFailed
+		checked.Diagnostics = projectcheck.ParseDiags(run.Stdout+"\n"+run.Stderr, root)
+	case kind == projectcheck.KindTest && isGoTest(argv) && checked.Passed == 0:
+		checked.Status = projectcheck.StatusEmpty
+	}
+	return checked
+}
 
 func projectCheckTool(w workspace) Tool {
 	return Tool{
 		ToolSpec: llm.ToolSpec{
 			Name:        ProjectCheckToolName,
 			Description: projectCheckDescription.Text(),
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["list","prepare","build","lint","test","typecheck","vet","fmt"]},"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["list","prepare","build","lint","test","typecheck","vet","fmt"]},"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"race":{"type":"boolean"},"scope":{"type":"string","enum":["impacted","previously_failed","changed_packages"]},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		},
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args projectcheck.Request
@@ -1338,7 +1379,7 @@ func projectCheckTool(w workspace) Tool {
 					return "", errors.New("prepare requires a supported runner")
 				}
 			}
-			argv, err := args.Argv(w.root)
+			argv, selection, err := args.Select(ctx, w.root, w.checkSelector)
 			if err != nil {
 				return "", err
 			}
@@ -1347,22 +1388,43 @@ func projectCheckTool(w workspace) Tool {
 				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxCheckTimeout)
 			}
 			command := strings.Join(argv, " ")
-			result, err := process.RunCommand(ctx, w.root, argv, w.env, timeout, maxCaptureBytes)
+			runArgv := argv
+			if isGoTest(argv) {
+				runArgv = slices.Insert(slices.Clone(argv), 2, goTestJSONFlag)
+			}
+			result, err := process.RunCommand(ctx, w.root, runArgv, w.env, timeout, maxCaptureBytes)
 			if err != nil {
 				if argv[0] == projectcheck.GolangciLint && errors.Is(err, exec.ErrNotFound) {
 					err = fmt.Errorf("%w; kind vet runs go vet, which finds less", err)
 				}
 				return "", err
 			}
-			if args.Kind == "test" && noTests(argv[0], result) {
-				return command + ": no tests ran, check the filter and test discovery", nil
+			checked := checkResult(w.root, args.Kind, argv, &result)
+			checked.Scope, checked.Focused, checked.Fallback = args.Scope, selection.Narrows(), selection.Fallback
+			note := scopeNote(checked)
+			if slot, ok := ctx.Value(checkSlotKey{}).(*checkSlot); ok {
+				slot.result = &checked
 			}
-			if args.Kind == "test" && result.Dropped {
-				return command + ": incomplete test output, narrow the selection\n" + commandReport(result), nil
+			switch {
+			case args.Kind == projectcheck.KindTest && result.Dropped, checked.Status == projectcheck.StatusPassed && !checked.Complete:
+				return note + command + ": incomplete output, narrow the selection\n" + commandReport(result), nil
+			case checked.Status == projectcheck.StatusEmpty:
+				return note + command + ": " + NoTestsRanReport, nil
 			}
-			return checkReport(command, result), nil
+			return note + checkReport(command, result), nil
 		},
 	}
+}
+
+func scopeNote(checked projectcheck.Result) string {
+	var note string
+	if checked.Fallback != "" {
+		note = fmt.Sprintf("scope %s fell back: %s\n", checked.Scope, checked.Fallback)
+	}
+	if checked.Focused {
+		note += "focused check: run the check without scope before you submit\n"
+	}
+	return note
 }
 
 func NoTestRan(stdout string) bool {
@@ -1386,14 +1448,14 @@ func NoTestRan(stdout string) bool {
 func checkReport(command string, result process.RunResult) string {
 	if result.Code == 0 && result.ContextErr == nil {
 		if NoTestRan(result.Stdout) {
-			return command + ": pass, but no test matched: check the run pattern"
+			return command + ": " + NoTestMatchedReport
 		}
 		return command + ": pass"
 	}
 	lines := make([]string, 0, 32)
 	for _, line := range strings.Split(result.Stdout+"\n"+result.Stderr, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "ok ") || strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "?") || strings.HasPrefix(trimmed, "=== RUN") || strings.HasPrefix(trimmed, "--- PASS") || strings.HasPrefix(trimmed, "PASS") {
+		if trimmed == "" || strings.HasPrefix(trimmed, "ok ") || strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "?") || strings.HasPrefix(trimmed, "=== ") || strings.HasPrefix(trimmed, "--- PASS") || strings.HasPrefix(trimmed, "PASS") {
 			continue
 		}
 		lines = append(lines, line)
@@ -1405,7 +1467,7 @@ func checkReport(command string, result process.RunResult) string {
 	if errors.Is(result.ContextErr, context.DeadlineExceeded) {
 		lines = append(lines, killedByTimeout)
 	}
-	return fmt.Sprintf("%s: fail (exit %d)\n%s", command, result.Code, strings.Join(lines, "\n"))
+	return fmt.Sprintf("%s%s%d)\n%s", command, checkFailedMark, result.Code, strings.Join(lines, "\n"))
 }
 
 // ReadSkillName is the tool that reads a skill.
@@ -1413,6 +1475,18 @@ const ReadSkillName = "read_skill"
 
 // ReadSkillArgs is shared by the tool and metrics so both accept the same fields.
 type ReadSkillArgs struct{ Name, Path string }
+
+func Verifies(tool string, args []byte) bool {
+	if tool != ProjectCheckToolName {
+		return false
+	}
+	var in projectcheck.Request
+	if DecodeArgs(args, &in) != nil {
+		return false
+	}
+	kind := cmp.Or(in.Kind, in.Action)
+	return kind != "list" && kind != "prepare"
+}
 
 // SkillOf is the skill a read_skill call reads, empty for any other call.
 func SkillOf(tool string, args []byte) string {

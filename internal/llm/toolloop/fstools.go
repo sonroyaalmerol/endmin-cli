@@ -27,6 +27,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/codecheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit/prosecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/edit/transaction"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -35,8 +36,8 @@ import (
 const (
 	EditFileToolName = guard.EditFile
 
-	maxEditDiffBytes = 16 << 10
-	editDiffContext  = 3
+	editsKey = "edits"
+	pathKey  = "path"
 )
 
 const (
@@ -51,37 +52,68 @@ var (
 )
 
 var (
-	editFileDescription    = prompt.New("toolloop/edit_file", `Replace exact text in a workspace file and return a unified diff. Prefer this over sed -i, perl -pi and rewriting whole files. Set replaceAll to replace every occurrence; expectedCount asserts how many occurrences must exist.{{.HiddenNote}}`, "HiddenNote")
+	editFileDescription    = prompt.New("toolloop/edit_file", `Replace exact text in a workspace file and return a unified diff. Prefer this over sed -i, perl -pi and rewriting whole files. Set replaceAll to replace every occurrence; expectedCount asserts how many occurrences must exist. For one edit give path, old and new. To change several places or files in one call, give edits instead, a list of such edits. They apply in order, so an edit sees the ones before it. No file is written unless every edit fits, and when a write fails the files written before it are restored and the error says what became of each.{{.HiddenNote}}`, "HiddenNote")
 	globFilesDescription   = prompt.New("toolloop/glob_files", `Find files inside the workspace by path glob, sorted lexically. Prefer this over find, fd, tree and ls -R. Uses .gitignore rules unless includeIgnored is set; there is no global excludes file and matching is case-sensitive.`)
 	grepSearchDescription  = prompt.New("toolloop/grep_search", `Search workspace files with a regular expression or literal string and return path:line:text matches with optional context. Prefer this over grep, egrep, rg, ag and ack. Files over {{.MaxFileMiB}} MiB and binary files are skipped; .gitignore rules apply unless includeIgnored is set.`, "MaxFileMiB")
 	readFileDescription    = prompt.New("toolloop/read_file", `Read a file inside the workspace with line numbers. Prefer this over cat, head, tail, sed -n and python for reading files. Streams any offset, clips each line at {{.LineBytes}} bytes, caps output at {{.OutputKiB}} KiB and ends with a lines and bytes footer. An image file (PNG, JPEG, GIF or WebP) is shown to you as the image.`, "LineBytes", "OutputKiB")
 	inputReaderDescription = prompt.New("toolloop/input_reader", `Read a supplied review file by its exact path, or working tree source by relative path. Use offset and limit for a range of lines.`)
 )
 
-var EditFileArgKeys = []string{"path", "old", "new", "replaceAll", "expectedCount"}
+var EditFileArgKeys = []string{pathKey, "old", "new", "replaceAll", "expectedCount", editsKey}
 
-var EditFileRequiredKeys = []string{"path", "old", "new"}
-
-type editFileArgs struct {
-	Path          string `json:"path"`
-	Old           string `json:"old"`
-	New           string `json:"new"`
-	ReplaceAll    bool   `json:"replaceAll,omitempty"`
-	ExpectedCount int    `json:"expectedCount,omitempty"`
+func EditFileRequiredKeys(input map[string]any) []string {
+	if _, many := input[editsKey]; many {
+		return []string{editsKey}
+	}
+	return []string{pathKey, "old", "new"}
 }
 
-type editChange struct {
-	oldStart int
-	oldEnd   int
-	newStart int
-	newEnd   int
+type fileEdit struct {
+	Path          string  `json:"path"`
+	Old           string  `json:"old"`
+	New           *string `json:"new"`
+	ReplaceAll    bool    `json:"replaceAll,omitempty"`
+	ExpectedCount int     `json:"expectedCount,omitempty"`
+}
+
+type editFileArgs struct {
+	fileEdit
+	Edits []fileEdit `json:"edits,omitempty"`
+}
+
+func EditPaths(args json.RawMessage) []string {
+	var call struct {
+		Edits []struct {
+			Path string `json:"path"`
+		} `json:"edits"`
+	}
+	if err := json.Unmarshal(args, &call); err != nil && len(call.Edits) == 0 {
+		return nil
+	}
+	paths := make([]string, len(call.Edits))
+	for i, one := range call.Edits {
+		paths[i] = one.Path
+	}
+	return paths
+}
+
+func InputEditPaths(input map[string]any) []string {
+	edits, given := input[editsKey]
+	if !given {
+		return nil
+	}
+	args, err := json.Marshal(map[string]any{editsKey: edits})
+	if err != nil {
+		return nil
+	}
+	return EditPaths(args)
 }
 
 func editFileTool(w workspace) Tool {
 	return Tool{
 		Name:        EditFileToolName,
 		Description: editFileText,
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"},"expectedCount":{"type":"integer","minimum":1}}}`),
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"},"expectedCount":{"type":"integer","minimum":1},"edits":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"},"expectedCount":{"type":"integer","minimum":1}}}}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -90,85 +122,169 @@ func editFileTool(w workspace) Tool {
 			if err := DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
-			if parsed.Old == "" {
-				return "", errors.New("the old string is empty")
+			if parsed.Edits == nil {
+				return w.editFile(ctx, parsed.fileEdit)
 			}
-			if parsed.Old == parsed.New {
-				return "", errors.New("the old and new strings are identical")
+			if parsed.fileEdit != (fileEdit{}) {
+				return "", errors.New("give either edits or path, old and new, not both")
 			}
-			if _, _, ok := w.mountKey(parsed.Path); ok {
-				return "", fmt.Errorf("%w: %s", ErrMountReadOnly, parsed.Path)
+			if len(parsed.Edits) == 0 {
+				return "", errors.New("the list of edits is empty")
 			}
-			resolved, err := w.resolve(ctx, parsed.Path, true)
-			if err != nil {
-				return "", err
-			}
-			data, err := os.ReadFile(resolved)
-			if err != nil {
-				return "", w.nearest(resolved, err)
-			}
-			info, err := os.Stat(resolved)
-			if err != nil {
-				return "", err
-			}
-			// A file authored on Windows ends every line with CRLF, while the model
-			// quotes the lines it saw with LF. Match and diff against the LF form so
-			// a CRLF file needs no special quoting, then restore CRLF on write so the
-			// edit does not silently rewrite every line ending in the file.
-			crlf := hasCRLF(data)
-			content := borrow.Own(data)
-			if crlf {
-				content = strings.ReplaceAll(content, "\r\n", "\n")
-			}
-			old := strings.ReplaceAll(parsed.Old, "\r\n", "\n")
-			replacement := strings.ReplaceAll(parsed.New, "\r\n", "\n")
-			if old == replacement {
-				return "", errors.New("the old and new strings are identical")
-			}
-			offsets := matchOffsets(content, old)
-			if len(offsets) == 0 && !parsed.ReplaceAll && parsed.ExpectedCount <= 1 {
-				result, err := edit.From(ctx).Edit(resolved, parsed.Path, content, old, replacement)
-				if err == nil {
-					return writeEdit(ctx, resolved, parsed.Path, content, result.Text, crlf, info.Mode().Perm(), nil, result.Note)
-				}
-				if !errors.Is(err, edit.ErrUnknown) {
-					return "", err
-				}
-			}
-			if parsed.ExpectedCount > 0 && len(offsets) != parsed.ExpectedCount {
-				return "", fmt.Errorf("expected %d occurrence(s) of the old string in %s, found %d", parsed.ExpectedCount, parsed.Path, len(offsets))
-			}
-			if len(offsets) == 0 {
-				if lineNo, line, ok := closestLine(content, old); ok {
-					return "", fmt.Errorf("the old string does not occur in %s\nclosest line %d: %s", parsed.Path, lineNo, line)
-				}
-				return "", fmt.Errorf("the old string does not occur in %s%s", parsed.Path, edit.From(ctx).Hint(old))
-			}
-			if len(offsets) > 1 && !parsed.ReplaceAll {
-				numbers := make([]string, 0, min(len(offsets), 10))
-				for _, offset := range offsets[:min(len(offsets), 10)] {
-					numbers = append(numbers, fmt.Sprintf("%d", strings.Count(content[:offset], "\n")+1))
-				}
-				return "", fmt.Errorf("the old string occurs %d times in %s at lines %s; add context or set replaceAll", len(offsets), parsed.Path, strings.Join(numbers, ", "))
-			}
-			selected := offsets
-			if !parsed.ReplaceAll {
-				selected = offsets[:1]
-			}
-			updated, changes := applyEdits(content, old, replacement, selected)
-			return writeEdit(ctx, resolved, parsed.Path, content, updated, crlf, info.Mode().Perm(), changes, fmt.Sprintf("\nreplaced %d occurrence(s)", len(selected)))
+			return w.editFiles(ctx, parsed.Edits)
 		},
 	}
 }
 
-// writeEdit writes an edited file, and returns the diff with a note. Without
-// changes it finds them itself.
-func writeEdit(ctx context.Context, path, shown, content, updated string, crlf bool, mode fs.FileMode, changes []editChange, note string) (string, error) {
-	if changes == nil {
-		for _, h := range edit.Lines(content, updated) {
-			changes = append(changes, editChange{h.From, h.FromEnd - 1, h.To, h.ToEnd - 1})
+func (w workspace) editFile(ctx context.Context, one fileEdit) (string, error) {
+	resolved, err := w.editTarget(ctx, one)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		return "", w.nearest(resolved, err)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	content := borrow.Own(data)
+	crlf := edit.UsesCRLF(content)
+	if crlf {
+		content = strings.ReplaceAll(content, "\r\n", "\n")
+	}
+	done, err := one.replace(ctx, resolved, content)
+	if err != nil {
+		if errors.Is(err, edit.ErrClash) {
+			edit.From(ctx).Note(resolved, content)
+		}
+		return "", err
+	}
+	return writeEdit(ctx, resolved, one.Path, content, done.text, crlf, info.Mode().Perm(), done.hunks, done.note)
+}
+
+func (w workspace) editFiles(ctx context.Context, edits []fileEdit) (string, error) {
+	const refused = "no file was written, as edits[%d] failed: %w"
+	resolved := make([]string, len(edits))
+	for i, one := range edits {
+		var err error
+		if resolved[i], err = w.editTarget(ctx, one); err != nil {
+			return "", fmt.Errorf(refused, i, err)
 		}
 	}
+	ledger := edit.From(ctx)
+	files := make([]*transaction.File, 0, len(edits))
+	notes := make(map[string]string, len(edits))
+	for i, one := range edits {
+		at := slices.IndexFunc(files, func(file *transaction.File) bool { return file.Path == resolved[i] })
+		if at < 0 {
+			file, err := transaction.Open(resolved[i], one.Path)
+			if err != nil {
+				return "", fmt.Errorf(refused, i, w.nearest(resolved[i], err))
+			}
+			at, files = len(files), append(files, file)
+		}
+		file := files[at]
+		done, err := one.replace(ctx, file.Path, file.After)
+		if err != nil {
+			switch {
+			case !file.Changed() && errors.Is(err, edit.ErrClash):
+				ledger.Note(file.Path, file.Before)
+			case errors.Is(err, edit.ErrClash):
+				err = fmt.Errorf("%s: %w, after the earlier edits of this call; read the file and send all of them again", file.Shown, edit.ErrClash)
+			case file.Changed():
+				err = fmt.Errorf("%w\nThat is the text as the earlier edits of this call would leave it, not what the file holds", err)
+			}
+			return "", fmt.Errorf(refused, i, err)
+		}
+		file.After = done.text
+		notes[file.Path] += done.note
+	}
+	if err := transaction.Apply(ctx, files); err != nil {
+		return "", err
+	}
+	reports := make([]string, 0, len(files)+1)
+	written := 0
+	for _, file := range files {
+		if !file.Changed() {
+			reports = append(reports, file.Shown+": not written, as its edits cancel out")
+			continue
+		}
+		written++
+		ledger.Note(file.Path, file.After)
+		reports = append(reports, editReport(ctx, file.Shown, file.Before, file.After, nil, notes[file.Path]))
+	}
+	reports = append(reports, fmt.Sprintf("wrote %d file(s)", written))
+	return strings.Join(reports, "\n"), nil
+}
+
+func (w workspace) editTarget(ctx context.Context, one fileEdit) (string, error) {
+	if one.Path == "" {
+		return "", errors.New("the path is empty")
+	}
+	if one.Old == "" {
+		return "", errors.New("the old string is empty")
+	}
+	if one.New == nil {
+		return "", errors.New("the new string is missing; give \"\" to delete the old string")
+	}
+	if strings.ReplaceAll(one.Old, "\r\n", "\n") == strings.ReplaceAll(*one.New, "\r\n", "\n") {
+		return "", errors.New("the old and new strings are identical")
+	}
+	if _, _, ok := w.mountKey(one.Path); ok {
+		return "", fmt.Errorf("%w: %s", ErrMountReadOnly, one.Path)
+	}
+	return w.resolve(ctx, one.Path, true)
+}
+
+type replaced struct {
+	text  string
+	hunks []edit.Hunk
+	note  string
+}
+
+func (one fileEdit) replace(ctx context.Context, resolved, content string) (replaced, error) {
+	old := strings.ReplaceAll(one.Old, "\r\n", "\n")
+	replacement := strings.ReplaceAll(*one.New, "\r\n", "\n")
+	offsets := matchOffsets(content, old)
+	if len(offsets) == 0 && !one.ReplaceAll && one.ExpectedCount <= 1 {
+		result, err := edit.From(ctx).Reconcile(resolved, one.Path, content, old, replacement)
+		if err == nil {
+			return replaced{text: result.Text, note: result.Note}, nil
+		}
+		if !errors.Is(err, edit.ErrUnknown) {
+			return replaced{}, err
+		}
+	}
+	if one.ExpectedCount > 0 && len(offsets) != one.ExpectedCount {
+		return replaced{}, fmt.Errorf("expected %d occurrence(s) of the old string in %s, found %d", one.ExpectedCount, one.Path, len(offsets))
+	}
+	if len(offsets) == 0 {
+		if lineNo, line, ok := closestLine(content, old); ok {
+			return replaced{}, fmt.Errorf(OldStringAbsent+" in %s\nclosest line %d: %s", one.Path, lineNo, line)
+		}
+		return replaced{}, fmt.Errorf(OldStringAbsent+" in %s%s", one.Path, edit.From(ctx).Hint(old))
+	}
+	if len(offsets) > 1 && !one.ReplaceAll {
+		numbers := make([]string, 0, min(len(offsets), 10))
+		for _, offset := range offsets[:min(len(offsets), 10)] {
+			numbers = append(numbers, fmt.Sprintf("%d", strings.Count(content[:offset], "\n")+1))
+		}
+		return replaced{}, fmt.Errorf("the old string occurs %d times in %s at lines %s; add context or set replaceAll", len(offsets), one.Path, strings.Join(numbers, ", "))
+	}
+	updated, hunks := applyEdits(content, old, replacement, offsets)
+	return replaced{updated, hunks, fmt.Sprintf("\nreplaced %d occurrence(s)", len(offsets))}, nil
+}
+
+func editReport(ctx context.Context, shown, content, updated string, hunks []edit.Hunk, note string) string {
+	if hunks == nil {
+		hunks = edit.Lines(content, updated)
+	}
+	return edit.Unified(shown, content, updated, hunks) + note + codecheck.Note(shown, content, updated) + prosecheck.Note(shown, content, updated) + edit.From(ctx).Check(content, updated)
+}
+
+func writeEdit(ctx context.Context, path, shown, content, updated string, crlf bool, mode fs.FileMode, hunks []edit.Hunk, note string) (string, error) {
 	out := updated
 	if crlf {
 		out = strings.ReplaceAll(updated, "\n", "\r\n")
@@ -184,17 +300,7 @@ func writeEdit(ctx context.Context, path, shown, content, updated string, crlf b
 		return "", err
 	}
 	edit.From(ctx).Note(path, updated)
-	return formatUnifiedDiff(shown, content, updated, changes) + note + codecheck.Note(shown, content, updated) + prosecheck.Note(shown, content, updated) + edit.From(ctx).Check(content, updated), nil
-}
-
-// hasCRLF reports whether the file uses Windows line endings. A file counts as
-// CRLF when its first line break is a CRLF: mixed files are rare, and rewriting
-// every break to the first one found is the least surprising repair.
-func hasCRLF(data []byte) bool {
-	if index := bytes.IndexByte(data, '\n'); index > 0 {
-		return data[index-1] == '\r'
-	}
-	return false
+	return editReport(ctx, shown, content, updated, hunks, note), nil
 }
 
 func matchOffsets(content, old string) []int {
@@ -230,9 +336,9 @@ func closestLine(content, old string) (int, string, bool) {
 	return 0, "", false
 }
 
-func applyEdits(content, old, replacement string, offsets []int) (string, []editChange) {
+func applyEdits(content, old, replacement string, offsets []int) (string, []edit.Hunk) {
 	buffer := make([]byte, 0, len(content))
-	changes := make([]editChange, 0, len(offsets))
+	changes := make([]edit.Hunk, 0, len(offsets))
 	oldCount := 1 + strings.Count(old[:len(old)-1], "\n")
 	newCount := oldCount + strings.Count(replacement, "\n") - strings.Count(old, "\n")
 	last := 0
@@ -246,7 +352,7 @@ func applyEdits(content, old, replacement string, offsets []int) (string, []edit
 		newLine += newlines
 		oldStart := oldLine
 		newStart := newLine
-		changes = append(changes, editChange{oldStart: oldStart, oldEnd: oldStart + oldCount - 1, newStart: newStart, newEnd: newStart + newCount - 1})
+		changes = append(changes, edit.Hunk{From: oldStart, FromEnd: oldStart + oldCount, To: newStart, ToEnd: newStart + newCount})
 		buffer = append(buffer, replacement...)
 		newLine += strings.Count(replacement, "\n")
 		oldLine += strings.Count(old, "\n")
@@ -256,115 +362,6 @@ func applyEdits(content, old, replacement string, offsets []int) (string, []edit
 	return string(buffer), changes
 }
 
-func mergeChanges(changes []editChange) []editChange {
-	merged := make([]editChange, 0, len(changes))
-	for _, change := range changes {
-		if len(merged) == 0 {
-			merged = append(merged, change)
-			continue
-		}
-		last := &merged[len(merged)-1]
-		if change.oldStart <= last.oldEnd+1 {
-			if change.oldEnd > last.oldEnd {
-				last.oldEnd = change.oldEnd
-			}
-			if change.newEnd > last.newEnd {
-				last.newEnd = change.newEnd
-			}
-			continue
-		}
-		merged = append(merged, change)
-	}
-	return merged
-}
-
-func groupChanges(changes []editChange) [][]editChange {
-	groups := make([][]editChange, 0, len(changes))
-	for _, change := range changes {
-		if len(groups) == 0 {
-			groups = append(groups, []editChange{change})
-			continue
-		}
-		lastGroup := groups[len(groups)-1]
-		last := lastGroup[len(lastGroup)-1]
-		if change.oldStart <= last.oldEnd+2*editDiffContext {
-			groups[len(groups)-1] = append(lastGroup, change)
-			continue
-		}
-		groups = append(groups, []editChange{change})
-	}
-	return groups
-}
-
-func formatUnifiedDiff(path, original, updated string, changes []editChange) string {
-	oldLines := splitDiffLines(original)
-	newLines := splitDiffLines(updated)
-	merged := mergeChanges(changes)
-	groups := groupChanges(merged)
-	buffer := make([]byte, 0, 4096)
-	buffer = append(buffer, "--- "...)
-	buffer = append(buffer, path...)
-	buffer = append(buffer, "\n+++ "...)
-	buffer = append(buffer, path...)
-	buffer = append(buffer, '\n')
-	for _, group := range groups {
-		first := group[0]
-		last := group[len(group)-1]
-		contextStart := max(0, first.oldStart-editDiffContext)
-		contextEnd := max(min(len(oldLines)-1, last.oldEnd+editDiffContext), contextStart)
-		newContextStart := first.newStart - (first.oldStart - contextStart)
-		newContextEnd := last.newEnd + (contextEnd - last.oldEnd)
-		newLength := max(0, newContextEnd-newContextStart+1)
-		newLine := newContextStart + 1
-		if newLength == 0 {
-			newLine = newContextStart
-		}
-		buffer = fmt.Appendf(buffer, "@@ -%d,%d +%d,%d @@\n", contextStart+1, contextEnd-contextStart+1, newLine, newLength)
-		position := contextStart
-		for _, change := range group {
-			for position < change.oldStart && position < len(oldLines) {
-				buffer = append(buffer, ' ')
-				buffer = append(buffer, oldLines[position]...)
-				buffer = append(buffer, '\n')
-				position++
-			}
-			for index := change.oldStart; index <= change.oldEnd && index < len(oldLines); index++ {
-				buffer = append(buffer, '-')
-				buffer = append(buffer, oldLines[index]...)
-				buffer = append(buffer, '\n')
-			}
-			for index := change.newStart; index <= change.newEnd && index < len(newLines); index++ {
-				buffer = append(buffer, '+')
-				buffer = append(buffer, newLines[index]...)
-				buffer = append(buffer, '\n')
-			}
-			position = change.oldEnd + 1
-		}
-		for position <= contextEnd && position < len(oldLines) {
-			buffer = append(buffer, ' ')
-			buffer = append(buffer, oldLines[position]...)
-			buffer = append(buffer, '\n')
-			position++
-		}
-	}
-	text := strings.TrimSuffix(string(buffer), "\n")
-	if len(text) > maxEditDiffBytes {
-		return text[:maxEditDiffBytes] + "\n[diff truncated]"
-	}
-	return text
-}
-
-func splitDiffLines(text string) []string {
-	if text == "" {
-		return nil
-	}
-	lines := strings.Split(text, "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	return lines
-}
-
 const (
 	GlobFilesToolName = guard.GlobFiles
 
@@ -372,7 +369,7 @@ const (
 	defaultGlobFilesLimit = 200
 )
 
-var GlobFilesArgKeys = []string{"pattern", "path", "includeIgnored", "limit"}
+var GlobFilesArgKeys = []string{"pattern", pathKey, "includeIgnored", "limit"}
 
 var GlobFilesRequiredKeys = []string{"pattern"}
 
@@ -486,7 +483,7 @@ const (
 	grepOutputBytes        = 4 << 10
 )
 
-var GrepSearchArgKeys = []string{"pattern", "literal", "path", "include", "exclude", "ignoreCase", "context", "limit", "includeIgnored"}
+var GrepSearchArgKeys = []string{"pattern", "literal", pathKey, "include", "exclude", "ignoreCase", "context", "limit", "includeIgnored"}
 
 var GrepSearchRequiredKeys = []string{"pattern"}
 
@@ -797,9 +794,9 @@ const (
 	defaultReadFileLimit = 2000
 )
 
-var ReadFileArgKeys = []string{"path", "offset", "limit"}
+var ReadFileArgKeys = []string{pathKey, "offset", "limit"}
 
-var ReadFileRequiredKeys = []string{"path"}
+var ReadFileRequiredKeys = []string{pathKey}
 
 type readFileArgs struct {
 	Path   string `json:"path"`

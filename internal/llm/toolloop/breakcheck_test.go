@@ -146,6 +146,65 @@ func TestBreakCheckDoesNotCreditPreexistingFailures(t *testing.T) {
 	assertRestored(t, dir, []byte(bad))
 }
 
+func recordBreakCheck(t *testing.T, dir, args string) (MutationResult, string) {
+	t.Helper()
+	var recorded []MutationResult
+	tool := breakCheckTool(workspace{root: dir, onMutation: func(m MutationResult) { recorded = append(recorded, m) }})
+	out, err := tool.Run(t.Context(), json.RawMessage(args))
+	if len(recorded) != 1 {
+		t.Fatalf("recorded %d mutations (%q, %v), want one for one break_check", len(recorded), out, err)
+	}
+	return recorded[0], out
+}
+
+func replaceBreakTest(t *testing.T, dir, onFailure string) {
+	t.Helper()
+	source := "package calc\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestAdd(t *testing.T) {\n\tif _, err := os.Stat(\"tripped\"); err == nil {\n\t\tt.Fatal(\"tripped\")\n\t}\n\tif Add(2, 3) != 5 {\n\t\t" + onFailure + "\n\t\tt.Fatal(\"wrong sum\")\n\t}\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "calc_test.go"), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const breakAdd = `{"path":"calc.go","old":"return a + b","new":"return a - b","run":"TestAdd"}`
+
+func TestBreakCheckRecordsACaughtBreakWithItsFinalRerun(t *testing.T) {
+	dir, _ := breakModule(t)
+	got, _ := recordBreakCheck(t, dir, breakAdd)
+	if got.Baseline != MutationPassed || got.Mutated != MutationFailed || got.Restoration != RestorationDone || got.Final != MutationPassed {
+		t.Fatalf("mutation = %+v, want a passing baseline, a failing break, a restored file and a passing rerun", got)
+	}
+}
+
+func TestBreakCheckRecordsThatABaselineFailureAppliedNoBreak(t *testing.T) {
+	dir, _ := breakModule(t)
+	if err := os.WriteFile(filepath.Join(dir, "tripped"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replaceBreakTest(t, dir, "")
+	got, _ := recordBreakCheck(t, dir, breakAdd)
+	if got.Baseline != MutationFailed || got.Mutated != MutationNotRun || got.Restoration != RestorationNotNeeded || got.Final != MutationNotRun {
+		t.Fatalf("mutation = %+v, want only the failed baseline since no break was applied", got)
+	}
+}
+
+func TestBreakCheckReportsAFinalRerunThatFails(t *testing.T) {
+	dir, _ := breakModule(t)
+	replaceBreakTest(t, dir, `if err := os.WriteFile("tripped", nil, 0o600); err != nil { t.Log(err) }`)
+	got, out := recordBreakCheck(t, dir, breakAdd)
+	if got.Final != MutationFailed || !strings.Contains(out, "rerun on the restored file did not pass") {
+		t.Fatalf("mutation = %+v, output %q, want the failing rerun recorded and reported", got, out)
+	}
+}
+
+func TestBreakCheckRecordsAFailedRestoration(t *testing.T) {
+	dir, _ := breakModule(t)
+	replaceBreakTest(t, dir, `if err := os.Remove("calc.go"); err != nil { t.Log(err) }; if err := os.Mkdir("calc.go", 0o700); err != nil { t.Log(err) }`)
+	got, _ := recordBreakCheck(t, dir, breakAdd)
+	if got.Restoration != RestorationFailed || got.Final != MutationNotRun {
+		t.Fatalf("mutation = %+v, want a failed restoration and no rerun on a dirty file", got)
+	}
+}
+
 func TestProjectCheckRunsDeclaredBuildScripts(t *testing.T) {
 	for _, tc := range []struct{ runner, file, body string }{
 		{"npm", "package.json", `{"scripts":{"test":"node --version"}}`},

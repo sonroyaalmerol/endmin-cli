@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +87,29 @@ func RestoreArgs(ctx context.Context, gate *modelio.Gate, root, name string, arg
 	if err := decoder.Decode(&values); err != nil {
 		return ctx, args, nil // the tool reports malformed arguments itself
 	}
+	if err := restoreFields(gate, root, values, fields, writes); err != nil {
+		return ctx, nil, err
+	}
+	if edits, ok := values[editsKey].([]any); ok && name == EditFileToolName {
+		for i, item := range edits {
+			one, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			err := restoreFields(gate, root, one, fields, writes)
+			if errors.Is(err, errAlreadyThere) {
+				err = fmt.Errorf("no file was written, as edits[%d] changes nothing: a {{secret:name}} placeholder is only how you are shown text that the file holds, so its old and new are the same text there. Leave that edit out and send the others again", i)
+			}
+			if err != nil {
+				return ctx, nil, err
+			}
+		}
+	}
+	restored, err := json.Marshal(values)
+	return ctx, restored, err
+}
+
+func restoreFields(gate *modelio.Gate, root string, values map[string]any, fields []string, writes bool) error {
 	before, after := values["old"], values["new"]
 	file, current := "", ""
 	restore := func(field, text string) (string, error) {
@@ -112,7 +136,7 @@ func RestoreArgs(ctx context.Context, gate *modelio.Gate, root, name string, arg
 			}
 		}
 		if err != nil {
-			return ctx, nil, err
+			return err
 		}
 		if path, _ := values["path"].(string); field == "path" && writes && path != "" {
 			file = path
@@ -125,10 +149,9 @@ func RestoreArgs(ctx context.Context, gate *modelio.Gate, root, name string, arg
 		}
 	}
 	if writes && before != nil && before != after && values["old"] == values["new"] {
-		return ctx, nil, errAlreadyThere
+		return errAlreadyThere
 	}
-	restored, err := json.Marshal(values)
-	return ctx, restored, err
+	return nil
 }
 
 // errAlreadyThere is for an edit that only swaps a placeholder for the text it
@@ -148,6 +171,9 @@ func CallSource(name string, args json.RawMessage) string {
 	}
 	if err := base.Unmarshal(args, &about); err != nil {
 		return name
+	}
+	if name == EditFileToolName && about.Path == "" {
+		about.Path = strings.Join(EditPaths(args), " ")
 	}
 	for _, detail := range []string{about.Path, about.Command, strings.Join(about.Argv, " "), about.URL, about.Pattern, about.Query} {
 		if detail = base.OneLine(detail); detail != "" {

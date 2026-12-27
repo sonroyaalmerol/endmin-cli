@@ -127,6 +127,23 @@ func TestAnEditThatOnlySwapsAPlaceholderSaysTheFileIsRight(t *testing.T) {
 	}
 }
 
+func TestEveryEditOfAListGetsItsValues(t *testing.T) {
+	gate := modelio.NewGate(hider{})
+	_, got, err := toolloop.RestoreArgs(t.Context(), gate, t.TempDir(), toolloop.EditFileToolName, json.RawMessage(`{"edits":[{"path":"a","old":"x","new":"y"},{"path":"b","old":"K={{secret:x}}","new":"N={{secret:x}}"}]}`))
+	want := `{"edits":[{"new":"y","old":"x","path":"a"},{"new":"N=s3cret","old":"K=s3cret","path":"b"}]}`
+	if err != nil || string(got) != want {
+		t.Errorf("args = %s, %v, want %s", got, err, want)
+	}
+}
+
+func TestAnEditOfAListThatOnlySwapsAPlaceholderIsNamed(t *testing.T) {
+	gate := modelio.NewGate(hider{})
+	_, _, err := toolloop.RestoreArgs(t.Context(), gate, t.TempDir(), toolloop.EditFileToolName, json.RawMessage(`{"edits":[{"path":"a","old":"x","new":"y"},{"path":"b","old":"{{secret:x}}","new":"s3cret"}]}`))
+	if err == nil || !strings.Contains(err.Error(), "edits[1]") {
+		t.Fatalf("err = %v, want it to name edits[1], as the other edit was not done either", err)
+	}
+}
+
 func TestScriptsAndSearchesGetTheValueToo(t *testing.T) {
 	root := t.TempDir()
 	gate := modelio.NewGate(modelio.Func(func(_ context.Context, in modelio.Input) string { return in.Text }), hider{})

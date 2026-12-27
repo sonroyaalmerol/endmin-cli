@@ -21,6 +21,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
@@ -845,6 +846,288 @@ func TestLoopRecordsCompactionSavingsUnderThePromptBudget(t *testing.T) {
 	}
 	if record.MessagesAfter > record.MessagesBefore || record.MessagesBefore == 0 {
 		t.Fatalf("compaction = %+v, want the compacted message count no larger than before", record)
+	}
+}
+
+const noteBytes = 8 << 10
+
+func noteLoop(t *testing.T, url string, window int, mutate func(*toolloop.Loop)) (*toolloop.Loop, *testkit.MetricsRecorder) {
+	t.Helper()
+	spill.Use(spill.Dir(t.TempDir()))
+	rec := &testkit.MetricsRecorder{}
+	loop := testLoop(t, url, t.TempDir(), spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Client.ContextWindows = map[string]int{l.Model.Key(): window}
+		l.Metrics = rec
+		l.MaxTurns = 20
+		l.Builtins = []string{}
+		l.Tools = []toolloop.Tool{{
+			ToolSpec: llm.ToolSpec{Name: "note", Parameters: json.RawMessage(`{"type":"object"}`)},
+			Run: func(_ context.Context, args json.RawMessage) (string, error) {
+				return string(args) + strings.Repeat("x", noteBytes), nil
+			},
+		}}
+	})
+	if mutate != nil {
+		mutate(loop)
+	}
+	return loop, rec
+}
+
+func noteReply(index int) string {
+	return toolReply(fmt.Sprintf("call-%d", index), "note", fmt.Sprintf(`{"n":%d}`, index))
+}
+
+func notesThenSubmit(turns int) func(int, wireRequest) string {
+	return func(index int, _ wireRequest) string {
+		if index < turns {
+			return noteReply(index)
+		}
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
+	}
+}
+
+func contentTokens(request wireRequest) int {
+	total := 0
+	for _, message := range request.Messages {
+		total += len(message.Content)
+	}
+	return total / 4
+}
+
+func TestLoopKeepsThePromptWithinTheModelWindow(t *testing.T) {
+	const window, turns = 8000, 6
+	srv, hts := newScript(t, notesThenSubmit(turns))
+	loop, rec := noteLoop(t, hts.URL, window, nil)
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if turns*noteBytes/4 <= window || len(rec.CompactionRecords()) == 0 {
+		t.Fatalf("compactions = %d, want %d results to need one in a window of %d tokens", len(rec.CompactionRecords()), turns, window)
+	}
+	for i := range srv.count() {
+		if got := contentTokens(srv.request(i)); got >= window {
+			t.Fatalf("request %d = %d tokens, want it within the window of %d", i, got, window)
+		}
+	}
+}
+
+func TestLoopKeepsTheWholeHistoryInALargerWindow(t *testing.T) {
+	const turns = 6
+	srv, hts := newScript(t, notesThenSubmit(turns))
+	loop, rec := noteLoop(t, hts.URL, 64_000, nil)
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(rec.CompactionRecords()); got != 0 {
+		t.Fatalf("compactions = %d, want none while the window has room", got)
+	}
+	if got := contentTokens(srv.request(turns)); got < turns*noteBytes/4 {
+		t.Fatalf("last request = %d tokens, want every result whole", got)
+	}
+}
+
+func TestLoopExplicitByteBudgetOverridesTheWindow(t *testing.T) {
+	_, hts := newScript(t, notesThenSubmit(6))
+	loop, rec := noteLoop(t, hts.URL, 8000, func(l *toolloop.Loop) { l.PromptByteBudget = 1 << 20 })
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(rec.CompactionRecords()); got != 0 {
+		t.Fatalf("compactions = %d, want none under the explicit budget", got)
+	}
+}
+
+func TestLoopCountsToolSchemasTowardsTheWindow(t *testing.T) {
+	const window, turns = 16_000, 5
+	if turns*noteBytes/4 >= window*80/100 {
+		t.Fatal("precondition: the results alone must fit the window")
+	}
+	srv, hts := newScript(t, notesThenSubmit(turns))
+	loop, rec := noteLoop(t, hts.URL, window, func(l *toolloop.Loop) {
+		l.Tools[0].Parameters = json.RawMessage(`{"type":"object","description":"` + strings.Repeat("d", 16<<10) + `"}`)
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.CompactionRecords()) == 0 {
+		t.Fatal("compactions = 0, want one because the tool schemas share the window")
+	}
+	const schemaTokens = 16 << 10 / 4
+	if got := contentTokens(srv.request(turns)); got > window/2-schemaTokens {
+		t.Fatalf("compacted messages = %d tokens, want them to leave room for the %d schema tokens", got, schemaTokens)
+	}
+}
+
+func TestLoopTrustsReportedTokensOverItsEstimate(t *testing.T) {
+	const window, turns = 64_000, 3
+	_, hts := newScript(t, func(index int, request wireRequest) string {
+		reply := notesThenSubmit(turns)(index, request)
+		return strings.TrimSuffix(reply, "}") + fmt.Sprintf(`,"usage":{"prompt_tokens":%d,"completion_tokens":5}}`, window-1000)
+	})
+	loop, rec := noteLoop(t, hts.URL, window, nil)
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.CompactionRecords()) == 0 {
+		t.Fatalf("compactions = 0, want one once the provider reports %d of %d tokens", window-1000, window)
+	}
+}
+
+func TestLoopCompactsAndRetriesAfterAContextOverflow(t *testing.T) {
+	const turns = 4
+	const accepted = 3 * noteBytes
+	rejected := 0
+	hts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request wireRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode body: %v", err)
+			return
+		}
+		if contentTokens(request)*4 > accepted {
+			rejected++
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, "maximum context length exceeded")
+			return
+		}
+		asked := 0
+		for _, message := range request.Messages {
+			asked = max(asked, noteNumber(message.Content)+1)
+		}
+		fmt.Fprint(w, notesThenSubmit(turns)(asked, request))
+	}))
+	t.Cleanup(hts.Close)
+	loop, rec := noteLoop(t, hts.URL, 64_000, nil)
+	output, err := loop.Run(t.Context())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v; want the run to survive the overflow", output, err)
+	}
+	if rejected == 0 {
+		t.Fatal("precondition: the provider never rejected a prompt")
+	}
+	if records := rec.CompactionRecords(); len(records) != rejected || records[0].Trigger != "overflow" {
+		t.Fatalf("compactions = %+v, want one overflow record for each of %d rejections", records, rejected)
+	}
+}
+
+func noteNumber(content string) int {
+	var args struct {
+		N int `json:"n"`
+	}
+	if err := json.NewDecoder(strings.NewReader(content)).Decode(&args); err != nil {
+		return -1
+	}
+	return args.N
+}
+
+func TestLoopNeverSavesASecretWhenItCompacts(t *testing.T) {
+	const secret = "hunter2-token"
+	const turns = 8
+	_, hts := newScript(t, func(index int, request wireRequest) string {
+		if index == 0 {
+			return submitValueReply(discoverMarkdown(), "advance", discoverValue)
+		}
+		return notesThenSubmit(turns)(index, request)
+	})
+	dir := t.TempDir()
+	loop, rec := noteLoop(t, hts.URL, 8000, func(l *toolloop.Loop) {
+		l.Client.Gate = modelio.NewGate(modelio.Func(func(_ context.Context, in modelio.Input) string {
+			return strings.ReplaceAll(in.Text, secret, "{{hidden}}")
+		}))
+		reviewed := false
+		l.Review = func(spec.StageOutput) error {
+			if reviewed {
+				return nil
+			}
+			reviewed = true
+			return errors.New(secret + strings.Repeat(" finding", 1<<10))
+		}
+	})
+	spill.Use(spill.Dir(dir))
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.CompactionRecords()) == 0 {
+		t.Fatal("precondition: nothing was compacted")
+	}
+	hidden := 0
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte(secret)) {
+			t.Fatalf("%s holds the secret, want it hidden before it is saved", entry.Name())
+		}
+		hidden += bytes.Count(data, []byte("{{hidden}}"))
+	}
+	if hidden == 0 {
+		t.Fatal("precondition: the review text was never saved")
+	}
+}
+
+func toolResults(request wireRequest) []string {
+	var results []string
+	for _, message := range request.Messages {
+		if message.Role == "tool" {
+			results = append(results, message.Content)
+		}
+	}
+	return results
+}
+
+func TestLoopMasksRoutineOutputBeforeAFailedProgram(t *testing.T) {
+	const turns = 8
+	failure := "TestDiscountBoundary failed\n" + strings.Repeat("f", noteBytes) + "\nexit code: 1"
+	srv, hts := newScript(t, func(index int, request wireRequest) string {
+		if index == 0 {
+			return toolReply("call-0", toolloop.RunProgramToolName, "{}")
+		}
+		return notesThenSubmit(turns)(index, request)
+	})
+	loop, _ := noteLoop(t, hts.URL, 64_000, func(l *toolloop.Loop) {
+		l.PromptByteBudget = turns*noteBytes - noteBytes/8
+		l.Gate = toolloop.AllowAll
+		l.Tools = append(l.Tools, toolloop.Tool{
+			ToolSpec: llm.ToolSpec{Name: toolloop.RunProgramToolName, Parameters: json.RawMessage(`{"type":"object"}`)},
+			Run:      func(context.Context, json.RawMessage) (string, error) { return failure, nil },
+		})
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	results := toolResults(srv.request(turns))
+	if !strings.HasPrefix(results[1], "[earlier tool output compacted]") {
+		t.Fatalf("precondition: routine output starts %q, want it masked", results[1][:40])
+	}
+	if results[0] != failure {
+		t.Fatalf("failed program output starts %q, want it whole while routine output can give way", results[0][:40])
+	}
+}
+
+func replyReserveLoop(t *testing.T, maxTokens int) *testkit.MetricsRecorder {
+	t.Helper()
+	const window, turns = 16_000, 5
+	_, hts := newScript(t, notesThenSubmit(turns))
+	loop, rec := noteLoop(t, hts.URL, window, func(l *toolloop.Loop) { l.MaxTokens = maxTokens })
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func TestLoopKeepsTheHistoryWhenTheReplyNeedsLittleRoom(t *testing.T) {
+	if got := len(replyReserveLoop(t, 100).CompactionRecords()); got != 0 {
+		t.Fatalf("compactions = %d, want none for a prompt below the watermark", got)
+	}
+}
+
+func TestLoopCompactsToLeaveRoomForALargeReply(t *testing.T) {
+	if len(replyReserveLoop(t, 8000).CompactionRecords()) == 0 {
+		t.Fatal("compactions = 0, want one so that the reply fits the window")
 	}
 }
 

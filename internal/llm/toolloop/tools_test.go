@@ -216,6 +216,47 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 	}
 }
 
+func TestLoopGatesAndWatchesAListOfEditsWithEveryPath(t *testing.T) {
+	workspace := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(workspace, name), []byte("old\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		if index == 0 {
+			return toolReply("edit", toolloop.EditFileToolName, `{"edits":[{"file_path":"a.txt","old":"old","new":"new"},{"path":"b.txt","old":"old","new":"new"}]}`)
+		}
+		return submitValueReply(discoverMarkdown(), "advance", discoverValue)
+	})
+	var gated, watched []string
+	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *toolloop.Loop) {
+		l.Gate = func(_ context.Context, call llm.ToolCall) error {
+			gated = toolloop.EditPaths(json.RawMessage(call.Arguments))
+			return nil
+		}
+		l.Watch = func(_ context.Context, _ string, args json.RawMessage) func() {
+			watched = toolloop.EditPaths(args)
+			return func() {}
+		}
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a.txt", "b.txt"}
+	if !slices.Equal(gated, want) || !slices.Equal(watched, want) {
+		t.Errorf("gated %q, watched %q, want both to see %q", gated, watched, want)
+	}
+	if results := srv.request(1).toolResults(); len(results) != 1 || !strings.Contains(results[0], "wrote 2 file(s)") {
+		t.Errorf("tool results = %q, want both files written", results)
+	}
+	for _, name := range want {
+		if data, err := os.ReadFile(filepath.Join(workspace, name)); err != nil || string(data) != "new\n" {
+			t.Errorf("%s = %q, %v, want the edit", name, data, err)
+		}
+	}
+}
+
 func TestLoopRejectsAnAmbiguousEdit(t *testing.T) {
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("x\nx\n"), 0o644); err != nil {
