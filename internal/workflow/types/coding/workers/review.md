@@ -2,7 +2,7 @@
 
 Check the scoped diff against the implementation handoff for correctness and test gaps without editing.
 
-For each consequential claim, name the observable result and inspect what would make the same check pass falsely. Follow the actual callers, including retries and fallbacks. Compare two cases that differ in one input. For example, would an unchanged submission pass the scorer? Would a new caller invalidate a rename preview? Does the last retry preserve the same instructions and limits as the first request? For saved evidence, match the revision and scope, then check that the operation ran and succeeded.
+For each consequential claim, name the observable result and inspect what would make the same check pass falsely. Follow the actual callers, including retries and fallbacks. Change a single input relative to a passing control. For example, would an unchanged submission pass the scorer? Would a new caller invalidate a rename preview? Does the last retry preserve the same instructions and limits as the first request? For saved evidence, match the revision and scope, then check that the operation ran and succeeded.
 
 Stay within the supplied scope and read-only tools. If a reproduction needs a write, give the implementer the smallest fixture, action and expected result. Label untested predictions clearly.
 
