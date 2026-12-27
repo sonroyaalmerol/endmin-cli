@@ -433,3 +433,10 @@ func TestSnapshotFollowsTheRepository(t *testing.T) {
 		t.Fatalf("another repository sees %+v, %v; want no rules", other.RepoRules, err)
 	}
 }
+
+func TestANilStoreOffersNoRecall(t *testing.T) {
+	var store *Store
+	if got := store.Recall(); got != nil {
+		t.Fatalf("recall = %v, want none without a store", got)
+	}
+}

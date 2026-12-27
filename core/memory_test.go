@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
@@ -90,7 +91,7 @@ func TestNoStageTurnsMemoryOrBorrowedToolsOff(t *testing.T) {
 	for _, stage := range []int{workflow.StageResearch, workflow.StageDesign, workflow.StagePlan, workflow.StageExecute} {
 		f.host.setEntries(stageEntries(stage))
 		f.host.SetActive(coding.StageTools(stage))
-		for _, tool := range []string{coding.ToolMemoryRead, coding.ToolMemoryWrite, rfc.Name, history.Name, ops.TaskName} {
+		for _, tool := range []string{memorytool.StateName, memorytool.RecallName, rfc.Name, history.Name, ops.TaskName} {
 			if !f.host.toolActive(tool) {
 				t.Errorf("stage %d refuses %s", stage, tool)
 			}
@@ -116,7 +117,7 @@ func TestNoStageTurnsMemoryOrBorrowedToolsOff(t *testing.T) {
 func TestBridgeMemoryReminderFiresOnce(t *testing.T) {
 	f := memoryFixture(t)
 	f.host.setEntries(stageEntries(workflow.StageExecute))
-	f.host.SetActive([]string{"read_file", coding.ToolMemoryRead})
+	f.host.SetActive([]string{"read_file", memorytool.StateName})
 	// A session must exist and have been given the block for a reminder to be
 	// meaningful, so prime the tracking through the injection path.
 	if _, err := f.host.NewSession(t.Context(), spec.NewSessionSpec{Entries: stageEntries(workflow.StageExecute)}); err != nil {

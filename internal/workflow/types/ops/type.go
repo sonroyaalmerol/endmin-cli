@@ -245,7 +245,7 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		tools = slices.Insert(tools, 0, handOver)
 	}
 	tools = append(tools, done.historyTool(), p.store, p.secrets, p.makes, adapter.FinishTool(Name, adapter.RemainingOutput, finisher(deps, done)))
-	return append(tools, memory.Tools(deps.Memory)...)
+	return append(tools, memory.Tools(deps.Memory, deps.Host)...)
 }
 
 // finisher hands the session's work back, with what it did to systems after

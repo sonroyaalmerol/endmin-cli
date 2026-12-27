@@ -37,7 +37,7 @@ func TestTheOrchestratorDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 	}
 	typ := ops.Type()
 	primary := names(typ.Describe(withWorker))
-	if want := []string{"ops_worker", "ops_targets", "ops_manual", "ops_exec", "ops_wait", "ops_change_history", "backup", "secret_request", "secret_generate", "workflow_finish", "memory_read", "memory_write"}; !slices.Equal(primary, want) {
+	if want := []string{"ops_worker", "ops_targets", "ops_manual", "ops_exec", "ops_wait", "ops_change_history", "backup", "secret_request", "secret_generate", "workflow_finish", "mem_artifact_read", "mem_artifact_diff", "mem_artifact_commit", "mem_state_kv", "mem_recall"}; !slices.Equal(primary, want) {
 		t.Fatalf("with a worker the orchestrator gets %v, want %v", primary, want)
 	}
 	partly := names(typ.Describe(spec.ModelConfig{Roles: map[spec.Role][]string{spec.WindowsTechnician: {"ollama-cloud/deepseek-v4.1-flash"}}}))
@@ -46,7 +46,7 @@ func TestTheOrchestratorDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 	}
 	alone := names(typ.Describe(spec.ModelConfig{}))
 	want := append([]string{"ops_targets", "ops_manual", "ops_exec", "ops_query", "ops_diff", "ops_inspect", "version_check", "ops_wait"}, gitops.Names()...)
-	if want = append(want, "cloudflare", "ops_change_history", "backup", "secret_request", "secret_generate", "workflow_finish", "memory_read", "memory_write"); !slices.Equal(alone, want) {
+	if want = append(want, "cloudflare", "ops_change_history", "backup", "secret_request", "secret_generate", "workflow_finish", "mem_artifact_read", "mem_artifact_diff", "mem_artifact_commit", "mem_state_kv", "mem_recall"); !slices.Equal(alone, want) {
 		t.Fatalf("without a worker the orchestrator gets %v, want %v", alone, want)
 	}
 	for _, name := range append(primary, alone...) {

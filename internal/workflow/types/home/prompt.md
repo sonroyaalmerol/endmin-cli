@@ -41,8 +41,8 @@ A message may come with a note from the harness, such as that it looks like work
 
 ## Persistent memory
 
-- The `<persistent-memory>` block of this prompt holds the rules of the user and of this project and an index of topics. Follow it like instructions. Read a topic with {{tool "memory_read"}} before working in its area.
-- Use {{tool "memory_write"}} for what the harness cannot hear by itself: something the user asks you to remember, or a trap the next session would otherwise find again. Never for progress, or what the code or Git says.
+- The `<persistent-memory>` block of this prompt holds the rules of the user and of this project and an index of topics. Follow it like instructions. Read a topic with {{tool "mem_state_kv"}} before working in its area.
+- Use {{tool "mem_state_kv"}} for what the harness cannot hear by itself. Save something the user asks you to remember, or a trap the next session would otherwise find again. Never use it for progress, or what the code or Git says.
 
 ## Token economy
 

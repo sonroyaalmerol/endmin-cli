@@ -127,16 +127,16 @@ const (
 	ErrNoSavedHandoff     = "This stage has not saved a handoff yet"
 	ErrReadHandoffInvalid = "Expected a nonempty Markdown handoff"
 
-	ErrReadNotExist         = "That file does not exist. Check the path, or read earlier handoffs with workflow_handoff_read by stage name."
+	ErrReadNotExist         = "That file does not exist. Check the path, or read earlier handoffs with mem_handoff_get by stage name."
 	ErrWorkspaceNotExistFmt = "No such file in the workspace: %s. Find it with glob_files or grep_search."
-	ErrRunNotExistFmt       = "No such file: %s. Check the path, or read earlier handoffs with workflow_handoff_read by stage name."
+	ErrRunNotExistFmt       = "No such file: %s. Check the path, or read earlier handoffs with mem_handoff_get by stage name."
 	ErrReadResearchBlocked  = "Research reads the project and its own run, not .git or other runs"
-	ErrReadRunBookkeeping   = "That file is endmin's own bookkeeping for this run, not for reading. Read the task, the notes and the handoffs: the .md files ls lists, or workflow_handoff_read by stage name"
+	ErrReadRunBookkeeping   = "That file is endmin's own bookkeeping for this run, not for reading. Read the task, the notes and the handoffs: the .md files ls lists, or mem_handoff_get by stage name"
 	ErrReadStageBlocked     = "That path is not readable in this stage; readable are the task, run notes, earlier handoffs and project files"
 	ErrListResearchBlocked  = "Research lists the project and paths outside it, not .git, the harness files or a whole parent of the project"
 	ErrNativeVirtual        = "This is a workflow virtual file and it is read-only. Save run files with workflow_handoff."
 
-	NextResearchHandoff = "read the research handoff with workflow_handoff_read stage research"
+	NextResearchHandoff = "read the research handoff with mem_handoff_get stage research"
 	NextNoRun           = "no workflow run is open; work with the tools listed, or start a run with workflow_start for staged work"
 	NextUseAllowed      = "work with the tools listed"
 	NextExecuteWrites   = "writes happen in Execute; record the intended change in your handoff"
@@ -155,7 +155,7 @@ const (
 	KickoffFileFmt     = "\n\n<%s path=\"%s\">\n%s\n</%s>"
 	KickoffStoreFmt    = "Run files under %s live in the workflow store; read them with read_file, ls, and grep_search."
 	KickoffOutcomesFmt = "Allowed workflow_handoff outcomes for this stage: %s."
-	KickoffMemoryFmt   = "Persistent memory already lists %d rules for this repository (%s); read a topic with memory_read before working in its area."
+	KickoffMemoryFmt   = "Persistent memory already lists %d rules for this repository (%s); read a topic with mem_state_kv before working in its area."
 	KickoffTail        = "Work autonomously; never wait for the operator. Answer operator questions directly and keep going. If the operator asks to change course (skip ahead, go back, redo a stage, pause, resume, or stop the workflow), call workflow_control. Complete only this stage, then call workflow_handoff with its outcome and stop."
 )
 

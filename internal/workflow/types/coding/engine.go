@@ -310,8 +310,6 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return e.workflowControl(ctx, params)
 	case ToolWorkflowHandoff:
 		return e.workflowHandoff(ctx, params, onUpdate)
-	case ToolWorkflowHandoffRead:
-		return e.workflowHandoffRead(params)
 	case ToolWorkflowCheck:
 		result, err := e.workflowCheck(ctx, params)
 		if marker, ok := e.liveMarker(); ok && err == nil && marker.Stage == workflow.StageExecute {
@@ -341,10 +339,9 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		}
 		e.look.Browsed(string(params))
 		return adapter.ToolResult{Text: text, Images: images}, nil
-	case ToolMemoryRead:
-		return memorytool.Read(e.cfg.Memory, params)
-	case ToolMemoryWrite:
-		return memorytool.Write(ctx, e.cfg.Memory, params)
+	case memorytool.HandoffName, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName:
+		text, err := e.memorySession().Call(ctx, tool, params)
+		return adapter.ToolResult{Text: text}, err
 	case ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact:
 		return e.codeTool(ctx, tool, params)
 	case ToolDiscoverWorkerName:
@@ -406,6 +403,14 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return res, err
 	}
 	return adapter.ToolResult{}, fmt.Errorf(ErrUnknownToolFmt, tool)
+}
+
+func (e *Engine) memorySession() memorytool.Session {
+	session := memorytool.Session{Store: e.cfg.Memory, Root: memorytool.GlossaryRoot(projectRoot(e.host)), Handoffs: e.store.Artifacts()}
+	if marker, live := e.liveMarker(); live {
+		session.RunID, session.Stage = marker.ID, marker.Stage
+	}
+	return session
 }
 
 func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
@@ -697,9 +702,9 @@ func ToolSets(desc adapter.Description) (all, active []string) {
 	return all, active
 }
 
-var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowHandoffRead, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
+var exposedToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolWorkflowControl, ToolWorkflowHandoff, memorytool.HandoffName, ToolWorkflowCheck, ToolWorkflowEvidence, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName}
 
-var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", ToolWorkflowHandoffRead, "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName}
+var ownToolNames = []string{browser.Name, design.Name, glossarytool.Name, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, ToolImplementWorkerName, ToolImplementPlanName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", memorytool.HandoffName, "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName}
 
 func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
@@ -758,15 +763,14 @@ const (
 )
 
 const (
-	schemaWorkflowControl     = `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"brief":{"type":"string","description":%s}}}`
-	schemaWorkflowHandoff     = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
-	schemaDiscoverWorker      = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s},"background":{"type":"boolean","description":%s}},"additionalProperties":false}`
-	schemaImplementWorker     = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
-	schemaImplementPlan       = `{"type":"object","additionalProperties":false,"properties":{"from":{"type":"integer","minimum":1,"description":%s},"notes":{"type":"string","description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
-	schemaRefineWorker        = `{"type":"object","properties":{"focus":{"type":"string","description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
-	schemaWorkflowHandoffRead = `{"type":"object","additionalProperties":false,"properties":{"stage":{"type":"string","enum":["research","design","plan","execute"]},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
-	schemaWorkflowCheck       = `{"type":"object","additionalProperties":false,"properties":{"checks":{"type":"array","items":{"type":"string","minLength":1,"maxLength":80},"maxItems":16},"scope":{"type":"string","enum":["impacted","all"]},"coverage":{"type":"boolean"}}}`
-	schemaWorkflowEvidence    = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","minLength":1,"maxLength":80}}}`
+	schemaWorkflowControl  = `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"brief":{"type":"string","description":%s}}}`
+	schemaWorkflowHandoff  = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
+	schemaDiscoverWorker   = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s},"background":{"type":"boolean","description":%s}},"additionalProperties":false}`
+	schemaImplementWorker  = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
+	schemaImplementPlan    = `{"type":"object","additionalProperties":false,"properties":{"from":{"type":"integer","minimum":1,"description":%s},"notes":{"type":"string","description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
+	schemaRefineWorker     = `{"type":"object","properties":{"focus":{"type":"string","description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
+	schemaWorkflowCheck    = `{"type":"object","additionalProperties":false,"properties":{"checks":{"type":"array","items":{"type":"string","minLength":1,"maxLength":80},"maxItems":16},"scope":{"type":"string","enum":["impacted","all"]},"coverage":{"type":"boolean"}}}`
+	schemaWorkflowEvidence = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","minLength":1,"maxLength":80}}}`
 )
 
 func jsonString(text string) string {
@@ -873,14 +877,6 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Parameters:    schema(schemaRefineWorker, ParamRefineFocusDesc, ParamImplementRunIDDesc),
 		},
 		{
-			Name:          ToolWorkflowHandoffRead,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolWorkflowHandoffReadLabel,
-			Description:   ToolWorkflowHandoffReadDesc.Text(),
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaWorkflowHandoffRead),
-		},
-		{
 			Name:          ToolWorkflowCheck,
 			Label:         ToolWorkflowCheckLabel,
 			Description:   ToolWorkflowCheckDesc.Text(),
@@ -895,19 +891,12 @@ func toolSpecs(models spec.ModelConfig) []adapter.ToolSpec {
 			Parameters:    json.RawMessage(schemaWorkflowEvidence),
 		},
 		glossarytool.Spec(),
-		{
-			Name:          ToolMemoryRead,
-			ExecutionMode: adapter.ExecutionParallel,
-			Label:         memorytool.ReadLabel,
-			Description:   memorytool.ReadDescription(),
-			Parameters:    json.RawMessage(memorytool.ReadSchema),
-		},
-		{
-			Name:        ToolMemoryWrite,
-			Label:       memorytool.WriteLabel,
-			Description: memorytool.WriteDescription(),
-			Parameters:  json.RawMessage(memorytool.WriteSchema),
-		},
+	}
+	for _, spec := range memorytool.Specs() {
+		if spec.Name == memorytool.HandoffName {
+			spec.DefaultActive = inactive()
+		}
+		specs = append(specs, spec)
 	}
 	for _, spec := range codegraphtools.Specs() {
 		spec.DefaultActive = inactive()
@@ -1291,7 +1280,7 @@ var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.A
 	access.Rule[gate]{In: access.Every, Tools: []string{glossarytool.Name}, Check: onlyExecuteChanges(glossarytool.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossarytool.Changes, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: []string{toolloop.RunScriptToolName}, Check: onlyExecuteChanges(runScriptWrites, toolloop.RunScriptToolName+" with write=true is only allowed in the Execute stage; run read-only here or move writes to Execute"), Changes: runScriptWrites, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: append(append([]string{
-		ToolWorkflowHandoffRead, ToolMemoryRead, ToolMemoryWrite, browser.Name,
+		memorytool.HandoffName, memorytool.ReadName, memorytool.DiffName, memorytool.CommitName, memorytool.StateName, memorytool.RecallName, browser.Name,
 	}, codeTools...), append(EveryStage, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowHandoff, ToolWorkflowControl)...)},
 )
 

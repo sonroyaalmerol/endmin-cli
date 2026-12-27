@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -112,26 +113,6 @@ func TestDepsMountIsScopedToTheRun(t *testing.T) {
 		if _, err := fs.ReadFile(mount.FS, name); err == nil {
 			t.Fatalf("the run mount served %q", name)
 		}
-	}
-}
-
-// TestWindowWorkflowLinesStripsCRLF pins the Windows line-ending handling: a file
-// checked out with CRLF must read back as LF terminated tool output, otherwise
-// every line carries a trailing `\r` that breaks anchored patterns and makes
-// line comparison against CRLF-free expectations fail.
-func TestWindowWorkflowLinesStripsCRLF(t *testing.T) {
-	text := "first\r\nsecond\r\nthird\r\n"
-	if got := windowWorkflowLines(text, 1, 0); got != "first\nsecond\nthird\n" {
-		t.Fatalf("windowWorkflowLines = %q", got)
-	}
-	if got := windowWorkflowLines(text, 2, 1); got != "second" {
-		t.Fatalf("window windowWorkflowLines = %q", got)
-	}
-	if got := windowWorkflowLines("only-cr\r", 1, 0); got != "only-cr" {
-		t.Fatalf("trailing CR = %q", got)
-	}
-	if strings.Contains(windowWorkflowLines(text, 1, 0), "\r") {
-		t.Fatal("a carriage return survived")
 	}
 }
 
@@ -248,16 +229,16 @@ func TestWorkerToolsReadMemoryButNeverWriteIt(t *testing.T) {
 	for _, tool := range tools {
 		names = append(names, tool.Name)
 	}
-	if !slices.Contains(names, ToolMemoryRead) {
-		t.Fatalf("implementer tools = %v, want memory_read", names)
+	if !slices.Contains(names, memorytool.StateName) {
+		t.Fatalf("implementer tools = %v, want the memory reader", names)
 	}
-	if slices.Contains(names, ToolMemoryWrite) {
-		t.Fatalf("implementer tools = %v, want no memory_write", names)
+	if slices.Contains(names, memorytool.CommitName) {
+		t.Fatalf("implementer tools = %v, want no artifact commit", names)
 	}
 	// A nil store leaves the tool set untouched.
 	for _, tool := range implementerTools(t.TempDir(), nil, nil) {
-		if tool.Name == ToolMemoryRead {
-			t.Fatal("a pass without a store must not advertise memory_read")
+		if tool.Name == memorytool.StateName {
+			t.Fatal("a pass without a store must not advertise memory tools")
 		}
 	}
 

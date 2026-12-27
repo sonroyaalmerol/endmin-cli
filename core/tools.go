@@ -33,6 +33,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/hindsight"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -377,7 +378,7 @@ var WorkspaceToolNames = []string{
 // direct MCP functions. The rest stay behind call_mcp_tool. agy truncates eager
 // schemas past its customization budget, so the list holds only the hot ones.
 var eagerToolNames = append(slices.Clone(WorkspaceToolNames),
-	coding.ToolWorkflowHandoff, coding.ToolWorkflowHandoffRead, TodoToolName)
+	coding.ToolWorkflowHandoff, memorytool.HandoffName, TodoToolName)
 
 func workspaceCallable(name string) bool {
 	return slices.Contains(WorkspaceToolNames, name)

@@ -17,7 +17,26 @@ const (
 const blockOpen = "<persistent-memory>"
 
 var blockPrompt = prompt.New("memory/block", "<persistent-memory>\n"+
-	"What is remembered from earlier sessions, of the user and of this repository. Follow the rules; where one and the user's request differ, the request wins, and where one and the rules of this session's workflow differ, the workflow's rules win. Load a topic of the index with {{tool \"memory_read\"}} before working on its area.\n{{.Body}}</persistent-memory>", "Body")
+	"What is remembered from earlier sessions, of the user and of this repository. Follow the rules; where one and the user's request differ, the request wins, and where one and the rules of this session's workflow differ, the workflow's rules win. Load a topic of the index with {{tool \"mem_state_kv\"}} before working on its area.\n{{.Body}}</persistent-memory>", "Body")
+
+func (r Rule) Line() string {
+	line := "- " + r.Name
+	if len(r.Globs) > 0 {
+		line += " (" + strings.Join(r.Globs, ", ") + ")"
+	}
+	return line + ": " + base.OneLine(r.Content)
+}
+
+func (e IndexEntry) Line() string {
+	line := "- " + e.Slug
+	if e.Title != "" && e.Title != e.Slug {
+		line += " — " + e.Title
+	}
+	if e.Hook != "" {
+		line += ": " + e.Hook
+	}
+	return line
+}
 
 func HasBlock(text string) bool {
 	return strings.Contains(text, blockOpen)
@@ -143,7 +162,7 @@ func writeIndex(body *builder, budget *renderBudget, user, repo []IndexEntry, mo
 		}
 		if first {
 			body.write("## Memory index\n")
-			body.write("Load a topic with memory_read before working on it.\n")
+			body.write("Load a topic with " + StateToolName + " before working on it.\n")
 			first = false
 		}
 		body.write("### " + titleCase(scope) + "\n")

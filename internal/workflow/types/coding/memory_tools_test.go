@@ -18,122 +18,102 @@ func TestMemoryToolsReadAndWriteTheStore(t *testing.T) {
 
 	must(t, e.memory.SetInstructions(memory.ScopeRepo, "Always run gofmt."))
 	// They are the user's own.
-	if _, err := e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"instructions","payload":"anything goes"}`); err == nil || !strings.Contains(err.Error(), memorytool.ErrInstructions) {
+	if _, err := e.execute(memorytool.StateName, `{"op":"set","bucket":"instruction","value":"anything goes"}`); err == nil || !strings.Contains(err.Error(), memorytool.ErrInstructions) {
 		t.Fatalf("a model could replace the instructions: %v", err)
 	}
 
-	res, err := e.execute(coding.ToolMemoryRead, `{"scope":"repo","target":"instructions"}`)
+	res, err := e.execute(memorytool.StateName, `{"op":"get","bucket":"instruction"}`)
 	must(t, err)
 	if res.Text != "Always run gofmt." {
 		t.Fatalf("read instructions = %q", res.Text)
 	}
 
-	res, err = e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"tests","category":"code","globs":["**/*_test.go"],"content":"table tests only"}}`)
+	res, err = e.execute(memorytool.StateName, `{"op":"set","bucket":"rule","key":"tests","value":{"category":"code","globs":["**/*_test.go"],"content":"table tests only"}}`)
 	must(t, err)
 	if res.IsError {
 		t.Fatalf("write rule = %+v", res)
 	}
-	res, err = e.execute(coding.ToolMemoryRead, `{"scope":"repo","target":"rules"}`)
+	res, err = e.execute(memorytool.StateName, `{"op":"list","bucket":"rule"}`)
 	must(t, err)
 	if !strings.Contains(res.Text, "tests (**/*_test.go): table tests only") {
 		t.Fatalf("read rules = %q", res.Text)
 	}
 
-	res, err = e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"topic","payload":{"slug":"Retry Loop","title":"Retry loop","content":"Bound the retry count."}}`)
+	res, err = e.execute(memorytool.StateName, `{"op":"set","bucket":"topic","key":"Retry Loop","value":{"title":"Retry loop","content":"Bound the retry count."}}`)
 	must(t, err)
 	if res.IsError {
 		t.Fatalf("write topic = %+v", res)
 	}
-	res, err = e.execute(coding.ToolMemoryRead, `{"scope":"repo","target":"index"}`)
+	res, err = e.execute(memorytool.StateName, `{"op":"list","bucket":"topic"}`)
 	must(t, err)
 	if !strings.Contains(res.Text, "retry-loop") {
 		t.Fatalf("read index = %q, want the slug", res.Text)
 	}
-	res, err = e.execute(coding.ToolMemoryRead, `{"scope":"repo","target":"topic","topic":"retry-loop"}`)
+	res, err = e.execute(memorytool.StateName, `{"op":"get","bucket":"topic","key":"retry-loop"}`)
 	must(t, err)
 	if !strings.Contains(res.Text, "Bound the retry count.") {
 		t.Fatalf("read topic = %q", res.Text)
 	}
 	// Deleting removes both the topic and its index line.
-	res, err = e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"topic","op":"delete","payload":{"slug":"retry-loop"}}`)
+	res, err = e.execute(memorytool.StateName, `{"op":"delete","bucket":"topic","key":"retry-loop"}`)
 	must(t, err)
 	if res.IsError {
 		t.Fatalf("delete topic = %+v", res)
 	}
-	res, err = e.execute(coding.ToolMemoryRead, `{"scope":"repo","target":"index"}`)
+	res, err = e.execute(memorytool.StateName, `{"op":"list","bucket":"topic"}`)
 	must(t, err)
 	if strings.Contains(res.Text, "retry-loop") {
 		t.Fatalf("index still lists the deleted topic: %q", res.Text)
 	}
 }
 
-// TestMemoryWriteTakesAPayloadEncodedInAString: models send the payload object
-// as a JSON string, which the schema allows.
-func TestMemoryWriteTakesAPayloadEncodedInAString(t *testing.T) {
+func TestMemoryStateTakesAValueEncodedInAString(t *testing.T) {
 	e := newEnv(t)
 	for _, args := range []string{
-		`{"scope":"repo","target":"topic","op":"set","payload":"{\"slug\": \"hindsight-engine\", \"title\": \"Hindsight\", \"content\": \"Rules load disabled.\"}"}`,
-		`{"scope":"repo","target":"topic","payload":"{\"name\": \"package-layout\", \"content\": \"Nested by owner.\"}"}`,
-		`{"scope":"repo","target":"rule","payload":"{\"slug\": \"layout\", \"category\": \"code\", \"content\": \"Nest packages.\"}"}`,
+		`{"op":"set","bucket":"topic","key":"hindsight-engine","value":"{\"title\": \"Hindsight\", \"content\": \"Rules load disabled.\"}"}`,
+		`{"op":"set","bucket":"rule","key":"layout","value":"{\"category\": \"code\", \"content\": \"Nest packages.\"}"}`,
 	} {
-		res, err := e.execute(coding.ToolMemoryWrite, args)
+		_, err := e.execute(memorytool.StateName, args)
 		must(t, err)
-		if res.IsError {
-			t.Fatalf("write %s = %+v", args, res)
-		}
 	}
-	res, err := e.execute(coding.ToolMemoryRead, `{"scope":"repo","target":"index"}`)
+	res, err := e.execute(memorytool.StateName, `{"op":"list","bucket":"topic"}`)
 	must(t, err)
-	if !strings.Contains(res.Text, "hindsight-engine") || !strings.Contains(res.Text, "package-layout") {
-		t.Fatalf("index = %q, want both topics", res.Text)
+	if !strings.Contains(res.Text, "hindsight-engine") {
+		t.Fatalf("index = %q, want the topic", res.Text)
 	}
 }
 
 func TestMemoryToolsRejectBadArguments(t *testing.T) {
 	e := newEnv(t)
 	cases := []struct {
-		tool string
 		args string
 		want string
 	}{
-		{coding.ToolMemoryRead, `{"scope":"global","target":"index"}`, memorytool.ErrScope},
-		{coding.ToolMemoryRead, `{"scope":"repo","target":"everything"}`, memorytool.ErrTarget},
-		{coding.ToolMemoryRead, `{"scope":"repo","target":"topic"}`, memorytool.ErrTopicSlug},
-		{coding.ToolMemoryRead, `{"scope":"repo","target":"topic","topic":"missing"}`, `no repo topic named "missing"`},
-		{coding.ToolMemoryWrite, `{"scope":"repo","target":"index","payload":"x"}`, memorytool.ErrTarget},
-		{coding.ToolMemoryWrite, `{"scope":"repo","target":"topic","op":"append","payload":{"slug":"x"}}`, memorytool.ErrOp},
-		{coding.ToolMemoryWrite, `{"scope":"repo","target":"topic","payload":{"content":"no slug"}}`, memorytool.ErrTopicPayload},
-		{coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":"not json"}`, memorytool.ErrRulePayload},
-		{coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"x","category":"code","content":"` + strings.Repeat("a", memory.MaxRuleContentBytes+1) + `"}}`, "larger than"},
+		{`{"op":"get","scope":"global","bucket":"topic","key":"x"}`, memorytool.ErrScope},
+		{`{"op":"get","bucket":"everything","key":"x"}`, memorytool.ErrBucket},
+		{`{"op":"get","bucket":"topic"}`, memorytool.ErrKey},
+		{`{"op":"get","bucket":"topic","key":"missing"}`, `no repo topic named "missing"`},
+		{`{"op":"append","bucket":"topic","key":"x"}`, memorytool.ErrOp},
+		{`{"op":"set","bucket":"topic","key":"x","value":"not json"}`, memorytool.ErrTopicPayload},
+		{`{"op":"set","bucket":"rule","key":"x","value":"not json"}`, memorytool.ErrRulePayload},
+		{`{"op":"set","bucket":"rule","key":"x","value":{"content":"c"}}`, memorytool.ErrCategory},
+		{`{"op":"set","bucket":"rule","key":"x","value":{"category":"code","content":"` + strings.Repeat("a", memory.MaxRuleContentBytes+1) + `"}}`, "larger than"},
 	}
 	for _, tc := range cases {
-		res, err := e.execute(tc.tool, tc.args)
-		text := ""
-		switch {
-		case err != nil:
-			text = err.Error()
-		case res.IsError:
-			text = res.Text
-		default:
-			t.Fatalf("%s %s must fail, got %+v", tc.tool, tc.args, res)
-		}
-		if !strings.Contains(text, tc.want) {
-			t.Fatalf("%s error = %q, want it to hold %q", tc.tool, text, tc.want)
+		_, err := e.execute(memorytool.StateName, tc.args)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s error = %v, want it to hold %q", tc.args, err, tc.want)
 		}
 	}
 }
 
-// TestEveryStageReadsAndWritesMemory: what is worth keeping comes up in any of
-// them.
 func TestEveryStageReadsAndWritesMemory(t *testing.T) {
-	readable := []int{0, 1, 2, 3}
-	for _, stage := range readable {
+	for _, stage := range []int{0, 1, 2, 3} {
 		tools := coding.StageTools(stage)
-		if !slices.Contains(tools, coding.ToolMemoryRead) {
-			t.Fatalf("stage %d tools = %v, want memory_read", stage, tools)
-		}
-		if !slices.Contains(tools, coding.ToolMemoryWrite) {
-			t.Fatalf("stage %d tools = %v, want memory_write", stage, tools)
+		for _, spec := range memorytool.Specs() {
+			if !slices.Contains(tools, spec.Name) {
+				t.Errorf("stage %d tools = %v, want %s", stage, tools, spec.Name)
+			}
 		}
 	}
 }
@@ -143,9 +123,9 @@ func TestEveryStageReadsAndWritesMemory(t *testing.T) {
 func TestMemoryToolsNeverWriteIntoTheRepository(t *testing.T) {
 	e := newEnv(t)
 	before := snapshotTree(t, e.project)
-	_, err := e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"style","category":"code","content":"small diffs"}}`)
+	_, err := e.execute(memorytool.StateName, `{"op":"set","bucket":"rule","key":"style","value":{"category":"code","content":"small diffs"}}`)
 	must(t, err)
-	_, err = e.execute(coding.ToolMemoryWrite, `{"scope":"user","target":"rule","payload":{"name":"terse","category":"workflow","content":"be terse"}}`)
+	_, err = e.execute(memorytool.StateName, `{"op":"set","scope":"user","bucket":"rule","key":"terse","value":{"category":"workflow","content":"be terse"}}`)
 	must(t, err)
 	if after := snapshotTree(t, e.project); !slices.Equal(before, after) {
 		t.Fatalf("memory writes touched the repository: before %v after %v", before, after)

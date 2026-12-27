@@ -29,18 +29,13 @@ import (
 const Name = "coding"
 
 const (
-	ToolWorkflowControl     = "workflow_control"
-	ToolWorkflowHandoff     = "workflow_handoff"
-	ToolWorkflowHandoffRead = "workflow_handoff_read"
-	ToolWorkflowCheck       = "workflow_check"
-	ToolWorkflowEvidence    = "workflow_evidence"
+	ToolWorkflowControl  = "workflow_control"
+	ToolWorkflowHandoff  = "workflow_handoff"
+	ToolWorkflowCheck    = "workflow_check"
+	ToolWorkflowEvidence = "workflow_evidence"
 
 	ToolWorkflowCheckLabel    = "Run workflow checks"
 	ToolWorkflowEvidenceLabel = "Read workflow evidence"
-
-	ToolWorkflowHandoffReadLabel = "Read stage handoff"
-	ErrNoHandoffYet              = "No earlier stage handoff exists yet; read the task with read_file."
-	ErrUnknownHandoffStageFmt    = "unknown stage %q: use research, design, plan or execute"
 
 	CmdWorkflow      = "workflow"
 	CmdWorkflowBegin = "workflow-begin"
@@ -59,10 +54,6 @@ const (
 
 	gitProbeTimeout = 2500 * time.Millisecond
 	gitProbeBuffer  = 4096
-)
-
-const (
-	maxWorkflowLines = 2000
 )
 
 const (
@@ -291,7 +282,6 @@ var (
 var (
 	ToolWorkflowCheckDesc          = prompt.New("coding/tools/workflow_check/description", "Detect and run the repository's build, test and lint checks. scope impacted narrows Go tests to the tests reached by the pending diff; scope all runs every check. Outside Execute the checks run in a detached Git worktree at HEAD so the working tree stays untouched. coverage adds a Go coverage profile to test checks.")
 	ToolWorkflowEvidenceDesc       = prompt.New("coding/tools/workflow_evidence/description", "List the evidence records captured in this run or read one by id (ev-<n>): the command, tree state, counts and failing names with path:line.")
-	ToolWorkflowHandoffReadDesc    = prompt.New("coding/tools/workflow_handoff_read/description", "Read a stage handoff of the active run by stage name (research, design, plan or execute), without building its path. Without stage it reads the latest handoff before the current stage. Optionally a window of lines; output is capped at {{.MaxWorkflowLines}} lines.")
 	ToolImplementWorkerDescription = prompt.New("coding/tools/implement_worker/description", "Execute stage only. Hand one atomic plan step (or a targeted follow-up fix) to a cheaper coding model that edits files and runs checks in this repository, then returns a report. When the plan has multiple steps, dispatch them one step per call: never send all plan tasks or several unrelated steps in a single prompt. Give focused instructions. A separate reviewer worker checks every completed pass automatically. Follow its verdict and run the plan's checks before the next step. Call again with corrective instructions if the result is incomplete or wrong. Passes stop when a pass repeats without progress; keep each pass focused and end Execute if the result is not converging.")
 	ToolImplementPlanDescription   = prompt.New("coding/tools/implement_plan/description", "Execute stage only. Runs the plan's steps in order, from step {{lit \"1\"}} or from the step you name: it sends each step alone to the implementation worker, has a reviewer check every pass, sends the changes a reviewer asks for back to the worker, and moves on once the step is approved. When a pass repeats without progress, the step stops with that pass's result. It returns one line per approved step and stops at the first step it cannot settle, with that pass's result. It takes long: end your turn while it runs, and its result comes back to you as the next message. Use {{tool \"implement_worker\"}} for a single fix or a step the plan left open.")
 	ToolRefineWorkerDescription    = prompt.New("coding/tools/refine_worker/description", "Execute stage only, after every plan step is implemented and verified. Runs the implementation model once over the complete body of work to simplify it, share code that should be reused, remove dead code and leftovers from earlier attempts, and redo shortcuts properly, without changing behaviour. Use it instead of looping {{tool \"implement_worker\"}} for cleanup. Passes stop when a pass repeats without progress; a separate reviewer worker checks the result before you finish Execute.")
@@ -346,12 +336,12 @@ var Contracts = sync.OnceValue(func() fs.FS {
 
 func promptScopes(tempDir string) ([]adapter.PromptScope, error) {
 	implementer := func() *toolloop.Loop {
-		tools := append(implementerTools(tempDir, nil, nil), memorytool.WorkerRead(nil), (&browser.Browser{}).Tool(), design.New(design.Deps{Root: tempDir}).Tool())
+		tools := append(append(implementerTools(tempDir, nil, nil), memorytool.WorkerTools(nil, tempDir)...), (&browser.Browser{}).Tool(), design.New(design.Deps{Root: tempDir}).Tool())
 		return &toolloop.Loop{Stage: spec.StageImplement, Workspace: tempDir, Tools: tools, Builtins: ImplementerBuiltins}
 	}
 	scout := func(stage spec.StageID, inputs scoutInputs) func() *toolloop.Loop {
 		return func() *toolloop.Loop {
-			tools := append(scoutTools(tempDir, map[string]bool{}, nil, inputs), memorytool.WorkerRead(nil))
+			tools := append(scoutTools(tempDir, map[string]bool{}, nil, inputs), memorytool.WorkerTools(nil, tempDir)...)
 			return &toolloop.Loop{Stage: stage, Workspace: tempDir, Tools: tools, Builtins: scoutBuiltins}
 		}
 	}
@@ -455,7 +445,6 @@ func init() {
 	prompt.Tools(ResearchWebTools...)
 	prompt.Tools(EveryStage...)
 	prompt.Tools(toolloop.ListToolName, scoutFilesTool, scoutSearchTool, scoutReadTool)
-	prompt.Value("MaxWorkflowLines", maxWorkflowLines)
 	prompt.Value("FastFiles", fastFiles)
 	prompt.Value("DiscoverWordsPerQuestion", discoverWordsPerQuestion)
 	prompt.Value("DiscoverWords", discoverWords)

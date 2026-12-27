@@ -2,7 +2,7 @@
 
 **Inputs:** the task, `research.md`, any run notes in the kickoff, and the project and the files the task names, read-only. Build on the research: read only what it does not already say.
 
-Choose an approach. Compare meaningful alternatives, document trade-offs, describe interfaces and constraints, and state how to tell if the design works. When the memory index in your prompt names an area the design touches, read that topic with {{tool "memory_read"}}. When a skill in your prompt fits the work, read it with {{tool "read_skill"}} first. Run {{tool "code_impact"}} once for the symbols the design changes, name the affected tests in Acceptance criteria, and put its findings in `design.md` so Plan need not run it again. Operator overrides win over your preference.
+Choose an approach. Compare meaningful alternatives, document trade-offs, describe interfaces and constraints, and state how to tell if the design works. When the memory index in your prompt names an area the design touches, read that topic with {{tool "mem_state_kv"}}. When a skill in your prompt fits the work, read it with {{tool "read_skill"}} first. Run {{tool "code_impact"}} once for the symbols the design changes. Name the affected tests in Acceptance criteria. Put the {{tool "code_impact"}} findings in `design.md` so Plan need not run it again. Operator overrides win over your preference.
 
 ## Settle the decisions with the user
 

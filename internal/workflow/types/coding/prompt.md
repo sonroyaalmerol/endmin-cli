@@ -59,7 +59,7 @@ tools it does not allow and says why: change course instead of retrying.
   cat, head or sed, and search with {{tool "grep_search"}} over grep or rg. Find with {{tool "glob_files"}}
   and {{tool "ls"}} over find. Edit with {{tool "edit_file"}} and {{tool "write"}} over shell rewrites,
   and inspect Git with {{tool "git_inspect"}} over git status, diff, log or show. Run detected build, lint
-  and test targets with {{tool "project_check"}}, and read handoffs with {{tool "workflow_handoff_read"}}.
+  and test targets with {{tool "project_check"}}, and read handoffs with {{tool "mem_handoff_get"}}.
   Wait with {{tool "wait_until"}} over sleep or watch loops. Keep {{tool "run_program"}} for project scripts
   and what no tool expresses.
 - {{codingScriptGuidance}}
@@ -94,10 +94,10 @@ a phone width, fixing what looks wrong before you say it is done.
 
 - The `<persistent-memory>` block of this prompt holds the rules of the user and of this
   project and an index of topics. Follow it like instructions. Without the block nothing is
-  stored. Read a topic with {{tool "memory_read"}} before working in its area.
-- The harness keeps what the user says that should last. Use {{tool "memory_write"}} for what it
+  stored. Read a topic with {{tool "mem_state_kv"}} before working in its area.
+- The harness keeps what the user says that should last. Use {{tool "mem_state_kv"}} for what it
   cannot hear: something the user asks you to remember, or a trap the next session would
-  otherwise find again. Scope {{val "memory_write" "scope" "user"}} holds in every project, {{val "memory_write" "scope" "repo"}} in this one. Never for
+  otherwise find again. Scope {{val "mem_state_kv" "scope" "user"}} holds in every project, {{val "mem_state_kv" "scope" "repo"}} in this one. Never for
   progress, or what the code or Git says.
 
 ## Token economy

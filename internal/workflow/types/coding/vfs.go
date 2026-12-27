@@ -3,9 +3,7 @@ package coding
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -19,68 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
-
-func (e *Engine) workflowHandoffRead(raw json.RawMessage) (adapter.ToolResult, error) {
-	var params struct {
-		Stage  string `json:"stage"`
-		Offset int    `json:"offset"`
-		Limit  int    `json:"limit"`
-	}
-	if err := json.Unmarshal(raw, &params); err != nil {
-		return adapter.ToolResult{}, err
-	}
-	marker, ok := e.liveMarker()
-	if !ok {
-		return adapter.ToolResult{}, errors.New(ErrNoActiveStage)
-	}
-	stage := -1
-	if name := strings.ToLower(strings.TrimSpace(params.Stage)); name != "" {
-		// A stage's folder name, such as 01_research, is accepted too:
-		// models copy it from the store paths they have seen.
-		stage = slices.IndexFunc(workflow.Stages[:], func(spec workflow.StageSpec) bool { return spec.Name == name || spec.Folder == name })
-		if stage < 0 {
-			return adapter.ToolResult{}, fmt.Errorf(ErrUnknownHandoffStageFmt, params.Stage)
-		}
-	} else {
-		for s := marker.Stage - 1; s >= 0; s-- {
-			if _, err := e.store.ReadFile(e.store.ArtifactPath(marker.ID, s)); err == nil {
-				stage = s
-				break
-			}
-		}
-		if stage < 0 {
-			return adapter.ToolResult{}, errors.New(ErrNoHandoffYet)
-		}
-	}
-	target := e.store.ArtifactPath(marker.ID, stage)
-	if problem := e.store.VirtualReadProblem(e.store.Workspace(), marker, target); problem != "" {
-		return adapter.ToolResult{}, errors.New(problem)
-	}
-	data, err := e.store.ReadFile(target)
-	if err != nil {
-		return adapter.ToolResult{}, err
-	}
-	return adapter.ToolResult{Text: windowWorkflowLines(string(data), params.Offset, params.Limit)}, nil
-}
-
-func windowWorkflowLines(text string, offset, limit int) string {
-	lines := codegraph.SplitLines(text)
-	if offset > 1 {
-		if offset > len(lines) {
-			return ""
-		}
-		lines = lines[offset-1:]
-	}
-	if limit <= 0 || limit > maxWorkflowLines {
-		limit = maxWorkflowLines
-	}
-	if limit < len(lines) {
-		lines = lines[:limit]
-	}
-	return strings.Join(lines, "\n")
-}
 
 // readableUnder says whether the stage may read the store file key, or for a
 // directory any file under it.

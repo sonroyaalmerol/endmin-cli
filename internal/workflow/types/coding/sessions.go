@@ -1844,11 +1844,6 @@ func implementFeedSummary(result ImplementResult, runErr error) string {
 	return worker.Done
 }
 
-const (
-	ToolMemoryRead  = memorytool.ReadName
-	ToolMemoryWrite = memorytool.WriteName
-)
-
 func workerMemoryBlock(store *memory.Store, paths []string) string {
 	if store == nil {
 		return ""
@@ -1864,7 +1859,7 @@ func (w *DiscoverWorker) memoryBlock(paths []string) string {
 func implementerTools(cwd string, store *memory.Store, env []string) []toolloop.Tool {
 	tools := codegraphtools.LoopTools(cwd, env)
 	if store != nil {
-		tools = append(tools, memorytool.WorkerRead(store))
+		tools = append(tools, memorytool.WorkerTools(store, cwd)...)
 	}
 	return tools
 }

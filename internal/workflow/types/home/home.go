@@ -63,7 +63,7 @@ func init() {
 // Type is home as the host sees it, offering to start each of workflows.
 func Type(workflows []adapter.Type) adapter.Type {
 	tools := func(deps adapter.Deps) []toolkit.Tool {
-		return append(memory.Tools(deps.Memory), codegraphtools.Tools(cwdOf(deps), deps.Env)...)
+		return append(memory.Tools(deps.Memory, deps.Host), codegraphtools.Tools(cwdOf(deps), deps.Env)...)
 	}
 	return adapter.Type{
 		Name:        Name,

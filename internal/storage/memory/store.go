@@ -15,6 +15,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/cold"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
 )
 
 const (
@@ -29,6 +31,16 @@ const (
 
 	topicRun   = "memory"
 	topicStage = "topic"
+
+	stateBucketPrefix = "agent-state/"
+)
+
+const (
+	selectStateKeys  = `SELECT key FROM kv_state WHERE bucket = ? AND instr(key, ?) = 1 ORDER BY key`
+	countOtherStates = `SELECT COUNT(*) FROM kv_state WHERE bucket = ? AND key != ?`
+	putState         = `INSERT INTO kv_state (bucket, key, value, updated_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(bucket, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+	deleteStates = `DELETE FROM kv_state WHERE bucket = ?`
 )
 
 const (
@@ -142,6 +154,106 @@ func (s *Store) Path() string {
 		return ""
 	}
 	return s.engine.DB.Path()
+}
+
+func (s *Store) Artifacts() *artifact.Store {
+	if s == nil {
+		return nil
+	}
+	return s.engine.Artifacts
+}
+
+func (s *Store) Recall() *cold.Recall {
+	if s == nil || s.engine == nil {
+		return nil
+	}
+	return cold.NewRecall(s.engine.DB, filepath.Dir(s.engine.DB.Path()), nil)
+}
+
+func (s *Store) TopicScope(uri artifact.URI) (scope string, isTopic bool) {
+	if uri.RunID != topicRun || uri.Stage != topicStage {
+		return "", false
+	}
+	for _, candidate := range []string{ScopeUser, ScopeRepo} {
+		if key, err := s.scopeKey(candidate); err == nil && topicURI(key, uri.Name).Scope == uri.Scope {
+			return candidate, true
+		}
+	}
+	return "", true
+}
+
+func (s *Store) stateBucket(scope string) (string, error) {
+	key, err := s.scopeKey(scope)
+	return stateBucketPrefix + key, err
+}
+
+func (s *Store) State(scope, key string) (value string, found bool, err error) {
+	bucket, err := s.stateBucket(scope)
+	if err != nil {
+		return "", false, err
+	}
+	err = s.engine.DB.ViewTx(s.ctx, func(tx *tier1.Tx) error {
+		var raw []byte
+		raw, found, err = tx.Get(bucket, key)
+		value = string(raw)
+		return err
+	})
+	return value, found, err
+}
+
+func (s *Store) StateKeys(scope, prefix string) (keys []string, err error) {
+	bucket, err := s.stateBucket(scope)
+	if err != nil {
+		return nil, err
+	}
+	err = s.view(func(tx *sql.Tx) error {
+		keys = keys[:0]
+		return s.rows(tx, func(rows *sql.Rows) error {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				return err
+			}
+			keys = append(keys, key)
+			return nil
+		}, selectStateKeys, bucket, prefix)
+	})
+	return keys, err
+}
+
+func (s *Store) SetState(scope, key, value string) error {
+	bucket, err := s.stateBucket(scope)
+	if err != nil {
+		return err
+	}
+	if key == "" {
+		return fmt.Errorf("%w: a state value needs a key", ErrInvalid)
+	}
+	if len(key) > RuleNameMax {
+		return fmt.Errorf("%w: the state key is longer than %d bytes", ErrTooLarge, RuleNameMax)
+	}
+	if len(value) > MaxTopicBytes {
+		return fmt.Errorf("%w: state %q is larger than %d bytes", ErrTooLarge, key, MaxTopicBytes)
+	}
+	return s.update(func(tx *sql.Tx) error {
+		var others int
+		if err := tx.QueryRowContext(s.ctx, countOtherStates, bucket, key).Scan(&others); err != nil {
+			return err
+		}
+		if others+1 > MaxTopics {
+			return fmt.Errorf("%w: more than %d state values in one scope", ErrTooLarge, MaxTopics)
+		}
+		return s.exec(tx, putState, bucket, key, []byte(value), s.now().Unix())
+	})
+}
+
+func (s *Store) DeleteState(scope, key string) error {
+	bucket, err := s.stateBucket(scope)
+	if err != nil {
+		return err
+	}
+	return s.engine.DB.UpdateTx(s.ctx, func(tx *tier1.Tx) error {
+		return tx.Delete(bucket, key)
+	})
 }
 
 func (s *Store) Repo() RepoIdentity {
@@ -816,6 +928,9 @@ func (s *Store) Clear(scope string) error {
 			if err := s.removeTopic(tx, key, topic.Slug); err != nil {
 				return err
 			}
+		}
+		if err := s.exec(tx, deleteStates, stateBucketPrefix+key); err != nil {
+			return err
 		}
 		if err := s.exec(tx, `DELETE FROM memory_instructions WHERE scope = ?`, key); err != nil {
 			return err

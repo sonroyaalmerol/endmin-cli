@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	memorytool "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -364,23 +365,23 @@ func equalStrings(a, b []string) bool {
 
 func TestWorkflowHandoffReadResolvesStagesByName(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.execute("workflow_handoff_read", `{}`); err == nil {
+	if _, err := e.execute(memorytool.HandoffName, `{}`); err == nil {
 		t.Fatal("read a handoff with no active stage")
 	}
 	e.startResearch(startPrompt)
-	if _, err := e.execute("workflow_handoff_read", `{}`); err == nil || err.Error() != coding.ErrNoHandoffYet {
-		t.Fatalf("research default = %v, want %q", err, coding.ErrNoHandoffYet)
+	if _, err := e.execute(memorytool.HandoffName, `{}`); err == nil || err.Error() != memorytool.ErrNoHandoffYet {
+		t.Fatalf("research default = %v, want %q", err, memorytool.ErrNoHandoffYet)
 	}
 	e.advanceTo(workflow.StagePlan)
-	latest, err := e.execute("workflow_handoff_read", `{}`)
+	latest, err := e.execute(memorytool.HandoffName, `{}`)
 	if err != nil || !strings.Contains(latest.Text, "Handoff design") {
 		t.Fatalf("default = %+v, %v; want the design handoff", latest, err)
 	}
-	research, err := e.execute("workflow_handoff_read", `{"stage":"research"}`)
+	research, err := e.execute(memorytool.HandoffName, `{"stage":"research"}`)
 	if err != nil || !strings.Contains(research.Text, "Handoff research") {
 		t.Fatalf("research = %+v, %v", research, err)
 	}
-	if _, err := e.execute("workflow_handoff_read", `{"stage":"review"}`); err == nil {
+	if _, err := e.execute(memorytool.HandoffName, `{"stage":"review"}`); err == nil {
 		t.Fatal("an unknown stage was accepted")
 	}
 }

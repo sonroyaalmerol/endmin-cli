@@ -379,9 +379,6 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	}
 	buildTask := func() (string, error) {
 		built := base
-		// A delegated pass gets the read-only memory slice: the curated
-		// repository instructions, the rules matching the paths it is handed and
-		// the topic index it can pull with memory_read.
 		if block := w.memoryBlock(reviewPaths); block != "" {
 			built += "\n\n" + block
 		}
@@ -1102,7 +1099,7 @@ func RunScout(ctx context.Context, runner adapter.Runner, cfg WorkerConfig, para
 	}
 	tools := scoutTools(cwd, evidence, cfg.Env, inputs)
 	if cfg.Memory != nil {
-		tools = append(tools, memorytool.WorkerRead(cfg.Memory))
+		tools = append(tools, memorytool.WorkerTools(cfg.Memory, cwd)...)
 	}
 	loop := &toolloop.Loop{
 		Client:       params.Client,
