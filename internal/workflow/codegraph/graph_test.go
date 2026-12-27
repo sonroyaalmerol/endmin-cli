@@ -3,6 +3,7 @@ package codegraph
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -31,9 +32,6 @@ func TestIndexRegexFileStripsCRLF(t *testing.T) {
 
 func buildFixture(t *testing.T) *Graph {
 	t.Helper()
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("go is not on PATH")
-	}
 	graph, err := Build(context.Background(), "testdata/fixmod", Options{})
 	if err != nil {
 		t.Fatalf("build: %v", err)
@@ -755,9 +753,6 @@ func BenchmarkBuildSelf(b *testing.B) {
 	if testing.Short() {
 		b.Skip("the self graph walks the whole module")
 	}
-	if _, err := exec.LookPath("go"); err != nil {
-		b.Skip("go is not on PATH")
-	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
@@ -793,5 +788,99 @@ func TestQualifiedGoDefinitions(t *testing.T) {
 		if _, err := graph.Definition(symbol); err == nil {
 			t.Errorf("%s resolved in wrong package or file", symbol)
 		}
+	}
+}
+
+func writeTree(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir for %s: %v", name, err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+}
+
+func declIDs(t *testing.T, root string) []string {
+	t.Helper()
+	graph, err := Build(t.Context(), root, Options{})
+	if err != nil {
+		t.Fatalf("build %s: %v", root, err)
+	}
+	ids := make([]string, 0, len(graph.Decls))
+	for _, decl := range graph.Decls {
+		ids = append(ids, decl.ID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func TestBuildNamesPackagesAfterTheDeepestModuleWithoutAGoBinary(t *testing.T) {
+	t.Setenv("PATH", "")
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"go.mod":         "module example.com/app\n",
+		"pkg/b.go":       "package pkg\nfunc Inner() {}\n",
+		"tools/go.mod":   "module example.org/tools\n",
+		"tools/t.go":     "package tools\nfunc Tool() {}\n",
+		"tools/gen/g.go": "package gen\nfunc Gen() {}\n",
+	})
+	want := []string{"example.com/app/pkg.Inner", "example.org/tools.Tool", "example.org/tools/gen.Gen"}
+	if got := declIDs(t, root); !slices.Equal(got, want) {
+		t.Fatalf("ids = %v, want %v from the nearest go.mod of each package", got, want)
+	}
+}
+
+func TestBuildSkipsAGoModWithoutAModulePath(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"go.mod":     "module example.com/app\n",
+		"sub/go.mod": "go 1.22\n",
+		"sub/s.go":   "package sub\nfunc Sub() {}\n",
+	})
+	want := []string{"example.com/app/sub.Sub"}
+	if got := declIDs(t, root); !slices.Equal(got, want) {
+		t.Fatalf("ids = %v, want %v because sub/go.mod names no module", got, want)
+	}
+}
+
+func TestBuildNamesASubdirectoryAfterTheModuleAboveIt(t *testing.T) {
+	t.Parallel()
+	module := t.TempDir()
+	writeTree(t, module, map[string]string{
+		"go.mod":             "module example.com/app\n",
+		"sub/tree/a.go":      "package tree\nfunc Top() {}\n",
+		"sub/tree/deep/b.go": "package deep\nfunc Inner() {}\n",
+	})
+	want := []string{"example.com/app/sub/tree.Top", "example.com/app/sub/tree/deep.Inner"}
+	if got := declIDs(t, filepath.Join(module, "sub", "tree")); !slices.Equal(got, want) {
+		t.Fatalf("ids = %v, want %v from the go.mod above the root", got, want)
+	}
+}
+
+func TestBuildNamesPackagesByDirectoryWithoutAModule(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"a.go":     "package app\nfunc Top() {}\n",
+		"pkg/b.go": "package pkg\nfunc Inner() {}\n",
+	})
+	want := []string{filepath.Base(root) + ".Top", "pkg.Inner"}
+	slices.Sort(want)
+	if got := declIDs(t, root); !slices.Equal(got, want) {
+		t.Fatalf("ids = %v, want %v from directory names", got, want)
+	}
+}
+
+func TestBuildStopsWhenItsContextIsCancelled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Build(ctx, t.TempDir(), Options{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled from the package walk", err)
 	}
 }

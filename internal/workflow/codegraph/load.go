@@ -3,7 +3,6 @@ package codegraph
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -12,7 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"golang.org/x/mod/modfile"
 )
 
 type Options struct {
@@ -27,7 +27,9 @@ type Options struct {
 	Env     []string
 }
 
-type listPackage struct {
+const goModFile = "go.mod"
+
+type goPackage struct {
 	ImportPath string
 	Dir        string
 	GoFiles    []string
@@ -73,7 +75,6 @@ type callSite struct {
 type state struct {
 	root    string
 	precise bool
-	env     []string
 	units   map[string]*unit
 	generic map[string]genericFile
 	src     []byte
@@ -107,7 +108,7 @@ func Build(ctx context.Context, root string, opts Options) (*Graph, error) {
 	if graph := cachedGraph(key, sig); graph != nil {
 		return graph, nil
 	}
-	st := &state{root: abs, precise: opts.Precise, env: opts.Env, units: map[string]*unit{}, generic: map[string]genericFile{}}
+	st := &state{root: abs, precise: opts.Precise, units: map[string]*unit{}, generic: map[string]genericFile{}}
 	if err := st.load(ctx); err != nil {
 		return nil, err
 	}
@@ -121,7 +122,7 @@ func Build(ctx context.Context, root string, opts Options) (*Graph, error) {
 }
 
 func (s *state) load(ctx context.Context) error {
-	pkgs, err := walkPackages(ctx, s.root, s.env)
+	pkgs, err := walkPackages(ctx, s.root)
 	if err != nil {
 		return err
 	}
@@ -486,41 +487,16 @@ func astRecvName(expr ast.Expr) string {
 	return ""
 }
 
-func packagePaths(ctx context.Context, root string, env []string) (map[string]string, error) {
-	cmd := exec.CommandContext(ctx, "go", "list", "-json=Dir,ImportPath", "./...")
-	cmd.Dir = root
-	cmd.Env = env
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("codegraph: go list: %w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	dec := json.NewDecoder(&stdout)
-	out := map[string]string{}
-	for {
-		var pkg listPackage
-		if err := dec.Decode(&pkg); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return nil, fmt.Errorf("codegraph: decode go list output: %w", err)
-		}
-		if pkg.Dir == "" {
-			continue
-		}
-		out[pkg.Dir] = pkg.ImportPath
-	}
-	return out, nil
-}
-
-func walkPackages(ctx context.Context, root string, env []string) ([]listPackage, error) {
-	paths, err := packagePaths(ctx, root, env)
-	if err != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+func walkPackages(ctx context.Context, root string) ([]goPackage, error) {
+	modules := map[string]string{}
+	if dir, module := moduleAbove(root); module != "" {
+		modules[dir] = module
 	}
 	dirs := map[string][]string{}
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if err != nil {
 			return nil
 		}
@@ -532,60 +508,87 @@ func walkPackages(ctx context.Context, root string, env []string) ([]listPackage
 			}
 			return nil
 		}
-		if hidden || !entry.Type().IsRegular() || !strings.HasSuffix(name, ".go") {
+		if hidden || !entry.Type().IsRegular() {
 			return nil
 		}
 		dir := filepath.Dir(path)
+		if name == goModFile {
+			if module := moduleIn(dir); module != "" {
+				modules[dir] = module
+			}
+			return nil
+		}
+		if !strings.HasSuffix(name, ".go") {
+			return nil
+		}
 		dirs[dir] = append(dirs[dir], entry.Name())
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("codegraph: walk %s: %w", root, err)
 	}
-	module := modulePath(root)
 	dirNames := make([]string, 0, len(dirs))
 	for dir := range dirs {
 		dirNames = append(dirNames, dir)
 	}
 	sort.Strings(dirNames)
-	out := make([]listPackage, 0, len(dirNames))
+	out := make([]goPackage, 0, len(dirNames))
 	for _, dir := range dirNames {
 		rel, relErr := filepath.Rel(root, dir)
 		if relErr != nil {
 			continue
 		}
-		rel = filepath.ToSlash(rel)
-		pkg := listPackage{Dir: dir, GoFiles: dirs[dir]}
-		switch {
-		case paths[dir] != "":
-			pkg.ImportPath = paths[dir]
-		case module != "" && rel == ".":
-			pkg.ImportPath = module
+		pkg := goPackage{Dir: dir, GoFiles: dirs[dir]}
+		switch module := moduleImportPath(modules, dir); {
 		case module != "":
-			pkg.ImportPath = module + "/" + rel
+			pkg.ImportPath = module
 		case rel == ".":
 			pkg.ImportPath = filepath.Base(root)
 		default:
-			pkg.ImportPath = rel
+			pkg.ImportPath = filepath.ToSlash(rel)
 		}
 		out = append(out, pkg)
 	}
 	return out, nil
 }
 
-func modulePath(root string) string {
-	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
+func moduleIn(dir string) string {
+	file := filepath.Join(dir, goModFile)
+	source, err := os.ReadFile(file)
 	if err != nil {
 		return ""
 	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "module ") {
-			continue
-		}
-		return strings.TrimSpace(strings.TrimPrefix(line, "module "))
+	parsed, err := modfile.ParseLax(file, source, nil)
+	if err != nil || parsed.Module == nil {
+		return ""
 	}
-	return ""
+	return parsed.Module.Mod.Path
+}
+
+func moduleAbove(root string) (string, string) {
+	for dir := root; ; dir = filepath.Dir(dir) {
+		if module := moduleIn(dir); module != "" {
+			return dir, module
+		}
+		if dir == filepath.Dir(dir) {
+			return "", ""
+		}
+	}
+}
+
+func moduleImportPath(modules map[string]string, dir string) string {
+	for at := dir; ; at = filepath.Dir(at) {
+		if module, ok := modules[at]; ok {
+			rel, err := filepath.Rel(at, dir)
+			if err != nil {
+				return ""
+			}
+			return path.Join(module, filepath.ToSlash(rel))
+		}
+		if at == filepath.Dir(at) {
+			return ""
+		}
+	}
 }
 
 func skipWalkDir(name string) bool {
@@ -954,7 +957,7 @@ func IsSourceFile(name string) bool {
 		return true
 	}
 	switch name {
-	case "Dockerfile", "Makefile", "go.mod":
+	case "Dockerfile", "Makefile", goModFile:
 		return true
 	}
 	return false
@@ -969,7 +972,7 @@ func indexedFile(rel string) bool {
 }
 
 func graphInput(name string) bool {
-	if strings.HasSuffix(name, ".go") || name == "go.mod" {
+	if strings.HasSuffix(name, ".go") || name == goModFile {
 		return true
 	}
 	return indexedFile(name)
