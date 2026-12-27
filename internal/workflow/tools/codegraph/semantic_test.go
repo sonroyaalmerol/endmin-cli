@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -130,6 +131,7 @@ func TestDiagnosticsWithoutAServerDoNotReportAFileAsClean(t *testing.T) {
 func TestDiagnosticsReadOnlyTheWorkspaceAndTheAddedDirectories(t *testing.T) {
 	repo := newRenameRepo(t)
 	outside := filepath.Join(newCodeRepo(t, "other.go", otherSource), "other.go")
+	repo.served.Replies["textDocument/diagnostic"] = json.RawMessage(`{"kind":"full","items":[]}`)
 	tools := semantic(t, repo.served.Launcher(lsp.Process))
 	args := `{"paths":["` + filepath.ToSlash(outside) + `"]}`
 	if _, err := semanticRun(t, t.Context(), tools, repo.root, codegraph.CodeDiagnosticsTool, args); !errors.Is(err, codegraph.ErrSemanticOutside) {
@@ -252,5 +254,70 @@ func TestARenameWritesNothingAfterACallerAppears(t *testing.T) {
 	}
 	if contents(t, repo.decl) != retrySource || contents(t, repo.use) != useSource {
 		t.Fatalf("files = %q and %q, want neither written", contents(t, repo.decl), contents(t, repo.use))
+	}
+}
+
+func TestSemanticDispatchUsesTheSourceLanguage(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct{ file, server string }{{"a.py", "pyright-langserver"}, {"b.ts", "typescript-language-server"}, {"c.rs", "rust-analyzer"}, {"d.cpp", "clangd"}} {
+		path := filepath.Join(root, tc.file)
+		if err := os.WriteFile(path, []byte("value = 1\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		called := false
+		tools := semantic(t, func(ctx context.Context, c lsp.Command) (io.ReadWriteCloser, error) {
+			called = true
+			if c.Argv[0] != tc.server {
+				t.Fatalf("for %s got %v", tc.file, c.Argv)
+			}
+			return fake.Script{Replies: map[string]json.RawMessage{"textDocument/references": json.RawMessage("[]")}}.Launcher(lsp.Process)(ctx, c)
+		})
+		_, err := semanticRun(t, t.Context(), tools, root, codegraph.CodeReferencesTool, `{"symbol":"value","line":1,"path":"`+tc.file+`"}`)
+		if err != nil || !called {
+			t.Errorf("%s server called %v: %v", tc.file, called, err)
+		}
+	}
+}
+
+func TestClangdReferencesRenameAndDiagnostics(t *testing.T) {
+	if _, err := exec.LookPath("clangd"); err != nil {
+		t.Skip("clangd unavailable")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "sample.c")
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("int twice(int x){return x+x;}\nint main(void){return twice(1);}\n")
+	tools := semantic(t, nil)
+	tools.Writes = true
+	run := func(name, args string) string {
+		t.Helper()
+		out, err := semanticRun(t, t.Context(), tools, root, name, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const loc = `"path":"sample.c","line":1,"symbol":"twice"`
+	if got := run(codegraph.CodeReferencesTool, `{`+loc+`}`); !strings.Contains(got, "sample.c:2:") {
+		t.Fatal(got)
+	}
+	const preview = `{` + loc + `,"newName":"double_it","mode":"preview"}`
+	run(codegraph.CodeRenameTool, preview)
+	run(codegraph.CodeRenameTool, strings.Replace(preview, "preview", "apply", 1))
+	if got := strings.Count(contents(t, path), "double_it"); got != 2 {
+		t.Fatalf("renamed %d uses", got)
+	}
+	write("int main(void){return missing;}\n")
+	if got := run(codegraph.CodeDiagnosticsTool, `{"paths":["sample.c"]}`); !strings.Contains(got, "missing") {
+		t.Fatalf("missing diagnostic: %s", got)
+	}
+	write("int main(void){return 0;}\n")
+	if got := run(codegraph.CodeDiagnosticsTool, `{"paths":["sample.c"]}`); got != codegraph.NoDiagnostics {
+		t.Fatalf("stale diagnostic: %s", got)
 	}
 }

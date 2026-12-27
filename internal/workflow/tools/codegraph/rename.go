@@ -101,8 +101,8 @@ func (s Semantic) rename(ctx context.Context, cwd string, opts graph.Options, ra
 	if err := toolloop.DecodeArgs(raw, &args); err != nil {
 		return "", err
 	}
-	if !token.IsIdentifier(args.NewName) {
-		return "", fmt.Errorf("%q is not a Go identifier", args.NewName)
+	if strings.TrimSpace(args.NewName) == "" || strings.ContainsAny(args.NewName, "\r\n\x00") {
+		return "", fmt.Errorf("invalid name %q", args.NewName)
 	}
 	key := strings.Join([]string{cwd, args.Symbol, args.Path, fmt.Sprint(args.Line), args.NewName}, "\x00")
 	switch args.Mode {
@@ -122,11 +122,14 @@ func (s Semantic) previewRename(ctx context.Context, cwd string, opts graph.Opti
 	if err != nil {
 		return "", err
 	}
-	unchanged, err := lsp.WatchSources(found.root)
+	if strings.HasSuffix(found.at.Path, ".go") && !token.IsIdentifier(args.NewName) {
+		return "", fmt.Errorf("%q is not a Go identifier", args.NewName)
+	}
+	unchanged, err := lsp.WatchSources(found.root, found.at.Path)
 	if err != nil {
 		return "", err
 	}
-	changes, err := askGo(ctx, s, found, func(command lsp.Command) ([]lsp.FileEdits, error) {
+	changes, err := askServer(ctx, s, found, func(command lsp.Command) ([]lsp.FileEdits, error) {
 		return s.server.Rename(ctx, command, found.at, args.NewName)
 	})
 	if errors.Is(err, lsp.ErrUnavailable) {
@@ -161,7 +164,7 @@ func (s Semantic) previewRename(ctx context.Context, cwd string, opts graph.Opti
 		diff.Add(edit.Unified(file.Shown, file.Before, after, edit.Lines(file.Before, after)), "\n")
 	}
 	if len(made.files) == 0 {
-		return "", errors.New("gopls found nothing to rename")
+		return "", errors.New("the language server found nothing to rename")
 	}
 	if !made.unchanged() {
 		return "", ErrRenameStale

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	graph "github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
@@ -41,16 +42,12 @@ const (
 	LocateSchema      = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{` + symbolSchema + `}}`
 	DiagnosticsSchema = `{"type":"object","additionalProperties":false,"required":["paths"],"properties":{"paths":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":20}}}`
 
-	NoDiagnostics      = "gopls reports no diagnostics."
+	NoDiagnostics      = "The language server reports no diagnostics."
 	StaticFallbackFmt  = "%s. This comes from the static code graph, which may be incomplete."
 	DiagnosticsUnknown = "%s. There are no diagnostics without it; build or test the files instead."
 
-	languageServer = "gopls"
-	goSuffix       = ".go"
-	maxLocations   = 200
+	maxLocations = 200
 )
-
-var languageServerArgv = []string{languageServer, "serve"}
 
 var (
 	ErrSemanticOutside = errors.New("the path is outside the workspace")
@@ -95,10 +92,10 @@ type semanticDefinition struct {
 }
 
 var semanticDefinitions = []semanticDefinition{
-	{name: CodeReferencesTool, label: CodeReferencesLabel, parallel: true, schema: LocateSchema, run: Semantic.references, description: prompt.New(sourcePrefix+CodeReferencesTool, "List every use of a Go symbol, found by gopls. Name the symbol, or give path and line to pick the one on that line. Without gopls it lists callers from the static code graph.")},
-	{name: CodeImplementationsTool, label: CodeImplementationsLabel, parallel: true, schema: LocateSchema, run: Semantic.implementations, description: prompt.New(sourcePrefix+CodeImplementationsTool, "List the implementations of a Go interface or interface method, or the interfaces a type implements, found by gopls. Name the symbol, or give path and line.")},
-	{name: CodeDiagnosticsTool, label: CodeDiagnosticsLabel, parallel: true, schema: DiagnosticsSchema, run: Semantic.diagnostics, description: prompt.New(sourcePrefix+CodeDiagnosticsTool, "Report the compile and analysis problems gopls finds in Go files. It does not replace a build or test run.")},
-	{name: CodeRenameTool, label: CodeRenameLabel, schema: RenameSchema, run: Semantic.rename, description: prompt.New(sourcePrefix+CodeRenameTool, "Rename a Go symbol and every use of it with gopls. Call it with mode preview, read the diff, then call it with mode apply and the same other arguments. Apply writes all files or none, and only where you may edit.")},
+	{name: CodeReferencesTool, label: CodeReferencesLabel, parallel: true, schema: LocateSchema, run: Semantic.references, description: prompt.New(sourcePrefix+CodeReferencesTool, "List symbol uses with the installed language server. Name the symbol, or give path and line to pick the one on that line. Without a server it lists callers from the static code graph.")},
+	{name: CodeImplementationsTool, label: CodeImplementationsLabel, parallel: true, schema: LocateSchema, run: Semantic.implementations, description: prompt.New(sourcePrefix+CodeImplementationsTool, "Ask the language server for implementations of a symbol. Name the symbol, or give path and line.")},
+	{name: CodeDiagnosticsTool, label: CodeDiagnosticsLabel, parallel: true, schema: DiagnosticsSchema, run: Semantic.diagnostics, description: prompt.New(sourcePrefix+CodeDiagnosticsTool, "Report diagnostics from installed language servers for the requested files. It does not replace a build or test run.")},
+	{name: CodeRenameTool, label: CodeRenameLabel, schema: RenameSchema, run: Semantic.rename, description: prompt.New(sourcePrefix+CodeRenameTool, "Rename a symbol with its language server. Call it with mode preview, read the diff, then call it with mode apply and the same other arguments. Apply writes all files or none, and only where you may edit.")},
 }
 
 func SemanticNames() []string {
@@ -148,7 +145,11 @@ func (s Semantic) Run(ctx context.Context, name, cwd string, opts graph.Options,
 	return "", fmt.Errorf("codegraph: unknown tool %q", name)
 }
 
-func (s Semantic) command(ctx context.Context, root string) (lsp.Command, error) {
+func (s Semantic) command(ctx context.Context, root string, paths []string) (lsp.Command, error) {
+	languageServerArgv := lsp.Server(paths[0])
+	if len(languageServerArgv) == 0 {
+		return lsp.Command{}, fmt.Errorf("%w: no server for %s", lsp.ErrUnavailable, paths[0])
+	}
 	if err := guard.Allow(ctx, root, "", shell.Sh, strings.Join(languageServerArgv, " "), s.Approve); err != nil {
 		return lsp.Command{}, err
 	}
@@ -156,7 +157,7 @@ func (s Semantic) command(ctx context.Context, root string) (lsp.Command, error)
 	if err != nil {
 		return lsp.Command{}, err
 	}
-	return lsp.Command{Root: root, Argv: argv, Env: s.Env}, nil
+	return lsp.Command{Root: root, Documents: paths, Argv: argv, Env: s.Env}, nil
 }
 
 func (s Semantic) within(root, path string) (string, error) {
@@ -282,7 +283,7 @@ func (s Semantic) locations(ctx context.Context, cwd string, opts graph.Options,
 	if err != nil {
 		return "", err
 	}
-	locations, err := askGo(ctx, s, found, func(command lsp.Command) ([]lsp.Location, error) {
+	locations, err := askServer(ctx, s, found, func(command lsp.Command) ([]lsp.Location, error) {
 		return query(s.server, ctx, command, found.at)
 	})
 	if errors.Is(err, lsp.ErrUnavailable) {
@@ -299,12 +300,9 @@ func (s Semantic) locations(ctx context.Context, cwd string, opts graph.Options,
 	return out.String(), nil
 }
 
-func askGo[T any](ctx context.Context, s Semantic, found located, ask func(lsp.Command) (T, error)) (T, error) {
+func askServer[T any](ctx context.Context, s Semantic, found located, ask func(lsp.Command) (T, error)) (T, error) {
 	var none T
-	if !strings.HasSuffix(found.at.Path, goSuffix) {
-		return none, fmt.Errorf("%w: %s reads only Go", lsp.ErrUnavailable, languageServer)
-	}
-	command, err := s.command(ctx, found.root)
+	command, err := s.command(ctx, found.root, []string{found.at.Path})
 	if err != nil {
 		return none, err
 	}
@@ -338,32 +336,37 @@ func (s Semantic) diagnostics(ctx context.Context, cwd string, _ graph.Options, 
 	if err != nil {
 		return "", err
 	}
-	paths := make([]string, len(params.Paths))
-	for i, path := range params.Paths {
-		if paths[i], err = s.within(root, path); err != nil {
+	groups := map[string][]string{}
+	for _, path := range params.Paths {
+		resolved, err := s.within(root, path)
+		if err != nil {
 			return "", err
 		}
-		if !strings.HasSuffix(paths[i], goSuffix) {
-			return "", &fs.PathError{Op: CodeDiagnosticsTool, Path: path, Err: errors.New("not a Go file")}
-		}
+		server := strings.Join(lsp.Server(resolved), " ")
+		groups[server] = append(groups[server], resolved)
 	}
-	command, err := s.command(ctx, root)
-	if err != nil {
-		return "", err
-	}
-	found, err := s.server.Diagnostics(ctx, command, paths)
-	if errors.Is(err, lsp.ErrUnavailable) {
-		return fmt.Sprintf(DiagnosticsUnknown, err), nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if len(found) == 0 {
-		return NoDiagnostics, nil
+	if len(groups) == 0 || len(params.Paths) > 20 {
+		return "", errors.New("expected between 1 and 20 diagnostic paths")
 	}
 	var out base.TextBuffer
-	for _, one := range found {
-		out.Addf("%s:%d:%d: %s\n", one.File, one.Line, one.Col, one.Msg)
+	for _, server := range slices.Sorted(maps.Keys(groups)) {
+		paths := groups[server]
+		command, err := s.command(ctx, root, paths)
+		if err == nil {
+			var found []projectcheck.Diagnostic
+			found, err = s.server.Diagnostics(ctx, command, paths)
+			for _, one := range found {
+				out.Addf("%s:%d:%d: %s\n", one.File, one.Line, one.Col, one.Msg)
+			}
+		}
+		if errors.Is(err, lsp.ErrUnavailable) {
+			out.Addf("%s: %s\n", shownPath(root, paths[0]), fmt.Sprintf(DiagnosticsUnknown, err))
+		} else if err != nil {
+			return "", err
+		}
+	}
+	if out.String() == "" {
+		return NoDiagnostics, nil
 	}
 	return out.String(), nil
 }

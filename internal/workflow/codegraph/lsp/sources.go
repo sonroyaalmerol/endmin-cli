@@ -32,16 +32,17 @@ type sources struct {
 	complete bool
 }
 
-func WatchSources(root string) (func() bool, error) {
-	before, err := scan(root)
+func WatchSources(root, path string) (func() bool, error) {
+	command := languageOf(path).command
+	before, err := scan(root, command)
 	if err != nil {
 		return nil, err
 	}
 	if !before.complete {
-		return nil, errors.New("too many sources to validate a rename preview")
+		return nil, errors.New("cannot validate a rename preview with an incomplete source scan")
 	}
 	return func() bool {
-		now, err := scan(root)
+		now, err := scan(root, command)
 		return err == nil && now.complete && maps.Equal(before.files, now.files)
 	}, nil
 }
@@ -52,7 +53,7 @@ type fileEvent struct {
 	path string
 }
 
-func scan(root string) (sources, error) {
+func scan(root, command string) (sources, error) {
 	found := sources{files: map[string]stamp{}, complete: true}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -69,7 +70,7 @@ func scan(root string) (sources, error) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(name, ".go") && name != "go.mod" && name != "go.sum" && name != "go.work" {
+		if !sourceFile(name, command) || !entry.Type().IsRegular() {
 			return nil
 		}
 		info, err := entry.Info()
@@ -114,7 +115,7 @@ func (s *session) sync(ctx context.Context, changed []fileEvent) error {
 		return nil
 	}
 	for _, event := range changed {
-		if !strings.HasSuffix(event.path, ".go") {
+		if languageOf(event.path).id == "" {
 			continue
 		}
 		if err := s.overlay(ctx, event); err != nil {
@@ -141,7 +142,7 @@ func (s *session) overlay(ctx context.Context, event fileEvent) error {
 	text := borrow.Own(content)
 	s.open[event.path] = version + 1
 	if version == 0 {
-		return s.conn.notify(ctx, didOpenParams{forDocument[openDocument]{openDocument{document, "go", 1, text}}})
+		return s.conn.notify(ctx, didOpenParams{forDocument[openDocument]{openDocument{document, languageOf(event.path).id, 1, text}}})
 	}
 	return s.conn.notify(ctx, didChangeParams{forDocument[versionedDocument]{versionedDocument{document, version + 1}}, []contentChange{{text}}})
 }

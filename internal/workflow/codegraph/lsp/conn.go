@@ -37,10 +37,12 @@ type conn struct {
 	writing   sync.Mutex
 	side      sync.WaitGroup
 
-	mu      sync.Mutex
-	next    int
-	pending map[string]chan message
-	broken  error
+	mu        sync.Mutex
+	next      int
+	pending   map[string]chan message
+	broken    error
+	published map[string]chan json.RawMessage
+	pushOnly  bool
 }
 
 func newConn(life context.Context, transport io.ReadWriteCloser) *conn {
@@ -64,6 +66,18 @@ func (c *conn) read(life context.Context) {
 		switch {
 		case in.Method != "" && in.ID != nil:
 			c.side.Go(func() { c.answer(life, in) })
+		case in.Method == "textDocument/publishDiagnostics":
+			var doc struct{ URI string }
+			if json.Unmarshal(in.Params, &doc) == nil {
+				c.mu.Lock()
+				if ch := c.published[doc.URI]; ch != nil {
+					select {
+					case ch <- in.Params:
+					default:
+					}
+				}
+				c.mu.Unlock()
+			}
 		case in.Method == "":
 			c.deliver(in)
 		}

@@ -119,17 +119,45 @@ func (s *Service) locations(ctx context.Context, command Command, params payload
 	return out, nil
 }
 
+func (c *conn) diagnostics(ctx context.Context, path string) (diagnosticReport, error) {
+	var report diagnosticReport
+	if c.pushOnly {
+		var pushed struct{ Diagnostics json.RawMessage }
+		select {
+		case <-ctx.Done():
+			return report, ctx.Err()
+		case raw := <-c.published[URI(path)]:
+			if err := json.Unmarshal(raw, &pushed); err != nil {
+				return report, err
+			}
+			if err := json.Unmarshal(pushed.Diagnostics, &report.Items); err != nil {
+				return report, err
+			}
+		}
+	} else {
+		reply, err := c.call(ctx, diagnosticParams{documentParams{textDocument{URI(path)}}})
+		if err != nil {
+			return report, err
+		}
+		if err := json.Unmarshal(reply, &report); err != nil {
+			return report, err
+		}
+	}
+	if report.Items == nil {
+		return report, fmt.Errorf("%w: no diagnostic report for %s", ErrUnavailable, path)
+	}
+	return report, nil
+}
+
 func (s *Service) Diagnostics(ctx context.Context, command Command, paths []string) ([]projectcheck.Diagnostic, error) {
+	command.Documents = paths
+	command.diagnostics = true
 	var out []projectcheck.Diagnostic
 	err := s.with(ctx, command, func(ctx context.Context, c *conn) error {
 		out = nil
 		for _, path := range paths {
-			reply, err := c.call(ctx, diagnosticParams{documentParams{textDocument{URI(path)}}})
+			report, err := c.diagnostics(ctx, path)
 			if err != nil {
-				return err
-			}
-			var report diagnosticReport
-			if err := json.Unmarshal(reply, &report); err != nil {
 				return err
 			}
 			shown, err := filepath.Rel(command.Root, path)

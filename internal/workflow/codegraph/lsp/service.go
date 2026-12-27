@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,9 +23,11 @@ const (
 var ErrUnavailable = errors.New("lsp: the language server is unavailable")
 
 type Command struct {
-	Root string
-	Argv []string
-	Env  []string
+	Root        string
+	Documents   []string
+	diagnostics bool
+	Argv        []string
+	Env         []string
 }
 
 func (c Command) identity() string {
@@ -89,7 +92,26 @@ func (s *Service) with(ctx context.Context, command Command, ask func(context.Co
 	defer cancel()
 	err := s.ready(bounded, command)
 	ready := err == nil
+	if ready && command.diagnostics && s.live.conn.pushOnly {
+		c := s.live.conn
+		c.mu.Lock()
+		c.published = make(map[string]chan json.RawMessage)
+		for _, path := range command.Documents {
+			c.published[URI(path)] = make(chan json.RawMessage, 1)
+		}
+		c.mu.Unlock()
+		defer func() { c.mu.Lock(); c.published = nil; c.mu.Unlock() }()
+	}
 	if ready {
+		for _, path := range command.Documents {
+			if s.live.open[path] == 0 {
+				if err = s.live.overlay(bounded, fileEvent{URI: URI(path), path: path, Type: fileCreated}); err != nil {
+					break
+				}
+			}
+		}
+	}
+	if err == nil {
 		err = ask(bounded, s.live.conn)
 	}
 	broken := !ready || bounded.Err() != nil && ctx.Err() == nil || s.live.conn.failure() != nil
@@ -108,11 +130,15 @@ func (s *Service) with(ctx context.Context, command Command, ask func(context.Co
 }
 
 func (s *Service) ready(ctx context.Context, command Command) error {
-	current, err := scan(command.Root)
+	lang := languages[".go"]
+	if len(command.Documents) > 0 {
+		lang = languageOf(command.Documents[0])
+	}
+	current, err := scan(command.Root, lang.command)
 	if err != nil {
 		return err
 	}
-	if s.live != nil && (s.live.identity != command.identity() || s.live.conn.failure() != nil || !current.complete) {
+	if s.live != nil && (command.diagnostics && s.live.conn.pushOnly || s.live.identity != command.identity() || s.live.conn.failure() != nil || !current.complete) {
 		s.discard()
 	}
 	if s.live == nil {
@@ -143,8 +169,16 @@ func (s *Service) start(ctx context.Context, command Command, current sources) e
 		InitializationOptions: initializationOptions{PullDiagnostics: true},
 		Capabilities:          capabilities{Workspace: workspaceCapabilities{WorkspaceEdit: workspaceEditCapabilities{DocumentChanges: true}}},
 	}
-	if _, err := s.live.conn.call(ctx, params); err != nil {
+	reply, err := s.live.conn.call(ctx, params)
+	if err != nil {
 		return err
+	}
+	var init struct {
+		Capabilities *struct{ DiagnosticProvider json.RawMessage }
+	}
+	if len(reply) > 0 && json.Unmarshal(reply, &init) == nil && init.Capabilities != nil {
+		provider := string(init.Capabilities.DiagnosticProvider)
+		s.live.conn.pushOnly = provider == "" || provider == "false" || provider == "null"
 	}
 	return s.live.conn.notify(ctx, initializedParams{})
 }
