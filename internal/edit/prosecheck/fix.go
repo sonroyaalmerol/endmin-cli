@@ -13,24 +13,24 @@ import (
 // fix is a change that needs no judgement: the words it replaces say nothing
 // the replacement does not.
 type fix struct {
-	re   *regexp.Regexp
+	re   func() *regexp.Regexp
 	with string
 }
 
 var fixes = []fix{
-	{regexp.MustCompile(`[\x{2018}\x{2019}]`), "'"},
-	{regexp.MustCompile(`[\x{201C}\x{201D}]`), `"`},
-	{regexp.MustCompile(`(?i)\bin order to\b`), "to"},
-	{regexp.MustCompile(`(?i)\bdue to the fact that\b`), "because"},
-	{regexp.MustCompile(`(?i)\bat this point in time\b`), "now"},
-	{regexp.MustCompile(`(?i)\b(?:it is|it's) (?:important|worth) (?:to note|noting) that\s+|\bit should be noted that\s+|\bneedless to say,?\s+`), ""},
-	{regexp.MustCompile(`(?i)\butili[sz]e\b`), "use"},
-	{regexp.MustCompile(`(?i)\butili[sz]es\b`), "uses"},
-	{regexp.MustCompile(`(?i)\butili[sz]ed\b`), "used"},
-	{regexp.MustCompile(`(?i)\butili[sz]ing\b`), "using"},
-	{regexp.MustCompile(`(?i)\bmake use of\b`), "use"},
-	{regexp.MustCompile(`(?i)\bmakes use of\b`), "uses"},
-	{regexp.MustCompile(`(?i)\bmade use of\b`), "used"},
+	{base.LazyRegexp(`[\x{2018}\x{2019}]`), "'"},
+	{base.LazyRegexp(`[\x{201C}\x{201D}]`), `"`},
+	{base.LazyRegexp(`(?i)\bin order to\b`), "to"},
+	{base.LazyRegexp(`(?i)\bdue to the fact that\b`), "because"},
+	{base.LazyRegexp(`(?i)\bat this point in time\b`), "now"},
+	{base.LazyRegexp(`(?i)\b(?:it is|it's) (?:important|worth) (?:to note|noting) that\s+|\bit should be noted that\s+|\bneedless to say,?\s+`), ""},
+	{base.LazyRegexp(`(?i)\butili[sz]e\b`), "use"},
+	{base.LazyRegexp(`(?i)\butili[sz]es\b`), "uses"},
+	{base.LazyRegexp(`(?i)\butili[sz]ed\b`), "used"},
+	{base.LazyRegexp(`(?i)\butili[sz]ing\b`), "using"},
+	{base.LazyRegexp(`(?i)\bmake use of\b`), "use"},
+	{base.LazyRegexp(`(?i)\bmakes use of\b`), "uses"},
+	{base.LazyRegexp(`(?i)\bmade use of\b`), "used"},
 }
 
 // FixText makes the fixes that need no judgement in prose outside code.
@@ -38,7 +38,7 @@ func FixText(text string) string {
 	lines := strings.Split(normalize(text), "\n")
 	inFence := ""
 	for i, line := range lines {
-		if m := fence.FindStringSubmatch(line); m != nil {
+		if m := fence().FindStringSubmatch(line); m != nil {
 			switch {
 			case inFence == "":
 				inFence = m[1]
@@ -90,7 +90,7 @@ func fixLine(line string) string {
 // untouchable are the parts of a line no fix may touch, in order.
 func untouchable(line string) [][]int {
 	var spans [][]int
-	for _, re := range []*regexp.Regexp{codeSpan, linkTo, bareURL, htmlTag} {
+	for _, re := range []*regexp.Regexp{codeSpan(), linkTo(), bareURL(), htmlTag()} {
 		for _, at := range re.FindAllStringIndex(line, -1) {
 			if !overlaps(spans, at) {
 				spans = append(spans, at)
@@ -110,7 +110,7 @@ func overlaps(spans [][]int, at []int) bool {
 	return false
 }
 
-var sentenceStart = regexp.MustCompile(`(?:^|[.!?]\s+|^\s*(?:[-*+]|\d+[.)]|#+)\s+)$`)
+var sentenceStart = base.LazyRegexp(`(?:^|[.!?]\s+|^\s*(?:[-*+]|\d+[.)]|#+)\s+)$`)
 
 func fixProse(text string) string {
 	for _, f := range fixes {
@@ -125,14 +125,14 @@ func fixProse(text string) string {
 func replaceKeepingCase(text string, f fix) string {
 	var out base.TextBuffer
 	last := 0
-	for _, at := range f.re.FindAllStringIndex(text, -1) {
+	for _, at := range f.re().FindAllStringIndex(text, -1) {
 		with := f.with
 		if first, _ := utf8.DecodeRuneInString(text[at[0]:]); unicode.IsUpper(first) {
 			with = capitalize(with)
 		}
 		out.Add(text[last:at[0]], with)
 		last = at[1]
-		if with == "" && sentenceStart.MatchString(out.String()) && last < len(text) {
+		if with == "" && sentenceStart().MatchString(out.String()) && last < len(text) {
 			r, size := utf8.DecodeRuneInString(text[last:])
 			out.Add(string(unicode.ToUpper(r)))
 			last += size

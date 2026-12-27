@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 type hit struct {
@@ -22,7 +24,7 @@ type hit struct {
 type pattern struct {
 	rule     int
 	says     string
-	re       *regexp.Regexp
+	re       func() *regexp.Regexp
 	skip     func(p paragraph) bool
 	habit    int
 	document bool
@@ -33,24 +35,24 @@ func words(list string) string { return `(?i)\b(?:` + list + `)\b` }
 func inHeading(p paragraph) bool { return p.heading }
 
 var patterns = []pattern{
-	{rule: 3, re: regexp.MustCompile(`(?i),\s+(?:thus\s+|thereby\s+)?(?:highlighting|ensuring|showcasing|underscoring|emphasizing|emphasising|reflecting|demonstrating|fostering|enhancing|solidifying|cementing|contributing to|paving the way|making it easier|allowing for|reinforcing|signaling|signalling)\b[^.!?\n]*[.!?]`)},
-	{rule: 5, re: regexp.MustCompile(`(?i)\b(?:(?:many|some|most)\s+)?(?:experts|studies|researchers|observers|critics|analysts|people|developers)\s+(?:believe|say|suggest|argue|agree|claim|feel|note)\b|\bit is (?:widely|commonly|generally) (?:believed|known|accepted|agreed)\b`)},
-	{rule: 7, re: regexp.MustCompile(words(`additionally|crucial(?:ly)?|delv(?:e|es|ed|ing)|enhanc(?:e|es|ed|ing|ement|ements)|foster(?:s|ed|ing)?|landscapes?|pivotal|showcas(?:e|es|ed|ing)|testament|underscor(?:e|es|ed|ing)|vibrant`))},
-	{rule: 8, re: regexp.MustCompile(words(`serv(?:es|ed|ing) as|stands? as|stood as|boasts?|boasted|boasting|(?:it|which|that|this) features`))},
-	{rule: 9, re: regexp.MustCompile(`(?i)\b(?:not|isn't|aren't|wasn't|doesn't)\s+(?:just|only|merely|simply)\b[^.!?\n]{0,120}?\bbut\b`)},
-	{rule: 13, re: regexp.MustCompile(`[\x{2014}\x{2013}]|\w\s+-{1,2}\s+\w|\w--\w`)},
-	{rule: 15, re: regexp.MustCompile(`[\w,;]\s+\*\*(?:[A-Z][A-Za-z0-9]*|[A-Z0-9]{2,})\*\*`), habit: 2},
-	{rule: 18, re: regexp.MustCompile(`[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B50}\x{2B55}\x{2B06}\x{2B07}\x{2B05}\x{2934}\x{2935}\x{3030}\x{303D}\x{1F004}\x{1F0CF}]`)},
-	{rule: 19, re: regexp.MustCompile(`[\x{2018}\x{2019}\x{201C}\x{201D}]`)},
-	{rule: 20, re: regexp.MustCompile(`(?i)\b(?:i hope (?:this|that) helps|hope (?:this|that) helps|let me know if|feel free to|happy to help|don't hesitate to|do not hesitate to|i'd be happy to|is there anything else)\b`)},
-	{rule: 22, re: regexp.MustCompile(`(?i)^\s*(?:great question|good question|certainly|absolutely|of course|you're (?:absolutely )?right|excellent|great catch|sure thing)\b[!,.]`)},
-	{rule: 23, re: regexp.MustCompile(words(`in order to|it is important to note that|it's important to note that|it is worth noting that|it's worth noting that|it should be noted that|due to the fact that|at this point in time|for all intents and purposes|needless to say`))},
-	{rule: 25, re: regexp.MustCompile(`(?i)(?:^|[.!?]\s+)(?:in conclusion|in summary|to sum up|overall|ultimately|all in all),|\b(?:the future looks bright|exciting times|only time will tell|a step in the right direction)\b`)},
-	{rule: 26, re: regexp.MustCompile(words(`substrates?|wedges?|vectors?|nexus|primitives?|harness(?:es)?|surfaces?|scaffolding|paradigms?|ratchets?|north stars?|flywheels?`))},
-	{rule: 29, re: regexp.MustCompile(`(?i)\b(?:is|are|was|were|be|been|being)\s+(?:\w+ly\s+)?\w+(?:ed|en)\s+by\b`)},
-	{rule: 30, re: regexp.MustCompile(words(`very|really|extremely|highly|significantly|incredibly|truly|basically|actually|seamlessly|effortlessly|greatly|quite|totally|literally|deeply|vastly|remarkably`))},
-	{rule: 31, re: regexp.MustCompile(words(`utili[sz](?:e|es|ed|ing|ation)|leverag(?:e|es|ed|ing)|make use of|makes use of|made use of`))},
-	{rule: 33, re: regexp.MustCompile(`(?i)\s(?:->|=>|<-|\x{2192}|\x{2190}|\x{21D2})\s|\b(?:e\.g\.|i\.e\.|etc\.|w/o?|b/c|approx\.|vs\.)`), skip: inHeading},
+	{rule: 3, re: base.LazyRegexp(`(?i),\s+(?:thus\s+|thereby\s+)?(?:highlighting|ensuring|showcasing|underscoring|emphasizing|emphasising|reflecting|demonstrating|fostering|enhancing|solidifying|cementing|contributing to|paving the way|making it easier|allowing for|reinforcing|signaling|signalling)\b[^.!?\n]*[.!?]`)},
+	{rule: 5, re: base.LazyRegexp(`(?i)\b(?:(?:many|some|most)\s+)?(?:experts|studies|researchers|observers|critics|analysts|people|developers)\s+(?:believe|say|suggest|argue|agree|claim|feel|note)\b|\bit is (?:widely|commonly|generally) (?:believed|known|accepted|agreed)\b`)},
+	{rule: 7, re: base.LazyRegexp(words(`additionally|crucial(?:ly)?|delv(?:e|es|ed|ing)|enhanc(?:e|es|ed|ing|ement|ements)|foster(?:s|ed|ing)?|landscapes?|pivotal|showcas(?:e|es|ed|ing)|testament|underscor(?:e|es|ed|ing)|vibrant`))},
+	{rule: 8, re: base.LazyRegexp(words(`serv(?:es|ed|ing) as|stands? as|stood as|boasts?|boasted|boasting|(?:it|which|that|this) features`))},
+	{rule: 9, re: base.LazyRegexp(`(?i)\b(?:not|isn't|aren't|wasn't|doesn't)\s+(?:just|only|merely|simply)\b[^.!?\n]{0,120}?\bbut\b`)},
+	{rule: 13, re: base.LazyRegexp(`[\x{2014}\x{2013}]|\w\s+-{1,2}\s+\w|\w--\w`)},
+	{rule: 15, re: base.LazyRegexp(`[\w,;]\s+\*\*(?:[A-Z][A-Za-z0-9]*|[A-Z0-9]{2,})\*\*`), habit: 2},
+	{rule: 18, re: base.LazyRegexp(`[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B50}\x{2B55}\x{2B06}\x{2B07}\x{2B05}\x{2934}\x{2935}\x{3030}\x{303D}\x{1F004}\x{1F0CF}]`)},
+	{rule: 19, re: base.LazyRegexp(`[\x{2018}\x{2019}\x{201C}\x{201D}]`)},
+	{rule: 20, re: base.LazyRegexp(`(?i)\b(?:i hope (?:this|that) helps|hope (?:this|that) helps|let me know if|feel free to|happy to help|don't hesitate to|do not hesitate to|i'd be happy to|is there anything else)\b`)},
+	{rule: 22, re: base.LazyRegexp(`(?i)^\s*(?:great question|good question|certainly|absolutely|of course|you're (?:absolutely )?right|excellent|great catch|sure thing)\b[!,.]`)},
+	{rule: 23, re: base.LazyRegexp(words(`in order to|it is important to note that|it's important to note that|it is worth noting that|it's worth noting that|it should be noted that|due to the fact that|at this point in time|for all intents and purposes|needless to say`))},
+	{rule: 25, re: base.LazyRegexp(`(?i)(?:^|[.!?]\s+)(?:in conclusion|in summary|to sum up|overall|ultimately|all in all),|\b(?:the future looks bright|exciting times|only time will tell|a step in the right direction)\b`)},
+	{rule: 26, re: base.LazyRegexp(words(`substrates?|wedges?|vectors?|nexus|primitives?|harness(?:es)?|surfaces?|scaffolding|paradigms?|ratchets?|north stars?|flywheels?`))},
+	{rule: 29, re: base.LazyRegexp(`(?i)\b(?:is|are|was|were|be|been|being)\s+(?:\w+ly\s+)?\w+(?:ed|en)\s+by\b`)},
+	{rule: 30, re: base.LazyRegexp(words(`very|really|extremely|highly|significantly|incredibly|truly|basically|actually|seamlessly|effortlessly|greatly|quite|totally|literally|deeply|vastly|remarkably`))},
+	{rule: 31, re: base.LazyRegexp(words(`utili[sz](?:e|es|ed|ing|ation)|leverag(?:e|es|ed|ing)|make use of|makes use of|made use of`))},
+	{rule: 33, re: base.LazyRegexp(`(?i)\s(?:->|=>|<-|\x{2192}|\x{2190}|\x{21D2})\s|\b(?:e\.g\.|i\.e\.|etc\.|w/o?|b/c|approx\.|vs\.)`), skip: inHeading},
 }
 
 // hits are what may break a rule in the paragraph.
@@ -60,7 +62,7 @@ func (p paragraph) hits(k kind) []hit {
 		if pat.skip != nil && pat.skip(p) || pat.document && k != document {
 			continue
 		}
-		found := pat.re.FindAllStringIndex(p.text, -1)
+		found := pat.re().FindAllStringIndex(p.text, -1)
 		if len(found) < pat.habit {
 			continue
 		}
@@ -77,12 +79,12 @@ func (p paragraph) hits(k kind) []hit {
 	return out
 }
 
-var boldLabel = regexp.MustCompile(`^\s*(?:[-*+]\s+|\d+[.)]\s+)?\*\*([^*]+?)(?::\*\*|\*\*:)\s*(.*)$`)
+var boldLabel = base.LazyRegexp(`^\s*(?:[-*+]\s+|\d+[.)]\s+)?\*\*([^*]+?)(?::\*\*|\*\*:)\s*(.*)$`)
 
 // boldLabels finds a bold label and colon whose line says it again.
 func (p paragraph) boldLabels() []hit {
 	first := p.lines[0]
-	m := boldLabel.FindStringSubmatch(first)
+	m := boldLabel().FindStringSubmatch(first)
 	if m == nil {
 		return nil
 	}
@@ -106,7 +108,7 @@ func (p paragraph) titleCase() []hit {
 	if !p.heading {
 		return nil
 	}
-	text := headingRe.ReplaceAllString(p.lines[0], "")
+	text := headingRe().ReplaceAllString(p.lines[0], "")
 	fields := strings.Fields(text)
 	capital, lower := 0, 0
 	for _, w := range fields[min(1, len(fields)):] {
@@ -122,7 +124,7 @@ func (p paragraph) titleCase() []hit {
 		}
 	}
 	if capital >= 2 && lower == 0 {
-		return []hit{{from: 0, to: len(p.lines[0]), rule: 17, match: strings.TrimSpace(headingRe.ReplaceAllString(p.source[0], ""))}}
+		return []hit{{from: 0, to: len(p.lines[0]), rule: 17, match: strings.TrimSpace(headingRe().ReplaceAllString(p.source[0], ""))}}
 	}
 	return nil
 }
@@ -151,15 +153,15 @@ const (
 )
 
 var (
-	sentenceEnd = regexp.MustCompile(`[.!?]+["')\]]*(?:\s+|$)`)
-	hedge       = regexp.MustCompile(words(`may|might|could|perhaps|possibly|potentially|likely|arguably|somewhat|probably|presumably|seemingly|apparently`))
+	sentenceEnd = base.LazyRegexp(`[.!?]+["')\]]*(?:\s+|$)`)
+	hedge       = base.LazyRegexp(words(`may|might|could|perhaps|possibly|potentially|likely|arguably|somewhat|probably|presumably|seemingly|apparently`))
 )
 
 // sentences finds sentences that run long or hedge more than once.
 func (p paragraph) sentences() []hit {
 	var out []hit
 	from := 0
-	ends := append(sentenceEnd.FindAllStringIndex(p.text, -1), []int{len(p.text), len(p.text)})
+	ends := append(sentenceEnd().FindAllStringIndex(p.text, -1), []int{len(p.text), len(p.text)})
 	for _, end := range ends {
 		if end[0] < from {
 			continue
@@ -168,7 +170,7 @@ func (p paragraph) sentences() []hit {
 		if n := len(strings.Fields(sentence)); n > longSentence {
 			out = append(out, hit{from: from, to: end[0], rule: 28, match: firstWords(p.raw[from:end[0]])})
 		}
-		if found := hedge.FindAllString(sentence, -1); len(found) > hedgesAllowed {
+		if found := hedge().FindAllString(sentence, -1); len(found) > hedgesAllowed {
 			out = append(out, hit{from: from, to: end[0], rule: 24, match: strings.Join(found, ", ")})
 		}
 		from = end[1]

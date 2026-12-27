@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
@@ -59,11 +60,10 @@ func RewriteRules() prompt.Text {
 	return prompt.Join(rewriteRole.Text(), Rules.Text(), TechnicalWriting.Text())
 }
 
-var ruleLine = regexp.MustCompile(`(?m)^(\d+)\. (.+)$`)
-
 // ruleText is each rule as rules.md states it, by its id.
-var ruleText = func() map[int]string {
+var ruleText = sync.OnceValue(func() map[int]string {
 	out := map[int]string{}
+	ruleLine := regexp.MustCompile(`(?m)^(\d+)\. (.+)$`)
 	for _, m := range ruleLine.FindAllStringSubmatch(rules, -1) {
 		id, err := strconv.Atoi(m[1])
 		if err != nil {
@@ -72,7 +72,7 @@ var ruleText = func() map[int]string {
 		out[id] = m[2]
 	}
 	return out
-}()
+})
 
 // Finding is one place that may break a rule.
 type Finding struct {
@@ -215,7 +215,7 @@ func check(text string, marks []bool, k kind) []Finding {
 		for _, h := range hits {
 			first, last := p.lineOf(h.from), p.lineOf(h.to)
 			if slices.Contains(marks[first:last+1], true) {
-				found = append(found, Finding{Line: first + 1, Rule: h.rule, Says: cmp.Or(h.says, ruleText[h.rule]), Match: base.Clip(h.match, 80)})
+				found = append(found, Finding{Line: first + 1, Rule: h.rule, Says: cmp.Or(h.says, ruleText()[h.rule]), Match: base.Clip(h.match, 80)})
 			}
 		}
 	}

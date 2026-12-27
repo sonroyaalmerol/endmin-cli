@@ -3,9 +3,9 @@ package prosecheck
 import (
 	"context"
 	"errors"
-	"regexp"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
@@ -109,12 +109,12 @@ func ask(ctx context.Context, rewrite Rewrite, texts, notes []string, keep func(
 	return out, err
 }
 
-var conventionalHead = regexp.MustCompile(`^[a-z]+(\([^)]+\))?!?: `)
+var conventionalHead = base.LazyRegexp(`^[a-z]+(\([^)]+\))?!?: `)
 
 // MessageHead splits a conventional commit's type and scope, which is no
 // prose, from its subject.
 func MessageHead(message string) (head, subject string) {
-	if loc := conventionalHead.FindStringIndex(message); loc != nil {
+	if loc := conventionalHead().FindStringIndex(message); loc != nil {
 		return message[:loc[1]], message[loc[1]:]
 	}
 	return "", message

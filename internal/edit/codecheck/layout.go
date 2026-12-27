@@ -6,10 +6,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -31,7 +32,7 @@ var vague = map[string]bool{"utils": true, "util": true, "helpers": true, "helpe
 func layout(root string, added []string) []Finding {
 	byDir := map[string][]string{}
 	for _, name := range added {
-		if checked(name, "") && !testFile.MatchString(name) {
+		if checked(name, "") && !testFile().MatchString(name) {
 			dir := path.Dir(filepath.ToSlash(name))
 			byDir[dir] = append(byDir[dir], name)
 		}
@@ -77,7 +78,7 @@ func layout(root string, added []string) []Finding {
 
 // platformVariant ends the name of a file that holds one platform's part of a
 // subject, as Go and other build systems name them.
-var platformVariant = regexp.MustCompile(`_(unix|windows|linux|darwin|freebsd|openbsd|netbsd|dragonfly|solaris|illumos|aix|plan9|android|ios|js|wasip1|wasm|other|posix|nonunix|amd64|arm64|386|arm|riscv64)$`)
+var platformVariant = base.LazyRegexp(`_(unix|windows|linux|darwin|freebsd|openbsd|netbsd|dragonfly|solaris|illumos|aix|plan9|android|ios|js|wasip1|wasm|other|posix|nonunix|amd64|arm64|386|arm|riscv64)$`)
 
 // subjects counts the files that are more than another platform's part of the
 // same file.
@@ -86,7 +87,7 @@ func subjects(names []string) int {
 	for _, name := range names {
 		stem := strings.TrimSuffix(name, path.Ext(name))
 		for {
-			trimmed := platformVariant.ReplaceAllString(stem, "")
+			trimmed := platformVariant().ReplaceAllString(stem, "")
 			if trimmed == stem {
 				break
 			}
@@ -106,7 +107,7 @@ func codeFiles(dir string) []string {
 	}
 	var names []string
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && entry.Name() != "doc.go" && checked(entry.Name(), "") && !testFile.MatchString(entry.Name()) {
+		if entry.Type().IsRegular() && entry.Name() != "doc.go" && checked(entry.Name(), "") && !testFile().MatchString(entry.Name()) {
 			names = append(names, entry.Name())
 		}
 	}

@@ -3,6 +3,8 @@ package prosecheck
 import (
 	"regexp"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // paragraph is a run of prose lines read together: sentences may cross its
@@ -24,10 +26,10 @@ func (p paragraph) lineOf(offset int) int {
 }
 
 var (
-	fence     = regexp.MustCompile("^\\s*(```|~~~)")
-	itemStart = regexp.MustCompile(`^\s*([-*+]|\d+[.)])\s+`)
-	headingRe = regexp.MustCompile(`^\s{0,3}#{1,6}\s+`)
-	ruler     = regexp.MustCompile(`^\s*([-*_=]\s*){3,}$`)
+	fence     = base.LazyRegexp("^\\s*(```|~~~)")
+	itemStart = base.LazyRegexp(`^\s*([-*+]|\d+[.)])\s+`)
+	headingRe = base.LazyRegexp(`^\s{0,3}#{1,6}\s+`)
+	ruler     = base.LazyRegexp(`^\s*([-*_=]\s*){3,}$`)
 )
 
 // paragraphs splits a document into the paragraphs of its prose, leaving out
@@ -50,7 +52,7 @@ func paragraphs(text string) []paragraph {
 			inFront = i == 0 || strings.TrimSpace(raw) != "---"
 			continue
 		}
-		if m := fence.FindStringSubmatch(raw); m != nil {
+		if m := fence().FindStringSubmatch(raw); m != nil {
 			end()
 			switch {
 			case inFence == "":
@@ -69,12 +71,12 @@ func paragraphs(text string) []paragraph {
 			inComment = !strings.Contains(trimmed, "-->")
 			continue
 		}
-		if trimmed == "" || ruler.MatchString(raw) {
+		if trimmed == "" || ruler().MatchString(raw) {
 			end()
 			continue
 		}
-		heading, table := headingRe.MatchString(raw), strings.HasPrefix(trimmed, "|")
-		if heading || table || itemStart.MatchString(raw) || cur != nil && (cur.heading || cur.table) {
+		heading, table := headingRe().MatchString(raw), strings.HasPrefix(trimmed, "|")
+		if heading || table || itemStart().MatchString(raw) || cur != nil && (cur.heading || cur.table) {
 			end()
 		}
 		if cur == nil {
@@ -88,16 +90,16 @@ func paragraphs(text string) []paragraph {
 }
 
 var (
-	codeSpan = regexp.MustCompile("`+[^`]*`+")
-	linkTo   = regexp.MustCompile(`\]\([^)\s]*\)`)
-	bareURL  = regexp.MustCompile(`\b[a-z][a-z0-9+.-]*://\S+`)
-	htmlTag  = regexp.MustCompile(`</?[a-zA-Z][^>]*>`)
-	linkRef  = regexp.MustCompile(`\]\[[^\]]*\]`)
+	codeSpan = base.LazyRegexp("`+[^`]*`+")
+	linkTo   = base.LazyRegexp(`\]\([^)\s]*\)`)
+	bareURL  = base.LazyRegexp(`\b[a-z][a-z0-9+.-]*://\S+`)
+	htmlTag  = base.LazyRegexp(`</?[a-zA-Z][^>]*>`)
+	linkRef  = base.LazyRegexp(`\]\[[^\]]*\]`)
 )
 
 // mask hides what in a line is not prose behind one word of its length.
 func mask(line string) string {
-	for _, re := range []*regexp.Regexp{codeSpan, linkTo, linkRef, bareURL, htmlTag} {
+	for _, re := range []*regexp.Regexp{codeSpan(), linkTo(), linkRef(), bareURL(), htmlTag()} {
 		line = re.ReplaceAllStringFunc(line, blank)
 	}
 	return line

@@ -73,8 +73,8 @@ func Apply(after string, passages []Passage, texts []string) string {
 }
 
 var (
-	digits    = regexp.MustCompile(`\d+(?:[.,]\d+)*`)
-	structure = regexp.MustCompile(`^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\|)`)
+	digits    = base.LazyRegexp(`\d+(?:[.,]\d+)*`)
+	structure = base.LazyRegexp(`^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\|)`)
 )
 
 // Kept says why a rewrite of old cannot replace it, or nil when it can: it
@@ -91,7 +91,7 @@ func kept(old, rewritten string, k kind) error {
 	if strings.TrimSpace(rewritten) == "" {
 		return errors.New("the rewrite is empty")
 	}
-	for _, re := range []*regexp.Regexp{codeSpan, linkTo, bareURL, digits} {
+	for _, re := range []*regexp.Regexp{codeSpan(), linkTo(), bareURL(), digits()} {
 		if missing := lost(re.FindAllString(old, -1), re.FindAllString(rewritten, -1)); missing != "" {
 			return fmt.Errorf("the rewrite drops or changes %q, which stays exactly as written", missing)
 		}
@@ -143,7 +143,7 @@ func lost(want, got []string) string {
 func marks(text string) []string {
 	var out []string
 	for line := range strings.SplitSeq(text, "\n") {
-		if m := structure.FindString(line); m != "" {
+		if m := structure().FindString(line); m != "" {
 			out = append(out, strings.TrimSpace(m))
 		}
 	}

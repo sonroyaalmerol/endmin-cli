@@ -1,8 +1,9 @@
 package prosecheck
 
 import (
-	"regexp"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 // The rules of technical writing a fixed pattern can find, each as the skill
@@ -18,19 +19,19 @@ const (
 )
 
 var technical = []pattern{
-	{says: saysPeriods, re: regexp.MustCompile(`[A-Za-z)"']\s*;\s+\w`), skip: func(p paragraph) bool { return p.table }},
-	{says: saysSlashes, re: regexp.MustCompile(`(?i)\b[a-z]{2,}/[a-z]{2,}\b|\w\(s\)`)},
-	{says: saysBuzzwords, re: regexp.MustCompile(words(`please|simply|easy|easily|quickly`))},
-	{says: saysPointers, re: regexp.MustCompile(`(?:^|[.!?]\s+)This\s+(?:is|was|means|makes|lets|allows|causes|happens|keeps|ensures|gives)\b|,\s+which\s+(?:means|is why|makes|lets|allows|causes)\b`)},
-	{says: saysAnnounce, re: regexp.MustCompile(`(?i)\bin this (?:section|guide|document|page|tutorial|article),? (?:we|you)(?: will|'ll)\b|\bthis (?:section|guide|document|page|tutorial|article) (?:describes|explains|covers|shows|walks)\b|\blet's\b`), document: true},
-	{says: saysReader, re: regexp.MustCompile(`(?i)\b(?:we|our|us|will)\b`), document: true, skip: inHeading},
+	{says: saysPeriods, re: base.LazyRegexp(`[A-Za-z)"']\s*;\s+\w`), skip: func(p paragraph) bool { return p.table }},
+	{says: saysSlashes, re: base.LazyRegexp(`(?i)\b[a-z]{2,}/[a-z]{2,}\b|\w\(s\)`)},
+	{says: saysBuzzwords, re: base.LazyRegexp(words(`please|simply|easy|easily|quickly`))},
+	{says: saysPointers, re: base.LazyRegexp(`(?:^|[.!?]\s+)This\s+(?:is|was|means|makes|lets|allows|causes|happens|keeps|ensures|gives)\b|,\s+which\s+(?:means|is why|makes|lets|allows|causes)\b`)},
+	{says: saysAnnounce, re: base.LazyRegexp(`(?i)\bin this (?:section|guide|document|page|tutorial|article),? (?:we|you)(?: will|'ll)\b|\bthis (?:section|guide|document|page|tutorial|article) (?:describes|explains|covers|shows|walks)\b|\blet's\b`), document: true},
+	{says: saysReader, re: base.LazyRegexp(`(?i)\b(?:we|our|us|will)\b`), document: true, skip: inHeading},
 }
 
 // openers finds consecutive sentences that start with the same two words.
 func (p paragraph) openers() []hit {
 	var out []hit
 	prev, from := "", 0
-	ends := append(sentenceEnd.FindAllStringIndex(p.text, -1), []int{len(p.text), len(p.text)})
+	ends := append(sentenceEnd().FindAllStringIndex(p.text, -1), []int{len(p.text), len(p.text)})
 	for _, end := range ends {
 		if end[0] < from {
 			continue
@@ -57,7 +58,7 @@ func headingLevels(all []paragraph) [][]hit {
 		if !p.heading {
 			continue
 		}
-		mark := strings.TrimSpace(headingRe.FindString(p.source[0]))
+		mark := strings.TrimSpace(headingRe().FindString(p.source[0]))
 		depth := len(mark)
 		if depth == 1 {
 			firsts++

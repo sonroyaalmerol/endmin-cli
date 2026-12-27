@@ -142,12 +142,12 @@ func TestKept(t *testing.T) {
 
 func TestEveryDetectedRuleIsStated(t *testing.T) {
 	for _, p := range patterns {
-		if ruleText[p.rule] == "" {
+		if ruleText()[p.rule] == "" {
 			t.Errorf("rule %d is checked but not in rules.md", p.rule)
 		}
 	}
 	for _, rule := range []int{16, 17, 24, 28} {
-		if ruleText[rule] == "" {
+		if ruleText()[rule] == "" {
 			t.Errorf("rule %d is checked but not in rules.md", rule)
 		}
 	}

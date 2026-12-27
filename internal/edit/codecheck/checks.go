@@ -49,7 +49,7 @@ func squeeze(lines []line) string {
 	return strings.Join(words, "")
 }
 
-var pragma = regexp.MustCompile(`^\s*(//|#|/\*|--)?\s*(go:|nolint|noqa|eslint|prettier|pylint|type:|ts-|@ts|istanbul|c8 |clang-format|lint:|region|endregion|pragma|!|\+build|-\*-|shellcheck|rubocop|swiftlint|ktlint|noinspection|fmt:|rustfmt|SPDX|Copyright|@license|@generated)`)
+var pragma = base.LazyRegexp(`^\s*(//|#|/\*|--)?\s*(go:|nolint|noqa|eslint|prettier|pylint|type:|ts-|@ts|istanbul|c8 |clang-format|lint:|region|endregion|pragma|!|\+build|-\*-|shellcheck|rubocop|swiftlint|ktlint|noinspection|fmt:|rustfmt|SPDX|Copyright|@license|@generated)`)
 
 // comments finds every comment the change adds: what a comment says belongs
 // in a name, a type or a test, where it cannot go stale. Directives for tools,
@@ -58,7 +58,7 @@ var pragma = regexp.MustCompile(`^\s*(//|#|/\*|--)?\s*(go:|nolint|noqa|eslint|pr
 func (c *check) comments() {
 	for i, l := range c.now {
 		text := strings.TrimSpace(l.comment)
-		if !c.added[i] || text == "" || pragma.MatchString(l.comment) || todo.MatchString(text) || stand.MatchString(text) || strings.Contains(c.before, text) || c.packageDoc(i) {
+		if !c.added[i] || text == "" || pragma().MatchString(l.comment) || todo().MatchString(text) || stand().MatchString(text) || strings.Contains(c.before, text) || c.packageDoc(i) {
 			continue
 		}
 		if i > 0 && c.added[i-1] && c.now[i-1].alone && l.alone && strings.TrimSpace(c.now[i-1].comment) != "" {
@@ -87,39 +87,39 @@ func (c *check) packageDoc(i int) bool {
 }
 
 var (
-	todo      = regexp.MustCompile(`\b(TODO|FIXME|XXX)\b`)
-	stand     = regexp.MustCompile(`(?i)(^\W*(\.\.\.|…).*\b(rest|existing|remaining|same|unchanged)\b|rest of (the |your )?(code|file|function|implementation|logic)( (here|goes here|remains|stays|is|as)\b.*)?$|(existing|previous|original|remaining) (code|logic|implementation) (here|goes here|remains|unchanged|stays)|your (code|logic|implementation) (goes )?here|implement(ation)? ((this|me|it)( later)?\s*$|goes here|here|later)|(placeholder|stub(bed)?) (for now|out|implementation|logic|code|until)|in a real (app|application|implementation|world|system)|left as an exercise|not (yet )?implemented)`)
-	openCode  = regexp.MustCompile(`\b(todo|unimplemented)!\s*\(|\braise\s+NotImplementedError\b|^\s*(return\s+)?TODO\s*\(`)
-	openText  = regexp.MustCompile(`(?i)\b(panic|throw|raise|error|errorf|exception|fatal|fatalf)\b.*["'` + "`" + `][^"'` + "`" + `]*\b(not (yet )?implemented( yet)?|unimplemented|todo)["'` + "`" + `]`)
-	abstracts = regexp.MustCompile(`\b(abstract|ABC|ABCMeta|Protocol|abstractmethod)\b`)
+	todo      = base.LazyRegexp(`\b(TODO|FIXME|XXX)\b`)
+	stand     = base.LazyRegexp(`(?i)(^\W*(\.\.\.|…).*\b(rest|existing|remaining|same|unchanged)\b|rest of (the |your )?(code|file|function|implementation|logic)( (here|goes here|remains|stays|is|as)\b.*)?$|(existing|previous|original|remaining) (code|logic|implementation) (here|goes here|remains|unchanged|stays)|your (code|logic|implementation) (goes )?here|implement(ation)? ((this|me|it)( later)?\s*$|goes here|here|later)|(placeholder|stub(bed)?) (for now|out|implementation|logic|code|until)|in a real (app|application|implementation|world|system)|left as an exercise|not (yet )?implemented)`)
+	openCode  = base.LazyRegexp(`\b(todo|unimplemented)!\s*\(|\braise\s+NotImplementedError\b|^\s*(return\s+)?TODO\s*\(`)
+	openText  = base.LazyRegexp(`(?i)\b(panic|throw|raise|error|errorf|exception|fatal|fatalf)\b.*["'` + "`" + `][^"'` + "`" + `]*\b(not (yet )?implemented( yet)?|unimplemented|todo)["'` + "`" + `]`)
+	abstracts = base.LazyRegexp(`\b(abstract|ABC|ABCMeta|Protocol|abstractmethod)\b`)
 )
 
 // placeholders finds what was left to do.
 func (c *check) placeholders() {
 	abstract := func() bool {
-		return slices.ContainsFunc(c.now, func(l line) bool { return abstracts.MatchString(l.code) })
+		return slices.ContainsFunc(c.now, func(l line) bool { return abstracts().MatchString(l.code) })
 	}
 	for i, l := range c.now {
 		if !c.added[i] || strings.TrimSpace(l.comment) != "" && strings.Contains(c.before, strings.TrimSpace(l.comment)) {
 			continue
 		}
 		switch {
-		case todo.MatchString(l.comment):
-			c.report(i, RulePlaceholder, "a %s is work left undone; do it now, or leave it out and name it in your report", todo.FindString(l.comment))
-		case stand.MatchString(l.comment):
+		case todo().MatchString(l.comment):
+			c.report(i, RulePlaceholder, "a %s is work left undone; do it now, or leave it out and name it in your report", todo().FindString(l.comment))
+		case stand().MatchString(l.comment):
 			c.report(i, RulePlaceholder, "%q stands in for code; write the code", strings.TrimSpace(l.comment))
-		case openCode.MatchString(l.code) && !(strings.Contains(l.code, "NotImplementedError") && abstract()), openText.MatchString(l.text) && !l.alone && !c.test:
+		case openCode().MatchString(l.code) && !(strings.Contains(l.code, "NotImplementedError") && abstract()), openText().MatchString(l.text) && !l.alone && !c.test:
 			c.report(i, RulePlaceholder, "this is a stub; implement it")
 		}
 	}
 }
 
-var swallows = []*regexp.Regexp{
-	regexp.MustCompile(`\bcatch\s*(\([^)]*\))?\s*\{\s*\}`),
-	regexp.MustCompile(`(?m)^[ \t]*except[^\n]*:[ \t]*\n?\s*(pass|\.\.\.)[ \t]*$`),
-	regexp.MustCompile(`\bif\s+[^\n{]*\berr\s*!=\s*nil\s*\{\s*\}`),
-	regexp.MustCompile(`(?m)^[ \t]*rescue[^\n]*\n\s*end\b`),
-	regexp.MustCompile(`\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*\{\s*\}\s*\)`),
+var swallows = []func() *regexp.Regexp{
+	base.LazyRegexp(`\bcatch\s*(\([^)]*\))?\s*\{\s*\}`),
+	base.LazyRegexp(`(?m)^[ \t]*except[^\n]*:[ \t]*\n?\s*(pass|\.\.\.)[ \t]*$`),
+	base.LazyRegexp(`\bif\s+[^\n{]*\berr\s*!=\s*nil\s*\{\s*\}`),
+	base.LazyRegexp(`(?m)^[ \t]*rescue[^\n]*\n\s*end\b`),
+	base.LazyRegexp(`\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*\{\s*\}\s*\)`),
 }
 
 // swallowed finds error handlers that do nothing.
@@ -148,7 +148,7 @@ func (c *check) swallowed() {
 		return index
 	}
 	for _, pattern := range swallows {
-		for _, match := range pattern.FindAllStringIndex(text, -1) {
+		for _, match := range pattern().FindAllStringIndex(text, -1) {
 			from, to := at(match[0]), at(match[1]-1)
 			if slices.Contains(c.added[from:to+1], true) {
 				c.report(from, RuleError, "this handler drops the error; handle it or pass it on")
@@ -158,12 +158,12 @@ func (c *check) swallowed() {
 }
 
 var (
-	branches   = regexp.MustCompile(`^\s*(\}\s*)?(else\s+if|elif|elsif|if|for|foreach|while|switch|match|try|select|unless|until|loop|do)\b`)
-	function   = regexp.MustCompile(`\b(func|function|def|fn|fun)\b|=>\s*\{?\s*$|^\s*[\w<>\[\],.\s*&:]+\s+\w+\s*\([^;]*\)\s*\{\s*$`)
-	elseAlone  = regexp.MustCompile(`^\s*(\}\s*)?else\s*[:{]\s*$`)
-	plainIf    = regexp.MustCompile(`^\s*if\b`)
-	goExit     = regexp.MustCompile(`^\s*(return|continue|break|goto)\b`)
-	branchExit = regexp.MustCompile(`^\s*(return|continue|break|throw|raise)\b`)
+	branches   = base.LazyRegexp(`^\s*(\}\s*)?(else\s+if|elif|elsif|if|for|foreach|while|switch|match|try|select|unless|until|loop|do)\b`)
+	function   = base.LazyRegexp(`\b(func|function|def|fn|fun)\b|=>\s*\{?\s*$|^\s*[\w<>\[\],.\s*&:]+\s+\w+\s*\([^;]*\)\s*\{\s*$`)
+	elseAlone  = base.LazyRegexp(`^\s*(\}\s*)?else\s*[:{]\s*$`)
+	plainIf    = base.LazyRegexp(`^\s*if\b`)
+	goExit     = base.LazyRegexp(`^\s*(return|continue|break|goto)\b`)
+	branchExit = base.LazyRegexp(`^\s*(return|continue|break|throw|raise)\b`)
 )
 
 // nesting finds branches too deep inside others, and an else that a return
@@ -191,7 +191,7 @@ func (c *check) nesting() {
 			stack = stack[:len(stack)-1]
 		}
 		switch {
-		case branches.MatchString(l.code) && (c.ext != ".py" || strings.HasSuffix(strings.TrimSpace(l.code), ":")):
+		case branches().MatchString(l.code) && (c.ext != ".py" || strings.HasSuffix(strings.TrimSpace(l.code), ":")):
 			depth := 1
 			for _, outer := range stack {
 				if outer.branch {
@@ -203,18 +203,18 @@ func (c *check) nesting() {
 				reported = i
 				c.report(i, RuleNesting, "%d branches and loops deep; return or continue early, or move the inner part into a function named for what it does", depth)
 			}
-		case function.MatchString(l.code):
+		case function().MatchString(l.code):
 			// A function starts over, whatever it is inside of.
 			stack = []level{{width, false}}
 		}
-		if !c.added[i] || !elseAlone.MatchString(l.code) || i == 0 {
+		if !c.added[i] || !elseAlone().MatchString(l.code) || i == 0 {
 			continue
 		}
 		last := i - 1
 		for last > 0 && c.now[last].blank() {
 			last--
 		}
-		if inner := c.now[last]; leaves.MatchString(inner.code) && indentWidth(inner.text[:inner.indent]) > width && c.single(last, width) {
+		if inner := c.now[last]; leaves().MatchString(inner.code) && indentWidth(inner.text[:inner.indent]) > width && c.single(last, width) {
 			c.report(i, RuleNesting, "the branch before this else always leaves; drop the else and its nesting")
 		}
 	}
@@ -228,7 +228,7 @@ func (c *check) single(last, width int) bool {
 		if l.blank() || indentWidth(l.text[:l.indent]) > width {
 			continue
 		}
-		return plainIf.MatchString(l.code)
+		return plainIf().MatchString(l.code)
 	}
 	return false
 }
@@ -246,16 +246,16 @@ func indentWidth(space string) int {
 }
 
 var (
-	functionName = regexp.MustCompile(`\b(?:func|function|def|fn|fun)\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)`)
-	arrowName    = regexp.MustCompile(`\b(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*(?::\s*[^=]+)?=>`)
-	typeName     = regexp.MustCompile(`\b(?:class|struct|interface|enum|trait|type)\s+([A-Za-z_]\w*)`)
-	variableName = regexp.MustCompile(`\b(?:const|let|var|val)\s+(\w+)\b|^\s*(?:for\s+|if\s+)?(\w+)(?:\s*,\s*\w+)*\s*:=|^\s*(\w+)\s*=[^=]`)
+	functionName = base.LazyRegexp(`\b(?:func|function|def|fn|fun)\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)`)
+	arrowName    = base.LazyRegexp(`\b(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*(?::\s*[^=]+)?=>`)
+	typeName     = base.LazyRegexp(`\b(?:class|struct|interface|enum|trait|type)\s+([A-Za-z_]\w*)`)
+	variableName = base.LazyRegexp(`\b(?:const|let|var|val)\s+(\w+)\b|^\s*(?:for\s+|if\s+)?(\w+)(?:\s*,\s*\w+)*\s*:=|^\s*(\w+)\s*=[^=]`)
 
 	// results are the idioms of Go for what a call returns beside an error.
-	results = regexp.MustCompile(`^\s*(if\s+)?(data|info|tmp),\s*\w+\s*:?=|\b(data|info|tmp)\b.*\]byte\b`)
+	results = base.LazyRegexp(`^\s*(if\s+)?(data|info|tmp),\s*\w+\s*:?=|\b(data|info|tmp)\b.*\]byte\b`)
 
-	emptyName = regexp.MustCompile(`(?i)^(handle|process|do|manage|perform|execute)_?(process|data|info|stuff|things?|something|objects?|it|logic)$|^(my|new|test|some)_?(function|func|method|class|object|var|variable|thing)$|^(foo|bar|baz|helper|helper_?function|utils?|stuff|thing|data_?(manager|handler|processor|helper)|my_?class)\d*$`)
-	emptyVar  = regexp.MustCompile(`(?i)^(data|info|obj|stuff|thing|temp|tmp|my_?var|foo|bar|baz)\d*$`)
+	emptyName = base.LazyRegexp(`(?i)^(handle|process|do|manage|perform|execute)_?(process|data|info|stuff|things?|something|objects?|it|logic)$|^(my|new|test|some)_?(function|func|method|class|object|var|variable|thing)$|^(foo|bar|baz|helper|helper_?function|utils?|stuff|thing|data_?(manager|handler|processor|helper)|my_?class)\d*$`)
+	emptyVar  = base.LazyRegexp(`(?i)^(data|info|obj|stuff|thing|temp|tmp|my_?var|foo|bar|baz)\d*$`)
 )
 
 // names finds new names that say nothing about the problem. A name the file
@@ -279,16 +279,16 @@ func (c *check) names() {
 		if !c.added[i] || l.inString {
 			continue
 		}
-		for _, pattern := range []*regexp.Regexp{functionName, arrowName, typeName} {
+		for _, pattern := range []*regexp.Regexp{functionName(), arrowName(), typeName()} {
 			for _, match := range pattern.FindAllStringSubmatch(l.code, -1) {
-				say(i, match[1], emptyName)
+				say(i, match[1], emptyName())
 			}
 		}
-		if results.MatchString(l.code) {
+		if results().MatchString(l.code) {
 			continue
 		}
-		for _, match := range variableName.FindAllStringSubmatch(l.code, -1) {
-			say(i, match[1]+match[2]+match[3], emptyVar)
+		for _, match := range variableName().FindAllStringSubmatch(l.code, -1) {
+			say(i, match[1]+match[2]+match[3], emptyVar())
 		}
 	}
 }
@@ -341,7 +341,7 @@ func (c *check) style() {
 					mark("double quotes", i)
 				}
 			}
-			if code := strings.TrimSpace(l.code); ends.MatchString(code) && complete(lines, i) {
+			if code := strings.TrimSpace(l.code); ends().MatchString(code) && complete(lines, i) {
 				if strings.HasSuffix(code, ";") {
 					t.semicolon++
 					mark("semicolons", i)
@@ -350,7 +350,7 @@ func (c *check) style() {
 					mark("no semicolons", i)
 				}
 			}
-			for _, match := range functionName.FindAllStringSubmatch(l.code, -1) {
+			for _, match := range functionName().FindAllStringSubmatch(l.code, -1) {
 				if c.test {
 					break
 				}
@@ -396,7 +396,7 @@ func (c *check) style() {
 }
 
 // ends matches a line of JavaScript that a semicolon could end.
-var ends = regexp.MustCompile(`^(const|let|var|return|import|export|throw|await)\b.*[\w)\]'"` + "`" + `];?$`)
+var ends = base.LazyRegexp(`^(const|let|var|return|import|export|throw|await)\b.*[\w)\]'"` + "`" + `];?$`)
 
 // complete says whether a statement ends with its line.
 func complete(lines []line, i int) bool {

@@ -3,9 +3,9 @@ package codecheck
 import (
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
 )
 
@@ -15,9 +15,9 @@ const quoted = 8
 var (
 	// agentFiles are files that coding agents read as instructions.
 	agentFiles = map[string]bool{"agents.md": true, "claude.md": true, "claude.local.md": true, "gemini.md": true, ".cursorrules": true, ".windsurfrules": true, ".clinerules": true, "copilot-instructions.md": true}
-	agentDirs  = regexp.MustCompile(`(^|/)(\.cursor/rules|\.github/instructions|\.clinerules|\.windsurf/rules)/`)
-	reported   = regexp.MustCompile(`(?i)\b(the|this) (user|operator|requester)('s)? (asked|asks|wants|wanted|requested|requests|said|says|prefers|preferred|instructed|insisted|told)\b|\bas (requested|instructed|asked)( by)?\b|\bper (the )?(user|operator)'?s?\b|\b(user|operator) (request|instruction|preference)s?:`)
-	wordOf     = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	agentDirs  = base.LazyRegexp(`(^|/)(\.cursor/rules|\.github/instructions|\.clinerules|\.windsurf/rules)/`)
+	reported   = base.LazyRegexp(`(?i)\b(the|this) (user|operator|requester)('s)? (asked|asks|wants|wanted|requested|requests|said|says|prefers|preferred|instructed|insisted|told)\b|\bas (requested|instructed|asked)( by)?\b|\bper (the )?(user|operator)'?s?\b|\b(user|operator) (request|instruction|preference)s?:`)
+	wordOf     = base.LazyRegexp(`[\p{L}\p{N}]+`)
 )
 
 // Heard is what the user said, as runs of words a file must not repeat.
@@ -35,7 +35,7 @@ func Hear(texts ...string) Heard {
 }
 
 func shingles(text string) []string {
-	words := wordOf.FindAllString(strings.ToLower(text), -1)
+	words := wordOf().FindAllString(strings.ToLower(text), -1)
 	var runs []string
 	for i := 0; i+quoted <= len(words); i++ {
 		runs = append(runs, strings.Join(words[i:i+quoted], " "))
@@ -55,7 +55,7 @@ func instructions(name, before, after string, heard Heard) []Finding {
 	lines := strings.Split(after, "\n")
 	var found []Finding
 	slashed := filepath.ToSlash(name)
-	agents := agentFiles[strings.ToLower(path.Base(slashed))] || agentDirs.MatchString(slashed)
+	agents := agentFiles[strings.ToLower(path.Base(slashed))] || agentDirs().MatchString(slashed)
 	old := Hear(before)
 	quoting, reporting := false, false
 	for _, h := range edit.Lines(before, after) {
@@ -67,7 +67,7 @@ func instructions(name, before, after string, heard Heard) []Finding {
 			agents = false
 		}
 		for i := h.To; i < h.ToEnd && !reporting; i++ {
-			if match := reported.FindString(lines[i]); match != "" && !strings.Contains(before, lines[i]) {
+			if match := reported().FindString(lines[i]); match != "" && !strings.Contains(before, lines[i]) {
 				reporting = true
 				found = append(found, Finding{Path: name, Line: i + 1, Rule: RuleInstruction, Text: "\"" + match + "\" reports what the user asked; say what the code does and why, not who wanted it"})
 			}

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/principles"
 )
 
@@ -29,7 +30,7 @@ func (f Finding) Principle() string {
 // sign is a pattern that may break a principle.
 type sign struct {
 	principle string
-	re        *regexp.Regexp
+	re        func() *regexp.Regexp
 	// comment reads the line as written, with its comments and strings;
 	// otherwise the code alone is read.
 	comment bool
@@ -51,17 +52,17 @@ func (s scope) covers(test bool) bool {
 }
 
 var signs = []sign{
-	{principle: principles.TestBehavior, where: testsOnly, re: regexp.MustCompile(`\.Error\(\)\s*(==|!=)|\b(Contains|HasPrefix|HasSuffix)\(\s*\w+\.Error\(\)|\b(EqualError|ErrorContains|assertRaisesRegex|toThrowError)\(|\btoThrow\(\s*["'/]|\braises\([^)]*\bmatch\s*=|\bstr\(\s*\w+\s*\)\s*==`),
+	{principle: principles.TestBehavior, where: testsOnly, re: base.LazyRegexp(`\.Error\(\)\s*(==|!=)|\b(Contains|HasPrefix|HasSuffix)\(\s*\w+\.Error\(\)|\b(EqualError|ErrorContains|assertRaisesRegex|toThrowError)\(|\btoThrow\(\s*["'/]|\braises\([^)]*\bmatch\s*=|\bstr\(\s*\w+\s*\)\s*==`),
 		says: "asserts an error's message; assert the error type callers branch on"},
-	{principle: principles.TypeSystem, re: regexp.MustCompile(`interface\s*\{\s*\}|map\[string\](any|interface)|\bfunc\b[^{]*\(\s*[^)]*\bany\b|:\s*any\b|\bas\s+any\b|(:|->)\s*Any\b`),
+	{principle: principles.TypeSystem, re: base.LazyRegexp(`interface\s*\{\s*\}|map\[string\](any|interface)|\bfunc\b[^{]*\(\s*[^)]*\bany\b|:\s*any\b|\bas\s+any\b|(:|->)\s*Any\b`),
 		says: "takes or holds an untyped value; parse it into a type at the boundary"},
-	{principle: principles.TypeSystem, comment: true, re: regexp.MustCompile(`@ts-ignore|@ts-nocheck|#\s*type:\s*ignore`),
+	{principle: principles.TypeSystem, comment: true, re: base.LazyRegexp(`@ts-ignore|@ts-nocheck|#\s*type:\s*ignore`),
 		says: "silences the type checker; fix the type instead"},
-	{principle: principles.FixRootCauses, where: codeOnly, re: regexp.MustCompile(`\brecover\(\)|\btime\.Sleep\(|\b(retry|retries|maxRetries|max_retries|attempts)\b|\bexcept\s*(Exception\s*)?:`),
+	{principle: principles.FixRootCauses, where: codeOnly, re: base.LazyRegexp(`\brecover\(\)|\btime\.Sleep\(|\b(retry|retries|maxRetries|max_retries|attempts)\b|\bexcept\s*(Exception\s*)?:`),
 		says: "recovers, retries, waits or catches everything; make sure the state it handles is legitimate, or fix what produced it"},
-	{principle: principles.OutcomeOriented, where: codeOnly, re: regexp.MustCompile(`(?i)\b\w*(legacy|compat|shim|backcompat)\w*\b`),
+	{principle: principles.OutcomeOriented, where: codeOnly, re: base.LazyRegexp(`(?i)\b\w*(legacy|compat|shim|backcompat)\w*\b`),
 		says: "keeps compatibility code; converge on the end state unless the plan declares this step"},
-	{principle: principles.ModelDomain, where: codeOnly, re: regexp.MustCompile(`\bfunc\b[^{]*\b\w+\s+bool\b[^{)]*,\s*\w+\s+bool\b|\bfunc\b[^{]*\(\s*[^)]*\b\w+\s*,\s*\w+\s+bool\b`),
+	{principle: principles.ModelDomain, where: codeOnly, re: base.LazyRegexp(`\bfunc\b[^{]*\b\w+\s+bool\b[^{)]*,\s*\w+\s+bool\b|\bfunc\b[^{]*\(\s*[^)]*\b\w+\s*,\s*\w+\s+bool\b`),
 		says: "takes several booleans that must agree; model the states as a type"},
 }
 
@@ -69,7 +70,7 @@ var signs = []sign{
 // the domain instead.
 const longChain = 4
 
-var elseIf = regexp.MustCompile(`^\s*(\}\s*)?(else\s+if|elif|elsif)\b`)
+var elseIf = base.LazyRegexp(`^\s*(\}\s*)?(else\s+if|elif|elsif)\b`)
 
 func (c *check) principles() {
 	for i, l := range c.now {
@@ -84,7 +85,7 @@ func (c *check) principles() {
 			if s.comment {
 				text = l.text
 			}
-			if s.re.MatchString(text) {
+			if s.re().MatchString(text) {
 				c.report(i, RulePrinciple+s.principle, "%s", s.says)
 			}
 		}
@@ -97,13 +98,13 @@ func (c *check) chains() {
 	run, grew := 0, false
 	for i, l := range c.now {
 		switch {
-		case elseIf.MatchString(l.code):
+		case elseIf().MatchString(l.code):
 			run++
 			grew = grew || c.added[i]
 			if run == longChain && grew {
 				c.report(i, RulePrinciple+principles.ModelDomain, "grows an if and else chain to %d branches; put the cases in a map, a switch over a type or a state machine", longChain)
 			}
-		case plainIf.MatchString(l.code):
+		case plainIf().MatchString(l.code):
 			run, grew = 1, c.added[i]
 		}
 	}

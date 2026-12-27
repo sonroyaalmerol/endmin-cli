@@ -3,6 +3,8 @@ package codecheck
 import (
 	"regexp"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -17,22 +19,22 @@ const (
 )
 
 var (
-	number       = regexp.MustCompile(`(^|[^\w.$])(\d[\w.]*)`)
-	indexed      = regexp.MustCompile(`\[\d+\]`)
-	nameSide     = regexp.MustCompile(`^[\s\w.*\[\]<>,:]*([A-Za-z_]\w*|""|''|` + "``" + `)\s*$`)
-	letters      = regexp.MustCompile(`[A-Za-z_]`)
-	escapes      = regexp.MustCompile(`\\.`)
+	number       = base.LazyRegexp(`(^|[^\w.$])(\d[\w.]*)`)
+	indexed      = base.LazyRegexp(`\[\d+\]`)
+	nameSide     = base.LazyRegexp(`^[\s\w.*\[\]<>,:]*([A-Za-z_]\w*|""|''|` + "``" + `)\s*$`)
+	letters      = base.LazyRegexp(`[A-Za-z_]`)
+	escapes      = base.LazyRegexp(`\\.`)
 	emptyStrings = strings.NewReplacer(`""`, "", "''", "", "``", "")
-	verbsOnly    = regexp.MustCompile(`^[%\s\w.:\-/,]*%[\w.]+[%\s\w.:\-/,]*$`)
-	imports      = regexp.MustCompile(`^\s*(import|from|require|use|using|#include|package|module)\b|^\s*"[^"]*"\s*$`)
+	verbsOnly    = base.LazyRegexp(`^[%\s\w.:\-/,]*%[\w.]+[%\s\w.:\-/,]*$`)
+	imports      = base.LazyRegexp(`^\s*(import|from|require|use|using|#include|package|module)\b|^\s*"[^"]*"\s*$`)
 	stale        = []struct {
-		pattern *regexp.Regexp
+		pattern func() *regexp.Regexp
 		what    string
 	}{
-		{regexp.MustCompile(`^\w+://[\w-]+\.[\w.-]+`), "an address"},
-		{regexp.MustCompile(`\bv?\d+\.\d+\.\d+\b`), "a version"},
-		{regexp.MustCompile(`\b(19|20)\d\d-[01]\d-[0-3]\d\b`), "a date"},
-		{regexp.MustCompile(`^(/home/|/Users/|[A-Za-z]:\\Users\\)`), "a path of one machine"},
+		{base.LazyRegexp(`^\w+://[\w-]+\.[\w.-]+`), "an address"},
+		{base.LazyRegexp(`\bv?\d+\.\d+\.\d+\b`), "a version"},
+		{base.LazyRegexp(`\b(19|20)\d\d-[01]\d-[0-3]\d\b`), "a date"},
+		{base.LazyRegexp(`^(/home/|/Users/|[A-Za-z]:\\Users\\)`), "a path of one machine"},
 	}
 )
 
@@ -40,11 +42,11 @@ var (
 // a fact is stated once, for the rest of the code to use by its name.
 func names(code string) bool {
 	at := assignment(code)
-	if at < 0 || !nameSide.MatchString(code[:at]) {
+	if at < 0 || !nameSide().MatchString(code[:at]) {
 		return false
 	}
-	value := number.ReplaceAllString(strings.TrimPrefix(code[at+1:], "="), "$1")
-	return !letters.MatchString(emptyStrings.Replace(value))
+	value := number().ReplaceAllString(strings.TrimPrefix(code[at+1:], "="), "$1")
+	return !letters().MatchString(emptyStrings.Replace(value))
 }
 
 // assignment is where a line gives its name a value: the first = that
@@ -78,7 +80,7 @@ func assignment(code string) int {
 
 // declares says whether a line names what it holds rather than uses it.
 func declares(code string) bool {
-	return imports.MatchString(code) || names(code)
+	return imports().MatchString(code) || names(code)
 }
 
 // literals finds numbers and strings written where they are used: they are
@@ -125,7 +127,7 @@ func (c *check) literals() {
 		if !c.added[i] || declaring[i] || l.inString {
 			continue
 		}
-		for _, match := range number.FindAllStringSubmatch(indexed.ReplaceAllString(l.code, "[]"), -1) {
+		for _, match := range number().FindAllStringSubmatch(indexed().ReplaceAllString(l.code, "[]"), -1) {
 			if value := match[2]; !reported[value] && magic(value) {
 				reported[value] = true
 				c.report(i, RuleLiteral, "the number %s stands where it is used; name it once where it is decided, or read it from there", value)
@@ -136,13 +138,13 @@ func (c *check) literals() {
 				continue
 			}
 			for _, kind := range stale {
-				if kind.pattern.MatchString(s) && !strings.Contains(s, layoutDate) {
+				if kind.pattern().MatchString(s) && !strings.Contains(s, layoutDate) {
 					reported[s] = true
 					c.report(i, RuleLiteral, "%q is %s written into the code; it goes stale here, so read it from where it is decided or name it once", s, kind.what)
 					break
 				}
 			}
-			if !reported[s] && counts[s] >= repeated && len(s) >= shortest && letters.MatchString(escapes.ReplaceAllString(s, "")) && !verbsOnly.MatchString(s) {
+			if !reported[s] && counts[s] >= repeated && len(s) >= shortest && letters().MatchString(escapes().ReplaceAllString(s, "")) && !verbsOnly().MatchString(s) {
 				reported[s] = true
 				c.report(i, RuleLiteral, "%q is written %d times in this file; name it once, so a change cannot miss a copy", s, counts[s])
 			}
