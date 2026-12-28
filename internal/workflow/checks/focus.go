@@ -26,9 +26,13 @@ type Focus struct {
 
 func (f Focus) Select(ctx context.Context, req projectcheck.Request) (projectcheck.Selection, error) {
 	if req.Scope == projectcheck.ScopePreviouslyFailed {
-		return f.previouslyFailed(req.Kind), nil
+		return f.previouslyFailed(req), nil
 	}
-	files, unfollowed, err := f.changedGoFiles(ctx)
+	f.Root = filepath.Join(f.Root, filepath.FromSlash(req.Dir))
+	if req.Runner != "" && req.Runner != projectcheck.RunnerGo {
+		return f.nativeTests(ctx, req)
+	}
+	files, unfollowed, err := f.changedGoFiles(ctx, req.Dir != "")
 	if err != nil || unfollowed != "" {
 		return projectcheck.Selection{Fallback: unfollowed}, err
 	}
@@ -45,13 +49,21 @@ func compiled(kind string, files []string) []string {
 	return slices.DeleteFunc(slices.Clone(files), func(file string) bool { return strings.HasSuffix(file, "_test.go") })
 }
 
-func (f Focus) previouslyFailed(kind string) projectcheck.Selection {
-	if kind != projectcheck.KindTest {
+func (f Focus) previouslyFailed(req projectcheck.Request) projectcheck.Selection {
+	if req.Kind != projectcheck.KindTest {
 		return projectcheck.Selection{Fallback: "previously_failed applies to tests"}
 	}
+	native := req.Runner != "" && req.Runner != projectcheck.RunnerGo
 	var packages, names []string
 	if f.Failed != nil {
 		for _, test := range f.Failed() {
+			if path.Clean(test.Dir) != path.Clean(req.Dir) || native != (test.Runner != "") || native && test.Runner != req.Runner {
+				continue
+			}
+			if native {
+				names = append(names, test.Name)
+				continue
+			}
 			top, _, _ := strings.Cut(test.Name, "/")
 			if test.Package == "" || top == "" {
 				continue
@@ -65,11 +77,16 @@ func (f Focus) previouslyFailed(kind string) projectcheck.Selection {
 	}
 	slices.Sort(packages)
 	slices.Sort(names)
+	if native {
+		return failedNative(req.Runner, slices.Compact(names))
+	}
 	return projectcheck.Selection{Packages: slices.Compact(packages), Run: testPattern(slices.Compact(names))}
 }
 
-func (f Focus) changedGoFiles(ctx context.Context) ([]string, string, error) {
-	root := fspath.ResolveLenient(f.Root)
+// changedFiles are the uncommitted files under root, relative to it, and one
+// changed file outside it, if any.
+func changedFiles(ctx context.Context, root string) (files []string, outside string, err error) {
+	root = fspath.ResolveLenient(root)
 	top, err := git.Open(root).Toplevel(ctx)
 	if err != nil {
 		return nil, "", err
@@ -79,19 +96,34 @@ func (f Focus) changedGoFiles(ctx context.Context) ([]string, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if len(dirty) == 0 {
-		return nil, "no file has changed since the last commit", nil
-	}
-	files := make([]string, 0, len(dirty))
+	files = make([]string, 0, len(dirty))
 	for _, changed := range slices.Sorted(maps.Keys(dirty)) {
 		file, err := filepath.Rel(root, filepath.Join(top, filepath.FromSlash(changed)))
 		if err != nil || !filepath.IsLocal(file) {
-			return nil, "changed outside the workspace: " + changed, nil
-		}
-		if !inGoPackage(filepath.ToSlash(file)) || inNestedModule(root, filepath.ToSlash(file)) {
-			return nil, "the code graph cannot follow " + changed, nil
+			outside = changed
+			continue
 		}
 		files = append(files, filepath.ToSlash(file))
+	}
+	return files, outside, nil
+}
+
+const nothingChanged = "no file has changed since the last commit"
+
+func (f Focus) changedGoFiles(ctx context.Context, nested bool) ([]string, string, error) {
+	files, outside, err := changedFiles(ctx, f.Root)
+	switch {
+	case err != nil:
+		return nil, "", err
+	case outside != "" && !nested:
+		return nil, "changed outside the workspace: " + outside, nil
+	case len(files) == 0:
+		return nil, nothingChanged, nil
+	}
+	for _, file := range files {
+		if !inGoPackage(file) || inNestedModule(f.Root, file) {
+			return nil, "the code graph cannot follow " + file, nil
+		}
 	}
 	return files, "", nil
 }
