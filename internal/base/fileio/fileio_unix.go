@@ -98,3 +98,8 @@ func flock(f *os.File, how int) error {
 		}
 	}
 }
+
+// ReadFile reads a file that Replace may be replacing at the same moment.
+func ReadFile(path string) ([]byte, error) {
+	return os.ReadFile(path)
+}

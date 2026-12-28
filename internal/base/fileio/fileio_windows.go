@@ -52,6 +52,16 @@ func Replace(tmp, path string) error {
 	return err
 }
 
+// ReadFile reads a file that Replace may be replacing at the same moment.
+func ReadFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	for attempt := 0; attempt < replaceAttempts && isTransientRenameError(err); attempt++ {
+		windows.SleepEx(uint32(replaceRetryDelay/time.Millisecond), false)
+		data, err = os.ReadFile(path)
+	}
+	return data, err
+}
+
 func moveFileEx(src, dst *uint16, flags uint32) error {
 	return windows.MoveFileEx(src, dst, flags)
 }

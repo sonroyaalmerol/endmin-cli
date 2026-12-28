@@ -67,7 +67,7 @@ func loadManifest(dir string, number uint64) (Manifest, error) {
 }
 
 func currentNumber(dir string) (uint64, error) {
-	current, err := os.ReadFile(filepath.Join(dir, currentName))
+	current, err := fileio.ReadFile(filepath.Join(dir, currentName))
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
