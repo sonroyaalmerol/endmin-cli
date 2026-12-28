@@ -6,15 +6,58 @@ package base
 import (
 	"crypto/rand"
 	"encoding/hex"
+	jsonv1 "encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"regexp"
+	"runtime"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"sync"
 )
+
+var reusedJSONV1Options = jsonv1.DefaultOptionsV1()
+
+func Unmarshal(data []byte, v any) error {
+	return jsonv2.Unmarshal(data, v, reusedJSONV1Options)
+}
+
+func Marshal(v any) ([]byte, error) {
+	return jsonv2.Marshal(v, reusedJSONV1Options)
+}
+
+func BridgeNetwork(addr string) string {
+	if runtime.GOOS == "windows" {
+		return "tcp"
+	}
+	if _, _, err := net.SplitHostPort(addr); err == nil {
+		return "tcp"
+	}
+	return "unix"
+}
+
+func CompareVersions(a, b string) int {
+	aparts, bparts := strings.Split(a, "."), strings.Split(b, ".")
+	for index := range min(len(aparts), len(bparts)) {
+		aPart, aErr := strconv.Atoi(aparts[index])
+		bPart, bErr := strconv.Atoi(bparts[index])
+		if aErr != nil || bErr != nil {
+			return 0
+		}
+		if aPart != bPart {
+			if aPart > bPart {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
+}
 
 func LazyRegexp(expr string) func() *regexp.Regexp {
 	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
