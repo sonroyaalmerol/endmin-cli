@@ -1,4 +1,4 @@
-package process
+package leftovers
 
 import (
 	"bytes"
@@ -11,11 +11,11 @@ import (
 
 const sweepRounds = 5
 
-func KillLeftovers(pid int, marker string) error {
+func KillLeftovers(pid int, marker string, waitExited func(int)) error {
 	if pid <= 0 {
 		return nil
 	}
-	WaitExited(pid)
+	waitExited(pid)
 	err := unix.Kill(-pid, unix.SIGKILL)
 	if errors.Is(err, unix.ESRCH) {
 		err = nil

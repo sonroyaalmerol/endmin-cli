@@ -1,6 +1,7 @@
 //go:build !unix && !windows
 
-package process
+// Package tree kills a process together with what it started.
+package tree
 
 import (
 	"errors"

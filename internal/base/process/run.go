@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process/leftovers"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base/process/tree"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
 )
 
@@ -24,6 +27,29 @@ const (
 	ErrEmptyArg = "procexec: the argv is empty"
 	pathName    = "PATH"
 )
+
+type (
+	ProcTree = tree.ProcTree
+	Watch    = memory.Watch
+)
+
+func Mark(env []string) ([]string, string) { return leftovers.Mark(env) }
+
+func KillLeftovers(pid int, marker string) error {
+	return leftovers.KillLeftovers(pid, marker, WaitExited)
+}
+
+func KillMarked(marker string) error { return leftovers.KillMarked(marker) }
+
+func WatchMemory(pid int, kill func() error) *Watch { return memory.WatchMemory(pid, kill) }
+
+func PrepareCmd(cmd *exec.Cmd) { tree.PrepareCmd(cmd) }
+
+func AttachProcTree(proc *os.Process) (*ProcTree, error) { return tree.AttachProcTree(proc) }
+
+func KillPIDGroup(pid int) error { return tree.KillPIDGroup(pid) }
+
+func Alive(pid int) bool { return tree.Alive(pid) }
 
 type RunResult struct {
 	Stdout     string `json:"stdout,omitempty"`

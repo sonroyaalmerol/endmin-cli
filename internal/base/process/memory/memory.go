@@ -1,4 +1,5 @@
-package process
+// Package memory keeps commands and their build jobs within the memory that is left.
+package memory
 
 import (
 	"fmt"
@@ -126,9 +127,9 @@ func (g *memoryGuard) check() bool {
 	return true
 }
 
-// buildJobs is env with build tools told to run no more jobs at once than the
+// BuildJobs is env with build tools told to run no more jobs at once than the
 // memory allows. What env already says about it stays.
-func buildJobs(env []string) []string {
+func BuildJobs(env []string) []string {
 	_, total, ok := memoryRoom()
 	if !ok || total >= roomyMemory {
 		return env
