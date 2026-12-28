@@ -11,6 +11,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars/powershell"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell/cmdrules"
 )
 
 // psReader walks the tree of a PowerShell script.
@@ -313,7 +314,7 @@ func readsPowerShell(call Call) error {
 		case slices.Contains(psReadVerbs, verb) || slices.Contains(psExtra, name):
 			return nil
 		}
-		return fmt.Errorf("%s is not a read-only cmdlet%s", name, propose)
+		return fmt.Errorf("%s is not a read-only cmdlet%s", name, cmdrules.Propose)
 	}
 	return checkWindowsProgram(call)
 }
@@ -338,10 +339,10 @@ func webRequestRule(args []string) error {
 				value = strings.ToLower(args[i+1])
 			}
 			if value != "get" && value != "head" {
-				return fmt.Errorf("-Method %s would change something%s", value, propose)
+				return fmt.Errorf("-Method %s would change something%s", value, cmdrules.Propose)
 			}
 		case "-body", "-infile", "-outfile", "-form", "-sessionvariable", "-b", "-o", "-out", "-in":
-			return fmt.Errorf("%s sends data or writes a file%s", arg, propose)
+			return fmt.Errorf("%s sends data or writes a file%s", arg, cmdrules.Propose)
 		}
 	}
 	return nil
@@ -349,10 +350,10 @@ func webRequestRule(args []string) error {
 
 // windowsPrograms are Windows programs and the arguments that keep them
 // read-only.
-var windowsPrograms = map[string]rule{
-	"hostname": noArgs, "whoami": anyArgs, "systeminfo": anyArgs, "tasklist": anyArgs, "netstat": anyArgs,
-	"nslookup": anyArgs, "tracert": anyArgs, "pathping": anyArgs, "getmac": anyArgs, "driverquery": anyArgs, "quser": anyArgs,
-	"ver": noArgs, "where": anyArgs, "findstr": anyArgs, "more": anyArgs, "sort": anyArgs,
+var windowsPrograms = map[string]cmdrules.Rule{
+	"hostname": cmdrules.NoArgs, "whoami": cmdrules.AnyArgs, "systeminfo": cmdrules.AnyArgs, "tasklist": cmdrules.AnyArgs, "netstat": cmdrules.AnyArgs,
+	"nslookup": cmdrules.AnyArgs, "tracert": cmdrules.AnyArgs, "pathping": cmdrules.AnyArgs, "getmac": cmdrules.AnyArgs, "driverquery": cmdrules.AnyArgs, "quser": cmdrules.AnyArgs,
+	"ver": cmdrules.NoArgs, "where": cmdrules.AnyArgs, "findstr": cmdrules.AnyArgs, "more": cmdrules.AnyArgs, "sort": cmdrules.AnyArgs,
 	"ping":     windowsRequire("-n", "/n"),
 	"ipconfig": windowsOnly("/all", "/displaydns", "-all", "-displaydns"),
 	"route":    windowsFirst("print"),
@@ -379,10 +380,10 @@ func checkWindowsProgram(call Call) error {
 	if _, ok := rules[call.Name]; ok && !slices.Contains([]string{"sort", "where", "hostname", "ping", "netstat"}, call.Name) {
 		return readsProgram(call)
 	}
-	return fmt.Errorf("%s is not a command known to be read-only%s", call.Name, propose)
+	return fmt.Errorf("%s is not a command known to be read-only%s", call.Name, cmdrules.Propose)
 }
 
-func windowsRequire(flags ...string) rule {
+func windowsRequire(flags ...string) cmdrules.Rule {
 	return func(args []string) error {
 		for _, arg := range args {
 			if slices.Contains(flags, strings.ToLower(arg)) {
@@ -393,7 +394,7 @@ func windowsRequire(flags ...string) rule {
 	}
 }
 
-func windowsOnly(allowed ...string) rule {
+func windowsOnly(allowed ...string) cmdrules.Rule {
 	return func(args []string) error {
 		for _, arg := range args {
 			if !slices.Contains(allowed, strings.ToLower(arg)) {
@@ -404,7 +405,7 @@ func windowsOnly(allowed ...string) rule {
 	}
 }
 
-func windowsFirst(allowed ...string) rule {
+func windowsFirst(allowed ...string) cmdrules.Rule {
 	return func(args []string) error {
 		if len(args) == 0 {
 			return fmt.Errorf("name one of %s", strings.Join(allowed, ", "))
@@ -421,7 +422,7 @@ func windowsFirst(allowed ...string) rule {
 	}
 }
 
-func windowsNoSwitches(refused ...string) rule {
+func windowsNoSwitches(refused ...string) cmdrules.Rule {
 	return func(args []string) error {
 		for _, arg := range args {
 			name, _, _ := strings.Cut(strings.ToLower(arg), ":")

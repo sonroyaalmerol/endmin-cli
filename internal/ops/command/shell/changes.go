@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell/cmdrules"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
 
@@ -248,15 +249,15 @@ func sends(c Call) string {
 	const why = "sends data to another system"
 	switch c.Name {
 	case "curl":
-		for _, option := range curlOptions(c.words()) {
+		for _, option := range cmdrules.CurlOptions(c.words()) {
 			switch {
-			case option.name == "-X" || option.name == "--request":
-				if m := strings.ToUpper(option.value); m != "GET" && m != "HEAD" {
+			case option.Name == "-X" || option.Name == "--request":
+				if m := strings.ToUpper(option.Value); m != "GET" && m != "HEAD" {
 					return why
 				}
-			case slices.Contains([]string{"-d", "-F", "-T", "-Q", "-K"}, option.name):
+			case slices.Contains([]string{"-d", "-F", "-T", "-Q", "-K"}, option.Name):
 				return why
-			case strings.HasPrefix(option.name, "--data") || strings.HasPrefix(option.name, "--form") || option.name == "--json" || option.name == "--upload-file" || option.name == "--config":
+			case strings.HasPrefix(option.Name, "--data") || strings.HasPrefix(option.Name, "--form") || option.Name == "--json" || option.Name == "--upload-file" || option.Name == "--config":
 				return why
 			}
 		}

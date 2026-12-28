@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell/cmdrules"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
 )
 
@@ -256,7 +257,7 @@ func (c Call) has(flags ...string) bool {
 var optionValues = []string{"-n", "--namespace", "--context", "--kube-context", "--kubeconfig", "--cluster", "--user", "-o", "--output", "--server", "--profile", "--region", "--project", "-H", "--host", "-C", "--repo", "-R", "-f", "--file", "-p", "--project-name", "--argocd-context", "-chdir", "--cwd", "--prefix", "--dir", "-l", "--selector"}
 
 // plain are the arguments that are no options.
-func (c Call) plain() []string { return positionals(c.words(), optionValues...) }
+func (c Call) plain() []string { return cmdrules.Positionals(c.words(), optionValues...) }
 
 // sub says whether the subcommand is one of names.
 func (c Call) sub(names ...string) bool {
