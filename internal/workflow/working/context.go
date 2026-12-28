@@ -11,6 +11,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -26,6 +27,8 @@ const (
 )
 
 var (
+	blockedHeadings = []string{"Remaining risks", "Deviations", "Risks", "Open questions"}
+
 	entryStart = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s+`)
 	noteStart  = regexp.MustCompile(`^- \(([^,()]*)(?:, attempt (\d+), ([^,()]+))?\) `)
 )
@@ -68,6 +71,51 @@ func (c Correction) item() string {
 		return c.Text
 	}
 	return "(" + strings.Join(tags, ", ") + ") " + c.Text
+}
+
+type Finding struct {
+	Format string
+	Value  string
+}
+
+func Budget(full int, remainingTokens int64) int {
+	const payloadBytesPerFreeToken = 1
+	if remainingTokens > 0 && remainingTokens < int64(full)/payloadBytesPerFreeToken {
+		return max(full/2, int(remainingTokens)*payloadBytesPerFreeToken)
+	}
+	return full
+}
+
+func Blockers(recovery string) []string {
+	for _, heading := range blockedHeadings {
+		body, _ := spec.Section(recovery, heading)
+		if entries := Entries(body); len(entries) > 0 {
+			return entries
+		}
+	}
+	return Entries(recovery)
+}
+
+func Pending(steps []string, approved func(step int) bool) []string {
+	var pending []string
+	for i, step := range steps {
+		if approved(i + 1) {
+			continue
+		}
+		title := strings.TrimLeft(base.FirstLine(strings.TrimSpace(step)), "#-*+ ")
+		pending = append(pending, fmt.Sprintf("step %d of %d: %s", i+1, len(steps), title))
+	}
+	return pending
+}
+
+func Unresolved(reviewPending string, findings ...Finding) []string {
+	items := Entries(reviewPending)
+	for _, finding := range findings {
+		if finding.Value != "" {
+			items = append(items, fmt.Sprintf(finding.Format, finding.Value))
+		}
+	}
+	return items
 }
 
 func Allocate(sections []Section, budget int, priorities ...string) {

@@ -5,57 +5,37 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/maphash"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fileio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/progress"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/migrate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/tier1"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/working"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/legacyimport"
 )
 
 const (
 	runIDChars      = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 	legacyStoreName = "workflow-store.db"
 	locksDirName    = "workflow-locks"
-
-	legacyFiles   = "files"
-	metricsBucket = "metrics"
-	historyBucket = "metrics_history"
-	historyFilled = "~filled"
-	keptPrefix    = "legacy/"
-	modeBytes     = 4
-	valueHeader   = 12
-
-	insertState = `INSERT OR REPLACE INTO kv_state (bucket, key, value, updated_at) VALUES (?, ?, ?, unixepoch())`
-	countStored = `SELECT (SELECT COUNT(*) FROM vfs_files)
-		+ (SELECT COUNT(*) FROM kv_state WHERE bucket = ? OR bucket >= 'legacy/' AND bucket < 'legacy0')`
 )
-
-var retiredBuckets = []string{"kvec", "kchunk", "kedge", "kentity"}
 
 var ErrStoreNotMigrated = errors.New("workflow: the store of an older version is not migrated yet")
 
@@ -687,256 +667,7 @@ const (
 	TouchedNote   = "touched.txt"
 	EvidenceDir   = "evidence"
 	EvidenceCheck = "check"
-
-	workingObjectiveBytes    = 500
-	workingCorrectionBytes   = 1600
-	workingDecisionBytes     = 600
-	workingBlockedBytes      = 500
-	workingPendingBytes      = 700
-	workingChangedBytes      = 400
-	workingVerificationBytes = 500
-	workingUnresolvedBytes   = 800
-	workingRecordBytes       = 900
 )
-
-var (
-	blockedHeadings  = []string{"Remaining risks", "Deviations", "Risks", "Open questions"}
-	evidenceDetailRe = regexp.MustCompile(`^- (?:checks|counts|scope|new|unknown|fail|error|flaky)\b`)
-)
-
-func (s Store) WorkingContext(id string, input working.Input) (string, error) {
-	st, err := s.ReadState(id)
-	if err != nil {
-		return "", err
-	}
-	if !ValidStage(st.Stage) {
-		return "", fmt.Errorf("invalid stage %d", st.Stage)
-	}
-	sections, err := s.workingSections(id, st.Stage, st, input)
-	if err != nil {
-		return "", err
-	}
-	allocateContext(sections, st.Stage, input.RemainingTokens)
-	return working.Render(id, Stages[st.Stage].Label, sections), nil
-}
-
-func (s Store) kickoffContext(id string, stage int, input working.Input) (string, error) {
-	st, err := s.ReadState(id)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	sections, err := s.workingSections(id, stage, st, input)
-	if err != nil {
-		return "", err
-	}
-	sections = slices.DeleteFunc(sections, func(section working.Section) bool { return section.InKickoff })
-	allocateContext(sections, stage, 0)
-	return working.Render(id, Stages[stage].Label, sections), nil
-}
-
-func allocateContext(sections []working.Section, stage int, remaining int64) {
-	priorities := []string{WorkingCorrections, WorkingObjective}
-	switch stage {
-	case StageExecute:
-		priorities = append(priorities, WorkingUnresolved, WorkingVerification, WorkingPending)
-	case StagePlan:
-		priorities = append(priorities, WorkingDecisions, WorkingRedo)
-	default:
-		priorities = append(priorities, WorkingBlocked, WorkingRedo)
-	}
-	const payloadBytesPerFreeToken = 1
-	budget := ReadMorePartBytes * 2 / 3
-	if remaining > 0 && remaining < int64(budget)/payloadBytesPerFreeToken {
-		budget = max(budget/2, int(remaining)*payloadBytesPerFreeToken)
-	}
-	working.Allocate(sections, budget, priorities...)
-}
-
-func (s Store) workingSections(id string, stage int, st State, input working.Input) ([]working.Section, error) {
-	run := s.RunDir(id)
-	taskPath, overridesPath := filepath.Join(run, TaskNote), filepath.Join(run, OverridesNote)
-	redoPath, recoveryPath := filepath.Join(run, RedoNote(stage)), filepath.Join(run, recoveryNote(st.Recoveries))
-	touchedPath := filepath.Join(run, TouchedNote)
-	designPath, planPath := s.ArtifactPath(id, StageDesign), s.ArtifactPath(id, StagePlan)
-	records := map[string]string{taskPath: "", overridesPath: "", redoPath: "", touchedPath: ""}
-	if stage <= StageDesign && st.Recoveries > 0 {
-		records[recoveryPath] = ""
-	}
-	if stage > StageDesign && !st.Fast {
-		stands, err := s.designStands(id, st)
-		if err != nil {
-			return nil, err
-		}
-		if stands {
-			records[designPath] = ""
-		}
-	}
-	if stage == StageExecute {
-		records[planPath] = ""
-	}
-	for path := range records {
-		data, err := s.ReadFile(path)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		records[path] = string(data)
-	}
-	checks, checkPath, err := s.latestChecks(id, input.CheckSummary)
-	if err != nil {
-		return nil, err
-	}
-	paths, err := s.workingRecords(id, stage)
-	if err != nil {
-		return nil, err
-	}
-	decisions, _ := spec.Section(records[designPath], "Decisions")
-	var objective []string
-	if task := strings.TrimSpace(records[taskPath]); task != "" {
-		objective = []string{task}
-	}
-	st.AdoptPlan(PlanDigestOf(records[planPath]))
-	steps := spec.Steps(records[planPath])
-	pending := pendingSteps(steps, st)
-	return []working.Section{
-		{Title: WorkingObjective, Items: objective, Source: taskPath, Limit: workingObjectiveBytes, InKickoff: true},
-		{Title: WorkingCorrections, Items: working.Corrections(records[overridesPath], input.Steered), Limit: workingCorrectionBytes, LatestFirst: true, InKickoff: true},
-		{Title: WorkingRedo, Items: working.Entries(records[redoPath]), Source: redoPath, Limit: workingBlockedBytes, LatestFirst: true, InKickoff: true},
-		{Title: WorkingBlocked, Items: blockers(records[recoveryPath]), Source: recoveryPath, Limit: workingBlockedBytes, InKickoff: true},
-		{Title: WorkingDecisions, Items: working.Entries(decisions), Source: designPath, Limit: workingDecisionBytes, InKickoff: stage == StagePlan},
-		{Title: WorkingPending, Items: pending, Source: planPath, Limit: workingPendingBytes, InKickoff: len(pending) == len(steps)},
-		{Title: WorkingChanged, Items: strings.FieldsFunc(records[touchedPath], func(r rune) bool { return r == '\n' }), Limit: workingChangedBytes},
-		{Title: WorkingVerification, Items: checks, Source: checkPath, Limit: workingVerificationBytes},
-		{Title: WorkingUnresolved, Items: unresolved(st), Limit: workingUnresolvedBytes},
-		{Title: WorkingRecords, Items: paths, Limit: workingRecordBytes, InKickoff: true},
-	}, nil
-}
-
-func (s Store) designStands(id string, st State) (bool, error) {
-	design, err := s.Stat(s.ArtifactPath(id, StageDesign))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	run := s.RunDir(id)
-	for _, path := range []string{
-		s.ArtifactPath(id, StageResearch),
-		filepath.Join(run, RedoNote(StageResearch)),
-		filepath.Join(run, RedoNote(StageDesign)),
-		filepath.Join(run, recoveryNote(st.Recoveries)),
-	} {
-		later, err := s.Stat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		if later.ModTime().After(design.ModTime()) {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-func (s Store) latestChecks(id string, summarize func([]byte) []string) ([]string, string, error) {
-	dir := filepath.Join(s.RunDir(id), EvidenceDir)
-	entries, err := s.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, "", nil
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	latest, seq := "", 0
-	for _, entry := range entries {
-		prefix, suffix, _ := strings.Cut(entry.Name(), "-")
-		structured := suffix == EvidenceCheck+".json" && summarize != nil
-		if !structured && suffix != EvidenceCheck+".md" {
-			continue
-		}
-		if n, err := strconv.Atoi(prefix); err == nil && (n > seq || n == seq && structured) {
-			latest, seq = entry.Name(), n
-		}
-	}
-	if latest == "" {
-		return nil, "", nil
-	}
-	path := filepath.Join(dir, latest)
-	data, err := s.ReadFile(path)
-	if err != nil {
-		return nil, "", err
-	}
-	if filepath.Ext(latest) == ".json" {
-		return summarize(data), path, nil
-	}
-	title, details, _ := strings.Cut(string(data), "\n")
-	items := []string{strings.TrimPrefix(title, "# ")}
-	for line := range strings.SplitSeq(details, "\n") {
-		if evidenceDetailRe.MatchString(line) {
-			items = append(items, strings.TrimPrefix(line, "- "))
-		}
-	}
-	return items, path, nil
-}
-
-func (s Store) workingRecords(id string, stage int) ([]string, error) {
-	paths := []string{s.ContractPath(stage)}
-	if stage > StageResearch {
-		paths = append(paths, s.ArtifactPath(id, stage-1))
-	}
-	notes, err := s.stageNotes(id)
-	if err != nil {
-		return nil, err
-	}
-	for _, note := range notes {
-		name := filepath.Base(note)
-		if name == ReturnedNote || name == FastStopNote || name == EarlierRunNote && stage == StageResearch {
-			paths = append(paths, note)
-		}
-	}
-	return paths, nil
-}
-
-func blockers(recovery string) []string {
-	for _, heading := range blockedHeadings {
-		body, _ := spec.Section(recovery, heading)
-		if entries := working.Entries(body); len(entries) > 0 {
-			return entries
-		}
-	}
-	return working.Entries(recovery)
-}
-
-func pendingSteps(steps []string, st State) []string {
-	var pending []string
-	for i, step := range steps {
-		if st.PlanStepApproved(i + 1) {
-			continue
-		}
-		title := strings.TrimLeft(base.FirstLine(strings.TrimSpace(step)), "#-*+ ")
-		pending = append(pending, fmt.Sprintf("step %d of %d: %s", i+1, len(steps), title))
-	}
-	return pending
-}
-
-func unresolved(st State) []string {
-	items := working.Entries(st.PassReviewPending)
-	if len(st.PassReviewFiles) > 0 {
-		items = append(items, fmt.Sprintf(WorkingUnapprovedFmt, strings.Join(st.PassReviewFiles, ", ")))
-	}
-	if st.PassReviewMissed != "" {
-		items = append(items, fmt.Sprintf(WorkingUnreviewedFmt, st.PassReviewMissed))
-	}
-	if st.Stalled != "" {
-		items = append(items, fmt.Sprintf(WorkingStalledFmt, st.Stalled))
-	}
-	if st.RefineStalled != "" {
-		items = append(items, fmt.Sprintf(WorkingRefineFmt, st.RefineStalled))
-	}
-	return items
-}
 
 func (s Store) Artifacts() *artifact.Store {
 	if s.handle == nil {
@@ -1038,228 +769,27 @@ func (h *storeHandle) importLegacy(agentDir string) error {
 	}); err != nil {
 		return err
 	}
-	stored := &storeImport{files: h.engine.Artifacts.Writer(), seed: maphash.MakeSeed()}
-	_, err := migrate.WorkflowStoreDB(tier1.RootContext{}, h.engine.DB, filepath.Join(agentDir, legacyStoreName), migrate.Destination[migrate.Entry]{
-		Write: stored.write,
-		Count: stored.count,
-	})
+	writer := h.engine.Artifacts.Writer()
+	_, err := migrate.WorkflowStoreDB(tier1.RootContext{}, h.engine.DB, filepath.Join(agentDir, legacyStoreName), legacyimport.Destination(legacyimport.Workspace{
+		BriefBucket: briefBucket,
+		PutFile: func(tx *sql.Tx, key string, data []byte, perm fs.FileMode, mtime time.Time) error {
+			return putFile(tx, writer, key, vfsFile{data: data, perm: perm, mtime: mtime})
+		},
+		IsHandoff: func(key string) bool {
+			_, handoff := handoffURI(key)
+			return handoff
+		},
+		MetricKey: metricKey,
+		QueueMetric: func(tx *sql.Tx, runID string, at time.Time, line []byte) error {
+			_, err := queueMetric(tx, runID, at, line)
+			return err
+		},
+		CountMetrics: countedMetrics,
+	}))
 	return err
 }
 
 func countedMetrics(tx *sql.Tx) (count int, err error) {
 	err = tx.QueryRowContext(tier1.RootContext{}, countMetrics).Scan(&count)
 	return count, err
-}
-
-type storeImport struct {
-	files *artifact.Writer
-	seed  maphash.Seed
-
-	tx        *sql.Tx
-	inMetrics map[uint64]int
-	discarded int
-	handoffs  []migrate.Entry
-}
-
-func (i *storeImport) join(tx *sql.Tx) {
-	if i.tx != tx {
-		i.tx, i.inMetrics, i.discarded, i.handoffs = tx, map[uint64]int{}, 0, nil
-	}
-}
-
-func (i *storeImport) putLegacy(tx *sql.Tx, entry migrate.Entry) error {
-	return putFile(tx, i.files, entry.Key, vfsFile{
-		data:  entry.Value[valueHeader:],
-		perm:  fs.FileMode(binary.BigEndian.Uint32(entry.Value)),
-		mtime: time.Unix(0, int64(binary.BigEndian.Uint64(entry.Value[modeBytes:valueHeader]))),
-	})
-}
-
-func (i *storeImport) write(tx *sql.Tx, entry migrate.Entry) error {
-	i.join(tx)
-	switch {
-	case entry.Bucket == legacyFiles && len(entry.Value) >= valueHeader:
-		if _, handoff := handoffURI(entry.Key); handoff {
-			i.handoffs = append(i.handoffs, entry)
-			return nil
-		}
-		return i.putLegacy(tx, entry)
-	case entry.Bucket == metricsBucket:
-		runID, _, _ := strings.Cut(entry.Key, "/")
-		i.inMetrics[maphash.Bytes(i.seed, entry.Value)]++
-		return i.addMetric(tx, entry.Value, runID)
-	case entry.Bucket == historyBucket:
-		sum := maphash.Bytes(i.seed, entry.Value)
-		if entry.Key == historyFilled || i.inMetrics[sum] > 0 {
-			i.inMetrics[sum]--
-			i.discarded++
-			return nil
-		}
-		return i.addMetric(tx, entry.Value, "")
-	case slices.Contains(retiredBuckets, entry.Bucket):
-		i.discarded++
-		return nil
-	}
-	bucket := entry.Bucket
-	if bucket != briefBucket {
-		bucket = keptPrefix + bucket
-	}
-	_, err := tx.ExecContext(tier1.RootContext{}, insertState, bucket, entry.Key, entry.Value)
-	return err
-}
-
-func (i *storeImport) addMetric(tx *sql.Tx, line []byte, runID string) error {
-	stream, at := metricKey(line)
-	if at.IsZero() {
-		i.discarded++
-		return nil
-	}
-	if runID != "" && stream != runID {
-		var envelope metrics.Envelope
-		if err := json.Unmarshal(line, &envelope); err != nil {
-			return err
-		}
-		envelope.Scope.RunID = runID
-		var err error
-		if line, err = json.Marshal(envelope); err != nil {
-			return err
-		}
-	}
-	if runID != "" {
-		stream = runID
-	}
-	_, err := queueMetric(tx, stream, at, line)
-	return err
-}
-
-func (i *storeImport) count(tx *sql.Tx) (int, error) {
-	i.join(tx)
-	for _, entry := range i.handoffs {
-		if err := i.putLegacy(tx, entry); err != nil {
-			return 0, err
-		}
-	}
-	i.handoffs = nil
-	logged, err := countedMetrics(tx)
-	if err != nil {
-		return 0, err
-	}
-	var stored int
-	err = tx.QueryRowContext(tier1.RootContext{}, countStored, briefBucket).Scan(&stored)
-	return stored + logged + i.discarded, err
-}
-
-var ErrVFSOutside = errors.New("vfs: path outside the virtual root")
-
-func canonicalRoot(prefix string) (string, error) {
-	abs, err := filepath.Abs(prefix)
-	if err != nil {
-		return "", err
-	}
-	abs = filepath.Clean(abs)
-	current := abs
-	var rest []string
-	for {
-		resolved, err := filepath.EvalSymlinks(current)
-		if err == nil {
-			if len(rest) == 0 {
-				return resolved, nil
-			}
-			slices.Reverse(rest)
-			return filepath.Join(append([]string{resolved}, rest...)...), nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return abs, nil
-		}
-		rest = append(rest, filepath.Base(current))
-		current = parent
-	}
-}
-
-func (f *VFS) Contains(abs string) bool {
-	_, ok := f.Rel(abs)
-	return ok
-}
-
-func (f *VFS) Rel(abs string) (string, bool) {
-	if !filepath.IsAbs(abs) {
-		return "", false
-	}
-	cleaned := filepath.Clean(abs)
-	for _, root := range f.roots {
-		if rel, ok := relativeTo(root, cleaned); ok {
-			return rel, true
-		}
-	}
-	if runtime.GOOS != "windows" {
-		return "", false
-	}
-	resolved := fspath.ResolveLenient(cleaned)
-	for _, root := range f.roots {
-		resolvedRoot := filepath.Clean(fspath.ResolveLenient(root))
-		if !fspath.Within(resolvedRoot, resolved) {
-			continue
-		}
-		if rel, ok := relFromPrefix(resolvedRoot, resolved); ok {
-			return rel, true
-		}
-	}
-	return "", false
-}
-
-func relFromPrefix(root, path string) (string, bool) {
-	rootParts := strings.Split(strings.TrimRight(filepath.Clean(root), `/\`), string(filepath.Separator))
-	pathParts := strings.Split(strings.TrimRight(filepath.Clean(path), `/\`), string(filepath.Separator))
-	if len(pathParts) < len(rootParts) {
-		return "", false
-	}
-	for i := range rootParts {
-		if !strings.EqualFold(pathParts[i], rootParts[i]) {
-			return "", false
-		}
-	}
-	return strings.Join(pathParts[len(rootParts):], "/"), true
-}
-
-func relativeTo(root, path string) (string, bool) {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return "", false
-	}
-	rel = filepath.ToSlash(rel)
-	switch {
-	case rel == ".":
-		return "", true
-	case rel == "..", strings.HasPrefix(rel, "../"):
-		return "", false
-	}
-	return rel, true
-}
-
-func (f *VFS) key(name string) (string, error) {
-	if filepath.IsAbs(name) {
-		rel, ok := f.Rel(name)
-		if !ok {
-			return "", ErrVFSOutside
-		}
-		return rel, nil
-	}
-	if !fs.ValidPath(name) {
-		return "", fs.ErrInvalid
-	}
-	if name == "." {
-		return "", nil
-	}
-	return name, nil
-}
-
-func joinKey(dir, name string) string {
-	if dir == "" {
-		return name
-	}
-	return dir + "/" + name
 }

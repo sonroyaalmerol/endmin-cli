@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/artifact"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/segment"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/legacyimport"
 )
 
 var recordedAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -74,18 +75,18 @@ func legacyAgentDirFor(t *testing.T, project string) string {
 	dir := t.TempDir()
 	put := func(bucket, key string, value []byte) []byte { return kvRecord(1, bucket, key, value) }
 	log := bytes.Join([][]byte{
-		put(legacyFiles, "runs/"+keptRun+"/state.json", legacyFile(`{"sessionId":"old"}`)),
-		put(legacyFiles, "runs/"+keptRun+"/01_research/output/research.md", legacyFile("# Findings\n")),
-		put(legacyFiles, "runs/"+keptRun+"/"+cwdFile, legacyFile(project)),
+		put(legacyimport.FilesBucket, "runs/"+keptRun+"/state.json", legacyFile(`{"sessionId":"old"}`)),
+		put(legacyimport.FilesBucket, "runs/"+keptRun+"/01_research/output/research.md", legacyFile("# Findings\n")),
+		put(legacyimport.FilesBucket, "runs/"+keptRun+"/"+cwdFile, legacyFile(project)),
 		put(briefBucket, "workers/discover.md", []byte("sum")),
 		put("kedge", "old", []byte("knowledge")),
-		put(metricsBucket, keptRun+"/0", envelope(t, 0, keptRun)),
-		put(metricsBucket, keptRun+"/1", envelope(t, 1, keptRun)),
-		put(historyBucket, "0", envelope(t, 0, keptRun)),
-		put(historyBucket, "1", envelope(t, 1, keptRun)),
-		put(historyBucket, "2", envelope(t, 2, "run-gone01")),
-		put(historyBucket, "3", envelope(t, 3, "")),
-		put(historyBucket, historyFilled, []byte("1")),
+		put(legacyimport.MetricsBucket, keptRun+"/0", envelope(t, 0, keptRun)),
+		put(legacyimport.MetricsBucket, keptRun+"/1", envelope(t, 1, keptRun)),
+		put(legacyimport.HistoryBucket, "0", envelope(t, 0, keptRun)),
+		put(legacyimport.HistoryBucket, "1", envelope(t, 1, keptRun)),
+		put(legacyimport.HistoryBucket, "2", envelope(t, 2, "run-gone01")),
+		put(legacyimport.HistoryBucket, "3", envelope(t, 3, "")),
+		put(legacyimport.HistoryBucket, legacyimport.HistoryFilled, []byte("1")),
 		kvRecord(3, "", "", nil),
 	}, nil)
 	if err := os.WriteFile(filepath.Join(dir, legacyStoreName), log, 0o600); err != nil {

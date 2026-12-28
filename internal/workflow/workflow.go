@@ -1,3 +1,11 @@
+// Package workflow is the runtime of staged runs: the run store and its virtual files,
+// the stage table and project checks. Around it:
+//
+//   - codegraph is the code graph: declarations and call edges of a workspace
+//   - adapter is the contract between the host and a workflow type
+//   - types has the workflow types, coding and ops
+//   - stages has the stages a type can put together
+//   - tools has the tools any type can offer
 package workflow
 
 import (
@@ -10,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing/fstest"
 
@@ -558,4 +567,218 @@ func NextStep(tool string, stage int, allowed []string) string {
 		return NextResearchHandoff
 	}
 	return NextResearchHandoff
+}
+
+const (
+	workingObjectiveBytes    = 500
+	workingCorrectionBytes   = 1600
+	workingDecisionBytes     = 600
+	workingBlockedBytes      = 500
+	workingPendingBytes      = 700
+	workingChangedBytes      = 400
+	workingVerificationBytes = 500
+	workingUnresolvedBytes   = 800
+	workingRecordBytes       = 900
+	workingBudgetBytes       = ReadMorePartBytes * 2 / 3
+)
+
+var evidenceDetailRe = regexp.MustCompile(`^- (?:checks|counts|scope|new|unknown|fail|error|flaky)\b`)
+
+func (s Store) WorkingContext(id string, input working.Input) (string, error) {
+	st, err := s.ReadState(id)
+	if err != nil {
+		return "", err
+	}
+	if !ValidStage(st.Stage) {
+		return "", fmt.Errorf("invalid stage %d", st.Stage)
+	}
+	sections, err := s.workingSections(id, st.Stage, st, input)
+	if err != nil {
+		return "", err
+	}
+	allocateContext(sections, st.Stage, input.RemainingTokens)
+	return working.Render(id, Stages[st.Stage].Label, sections), nil
+}
+
+func (s Store) kickoffContext(id string, stage int, input working.Input) (string, error) {
+	st, err := s.ReadState(id)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	sections, err := s.workingSections(id, stage, st, input)
+	if err != nil {
+		return "", err
+	}
+	sections = slices.DeleteFunc(sections, func(section working.Section) bool { return section.InKickoff })
+	allocateContext(sections, stage, 0)
+	return working.Render(id, Stages[stage].Label, sections), nil
+}
+
+func allocateContext(sections []working.Section, stage int, remaining int64) {
+	priorities := []string{WorkingCorrections, WorkingObjective}
+	switch stage {
+	case StageExecute:
+		priorities = append(priorities, WorkingUnresolved, WorkingVerification, WorkingPending)
+	case StagePlan:
+		priorities = append(priorities, WorkingDecisions, WorkingRedo)
+	default:
+		priorities = append(priorities, WorkingBlocked, WorkingRedo)
+	}
+	working.Allocate(sections, working.Budget(workingBudgetBytes, remaining), priorities...)
+}
+
+func (s Store) workingSections(id string, stage int, st State, input working.Input) ([]working.Section, error) {
+	run := s.RunDir(id)
+	taskPath, overridesPath := filepath.Join(run, TaskNote), filepath.Join(run, OverridesNote)
+	redoPath, recoveryPath := filepath.Join(run, RedoNote(stage)), filepath.Join(run, recoveryNote(st.Recoveries))
+	touchedPath := filepath.Join(run, TouchedNote)
+	designPath, planPath := s.ArtifactPath(id, StageDesign), s.ArtifactPath(id, StagePlan)
+	records := map[string]string{taskPath: "", overridesPath: "", redoPath: "", touchedPath: ""}
+	if stage <= StageDesign && st.Recoveries > 0 {
+		records[recoveryPath] = ""
+	}
+	if stage > StageDesign && !st.Fast {
+		stands, err := s.designStands(id, st)
+		if err != nil {
+			return nil, err
+		}
+		if stands {
+			records[designPath] = ""
+		}
+	}
+	if stage == StageExecute {
+		records[planPath] = ""
+	}
+	for path := range records {
+		data, err := s.ReadFile(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		records[path] = string(data)
+	}
+	checks, checkPath, err := s.latestChecks(id, input.CheckSummary)
+	if err != nil {
+		return nil, err
+	}
+	paths, err := s.workingRecords(id, stage)
+	if err != nil {
+		return nil, err
+	}
+	decisions, _ := spec.Section(records[designPath], "Decisions")
+	var objective []string
+	if task := strings.TrimSpace(records[taskPath]); task != "" {
+		objective = []string{task}
+	}
+	st.AdoptPlan(PlanDigestOf(records[planPath]))
+	steps := spec.Steps(records[planPath])
+	pending := working.Pending(steps, st.PlanStepApproved)
+	return []working.Section{
+		{Title: WorkingObjective, Items: objective, Source: taskPath, Limit: workingObjectiveBytes, InKickoff: true},
+		{Title: WorkingCorrections, Items: working.Corrections(records[overridesPath], input.Steered), Limit: workingCorrectionBytes, LatestFirst: true, InKickoff: true},
+		{Title: WorkingRedo, Items: working.Entries(records[redoPath]), Source: redoPath, Limit: workingBlockedBytes, LatestFirst: true, InKickoff: true},
+		{Title: WorkingBlocked, Items: working.Blockers(records[recoveryPath]), Source: recoveryPath, Limit: workingBlockedBytes, InKickoff: true},
+		{Title: WorkingDecisions, Items: working.Entries(decisions), Source: designPath, Limit: workingDecisionBytes, InKickoff: stage == StagePlan},
+		{Title: WorkingPending, Items: pending, Source: planPath, Limit: workingPendingBytes, InKickoff: len(pending) == len(steps)},
+		{Title: WorkingChanged, Items: strings.FieldsFunc(records[touchedPath], func(r rune) bool { return r == '\n' }), Limit: workingChangedBytes},
+		{Title: WorkingVerification, Items: checks, Source: checkPath, Limit: workingVerificationBytes},
+		{Title: WorkingUnresolved, Items: unresolved(st), Limit: workingUnresolvedBytes},
+		{Title: WorkingRecords, Items: paths, Limit: workingRecordBytes, InKickoff: true},
+	}, nil
+}
+
+func (s Store) designStands(id string, st State) (bool, error) {
+	design, err := s.Stat(s.ArtifactPath(id, StageDesign))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	run := s.RunDir(id)
+	for _, path := range []string{
+		s.ArtifactPath(id, StageResearch),
+		filepath.Join(run, RedoNote(StageResearch)),
+		filepath.Join(run, RedoNote(StageDesign)),
+		filepath.Join(run, recoveryNote(st.Recoveries)),
+	} {
+		later, err := s.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if later.ModTime().After(design.ModTime()) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (s Store) latestChecks(id string, summarize func([]byte) []string) ([]string, string, error) {
+	dir := filepath.Join(s.RunDir(id), EvidenceDir)
+	entries, err := s.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	latest, seq := "", 0
+	for _, entry := range entries {
+		prefix, suffix, _ := strings.Cut(entry.Name(), "-")
+		structured := suffix == EvidenceCheck+".json" && summarize != nil
+		if !structured && suffix != EvidenceCheck+".md" {
+			continue
+		}
+		if n, err := strconv.Atoi(prefix); err == nil && (n > seq || n == seq && structured) {
+			latest, seq = entry.Name(), n
+		}
+	}
+	if latest == "" {
+		return nil, "", nil
+	}
+	path := filepath.Join(dir, latest)
+	data, err := s.ReadFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	if filepath.Ext(latest) == ".json" {
+		return summarize(data), path, nil
+	}
+	title, details, _ := strings.Cut(string(data), "\n")
+	items := []string{strings.TrimPrefix(title, "# ")}
+	for line := range strings.SplitSeq(details, "\n") {
+		if evidenceDetailRe.MatchString(line) {
+			items = append(items, strings.TrimPrefix(line, "- "))
+		}
+	}
+	return items, path, nil
+}
+
+func (s Store) workingRecords(id string, stage int) ([]string, error) {
+	paths := []string{s.ContractPath(stage)}
+	if stage > StageResearch {
+		paths = append(paths, s.ArtifactPath(id, stage-1))
+	}
+	notes, err := s.stageNotes(id)
+	if err != nil {
+		return nil, err
+	}
+	for _, note := range notes {
+		name := filepath.Base(note)
+		if name == ReturnedNote || name == FastStopNote || name == EarlierRunNote && stage == StageResearch {
+			paths = append(paths, note)
+		}
+	}
+	return paths, nil
+}
+
+func unresolved(st State) []string {
+	return working.Unresolved(st.PassReviewPending,
+		working.Finding{Format: WorkingUnapprovedFmt, Value: strings.Join(st.PassReviewFiles, ", ")},
+		working.Finding{Format: WorkingUnreviewedFmt, Value: st.PassReviewMissed},
+		working.Finding{Format: WorkingStalledFmt, Value: st.Stalled},
+		working.Finding{Format: WorkingRefineFmt, Value: st.RefineStalled},
+	)
 }
