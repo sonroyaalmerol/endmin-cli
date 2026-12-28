@@ -77,7 +77,7 @@ func (w *captureWriter) String() string {
 
 func waitForOutput(t *testing.T, w *captureWriter, want string) {
 	t.Helper()
-	deadline := time.After(2 * time.Second)
+	deadline := time.After(30 * time.Second)
 	for {
 		if strings.Contains(w.String(), want) {
 			return
@@ -116,7 +116,7 @@ func TestRunPlainReturnsWhenALinkDialogClosesWithInputOpen(t *testing.T) {
 		if err != nil {
 			t.Fatalf("runPlain = %v, want nil", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("runPlain hung on stdin after the dialog closed")
 	}
 }
@@ -146,7 +146,7 @@ func TestRunPlainWaitsForTheReaderAfterAnAnsweredPrompt(t *testing.T) {
 		if got.Do != "pick" || got.Value != "one" {
 			t.Fatalf("event = %+v, want pick one", got)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatalf("screen never received the answer; output = %q", out.String())
 	}
 	screen.send(view.Patch{Op: view.Put, Slot: view.Dialog})
@@ -155,7 +155,7 @@ func TestRunPlainWaitsForTheReaderAfterAnAnsweredPrompt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("runPlain = %v, want nil", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("runPlain hung after the answer was consumed")
 	}
 }

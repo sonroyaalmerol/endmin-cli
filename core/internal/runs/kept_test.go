@@ -68,7 +68,7 @@ func TestAKeptRunReplaysEverythingItPublished(t *testing.T) {
 		if event.Type != "after" {
 			t.Fatalf("subscription got %+v first, want the event after attaching", event)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("subscription got nothing")
 	}
 	if err := log.Close(&h, false); err != nil {

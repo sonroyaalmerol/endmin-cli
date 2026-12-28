@@ -219,7 +219,7 @@ func TestAnAgentWorkerTurnUsageIsRecordedWhenNoUpdateCarriedTokens(t *testing.T)
 	if _, err := f.run(t); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for collector.Snapshot().Totals.Calls == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}

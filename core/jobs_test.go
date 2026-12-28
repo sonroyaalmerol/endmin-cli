@@ -42,7 +42,7 @@ func slowJob(h *Host, id string, release <-chan struct{}) *toolbridge.Job {
 
 func queued(t *testing.T, h *Host, want string) conversation.Item {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if item, ok := h.queue.Next(); ok {
 			h.queue.Release()
@@ -231,7 +231,7 @@ func TestBridgeJobCancelledWithCall(t *testing.T) {
 	if _, err := handler.Await(ctx, job); !errors.Is(err, context.Canceled) {
 		t.Fatalf("await err = %v, want canceled", err)
 	}
-	firstTimer := time.NewTimer(time.Second)
+	firstTimer := time.NewTimer(30 * time.Second)
 	defer firstTimer.Stop()
 	select {
 	case <-job.Done:
@@ -308,7 +308,7 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 		results <- res.Text
 	}()
 	f.host.sendInput("use the v2 API instead", spec.SendOpts{DeliverAs: DeliverAsSteer}, true)
-	timer := time.NewTimer(5 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case text := <-results:

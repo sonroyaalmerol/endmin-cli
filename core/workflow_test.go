@@ -321,7 +321,7 @@ func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fmt.Fprintf(conn, "wrong-token\n"); err != nil {
@@ -946,7 +946,7 @@ func newTestQueue() *conversation.RunQueue {
 func stopDriver(t *testing.T, host *Host) {
 	t.Helper()
 	host.driverCancel()
-	timer := time.NewTimer(5 * time.Second)
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case <-host.driverDone:

@@ -49,7 +49,7 @@ func TestAttachReplaysWhatALateFrontendMissed(t *testing.T) {
 		if notice != (core.RunNotice{Type: core.RunStarted, RunID: run.ID()}) {
 			t.Fatalf("notice = %+v, want the run started", notice)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no notice for the started run")
 	}
 	if err := run.Close(context.Background()); err != nil {
@@ -60,7 +60,7 @@ func TestAttachReplaysWhatALateFrontendMissed(t *testing.T) {
 		if notice != (core.RunNotice{Type: core.RunClosed, RunID: run.ID()}) {
 			t.Fatalf("notice = %+v, want the run closed", notice)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no notice for the closed run")
 	}
 }

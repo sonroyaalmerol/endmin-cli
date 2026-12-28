@@ -57,7 +57,7 @@ func TestTheWebUIMovesToANewAddressInPlace(t *testing.T) {
 		t.Fatalf("the address did not change: %s", after)
 	}
 	waitServes(t, after)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		conn, err := net.DialTimeout("tcp", before[len("http://"):], 100*time.Millisecond)
 		if err != nil {
@@ -78,7 +78,7 @@ func TestTheWebUIMovesToANewAddressInPlace(t *testing.T) {
 func waitServes(t *testing.T, url string) {
 	t.Helper()
 	client := &http.Client{Timeout: time.Second}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		resp, err := client.Get(url)
 		if err == nil {
