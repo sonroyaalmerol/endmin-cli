@@ -75,8 +75,8 @@ func (h *History) visible(scope Scope) []record {
 }
 
 var (
-	searchDescription = prompt.New("results/search", "Search recent tool output in this run before repeating an investigation. Filter by literal query, tool or failed status. Newest first. Use read_result with an observation id. Earlier results may be stale.")
-	readDescription   = prompt.New("results/read", "Read historical output by id from history_search. Use a 1-based start line or tail, a literal query with surrounding context lines, or a top-level JSON field. This does not refresh evidence.")
+	searchDescription = prompt.New("results/search", "Search recent tool output in this run before repeating an investigation. Filter by literal query, tool or failed status. Newest first. Pass an observation id to {{tool \"read_result\"}}. Earlier results may be stale.")
+	readDescription   = prompt.New("results/read", "Read historical output by id from {{tool \"history_search\"}}. Use a start line, numbered as that search reports it, or tail, a literal query with surrounding context lines, or a top-level JSON field. This does not refresh evidence.")
 )
 
 func (h *History) Tools(scope func() Scope) []toolloop.Tool {
