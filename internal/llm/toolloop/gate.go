@@ -35,9 +35,9 @@ func Gated(gate *modelio.Gate, root string, tool Tool) Tool {
 		}
 		text, err := run(ctx, args)
 		ScreenScriptDiagnostics(ctx, func(diagnostics string) string {
-			return gate.ToModel(ctx, modelio.Input{Source: source, Text: diagnostics})
+			return gate.ToModel(ctx, modelio.Input{ToolResult: true, Source: source, Text: diagnostics})
 		})
-		return gate.ToModel(ctx, modelio.Input{Source: source, Text: text}), gate.Err(ctx, source, err)
+		return gate.ToModel(ctx, modelio.Input{ToolResult: true, Source: source, Text: text}), gate.Err(ctx, source, err)
 	}
 	// Every way of running the tool passes the gate. Images cannot be
 	// screened; their text can.
@@ -49,7 +49,7 @@ func Gated(gate *modelio.Gate, root string, tool Tool) Tool {
 				return "", nil, err
 			}
 			text, images, err := runImages(ctx, args)
-			return gate.ToModel(ctx, modelio.Input{Source: source, Text: text}), images, gate.Err(ctx, source, err)
+			return gate.ToModel(ctx, modelio.Input{ToolResult: true, Source: source, Text: text}), images, gate.Err(ctx, source, err)
 		}
 	}
 	return tool

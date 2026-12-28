@@ -269,7 +269,7 @@ func (b *Handler) startJob(ctx context.Context, name string, params json.RawMess
 		watched()
 		result.Text += note
 		source := toolloop.CallSource(name, params)
-		result.Text = host.Gate().ToModel(jobCtx, modelio.Input{Source: source, Text: result.Text})
+		result.Text = host.Gate().ToModel(jobCtx, modelio.Input{ToolResult: true, Source: source, Text: result.Text})
 		err = host.Gate().Err(jobCtx, source, err)
 		if err == nil {
 			observe(result.Text, result.IsError)
@@ -299,7 +299,7 @@ func (b *Handler) within(ctx context.Context, name string, args json.RawMessage,
 		if err == nil && observe != nil {
 			ctx, cancel := context.WithTimeout(ctx, host.CallBudget())
 			defer cancel()
-			result.Text = host.Gate().ToModel(ctx, modelio.Input{Source: toolloop.CallSource(name, args), Text: result.Text})
+			result.Text = host.Gate().ToModel(ctx, modelio.Input{ToolResult: true, Source: toolloop.CallSource(name, args), Text: result.Text})
 			observe(result.Text, result.IsError)
 		}
 		return result, err
@@ -313,7 +313,7 @@ func (b *Handler) within(ctx context.Context, name string, args json.RawMessage,
 		defer stop()
 		result, err := call(jobCtx)
 		source := toolloop.CallSource(name, args)
-		result.Text = host.Gate().ToModel(jobCtx, modelio.Input{Source: source, Text: result.Text})
+		result.Text = host.Gate().ToModel(jobCtx, modelio.Input{ToolResult: true, Source: source, Text: result.Text})
 		if err == nil && observe != nil {
 			observe(result.Text, result.IsError)
 		}

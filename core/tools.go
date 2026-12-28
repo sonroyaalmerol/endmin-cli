@@ -792,7 +792,7 @@ func (h *Host) fit(ctx context.Context, source string, result mcp.Result) mcp.Re
 	if limit := toolloop.MaxToolTextBytes - len(block); len(result.Text) > limit {
 		callCtx, cancel := context.WithTimeout(ctx, h.callBudgetValue())
 		defer cancel()
-		gated := h.toModel.ToModel(callCtx, modelio.Input{Source: source, Text: result.Text})
+		gated := h.toModel.ToModel(callCtx, modelio.Input{ToolResult: true, Source: source, Text: result.Text})
 		result.Text = spill.Clip(gated, limit)
 	}
 	result.Text += block

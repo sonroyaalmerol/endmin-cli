@@ -330,7 +330,7 @@ func (g *gatedTools) Call(ctx context.Context, name string, args json.RawMessage
 	result, err := g.Handler.Call(ctx, name, args, report)
 	ctx, cancel := context.WithTimeout(ctx, g.patience())
 	defer cancel()
-	result.Text = g.gate.ToModel(ctx, modelio.Input{Source: source, Text: result.Text})
+	result.Text = g.gate.ToModel(ctx, modelio.Input{ToolResult: true, Source: source, Text: result.Text})
 	return result, g.gate.Err(ctx, source, err)
 }
 
@@ -527,9 +527,9 @@ func (b *Handler) scriptCall(ctx context.Context, name string, args json.RawMess
 		b.host.Log().Warn("post-tool hook", fieldError, hookErr)
 	}
 	source := toolloop.CallSource(name, args)
-	text := b.host.Gate().ToModel(ctx, modelio.Input{Source: source, Text: result.Text})
+	text := b.host.Gate().ToModel(ctx, modelio.Input{ToolResult: true, Source: source, Text: result.Text})
 	toolloop.ScreenScriptDiagnostics(ctx, func(diagnostics string) string {
-		return b.host.Gate().ToModel(ctx, modelio.Input{Source: source, Text: diagnostics})
+		return b.host.Gate().ToModel(ctx, modelio.Input{ToolResult: true, Source: source, Text: diagnostics})
 	})
 	if err = b.host.Gate().Err(ctx, source, err); err != nil {
 		return "", 1, err

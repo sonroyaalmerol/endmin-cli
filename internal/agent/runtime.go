@@ -531,7 +531,7 @@ func (r *Runtime) RespondPermission(requestID, optionID string) error {
 
 func (r *Runtime) readTextFile(ctx context.Context, req acp.ReadTextFileParams) (acp.ReadTextFileResult, error) {
 	result, err := r.readFile(req)
-	result.Content = r.modelGate().ToModel(ctx, modelio.Input{Source: "file " + req.Path, Text: result.Content})
+	result.Content = r.modelGate().ToModel(ctx, modelio.Input{ToolResult: true, Source: "file " + req.Path, Text: result.Content})
 	return result, err
 }
 

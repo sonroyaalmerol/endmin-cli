@@ -26,7 +26,8 @@ type Input struct {
 	Text   string
 	// Urgent says nobody can wait, as for a progress line, so a Middleware
 	// must decide by itself at once.
-	Urgent bool
+	Urgent     bool
+	ToolResult bool
 }
 
 // Middleware sees every Input and returns the text the model gets instead. It
@@ -86,7 +87,7 @@ func (g *Gate) Err(ctx context.Context, source string, err error) error {
 		return err
 	}
 	message := err.Error()
-	if text := g.ToModel(ctx, Input{Source: source, Text: message}); text != message {
+	if text := g.ToModel(ctx, Input{Source: source, Text: message, ToolResult: true}); text != message {
 		return errors.New(text)
 	}
 	return err

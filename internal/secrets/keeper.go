@@ -353,10 +353,10 @@ func (v *Keeper) buildReplacer() *strings.Replacer {
 // user about the strings that only look like one. Without an answer, or when
 // there is no time for a question, such a string counts as a secret.
 func (v *Keeper) ToModel(ctx context.Context, in modelio.Input) string {
-	return v.screen(ctx, in.Source, in.Text, !in.Urgent)
+	return v.screen(ctx, in.Source, in.Text, !in.Urgent, !in.ToolResult)
 }
 
-func (v *Keeper) screen(ctx context.Context, source, text string, ask bool) string {
+func (v *Keeper) screen(ctx context.Context, source, text string, ask, wait bool) string {
 	if text == "" {
 		return text
 	}
@@ -372,16 +372,16 @@ func (v *Keeper) screen(ctx context.Context, source, text string, ask bool) stri
 		return text
 	}
 	if ask {
-		v.settleKnown(ctx, source, text)
+		v.settleKnown(ctx, source, text, wait)
 	}
-	out := v.hide(ctx, source, text, ask)
+	out := v.hide(ctx, source, text, ask, wait)
 	// Another caller can flag a string after it was settled above; it is
 	// hidden until the user answers, so wait for that answer too.
 	for range 4 {
-		if !ask || out == text || !v.settleKnown(ctx, source, text) {
+		if !ask || !wait || out == text || !v.settleKnown(ctx, source, text, wait) {
 			break
 		}
-		out = v.hide(ctx, source, text, ask)
+		out = v.hide(ctx, source, text, ask, wait)
 	}
 	if out == text {
 		v.mu.Lock()
@@ -396,14 +396,14 @@ func (v *Keeper) screen(ctx context.Context, source, text string, ask bool) stri
 
 // hide puts placeholders over the secrets in text, after asking about the
 // findings that are new.
-func (v *Keeper) hide(ctx context.Context, source, text string, ask bool) string {
+func (v *Keeper) hide(ctx context.Context, source, text string, ask, wait bool) string {
 	out := v.Redact(text)
 	// Hiding one finding can uncover another that overlapped it.
 	for range 4 {
 		findings := scanOutside(source, out)
 		entries := v.entriesFor(findings)
 		if ask {
-			v.settle(ctx, source, out, findings, entries)
+			v.settle(ctx, source, out, findings, entries, wait)
 		}
 		hidden := v.replaceFindings(out, findings, entries)
 		if hidden == out {
@@ -417,7 +417,7 @@ func (v *Keeper) hide(ctx context.Context, source, text string, ask bool) string
 // settleKnown gets an answer about the strings in text that were flagged
 // before and have none yet: another caller is asking right now, or there was no
 // time to ask when they first came up. It reports whether there were any.
-func (v *Keeper) settleKnown(ctx context.Context, source, text string) bool {
+func (v *Keeper) settleKnown(ctx context.Context, source, text string, wait bool) bool {
 	var findings []scan.Finding
 	var entries []*secretEntry
 	v.mu.RLock()
@@ -434,7 +434,7 @@ func (v *Keeper) settleKnown(ctx context.Context, source, text string) bool {
 	if len(entries) == 0 {
 		return false
 	}
-	v.settle(ctx, source, text, findings, entries)
+	v.settle(ctx, source, text, findings, entries, wait)
 	return true
 }
 
@@ -482,7 +482,7 @@ func ordinary(value string) bool {
 // settle gets an answer from the user for every entry that has none. It gives
 // up when ctx ends; the entries then stay hidden, and the question stays on
 // screen so that a later answer still counts.
-func (v *Keeper) settle(ctx context.Context, source, text string, findings []scan.Finding, entries []*secretEntry) {
+func (v *Keeper) settle(ctx context.Context, source, text string, findings []scan.Finding, entries []*secretEntry, wait bool) {
 	if !v.operator.HasUI() {
 		return
 	}
@@ -509,9 +509,10 @@ func (v *Keeper) settle(ctx context.Context, source, text string, findings []sca
 		}
 	}
 	if len(mine) > 0 && !v.operator.Go(func(ctx context.Context) { v.askAbout(ctx, source, v.filter(ctx, source, mine)) }) {
+		v.decide(isSecret, mine...)
 		return
 	}
-	if len(waits) == 0 {
+	if !wait || len(waits) == 0 {
 		return
 	}
 	defer base.Waiting(ctx)()

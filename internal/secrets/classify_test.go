@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
@@ -108,5 +109,35 @@ func TestAKnownFormatNeverReachesTheClassifier(t *testing.T) {
 	o := &classifying{ruling: "no", answer: "Hide"}
 	if out, _, _ := screen(t, o, format); strings.Contains(out, "ghp_") || len(o.classed) != 0 || len(o.asked) != 1 {
 		t.Fatalf("out %q, %d cases classified, %d questions; want a GitHub token asked about, never classified", out, len(o.classed), len(o.asked))
+	}
+}
+
+type queuedClassifier struct {
+	classifying
+	pending []func(context.Context)
+}
+
+func (o *queuedClassifier) Go(fn func(context.Context)) bool {
+	o.pending = append(o.pending, fn)
+	return true
+}
+
+func TestToolResultsStayMaskedUntilClassificationCompletes(t *testing.T) {
+	o := &queuedClassifier{classifying: classifying{answer: "It is not"}}
+	gate := modelio.NewGate(secrets.NewKeeper(o, t.TempDir(), slog.Default()))
+	in := modelio.Input{Source: "grep_search", Text: format, ToolResult: true}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for range 2 {
+		if out := gate.ToModel(ctx, in); !strings.Contains(out, "{{secret:") || ctx.Err() != nil {
+			t.Fatal("result was not promptly masked")
+		}
+	}
+	if len(o.pending) != 1 {
+		t.Fatalf("queued %d decisions", len(o.pending))
+	}
+	o.pending[0](t.Context())
+	if got := gate.ToModel(ctx, in); got != format {
+		t.Fatal("later read ignored classification")
 	}
 }

@@ -986,7 +986,7 @@ func (l *Loop) shrink(ctx context.Context, messages []llm.Message, specs []llm.T
 			return CallSource(call.Name, json.RawMessage(call.Arguments))
 		},
 		Screen: func(source, text string) string {
-			return l.Client.Gate.ToModel(ctx, modelio.Input{Source: source, Text: text})
+			return l.Client.Gate.ToModel(ctx, modelio.Input{ToolResult: true, Source: source, Text: text})
 		},
 	}
 	compacted := policy.Compact(messages, target)
