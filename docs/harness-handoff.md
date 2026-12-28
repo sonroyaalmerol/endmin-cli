@@ -1,6 +1,8 @@
 # Endmin harness handoff
 
-Start with shared context budgeting. The checked-in code through `d21e80de` passed CI. The later work is a **local draft with known defects**. Read only the relevant files from the draft and have the implementation worker bring each reviewed change into the current tree. Keep the stash intact.
+**This handoff is finished.** Both increments below and the phases that followed are in the tree, in reviewed form. Do not apply the stash. The text stays as a record of the draft and its known defects. For what is left, read the [remaining roadmap](harness-roadmap.md).
+
+The original note follows. Start with shared context budgeting. The checked-in code through `d21e80de` passed CI. The later work is a **local draft with known defects**. Read only the relevant files from the draft and have the implementation worker bring each reviewed change into the current tree. Keep the stash intact.
 
 ## Starting point
 
