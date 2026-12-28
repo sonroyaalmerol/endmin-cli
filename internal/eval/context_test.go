@@ -61,6 +61,35 @@ func TestForcedCompactionKeepsTheTaskAndFitsTheWindow(t *testing.T) {
 	}
 }
 
+func TestRepeatedCompactionKeepsTheTask(t *testing.T) {
+	const rounds = 3
+	dir, model := scriptedRepository(t, logs())
+	recorder := &testkit.MetricsRecorder{}
+	in := scriptedImplementation(model.url, dir, compactionTask)
+	in.models.ContextWindows = map[string]int{implementerModel: narrowWindow}
+	in.metrics = recorder
+	model.script(func(turn int, _ chatRequest) string {
+		if turn < rounds*logFiles {
+			return readCall(logName(turn % logFiles))
+		}
+		return testkit.LLMSubmit(doneReport, "done")
+	})
+	result, err := implementTask(t.Context(), in)
+	testkit.Must(t, err)
+	if compactions := len(recorder.CompactionRecords()); !result.OK || compactions < 2 {
+		t.Fatalf("result = %+v with %d compactions, want an accepted report after several", result, compactions)
+	}
+	requests := model.seen()
+	for i, request := range requests {
+		if request.bytes >= narrowWindow*bytesPerToken {
+			t.Errorf("request %d holds %d bytes, want fewer than the window's %d", i, request.bytes, narrowWindow*bytesPerToken)
+		}
+		if text := request.text("user"); !strings.Contains(text, "heron-42") {
+			t.Errorf("request %d lost the task, got %q", i, text)
+		}
+	}
+}
+
 func TestASmallerFallbackModelFinishesWithinItsOwnWindow(t *testing.T) {
 	r := startRun(t, threeStepPlan, func(models *spec.ModelConfig) {
 		models.Roles[spec.Implementer] = []string{implementerModel, "custom/small"}

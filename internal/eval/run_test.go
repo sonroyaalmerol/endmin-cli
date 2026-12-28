@@ -232,6 +232,38 @@ func TestARejectedPassIsSentBackAndReviewedWithItsFix(t *testing.T) {
 	}
 }
 
+func TestAPassRejectedTwiceIsFixedFromTheLatestFindings(t *testing.T) {
+	r := startRun(t, threeStepPlan, nil)
+	findings := []string{"limit/pass1.go:3 has the wrong constant", "limit/pass2.go:3 repeats the first one"}
+	var asked []string
+	reviews := 0
+	r.staff(workers{
+		implement: func(pass int, request chatRequest) string {
+			asked = append(asked, request.text("user"))
+			return r.newFile(pass)
+		},
+		review: func(chatRequest) (string, string) {
+			reviews++
+			if reviews <= len(findings) {
+				return "changes", findings[reviews-1]
+			}
+			return "approve", "none"
+		},
+	})
+	res := r.execute(t.Context(), "implement_plan", `{}`)
+	if !strings.Contains(res.Text, "Step 1 of 3 approved after 3 passes") {
+		t.Fatalf("result = %q, want step 1 approved on its third pass", res.Text)
+	}
+	for i, finding := range findings {
+		if !strings.Contains(asked[i+1], finding) {
+			t.Errorf("fix pass %d was asked %q, want %q", i+1, asked[i+1], finding)
+		}
+	}
+	if state := r.state(); state.PassReviewPending != "" {
+		t.Errorf("review still pending: %q", state.PassReviewPending)
+	}
+}
+
 func TestADiscoveryWorkerCannotChangeTheWorkspace(t *testing.T) {
 	r := startRun(t, threeStepPlan, nil)
 	r.model.script(inTurn(t,
