@@ -110,9 +110,7 @@ func TestALongRecordWaitsInAFileUntilTheUserSendsIt(t *testing.T) {
 		t.Fatalf("question = %q, want the record's size", title)
 	}
 	testkit.WaitFor(t, 5*time.Second, func() bool {
-		f.host.notesMu.Lock()
-		defer f.host.notesMu.Unlock()
-		return strings.Contains(f.host.notes, long)
+		return strings.Contains(f.host.away.PendingNotes(), long)
 	}, "the record to wait for the next prompt")
 
 	f.host.SendUserMessage("go on", spec.SendOpts{})

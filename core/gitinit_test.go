@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/requests"
+
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
@@ -54,7 +56,7 @@ func TestGitInitMakesAFolderARepositoryWithoutItsSecrets(t *testing.T) {
 		t.Fatalf("prompt = %q", prompt)
 	}
 	f.command(CmdGitInit)
-	f.desk.last(t, &f.desk.notices, gitInitAlready)
+	f.desk.last(t, &f.desk.notices, requests.GitInitAlready)
 }
 
 func everyCommit(t *testing.T, root string) (subjects []string, files map[string]bool) {

@@ -1,34 +1,29 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
-	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
-	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/harness"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/sweep"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm/mcp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 // backendBuffer bounds what one backend subprocess may report back, mirroring the
@@ -449,9 +444,9 @@ func (c *Core) newRuntimeFromSpec(ctx context.Context, spec agent.RuntimeSpec, c
 	var created, resumed func(string)
 	var unused func([]string)
 	if spec.GeminiDir != "" {
-		created = func(id string) { housekeeping.NoteSession(c.opts.agentDir, c.opts.logger, id) }
-		resumed = func(id string) { housekeeping.NoteResumed(c.opts.agentDir, c.opts.logger, id) }
-		unused = func(ids []string) { housekeeping.NoteUnused(c.opts.agentDir, c.opts.logger, ids) }
+		created = func(id string) { sweep.NoteSession(c.opts.agentDir, c.opts.logger, id) }
+		resumed = func(id string) { sweep.NoteResumed(c.opts.agentDir, c.opts.logger, id) }
+		unused = func(ids []string) { sweep.NoteUnused(c.opts.agentDir, c.opts.logger, ids) }
 	}
 	return agent.New(ctx, agent.Options{
 		Created:              created,
@@ -530,18 +525,6 @@ const primaryRuntimeKey = ""
 // manager reports the real runtime key through RuntimeHandle.Key and the pool
 // re-files the entry under it, so the default runtime is never started twice.
 const workflowDefaultRuntimeKey = "default"
-
-// RuntimeHandle is one started runtime together with the resources the host
-// must release once the run ends. Profile and Cleanup are optional: providers
-// without an agent profile leave them nil. Key names the runtime the manager
-// started when it knows it, which lets a runtime started on the host's behalf
-// (a default runtime) be filed under the key later model lookups use.
-type RuntimeHandle struct {
-	Runtime *agent.Runtime
-	Profile *agent.AgyProfile
-	Cleanup func()
-	Key     string
-}
 
 // RuntimeManager answers the only two questions the host needs about a model:
 // which runtime serves it, and how to start that runtime. Antigravity, api and
@@ -977,276 +960,32 @@ func (m *runtimeManager) setScope(live func() metrics.CallScope) {
 	m.mu.Unlock()
 }
 
-const (
-	agentWorkerPrefix  = "endmin-"
-	agentWorkerPrompts = 3
-
-	agentWorkerSubmit = "\n\nWhen you are done, call " + toolloop.SubmitToolName + " with your report. Text outside that call is not read."
-	agentWorkerNudge  = "You ended your turn without a report. Call " + toolloop.SubmitToolName + " now with what you have."
-)
-
-var ErrAgentWorker = errors.New("workflow: the agent worker is not restricted to the harness's tools")
-
-type workerRuntimes interface {
-	StartWorker(ctx context.Context, modelKey, cwd string, agentSpec agent.AgyAgentSpec) (RuntimeHandle, string, error)
-}
-
-func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Loop) (output spec.StageOutput, err error) {
-	manager, ok := h.opts.Runtimes.(workerRuntimes)
+func (h *Host) runAgentLoop(ctx context.Context, model string, loop *toolloop.Loop) (spec.StageOutput, error) {
+	manager, ok := h.opts.Runtimes.(harness.WorkerRuntimes)
 	if !ok {
-		return output, fmt.Errorf("%w: no agent process can be started for %s", ErrNoRuntime, model)
+		return spec.StageOutput{}, fmt.Errorf("%w: no agent process can be started for %s", ErrNoRuntime, model)
 	}
-	if loop.Deadline > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = base.WithPatience(ctx, loop.Deadline)
-		defer cancel()
-	}
-	ctx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-
-	loop.AgentDir = h.opts.AgentDir
-	server, err := loop.Serve()
-	if err != nil {
-		return output, err
-	}
-	tools := toolloop.WithWaiting(ctx, server, WaitToolName, h.callBudgetValue())
-	defer func() {
-		stop(nil)
-		tools.Close()
-		err = errors.Join(err, server.Close())
-	}()
-	name := agentWorkerPrefix + string(loop.Stage)
-	socket, err := newBridge(ctx, h, name, tools)
-	if err != nil {
-		return output, err
-	}
-	closing := func(release func(context.Context) error) {
-		stop(nil)
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
-		defer cancel()
-		if closeErr := release(closeCtx); closeErr != nil {
-			h.log.Warn("workflow: stop an agent worker", "model", model, "error", closeErr)
-		}
-	}
-	defer closing(socket.Close)
-
-	offered := tools.Tools()
-	names := make([]string, 0, len(offered))
-	for _, tool := range offered {
-		names = append(names, tool.Name)
-	}
-	handle, wire, err := manager.StartWorker(ctx, model, loop.Workspace, agent.AgyAgentSpec{
-		Name:        name,
-		Description: "Endmin worker restricted to the tools the harness gives it.",
-		Server:      name,
-		Tools:       names,
-		Body:        prompt.Join(agentWorkerBody.With(map[string]any{"Server": name}), describeTools(offered)),
-	})
-	if err != nil {
-		return output, err
-	}
-	rt := handle.Runtime
-	if handle.Cleanup != nil {
-		defer handle.Cleanup()
-	}
-	defer closing(rt.Close)
-	rt.SetGate(h.toModel)
-	rt.SetPolicy(agentWorkerPolicy(name))
-
-	events := rt.Subscribe()
-	usageCtx := metrics.WithScope(h.metricsCtx(ctx), metrics.CallScope{Stage: string(loop.Stage), Operation: "agent_worker"})
-	var watching sync.WaitGroup
-	watching.Go(func() {
-		said := workerSaid{emit: loop.OnEvent}
-		defer said.flush()
-		turn := turnUsage{started: time.Now()}
-		for event := range events.Events() {
-			if loop.OnAlive != nil {
-				loop.OnAlive()
-			}
-			said.observe(event)
-			if turn.firstOut.IsZero() && agentOutput(event.Type) {
-				turn.firstOut = time.Now()
-			}
-			switch event.Type {
-			case agent.EventTurnStart:
-				turn = turnUsage{started: time.Now()}
-			case agent.EventUsage:
-				turn.metered = h.recordWorkerUsage(usageCtx, model, event.Data) || turn.metered
-			case agent.EventTurnEnd:
-				h.recordWorkerTurn(usageCtx, model, event.Data, turn)
-				turn = turnUsage{started: time.Now()}
-			}
-			if tool, native := workerNativeTool(name, event); native {
-				stop(fmt.Errorf("%w: it called %s", ErrAgentWorker, tool))
-			}
-		}
-	})
-	defer watching.Wait()
-	defer events.Unsubscribe()
-
-	session, err := rt.NewSession(ctx, agent.SessionOptions{
-		Cwd:          loop.Workspace,
-		SystemPrompt: loop.SystemPrompt,
-		Model:        wire,
-		Effort:       loop.Effort,
-		McpServers:   []acp.McpServer{socket.Server()},
-	})
-	if err != nil {
-		return output, err
-	}
-	if err := h.confirmRestricted(ctx, handle.Profile); err != nil {
-		return output, err
-	}
-	prompt := loop.Prompt + agentWorkerSubmit
-	for range agentWorkerPrompts {
-		_, promptErr := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)})
-		output, done, err := server.Output()
-		switch {
-		case context.Cause(ctx) != nil:
-			return spec.StageOutput{}, context.Cause(ctx)
-		case done || err != nil:
-			return output, err
-		case promptErr != nil:
-			return spec.StageOutput{}, promptErr
-		}
-		if message := session.ErrorMessage(); message != "" {
-			return spec.StageOutput{}, errors.New(message)
-		}
-		if text := strings.TrimSpace(session.LastAssistantText()); loop.Stage == spec.StageBrief && text != "" {
-			return spec.StageOutput{Stage: loop.Stage, Outcome: spec.OutcomeAdvance, Markdown: text}, nil
-		}
-		prompt = agentWorkerNudge
-	}
-	return spec.StageOutput{}, toolloop.ErrNoSubmission
+	return harness.Worker{
+		Runtimes:       manager,
+		AgentDir:       h.opts.AgentDir,
+		CallBudget:     h.callBudgetValue(),
+		CloseTimeout:   defaultTimeout,
+		Log:            h.log,
+		Gate:           h.toModel,
+		Bridge:         bridgeHost{h: h}.newBridge,
+		MetricsContext: h.metricsCtx,
+		Recorder:       h.recorder(),
+		ModelRef:       h.modelRef,
+		FellBack: func(ctx context.Context, profile *agent.AgyProfile) (bool, error) {
+			return h.pollFallback(ctx, profile, 0)
+		},
+	}.Run(ctx, model, loop)
 }
 
-// workerSaid turns an agent worker's streamed thinking and text into whole
-// loop steps, as a worker on the API reports them.
-type workerSaid struct {
-	emit func(toolloop.LoopEvent)
-	kind string
-	// text is reused across steps, so a step costs only the string it emits.
-	text []byte
+func (h *Host) technician(role spec.Role) worker.Config {
+	cfg := worker.Config{Models: worker.Chain(h.models(), role), Client: h.client(), AgentLoop: h.runAgentLoop, Monitor: worker.NewMonitor(h, h.opts.AgentDir), Workspace: h.Cwd(), Metrics: h.recorder(), TracerProvider: h.tracerProvider}
+	if h.opts.Registry != nil {
+		cfg.Runnable = h.opts.Registry.Runnable
+	}
+	return cfg
 }
-
-func (w *workerSaid) observe(event agent.Event) {
-	kind := ""
-	switch event.Type {
-	case agent.EventThoughtChunk:
-		kind = toolloop.LoopThinking
-	case agent.EventMessageChunk:
-		kind = toolloop.LoopText
-	case agent.EventToolCall, agent.EventToolCallUpdate, agent.EventTurnEnd:
-		w.flush()
-		return
-	default:
-		return
-	}
-	chunk, ok := event.Data.(agent.TextChunk)
-	if !ok || chunk.Content.Type != "text" {
-		return
-	}
-	if kind != w.kind {
-		w.flush()
-		w.kind = kind
-	}
-	w.text = append(w.text, chunk.Content.Text...)
-}
-
-func (w *workerSaid) flush() {
-	if text := bytes.TrimSpace(w.text); len(text) > 0 && w.emit != nil {
-		w.emit(toolloop.LoopEvent{Kind: w.kind, Text: string(text)})
-	}
-	w.text = w.text[:0]
-	w.kind = ""
-}
-
-func describeTools(tools []mcp.Tool) prompt.Text {
-	var text base.TextBuffer
-	described := false
-	for _, tool := range tools {
-		if !tool.Meta.AlwaysLoad {
-			text.Addf("\n- %s: %s\n  %s\n", tool.Name, base.OneLine(tool.Description), tool.InputSchema)
-			described = true
-		}
-	}
-	if !described {
-		return prompt.Text{}
-	}
-	return toolsPrompt.With(map[string]any{"Tools": text.String()})
-}
-
-var (
-	agentWorkerBody = prompt.New("core/agentWorkerBody", "You are a worker of the Endmin harness. The only tools that exist are those of the MCP server {{.Server}}; every native tool is off, so do not look for files, shells or resources any other way. "+
-		"A call that takes long comes back with a job id: pass it to {{tool \"worker_wait\"}}. Work alone in this turn, without subagents or background tasks, and finish by calling {{tool \"submit_output\"}}.", "Server")
-	toolsPrompt = prompt.New("core/tools", "## Tools\n\nUse exactly these argument names; the JSON schema of each tool's arguments follows its name.\n{{.Tools}}", "Tools")
-)
-
-func (h *Host) confirmRestricted(ctx context.Context, profile *agent.AgyProfile) error {
-	if profile == nil {
-		return fmt.Errorf("%w: its agent definition was not installed", ErrAgentWorker)
-	}
-	fell, err := h.pollFallback(ctx, profile, 0)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrAgentWorker, err)
-	}
-	if fell {
-		return fmt.Errorf("%w: %w", ErrAgentWorker, agent.ErrAgyAgentFallback)
-	}
-	return nil
-}
-
-func agentWorkerPolicy(server string) agent.PermissionPolicy {
-	return agent.PolicyFunc(func(_ context.Context, req agent.PermissionRequest) (agent.Decision, error) {
-		call := req.Request.ToolCall
-		if callsServer(server, call) || call.Kind == acp.ToolKindThink {
-			return agent.Decision{Verdict: agent.VerdictAllow}, nil
-		}
-		return agent.Decision{Verdict: agent.VerdictReject, Reason: "a worker has only the tools of " + server}, nil
-	})
-}
-
-func callsServer(server string, call acp.ToolCallUpdate) bool {
-	if input, err := decodeInput(call.RawInput); err == nil {
-		for _, key := range policy.BridgeServerKeys {
-			if name, ok := input[key].(string); ok {
-				return name == server
-			}
-		}
-	}
-	return slices.ContainsFunc([]string{call.Name, call.Title}, func(name string) bool {
-		name = strings.TrimSpace(name)
-		return strings.HasPrefix(name, "mcp__"+server+"__") || strings.HasPrefix(name, "mcp_"+server+"_") || strings.HasPrefix(name, server+"/")
-	})
-}
-
-func (h *Host) recordWorkerUsage(ctx context.Context, model string, data any) bool {
-	usage, ok := data.(acp.UsageUpdate)
-	if !ok || usage.Meta == nil || usage.Meta.PromptTokens+usage.Meta.CompletionTokens == 0 {
-		return false
-	}
-	h.recorder().RecordCall(ctx, h.usageCallRecord(model, usage))
-	return true
-}
-
-func (h *Host) recordWorkerTurn(ctx context.Context, model string, data any, turn turnUsage) {
-	end, ok := data.(agent.TurnEnd)
-	if !ok || end.Usage == nil || turn.metered {
-		return
-	}
-	provider, id := h.modelRef(model)
-	if record, ok := turnCallRecord(provider, id, *end.Usage, turn); ok {
-		h.recorder().RecordCall(ctx, record)
-	}
-}
-
-func workerNativeTool(server string, event agent.Event) (string, bool) {
-	call, ok := event.Data.(acp.ToolCallUpdate)
-	if !ok || callsServer(server, call) {
-		return "", false
-	}
-	return policy.NativeAgyTool(call)
-}
-
-var _ workerRuntimes = (*runtimeManager)(nil)

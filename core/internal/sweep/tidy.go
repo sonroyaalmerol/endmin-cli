@@ -1,6 +1,6 @@
-// Package housekeeping keeps the agent directory within its limits: it
+// Package sweep keeps the agent directory within its limits: it
 // compresses and removes old logs, sessions, runs, metrics and backups.
-package housekeeping
+package sweep
 
 import (
 	"bytes"
@@ -82,7 +82,7 @@ type Metrics interface {
 	PruneMetricHistory(before time.Time) (int, error)
 }
 
-// Tidier runs the housekeeping beside the sessions of a Core.
+// Tidier runs the sweep beside the sessions of a Core.
 type Tidier struct {
 	once   sync.Once
 	cancel context.CancelFunc

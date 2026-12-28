@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/core/internal/housekeeping"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/sweep"
 	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/storage/sessions"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -66,24 +66,24 @@ func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 	put(opened+".db", "x", now)
 	put(writing+".db", "x", now)
 	put(writing+".db-wal", "x", now)
-	housekeeping.NoteUnused(dir, c.opts.logger, []string{unused, opened, resumed, writing, missing, "--older-than=0s"})
-	housekeeping.NoteResumed(dir, c.opts.logger, opened)
-	if err := housekeeping.WhenDue(t.Context(), c.housekeeping(), now); err != nil {
+	sweep.NoteUnused(dir, c.opts.logger, []string{unused, opened, resumed, writing, missing, "--older-than=0s"})
+	sweep.NoteResumed(dir, c.opts.logger, opened)
+	if err := sweep.WhenDue(t.Context(), c.sweep(), now); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"agy", "--log-file", os.DevNull, "conversations", "clean", "--yes", unused}
 	if len(runner.calls) != 1 || !slices.Equal(runner.calls[0], want) {
 		t.Fatalf("calls = %q, want %q", runner.calls, want)
 	}
-	if data, err := os.ReadFile(housekeeping.UnusedPath(dir)); err != nil || strings.TrimSpace(string(data)) != "" {
+	if data, err := os.ReadFile(sweep.UnusedPath(dir)); err != nil || strings.TrimSpace(string(data)) != "" {
 		t.Fatalf("notes = %q, %v", data, err)
 	}
 	// Once a day is enough.
-	housekeeping.NoteUnused(dir, c.opts.logger, []string{unused})
-	if err := housekeeping.WhenDue(t.Context(), c.housekeeping(), now.Add(time.Hour)); err != nil || len(runner.calls) != 1 {
+	sweep.NoteUnused(dir, c.opts.logger, []string{unused})
+	if err := sweep.WhenDue(t.Context(), c.sweep(), now.Add(time.Hour)); err != nil || len(runner.calls) != 1 {
 		t.Fatalf("tidied again after an hour: %q, %v", runner.calls, err)
 	}
-	if err := housekeeping.WhenDue(t.Context(), c.housekeeping(), now.Add(25*time.Hour)); err != nil || len(runner.calls) != 2 {
+	if err := sweep.WhenDue(t.Context(), c.sweep(), now.Add(25*time.Hour)); err != nil || len(runner.calls) != 2 {
 		t.Fatalf("did not tidy the next day: %q, %v", runner.calls, err)
 	}
 }
@@ -109,7 +109,7 @@ func TestTidyRemovesRFCNoOneReadsForAMonth(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := housekeeping.Tidy(t.Context(), c.housekeeping(), now); err != nil {
+	if _, err := sweep.Tidy(t.Context(), c.sweep(), now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(texts, "rfc2616.txt")); err == nil {
@@ -152,17 +152,17 @@ func TestTidyRemovesOldSessionsAndUnfinishedFiles(t *testing.T) {
 	put(now, append(conversations, used+".db")...)
 	put(old, append(conversations, users+".db")...)
 	for _, id := range []string{idle, used} {
-		housekeeping.NoteSession(dir, c.opts.logger, id)
+		sweep.NoteSession(dir, c.opts.logger, id)
 	}
 	stale := []string{put(old, ".settings.json.123.tmp"), put(old, "runs", "a", ".meta.cbor.9.tmp"), put(old, "tmp", "spill", ".keep-77")}
 	kept := []string{put(now, ".settings.json.124.tmp"), put(old, "notes.tmp"), put(old, "backups", ".x.1.tmp")}
-	if _, err := housekeeping.Tidy(t.Context(), c.housekeeping(), now); err != nil {
+	if _, err := sweep.Tidy(t.Context(), c.sweep(), now); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.calls) != 1 || runner.calls[0][len(runner.calls[0])-1] != idle {
 		t.Fatalf("calls = %q, want only %s deleted", runner.calls, idle)
 	}
-	if data, err := os.ReadFile(housekeeping.SessionsPath(dir)); err != nil || strings.Contains(string(data), idle) || !strings.Contains(string(data), used) {
+	if data, err := os.ReadFile(sweep.SessionsPath(dir)); err != nil || strings.Contains(string(data), idle) || !strings.Contains(string(data), used) {
 		t.Fatalf("notes = %q, %v", data, err)
 	}
 	for _, path := range stale {
@@ -206,7 +206,7 @@ func TestTidyTakesTheOldestHistoryWhenItIsTooLarge(t *testing.T) {
 		return journal.Path()
 	}
 	oldest, newest := put(1, 5), put(2, 0)
-	cfg := c.housekeeping()
+	cfg := c.sweep()
 	cfg.Duration = func(string) time.Duration { return 30 * 24 * time.Hour }
 	limit := "0"
 	cfg.Setting = func(key string) string {
@@ -216,11 +216,11 @@ func TestTidyTakesTheOldestHistoryWhenItIsTooLarge(t *testing.T) {
 		return ""
 	}
 	there := func(path string) bool { _, err := sessions.Read(path); return err == nil }
-	if _, err := housekeeping.Tidy(t.Context(), cfg, now); err != nil || !there(oldest) {
+	if _, err := sweep.Tidy(t.Context(), cfg, now); err != nil || !there(oldest) {
 		t.Fatalf("a session went without a limit: %v", err)
 	}
 	limit = "1"
-	if _, err := housekeeping.Tidy(t.Context(), cfg, now); err != nil || there(oldest) || !there(newest) {
+	if _, err := sweep.Tidy(t.Context(), cfg, now); err != nil || there(oldest) || !there(newest) {
 		t.Fatalf("oldest there = %v, newest there = %v, %v", there(oldest), there(newest), err)
 	}
 }

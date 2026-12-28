@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/requests"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/sandbox"
@@ -48,7 +50,7 @@ func onlyBrew(t *testing.T, brew string) {
 func TestAMissingProgramIsInstalledWithoutAskingWhereNoRightsAreNeeded(t *testing.T) {
 	f, o := screened(t, nil)
 	onlyBrew(t, `[ "$1 $2" = "install rust" ] && printf '#!/bin/sh\necho here\n' > "$d/cargo" && chmod 700 "$d/cargo"`)
-	ctx := base.WithProgramGetter(t.Context(), f.host.getProgram)
+	ctx := base.WithProgramGetter(t.Context(), f.host.programs.Get)
 	result, err := process.RunCommand(ctx, "", []string{"cargo"}, nil, 0, 0)
 	if err != nil || strings.TrimSpace(result.Stdout) != "here" {
 		t.Fatalf("after installing: %+v, %v", result, err)
@@ -62,7 +64,7 @@ func TestAnInstallThatNeedsAdministratorRightsIsAskedAbout(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root needs no rights")
 	}
-	f, o := screened(t, nil, optionWithout)
+	f, o := screened(t, nil, requests.OptionWithout)
 	onlyBrew(t, `exit 1`)
 	dir := os.Getenv("PATH")
 	if err := os.Remove(filepath.Join(dir, "brew")); err != nil {
@@ -77,7 +79,7 @@ func TestAnInstallThatNeedsAdministratorRightsIsAskedAbout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := f.host.getProgram(t.Context(), "cargo"); err == nil {
+	if err := f.host.programs.Get(t.Context(), "cargo"); err == nil {
 		t.Fatal("declined, and yet there")
 	}
 	if asked := o.asked(); len(asked) != 1 || !strings.Contains(asked[0], want) {
@@ -86,9 +88,9 @@ func TestAnInstallThatNeedsAdministratorRightsIsAskedAbout(t *testing.T) {
 }
 
 func TestAMissingProgramIsAskedAboutOnce(t *testing.T) {
-	f, o := screened(t, nil, optionWithout)
+	f, o := screened(t, nil, requests.OptionWithout)
 	onlyBrew(t, `echo "no network" >&2; exit 1`)
-	ctx := base.WithProgramGetter(t.Context(), f.host.getProgram)
+	ctx := base.WithProgramGetter(t.Context(), f.host.programs.Get)
 	for range 2 {
 		if _, err := process.RunCommand(ctx, "", []string{"cargo"}, nil, 0, 0); err == nil || !strings.Contains(err.Error(), "not installed") {
 			t.Fatalf("declined = %v", err)
@@ -103,10 +105,10 @@ func TestAMissingProgramIsAskedAboutOnce(t *testing.T) {
 }
 
 func TestNobodyInstallsOnASharedServer(t *testing.T) {
-	f, o := screened(t, nil, optionInstall)
-	f.host.opts.NoInstalls = true
+	f, o := screened(t, nil, requests.OptionInstall)
+	f.host.programs.NoInstalls = true
 	onlyBrew(t, `exit 1`)
-	if err := f.host.getProgram(t.Context(), "cargo"); err == nil || !strings.Contains(err.Error(), "https://") || len(o.asked()) != 0 {
+	if err := f.host.programs.Get(t.Context(), "cargo"); err == nil || !strings.Contains(err.Error(), "https://") || len(o.asked()) != 0 {
 		t.Fatalf("%v, asked %q", err, o.asked())
 	}
 }
@@ -114,7 +116,7 @@ func TestNobodyInstallsOnASharedServer(t *testing.T) {
 // A coding session needs no git: go-git does its work, and nobody is asked
 // to install it.
 func TestACodingSessionNeedsNoGit(t *testing.T) {
-	f, o := screened(t, nil, optionWithout)
+	f, o := screened(t, nil, requests.OptionWithout)
 	onlyBrew(t, `exit 1`)
 	if err := f.host.StartWith("what does this project do?", Attached{}); err != nil {
 		t.Fatal(err)
@@ -140,9 +142,9 @@ func TestInstallationFailureUsesTechnicianAdviceOnce(t *testing.T) {
 	t.Cleanup(server.Close)
 	f, o := screened(t, func(opts *Options) {
 		opts.Models = spec.ModelConfig{Providers: map[string]spec.Provider{"fixture": {BaseURL: server.URL, APIKeyEnv: "INSTALL_TEST_KEY", Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)}}, Roles: map[spec.Role][]string{spec.Technician: {"fixture/diagnose-local"}}}
-	}, optionWithout)
+	}, requests.OptionWithout)
 	onlyBrew(t, `echo "offline mirror" >&2; exit 1`)
-	ctx := base.WithProgramGetter(t.Context(), f.host.getProgram)
+	ctx := base.WithProgramGetter(t.Context(), f.host.programs.Get)
 	for range 2 {
 		if _, err := process.RunCommand(ctx, f.host.Cwd(), []string{"cargo", "test"}, nil, 0, 0); err == nil {
 			t.Fatal("missing runner unexpectedly started")

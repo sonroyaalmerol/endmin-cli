@@ -249,42 +249,6 @@ func TestAnAgentWorkerThatIsNotRestrictedIsStopped(t *testing.T) {
 	}
 }
 
-func TestAnAgentWorkersPolicyAllowsItsServerOnly(t *testing.T) {
-	policy := agentWorkerPolicy("endmin-review")
-	decide := func(call acp.ToolCallUpdate) agent.Verdict {
-		decision, err := policy.Decide(t.Context(), agent.PermissionRequest{Request: acp.PermissionRequest{ToolCall: call}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return decision.Verdict
-	}
-	mcp := func(server string) acp.ToolCallUpdate {
-		return acp.ToolCallUpdate{Title: "MCP Tool read_file", Name: "call_mcp_tool", RawInput: json.RawMessage(`{"ServerName":"` + server + `","ToolName":"read_file"}`)}
-	}
-	if decide(mcp("endmin-review")) != agent.VerdictAllow {
-		t.Error("its own server is refused")
-	}
-	for what, call := range map[string]acp.ToolCallUpdate{
-		"another server": mcp("workflow"), "a native read": {Name: "view_file", Kind: acp.ToolKindRead}, "a shell": {Name: "run_command", Kind: acp.ToolKindExecute},
-	} {
-		if decide(call) != agent.VerdictReject {
-			t.Errorf("%s is allowed", what)
-		}
-	}
-}
-
-func TestAnAgentWorkersBodyLeavesOutTheSchemasAgyShowsItself(t *testing.T) {
-	eager := mcp.Tool{Name: "scout_read", Description: "Read.", InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`), Meta: mcp.ToolMeta{AlwaysLoad: true}}
-	hidden := mcp.Tool{Name: "rare_tool", Description: "Rare.", InputSchema: json.RawMessage(`{"type":"object","properties":{"mode":{"type":"string"}}}`)}
-	if text := describeTools([]mcp.Tool{eager}).String(); text != "" {
-		t.Fatalf("eager tools were described again: %q", text)
-	}
-	text := describeTools([]mcp.Tool{eager, hidden}).String()
-	if strings.Contains(text, "scout_read") || !strings.Contains(text, "rare_tool") || !strings.Contains(text, `"mode"`) {
-		t.Fatalf("tool description = %q, want only the tool agy hides", text)
-	}
-}
-
 func TestAnAgentWorkerRunsADeferredToolThroughTheLoopsGate(t *testing.T) {
 	var f *workerFixture
 	f = newWorkerFixture(t, testkit.Script{PromptHook: func(ctx context.Context, _ acp.PromptParams) {

@@ -1,17 +1,34 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/away"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/requests"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/telemetry"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/git/snapshots"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/classifier"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
+	otelmetrics "github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics/otel"
+	"github.com/sonroyaalmerol/endmin-cli/internal/ops/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/storage/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 type sessionState struct {
@@ -488,7 +505,7 @@ func (h *Host) Activity() Activity {
 	if frames := h.stackFrames(); len(frames) > 1 {
 		activity.Stack = frames
 	}
-	activity.Leases = len(h.heldLeases())
+	activity.Leases = len(h.leases.Held())
 	activity.Usage, activity.Cache = h.meter.Status(activity.Busy, time.Now())
 	activity.Usage.Window = h.contextWindow(activity.Models.Current)
 	if !activity.Busy {
@@ -618,4 +635,465 @@ func (s *sessionState) forgetSeat(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.seats, name)
+}
+
+type uiAnswer struct {
+	value string
+	ok    bool
+	// byModel says the model chose it while the user was away.
+	byModel bool
+}
+
+// closeStores closes the stores the host opened itself.
+func (h *Host) closeStores() error {
+	var err error
+	if h.mem != nil && h.memOwned {
+		err = h.mem.Close()
+	}
+	if h.metricsOpened {
+		err = errors.Join(err, h.metricsStore.Close())
+	}
+	return err
+}
+
+// openMetrics gives the host the collector its model, tool and cache records
+// go to, creating one backed by the host's own run store when the caller
+// supplies none. A caller-provided collector stays owned by the caller.
+func (h *Host) openMetrics() {
+	if h.opts.Metrics != nil {
+		h.metrics = h.opts.Metrics
+		return
+	}
+	h.metricsStore = workflow.New(h.opts.AgentDir, nil)
+	h.metricsOpened = true
+	h.metrics = metrics.NewCollector(metrics.WithPricing(h.opts.Pricing), metrics.WithRunWriter(h.metricsStore))
+}
+
+// Metrics returns the collector that records token, cost and runtime telemetry.
+func (h *Host) Metrics() *metrics.Collector {
+	if h == nil {
+		return nil
+	}
+	return h.metrics
+}
+
+func (h *Host) recorder() metrics.Recorder {
+	return otelmetrics.WrapRecorder(h.metrics, h.tracerProvider)
+}
+
+func (h *Host) openMemory(ctx context.Context) error {
+	defer h.openHindsight(ctx)
+	if h.opts.Memory != nil {
+		// A caller-provided store stays owned by the caller: the host must not
+		// close a handle it did not open.
+		h.mem = h.opts.Memory
+		h.memRepo = h.mem.Repo()
+		return nil
+	}
+	identity, err := memory.ResolveRepoID(ctx, h.opts.Cwd)
+	if err != nil {
+		h.log.Warn("workflow: resolve the repository identity; repo memory is unavailable", "error", err)
+	} else {
+		h.memRepo = identity
+	}
+	store, err := memory.Open(ctx, h.opts.AgentDir, h.memRepo)
+	if err != nil {
+		h.log.Warn("workflow: open persistent memory; memory tools are unavailable this session", "error", err)
+		return nil
+	}
+	store.SetEmbedder(h.opts.Embedder)
+	h.mem = store
+	h.memOwned = true
+	return nil
+}
+
+// memoryStore is the host's persistent memory, or nil when it could not open.
+func (h *Host) memoryStore() *memory.Store {
+	return h.mem
+}
+
+type uiNotify struct {
+	Level   string `json:"level"`
+	Message string `json:"message"`
+}
+
+type uiStatus struct {
+	Key  string `json:"key"`
+	Text string `json:"text"`
+}
+
+type uiWidget = runs.Widget
+
+type uiRequest struct {
+	RequestID string   `json:"requestId"`
+	Kind      string   `json:"kind"`
+	Title     string   `json:"title"`
+	Options   []string `json:"options,omitempty"`
+	Content   string   `json:"content,omitempty"`
+	// Other lets the user type an answer instead of picking an option.
+	Other bool `json:"other,omitempty"`
+	// Cursor is the option a select starts on; empty is the first.
+	Cursor string `json:"cursor,omitempty"`
+	// Sensitive is set for a question that shows a secret: a frontend shows
+	// it, and keeps nothing of it once it is answered.
+	Sensitive bool `json:"sensitive,omitempty"`
+}
+
+func (h *Host) Notify(level, message string) {
+	h.emit(EventUINotify, h.SessionID(), uiNotify{Level: level, Message: message})
+}
+
+func (h *Host) SetStatus(key, text string) {
+	h.emit(EventUIStatus, h.SessionID(), uiStatus{Key: key, Text: text})
+}
+
+func (h *Host) SetWidget(key string, lines []string) {
+	h.emit(EventUIWidget, h.SessionID(), uiWidget{Key: key, Lines: append([]string(nil), lines...)})
+}
+
+// WorkerActivity streams one live step of a worker run to the UI.
+func (h *Host) WorkerActivity(activity worker.Activity) {
+	h.vitals.Worker(activity)
+	h.emit(EventWorkerActivity, h.SessionID(), activity)
+}
+
+func (h *Host) HasUI() bool {
+	return h.opts.HasUI
+}
+
+func (h *Host) Select(ctx context.Context, title string, options []string) (string, bool) {
+	return h.selectAt(ctx, title, options, "")
+}
+
+// selectAt is Select starting on the option cursor, so a list asked again
+// after a pick stays where the user was.
+func (h *Host) selectAt(ctx context.Context, title string, options []string, cursor string) (string, bool) {
+	if !h.opts.HasUI {
+		return "", false
+	}
+	answer, ok := h.requestUI(ctx, uiSelect, func(id string) uiRequest {
+		return uiRequest{RequestID: id, Kind: uiSelect, Title: title, Options: append([]string(nil), options...), Cursor: cursor, Sensitive: ctx.Value(aboutSecret{}) != nil}
+	})
+	if !ok {
+		return "", false
+	}
+	return answer.value, answer.ok
+}
+
+func (h *Host) Editor(ctx context.Context, title, content string) {
+	if !h.opts.HasUI {
+		return
+	}
+	h.requestUI(ctx, "editor", func(id string) uiRequest {
+		return uiRequest{RequestID: id, Kind: "editor", Title: title, Content: content}
+	})
+}
+
+func (h *Host) requestUI(ctx context.Context, kind string, build func(id string) uiRequest) (uiAnswer, bool) {
+	defer base.Waiting(ctx)()
+	timer := time.NewTimer(h.opts.UITimeout)
+	defer timer.Stop()
+	for {
+		if ctx.Err() != nil {
+			return uiAnswer{}, false
+		}
+		if h.answersItself(ctx) {
+			answer, ok := h.answerForUser(ctx, build(""))
+			if ok || h.Away() || ctx.Err() != nil {
+				return answer, ok
+			}
+			// The user came back before the model chose: they answer.
+			continue
+		}
+		var leaves <-chan struct{}
+		if ctx.Value(forUser{}) == nil {
+			leaves = h.begins()
+		}
+		waiter := make(chan uiAnswer, 1)
+		id := h.ui.add(waiter)
+		h.emit(EventUIRequest, h.SessionID(), build(id))
+		select {
+		case <-leaves:
+			h.dropUI(id)
+			answer, ok := h.answerForUser(ctx, build(id))
+			if ok || h.Away() || ctx.Err() != nil {
+				return answer, ok
+			}
+		case answer := <-waiter:
+			h.vitals.Sign()
+			h.forgetUI(id)
+			return answer, true
+		case <-timer.C:
+			h.dropUI(id)
+			return uiAnswer{}, false
+		case <-ctx.Done():
+			h.dropUI(id)
+			return uiAnswer{}, false
+		}
+	}
+}
+
+// uiResolved says a question needs no answer any more.
+type uiResolved struct {
+	RequestID string `json:"requestId"`
+}
+
+// dropUI takes a question off the screen that nobody answered.
+func (h *Host) dropUI(id string) {
+	h.forgetUI(id)
+	h.emit(EventUIResolved, h.SessionID(), uiResolved{RequestID: id})
+}
+
+func (h *Host) forgetUI(id string) {
+	h.ui.forget(id)
+}
+
+func (h *Host) answerForUser(ctx context.Context, request uiRequest) (uiAnswer, bool) {
+	asked := away.Asked{Title: request.Title, AboutSecret: ctx.Value(aboutSecret{}) != nil, NeedsSecret: request.Kind == uiSecret}
+	if request.Kind == uiSelect {
+		asked.Options = request.Options
+	}
+	value, ok := h.away.Answer(ctx, asked)
+	return uiAnswer{value: value, ok: ok, byModel: ok}, ok
+}
+
+type gitHost struct{ *Host }
+
+func (g gitHost) Recorded(ctx context.Context) *snapshots.Workspace { return g.changes.Recorded(ctx) }
+
+func (g gitHost) AskOpen(show func()) { g.changes.AskOpen(show) }
+
+func (g gitHost) Note(text string) { g.addNote(text) }
+
+func (g gitHost) Queue(do func(ctx context.Context) error) {
+	g.enqueue(conversation.Item{Do: do})
+}
+
+func (h *Host) requestGitInit() {
+	h.spawn(func() {
+		if !h.changes.BeginAsk() {
+			return
+		}
+		defer h.changes.EndAsk()
+		err := requests.GitInit(askUser(h.driverCtx), gitHost{h})
+		switch {
+		case err == nil || h.driverCtx.Err() != nil:
+		case errors.Is(err, snapshots.ErrRepository):
+			h.Notify(LevelInfo, requests.GitInitAlready)
+		case errors.Is(err, snapshots.ErrNotScanned):
+			h.Notify(LevelWarning, requests.GitInitLarge)
+		default:
+			h.emitError(h.SessionID(), "/"+CmdGitInit+": "+err.Error())
+		}
+	})
+}
+
+func (h *Host) requestSecrets() {
+	if !h.HasUI() {
+		h.emitError(h.SessionID(), "/"+CmdSecrets+" needs someone to answer")
+		return
+	}
+	if !h.reviewing.CompareAndSwap(false, true) {
+		return
+	}
+	if !h.spawn(func() {
+		defer h.reviewing.Store(false)
+		h.vault.Review(askUser(h.driverCtx))
+	}) {
+		h.reviewing.Store(false)
+	}
+}
+
+type operator struct{ *Host }
+
+func (o operator) Select(ctx context.Context, title string, options []string) (string, bool) {
+	return o.Host.Select(context.WithValue(ctx, aboutSecret{}, true), title, options)
+}
+
+func (o operator) AskSecret(ctx context.Context, title string) (string, bool) {
+	answer, ok := o.requestUI(ctx, uiSecret, func(id string) uiRequest {
+		return uiRequest{RequestID: id, Kind: uiSecret, Title: title}
+	})
+	return answer.value, ok && answer.ok
+}
+
+func (o operator) ClassifySecrets(ctx context.Context, cases []secrets.Case) ([]secrets.Ruling, error) {
+	return requests.ClassifySecrets(ctx, classifier.NewScopeChecker(o.opts.Models, o.Host), cases)
+}
+
+func (o operator) Go(fn func(ctx context.Context)) bool {
+	return o.spawn(func() { fn(o.driverCtx) })
+}
+
+func newVault(h *Host) *secrets.Keeper {
+	return requests.NewVault(operator{h}, h.opts.AgentDir, h.log, h.models().Providers, h.opts.Secrets)
+}
+
+func (h *Host) asksForSecrets(ctx context.Context, text string) bool {
+	return requests.AsksForSecrets(ctx, classifier.NewScopeChecker(h.models(), h), text)
+}
+
+func (h *Host) keepSecretsOutOfChat(reply string) {
+	if len(conversation.SecretAsks(reply)) == 0 {
+		return
+	}
+	h.spawn(func() {
+		if h.asksForSecrets(h.driverCtx, reply) {
+			h.enqueue(conversation.Item{Text: requests.SecretsInChat, Governance: true})
+		}
+	})
+}
+
+type undoAdapter struct{ h *Host }
+
+func (a undoAdapter) Cwd() string { return a.h.opts.Cwd }
+
+func (a undoAdapter) AgentDir() string { return a.h.opts.AgentDir }
+
+func (a undoAdapter) Env() []string { return a.h.opts.Env }
+
+func (a undoAdapter) WorkDirs() []string { return a.h.workDirs() }
+
+func (a undoAdapter) Log() *slog.Logger { return a.h.log }
+
+func (a undoAdapter) Spawn(fn func()) bool { return a.h.spawn(fn) }
+
+func (a undoAdapter) ToolKnown(name string) bool { return a.h.toolKnown(name) }
+
+func (a undoAdapter) DriverChanged(ctx context.Context, tool string, args json.RawMessage, changed []string) ([]string, string) {
+	input, err := decodeInput(args)
+	if err != nil {
+		input = nil
+	}
+	return a.h.driver.Changed(ctx, adapter.ToolCallEvent{ToolName: workspaceCanonical(tool), Input: input}, changed)
+}
+
+func (a undoAdapter) Notify(level, message string) { a.h.Notify(level, message) }
+
+func (a undoAdapter) SessionID() string { return a.h.SessionID() }
+
+func (a undoAdapter) LastRequest() (string, string, bool) {
+	req := a.h.lastRequest.Load()
+	if req == nil {
+		return "", "", false
+	}
+	return req.id, req.text, true
+}
+
+func (a undoAdapter) HasUI() bool { return a.h.HasUI() }
+
+func (a undoAdapter) Select(ctx context.Context, title string, options []string) (string, bool) {
+	return a.h.Select(ctx, title, options)
+}
+
+func (a undoAdapter) Busy() bool { return a.h.queue.Busy() || a.h.jobs.Pending() != nil }
+
+func (a undoAdapter) Editor(ctx context.Context, title, content string) {
+	a.h.Editor(ctx, title, content)
+}
+
+func (a undoAdapter) Enqueue(fn func(context.Context) error) {
+	a.h.enqueue(conversation.Item{Do: fn})
+}
+
+func (a undoAdapter) AddNote(text string) { a.h.addNote(text) }
+
+func (a undoAdapter) EmitError(sessionID, message string) { a.h.emitError(sessionID, message) }
+
+func (a undoAdapter) UserContext() context.Context { return askUser(a.h.driverCtx) }
+
+func (h *Host) addNote(text string) { h.away.AddNote(text) }
+
+func (h *Host) takeNotes() string { return h.away.TakeNotes() }
+
+type awayAdapter struct{ h *Host }
+
+func (a awayAdapter) Notify(level, message string) { a.h.Notify(level, message) }
+
+func (a awayAdapter) SetStatus(key, text string) { a.h.SetStatus(key, text) }
+
+func (a awayAdapter) Select(ctx context.Context, title string, options []string) (string, bool) {
+	return a.h.Select(ctx, title, options)
+}
+
+func (a awayAdapter) Complete(ctx context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
+	return a.h.Complete(ctx, req)
+}
+
+func (a awayAdapter) Cwd() string { return a.h.Cwd() }
+
+func (a awayAdapter) Conversation() string { return a.h.stack.log.Render() }
+
+func (a awayAdapter) LastRequest() (string, bool) {
+	if asked := a.h.lastRequest.Load(); asked != nil {
+		return asked.text, true
+	}
+	return "", false
+}
+
+func (a awayAdapter) Models() []string { return a.h.leadList() }
+
+func (a awayAdapter) CurrentModel() string { return a.h.Current().ModelKey() }
+
+func (a awayAdapter) Idle() bool { return a.h.queue.IsIdle() }
+
+func (a awayAdapter) Spawn(fn func(ctx context.Context)) {
+	a.h.spawn(func() { fn(a.h.driverCtx) })
+}
+
+func (a awayAdapter) RespondPermission(requestID, option string) {
+	for _, hr := range a.h.allRuntimes() {
+		if rt := hr.runtime(); rt != nil && rt.RespondPermission(requestID, option) == nil {
+			return
+		}
+	}
+}
+
+func (a awayAdapter) Nudge(text string) {
+	a.h.enqueue(conversation.Item{Text: text, Governance: true})
+}
+
+func (h *Host) Away() bool {
+	return h.away.On()
+}
+
+func (h *Host) begins() <-chan struct{} {
+	return h.away.Begins()
+}
+
+type (
+	forUser     struct{}
+	aboutSecret struct{}
+)
+
+func askUser(ctx context.Context) context.Context { return context.WithValue(ctx, forUser{}, true) }
+
+func (h *Host) answersItself(ctx context.Context) bool {
+	return ctx.Value(forUser{}) == nil && h.Away()
+}
+
+func (h *Host) requestAway(args string) {
+	next, err := away.Parse(args, away.Command{On: h.Away(), Limit: h.awayRisk()})
+	if err != nil {
+		h.Notify(LevelWarning, away.Usage)
+		return
+	}
+	h.away.Switch(next.On, next.Limit)
+}
+
+func (h *Host) awayRisk() risk.Level {
+	if h.opts.AwayRisk != nil {
+		if level, err := risk.Parse(h.opts.AwayRisk()); err == nil {
+			return level
+		}
+	}
+	return risk.High
+}
+
+// restoreAway puts a session back in the mode it was in. The user knows it, so
+// only the status says it.
+func (h *Host) restoreAway(args string) {
+	if next, err := away.Parse(args, away.Command{Limit: h.awayRisk()}); err == nil && next.On {
+		h.away.Restore(next.Limit)
+	}
 }

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
+
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
@@ -46,7 +48,7 @@ func TestRestoreKeepsRecentConversationBeyondReplayWindow(t *testing.T) {
 	if err := streams.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, said, err := readForRestore(dir, "r", "first question")
+	_, said, err := runs.ReadConversation(dir, "r", "first question")
 	if err != nil {
 		t.Fatal(err)
 	}

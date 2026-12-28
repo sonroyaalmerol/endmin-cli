@@ -261,11 +261,11 @@ func TestAwayAnswersPermissionPrompts(t *testing.T) {
 	f := newAwayFixture(t, "low")
 	f.host.requestAway("on")
 	request := agent.PermissionRequest{Request: acp.PermissionRequest{ToolCall: acp.ToolCallUpdate{Title: "make", Kind: acp.ToolKindExecute}}}
-	if decision := f.host.decidePermission(t.Context(), request); decision.Verdict != agent.VerdictReject || f.model.count() != 0 {
+	if decision := f.host.away.DecidePermission(t.Context(), request); decision.Verdict != agent.VerdictReject || f.model.count() != 0 {
 		t.Fatalf("decision = %+v", decision)
 	}
 	f.host.requestAway("medium")
-	if decision := f.host.decidePermission(t.Context(), request); decision.Verdict != agent.VerdictAllow {
+	if decision := f.host.away.DecidePermission(t.Context(), request); decision.Verdict != agent.VerdictAllow {
 		t.Fatalf("decision = %+v", decision)
 	}
 }

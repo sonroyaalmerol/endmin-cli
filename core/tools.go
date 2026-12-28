@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/policy"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/requests"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/toolbridge"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
@@ -166,7 +167,7 @@ func askUserTool(h *Host) toolloop.Tool {
 				return "", errors.New("ask_user: no operator UI is available; proceed on your own judgement")
 			}
 			if h.asksForSecrets(ctx, question) {
-				return secretsInChat, nil
+				return requests.SecretsInChat, nil
 			}
 			run, stage, budget := h.questionScope()
 			if earlier, ok := h.asked.before(run, question); ok {
@@ -176,7 +177,7 @@ func askUserTool(h *Host) toolloop.Tool {
 				return fmt.Sprintf(askedEnoughFmt, budget), nil
 			}
 			if h.Away() {
-				return h.leftToModel(), nil
+				return h.away.LeftToModel(), nil
 			}
 			kind := "editor"
 			var answer uiAnswer
@@ -720,7 +721,7 @@ func (a bridgeHost) CallWorkspace(ctx context.Context, name string, args json.Ra
 		return mcp.Result{IsError: true, Text: err.Error()}, nil
 	}
 	note := ""
-	ctx = basepkg.WithProgramGetter(ctx, host.getProgram)
+	ctx = basepkg.WithProgramGetter(ctx, host.programs.Get)
 	done := host.changes.WatchModel(ctx, name, params, &note)
 	text, images, err := tool.Call(ctx, params)
 	done()
@@ -753,8 +754,8 @@ func (h *Host) checkToolCollision() error {
 	return nil
 }
 
-func newBridge(ctx context.Context, host *Host, name string, tools mcp.Handler) (*toolbridge.Bridge, error) {
-	return toolbridge.NewBridge(ctx, bridgeHost{h: host}, name, tools)
+func (b bridgeHost) newBridge(ctx context.Context, name string, tools mcp.Handler) (*toolbridge.Bridge, error) {
+	return toolbridge.NewBridge(ctx, b, name, tools)
 }
 
 func newSessionBridge(ctx context.Context, host *Host, name string, tools mcp.Handler) (*toolbridge.Bridge, error) {
@@ -991,7 +992,7 @@ func (a bridgeHost) Spawn(fn func()) bool { return a.h.spawn(fn) }
 func (a bridgeHost) VitalSign() { a.h.vitals.Sign() }
 
 func (a bridgeHost) JobContext(ctx context.Context) (context.Context, context.CancelFunc, func() bool) {
-	jobCtx, cancel := context.WithCancel(basepkg.WithProgramGetter(context.WithoutCancel(ctx), a.h.getProgram))
+	jobCtx, cancel := context.WithCancel(basepkg.WithProgramGetter(context.WithoutCancel(ctx), a.h.programs.Get))
 	stop := func() bool { return false }
 	if a.h.driverCtx != nil {
 		stop = context.AfterFunc(a.h.driverCtx, cancel)

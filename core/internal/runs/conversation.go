@@ -1,18 +1,24 @@
-package core
+package runs
 
 import (
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/cbor"
 )
 
-// readForRestore reads back the conversation's transcript. A run kept before
+const EventTranscript agent.EventType = "transcript"
+
+type UserMessageData struct {
+	Text string `json:"text"`
+	Kind string `json:"kind"`
+}
+
+// ReadConversation reads back the conversation's transcript. A run kept before
 // the transcript was has none; its messages and answers make one, whole.
 // Neither tool output nor private reasoning belongs in it.
-func readForRestore(agentDir, id, first string) (runs.HistoryRead, []transcript.Item, error) {
+func ReadConversation(agentDir, id, first string) (HistoryRead, []transcript.Item, error) {
 	var kept, derived []transcript.Item
 	var reply []byte
 	endReply := func() {
@@ -29,7 +35,7 @@ func readForRestore(agentDir, id, first string) (runs.HistoryRead, []transcript.
 		derived = append(derived, transcript.Item{Kind: transcript.Asked, Text: text})
 	}
 	asked(first)
-	history, err := runs.ReadEventsWith(agentDir, id, func(event runs.Event) {
+	history, err := ReadEventsWith(agentDir, id, func(event Event) {
 		raw, ok := event.Data.(cbor.Raw)
 		if !ok {
 			return

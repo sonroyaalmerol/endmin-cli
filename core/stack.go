@@ -2,22 +2,38 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/catalog"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/conversation"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/history"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/leases"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/routing"
+	"github.com/sonroyaalmerol/endmin-cli/core/internal/runs"
 	"github.com/sonroyaalmerol/endmin-cli/core/internal/transcript"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/changes"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/lease"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/call"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/github"
+	leasetools "github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/leases"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/preview"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfc"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/home"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
 
 // Every conversation is home's. Home, or a workflow, calls another workflow,
@@ -29,13 +45,13 @@ import (
 
 // EventTranscript carries an item of the conversation's transcript, so the
 // run keeps it with its other events.
-const EventTranscript agent.EventType = "transcript"
+const EventTranscript = runs.EventTranscript
 
 // CmdStop ends the workflow in front, and its caller carries on; with
 // StopAll every workflow ends and home has the conversation.
 const (
 	CmdStop = "stop"
-	StopAll = "all"
+	StopAll = leases.StopAll
 )
 
 const (
@@ -431,7 +447,7 @@ func (h *Host) ended(ctx context.Context, done frame, by string, f adapter.Finis
 	}
 	h.stack.log.Add(transcript.Item{Kind: transcript.Ended, Workflow: f.Workflow, RunID: f.RunID, By: by, Outcome: string(f.Outcome), Changed: f.Changed, Text: strings.TrimSpace(f.Report), Value: f.Value, Checks: f.Checks})
 	if f.RunID != "" {
-		h.leaseEvent(ctx, lease.Event{Kind: lease.RunEnds, Run: f.RunID})
+		h.leases.Event(ctx, lease.Event{Kind: lease.RunEnds, Run: f.RunID})
 	}
 	return f
 }
@@ -454,7 +470,7 @@ func (h *Host) carryOn(ctx context.Context, caller frame, call *adapter.Call, re
 	h.stack.finished = false
 	h.stack.mu.Unlock()
 	if caller.isHome() {
-		h.leaseEvent(ctx, lease.Event{Kind: lease.Home})
+		h.leases.Event(ctx, lease.Event{Kind: lease.Home})
 	}
 	before := h.SessionID()
 	err = h.driver.Resume(ctx, h.returnFor(caller, call, result, interrupted))
@@ -472,7 +488,7 @@ func (h *Host) carryOn(ctx context.Context, caller frame, call *adapter.Call, re
 
 // returnFor is what caller carries on from.
 func (h *Host) returnFor(caller frame, call *adapter.Call, result *adapter.Finished, interrupted bool) adapter.Return {
-	ret := adapter.Return{Workflow: caller.workflow, RunID: caller.runID, Call: call, Result: result, Interrupted: interrupted, Held: h.leaseHeldBy(caller.runID)}
+	ret := adapter.Return{Workflow: caller.workflow, RunID: caller.runID, Call: call, Result: result, Interrupted: interrupted, Held: h.leases.HeldBy(caller.runID)}
 	if caller.call != nil {
 		ret.Brief = caller.call.Brief
 	}
@@ -638,3 +654,320 @@ func entriesOf(resume *HostResume) []spec.Entry {
 	}
 	return resume.Entries
 }
+
+const foreignCommandFmt = "/%s is not a command of the %s workflow; /%s ends it and gives the conversation back"
+
+// WorkflowInfo is the workflow type a session runs, as EventWorkflowUpdate
+// reports it.
+type WorkflowInfo struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	// Stack is home and the workflows called on top of it, the one in
+	// front last.
+	Stack []StackFrame `json:"stack,omitempty"`
+}
+
+func (h *Host) emitWorkflow() {
+	name := h.driver.TypeName()
+	h.emit(EventWorkflowUpdate, h.SessionID(), WorkflowInfo{Name: name, Title: h.titleOf(name), Stack: h.stackFrames()})
+}
+
+func (h *Host) typeHasCommand(name string) bool {
+	return slices.ContainsFunc(h.describe().Commands, func(c adapter.CommandSpec) bool { return c.Name == name })
+}
+
+// startTask begins the session's first message. Nothing is lost by moving
+// now, so when another workflow type clearly fits better the session switches
+// without asking and says why. A type with a run command starts a run; one
+// without answers the message directly.
+func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) error {
+	h.setRequest(text)
+	h.emitUserImages(images)
+	// The first session started before anyone could be asked; it has said
+	// nothing yet, so starting again costs nothing.
+	if h.guide.SettleTrust(ctx) {
+		if _, err := h.NewSession(ctx, spec.NewSessionSpec{}); err != nil {
+			return err
+		}
+	}
+	skill := false
+	if prompt, ok := h.guide.SkillPrompt(text); ok {
+		text, skill = prompt, true
+	}
+	// Settled before the run store gets the text, while the source can still
+	// be named.
+	text = h.toModel.ToModel(ctx, modelio.Input{Source: "your message", Text: text})
+	// A caller that chose a workflow starts it with the message as its task;
+	// home gets the conversation back when it ends.
+	// A workflow starts from text alone: a message with images is home's,
+	// which sees them and starts the workflow itself.
+	if !h.homeInFront() {
+		wt, err := h.LookupType(h.driver.TypeName())
+		if err != nil {
+			return err
+		}
+		if !skill && len(images) == 0 {
+			h.stack.log.Add(transcript.Item{Kind: transcript.Asked, Text: text})
+			return h.launch(ctx, wt, adapter.Call{Workflow: wt.Name, Why: whyUser, Brief: adapter.Brief{Task: text}})
+		}
+		h.stack.mu.Lock()
+		h.stack.frames = h.stack.frames[:1]
+		h.stack.mu.Unlock()
+		if err := h.carryOn(ctx, h.stack.top(), nil, nil, false); err != nil {
+			return err
+		}
+	}
+	h.recordInput(text)
+	h.queue.RecordSent(text)
+	return h.turnWith(ctx, text, images)
+}
+
+func (h *Host) titleOf(name string) string {
+	if t, err := h.LookupType(name); err == nil && t.Title != "" {
+		return t.Title
+	}
+	return name
+}
+
+// newDriver builds a session driver of type wt over this host. Its Finish hands back only while the run that call started is in front.
+func (h *Host) newDriver(wt adapter.Type, call *adapter.Call) (adapter.Driver, error) {
+	deps := h.deps()
+	deps.Finish = func(f adapter.Finished) {
+		h.handBack(f, func(top frame) bool { return top.call == call })
+	}
+	return wt.New(deps)
+}
+
+// deps are what a session of any type needs of this host.
+func (h *Host) deps() adapter.Deps {
+	return adapter.Deps{
+		Host:           h,
+		Runner:         h.opts.Runner,
+		Doer:           h.opts.Doer,
+		AgentDir:       h.opts.AgentDir,
+		Models:         h.models,
+		Secrets:        h.opts.Secrets,
+		Guide:          h.guide.Guide,
+		Setting:        h.opts.Setting,
+		Env:            h.opts.Env,
+		Registry:       h.opts.Registry,
+		Memory:         h.memoryStore(),
+		Vault:          h.vault,
+		ToModel:        h.toModel,
+		AgentLoop:      h.runAgentLoop,
+		Metrics:        h.recorder(),
+		TracerProvider: h.tracerProvider,
+		Watch:          h.changes.Watch,
+		Previews:       h.opts.Previews,
+		GitHub:         h.opts.GitHub,
+		Call:           h.callWorkflow,
+		Finish:         h.workflowFinished,
+		Events: func(kind string, data any) {
+			h.recordWorkflowEvent(data)
+			h.emit(agent.EventType(kind), h.SessionID(), data)
+		},
+		OnAccount: func(provider, from, to, reason string) {
+			h.emit(EventAccountUpdate, h.SessionID(), AccountUpdate{Provider: provider, Account: to, From: from, Reason: reason})
+		},
+		Leases: &h.leases,
+	}
+}
+
+// useType makes driver, of type wt, the one the session runs: its routing
+// prompt starts new agent sessions and its tools are the ones offered. It
+// returns the driver it replaced, nil the first time.
+func (h *Host) useType(wt adapter.Type, driver adapter.Driver) adapter.Driver {
+	system := wt.Prompt
+	if h.opts.SystemPrompt != "" {
+		// The operator's own system prompt replaces the type's.
+		system = prompt.Content(h.opts.SystemPrompt)
+	}
+	sets := wt.ToolSets
+	if sets == nil {
+		sets = adapter.DescribedToolSets
+	}
+	description := wt.Describe(h.models())
+	known, active := sets(description)
+	h.tools.setSets(known, active)
+	var parallel, readOnly []string
+	for _, tool := range description.Tools {
+		if tool.ExecutionMode == adapter.ExecutionParallel {
+			parallel = append(parallel, tool.Name)
+		}
+		if tool.OnlyReads() {
+			readOnly = append(readOnly, tool.Name)
+		}
+	}
+	return h.driver.Swap(wt, system, driver, parallel, readOnly)
+}
+
+func buildTypes(extra ...adapter.Type) []adapter.Type {
+	workflows := append([]adapter.Type{coding.Type(), ops.Type()}, extra...)
+	calls := func(t adapter.Type) []adapter.Lending { return []adapter.Lending{call.Lending(workflows, t.Name)} }
+	return routing.Crossed(append([]adapter.Type{home.Type(workflows)}, workflows...), calls, slices.Concat([]adapter.Lending{rfc.Lending(), history.Lending(), preview.Lending(), github.Lending()}, leasetools.Lendings())...)
+}
+
+func discoverBuiltins() []adapter.Type {
+	return catalog.Types("", func(declared, drivers []adapter.Type) []adapter.Type {
+		return buildTypes(extraTypes(declared, drivers)...)
+	}).Types
+}
+
+func extraTypes(discovered, drivers []adapter.Type) []adapter.Type {
+	seen := map[string]bool{
+		TypeHome:   true,
+		TypeCoding: true,
+		ops.Name:   true,
+	}
+	var extra []adapter.Type
+	for _, typ := range slices.Concat(discovered, drivers) {
+		if seen[typ.Name] {
+			continue
+		}
+		seen[typ.Name] = true
+		extra = append(extra, typ)
+	}
+	return extra
+}
+
+func NormalizeType(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return DefaultType
+	}
+	return name
+}
+
+func typesFor(cwd string) ([]adapter.Type, []error) {
+	if cwd == "" {
+		return builtinTypes, nil
+	}
+	res := catalog.Types(cwd, func(declared, drivers []adapter.Type) []adapter.Type {
+		return buildTypes(extraTypes(declared, drivers)...)
+	})
+	if !res.Project {
+		return builtinTypes, res.Errors
+	}
+	return res.Types, res.Errors
+}
+
+func lookupType(types []adapter.Type, name string) (adapter.Type, error) {
+	normalized := NormalizeType(name)
+	for _, t := range types {
+		if t.Name == normalized {
+			return t, nil
+		}
+	}
+	return adapter.Type{}, fmt.Errorf("%w: %q", ErrUnknownType, name)
+}
+
+func LookupType(name string) (adapter.Type, error) {
+	return lookupType(builtinTypes, name)
+}
+
+func Types() []adapter.Type {
+	return slices.Clone(builtinTypes)
+}
+
+// Workflows are the types home hands work to: every type but home.
+func Workflows() []adapter.Type {
+	return workflowsOf(Types())
+}
+
+func LookupTypeIn(cwd, name string) (adapter.Type, error) {
+	types, _ := typesFor(cwd)
+	return lookupType(types, name)
+}
+
+func WorkflowsIn(cwd string) []adapter.Type {
+	types, _ := typesFor(cwd)
+	return workflowsOf(slices.Clone(types))
+}
+
+func workflowsOf(types []adapter.Type) []adapter.Type {
+	return slices.DeleteFunc(types, func(t adapter.Type) bool { return t.Name == TypeHome })
+}
+
+func (h *Host) LookupType(name string) (adapter.Type, error) {
+	return LookupTypeIn(h.opts.Cwd, name)
+}
+
+func (h *Host) Types() []adapter.Type {
+	types, _ := typesFor(h.opts.Cwd)
+	return slices.Clone(types)
+}
+
+func (h *Host) Workflows() []adapter.Type {
+	return workflowsOf(h.Types())
+}
+
+func stageOf(entries []spec.Entry) (int, bool) {
+	marker, ok := workflow.StageMarker(entrySet(entries))
+	if !ok {
+		return 0, false
+	}
+	return marker.Stage, true
+}
+
+func stageLabel(stage int, live bool) string {
+	if !live {
+		return ""
+	}
+	switch stage {
+	case workflow.StageResearch:
+		return "research"
+	case workflow.StageDesign:
+		return "design"
+	case workflow.StagePlan:
+		return "plan"
+	case workflow.StageExecute:
+		return "execute"
+	}
+	return ""
+}
+
+type entrySet []spec.Entry
+
+func (e entrySet) CustomEntries(customType string) []json.RawMessage {
+	var out []json.RawMessage
+	for _, entry := range e {
+		if entry.Type == customType {
+			out = append(out, slices.Clone(entry.Data))
+		}
+	}
+	return out
+}
+
+func init() {
+	prompt.Tools(WaitToolName, TodoToolName)
+	prompt.Tools(WorkspaceToolNames...)
+	prompt.Tools(PassthroughToolNames...)
+}
+
+type leaseHost struct{ *Host }
+
+func (l leaseHost) Scope() leases.Scope {
+	l.stack.mu.Lock()
+	defer l.stack.mu.Unlock()
+	i := len(l.stack.frames) - 1
+	starter := l.stack.frames[i]
+	scope := leases.Scope{Workflow: starter.workflow, Run: starter.runID, Caller: l.stack.byOf(i), Called: i > 1}
+	for _, f := range l.stack.frames {
+		scope.Active = append(scope.Active, f.runID)
+	}
+	return scope
+}
+
+func (l leaseHost) Items() []transcript.Item { return l.stack.log.Items() }
+
+func (l leaseHost) Record(item transcript.Item) { l.stack.log.Add(item) }
+
+func (l leaseHost) Note(text string) { l.addNote(text) }
+
+func (l leaseHost) Spawn(fn func()) bool { return l.spawn(fn) }
+
+func (l leaseHost) Context() context.Context { return l.driverCtx }
+
+func (l leaseHost) StatusChanged() { l.statusChanged() }
+
+func (h *Host) EndLeases(ctx context.Context) { h.leases.EndAll(ctx) }
