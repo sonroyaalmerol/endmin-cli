@@ -1,6 +1,7 @@
 package checks_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/checks"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/codegraph"
 )
@@ -76,6 +79,16 @@ func TestNestedCoverageNamesWorkspaceLines(t *testing.T) {
 			files: map[string]string{
 				"api/add.py":      "def add(x):\n    if x < 0:\n        return 0\n    return x + 1\n",
 				"api/test_add.py": "from add import add\ndef test_add(): assert add(1) == 2\n",
+			},
+		},
+		"cargo": {
+			argv:       []string{"cargo", "test"},
+			coverageOf: []string{"-c", "import shutil, sys; sys.exit(not shutil.which('cargo-llvm-cov'))"},
+			source:     "core/src/lib.rs", hit: 2, miss: 3,
+			files: map[string]string{
+				"core/Cargo.toml": "[package]\nname = \"core1\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+				"core/src/lib.rs": "pub fn add(x: i32) -> i32 {\n    if x < 0 {\n        return 0;\n    }\n    x + 1\n}\n",
+				"core/tests/a.rs": "#[test]\nfn adds() { assert_eq!(core1::add(1), 2); }\n",
 			},
 		},
 		"go": {
@@ -149,5 +162,161 @@ func TestNestedDiagnosticsNameWorkspaceFiles(t *testing.T) {
 	report := checks.Run(t.Context(), root, []checks.Check{{Dir: "web", Name: "lint", Kind: checks.CheckLint, Argv: []string{"sh", "-c", "echo 'src/a.ts:3:1: unused'; exit 1"}}}, checks.Options{})
 	if diags := report.Results[0].Diags; len(diags) != 1 || diags[0].File != "web/src/a.ts" {
 		t.Fatalf("diagnostics = %+v", diags)
+	}
+}
+
+func nativeRepo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod":               "module m\n\ngo 1.24\n",
+		"a.go":                 "package m\n",
+		"web/package.json":     "{}",
+		"web/lib/add.mjs":      "export const add = x => x + 1\n",
+		"web/lib/index.mjs":    "export * from './add.mjs'\n",
+		"web/lib/alone.mjs":    "export const alone = 1\n",
+		"web/sum.test.mjs":     "import test from 'node:test'\nimport { add } from './lib/index.mjs'\ntest('sum', () => { add(1) })\n",
+		"web/other.test.mjs":   "import test from 'node:test'\ntest('other', () => {})\n",
+		"api/pytest.ini":       "[pytest]\n",
+		"api/pkg/__init__.py":  "",
+		"api/pkg/add.py":       "def add(x): return x + 1\n",
+		"api/pkg/total.py":     "from . import (\n    add,\n)\ndef total(x): return add.add(x)\n",
+		"api/conftest.py":      "",
+		"api/test_total.py":    "from pkg.total import total\ndef test_total(): assert total(1) == 2\n",
+		"api/test_other.py":    "def test_other(): pass\n",
+		"core/Cargo.toml":      "[package]\nname = \"core1\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"core/.gitignore":      "target\nCargo.lock\n",
+		"core/src/lib.rs":      "pub mod add;\npub fn other() -> i32 { 1 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn stays_out() { assert_eq!(super::other(), 1); }\n}\n",
+		"core/src/add.rs":      "pub fn add(x: i32) -> i32 { x + 1 }\n",
+		"core/tests/adding.rs": "#[test]\nfn adds_one() { assert_eq!(core1::add::add(1), 2); }\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		write(t, path, body)
+	}
+	testkit.InitGit(t, root)
+	testkit.GitCommitAll(t, root, "fixture")
+	return root
+}
+
+func change(t *testing.T, root, file string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(file))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, string(data)+"\n")
+}
+
+func TestARootCheckBringsTheNestedProjectsTheChangeTouches(t *testing.T) {
+	root := nativeRepo(t)
+	required := func() []string {
+		t.Helper()
+		list, err := checks.Required(t.Context(), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return checks.Names(list)
+	}
+	rootChecks := []string{"go-build", "go-vet", "go-test"}
+	if got := required(); !slices.Equal(got, rootChecks) {
+		t.Errorf("checks without a change = %q, want only the root's", got)
+	}
+	change(t, root, "web/lib/add.mjs")
+	write(t, filepath.Join(root, "api", "new.py"), "x = 1\n")
+	if got, want := required(), append(rootChecks, "api/pytest-test", "web/node-test"); !slices.Equal(got, want) {
+		t.Errorf("checks = %q, want %q", got, want)
+	}
+	list, err := checks.Required(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := checks.Named(root, list, []string{"core/cargo-test"}); err != nil || len(got) != 1 || got[0].Dir != "core" {
+		t.Errorf("Named = %+v, %v, want the check of an untouched project", got, err)
+	}
+	if _, err := checks.Named(root, list, []string{"nope"}); !errors.Is(err, checks.ErrUnknownCheck) {
+		t.Errorf("Named(nope) = %v, want ErrUnknownCheck", err)
+	}
+}
+
+func TestImpactedTestsOfOtherToolchains(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dir, runner, file string
+		want              []string
+		fallback          string
+	}{
+		"node through a re-export":    {"web", "node", "web/lib/add.mjs", []string{"sum.test.mjs"}, ""},
+		"node test itself":            {"web", "node", "web/other.test.mjs", []string{"other.test.mjs"}, ""},
+		"node without a test":         {"web", "node", "web/lib/alone.mjs", nil, "no test reaches"},
+		"node settings":               {"web", "node", "web/package.json", nil, "unknown"},
+		"pytest through a package":    {"api", "pytest", "api/pkg/add.py", []string{"test_total.py"}, ""},
+		"pytest package initializer":  {"api", "pytest", "api/pkg/__init__.py", []string{"test_total.py"}, ""},
+		"pytest fixtures":             {"api", "pytest", "api/conftest.py", nil, "unknown"},
+		"cargo through a macro":       {"core", "cargo", "core/src/add.rs", []string{"adds_one"}, ""},
+		"a change in another project": {"api", "pytest", "web/lib/add.mjs", nil, "no file has changed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := nativeRepo(t)
+			change(t, root, tc.file)
+			got, err := checks.Focus{Root: root}.Select(t.Context(), projectcheck.Request{Dir: tc.dir, Runner: tc.runner, Kind: projectcheck.KindTest, Scope: projectcheck.ScopeImpacted})
+			if err != nil || !slices.Equal(got.Tests, tc.want) || !strings.Contains(got.Fallback, tc.fallback) || tc.fallback == "" && got.Fallback != "" {
+				t.Errorf("selection = %+v, %v, want %q and fallback %q", got, err, tc.want, tc.fallback)
+			}
+		})
+	}
+}
+
+func TestImpactedNestedChecksRunOnlyTheirReachedTests(t *testing.T) {
+	root := nativeRepo(t)
+	for _, file := range []string{"web/lib/add.mjs", "api/pkg/add.py", "core/src/add.rs"} {
+		change(t, root, file)
+	}
+	list, err := checks.Required(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list = slices.DeleteFunc(list, func(check checks.Check) bool { return check.Kind != checks.CheckTest || check.Dir == "" })
+	want := map[string]string{"web/node-test": "sum", "api/pytest-test": "test_total.py::test_total", "core/cargo-test": "adds_one"}
+	if len(list) != len(want) {
+		t.Fatalf("checks = %q", checks.Names(list))
+	}
+	for _, check := range (checks.Focus{Root: root}).Impacted(t.Context(), nil, "", list) {
+		t.Run(check.Name, func(t *testing.T) {
+			if _, err := exec.LookPath(check.Argv[0]); err != nil {
+				t.Skip(check.Argv[0] + " unavailable")
+			}
+			report := checks.Run(t.Context(), root, []checks.Check{check}, checks.Options{})
+			if tests := report.Results[0].Tests; !report.Passed() || len(tests) != 1 || tests[0].Name != want[check.Name] {
+				t.Errorf("%q ran %+v: %+v, want only %s", check.Argv, tests, report.Results[0], want[check.Name])
+			}
+		})
+	}
+}
+
+func TestPreviouslyFailedTestsStayWithTheirProjectAndRunner(t *testing.T) {
+	failed := []projectcheck.TestID{
+		{Package: "m/a", Name: "TestA"},
+		{Dir: "web", Runner: "node", Name: "adds (one)"},
+		{Dir: "api", Runner: "pytest", Name: "test_a.py::test_a"},
+		{Dir: "other", Runner: "pytest", Name: "test_b.py::test_b"},
+	}
+	focus := checks.Focus{Failed: func() []projectcheck.TestID { return failed }}
+	for name, tc := range map[string]struct {
+		req   projectcheck.Request
+		tests []string
+		run   string
+	}{
+		"node":   {projectcheck.Request{Dir: "web", Runner: "node"}, []string{`--test-name-pattern=^(adds \(one\))$`}, ""},
+		"pytest": {projectcheck.Request{Dir: "api", Runner: "pytest"}, []string{"test_a.py::test_a"}, ""},
+		"go":     {projectcheck.Request{Runner: "go"}, nil, "^(TestA)$"},
+	} {
+		tc.req.Kind, tc.req.Scope = projectcheck.KindTest, projectcheck.ScopePreviouslyFailed
+		got, err := focus.Select(t.Context(), tc.req)
+		if err != nil || !slices.Equal(got.Tests, tc.tests) || got.Run != tc.run {
+			t.Errorf("%s: selection = %+v, %v", name, got, err)
+		}
 	}
 }

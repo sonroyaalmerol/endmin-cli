@@ -504,7 +504,7 @@ func (r *Recorder) impactedChecks(ctx context.Context, cwd string, list []checks
 	if err != nil {
 		return list
 	}
-	return checks.Impacted(graph, diff, list)
+	return checks.Focus{Root: cwd, Graph: r.cfg.CodeGraphOptions()}.Impacted(ctx, graph, diff, list)
 }
 
 func (r *Recorder) diffCoverage(ctx context.Context, cwd, profile string) *checks.DiffCoverageResult {
@@ -566,11 +566,11 @@ func (r *Recorder) WorkflowCheck(ctx context.Context, raw json.RawMessage) (adap
 	if marker.Stage != workflow.StageExecute && evidenceCfg.PreExecuteChecks != nil && !*evidenceCfg.PreExecuteChecks {
 		return adapter.ToolResult{Text: ErrPreExecuteChecks}, nil
 	}
-	detected, err := checks.Detect(cwd)
+	detected, err := checks.Required(ctx, cwd)
 	if err != nil {
 		return adapter.ToolResult{Text: err.Error()}, nil
 	}
-	list, err := checks.Select(detected, params.Checks)
+	list, err := checks.Named(cwd, detected, params.Checks)
 	if err != nil {
 		return adapter.ToolResult{Text: err.Error() + "\n\n" + checks.Describe(detected)}, nil
 	}
@@ -975,7 +975,7 @@ func (r *Recorder) Gate(ctx context.Context, marker spec.Marker, markdown string
 		r.cfg.Emit(EventEvidence, EvidenceReportData{Stage: r.cfg.StageName(marker.Stage), Reasons: []string{evidenceGateSkip}})
 		return nil, nil
 	}
-	detected, err := checks.Detect(cwd)
+	detected, err := checks.Required(ctx, cwd)
 	if err != nil {
 		reason := ErrEvidenceOverride + ": " + err.Error()
 		r.cfg.Emit(EventEvidence, EvidenceReportData{Stage: r.cfg.StageName(marker.Stage), Reasons: []string{reason}})
@@ -1122,7 +1122,11 @@ func (r *Recorder) FailedTests(runID string) []projectcheck.TestID {
 	for _, result := range record.Report.Results {
 		for _, test := range result.Tests {
 			if test.Action == projectcheck.ActionFail {
-				failed = append(failed, projectcheck.TestID{Package: test.Pkg, Name: test.Name})
+				id := projectcheck.TestID{Dir: result.Dir, Package: test.Pkg, Name: test.Name}
+				if test.Pkg == "" && len(result.Argv) > 0 {
+					id.Runner = result.Argv[0]
+				}
+				failed = append(failed, id)
 			}
 		}
 	}

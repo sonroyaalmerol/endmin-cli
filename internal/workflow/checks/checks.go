@@ -2,6 +2,7 @@
 package checks
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,7 +64,6 @@ func Detect(root string) ([]Check, error) {
 	if list, ok, err := loadOverride(root); ok || err != nil {
 		return list, err
 	}
-	var list []Check
 	commands := projectcheck.Detect(root)
 	if len(commands) == 0 {
 		nested, err := projectcheck.Projects(root)
@@ -72,6 +72,11 @@ func Detect(root string) ([]Check, error) {
 		}
 		commands = nested
 	}
+	return fromCommands(commands[:min(len(commands), MaxChecks)]), nil
+}
+
+func fromCommands(commands []projectcheck.Command) []Check {
+	list := make([]Check, 0, len(commands))
 	for _, cmd := range commands {
 		timeout := defaultTimeoutMS
 		switch cmd.Name {
@@ -84,11 +89,58 @@ func Detect(root string) ([]Check, error) {
 			cmd.Name = cmd.Dir + "/" + cmd.Name
 		}
 		list = append(list, Check{Dir: cmd.Dir, Name: cmd.Name, Kind: Kind(cmd.Kind), Argv: cmd.Argv, Source: CheckSourceAuto, TimeoutMS: timeout})
-		if len(list) == MaxChecks {
-			break
-		}
 	}
-	return list, nil
+	return list
+}
+
+// Required are the checks a change has to pass: those of the root, and those of
+// each nested project the change touches. Without checks at the root, every
+// nested project counts.
+func Required(ctx context.Context, root string) ([]Check, error) {
+	list, err := Detect(root)
+	if HasProject(list) || errors.Is(err, ErrCheckOverride) {
+		return list, err
+	}
+	nested := err != nil || slices.ContainsFunc(list, func(check Check) bool { return check.Dir != "" })
+	if err == nil && nested && len(list) < MaxChecks {
+		return list, nil
+	}
+	touched := fromCommands(TouchedProjects(ctx, root))
+	if nested {
+		if len(touched) > 0 {
+			return touched, nil
+		}
+		return list, err
+	}
+	return append(list, touched...), nil
+}
+
+// TouchedProjects are the checks of the nested projects with uncommitted
+// changes. Outside Git nothing tells what changed, so every project counts.
+func TouchedProjects(ctx context.Context, root string) []projectcheck.Command {
+	files, _, err := changedFiles(ctx, root)
+	if err == nil {
+		return projectcheck.Touched(root, files)
+	}
+	projects, err := projectcheck.Projects(root)
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(projects, func(cmd projectcheck.Command) bool { return cmd.Dir == "" })
+}
+
+// Named picks checks by name among those a change requires, then among those of
+// every project.
+func Named(root string, required []Check, names []string) ([]Check, error) {
+	picked, err := Select(required, names)
+	if err == nil || HasProject(required) {
+		return picked, err
+	}
+	projects, listErr := projectcheck.Projects(root)
+	if listErr != nil {
+		return nil, errors.Join(err, listErr)
+	}
+	return Select(fromCommands(projects), names)
 }
 
 func loadOverride(root string) ([]Check, bool, error) {
