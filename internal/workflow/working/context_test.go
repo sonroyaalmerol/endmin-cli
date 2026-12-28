@@ -31,6 +31,30 @@ func steered(attempt int, second int64, text string) working.Correction {
 	return working.Correction{At: time.Unix(second, 0), Attempt: attempt, Text: text}
 }
 
+func TestBudgetStaysFullWhenTheRemainingTokensAreUnknown(t *testing.T) {
+	if got := working.Budget(4000, 0); got != 4000 {
+		t.Fatalf("budget = %d, want the full 4000 bytes because nothing says the window is short", got)
+	}
+}
+
+func TestBudgetStaysFullWhenTheRemainingTokensHoldIt(t *testing.T) {
+	if got := working.Budget(4000, 1001); got != 4000 {
+		t.Fatalf("budget = %d, want the full 4000 bytes because 1001 tokens hold more than that", got)
+	}
+}
+
+func TestBudgetShrinksToTheBytesTheRemainingTokensHold(t *testing.T) {
+	if got := working.Budget(4000, 999); got != 3996 {
+		t.Fatalf("budget = %d, want the 3996 bytes that 999 tokens hold", got)
+	}
+}
+
+func TestBudgetNeverShrinksBelowHalf(t *testing.T) {
+	if got := working.Budget(4000, 1); got != 2000 {
+		t.Fatalf("budget = %d, want half of 4000 bytes as the floor", got)
+	}
+}
+
 func TestRenderIsEmptyWhenNoSectionHasItems(t *testing.T) {
 	if got := working.Render("run-a", "Plan", []working.Section{{Title: title, Limit: 100}}); got != "" {
 		t.Fatalf("render = %q, want nothing to inject for a run without records", got)

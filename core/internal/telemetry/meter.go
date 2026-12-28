@@ -6,6 +6,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agent/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 )
 
 // Usage is what the session's model has read and written.
@@ -30,9 +31,6 @@ type Cache struct {
 	// request pays to write the whole prompt again.
 	Cold bool `json:"cold,omitempty"`
 }
-
-// bytesPerToken turns streamed text into an estimate of tokens.
-const bytesPerToken = 4
 
 // Meter keeps usage and cache for a session.
 type Meter struct {
@@ -143,9 +141,9 @@ func (m *Meter) Status(busy bool, now time.Time) (Usage, Cache) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	usage := m.real
-	if extra := (m.wrote + m.read) / bytesPerToken; extra > 0 {
+	if extra := (m.wrote + m.read) / contextbudget.BytesPerToken; extra > 0 {
 		usage.Context += extra
-		usage.Output += m.wrote / bytesPerToken
+		usage.Output += m.wrote / contextbudget.BytesPerToken
 		usage.Estimated = true
 	}
 	cache := Cache{ExpiresAt: m.expires}

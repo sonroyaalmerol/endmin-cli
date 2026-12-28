@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance/skillsource"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/metrics"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
@@ -744,7 +745,6 @@ func (h *Host) agentSeesImages() bool {
 const (
 	// handoverInline is the longest record sent without asking, in bytes.
 	handoverInline = 64 << 10
-	bytesPerToken  = 4
 )
 
 var (
@@ -799,7 +799,7 @@ func (h *Host) handoverFor() (prompt.Text, func()) {
 		h.log.Warn("workflow: keep a lost session's record", "error", err)
 		return prompt.Join(handoverWhole.Text(), prompt.Content(spill.Clip(record, handoverInline))), nil
 	}
-	tokens := len(record) / bytesPerToken
+	tokens := int(contextbudget.Tokens(len(record)))
 	return handoverFile.With(map[string]any{"Tokens": tokens, "Path": path}), func() { h.offerRecord(record, tokens) }
 }
 

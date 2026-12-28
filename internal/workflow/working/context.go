@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
-	Open  = "<working-context"
+	Open  = contextbudget.WorkingContextOpen
 	Close = "</working-context>"
 
 	headFmt = Open + " run=\"%s\" stage=\"%s\">\nWhere the work stands, taken from the run's records. Go on from it instead of starting over.\n"
@@ -79,9 +80,8 @@ type Finding struct {
 }
 
 func Budget(full int, remainingTokens int64) int {
-	const payloadBytesPerFreeToken = 1
-	if remainingTokens > 0 && remainingTokens < int64(full)/payloadBytesPerFreeToken {
-		return max(full/2, int(remainingTokens)*payloadBytesPerFreeToken)
+	if remainingTokens > 0 && remainingTokens < contextbudget.Tokens(full) {
+		return max(full/2, int(remainingTokens)*contextbudget.BytesPerToken)
 	}
 	return full
 }

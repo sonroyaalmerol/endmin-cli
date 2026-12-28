@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/contextbudget"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -14,7 +15,6 @@ const (
 	logFiles       = 8
 	logLines       = 320
 	narrowWindow   = 40_000
-	bytesPerToken  = 4
 	compactionTask = "Read every log, then report. Keep the marker heron-42 in mind."
 )
 
@@ -53,8 +53,8 @@ func TestForcedCompactionKeepsTheTaskAndFitsTheWindow(t *testing.T) {
 	}
 	requests := model.seen()
 	last := requests[len(requests)-1]
-	if size := last.bytes; size >= narrowWindow*bytesPerToken {
-		t.Errorf("last request holds %d bytes, want fewer than the window's %d", size, narrowWindow*bytesPerToken)
+	if size := last.bytes; size >= narrowWindow*contextbudget.BytesPerToken {
+		t.Errorf("last request holds %d bytes, want fewer than the window's %d", size, narrowWindow*contextbudget.BytesPerToken)
 	}
 	if text := last.text("user"); !strings.Contains(text, "heron-42") {
 		t.Errorf("last request lost the task, got %q", text)
@@ -81,8 +81,8 @@ func TestRepeatedCompactionKeepsTheTask(t *testing.T) {
 	}
 	requests := model.seen()
 	for i, request := range requests {
-		if request.bytes >= narrowWindow*bytesPerToken {
-			t.Errorf("request %d holds %d bytes, want fewer than the window's %d", i, request.bytes, narrowWindow*bytesPerToken)
+		if request.bytes >= narrowWindow*contextbudget.BytesPerToken {
+			t.Errorf("request %d holds %d bytes, want fewer than the window's %d", i, request.bytes, narrowWindow*contextbudget.BytesPerToken)
 		}
 		if text := request.text("user"); !strings.Contains(text, "heron-42") {
 			t.Errorf("request %d lost the task, got %q", i, text)
@@ -113,7 +113,7 @@ func TestASmallerFallbackModelFinishesWithinItsOwnWindow(t *testing.T) {
 	if res.IsError || turn != logFiles+1 {
 		t.Fatalf("result = %q after %d turns of the fallback, want it to finish in %d", res.Text, turn, logFiles+1)
 	}
-	if largest >= narrowWindow*bytesPerToken || len(r.metrics.CompactionRecords()) == 0 {
-		t.Errorf("largest fallback request = %d bytes with %d compactions, want compaction below %d", largest, len(r.metrics.CompactionRecords()), narrowWindow*bytesPerToken)
+	if largest >= narrowWindow*contextbudget.BytesPerToken || len(r.metrics.CompactionRecords()) == 0 {
+		t.Errorf("largest fallback request = %d bytes with %d compactions, want compaction below %d", largest, len(r.metrics.CompactionRecords()), narrowWindow*contextbudget.BytesPerToken)
 	}
 }
