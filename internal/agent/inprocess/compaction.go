@@ -36,15 +36,10 @@ func (s *session) compactHistory(ctx context.Context, budget contextbudget.Budge
 		return out
 	}
 	changed := !slices.EqualFunc(compacted, s.history, sameMessage)
-	if changed {
-		// The generation tells the client that the prompt it injected may be
-		// gone. It stays out of the cache key: see cacheKey.
-		s.compactionGen++
-	}
-	generation := s.compactionGen
-	s.history = compacted
+	// The generation tells the client that the prompt it injected may be
+	// gone. It stays out of the cache key: see cacheKey.
+	generation := s.applyHistoryLocked(compacted, changed)
 	tokensAfter := contextbudget.PromptTokens(s.history, nil)
-	s.calibration = s.calibration.Rescaled(contextbudget.PromptTokens(s.history, s.toolList))
 	messagesAfter := len(s.history)
 	out := slices.Clone(s.history)
 	s.mu.Unlock()
@@ -58,6 +53,15 @@ func (s *session) compactHistory(ctx context.Context, budget contextbudget.Budge
 		s.announceCompaction(ctx, trigger, tokensBefore, tokensAfter, messagesBefore, messagesAfter)
 	}
 	return out
+}
+
+func (s *session) applyHistoryLocked(history []llm.Message, bumpGen bool) int {
+	if bumpGen {
+		s.compactionGen++
+	}
+	s.history = history
+	s.calibration = s.calibration.Rescaled(contextbudget.PromptTokens(s.history, s.toolList))
+	return s.compactionGen
 }
 
 // sameMessage reports whether two messages carry the same replayable payload, so

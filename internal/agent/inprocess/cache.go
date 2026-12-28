@@ -234,15 +234,13 @@ func (s *session) maskColdLocked(size int64) coldCompaction {
 	if after >= before {
 		return coldCompaction{before: before, after: before, messages: len(s.history), gen: s.compactionGen}
 	}
-	s.history = history
-	s.compactionGen++
-	s.calibration = s.calibration.Rescaled(contextbudget.PromptTokens(s.history, s.toolList))
+	gen := s.applyHistoryLocked(history, true)
 	return coldCompaction{
 		before:   before,
 		after:    after,
 		saved:    before - after,
 		messages: len(s.history),
-		gen:      s.compactionGen,
+		gen:      gen,
 	}
 }
 
