@@ -154,6 +154,7 @@ func TestAToolResultIsHiddenUntilTheUserDecides(t *testing.T) {
 	if strings.Contains(got, "tr0ub4dor") || !strings.Contains(got, "DB_PASSWORD="+held(t, got, "db_password")) || !strings.Contains(got, "PORT=8080") {
 		t.Fatalf("the model got:\n%s", got)
 	}
+	testkit.WaitFor(t, 5*time.Second, func() bool { return len(o.asked()) != 0 }, "classification question")
 	asked := o.asked()
 	if len(asked) != 1 || !strings.Contains(asked[0], "read_file .env") || !strings.Contains(asked[0], "DB_PASSWORD=••••") || strings.Contains(asked[0], "tr0ub4dor-3x") {
 		t.Fatalf("questions = %q", asked)
@@ -202,6 +203,7 @@ func TestHistoryToolResultIsScreened(t *testing.T) {
 	if !strings.Contains(result.Text, `"command":"mysql -p'`+held(t, result.Text, "db_password")+`'"`) {
 		t.Fatalf("the tool call input was hidden or garbled:\n%s", result.Text)
 	}
+	testkit.WaitFor(t, 5*time.Second, func() bool { return len(o.asked()) != 0 }, "classification question")
 	if asked := o.asked(); len(asked) != 1 || strings.Contains(asked[0], "tr0ub4dor-3x") {
 		t.Fatalf("questions = %q", asked)
 	}
@@ -212,6 +214,10 @@ func TestNotASecretIsRememberedAcrossSessionsWithoutItsValue(t *testing.T) {
 	inDir := func(opts *Options) { opts.AgentDir = dir }
 	f, _ := screened(t, inDir, allowOne)
 	f.file(t, ".env", envFile)
+	f.callTool(t, "read_file", map[string]any{"path": ".env"})
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		return strings.Contains(f.host.vault.ToModel(t.Context(), modelio.Input{Text: "DB_PASSWORD=tr0ub4dor-3x", Urgent: true}), "tr0ub4dor-3x")
+	}, "allowed value")
 	if got := f.callTool(t, "read_file", map[string]any{"path": ".env"}); !strings.Contains(got, "tr0ub4dor-3x") {
 		t.Fatalf("an allowed string is still hidden:\n%s", got)
 	}
@@ -228,6 +234,10 @@ func TestNotASecretIsRememberedAcrossSessionsWithoutItsValue(t *testing.T) {
 func TestSeveralStringsAreOneQuestion(t *testing.T) {
 	f, o := screened(t, nil, askEach, hideOne, allowOne)
 	f.file(t, ".env", "DB_PASSWORD=tr0ub4dor-3x\nAPI_KEY=k3y-9fA2bC7dQ\n")
+	f.callTool(t, "read_file", map[string]any{"path": ".env"})
+	testkit.WaitFor(t, 5*time.Second, func() bool {
+		return strings.Contains(f.host.vault.ToModel(t.Context(), modelio.Input{Text: "API_KEY=k3y-9fA2bC7dQ", Urgent: true}), "k3y-9fA2bC7dQ")
+	}, "allowed value")
 	got := f.callTool(t, "read_file", map[string]any{"path": ".env"})
 	if strings.Contains(got, "tr0ub4dor") || !strings.Contains(got, "k3y-9fA2bC7dQ") {
 		t.Fatalf("the model got:\n%s", got)
