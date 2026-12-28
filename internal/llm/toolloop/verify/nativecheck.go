@@ -1,4 +1,4 @@
-package toolloop
+package verify
 
 import (
 	"encoding/json"
@@ -21,7 +21,7 @@ func CommandSucceeded(text string) bool {
 			last = trimmed
 		}
 	}
-	return last == exitCodePrefix+"0"
+	return last == ExitCodePrefix+"0"
 }
 
 var (

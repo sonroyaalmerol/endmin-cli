@@ -1,4 +1,4 @@
-package toolloop
+package verify
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/borrow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/edit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/tooldef"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
@@ -20,6 +21,14 @@ import (
 const BreakCheckToolName = "break_check"
 
 var breakCheckDescription = prompt.New("toolloop/break_check", `Prove a test guards a line. Run a clean baseline, replace old once with new in path, rerun the same test and restore the file byte for byte. Select dir and runner as in {{tool "project_check"}}. Use run for a focused test or omit it for the full suite. Reports caught only for recognizable test failures. Timeouts and build failures are inconclusive.`)
+
+type Workspace struct {
+	Root       string
+	Env        []string
+	Mounted    func(path string) bool
+	Resolve    func(ctx context.Context, path string) (string, error)
+	OnMutation func(MutationResult)
+}
 
 type breakCheckArgs struct {
 	Dir       string   `json:"dir,omitempty"`
@@ -62,27 +71,27 @@ type MutationResult struct {
 	Final       MutationOutcome `json:"final"`
 }
 
-// breakCheckTool proves a test guards a line in one call: it applies a
+// BreakCheckTool proves a test guards a line in one call: it applies a
 // temporary edit, runs only the named tests, restores the file byte for byte
 // and reports whether the tests caught the break. Done by hand that is an
 // edit, a test run and a reverting edit, each a model turn.
-func breakCheckTool(w workspace) Tool {
-	return Tool{
+func BreakCheckTool(w Workspace) tooldef.Tool {
+	return tooldef.Tool{
 		Name:        BreakCheckToolName,
 		Description: breakCheckDescription.Text(),
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"dir":{"type":"string","minLength":1},"runner":{"type":"string","enum":["go","cargo","npm","make","task","pytest","node","python","python3"]},"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"run":{"type":"string"},"packages":{"type":"array","items":{"type":"string"}},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, raw json.RawMessage) (out string, err error) {
 			var args breakCheckArgs
-			if err := DecodeArgs(raw, &args); err != nil {
+			if err := tooldef.DecodeArgs(raw, &args); err != nil {
 				return "", err
 			}
 			if args.Old == "" || args.Old == args.New {
 				return "", errors.New("old must be nonempty and differ from new")
 			}
-			if _, _, ok := w.mountKey(args.Path); ok {
-				return "", fmt.Errorf("%w: %s", ErrMountReadOnly, args.Path)
+			if w.Mounted(args.Path) {
+				return "", fmt.Errorf("%w: %s", tooldef.ErrMountReadOnly, args.Path)
 			}
-			dir, err := projectcheck.Directory(w.root, args.Dir)
+			dir, err := projectcheck.Directory(w.Root, args.Dir)
 			if err != nil {
 				return "", err
 			}
@@ -90,7 +99,7 @@ func breakCheckTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
-			resolved, err := w.resolve(ctx, args.Path, true)
+			resolved, err := w.Resolve(ctx, args.Path)
 			if err != nil {
 				return "", err
 			}
@@ -113,13 +122,13 @@ func breakCheckTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
-			timeout := defaultCommandTimeout
+			timeout := tooldef.DefaultCommandTimeout
 			if args.TimeoutMS > 0 {
-				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxCommandTimeout)
+				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, tooldef.MaxCommandTimeout)
 			}
 			// Python can reuse bytecode for a same-size edit in the same second.
 			// Isolate both runs from existing caches and leave no mutated bytecode.
-			env := w.env
+			env := w.Env
 			if argv[0] == "pytest" || argv[0] == "python" || argv[0] == "python3" {
 				cache, cacheErr := os.MkdirTemp("", "endmin-break-*")
 				if cacheErr != nil {
@@ -131,19 +140,19 @@ func breakCheckTool(w workspace) Tool {
 				}
 				env = append(env[:len(env):len(env)], "PYTHONDONTWRITEBYTECODE=1", "PYTHONPYCACHEPREFIX="+cache)
 			}
-			baseline, err := process.RunCommand(ctx, dir, argv, env, timeout, maxCaptureBytes)
+			baseline, err := process.RunCommand(ctx, dir, argv, env, timeout, tooldef.MaxCaptureBytes)
 			if err != nil {
 				return "", err
 			}
 			mutation := MutationResult{Path: args.Path, Old: args.Old, New: args.New, Test: strings.Join(argv, " "), Baseline: testOutcome(argv[0], baseline), Mutated: MutationNotRun, Restoration: RestorationNotNeeded, Final: MutationNotRun}
-			if w.onMutation != nil {
-				defer func() { w.onMutation(mutation) }()
+			if w.OnMutation != nil {
+				defer func() { w.OnMutation(mutation) }()
 			}
-			if noTests(argv[0], baseline) {
+			if NoTests(argv[0], baseline) {
 				return "not checked: no test matched before the break. The file is unchanged.", nil
 			}
 			if baseline.Code != 0 || baseline.ContextErr != nil || baseline.Dropped {
-				return "inconclusive: baseline failed or was incomplete. No break applied.\n" + commandReport(baseline), nil
+				return "inconclusive: baseline failed or was incomplete. No break applied.\n" + CommandReport(baseline), nil
 			}
 			if now, err := os.ReadFile(resolved); err != nil || !bytes.Equal(now, original) {
 				return "", errors.New("the source changed during the baseline, no break applied")
@@ -173,7 +182,7 @@ func breakCheckTool(w workspace) Tool {
 			if err := os.WriteFile(resolved, broken, info.Mode().Perm()); err != nil {
 				return "", err
 			}
-			result, runErr := process.RunCommand(ctx, dir, argv, env, timeout, maxCaptureBytes)
+			result, runErr := process.RunCommand(ctx, dir, argv, env, timeout, tooldef.MaxCaptureBytes)
 			mutation.Mutated = MutationInconclusive
 			if runErr == nil {
 				mutation.Mutated = testOutcome(argv[0], result)
@@ -185,23 +194,23 @@ func breakCheckTool(w workspace) Tool {
 				return "", runErr
 			}
 			verdict := breakVerdict(argv, args.Run, result)
-			if w.onMutation == nil {
+			if w.OnMutation == nil {
 				return verdict, nil
 			}
-			final, err := process.RunCommand(ctx, dir, argv, env, timeout, maxCaptureBytes)
+			final, err := process.RunCommand(ctx, dir, argv, env, timeout, tooldef.MaxCaptureBytes)
 			if err != nil {
 				mutation.Final = MutationInconclusive
 				return "", err
 			}
 			if mutation.Final = testOutcome(argv[0], final); mutation.Final != MutationPassed {
-				verdict += "\nThe rerun on the restored file did not pass:\n" + commandReport(final)
+				verdict += "\nThe rerun on the restored file did not pass:\n" + CommandReport(final)
 			}
 			return verdict, nil
 		},
 	}
 }
 
-var errNoBreak = errors.New(OldStringAbsent)
+var errNoBreak = errors.New(tooldef.OldStringAbsent)
 
 // applyBreak replaces the single occurrence of old in data, matching on the
 // LF form as edit_file does and keeping a CRLF file CRLF.
@@ -226,8 +235,8 @@ func applyBreak(data []byte, old, replacement, path string) ([]byte, error) {
 
 func breakVerdict(argv []string, run string, result process.RunResult) string {
 	const restored = " The file is restored."
-	report := checkReport(strings.Join(argv, " "), result)
-	if interrupted(result) {
+	report := CheckReport(strings.Join(argv, " "), result)
+	if Interrupted(result) {
 		return "inconclusive: the test run was interrupted or truncated." + restored + "\n" + report
 	}
 	switch testOutcome(argv[0], result) {
@@ -241,15 +250,15 @@ func breakVerdict(argv []string, run string, result process.RunResult) string {
 	return "inconclusive: the tests reached no verdict with the break (it did not compile, or the run timed out), so it says nothing about the test." + restored + "\n" + report
 }
 
-func interrupted(result process.RunResult) bool {
+func Interrupted(result process.RunResult) bool {
 	return result.ContextErr != nil || result.TimedOut || result.Dropped
 }
 
 func testOutcome(runner string, result process.RunResult) MutationOutcome {
 	switch {
-	case interrupted(result):
+	case Interrupted(result):
 		return MutationInconclusive
-	case noTests(runner, result):
+	case NoTests(runner, result):
 		return MutationNoTests
 	case result.Code == 0:
 		return MutationPassed
@@ -260,7 +269,7 @@ func testOutcome(runner string, result process.RunResult) MutationOutcome {
 }
 
 // A successful runner exit alone does not establish that a test ran.
-func noTests(runner string, result process.RunResult) bool {
+func NoTests(runner string, result process.RunResult) bool {
 	if result.ContextErr != nil || result.Dropped {
 		return false
 	}

@@ -1,4 +1,5 @@
-package toolloop
+// Package waituntil waits for a URL, a port, a command or a pause.
+package waituntil
 
 import (
 	"cmp"
@@ -12,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/tooldef"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -57,8 +59,16 @@ type waitArgs struct {
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 }
 
-func waitTool(w workspace) Tool {
-	return Tool{
+type Workspace struct {
+	Root     string
+	AgentDir string
+	Env      []string
+	Guard    string
+	Approve  guard.Approval
+}
+
+func Tool(w Workspace) tooldef.Tool {
+	return tooldef.Tool{
 		Name:        WaitUntilToolName,
 		Description: waitText,
 		Parameters:  json.RawMessage(waitSchema),
@@ -67,7 +77,7 @@ func waitTool(w workspace) Tool {
 				return "", err
 			}
 			var parsed waitArgs
-			if err := DecodeArgs(args, &parsed); err != nil {
+			if err := tooldef.DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
 			parsed.URL = strings.TrimSpace(parsed.URL)
@@ -173,7 +183,7 @@ func waitCommandArgs(resolved localshell.Command) ([]string, error) {
 	return resolved.Args, nil
 }
 
-func (w workspace) waitCommand(ctx context.Context, command string, every, limit time.Duration) (string, error) {
+func (w Workspace) waitCommand(ctx context.Context, command string, every, limit time.Duration) (string, error) {
 	argv, err := waitCommandArgs(localshell.Resolve(command))
 	if err != nil {
 		return "", err
@@ -184,16 +194,16 @@ func (w workspace) waitCommand(ctx context.Context, command string, every, limit
 	if err := shell.ReadOnly(shell.Sh, command); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrWaitReadOnly, err)
 	}
-	if err := guard.Allow(ctx, w.root, w.agentDir, shell.Sh, command, w.approve); err != nil {
+	if err := guard.Allow(ctx, w.Root, w.AgentDir, shell.Sh, command, w.Approve); err != nil {
 		return "", err
 	}
-	if notices, deny := guard.Check(w.guard, command); deny {
+	if notices, deny := guard.Check(w.Guard, command); deny {
 		return "", errors.New(strings.Join(notices, "\n"))
 	}
 	started := time.Now()
 	result, err := probe.Poll(ctx, probe.PollConfig{Interval: every, Timeout: limit}, func(pollCtx context.Context) (string, bool, bool, error) {
 		return waitCommandAttempt(pollCtx, every, func(attemptCtx context.Context) (process.RunResult, error) {
-			return process.RunCommand(attemptCtx, w.root, argv, w.env, 0, maxCaptureBytes)
+			return process.RunCommand(attemptCtx, w.Root, argv, w.Env, 0, tooldef.MaxCaptureBytes)
 		})
 	})
 	return waitReport(command, started, result, err)

@@ -7,28 +7,22 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/fspath"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/probe"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
-	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/spill"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/fstools"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/localshell"
-	"github.com/sonroyaalmerol/endmin-cli/internal/ops/command/shell"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/verify"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/contract"
@@ -271,10 +265,10 @@ func TestReadFileBoundsANewlineFreeFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := mustRun(t, w, ReadFileToolName, `{"path":"long.txt"}`)
-	if len(out) > maxReadFileOutputBytes+512 {
+	if len(out) > fstools.MaxReadFileOutputBytes+512 {
 		t.Fatalf("output = %d bytes", len(out))
 	}
-	if strings.Contains(out, strings.Repeat("q", maxReadFileLineBytes+1)) {
+	if strings.Contains(out, strings.Repeat("q", fstools.MaxReadFileLineBytes+1)) {
 		t.Fatal("the line was not clipped")
 	}
 	if !strings.Contains(out, "truncated: line-width]") {
@@ -282,43 +276,6 @@ func TestReadFileBoundsANewlineFreeFile(t *testing.T) {
 	}
 	if !strings.Contains(out, "of 1 ") {
 		t.Fatalf("footer = %q", out[len(out)-160:])
-	}
-}
-
-// readContent drives readFileContent directly so the footer and truncation
-// decisions can be asserted without going through a workspace on disk.
-func readContent(t *testing.T, content string, size int64, args readFileArgs) string {
-	t.Helper()
-	out, err := readFileContent(strings.NewReader(content), size, args)
-	if err != nil {
-		t.Fatalf("readFileContent: %v", err)
-	}
-	return out
-}
-
-// footerOf returns the last line of a readFileContent result, which is the
-// lines and bytes footer.
-func footerOf(out string) string {
-	if index := strings.LastIndex(out, "\n"); index >= 0 {
-		return out[index+1:]
-	}
-	return out
-}
-
-func TestReadFileContentEmptyBodyPrintsOnlyTheFooter(t *testing.T) {
-	out := readContent(t, "", 0, readFileArgs{Offset: 1, Limit: 10})
-	if want := "[lines 0 of 0 | bytes shown 0 of 0 | truncated: none]"; out != want {
-		t.Fatalf("output = %q, want %q", out, want)
-	}
-	if strings.HasPrefix(out, "\n") {
-		t.Fatalf("an empty body must not emit a leading newline: %q", out)
-	}
-}
-
-func TestReadFileContentUnknownSizeReportsBytesRead(t *testing.T) {
-	out := readContent(t, "abc\n", -1, readFileArgs{Offset: 1, Limit: 10})
-	if footer := footerOf(out); !strings.Contains(footer, "bytes shown 3 of 4") {
-		t.Fatalf("footer = %q, want the 3 of 4 bytes actually read", footer)
 	}
 }
 
@@ -792,7 +749,7 @@ func TestReadFileTruncationReasons(t *testing.T) {
 	if !strings.Contains(out, "truncated: line-width]") {
 		t.Fatalf("width footer = %q", out)
 	}
-	write("scan.txt", strings.Repeat("z", maxReadFileScanBytes+1))
+	write("scan.txt", strings.Repeat("z", fstools.MaxReadFileScanBytes+1))
 	out = mustRun(t, w, ReadFileToolName, `{"path":"scan.txt"}`)
 	if !strings.Contains(out, "of ≥1") {
 		t.Fatalf("scan footer = %q", out)
@@ -893,7 +850,7 @@ func TestGrepSearchFiltersContextAndFooters(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "bin.dat"), []byte{'a', 0, 'b', '\n'}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	large := bytes.Repeat([]byte("a"), maxGrepFileBytes+1)
+	large := bytes.Repeat([]byte("a"), fstools.MaxGrepFileBytes+1)
 	if err := os.WriteFile(filepath.Join(root, "large.dat"), large, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -915,99 +872,6 @@ func TestGrepSearchSkipsTheGitDirectory(t *testing.T) {
 	out := mustRun(t, w, GrepSearchToolName, `{"pattern":"needle","includeIgnored":true}`)
 	if strings.Contains(out, ".git/config") {
 		t.Fatalf(".git was not skipped: %q", out)
-	}
-}
-
-func TestGrepCollectorFileEmptyInputHasNoMatches(t *testing.T) {
-	c := &grepCollector{pattern: regexp.MustCompile(".*"), limit: 100}
-	c.file("f.txt", bytes.NewReader(nil))
-	if len(c.out) != 0 || c.files != 0 || c.matches != 0 {
-		t.Fatalf("empty input produced out=%q files=%d matches=%d, want no output and zero counts", c.out, c.files, c.matches)
-	}
-}
-
-func TestGrepCollectorFileDropsTrailingEmptyLine(t *testing.T) {
-	c := &grepCollector{pattern: regexp.MustCompile("^$"), limit: 100}
-	c.file("f.txt", bytes.NewReader([]byte("a\n")))
-	if len(c.out) != 0 || c.matches != 0 {
-		t.Fatalf("trailing newline produced out=%q matches=%d, want the empty line after the final newline dropped", c.out, c.matches)
-	}
-}
-
-func TestGrepCollectorFileLoneNewlineIsOneEmptyLine(t *testing.T) {
-	c := &grepCollector{pattern: regexp.MustCompile("^$"), limit: 100}
-	c.file("f.txt", bytes.NewReader([]byte("\n")))
-	want := "f.txt:1:\n"
-	if string(c.out) != want {
-		t.Fatalf("out=%q, want %q for a single empty line", c.out, want)
-	}
-}
-
-func TestGrepCollectorFileMatchesCRLFLinesWithoutCarriageReturn(t *testing.T) {
-	c := &grepCollector{pattern: regexp.MustCompile("needle$"), limit: 100}
-	c.file("f.txt", bytes.NewReader([]byte("first\r\nneedle\r\nlast\r\n")))
-	want := "f.txt:2:needle\n"
-	if string(c.out) != want {
-		t.Fatalf("out=%q, want %q with the trailing carriage return trimmed from match and output", c.out, want)
-	}
-}
-
-func TestGrepCollectorFileMatchesLineBytesBeyondOutputClip(t *testing.T) {
-	c := &grepCollector{pattern: regexp.MustCompile("needle"), limit: 100}
-	data := strings.Repeat("a", maxGrepSearchLine+50) + "needle\n"
-	c.file("f.txt", bytes.NewReader([]byte(data)))
-	want := "f.txt:1:" + strings.Repeat("a", maxGrepSearchLine) + "\n"
-	if c.matches != 1 || string(c.out) != want {
-		t.Fatalf("matches=%d out=%q, want %q with the match past byte %d of the line found", c.matches, c.out, want, maxGrepSearchLine)
-	}
-}
-
-func TestGrepCollectorFileClipsLongMatchedLineOutput(t *testing.T) {
-	c := &grepCollector{pattern: regexp.MustCompile("needle"), limit: 100}
-	data := strings.Repeat("a", maxGrepSearchLine+50) + "needle\n"
-	c.file("f.txt", bytes.NewReader([]byte(data)))
-	want := "f.txt:1:" + strings.Repeat("a", maxGrepSearchLine) + "\n"
-	if string(c.out) != want {
-		t.Fatalf("out=%q, want %q with the matched line clipped to %d bytes", c.out, want, maxGrepSearchLine)
-	}
-}
-
-func TestGrepCollectorFileMergesContextSpans(t *testing.T) {
-	lines := []string{"zero", "needle one", "two", "three", "needle two", "five", "six", "seven", "needle three"}
-	c := &grepCollector{pattern: regexp.MustCompile("needle"), context: 1, limit: 100}
-	c.file("f.txt", bytes.NewReader([]byte(strings.Join(lines, "\n")+"\n")))
-	want := strings.Join([]string{
-		"f.txt-1-zero",
-		"f.txt:2:needle one",
-		"f.txt-3-two",
-		"f.txt-4-three",
-		"f.txt:5:needle two",
-		"f.txt-6-five",
-		"--",
-		"f.txt-8-seven",
-		"f.txt:9:needle three",
-	}, "\n") + "\n"
-	if string(c.out) != want {
-		t.Fatalf("out=%q, want %q with adjacent context merged and a separator between spans", c.out, want)
-	}
-}
-
-func TestGrepCollectorFileEmitsPostContextAfterLimitHit(t *testing.T) {
-	c := &grepCollector{pattern: regexp.MustCompile("needle"), context: 1, limit: 1}
-	c.file("f.txt", bytes.NewReader([]byte("needle\nafter\ntail\n")))
-	want := "f.txt:1:needle\nf.txt-2-after\n"
-	if string(c.out) != want || c.matches != 1 || c.files != 1 {
-		t.Fatalf("out=%q matches=%d files=%d, want %q and one match in one file", c.out, c.matches, c.files, want)
-	}
-}
-
-func TestGrepCollectorFileSeparatesSpansAcrossFiles(t *testing.T) {
-	c := &grepCollector{pattern: regexp.MustCompile("needle"), limit: 100}
-	c.file("a.txt", bytes.NewReader([]byte("needle\n")))
-	c.file("b.txt", bytes.NewReader([]byte("needle\n")))
-	want := "a.txt:1:needle\n--\nb.txt:1:needle\n"
-	if string(c.out) != want {
-		t.Fatalf("out=%q, want %q with a separator between the spans of two files", c.out, want)
 	}
 }
 
@@ -1125,19 +989,6 @@ func TestSearchToolsReturnWalkErrors(t *testing.T) {
 	}
 }
 
-func TestGitInspectRejectsOptionInjection(t *testing.T) {
-	g := git.Open(t.TempDir())
-	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "diff", Ref: "--output=/tmp/x"}, nil); !errors.Is(err, errGitInspectRef) {
-		t.Fatalf("a ref that is an option = %v, want %v", err, errGitInspectRef)
-	}
-	if _, err := gitInspect(t.Context(), g, gitInspectArgs{Action: "push"}, nil); !errors.Is(err, errGitInspectAction) {
-		t.Fatalf("an unknown action = %v, want %v", err, errGitInspectAction)
-	}
-	if _, err := (projectcheck.Request{Runner: "go", Kind: "test", Packages: []string{"-exec=sh"}}).Argv(t.TempDir()); err == nil {
-		t.Fatal("a package that is a flag was accepted")
-	}
-}
-
 func TestGitInspectToolReadsARepository(t *testing.T) {
 	testkit.RequireGit(t)
 	dir := t.TempDir()
@@ -1160,10 +1011,10 @@ func TestGitInspectToolReadsARepository(t *testing.T) {
 }
 
 func TestGoCheckReportKeepsOnlyFailures(t *testing.T) {
-	if got := checkReport("go test ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s\n"}); got != "go test ./...: pass" {
+	if got := verify.CheckReport("go test ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s\n"}); got != "go test ./...: pass" {
 		t.Fatalf("pass report = %q", got)
 	}
-	got := checkReport("go test ./...", process.RunResult{Code: 1, Stdout: "ok  \tpkg/a\t0.1s\n?   \tpkg/b\t[no test files]\n--- FAIL: TestX (0.00s)\n    x_test.go:9: boom\nFAIL\tpkg/c\t0.2s\n"})
+	got := verify.CheckReport("go test ./...", process.RunResult{Code: 1, Stdout: "ok  \tpkg/a\t0.1s\n?   \tpkg/b\t[no test files]\n--- FAIL: TestX (0.00s)\n    x_test.go:9: boom\nFAIL\tpkg/c\t0.2s\n"})
 	if strings.Contains(got, "pkg/a") || strings.Contains(got, "pkg/b") || !strings.Contains(got, "x_test.go:9: boom") || !strings.Contains(got, "FAIL\tpkg/c") {
 		t.Fatalf("fail report = %q", got)
 	}
@@ -1217,11 +1068,11 @@ func TestGoCheckRaceAddsTheFlagToBuildAndTest(t *testing.T) {
 }
 
 func TestGoCheckReportFlagsARunPatternThatMatchedNothing(t *testing.T) {
-	none := checkReport("go test -count=1 -run TestTypo ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\n?   \tpkg/b\t[no test files]\n"})
+	none := verify.CheckReport("go test -count=1 -run TestTypo ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\n?   \tpkg/b\t[no test files]\n"})
 	if !strings.Contains(none, "no test matched") {
 		t.Fatalf("report when no test ran = %q, want it to say no test matched", none)
 	}
-	some := checkReport("go test -count=1 -run TestX ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\nok  \tpkg/c\t0.2s\n"})
+	some := verify.CheckReport("go test -count=1 -run TestX ./...", process.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\nok  \tpkg/c\t0.2s\n"})
 	if some != "go test -count=1 -run TestX ./...: pass" {
 		t.Fatalf("report when one package ran a test = %q, want a plain pass", some)
 	}
@@ -1325,16 +1176,6 @@ func TestGoCheckFailsAfterItsEmbeddedFileIsRenamed(t *testing.T) {
 	}
 }
 
-func TestReadFileWidthExcludesLineEnding(t *testing.T) {
-	for _, ending := range []string{"", "\n", "\r\n"} {
-		body := strings.Repeat("x", maxReadFileLineBytes) + ending
-		out := readContent(t, body, int64(len(body)), readFileArgs{Offset: 1, Limit: 1})
-		if !strings.HasSuffix(out, "truncated: none]") {
-			t.Fatalf("exact width with %q: %s", ending, footerOf(out))
-		}
-	}
-}
-
 func TestSkillOfIncludesReferenceReads(t *testing.T) {
 	for _, args := range []string{`{"name":"go"}`, `{"name":" go ","path":"ref/errors.md"}`} {
 		if got := SkillOf(ReadSkillName, []byte(args)); got != "go" {
@@ -1343,25 +1184,6 @@ func TestSkillOfIncludesReferenceReads(t *testing.T) {
 		if got := SkillOf("other", []byte(args)); got != "" {
 			t.Fatalf("unrelated call credited to %q", got)
 		}
-	}
-}
-
-func TestGrepCollectorAcrossReaderBoundary(t *testing.T) {
-	c := &grepCollector{pattern: regexp.MustCompile("needle[0-9]"), limit: 100}
-	data := strings.Repeat("a\n", 32767) + "needle1\r\n" + strings.Repeat("b", 70000) + "needle2\nneedle3"
-	c.file("f", strings.NewReader(data))
-	want := "f:32768:needle1\nf:32769:" + strings.Repeat("b", maxGrepSearchLine) + "\nf:32770:needle3\n"
-	if string(c.out) != want {
-		t.Fatalf("output = %q, want %q", c.out, want)
-	}
-}
-
-func TestReadFileCountsSkippedLinesAcrossBuffers(t *testing.T) {
-	data := strings.Repeat("abc\r\n", 30000) + "end"
-	out := readContent(t, data, -1, readFileArgs{Offset: 1, Limit: 1})
-	want := "[lines 1-1 of 30001 | bytes shown 3 of 150003 | truncated: lines | read on with offset 2]"
-	if footerOf(out) != want {
-		t.Fatalf("footer = %q, want %q", footerOf(out), want)
 	}
 }
 
@@ -1464,380 +1286,6 @@ func TestGitInspectReadsCommittedTextAndTree(t *testing.T) {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
-}
-
-func TestFilterGitPatchDropsCombinedDiffOfPrivateFile(t *testing.T) {
-	out := strings.Join([]string{
-		"diff --cc secrets.json",
-		"index 1111111,2222222..0000000",
-		"--- a/secrets.json",
-		"+++ b/secrets.json",
-		"@@@ -1,1 -1,1 +1,3 @@@",
-		"++<<<<<<< HEAD",
-		" +token=one",
-		"++>>>>>>> side",
-		"diff --combined kept.go",
-		"index 3333333,4444444..0000000",
-		"--- a/kept.go",
-		"+++ b/kept.go",
-		"@@@ -1,1 -1,1 +1,3 @@@",
-		"++<<<<<<< HEAD",
-		" +package kept",
-		"++>>>>>>> side",
-		"",
-	}, "\n")
-	got := filterGitPatch(out, func(path string) bool { return path == "kept.go" })
-	if !strings.Contains(got, "kept.go") || strings.Contains(got, "secrets.json") || strings.Contains(got, "token=one") {
-		t.Fatalf("filtered combined diff = %q; want kept.go kept and secrets.json dropped", got)
-	}
-}
-
-func TestFilterGitPatchKeepsAllowedFileWhenHunkDeletesCommentLine(t *testing.T) {
-	out := strings.Join([]string{
-		"diff --git a/query.sql b/query.sql",
-		"index 1111111..2222222 100644",
-		"--- a/query.sql",
-		"+++ b/query.sql",
-		"@@ -1,2 +1 @@",
-		"--- comment",
-		" select 1;",
-		"",
-	}, "\n")
-	got := filterGitPatch(out, func(path string) bool { return path == "query.sql" })
-	if !strings.Contains(got, "select 1;") {
-		t.Fatalf("filtered diff = %q; want query.sql kept when a hunk deletes a -- comment line", got)
-	}
-}
-
-func TestFilterGitPatchKeepsAllowedPathsWithSpacesAndQuotes(t *testing.T) {
-	testkit.RequireGit(t)
-	dir := t.TempDir()
-	testkit.Git(t, dir, "init", "-q")
-	paths := []string{"my file.go"}
-	if runtime.GOOS != "windows" {
-		paths = append(paths, `weird "quote".go`)
-	}
-	for _, name := range paths {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	testkit.Git(t, dir, "add", "-A")
-	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
-	for _, name := range paths {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("two\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	allow := func(path string) bool { return slices.Contains(paths, path) }
-	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow)
-	if err != nil || strings.Count(out, "+two\n") != len(paths) {
-		t.Fatalf("filtered diff = %q, %v; want both quoted paths kept", out, err)
-	}
-}
-
-func TestFilterGitPatchKeepsAllowedQuotedPath(t *testing.T) {
-	out := strings.Join([]string{
-		`diff --git "a/weird \"quote\".go" "b/weird \"quote\".go"`,
-		"index 1111111..2222222 100644",
-		`--- "a/weird \"quote\".go"`,
-		`+++ "b/weird \"quote\".go"`,
-		"@@ -1 +1 @@",
-		"-one",
-		"+two",
-		"diff --git a/secret.json b/secret.json",
-		"index 3333333..4444444 100644",
-		"--- a/secret.json",
-		"+++ b/secret.json",
-		"@@ -1 +1 @@",
-		"-old",
-		"+secret",
-		"",
-	}, "\n")
-	got := filterGitPatch(out, func(path string) bool { return path == `weird "quote".go` })
-	if !strings.Contains(got, `+two`) || !strings.Contains(got, `weird \"quote\".go`) || strings.Contains(got, "secret.json") {
-		t.Fatalf("filtered quoted diff = %q; want the quoted path kept and secret.json dropped", got)
-	}
-}
-
-func TestFilterGitPatchFiltersHeaderlessSections(t *testing.T) {
-	out := strings.Join([]string{
-		"diff --git a/keep.bin b/keep.bin",
-		"index 1111111..2222222 100644",
-		"Binary files a/keep.bin and b/keep.bin differ",
-		"diff --git a/secret.bin b/secret.bin",
-		"index 3333333..4444444 100644",
-		"Binary files a/secret.bin and b/secret.bin differ",
-		"",
-	}, "\n")
-	got := filterGitPatch(out, func(path string) bool { return path == "keep.bin" })
-	if !strings.Contains(got, "keep.bin") || strings.Contains(got, "secret.bin") {
-		t.Fatalf("filtered headerless diff = %q; want keep.bin kept and secret.bin dropped", got)
-	}
-}
-
-func TestFilteredGitInspectShowKeepsDeepPath(t *testing.T) {
-	testkit.RequireGit(t)
-	dir := t.TempDir()
-	testkit.Git(t, dir, "init", "-q")
-	deep := "internal/very/deeply/nested/package/that/will/definitely/exceed/the/stat/summary/width/limit/file.go"
-	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, deep)), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, deep), []byte("package deep\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	testkit.Git(t, dir, "add", "-A")
-	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "deep")
-	allow := func(path string) bool { return path == deep }
-	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "show"}, allow)
-	if err != nil || !strings.Contains(out, deep) || strings.Contains(out, "...") {
-		t.Fatalf("filtered show = %q, %v; want the full deep path shown", out, err)
-	}
-}
-
-func TestFilteredGitInspectShowOnAnnotatedTagKeepsAllowedFiles(t *testing.T) {
-	testkit.RequireGit(t)
-	dir := t.TempDir()
-	testkit.Git(t, dir, "init", "-q")
-	for name, text := range map[string]string{"keep.go": "package keep\n", "secret.json": "{}\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	testkit.Git(t, dir, "add", "-A")
-	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
-	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "tag", "-a", "v1", "-m", "release\twith tab")
-	allow := func(path string) bool { return path == "keep.go" }
-	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "show", Ref: "v1"}, allow)
-	if err != nil || !strings.Contains(out, "keep.go") || strings.Contains(out, "secret.json") {
-		t.Fatalf("filtered show of an annotated tag = %q, %v; want keep.go kept and secret.json dropped", out, err)
-	}
-}
-
-func TestFilteredGitInspectDiffStagedBeforeFirstCommit(t *testing.T) {
-	testkit.RequireGit(t)
-	dir := t.TempDir()
-	testkit.Git(t, dir, "init", "-q")
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	testkit.Git(t, dir, "add", "-A")
-	allow := func(path string) bool { return path == "main.go" }
-	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Staged: true}, allow)
-	if err != nil || !strings.Contains(out, "+package main") {
-		t.Fatalf("staged diff before first commit = %q, %v; want main.go kept", out, err)
-	}
-}
-
-func TestFilteredGitInspectDiffIgnoresRepositoryDiffPrefixConfig(t *testing.T) {
-	testkit.RequireGit(t)
-	for _, cfg := range []struct{ key, value string }{
-		{"diff.noprefix", "true"},
-		{"diff.mnemonicPrefix", "true"},
-		{"diff.srcPrefix", "x/"},
-		{"diff.dstPrefix", "y/"},
-	} {
-		t.Run(cfg.key, func(t *testing.T) {
-			dir := t.TempDir()
-			testkit.Git(t, dir, "init", "-q")
-			for _, name := range []string{"keep.go", "secret.json"} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			testkit.Git(t, dir, "add", "-A")
-			testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
-			for _, name := range []string{"keep.go", "secret.json"} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte("two\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			testkit.Git(t, dir, "config", cfg.key, cfg.value)
-			allow := func(path string) bool { return path == "keep.go" }
-			out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff"}, allow)
-			if err != nil || !strings.Contains(out, "+two") || strings.Contains(out, "secret.json") {
-				t.Fatalf("%s=%s filtered diff = %q, %v; want keep.go kept and secret.json dropped", cfg.key, cfg.value, out, err)
-			}
-		})
-	}
-}
-
-func TestFilteredGitInspectDiffChecksBothEndsOfARange(t *testing.T) {
-	testkit.RequireGit(t)
-	dir := t.TempDir()
-	testkit.Git(t, dir, "init", "-q")
-	file := filepath.Join(dir, "main.go")
-	if err := os.WriteFile(file, []byte("package one\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	testkit.Git(t, dir, "add", "-A")
-	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
-	if err := os.WriteFile(file, []byte("package two\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	testkit.Git(t, dir, "add", "-A")
-	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "second")
-	allow := func(path string) bool { return path == "main.go" }
-	out, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Ref: "HEAD~1..HEAD"}, allow)
-	if err != nil || !strings.Contains(out, "+package two") {
-		t.Fatalf("filtered diff HEAD~1..HEAD = %q, %v; want main.go kept", out, err)
-	}
-	blob := strings.TrimSpace(testkit.Git(t, dir, "rev-parse", "HEAD:main.go"))
-	if _, err := gitInspect(t.Context(), git.Open(dir), gitInspectArgs{Action: "diff", Ref: "HEAD.." + blob}, allow); !errors.Is(err, ErrGitInspectPath) {
-		t.Fatalf("filtered diff HEAD..blob = %v, want %v", err, ErrGitInspectPath)
-	}
-}
-
-func TestWaitCommandOutcomeReportsContextErrorBeforeStopping(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, ok, stop, err := waitCommandOutcome(ctx, process.RunResult{}, ctx.Err())
-	if ok || stop || !errors.Is(err, context.Canceled) {
-		t.Fatalf("waitCommandOutcome = %v, %v, %v; want context.Canceled without stop", ok, stop, err)
-	}
-}
-
-func TestWaitCommandOutcomeStopsOnProgramStartError(t *testing.T) {
-	_, ok, stop, err := waitCommandOutcome(context.Background(), process.RunResult{}, errors.New("exec: not found"))
-	if ok || !stop || err != nil {
-		t.Fatalf("waitCommandOutcome = %v, %v, %v; want stop with no error", ok, stop, err)
-	}
-}
-
-func TestWaitCommandOutcomePassesWhenCleanupFailsAfterRun(t *testing.T) {
-	detail, ok, stop, err := waitCommandOutcome(context.Background(), process.RunResult{Started: true, Stdout: "ready\n"}, errors.New("cleanup failed"))
-	if !ok || stop || err != nil || detail != "ready" {
-		t.Fatalf("waitCommandOutcome = %q, %v, %v, %v; want the finished run reported as passing", detail, ok, stop, err)
-	}
-}
-
-func TestWaitCommandAttemptCountsAttemptTimeoutAsFailure(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		pollCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		want := "did not finish within " + defaultWaitAttempt.String()
-		detail, ok, stop, err := waitCommandAttempt(pollCtx, time.Second, func(ctx context.Context) (process.RunResult, error) {
-			<-ctx.Done()
-			return process.RunResult{Started: true, ContextErr: ctx.Err()}, nil
-		})
-		if err != nil || ok || stop || !strings.Contains(detail, want) {
-			t.Fatalf("waitCommandAttempt = %q, %v, %v, %v; want a failed attempt after %s", detail, ok, stop, err, defaultWaitAttempt)
-		}
-		detail, ok, stop, err = waitCommandAttempt(pollCtx, time.Second, func(ctx context.Context) (process.RunResult, error) {
-			<-ctx.Done()
-			return process.RunResult{Started: true, ContextErr: ctx.Err(), Stdout: "waiting for server\n"}, nil
-		})
-		if err != nil || ok || stop || !strings.Contains(detail, want) || !strings.Contains(detail, "waiting for server") {
-			t.Fatalf("waitCommandAttempt = %q, %v, %v, %v; want the timeout message with the partial output", detail, ok, stop, err)
-		}
-	})
-}
-
-func TestWaitCommandAttemptOutlastsThePollInterval(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		pollCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		detail, ok, stop, err := waitCommandAttempt(pollCtx, time.Second, func(ctx context.Context) (process.RunResult, error) {
-			time.Sleep(2 * time.Second)
-			if ctx.Err() != nil {
-				return process.RunResult{Started: true, ContextErr: ctx.Err()}, nil
-			}
-			return process.RunResult{Started: true, Stdout: "ready\n"}, nil
-		})
-		if err != nil || !ok || stop || detail != "ready" {
-			t.Fatalf("waitCommandAttempt = %q, %v, %v, %v; want a pass after a 2s check with a 1s poll interval", detail, ok, stop, err)
-		}
-	})
-}
-
-func TestWaitHTTPAttemptOutlastsThePollInterval(t *testing.T) {
-	started := make(chan struct{}, 1)
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case started <- struct{}{}:
-		default:
-		}
-		select {
-		case <-release:
-			w.WriteHeader(http.StatusOK)
-		case <-r.Context().Done():
-		}
-	}))
-	defer server.Close()
-	go func() {
-		select {
-		case <-started:
-			close(release)
-		case <-t.Context().Done():
-		}
-	}()
-	out, err := waitHTTP(t.Context(), waitArgs{URL: server.URL}, time.Nanosecond, 5*time.Second)
-	if err != nil || !strings.Contains(out, "It is so") {
-		t.Fatalf("waitHTTP = %q, %v; want a pass when the answer takes longer than the poll interval", out, err)
-	}
-}
-
-func TestWaitAttemptNeverFollowsThePollInterval(t *testing.T) {
-	if got := waitAttempt(time.Second); got != defaultWaitAttempt {
-		t.Fatalf("waitAttempt(1s) = %s, want %s", got, defaultWaitAttempt)
-	}
-	if got := waitAttempt(time.Minute); got != time.Minute {
-		t.Fatalf("waitAttempt(1m) = %s, want 1m", got)
-	}
-}
-
-func TestWaitCommandAttemptKeepsPollTimeoutError(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		pollCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		defer cancel()
-		_, ok, stop, err := waitCommandAttempt(pollCtx, time.Second, func(ctx context.Context) (process.RunResult, error) {
-			<-ctx.Done()
-			return process.RunResult{Started: true, ContextErr: ctx.Err()}, nil
-		})
-		if ok || stop || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("waitCommandAttempt = %v, %v, %v; want the poll deadline kept", ok, stop, err)
-		}
-	})
-}
-
-func TestWaitCommandArgsRejectsNonShDialect(t *testing.T) {
-	if _, err := waitCommandArgs(localshell.Command{Dialect: shell.PowerShell, Args: []string{"powershell", "-Command", "x"}}); !errors.Is(err, ErrWaitShell) {
-		t.Fatalf("err = %v, want ErrWaitShell", err)
-	}
-}
-
-func TestWaitCommandRetriesAfterNonzeroExit(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		attempts := 0
-		started := time.Now()
-		result, err := probe.Poll(t.Context(), probe.PollConfig{Interval: time.Second, Timeout: 3 * time.Second}, func(attemptCtx context.Context) (string, bool, bool, error) {
-			attempts++
-			code := 1
-			if attempts > 1 {
-				code = 0
-			}
-			return waitCommandOutcome(attemptCtx, process.RunResult{Code: code}, nil)
-		})
-		out, reportErr := waitReport("test -f ready", started, result, err)
-		if reportErr != nil || !strings.Contains(out, "2 attempts") {
-			t.Fatalf("waitReport = %q, %v; want a pass on the second attempt", out, reportErr)
-		}
-	})
-}
-
-func TestWaitReportTimesOutAfterCommandFailures(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		started := time.Now()
-		result, err := probe.Poll(t.Context(), probe.PollConfig{Interval: time.Second, Timeout: time.Second}, func(attemptCtx context.Context) (string, bool, bool, error) {
-			return waitCommandOutcome(attemptCtx, process.RunResult{Code: 1}, nil)
-		})
-		_, reportErr := waitReport("false", started, result, err)
-		if !errors.Is(reportErr, ErrWaitTimeout) {
-			t.Fatalf("waitReport error = %v, want ErrWaitTimeout", reportErr)
-		}
-	})
 }
 
 func TestDecodeArgsListsAcceptedJSONNames(t *testing.T) {

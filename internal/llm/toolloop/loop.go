@@ -28,6 +28,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/program"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/tooldef"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/verify"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
@@ -51,7 +53,7 @@ const (
 	percentWhole         = 100
 	budgetTrigger        = "loop_budget"
 	overflowTrigger      = "overflow"
-	checkFailedMark      = ": fail (exit "
+	checkFailedMark      = verify.CheckFailedMark
 )
 
 var (
@@ -66,27 +68,7 @@ var (
 	ErrToolNotPermitted = errors.New("tool not permitted in this stage")
 )
 
-type Tool struct {
-	llm.ToolSpec
-	Run func(ctx context.Context, args json.RawMessage) (string, error)
-	// RunImages, when set, runs the tool for callers that can show the model
-	// images, such as read_file on a picture; Run serves the rest.
-	RunImages func(ctx context.Context, args json.RawMessage) (string, []llm.Image, error)
-	// Parallel is for a tool that only reads: its calls may overlap.
-	Parallel bool
-	Deferred bool
-	Prompt   prompt.Text
-}
-
-// Call runs the tool, with the images it returns when it can return some.
-func (t Tool) Call(ctx context.Context, args json.RawMessage) (string, []llm.Image, error) {
-	args = edit.Fit(args, t.Parameters)
-	if t.RunImages != nil {
-		return t.RunImages(ctx, args)
-	}
-	text, err := t.Run(ctx, args)
-	return text, nil, err
-}
+type Tool = tooldef.Tool
 
 type Gate func(ctx context.Context, call llm.ToolCall) error
 
@@ -762,7 +744,7 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 	started := time.Now()
 	var check checkSlot
 	record := func(status, text string) {
-		verifies := status == metrics.ToolOK && (check.result.PassedCheck() || call.Name == RunProgramToolName && NativeCheck(call.Arguments) && CommandSucceeded(text))
+		verifies := status == metrics.ToolOK && (check.Result.PassedCheck() || call.Name == RunProgramToolName && NativeCheck(call.Arguments) && CommandSucceeded(text))
 		l.metrics().RecordToolCall(ctx, metrics.ToolRecord{
 			Name: call.Name, Status: status, Duration: time.Since(started), ResultBytes: int64(len(text)),
 			Provider: l.Model.Provider, Model: l.Model.ID, Skill: SkillOf(call.Name, []byte(call.Arguments)),
@@ -802,7 +784,7 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 		raw = toolText(err)
 	}
 	text := spill.Clip(raw, MaxToolTextBytes)
-	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil, Check: check.result})
+	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil, Check: check.Result})
 	record(status, text)
 	return callOutcome{text: text, raw: raw, images: images, failed: err != nil || ReportsFailure(call.Name, raw)}
 }

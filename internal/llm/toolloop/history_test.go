@@ -8,6 +8,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/verify"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -47,12 +48,12 @@ func TestFailedProgramsAndChecksAreReportedAsFailures(t *testing.T) {
 		name, tool, result string
 		want               bool
 	}{
-		{"passing program", RunProgramToolName, commandReport(passed), false},
-		{"failing program", RunProgramToolName, commandReport(failed), true},
-		{"failing program with a note", RunProgramToolName, commandReport(failed) + "\nruff was missing", true},
-		{"passing check", ProjectCheckToolName, checkReport("go test ./...", passed), false},
-		{"failing check", ProjectCheckToolName, checkReport("go test ./...", failed), true},
-		{"file that quotes a failure", ReadFileToolName, commandReport(failed), false},
+		{"passing program", RunProgramToolName, verify.CommandReport(passed), false},
+		{"failing program", RunProgramToolName, verify.CommandReport(failed), true},
+		{"failing program with a note", RunProgramToolName, verify.CommandReport(failed) + "\nruff was missing", true},
+		{"passing check", ProjectCheckToolName, verify.CheckReport("go test ./...", passed), false},
+		{"failing check", ProjectCheckToolName, verify.CheckReport("go test ./...", failed), true},
+		{"file that quotes a failure", ReadFileToolName, verify.CommandReport(failed), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ReportsFailure(tc.tool, tc.result); got != tc.want {

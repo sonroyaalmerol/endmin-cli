@@ -124,7 +124,7 @@ func TestBreakCheckWithNativeRunners(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			raw, err := json.Marshal(breakCheckArgs{Path: tc.path, Runner: tc.runner, Old: "a + b", New: "a - b", Run: tc.filter})
+			raw, err := json.Marshal(map[string]string{"path": tc.path, "runner": tc.runner, "old": "a + b", "new": "a - b", "run": tc.filter})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -243,18 +243,18 @@ func TestNestedVerificationNeedsTheWholeWorkspace(t *testing.T) {
 	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test","dir":"../outside"}`)); err == nil {
 		t.Fatal("directory escape accepted")
 	}
-	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test","dir":"client"}`)); err != nil || slot.result == nil || slot.result.PassedCheck() {
-		t.Fatalf("partial result %+v %v", slot.result, err)
+	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test","dir":"client"}`)); err != nil || slot.Result == nil || slot.Result.PassedCheck() {
+		t.Fatalf("partial result %+v %v", slot.Result, err)
 	}
-	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test"}`)); err != nil || !slot.result.PassedCheck() || slot.result.Passed != 2 {
-		t.Fatalf("full result %+v %v", slot.result, err)
+	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test"}`)); err != nil || !slot.Result.PassedCheck() || slot.Result.Passed != 2 {
+		t.Fatalf("full result %+v %v", slot.Result, err)
 	}
 	for dir, body := range map[string]string{"client": "require('node:test')('sum',()=>{throw 1})", "server": "require('node:test').skip('sum')"} {
 		if err := os.WriteFile(filepath.Join(root, dir, "one.test.cjs"), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test"}`)); err != nil || slot.result.Status != projectcheck.StatusFailed || slot.result.Failed != 1 {
-		t.Fatalf("failure hidden by a later empty suite: %+v %v", slot.result, err)
+	if _, err := tool.Run(ctx, json.RawMessage(`{"kind":"test"}`)); err != nil || slot.Result.Status != projectcheck.StatusFailed || slot.Result.Failed != 1 {
+		t.Fatalf("failure hidden by a later empty suite: %+v %v", slot.Result, err)
 	}
 }

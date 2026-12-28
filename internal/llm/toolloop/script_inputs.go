@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/gorun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/guard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/verify"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
@@ -67,7 +68,7 @@ func (r *scriptRun) record(ctx context.Context, result process.RunResult) string
 	r.failed = result.Code != 0 || result.ContextErr != nil || result.Dropped
 	missing := missingPrograms(ctx, result)
 	result.Stdout = ""
-	r.diagnostics = commandReport(result) + missing
+	r.diagnostics = verify.CommandReport(result) + missing
 	return stdout
 }
 

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base/process"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/projectcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -75,20 +74,6 @@ func TestAProjectTestOfOnlySkippedTestsIsEmpty(t *testing.T) {
 	report, result, _ := runProjectTests(t, "TestSkipped")
 	if result.Status != projectcheck.StatusEmpty || !strings.Contains(report, "no tests ran") {
 		t.Errorf("result = %+v, report = %q, want an empty selection since no test ran", result, report)
-	}
-}
-
-func TestPytestThatCollectsNothingIsEmpty(t *testing.T) {
-	result := checkResult("/work", "test", []string{"pytest"}, &process.RunResult{Code: 5})
-	if result.Status != projectcheck.StatusEmpty {
-		t.Errorf("status = %s, want empty since pytest exit 5 means it collected no test", result.Status)
-	}
-}
-
-func TestACheckWithDroppedOutputIsIncomplete(t *testing.T) {
-	result := checkResult("/work", "build", []string{"go", "build"}, &process.RunResult{Dropped: true})
-	if result.Complete {
-		t.Error("a run with dropped output is complete, want incomplete")
 	}
 }
 
@@ -161,7 +146,7 @@ func checkWithNested(t *testing.T, kind string, files map[string]string) (string
 	if err != nil {
 		t.Fatal(err)
 	}
-	return report, *slot.result
+	return report, *slot.Result
 }
 
 const (

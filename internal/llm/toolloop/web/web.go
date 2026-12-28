@@ -1,4 +1,5 @@
-package toolloop
+// Package web searches the web and fetches pages for a model.
+package web
 
 import (
 	"context"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm/toolloop/tooldef"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec/prompt"
 )
 
@@ -166,8 +168,8 @@ func (c *WebClient) Fetch(ctx context.Context, rawURL string) (text string, err 
 	return c.trim(text), nil
 }
 
-func (c *WebClient) Tools() []Tool {
-	return []Tool{
+func (c *WebClient) Tools() []tooldef.Tool {
+	return []tooldef.Tool{
 		{
 			Name:        WebSearchToolName,
 			Parallel:    true,
@@ -178,7 +180,7 @@ func (c *WebClient) Tools() []Tool {
 					return "", err
 				}
 				var input searchArgs
-				if err := DecodeArgs(args, &input); err != nil {
+				if err := tooldef.DecodeArgs(args, &input); err != nil {
 					return "", err
 				}
 				return c.Search(ctx, input.Query, input.Count)
@@ -194,7 +196,7 @@ func (c *WebClient) Tools() []Tool {
 					return "", err
 				}
 				var input fetchArgs
-				if err := DecodeArgs(args, &input); err != nil {
+				if err := tooldef.DecodeArgs(args, &input); err != nil {
 					return "", err
 				}
 				return c.Fetch(ctx, input.URL)
