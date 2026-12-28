@@ -8,3 +8,4 @@
 (call_expression function: (identifier) @reference.call)
 (call_expression function: (field_expression field: (field_identifier) @reference.call))
 (call_expression function: (scoped_identifier name: (identifier) @reference.call))
+(token_tree (identifier) @reference.call . (token_tree))
