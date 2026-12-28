@@ -93,7 +93,7 @@ func (s *ToolServer) Call(ctx context.Context, name string, args json.RawMessage
 	if s.loop.OnDelivered != nil && !out.failed && out.text == out.raw {
 		s.loop.OnDelivered(call, out.text)
 	}
-	return mcp.Result{Text: out.text, Images: out.images}, nil
+	return mcp.Result{Text: out.text + out.note, Images: out.images}, nil
 }
 
 // finish records how the work ended; callers hold mu.

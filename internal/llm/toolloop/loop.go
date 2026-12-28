@@ -154,6 +154,9 @@ type Loop struct {
 	// Watch is told of a call that may change files before it runs; what it
 	// returns is called after.
 	Watch func(ctx context.Context, tool string, args json.RawMessage) (done func())
+	// Advise hears of a call before it runs and may refuse it. What it returns
+	// is told the result and gives the notes the model reads with it.
+	Advise func(tool string, args json.RawMessage) (refusal string, after func(result string, failed bool) string)
 	// Review may send a valid submission back, with an error the model reads
 	// and acts on. It must accept in the end.
 	Review    func(spec.StageOutput) error
@@ -423,6 +426,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		messages = slices.Grow(messages, len(calls))[:from+len(calls)]
 		results := messages[from:]
 		rawTexts := make([]string, len(calls))
+		notes := make([]string, len(calls))
 		var (
 			output spec.StageOutput
 			done   bool
@@ -436,7 +440,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 				output, done, failed = out.output, out.accepted, out.err
 				return false
 			}
-			rawTexts[i] = out.raw
+			rawTexts[i], notes[i] = out.raw, out.note
 			result.Content, result.Images, result.Failed = out.text, out.images, out.failed
 			results[i] = result
 			return true
@@ -455,6 +459,13 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 				}
 			}
 		}
+		// A note may change from call to call, so the stall check below reads
+		// the answers without them.
+		answers := rawTexts
+		for i := range results {
+			answers[i] = results[i].Content
+			results[i].Content += notes[i]
+		}
 		if prior := l.contextPolicy(ctx).AfterEdits(messages[:from], calls, results); len(prior) > 0 && &prior[0] != &messages[0] {
 			messages = append(prior, results...)
 			l.calibration = l.calibration.Rescaled(contextbudget.PromptTokens(messages, specs))
@@ -464,7 +475,7 @@ func (l *Loop) Run(ctx context.Context) (_ spec.StageOutput, err error) {
 		}
 		fresh := false
 		for i, call := range calls {
-			if stalls.Add(call.Name, call.Arguments, results[i].Content) {
+			if stalls.Add(call.Name, call.Arguments, answers[i]) {
 				fresh = true
 			}
 		}
@@ -746,6 +757,7 @@ type callOutcome struct {
 	accepted bool
 	text     string
 	raw      string
+	note     string
 	images   []llm.Image
 	failed   bool
 	err      error
@@ -786,7 +798,7 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 	if call.Name == ProjectCheckToolName {
 		ctx = context.WithValue(ctx, checkSlotKey{}, &check)
 	}
-	raw, images, err := l.execTool(ctx, tool, call)
+	raw, images, note, err := l.advised(ctx, tool, call)
 	status := "ok"
 	if err != nil {
 		status = "error"
@@ -799,7 +811,27 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 	text := spill.Clip(raw, MaxToolTextBytes)
 	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil, Check: check.Result})
 	record(status, text)
-	return callOutcome{text: text, raw: raw, images: images, failed: err != nil || ReportsFailure(call.Name, raw)}
+	return callOutcome{text: text, raw: raw, note: note, images: images, failed: err != nil || ReportsFailure(call.Name, raw)}
+}
+
+func (l *Loop) advised(ctx context.Context, tool Tool, call llm.ToolCall) (raw string, images []llm.Image, note string, err error) {
+	if l.Advise == nil {
+		raw, images, err = l.execTool(ctx, tool, call)
+		return raw, images, "", err
+	}
+	refusal, after := l.Advise(call.Name, json.RawMessage(call.Arguments))
+	if refusal != "" {
+		return "", nil, "", &toolDeniedError{err: errors.New(refusal)}
+	}
+	raw, images, err = l.execTool(ctx, tool, call)
+	text := raw
+	if err != nil {
+		text = toolText(err)
+	}
+	if note = after(text, err != nil); note != "" {
+		note = "\n\n" + note
+	}
+	return raw, images, note, err
 }
 
 func ReportsFailure(tool, result string) bool {

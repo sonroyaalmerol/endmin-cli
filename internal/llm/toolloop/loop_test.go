@@ -1719,3 +1719,40 @@ func TestWorkerRefusesAnOversizedSystemPrompt(t *testing.T) {
 		t.Fatalf("got %d requests and %v, want a refusal before sending incomplete instructions", srv.count(), err)
 	}
 }
+
+func TestLoopAddsAdviceToResultsAndCanRefuseACall(t *testing.T) {
+	workspace := t.TempDir()
+	srv, hts := newScript(t, func(index int, _ wireRequest) string {
+		switch index {
+		case 0:
+			return toolReply("first", toolloop.GrepSearchToolName, `{"pattern":"absent"}`)
+		case 1:
+			return toolReply("second", toolloop.GlobFilesToolName, `{"pattern":"*"}`)
+		}
+		return submitReply(executeMarkdown(), "done")
+	})
+	var delivered []string
+	var told string
+	loop := testLoop(t, hts.URL, workspace, spec.StageExecute, func(l *toolloop.Loop) {
+		l.OnDelivered = func(_ llm.ToolCall, text string) { delivered = append(delivered, text) }
+		l.Advise = func(tool string, _ json.RawMessage) (string, func(string, bool) string) {
+			if tool == toolloop.GlobFilesToolName {
+				return "globbing is refused here", nil
+			}
+			return "", func(result string, failed bool) string {
+				told = result
+				return "try another word"
+			}
+		}
+	})
+	if _, err := loop.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	results := srv.request(2).toolResults()
+	if len(results) != 2 || results[0] != told+"\n\ntry another word" || !strings.Contains(results[1], "globbing is refused here") {
+		t.Fatalf("results = %q after the tool answered %q", results, told)
+	}
+	if len(delivered) != 1 || delivered[0] != told {
+		t.Fatalf("delivered %q, want the tool's own answer %q", delivered, told)
+	}
+}
