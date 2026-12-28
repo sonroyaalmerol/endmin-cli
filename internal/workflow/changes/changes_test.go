@@ -46,6 +46,32 @@ func TestSinceSeesCommittedAndUncommittedChanges(t *testing.T) {
 	}
 }
 
+func TestUntrackedBytecodeIsNoChange(t *testing.T) {
+	dir := t.TempDir()
+	testkit.GitInitEmpty(t, dir)
+	for _, cache := range []string{"kept/__pycache__", "api/__pycache__"} {
+		if err := os.MkdirAll(filepath.Join(dir, cache), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, dir, "kept/__pycache__/a.pyc", "tracked")
+	testkit.GitCommitAll(t, dir, "init")
+	before, err := Take(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "api/__pycache__/price.pyc", "left by a test run")
+	write(t, dir, "kept/__pycache__/a.pyc", "a tracked file still counts")
+	write(t, dir, "api/price.py", "new")
+	got, err := Since(t.Context(), dir, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"api/price.py", "kept/__pycache__/a.pyc"}; !slices.Equal(got, want) {
+		t.Fatalf("changed = %v, want %v", got, want)
+	}
+}
+
 func TestSnapshotKeepsItsKeysThroughJSONAndCBOR(t *testing.T) {
 	snap := Snapshot{Head: "abc", Prints: map[string]string{"a.go": "h1"}}
 	raw, err := json.Marshal(snap)

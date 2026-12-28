@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/git"
 )
@@ -34,7 +35,8 @@ func Take(ctx context.Context, dir string) (Snapshot, error) {
 	return Snapshot{Head: head, Prints: prints}, nil
 }
 
-// Uncommitted is what each uncommitted file of the project in dir holds.
+// Uncommitted is what each uncommitted file of the project in dir holds. The
+// bytecode that running Python leaves in untracked files is no change.
 func Uncommitted(ctx context.Context, dir string) (map[string]string, error) {
 	entries, err := git.Open(dir).Status(ctx)
 	if err != nil {
@@ -42,11 +44,18 @@ func Uncommitted(ctx context.Context, dir string) (map[string]string, error) {
 	}
 	out := make(map[string]string, len(entries))
 	for _, entry := range entries {
+		if entry.X == '?' && bytecode(entry.Path) {
+			continue
+		}
 		for _, path := range entry.Paths() {
 			out[path] = Print(dir, path)
 		}
 	}
 	return out, nil
+}
+
+func bytecode(file string) bool {
+	return slices.Contains(strings.Split(file, "/"), "__pycache__")
 }
 
 // Print is what a file of the project holds, or "-" for none.
