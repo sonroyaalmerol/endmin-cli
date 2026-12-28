@@ -1028,7 +1028,9 @@ func TestBorrowedToolPromptReachesAStage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.host.driver.Swap(typ, typ.Prompt, driver, nil, nil)
+	if err := f.host.driver.Swap(typ, typ.Prompt, driver, nil, nil).Close(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, workflow.StageDesign)); err != nil {
 		t.Fatal(err)
 	}

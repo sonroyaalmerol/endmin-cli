@@ -39,6 +39,7 @@ func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAtEnd(t, c)
 	conversations := filepath.Join(dir, "agy", "gemini", "antigravity-cli", "conversations")
 	if err := os.MkdirAll(conversations, 0o700); err != nil {
 		t.Fatal(err)
@@ -93,6 +94,7 @@ func TestTidyRemovesRFCNoOneReadsForAMonth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAtEnd(t, c)
 	texts := rfc.TextDir(rfctool.Dir(dir))
 	if err := os.MkdirAll(texts, 0o700); err != nil {
 		t.Fatal(err)
@@ -124,6 +126,7 @@ func TestTidyRemovesOldSessionsAndUnfinishedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAtEnd(t, c)
 	now := time.Now()
 	old := now.Add(-31 * 24 * time.Hour)
 	put := func(at time.Time, path ...string) string {
@@ -180,6 +183,7 @@ func TestTidyTakesTheOldestHistoryWhenItIsTooLarge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAtEnd(t, c)
 	now := time.Now()
 	saved := &sessions.Store{Dir: filepath.Join(dir, "sessions")}
 	put := func(seed byte, days int) string {
@@ -219,4 +223,15 @@ func TestTidyTakesTheOldestHistoryWhenItIsTooLarge(t *testing.T) {
 	if _, err := housekeeping.Tidy(t.Context(), cfg, now); err != nil || there(oldest) || !there(newest) {
 		t.Fatalf("oldest there = %v, newest there = %v, %v", there(oldest), there(newest), err)
 	}
+}
+
+// closeAtEnd closes the core before the test's directories are removed, which
+// Windows refuses while one of their files is open.
+func closeAtEnd(t *testing.T, c *Core) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := c.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 }
